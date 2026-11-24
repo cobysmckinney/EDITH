@@ -17,6 +17,7 @@ const paths = {
   pulse: <path d="M3 12h4l2-5 4 10 2-5h6" />,
   folder: <path d="M4 7a1 1 0 0 1 1-1h4l2 2h8a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7Z" />,
   play: <path d="M8 6v12l10-6-10-6Z" />,
+  code: <path d="m9 7-5 5 5 5M15 7l5 5-5 5" />,
   pause: <path d="M9 6v12M15 6v12" />,
   pencil: <path d="m5 19 1-4L16 5l3 3L9 18l-4 1Z" />,
   shield: <path d="M12 4 5 7v5c0 4 3 7 7 8 4-1 7-4 7-8V7l-7-3Z" />,

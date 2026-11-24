@@ -5,6 +5,8 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 const CHAT_ID = /^chat-[0-9a-f]{12}$/;
+const SCRIPT_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+const validScriptName = name => typeof name === 'string' && SCRIPT_NAME.test(name);
 const invoke = (channel, ...args) => ipcRenderer.invoke(`edith:${channel}`, ...args);
 const checkChat = chatId => {
   if (typeof chatId !== 'string' || !CHAT_ID.test(chatId)) throw new Error('Invalid chat.');
@@ -132,6 +134,12 @@ contextBridge.exposeInMainWorld('edith', Object.freeze({
     decide: (id, decision) => (typeof id === 'string' && ['approve', 'reject'].includes(decision)
       ? invoke('learning-suggestion', id, decision) : Promise.reject(new Error('Invalid suggestion.'))),
   }),
+  // Script library: list, show (with diff), delete, export (main shows the save dialog).
+  scripts: () => invoke('scripts'),
+  script: (name, version) => (validScriptName(name) && (version === undefined || Number.isInteger(version))
+    ? invoke('script', name, version) : Promise.reject(new Error('Invalid script.'))),
+  deleteScript: name => (validScriptName(name) ? invoke('script-delete', name) : Promise.reject(new Error('Invalid script.'))),
+  exportScript: name => (validScriptName(name) ? invoke('script-export', name) : Promise.reject(new Error('Invalid script.'))),
   permissions: () => invoke('permissions'),
   addPermission: rule => invoke('permission-add', rule),
   removePermission: index => invoke('permission-remove', index),

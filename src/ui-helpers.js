@@ -113,8 +113,32 @@ function formatGenericApproval(tool, color) {
   return lines.join("\n");
 }
 
+// script_run / script_test: tool.details comes from the scripts feature
+// preflight (script version, bound parameters, admin needs, local edits).
+// Parameter values are shown as JSON literals: exactly the data passed.
+function formatScriptApproval(tool, color) {
+  const args = tool?.args ?? {};
+  const details = tool?.details ?? {};
+  const risk = formatRiskLines(tool?.risk, color);
+  const version = details.version ? ` v${details.version}` : "";
+  const headline = tool?.name === "script_test" ? `Test saved script: ${args.name}${version} (Pester tests may run it)` : `Run saved script: ${args.name}${version}`;
+  const lines = [...risk, ...(risk.length ? [""] : []), color.bold(headline)];
+  if (tool?.name === "script_run") {
+    const parameters = Object.entries(details.parameters ?? args.parameters ?? {});
+    if (!parameters.length) lines.push(color.dim("  (no parameters)"));
+    for (const [name, value] of parameters) lines.push(color.dim(`  -${name} ${formatArgValue(JSON.stringify(value))}`));
+    if (args.host || details.host) lines.push(color.dim(`  host: ${args.host || details.host}`));
+    if (args.fresh === true) lines.push(color.dim("  in a fresh one-off PowerShell process"));
+  }
+  if (details.admin) lines.push(color.yellow(`Needs administrator rights${details.admin.length ? `: ${details.admin.slice(0, 3).join("; ")}` : ""}`));
+  if (details.modified) lines.push(color.yellow(color.bold("⚠ script.ps1 was changed outside EDITH after it was saved")));
+  return lines.join("\n");
+}
+
 const TOOL_APPROVAL_FORMATTERS = {
   run_shell: formatShellApproval,
+  script_run: formatScriptApproval,
+  script_test: formatScriptApproval,
   delete_path: formatFieldApproval(["path"]),
   move_path: formatFieldApproval(["source", "destination"]),
   make_directory: formatFieldApproval(["path"]),

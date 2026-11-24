@@ -29,7 +29,12 @@
 //     dynamic:   [{ kind: "invoke-expression" | "call-operator" | "scriptblock-create"
 //                        | "invoke-command-string", line, text, constant?, variable? }]
 //     types:     [{ name, member, line }]            .NET type literals, casts and [T]::Member
-//     scriptBlocks: { count, maxDepth }, truncated, analyzer?: { available, diagnostics?, error? } }
+//     scriptBlocks: { count, maxDepth }, truncated, analyzer?: { available, diagnostics?, error? },
+//     with scriptInfo: true also
+//     parameters: [{ name, type (as written or null), static_type, mandatory, position, help_message,
+//                    validate_set, validate_range, validate_pattern, aliases, default (source text), line }]
+//     help:       { synopsis, description, parameters: { NAME: text }, examples } | null
+//     hasParamBlock }
 //
 // checkScript({ path?, text?, target_version? }, { signal }) returns the
 // check_script tool result (see buildReport below for its fields).
@@ -258,12 +263,13 @@ export function parserAvailable() {
   return options.platform === "win32" && Date.now() >= worker.unavailableUntil;
 }
 
-export async function parsePowerShell(text, { timeoutMs = DEFAULT_TIMEOUT_MS, signal, resolveTypes = false, analyzer = false } = {}) {
+export async function parsePowerShell(text, { timeoutMs = DEFAULT_TIMEOUT_MS, signal, resolveTypes = false, analyzer = false, scriptInfo = false } = {}) {
   if (options.platform !== "win32") return { available: false, reason: "PowerShell parsing is only available on Windows." };
   if (typeof text !== "string") return { available: false, reason: "No script text." };
   if (text.length > MAX_SCRIPT_CHARS) return { available: false, reason: `Script is larger than ${MAX_SCRIPT_CHARS} characters.` };
   const started = Date.now();
-  const payload = { textB64: Buffer.from(text, "utf8").toString("base64"), resolveTypes: Boolean(resolveTypes), analyzer: Boolean(analyzer) };
+  const payload = { textB64: Buffer.from(text, "utf8").toString("base64"), resolveTypes: Boolean(resolveTypes), analyzer: Boolean(analyzer),
+    scriptInfo: Boolean(scriptInfo) };
   const outcome = await sendRequest(payload, { timeoutMs, signal });
   const elapsedMs = Date.now() - started;
   if (outcome.timeout) {
@@ -294,6 +300,12 @@ function normalizeParse(result = {}) {
     requires: { ...(result.requires ?? {}), modules: list(result.requires?.modules), editions: list(result.requires?.editions) },
     scriptBlocks: result.scriptBlocks ?? { count: 0, maxDepth: 0 }, truncated: Boolean(result.truncated),
     ...(result.analyzer ? { analyzer: { ...result.analyzer, diagnostics: list(result.analyzer.diagnostics) } } : {}),
+    ...(result.parameters !== undefined ? {
+      parameters: list(result.parameters).map((parameter) => ({ ...parameter, aliases: list(parameter.aliases),
+        validate_set: parameter.validate_set == null ? null : list(parameter.validate_set),
+        validate_range: parameter.validate_range == null ? null : list(parameter.validate_range) })),
+      help: result.help ?? null, hasParamBlock: Boolean(result.hasParamBlock),
+    } : {}),
   };
 }
 

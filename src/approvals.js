@@ -179,6 +179,8 @@ function exactAllowRule(rules, tool) {
 }
 
 // Returns "allow", "ask" or "deny" with the reason, for one tool call.
+// parsedFindings for any other tool come from its feature preflight and make
+// the call ask the same way (an exact command rule never applies to them).
 // A run_shell command flagged by command-safety.js always asks, whatever
 // CONFIRM_TOOLS says and even when a broad allow rule matches; only an exact
 // allow rule for that very command skips the prompt. Such decisions carry
@@ -191,7 +193,10 @@ export function decideApproval(tool, { readOnly, confirmTools, confirmToolsSkip 
   // A definition with approval: "always" (change_apply, change_rollback) asks
   // every time, even with CONFIRM_TOOLS=0 or an allow rule; only deny wins.
   if (approval === "always") return { decision: "ask", source: "builtin" };
-  const risk = shellCommandRisk(tool, { shell, workspace, parsedFindings });
+  // Other tools carry risk only through a feature preflight's findings
+  // (script_run: the saved script's risky operations).
+  const risk = tool.name === "run_shell" ? shellCommandRisk(tool, { shell, workspace, parsedFindings })
+    : parsedFindings?.length ? { findings: parsedFindings } : null;
   if (risk) {
     if (rule?.decision !== "ask" && exactAllowRule(rules, tool)) return { decision: "allow", source: "rule", risk };
     return { decision: "ask", source: rule?.decision === "ask" ? "rule" : "risk", risk };

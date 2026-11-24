@@ -11,6 +11,7 @@ import { MAX_IMAGE_BYTES } from "../image-format.js";
 import { recordDiagnostic } from "../diagnostics.js";
 import { loadApprovalRules, decideApproval, addApprovalRule, alwaysAllowRule, describeRule, preflightShell, ruleMatches } from "../approvals.js";
 import { reportIncident } from "../incidents.js";
+import { featurePreflight } from "../features/index.js";
 
 export function toolLocation(args = {}) {
   if (args.path || args.filename) return args.path || args.filename;
@@ -100,7 +101,7 @@ export function installToolDispatch(ctx) {
     checkCurrent(current);
     const proposalRevision = current.steeringRevision;
     const context = { signal: current.controller.signal, requestId: current.id, generation: current.generation,
-      authorizedSkillName: ctx.skillAuthoringName };
+      authorizedSkillName: ctx.skillAuthoringName, conversationId: ctx.conversationId };
     const approvalRules = loadApprovalRules();
     for (const warning of approvalRules.warnings) ui.activity(warning);
     const definition = ctx.combinedToolDefinitions.find((candidate) => candidate.function?.name === tool.name);
@@ -108,11 +109,15 @@ export function installToolDispatch(ctx) {
     // the parsed commands add precise findings to the text classifier's.
     // A deny rule still wins without a parse.
     const denied = approvalRules.rules.find((rule) => ruleMatches(rule, tool))?.decision === "deny";
-    const preflight = denied ? null : await preflightShell(tool, { signal: context.signal });
+    // Feature tools (script_run) can have their own preflight: validation,
+    // risk findings and details for the approval text.
+    const preflight = denied ? null : await (featurePreflight(tool, { signal: context.signal }) ?? preflightShell(tool, { signal: context.signal }));
     checkCurrent(current);
     if (preflight?.blocked) {
-      recordDiagnostic("command_syntax", { tool: tool.name, count: preflight.errors.length });
-      return { error: preflight.message, not_executed: true, syntax_errors: preflight.errors.slice(0, 10).map(({ line, column, message }) => ({ line, column, message })) };
+      const errors = preflight.errors ?? [];
+      recordDiagnostic(preflight.diagnostic ?? "command_syntax", { tool: tool.name, count: errors.length });
+      return { error: preflight.message, not_executed: true,
+        ...(errors.length ? { syntax_errors: errors.slice(0, 10).map(({ line, column, message }) => ({ line, column, message })) } : {}) };
     }
     const { decision, source, risk } = decideApproval(tool, {
       readOnly: isReadOnlyTool(tool.name, ctx.combinedToolDefinitions, tool.args), confirmTools: tunables.confirmTools,
@@ -131,7 +136,8 @@ export function installToolDispatch(ctx) {
       if (typeof ui.confirmTool !== "function") throw new Error("Tool approval UI is unavailable; nothing executed.");
       // The UI receives the risk twice: as tool.risk (folded into the
       // approval text by formatToolApproval) and as options.risk.
-      const request = await approvalRequest(tool, definition, risk);
+      const base = await approvalRequest(tool, definition, risk);
+      const request = preflight?.details ? { ...base, details: preflight.details } : base;
       const allowAlways = tool.name !== "save_skill" && definition?.approval !== "always";
       const approved = await confirmSerially(request, { ...context, allowAlways, ...(request.risk ? { risk: request.risk } : {}) });
       checkCurrent(current);

@@ -6,6 +6,7 @@ import { chatStatusView, chatTitle, relativeTime } from './chat-store.js';
 export const NAV_PAGES = [
   { id: 'schedule', label: 'Schedule', icon: 'clock', count: 'jobs' },
   { id: 'skills', label: 'Skills', icon: 'layers', count: 'skills' },
+  { id: 'scripts', label: 'Scripts', icon: 'code', count: 'scripts' },
   { id: 'memory', label: 'Memory', icon: 'memory', count: 'memories' },
   { id: 'history', label: 'History', icon: 'save' },
   { id: 'settings', label: 'Settings', icon: 'settings' },

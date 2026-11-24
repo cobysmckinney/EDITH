@@ -5,7 +5,13 @@
 //   definitions: tool definitions ({ type: "function", function: {...} }), optional
 //   readOnly:    names of its tools that never change anything (may run in parallel)
 //   handlers:    { toolName: (args, context) => result } where context has
-//                { signal, state, agentId }; state is this chat's feature state
+//                { signal, state, featureStates, agentId }; state is this chat's
+//                feature state, featureStates every feature's state for the chat
+//   preflight:   { toolName: async (args, { signal }) => null | { findings, details? }
+//                  | { blocked: true, message, errors } }, optional. Runs before
+//                the approval decision, like the run_shell parse preflight:
+//                findings make the call ask (shown as risks), details are shown
+//                in the approval text, blocked refuses the call unrun.
 //   guidance:    one line for the model's WORKFLOW FOCUS list, optional
 //   createState({ agentId }):  per-chat (per-agent) state, optional
 //   disposeState(state):       cleanup when that agent quits, optional (may be async)
@@ -23,8 +29,9 @@ import health from "./health.js";
 import eventLog from "./event-log.js";
 import { changesFeature } from "./changes.js";
 import learning from "./learning.js";
+import scripts from "./scripts.js";
 
-const FEATURES = [shellSession, scriptCheck, health, eventLog, changesFeature, learning];
+const FEATURES = [shellSession, scriptCheck, health, eventLog, changesFeature, learning, scripts];
 
 export function featureList() { return FEATURES; }
 
@@ -69,8 +76,17 @@ export function bindFeatureHandlers(states, agentId) {
   const bound = {};
   for (const feature of FEATURES) {
     for (const [name, handler] of Object.entries(feature.handlers ?? {})) {
-      bound[name] = (args, context = {}) => handler(args, { ...context, state: states[feature.name], agentId });
+      bound[name] = (args, context = {}) => handler(args, { ...context, state: states[feature.name], featureStates: states, agentId });
     }
   }
   return bound;
+}
+
+// The feature preflight for a tool call, or null when no feature has one.
+export function featurePreflight(tool, context = {}) {
+  for (const feature of FEATURES) {
+    const preflight = feature.preflight?.[tool?.name];
+    if (typeof preflight === "function") return preflight(tool.args ?? {}, context);
+  }
+  return null;
 }

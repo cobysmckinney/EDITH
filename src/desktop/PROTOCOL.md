@@ -59,6 +59,25 @@ Global (not per chat) on `window.edith`: `sessions()`, `getSettings()`,
 `saveMemory(fields)`, `deleteMemory(name)`, `schedule()`, `createScheduledTask(fields)`,
 `scheduleAction(id, action)`, `skills()`, `permissions()`, `addPermission(rule)`,
 `removePermission(index)`, `diagnostics()`, and `learning.*` (see Learning loop).
+`removePermission(index)`, `diagnostics()`, and the script library methods below.
+
+### Script library (`window.edith`)
+
+Saved PowerShell scripts in `~/.edith/scripts` (see `src/scripts.js`). Names
+match `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`; the preload rejects anything else
+before it reaches the main process, which validates again. The renderer never
+runs a script: "Ask EDITH to run" only prefills the composer with a
+`script_run` request, which then goes through the normal approval.
+
+| Method | Resolves to | Notes |
+| --- | --- | --- |
+| `scripts()` | `{ scripts, total, folder }` | Summaries: name, description, tags, version, parameters, admin, risks, runs, failures, last_run, has_tests. |
+| `script(name, version?)` | script detail | Text (show as plain text only), parameters, requires, risks, versions, run stats, and `diff` against the previous version. `version` is a positive integer. |
+| `deleteScript(name)` | `scripts()` result | Moves the script to `~/.edith/scripts/.archive`. |
+| `exportScript(name)` | `{ path, ... }` or `null` | The main process shows a save dialog and writes the current version there; `null` when cancelled. The renderer never supplies a path. |
+
+`openFolder('scripts')` opens the library folder. `overview()` also reports
+`scripts` (the number of saved scripts).
 
 ### Settings while chats work
 

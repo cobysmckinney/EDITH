@@ -5,6 +5,7 @@ import { SettingsPanel } from './SettingsPanel.jsx';
 import { MemoryPage } from './MemoryPage.jsx';
 import { SchedulePage } from './SchedulePage.jsx';
 import { SkillsPage } from './SkillsPage.jsx';
+import { ScriptsPage } from './ScriptsPage.jsx';
 import { HistoryPage } from './HistoryPage.jsx';
 import { ActivityDrawer } from './ActivityDrawer.jsx';
 import { WorkspacePrompt } from './Dialogs.jsx';
@@ -233,7 +234,7 @@ export function App() {
     },
   }), []);
   const compose = text => { setComposeRequest({ text, nonce: Date.now() }); setPage('chat'); };
-  const counts = useMemo(() => (overview ? { memories: overview.memories, jobs: overview.jobs, skills: overview.skills } : null), [overview]);
+  const counts = useMemo(() => (overview ? { memories: overview.memories, jobs: overview.jobs, skills: overview.skills, scripts: overview.scripts } : null), [overview]);
   const toggleSidebar = useCallback(() => setCollapsed(value => !value), []);
   const openSessionIds = useMemo(() => new Set(store.list.map(item => item.sessionId).filter(Boolean)), [store.list]);
   const activity = useMemo(() => {
@@ -259,6 +260,7 @@ export function App() {
       {page === 'memory' && <MemoryPage refresh={refresh} onError={report} onChanged={() => {}} />}
       {page === 'schedule' && <SchedulePage refresh={refresh} onError={report} onChanged={() => {}} onOpenSession={id => resume(id)} />}
       {page === 'skills' && <SkillsPage refresh={refresh} onError={report} onCompose={compose} />}
+      {page === 'scripts' && <ScriptsPage refresh={refresh} onError={report} onCompose={compose} />}
       {page === 'history' && <HistoryPage sessions={store.sessions} openSessionIds={openSessionIds} onResume={id => resume(id)} onDelete={deleteSaved} />}
       {page === 'settings' && <SettingsPanel initial={settings} onSave={saveSettings} onError={report}
         onEditGuidance={() => { if (selectedId) { setPage('chat'); actions.submit(selectedId, '/agents edit').catch(report); } }}
