@@ -10,13 +10,13 @@ import {
   factsView, environmentIndexText, isStale, isLocalHostName, HOSTS_PATH, STALE_FACT_DAYS, TRANSPORTS, HOST_OS, AUTH_MODES,
 } from "../hosts.js";
 import { storeCredential, hasCredential, removeCredential } from "../credentials.js";
-import { assessRemoteCommand, runRemote, createWinRmTransport, hostTest, connectScript, FANOUT_ASK_THRESHOLD, MAX_PARALLEL } from "../remote.js";
+import { assessRemoteCommand, runRemote, chatWinRm, hostTest, connectScript, FANOUT_ASK_THRESHOLD, MAX_PARALLEL } from "../remote.js";
 import { collectFacts, VOLATILE_FACTS } from "../host-facts.js";
 import { writeOutputFile } from "../output-files.js";
-import { sessionFor } from "./shell-session.js";
 import { recordDiagnostic } from "../diagnostics.js";
 
-const winrm = createWinRmTransport({ sessionFor: (state) => (process.platform === "win32" && state ? sessionFor(state) : null) });
+// The chat's PSSession cache (shared with script_run host and remote changes).
+const winrm = chatWinRm;
 
 const HOST_FIELDS = {
   address: { type: "string", description: "DNS name or IP address." },

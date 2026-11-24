@@ -357,6 +357,52 @@ test("WinRM run: sessions are created, reused, recreated when broken; per-host t
   assert.equal(timed.summary.timed_out, 2);
 });
 
+test("runRemoteChild sends files as data, runs main.ps1 with -File exit codes and brings back bounded files", { skip: !windows, timeout: 180_000 }, async () => {
+  const session = new PowerShellSession({ cwd: root, stopGraceMs: 2_000 });
+  sessions.push(session);
+  assert.equal((await session.run({ command: FAKE_REMOTING })).exit_code, 0);
+  const winrm = remote.createWinRmTransport({ sessionFor: () => session });
+  const host = winHost("files01");
+  const payload = "'; Remove-Item C:\\ -Recurse; $(calc) ✓";
+  const main = [
+    "$text = [System.IO.File]::ReadAllText((Join-Path $PSScriptRoot 'in-data.txt'), [System.Text.Encoding]::UTF8)",
+    "[System.IO.File]::WriteAllText((Join-Path $PSScriptRoot 'out-copy.txt'), $text)",
+    "[System.IO.File]::WriteAllBytes((Join-Path $PSScriptRoot 'out-big.bin'), (New-Object byte[] 5000))",
+    "Write-Output ('length ' + $text.Length)",
+    "exit 5",
+  ].join("\r\n");
+  const run = await remote.runRemoteChild(host, { files: { "main.ps1": main, "in-data.txt": payload }, collect: "out-", maxCollectBytes: 1_000, winrm, state: {} });
+  assert.equal(run.exit_code, 5, JSON.stringify(run).slice(0, 1500));
+  assert.match(run.output, new RegExp(`length ${payload.length}`));
+  assert.equal(run.files["out-copy.txt"].toString("utf8"), payload, "data arrives unchanged");
+  assert.deepEqual(run.skipped, ["out-big.bin"], "files over the budget are reported, not sent");
+  assert.doesNotMatch(run.output, /EDITH-FILE/);
+
+  const failing = await remote.runRemoteChild(host, { files: { "main.ps1": "Write-Output 'before'\r\nthrow 'remote boom'" }, winrm, state: {} });
+  assert.equal(failing.exit_code, 1);
+  assert.match(failing.output, /before[\s\S]*remote boom/);
+
+  // run_remote itself is unchanged by the data channel.
+  const plain = await remote.runRemote({ hosts: ["files01"], command: "Write-Output ('args ' + $args.Count)" }, { winrm, hosts: [host], state: {} });
+  assert.match(plain.results[0].output_head, /args 0/);
+});
+
+test("runRemoteScript refuses non-WinRM hosts and passes parameters as data", { skip: !windows, timeout: 180_000 }, async () => {
+  const list = [winHost("scr01"), sshHost("lin01")];
+  const refused = await remote.runRemoteScript({ hosts: ["lin01"], script: "Write-Output 1" }, { hosts: list });
+  assert.equal(refused.not_executed, true);
+  assert.match(refused.error, /WinRM/);
+  const session = new PowerShellSession({ cwd: root, stopGraceMs: 2_000 });
+  sessions.push(session);
+  assert.equal((await session.run({ command: FAKE_REMOTING })).exit_code, 0);
+  const winrm = remote.createWinRmTransport({ sessionFor: () => session });
+  const value = "x'; exit 9; '\"$(whoami)\"";
+  const result = await remote.runRemoteScript({ hosts: ["scr01"], script: "param([string]$Value, [int]$Count)\r\nWrite-Output ('V=' + $Value + '|C=' + ($Count + 1))", parameters: { Value: value, Count: 4 } },
+    { winrm, hosts: list, state: {} });
+  assert.equal(result.results[0].ok, true, JSON.stringify(result).slice(0, 1500));
+  assert.match(result.results[0].output_head, new RegExp(`V=${value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\|C=5`));
+});
+
 // ---------------------------------------------------------------------------
 // Policies: read-only hosts, production, fan-out, unattended runs
 

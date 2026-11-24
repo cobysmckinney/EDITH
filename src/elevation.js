@@ -61,6 +61,8 @@
 //     is locked (when a start is needed), and off Windows; such refusals and a
 //     declined UAC prompt come back as { error, not_executed: true, elevation }.
 //   elevatedSessionStatus(owner), closeElevatedSession(owner, reason)
+//   Safe changes (src/changes.js) use runElevated for change_* calls the
+//   user approved as "Runs as Administrator" (see assessChangeTool there).
 import { createServer } from "node:net";
 import { spawn } from "node:child_process";
 import { PassThrough } from "node:stream";

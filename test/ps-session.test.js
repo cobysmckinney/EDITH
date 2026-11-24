@@ -175,6 +175,38 @@ test("exit codes match the one-off wrapper", { skip: !windows }, async () => {
   assert.match(parse.stderr, /Missing closing/);
 });
 
+test("errors render like a console: message and the command's own position, never the wrapper", { skip: !windows }, async () => {
+  const session = newSession();
+  const wrapperText = /__edith|\$ProgressPreference|Remove-Variable|FromBase64String|EnvironmentNewLine/;
+  const nonTerminating = await session.run({ command: "$ErrorActionPreference = 'Continue'\nGet-Item -LiteralPath C:\\definitely-missing-edith-x\nWrite-Error 'soft-error'\n'still-running'" });
+  assert.equal(nonTerminating.exit_code, 0, JSON.stringify(nonTerminating));
+  assert.match(nonTerminating.stdout, /still-running/);
+  assert.match(nonTerminating.stderr, /Get-Item : Cannot find path/);
+  assert.match(nonTerminating.stderr, /At line:2 char:1\r?\n\+ Get-Item -LiteralPath C:\\definitely-missing-edith-x/);
+  assert.match(nonTerminating.stderr, /soft-error/);
+  assert.doesNotMatch(nonTerminating.stderr, wrapperText);
+
+  const thrown = await session.run({ command: "$a = 1\nthrow 'thrown-here'" });
+  assert.equal(thrown.exit_code, 1);
+  assert.match(thrown.stderr, /thrown-here\r?\nAt line:2 char:1\r?\n\+ throw 'thrown-here'/);
+  assert.doesNotMatch(thrown.stderr, wrapperText);
+
+  const topLevel = await session.run({ command: "Write-Error 'top-level-error'" });
+  assert.equal(topLevel.exit_code, 1);
+  assert.match(topLevel.stderr, /^top-level-error/);
+  assert.doesNotMatch(topLevel.stderr, wrapperText);
+  assert.equal(topLevel.stdout, "", "errors go to stderr only");
+
+  const parse = await session.run({ command: "'ok'\nif (1) {" });
+  assert.equal(parse.exit_code, 1);
+  assert.match(parse.stderr, /At line:2 char:\d+[\s\S]*Missing closing/);
+  assert.doesNotMatch(parse.stderr, wrapperText);
+
+  const returned = await session.run({ command: "'before'; return; 'after'" });
+  assert.equal(returned.exit_code, 0, "return ends the command like a script");
+  assert.equal(returned.stdout.trim(), "before");
+});
+
 test("stderr, warnings and UTF-8 text are captured", { skip: !windows }, async () => {
   const session = newSession();
   const result = await session.run({ command: "cmd /c \"echo native-err 1>&2\"; Write-Warning 'careful'; $word = 'héllo ✓ 日本'; Write-Output $word" });
