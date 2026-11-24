@@ -125,8 +125,16 @@ export function formatToolApproval(tool, { color = NOOP_COLOR } = {}) {
   if (tool?.name === "edit_file" && typeof args.path === "string" && typeof args.new_str === "string") {
     return formatEditFileApproval(tool, color);
   }
+  if (typeof tool?.approval_text === "string" && tool.approval_text) return formatDetailedApproval(tool, color);
   const formatter = TOOL_APPROVAL_FORMATTERS[tool?.name] ?? formatGenericApproval;
   return formatter(tool, color);
+}
+
+// Tools whose definition supplies approvalDetail (see tool-dispatch.js) show
+// that text, led by any risk findings.
+function formatDetailedApproval(tool, color) {
+  const risk = formatRiskLines(tool.risk, color).map((line) => line.replace("Risky command:", "Risk:"));
+  return [...risk, ...(risk.length ? [""] : []), color.bold(tool.name), tool.approval_text].join("\n");
 }
 
 // Model reasoning (reasoning_content) streams into its own transcript entry so

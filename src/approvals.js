@@ -152,6 +152,9 @@ export function decideApproval(tool, { readOnly, confirmTools, confirmToolsSkip 
   if (rule?.decision === "deny") return { decision: "deny", source: "rule" };
   // save_skill always shows the workflow for confirmation before saving.
   if (tool.name === "save_skill") return { decision: "ask", source: "builtin" };
+  // A definition with approval: "always" (change_apply, change_rollback) asks
+  // every time, even with CONFIRM_TOOLS=0 or an allow rule; only deny wins.
+  if (approval === "always") return { decision: "ask", source: "builtin" };
   const risk = shellCommandRisk(tool, { shell, workspace });
   if (risk) {
     if (rule?.decision !== "ask" && exactAllowRule(rules, tool)) return { decision: "allow", source: "rule", risk };
