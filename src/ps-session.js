@@ -1,0 +1,652 @@
+// A persistent Windows PowerShell 5.1 session for one agent (one desktop chat).
+//
+// A long-lived powershell.exe runs a small host script (SESSION_HOST_SCRIPT)
+// that owns a second runspace. Every run_shell command executes in that
+// runspace's global scope, so variables, functions, imported modules,
+// PSSessions and the current location persist between calls.
+//
+// Protocol:
+// - Requests travel Node -> PowerShell over a private named pipe, one line of
+//   base64 JSON each: {op: "run"|"status"|"stop", id, script?}. The pipe is
+//   authenticated by a random token the host sends first. stdin is NUL, so
+//   native programs that read input see end-of-file instead of the protocol.
+// - Command output reaches Node on the host's real stdout/stderr, exactly as
+//   it would from a one-off powershell.exe. When a request finishes, the host
+//   writes "\n\x01EDITH-END:<id>:\n" to stderr and
+//   "\n\x01EDITH-END:<id>:<base64 JSON reply>\n" to stdout. The id is random
+//   per request, so command output cannot forge the end of a request.
+// - Timeout and cancellation send {op: "stop"}: the host terminates processes
+//   the command started (taskkill /T on its new children) and stops the
+//   pipeline. If no reply arrives within the grace period, Node kills the
+//   whole process tree; the next call starts a new session and the result
+//   says that session state was lost.
+// - One command at a time: calls are queued per session.
+import { spawn } from "node:child_process";
+import { createServer } from "node:net";
+import { randomBytes } from "node:crypto";
+import { StringDecoder } from "node:string_decoder";
+import { recordDiagnostic } from "./diagnostics.js";
+import { shellLabel } from "./constants.js";
+import {
+  POWERSHELL_EXECUTABLE, createShellCapture, fullOutputHeader, normalizeShellTimeout,
+  resolveShellCwd, runShellTool, validateShellCommand,
+} from "./shell.js";
+
+export const SESSION_STOP_GRACE_MS = 5_000;
+export const SESSION_STARTUP_TIMEOUT_MS = 30_000;
+const STATUS_TIMEOUT_MS = 15_000;
+const STDERR_MARKER_WAIT_MS = 1_000;
+const EXIT_WAIT_MS = 5_000;
+const END_MARKER = "\n\u0001EDITH-END:";
+const STARTUP_STDERR_CHARS = 2_000;
+
+// Runs inside powershell.exe. Kept free of backticks and "${" so it can live
+// in a raw template literal. Reads its settings from EDITH_PS_CONFIG and
+// removes both environment variables so child processes never inherit them.
+export const SESSION_HOST_SCRIPT = String.raw`
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$edithUtf8 = New-Object System.Text.UTF8Encoding $false
+try { [Console]::OutputEncoding = $edithUtf8 } catch { }
+$edithConfig = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:EDITH_PS_CONFIG)) | ConvertFrom-Json
+Remove-Item -LiteralPath Env:EDITH_PS_CONFIG, Env:EDITH_PS_BOOT -ErrorAction SilentlyContinue
+$edithMark = [string][char]10 + [char]1 + 'EDITH-END:'
+$edithFlags = [Reflection.BindingFlags]'Instance,NonPublic,Public'
+
+function Send-EdithReply([string]$Id, $Payload) {
+  $json = ConvertTo-Json -InputObject $Payload -Compress -Depth 5
+  $data = [Convert]::ToBase64String($edithUtf8.GetBytes($json))
+  [Console]::Error.Write($edithMark + $Id + ':' + [char]10)
+  [Console]::Error.Flush()
+  [Console]::Out.Write($edithMark + $Id + ':' + $data + [char]10)
+  [Console]::Out.Flush()
+}
+
+function ConvertFrom-EdithLine([string]$Line) {
+  try { return ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Line)) | ConvertFrom-Json) } catch { return $null }
+}
+
+function Receive-EdithLine {
+  try { $line = $global:edithPending.GetAwaiter().GetResult() } catch { $line = $null }
+  if ($null -ne $line) { $global:edithPending = $edithReader.ReadLineAsync() }
+  return $line
+}
+
+function Get-EdithLocation {
+  try { return $edithRunspace.SessionStateProxy.Path.CurrentFileSystemLocation.ProviderPath } catch { return $null }
+}
+
+# The code passed to 'exit' by the last command, or null. 'exit' in a hosted
+# pipeline asks the console host to exit later; read and clear that request.
+function Read-EdithExitRequest {
+  try {
+    $consoleHost = $Host.GetType().GetProperty('ExternalHost', $edithFlags).GetValue($Host)
+    $type = $consoleHost.GetType()
+    $called = $type.GetField('setShouldExitCalled', $edithFlags)
+    if (-not $called.GetValue($consoleHost)) { return $null }
+    $codeField = $type.GetField('exitCodeFromRunspace', $edithFlags)
+    $code = [int]$codeField.GetValue($consoleHost)
+    $called.SetValue($consoleHost, $false)
+    $codeField.SetValue($consoleHost, 0)
+    return $code
+  } catch { return $null }
+}
+
+# Terminates the process trees of children this host started since $Since
+# (the cancelled command's native programs), leaving conhost and processes
+# started by earlier commands alone.
+function Stop-EdithChildren([datetime]$Since) {
+  $ErrorActionPreference = 'Continue'
+  try { $children = @(Get-CimInstance -ClassName Win32_Process -Filter ('ParentProcessId = ' + $PID)) } catch { return }
+  foreach ($child in $children) {
+    if ($child.Name -eq 'conhost.exe') { continue }
+    if ($null -ne $child.CreationDate -and $child.CreationDate -lt $Since) { continue }
+    try {
+      $info = New-Object System.Diagnostics.ProcessStartInfo 'taskkill.exe', ('/PID ' + $child.ProcessId + ' /T /F')
+      $info.UseShellExecute = $false
+      $info.CreateNoWindow = $true
+      $info.RedirectStandardOutput = $true
+      $info.RedirectStandardError = $true
+      $killer = [System.Diagnostics.Process]::Start($info)
+      [void]$killer.WaitForExit(5000)
+    } catch { }
+  }
+}
+
+function Invoke-EdithRun($Request) {
+  $ps = [powershell]::Create()
+  $ps.Runspace = $edithRunspace
+  [void]$ps.AddScript([string]$Request.script, $false)
+  # Like the console host: errors render through Out-Default to stderr, and
+  # native programs write straight to the inherited stdout/stderr.
+  $ps.Commands.Commands[0].MergeMyResults([System.Management.Automation.Runspaces.PipelineResultTypes]::Error, [System.Management.Automation.Runspaces.PipelineResultTypes]::Output)
+  [void]$ps.AddCommand('Out-Default')
+  $since = [DateTime]::Now.AddMilliseconds(-250)
+  $async = $ps.BeginInvoke()
+  $stopped = $false
+  while (-not $async.IsCompleted) {
+    $handles = [System.Threading.WaitHandle[]]@($async.AsyncWaitHandle, ([IAsyncResult]$global:edithPending).AsyncWaitHandle)
+    if ([System.Threading.WaitHandle]::WaitAny($handles) -ne 1) { continue }
+    $line = Receive-EdithLine
+    if ($null -eq $line) { Stop-EdithChildren $since; [System.Diagnostics.Process]::GetCurrentProcess().Kill() }
+    $control = ConvertFrom-EdithLine $line
+    if ($null -ne $control -and $control.op -eq 'stop' -and $control.id -eq $Request.id -and -not $stopped) {
+      $stopped = $true
+      Stop-EdithChildren $since
+      [void]$ps.BeginStop($null, $null)
+    }
+  }
+  $failure = $null
+  try { [void]$ps.EndInvoke($async) } catch { $failure = $_.Exception }
+  $requested = Read-EdithExitRequest
+  $wrapperCode = $null
+  try {
+    $wrapperCode = $edithRunspace.SessionStateProxy.GetVariable('__edith_exit')
+    $edithRunspace.SessionStateProxy.PSVariable.Remove('__edith_exit')
+  } catch { }
+  $exitCode = 1
+  if ($stopped) { $exitCode = $null }
+  elseif ($null -ne $failure) {
+    while ($failure -is [System.Management.Automation.MethodInvocationException] -and $null -ne $failure.InnerException) { $failure = $failure.InnerException }
+    [Console]::Error.WriteLine($failure.Message)
+  }
+  elseif ($null -ne $requested) { $exitCode = $requested }
+  elseif ($null -ne $wrapperCode) { $exitCode = [int]$wrapperCode }
+  $ps.Dispose()
+  return @{ exit_code = $exitCode; stopped = $stopped; cwd = (Get-EdithLocation) }
+}
+
+function Get-EdithStatus {
+  $ps = [powershell]::Create()
+  $ps.Runspace = $edithRunspace
+  [void]$ps.AddCommand('Get-Module')
+  $modules = @($ps.Invoke() | ForEach-Object { [string]$_.Name })
+  $ps.Commands.Clear()
+  [void]$ps.AddCommand('Get-PSSession')
+  $remote = @($ps.Invoke() | ForEach-Object { [string]$_.ComputerName + ' (' + [string]$_.State + ')' })
+  $ps.Dispose()
+  return @{ cwd = (Get-EdithLocation); ps_version = $PSVersionTable.PSVersion.ToString(); modules = $modules; ps_sessions = $remote }
+}
+
+$edithPipe = New-Object System.IO.Pipes.NamedPipeClientStream('.', [string]$edithConfig.pipe, [System.IO.Pipes.PipeDirection]::InOut, [System.IO.Pipes.PipeOptions]::Asynchronous)
+$edithPipe.Connect(15000)
+$edithHello = $edithUtf8.GetBytes([string]$edithConfig.token + [char]10)
+$edithPipe.Write($edithHello, 0, $edithHello.Length)
+$edithPipe.Flush()
+$edithReader = New-Object System.IO.StreamReader($edithPipe, $edithUtf8)
+
+$edithRunspace = [runspacefactory]::CreateRunspace($Host)
+$edithRunspace.ThreadOptions = [System.Management.Automation.Runspaces.PSThreadOptions]::ReuseThread
+$edithRunspace.Open()
+$edithInit = [powershell]::Create()
+$edithInit.Runspace = $edithRunspace
+[void]$edithInit.AddCommand('Set-Location').AddParameter('LiteralPath', [string]$edithConfig.cwd)
+[void]$edithInit.Invoke()
+$edithInit.Commands.Clear()
+[void]$edithInit.AddScript('$ProgressPreference = ''SilentlyContinue''; $OutputEncoding = New-Object System.Text.UTF8Encoding $false', $false)
+[void]$edithInit.Invoke()
+$edithInit.Dispose()
+
+$global:edithPending = $edithReader.ReadLineAsync()
+Send-EdithReply ([string]$edithConfig.token) @{ ready = $true; pid = $PID; ps_version = $PSVersionTable.PSVersion.ToString(); cwd = (Get-EdithLocation) }
+while ($true) {
+  $line = Receive-EdithLine
+  if ($null -eq $line) { break }
+  $request = ConvertFrom-EdithLine $line
+  if ($null -eq $request -or $request.op -eq 'stop') { continue }
+  try {
+    if ($request.op -eq 'run') { $reply = Invoke-EdithRun $request }
+    elseif ($request.op -eq 'status') { $reply = Get-EdithStatus }
+    else { $reply = @{ error = 'Unknown session operation.' } }
+  } catch { $reply = @{ error = 'EDITH session host error: ' + $_.Exception.Message } }
+  Send-EdithReply ([string]$request.id) $reply
+}
+# The pipe closed: EDITH ended this session. Ending only this process (not
+# its tree) leaves programs that earlier commands started, as a one-off
+# powershell.exe would; a clean runspace shutdown here takes seconds.
+[System.Diagnostics.Process]::GetCurrentProcess().Kill()
+`;
+
+// Loads SESSION_HOST_SCRIPT from the environment so the command line stays
+// short. -Command (not -EncodedCommand) keeps the console host's error output
+// as live text instead of CLIXML buffered until the process exits.
+const HOST_LOADER = "iex ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:EDITH_PS_BOOT)))";
+
+function quotePowerShellLiteral(text) {
+  return `'${String(text).replace(/'/g, "''")}'`;
+}
+
+// Same exit-code rules as buildPowerShellScript in shell.js, but in the
+// session's global scope and without exiting: native exit code if set, else 1
+// when the last statement failed or a terminating error occurred, else 0.
+// ErrorActionPreference is Stop at the start of every call.
+export function buildSessionScript(command, cwd) {
+  return [
+    "$ProgressPreference = 'SilentlyContinue'",
+    "$ErrorActionPreference = 'Stop'",
+    "$global:LASTEXITCODE = 0",
+    "try {",
+    ...(cwd ? [`Set-Location -LiteralPath ${quotePowerShellLiteral(cwd)}`] : []),
+    "try { [Environment]::CurrentDirectory = $ExecutionContext.SessionState.Path.CurrentFileSystemLocation.ProviderPath } catch { }",
+    command,
+    "  $__edith_ok = $?",
+    "  if ($LASTEXITCODE) { $global:__edith_exit = $LASTEXITCODE } elseif (-not $__edith_ok) { $global:__edith_exit = 1 } else { $global:__edith_exit = 0 }",
+    "} catch {",
+    "  [Console]::Error.WriteLine($_.ToString())",
+    "  $global:__edith_exit = 1",
+    "}",
+    "Remove-Variable -Name __edith_ok -Scope Global -ErrorAction Ignore",
+  ].join("\n");
+}
+
+function encodeMessage(message) {
+  return `${Buffer.from(JSON.stringify(message), "utf8").toString("base64")}\n`;
+}
+
+function decodePayload(text) {
+  try { return JSON.parse(Buffer.from(text, "base64").toString("utf8")); } catch { return null; }
+}
+
+// Splits one output stream of the host into per-request text. Text that
+// arrives while no request is waiting (late output from background
+// processes) is dropped. The last marker-length characters are held back so
+// a marker split across chunks is still recognised.
+export function createMarkerReader(stream) {
+  const decoder = new StringDecoder("utf8");
+  let carry = "";
+  let target = null;
+
+  function feed(text) {
+    let rest = carry + text;
+    carry = "";
+    while (rest && target) {
+      const marker = `${END_MARKER}${target.id}:`;
+      const at = rest.indexOf(marker);
+      if (at < 0) {
+        const keep = Math.min(rest.length, marker.length - 1);
+        if (rest.length > keep) target.onText(rest.slice(0, rest.length - keep));
+        carry = rest.slice(rest.length - keep);
+        return;
+      }
+      if (at > 0) target.onText(rest.slice(0, at));
+      const end = rest.indexOf("\n", at + marker.length);
+      if (end < 0) { carry = rest.slice(at); return; }
+      const current = target;
+      target = null;
+      current.onMarker(rest.slice(at + marker.length, end));
+      rest = rest.slice(end + 1);
+    }
+  }
+
+  stream?.on("data", (chunk) => feed(decoder.write(chunk)));
+  stream?.on("error", () => {});
+  return {
+    expect(next) { target = next; carry = ""; },
+    // Stops routing text; held-back text goes to the current target.
+    release() {
+      const current = target;
+      target = null;
+      if (current && carry && !carry.startsWith(END_MARKER)) current.onText(carry);
+      carry = "";
+    },
+  };
+}
+
+// Resolves with true when `promise` settles first, false after `ms`. The
+// timer is cleared either way, so it never holds the event loop afterwards.
+async function settlesWithin(promise, ms) {
+  let timer;
+  const expired = new Promise((resolve) => { timer = setTimeout(() => resolve(false), ms); });
+  try { return await Promise.race([promise.then(() => true), expired]); } finally { clearTimeout(timer); }
+}
+
+function killProcessTree(pid, spawnProcess) {
+  return new Promise((resolve) => {
+    try {
+      const killer = spawnProcess("taskkill", ["/PID", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
+      killer.on("error", () => resolve(false));
+      killer.on("close", (code) => resolve(code === 0));
+    } catch { resolve(false); }
+  });
+}
+
+// Resolves with the authenticated pipe connection: the first line a client
+// sends must be the token. Other clients are dropped.
+function acceptAuthenticated(server, token) {
+  return new Promise((resolve) => {
+    server.on("connection", (socket) => {
+      socket.on("error", () => {});
+      let received = "";
+      const onData = (chunk) => {
+        received += chunk.toString("utf8");
+        const newline = received.indexOf("\n");
+        if (newline < 0) {
+          if (received.length > 256) socket.destroy();
+          return;
+        }
+        socket.off("data", onData);
+        if (received.slice(0, newline).trim() === token) resolve(socket);
+        else socket.destroy();
+      };
+      socket.on("data", onData);
+    });
+  });
+}
+
+function listen(server, path) {
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(path, () => { server.off("error", reject); resolve(); });
+  });
+}
+
+const SESSION_LOST_NOTE = "Session state (variables, functions, imported modules, PSSessions, location) was lost; the next run_shell call starts a new session in the workspace.";
+
+export class PowerShellSession {
+  #options;
+  #host = null;
+  #queue = Promise.resolve();
+  #disposed = false;
+  #starts = 0;
+  #commands = 0;
+  #cwd;
+
+  constructor(options = {}) {
+    this.#options = {
+      cwd: process.cwd(),
+      spawn,
+      stopGraceMs: SESSION_STOP_GRACE_MS,
+      startupTimeoutMs: SESSION_STARTUP_TIMEOUT_MS,
+      ...options,
+    };
+    this.#cwd = this.#options.cwd;
+  }
+
+  // PID of the running host process, or null.
+  get pid() { return this.#host?.alive ? this.#host.child.pid : null; }
+
+  run(args = {}, context = {}) { return this.#enqueue(() => this.#run(args, context.signal)); }
+
+  status() { return this.#enqueue(() => this.#status()); }
+
+  // Ends the current session after any running command; the next run starts fresh.
+  reset() { return this.#enqueue(() => this.#shutdown("reset")); }
+
+  // Ends the session now, interrupting a running command.
+  async dispose() {
+    this.#disposed = true;
+    await this.#shutdown("dispose");
+  }
+
+  #enqueue(task) {
+    const run = this.#queue.then(task, task);
+    this.#queue = run.catch(() => {});
+    return run;
+  }
+
+  async #start() {
+    const spawnProcess = this.#options.spawn;
+    const token = randomBytes(16).toString("hex");
+    const pipePath = `\\\\.\\pipe\\edith-ps-${process.pid}-${randomBytes(8).toString("hex")}`;
+    const server = createServer();
+    let child = null;
+    try {
+      await listen(server, pipePath);
+      const connection = acceptAuthenticated(server, token);
+      const config = { pipe: pipePath.slice("\\\\.\\pipe\\".length), token, cwd: this.#options.cwd };
+      child = spawnProcess(POWERSHELL_EXECUTABLE,
+        ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", HOST_LOADER], {
+          cwd: this.#options.cwd,
+          windowsHide: true,
+          stdio: ["ignore", "pipe", "pipe"],
+          env: {
+            ...process.env,
+            EDITH_PS_BOOT: Buffer.from(SESSION_HOST_SCRIPT, "utf8").toString("base64"),
+            EDITH_PS_CONFIG: Buffer.from(JSON.stringify(config), "utf8").toString("base64"),
+          },
+        });
+      const host = {
+        child, socket: null, alive: true, startedAt: Date.now(), onExit: null,
+        stdout: createMarkerReader(child.stdout), stderr: createMarkerReader(child.stderr),
+      };
+      host.exited = new Promise((resolve) => {
+        const ended = () => {
+          if (!host.alive) return;
+          host.alive = false;
+          resolve();
+          host.onExit?.();
+        };
+        child.once("exit", ended);
+        child.once("error", ended);
+      });
+      let startupError = "";
+      host.stderr.expect({ id: token, onText: (text) => { startupError = (startupError + text).slice(-STARTUP_STDERR_CHARS); }, onMarker: () => {} });
+      const ready = new Promise((resolve) => {
+        host.stdout.expect({ id: token, onText: () => {}, onMarker: (payload) => resolve(decodePayload(payload)) });
+      });
+      let outcome = "timeout";
+      await settlesWithin(Promise.race([
+        Promise.all([connection, ready]).then((value) => { outcome = value; }),
+        host.exited.then(() => { outcome = "exited"; }),
+      ]), this.#options.startupTimeoutMs);
+      if (!Array.isArray(outcome)) {
+        const detail = startupError.trim() ? `: ${startupError.trim()}` : "";
+        throw new Error(outcome === "timeout"
+          ? `The PowerShell session did not start within ${this.#options.startupTimeoutMs}ms${detail}`
+          : `The PowerShell session process exited during startup${detail}`);
+      }
+      host.socket = outcome[0];
+      host.socket.on("error", () => {});
+      host.info = outcome[1] ?? {};
+      // Never keep EDITH alive just for an idle session; the pipe closing
+      // when EDITH exits makes the host exit too.
+      for (const handle of [child, child.stdout, child.stderr, host.socket]) handle?.unref?.();
+      this.#cwd = host.info.cwd || this.#options.cwd;
+      recordDiagnostic("shell_session_started", { duration_ms: Date.now() - host.startedAt });
+      return host;
+    } catch (err) {
+      if (child?.pid) await killProcessTree(child.pid, spawnProcess);
+      recordDiagnostic("shell_session_start_failed", { error: err });
+      throw err;
+    } finally {
+      server.close();
+    }
+  }
+
+  #send(host, message) {
+    if (!host.alive || !host.socket || host.socket.destroyed) return false;
+    try { host.socket.write(encodeMessage(message)); return true; } catch { return false; }
+  }
+
+  // Kills the host process tree and waits (bounded) for it to exit.
+  async #kill(host, reason) {
+    if (this.#host === host) this.#host = null;
+    if (!host.alive) return;
+    await killProcessTree(host.child.pid, this.#options.spawn);
+    const exited = await settlesWithin(host.exited, EXIT_WAIT_MS);
+    if (!exited) try { host.child.kill("SIGKILL"); } catch { /* already gone */ }
+    recordDiagnostic("shell_session_killed", { kind: reason, duration_ms: Date.now() - host.startedAt });
+  }
+
+  async #shutdown(reason) {
+    const host = this.#host;
+    this.#host = null;
+    this.#cwd = this.#options.cwd;
+    if (!host) return { ended: false };
+    if (host.alive) {
+      // Closing the pipe makes the host stop the running command's
+      // processes and exit; kill the tree if it does not.
+      try { host.socket?.destroy(); } catch { /* already closed */ }
+      if (!await settlesWithin(host.exited, EXIT_WAIT_MS)) await this.#kill(host, reason);
+    }
+    recordDiagnostic("shell_session_closed", { kind: reason, duration_ms: Date.now() - host.startedAt });
+    return { ended: true, pid: host.child.pid };
+  }
+
+  async #ensureHost() {
+    if (this.#host?.alive) return this.#host;
+    this.#host = null;
+    this.#host = await this.#start();
+    this.#starts++;
+    return this.#host;
+  }
+
+  async #run(args, signal) {
+    if (this.#disposed) return { command: args.command, error: "The PowerShell session was closed; the command was not run." };
+    if (signal?.aborted) return { command: args.command, error: "Cancelled before execution; the command was not run." };
+    let command, timeoutMs, cwd;
+    try {
+      command = validateShellCommand(args.command);
+      timeoutMs = normalizeShellTimeout(args.timeout_ms);
+      cwd = args.cwd === undefined || args.cwd === null || args.cwd === "" ? null : resolveShellCwd(args.cwd);
+    } catch (err) {
+      return { command: args.command, error: err.message };
+    }
+    let host;
+    try {
+      host = await this.#ensureHost();
+    } catch (err) {
+      // Never leave the model without a shell: run this call one-off.
+      const result = await runShellTool(args, { signal });
+      result.session = "one-off";
+      result.note = [result.note, `The persistent PowerShell session could not start (${err.message}); this command ran in a one-off process, so state does not persist.`].filter(Boolean).join(" ");
+      return result;
+    }
+    if (this.#disposed) return { command, error: "The PowerShell session was closed; the command was not run." };
+    if (signal?.aborted) return { command, error: "Cancelled before execution; the command was not run." };
+    this.#commands++;
+    return this.#execute(host, command, timeoutMs, cwd, signal);
+  }
+
+  #execute(host, command, timeoutMs, cwd, signal) {
+    return new Promise((resolve) => {
+      const id = randomBytes(12).toString("hex");
+      const capture = createShellCapture();
+      const startedAt = Date.now();
+      let reply = null;
+      let stdoutDone = false;
+      let stderrDone = false;
+      let stopReason = null;
+      let settled = false;
+      let timer = null;
+      let graceTimer = null;
+      let stderrTimer = null;
+
+      const finish = (lost = false) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        clearTimeout(graceTimer);
+        clearTimeout(stderrTimer);
+        signal?.removeEventListener("abort", onAbort);
+        host.onExit = null;
+        host.stdout.release();
+        host.stderr.release();
+        if (reply?.cwd) this.#cwd = reply.cwd;
+        const result = {
+          command,
+          shell: `${shellLabel("win32")}, persistent session`,
+          session: "persistent",
+          cwd: reply?.cwd ?? this.#cwd,
+          exit_code: !lost && !stopReason && typeof reply?.exit_code === "number" ? reply.exit_code : null,
+          stdout: "",
+          stderr: "",
+          duration_ms: Date.now() - startedAt,
+        };
+        capture.applyTo(result, { header: fullOutputHeader(result) });
+        const notes = [];
+        if (stopReason === "cancelled") {
+          result.cancelled = true;
+          result.error = lost
+            ? "Command was cancelled; it did not stop in time, so the session process tree was terminated. Any partial output above is incomplete."
+            : "Command was cancelled; the pipeline was stopped and processes it started were terminated. Session state was kept. Any partial output above is incomplete.";
+        } else if (stopReason === "timed_out") {
+          result.timed_out = true;
+          result.error = lost
+            ? `Command exceeded the ${timeoutMs}ms timeout and did not stop in time, so the session process tree was terminated. Increase timeout_ms or run a faster command.`
+            : `Command exceeded the ${timeoutMs}ms timeout; the pipeline was stopped and processes it started were terminated. Session state was kept. Increase timeout_ms or run a faster command.`;
+        } else if (lost) {
+          result.error = "The PowerShell session process ended during this command; its outcome is unknown.";
+        } else if (!reply) {
+          result.error = "The PowerShell session did not report a result for this command.";
+        } else if (reply.error) {
+          result.error = String(reply.error);
+        }
+        if (lost) {
+          result.session_reset = true;
+          notes.push(SESSION_LOST_NOTE);
+        }
+        if (notes.length) result.note = [result.note, ...notes].filter(Boolean).join(" ");
+        resolve(result);
+      };
+
+      const abandon = () => this.#kill(host, stopReason ?? "lost").then(() => finish(true));
+      const requestStop = (reason) => {
+        if (stopReason || settled) return;
+        stopReason = reason;
+        clearTimeout(timer);
+        if (!this.#send(host, { op: "stop", id })) { abandon(); return; }
+        graceTimer = setTimeout(abandon, this.#options.stopGraceMs);
+      };
+      const onAbort = () => requestStop("cancelled");
+      const checkDone = () => {
+        if (!stdoutDone) return;
+        if (stderrDone) { finish(false); return; }
+        stderrTimer ??= setTimeout(() => finish(false), STDERR_MARKER_WAIT_MS);
+      };
+
+      host.stdout.expect({
+        id,
+        onText: (text) => capture.append("stdout", text),
+        onMarker: (payload) => { reply = decodePayload(payload); stdoutDone = true; checkDone(); },
+      });
+      host.stderr.expect({
+        id,
+        onText: (text) => capture.append("stderr", text),
+        onMarker: () => { stderrDone = true; checkDone(); },
+      });
+      host.onExit = () => { if (this.#host === host) this.#host = null; finish(!stdoutDone); };
+      signal?.addEventListener("abort", onAbort, { once: true });
+      timer = setTimeout(() => requestStop("timed_out"), timeoutMs);
+      if (!this.#send(host, { op: "run", id, script: buildSessionScript(command, cwd) })) {
+        this.#kill(host, "lost").then(() => finish(true));
+      }
+    });
+  }
+
+  // Asks the idle host for its state.
+  #query(host) {
+    return new Promise((resolve) => {
+      const id = randomBytes(12).toString("hex");
+      let reply = null;
+      const done = () => { clearTimeout(timer); host.onExit = null; host.stdout.release(); host.stderr.release(); resolve(reply); };
+      const timer = setTimeout(done, STATUS_TIMEOUT_MS);
+      host.stderr.expect({ id, onText: () => {}, onMarker: () => {} });
+      host.stdout.expect({ id, onText: () => {}, onMarker: (payload) => { reply = decodePayload(payload); done(); } });
+      host.onExit = done;
+      if (!this.#send(host, { op: "status", id })) done();
+    });
+  }
+
+  async #status() {
+    const base = { persistent: true, commands_run: this.#commands, sessions_started: this.#starts };
+    const host = this.#host;
+    if (this.#disposed) return { ...base, running: false, note: "The session was closed." };
+    if (!host?.alive) {
+      return { ...base, running: false, cwd: this.#cwd, note: "No session process is running; the next run_shell call starts one in the workspace." };
+    }
+    const reply = await this.#query(host);
+    if (!reply) return { ...base, running: host.alive, pid: host.child.pid, error: "The session did not answer the status request." };
+    return {
+      ...base,
+      running: true,
+      pid: host.child.pid,
+      ps_version: reply.ps_version ?? host.info.ps_version,
+      cwd: reply.cwd ?? this.#cwd,
+      modules: Array.isArray(reply.modules) ? reply.modules : [],
+      ps_sessions: Array.isArray(reply.ps_sessions) ? reply.ps_sessions : [],
+      started_at: new Date(host.startedAt).toISOString(),
+      age_ms: Date.now() - host.startedAt,
+    };
+  }
+}

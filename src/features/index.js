@@ -9,13 +9,17 @@
 //   guidance:    one line for the model's WORKFLOW FOCUS list, optional
 //   createState({ agentId }):  per-chat (per-agent) state, optional
 //   disposeState(state):       cleanup when that agent quits, optional (may be async)
+//   resetState(state):         cleanup on /new (conversation reset), optional (may be async)
 //
 // Feature modules must not import tool-definitions.js or tools.js (cycle).
+// A feature handler with a built-in tool's name (shell-session's run_shell)
+// replaces the built-in handler for that agent; the definition stays built-in.
+import shellSession from "./shell-session.js";
 import scriptCheck from "./script-check.js";
 import health from "./health.js";
 import eventLog from "./event-log.js";
 
-const FEATURES = [scriptCheck, health, eventLog];
+const FEATURES = [shellSession, scriptCheck, health, eventLog];
 
 export function featureList() { return FEATURES; }
 
@@ -32,6 +36,11 @@ export function createFeatureStates(agentId) {
 export async function disposeFeatureStates(states = {}) {
   await Promise.allSettled(FEATURES.map((feature) =>
     Promise.resolve().then(() => feature.disposeState?.(states[feature.name]))));
+}
+
+export async function resetFeatureStates(states = {}) {
+  await Promise.allSettled(FEATURES.map((feature) =>
+    Promise.resolve().then(() => feature.resetState?.(states[feature.name]))));
 }
 
 // Handlers bound to one agent's feature state.

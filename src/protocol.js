@@ -130,8 +130,12 @@ export function buildRuntimeContext(
     `EDITH exposes ${SHELL_DESCRIPTION} through run_shell. This is a real shell with the ` +
     "user's own privileges, not a sandbox. Write syntax for that shell. Use it to run programs, builds, tests, " +
     "package managers, and system queries when the task depends on the actual result. " +
-    "Each call is a new process, so directory changes and variables do not persist; chain " +
-    "related steps in one command or re-state the location. " +
+    (process.platform === "win32"
+      ? "Calls in this chat share one persistent PowerShell session, so variables, functions, " +
+        "imported modules, PSSessions and the current location persist between calls; a result " +
+        "with session_reset means that state was lost. Use fresh: true for an isolated one-off process. "
+      : "Each call is a new process, so directory changes and variables do not persist; chain " +
+        "related steps in one command or re-state the location. ") +
     (confirmation ? "Shell execution requires host approval. " : "Run commands autonomously to accomplish the user's intent without asking for unnecessary permission. ") +
     "Commands EDITH flags as risky (recursive or out-of-workspace deletes, system settings, " +
     "killing processes, elevation, download-and-run or encoded code, credential access, git " +

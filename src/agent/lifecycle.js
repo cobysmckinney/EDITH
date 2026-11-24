@@ -5,7 +5,7 @@ import { makeSessionId, pruneRecoverySessions } from "../sessions.js";
 import { CONFIG_PATH, AGENTS_PATH, SKILLS_DIR, TOOLS_DIR } from "../constants.js";
 import { loadConfig, readSavedConfig, normalizeToolMode, readTunables } from "../config.js";
 import { interactiveSetup } from "./setup.js";
-import { disposeFeatureStates } from "../features/index.js";
+import { disposeFeatureStates, resetFeatureStates } from "../features/index.js";
 
 export function installLifecycle(ctx) {
   const { ui, runtimeSessions, usage, publishUsage, computerSession } = ctx;
@@ -42,7 +42,8 @@ export function installLifecycle(ctx) {
     ui.setMeta({ guidanceEnabled: ctx.guidanceEnabled, toolMode: ctx.toolMode });
     ui.setState("Ready");
     ui.focusInput();
-    await computerSession.reset();
+    // A new conversation starts from a clean shell session too.
+    await Promise.all([computerSession.reset(), resetFeatureStates(ctx.featureStates)]);
   }
 
   function cancel(quitWhenIdle = false, source = "/stop") {
