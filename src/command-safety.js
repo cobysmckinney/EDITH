@@ -29,7 +29,8 @@
 //   drive roots, profile or system folders, are.
 // - Paths held in variables ($p, %X%) cannot be resolved and are not treated
 //   as outside the workspace; a script file run by name (-File x.ps1, ./x.sh)
-//   is not inspected.
+//   is not inspected here (on Windows, script-check.js parses .ps1 files a
+//   command runs and feeds them to classifyParsedCommands below).
 // - Heavier obfuscation (string building and invocation through variables)
 //   is caught by the "dynamic code" rules (iex on a non-literal,
 //   [scriptblock]::Create, & (gcm ...)), not by evaluating it.
@@ -726,6 +727,83 @@ export function classifyCommand(command, { shell = defaultShell(), cwd, workspac
     findings.push({ category, label, reason });
   };
   classifyInto(text, { shell, cwd: cwd || root, workspace: root }, 0, add);
+  return { risky: findings.length > 0, findings };
+}
+
+// ---------------------------------------------------------------------------
+// Parsed (AST) input from script-check.js parsePowerShell. The same rule
+// tables run over each CommandAst with its alias resolved (ri -> Remove-Item)
+// and splatted hashtables expanded (@p with $p = @{ Recurse = $true }), so the
+// findings use the same categories and labels as classifyCommand. Callers
+// union the two; this never replaces the text scanner.
+
+const DYNAMIC_REASONS = {
+  "invoke-expression": "Invoke-Expression runs text that is not visible in the command",
+  "call-operator": "runs a command whose name is computed at run time",
+  "scriptblock-create": "builds and runs code at run time",
+  "invoke-command-string": "builds and runs code at run time",
+};
+
+const isFalse = (value) => /^\$false$|^0$/i.test(String(value ?? "").trim());
+const isTrue = (value) => /^\$true$/i.test(String(value ?? "").trim());
+
+// A non-constant argument keeps its text ($env:windir\x is still a system
+// path); a parenthesized or subexpression value becomes the scanner's "(...)".
+function argumentToken(element) {
+  const value = String(element.value ?? "");
+  if (!element.constant && /^\$?\(/.test(value)) return { value: "(...)", quoted: false };
+  if (!element.constant && element.quoted) return { value: value.replace(/^"([\s\S]*)"$/, "$1"), quoted: true };
+  return { value, quoted: Boolean(element.quoted) };
+}
+
+function parsedCommandTokens(command) {
+  if (typeof command?.resolved !== "string" || !command.resolved) return null;
+  const tokens = [{ value: command.resolved, quoted: false }];
+  for (const element of command.elements ?? []) {
+    if (element.kind === "parameter") {
+      if (element.value === undefined) tokens.push({ value: `-${element.name}`, quoted: false });
+      else if (!isFalse(element.value)) tokens.push({ value: isTrue(element.value) ? `-${element.name}` : `-${element.name}:${element.value}`, quoted: false });
+    } else if (element.kind === "splat") {
+      for (const entry of element.entries ?? []) {
+        if (isFalse(entry.value)) continue;
+        tokens.push({ value: `-${entry.name}`, quoted: false });
+        if (!isTrue(entry.value)) tokens.push({ value: String(entry.value ?? ""), quoted: true });
+      }
+    } else {
+      tokens.push(argumentToken(element));
+    }
+  }
+  return tokens;
+}
+
+export function classifyParsedCommands(parsed, { cwd, workspace } = {}) {
+  const findings = [];
+  if (!parsed || typeof parsed !== "object") return { risky: false, findings };
+  const root = workspace || process.cwd();
+  const ctx = { shell: "powershell", cwd: cwd || root, workspace: root };
+  const seen = new Set();
+  const add = (category, label, reason) => {
+    const key = `${category}\0${label}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    findings.push({ category, label, reason });
+  };
+  for (const command of parsed.commands ?? []) {
+    const tokens = parsedCommandTokens(command);
+    if (tokens) classifySegment(tokens, { ...ctx, redirects: [] }, 0, add);
+  }
+  for (const item of parsed.dynamic ?? []) {
+    // Same tradeoff as the scanner: "& $exe" and iex 'literal' are not flagged.
+    if (item.kind === "call-operator" && item.variable) continue;
+    if (item.kind === "invoke-expression" && item.constant) continue;
+    if (DYNAMIC_REASONS[item.kind]) add("remote_code", "Runs dynamically built code", DYNAMIC_REASONS[item.kind]);
+  }
+  // .NET usage ([System.Windows.Forms.SendKeys]::SendWait...) against the
+  // API-name text rules, one type reference at a time.
+  for (const type of parsed.types ?? []) {
+    const text = `[${type.name}]${type.member ? `::${type.member}(` : ""}`.toLowerCase();
+    for (const rule of TEXT_RULES) if (rule.pattern.test(text)) add(rule.category, rule.label, rule.reason);
+  }
   return { risky: findings.length > 0, findings };
 }
 

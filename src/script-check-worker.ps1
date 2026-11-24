@@ -1,0 +1,323 @@
+# EDITH PowerShell parse worker (Windows PowerShell 5.1).
+# Started by src/script-check.js. Reads one JSON request per line on stdin and
+# writes one framed JSON reply per line on stdout. It only PARSES scripts with
+# [System.Management.Automation.Language.Parser]::ParseInput; it never runs,
+# dot-sources or imports them. Get-Command / Get-Module -ListAvailable are
+# used only to describe names (and are cached).
+#
+# Request:  {"id":1,"textB64":"<utf-8 base64>","resolveTypes":false,"analyzer":false}
+# Reply:    "\u0001EDITH " + {"id":1,"ok":true,"result":{...}} | {"id":1,"ok":false,"error":"..."}
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$WarningPreference = 'SilentlyContinue'
+$VerbosePreference = 'SilentlyContinue'
+$InformationPreference = 'SilentlyContinue'
+
+$utf8 = New-Object System.Text.UTF8Encoding($false)
+$reader = New-Object System.IO.StreamReader([Console]::OpenStandardInput(), $utf8)
+$writer = New-Object System.IO.StreamWriter([Console]::OpenStandardOutput(), $utf8)
+$writer.AutoFlush = $true
+$frame = [string][char]1 + 'EDITH '
+
+$MaxCommands = 2000
+$MaxItems = 500
+
+# Static alias table captured once (built-in aliases only: no profile runs).
+$aliasTable = @{}
+foreach ($alias in (Get-Alias)) { $aliasTable[$alias.Name.ToLowerInvariant()] = $alias.Definition }
+$kindCache = @{}
+$moduleCache = @{}
+$analyzerAvailable = $null
+
+function Get-CommandKind([string]$name) {
+  $key = $name.ToLowerInvariant()
+  if ($kindCache.ContainsKey($key)) { return $kindCache[$key] }
+  $kind = 'unknown'
+  if ($name -match '[*?\[\]]') { $kind = 'unknown' }
+  elseif ($name -match '[\\/]' -or $name -match '\.(ps1|psm1)$') { if ($name -match '\.ps1$') { $kind = 'script' } else { $kind = 'application' } }
+  else {
+    $info = Get-Command -Name $name -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($info) {
+      switch ([string]$info.CommandType) {
+        'Cmdlet' { $kind = 'cmdlet' }
+        'Function' { $kind = 'function' }
+        'Filter' { $kind = 'function' }
+        'Application' { $kind = 'application' }
+        'ExternalScript' { $kind = 'script' }
+        'Alias' { $kind = 'cmdlet' }
+        default { $kind = ([string]$info.CommandType).ToLowerInvariant() }
+      }
+    }
+  }
+  $kindCache[$key] = $kind
+  return $kind
+}
+
+function Test-ModuleAvailable([string]$name) {
+  $key = $name.ToLowerInvariant()
+  if ($moduleCache.ContainsKey($key)) { return $moduleCache[$key] }
+  $found = $false
+  if ($name -match '[\\/]' -or $name -match '\.(psm1|psd1|dll)$') { $found = $null }
+  else { $found = [bool](Get-Module -ListAvailable -Name $name -ErrorAction SilentlyContinue | Select-Object -First 1) }
+  $moduleCache[$key] = $found
+  return $found
+}
+
+function Get-ShortText([string]$text, [int]$limit = 200) {
+  if ($null -eq $text) { return '' }
+  $one = ($text -replace '\s+', ' ').Trim()
+  if ($one.Length -gt $limit) { return $one.Substring(0, $limit - 3) + '...' }
+  return $one
+}
+
+function Test-Ps7Error($parseError) {
+  $text = [string]$parseError.Extent.Text
+  if ($parseError.ErrorId -eq 'InvalidEndOfLine' -and ($text -eq '&&' -or $text -eq '||')) { return $true }
+  if ($parseError.ErrorId -eq 'UnexpectedToken' -and ($text -eq '??' -or $text -eq '??=' -or $text -eq '?' -or $text.StartsWith('?.') -or $text.StartsWith('?['))) { return $true }
+  return $false
+}
+
+# Static value of an argument, when it is a constant.
+function Get-ElementInfo($element) {
+  if ($element -is [System.Management.Automation.Language.CommandParameterAst]) {
+    $info = @{ kind = 'parameter'; name = $element.ParameterName }
+    if ($element.Argument) {
+      $info.value = Get-ShortText $element.Argument.Extent.Text 500
+      $info.constant = ($element.Argument -is [System.Management.Automation.Language.ConstantExpressionAst])
+      if ($element.Argument -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $info.value = $element.Argument.Value }
+    }
+    return $info
+  }
+  if ($element -is [System.Management.Automation.Language.VariableExpressionAst] -and $element.Splatted) {
+    return @{ kind = 'splat'; variable = $element.VariablePath.UserPath }
+  }
+  if ($element -is [System.Management.Automation.Language.StringConstantExpressionAst]) {
+    return @{ kind = 'argument'; value = $element.Value; constant = $true; quoted = ([string]$element.StringConstantType -ne 'BareWord') }
+  }
+  if ($element -is [System.Management.Automation.Language.ConstantExpressionAst]) {
+    return @{ kind = 'argument'; value = [string]$element.Value; constant = $true; quoted = $false }
+  }
+  $quoted = $element -is [System.Management.Automation.Language.ExpandableStringExpressionAst]
+  return @{ kind = 'argument'; value = Get-ShortText $element.Extent.Text 500; constant = $false; quoted = $quoted }
+}
+
+# Hashtable literals assigned to variables: $p = @{ Path = 'x'; Recurse = $true }
+function Get-SplatTables($ast) {
+  $tables = @{}
+  $assignments = $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] }, $true)
+  foreach ($assignment in $assignments) {
+    if (-not ($assignment.Left -is [System.Management.Automation.Language.VariableExpressionAst])) { continue }
+    $hash = $assignment.Right.Find({ param($node) $node -is [System.Management.Automation.Language.HashtableAst] }, $true)
+    if (-not $hash) { continue }
+    $pairs = @()
+    foreach ($pair in $hash.KeyValuePairs) {
+      $keyAst = $pair.Item1
+      $key = if ($keyAst -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $keyAst.Value } else { $keyAst.Extent.Text }
+      $valueText = Get-ShortText $pair.Item2.Extent.Text 500
+      $valueAst = $pair.Item2.Find({ param($node) $node -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true)
+      $value = if ($valueAst -and $valueAst.Extent.Text.Length -ge $valueText.Length - 2) { $valueAst.Value } else { $valueText }
+      $pairs += , @{ name = $key; value = $value }
+    }
+    $tables[$assignment.Left.VariablePath.UserPath.ToLowerInvariant()] = $pairs
+  }
+  return $tables
+}
+
+function Get-Depth($node) {
+  $depth = 0
+  $parent = $node.Parent
+  while ($parent) {
+    if ($parent -is [System.Management.Automation.Language.ScriptBlockAst]) { $depth++ }
+    $parent = $parent.Parent
+  }
+  return $depth
+}
+
+function Invoke-Parse($request) {
+  $bytes = [Convert]::FromBase64String([string]$request.textB64)
+  $text = $utf8.GetString($bytes)
+  $tokens = $null
+  $errors = $null
+  $ast = [System.Management.Automation.Language.Parser]::ParseInput($text, [ref]$tokens, [ref]$errors)
+
+  $errorList = @()
+  foreach ($parseError in $errors) {
+    $errorList += , @{
+      message = $parseError.Message; id = $parseError.ErrorId
+      line = $parseError.Extent.StartLineNumber; column = $parseError.Extent.StartColumnNumber
+      text = Get-ShortText $parseError.Extent.Text 120; ps7 = (Test-Ps7Error $parseError)
+    }
+  }
+
+  $functions = @()
+  foreach ($fn in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) { $functions += , $fn.Name }
+  $definedFunctions = @{}
+  foreach ($name in $functions) { $definedFunctions[$name.ToLowerInvariant()] = $true }
+  $splats = Get-SplatTables $ast
+
+  $commands = New-Object System.Collections.Generic.List[object]
+  $scripts = @()
+  $modules = @()
+  $dynamic = @()
+  $commandAsts = @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] }, $true))
+  $truncated = $commandAsts.Count -gt $MaxCommands
+  foreach ($command in ($commandAsts | Select-Object -First $MaxCommands)) {
+    $operator = switch ([string]$command.InvocationOperator) { 'Ampersand' { '&' } 'Dot' { '.' } default { '' } }
+    $written = $command.GetCommandName()
+    $first = $command.CommandElements[0]
+    $elements = @()
+    foreach ($element in ($command.CommandElements | Select-Object -Skip 1)) {
+      $info = Get-ElementInfo $element
+      if ($info.kind -eq 'splat' -and $splats.ContainsKey($info.variable.ToLowerInvariant())) { $info.entries = $splats[$info.variable.ToLowerInvariant()] }
+      $elements += , $info
+    }
+    $entry = @{ line = $command.Extent.StartLineNumber; invocation = $operator; elements = $elements; depth = (Get-Depth $command) }
+    if ($null -eq $written) {
+      $entry.name = Get-ShortText $first.Extent.Text 120
+      $entry.resolved = $null
+      $entry.kind = 'dynamic'
+      $isBlock = $first -is [System.Management.Automation.Language.ScriptBlockExpressionAst]
+      $isVariable = $first -is [System.Management.Automation.Language.VariableExpressionAst]
+      if (-not $isBlock) { $dynamic += , @{ kind = 'call-operator'; line = $entry.line; text = $entry.name; variable = $isVariable } }
+    } else {
+      $entry.name = $written
+      $resolved = $written
+      $key = $written.ToLowerInvariant()
+      $entry.alias = $false
+      if ($aliasTable.ContainsKey($key) -and -not $definedFunctions.ContainsKey($key)) { $resolved = $aliasTable[$key]; $entry.alias = $true }
+      $entry.resolved = $resolved
+      if ($definedFunctions.ContainsKey($resolved.ToLowerInvariant())) { $entry.kind = 'script-function' }
+      elseif ($request.resolveTypes) { $entry.kind = Get-CommandKind $resolved }
+      else { $entry.kind = $null }
+      $lower = $resolved.ToLowerInvariant()
+      if ($lower -eq 'invoke-expression') {
+        $arg = $command.CommandElements | Select-Object -Skip 1 | Where-Object { -not ($_ -is [System.Management.Automation.Language.CommandParameterAst]) } | Select-Object -First 1
+        $constant = $arg -is [System.Management.Automation.Language.StringConstantExpressionAst]
+        $dynamic += , @{ kind = 'invoke-expression'; line = $entry.line; text = (Get-ShortText $command.Extent.Text 120); constant = $constant }
+      }
+      if ($lower -eq 'import-module' -or $lower -eq 'using-module') {
+        $nameArg = $null
+        for ($i = 1; $i -lt $command.CommandElements.Count; $i++) {
+          $element = $command.CommandElements[$i]
+          if ($element -is [System.Management.Automation.Language.CommandParameterAst]) {
+            if ('name'.StartsWith($element.ParameterName.ToLowerInvariant()) -and $element.ParameterName.Length -ge 1) {
+              if ($element.Argument) { $nameArg = $element.Argument } elseif ($i + 1 -lt $command.CommandElements.Count) { $nameArg = $command.CommandElements[$i + 1] }
+              break
+            }
+            continue
+          }
+          if (-not $nameArg) { $nameArg = $element; break }
+        }
+        if ($nameArg) {
+          $moduleName = if ($nameArg -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $nameArg.Value } else { Get-ShortText $nameArg.Extent.Text 200 }
+          $modules += , @{ name = $moduleName; source = 'import-module'; line = $entry.line; constant = ($nameArg -is [System.Management.Automation.Language.StringConstantExpressionAst]) }
+        }
+      }
+      if ($resolved -match '\.ps1$') { $scripts += , @{ path = $resolved; dotSourced = ($operator -eq '.'); via = 'invoke'; line = $entry.line } }
+      if ($lower -eq 'powershell' -or $lower -eq 'powershell.exe' -or $lower -eq 'pwsh' -or $lower -eq 'pwsh.exe') {
+        for ($i = 1; $i -lt $command.CommandElements.Count; $i++) {
+          $element = $command.CommandElements[$i]
+          if ($element -is [System.Management.Automation.Language.CommandParameterAst] -and $element.ParameterName.Length -ge 1 -and 'file'.StartsWith($element.ParameterName.ToLowerInvariant())) {
+            $target = if ($element.Argument) { $element.Argument } elseif ($i + 1 -lt $command.CommandElements.Count) { $command.CommandElements[$i + 1] } else { $null }
+            if ($target -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $scripts += , @{ path = $target.Value; dotSourced = $false; via = '-File'; line = $entry.line } }
+            break
+          }
+        }
+      }
+    }
+    $commands.Add($entry)
+  }
+
+  # [Type]::Member(...) calls, type literals and casts.
+  $types = @()
+  $seenTypes = @{}
+  foreach ($node in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.TypeExpressionAst] -or $node -is [System.Management.Automation.Language.TypeConstraintAst] }, $true)) {
+    $typeName = $node.TypeName.FullName
+    $member = $null
+    $parent = $node.Parent
+    if ($node -is [System.Management.Automation.Language.TypeExpressionAst] -and $parent -is [System.Management.Automation.Language.MemberExpressionAst] -and $parent.Expression -eq $node) {
+      $member = if ($parent.Member -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $parent.Member.Value } else { Get-ShortText $parent.Member.Extent.Text 80 }
+      if ($typeName -match '^(System\.Management\.Automation\.)?scriptblock$' -and $member -eq 'Create') {
+        $dynamic += , @{ kind = 'scriptblock-create'; line = $node.Extent.StartLineNumber; text = (Get-ShortText $parent.Extent.Text 120) }
+      }
+    }
+    $typeKey = "$typeName::$member".ToLowerInvariant()
+    if ($seenTypes.ContainsKey($typeKey) -or $types.Count -ge $MaxItems) { continue }
+    $seenTypes[$typeKey] = $true
+    $types += , @{ name = $typeName; member = $member; line = $node.Extent.StartLineNumber }
+  }
+  foreach ($node in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.InvokeMemberExpressionAst] }, $true)) {
+    $memberName = if ($node.Member -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $node.Member.Value } else { '' }
+    $target = $node.Expression.Extent.Text
+    if (($memberName -eq 'InvokeScript' -or $memberName -eq 'NewScriptBlock') -and $target -match 'ExecutionContext') {
+      $dynamic += , @{ kind = 'invoke-command-string'; line = $node.Extent.StartLineNumber; text = (Get-ShortText $node.Extent.Text 120) }
+    }
+  }
+
+  $requirements = $ast.ScriptRequirements
+  $requires = @{ version = $null; runAsAdministrator = $false; modules = @(); editions = @() }
+  if ($requirements) {
+    if ($requirements.RequiredPSVersion) { $requires.version = $requirements.RequiredPSVersion.ToString() }
+    $requires.runAsAdministrator = [bool]$requirements.IsElevationRequired
+    foreach ($spec in $requirements.RequiredModules) {
+      $version = if ($spec.Version) { $spec.Version.ToString() } elseif ($spec.RequiredVersion) { $spec.RequiredVersion.ToString() } else { $null }
+      $requires.modules += , $spec.Name
+      $modules += , @{ name = $spec.Name; version = $version; source = 'requires'; constant = $true }
+    }
+    foreach ($edition in $requirements.RequiredPSEditions) { $requires.editions += , $edition }
+  }
+  foreach ($using in $ast.UsingStatements) {
+    if ([string]$using.UsingStatementKind -eq 'Module') {
+      $moduleName = if ($using.ModuleSpecification) { $using.ModuleSpecification.Extent.Text } else { $using.Name.Value }
+      $modules += , @{ name = $moduleName; source = 'using'; line = $using.Extent.StartLineNumber; constant = $true }
+    }
+  }
+  if ($request.resolveTypes) {
+    foreach ($module in $modules) { if ($module.constant) { $module.available = Test-ModuleAvailable ([string]$module.name) } }
+  }
+
+  $blocks = @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.ScriptBlockAst] }, $true))
+  $maxDepth = 0
+  foreach ($block in $blocks) { $depth = Get-Depth $block; if ($depth -gt $maxDepth) { $maxDepth = $depth } }
+
+  $result = @{
+    errors = $errorList; commands = $commands; functions = $functions; scripts = $scripts; modules = $modules
+    dynamic = $dynamic; types = $types; requires = $requires; truncated = $truncated
+    scriptBlocks = @{ count = $blocks.Count; maxDepth = $maxDepth }
+  }
+  if ($request.analyzer) { $result.analyzer = Invoke-Analyzer $text }
+  return $result
+}
+
+function Invoke-Analyzer([string]$text) {
+  if ($null -eq $script:analyzerAvailable) {
+    $script:analyzerAvailable = [bool](Get-Module -ListAvailable -Name PSScriptAnalyzer -ErrorAction SilentlyContinue | Select-Object -First 1)
+  }
+  if (-not $script:analyzerAvailable) { return @{ available = $false } }
+  $diagnostics = @()
+  try {
+    foreach ($record in (Invoke-ScriptAnalyzer -ScriptDefinition $text -ErrorAction SilentlyContinue | Select-Object -First $MaxItems)) {
+      $diagnostics += , @{ rule = $record.RuleName; severity = [string]$record.Severity; line = $record.Line; message = (Get-ShortText $record.Message 300) }
+    }
+  } catch { return @{ available = $true; error = (Get-ShortText $_.Exception.Message 300) } }
+  return @{ available = $true; diagnostics = $diagnostics }
+}
+
+function Write-Reply($reply) {
+  $writer.WriteLine($frame + (ConvertTo-Json -InputObject $reply -Depth 12 -Compress))
+}
+
+Write-Reply @{ id = 0; ok = $true; result = @{ ready = $true; version = $PSVersionTable.PSVersion.ToString() } }
+while ($true) {
+  $line = $reader.ReadLine()
+  if ($null -eq $line) { break }
+  if (-not $line.Trim()) { continue }
+  $id = $null
+  try {
+    $request = ConvertFrom-Json -InputObject $line
+    $id = $request.id
+    Write-Reply @{ id = $id; ok = $true; result = (Invoke-Parse $request) }
+  } catch {
+    Write-Reply @{ id = $id; ok = $false; error = (Get-ShortText $_.Exception.Message 300) }
+  }
+}

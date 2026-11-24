@@ -19,6 +19,7 @@ import { setCuaExcludedPids, resetCuaSession, shutdownCua } from '../computer/cu
 import { providersView, saveProvider, deleteProvider, activateProvider, findProvider } from '../providers.js';
 import { createChatManager, createChatListStore } from './chats.js';
 import { installPowerAwareness } from '../desktop-power.js';
+import { disposeScriptCheck } from '../script-check.js';
 
 const page = new URL('./dist/index.html', import.meta.url).href;
 let window, chats, closing = false;
@@ -395,6 +396,8 @@ app.whenReady().then(async () => {
       ? 'Screen locked: EDITH keeps working on non-screen steps; desktop actions wait until you unlock.'
       : 'Screen unlocked.') });
   app.on('before-quit', () => power.dispose());
+  // The shared PowerShell parse worker (check_script, run_shell syntax checks).
+  app.on('will-quit', () => disposeScriptCheck());
   installChatHandlers();
   installAttachmentHandlers();
   installSessionHandlers();

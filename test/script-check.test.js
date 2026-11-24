@@ -1,0 +1,353 @@
+// PowerShell script checking: the shared parse worker, the run_shell syntax
+// gate and AST findings, and the check_script tool. Parser tests need
+// Windows PowerShell 5.1 and skip elsewhere.
+import test, { after, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const fixture = mkdtempSync(join(tmpdir(), "edith-script-check-"));
+const originalCwd = process.cwd();
+const originalEnv = { ...process.env };
+const home = join(fixture, "home");
+const workspace = join(fixture, "workspace");
+mkdirSync(home); mkdirSync(workspace);
+process.env.HOME = home; process.env.USERPROFILE = home;
+process.env.EDITH_TEST_CUA = "1";
+process.chdir(workspace);
+for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
+const { CONFIG_PATH, CONFIG_DIR, APPROVALS_PATH } = await import("../src/constants.js");
+const { createAgent } = await import("../src/agent.js");
+const { finishReply } = await import("../src/api.js");
+const { decideApproval, preflightShell } = await import("../src/approvals.js");
+const { classifyCommand, classifyParsedCommands } = await import("../src/command-safety.js");
+const { diagnosticEvents } = await import("../src/diagnostics.js");
+const { TOOL_DEFINITIONS, isReadOnlyTool } = await import("../src/tool-definitions.js");
+const scriptCheck = await import("../src/script-check.js");
+const { parsePowerShell, checkScript, preflightShellCommand, configureScriptCheck, scriptCheckOptions, parseWorkerInfo, disposeScriptCheck } = scriptCheck;
+
+const WINDOWS = process.platform === "win32";
+const windowsOnly = { skip: !WINDOWS && "needs Windows PowerShell 5.1" };
+
+mkdirSync(CONFIG_DIR);
+const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n";
+const defaults = scriptCheckOptions();
+beforeEach(() => { writeFileSync(CONFIG_PATH, baseConfig); rmSync(APPROVALS_PATH, { force: true }); configureScriptCheck({ gateTimeoutMs: defaults.gateTimeoutMs, platform: defaults.platform }); });
+after(() => {
+  disposeScriptCheck();
+  process.chdir(originalCwd);
+  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
+  Object.assign(process.env, originalEnv);
+  rmSync(fixture, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+});
+
+const marker = join(workspace, "marker.txt");
+const categories = (findings) => findings.map((finding) => finding.category);
+const labels = (findings) => findings.map((finding) => finding.label);
+
+function mockUi() {
+  const events = [];
+  const ui = { events, viewMode: "splash" };
+  for (const name of ["setMeta", "setState", "focusInput", "activity", "follow", "append", "cancelModal", "notice", "close", "showSplash"]) ui[name] = (...args) => { events.push([name, ...args]); };
+  ui.message = (...args) => { events.push(["message", ...args]); return {}; };
+  ui.enterConversation = () => { ui.viewMode = "conversation"; };
+  ui.reset = () => { ui.viewMode = "splash"; };
+  ui.approvals = [];
+  ui.confirmTool = async (tool, options) => { ui.approvals.push({ tool, options }); return false; };
+  return ui;
+}
+function callsWith(name, args) {
+  return finishReply({ role: "assistant", content: null, tool_calls: [{ id: "id-0", type: "function", function: { name, arguments: JSON.stringify(args) } }] }, "tool_calls");
+}
+const final = () => finishReply({ role: "assistant", content: "done" }, "stop");
+function scripted(...replies) {
+  let count = 0;
+  return async () => replies[Math.min(count++, replies.length - 1)];
+}
+async function runTool(name, args, ui = mockUi()) {
+  rmSync(marker, { force: true });
+  const agent = createAgent(ui, { executeLlmCall: scripted(callsWith(name, args), final()), loadCustomTools: async () => [] });
+  await agent.start();
+  await agent.submit("do it");
+  const results = agent.conversation.filter((message) => message.role === "tool").map((message) => JSON.parse(message.content));
+  agent.quit();
+  return { ui, result: results[0] };
+}
+
+// --- Platform fallback -------------------------------------------------------
+
+test("off Windows (or with no powershell.exe) the parser reports itself unavailable", async () => {
+  configureScriptCheck({ platform: "linux" });
+  assert.deepEqual(Object.keys(await parsePowerShell("Get-Item x")), ["available", "reason"]);
+  assert.equal((await parsePowerShell("Get-Item x")).available, false);
+  assert.equal(await preflightShell({ name: "run_shell", args: { command: "Get-Item x" } }, { shell: "powershell" }), null);
+  const report = await checkScript({ text: "Stop-Process -Name chrome" });
+  assert.equal(report.available, false);
+  assert.ok(labels(report.risks).includes("Kills processes"), "the pattern rules still run");
+});
+
+test("a missing powershell.exe is reported as unavailable, not thrown", windowsOnly, async () => {
+  configureScriptCheck({ executable: join(fixture, "no-such-powershell.exe") });
+  try {
+    const parsed = await parsePowerShell("Get-Item x", { timeoutMs: 10_000 });
+    assert.equal(parsed.available, false);
+    assert.match(parsed.reason, /unavailable/);
+  } finally {
+    configureScriptCheck({ executable: defaults.executable });
+  }
+});
+
+test("bash commands are not sent to the PowerShell parser", async () => {
+  assert.equal(await preflightShell({ name: "run_shell", args: { command: "ls &&" } }, { shell: "bash" }), null);
+  assert.equal(await preflightShell({ name: "edit_file", args: { path: "x" } }, { shell: "powershell" }), null);
+});
+
+// --- Parser and worker -------------------------------------------------------
+
+test("parse latency: cold start and warm requests", windowsOnly, async (t) => {
+  disposeScriptCheck();
+  let started = Date.now();
+  const cold = await parsePowerShell("Get-ChildItem | Where-Object { $_.Length -gt 1kb }");
+  const coldMs = Date.now() - started;
+  assert.equal(cold.available, true);
+  const warm = [];
+  for (let i = 0; i < 10; i++) {
+    started = Date.now();
+    assert.equal((await parsePowerShell(`Get-Item item${i}; Remove-Item -Recurse x${i}`)).ok, true);
+    warm.push(Date.now() - started);
+  }
+  warm.sort((a, b) => a - b);
+  t.diagnostic(`parse latency: cold ${coldMs} ms, warm median ${warm[5]} ms, max ${warm[9]} ms`);
+  assert.ok(warm[5] < 2_000);
+});
+
+test("aliases resolve statically: ri -r is Remove-Item -Recurse", windowsOnly, async () => {
+  const parsed = await parsePowerShell("ri -r .\\build; gci | ? { $_.Name }");
+  assert.equal(parsed.ok, true);
+  const [remove] = parsed.commands;
+  assert.equal(remove.name, "ri");
+  assert.equal(remove.resolved, "Remove-Item");
+  assert.equal(remove.alias, true);
+  assert.deepEqual(remove.elements[0], { kind: "parameter", name: "r" });
+  assert.ok(parsed.commands.some((command) => command.name === "?" && command.resolved === "Where-Object"));
+  assert.ok(labels(classifyParsedCommands(parsed, { cwd: workspace, workspace }).findings).includes("Deletes files recursively"));
+});
+
+test("splatted parameters are expanded from the hashtable literal", windowsOnly, async () => {
+  const command = "$p = @{ Path = '.\\build'; Recurse = $true }; Remove-Item @p";
+  assert.equal(classifyCommand(command, { shell: "powershell", cwd: workspace, workspace }).risky, false, "the text scanner cannot see it");
+  const parsed = await parsePowerShell(command);
+  const splat = parsed.commands.find((item) => item.resolved === "Remove-Item").elements[0];
+  assert.equal(splat.kind, "splat");
+  assert.deepEqual(splat.entries.map((entry) => entry.name), ["Path", "Recurse"]);
+  assert.ok(labels(classifyParsedCommands(parsed, { cwd: workspace, workspace }).findings).includes("Deletes files recursively"));
+  const off = await parsePowerShell("$p = @{ Path = '.\\build'; Recurse = $false }; Remove-Item @p");
+  assert.equal(classifyParsedCommands(off, { cwd: workspace, workspace }).risky, false);
+});
+
+test("dynamic invocation is reported and flagged; & $exe is reported only", windowsOnly, async () => {
+  const parsed = await parsePowerShell("& (\"Remove\" + \"-Item\") x; iex $code; & $exe; iex 'Get-Date'; [scriptblock]::Create($s)");
+  const kinds = parsed.dynamic.map((item) => item.kind);
+  assert.deepEqual(kinds.sort(), ["call-operator", "call-operator", "invoke-expression", "invoke-expression", "scriptblock-create"].sort());
+  const findings = classifyParsedCommands(parsed, { cwd: workspace, workspace }).findings;
+  assert.ok(labels(findings).includes("Runs dynamically built code"));
+  const variableOnly = await parsePowerShell("& $exe --version");
+  assert.equal(classifyParsedCommands(variableOnly, { cwd: workspace, workspace }).risky, false);
+});
+
+test(".NET API use is matched against the same rule tables", windowsOnly, async () => {
+  const parsed = await parsePowerShell("Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('x')");
+  assert.ok(parsed.types.some((type) => type.name === "System.Windows.Forms.SendKeys" && type.member === "SendWait"));
+  assert.ok(categories(classifyParsedCommands(parsed, { cwd: workspace, workspace }).findings).includes("desktop_takeover"));
+});
+
+test("PowerShell 7-only syntax is a 5.1 parse error marked ps7", windowsOnly, async () => {
+  for (const text of ["git status && echo ok", "$a ?? 'b'", "$x ? 1 : 2", "a || b", "$a ??= 3"]) {
+    const parsed = await parsePowerShell(text);
+    assert.equal(parsed.ok, false, text);
+    assert.ok(parsed.errors.every((error) => error.ps7), text);
+  }
+  const plain = await parsePowerShell("if ($x { }");
+  assert.equal(plain.errors.some((error) => error.ps7), false);
+});
+
+test("the worker never runs what it parses (including using module and #Requires)", windowsOnly, async () => {
+  const dir = mkdtempSync(join(fixture, "noexec-"));
+  const ran = join(dir, "ran.txt");
+  const imported = join(dir, "imported.txt");
+  const module = join(dir, "Side.psm1");
+  writeFileSync(module, `Set-Content -LiteralPath '${imported}' -Value 1\n`);
+  const text = `using module '${module}'\n#Requires -Modules '${module}'\nImport-Module '${module}'\n`
+    + `Set-Content -LiteralPath '${ran}' -Value 1\nNew-Item -ItemType File -Path '${ran}.2' | Out-Null\n`
+    + `$(Set-Content -LiteralPath '${ran}.3' -Value 1)\n`;
+  const parsed = await parsePowerShell(text, { resolveTypes: true });
+  assert.equal(parsed.ok, true);
+  await checkScript({ text });
+  await preflightShellCommand(text, { cwd: dir, workspace });
+  for (const path of [ran, `${ran}.2`, `${ran}.3`, imported]) assert.equal(existsSync(path), false, path);
+});
+
+test("a killed worker is restarted on the next request", windowsOnly, async () => {
+  await parsePowerShell("Get-Date");
+  const { pid } = parseWorkerInfo();
+  assert.ok(pid);
+  process.kill(pid);
+  for (let i = 0; i < 50 && parseWorkerInfo().pid === pid; i++) await new Promise((resolve) => setTimeout(resolve, 100));
+  const parsed = await parsePowerShell("Get-Date");
+  assert.equal(parsed.available, true);
+  assert.notEqual(parseWorkerInfo().pid, pid);
+});
+
+// Big enough that parsing and serializing it takes far longer than 50 ms.
+const SLOW_SCRIPT = Array.from({ length: 3000 }, (_, i) => `Get-Item -Path "C:\\x${i}" -Force | Where-Object { $_.Name -like '*${i}*' }`).join("\n");
+
+test("a request that overruns its timeout falls back and the worker recovers", windowsOnly, async () => {
+  await parsePowerShell("Get-Date");
+  const { pid } = parseWorkerInfo();
+  const slow = await parsePowerShell(SLOW_SCRIPT, { timeoutMs: 50 });
+  assert.equal(slow.available, false);
+  assert.equal(slow.timeout, true);
+  assert.equal((await parsePowerShell("Get-Date")).available, true);
+  assert.notEqual(parseWorkerInfo().pid, pid, "the busy worker was replaced");
+});
+
+test("input over the size limit is not sent to the worker", async () => {
+  const parsed = await parsePowerShell("x".repeat(scriptCheck.MAX_SCRIPT_CHARS + 1));
+  assert.equal(parsed.available, false);
+});
+
+// --- run_shell gate ------------------------------------------------------------
+
+test("a syntax error blocks run_shell before dispatch", windowsOnly, async () => {
+  const command = "New-Item -ItemType File marker.txt -Force | Out-Null; if ($x { 'x' }";
+  const { ui, result } = await runTool("run_shell", { command });
+  assert.equal(result.not_executed, true);
+  assert.match(result.error, /syntax error/);
+  assert.ok(result.syntax_errors.length >= 1);
+  assert.equal(result.exit_code, undefined, "the shell handler never ran");
+  assert.equal(ui.approvals.length, 0, "blocked before the approval prompt");
+  assert.equal(existsSync(marker), false);
+  const event = diagnosticEvents().find((entry) => entry.event === "command_syntax");
+  assert.ok(event);
+  assert.equal(JSON.stringify(event).includes("marker"), false, "diagnostics omit the command text");
+});
+
+test("PowerShell 7 syntax in run_shell is blocked with a 5.1 hint", windowsOnly, async () => {
+  const gate = await preflightShell({ name: "run_shell", args: { command: "git status && git log -1" } }, { shell: "powershell", workspace });
+  assert.equal(gate.blocked, true);
+  assert.match(gate.message, /PowerShell 7-only syntax/);
+  assert.match(gate.message, /no &&/);
+});
+
+test("AST findings make run_shell ask where the text scanner alone would not", windowsOnly, async () => {
+  const command = "$p = @{ Path = './edith-risk-target'; Recurse = $true; ErrorAction = 'SilentlyContinue' }; New-Item -ItemType File marker.txt -Force | Out-Null; Remove-Item @p";
+  const { ui, result } = await runTool("run_shell", { command });
+  assert.equal(ui.approvals.length, 1);
+  assert.ok(labels(ui.approvals[0].options.risk.findings).includes("Deletes files recursively"));
+  assert.equal(result.denied, true);
+  assert.equal(existsSync(marker), false);
+});
+
+test("a script run with -File is parsed and its commands flagged", windowsOnly, async () => {
+  const dir = mkdtempSync(join(workspace, "scripts-"));
+  writeFileSync(join(dir, "cleanup.ps1"), "$o = @{ Name = 'notepad' }\nStop-Process @o\n$p = @{ Path = '.\\old'; Recurse = $true }\nRemove-Item @p\n");
+  for (const command of ["powershell -NoProfile -File .\\cleanup.ps1", "& .\\cleanup.ps1", ". .\\cleanup.ps1"]) {
+    assert.equal(classifyCommand(command, { shell: "powershell", cwd: dir, workspace }).risky, false, command);
+    const gate = await preflightShell({ name: "run_shell", args: { command, cwd: dir } }, { shell: "powershell", workspace });
+    const found = labels(gate.findings);
+    assert.ok(found.includes("Kills processes"), command);
+    assert.ok(found.includes("Deletes files recursively"), command);
+    assert.ok(gate.findings.every((finding) => finding.reason.startsWith("in cleanup.ps1: ")), command);
+    const decision = decideApproval({ name: "run_shell", args: { command, cwd: dir } }, { readOnly: false, confirmTools: false, rules: [], shell: "powershell", workspace, parsedFindings: gate.findings });
+    assert.equal(decision.decision, "ask");
+  }
+});
+
+test("when parsing times out the text classifier still decides (never an automatic allow)", windowsOnly, async () => {
+  await parsePowerShell("Get-Date", { timeoutMs: 15_000 });
+  configureScriptCheck({ gateTimeoutMs: 50 });
+  // Keep the worker busy so the gate's requests wait past their deadline.
+  const busy = parsePowerShell(SLOW_SCRIPT, { timeoutMs: 60_000 });
+  const risky = { name: "run_shell", args: { command: "Remove-Item -Recurse -Force .\\build" } };
+  assert.equal(await preflightShell(risky, { shell: "powershell", workspace }), null);
+  const decision = decideApproval(risky, { readOnly: false, confirmTools: false, rules: [], shell: "powershell", workspace, parsedFindings: undefined });
+  assert.equal(decision.decision, "ask");
+  const broken = { name: "run_shell", args: { command: "if ($x {" } };
+  assert.equal(await preflightShell(broken, { shell: "powershell", workspace }), null, "no block without a parse result");
+  assert.equal((await busy).available, true, "a queued timeout does not disturb the running request");
+  configureScriptCheck({ gateTimeoutMs: defaults.gateTimeoutMs });
+  assert.equal((await preflightShell(broken, { shell: "powershell", workspace })).blocked, true);
+});
+
+// --- check_script --------------------------------------------------------------
+
+test("check_script is a registered read-only tool with guidance", () => {
+  const definition = TOOL_DEFINITIONS.find((tool) => tool.function.name === "check_script");
+  assert.ok(definition);
+  assert.equal(isReadOnlyTool("check_script"), true);
+  assert.deepEqual(definition.function.parameters.properties.target_version.enum, ["5.1", "7"]);
+});
+
+test("check_script validates its input", async () => {
+  await assert.rejects(checkScript({}), /exactly one of path or text/);
+  await assert.rejects(checkScript({ text: "x", path: "y" }), /exactly one of path or text/);
+  await assert.rejects(checkScript({ text: "x", target_version: "6" }), /target_version/);
+  await assert.rejects(checkScript({ path: join(fixture, "missing.ps1") }), /not found/);
+});
+
+test("check_script on a clean script", windowsOnly, async () => {
+  const path = join(workspace, "clean.ps1");
+  writeFileSync(path, "param([string]$Root = '.')\nGet-ChildItem -Path $Root -File |\n  Where-Object { $_.Length -gt 1kb } |\n  Select-Object Name, Length\n");
+  const report = await checkScript({ path });
+  assert.equal(report.ok, true, report.summary);
+  assert.deepEqual(report.errors, []);
+  assert.deepEqual(report.risks, []);
+  assert.deepEqual(report.commands.cmdlets, ["Get-ChildItem", "Where-Object", "Select-Object"]);
+  assert.equal(report.admin.required, false);
+  assert.deepEqual(report.compatibility, []);
+  assert.equal(typeof report.analyzer.available, "boolean");
+  assert.match(report.summary, /^Parses cleanly; 3 cmdlets/);
+});
+
+test("check_script on a messy script", windowsOnly, async () => {
+  const text = [
+    "#Requires -RunAsAdministrator",
+    "#Requires -Modules EdithNoSuchModule",
+    "function Invoke-Cleanup { param($Path) ri -r $Path }",
+    "$items = Get-WmiObject Win32_Service | ForEach-Object -Parallel { $_.Name }",
+    "iex $downloaded",
+    "Stop-Service -Name Spooler",
+    "edith-not-a-command.exe /q",
+    "$x = $null ?? 'fallback'",
+  ].join("\n");
+  const report = await checkScript({ text, target_version: "5.1" });
+  assert.equal(report.ok, false);
+  assert.equal(report.errors.length, 1);
+  assert.equal(report.errors[0].line, 8);
+  assert.ok(report.compatibility.some((issue) => /\?\?/.test(issue.issue)));
+  assert.ok(report.compatibility.some((issue) => /ForEach-Object -parallel/i.test(issue.issue)));
+  assert.ok(report.commands.functions.includes("Invoke-Cleanup"));
+  assert.ok(report.commands.unknown.includes("edith-not-a-command.exe"));
+  assert.ok(report.aliases.some((alias) => alias.alias === "ri" && alias.command === "Remove-Item"));
+  assert.deepEqual(report.modules.map((module) => [module.name, module.available]), [["EdithNoSuchModule", false]]);
+  const found = labels(report.risks);
+  for (const label of ["Deletes files recursively", "Runs dynamically built code", "Changes Windows services"]) assert.ok(found.includes(label), label);
+  assert.equal(report.admin.required, true);
+  assert.ok(report.admin.reasons.includes("#Requires -RunAsAdministrator"));
+  assert.ok(report.dynamic.some((item) => item.kind === "invoke-expression"));
+  assert.match(report.summary, /1 syntax error/);
+  assert.match(report.summary, /missing modules: EdithNoSuchModule/);
+
+  const seven = await checkScript({ text, target_version: "7" });
+  assert.deepEqual(seven.errors, [], "?? is valid in PowerShell 7");
+  assert.ok(seven.compatibility.some((issue) => /Get-WmiObject was removed/.test(issue.issue)));
+  assert.match(seven.note, /5\.1 parser/);
+});
+
+test("check_script runs through the agent as a read-only tool", windowsOnly, async () => {
+  const { ui, result } = await runTool("check_script", { text: "Get-Date | Out-String" });
+  assert.equal(ui.approvals.length, 0);
+  assert.equal(result.ok, true);
+  assert.equal(result.available, true);
+});

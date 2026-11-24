@@ -9,7 +9,7 @@ import { toolResultMessage } from "../protocol.js";
 import { imageMessageForComputerResult } from "../vision.js";
 import { MAX_IMAGE_BYTES } from "../image-format.js";
 import { recordDiagnostic } from "../diagnostics.js";
-import { loadApprovalRules, decideApproval, addApprovalRule, alwaysAllowRule, describeRule } from "../approvals.js";
+import { loadApprovalRules, decideApproval, addApprovalRule, alwaysAllowRule, describeRule, preflightShell, ruleMatches } from "../approvals.js";
 import { reportIncident } from "../incidents.js";
 
 export function toolLocation(args = {}) {
@@ -90,9 +90,20 @@ export function installToolDispatch(ctx) {
     const approvalRules = loadApprovalRules();
     for (const warning of approvalRules.warnings) ui.activity(warning);
     const definition = ctx.combinedToolDefinitions.find((candidate) => candidate.function?.name === tool.name);
+    // PowerShell commands are parsed first: a syntax error never runs, and
+    // the parsed commands add precise findings to the text classifier's.
+    // A deny rule still wins without a parse.
+    const denied = approvalRules.rules.find((rule) => ruleMatches(rule, tool))?.decision === "deny";
+    const preflight = denied ? null : await preflightShell(tool, { signal: context.signal });
+    checkCurrent(current);
+    if (preflight?.blocked) {
+      recordDiagnostic("command_syntax", { tool: tool.name, count: preflight.errors.length });
+      return { error: preflight.message, not_executed: true, syntax_errors: preflight.errors.slice(0, 10).map(({ line, column, message }) => ({ line, column, message })) };
+    }
     const { decision, source, risk } = decideApproval(tool, {
       readOnly: isReadOnlyTool(tool.name, ctx.combinedToolDefinitions, tool.args), confirmTools: tunables.confirmTools,
       confirmToolsSkip: tunables.confirmToolsSkip, approval: definition?.approval, rules: approvalRules.rules,
+      parsedFindings: preflight?.findings,
     });
     if (decision !== "allow" || source === "rule") recordDiagnostic("approval", { tool: tool.name, decision, source });
     // Categories only: the command text is a tool argument and never logged.

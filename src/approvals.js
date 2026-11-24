@@ -23,6 +23,7 @@ import { homedir } from "node:os";
 import { APPROVALS_PATH } from "./constants.js";
 import { resolveAbsPath, canonicalPath, wildcardToRegExp } from "./paths.js";
 import { classifyCommand, defaultShell } from "./command-safety.js";
+import { preflightShellCommand } from "./script-check.js";
 
 const DECISIONS = ["allow", "ask", "deny"];
 const PATH_FIELDS = ["path", "filename", "source", "destination", "cwd"];
@@ -125,14 +126,49 @@ export function ruleMatches(rule, tool) {
 // The command-safety findings for a run_shell call, or null when the call is
 // not a shell command or nothing risky was found. Relative and ~ cwd values
 // are resolved the way run_shell resolves them.
-export function shellCommandRisk(tool, { shell = defaultShell(), workspace = process.cwd() } = {}) {
+// parsedFindings are extra findings from the PowerShell parser (see
+// preflightShell); they are unioned with the text classifier's, never used
+// instead of them.
+export function shellCommandRisk(tool, { shell = defaultShell(), workspace = process.cwd(), parsedFindings = [] } = {}) {
   const args = tool?.args ?? {};
   if (tool?.name !== "run_shell" || typeof args.command !== "string") return null;
+  const cwd = shellCommandCwd(args, workspace);
+  const { findings } = classifyCommand(args.command, { shell, cwd, workspace });
+  const seen = new Set(findings.map((finding) => `${finding.category}\0${finding.label}`));
+  for (const finding of parsedFindings ?? []) {
+    const key = `${finding.category}\0${finding.label}`;
+    if (!seen.has(key)) { seen.add(key); findings.push(finding); }
+  }
+  return findings.length ? { findings } : null;
+}
+
+// The run_shell working directory, resolved the way run_shell resolves it.
+function shellCommandCwd(args, workspace) {
   let cwd = typeof args.cwd === "string" && args.cwd.trim() ? args.cwd.trim() : workspace;
   if (cwd === "~" || cwd.startsWith("~/") || cwd.startsWith("~\\")) cwd = join(homedir(), cwd.slice(1));
   else if (!isAbsolute(cwd)) cwd = resolve(workspace, cwd);
-  const { risky, findings } = classifyCommand(args.command, { shell, cwd, workspace });
-  return risky ? { findings } : null;
+  return cwd;
+}
+
+// Parses a PowerShell run_shell command with PowerShell's own parser before
+// the approval decision. Returns null when that does not apply or the parser
+// is unavailable or slow (the text classifier alone then decides: fail safe,
+// never an automatic allow), { blocked: true, message, errors } for syntax
+// errors (nothing should run), or { findings } to pass to decideApproval as
+// parsedFindings.
+export async function preflightShell(tool, { shell = defaultShell(), workspace = process.cwd(), signal } = {}) {
+  const args = tool?.args ?? {};
+  if (tool?.name !== "run_shell" || shell !== "powershell" || typeof args.command !== "string" || !args.command.trim()) return null;
+  let result;
+  try {
+    result = await preflightShellCommand(args.command, { cwd: shellCommandCwd(args, workspace), workspace, signal });
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    return null;
+  }
+  if (!result.available) return null;
+  if (result.blocked) return { blocked: true, message: result.message, errors: result.errors };
+  return { findings: result.findings };
 }
 
 // An "always allow" rule written for exactly this command string.
@@ -147,12 +183,12 @@ function exactAllowRule(rules, tool) {
 // CONFIRM_TOOLS says and even when a broad allow rule matches; only an exact
 // allow rule for that very command skips the prompt. Such decisions carry
 // risk: { findings: [{ category, label, reason }] }.
-export function decideApproval(tool, { readOnly, confirmTools, confirmToolsSkip = new Set(), approval, rules = [], shell, workspace }) {
+export function decideApproval(tool, { readOnly, confirmTools, confirmToolsSkip = new Set(), approval, rules = [], shell, workspace, parsedFindings }) {
   const rule = rules.find((candidate) => ruleMatches(candidate, tool));
   if (rule?.decision === "deny") return { decision: "deny", source: "rule" };
   // save_skill always shows the workflow for confirmation before saving.
   if (tool.name === "save_skill") return { decision: "ask", source: "builtin" };
-  const risk = shellCommandRisk(tool, { shell, workspace });
+  const risk = shellCommandRisk(tool, { shell, workspace, parsedFindings });
   if (risk) {
     if (rule?.decision !== "ask" && exactAllowRule(rules, tool)) return { decision: "allow", source: "rule", risk };
     return { decision: "ask", source: rule?.decision === "ask" ? "rule" : "risk", risk };
