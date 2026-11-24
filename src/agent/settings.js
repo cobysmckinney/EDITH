@@ -14,6 +14,7 @@ import { readBuiltInSkills, readUserSkills, loadCustomTools } from "../extension
 import { TOOL_REGISTRY } from "../tools.js";
 import { updateActiveProvider } from "../providers.js";
 import { leaseComputerTools } from "./computer-lease.js";
+import { bindFeatureHandlers } from "../features/index.js";
 
 export const OTHER_WORK_ACTIVE_MESSAGE = "Another chat is working. Wait for it or stop it before changing the model, provider or tool mode.";
 
@@ -49,7 +50,7 @@ export function installSettings(ctx) {
       ...TOOL_DEFINITIONS,
       ...ctx.userTools.filter((t) => !t.error).map((t) => t.definition),
     ].filter((definition) => !excluded.has(definition.function.name));
-    ctx.combinedToolRegistry = leaseComputerTools(ctx, { ...TOOL_REGISTRY, ...agentToolHandlers, ...ctx.batchHandlers });
+    ctx.combinedToolRegistry = leaseComputerTools(ctx, { ...TOOL_REGISTRY, ...bindFeatureHandlers(ctx.featureStates, ctx.agentId), ...agentToolHandlers, ...ctx.batchHandlers });
     for (const tool of ctx.userTools) {
       if (!tool.error) {
         ctx.combinedToolRegistry[tool.name] = tool.execute;

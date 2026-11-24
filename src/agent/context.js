@@ -14,6 +14,7 @@ import { createTelemetry } from "../telemetry.js";
 import { createUsageTracker, formatUsage } from "../usage.js";
 import { createRuntimeSessions } from "../model-runtimes/index.js";
 import { resetCuaSession, shutdownCua } from "../computer/cua.js";
+import { createFeatureStates } from "../features/index.js";
 
 function initialState() {
   return {
@@ -29,6 +30,9 @@ function initialState() {
     toolMode: "bridge",
     maxToolRounds: DEFAULT_MAX_TOOL_ROUNDS,
     recoveryId: `recovery-${makeSessionId()}`,
+    // Stable id for this agent (one per desktop chat) and its feature-module state.
+    agentId: `agent-${makeSessionId()}`,
+    featureStates: null,
     conversationId: makeSessionId(),
     resumeNotice: "",
     skillAuthoringName: "",
@@ -143,6 +147,7 @@ function installCoreHelpers(ctx) {
 
 export function createAgentContext(ui, dependencies = {}) {
   const ctx = initialState();
+  ctx.featureStates = createFeatureStates(ctx.agentId);
   Object.assign(ctx, createServices(ctx, ui, dependencies));
   installCoreHelpers(ctx);
   return ctx;

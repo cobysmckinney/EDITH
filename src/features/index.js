@@ -1,0 +1,42 @@
+// Feature modules add tools without editing the shared registries. Each one
+// lives in its own file and is listed in FEATURES. A feature module exports:
+//
+//   name:        unique id, e.g. "ps-session"
+//   definitions: tool definitions ({ type: "function", function: {...} }), optional
+//   readOnly:    names of its tools that never change anything (may run in parallel)
+//   handlers:    { toolName: (args, context) => result } where context has
+//                { signal, state, agentId }; state is this chat's feature state
+//   guidance:    one line for the model's WORKFLOW FOCUS list, optional
+//   createState({ agentId }):  per-chat (per-agent) state, optional
+//   disposeState(state):       cleanup when that agent quits, optional (may be async)
+//
+// Feature modules must not import tool-definitions.js or tools.js (cycle).
+const FEATURES = [];
+
+export function featureList() { return FEATURES; }
+
+export const FEATURE_TOOL_DEFINITIONS = FEATURES.flatMap((feature) => feature.definitions ?? []);
+export const FEATURE_READ_ONLY_TOOLS = FEATURES.flatMap((feature) => feature.readOnly ?? []);
+export const FEATURE_GUIDANCE = FEATURES.map((feature) => feature.guidance).filter(Boolean);
+
+export function createFeatureStates(agentId) {
+  const states = {};
+  for (const feature of FEATURES) states[feature.name] = feature.createState?.({ agentId }) ?? {};
+  return states;
+}
+
+export async function disposeFeatureStates(states = {}) {
+  await Promise.allSettled(FEATURES.map((feature) =>
+    Promise.resolve().then(() => feature.disposeState?.(states[feature.name]))));
+}
+
+// Handlers bound to one agent's feature state.
+export function bindFeatureHandlers(states, agentId) {
+  const bound = {};
+  for (const feature of FEATURES) {
+    for (const [name, handler] of Object.entries(feature.handlers ?? {})) {
+      bound[name] = (args, context = {}) => handler(args, { ...context, state: states[feature.name], agentId });
+    }
+  }
+  return bound;
+}

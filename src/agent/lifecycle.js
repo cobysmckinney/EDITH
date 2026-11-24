@@ -5,6 +5,7 @@ import { makeSessionId, pruneRecoverySessions } from "../sessions.js";
 import { CONFIG_PATH, AGENTS_PATH, SKILLS_DIR, TOOLS_DIR } from "../constants.js";
 import { loadConfig, readSavedConfig, normalizeToolMode, readTunables } from "../config.js";
 import { interactiveSetup } from "./setup.js";
+import { disposeFeatureStates } from "../features/index.js";
 
 export function installLifecycle(ctx) {
   const { ui, runtimeSessions, usage, publishUsage, computerSession } = ctx;
@@ -17,7 +18,7 @@ export function installLifecycle(ctx) {
     ctx.operation?.controller.abort(new DOMException("EDITH is closing.", "AbortError"));
     runtimeSessions.close();
     ctx.unregisterComputerUser?.();
-    quitPromise = Promise.resolve(computerSession.shutdown());
+    quitPromise = Promise.allSettled([computerSession.shutdown(), disposeFeatureStates(ctx.featureStates)]).then(() => undefined);
     ui.close();
     return quitPromise;
   }

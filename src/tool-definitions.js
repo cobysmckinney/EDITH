@@ -10,6 +10,7 @@ import { WEB_TOOL_DEFINITIONS } from "./web.js";
 import { MEMORY_TOOL_DEFINITIONS } from "./memory.js";
 import { AGENT_TOOL_DEFINITIONS } from "./agent-tools.js";
 import { SCHEDULE_TOOL_DEFINITIONS } from "./schedule.js";
+import { FEATURE_TOOL_DEFINITIONS, FEATURE_READ_ONLY_TOOLS } from "./features/index.js";
 
 // A tool batch only runs concurrently when every call is read-only. Anything
 // that can change the filesystem or the machine stays serial and ordered.
@@ -33,6 +34,7 @@ export const READ_ONLY_TOOLS = new Set([
   "view_image",
   "delegate_task",
   "list_scheduled_tasks",
+  ...FEATURE_READ_ONLY_TOOLS,
 ]);
 
 // Host-only metadata. Unknown/custom tools are potentially mutating unless
@@ -411,6 +413,7 @@ export const TOOL_DEFINITIONS = [
   ...CLIPBOARD_TOOL_DEFINITIONS,
   // Windows toast via powershell.exe, notify-send on Linux, osascript on macOS.
   NOTIFY_TOOL_DEFINITION,
+  ...FEATURE_TOOL_DEFINITIONS,
 ].map((definition) => ({
   ...definition,
   effect: READ_ONLY_TOOLS.has(definition.function.name) ? "read-only" : "mutating",

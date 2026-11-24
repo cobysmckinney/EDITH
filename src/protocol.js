@@ -6,6 +6,7 @@ import { buildSkillsPromptContext } from "./extensions.js";
 import { skillsForConversation, skillIndex } from "./built-in-skills.js";
 import { isRealUserMessage, SUMMARY_PREFIX, HOST_RESULT_PREFIX } from "./context.js";
 import { boundToolResult } from "./tool-results.js";
+import { FEATURE_GUIDANCE } from "./features/index.js";
 import { isHostRequestStart, unwrapInlineCode, FENCE_LINE } from "./host-requests.js";
 
 // Repeated at the end of every bridge request, where recent text weighs most.
@@ -103,6 +104,7 @@ export function buildRuntimeContext(
     "own context; several run in parallel.\n" +
     "- Scheduling: schedule_task runs a task later or repeatedly; confirm the schedule with " +
     "the user first.\n" +
+    FEATURE_GUIDANCE.map((line) => `- ${line}\n`).join("") +
     "- Time: EDITH TURN CONTEXT gives the current local time; use it for dates and deadlines.\n\n" +
     "OUTPUT RENDERING\n" +
     "EDITH renders basic Markdown in its desktop and terminal interfaces:\n" +
