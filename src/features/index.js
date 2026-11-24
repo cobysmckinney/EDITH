@@ -19,7 +19,9 @@ import scriptCheck from "./script-check.js";
 import health from "./health.js";
 import eventLog from "./event-log.js";
 
-const FEATURES = [shellSession, scriptCheck, health, eventLog];
+import { changesFeature } from "./changes.js";
+
+const FEATURES = [shellSession, scriptCheck, health, eventLog, changesFeature];
 
 export function featureList() { return FEATURES; }
 

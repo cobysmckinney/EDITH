@@ -1,0 +1,89 @@
+// Safe changes feature: change_plan / change_snapshot / change_preview /
+// change_apply / change_verify / change_rollback / change_log. The work is in
+// src/changes.js; this file declares the tools. change_apply and
+// change_rollback carry approval: "always" (asked even when CONFIRM_TOOLS is
+// off) and an approvalDetail that shows the change record and its risk.
+import {
+  TARGET_TYPES, planChange, snapshotChange, previewChange, applyChange, verifyChange, rollbackChange, changeLog,
+  applyApprovalDetail, rollbackApprovalDetail,
+} from "../changes.js";
+
+const ID = { type: "string", description: "Change id, like CHG-20261124-001." };
+const STATUSES = ["planned", "applying", "applied", "verify_failed", "failed", "rolling_back", "rolled_back", "rollback_failed"];
+
+const TARGET = {
+  type: "object",
+  properties: {
+    type: { type: "string", enum: TARGET_TYPES },
+    path: { type: "string", description: "registry: key such as HKLM:\\SOFTWARE\\Policies\\X (whole key tree is captured); file: absolute file path; scheduled_task: full task path such as \\Folder\\TaskName." },
+    name: { type: "string", description: "service: service name (not display name); firewall_rule: rule Name (or a unique DisplayName); windows_feature: feature name." },
+    read_command: { type: "string", description: "custom only: read-only PowerShell that prints the current state (no exit statements)." },
+    requires_admin: { type: "boolean", description: "custom only: true when reading or changing it needs admin." },
+  },
+  required: ["type"],
+  additionalProperties: false,
+};
+
+function tool(name, description, properties, required = [], extra = {}) {
+  return {
+    type: "function", ...extra,
+    function: { name, description, parameters: { type: "object", properties, required, additionalProperties: false } },
+  };
+}
+
+const definitions = [
+  tool("change_plan",
+    "Plan a recorded, reversible change to this machine's configuration (registry, services, files, scheduled tasks, firewall rules, local security/audit policy, Windows features). Creates a change record (status planned) with the targets to snapshot, the PowerShell apply_script, and a verify_script that exits 0 only when the desired state holds. Scripts run with $ErrorActionPreference = 'Stop'. Rollback is generated from the before snapshot unless rollback_script is given (required for custom targets). Nothing on the system changes yet.",
+    {
+      title: { type: "string", description: "Short title, e.g. \"STIG V-93147: disable SMBv1\"." },
+      reason: { type: "string", description: "Why the change is made (ticket, STIG rule, user request)." },
+      targets: { type: "array", items: TARGET, minItems: 1, maxItems: 25, description: "Everything the apply_script changes; each is snapshotted before and after." },
+      apply_script: { type: "string", description: "Windows PowerShell 5.1 script that makes the change." },
+      verify_script: { type: "string", description: "PowerShell that exits 0 when the desired state holds and non-zero otherwise." },
+      rollback_script: { type: "string", description: "Optional PowerShell that undoes the change; omit to restore from snapshots." },
+      host: { type: "string", description: "Only \"localhost\" for now." },
+      timeout_seconds: { type: "integer", minimum: 10, maximum: 3600, description: "Apply/rollback time limit (default 600)." },
+    },
+    ["title", "reason", "targets", "apply_script", "verify_script"], { approval: "never" }),
+  tool("change_snapshot",
+    "Capture the current state of every target of a change (registry export + values, service config + security descriptor, file copy + hash + ACL, task XML, firewall rule + filters, secedit/auditpol export, feature state, custom output). Writes only under ~/.edith/changes. Take phase \"before\" before applying; change_apply takes \"after\" itself.",
+    { id: ID, phase: { type: "string", enum: ["before", "after"] } }, ["id", "phase"]),
+  tool("change_preview",
+    "Dry-run a change's apply_script with $WhatIfPreference = $true and report what it would do. Refuses (executes nothing) when the script contains native commands (reg.exe, sc.exe, auditpol...), .NET method calls, redirections or cmdlets without -WhatIf, and lists them for review.",
+    { id: ID }, ["id"]),
+  tool("change_apply",
+    "Apply a planned change: takes the before snapshot if missing, always asks the user for approval (showing the record, script and risk), runs apply_script, then verify_script and an after snapshot, and records the diff. Status becomes applied, verify_failed or failed.",
+    { id: ID }, ["id"], { approval: "always", approvalDetail: applyApprovalDetail }),
+  tool("change_verify",
+    "Re-run a change's verify_script and record whether the desired state still holds.",
+    { id: ID }, ["id"]),
+  tool("change_rollback",
+    "Undo an applied change: always asks for approval, restores every target from its before snapshot (or runs the planned rollback_script), then checks that the restored state matches the before snapshot. Status becomes rolled_back or rollback_failed.",
+    { id: ID }, ["id"], { approval: "always", approvalDetail: rollbackApprovalDetail }),
+  tool("change_log",
+    "List or show EDITH's recorded changes on this machine. With id: the full record (scripts, snapshots, diff, history). Otherwise filter by target text, status, and a since/until window (ISO dates; resolve phrases like \"last Tuesday\" from the current date first).",
+    {
+      id: ID,
+      target: { type: "string", description: "Text to match in target labels, e.g. \"Spooler\" or \"HKLM\\SOFTWARE\\Policies\"." },
+      since: { type: "string", description: "ISO date or date-time; changes with activity at or after it." },
+      until: { type: "string", description: "ISO date or date-time; changes with activity at or before it." },
+      status: { type: "string", enum: STATUSES },
+      limit: { type: "integer", minimum: 1, maximum: 200 },
+    }),
+];
+
+export const changesFeature = {
+  name: "changes",
+  definitions,
+  readOnly: ["change_log"],
+  handlers: {
+    change_plan: (args, context) => planChange(args, context),
+    change_snapshot: (args, context) => snapshotChange(args, context),
+    change_preview: (args, context) => previewChange(args, context),
+    change_apply: (args, context) => applyChange(args, context),
+    change_verify: (args, context) => verifyChange(args, context),
+    change_rollback: (args, context) => rollbackChange(args, context),
+    change_log: (args) => changeLog(args),
+  },
+  guidance: "System changes: for any change to system configuration (registry, services, policies, scheduled tasks, firewall, Windows features, system files), use change_plan -> change_snapshot (before) -> change_preview -> change_apply (which verifies) and offer change_rollback; don't make such changes with raw run_shell. change_log answers what EDITH changed and when.",
+};

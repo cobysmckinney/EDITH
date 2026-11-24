@@ -78,6 +78,20 @@ function headlessRiskDenial(risk) {
   };
 }
 
+// A definition may describe its own approval: approvalDetail(args) returns
+// { approval_text, risk? } (for example the change record behind an id).
+async function approvalRequest(tool, definition, risk) {
+  const request = risk ? { ...tool, risk } : tool;
+  if (typeof definition?.approvalDetail !== "function") return request;
+  try {
+    const detail = await definition.approvalDetail(tool.args ?? {});
+    const findings = [...(risk?.findings ?? []), ...(detail?.risk?.findings ?? [])];
+    return { ...request, approval_text: String(detail?.approval_text ?? ""), ...(findings.length ? { risk: { findings } } : {}) };
+  } catch (error) {
+    return { ...request, approval_text: `Details unavailable: ${error.message}` };
+  }
+}
+
 export function installToolDispatch(ctx) {
   const { ui, telemetry, toolStarts, actionIds, batchLinks, batchLinkErrors, confirmSerially, checkCurrent, isCurrent } = ctx;
   const isHeadless = () => ctx.dependencies?.headless === true || ui.headless === true;
@@ -117,8 +131,9 @@ export function installToolDispatch(ctx) {
       if (typeof ui.confirmTool !== "function") throw new Error("Tool approval UI is unavailable; nothing executed.");
       // The UI receives the risk twice: as tool.risk (folded into the
       // approval text by formatToolApproval) and as options.risk.
-      const request = risk ? { ...tool, risk } : tool;
-      const approved = await confirmSerially(request, { ...context, allowAlways: tool.name !== "save_skill", ...(risk ? { risk } : {}) });
+      const request = await approvalRequest(tool, definition, risk);
+      const allowAlways = tool.name !== "save_skill" && definition?.approval !== "always";
+      const approved = await confirmSerially(request, { ...context, allowAlways, ...(request.risk ? { risk: request.risk } : {}) });
       checkCurrent(current);
       if (approved === "always") {
         try {
