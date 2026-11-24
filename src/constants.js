@@ -1,0 +1,104 @@
+import { join, dirname, resolve as _resolve } from "node:path";
+import { homedir } from "node:os";
+import { fileURLToPath } from "node:url";
+import { existsSync } from "node:fs";
+
+export const CONFIG_DIR = join(homedir(), ".edith");
+export const CONFIG_PATH = join(CONFIG_DIR, "config");
+export const SESSION_DIR = join(CONFIG_DIR, "sessions");
+export const AGENTS_FILENAME = "AGENTS.md";
+export const AGENTS_PATH = join(process.cwd(), AGENTS_FILENAME);
+export const LEGACY_NOTES_PATH = join(CONFIG_DIR, "notes.md");
+export const SKILLS_DIR = join(CONFIG_DIR, "skills");
+export const TOOLS_DIR = join(CONFIG_DIR, "tools");
+export const SCRATCH_DIR = join(CONFIG_DIR, "scratch");
+export const LOG_DIR = join(CONFIG_DIR, "logs");
+export const DEBUG_DIR = join(CONFIG_DIR, "debug");
+export const MEMORY_DIR = join(CONFIG_DIR, "memory");
+export const ATTACHMENTS_DIR = join(CONFIG_DIR, "attachments");
+export const SCHEDULE_PATH = join(CONFIG_DIR, "schedule.json");
+export const SCHEDULE_RUNS_DIR = join(CONFIG_DIR, "schedule-runs");
+export const APPROVALS_PATH = join(CONFIG_DIR, "approvals.json");
+export const USAGE_PATH = join(CONFIG_DIR, "usage.json");
+export const PROVIDERS_PATH = join(CONFIG_DIR, "providers.json");
+
+// The manual ships with the program, not with the workspace, so /docs works
+// from any working directory, including inside the packaged desktop app.
+export const MODULE_DIR = dirname(fileURLToPath(import.meta.url));
+export const PACKAGE_ROOT = _resolve(MODULE_DIR, "..");
+
+export function readmeCandidates() {
+  return [
+    join(PACKAGE_ROOT, "README"),
+    join(process.cwd(), "README"),
+  ].filter((candidate) => typeof candidate === "string" && existsSync(candidate));
+}
+
+export const README_PATH = readmeCandidates()[0] ?? join(PACKAGE_ROOT, "README");
+
+export const MAX_GUIDANCE_CHARS = 64_000;
+export const MAX_SKILLS_CHARS = 40_000;
+export const CHAT_TIMEOUT_MS = 300_000;
+export const DEFAULT_SHELL_TIMEOUT_MS = 60_000;
+export const MAX_SHELL_TIMEOUT_MS = 300_000;
+export const MAX_SHELL_OUTPUT_CHARS = 60_000;
+export function shellLabel(platform = process.platform) {
+  return platform === "win32" ? "Windows PowerShell (powershell.exe)" : "bash";
+}
+export const SHELL_DESCRIPTION = shellLabel();
+
+// Names for personal skills (also their file names) and for custom tools.
+export const SKILL_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+export const TOOL_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+
+// Conversation management. MAX_CONTEXT_CHARS is an approximate request budget
+// measured in characters (roughly four characters per token), not a provider
+// token count, so EDITH never has to guess a model's context window.
+export const DEFAULT_MAX_CONTEXT_CHARS = 400_000;
+export const MIN_CONTEXT_CHARS = 20_000;
+export const MAX_CONTEXT_CHARS_LIMIT = 4_000_000;
+export const DEFAULT_KEEP_RECENT_MESSAGES = 8;
+export const MAX_TOOL_RESULT_CHARS = 60_000;
+
+// Request tuning defaults. Values are optional: EDITH only sends the fields the
+// user configures, so gateways that reject unknown keys keep working.
+export const REASONING_EFFORTS = ["minimal", "low", "medium", "high"];
+export const MIN_TEMPERATURE = 0;
+export const MAX_TEMPERATURE = 2;
+export const MIN_TOP_P = 0;
+export const MAX_TOP_P = 1;
+export const MIN_REQUEST_TIMEOUT_MS = 1_000;
+export const MAX_REQUEST_TIMEOUT_MS = 900_000;
+export const MAX_MAX_TOKENS = 1_000_000;
+
+// Retry policy for transient provider failures (429, 5xx, network resets).
+export const DEFAULT_REQUEST_RETRIES = 3;
+export const MAX_REQUEST_RETRIES = 8;
+export const RETRY_BASE_DELAY_MS = 750;
+export const RETRY_MAX_DELAY_MS = 20_000;
+export const MAX_RETRY_AFTER_MS = 120_000;
+
+// Tool execution limits.
+export const DEFAULT_READ_MAX_LINES = 2_000;
+export const DEFAULT_READ_MAX_CHARS = 100_000;
+export const MAX_BINARY_SAMPLE_BYTES = 8_000;
+export const MAX_SEARCH_RESULTS = 200;
+export const MAX_GLOB_RESULTS = 500;
+export const MAX_PARALLEL_TOOLS = 8;
+export const DEFAULT_SEARCH_TIMEOUT_MS = 30_000;
+export const MAX_AGENTS_FILES = 8;
+export const MAX_AGENTS_TOTAL_CHARS = 96_000;
+
+export const SESSION_EXTENSION = ".json";
+export const MAX_SESSION_BYTES = 8_000_000;
+export const MAX_SESSION_FILES = 60;
+export const MAX_SESSION_MESSAGES = 5_000;
+export const SESSION_TITLE_CHARS = 60;
+
+// Long agentic sessions need many tool rounds, so the limit is generous by
+// default and can be raised per workspace via MAX_TOOL_ROUNDS in ~/.edith/config.
+export const DEFAULT_MAX_TOOL_ROUNDS = 200;
+export const HARD_MAX_TOOL_ROUNDS = 2_000;
+export const MAX_TOOL_CALLS = 16;
+export const SHELL_TOOL_NAME = "run_shell";
+export const MAX_RESPONSE_CHARS = 2_000_000;

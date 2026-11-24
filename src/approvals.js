@@ -1,0 +1,163 @@
+// Per-tool approval rules in ~/.edith/approvals.json, for example:
+//   { "rules": [
+//     { "tool": "run_shell", "command": "^git (status|diff|log)\\b", "decision": "allow" },
+//     { "tool": "edit_file", "path": "~/Work/**", "decision": "allow" },
+//     { "tool": "computer", "operation": "click", "decision": "ask" },
+//     { "tool": "delete_path", "decision": "deny" } ] }
+// The first matching rule wins. deny applies even when CONFIRM_TOOLS=0;
+// allow and ask refine CONFIRM_TOOLS=1. Without a matching rule, the
+// CONFIRM_TOOLS/CONFIRM_TOOLS_SKIP behavior is unchanged.
+import { readFileSync, statSync, writeFileSync, renameSync, mkdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { homedir } from "node:os";
+import { APPROVALS_PATH } from "./constants.js";
+import { resolveAbsPath } from "./paths.js";
+
+const DECISIONS = ["allow", "ask", "deny"];
+const PATH_FIELDS = ["path", "filename", "source", "destination", "cwd"];
+const RULE_FIELDS = new Set(["tool", "decision", "command", "path", "operation", "note"]);
+const MAX_RULES = 500;
+
+let cache = { mtimeMs: -1, rules: [], warnings: [] };
+
+function expandHome(pattern) {
+  return pattern === "~" || pattern.startsWith("~/") ? join(homedir(), pattern.slice(1)) : pattern;
+}
+
+// Glob to regex: ** crosses directories, * and ? stay within one segment.
+export function globToRegExp(glob) {
+  const source = expandHome(glob).replace(/\\/g, "/");
+  let pattern = "";
+  for (let index = 0; index < source.length; index++) {
+    const character = source[index];
+    if (character === "*" && source[index + 1] === "*") {
+      pattern += ".*";
+      index++;
+      if (source[index + 1] === "/") index++;
+    } else if (character === "*") pattern += "[^/]*";
+    else if (character === "?") pattern += "[^/]";
+    else pattern += character.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+  }
+  return new RegExp(`^${pattern}$`, process.platform === "win32" ? "i" : "");
+}
+
+export function parseRules(value) {
+  const warnings = [];
+  const list = Array.isArray(value?.rules) ? value.rules : [];
+  if (!Array.isArray(value?.rules)) warnings.push("approvals.json must contain {\"rules\": [...]}.");
+  const rules = [];
+  list.slice(0, MAX_RULES).forEach((rule, index) => {
+    const problem = (text) => warnings.push(`approvals.json rule ${index + 1} ignored: ${text}`);
+    if (!rule || typeof rule !== "object" || Array.isArray(rule)) return problem("not an object.");
+    const unknown = Object.keys(rule).filter((key) => !RULE_FIELDS.has(key));
+    if (unknown.length) return problem(`unknown field ${unknown.join(", ")}.`);
+    if (typeof rule.tool !== "string" || !rule.tool) return problem("tool is required (a tool name or *).");
+    if (!DECISIONS.includes(rule.decision)) return problem("decision must be allow, ask or deny.");
+    const compiled = { tool: rule.tool, decision: rule.decision };
+    try {
+      if (rule.command !== undefined) compiled.command = new RegExp(String(rule.command));
+      if (rule.path !== undefined) compiled.path = globToRegExp(String(rule.path));
+    } catch (error) { return problem(error.message); }
+    if (rule.operation !== undefined) compiled.operation = String(rule.operation);
+    rules.push(compiled);
+  });
+  return { rules, warnings };
+}
+
+export function loadApprovalRules(path = APPROVALS_PATH) {
+  let mtimeMs;
+  try { mtimeMs = statSync(path).mtimeMs; } catch { return { rules: [], warnings: [] }; }
+  if (cache.path === path && cache.mtimeMs === mtimeMs) return cache;
+  let parsed;
+  try { parsed = parseRules(JSON.parse(readFileSync(path, "utf8"))); }
+  catch (error) { parsed = { rules: [], warnings: [`approvals.json could not be read: ${error.message}`] }; }
+  cache = { path, mtimeMs, ...parsed };
+  return cache;
+}
+
+function toolPaths(args = {}) {
+  return PATH_FIELDS.filter((field) => typeof args[field] === "string" && args[field])
+    .map((field) => resolveAbsPath(args[field]).replace(/\\/g, "/"));
+}
+
+export function ruleMatches(rule, tool) {
+  if (rule.tool !== "*" && rule.tool !== tool.name) return false;
+  const args = tool.args ?? {};
+  if (rule.command && !(typeof args.command === "string" && rule.command.test(args.command))) return false;
+  if (rule.operation && args.operation !== rule.operation) return false;
+  if (rule.path) {
+    const paths = toolPaths(args);
+    if (!paths.length || !paths.every((path) => rule.path.test(path))) return false;
+  }
+  return true;
+}
+
+// Returns "allow", "ask" or "deny" with the reason, for one tool call.
+export function decideApproval(tool, { readOnly, confirmTools, confirmToolsSkip = new Set(), approval, rules = [] }) {
+  const rule = rules.find((candidate) => ruleMatches(candidate, tool));
+  if (rule?.decision === "deny") return { decision: "deny", source: "rule" };
+  // save_skill always shows the workflow for confirmation before saving.
+  if (tool.name === "save_skill") return { decision: "ask", source: "builtin" };
+  if (approval === "never") return { decision: "allow", source: "builtin" };
+  if (rule) return { decision: rule.decision, source: "rule" };
+  if (readOnly || !confirmTools || confirmToolsSkip.has(tool.name)) return { decision: "allow", source: "default" };
+  return { decision: "ask", source: "default" };
+}
+
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+// The narrowest useful rule for "always allow": one exact shell command, one
+// computer operation, one path for deletes and moves, else the whole tool.
+export function alwaysAllowRule(tool) {
+  const args = tool.args ?? {};
+  if (tool.name === "run_shell" && typeof args.command === "string") return { tool: tool.name, command: `^${escapeRegExp(args.command)}$`, decision: "allow" };
+  if (tool.name === "computer" && args.operation) return { tool: tool.name, operation: args.operation, decision: "allow" };
+  if (["delete_path", "move_path"].includes(tool.name)) {
+    const paths = toolPaths(args);
+    if (paths.length === 1) return { tool: tool.name, path: paths[0].replace(/[*?]/g, "?"), decision: "allow" };
+  }
+  return { tool: tool.name, decision: "allow" };
+}
+
+export function addApprovalRule(rule, path = APPROVALS_PATH) {
+  let current = { rules: [] };
+  try { current = JSON.parse(readFileSync(path, "utf8")); } catch (error) { if (error.code !== "ENOENT") throw new Error(`approvals.json is not valid JSON; not changed: ${error.message}`); }
+  if (!Array.isArray(current.rules)) throw new Error("approvals.json has no rules array; not changed.");
+  const rules = [rule, ...current.rules.filter((existing) => JSON.stringify(existing) !== JSON.stringify(rule))];
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  const temporary = `${path}.${randomUUID()}.tmp`;
+  writeFileSync(temporary, `${JSON.stringify({ ...current, rules }, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+  renameSync(temporary, path);
+  return rule;
+}
+
+export function describeRule(rule) {
+  const parts = [`${rule.decision} ${rule.tool}`];
+  if (rule.command) parts.push(`command ${rule.command}`);
+  if (rule.operation) parts.push(`operation ${rule.operation}`);
+  if (rule.path) parts.push(`path ${rule.path}`);
+  return parts.join(", ");
+}
+
+// The rules as written in approvals.json, for display and editing.
+export function readApprovalRules(path = APPROVALS_PATH) {
+  try {
+    const data = JSON.parse(readFileSync(path, "utf8"));
+    return { rules: Array.isArray(data.rules) ? data.rules : [], warnings: parseRules(data).warnings };
+  } catch (error) {
+    return { rules: [], warnings: error.code === "ENOENT" ? [] : [`approvals.json could not be read: ${error.message}`] };
+  }
+}
+
+export function removeApprovalRule(index, path = APPROVALS_PATH) {
+  const current = JSON.parse(readFileSync(path, "utf8"));
+  if (!Array.isArray(current.rules) || !Number.isInteger(index) || index < 0 || index >= current.rules.length) {
+    throw new Error("That approval rule no longer exists.");
+  }
+  const rules = current.rules.filter((_, position) => position !== index);
+  const temporary = `${path}.${randomUUID()}.tmp`;
+  writeFileSync(temporary, `${JSON.stringify({ ...current, rules }, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+  renameSync(temporary, path);
+  return rules;
+}

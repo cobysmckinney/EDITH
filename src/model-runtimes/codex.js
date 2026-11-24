@@ -1,0 +1,167 @@
+import { codexCommand } from './executable.js';
+import { spawn } from 'node:child_process';
+import { MAX_RESPONSE_CHARS } from '../constants.js';
+import { runtimeEnvironment } from './common.js';
+
+// JSON-RPC over the official local app-server protocol, never HTTP with copied
+// OAuth tokens. A fresh ephemeral thread keeps EDITH history authoritative.
+export function createCodexClient(signal, { spawnProcess = spawn } = {}) {
+  signal?.throwIfAborted();
+  const command = codexCommand(process.env.EDITH_CODEX_PATH || 'codex');
+  const child = spawnProcess(command.file, command.args, {
+    stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: runtimeEnvironment('codex'),
+  });
+  const pending = new Map();
+  const listeners = new Set();
+  let nextId = 0, buffer = '', failure = null, closed = false;
+  function fail(error) {
+    if (failure) return;
+    failure = error;
+    for (const entry of pending.values()) entry.reject(error);
+    pending.clear();
+    for (const listener of listeners) listener(null, error);
+  }
+  function send(message) {
+    if (failure) throw failure;
+    child.stdin.write(JSON.stringify(message) + '\n');
+  }
+  function receive(message) {
+    if (message.method && message.id != null) {
+      // Runtime-side approvals and tools must never bypass EDITH's dispatcher.
+      send({ id: message.id, error: { code: -32601, message: 'Use EDITH host operations.' } });
+      fail(new Error('Codex requested a runtime tool or approval. No EDITH operation was executed.'));
+    } else if (message.id != null) {
+      const entry = pending.get(message.id);
+      if (!entry) return;
+      pending.delete(message.id);
+      if (message.error) entry.reject(new Error(`Codex request failed (${message.error.code ?? 'protocol error'}). Check Codex sign-in and model access.`));
+      else entry.resolve(message.result);
+    } else if (message.method) {
+      for (const listener of listeners) listener(message);
+    }
+  }
+  child.stdout.setEncoding('utf8');
+  child.stdout.on('data', chunk => {
+    try {
+      buffer += chunk;
+      let end;
+      while ((end = buffer.indexOf('\n')) !== -1) {
+        const line = buffer.slice(0, end); buffer = buffer.slice(end + 1);
+        if (line.length > MAX_RESPONSE_CHARS * 2) throw new Error('Codex event exceeds the size limit.');
+        if (line.trim()) receive(JSON.parse(line));
+      }
+      if (buffer.length > MAX_RESPONSE_CHARS * 2) throw new Error('Codex event exceeds the size limit.');
+    } catch { fail(new Error('Invalid or oversized Codex protocol event.')); }
+  });
+  // Drain, but never expose stderr: it may contain account or conversation data.
+  child.stderr.resume();
+  child.stdin.on('error', () => fail(new Error('Codex disconnected. The reply is incomplete.')));
+  child.on('error', () => fail(new Error('Cannot start Codex. Install the Codex CLI, or set EDITH_CODEX_PATH to its executable.')));
+  child.on('exit', () => { if (!closed) fail(new Error('Codex exited before completing the request.')); });
+  const abort = () => { fail(signal.reason); close(); };
+  signal?.addEventListener('abort', abort, { once: true });
+  function close() {
+    if (closed) return;
+    closed = true;
+    signal?.removeEventListener('abort', abort);
+    fail(new Error('Codex connection closed.'));
+    child.stdin.end();
+    child.kill();
+    const timer = setTimeout(() => { if (child.exitCode === null) child.kill('SIGKILL'); }, 1000);
+    timer.unref();
+    child.once('exit', () => clearTimeout(timer));
+  }
+  return {
+    request(method, params = {}) {
+      if (failure) return Promise.reject(failure);
+      const id = ++nextId;
+      return new Promise((resolve, reject) => {
+        pending.set(id, { resolve, reject });
+        try { send({ id, method, params }); } catch (error) { pending.delete(id); reject(error); }
+      });
+    },
+    notify: (method, params = {}) => send({ method, params }),
+    subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+    close,
+  };
+}
+
+async function initialize(client) {
+  await client.request('initialize', { clientInfo: { name: 'edith', version: '1.0.0' } });
+  client.notify('initialized');
+  const result = await client.request('account/read', { refreshToken: false });
+  if (result?.account?.type !== 'chatgpt') throw new Error('Codex needs a ChatGPT sign-in. Run codex login, then try again.');
+}
+
+export async function codexModels(signal, dependencies) {
+  const client = createCodexClient(signal, dependencies);
+  try {
+    await initialize(client);
+    const models = []; let cursor = null;
+    for (let page = 0; page < 10; page++) {
+      const result = await client.request('model/list', { cursor, limit: 100 });
+      if (!Array.isArray(result?.data)) throw new Error('Invalid Codex model list.');
+      for (const entry of result.data) if (typeof entry.model === 'string') models.push(entry.model);
+      cursor = result.nextCursor;
+      if (!cursor) return [...new Set(models)];
+    }
+    throw new Error('Codex model listing exceeded the page limit.');
+  } finally { client.close(); }
+}
+
+export async function codexReply(input, { model, signal, onText, onReasoning, tuning }, dependencies) {
+  const client = createCodexClient(signal, dependencies);
+  let unsubscribe;
+  try {
+    await initialize(client);
+    const { config: inherited = {} } = await client.request('config/read', { includeLayers: false });
+    const config = { web_search: 'disabled', project_doc_max_bytes: 0, developer_instructions: '', notify: [],
+      tools: { update_plan: { enabled: false }, experimental_request_user_input: { enabled: false } },
+      features: Object.fromEntries(['shell_tool', 'unified_exec', 'apply_patch_freeform', 'apps', 'connectors',
+        'plugins', 'hooks', 'codex_hooks', 'plugin_hooks', 'computer_use', 'browser_use', 'in_app_browser',
+        'image_generation', 'js_repl', 'code_mode', 'code_mode_only', 'multi_agent', 'collab', 'memory_tool',
+        'view_image', 'tool_search', 'skill_search', 'search_tool', 'browser_use_external', 'multi_agent_v2', 'goals', 'chronicle', 'memories', 'remote_control', 'remote_plugin', 'imagegenext', 'shell_snapshot', 'shell_snapshot_v2'].map(key => [key, false])),
+    };
+    // Map overrides are merged by Codex; disabling each inherited MCP entry is
+    // necessary. Passing an empty map alone would leave those servers enabled.
+    config.mcp_servers = Object.fromEntries(Object.keys(inherited.mcp_servers ?? {}).map(name => [name, { enabled: false }]));
+    const result = await client.request('thread/start', { model, modelProvider: 'openai',
+      baseInstructions: input.instructions, developerInstructions: '', config,
+      sandbox: 'read-only', approvalPolicy: 'never', ephemeral: true });
+    const threadId = result?.thread?.id;
+    if (!threadId) throw new Error('Codex did not create a thread.');
+    let text = '', size = 0, usage = null;
+    const completion = new Promise((resolve, reject) => {
+      unsubscribe = client.subscribe((event, error) => {
+        if (error) return reject(error);
+        const p = event.params;
+        if (p?.threadId !== threadId) return;
+        try {
+          if (event.method === 'item/agentMessage/delta' || event.method === 'item/reasoning/summaryTextDelta') {
+            if (typeof p.delta !== 'string') throw new Error('Invalid Codex text delta.');
+            size += p.delta.length;
+            if (size > MAX_RESPONSE_CHARS) throw new Error('Codex reply exceeds the size limit.');
+            if (event.method === 'item/agentMessage/delta') { text += p.delta; onText(p.delta); }
+            else onReasoning(p.delta);
+          }
+          if (event.method === 'thread/tokenUsage/updated' && p.tokenUsage?.last) {
+            const last = p.tokenUsage.last;
+            usage = { prompt_tokens: last.inputTokens, completion_tokens: last.outputTokens,
+              prompt_tokens_details: { cached_tokens: last.cachedInputTokens ?? 0 },
+              completion_tokens_details: { reasoning_tokens: last.reasoningOutputTokens ?? 0 } };
+          }
+          if (event.method === 'turn/completed') {
+            if (p.turn?.status !== 'completed') throw new Error('Codex did not complete the reply. Check sign-in, quota, and model access.');
+            resolve({ text, usage });
+          }
+        } catch (failure) { reject(failure); }
+      });
+    });
+    // Attach a rejection handler before awaiting turn/start (events can race it).
+    completion.catch(() => {});
+    await client.request('turn/start', { threadId,
+      input: [{ type: 'text', text: input.text }, ...input.images.map(url => ({ type: 'image', url }))],
+      ...(tuning?.reasoningEffort ? { effort: tuning.reasoningEffort } : {}) });
+    return await completion;
+  } finally { unsubscribe?.(); client.close(); }
+}

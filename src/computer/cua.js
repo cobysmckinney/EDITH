@@ -1,0 +1,352 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { validateComputerOperation, computerOperationEffect, CUA_OPERATIONS } from "./operations.js";
+import { uniqueWindowControl, prepareWindowFill } from "./control-lookup.js";
+import { pageWindowTable } from "./table-read.js";
+import { inspectImage, MAX_IMAGE_BYTES } from "../image-format.js";
+
+const MAX_RESULT_CHARS = 40_000;
+let driverPromise;
+let queue = Promise.resolve();
+let session = `edith_${randomUUID()}`;
+let handles = new Map();
+let profiles = new Map();
+let imageDirectory;
+let quarantined = false;
+let closing = false;
+const imagesOnDisk = [];
+let authorizationPrompt;
+let excludedPids = new Set([process.pid]);
+
+export function setCuaAuthorizationPrompt(prompt) {
+  authorizationPrompt = prompt;
+}
+
+export function setCuaExcludedPids(pids) {
+  excludedPids = new Set([process.pid, ...pids.filter(Number.isSafeInteger)]);
+}
+
+export function installCuaTestDriver(fake) {
+  if (process.env.EDITH_TEST_CUA !== "1") throw new Error("Cua test injection is disabled.");
+  driverPromise = Promise.resolve(fake);
+  queue = Promise.resolve();
+  closing = false;
+  quarantined = false;
+  handles = new Map();
+  profiles = new Map();
+  session = `edith_${randomUUID()}`;
+}
+
+// The model cannot approve its own browser-profile access: a request is only put to
+// the human prompt when it names the live session and has not expired, and the
+// resulting action is Allow only for a strict-true, not-aborted human response.
+export async function resolveAuthorization(request, options, currentSession, prompt, actions) {
+  const digest = request.requestDigest;
+  const valid = request.publicSession === currentSession && Date.now() < Number(request.expiresUnixMs)
+    && typeof prompt === "function";
+  let approved = false;
+  if (valid) {
+    try { approved = await prompt(request.humanSummary, options?.signal) === true; }
+    catch { /* Denial is the safe result of an unavailable prompt. */ }
+  }
+  return { action: approved && !options?.signal?.aborted ? actions.Allow : actions.Deny, requestDigest: digest };
+}
+
+async function driver() {
+  if (!driverPromise) {
+    process.env.CUA_DRIVER_RS_TELEMETRY_ENABLED = "false";
+    process.env.CUA_DRIVER_RS_UPDATE_CHECK = "false";
+    driverPromise = import("@trycua/cua-driver").then(async ({ CuaDriver, SessionPermissionMode, DriverAuthorizationAction }) => {
+      const cua = CuaDriver.createConfiguredWithAuthorizationHost({
+        claudeCodeCompatibility: false,
+        authorization: { allowedModes: [SessionPermissionMode.Standard],
+          compatibilityMode: SessionPermissionMode.Standard, unrestrictedAcknowledged: false,
+          maxSessionTtlSeconds: 3600n, maxIdleTtlSeconds: 600n },
+      }, { authorize: (request, options) => resolveAuthorization(request, options, session, authorizationPrompt, DriverAuthorizationAction) });
+      try { await cua.startSession({ session }, { signal: AbortSignal.timeout(10_000) }); }
+      catch (error) { await cua.shutdown().catch(() => {}); cua.uniffiDestroy(); throw error; }
+      return cua;
+    });
+    driverPromise.catch(() => { driverPromise = undefined; });
+  }
+  return driverPromise;
+}
+
+function boundResult(data) {
+  const output = JSON.stringify(data, (_key, value) => typeof value === "bigint" ? value.toString() : value);
+  if (output.length > MAX_RESULT_CHARS) {
+    const summary = {};
+    for (const key of ["target_id", "tab_id", "snapshot_id", "continuation", "total_element_count", "returned_element_count", "status", "error_code"]) {
+      if (["string", "number", "boolean"].includes(typeof data?.[key])) summary[key] = data[key];
+    }
+    return { data: summary, complete: false,
+      result_notice: "Cua result exceeded 40,000 characters. Content was omitted; use a narrower query, lower max_elements, or the continuation handle. Omitted fields do not imply absence." };
+  }
+  return { data: JSON.parse(output), complete: true };
+}
+
+function saveImage(images) {
+  const item = images?.find(entry => ["image/png", "image/jpeg"].includes(entry.mimeType));
+  if (!item?.dataBase64 || item.dataBase64.length > Math.ceil(MAX_IMAGE_BYTES / 3) * 4 + 16) return undefined;
+  const bytes = Buffer.from(item.dataBase64, "base64");
+  const image = inspectImage(bytes);
+  if (bytes.length > MAX_IMAGE_BYTES || !image || image.mime !== item.mimeType) return undefined;
+  imageDirectory ??= mkdtempSync(join(tmpdir(), "edith-cua-"));
+  const path = join(imageDirectory, `${randomUUID()}.${image.mime === "image/png" ? "png" : "jpg"}`);
+  writeFileSync(path, bytes, { mode: 0o600 });
+  imagesOnDisk.push({ path, bytes: bytes.length });
+  while (imagesOnDisk.length > 10 || imagesOnDisk.reduce((total, image) => total + image.bytes, 0) > 20_000_000) {
+    const oldest = imagesOnDisk.shift();
+    try { rmSync(oldest.path, { force: true }); } catch {}
+  }
+  return { path, mime_type: item.mimeType };
+}
+
+function targetFor(handle) {
+  const target = handles.get(handle);
+  if (!target) throw new Error("Unknown or expired window handle. Call list_windows again.");
+  return target;
+}
+
+const unknownSupport = () => ({ browser_binding: "unknown", accessibility: "unknown", screenshots: "unknown",
+  background_input: "unknown", verification: "unknown" });
+function diagnosticForError(code, operation) {
+  if (["authorization_required", "authorization_denied", "auth_required"].includes(code)) return "authentication_prompt";
+  if (computerOperationEffect(operation) === "mutating") return "uncertain_action_effect";
+  if (["stale_ref", "stale_reference", "expired_ref", "stale_element"].includes(code)) return "stale_reference";
+  if (["wrong_target", "target_mismatch"].includes(code)) return "wrong_target";
+  return "incomplete_observation";
+}
+function observeCapability(operation, args, result) {
+  if (!result.ok || !args.window || !handles.has(args.window) || !result.complete) return;
+  const profile = profiles.get(args.window) ?? { support: unknownSupport() };
+  const data = result.data;
+  if (operation === "browser_prepare" && typeof data?.target_id === "string" && data.target_id) {
+    profile.target_id = data.target_id;
+    profile.tab_id = undefined;
+    profile.support.browser_binding = "observed";
+  }
+  if (operation === "get_browser_state" && typeof data?.target_id === "string" && data.target_id === profile.target_id
+      && typeof data.tab_id === "string" && data.tab_id && (!args.tab_id || args.tab_id === data.tab_id)) {
+    profile.tab_id = data.tab_id;
+  }
+  if (operation === "get_window_state" && data && typeof data === "object"
+      && (data.accessibility_tree !== undefined || data.accessibilityTree !== undefined)) profile.support.accessibility = "observed";
+  if (result.image) profile.support.screenshots = "observed";
+  if (result.delivery === "background") profile.support.background_input = "observed";
+  if (operation === "verify_state" && result.verified === true) profile.support.verification = "observed";
+  profiles.set(args.window, profile);
+}
+
+// The SDK's generic JSON adapter requires uint64 window IDs as JSON numbers.
+// Insert only host-owned bigint IDs after JSON encoding, never model text.
+function wireArguments(operation, args) {
+  const wire = { ...args, session };
+  if (["launch_app", "bring_to_front", "zoom"].includes(operation)) delete wire.session;
+  if (args.window) {
+    const { pid, windowId } = targetFor(args.window);
+    delete wire.window;
+    if (["click", "drag", "type_text", "press_key", "hotkey", "scroll"].includes(operation)) {
+      // The SDK rejects mixing an action target with legacy top-level IDs.
+      wire.target = { kind: "window", pid, window_id: "__EDITH_WINDOW_ID__" };
+      wire.delivery_mode ??= "background";
+    } else {
+      wire.pid = pid;
+      wire.window_id = "__EDITH_WINDOW_ID__";
+    }
+  }
+  if (operation === "browser_prepare") {
+    wire.strategy = { kind: "existing_profile" };
+    wire.allow_launch = false;
+  }
+  if (operation === "clipboard_read") wire.include_text = true;
+  const encoded = JSON.stringify(wire);
+  if (!args.window) return encoded;
+  return encoded.replaceAll('"__EDITH_WINDOW_ID__"', targetFor(args.window).windowId.toString());
+}
+
+function responseData(response) {
+  const content = response.structuredJson || response.text || response.rawJson || "{}";
+  if (typeof content !== "string") return content;
+  try { return JSON.parse(content); } catch { return content; } // Some SDK results are plain text.
+}
+
+function cuaErrorMessage(bounded) {
+  if (!bounded.complete) return "Cua returned an error with oversized details. Inspect current state before retrying.";
+  return typeof bounded.data === "string" ? bounded.data : JSON.stringify(bounded.data);
+}
+
+// An error from a state-changing operation may still have taken effect.
+function cuaErrorResult(operation, response, bounded, image) {
+  const result = { error: cuaErrorMessage(bounded), code: response.errorCode, source: "cua", operation,
+    diagnostic: diagnosticForError(response.errorCode, operation) };
+  if (computerOperationEffect(operation) === "mutating") result.outcome_unknown = true;
+  if (image) result.image = image;
+  return result;
+}
+
+function cuaSuccessResult(operation, args, response, bounded, image) {
+  const result = { ok: true, source: "cua", operation, ...bounded };
+  if (args.window) result.target = args.window;
+  if (image) result.image = image;
+  if (response.verification) {
+    const { status, stable } = response.verification;
+    result.verified = status === 0 && stable === true;
+  }
+  if (response.action) {
+    result.effect = response.action.effect;
+    result.route = response.action.route;
+    result.delivery = response.action.delivery?.mode;
+  }
+  return result;
+}
+
+async function execute(operation, args, signal) {
+  if (signal?.aborted) return { error: "Cua operation cancelled before dispatch.", not_executed: true };
+  if (closing || quarantined) return { error: "Cua is unavailable after shutdown or an interrupted native action. Restart EDITH before another computer action.", not_executed: true };
+  if (operation === "wait") {
+    return new Promise(resolve => {
+      const onAbort = () => { clearTimeout(timer); resolve({ error: "Wait cancelled.", not_executed: true }); };
+      const timer = setTimeout(() => { signal?.removeEventListener("abort", onAbort); resolve({ ok: true, operation, waited_ms: args.ms }); }, args.ms);
+      signal?.addEventListener("abort", onAbort, { once: true });
+    });
+  }
+  let dispatched = false;
+  if (operation === "capability_profile") {
+    if (!handles.has(args.window)) return { error: "Unknown or expired window handle. Call list_windows again.", diagnostic: "stale_reference", not_executed: true };
+    const profile = profiles.get(args.window) ?? { support: unknownSupport() };
+    if ((args.target_id && args.target_id !== profile.target_id) || (args.tab_id && args.tab_id !== profile.tab_id)) {
+      return { error: "Requested target has not been observed for this exact window.", diagnostic: "wrong_target", not_executed: true };
+    }
+    return { ok: true, source: "cua", operation, data: structuredClone(profile), complete: true,
+      note: "Only observed support is recorded; unknown is not unsupported. This does not verify application state." };
+  }
+  if (["find_window_control", "prepare_window_fill", "read_window_table"].includes(operation) && !handles.has(args.window)) {
+    return { error: "Unknown or expired window handle. Call list_windows again.", diagnostic: "stale_reference", not_executed: true };
+  }
+  try {
+    const cua = await driver();
+    const deadline = AbortSignal.timeout(120_000);
+    const actionSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
+    const options = { signal: actionSignal };
+    if (actionSignal.aborted) return { error: "Cua operation cancelled before dispatch.", not_executed: true };
+    if (operation === "status") {
+      return { ok: true, source: "cua", operation, available: cua.isAvailable(),
+        platform: process.platform, session, backend: "cua", operations_admitted: CUA_OPERATIONS,
+        note: "Availability does not prove every operation works on this desktop. Inspect each action result." };
+    }
+    if (operation === "list_windows") {
+      dispatched = true;
+      const response = await cua.listWindows({ ...(args.pid === undefined ? {} : { pid: args.pid }),
+        ...(args.on_screen_only === undefined ? {} : { onScreenOnly: args.on_screen_only }) }, options);
+      const next = new Map();
+      const windows = response.windows.filter(window => !excludedPids.has(window.pid) && Number.isSafeInteger(window.pid) && window.pid > 0
+        && typeof window.windowId === "bigint" && window.windowId >= 0n).map(window => {
+        const handle = `w_${randomUUID().replaceAll("-", "")}`;
+        next.set(handle, { pid: window.pid, windowId: window.windowId });
+        return { handle, pid: window.pid, app_name: window.appName, title: window.title,
+          bounds: window.bounds, is_on_screen: window.isOnScreen, minimized: window.minimized };
+      });
+      handles = next;
+      profiles = new Map();
+      const bounded = boundResult({ windows });
+      return { ok: true, source: "cua", operation, ...bounded };
+    }
+    if (operation === "list_apps") {
+      dispatched = true;
+      const bounded = boundResult(await cua.listApps({}, options));
+      return { ok: true, source: "cua", operation, ...bounded };
+    }
+    if (["find_window_control", "prepare_window_fill", "read_window_table"].includes(operation)) {
+      const target = targetFor(args.window);
+      dispatched = true;
+      const state = await cua.getWindowState({ pid: target.pid, windowId: target.windowId, session,
+        includeAccessibilityTree: true, includeScreenshot: false, maxElements: operation === "read_window_table" ? 500 : args.max_elements ?? 500 }, options);
+      if (actionSignal.aborted) return { error: "Window read cancelled.", diagnostic: "incomplete_observation", complete: false };
+      const found = operation === "read_window_table"
+        ? pageWindowTable(state, { ...target, handle: args.window }, args)
+        : operation === "prepare_window_fill" ? prepareWindowFill(state, { ...target, handle: args.window }, args)
+          : uniqueWindowControl(state, { ...target, handle: args.window }, args);
+      if (found.ok) {
+        const profile = profiles.get(args.window) ?? { support: unknownSupport() };
+        profile.support.accessibility = "observed";
+        profiles.set(args.window, profile);
+      }
+      return { source: "cua", operation, target: args.window, ...found };
+    }
+    const wireArgs = wireArguments(operation, args);
+    dispatched = true;
+    const response = await cua.callTool(operation, wireArgs, options);
+    if (actionSignal.aborted && computerOperationEffect(operation) === "mutating") {
+      quarantined = true;
+      return { error: "Cua action was interrupted; its outcome is unknown. Restart EDITH before another computer action.", outcome_unknown: true };
+    }
+    const image = saveImage(response.images);
+    const bounded = boundResult(responseData(response));
+    const result = response.isError
+      ? cuaErrorResult(operation, response, bounded, image)
+      : cuaSuccessResult(operation, args, response, bounded, image);
+    if (result.ok && operation === "get_browser_state" && (bounded.data?.continuation || !bounded.data?.target_id || !bounded.data?.tab_id)) {
+      result.diagnostic = "incomplete_observation";
+    }
+    observeCapability(operation, args, result);
+    return result;
+  } catch (error) {
+    if (dispatched && signal?.aborted) quarantined = true;
+    return { error: error.message, source: "cua", operation,
+      diagnostic: !dispatched || error.code === "transport_unavailable" ? "transport_unavailable"
+        : computerOperationEffect(operation) === "mutating" ? "uncertain_action_effect"
+          : diagnosticForError(error.code, operation),
+      ...(dispatched && computerOperationEffect(operation) === "mutating" ? { outcome_unknown: true } : { not_executed: true }) };
+  }
+}
+
+export async function runCuaOperation(operation, args = {}, signal) {
+  try { validateComputerOperation(operation, args); }
+  catch (error) { return { error: error.message, not_executed: true }; }
+  args = structuredClone(args);
+  if ((args.delivery_mode === "foreground" || ["bring_to_front", "launch_app"].includes(operation)) && process.env.EDITH_CUA_FOREGROUND !== "1") {
+    return { error: "Foreground Cua input requires EDITH_CUA_FOREGROUND=1 set by the user before startup.", not_executed: true };
+  }
+  const result = queue.then(() => execute(operation, args, signal));
+  queue = result.then(() => undefined, () => undefined);
+  return result;
+}
+
+async function discardDriver(cua) {
+  driverPromise = undefined;
+  try { await cua.shutdown(); } catch { /* Already unusable. */ } finally { cua.uniffiDestroy(); }
+}
+
+export async function resetCuaSession() {
+  await queue;
+  const oldSession = session;
+  session = `edith_${randomUUID()}`;
+  handles = new Map();
+  profiles = new Map();
+  if (driverPromise) {
+    const cua = await driverPromise.catch(() => null);
+    if (cua) {
+      await cua.endSession({ session: oldSession }, { signal: AbortSignal.timeout(10_000) }).catch(() => {});
+      if (!closing) {
+        // A failed restart must not break /new or resume: drop this driver so
+        // the next computer call starts a fresh one (and reports any error).
+        try { await cua.startSession({ session }, { signal: AbortSignal.timeout(10_000) }); }
+        catch { await discardDriver(cua); }
+      }
+    }
+  }
+  if (imageDirectory) { rmSync(imageDirectory, { recursive: true, force: true }); imageDirectory = undefined; imagesOnDisk.length = 0; }
+}
+
+export async function shutdownCua() {
+  closing = true;
+  await queue;
+  await resetCuaSession();
+  if (!driverPromise) return;
+  const cua = await driverPromise.catch(() => null);
+  driverPromise = undefined;
+  if (cua) { try { await cua.shutdown(); } finally { cua.uniffiDestroy(); } }
+}

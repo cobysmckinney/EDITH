@@ -1,0 +1,290 @@
+import { canonicalPath, resolveAbsPath } from './paths.js';
+import { createHash } from 'node:crypto';
+import { isAbsolute, normalize } from 'node:path';
+import { CUA_OBSERVING_OPERATIONS } from './computer/operations.js';
+
+// Canonical digest, not an expected value: session evidence and diagnostics must
+// never serialize the predicate's raw text. Session metadata is still private.
+function predicateHash(expect) {
+  const canonical = value => Array.isArray(value) ? value.map(canonical)
+    : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
+  return createHash('sha256').update(JSON.stringify(canonical(expect))).digest('hex');
+}
+
+const FILE_OBSERVATIONS = new Set(['read_file', 'file_info']);
+const FILE_MUTATIONS = new Set(['edit_file', 'delete_path', 'move_path', 'make_directory']);
+const NON_TARGET_OBSERVATIONS = new Set(['status', 'wait', 'get_screen_size', 'list_apps', 'list_windows']);
+function computerTarget(args = {}) {
+  const inner = args.arguments ?? {};
+  if (inner.target_id && inner.tab_id) return `browser:${inner.target_id}:${inner.tab_id}`;
+  if (inner.window) return `window:${inner.window}`;
+  if (args.operation?.startsWith('clipboard_')) return 'clipboard';
+  return null;
+}
+function actionTarget(name, args) {
+  return name === 'computer' ? computerTarget(args) : FILE_MUTATIONS.has(name) ? fileTarget(args.path ?? args.file_path) : null;
+}
+const revision = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value) ? value : null;
+const safeFileUri = uri => typeof uri === 'string' && uri.length <= 4096 && isAbsolute(uri) &&
+  normalize(uri) === uri && !/[\x00-\x1f\x7f]/.test(uri);
+const safeRecordUri = uri => {
+  if (typeof uri !== 'string' || uri.length > 2048 || !/^https:\/\/[^\s?#%]+\/[^\s?#%]+$/.test(uri)) return false;
+  try { const url = new URL(uri); return url.href === uri && !url.username && !url.password && !url.search && !url.hash; }
+  catch { return false; }
+};
+function validArtifact(artifact, action) {
+  return artifact && artifact.version === 1 && artifact.sourceActionId === action.id &&
+    artifact.privacy === 'private' && revision(artifact.revision) &&
+    typeof artifact.observedAt === 'string' && !Number.isNaN(Date.parse(artifact.observedAt)) &&
+    (artifact.kind === 'file' && action.name === 'edit_file' && safeFileUri(artifact.uri) &&
+      artifact.uri === action.target && artifact.revision === action.expectedRevision ||
+      artifact.kind === 'saved_record' && action.name !== 'computer' && !FILE_MUTATIONS.has(action.name) &&
+      safeRecordUri(artifact.uri));
+}
+const copyArtifact = artifact => ({ version: 1, sourceActionId: artifact.sourceActionId, kind: artifact.kind,
+  uri: artifact.uri, revision: artifact.revision, observedAt: artifact.observedAt, privacy: 'private' });
+const fileTarget = value => typeof value === 'string' && value.length ? canonicalPath(resolveAbsPath(value)) : null;
+const ACTION_STATES = new Set(['not_executed', 'failed', 'outcome_unknown', 'submitted', 'verified']);
+export class TaskEvidenceCapacityError extends Error {}
+
+export function taskOutcome(evidence) {
+  const unresolved = evidence.unresolved();
+  if (unresolved.some(action => action.state === 'outcome_unknown')) return 'Unknown';
+  if (unresolved.some(action => action.state === 'failed' || action.state === 'not_executed')) return 'Blocked';
+  if (unresolved.length) return 'Partial';
+  return evidence.actions.some(action => action.state === 'verified') || evidence.snapshot?.().verifiedCount > 0 ? 'Verified' : 'Finished';
+}
+
+// Report only host IDs/states. Targets, revisions and predicates remain in the
+// private session record, never in notifications or run-log summaries.
+export function taskReceiptReport(task) {
+  const verified = [...(task.archived ?? []).map(item => item.id),
+    ...task.actions.filter(item => item.state === 'verified').map(item => item.id)];
+  const unresolved = task.actions.filter(item => item.state !== 'verified' && !task.excludedActionIds?.includes(item.id));
+  const legacy = (task.verifiedCount ?? 0) - (task.archived?.length ?? 0);
+  return `task ${task.taskId}; verified ${verified.length + Math.max(0, legacy)}${verified.length ? ` [verified ${verified.join(', ')}]` : ''}` +
+    `${legacy > 0 ? ` (${legacy} legacy receipts retired without references)` : ''}; ` +
+    `unresolved ${unresolved.length ? unresolved.map(item => `${item.id} (${item.state})`).join(', ') : 'none'}`;
+}
+
+// Fail closed on malformed or future records. Sessions keep only bounded,
+// host-authored metadata, never tool arguments or file contents.
+export function validTaskEvidence(value) {
+  if (!value || value.version !== 1 || typeof value.taskId !== 'string' || !/^[a-zA-Z0-9-]{1,64}$/.test(value.taskId) ||
+      !Array.isArray(value.actions) || value.actions.length > 100 || !Array.isArray(value.observations) || value.observations.length > 100) return null;
+  const actions = [];
+  for (const action of value.actions) {
+    if (!action || typeof action.id !== 'string' || !action.id.startsWith(`${value.taskId}:`) ||
+        typeof action.name !== 'string' || !/^[a-zA-Z0-9_]{1,64}$/.test(action.name) ||
+        !ACTION_STATES.has(action.state) || (action.target !== null && (typeof action.target !== 'string' || action.target.length > 4096)) ||
+        (action.expectedRevision !== null && !revision(action.expectedRevision)) || typeof action.observedAt !== 'string' ||
+        (action.expectedPredicateHash !== undefined && (!revision(action.expectedPredicateHash) || action.name !== 'computer' ||
+          !action.target?.startsWith('window:') || typeof action.operation !== 'string' || action.operation.length > 64)) ||
+        (action.artifact !== undefined && (action.state !== 'submitted' && action.state !== 'verified' ||
+          !validArtifact(action.artifact, action) || action.artifact.observedAt !== action.observedAt))) return null;
+    actions.push({ id: action.id, name: action.name, target: action.target, state: action.state,
+      expectedRevision: action.expectedRevision, observedAt: action.observedAt,
+      ...(action.expectedPredicateHash ? { expectedPredicateHash: action.expectedPredicateHash, operation: action.operation } : {}),
+      ...(action.artifact ? { artifact: copyArtifact(action.artifact) } : {}),
+      ...(action.state === 'verified' && action.verification ? { verification: action.verification } : {}) });
+  }
+  // Verification claims must never be accepted from malformed provenance.
+  if (actions.some(action => action.state === 'verified' && (action.name === 'computer'
+    ? !action.expectedPredicateHash || action.verification?.predicate !== 'cua_verify_state' ||
+      action.verification.observation?.kind !== 'computer_verified' ||
+      action.verification.observation?.actionId !== action.id ||
+      action.verification.observation?.target !== action.target ||
+      action.verification.observation?.predicateHash !== action.expectedPredicateHash
+    : !FILE_MUTATIONS.has(action.name) || !action.expectedRevision || !action.verification ||
+      action.verification.predicate !== 'revision_equal' || action.verification.observation?.target !== action.target ||
+      action.verification.observation?.revision !== action.expectedRevision))) return null;
+  const observations = value.observations.filter(item => item && (item.target === null || typeof item.target === 'string' && item.target.length <= 4096) &&
+    (item.revision === null || revision(item.revision)) && typeof item.observedAt === 'string' &&
+    (item.kind === undefined || (item.kind === 'computer_state' && item.revision === null &&
+      (item.actionId === null || typeof item.actionId === 'string' && actions.some(action =>
+        action.id === item.actionId && action.name === 'computer' && action.target === item.target))) ||
+      (item.kind === 'computer_verified' && item.revision === null && revision(item.predicateHash) &&
+        actions.some(action => action.id === item.actionId && action.name === 'computer' &&
+          action.target === item.target && action.expectedPredicateHash === item.predicateHash)))).map(item =>
+    ({ target: item.target, revision: item.revision, observedAt: item.observedAt,
+      ...(item.kind ? { kind: item.kind, actionId: item.actionId } : {}),
+      ...(item.kind === 'computer_verified' ? { predicateHash: item.predicateHash } : {}) }));
+  if (observations.length !== value.observations.length) return null;
+  if (actions.some(action => action.state === 'verified' && !observations.some(observation =>
+    observation.target === action.target && observation.observedAt === action.verification.observation.observedAt &&
+    observation.observedAt >= action.observedAt && (action.name === 'computer'
+      ? observation.kind === 'computer_verified' && observation.actionId === action.id &&
+        observation.predicateHash === action.expectedPredicateHash
+      : observation.revision === action.expectedRevision)))) return null;
+  const nextSerial = value.nextSerial ?? actions.length;
+  const verifiedCount = value.verifiedCount ?? 0;
+  const archived = value.archived ?? [];
+  if (!Array.isArray(archived) || archived.length > 100 || archived.some(item =>
+    !item || typeof item.id !== 'string' || !/^\d+$/.test(item.id.slice(value.taskId.length + 1)) ||
+    !item.id.startsWith(`${value.taskId}:`) || Number(item.id.slice(value.taskId.length + 1)) > nextSerial ||
+    !['revision_equal', 'cua_verify_state'].includes(item.predicate) ||
+    typeof item.name !== 'string' || !/^[a-zA-Z0-9_]{1,64}$/.test(item.name) ||
+    (item.target !== null && (typeof item.target !== 'string' || item.target.length > 4096)) ||
+    typeof item.verifiedAt !== 'string' ||
+    (item.predicate === 'revision_equal' ? !FILE_MUTATIONS.has(item.name) || !revision(item.expectedRevision)
+      : item.name !== 'computer' || !item.target?.startsWith('window:') || !revision(item.expectedPredicateHash)) ||
+    (item.artifact !== undefined && (!validArtifact(item.artifact, { ...item, expectedRevision: item.expectedRevision }) ||
+      item.artifact.observedAt > item.verifiedAt))) ||
+    new Set(archived.map(item => item.id)).size !== archived.length ||
+    archived.some(item => actions.some(action => action.id === item.id)) || archived.length > verifiedCount) return null;
+  if (!Number.isSafeInteger(nextSerial) || nextSerial < actions.length ||
+      !Number.isSafeInteger(verifiedCount) || verifiedCount < 0 ||
+      actions.some(action => !/^\d+$/.test(action.id.slice(value.taskId.length + 1)) ||
+        Number(action.id.slice(value.taskId.length + 1)) > nextSerial) ||
+      new Set(actions.map(action => action.id)).size !== actions.length) return null;
+  const objective = value.objective;
+  const excludedActionIds = value.excludedActionIds ?? [];
+  if (objective !== undefined && (typeof objective !== 'string' || !objective.trim() || objective.length > 50000) ||
+      !Array.isArray(excludedActionIds) || excludedActionIds.length > 100 ||
+      new Set(excludedActionIds).size !== excludedActionIds.length ||
+      excludedActionIds.some(id => typeof id !== 'string' || !actions.some(action => action.id === id))) return null;
+  return { version: 1, taskId: value.taskId, actions, observations,
+    ...(value.archived !== undefined ? { archived: archived.map(item => ({ id: item.id, name: item.name, target: item.target,
+      verifiedAt: item.verifiedAt, predicate: item.predicate,
+      ...(item.artifact ? { artifact: copyArtifact(item.artifact) } : {}),
+      ...(item.predicate === 'revision_equal' ? { expectedRevision: item.expectedRevision } : { expectedPredicateHash: item.expectedPredicateHash }) })) } : {}),
+    ...(objective !== undefined ? { objective } : {}),
+    ...(value.excludedActionIds !== undefined ? { excludedActionIds } : {}),
+    ...(value.nextSerial !== undefined ? { nextSerial } : {}),
+    ...(value.verifiedCount !== undefined ? { verifiedCount } : {}) };
+}
+
+// Host-authored observations never inherit a model's assertion of completion.
+export function createTaskEvidence(taskId, saved = null, objective = undefined) {
+  const restored = validTaskEvidence(saved);
+  const actions = restored?.taskId === taskId ? restored.actions : [];
+  const observations = restored?.taskId === taskId ? restored.observations : [];
+  let serial = restored?.nextSerial ?? actions.length;
+  let verifiedCount = restored?.verifiedCount ?? 0;
+  const archived = restored?.archived ?? [];
+  const taskObjective = restored?.objective ?? objective;
+  const excludedActionIds = restored?.excludedActionIds ?? [];
+  function compact() {
+    // Retain unresolved obligations, not unbounded completed history. A count
+    // records retired verified receipts without pretending they can be replayed.
+    for (let i = actions.length - 1; i >= 0; i--) {
+      if (archived.length < 100 && actions[i].state === 'verified' && !excludedActionIds.includes(actions[i].id) && observations.some(observation =>
+        observation.target === actions[i].target && observation.observedAt === actions[i].verification?.observation?.observedAt &&
+        (actions[i].name === 'computer' ? observation.kind === 'computer_verified' && observation.actionId === actions[i].id
+          : observation.revision === actions[i].expectedRevision))) {
+        const action = actions.splice(i, 1)[0];
+        archived.push({ id: action.id, name: action.name, target: action.target,
+          verifiedAt: action.verification.observation.observedAt, predicate: action.verification.predicate,
+          ...(action.artifact ? { artifact: action.artifact } : {}),
+          ...(action.name === 'computer' ? { expectedPredicateHash: action.expectedPredicateHash }
+            : { expectedRevision: action.expectedRevision }) });
+        verifiedCount++;
+      }
+    }
+    archived.sort((a, b) => Number(a.id.slice(taskId.length + 1)) - Number(b.id.slice(taskId.length + 1)));
+    const referenced = new Set(actions.filter(action => action.state === 'verified').map(action => action.verification?.observation?.observedAt));
+    for (let i = observations.length - 1; i >= 0; i--) if (observations[i].kind !== 'computer_state' && !referenced.has(observations[i].observedAt)) observations.splice(i, 1);
+  }
+  function reserve() {
+    if (actions.length >= 100) compact();
+    if (actions.length >= 100) throw new TaskEvidenceCapacityError('Task evidence capacity reached: preserve this task and start a new one before dispatch; archived and unresolved receipts cannot be evicted.');
+  }
+  return {
+    taskId,
+    objective: taskObjective,
+    actions,
+    observations,
+    snapshot() { if (actions.length > 90) compact(); return { version: 1, taskId, actions, observations, archived, nextSerial: serial, verifiedCount,
+      ...(taskObjective !== undefined ? { objective: taskObjective } : {}), excludedActionIds: [...excludedActionIds] }; },
+    exclude(actionId) {
+      const action = actions.find(item => item.id === actionId);
+      if (!action || action.state === 'verified' || excludedActionIds.includes(actionId)) return false;
+      excludedActionIds.push(actionId);
+      return true;
+    },
+    begin(name, args = {}) {
+      reserve();
+      const action = { id: `${taskId}:${++serial}`, name,
+        target: actionTarget(name, args),
+        state: 'outcome_unknown', expectedRevision: null, observedAt: new Date().toISOString(),
+        ...(name === 'computer' && args.expect !== undefined ? {
+          operation: args.operation, expectedPredicateHash: predicateHash(args.expect) } : {}) };
+      actions.push(action);
+      return action;
+    },
+    record(name, args = {}, result = {}, effect = 'read-only', actionId = null) {
+      const observedAt = new Date().toISOString();
+      if (effect === 'read-only') {
+        if (name === 'computer' && CUA_OBSERVING_OPERATIONS.has(args.operation) &&
+            !NON_TARGET_OBSERVATIONS.has(args.operation) && result.ok === true && result.complete !== false) {
+          const target = computerTarget(args);
+          if (target) {
+            const action = [...actions].reverse().find(item => item.name === 'computer' && item.target === target);
+            if (args.operation === 'verify_state' && result.verified === true && action?.state === 'submitted' &&
+                action.expectedPredicateHash && action.expectedPredicateHash === predicateHash(args.arguments.expect) &&
+                observedAt >= action.observedAt) {
+              const observation = { target, revision: null, observedAt, kind: 'computer_verified', actionId: action.id,
+                predicateHash: action.expectedPredicateHash };
+              action.state = 'verified';
+              action.verification = { predicate: 'cua_verify_state', observation };
+              observations.push(observation);
+            } else {
+              observations.push({ target, revision: null, observedAt, kind: 'computer_state', actionId: action?.id ?? null });
+            }
+            while (observations.length > 100) {
+              const firstComputer = observations.findIndex(item => item.kind === 'computer_state');
+              if (firstComputer < 0) { compact(); break; }
+              observations.splice(firstComputer, 1);
+            }
+          }
+        }
+        if (FILE_OBSERVATIONS.has(name) && !result.error && result.complete !== false) {
+          const target = fileTarget(args.filename ?? args.path ?? args.file_path);
+          const observedRevision = revision(result.revision);
+          const observation = { target, revision: observedRevision, observedAt };
+          // Only observations linked to a retained verification are persisted.
+          if (target && observedRevision) {
+            // A current value can attest only the latest eligible write to a target.
+            // It cannot prove that earlier writes ever took effect.
+            const action = [...actions].reverse().find(item => item.target === target);
+            if (action?.state === 'submitted' && action.expectedRevision === observedRevision) {
+              action.state = 'verified';
+              action.verification = { observation, predicate: 'revision_equal' };
+              observations.push(observation);
+            }
+          }
+        }
+        return null;
+      }
+      const target = name === 'computer' ? computerTarget(args) : FILE_MUTATIONS.has(name) ? fileTarget(args.path ?? args.file_path ?? result.path) : null;
+      const state = result.not_executed || result.denied ? 'not_executed'
+        : result.outcome_unknown || result.cancelled || result.timeout || result.timed_out ? 'outcome_unknown'
+        : result.error || result.ok === false || (typeof result.exit_code === 'number' && result.exit_code !== 0) ? 'failed' : 'submitted';
+      const existing = actionId ? actions.find(item => item.id === actionId && item.name === name) : null;
+      if (!existing) reserve();
+      const action = existing ?? { id: `${taskId}:${++serial}` };
+      Object.assign(action, { name, target, state, expectedRevision: revision(result.revision), observedAt });
+      delete action.artifact;
+      if (state === 'submitted') {
+        const candidate = name === 'edit_file' && target && revision(result.revision)
+          ? { version: 1, sourceActionId: action.id, kind: 'file', uri: target,
+            revision: result.revision, observedAt, privacy: 'private' }
+          : result.artifact?.kind === 'saved_record' ? {
+            version: 1, sourceActionId: action.id, kind: 'saved_record', uri: result.artifact.uri,
+            revision: result.artifact.revision, observedAt, privacy: 'private' } : null;
+        if (candidate && validArtifact(candidate, action)) action.artifact = candidate;
+      }
+      if (!existing && name === 'computer' && args.expect !== undefined) {
+        action.operation = args.operation;
+        action.expectedPredicateHash = predicateHash(args.expect);
+      }
+      if (!existing) actions.push(action);
+      return action;
+    },
+    unresolved() { return actions.filter(action => action.state !== 'verified' && !excludedActionIds.includes(action.id)); },
+    unknownFor(name, args = {}) {
+      const target = actionTarget(name, args);
+      return actions.find(action => action.state === 'outcome_unknown' && action.name === name && action.target === target) ?? null;
+    },
+  };
+}

@@ -1,0 +1,932 @@
+EDITH(1)                         User Commands                        EDITH(1)
+
+NAME
+       EDITH - Even Dead I'm The Hero: general-purpose personal and workflow agent
+
+SYNOPSIS
+       node src/main.js
+       npm start
+       npm start desktop
+       npm start scheduler
+
+DESCRIPTION
+       EDITH is a personal and workflow agent with terminal and desktop interfaces.
+       Requires Node.js 22.13+. Run npm install once for JavaScript dependencies,
+       then npm start desktop to open the desktop app, or npm start for the
+       terminal. The official Electron 44.4.5 Windows x64 runtime ships in
+       vendor/electron and is verified and unpacked locally on first desktop
+       launch; npm install does not download Electron. On other platforms,
+       set EDITH_ELECTRON_PATH to an approved Electron executable.
+       The pinned Cua SDK provides computer and clipboard use on supported
+       platforms, including exact-window background targeting. Run from source.
+
+       It uses the official openai JavaScript SDK for Chat Completions and model
+       discovery. Saved API_URL, API_KEY and MODEL settings continue to work,
+       including compatible endpoints. The SDK handles HTTP and SSE decoding;
+       EDITH validates replies and tools before executing them. Credentials stay
+       in the Node/Electron main process, outside the desktop renderer.
+       It supports
+       both native function calling and an explicit machine-readable bridge mode
+       for gateways that do not forward tool definitions.
+
+LOCAL MODEL SIGN-INS
+       In Settings > Model providers > Add a provider, choose Codex or Claude
+       Code under Connection. No API endpoint or API key is required. Save the
+       provider, use Browse to discover models, then select a model from the
+       chat picker. Existing API providers keep their current behavior.
+
+       Codex: install the official Codex CLI on this computer and run codex
+       login with ChatGPT. EDITH launches codex app-server over local stdio and
+       asks it for account state and models. API-key-only Codex logins are not
+       accepted for this connection type. Codex owns token storage and refresh.
+
+       Claude: sign in using Claude Code on this computer. EDITH uses the pinned
+       official Claude Agent SDK and its bundled runtime with that sign-in.
+       Availability and usage limits depend on the signed-in account.
+
+       If executable discovery needs an override, set EDITH_CODEX_PATH or
+       EDITH_CLAUDE_PATH to an executable path (not a shell command). On Windows,
+       EDITH also resolves the standard npm Codex shim to its official JS entry
+       point. These paths are environment settings, not renderer IPC inputs.
+
+       Terminal/scheduled configuration also accepts MODEL_RUNTIME=codex or
+       MODEL_RUNTIME=claude alongside MODEL=<model-id>. MODEL_RUNTIME=api is the
+       default for existing configurations. First-run setup offers all three.
+
+       EDITH retains its conversation, skills, approvals and Cua tools. Local
+       runtimes use EDITH's validated text bridge; native vendor tools, inherited
+       MCP servers and hooks are disabled. Each model call uses a fresh runtime
+       session with the bounded EDITH history and actual image attachments.
+       This adds startup overhead and does not resume vendor-native threads.
+       Stop and request timeouts terminate the owned runtime; incomplete replies
+       are not executed. EDITH adds no retry loop around vendor runtimes.
+       Temperature, top-p and max-token overrides must be cleared for these
+       providers; reasoning effort is forwarded where supported. Never paste
+       subscription tokens into EDITH's API-key field.
+
+       Protocol references:
+       https://developers.openai.com/codex/app-server/
+       https://code.claude.com/docs/en/agent-sdk/overview
+       https://github.com/pingdotgg/t3code/tree/main/apps/server/src/provider
+
+DESKTOP EXPERIENCE
+       npm start desktop (or npm start -- desktop)
+           Opens an Electron chat window using the same configuration, workspace,
+           tools, skills and saved sessions as the terminal. First launch presents
+           setup dialogs for an API provider or an existing local vendor sign-in.
+           The left rail holds New chat and the sections, with live counts:
+           Chat, Memory (review, search, add, edit and forget memories),
+           Schedule (create tasks with plain timing choices, run, pause,
+           delete, and read each task's last report), Skills (read every
+           workflow, start one, or teach a new one) and Settings (model
+           providers, behavior, web search, context and cost,
+           scheduling, permission rules and storage folders). Saved
+           conversations are listed below, with search; scheduled runs are
+           marked with a clock. A resumed conversation is listed once, however
+           many recovery records continue it; deleting it removes them all.
+           An empty conversation greets you with the date and a short brief:
+           the next scheduled task, what EDITH remembers and the workflows
+           ready, plus starters that fill the composer.
+           Settings has model provider, confirmation, recovery,
+           and workspace-instruction controls. Saved API keys are never sent
+           back to the renderer.
+           The model picker above the composer switches provider and model for
+           the next message: it lists each provider's recent models, loads a
+           provider's full list on request, and accepts a typed model ID.
+           The composer stays at the bottom. Enter sends, Shift+Enter adds a line.
+           Type / for command suggestions; arrows select, Tab/Enter inserts.
+           Responses render headings, lists, emphasis and code as safe text.
+           New chat and Settings are available in the sidebar. Stop cancels a task.
+           While EDITH works, its reply shows the work as it happens: a
+           "Thinking" indicator (click it to read the reasoning), one row per
+           tool call with its status, result and duration (click for details),
+           and a live status line while it waits. When the reply finishes, the
+           work folds into one line such as "Worked for 9s · 2 steps" above the
+           answer; click it to review each step. Failed steps stay marked.
+           Activity (top right) opens a drawer with token usage for the
+           conversation, today and recent days, the live log, and debug packs.
+           "Show reasoning in replies" there (or /thinking) opens reasoning by
+           default. Debug packs save themselves when something fails; Save
+           snapshot adds one now and Open shows ~/.edith/debug.
+           Attach files with the paperclip, by dropping them on the composer,
+           or by pasting an image. For multi-step tasks, the model's plan
+           shows as a checklist above the composer. The top bar shows tokens
+           used in the conversation; each finished reply's summary line shows
+           its own. Approval dialogs offer "Always allow", which saves a rule
+           in ~/.edith/approvals.json.
+           Close the window to cancel work and exit. Computer and clipboard use
+           the pinned Cua SDK on supported platforms.
+           The React renderer is built with Vite. Its production files ship in
+           src/desktop/dist, so desktop startup does not run a development server.
+           After changing renderer source, run npm run build:desktop.
+
+TERMINAL EXPERIENCE
+       The welcome screen shows your model, workspace and workflow shortcuts.
+       In an interactive terminal, the input stays at the bottom while responses
+       occupy the area above it. The command picker opens above the input.
+       PageUp/PageDown browse recent output; Up/Down still recall input history.
+       Long input scrolls horizontally as you edit. The layout adapts to resizing
+       and restores your shell screen on exit. Use /save to preserve a conversation.
+       Redirected output and terminals without usable dimensions stay line-based.
+
+       Replies render basic Markdown: headings, emphasis, links, lists, and code.
+       Tables become labeled lists, and EDITH asks the model to avoid wide tables
+       and diagrams. Code contents remain literal. This is a lightweight renderer,
+       not a full Markdown or syntax-highlighting engine.
+       While working, a single live status line shows the current operation,
+       elapsed time and completed action count. Routine tool logs and reasoning
+       are hidden by default. Errors, driver warnings and approvals stay visible.
+       Each request ends with a compact time/action summary; "Finished" means
+       the request ended, not independent verification of the user's task.
+
+       Type / to open a command picker with descriptions and argument hints.
+       Keep typing to filter, use Up/Down to browse, and Tab or Enter to insert.
+       Press Enter again to run the command; Esc closes the picker.
+       Outside the picker, Up/Down recalls input in this session;
+       secret input is never kept in that history. /stop and Ctrl+C interrupt
+       the active request immediately; /status, /activity and /thinking also
+       work while busy. /task and /update <task-id> <message> also work
+       while busy. An update is applied before the next proposed action or
+       final reply, but cannot undo dispatched effects. Ordinary text entered
+       while busy queues for a new task; use /continue <task-id> <message>
+       to link a later follow-up. Cancellation does not guarantee rollback
+       or termination of an already-dispatched computer action; inspect
+       uncertain effects.
+
+       /activity reveals the last 12 diagnostic entries and enables detailed
+       logging until toggled off. /thinking reveals available reasoning. A TTY
+       is needed for the live status; redirected output remains plain text.
+       NO_COLOR disables styling; TERM=dumb disables interactive rendering.
+
+CONFIGURATION
+       Configuration is read from environment variables, ~/.edith/config, or
+       interactive setup prompts on first startup. An API_KEY supplied through
+       the environment is used for that process only and is never written to
+       ~/.edith/config; keys typed at a prompt or in Settings are saved there
+       in plaintext.
+
+       Configuration file location:
+           ~/.edith/config (on all platforms, including Windows)
+
+       Supported configuration keys (KEY=value format):
+
+       API_KEY
+           Authentication key for the OpenAI-compatible endpoint.
+
+       API_URL
+           Base URL of the provider without the /chat/completions suffix.
+           Example: https://api.openai.com/v1
+
+       MODEL
+           Identifier of the active model (e.g., gpt-4o, gemini-2.5-pro).
+
+       TOOL_MODE
+           Protocol used for host tool execution: bridge (recommended) or native.
+
+       AGENTS_ENABLED
+           Set to 1 (default) to include ./AGENTS.md with outgoing prompts, or 0.
+
+       MAX_TOOL_ROUNDS
+           Maximum number of host tool rounds permitted within a single request.
+           Defaults to 200; the hard cap is 2000 regardless of this value.
+           Raise it for long agentic sessions that need many sequential tool
+           calls. The value is re-read from this file before every request, so
+           no restart is needed. An unparsable value is reported and the
+           default is used.
+           Each request also has a 30-minute wall-clock deadline. Three identical
+           operations returning the same result stop the turn as a no-progress loop.
+
+       CONFIRM_TOOLS
+           0 (default) runs autonomously; 1 asks before each potentially
+           mutating operation, including shell, computer, mkdir, and custom
+           tools unless explicitly declared read-only. Only y approves;
+           anything else denies. edit_file shows a readable diff (old_str
+           vs. new_str); every other tool shows its full raw arguments.
+
+       CONFIRM_TOOLS_SKIP
+           Comma-separated tool names exempted from CONFIRM_TOOLS approval,
+           for example CONFIRM_TOOLS_SKIP=edit_file,make_directory. Only
+           narrows an already-enabled CONFIRM_TOOLS=1; it has no effect when
+           CONFIRM_TOOLS=0, since nothing is being confirmed in the first
+           place. Read-only tools never needed approval anyway. Unknown or
+           invalid names are ignored with a warning, not silently dropped.
+
+       RECOVERY_ENABLED
+           1 (default) writes private automatic recovery checkpoints. Set 0 to
+           disable future automatic writes for sensitive sessions. Existing
+           records remain until explicitly deleted; /save still works.
+
+       MAX_CONTEXT_CHARS / KEEP_RECENT_MESSAGES
+           Serialized outgoing request budget: default 400000 characters,
+           range 20000..4000000. Recent-message target: default 8, range 1..100.
+           These are not token counts. See CONTEXT AND RECOVERY below.
+
+       CONTEXT_TOKENS
+           Optional context window in tokens (4000..2000000). When set, it
+           replaces MAX_CONTEXT_CHARS, converted with the characters-per-token
+           ratio measured from recent replies (4 until measured), with 10%
+           headroom.
+
+       COMPACTION
+           model (default) or deterministic. When older turns must be removed,
+           model asks the model to summarize them (goals, findings, what was
+           done, problems, next steps) and keeps a factual record of requests
+           and tool outcomes beside it. deterministic keeps only that record.
+           If summarizing fails, the deterministic record is used.
+
+       SEARCH_PROVIDER / SEARCH_API_KEY / SEARCH_URL
+           Backend for web_search: duckduckgo (default, no key), brave or
+           tavily (need SEARCH_API_KEY), or searxng (needs SEARCH_URL, your
+           instance). The key stays in the config file and main process.
+
+       STREAM_USAGE
+           1 asks the endpoint for token counts at the end of streamed replies
+           (stream_options.include_usage). Default 1 for api.openai.com and 0
+           elsewhere, because some gateways reject the field.
+
+       PRICE_INPUT_PER_MTOK / PRICE_CACHED_INPUT_PER_MTOK / PRICE_OUTPUT_PER_MTOK
+           Optional prices in US dollars per million tokens, for the cost
+           estimates in /usage and the desktop. Estimates only.
+
+       SCHEDULER_ENABLED
+           1 (default) lets an open EDITH run scheduled tasks. 0 leaves them
+           to npm start scheduler, or pauses them.
+
+       REQUEST_TIMEOUT_MS / REQUEST_RETRIES
+           API timeout (default 300000ms, range 1000..900000) and transient
+           failure retries (default 3, range 0..8). SDK automatic retries are
+           disabled so EDITH maintains one budget and does not replay a response
+           after showing text or reasoning. Usage and retry diagnostics
+           appear in Activity. Shell timeout is independently configured per call.
+
+       TEMPERATURE / TOP_P / MAX_TOKENS / REASONING_EFFORT
+           Optional provider fields; omitted unless configured. Ranges: 0..2,
+           0..1, 1..1000000; reasoning: minimal, low, medium or high. Provider
+           support varies. Invalid tunables produce warnings and use defaults.
+           These tuning/confirmation/recovery keys are read from the saved
+           config before each request; edits apply to subsequent requests.
+
+DEBUG PACKS AND LOGS
+       EDITH saves a debug pack automatically whenever something goes wrong:
+       a failed request, a tool that throws, a failed recovery checkpoint, a
+       failed scheduled task, an uncaught exception, or a crashed desktop
+       renderer. Packs are written quietly to ~/.edith/debug (one line in
+       Activity, never a dialog), at most one per kind of failure a minute,
+       newest 40 kept. Grab them later from that folder.
+
+       Each pack is gzip-compressed JSON, base64 between BEGIN/END markers:
+       versions, source hashes, safe configuration flags and counts, system
+       and process memory, how much EDITH has stored (sessions, memories,
+       schedules, logs), the failing error as a category, fingerprint and
+       EDITH-relative stack frames, the agent's state (active request, round,
+       recent tool timeline with durations and failure categories), and the
+       last 400 events from the event log. Credentials, conversation and page
+       content, tool arguments, memories, cookies, screenshots and profiles
+       are excluded. Incident phases are fixed safe categories, not raw
+       tool names or user text. Base64 is encoding, not encryption.
+
+       /debug lists saved packs; /debug save takes a snapshot now.
+       npm run debug saves a snapshot and prints its path.
+       npm run debug -- --latest prints the newest pack for copying.
+       npm run debug -- --list lists saved packs.
+       npm run debug -- --run starts EDITH for a reproduction and saves a pack
+       after /exit. Add --print to also print the new pack.
+       src/debug.js exports parseDebugPackFile and decodeDebugPack.
+
+       ~/.edith/logs holds a metadata-only event log, one JSON line per event
+       and one file per day: request start and finish (duration, rounds, tool
+       calls, outcome), each model reply (duration, size, token counts), each
+       tool call (name, operation, duration, result size, failure category),
+       approvals, compactions, helpers, scheduled runs and incidents. It
+       follows the same exclusions as debug packs. Files older than 30 days,
+       or beyond 50 MB in total, are removed. Test runs do not write logs
+       unless EDITH_LOG=1; EDITH_LOG=0 turns logging off.
+
+RELEASE CHANNELS
+       EDITH has two distribution channels sharing the same agent, desktop UI
+       and ~/.edith data. Neither channel automatically updates the application.
+
+       Vendored channel — for transferring to the work computer:
+       npm run release:vendored   (npm run bundle remains an alias)
+           Writes release/vendored/EDITH-<version>-vendored-<commit>.zip from the last commit and
+           prints its SHA-256. The zip contains the tracked source and the
+           vendored Electron runtime once; it leaves out .git and node_modules.
+           Uncommitted changes to tracked files stop the build, so the zip
+           always matches a commit.
+
+       On the destination (for example after copying the zip through OneDrive),
+       compare Get-FileHash with the printed SHA-256, expand the zip, then run
+       npm ci and npm start desktop. The first desktop launch verifies the
+       Electron archive against vendor/electron/win32-x64/manifest.json.
+       Node.js 22.13+ and npm registry access are still required on the destination.
+       Use npm ci --omit=dev if you only need to run the shipped UI; this skips
+       application-build tooling. No Electron download happens in this channel.
+
+       Application channel — a desktop application with its runtime included:
+       npm ci
+       npm run release:app
+           Rebuilds the renderer and packages the current working tree into
+           release/application. Unlike the vendored command, this includes
+           uncommitted source changes. Build official releases from a clean,
+           versioned checkout. The build machine needs npm registry and GitHub
+           access for dependencies, Electron and packaging tools.
+
+       Build on the matching OS so native Cua and Claude dependencies match:
+           Windows x64: npm run release:app -- --win --x64
+           Linux x64:   npm run release:app -- --linux --x64
+           macOS ARM:   npm run release:app -- --mac --arm64
+           macOS Intel: npm run release:app -- --mac --x64
+
+       Outputs are named EDITH-<version>-application-<os>-<arch>:
+           Windows: -setup.exe (per-user NSIS installer)
+           Linux:   .AppImage and install-edith.sh (Bash installer)
+           macOS:   .dmg (copy EDITH.app to Applications)
+       Recipients do not need Node.js, npm ci, or a separate Electron runtime.
+       Linux installation: download the AppImage and install-edith.sh into the
+       same folder, then run (no sudo needed):
+           bash install-edith.sh
+       Or choose the AppImage explicitly:
+           bash install-edith.sh /path/to/EDITH-<version>-application-linux-x64.AppImage
+       The installer copies EDITH to ~/.local/share/edith/EDITH.AppImage and
+       adds EDITH to the applications menu. It honors XDG_DATA_HOME if set.
+       Run the same command with a new release to update; close EDITH first.
+       To uninstall, remove the edith directory and applications/edith.desktop
+       under ${XDG_DATA_HOME:-$HOME/.local/share}. Your ~/.edith data is retained.
+       The host still needs AppImage/FUSE support and Electron system libraries.
+       Provider access, optional local Codex sign-in/CLI, OS permissions and
+       normal platform libraries are still needed for the features using them.
+       Packaged app launches start with the home directory as their workspace.
+       The readline REPL and standalone scheduler commands remain available
+       through the vendored/source channel.
+
+       npm run verify:app
+           Checks the unpacked application for the current host architecture:
+           entrypoint, renderer, dependencies, workers and Node subprocesses.
+           Run after packaging. Also test opening the actual installed app,
+           provider setup, a computer action and a scheduled task before release.
+
+       Electron is pinned to the vendored manifest's tested version. Application
+       packages contain production dependencies, not the vendored archive or
+       build tools. Files remain outside ASAR for native libraries and children.
+       electron-builder configuration: electron-builder.config.cjs
+       Configuration reference: https://www.electron.build/v26/docs/configuration/
+
+       Builds are unsigned unless release signing credentials are configured.
+       For public Windows distribution configure electron-builder's Windows
+       signing credentials. For macOS distribution configure a Developer ID
+       identity and Apple notarization credentials on the Mac build machine;
+       packaging alone does not verify Gatekeeper acceptance. No signing keys
+       or notarization credentials are stored in this repository.
+
+       GitHub Actions: run "Release channels" with vendored, application or both.
+       Tags vendored-v* build the source channel; app-v* build the application
+       channel on Windows x64, Linux x64 and macOS ARM64. Set package.json and
+       package-lock.json versions before tagging. Download the channel-specific
+       workflow artifacts; the workflow does not publish a public GitHub Release.
+
+PRODUCT DIRECTION
+       EDITH is becoming a general-purpose personal and workflow agent: browser work,
+       research, inbox/admin tasks, reusable skills and continuity across sessions.
+       Coding remains available. Memory is keyword-searched Markdown, not a
+       semantic index, and there are no built-in service integrations (such as
+       MCP); custom tools and the computer tool cover those today.
+
+WEB, MEMORY, PLANS AND HELPERS
+       web_search and web_fetch read the public web directly: search results
+       come from SEARCH_PROVIDER, and pages are converted to Markdown-like
+       text (paged for long pages; PDFs and other binaries are left to
+       run_shell). They are read-only and much faster than the computer
+       tool, which remains the way to use logged-in sites. Page text is
+       marked as untrusted data.
+
+       Memory lives in ~/.edith/memory as private Markdown. The default index
+       includes active unscoped names/descriptions; project/application-scoped
+       entries require exact scope in memory_search. Provenance and observation
+       dates are declarations, not host verification. Replacement links can
+       hide obsolete entries, but automatic contradiction invalidation is not
+       supported. Use memory_search for details, memory_save to edit and
+       memory_delete to remove. Text resembling credentials is refused.
+
+       update_plan keeps a checklist for multi-step work: shown above the
+       desktop composer, printed in the terminal, repeated to the model each
+       step, and saved with the session.
+
+       delegate_task hands a bounded read-only research task to a helper.
+       It returns structured findings with exact successful read references,
+       gaps and partial/complete coverage; a citation proves only that the
+       tool returned material, not that the claim is true. Helpers share a
+       request-round read budget and can run concurrently; they cannot write
+       or independently verify a parent's task postcondition.
+
+       use_skill loads a workflow from the skill index for the current task;
+       view_image shows the model a PNG or JPEG file.
+
+       The current local date, time and timezone accompany every request,
+       and each user message carries the time it was sent.
+
+MODEL PROVIDERS
+       Several OpenAI-compatible endpoints can be saved, each with its own
+       name, API key, tool mode and recent models (Settings, Model providers).
+       Switching provider in the chat's model picker or in Settings writes its
+       endpoint, key, model and tool mode to ~/.edith/config, so the terminal
+       and scheduled runs use the same choice. A gateway that needs the text
+       bridge keeps it when you switch back to it. Existing configurations
+       appear as one provider until another is added. Every provider needs a
+       key; for a local server that needs none, enter any placeholder.
+
+LEGACY CONNECTION DATA
+       Microsoft Graph integration has been retired. Microsoft 365 remains
+       available through ordinary browser and desktop workflows. Existing
+       ~/.edith/connections.json data is left untouched and protected from
+       model-facing file tools; it is never used for sign-in or refresh.
+       You may remove that file manually if you no longer need it. Removing
+       local data does not revoke server-side consent; manage that separately
+       in your Microsoft account or organization.
+
+SCHEDULED TASKS
+       Ask EDITH to schedule something ("every weekday at 8, summarize my
+       unread email") and it uses schedule_task after confirming. Schedules
+       use local time: cron ("0 8 * * 1-5"), intervals ("every 2h", at
+       least 5 minutes) or once ("at 2026-09-26 09:00"). Jobs are stored in
+       ~/.edith/schedule.json with the workspace they were created in.
+
+       Jobs run while EDITH is open (terminal or desktop), or headless with
+       npm start scheduler, for example from a login item or a systemd user
+       service. A lock file prevents a second active runner. After a crash,
+       a stale lock blocks the scheduler: inspect orphaned children and
+       uncertain effects before manually clearing it. A claimed slot is not
+       replayed on restart; external writes have no exactly-once guarantee.
+       A missed job may run at startup if the scheduler is unblocked.
+
+       Each run is a separate process in the job's workspace, with no one
+       watching: approvals are denied, questions cannot be asked, and the
+       computer and clipboard tools are unavailable unless the job allows
+       them. The run is saved as a session titled "[Scheduled] <name>" (the
+       newest 5 per job are kept), logged in ~/.edith/schedule-runs/<id>,
+       and announced with a desktop notification. /schedule lists, pauses,
+       resumes, runs or removes jobs.
+
+APPROVAL RULES
+       ~/.edith/approvals.json refines when tools need approval:
+           { "rules": [
+             { "tool": "run_shell", "command": "^git (status|diff|log)\\b", "decision": "allow" },
+             { "tool": "edit_file", "path": "~/Work/**", "decision": "allow" },
+             { "tool": "computer", "operation": "click", "decision": "ask" },
+             { "tool": "delete_path", "decision": "deny" } ] }
+       The first matching rule wins. tool is a name or *; command is a
+       regular expression for run_shell; path is a glob (** crosses folders)
+       that every path argument must match; operation matches computer
+       operations. deny blocks a tool even with CONFIRM_TOOLS=0; allow and
+       ask refine CONFIRM_TOOLS=1. Without a matching rule nothing changes.
+       "Always allow" in an approval (a in the terminal) adds the narrowest
+       rule: that exact command, that computer operation, that path for
+       deletes and moves, otherwise the tool. The model cannot edit this file.
+
+USAGE AND COST
+       /usage shows tokens for the last request, the conversation, today and
+       the last 7 and 30 days, with cached share and cost estimates when
+       PRICE_* is set. Daily totals are kept in ~/.edith/usage.json. The
+       terminal adds the request's tokens to its summary line.
+
+COMMANDS
+       Interactive commands can be entered at the input prompt:
+
+       /help
+           Display full help and keyboard shortcut reference.
+
+       /new
+           Clear active conversation history and return to the splash screen.
+           Workspace files and configuration are preserved.
+
+       /task
+           Show active task ID, update status and unresolved action IDs.
+
+       /continue <task-id> <message>
+           Explicitly link a follow-up to that task; ordinary messages start
+           a new task even if they say "continue". Saved actions are not replayed.
+
+       /update <task-id> <message>
+           Correct the active running task before later actions/final reply.
+           Dispatched effects cannot be undone. The busy desktop composer
+           also sends a correction (without attachments).
+
+       /scope-drop <action-id>
+           Exclude an outstanding action from completion scope without erasing
+           its receipt or permitting an uncertain mutation retry.
+
+       /save-workflow
+           Preview a generic file-update candidate after verified read-back
+           and a synthetic changed-input fixture; nothing is installed or
+           field-verified.
+
+       /save
+           Save the idle conversation. Prints its ID and private file path.
+
+       /sessions [delete <id> [<id> ...]]
+           List saved conversations and recovery checkpoints with workspace,
+           model and tool mode, or delete records by their exact IDs. Nothing
+           is deleted unless every named record can be.
+
+       /resume <id> [--here]
+           Restore idle history without sending a provider request or running
+           saved tools. A different/unknown saved workspace requires --here to
+           explicitly accept the CURRENT workspace; EDITH never changes cwd.
+           Current endpoint, key and model remain unchanged. Saved tool mode
+           is restored in memory only; /tools can change it afterward.
+           Stop an active request and wait before using any session command.
+
+       /settings
+           Open interactive settings menu to configure endpoint, key, model,
+           tool mode, and AGENTS.md.
+
+       /models [filter]
+           Fetch available models from the endpoint and display an interactive
+           selection list.
+
+       /model [model-id]
+           Show current active model or switch directly to model-id.
+
+       /tools [bridge|native|test|status]
+           Inspect tool mode status, switch transport protocol, or execute a
+           read-only verification test.
+
+       /skills [list|show <name>|run <name> <task>|path]
+           Inspect built-in skills plus user skills in ~/.edith/skills/.
+           Seven workflows ship with EDITH: computer-use, ticket-triage,
+           browser-research, inbox-triage, data-entry, weekly-review, and
+           troubleshooting.
+           Example:
+               /skills run ticket-triage Review the unassigned queue; propose changes only.
+           Matching task language selects relevant built-in instructions;
+           naming a workflow explicitly selects it too, and the model can load
+           any workflow from the skill index with use_skill. Unrelated workflows
+           appear as short catalog entries to conserve context. Personal
+           skills also appear as short catalog entries until their names match
+           the task or /skills run selects them. Selected skills receive the
+           prompt budget first. Built-in names are reserved; choose a
+           different name for a personal variant.
+           These are model instructions, not app integrations or enforced
+           per-ticket timers. Supply your application, rubric and permitted
+           changes. The model defers blocked items according to each workflow.
+
+       /author-skill <name> [description]
+           Teach EDITH a new reusable skill by describing the task in
+           conversation instead of recording one. EDITH interviews you with
+           follow-up questions (and may explore a live application or
+           website itself with the computer tool) until it understands the
+           task, then uses save_skill, with explicit approval, to create ~/.edith/skills/<name>.md.
+           Existing skills are never overwritten. Keep answering
+           normally; there is no separate stop step.
+
+       /agents [status|edit|on|off|path]
+           Inspect, toggle, or edit the workspace AGENTS.md guidance file.
+           /notes remains available as a compatibility alias.
+
+       /activity
+           Toggle diagnostic logging; off by default. Shows recent entries.
+
+       /attach <path> | /attach clear
+           Attach a file to your next message. Text files up to 20,000
+           characters are included directly; images are shown to the model
+           with that message; everything is copied to ~/.edith/attachments
+           (day folders older than 90 days are removed).
+
+       /schedule [list | pause <id> | resume <id> | run <id> | remove <id>]
+           Manage scheduled tasks. run queues the task for the next scheduler
+           check (within a minute while a scheduler is running).
+
+       /usage
+           Token usage and cost estimates; see USAGE AND COST.
+
+       /debug [save]
+           List saved debug packs, or save one now.
+
+       /status
+           Show current phase, elapsed time, action count, model and tool mode.
+
+       /thinking
+           Show or hide model reasoning (THINKING blocks) in the transcript.
+           Reasoning is hidden by default.
+
+       /docs
+           Open the documentation reader (the README manual page).
+
+       /stop
+           Cancel the active generation or tool execution.
+
+       /bye, /exit, /quit
+           Exit EDITH cleanly.
+
+KEYBOARD SHORTCUTS
+       Enter
+           Send the current prompt. An empty line is ignored.
+
+       Ctrl+C
+           Stop the active request, or quit when idle.
+
+       Ctrl+D
+           Quit from an empty prompt.
+
+TOOL EXECUTION PROTOCOLS
+       EDITH provides local host tools to inspect, modify, and interact with
+       the computer:
+
+       read_file(filename, start_line, max_lines)
+           Reads/paginates local UTF-8 text. Returns SHA-256 revision for the
+           COMPLETE raw file and eol (LF, CRLF, mixed, none), even on paged reads.
+           Content retains its original line terminators.
+
+       list_files(path)
+           Lists directory contents (files and folders).
+
+       edit_file(path, old_str, new_str, expected_revision, overwrite)
+           Exact-match edit; ambiguity and absent matches refuse changes.
+           Empty old_str creates a NEW file by default. Replacing an existing
+           whole file requires overwrite=true AND matching expected_revision
+           from read_file. Exact edits accept expected_revision too; omitting
+           it warns that unrelated stale changes cannot be detected.
+           Uniform LF/CRLF files retain their style. Mixed-EOL files require
+           exact old text and preserve replacement text verbatim. Writes use
+           a sibling temporary and atomic installation/replacement; conflicts
+           fail without deliberate truncation. Existing symlinks edit their
+           target; dangling symlinks and multiply hardlinked files are refused.
+           POSIX mode/ownership are preserved. Windows ACLs, xattrs and security
+           descriptors are not guaranteed preserved; test on target filesystems.
+           Revision checks reduce races, but are not atomic compare-and-swap.
+
+       search_files / find_files / file_info
+           Search text, find paths, or inspect metadata. Filename matching
+           supports exact names, wildcards and braces (e.g. *.{js,ts}). Private
+           config/session contents are blocked by built-in content tools.
+
+       make_directory / move_path / delete_path
+           Filesystem mutations. EDITH-managed paths and dangerous ancestor
+           deletion/moves are protected. These policies are NOT a sandbox.
+
+       run_shell(command, cwd, timeout_ms)
+           Executes Windows PowerShell on Windows and bash on Linux/macOS.
+           Commands run with the current user's privileges and the EDITH
+           workspace as the default working directory.
+
+           Each invocation is a fresh, non-interactive shell process without
+           user profile startup, so directory changes, variables, and
+           modules do not persist between calls. Chain related statements with
+           ';' or re-state the working directory, and pass cwd for a different
+           directory.
+
+           Results include stdout, stderr, and the process exit code. The exit
+           code is the shell result. PowerShell preserves the last native
+           program's exit code and escalates cmdlet errors. Output is
+           truncated at 60,000 characters per stream. timeout_ms defaults to
+           60000 and is capped at 300000. Timeout/cancellation requests process
+           tree termination, but cannot
+           prove every descendant died. Inspect state before retrying.
+           Benign native stderr alone does not mean failure. Verify the wrapper's
+           native and cmdlet behavior on Windows; see the VM checklist.
+
+           Commands are not sandboxed. Default execution is autonomous; set
+           CONFIRM_TOOLS=1 for explicit per-operation approval. Treat shell and
+           custom tools as code running with your full user privileges.
+
+       computer(operation, arguments)
+           Uses Cua for graphical and browser actions. Call status, then
+           list_windows, then get_window_state with an exact window handle.
+           Read-only capability_profile, find_window_control,
+           prepare_window_fill and read_window_table require complete exact
+           window observations; table paging requires a stable snapshot ID.
+           Fill preparation never authorizes a write or guarantees the field
+           remains empty. Act with click, type_text, set_value, press_key or
+           scroll, then inspect the same target. Browser actions require exact
+           Cua target/tab IDs, but browser binding may refuse for consent or
+           lack of support. No automatic foreground fallback or atomic
+           fill-if-empty/exact-token proof is available. Successful input
+           means delivery, not completion. PNG/JPEG images up to 5 MB are
+           sent for one model request, subject to the context budget.
+           Background input is the default. Foreground delivery requires the
+           user to set EDITH_CUA_FOREGROUND=1 before starting EDITH; it may
+           briefly change focus. Unsupported background input is not retried
+           in foreground. Browser profile attachment may ask for a separate
+           trusted host authorization.
+           Personal skills using the retired action=observe/uia_action syntax
+           must be updated to the Cua operation/arguments contract. Saved
+           sessions remain readable history; old actions are never replayed.
+
+
+       read_clipboard / write_clipboard(text)
+           Read or replace text on the clipboard through Cua.
+           write_clipboard is limited to 4,000 characters; use edit_file for
+           larger content. read_clipboard is read-only.
+
+       extract_document(path,max_items) / read_document_excerpt(handle,start,max_items)
+           Read-only bounded text/CSV/TSV, PDF text layer and strict DOCX/XLSX/
+           PPTX subsets with source hash and line/page/section/cell/slide
+           locations. Handles are process-local; excerpts recheck the source.
+           Scanned PDFs have no OCR; graphics and unsupported Office structures
+           are partial or refused, not invented. PDF worker limits V8 heap and
+           time, not total RSS; file reads and ZIP inflation are not preemptible.
+
+       batch_begin / batch_interpret / batch_read / batch_report
+           Exact CSV ID accounting (up to 100 rows, 20 per page); source and
+           method revisions are rechecked. Counts separate proposed from
+           applied/verified. Optional edit_file batch_link binds one row only
+           to its exact file destination under normal approval, receipt and
+           read-back; uncertain writes are not retried. Not a graphical batch.
+
+       notify(title, message)
+           Show a desktop notification: a Windows toast (WinRT APIs under the
+           powershell.exe AppUserModelID), notify-send on Linux, or osascript
+           on macOS. Title/message limited to 500 characters each.
+
+       web_search / web_fetch, memory_save / memory_search / memory_delete,
+       update_plan, use_skill, view_image, delegate_task, schedule_task /
+       list_scheduled_tasks / cancel_scheduled_task
+           See WEB, MEMORY, PLANS AND HELPERS and SCHEDULED TASKS.
+
+       Modes:
+
+       Bridge Mode (Default & Recommended)
+           The model emits a machine-readable control directive:
+           edith: tool_name({"arg": "val"})
+           EDITH parses the directive, runs the tool locally, and returns the
+           result as a user-role host-result message. Requires the endpoint
+           to preserve the directive. A reply may open with a short note and
+           must end with its directives, one per line: read-only ones run
+           together, state-changing ones run in the order written. The note
+           streams to the conversation; the directives are hidden. Fenced or
+           inline-code directives, empty () arguments and pretty-printed JSON
+           are accepted. A directive in any other position is rejected with a
+           correction the model retries within the same turn; nothing runs.
+           The request explains that EDITH, on the user's computer, performs
+           each operation, with a worked example, and repeats a short reminder
+           at the end of every request. If the model still declines because it
+           runs in the cloud before any operation has run, EDITH explains once
+           more within the same turn and lets it answer again.
+
+       Native Mode
+           Uses standard OpenAI tool_calls and role=tool response payloads.
+           Requires provider/proxy support for function declarations. Calls
+           execute sequentially in returned order, with a matching result for
+           every accepted call even on cancellation.
+
+       In both modes, when a state-changing operation fails (or is denied),
+       the rest of that reply's operations are not run and are reported as
+       not executed, since they were planned on the assumption it succeeded. Host-only effect metadata
+           is removed from all provider tool definitions.
+
+       Custom tools (~/.edith/tools/*.js or *.mjs)
+           Export default { name, description, parameters, execute, effect }.
+           effect is optionally "read-only" or "mutating"; unspecified means
+           potentially mutating. Read-only declarations are trusted metadata,
+           not enforcement. execute(args, { signal, requestId, generation })
+           should honor cancellation. Ignoring signal may allow external side
+           effects after EDITH stops awaiting the tool; late results cannot
+           update replaced history or UI. Names must be valid and unique, not
+           built-in/prototype-reserved names. Invalid modules appear in /tools.
+           Parameters use a bounded JSON Schema subset: explicit single types,
+           properties/required/boolean additionalProperties, array items,
+           enum, numeric bounds, string/item length bounds, and annotations.
+           References, unions, compositions and unsupported keywords are rejected.
+           No extra package or dependency is needed to register a tool.
+
+CONTEXT AND RECOVERY
+       Request budgeting includes runtime instructions, guidance, skills, native
+       tool definitions and serialized message metadata. Completed older turns
+       may be compacted at complete user-turn boundaries, preserving paired
+       native call/results, prior summaries, user requirements and assistant
+       task-state text. The current task is never silently dropped. If static
+       context, the active turn or preserved summary cannot fit, EDITH explains
+       the refusal; increase the budget or use /new with a concise task.
+       Large tool results are bounded as valid JSON while retaining revision,
+       path, status and paging metadata. An explicit omission warning can mean
+       a mutation ALREADY completed; inspect state rather than blindly retrying.
+       Three identical failing tool operations stop the request with guidance.
+
+       Automatic recovery updates one atomic checkpoint per running conversation
+       instance at completed turn and tool boundaries. Before dispatch, a separate snapshot
+       marks ALL unresolved operations as unconfirmed, with paired native
+       results; each completed result replaces its placeholder. A crash may
+       leave a tool's effects uncertain, not undone or definitely unexecuted.
+       /new and quit release the checkpoint; they do not erase saved history.
+       /stop retains completed work; /new/reset/quit invalidate late callbacks.
+
+       /sessions discovers recovery; /resume never auto-continues a task or
+       replays saved host requests. It shows historical messages and warns the
+       user/model to inspect current state before retrying uncertain operations.
+       Resumes retain logical conversationId metadata but allocate a new unique
+       physical checkpoint ID per running instance. Old filenames are never
+       reclaimed, so simultaneous resumes cannot overwrite one another. A
+       checkpoint owned by another live/unknown instance cannot be resumed or
+       deleted. Liveness checks are conservative: PID reuse, permission failures
+       or unknown ownership retain old records. The newest 10 safely INACTIVE
+       recovery records are kept, plus live/unknown-owner records; retention may
+       exceed 10 when ownership cannot safely be established. Release/startup/
+       checkpoints recheck ownership and prune older inactive records. Recognized
+       temporary files from dead writers are cleaned too; live/unknown writers
+       are retained. Manual saves are never auto-deleted and are capped at 60. Each file is limited to 8000000 bytes/5000 messages.
+       Invalid/oversized/unpaired sessions are refused, not truncated; corrupt
+       files are omitted from the list, not automatically deleted.
+
+       Sessions include prompts, results and provider reasoning/signatures and
+       may contain sensitive data. They are plaintext under ~/.edith/sessions,
+       with private file/directory modes (0600/0700 on POSIX); Windows ACLs need
+       local verification. No provider credentials are deliberately saved, but
+       text may itself contain secrets. Resume sends retained history only when
+       you submit another prompt, to your CURRENT configured endpoint/model.
+       Consider compatibility/privacy before resuming across models/providers.
+       Set RECOVERY_ENABLED=0 BEFORE sensitive work, and delete old records with
+       /sessions delete <id>. Deletion is not secure disk erasure. A checkpoint
+       failure is prominently reported; while recovery is enabled, mutations
+       fail closed if their pre-dispatch checkpoint cannot be saved. Read-only
+       tools and chat can continue. Files use fsynced temporary data and atomic
+       rename; POSIX directory entries are fsynced too. Sudden-power-loss and
+       Windows filesystem behavior remain subject to platform validation.
+
+PROJECT GUIDANCE (AGENTS.MD)
+       When enabled, EDITH supplies ancestor-to-workspace AGENTS.md guidance
+       before each request, with the closest scope last. /agents edits only
+       the current workspace file; parent guidance is not copied into it. Use
+       these files for project architecture, formatting and task instructions.
+
+RESPONSE RENDERING
+       EDITH renders replies as plain text; markdown is not rendered. Each
+       request therefore describes the client's rendering constraints so the
+       model writes for a terminal: no markdown tables, headings, emphasis
+       markers, emoji, or fenced code blocks; lines kept near 80 columns;
+       concise answers with only the detail that is needed.
+
+       Responses are also length-steered. Unless a longer explanation is
+       explicitly requested, the model is asked to stay well under about 30
+       lines and to write long findings to a file rather than into the
+       transcript.
+
+       Model reasoning (streamed as reasoning_content by providers that expose
+       it) is displayed as THINKING transcript blocks, hidden by default, and
+       toggled with /thinking. Reasoning is shown for inspection only
+       and is never treated as a tool request.
+
+FILES
+       ~/.edith/config
+           User configuration file.
+
+       ~/.edith/providers.json
+           Saved model providers and keys. Owner-only; never sent to the
+           renderer or included in debug packs.
+
+       ~/.edith/connections.json (legacy only)
+           Retired connector tokens, if present. Never opened by active
+           integration code or exposed to model-facing file tools.
+
+       ~/.edith/skills/
+           Custom markdown workflows and reusable domain guidance.
+           The computer-use skill is built in and always active.
+
+       ~/.edith/tools/
+           Custom JavaScript/ESM tools dynamically loaded at runtime.
+
+       ~/.edith/sessions/
+           Private plaintext manual saves and bounded recovery checkpoints.
+
+       ~/.edith/memory/
+           Memories, one Markdown file each.
+
+       ~/.edith/logs/, ~/.edith/debug/
+           Metadata-only event log and saved debug packs.
+
+       ~/.edith/usage.json
+           Daily token and cost totals.
+
+       ~/.edith/schedule.json, ~/.edith/schedule-runs/, ~/.edith/scheduler.lock
+           Scheduled tasks, their run reports, and the runner lock.
+
+       ~/.edith/approvals.json
+           Optional approval rules.
+
+       ~/.edith/attachments/
+           Copies of attached files, by day.
+
+       ./AGENTS.md
+           Per-workspace project instructions and agent guidelines.
+
+       src/main.js
+           Entry point. Launch with `node src/main.js` or `npm start`.
+
+       src/
+           ES modules: agent.js, api.js, computer.js, computer-skill.js,
+           clipboard.js, notify.js, powershell-run.js, config.js,
+           constants.js, context.js, extensions.js, protocol.js, repl.js,
+           shell.js, tools.js, ui-helpers.js, plus computer/ (the Cua service
+           and validated operation catalog).
+
+VALIDATION
+       npm test
+           Node built-in tests under test/, including offline computer-use
+           contract/translation/validation cases. Uses temporary fixture
+           homes/workspaces and mocked provider/UI/process adapters, not live
+           credentials/providers. Windows-only cases are skipped unless opted in.
+           Linux portable checks do not establish Windows/PowerShell correctness.
+           Run the Windows VM checklist before release acceptance.
+
+SEE ALSO
+       node(1)
+
+EDITH 4.2.1                      September 2026                       EDITH(1)

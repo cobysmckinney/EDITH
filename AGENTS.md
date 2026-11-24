@@ -1,0 +1,44 @@
+# EDITH Development Guidelines
+
+## Code
+- Prefer small functions with one responsibility.
+- Use descriptive names.
+- Avoid dependencies unless there is a strong reason.
+- Preserve existing functionality when refactoring.
+
+## Workflow
+- Inspect relevant files before modifying them.
+- Make targeted edits instead of rewriting whole files.
+- Verify syntax after changes.
+- Do not claim something was tested unless it was actually tested.
+
+## Project
+- Node.js 22+
+- ES modules
+- Use the official `openai` SDK for model requests and discovery. Keep credentials
+  in the Node/Electron main process. Preserve cancellation and validation of
+  complete tool replies; do not add a second HTTP/SSE client or retry budget.
+- The pinned Cua SDK is the sole graphical and clipboard backend on supported
+  platforms. It may use CDP for browser actions. Keep targets exact, validate
+  operations before dispatch, and report uncertain outcomes honestly.
+- `run_shell` uses Windows PowerShell on Windows and bash on Linux/macOS.
+- Electron is the desktop UI runtime. `npm start desktop` opens the app;
+  `npm start` keeps the readline interface. Both share the same agent and tools.
+- The React renderer is built with Vite into `src/desktop/dist`; commit updated
+  build output with renderer changes. Electron loads the built files directly.
+- Keep the renderer sandboxed and context-isolated, with Node integration disabled.
+  Expose only narrow validated IPC methods; never render model output as raw HTML.
+- Conversation and composer come first. Show the model's live work inline in each
+  reply (thinking indicator, tool steps with status, a live status line) and fold
+  it into a one-line summary when the reply finishes. Diagnostics stay on demand.
+- Product direction: general-purpose personal/workflow agent, inspired by Hermes-style
+  agents. Prioritize browser tasks, research, inbox/admin work, reusable skills and
+  continuity across sessions. Coding remains a capability, not the default task model.
+- Diagnostics must omit credentials, cookies, conversation/page content and tool
+  arguments. Base64 is transport encoding, not encryption. Keep debug packs bounded.
+  Record events through recordDiagnostic (src/diagnostics.js): it feeds the
+  ~/.edith/logs event log and the automatic incident packs in ~/.edith/debug.
+- Plain readline REPL in src/repl.js (no TUI framework). The vendored release
+  ships source; the application release packages the Electron desktop app.
+- Built-in tools live in src/ (computer tool + Cua service in src/computer/);
+  user extensions live in ~/.edith/skills and ~/.edith/tools

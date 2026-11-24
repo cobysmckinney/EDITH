@@ -1,0 +1,311 @@
+import test from 'node:test';
+import { taskOutcome } from '../src/task-evidence.js';
+
+test('host outcome distinguishes verified effects, partial submissions, blockers and unknowns', () => {
+  const action = state => ({ id: `task:1`, state });
+  assert.equal(taskOutcome({ actions: [], unresolved: () => [] }), 'Finished');
+  assert.equal(taskOutcome({ actions: [action('verified')], unresolved: () => [] }), 'Verified');
+  assert.equal(taskOutcome({ actions: [action('submitted')], unresolved: () => [action('submitted')] }), 'Partial');
+  assert.equal(taskOutcome({ actions: [action('failed')], unresolved: () => [action('failed')] }), 'Blocked');
+  assert.equal(taskOutcome({ actions: [action('outcome_unknown')], unresolved: () => [action('outcome_unknown')] }), 'Unknown');
+});
+import assert from 'node:assert/strict';
+import { createTaskEvidence, validTaskEvidence } from '../src/task-evidence.js';
+import { canonicalPath, resolveAbsPath } from '../src/paths.js';
+const fileTarget = value => typeof value === 'string' && value.length ? canonicalPath(resolveAbsPath(value)) : null;
+
+const revisionA = 'a'.repeat(64), revisionB = 'b'.repeat(64);
+test('file read of a different target or wrong revision cannot verify a write', () => {
+  const ledger = createTaskEvidence('task-1');
+  const action = ledger.record('edit_file', { path: '/tmp/A' }, { path: '/tmp/A', revision: revisionA, action: 'modified' }, 'mutating');
+  assert.equal(action.state, 'submitted');
+  ledger.record('read_file', { path: '/tmp/B' }, { revision: revisionA, content: 'x' }, 'read-only');
+  assert.equal(ledger.unresolved().length, 1);
+  ledger.record('read_file', { path: '/tmp/A' }, { revision: revisionB, content: 'x' }, 'read-only');
+  assert.equal(ledger.unresolved().length, 1);
+  ledger.record('read_file', { path: '/tmp/A' }, { revision: revisionA, content: 'x' }, 'read-only');
+  assert.equal(ledger.unresolved().length, 0);
+  assert.equal(action.state, 'verified');
+});
+
+test('one observation resolves only its matching action and custom success is not verification', () => {
+  const ledger = createTaskEvidence('task-2');
+  ledger.record('edit_file', { path: '/tmp/A' }, { path: '/tmp/A', revision: revisionA }, 'mutating');
+  ledger.record('edit_file', { path: '/tmp/B' }, { path: '/tmp/B', revision: revisionB }, 'mutating');
+  ledger.record('read_file', { path: '/tmp/A' }, { revision: revisionA }, 'read-only');
+  assert.deepEqual(ledger.unresolved().map(x => x.target), [fileTarget('/tmp/B')]);
+  ledger.record('custom', {}, { ok: true }, 'mutating');
+  assert.equal(ledger.unresolved().length, 2);
+  assert.equal(ledger.unresolved()[1].state, 'submitted');
+});
+
+test('one read-back does not verify two writes to the same target', () => {
+  const ledger = createTaskEvidence('task-same-target');
+  const first = ledger.record('edit_file', { path: '/tmp/A' }, { revision: revisionA }, 'mutating');
+  const second = ledger.record('edit_file', { path: '/tmp/A' }, { revision: revisionA }, 'mutating');
+  ledger.record('read_file', { filename: '/tmp/A' }, { revision: revisionA }, 'read-only');
+  assert.equal(second.state, 'verified');
+  assert.equal(first.state, 'submitted');
+});
+
+test('pre-dispatch uncertainty is replaced by a receipt without creating a second action', () => {
+  const ledger = createTaskEvidence('task-4');
+  const pending = ledger.begin('edit_file', { path: '/tmp/A' });
+  assert.equal(pending.state, 'outcome_unknown');
+  const completed = ledger.record('edit_file', { path: '/tmp/A' }, { path: '/tmp/A', revision: revisionA }, 'mutating', pending.id);
+  assert.equal(completed.id, pending.id);
+  assert.equal(ledger.actions.length, 1);
+  assert.equal(completed.state, 'submitted');
+});
+
+test('session metadata rejects a fabricated verified observation', () => {
+  const ledger = createTaskEvidence('task-5');
+  const action = ledger.record('edit_file', { path: '/tmp/A' }, { revision: revisionA }, 'mutating');
+  action.state = 'verified';
+  action.verification = { predicate: 'revision_equal', observation: { target: '/tmp/A', revision: revisionA, observedAt: new Date().toISOString() } };
+  assert.equal(validTaskEvidence(ledger.snapshot()), null);
+});
+
+test('shell nonzero exits fail and a successful unrelated result cannot erase failure', () => {
+  const ledger = createTaskEvidence('task-shell');
+  const failed = ledger.record('run_shell', { command: 'false' }, { exit_code: 1 }, 'mutating');
+  ledger.record('custom_read', {}, { ok: true }, 'read-only');
+  assert.equal(failed.state, 'failed');
+  assert.deepEqual(ledger.unresolved().map(action => action.id), [failed.id]);
+});
+
+test('an interrupted pre-dispatch action survives resume without being resubmitted', () => {
+  const ledger = createTaskEvidence('task-crash');
+  const pending = ledger.begin('edit_file', { path: '/tmp/A' });
+  const resumed = createTaskEvidence('task-crash', structuredClone(ledger.snapshot()));
+  assert.deepEqual(resumed.unresolved().map(action => [action.id, action.state]), [[pending.id, 'outcome_unknown']]);
+  assert.equal(resumed.snapshot().actions.length, 1);
+});
+
+test('denied, failed, and unknown action states remain distinct', () => {
+  const ledger = createTaskEvidence('task-3');
+  const denied = ledger.record('custom', {}, { denied: true }, 'mutating');
+  const failed = ledger.record('custom', {}, { error: 'failed' }, 'mutating');
+  const unknown = ledger.record('custom', {}, { outcome_unknown: true }, 'mutating');
+  assert.deepEqual([denied.state, failed.state, unknown.state], ['not_executed','failed','outcome_unknown']);
+  assert.equal(ledger.unresolved().length, 3);
+});
+
+test('large verified history persists unresolved work and monotonic action IDs without silent loss', () => {
+  const ledger = createTaskEvidence('task-many');
+  const pending = ledger.begin('custom', {});
+  for (let i = 0; i < 110; i++) {
+    const action = ledger.record('edit_file', { path: `/tmp/file-${i}` }, { revision: revisionA }, 'mutating');
+    ledger.record('read_file', { filename: `/tmp/file-${i}` }, { revision: revisionA }, 'read-only');
+    assert.equal(action.state, 'verified');
+  }
+  const snapshot = ledger.snapshot();
+  assert.notEqual(validTaskEvidence(snapshot), null);
+  const resumed = createTaskEvidence('task-many', structuredClone(snapshot));
+  assert.deepEqual(resumed.unresolved().map(action => action.id), [pending.id]);
+  assert.notEqual(resumed.begin('custom', {}).id, pending.id);
+  assert.equal(snapshot.verifiedCount + snapshot.actions.filter(action => action.state === 'verified').length, 110);
+});
+
+test('verified archive retains concrete receipt references across recovery without evicting unknown work', () => {
+  let ledger = createTaskEvidence('task-archive');
+  const unknown = ledger.begin('custom', {});
+  for (let i = 0; i < 160; i++) {
+    const args = { path: `/tmp/archive-${i}` };
+    const action = ledger.begin('edit_file', args);
+    ledger.record('edit_file', args, { revision: revisionA }, 'mutating', action.id);
+    ledger.record('read_file', { filename: args.path }, { revision: revisionA }, 'read-only');
+    ledger = createTaskEvidence('task-archive', structuredClone(ledger.snapshot()));
+  }
+  const saved = ledger.snapshot();
+  assert.equal(saved.archived.length + saved.actions.filter(a => a.state === 'verified').length, 160);
+  assert.deepEqual(saved.archived[0], { id: 'task-archive:2', name: 'edit_file', target: fileTarget('/tmp/archive-0'),
+    expectedRevision: revisionA, verifiedAt: saved.archived[0].verifiedAt, predicate: 'revision_equal',
+    artifact: { version: 1, sourceActionId: 'task-archive:2', kind: 'file', uri: fileTarget('/tmp/archive-0'),
+      revision: revisionA, observedAt: saved.archived[0].artifact.observedAt, privacy: 'private' } });
+  assert(saved.archived[0].artifact.observedAt <= saved.archived[0].verifiedAt);
+  assert.deepEqual(ledger.unresolved().map(a => a.id), [unknown.id]);
+  assert.equal(validTaskEvidence({ ...saved, archived: [...saved.archived, { ...saved.archived[0], id: unknown.id }] }), null);
+  assert.equal(ledger.unknownFor('custom', {}).id, unknown.id);
+  assert.equal(Number(ledger.begin('custom', {}).id.split(':').at(-1)), 162);
+});
+
+test('receipt report exposes only host IDs and states, never targets or private values', async () => {
+  const { taskReceiptReport } = await import('../src/task-evidence.js');
+  const ledger = createTaskEvidence('task-private');
+  const action = ledger.record('edit_file', { path: '/tmp/private-document' }, { revision: revisionA }, 'mutating');
+  ledger.record('read_file', { filename: '/tmp/private-document' }, { revision: revisionA }, 'read-only');
+  const unknown = ledger.begin('custom', { secret: 'credential' });
+  const report = taskReceiptReport(ledger.snapshot());
+  assert.match(report, new RegExp(`verified ${action.id}`));
+  assert.match(report, new RegExp(`unresolved ${unknown.id} \\(outcome_unknown\\)`));
+  assert(!/private-document|credential|\/tmp\/|[a-f0-9]{64}/.test(report));
+});
+
+test('archive exhaustion refuses the next action without dropping unknown receipts', () => {
+  const ledger = createTaskEvidence('task-exhaust');
+  const unknown = ledger.begin('custom', {});
+  for (let i = 0; i < 199; i++) {
+    const action = ledger.record('edit_file', { path: `/tmp/exhaust-${i}` }, { revision: revisionA }, 'mutating');
+    ledger.record('read_file', { filename: `/tmp/exhaust-${i}` }, { revision: revisionA }, 'read-only');
+    ledger.snapshot();
+  }
+  assert.throws(() => ledger.begin('custom', {}), /capacity/);
+  assert.equal(ledger.unknownFor('custom', {}).id, unknown.id);
+  assert.equal(ledger.snapshot().archived.length, 100);
+  assert.equal(ledger.snapshot().verifiedCount + ledger.actions.filter(a => a.state === 'verified').length, 199);
+});
+
+test('unresolved ledger capacity fails explicitly before another dispatch', () => {
+  const ledger = createTaskEvidence('task-full');
+  for (let i = 0; i < 100; i++) ledger.begin('custom', {});
+  assert.throws(() => ledger.begin('custom', {}), /capacity/);
+  assert.equal(ledger.unresolved().length, 100);
+});
+
+test('Cua receipts and target-bound inspections survive resume without value verification', () => {
+  const ledger = createTaskEvidence('task-cua');
+  const args = { operation: 'click', arguments: { window: 'w_abcdefgh', x: 1, y: 2 } };
+  const action = ledger.begin('computer', args);
+  assert.equal(action.target, 'window:w_abcdefgh');
+  ledger.record('computer', args, { ok: true }, 'mutating', action.id);
+  ledger.record('computer', { operation: 'get_window_state', arguments: { window: 'w_other123' } }, { ok: true }, 'read-only');
+  ledger.record('computer', { operation: 'get_window_state', arguments: { window: 'w_abcdefgh' } }, { ok: true }, 'read-only');
+  const resumed = createTaskEvidence('task-cua', structuredClone(ledger.snapshot()));
+  assert.equal(resumed.actions[0].state, 'submitted');
+  assert.equal(resumed.actions[0].verification, undefined);
+  assert.deepEqual(resumed.observations.map(o => [o.target, o.actionId]),
+    [['window:w_other123', null], ['window:w_abcdefgh', action.id]]);
+  assert.equal(resumed.unresolved().length, 1);
+});
+
+test('Cua observations cannot be forged into verified postconditions on resume', () => {
+  const ledger = createTaskEvidence('task-cua-forge');
+  const action = ledger.record('computer', { operation: 'click', arguments: { window: 'w_abcdefgh' } }, { ok: true }, 'mutating');
+  action.state = 'verified';
+  action.expectedRevision = revisionA;
+  const observation = { target: action.target, revision: revisionA, observedAt: new Date().toISOString() };
+  ledger.observations.push(observation);
+  action.verification = { observation, predicate: 'revision_equal' };
+  assert.equal(validTaskEvidence(ledger.snapshot()), null);
+});
+
+test('Cua denial, cancellation and timeout retain distinct receipts and unknown retry gate', () => {
+  const ledger = createTaskEvidence('task-cua-errors');
+  const args = { operation: 'browser_type', arguments: { target_id: 't1', tab_id: 'tab1', ref: 'r1', text: 'private' } };
+  assert.equal(ledger.record('computer', args, { denied: true }, 'mutating').state, 'not_executed');
+  assert.equal(ledger.record('computer', args, { outcome_unknown: true }, 'mutating').state, 'outcome_unknown');
+  assert.equal(ledger.record('computer', args, { cancelled: true }, 'mutating').state, 'outcome_unknown');
+  assert.equal(ledger.record('computer', args, { timeout: true }, 'mutating').state, 'outcome_unknown');
+  assert.equal(ledger.unknownFor('computer', args).target, 'browser:t1:tab1');
+  assert(!JSON.stringify(ledger.snapshot()).includes('private'));
+});
+
+test('restored Cua action retains its predicate digest and needs a fresh exact-target verification', () => {
+  const expect = [{ element: { selector: { role: 'textbox' }, value_equals: 'session-secret' } }];
+  const args = { operation: 'set_value', arguments: { window: 'w_abcdefgh', element_token: 'field', value: 'session-secret' }, expect };
+  const before = createTaskEvidence('task-restored');
+  const pending = before.begin('computer', args);
+  before.record('computer', args, { ok: true }, 'mutating', pending.id);
+  const restored = createTaskEvidence('task-restored', structuredClone(before.snapshot()));
+  assert.equal(restored.actions[0].state, 'submitted');
+  assert.equal(restored.actions[0].operation, 'set_value');
+  restored.record('computer', { operation: 'verify_state', arguments: { window: 'w_other123', expect } }, { ok: true, verified: true }, 'read-only');
+  assert.equal(restored.actions[0].state, 'submitted');
+  restored.record('computer', { operation: 'verify_state', arguments: { window: 'w_abcdefgh', expect } }, { ok: true, verified: true }, 'read-only');
+  assert.equal(restored.actions[0].state, 'verified');
+  assert(!JSON.stringify(restored.snapshot()).includes('session-secret'));
+});
+
+test('scope exclusions round-trip without erasing historical unknown effects', () => {
+  const ledger = createTaskEvidence('task-scoped', null, 'submit one item');
+  const unknown = ledger.begin('custom', {});
+  assert.equal(ledger.exclude(unknown.id), true);
+  const saved = structuredClone(ledger.snapshot());
+  const restored = createTaskEvidence('task-scoped', saved);
+  assert.equal(restored.objective, 'submit one item');
+  assert.deepEqual(restored.unresolved(), []);
+  assert.equal(restored.unknownFor('custom', {}).id, unknown.id);
+  assert.equal(restored.exclude(unknown.id), false);
+  assert.equal(validTaskEvidence({ ...saved, excludedActionIds: ['task-scoped:999'] }), null);
+});
+
+test('bound Cua predicate verifies only a submitted action with identical exact-target verify_state', () => {
+  const ledger = createTaskEvidence('task-predicate');
+  const expect = [{ element: { selector: { role: 'textbox' }, value_equals: 'private-result' } }];
+  const args = { operation: 'set_value', arguments: { window: 'w_abcdefgh', element_token: 'field', value: 'private-result' }, expect };
+  const action = ledger.begin('computer', args);
+  ledger.record('computer', args, { ok: true }, 'mutating', action.id);
+  const observe = (window, predicate, result = { ok: true, verified: true }) => ledger.record('computer',
+    { operation: 'verify_state', arguments: { window, expect: predicate } }, result, 'read-only');
+  observe('w_other123', expect);
+  observe('w_abcdefgh', [{ element: { selector: { role: 'textbox' }, value_equals: 'wrong' } }]);
+  observe('w_abcdefgh', expect, { ok: true, verified: false });
+  ledger.record('computer', { operation: 'get_window_state', arguments: { window: 'w_abcdefgh' } }, { ok: true, verified: true }, 'read-only');
+  assert.equal(action.state, 'submitted');
+  observe('w_abcdefgh', expect);
+  assert.equal(action.state, 'verified');
+  const saved = ledger.snapshot();
+  assert(!JSON.stringify(saved).includes('private-result'));
+  assert.equal(createTaskEvidence('task-predicate', structuredClone(saved)).actions[0].state, 'verified');
+  assert.equal(validTaskEvidence({ ...saved, actions: saved.actions.map(a => ({ ...a, expectedPredicateHash: '0'.repeat(64) })) }), null);
+});
+
+test('completed file output stores a private versioned reference through archive and restore', () => {
+  const ledger = createTaskEvidence('art-file');
+  const action = ledger.begin('edit_file', { path: '/tmp/output.txt' });
+  ledger.record('edit_file', { path: '/tmp/output.txt' }, { revision: revisionA, content: 'TOP SECRET' }, 'mutating', action.id);
+  assert.deepEqual(action.artifact, { version: 1, sourceActionId: action.id, kind: 'file', uri: fileTarget('/tmp/output.txt'),
+    revision: revisionA, observedAt: action.observedAt, privacy: 'private' });
+  assert(!JSON.stringify(ledger.snapshot()).includes('TOP SECRET'));
+  ledger.record('read_file', { filename: '/tmp/output.txt' }, { revision: revisionA }, 'read-only');
+  for (let i = 0; i < 91; i++) {
+    const args = { path: `/tmp/other-${i}` };
+    const receipt = ledger.begin('edit_file', args);
+    ledger.record('edit_file', args, { revision: revisionB }, 'mutating', receipt.id);
+    ledger.record('read_file', { filename: args.path }, { revision: revisionB }, 'read-only');
+  }
+  const restored = createTaskEvidence('art-file', structuredClone(ledger.snapshot()));
+  assert.deepEqual(restored.snapshot().archived.find(item => item.id === action.id).artifact, action.artifact);
+});
+
+test('inspectable saved-record response is a reference, never verification or arbitrary result text', () => {
+  const ledger = createTaskEvidence('art-record');
+  const action = ledger.begin('save_record');
+  ledger.record('save_record', {}, { ok: true, artifact: { kind: 'saved_record', uri: 'https://example.test/records/42', revision: revisionB, content: 'SECRET' } }, 'mutating', action.id);
+  assert.equal(action.state, 'submitted');
+  assert.deepEqual(action.artifact, { version: 1, sourceActionId: action.id, kind: 'saved_record',
+    uri: 'https://example.test/records/42', revision: revisionB, observedAt: action.observedAt, privacy: 'private' });
+  assert(!JSON.stringify(ledger.snapshot()).includes('SECRET'));
+  assert.equal(createTaskEvidence('art-record', structuredClone(ledger.snapshot())).actions[0].state, 'submitted');
+});
+
+test('malformed, credential-bearing, mismatched and oversized artifact references fail closed on restore', () => {
+  const ledger = createTaskEvidence('art-bad');
+  const action = ledger.record('edit_file', { path: '/tmp/output.txt' }, { revision: revisionA }, 'mutating');
+  const saved = ledger.snapshot();
+  for (const artifact of [
+    { version: 1, sourceActionId: action.id, kind: 'file', uri: '/tmp/output.txt', revision: revisionA, observedAt: action.observedAt, privacy: 'public' },
+    { version: 1, sourceActionId: 'art-bad:999', kind: 'file', uri: '/tmp/output.txt', revision: revisionA, observedAt: action.observedAt, privacy: 'private' },
+    { version: 1, sourceActionId: action.id, kind: 'file', uri: '../relative', revision: revisionA, observedAt: action.observedAt, privacy: 'private' },
+    { version: 1, sourceActionId: action.id, kind: 'file', uri: '/tmp/' + 'x'.repeat(4100), revision: revisionA, observedAt: action.observedAt, privacy: 'private' },
+    { version: 2, sourceActionId: action.id, kind: 'file', uri: '/tmp/output.txt', revision: revisionA, observedAt: action.observedAt, privacy: 'private' },
+  ]) assert.equal(validTaskEvidence({ ...saved, actions: [{ ...action, artifact }] }), null);
+  for (const uri of ['https://user:pass@example.test/r', 'https://example.test/r?token=secret', 'javascript:alert(1)', 'https://example.test/r#frag']) {
+    const bad = ledger.record('save_record', {}, { ok: true, artifact: { kind: 'saved_record', uri, revision: revisionB } }, 'mutating');
+    assert.equal(bad.artifact, undefined);
+  }
+});
+
+test('denied and unknown Cua actions cannot be verified by a later positive predicate', () => {
+  const ledger = createTaskEvidence('task-negative');
+  const expect = [{ window: { exists: true } }];
+  const args = { operation: 'click', arguments: { window: 'w_abcdefgh', x: 1, y: 1 }, expect };
+  for (const receipt of [{ denied: true }, { cancelled: true }, { outcome_unknown: true }]) {
+    const action = ledger.begin('computer', args);
+    ledger.record('computer', args, receipt, 'mutating', action.id);
+  }
+  ledger.record('computer', { operation: 'verify_state', arguments: { window: 'w_abcdefgh', expect } },
+    { ok: true, verified: true }, 'read-only');
+  assert.deepEqual(ledger.actions.map(a => a.state), ['not_executed', 'outcome_unknown', 'outcome_unknown']);
+});

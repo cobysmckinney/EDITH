@@ -1,0 +1,103 @@
+import { readFileSync } from "node:fs";
+import { COMPUTER_SKILL_NAME, COMPUTER_SKILL_TEXT, COMPUTER_SKILL_SUMMARY } from "./computer-skill.js";
+
+const workflows = [
+  ["ticket-triage", "Set category, priority and owner for helpdesk or issue tickets with evidence and verified writes. Use to triage, prioritize or route a queue.", "Triage the unassigned support queue using our priority rubric."],
+  ["browser-research", "Answer questions from fetched, cross-checked sources with dated links. Use for research, comparisons, pricing, policies or current facts.", "Compare three options using official sources and save a short brief."],
+  ["inbox-triage", "Sort email or chat threads into urgent, reply, action and waiting; extract deadlines; draft replies in the user's voice. Sends only when approved.", "Review unread messages and list urgent actions; draft replies only."],
+  ["data-entry", "Copy records from a CSV, sheet or app into forms or another app with mapping, duplicate checks and read-back. Use for entering or importing rows.", "Enter the rows from this CSV into the application; report exceptions."],
+  ["weekly-review", "Review the past week's calendar, tasks and commitments, flag what slipped or stalled, and plan next week within real calendar capacity.", "Run my weekly review and plan next week; propose changes only."],
+  ["troubleshooting", "Find the root cause of an app, browser, system or code problem with a reproduction and ranked hypotheses, then make the smallest verified fix.", "Investigate this error, preserve evidence, and propose the smallest fix."],
+];
+
+const skills = [{
+  name: COMPUTER_SKILL_NAME, content: COMPUTER_SKILL_TEXT,
+  description: "Operate desktop apps and logged-in browser pages through Cua: observe, act on one exact target, verify. Use when no faster web, file or shell route fits.",
+  example: "Inspect the current application and describe its visible state.",
+}, ...workflows.map(([name, description, example]) => ({
+  name, description, example,
+  content: readFileSync(new URL(`./skills/${name}.md`, import.meta.url), "utf8"),
+}))].map((skill) => ({ ...skill, builtIn: true, filename: "<built-in>", path: "<built-in>" }));
+
+export function readBuiltInSkills() {
+  return skills.map((skill) => ({ ...skill }));
+}
+
+const triggers = {
+  "ticket-triage": /\b(?:triage|prioriti[sz]e|classify|route|sort)\b[\s\S]{0,100}\b(?:tickets?|cases?|helpdesk|support queue)\b|\b(?:tickets?|cases?|helpdesk|support queue)\b[\s\S]{0,100}\b(?:triage|prioriti[sz]e|classify|route|sort)\b/i,
+  "browser-research": /\b(?:research|look up|(?:find|provide|cite)[\s\S]{0,40}(?:sources?|references?|documentation)|compare[\s\S]{0,70}(?:options|products|vendors|services)|evidence-backed brief)\b/i,
+  "inbox-triage": /\b(?:inbox|mailbox|e-?mail|unread (?:messages|threads)|draft repl(?:y|ies)|message threads?)\b/i,
+  "data-entry": /\b(?:enter|import|transfer|copy|upload|fill)\b[\s\S]{0,100}\b(?:rows?|records?|csv|spreadsheet|forms?|fields?)\b|\bdata entry\b/i,
+  "weekly-review": /\bweekly (?:review|reset|planning)\b|\bplan (?:out )?(?:my|next|the) week\b|\breview (?:my|last|this|the past) week\b/i,
+  "troubleshooting": /\b(?:troubleshoot|diagnos\w*|debug|fix|repair)\b|\bnot working\b/i,
+};
+const GRAPHICAL_TASK = /\b(?:computer|screen|desktop|windows?|browser|web pages?|website|gui|click|app(?:lication)?|outlook|gmail)\b/i;
+const SOURCE_REQUEST = /\b(?:sources?|citations?|documentation|references?)\b/i;
+const CONTINUATION = /^(?:(?:please|now)\s+)*(?:continue\b|keep going\b|next\s+(?:batch|ticket|thread|message|row|record|item)s?\b|do the next\b|same (?:workflow|task|process)\b|proceed with (?:those|the next)\b)/i;
+
+function mentionsSkill(request, name) {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  if (new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`, "i").test(request)) return true;
+  const words = name.toLowerCase().split(/[-_\s]+/).filter(Boolean);
+  return words.length > 1 && words.every((word) =>
+    new RegExp(`(^|[^a-z0-9])${word}([^a-z0-9]|$)`, "i").test(request));
+}
+
+export function skillSummary(skill) {
+  const firstParagraph = skill.content.split(/\n\s*\n/).map((part) =>
+    part.replace(/^\s*#{1,6}\s+[^\n]*\n?/, "").replace(/\s+/g, " ").trim()
+  ).find((part) => part && !part.startsWith("#"));
+  return (skill.description || firstParagraph || "Personal workflow.").slice(0, 180);
+}
+
+// Keep every workflow discoverable, but include full instructions only when
+// the task selects it. This also prevents personal skills from crowding out a
+// relevant workflow merely because their filenames sort first.
+export function skillsForTask(skills, request, { activeNames = [], computerUsed = false } = {}) {
+  request = String(request || "");
+  const problemTask = triggers.troubleshooting.test(request);
+  const selectedNames = new Set(activeNames);
+  return skills.map((skill) => {
+    const named = mentionsSkill(request, skill.name);
+    const triggered = skill.builtIn && triggers[skill.name]?.test(request) &&
+      !(problemTask && ["browser-research", "inbox-triage"].includes(skill.name) &&
+        !(skill.name === "browser-research" && SOURCE_REQUEST.test(request)));
+    if (skill.name === COMPUTER_SKILL_NAME) {
+      const selected = named || computerUsed || GRAPHICAL_TASK.test(request);
+      return selected ? { ...skill, selected: true } : { ...skill, selected: false, content: COMPUTER_SKILL_SUMMARY };
+    }
+    if (selectedNames.has(skill.name) || named || triggered) return { ...skill, selected: true };
+    return { ...skill, selected: false,
+      content: `${skillSummary(skill)}\nLoad with use_skill({"name":"${skill.name}"}) when the task matches.` };
+  });
+}
+
+// Carry an active workflow only across an unmistakable continuation. A new
+// task with its own workflow cues replaces the earlier selection immediately.
+// activeNames are workflows the model loaded with use_skill for this task.
+export function skillsForConversation(skills, userRequests, { computerUsed = false, activeNames = [] } = {}) {
+  const current = userRequests.at(-1) || "";
+  const selected = skillsForTask(skills, current, { computerUsed, activeNames });
+  if (selected.some(skill => skill.name !== COMPUTER_SKILL_NAME && skill.selected) || !CONTINUATION.test(current)) return selected;
+  for (let index = userRequests.length - 2; index >= 0; index--) {
+    const previous = userRequests[index];
+    const prior = skillsForTask(skills, previous);
+    const names = prior.filter(skill => skill.name !== COMPUTER_SKILL_NAME && skill.selected).map(skill => skill.name);
+    if (names.length) return skillsForTask(skills, current, { activeNames: [...names, ...activeNames], computerUsed });
+    if (!CONTINUATION.test(previous)) break;
+  }
+  return selected;
+}
+
+// The stable skill catalog for the cached context block: every skill as a
+// summary, whether or not it is selected, so selection never changes it.
+export function skillIndex(skills) {
+  return skills.map((skill) => ({ ...skill, selected: false,
+    content: skill.name === COMPUTER_SKILL_NAME ? COMPUTER_SKILL_SUMMARY
+      : `${skillSummary(skill)}\nLoad with use_skill({"name":"${skill.name}"}) when the task matches.` }));
+}
+
+// Carries active workflows across a message that plainly continues the task.
+export function isContinuation(request) {
+  return CONTINUATION.test(String(request || "").trim());
+}

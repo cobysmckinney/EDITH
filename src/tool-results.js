@@ -1,0 +1,106 @@
+import { MAX_TOOL_RESULT_CHARS } from "./constants.js";
+
+// Never slice serialized JSON or alter revisions, paths, exit status or errors.
+// Paging metadata must describe the shortened payload, not the original page.
+function shortenPagedContent(result, length) {
+  let content = result.content.slice(0, length);
+  const lastNewline = content.lastIndexOf("\n");
+  if (lastNewline >= 0) content = content.slice(0, lastNewline + 1);
+  // Avoid exposing half a CRLF terminator in a single overlong line.
+  else if (content.endsWith("\r")) content = content.slice(0, -1);
+  const completeLines = (content.match(/\n/g) || []).length;
+  result.content = content;
+  result.returned_lines = completeLines;
+  result.note = completeLines
+    ? `Returned complete lines ${result.start_line}-${result.start_line + completeLines - 1}. Request the next range with start_line ${result.start_line + completeLines}.`
+    : `Only a prefix of line ${result.start_line} fits; no complete lines returned. Re-read start_line ${result.start_line} with max_lines 1. If that line still exceeds the limit, use a bounded byte/character-range inspection; do not skip this line.`;
+}
+
+const PAYLOAD_FIELDS = ["content", "stdout", "stderr", "files", "matches", "results", "lines", "entries"];
+export function boundToolResult(result, limit = MAX_TOOL_RESULT_CHARS) {
+  let text;
+  try { text = JSON.stringify(result); } catch {
+    return { error: "Tool returned a non-JSON-serializable result. It may already have performed its operation." };
+  }
+  if (text === undefined) return { error: "Tool returned no JSON result. It may already have performed its operation." };
+  if (text.length <= limit) return JSON.parse(text);
+  const bounded = result && typeof result === "object" && !Array.isArray(result) ? JSON.parse(text) : {};
+  bounded.truncated = true;
+  bounded.result_notice = "Payload shortened by EDITH; request a smaller page/range for omitted data. File revisions remain unchanged; paging instructions describe the returned content.";
+  for (const field of PAYLOAD_FIELDS) {
+    while (JSON.stringify(bounded).length > limit && bounded[field]?.length) {
+      const value = bounded[field];
+      if (typeof value !== "string" && !Array.isArray(value)) break;
+      const length = Math.floor(value.length / 2);
+      if (field === "content" && typeof value === "string" && Number.isInteger(bounded.start_line)) {
+        shortenPagedContent(bounded, length);
+      } else {
+        bounded[field] = value.slice(0, length);
+      }
+    }
+  }
+  if (JSON.stringify(bounded).length <= limit && typeof result === "object" && !Array.isArray(result)) return bounded;
+  return {
+    error: "Tool result omitted: required metadata or custom payload exceeds the result budget. The operation may have completed; do not repeat mutations blindly. Inspect state with a smaller read-only request.",
+    result_omitted: true,
+  };
+}
+
+export function toolOperationKey(tool) {
+  const canonical = (value) => Array.isArray(value) ? value.map(canonical)
+    : value && typeof value === "object" ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical(value[key])])) : value;
+  return `${tool.name}:${JSON.stringify(canonical(tool.args))}`;
+}
+
+export function toolResultFingerprint(result) {
+  const volatile = new Set(["duration_ms", "started_at", "finished_at", "observed_at", "elapsed_ms"]);
+  const stable = (value) => Array.isArray(value) ? value.map(stable)
+    : value && typeof value === "object"
+      ? Object.fromEntries(Object.entries(value).filter(([key]) => !volatile.has(key)).map(([key, entry]) => [key, stable(entry)]))
+      : typeof value === "string" ? value.replace(/\b\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)\b/g, "<time>") : value;
+  return JSON.stringify(stable(result));
+}
+
+// Extension code may ignore cancellation. Detach its eventual result without
+// letting it update history/UI. Its signal remains aborted for cooperative work.
+export function awaitWithSignal(promise, signal) {
+  if (signal.aborted) {
+    Promise.resolve(promise).catch(() => {});
+    return Promise.reject(signal.reason);
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      signal.removeEventListener("abort", onAbort);
+      reject(signal.reason);
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    Promise.resolve(promise).then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+  });
+}
+
+// Plain-text view of a tool result for the desktop step details. Shows the
+// part a person would look at first, capped so a large result cannot flood
+// the window. Never HTML: the renderer inserts it as text.
+export const MAX_TOOL_DETAIL_CHARS = 4_000;
+
+function resultDetailText(result) {
+  if (!result || typeof result !== "object") return String(result ?? "");
+  const parts = [];
+  if (result.error) parts.push(String(result.error));
+  if (typeof result.exit_code === "number") {
+    if (!result.error) parts.push(`exit ${result.exit_code}`);
+    if (result.stdout) parts.push(String(result.stdout).trimEnd());
+    if (result.stderr) parts.push(String(result.stderr).trimEnd());
+    return parts.join("\n\n");
+  }
+  if (typeof result.content === "string") parts.push(result.content);
+  else if (Array.isArray(result.files)) parts.push(result.files.map((file) => typeof file === "string" ? file : file?.filename ?? JSON.stringify(file)).join("\n"));
+  else if (Array.isArray(result.matches)) parts.push(result.matches.map((match) => `${match.file}:${match.line}: ${match.text}`).join("\n"));
+  else if (!result.error) parts.push(JSON.stringify(result, null, 2));
+  return parts.join("\n\n");
+}
+
+export function toolResultDetail(result, limit = MAX_TOOL_DETAIL_CHARS) {
+  const text = resultDetailText(result);
+  return text.length > limit ? `${text.slice(0, limit)}\n… (${(text.length - limit).toLocaleString("en-US")} more characters)` : text;
+}

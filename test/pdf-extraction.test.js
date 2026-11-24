@@ -1,0 +1,114 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { TOOL_REGISTRY } from '../src/tools.js';
+import { pdfFixture } from './fixtures/pdf-package.js';
+import { runPdfWorker } from '../src/pdf-extraction.js';
+
+const root = mkdtempSync(join(tmpdir(), 'edith-pdf-'));
+test.after(() => rmSync(root, { recursive: true, force: true }));
+const source = (name, bytes) => { const path = join(root, name); writeFileSync(path, bytes); return path; };
+
+test('PDF text pages retain physical page, SHA-256 and bounded excerpt without invented cells', async () => {
+  const bytes = pdfFixture({ pages: ['Page one', 'Page two', 'Page three'] });
+  const path = source('pages.pdf', bytes);
+  const first = await TOOL_REGISTRY.extract_document({ path, max_items: 1 });
+  assert.equal(first.complete, true, JSON.stringify(first));
+  assert.equal(first.source_sha256, createHash('sha256').update(bytes).digest('hex'));
+  assert.equal(first.format, 'pdf');
+  assert.equal(first.method, 'pdf-text-layer');
+  assert.equal(first.total_items, 3);
+  assert.deepEqual(first.items, [{ page: 1, text: 'Page one' }]);
+  assert.equal(first.has_more, true);
+  const rest = await TOOL_REGISTRY.read_document_excerpt({ handle: first.handle, start: 2, max_items: 2 });
+  assert.deepEqual(rest.items, [{ page: 2, text: 'Page two' }, { page: 3, text: 'Page three' }]);
+  assert.equal(rest.has_more, false);
+  assert.equal(rest.source_sha256, first.source_sha256);
+  assert(!JSON.stringify(rest).includes('cells'));
+  writeFileSync(path, pdfFixture({ pages: ['Changed'] }));
+  assert.match((await TOOL_REGISTRY.read_document_excerpt({ handle: first.handle })).error, /Source changed/);
+});
+
+test('PDF image-only and mixed pages explicitly report unavailable OCR with page provenance', async () => {
+  const path = source('mixed.pdf', pdfFixture({ pages: ['Readable', null] }));
+  const mixed = await TOOL_REGISTRY.extract_document({ path });
+  assert.equal(mixed.complete, false);
+  assert.deepEqual(mixed.items, [{ page: 1, text: 'Readable' }]);
+  assert(mixed.warnings.some(w => /page 2.*image-only.*OCR unavailable/i.test(w)));
+  const image = await TOOL_REGISTRY.extract_document({ path: source('image.pdf', pdfFixture({ pages: [null], imageOnly: true })) });
+  assert.equal(image.complete, false);
+  assert.equal(image.items.length, 0);
+  assert(image.warnings.some(w => /page 1.*image-only.*OCR unavailable/i.test(w)));
+});
+
+test('PDF malformed, encrypted and huge inputs fail closed without disclosing contents', async () => {
+  for (const [name, bytes, expected] of [
+    ['bad.pdf', Buffer.from('SECRET not pdf'), /malformed|invalid/i],
+    ['encrypted.pdf', readFileSync(new URL('./fixtures/encrypted.pdf', import.meta.url)), /encrypt|password/i],
+    ['huge.pdf', Buffer.alloc(1_000_001, 32), /limit/i],
+  ]) {
+    const result = await TOOL_REGISTRY.extract_document({ path: source(name, bytes) });
+    assert.equal(result.complete, false);
+    assert.match(result.error, expected);
+    assert.equal(result.handle, undefined);
+    assert(!JSON.stringify(result).includes('SECRET'));
+  }
+});
+
+test('PDF cancellation does not retain a handle or disclose page text', async () => {
+  const path = source('cancel.pdf', pdfFixture({ pages: ['PRIVATE TEXT'] }));
+  const controller = new AbortController(); controller.abort();
+  const result = await TOOL_REGISTRY.extract_document({ path }, { signal: controller.signal });
+  assert.match(result.error, /cancelled/i);
+  assert.equal(result.handle, undefined);
+  assert(!JSON.stringify(result).includes('PRIVATE TEXT'));
+});
+
+test('PDF refuses excessive page count and oversized decoded page text', async () => {
+  const tooMany = await TOOL_REGISTRY.extract_document({ path: source('pages-limit.pdf', pdfFixture({ pages: Array(101).fill('small') })) });
+  assert.match(tooMany.error, /page limit/i);
+  assert.equal(tooMany.handle, undefined);
+  const tooLong = await TOOL_REGISTRY.extract_document({ path: source('text-limit.pdf', pdfFixture({ pages: ['x'.repeat(8_001)], width: 100_000 })) });
+  assert.match(tooLong.error, /item limit/i);
+  assert.equal(tooLong.handle, undefined);
+});
+
+test('PDF asynchronous parse observes in-flight cancellation', async () => {
+  const path = source('inflight.pdf', pdfFixture({ pages: Array(40).fill('PRIVATE PAGE') }));
+  const controller = new AbortController();
+  const pending = TOOL_REGISTRY.extract_document({ path }, { signal: controller.signal });
+  controller.abort();
+  const result = await pending;
+  assert.match(result.error, /cancelled/i);
+  assert.equal(result.handle, undefined);
+  assert(!JSON.stringify(result).includes('PRIVATE PAGE'));
+});
+
+test('PDF noncooperative decode is terminated by hard wall-clock deadline', async () => {
+  const worker = new URL('./fixtures/pdf-worker-stall.js', import.meta.url);
+  const began = Date.now();
+  await assert.rejects(runPdfWorker(Buffer.from('%PDF-1.4'), undefined, 100, worker, 'stall'), /time limit/i);
+  assert(Date.now() - began < 1500, 'decode must not block the parent event loop');
+});
+
+test('PDF oversized worker output is refused before a handle can be issued', async () => {
+  const worker = new URL('./fixtures/pdf-worker-stall.js', import.meta.url);
+  await assert.rejects(runPdfWorker(Buffer.from('%PDF-1.4'), undefined, 1000, worker, 'oversize'), /resource|output limit/i);
+});
+
+test('PDF worker heap exhaustion is contained and returns a resource error', async () => {
+  const worker = new URL('./fixtures/pdf-worker-stall.js', import.meta.url);
+  await assert.rejects(runPdfWorker(Buffer.from('%PDF-1.4'), undefined, 1500, worker, 'heap'), /resource limit/i);
+});
+
+test('PDF cancellation terminates worker and discards its late result', async () => {
+  const worker = new URL('./fixtures/pdf-worker-stall.js', import.meta.url);
+  const controller = new AbortController();
+  const pending = runPdfWorker(Buffer.from('%PDF-1.4'), controller.signal, 1000, worker, 'late');
+  controller.abort();
+  await assert.rejects(pending, /cancelled/i);
+  await new Promise(resolve => setTimeout(resolve, 90));
+});

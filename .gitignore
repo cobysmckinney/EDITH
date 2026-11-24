@@ -1,0 +1,26 @@
+# Dependencies and build output
+node_modules/
+dist/
+!src/desktop/dist/
+!src/desktop/dist/**
+
+# Local EDITH state (never commit user configuration or sessions)
+.edith/
+
+# Scratch files used during development
+_*.txt
+_*.mjs
+_smoke*/
+
+# Vendored transfer bundles and packaged application releases
+release/
+
+# Local tooling and test output
+*.log
+coverage/
+.npm/
+.DS_Store
+
+# Stray agent scratch output in the repo root
+/.tmp_*
+/STIG*

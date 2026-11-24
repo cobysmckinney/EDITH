@@ -1,0 +1,47 @@
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
+contextBridge.exposeInMainWorld('edith', Object.freeze({
+  ready: () => ipcRenderer.invoke('edith:ready'),
+  submit: (text, attachmentIds = []) => ipcRenderer.invoke('edith:submit', text, attachmentIds),
+  taskState: () => ipcRenderer.invoke('edith:task-state'),
+  updateTask: (taskId, text) => ipcRenderer.invoke('edith:task-update', taskId, text),
+  attachDialog: () => ipcRenderer.invoke('edith:attach-dialog'),
+  // Dropped files: only their paths cross into the main process.
+  attachFiles: files => ipcRenderer.invoke('edith:attach-paths', Array.from(files, file => webUtils.getPathForFile(file)).filter(Boolean)),
+  attachData: (name, bytes) => ipcRenderer.invoke('edith:attach-data', name, bytes),
+  removeAttachment: id => ipcRenderer.invoke('edith:remove-attachment', id),
+  stop: () => ipcRenderer.invoke('edith:stop'),
+  answer: (id, value) => ipcRenderer.invoke('edith:answer', id, value),
+  debug: () => ipcRenderer.invoke('edith:debug'),
+  openDebugFolder: () => ipcRenderer.invoke('edith:open-debug-folder'),
+  openFolder: name => ipcRenderer.invoke('edith:open-folder', name),
+  overview: () => ipcRenderer.invoke('edith:overview'),
+  memories: () => ipcRenderer.invoke('edith:memories'),
+  saveMemory: fields => ipcRenderer.invoke('edith:memory-save', fields),
+  deleteMemory: name => ipcRenderer.invoke('edith:memory-delete', name),
+  schedule: () => ipcRenderer.invoke('edith:schedule'),
+  createScheduledTask: fields => ipcRenderer.invoke('edith:schedule-create', fields),
+  scheduleAction: (id, action) => ipcRenderer.invoke('edith:schedule-action', id, action),
+  skills: () => ipcRenderer.invoke('edith:skills'),
+  permissions: () => ipcRenderer.invoke('edith:permissions'),
+  addPermission: rule => ipcRenderer.invoke('edith:permission-add', rule),
+  removePermission: index => ipcRenderer.invoke('edith:permission-remove', index),
+  usage: () => ipcRenderer.invoke('edith:usage'),
+  diagnostics: () => ipcRenderer.invoke('edith:diagnostics'),
+  sessions: () => ipcRenderer.invoke('edith:sessions'),
+  saveSession: () => ipcRenderer.invoke('edith:save-session'),
+  resumeSession: (id, here = false) => ipcRenderer.invoke('edith:resume-session', id, here),
+  deleteSession: id => ipcRenderer.invoke('edith:delete-session', id),
+  getSettings: () => ipcRenderer.invoke('edith:get-settings'),
+  saveSettings: values => ipcRenderer.invoke('edith:save-settings', values),
+  models: () => ipcRenderer.invoke('edith:models'),
+  providers: () => ipcRenderer.invoke('edith:providers'),
+  saveProvider: fields => ipcRenderer.invoke('edith:provider-save', fields),
+  deleteProvider: id => ipcRenderer.invoke('edith:provider-delete', id),
+  providerModels: id => ipcRenderer.invoke('edith:provider-models', id),
+  useModel: (providerId, model) => ipcRenderer.invoke('edith:use-model', providerId, model),
+  onEvent: callback => {
+    const listener = (_event, data) => callback(data);
+    ipcRenderer.on('edith:event', listener);
+    return () => ipcRenderer.removeListener('edith:event', listener);
+  },
+}));

@@ -1,0 +1,94 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Icon } from './Icons.jsx';
+
+const api = window.edith;
+const MODE_LABEL = { bridge: 'Text bridge', native: 'Native tools' };
+
+// Models to offer for one provider: recent ones first, then any loaded list,
+// narrowed by the search text.
+function modelsFor(provider, loaded, query) {
+  const all = [...new Set([...provider.models, ...(Array.isArray(loaded) ? loaded : [])])];
+  const needle = query.trim().toLowerCase();
+  return needle ? all.filter(model => model.toLowerCase().includes(needle)) : all;
+}
+
+function ProviderModels({ provider, current, loaded, query, onChoose, onLoad }) {
+  const models = modelsFor(provider, loaded, query);
+  const typed = query.trim();
+  const offerTyped = typed && !/\s/.test(typed) && !models.includes(typed);
+  return <section className="model-group" aria-label={provider.name}>
+    <header><strong>{provider.name}</strong><span className="tag">{MODE_LABEL[provider.toolMode]}</span></header>
+    <div role="listbox" aria-label={`${provider.name} models`}>
+      {models.map(model => {
+        const selected = current.provider === provider.id && current.model === model;
+        return <button key={model} type="button" role="option" aria-selected={selected} className="model-option" onClick={() => onChoose(provider.id, model)}>
+          <span>{model}</span>{selected && <span className="model-check" aria-hidden="true">✓</span>}
+        </button>;
+      })}
+      {offerTyped && <button type="button" className="model-option model-typed" onClick={() => onChoose(provider.id, typed)}>
+        <span>Use {typed}</span>
+      </button>}
+      {!models.length && !offerTyped && <p className="model-empty">{query ? 'No model matches.' : 'No models used yet.'}</p>}
+    </div>
+    {loaded === 'loading' ? <p className="model-empty"><span className="spinner" /> Loading models…</p>
+      : !Array.isArray(loaded) && <button type="button" className="text-button small-button" onClick={() => onLoad(provider.id)}>Show all models</button>}
+  </section>;
+}
+
+// Chooses the provider and model for the next message, from the chat.
+export function ModelPicker({ view, busy, onUse, onManage, onError }) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [loaded, setLoaded] = useState({});
+  const root = useRef(null);
+  const search = useRef(null);
+  const active = view?.providers.find(provider => provider.id === view.active);
+  const current = useMemo(() => ({ provider: view?.active, model: view?.model }), [view]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    search.current?.focus();
+    const close = event => { if (!root.current?.contains(event.target)) setOpen(false); };
+    const escape = event => { if (event.key === 'Escape') setOpen(false); };
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', escape);
+    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', escape); };
+  }, [open]);
+
+  const load = id => {
+    setLoaded(previous => ({ ...previous, [id]: 'loading' }));
+    api.providerModels(id).then(models => setLoaded(previous => ({ ...previous, [id]: models })), error => {
+      setLoaded(previous => ({ ...previous, [id]: undefined }));
+      onError(error);
+    });
+  };
+  const choose = (providerId, model) => {
+    setOpen(false); setQuery('');
+    if (providerId === current.provider && model === current.model) return;
+    onUse(providerId, model);
+  };
+
+  if (!view?.providers.length) {
+    return <button type="button" className="model-trigger" onClick={onManage}><Icon name="plus" size={14} /> Add a model provider</button>;
+  }
+  return <div className="model-picker" ref={root}>
+    <button type="button" className="model-trigger" aria-haspopup="dialog" aria-expanded={open} disabled={busy}
+      title={busy ? 'Finish or stop the current task to switch models' : 'Choose the model for the next message'} onClick={() => setOpen(value => !value)}>
+      <span className="model-name">{view.model || 'Choose a model'}</span>
+      {active && view.providers.length > 1 && <span className="model-provider">{active.name}</span>}
+      <Icon name="chevron" size={14} />
+    </button>
+    {open && <div className="model-menu" role="dialog" aria-label="Choose a model">
+      <label className="model-search"><Icon name="search" size={14} />
+        <input ref={search} type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Find a model, or type its ID" aria-label="Find a model" />
+      </label>
+      <div className="model-groups">
+        {view.providers.map(provider => <ProviderModels key={provider.id} provider={provider} current={current} loaded={loaded[provider.id]}
+          query={query} onChoose={choose} onLoad={load} />)}
+      </div>
+      <button type="button" className="text-button model-manage" onClick={() => { setOpen(false); onManage(); }}>
+        <Icon name="settings" size={14} /> Manage providers
+      </button>
+    </div>}
+  </div>;
+}

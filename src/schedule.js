@@ -1,0 +1,239 @@
+// Scheduled tasks: the job store (~/.edith/schedule.json), schedule parsing
+// and the model-facing tools. Running jobs lives in scheduler.js.
+//
+// Schedules, all in local time:
+//   "0 8 * * 1-5"          cron: minute hour day-of-month month day-of-week
+//   "every 30m" / "every 2h" / "every 1d"
+//   "at 2026-09-26 09:00"  once
+import { readFileSync, writeFileSync, renameSync, mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+import { randomUUID } from "node:crypto";
+import { SCHEDULE_PATH } from "./constants.js";
+
+const MAX_JOBS = 100;
+const MIN_INTERVAL_MINUTES = 5;
+const MAX_PROMPT_CHARS = 8_000;
+const FIELD_RANGES = [[0, 59], [0, 23], [1, 31], [1, 12], [0, 7]];
+const DAY_NAMES = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
+const MONTH_NAMES = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+
+function parseValue(text, index) {
+  const names = index === 4 ? DAY_NAMES : index === 3 ? MONTH_NAMES : null;
+  const lower = text.toLowerCase();
+  const value = names && Object.hasOwn(names, lower) ? names[lower] : Number(text);
+  const [min, max] = FIELD_RANGES[index];
+  if (!Number.isInteger(value) || value < min || value > max) throw new Error(`"${text}" is out of range ${min}-${max}.`);
+  return value;
+}
+
+function parseField(text, index) {
+  const [min, max] = FIELD_RANGES[index];
+  const values = new Set();
+  for (const part of text.split(",")) {
+    const [range, stepText] = part.split("/");
+    const step = stepText === undefined ? 1 : Number(stepText);
+    if (!Number.isInteger(step) || step < 1) throw new Error(`Invalid step in "${part}".`);
+    let [start, end] = range === "*" ? [min, max] : range.includes("-")
+      ? range.split("-").map((value) => parseValue(value, index)) : [parseValue(range, index), undefined];
+    if (end === undefined) end = stepText === undefined ? start : max;
+    if (start > end) throw new Error(`Invalid range "${range}".`);
+    for (let value = start; value <= end; value += step) values.add(index === 4 && value === 7 ? 0 : value);
+  }
+  return { values, any: text === "*" };
+}
+
+export function parseSchedule(text) {
+  const spec = String(text ?? "").trim().replace(/\s+/g, " ");
+  const every = /^every (\d+) ?(m|min|minutes?|h|hours?|d|days?)$/i.exec(spec);
+  if (every) {
+    const unit = every[2][0].toLowerCase();
+    const minutes = Number(every[1]) * (unit === "m" ? 1 : unit === "h" ? 60 : 1440);
+    if (minutes < MIN_INTERVAL_MINUTES) throw new Error(`Intervals must be at least ${MIN_INTERVAL_MINUTES} minutes.`);
+    return { kind: "interval", minutes, spec };
+  }
+  const once = /^(?:at|once) (\d{4}-\d{2}-\d{2})[T ](\d{1,2}):(\d{2})$/i.exec(spec);
+  if (once) {
+    const [year, month, day] = once[1].split("-").map(Number);
+    const date = new Date(year, month - 1, day, Number(once[2]), Number(once[3]));
+    if (Number.isNaN(date.getTime()) || date.getMonth() !== month - 1) throw new Error("Invalid date.");
+    return { kind: "once", at: date.getTime(), spec };
+  }
+  const fields = spec.split(" ");
+  if (fields.length !== 5) {
+    throw new Error('Use a cron expression like "0 8 * * 1-5", "every 2h", or "at 2026-09-26 09:00".');
+  }
+  const [minute, hour, dayOfMonth, month, dayOfWeek] = fields.map(parseField);
+  return { kind: "cron", minute, hour, dayOfMonth, month, dayOfWeek, spec };
+}
+
+function cronDayMatches(schedule, date) {
+  const dom = schedule.dayOfMonth.values.has(date.getDate());
+  const dow = schedule.dayOfWeek.values.has(date.getDay());
+  // Standard cron: when both day fields are restricted, either may match.
+  if (!schedule.dayOfMonth.any && !schedule.dayOfWeek.any) return dom || dow;
+  return (schedule.dayOfMonth.any || dom) && (schedule.dayOfWeek.any || dow);
+}
+
+// The first run strictly after `after` (a timestamp), or null if none.
+export function nextRunAfter(scheduleText, after = Date.now(), lastRun = null) {
+  const schedule = typeof scheduleText === "string" ? parseSchedule(scheduleText) : scheduleText;
+  if (schedule.kind === "once") return schedule.at > after && !lastRun ? schedule.at : null;
+  if (schedule.kind === "interval") {
+    const base = lastRun ?? after;
+    return Math.max(base + schedule.minutes * 60_000, after + 60_000);
+  }
+  const date = new Date(after);
+  date.setSeconds(0, 0);
+  date.setMinutes(date.getMinutes() + 1);
+  const limit = after + 4 * 366 * 86_400_000;
+  while (date.getTime() < limit) {
+    if (!schedule.month.values.has(date.getMonth() + 1)) {
+      date.setMonth(date.getMonth() + 1, 1); date.setHours(0, 0, 0, 0); continue;
+    }
+    if (!cronDayMatches(schedule, date)) {
+      date.setDate(date.getDate() + 1); date.setHours(0, 0, 0, 0); continue;
+    }
+    if (!schedule.hour.values.has(date.getHours())) {
+      date.setHours(date.getHours() + 1, 0, 0, 0); continue;
+    }
+    if (!schedule.minute.values.has(date.getMinutes())) {
+      date.setMinutes(date.getMinutes() + 1, 0, 0); continue;
+    }
+    return date.getTime();
+  }
+  return null;
+}
+
+export function readJobs(path = SCHEDULE_PATH) {
+  try {
+    const data = JSON.parse(readFileSync(path, "utf8"));
+    return Array.isArray(data.jobs) ? data.jobs.filter((job) => job && typeof job.id === "string") : [];
+  } catch { return []; }
+}
+
+export function writeJobs(jobs, path = SCHEDULE_PATH) {
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  const temporary = `${path}.${randomUUID()}.tmp`;
+  writeFileSync(temporary, `${JSON.stringify({ jobs }, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+  renameSync(temporary, path);
+}
+
+// Read-modify-write in one step; `change` returns the new job list.
+export function updateJobs(change, path = SCHEDULE_PATH) {
+  const jobs = change(readJobs(path));
+  writeJobs(jobs, path);
+  return jobs;
+}
+
+export function createJob({ name, schedule, prompt, allowComputer = false, workspace = process.cwd() }, now = Date.now()) {
+  const title = typeof name === "string" ? name.replace(/\s+/g, " ").trim().slice(0, 80) : "";
+  if (!title) throw new Error("name is required.");
+  if (typeof prompt !== "string" || !prompt.trim() || prompt.length > MAX_PROMPT_CHARS) throw new Error(`prompt must be 1-${MAX_PROMPT_CHARS} characters.`);
+  const parsed = parseSchedule(schedule);
+  const next = nextRunAfter(parsed, now);
+  if (!next) throw new Error("That schedule never runs in the future.");
+  return {
+    id: randomUUID().slice(0, 8), name: title, schedule: parsed.spec, prompt: prompt.trim(), workspace,
+    allow_computer: allowComputer === true, enabled: true, created_at: new Date(now).toISOString(),
+    next_run_at: new Date(next).toISOString(), last_run_at: null, last_status: null, runs: 0,
+  };
+}
+
+export function addJob(fields, path = SCHEDULE_PATH) {
+  const job = createJob(fields);
+  updateJobs((jobs) => {
+    if (jobs.length >= MAX_JOBS) throw new Error(`At most ${MAX_JOBS} scheduled tasks.`);
+    return [...jobs, job];
+  }, path);
+  return job;
+}
+
+export function findJob(id, path = SCHEDULE_PATH) {
+  return readJobs(path).find((job) => job.id === id) ?? null;
+}
+
+export function removeJob(id, path = SCHEDULE_PATH) {
+  let removed = null;
+  updateJobs((jobs) => jobs.filter((job) => (job.id === id ? (removed = job, false) : true)), path);
+  if (!removed) throw new Error(`No scheduled task with id ${id}.`);
+  return removed;
+}
+
+export function setJobEnabled(id, enabled, path = SCHEDULE_PATH, now = Date.now()) {
+  let found = null;
+  updateJobs((jobs) => jobs.map((job) => {
+    if (job.id !== id) return job;
+    const next = enabled ? nextRunAfter(job.schedule, now, job.last_run_at ? Date.parse(job.last_run_at) : null) : null;
+    found = { ...job, enabled, next_run_at: next ? new Date(next).toISOString() : null };
+    return found;
+  }), path);
+  if (!found) throw new Error(`No scheduled task with id ${id}.`);
+  return found;
+}
+
+export function describeJob(job) {
+  const next = job.enabled && job.next_run_at ? new Date(job.next_run_at).toLocaleString() : job.enabled ? "not scheduled" : "paused";
+  const last = job.last_run_at ? `${new Date(job.last_run_at).toLocaleString()} (${job.last_status})` : "never";
+  return `${job.id}  ${job.name}\n  ${job.schedule} · next: ${next} · last: ${last}${job.allow_computer ? " · computer allowed" : ""}\n  ${job.workspace}`;
+}
+
+export function scheduleTaskTool(args = {}) {
+  try {
+    const job = addJob({ name: args.name, schedule: args.schedule, prompt: args.prompt, allowComputer: args.allow_computer });
+    return { action: "task_scheduled", id: job.id, name: job.name, schedule: job.schedule, next_run_at: job.next_run_at,
+      note: "Runs while EDITH is open or `npm start scheduler` is running. Results are saved as sessions and announced with a notification." };
+  } catch (error) { return { error: error.message }; }
+}
+
+export function listScheduledTasksTool() {
+  const jobs = readJobs().map(({ id, name, schedule, prompt, enabled, next_run_at, last_run_at, last_status, workspace, allow_computer }) =>
+    ({ id, name, schedule, prompt: prompt.slice(0, 300), enabled, next_run_at, last_run_at, last_status, workspace, allow_computer }));
+  return { count: jobs.length, jobs };
+}
+
+export function cancelScheduledTaskTool(args = {}) {
+  try { const job = removeJob(args.id); return { action: "task_cancelled", id: job.id, name: job.name }; }
+  catch (error) { return { error: error.message }; }
+}
+
+export const SCHEDULE_TOOL_DEFINITIONS = [
+  {
+    type: "function",
+    function: {
+      name: "schedule_task",
+      description: "Schedule a task for EDITH to run later on its own, once or repeatedly, such as a weekday morning inbox summary or a price check every few hours. The prompt runs as a new conversation in the current workspace with no one watching, so write it as a complete, self-contained instruction that says what to report. Confirm the schedule with the user first.",
+      parameters: {
+        type: "object",
+        properties: {
+          name: { type: "string", description: "Short name shown in notifications and lists." },
+          schedule: { type: "string", description: "Local time. Cron \"minute hour day month weekday\" (\"0 8 * * 1-5\" = weekdays 8:00), \"every 30m\"/\"every 2h\"/\"every 1d\", or \"at 2026-09-26 09:00\" for once." },
+          prompt: { type: "string", description: "Complete instruction for the scheduled run." },
+          allow_computer: { type: "boolean", description: "Allow graphical computer and clipboard use during the run. Default false; only when the task needs a logged-in app or site." },
+        },
+        required: ["name", "schedule", "prompt"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "list_scheduled_tasks",
+      description: "List scheduled tasks with their schedules, next and last runs.",
+      parameters: { type: "object", properties: {}, additionalProperties: false },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "cancel_scheduled_task",
+      description: "Delete a scheduled task by id (from list_scheduled_tasks).",
+      parameters: {
+        type: "object",
+        properties: { id: { type: "string", description: "Task id." } },
+        required: ["id"],
+        additionalProperties: false,
+      },
+    },
+  },
+];

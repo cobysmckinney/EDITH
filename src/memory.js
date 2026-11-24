@@ -1,0 +1,264 @@
+// Persistent memory across sessions: one Markdown file per memory in
+// ~/.edith/memory with a small front matter header. The index (names and
+// one-line descriptions) goes into every request; full text is read on
+// demand with memory_search.
+import { readdirSync, readFileSync, statSync, mkdirSync, rmSync, chmodSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { MEMORY_DIR } from "./constants.js";
+
+export const MEMORY_TYPES = ["user", "preference", "project", "reference", "fact"];
+const NAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const MAX_MEMORIES = 500;
+const MAX_CONTENT_CHARS = 8_000;
+const MAX_DESCRIPTION_CHARS = 200;
+const MAX_INDEX_CHARS = 6_000;
+const SECRET_PATTERN = /\bsk-[A-Za-z0-9_-]{20,}|\bAKIA[0-9A-Z]{16}\b|-----BEGIN [A-Z ]*PRIVATE KEY-----|\bgh[pousr]_[A-Za-z0-9]{30,}|\bxox[baprs]-[A-Za-z0-9-]{10,}/;
+const SCOPE_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const DATE_PATTERN = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/;
+function scope(value) {
+  if (value !== undefined && (typeof value !== 'string' || !SCOPE_PATTERN.test(value))) throw new Error('Invalid or private memory scope; use a short project/application slug.');
+  return value;
+}
+function observedDate(value) {
+  if (value !== undefined && (typeof value !== 'string' || !DATE_PATTERN.test(value) || Number.isNaN(Date.parse(value)) || new Date(value).toISOString() !== value)) throw new Error('Invalid observed_at date.');
+  return value;
+}
+
+function ensureMemoryDir() {
+  mkdirSync(MEMORY_DIR, { recursive: true, mode: 0o700 });
+  if (process.platform !== "win32") chmodSync(MEMORY_DIR, 0o700);
+}
+
+export function parseMemory(text, fallbackName = "") {
+  const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(text);
+  const fields = {};
+  for (const line of (match?.[1] ?? "").split(/\r?\n/)) {
+    const field = /^([a-z_]+):\s*(.*)$/.exec(line);
+    if (field) fields[field[1]] = field[2].trim();
+  }
+  return {
+    name: fields.name || fallbackName,
+    description: fields.description || "",
+    type: MEMORY_TYPES.includes(fields.type) ? fields.type : "fact",
+    updated: fields.updated || "",
+    provenance: ['user-explicit', 'inferred', 'legacy'].includes(fields.provenance) ? fields.provenance : 'legacy',
+    project: SCOPE_PATTERN.test(fields.project ?? '') ? fields.project : undefined,
+    application: SCOPE_PATTERN.test(fields.application ?? '') ? fields.application : undefined,
+    observed_at: DATE_PATTERN.test(fields.observed_at ?? '') ? fields.observed_at : undefined,
+    status: ['active', 'replaced', 'invalidated'].includes(fields.status) ? fields.status : 'active',
+    replaces: NAME_PATTERN.test(fields.replaces ?? '') ? fields.replaces : undefined,
+    replaced_by: NAME_PATTERN.test(fields.replaced_by ?? '') ? fields.replaced_by : undefined,
+    content: (match ? match[2] : text).trim(),
+  };
+}
+
+function formatMemory(memory) {
+  const metadata = ['provenance', 'project', 'application', 'observed_at', 'status', 'replaces', 'replaced_by']
+    .filter(key => memory[key] !== undefined).map(key => `${key}: ${memory[key]}\n`).join('');
+  return `---\nname: ${memory.name}\ndescription: ${memory.description}\ntype: ${memory.type}\nupdated: ${memory.updated}\n${metadata}---\n\n${memory.content}\n`;
+}
+
+export function listMemories() {
+  let names;
+  try { names = readdirSync(MEMORY_DIR).filter((name) => name.endsWith(".md")); } catch { return []; }
+  const memories = [];
+  for (const file of names.sort()) {
+    const name = file.slice(0, -3);
+    if (!NAME_PATTERN.test(name)) continue;
+    try {
+      const path = join(MEMORY_DIR, file);
+      if (!statSync(path).isFile()) continue;
+      memories.push({ ...parseMemory(readFileSync(path, "utf8"), name), name, path });
+    } catch {}
+  }
+  // The successor is the single commit record for a replacement. Derive the
+  // reverse link rather than writing the predecessor in a second transaction.
+  const byName = new Map(memories.map(memory => [memory.name, memory]));
+  for (const successor of memories) {
+    const previous = byName.get(successor.replaces);
+    if (successor.status === 'active' && previous?.status === 'active' &&
+        successor.project === previous.project && successor.application === previous.application &&
+        !previous.replaced_by) {
+      previous.status = 'replaced';
+      previous.replaced_by = successor.name;
+    }
+  }
+  return memories;
+}
+
+export function readMemory(name) {
+  return listMemories().find((memory) => memory.name === name) ?? null;
+}
+
+function oneLine(value, limit) {
+  return String(value ?? "").replace(/\s+/g, " ").trim().slice(0, limit);
+}
+
+export function saveMemory({ name, description, type = "fact", content, provenance, project, application, observed_at, replaces, ...unsupported }) {
+  if (Object.keys(unsupported).length) throw new Error('Unsupported memory fields; contradiction invalidation requires host-verified source and value evidence.');
+  if (typeof name !== "string" || !NAME_PATTERN.test(name)) throw new Error("name must be lowercase letters, digits and dashes (1-64), like home-address or prefers-short-replies.");
+  if (!MEMORY_TYPES.includes(type)) throw new Error(`type must be one of ${MEMORY_TYPES.join(", ")}.`);
+  if (typeof content !== "string" || !content.trim() || content.length > MAX_CONTENT_CHARS) throw new Error(`content must be 1-${MAX_CONTENT_CHARS} characters.`);
+  if (typeof description !== "string" || !description.trim()) throw new Error("description must be a one-line summary.");
+  if (SECRET_PATTERN.test(content) || SECRET_PATTERN.test(description)) throw new Error("This looks like a credential. EDITH does not store secrets in memory.");
+  const existing = readMemory(name);
+  if (provenance !== undefined && !['user-explicit', 'inferred'].includes(provenance)) throw new Error('Invalid memory provenance; verified observation cannot be declared by a model.');
+  scope(project); scope(application); observedDate(observed_at);
+  if (existing?.observed_at && observed_at && observed_at < existing.observed_at)
+    throw new Error('Older memory observation cannot overwrite a newer record.');
+  if (existing?.provenance === 'user-explicit' && provenance !== 'user-explicit')
+    throw new Error('Inferred memory cannot overwrite an explicit record.');
+  const replaced = replaces === undefined ? null : readMemory(replaces);
+  if (replaces && existing && existing.replaces !== replaces) throw new Error('Replacement needs a new name.');
+  if (replaces !== undefined && (!NAME_PATTERN.test(replaces) || replaces === name || !replaced || replaced.status !== 'active' ||
+      (project ?? existing?.project) !== replaced.project || (application ?? existing?.application) !== replaced.application))
+    throw new Error('Replacement must name an active memory in the same scope.');
+  if (replaced?.provenance === 'user-explicit' && provenance !== 'user-explicit')
+    throw new Error('Inferred memory cannot replace an explicit record.');
+
+  if (!existing && listMemories().length >= MAX_MEMORIES) throw new Error(`Memory is full (${MAX_MEMORIES}). Delete outdated memories first.`);
+  ensureMemoryDir();
+  const memory = { name, description: oneLine(description, MAX_DESCRIPTION_CHARS), type, updated: new Date().toISOString(), content: content.trim(),
+    provenance: provenance ?? existing?.provenance ?? 'inferred', project: project ?? existing?.project, application: application ?? existing?.application,
+    observed_at: observed_at ?? existing?.observed_at, status: existing?.status ?? 'active', replaces: replaces ?? existing?.replaces,
+    replaced_by: existing?.replaced_by };
+  const path = join(MEMORY_DIR, `${name}.md`);
+  const temporary = join(MEMORY_DIR, `.${name}.${randomUUID()}.tmp`);
+  try {
+    writeFileSync(temporary, formatMemory(memory), { mode: 0o600, flag: "wx" });
+    renameSync(temporary, path);
+  } catch {
+    throw new Error('Memory storage failed; no replacement committed.');
+  } finally { rmSync(temporary, { force: true }); }
+  return { ...memory, path, created: !existing };
+}
+
+export function deleteMemory(name) {
+  const memory = readMemory(name);
+  if (!memory) throw new Error(`No memory named ${name}.`);
+  rmSync(memory.path);
+  return memory;
+}
+
+// Simple term scoring: name and description matches count more than body
+// matches. Small stores do not need an embedding index.
+function inScope(memory, context = {}) {
+  return memory.status === 'active' && (!memory.project || memory.project === context.project) &&
+    (!memory.application || memory.application === context.application);
+}
+
+export function searchMemories(query, limit = 8, context = {}) {
+  const terms = String(query ?? "").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((term) => term.length > 1);
+  const memories = listMemories().filter(memory => inScope(memory, context));
+  if (!terms.length) return memories.slice(0, limit);
+  return memories.map((memory) => {
+    const head = `${memory.name} ${memory.description}`.toLowerCase();
+    const body = memory.content.toLowerCase();
+    const score = terms.reduce((total, term) => total + (head.includes(term) ? 3 : 0) + (body.includes(term) ? 1 : 0), 0);
+    return { memory, score };
+  }).filter((entry) => entry.score > 0).sort((a, b) => b.score - a.score || b.memory.updated.localeCompare(a.memory.updated))
+    .slice(0, limit).map((entry) => entry.memory);
+}
+
+// The index that goes into the stable context block.
+export function memoryIndexText(memories = listMemories(), context = {}) {
+  memories = memories.filter(memory => inScope(memory, context));
+  if (!memories.length) {
+    return "No saved memories yet. Save durable facts about the user with memory_save when you learn them.";
+  }
+  const lines = [];
+  let used = 0, omitted = 0;
+  for (const memory of [...memories].sort((a, b) => b.updated.localeCompare(a.updated))) {
+    const detail = memory.provenance === 'legacy' ? '' : `; ${memory.provenance}${memory.observed_at ? `, observed ${memory.observed_at}` : ''}`;
+    const line = `- ${memory.name} (${memory.type}): ${memory.description}${detail}`;
+    if (used + line.length > MAX_INDEX_CHARS) { omitted++; continue; }
+    used += line.length + 1;
+    lines.push(line);
+  }
+  if (omitted) lines.push(`[${omitted} older memories not listed; find them with memory_search.]`);
+  return lines.join("\n");
+}
+
+const publicMemory = ({ name, description, type, updated, content, provenance, project, application, observed_at, status, replaces, replaced_by }) =>
+  ({ name, description, type, updated, content, provenance, project, application, observed_at, status, replaces, replaced_by });
+
+export function memorySaveTool(args = {}) {
+  try {
+    const saved = saveMemory(args);
+    return { action: saved.created ? "memory_created" : "memory_updated", name: saved.name };
+  } catch (error) { return { error: error.message }; }
+}
+
+export function memorySearchTool(args = {}) {
+  if (typeof args.name === "string" && args.name) {
+    const memory = readMemory(args.name);
+    return memory ? { count: 1, memories: [publicMemory(memory)] } : { count: 0, memories: [], note: `No memory named ${args.name}.` };
+  }
+  const limit = Math.min(Math.max(Math.floor(Number(args.max_results) || 8), 1), 25);
+  const memories = searchMemories(args.query, limit, { project: args.project, application: args.application }).map(publicMemory);
+  return { count: memories.length, memories };
+}
+
+export function memoryDeleteTool(args = {}) {
+  try { deleteMemory(args.name); return { action: "memory_deleted", name: args.name }; }
+  catch (error) { return { error: error.message }; }
+}
+
+export const MEMORY_TOOL_DEFINITIONS = [
+  {
+    type: "function",
+    approval: "never",
+    function: {
+      name: "memory_save",
+      description: "Save or update a durable memory. Current user instructions override memories. Do not save secrets, private paths, one-off task state or unverified model claims as observations. Reusing a name edits it; replaces links to an obsolete named memory.",
+      parameters: {
+        type: "object",
+        properties: {
+          name: { type: "string", description: "Short slug: lowercase letters, digits and dashes, like prefers-morning-meetings." },
+          description: { type: "string", description: "One-line summary shown in the memory index." },
+          type: { type: "string", enum: MEMORY_TYPES, description: "user: who they are; preference: how they like things done; project: ongoing work; reference: where to find things; fact: anything else." },
+          content: { type: "string", description: "The memory itself, with enough context to be useful months from now." },
+          provenance: { type: "string", enum: ['user-explicit', 'inferred'], description: "User explicitly stated this, or an unverified inference. Never label model output verified." },
+          project: { type: "string", description: "Optional project slug; requires matching scope for discovery." },
+          application: { type: "string", description: "Optional application slug; requires matching scope for discovery." },
+          observed_at: { type: "string", description: "Optional actual observation date in UTC ISO milliseconds; not a verification claim." },
+          replaces: { type: "string", description: "Optional existing name to retire while keeping it inspectable/deletable." },
+        },
+        required: ["name", "description", "type", "content"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "memory_search",
+      description: "Read saved memories. Name reads an exact record including obsolete ones for correction/deletion; query finds active entries only. Supply project and application slugs when relevant. Current user instructions override memory.",
+      parameters: {
+        type: "object",
+        properties: {
+          name: { type: "string", description: "Exact memory name from the index." },
+          query: { type: "string", description: "Words to search for." },
+          max_results: { type: "integer", minimum: 1, description: "Default 8, at most 25." },
+          project: { type: "string", description: "Exact project slug for scoped discovery." },
+          application: { type: "string", description: "Exact application slug for scoped discovery." },
+        },
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "memory_delete",
+      description: "Delete a saved memory that is wrong or outdated, or that the user asked you to forget.",
+      parameters: {
+        type: "object",
+        properties: { name: { type: "string", description: "Exact memory name." } },
+        required: ["name"],
+        additionalProperties: false,
+      },
+    },
+  },
+];

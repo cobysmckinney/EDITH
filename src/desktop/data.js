@@ -1,0 +1,134 @@
+// Data for the desktop pages (memory, schedule, skills, permissions, usage,
+// diagnostics), kept apart from Electron so it can be tested directly. Every
+// write validates its input here; the renderer is never trusted.
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { listMemories, saveMemory, deleteMemory, MEMORY_TYPES } from '../memory.js';
+import { readJobs, addJob, removeJob, setJobEnabled, updateJobs, findJob } from '../schedule.js';
+import { schedulerStatus } from '../scheduler.js';
+import { readBuiltInSkills, readUserSkills } from '../extensions.js';
+import { readApprovalRules, addApprovalRule, removeApprovalRule, parseRules } from '../approvals.js';
+import { ledgerTotals } from '../usage.js';
+import { listDebugPacks } from '../debug.js';
+import { eventLogSummary } from '../event-log.js';
+import { readTunables } from '../config.js';
+import { SCHEDULE_RUNS_DIR, SKILLS_DIR, MEMORY_DIR, DEBUG_DIR, LOG_DIR, ATTACHMENTS_DIR } from '../constants.js';
+
+const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const shortText = (value, limit) => typeof value === 'string' && value.length <= limit;
+
+export const FOLDERS = { skills: SKILLS_DIR, memory: MEMORY_DIR, debug: DEBUG_DIR, logs: LOG_DIR, attachments: ATTACHMENTS_DIR, runs: SCHEDULE_RUNS_DIR };
+
+export function memoriesView() {
+  return listMemories().map(({ name, description, type, updated, content }) => ({ name, description, type, updated, content }))
+    .sort((a, b) => b.updated.localeCompare(a.updated));
+}
+
+export function saveMemoryFromDesktop(fields) {
+  if (!record(fields) || !['name', 'description', 'type', 'content'].every(key => shortText(fields[key], 10_000))) {
+    throw new Error('Invalid memory.');
+  }
+  if (!MEMORY_TYPES.includes(fields.type)) throw new Error('Choose a memory type.');
+  saveMemory({ name: fields.name.trim(), description: fields.description, type: fields.type, content: fields.content });
+  return memoriesView();
+}
+
+export function deleteMemoryFromDesktop(name) {
+  if (!shortText(name, 64)) throw new Error('Invalid memory name.');
+  deleteMemory(name);
+  return memoriesView();
+}
+
+// The report section of the newest run record for a job.
+function lastReport(id) {
+  try {
+    const directory = join(SCHEDULE_RUNS_DIR, id);
+    const newest = readdirSync(directory).filter(name => name.endsWith('.md')).sort().at(-1);
+    if (!newest) return '';
+    const text = readFileSync(join(directory, newest), 'utf8');
+    const report = text.split('\n## Report\n')[1]?.split('\n## Errors\n')[0] ?? '';
+    return report.trim().slice(0, 1_500);
+  } catch { return ''; }
+}
+
+export function scheduleView() {
+  const status = schedulerStatus();
+  return {
+    scheduler: { running: status.running, here: Boolean(status.self), enabled: readTunables().tunables.schedulerEnabled },
+    jobs: readJobs().map(job => ({
+      id: job.id, name: job.name, schedule: job.schedule, prompt: job.prompt, workspace: job.workspace,
+      enabled: job.enabled, allowComputer: Boolean(job.allow_computer), nextRunAt: job.next_run_at, lastRunAt: job.last_run_at,
+      lastStatus: job.last_status, lastSession: job.last_session ?? null, runs: job.runs ?? 0, lastReport: lastReport(job.id),
+    })),
+  };
+}
+
+export function createJobFromDesktop(fields, workspace) {
+  if (!record(fields) || !shortText(fields.name, 200) || !shortText(fields.schedule, 200) || !shortText(fields.prompt, 8_000) ||
+      typeof fields.allowComputer !== 'boolean') {
+    throw new Error('Invalid scheduled task.');
+  }
+  addJob({ name: fields.name, schedule: fields.schedule, prompt: fields.prompt, allowComputer: fields.allowComputer, workspace });
+  return scheduleView();
+}
+
+export function jobActionFromDesktop(id, action) {
+  if (!shortText(id, 40) || !findJob(id)) throw new Error('That scheduled task no longer exists.');
+  if (action === 'pause') setJobEnabled(id, false);
+  else if (action === 'resume') setJobEnabled(id, true);
+  else if (action === 'remove') removeJob(id);
+  else if (action === 'run') {
+    updateJobs(jobs => jobs.map(job => job.id === id ? { ...job, enabled: true, next_run_at: new Date().toISOString() } : job));
+  } else throw new Error('Unknown scheduled task action.');
+  return scheduleView();
+}
+
+export function skillsView() {
+  return [...readBuiltInSkills(), ...readUserSkills()].map(skill => ({
+    name: skill.name, description: skill.description || '', builtIn: Boolean(skill.builtIn), example: skill.example || '', content: skill.content,
+  }));
+}
+
+export function permissionsView() {
+  return readApprovalRules();
+}
+
+const RULE_FIELDS = ['tool', 'decision', 'command', 'path', 'operation'];
+export function addPermissionFromDesktop(rule) {
+  if (!record(rule) || Object.keys(rule).some(key => !RULE_FIELDS.includes(key)) || Object.values(rule).some(value => !shortText(value, 1_000))) {
+    throw new Error('Invalid approval rule.');
+  }
+  const clean = Object.fromEntries(Object.entries(rule).filter(([, value]) => value.trim() !== '').map(([key, value]) => [key, value.trim()]));
+  const { warnings } = parseRules({ rules: [clean] });
+  if (warnings.length) throw new Error(warnings[0].replace(/^approvals\.json rule 1 ignored: /, ''));
+  addApprovalRule(clean);
+  return readApprovalRules();
+}
+
+export function removePermissionFromDesktop(index) {
+  removeApprovalRule(index);
+  return readApprovalRules();
+}
+
+export function usageView(session) {
+  const prices = readTunables().tunables.prices;
+  return {
+    session, today: ledgerTotals(1), week: ledgerTotals(7), month: ledgerTotals(30),
+    priced: Number.isFinite(prices.input) && Number.isFinite(prices.output),
+  };
+}
+
+export function diagnosticsView() {
+  return { packs: listDebugPacks().slice(0, 12), logs: eventLogSummary(), folders: { debug: DEBUG_DIR, logs: LOG_DIR } };
+}
+
+// The small facts the welcome screen shows.
+export function overviewView() {
+  const jobs = readJobs().filter(job => job.enabled && job.next_run_at).sort((a, b) => a.next_run_at.localeCompare(b.next_run_at));
+  return {
+    memories: listMemories().length,
+    skills: readBuiltInSkills().length + readUserSkills().length,
+    nextJob: jobs[0] ? { name: jobs[0].name, at: jobs[0].next_run_at } : null,
+    jobs: jobs.length,
+  };
+}

@@ -1,0 +1,315 @@
+import {
+  readdirSync, readFileSync, writeFileSync, existsSync, mkdirSync, unlinkSync,
+  lstatSync, chmodSync, openSync, closeSync, fsyncSync, renameSync,
+} from "node:fs";
+import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import {
+  SESSION_DIR, MAX_SESSION_BYTES, MAX_SESSION_FILES, MAX_SESSION_MESSAGES, SESSION_TITLE_CHARS, MAX_TOOL_CALLS,
+} from "./constants.js";
+import { isInternalUserMessage } from "./context.js";
+import { validTaskEvidence } from './task-evidence.js';
+import { validateBatch } from './batch-accounting.js';
+
+export const MAX_RECOVERY_FILES = 10;
+const SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$/;
+const record = (value) => value && typeof value === "object" && !Array.isArray(value);
+
+export function makeSessionId(date = new Date()) {
+  return `${date.toISOString().replace(/[:.]/g, "-").replace("Z", "")}-${randomUUID()}`;
+}
+
+export function sessionPath(id) {
+  if (typeof id !== "string" || !SESSION_ID_PATTERN.test(id)) {
+    throw new Error(`Invalid session id: ${JSON.stringify(id)}.`);
+  }
+  return join(SESSION_DIR, `${id}.json`);
+}
+
+export function ensureSessionDir() {
+  mkdirSync(SESSION_DIR, { recursive: true, mode: 0o700 });
+  if (!lstatSync(SESSION_DIR).isDirectory()) throw new Error("Session directory must not be a symlink.");
+  if (process.platform !== "win32") chmodSync(SESSION_DIR, 0o700);
+  return SESSION_DIR;
+}
+
+export function sessionTitle(messages) {
+  for (const message of messages) {
+    if (message?.role !== "user" || typeof message.content !== "string" || isInternalUserMessage(message.content)) continue;
+    const line = message.content.split(/\r?\n/).find((entry) => entry.trim());
+    const trimmed = line?.trim().replace(/^\/[a-z]+\s*/i, "");
+    if (trimmed) return trimmed.length > SESSION_TITLE_CHARS ? `${trimmed.slice(0, SESSION_TITLE_CHARS - 3)}...` : trimmed;
+  }
+  return "(no user message yet)";
+}
+
+const MESSAGE_ROLES = new Set(["user", "assistant", "tool"]);
+const ASSISTANT_METADATA = ["refusal", "reasoning_content", "reasoning_details", "extra_content"];
+const optionalText = (value) => value == null || typeof value === "string";
+
+function hasValidMessageShape(message) {
+  if (!record(message) || !MESSAGE_ROLES.has(message.role)) return false;
+  if (!optionalText(message.content) || message.function_call !== undefined) return false;
+  return message.role !== "assistant" || (optionalText(message.refusal) && optionalText(message.reasoning_content));
+}
+
+function hasObjectArguments(text) {
+  try { return record(JSON.parse(text)); } catch { return false; }
+}
+
+// A call ID must be unique among the calls still waiting for their results.
+function isValidToolCall(call, pending) {
+  return record(call) && call.type === "function" && typeof call.id === "string" && call.id !== "" && !pending.has(call.id)
+    && record(call.function) && typeof call.function.name === "string" && call.function.name !== ""
+    && typeof call.function.arguments === "string" && hasObjectArguments(call.function.arguments);
+}
+
+// Reject malformed groups instead of filtering/truncating them into a different
+// conversation. IDs need only be unique within a single pending call group.
+export function validateSessionMessages(messages) {
+  if (!Array.isArray(messages) || messages.length > MAX_SESSION_MESSAGES) {
+    throw new Error(`Session messages must be an array of at most ${MAX_SESSION_MESSAGES} messages.`);
+  }
+  const pending = new Set();
+  return messages.map((message, index) => {
+    const invalid = () => { throw new Error(`Invalid session message/tool-call structure at index ${index}.`); };
+    if (!hasValidMessageShape(message)) invalid();
+    // Tool results must directly follow the assistant message that requested them.
+    if (pending.size && message.role !== "tool") invalid();
+    const clean = { role: message.role, content: message.content ?? null };
+    if (message.role === "tool") {
+      if (!pending.delete(message.tool_call_id) || typeof message.content !== "string") invalid();
+      clean.tool_call_id = message.tool_call_id;
+    } else if (message.tool_call_id !== undefined) invalid();
+    if (message.tool_calls !== undefined) {
+      if (message.role !== "assistant" || !Array.isArray(message.tool_calls) || message.tool_calls.length > MAX_TOOL_CALLS) invalid();
+      clean.tool_calls = message.tool_calls.map((call) => {
+        if (!isValidToolCall(call, pending)) invalid();
+        pending.add(call.id);
+        // Provider-specific signatures can live on calls as well as messages.
+        return structuredClone(call);
+      });
+    }
+    if (message.role === "user" && typeof message.sent_at === "string" && !Number.isNaN(Date.parse(message.sent_at))) {
+      clean.sent_at = message.sent_at;
+    }
+    if (message.role === "user" && Array.isArray(message.attachments)) {
+      clean.attachments = message.attachments.slice(0, 10).filter((item) => record(item) && typeof item.path === "string" && typeof item.name === "string")
+        .map(({ name, path, mime, kind, size }) => ({ name: name.slice(0, 200), path: path.slice(0, 4096), mime: String(mime ?? "").slice(0, 120),
+          kind: ["image", "text", "file"].includes(kind) ? kind : "file", size: Number.isSafeInteger(size) ? size : 0 }));
+    }
+    if (message.role === "assistant") {
+      for (const field of ASSISTANT_METADATA) {
+        if (message[field] !== undefined) clean[field] = structuredClone(message[field]);
+      }
+    }
+    // The conversation cannot end with requested calls that have no results.
+    if (index === messages.length - 1 && pending.size) invalid();
+    return clean;
+  });
+}
+
+// Task state saved beside the messages. Invalid entries are dropped rather
+// than failing the whole session: they are a convenience, not history.
+const PLAN_STATUSES = new Set(["pending", "in_progress", "done", "blocked"]);
+function validPlan(plan) {
+  if (!Array.isArray(plan)) return [];
+  return plan.slice(0, 30).filter((item) => record(item) && typeof item.text === "string" && item.text.trim() && PLAN_STATUSES.has(item.status))
+    .map((item) => ({ text: item.text.slice(0, 200), status: item.status }));
+}
+function validSkillNames(names) {
+  return Array.isArray(names) ? names.filter((name) => typeof name === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(name)).slice(0, 20) : [];
+}
+
+function validTaskUpdate(update, taskEvidence) {
+  if (update == null) return null;
+  if (!record(update) || !taskEvidence || update.taskId !== taskEvidence.taskId ||
+      typeof update.text !== 'string' || !update.text.trim() || update.text.length > 50000 ||
+      !['received', 'applied', 'cancelled'].includes(update.status) ||
+      Object.keys(update).some(key => !['taskId', 'text', 'status'].includes(key))) {
+    throw new Error('Invalid task update metadata.');
+  }
+  return { taskId: update.taskId, text: update.text, status: update.status };
+}
+
+function validTaskWorkspace(value, evidence) {
+  if (value == null) return null;
+  if (!record(value) || !evidence || value.taskId !== evidence.taskId || !Array.isArray(value.methods) || value.methods.length > 20 ||
+      Object.keys(value).some(key => !['taskId', 'plan', 'methods'].includes(key))) throw new Error('Invalid task workspace metadata.');
+  const methods = value.methods.map(method => {
+    if (!record(method) || !record(method.input) ||
+        !validSkillNames([method.name]).length || method.input.name !== method.name ||
+        method.receipt !== 'skill_loaded' || Object.keys(method.input).some(key => key !== 'name') ||
+        Object.keys(method).some(key => !['name', 'input', 'receipt'].includes(key))) throw new Error('Invalid task method metadata.');
+    return { name: method.name, input: { name: method.name }, receipt: method.receipt };
+  });
+  return { taskId: value.taskId, plan: validPlan(value.plan), methods };
+}
+
+export function serializeSession({ messages, summary = "", model = "", toolMode = "bridge", workspace = process.cwd(), conversationId = "", plan = [], activeSkills = [], taskEvidence = null, taskUpdate = null, taskWorkspace = null, taskBatch = null, title }) {
+  if (typeof summary !== "string" || typeof model !== "string" || typeof workspace !== "string" ||
+      typeof conversationId !== "string" || (conversationId && !SESSION_ID_PATTERN.test(conversationId)) ||
+      !["bridge", "native"].includes(toolMode)) throw new Error("Invalid session metadata or tool mode.");
+  const safeMessages = validateSessionMessages(messages);
+  const evidence = validTaskEvidence(taskEvidence);
+  const bound = validTaskWorkspace(taskWorkspace, evidence);
+  const batch = taskBatch == null ? null : validateBatch(taskBatch);
+  if (batch && batch.taskId !== evidence?.taskId) throw new Error('Batch task ID does not match task evidence.');
+  return {
+    version: 1, savedAt: new Date().toISOString(),
+    title: typeof title === "string" && title.trim() ? title.trim().slice(0, SESSION_TITLE_CHARS) : sessionTitle(safeMessages),
+    model, workspace, toolMode, summary, conversationId, plan: bound?.plan ?? (evidence ? [] : validPlan(plan)),
+    activeSkills: bound ? bound.methods.map(method => method.name) : (evidence ? [] : validSkillNames(activeSkills)),
+    taskEvidence: evidence, taskUpdate: validTaskUpdate(taskUpdate, evidence), taskWorkspace: bound, taskBatch: batch, messages: safeMessages,
+  };
+}
+
+function writeSession(id, payload) {
+  const text = JSON.stringify(payload, null, 2);
+  if (Buffer.byteLength(text, "utf8") > MAX_SESSION_BYTES) throw new Error(`Session exceeds ${MAX_SESSION_BYTES} byte limit. Start /new or reduce context.`);
+  ensureSessionDir();
+  const file = sessionPath(id);
+  const temporary = join(SESSION_DIR, `.session-${process.pid}-${randomUUID()}.tmp`);
+  let fd;
+  try {
+    fd = openSync(temporary, "wx", 0o600);
+    writeFileSync(fd, text, "utf8");
+    fsyncSync(fd);
+    closeSync(fd); fd = undefined;
+    renameSync(temporary, file);
+    // Persist the directory entry on POSIX. Windows directory fsync is not
+    // supported by Node; power-loss durability there requires platform testing.
+    if (process.platform !== "win32") {
+      fd = openSync(SESSION_DIR, "r");
+      fsyncSync(fd);
+      closeSync(fd); fd = undefined;
+    }
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+    try { unlinkSync(temporary); } catch (err) { if (err.code !== "ENOENT") throw err; }
+  }
+  return { id, file, payload };
+}
+
+export function saveSession(state) {
+  if (listSessions().filter((entry) => !entry.recovery).length >= MAX_SESSION_FILES) {
+    throw new Error(`Manual session limit (${MAX_SESSION_FILES}) reached. Use /sessions delete <id> first.`);
+  }
+  return writeSession(makeSessionId(), serializeSession({ ...state, conversationId: state.conversationId || makeSessionId() }));
+}
+
+function readPayload(id) {
+  const file = sessionPath(id);
+  const stats = lstatSync(file);
+  if (!stats.isFile() || stats.size > MAX_SESSION_BYTES) throw new Error("Session must be a regular file within the size limit.");
+  const text = readFileSync(file, "utf8");
+  if (Buffer.byteLength(text, "utf8") > MAX_SESSION_BYTES) throw new Error("Session file grew beyond the size limit.");
+  const payload = JSON.parse(text);
+  if (!record(payload) || payload.version !== 1) throw new Error("Unsupported session version.");
+  const validated = serializeSession({ ...payload, workspace: payload.workspace ?? "", conversationId: payload.conversationId || id });
+  return { ...validated, savedAt: typeof payload.savedAt === "string" ? payload.savedAt : stats.mtime.toISOString(),
+    recovery: payload.recovery === true, owner: Object.hasOwn(payload, "owner") ? payload.owner : { unknown: true } };
+}
+
+export function loadSession(id) {
+  return { ...readPayload(id), id, file: sessionPath(id) };
+}
+
+export function listSessions() {
+  let entries;
+  try { entries = readdirSync(SESSION_DIR, { withFileTypes: true }); } catch { return []; }
+  const sessions = [];
+  for (const entry of entries) {
+    if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
+    const id = entry.name.slice(0, -5);
+    try {
+      const { messages, summary, ...metadata } = loadSession(id);
+      sessions.push({ ...metadata, messageCount: messages.length });
+    } catch { /* Corrupt/oversize files never prevent discovery of valid sessions. */ }
+  }
+  return sessions.sort((a, b) => b.savedAt.localeCompare(a.savedAt) || b.id.localeCompare(a.id));
+}
+
+function ownerAlive(owner) {
+  if (owner === null) return false;
+  if (!Number.isSafeInteger(owner?.pid) || owner.pid < 1) return true;
+  try { process.kill(owner.pid, 0); return true; } catch (err) { return err.code !== "ESRCH"; }
+}
+
+export function assertRecoveryAvailable(session, ownerToken) {
+  const own = typeof ownerToken === "string" && session.owner?.token === ownerToken && session.owner?.pid === process.pid;
+  if (session.recovery && !own && ownerAlive(session.owner)) {
+    throw new Error("Recovery belongs to a running EDITH process or has unknown ownership. Close that conversation/process or inspect the record before resuming or deleting it.");
+  }
+}
+
+function pruneAbandonedTemps() {
+  let entries;
+  try { entries = readdirSync(SESSION_DIR, { withFileTypes: true }); }
+  catch (err) { if (err.code === "ENOENT") return; throw err; }
+  for (const entry of entries) {
+    const match = /^\.session-(\d+)-[0-9a-f-]{36}\.tmp$/.exec(entry.name);
+    if (!entry.isFile() || !match || ownerAlive({ pid: Number(match[1]) })) continue;
+    try { unlinkSync(join(SESSION_DIR, entry.name)); }
+    catch (err) { if (err.code !== "ENOENT") throw err; }
+  }
+}
+
+export function pruneRecoverySessions() {
+  pruneAbandonedTemps();
+  const inactive = listSessions().filter((entry) => entry.recovery && !ownerAlive(entry.owner));
+  for (const entry of inactive.slice(MAX_RECOVERY_FILES)) {
+    // Instances never reclaim old files, and ownership is rechecked before
+    // removal so a stale listing alone is never permission to delete.
+    try {
+      const current = loadSession(entry.id);
+      if (current.recovery && !ownerAlive(current.owner)) unlinkSync(current.file);
+    } catch (err) { if (err.code !== "ENOENT") throw err; }
+  }
+}
+
+export function saveRecovery(state, id, ownerToken) {
+  if (typeof ownerToken !== "string" || !ownerToken) throw new Error("Recovery requires an instance owner token.");
+  if (existsSync(sessionPath(id))) {
+    const existing = loadSession(id);
+    if (!existing.recovery) throw new Error("Refusing to replace a manual save with recovery data.");
+    if (existing.owner?.pid !== process.pid || existing.owner?.token !== ownerToken) {
+      throw new Error("Recovery belongs to another instance (possibly a running EDITH process). Use a fresh checkpoint ID; old files are never reclaimed.");
+    }
+  }
+  // No prune here: checkpoints run at every tool boundary, and pruning parses
+  // every session file. New recovery records only appear per conversation, so
+  // startup and releaseRecovery prune often enough.
+  return writeSession(id, { ...serializeSession({ ...state, conversationId: state.conversationId || id }), recovery: true, owner: { pid: process.pid, token: ownerToken } });
+}
+
+// One entry per conversation. Resuming never rewrites an existing record, so
+// a resumed conversation continues in a new recovery record that shares the
+// original's conversationId; listing each record would show duplicates. The
+// newest record represents the conversation, and ids lists every record so
+// all of them can be deleted together. Expects listSessions' newest-first order.
+export function groupSessionsByConversation(sessions) {
+  const groups = new Map();
+  for (const session of sessions) {
+    const key = session.conversationId || session.id;
+    const group = groups.get(key);
+    if (!group) groups.set(key, { ...session, ids: [session.id] });
+    else group.ids.push(session.id);
+  }
+  return [...groups.values()];
+}
+
+export function releaseRecovery(id, ownerToken) {
+  if (!id || !existsSync(sessionPath(id))) return;
+  const payload = readPayload(id);
+  if (!payload.recovery || payload.owner?.pid !== process.pid || payload.owner?.token !== ownerToken) return;
+  writeSession(id, { ...payload, owner: null });
+  pruneRecoverySessions();
+}
+
+export function deleteSession(id, ownerToken) {
+  const session = loadSession(id);
+  assertRecoveryAvailable(session, ownerToken);
+  unlinkSync(session.file);
+  return session.file;
+}

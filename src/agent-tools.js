@@ -1,0 +1,153 @@
+// Tools whose state lives in the agent (the plan, active workflows, the next
+// request's image). Definitions are static so custom tools cannot reuse the
+// names; handlers are created per agent by createAgentToolHandlers.
+import { statSync, readFileSync } from "node:fs";
+import { inspectImage, MAX_IMAGE_BYTES } from "./image-format.js";
+import { resolveAbsPath, isPrivateConfigFile } from "./paths.js";
+
+export const PLAN_STATUSES = ["pending", "in_progress", "done", "blocked"];
+const MAX_PLAN_ITEMS = 30;
+const MAX_PLAN_TEXT = 200;
+
+export const AGENT_TOOL_DEFINITIONS = [
+  {
+    type: "function",
+    effect: "read-only",
+    function: {
+      name: "update_plan",
+      description: "Show the user a checklist for a multi-step task and keep it current. Send the complete list each time (it replaces the previous one): mark one step in_progress while working on it, done when verified, blocked when waiting on the user. Use it for tasks with three or more steps; skip it for quick questions. The current plan is repeated in EDITH TURN CONTEXT, so it survives long conversations.",
+      parameters: {
+        type: "object",
+        properties: {
+          items: {
+            type: "array",
+            maxItems: MAX_PLAN_ITEMS,
+            items: {
+              type: "object",
+              properties: {
+                text: { type: "string", description: "One short step." },
+                status: { type: "string", enum: PLAN_STATUSES },
+              },
+              required: ["text", "status"],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ["items"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    effect: "read-only",
+    function: {
+      name: "use_skill",
+      description: "Load a workflow from the skill index for the current task. Its full instructions then appear in EDITH TURN CONTEXT until the user moves on to a different task. Load a workflow when the task matches its description.",
+      parameters: {
+        type: "object",
+        properties: { name: { type: "string", description: "Skill name from the skill index." } },
+        required: ["name"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    effect: "read-only",
+    function: {
+      name: "view_image",
+      description: "Look at a PNG or JPEG image file on this computer, such as an attachment, a downloaded chart or a saved screenshot. The image is shown to you with the next step.",
+      parameters: {
+        type: "object",
+        properties: { path: { type: "string", description: "Image file path." } },
+        required: ["path"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    effect: "read-only",
+    function: {
+      name: "delegate_task",
+      description: "Hand a self-contained research or reading task to a helper agent that works in its own context with read-only tools (web_search, web_fetch, file reading and search, memory_search) and returns a concise report. Use it to keep large amounts of source material out of this conversation, and to run independent investigations in parallel: several delegate_task calls in one reply run at the same time. The helper cannot change files, use the computer or ask the user questions, so give it everything it needs.",
+      parameters: {
+        type: "object",
+        properties: {
+          task: { type: "string", description: "What to find out or read, and what the report should contain." },
+          context: { type: "string", description: "Background the helper needs: constraints, what is already known, preferred sources." },
+        },
+        required: ["task"],
+        additionalProperties: false,
+      },
+    },
+  },
+];
+
+export function normalizePlan(items) {
+  if (!Array.isArray(items)) throw new Error("items must be an array.");
+  if (items.length > MAX_PLAN_ITEMS) throw new Error(`A plan can have at most ${MAX_PLAN_ITEMS} steps.`);
+  return items.map((item, index) => {
+    const text = typeof item?.text === "string" ? item.text.replace(/\s+/g, " ").trim() : "";
+    if (!text) throw new Error(`Step ${index + 1} needs text.`);
+    if (!PLAN_STATUSES.includes(item.status)) throw new Error(`Step ${index + 1} status must be one of ${PLAN_STATUSES.join(", ")}.`);
+    return { text: text.slice(0, MAX_PLAN_TEXT), status: item.status };
+  });
+}
+
+export function planSummary(plan) {
+  const done = plan.filter((item) => item.status === "done").length;
+  return `${done}/${plan.length} done`;
+}
+
+// Validates an image file for view_image and attachments. Returns metadata
+// or throws with a message the model can act on.
+export function inspectImageFile(pathText) {
+  const path = resolveAbsPath(pathText);
+  if (isPrivateConfigFile(path)) throw new Error("EDITH private configuration is not exposed to the model.");
+  const stats = statSync(path);
+  if (!stats.isFile()) throw new Error("Path is not a file.");
+  if (stats.size > MAX_IMAGE_BYTES) throw new Error(`Image exceeds the ${MAX_IMAGE_BYTES / 1_000_000} MB limit.`);
+  const info = inspectImage(readFileSync(path));
+  if (!info) throw new Error("Only PNG and JPEG images can be viewed. Convert other formats with run_shell first.");
+  return { path, size: stats.size, ...info };
+}
+
+export function imageMessageForFile(path, caption) {
+  const info = inspectImageFile(path);
+  return { role: "user", content: [
+    { type: "text", text: caption },
+    { type: "image_url", image_url: { url: `data:${info.mime};base64,${readFileSync(info.path).toString("base64")}`, detail: "high" } },
+  ] };
+}
+
+// Handlers bound to one agent's state accessors.
+export function createAgentToolHandlers({ setPlan, findSkill, activateSkill, queueImage, delegate }) {
+  return {
+    update_plan(args = {}) {
+      try {
+        const plan = normalizePlan(args.items);
+        setPlan(plan);
+        return { action: "plan_updated", steps: plan.length, progress: planSummary(plan) };
+      } catch (error) { return { error: error.message }; }
+    },
+    use_skill(args = {}) {
+      const skill = findSkill(args.name);
+      if (!skill) return { error: `No skill named ${args.name}. Check the skill index.` };
+      activateSkill(skill.name);
+      return { action: "skill_loaded", name: skill.name, note: "Its instructions are in EDITH TURN CONTEXT from the next step on." };
+    },
+    view_image(args = {}) {
+      try {
+        const info = inspectImageFile(args.path);
+        queueImage(imageMessageForFile(info.path, `Image from view_image: ${info.path}`));
+        return { action: "image_queued", path: info.path, mime_type: info.mime, width: info.width, height: info.height,
+          note: "The image is attached to your next step." };
+      } catch (error) { return { path: args.path, error: error.message }; }
+    },
+    delegate_task(args = {}, context = {}) {
+      return delegate(args, context);
+    },
+  };
+}

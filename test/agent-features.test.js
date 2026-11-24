@@ -1,0 +1,622 @@
+import test, { after, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const fixture = mkdtempSync(join(tmpdir(), "edith-agent-features-"));
+const originalCwd = process.cwd();
+const originalEnv = { ...process.env };
+const home = join(fixture, "home");
+const workspace = join(fixture, "workspace");
+mkdirSync(home); mkdirSync(workspace);
+process.env.HOME = home; process.env.USERPROFILE = home;
+process.chdir(workspace);
+for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
+const { CONFIG_PATH, CONFIG_DIR, APPROVALS_PATH } = await import("../src/constants.js");
+const { createAgent } = await import("../src/agent.js");
+const { finishReply } = await import("../src/api.js");
+const { decideApproval, parseRules, alwaysAllowRule, globToRegExp, loadApprovalRules } = await import("../src/approvals.js");
+mkdirSync(CONFIG_DIR);
+const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n";
+function config(extra = "") { writeFileSync(CONFIG_PATH, baseConfig + extra); }
+beforeEach(() => { config(); process.env.TOOL_MODE = "native"; rmSync(APPROVALS_PATH, { force: true }); });
+after(() => {
+  process.chdir(originalCwd);
+  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
+  Object.assign(process.env, originalEnv);
+  rmSync(fixture, { recursive: true, force: true });
+});
+
+function mockUi() {
+  const events = [];
+  const ui = { events, viewMode: "splash" };
+  for (const name of ["setMeta", "setState", "focusInput", "activity", "follow", "append", "cancelModal", "notice", "close", "showSplash"]) ui[name] = (...args) => { events.push([name, ...args]); };
+  ui.message = (...args) => { events.push(["message", ...args]); return {}; };
+  ui.enterConversation = () => { ui.viewMode = "conversation"; };
+  ui.reset = () => { ui.viewMode = "splash"; events.push(["reset"]); };
+  ui.confirmTool = async (tool) => { events.push(["approval", tool.name]); return true; };
+  return ui;
+}
+function custom(name, execute, effect) {
+  return { name, execute, definition: { type: "function", ...(effect ? { effect } : {}), function: { name, description: "Fixture operation", parameters: { type: "object", properties: {}, additionalProperties: true } } } };
+}
+function callsWith(...specs) {
+  return finishReply({ role: "assistant", content: null, tool_calls: specs.map(([name, args = {}], index) => ({ id: `id-${index}`, type: "function", function: { name, arguments: JSON.stringify(args) } })) }, "tool_calls");
+}
+function final(text = "done") { return finishReply({ role: "assistant", content: text }, "stop"); }
+async function agentWith(api, tools = [], ui = mockUi(), extraDeps = {}) {
+  const agent = createAgent(ui, { executeLlmCall: api, loadCustomTools: async () => tools, ...extraDeps });
+  await agent.start();
+  return { agent, ui };
+}
+function scripted(...replies) {
+  const sent = [];
+  const api = async (messages, _onText, _signal, options) => { sent.push({ messages, options }); return replies[Math.min(sent.length - 1, replies.length - 1)]; };
+  return { api, sent };
+}
+const toolResults = (agent) => agent.conversation.filter((message) => message.role === "tool").map((message) => JSON.parse(message.content));
+
+for (const mode of ['native', 'bridge']) test(`${mode} save-workflow previews only host-verified task evidence without installing a skill`, async () => {
+  process.env.TOOL_MODE = mode;
+  config(`TOOL_MODE=${mode}\n`);
+  const path = join(workspace, `candidate-source-${mode}.txt`);
+  writeFileSync(path, 'before');
+  const call = (name, args) => mode === 'native' ? callsWith([name, args])
+    : final(`edith: ${name}(${JSON.stringify(args)})`);
+  const { api } = scripted(call('edit_file', { path, old_str: 'before', new_str: 'after' }),
+    call('read_file', { filename: path }), final());
+  const { agent, ui } = await agentWith(api);
+  await agent.submit('Update this private file');
+  const earlier = ui.events.length;
+  await agent.submit('/save-workflow');
+  const shown = ui.events.slice(earlier).filter(event => event[0] === 'notice' || event[0] === 'message').map(event => JSON.stringify(event)).join('\n');
+  assert.match(shown, /review_required|Review required/);
+  assert.match(shown, /fixture-tested/);
+  assert.doesNotMatch(shown, /\\"level\\": \\"field-verified/);
+  assert.doesNotMatch(shown, /candidate-source|"before"|"after"|\/home\//);
+  assert.equal(readFileSync(path, 'utf8'), 'after');
+  agent.quit();
+});
+
+test("approval rules: deny wins, allow/ask refine CONFIRM_TOOLS, and internal tools skip approval", () => {
+  const { rules, warnings } = parseRules({ rules: [
+    { tool: "run_shell", command: "^git status$", decision: "allow" },
+    { tool: "run_shell", command: "rm -rf", decision: "deny" },
+    { tool: "edit_file", path: `${workspace}/**`, decision: "allow" },
+    { tool: "computer", operation: "click", decision: "ask" },
+    { tool: "x", decision: "maybe" },
+  ] });
+  assert.equal(rules.length, 4);
+  assert.match(warnings[0], /rule 5 ignored/);
+  const decide = (tool, options = {}) => decideApproval(tool, { readOnly: false, confirmTools: true, rules, ...options }).decision;
+  assert.equal(decide({ name: "run_shell", args: { command: "git status" } }), "allow");
+  assert.equal(decide({ name: "run_shell", args: { command: "rm -rf /tmp/x" } }, { confirmTools: false }), "deny");
+  assert.equal(decide({ name: "run_shell", args: { command: "ls" } }), "ask");
+  assert.equal(decide({ name: "edit_file", args: { path: "notes/a.md" } }), "allow");
+  assert.equal(decide({ name: "edit_file", args: { path: "/etc/hosts" } }), "ask");
+  assert.equal(decide({ name: "computer", args: { operation: "click" } }, { confirmTools: false }), "ask");
+  assert.equal(decide({ name: "memory_save", args: {} }, { approval: "never" }), "allow");
+  assert.equal(decide({ name: "save_skill", args: {} }, { confirmTools: false }), "ask");
+  assert.ok(globToRegExp("/a/**/b.md").test("/a/x/y/b.md"));
+  assert.ok(!globToRegExp("/a/*.md").test("/a/x/b.md"));
+  assert.deepEqual(alwaysAllowRule({ name: "run_shell", args: { command: "npm test" } }), { tool: "run_shell", command: "^npm test$", decision: "allow" });
+});
+
+test("a deny rule blocks a tool even in autonomous mode, and 'always' saves a narrow allow rule", async () => {
+  let ran = 0;
+  writeFileSync(APPROVALS_PATH, JSON.stringify({ rules: [{ tool: "wipe", decision: "deny" }] }));
+  const blocked = scripted(callsWith(["wipe"]), final());
+  const { agent } = await agentWith(blocked.api, [custom("wipe", () => { ran++; return { ok: true }; })]);
+  await agent.submit("clean up");
+  assert.equal(ran, 0);
+  assert.match(toolResults(agent)[0].error, /approval rule/);
+  agent.quit();
+
+  rmSync(APPROVALS_PATH);
+  config("CONFIRM_TOOLS=1\n");
+  const ui = mockUi();
+  ui.confirmTool = async (tool, context) => { ui.events.push(["approval", tool.name, context.allowAlways]); return "always"; };
+  const flow = scripted(callsWith(["run_shell", { command: "echo edith-approval" }]), final());
+  const { agent: second } = await agentWith(flow.api, [], ui);
+  await second.submit("say hi");
+  assert.deepEqual(ui.events.find((event) => event[0] === "approval"), ["approval", "run_shell", true]);
+  assert.equal(toolResults(second)[0].exit_code, 0);
+  const saved = JSON.parse(readFileSync(APPROVALS_PATH, "utf8"));
+  assert.deepEqual(saved.rules, [{ tool: "run_shell", command: "^echo edith-approval$", decision: "allow" }]);
+  assert.equal(loadApprovalRules().rules.length, 1);
+  second.quit();
+});
+
+test("update_plan shows a checklist, repeats it in turn context, and persists with saved sessions", async () => {
+  const ui = mockUi();
+  const plans = [];
+  ui.setPlan = (plan) => plans.push(plan);
+  const flow = scripted(
+    callsWith(["update_plan", { items: [{ text: "Find flights", status: "in_progress" }, { text: "Book hotel", status: "pending" }] }]),
+    final("Working on it."),
+  );
+  const { agent } = await agentWith(flow.api, [], ui);
+  await agent.submit("Plan my trip");
+  assert.deepEqual(plans.at(-1), [{ text: "Find flights", status: "in_progress" }, { text: "Book hotel", status: "pending" }]);
+  assert.match(JSON.stringify(flow.sent[1].messages.at(-1)), /PLAN \(keep it current with update_plan\)[\s\S]*\[~\] Find flights/);
+  assert.equal(toolResults(agent)[0].progress, "0/2 done");
+  await agent.submit("/save");
+  const { listSessions, loadSession } = await import("../src/sessions.js");
+  const saved = loadSession(listSessions().find((entry) => !entry.recovery).id);
+  assert.equal(saved.plan[0].text, "Find flights");
+  await agent.submit("/new");
+  assert.deepEqual(plans.at(-1), []);
+  await agent.submit(`/resume ${saved.id}`);
+  assert.equal(plans.at(-1)[1].text, "Book hotel");
+  agent.quit();
+});
+
+test("use_skill loads a personal workflow into the turn context until the task changes", async () => {
+  const { SKILLS_DIR } = await import("../src/constants.js");
+  mkdirSync(SKILLS_DIR, { recursive: true });
+  writeFileSync(join(SKILLS_DIR, "expense-report.md"), "# Expense report\n\nFile receipts monthly.\n\nSECRET-STEP: attach the PDF receipts.");
+  const flow = scripted(callsWith(["use_skill", { name: "expense-report" }]), final("Loaded."), final("Next."), final("Other."));
+  const { agent } = await agentWith(flow.api);
+  await agent.submit("Help with my receipts");
+  assert.doesNotMatch(JSON.stringify(flow.sent[0].messages), /SECRET-STEP/);
+  assert.match(JSON.stringify(flow.sent[1].messages.at(-1)), /ACTIVE WORKFLOWS[\s\S]*SECRET-STEP/);
+  await agent.submit(`/continue ${agent.sessionSnapshot().taskEvidence.taskId} continue`);
+  assert.match(JSON.stringify(flow.sent[2].messages.at(-1)), /SECRET-STEP/);
+  await agent.submit("What's the weather like?");
+  assert.doesNotMatch(JSON.stringify(flow.sent[3].messages.at(-1)), /SECRET-STEP/);
+  assert.equal(toolResults(agent)[0].action, "skill_loaded");
+  agent.quit();
+});
+
+test("plan and loaded method input/receipt remain bound to their task across new task and resume", async () => {
+  const { SKILLS_DIR } = await import("../src/constants.js");
+  mkdirSync(SKILLS_DIR, { recursive: true });
+  writeFileSync(join(SKILLS_DIR, "task-method.md"), "# Task method\n\nPrivate fixture workflow.");
+  const flow = scripted(
+    callsWith(["update_plan", { items: [{ text: "Old task step", status: "in_progress" }] }]),
+    callsWith(["use_skill", { name: "task-method" }]), final("Old task ready"), final("New task"), final("Resumed"),
+  );
+  const { agent } = await agentWith(flow.api);
+  await agent.submit("Old objective");
+  const oldId = agent.sessionSnapshot().taskEvidence.taskId;
+  const bound = agent.sessionSnapshot().taskWorkspace;
+  assert.equal(bound.taskId, oldId);
+  assert.equal(bound.plan[0].text, "Old task step");
+  assert.deepEqual(bound.methods, [{ name: "task-method", input: { name: "task-method" }, receipt: "skill_loaded" }]);
+  await agent.submit("/save");
+  const { listSessions, loadSession } = await import("../src/sessions.js");
+  const saved = loadSession(listSessions().find(entry => !entry.recovery).id);
+  assert.deepEqual(saved.taskWorkspace, bound);
+  await agent.submit("Unrelated new objective");
+  assert.notEqual(agent.sessionSnapshot().taskEvidence.taskId, oldId);
+  assert.deepEqual(agent.sessionSnapshot().taskWorkspace.plan, []);
+  assert.deepEqual(agent.sessionSnapshot().taskWorkspace.methods, []);
+  assert.doesNotMatch(JSON.stringify(flow.sent[3].messages.at(-1)), /Old task step|Private fixture workflow/);
+  await agent.submit(`/resume ${saved.id}`);
+  assert.deepEqual(agent.sessionSnapshot().taskWorkspace, bound);
+  await agent.submit(`/continue ${oldId} complete old objective`);
+  assert.match(JSON.stringify(flow.sent[4].messages.at(-1)), /Old task step/);
+  agent.quit();
+});
+
+test("bridge task plan and loaded method receipt do not leak to a new objective", async () => {
+  process.env.TOOL_MODE = 'bridge'; config('TOOL_MODE=bridge\n');
+  const { SKILLS_DIR } = await import('../src/constants.js');
+  mkdirSync(SKILLS_DIR, { recursive: true });
+  writeFileSync(join(SKILLS_DIR, 'bridge-method.md'), '# Bridge method\n\nBOUND-WORKFLOW');
+  const flow = scripted(final('edith: update_plan({"items":[{"text":"Old bridge step","status":"pending"}]})'),
+    final('edith: use_skill({"name":"bridge-method"})'), final('ready'), final('new task'));
+  const { agent } = await agentWith(flow.api);
+  await agent.submit('Old task');
+  const prior = agent.sessionSnapshot().taskWorkspace;
+  assert.equal(prior.plan[0].text, 'Old bridge step');
+  assert.equal(prior.methods[0].receipt, 'skill_loaded');
+  await agent.submit('New task');
+  assert.deepEqual(agent.sessionSnapshot().taskWorkspace.methods, []);
+  assert.deepEqual(agent.sessionSnapshot().taskWorkspace.plan, []);
+  agent.quit();
+});
+
+test("view_image attaches a local PNG to the next request only", async () => {
+  const png = Buffer.from("89504e470d0a1a0a0000000d4948445200000001000000010806000000", "hex");
+  writeFileSync(join(workspace, "chart.png"), Buffer.concat([png, Buffer.alloc(16)]));
+  const flow = scripted(callsWith(["view_image", { path: "chart.png" }]), final("It is a chart."), final("ok"));
+  const { agent } = await agentWith(flow.api);
+  await agent.submit("What is in chart.png?");
+  const image = flow.sent[1].messages.at(-1);
+  assert.equal(image.content[1].type, "image_url");
+  assert.match(image.content[1].image_url.url, /^data:image\/png;base64,/);
+  await agent.submit("thanks");
+  assert.doesNotMatch(JSON.stringify(flow.sent[2].messages), /image_url/);
+  assert.equal(toolResults(agent)[0].action, "image_queued");
+  agent.quit();
+});
+
+test("memory index is part of the stable context", async () => {
+  const { saveMemory } = await import("../src/memory.js");
+  saveMemory({ name: "home-city", description: "Lives in Portland", type: "user", content: "Portland, Oregon." });
+  const flow = scripted(final("Hi"));
+  const { agent } = await agentWith(flow.api);
+  await agent.submit("hello");
+  assert.match(flow.sent[0].messages[0].content, /MEMORY\nSaved memories[\s\S]*- home-city \(user\): Lives in Portland/);
+  agent.quit();
+});
+
+test("bridge mode runs a sequence of state-changing operations in one round and stops at the first failure", async () => {
+  process.env.TOOL_MODE = "bridge";
+  const ran = [];
+  const step = (name, fail = false) => custom(name, () => { ran.push(name); return fail ? { error: `${name} failed` } : { ok: true }; }, "mutating");
+  const flow = scripted(final("edith: fill_name({})\nedith: fill_email({})\nedith: submit_form({})"), final("Stopped at the email field."));
+  const { agent } = await agentWith(flow.api, [step("fill_name"), step("fill_email", true), step("submit_form")]);
+  await agent.submit("fill the form");
+  assert.deepEqual(ran, ["fill_name", "fill_email"]);
+  assert.equal(flow.sent.length, 2);
+  const results = agent.conversation.filter((message) => message.content?.startsWith("EDITH HOST RESULT")).map((message) => message.content);
+  assert.equal(results.length, 3);
+  assert.match(results[2], /Not executed: an earlier operation in this reply \(fill_email\) failed/);
+  agent.quit();
+});
+
+test("usage is normalized across providers, priced, and kept in a daily ledger", async () => {
+  const { normalizeUsage, estimateCost, createUsageTracker, ledgerTotals, formatUsage } = await import("../src/usage.js");
+  const { USAGE_PATH } = await import("../src/constants.js");
+  assert.deepEqual(normalizeUsage({ prompt_tokens: 1000, completion_tokens: 200, prompt_tokens_details: { cached_tokens: 800 } }),
+    { input: 1000, output: 200, cached: 800, reasoning: 0 });
+  assert.deepEqual(normalizeUsage({ input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 4 }), { input: 10, output: 5, cached: 4, reasoning: 0 });
+  assert.equal(normalizeUsage({ total_tokens: 9 }), null);
+  assert.equal(estimateCost({ input: 1_000_000, cached: 500_000, output: 100_000 }, { input: 2, cachedInput: 0.5, output: 10 }), 1 + 0.25 + 1);
+  assert.equal(estimateCost({ input: 1, cached: 0, output: 1 }, {}), null);
+  rmSync(USAGE_PATH, { force: true });
+  const tracker = createUsageTracker();
+  tracker.record({ prompt_tokens: 3000, completion_tokens: 1000 }, { prices: { input: 1, output: 2 }, requestChars: 12_000 });
+  assert.equal(tracker.session.input, 3000);
+  assert.equal(tracker.charsPerToken, 4);
+  assert.equal(tracker.contextChars(10_000), 36_000);
+  assert.equal(ledgerTotals(1).output, 1000);
+  assert.equal(formatUsage(tracker.session), "4.0k tokens · $0.0050");
+});
+
+test("the agent records reply usage, reports it to the UI and only asks for streamed usage when enabled", async () => {
+  const { buildCompletionRequest } = await import("../src/api.js");
+  assert.equal(buildCompletionRequest([], "bridge", { tuning: {} }).stream_options, undefined);
+  assert.deepEqual(buildCompletionRequest([], "bridge", { tuning: { streamUsage: true } }).stream_options, { include_usage: true });
+  const ui = mockUi();
+  const reports = [];
+  ui.setUsage = (usage) => reports.push(usage);
+  const reply = { ...final("hi"), usage: { prompt_tokens: 500, completion_tokens: 20 } };
+  const { agent } = await agentWith(async () => reply, [], ui);
+  await agent.submit("hello");
+  assert.equal(reports.at(-1).turn.input, 500);
+  assert.match(reports.at(-1).text, /520 tokens/);
+  await agent.submit("/usage");
+  assert.ok(ui.events.some((event) => event[0] === "message" && event[1] === "USAGE" && /Conversation\s+520 tokens/.test(event[2])));
+  agent.quit();
+});
+
+test("model compaction summarizes dropped turns, keeps the factual record, and falls back when summarizing fails", async () => {
+  const { compactHistory, renderTranscript } = await import("../src/context.js");
+  const history = [
+    { role: "user", content: "Find the cheapest flight to Denver", sent_at: "2026-09-20T10:00:00Z" },
+    { role: "assistant", content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "web_search", arguments: "{\"query\":\"flights denver\"}" } }] },
+    { role: "tool", tool_call_id: "c1", content: JSON.stringify({ results: "x".repeat(20_000) }) },
+    { role: "assistant", content: "United at $212 on Oct 3 is cheapest." },
+    { role: "user", content: "Book it" },
+  ];
+  const build = (items) => items.map((message) => ({ role: message.role, content: String(message.content ?? "") }));
+  const budget = 5_000;
+  let transcript = "";
+  const modeled = await compactHistory(history, build, null, budget, 1, async (dropped) => { transcript = renderTranscript(dropped); return "Goals: fly to Denver. Findings: United $212 Oct 3."; });
+  assert.equal(modeled.mode, "model");
+  assert.match(transcript, /USER \(2026-09-20T10:00:00Z\): Find the cheapest flight/);
+  assert.match(transcript, /requested web_search/);
+  assert.match(modeled.history[0].content, /^EDITH CONVERSATION SUMMARY[\s\S]*United \$212 Oct 3[\s\S]*Recorded facts[\s\S]*web_search flights denver/);
+  assert.equal(modeled.history.at(-1).content, "Book it");
+  const fallback = await compactHistory(history, build, null, budget, 1, async () => { throw new Error("provider down"); });
+  assert.equal(fallback.mode, "deterministic");
+  assert.equal(fallback.summaryError.message, "provider down");
+});
+
+test("the agent asks the model for a summary when the request budget is exceeded", async () => {
+  config("MAX_CONTEXT_CHARS=200000\nKEEP_RECENT_MESSAGES=1\n");
+  const prompts = [];
+  let count = 0;
+  const { agent, ui } = await agentWith(async (messages) => {
+    count++;
+    prompts.push(messages);
+    if (count === 1) return callsWith(["large_read"]);
+    if (count === 2) return final("Found the config in etc/app.conf");
+    if (count === 3) return final("Goals: audit config. Findings: config lives in etc/app.conf.");
+    return final("done");
+  }, [custom("large_read", () => ({ content: "x".repeat(45_000) }), "read-only")]);
+  await agent.submit("Audit the app config");
+  config("MAX_CONTEXT_CHARS=50000\nKEEP_RECENT_MESSAGES=1\n");
+  await agent.submit("Continue with the next check");
+  assert.equal(count, 4);
+  assert.match(prompts[2][0].content, /^You are compacting the earlier part/);
+  assert.match(agent.conversation[0].content, /config lives in etc\/app\.conf/);
+  assert.ok(ui.events.some((event) => String(event[1]).startsWith("Context compacted (model summary)")));
+  agent.quit();
+});
+
+test("attachments are copied privately, text is inlined, and images go with the current request only", async () => {
+  const { storeAttachmentFromPath, storeAttachmentFromBytes } = await import("../src/attachments.js");
+  writeFileSync(join(workspace, "rows.csv"), "name,amount\nAda,12\n");
+  const png = Buffer.concat([Buffer.from("89504e470d0a1a0a0000000d4948445200000002000000020806000000", "hex"), Buffer.alloc(16)]);
+  const csv = storeAttachmentFromPath("rows.csv");
+  const image = storeAttachmentFromBytes("screen shot.png", png);
+  assert.equal(csv.kind, "text");
+  assert.equal(image.kind, "image");
+  assert.ok(csv.path.startsWith(join(home, ".edith", "attachments")));
+  assert.equal(image.name, "screen shot.png");
+
+  const flow = scripted(final("Two rows."), final("ok"));
+  const { agent } = await agentWith(flow.api);
+  await agent.submit("", { attachments: [csv, image] });
+  const current = flow.sent[0].messages[0];
+  assert.ok(Array.isArray(current.content));
+  assert.match(current.content.map((part) => part.text ?? "").join(""), /Please look at the attached files\.[\s\S]*ATTACHED FILES[\s\S]*Contents of rows\.csv:\n```\nname,amount\nAda,12/);
+  assert.equal(current.content.filter((part) => part.type === "image_url").length, 1);
+  assert.deepEqual(agent.conversation[0].attachments.map((item) => item.kind), ["text", "image"]);
+  await agent.submit("and now?");
+  assert.doesNotMatch(JSON.stringify(flow.sent[1].messages), /image_url/);
+  await agent.submit("/save");
+  const { listSessions, loadSession } = await import("../src/sessions.js");
+  const saved = loadSession(listSessions().find((entry) => !entry.recovery && entry.title.startsWith("Please look")).id);
+  assert.equal(saved.messages[0].attachments[1].name, "screen shot.png");
+  agent.quit();
+});
+
+test("/attach stages a file for the next message in the terminal", async () => {
+  writeFileSync(join(workspace, "notes.txt"), "remember the milk");
+  const flow = scripted(final("Noted."));
+  const { agent, ui } = await agentWith(flow.api);
+  await agent.submit("/attach notes.txt");
+  assert.ok(ui.events.some((event) => /notes\.txt will be attached/.test(String(event[2] ?? event[1]))));
+  await agent.submit("What does it say?");
+  assert.match(flow.sent[0].messages[0].content, /Contents of notes\.txt:\n```\nremember the milk/);
+  await agent.submit("/attach");
+  assert.ok(ui.events.some((event) => /Usage: \/attach <path>/.test(String(event[2] ?? ""))));
+  agent.quit();
+});
+
+test("delegate_task runs a read-only helper with its own context and returns only its report", async () => {
+  writeFileSync(join(workspace, "source.md"), "The launch date is March 4.");
+  const seen = [];
+  const api = async (messages, _onText, _signal, options) => {
+    seen.push({ messages, options });
+    const first = String(messages[0].content);
+    if (first.startsWith("EDITH HELPER")) {
+      const helperRound = seen.filter((entry) => String(entry.messages[0].content).startsWith("EDITH HELPER")).length;
+      if (helperRound === 1) return callsWith(["read_file", { filename: "source.md" }]);
+      return final(JSON.stringify({ status: 'complete', findings: [{ key: 'launch date', value: 'March 4', refs: ['source.md'] }], gaps: [], artifacts: [] }));
+    }
+    if (messages.some((message) => message.role === "tool")) return final("The launch is on March 4.");
+    return callsWith(["delegate_task", { task: "Find the launch date in source.md" }]);
+  };
+  const { agent } = await agentWith(api);
+  await agent.submit("When is the launch?");
+  const helperCalls = seen.filter((entry) => String(entry.messages[0].content).startsWith("EDITH HELPER"));
+  assert.equal(helperCalls.length, 2);
+  assert.deepEqual(helperCalls[0].options.tools.map((tool) => tool.function.name).sort(),
+    ["file_info", "find_files", "list_files", "memory_search", "read_file", "search_files", "web_fetch", "web_search"]);
+  const report = toolResults(agent)[0];
+  assert.equal(report.action, "delegate_findings");
+  assert.equal(report.status, 'complete');
+  assert.deepEqual(report.findings, [{ key: 'launch date', value: 'March 4', refs: ['source.md'] }]);
+  assert.equal(report.tool_calls, 1);
+  assert.doesNotMatch(JSON.stringify(agent.conversation), /The launch date is March 4\./);
+  agent.quit();
+});
+
+test("delegated helpers reject tools outside their read-only set", async () => {
+  const { runDelegateTask } = await import("../src/delegate.js");
+  const { TOOL_DEFINITIONS } = await import("../src/tool-definitions.js");
+  const { TOOL_REGISTRY } = await import("../src/tools.js");
+  let calls = 0;
+  const callApi = async () => (++calls === 1 ? callsWith(["run_shell", { command: "echo hi" }]) : final("Could not run commands."));
+  const result = await runDelegateTask({ task: "try a command" }, {}, {
+    callApi, mode: "native", tunables: { maxContextChars: 400_000, requestTimeoutMs: 1000, requestRetries: 0 },
+    registry: TOOL_REGISTRY, definitions: TOOL_DEFINITIONS,
+  });
+  assert.equal(calls, 2);
+  assert.equal(result.status, 'partial');
+  assert.match(result.gaps.join(' '), /structured/);
+  assert.equal(result.tool_calls, 0);
+});
+
+test("schedules parse cron, intervals and one-shot times and compute the next local run", async () => {
+  const { parseSchedule, nextRunAfter } = await import("../src/schedule.js");
+  const base = new Date(2026, 8, 25, 7, 30).getTime(); // Friday 07:30 local
+  const at = (ms) => { const date = new Date(ms); return [date.getDay(), date.getHours(), date.getMinutes()]; };
+  assert.deepEqual(at(nextRunAfter("0 8 * * 1-5", base)), [5, 8, 0]);
+  assert.deepEqual(at(nextRunAfter("0 8 * * 1-5", new Date(2026, 8, 25, 8, 0).getTime())), [1, 8, 0]);
+  assert.deepEqual(at(nextRunAfter("*/15 * * * *", base)), [5, 7, 45]);
+  assert.deepEqual(at(nextRunAfter("0 9 * * sun", base)), [0, 9, 0]);
+  assert.equal(nextRunAfter("every 2h", base), base + 2 * 3_600_000);
+  assert.equal(nextRunAfter("at 2026-09-26 09:00", base), new Date(2026, 8, 26, 9, 0).getTime());
+  assert.equal(nextRunAfter("at 2026-09-26 09:00", base, base), null);
+  assert.equal(nextRunAfter("at 2026-01-01 09:00", base), null);
+  assert.throws(() => parseSchedule("every 1m"), /at least 5 minutes/);
+  assert.throws(() => parseSchedule("0 25 * * *"), /out of range/);
+  assert.throws(() => parseSchedule("tomorrow morning"), /cron expression/);
+});
+
+test("schedule tools create, list and cancel jobs in ~/.edith/schedule.json", async () => {
+  const { scheduleTaskTool, listScheduledTasksTool, cancelScheduledTaskTool } = await import("../src/schedule.js");
+  const created = scheduleTaskTool({ name: "Inbox summary", schedule: "0 8 * * 1-5", prompt: "Summarize unread email." });
+  assert.equal(created.action, "task_scheduled");
+  const listed = listScheduledTasksTool();
+  assert.equal(listed.jobs.find((job) => job.id === created.id).workspace, workspace);
+  assert.match(scheduleTaskTool({ name: "x", schedule: "never", prompt: "y" }).error, /cron expression/);
+  assert.equal(cancelScheduledTaskTool({ id: created.id }).action, "task_cancelled");
+  assert.match(cancelScheduledTaskTool({ id: created.id }).error, /No scheduled task/);
+});
+
+test("the scheduler runs due jobs once, advances their next run, and disables one-shot jobs", async () => {
+  const { writeJobs, readJobs, createJob } = await import("../src/schedule.js");
+  const { startScheduler, schedulerStatus } = await import("../src/scheduler.js");
+  const past = Date.now() - 3_600_000;
+  const recurring = { ...createJob({ name: "Hourly", schedule: "every 1h", prompt: "check" }, past), next_run_at: new Date(past).toISOString() };
+  const once = { ...createJob({ name: "Once", schedule: `at 2099-01-01 09:00`, prompt: "remind" }), next_run_at: new Date(past).toISOString() };
+  const future = createJob({ name: "Later", schedule: "every 1d", prompt: "later" });
+  writeJobs([recurring, once, future]);
+  const ran = [];
+  const events = [];
+  const scheduler = startScheduler({ intervalMs: 60_000, runJob: async (job) => { ran.push(job.name); return { outcome: "Finished", sessionId: "s1" }; },
+    onEvent: (event) => events.push(event.type) });
+  await scheduler.tick();
+  assert.equal(schedulerStatus().self, true);
+  scheduler.stop();
+  assert.deepEqual(ran, ["Hourly", "Once"]);
+  assert.deepEqual(events, ["started", "finished", "started", "finished"]);
+  const jobs = Object.fromEntries(readJobs().map((job) => [job.name, job]));
+  assert.ok(Date.parse(jobs.Hourly.next_run_at) > Date.now());
+  assert.equal(jobs.Hourly.last_status, "Finished");
+  assert.equal(jobs.Hourly.runs, 1);
+  assert.equal(jobs.Once.enabled, false);
+  assert.equal(jobs.Later.runs, 0);
+  assert.equal(schedulerStatus().running, false);
+});
+
+test("a scheduled run uses a headless agent without computer tools and saves a session, run log and notification", async () => {
+  const { addJob } = await import("../src/schedule.js");
+  const { runJobHere } = await import("../src/scheduler.js");
+  const { listSessions } = await import("../src/sessions.js");
+  const job = addJob({ name: "Price check", schedule: "every 6h", prompt: "Check the price of widgets." });
+  let seenTools = [];
+  let firstPrompt = "";
+  const api = async (messages, _onText, _signal, options) => {
+    seenTools = options.tools.map((tool) => tool.function.name);
+    firstPrompt ||= String(messages[0].content);
+    return final("Widgets cost $4, down from $5.");
+  };
+  const notifications = [];
+  const result = await runJobHere(job.id, {
+    createAgent: (ui, deps) => createAgent(ui, { ...deps, executeLlmCall: api, loadCustomTools: async () => [] }),
+    notify: async (args) => { notifications.push(args); return { ok: true }; },
+  });
+  assert.equal(result.outcome, "Finished");
+  assert.ok(!seenTools.includes("computer") && !seenTools.includes("read_clipboard"));
+  assert.ok(seenTools.includes("web_fetch"));
+  assert.match(firstPrompt, /SCHEDULED TASK "Price check"[\s\S]*Nobody is watching/);
+  assert.equal(listSessions().find((entry) => entry.id === result.sessionId).title, "[Scheduled] Price check");
+  assert.match(readFileSync(result.runRecord, "utf8"), /## Report\n\nWidgets cost \$4/);
+  assert.match(readFileSync(result.runRecord, "utf8"), /- Evidence: task .*; verified 0; unresolved none/);
+  assert.match(readFileSync(result.runRecord, "utf8"), /- Session: [a-zA-Z0-9-]+/);
+  assert.deepEqual(notifications, [{ title: "EDITH · Price check", message: "Widgets cost $4, down from $5." }]);
+});
+
+test('scheduled partial run records host receipt IDs without model-provided status', async () => {
+  const { addJob } = await import('../src/schedule.js');
+  const { runJobHere } = await import('../src/scheduler.js');
+  const job = addJob({ name: 'Receipt fixture', schedule: 'every 6h', prompt: 'Submit once.' });
+  let calls = 0, writes = 0;
+  const result = await runJobHere(job.id, {
+    createAgent: (ui, deps) => createAgent(ui, { ...deps,
+      executeLlmCall: async () => ++calls === 1 ? finishReply({ role: 'assistant', content: null,
+        tool_calls: [{ id: 'fixture-call', type: 'function', function: { name: 'fixture_submit', arguments: '{}' } }] }, 'tool_calls') : final('All done.'),
+      loadCustomTools: async () => [custom('fixture_submit', () => { writes++; return { ok: true }; }, 'mutating')],
+    }),
+  });
+  assert.equal(writes, 1);
+  assert.equal(result.outcome, 'Partial');
+  assert.match(readFileSync(result.runRecord, 'utf8'), /- Outcome: Partial[\s\S]*- Evidence: task [^;]+; verified 0; unresolved [^ ]+ \(submitted\)/);
+});
+
+test('stopping an active scheduler retains ownership until the partial job settles', async () => {
+  const { writeJobs, readJobs, createJob } = await import('../src/schedule.js');
+  const { startScheduler, schedulerStatus } = await import('../src/scheduler.js');
+  const past = Date.now() - 10000;
+  const job = { ...createJob({ name: 'Interrupted', schedule: 'every 1h', prompt: 'read' }, past), next_run_at: new Date(past).toISOString() };
+  writeJobs([job]);
+  let release, entered;
+  const started = new Promise(resolve => { entered = resolve; });
+  const first = startScheduler({ intervalMs: 60000, runJob: () => new Promise(resolve => { release = resolve; entered(); }) });
+  const pending = first.tick();
+  await started;
+  first.stop();
+  assert.equal(schedulerStatus().running, true);
+  let duplicate = 0;
+  const second = startScheduler({ intervalMs: 60000, runJob: async () => { duplicate++; return { outcome: 'Finished' }; } });
+  await second.tick();
+  release({ outcome: 'Partial', sessionId: 'private-session' });
+  await pending;
+  await second.tick();
+  second.stop();
+  assert.equal(duplicate, 0);
+  assert.equal(readJobs().find(entry => entry.id === job.id).last_status, 'Partial');
+});
+
+test('scheduled helper gaps stay partial and notification omits private findings', async () => {
+  const { addJob } = await import('../src/schedule.js');
+  const { runJobHere } = await import('../src/scheduler.js');
+  const job = addJob({ name: 'Research', schedule: 'every 6h', prompt: 'read' });
+  const notifications = [];
+  const result = await runJobHere(job.id, {
+    createAgent: () => ({ start: async () => {}, submit: async () => {}, quit: async () => {},
+      sessionSnapshot: () => ({ messages: [{ role: 'assistant', content: null, tool_calls: [{ id: 'helper-1', type: 'function', function: { name: 'delegate_task', arguments: '{}' } }] }, { role: 'tool', tool_call_id: 'helper-1', content: JSON.stringify({ action: 'delegate_findings', status: 'partial', findings: [{ key: 'secret', value: 'PRIVATE BODY', refs: ['/private/file'] }], gaps: ['Missing source'], artifacts: [{ kind: 'document', ref: '/private/file' }], source_verification: 'tool_result_only' }) }] }) }),
+    notify: async item => { notifications.push(item); },
+  });
+  assert.equal(result.outcome, 'Partial');
+  const record = readFileSync(result.runRecord, 'utf8');
+  assert.match(record, /Helper coverage: partial; gaps 1; artifacts 1/);
+  assert.match(record, /Session: [a-zA-Z0-9-]+/);
+  assert.doesNotMatch(JSON.stringify(notifications), /PRIVATE BODY|\/private\/file/);
+});
+
+test('scheduled submission failure retains private session reference and marks unknown outcome', async () => {
+  const { addJob } = await import('../src/schedule.js');
+  const { runJobHere } = await import('../src/scheduler.js');
+  const job = addJob({ name: 'Interrupted research', schedule: 'every 6h', prompt: 'read' });
+  const notified = [];
+  const result = await runJobHere(job.id, {
+    createAgent: () => ({ start: async () => {}, submit: async () => { throw new Error('request interrupted'); }, quit: async () => {},
+      sessionSnapshot: () => ({ messages: [{ role: 'user', content: 'private note' }] }) }),
+    notify: async item => notified.push(item),
+  });
+  assert.equal(result.outcome, 'Needs attention');
+  assert.ok(result.sessionId);
+  assert.match(readFileSync(result.runRecord, 'utf8'), /Session: [a-zA-Z0-9-]+/);
+  assert.doesNotMatch(JSON.stringify(notified), /private note/);
+});
+
+test('failed helper tool result cannot leave a scheduled run marked finished', async () => {
+  const { addJob } = await import('../src/schedule.js');
+  const { runJobHere } = await import('../src/scheduler.js');
+  const job = addJob({ name: 'Failed helper', schedule: 'every 6h', prompt: 'read' });
+  const result = await runJobHere(job.id, {
+    createAgent: () => ({ start: async () => {}, submit: async () => {}, quit: async () => {},
+      sessionSnapshot: () => ({ messages: [{ role: 'assistant', content: null, tool_calls: [{ id: 'helper-err', type: 'function', function: { name: 'delegate_task', arguments: '{}' } }] },
+        { role: 'tool', tool_call_id: 'helper-err', content: JSON.stringify({ error: 'Helper budget exhausted' }) }] }) }),
+  });
+  assert.equal(result.outcome, 'Partial');
+  assert.match(readFileSync(result.runRecord, 'utf8'), /Helper coverage: partial/);
+});
+
+test("desktop data layer validates writes from the renderer for memory, schedules and permissions", async () => {
+  const data = await import("../src/desktop/data.js");
+  const saved = data.saveMemoryFromDesktop({ name: "likes-tea", description: "Prefers tea", type: "preference", content: "Green tea, no sugar." });
+  assert.equal(saved.find((memory) => memory.name === "likes-tea").content, "Green tea, no sugar.");
+  assert.throws(() => data.saveMemoryFromDesktop({ name: "x", description: "y", type: "diary", content: "z" }), /memory type/);
+  assert.throws(() => data.saveMemoryFromDesktop("not an object"), /Invalid memory/);
+  assert.ok(!data.deleteMemoryFromDesktop("likes-tea").some((memory) => memory.name === "likes-tea"));
+
+  const schedule = data.createJobFromDesktop({ name: "Tea reminder", schedule: "0 15 * * *", prompt: "Remind me to drink tea.", allowComputer: false }, workspace);
+  const job = schedule.jobs.find((entry) => entry.name === "Tea reminder");
+  assert.equal(job.workspace, workspace);
+  assert.equal(data.jobActionFromDesktop(job.id, "pause").jobs.find((entry) => entry.id === job.id).enabled, false);
+  assert.throws(() => data.jobActionFromDesktop(job.id, "explode"), /Unknown/);
+  assert.throws(() => data.createJobFromDesktop({ name: "x", schedule: "0 8 * * *", prompt: "y" }, workspace), /Invalid scheduled task/);
+  data.jobActionFromDesktop(job.id, "remove");
+
+  const permissions = data.addPermissionFromDesktop({ tool: "run_shell", command: "^ls$", decision: "allow", path: "" });
+  assert.deepEqual(permissions.rules.at(0), { tool: "run_shell", command: "^ls$", decision: "allow" });
+  assert.throws(() => data.addPermissionFromDesktop({ tool: "run_shell", decision: "sometimes" }), /decision/);
+  assert.throws(() => data.addPermissionFromDesktop({ tool: "x", decision: "allow", evil: "1" }), /Invalid approval rule/);
+  assert.equal(data.removePermissionFromDesktop(0).rules.length, 0);
+
+  assert.ok(data.skillsView().some((skill) => skill.name === "browser-research" && skill.builtIn));
+  assert.equal(typeof data.overviewView().memories, "number");
+  assert.equal(data.usageView({ requests: 0 }).session.requests, 0);
+});

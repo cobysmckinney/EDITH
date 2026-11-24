@@ -1,0 +1,47 @@
+// The agent's UI contract with nobody watching, for scheduled runs. It keeps
+// the transcript, answers nothing interactively, and denies anything that
+// would need a person: approvals, setup questions, pickers.
+
+export function createHeadlessUI({ onActivity = () => {} } = {}) {
+  const transcript = [];
+  let closed = false;
+  let viewMode = "splash";
+  let outcome = null;
+  const ui = {
+    transcript,
+    get closed() { return closed; },
+    get viewMode() { return viewMode; },
+    get outcome() { return outcome; },
+    get prompting() { return false; },
+    // The last reply from EDITH in the most recent run.
+    get finalReply() {
+      const last = [...transcript].reverse().find((entry) => entry.role === "EDITH" && entry.text.trim());
+      return last?.text.trim() ?? "";
+    },
+    get errors() { return transcript.filter((entry) => /ERROR/.test(entry.role)).map((entry) => entry.text); },
+    message(role, text) {
+      const entry = { role: String(role), text: String(text) };
+      transcript.push(entry);
+      return entry;
+    },
+    append(entry, text) { entry.text += text; },
+    activity(text) { onActivity(String(text)); },
+    notice(title, text) { ui.message(title, text); return Promise.resolve(false); },
+    async ask() { throw new Error("A scheduled run cannot ask questions."); },
+    async confirmTool() { return false; },
+    async pickModel() { return null; },
+    async pickSetting() { return null; },
+    async editGuidance() { return null; },
+    beginRun() { outcome = null; },
+    endRun(result) { outcome = result; },
+    enterConversation() { viewMode = "conversation"; },
+    showSplash() { viewMode = "splash"; },
+    reset() { viewMode = "splash"; },
+    close() { closed = true; },
+  };
+  for (const name of ["setMeta", "setState", "setPlan", "setUsage", "toolStarted", "toolFinished", "follow", "focusInput",
+    "restoreInput", "cancelModal", "clearActivity", "hideActivity", "toggleActivity", "toggleCollapsed", "showStatus"]) {
+    ui[name] = () => {};
+  }
+  return ui;
+}

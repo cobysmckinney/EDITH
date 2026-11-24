@@ -1,0 +1,172 @@
+// Read-only strict XLSX subset; shared ZIP inflation and namespace-aware XML limits.
+import { zipParts, parseXml } from './docx-extraction.js';
+const S = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+const P = 'http://schemas.openxmlformats.org/package/2006/relationships';
+const T = 'http://schemas.openxmlformats.org/package/2006/content-types';
+const M = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml';
+const W = 'application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml';
+const O = 'application/vnd.openxmlformats-officedocument.';
+const inertParts = new Map([
+  ['xl/styles.xml', [`${R}/styles`, `${O}spreadsheetml.styles+xml`]],
+  ['xl/theme/theme1.xml', [`${R}/theme`, `${O}theme+xml`]],
+  ['docProps/core.xml', ['http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties', 'application/vnd.openxmlformats-package.core-properties+xml']],
+  ['docProps/app.xml', [`${R}/extended-properties`, `${O}extended-properties+xml`]],
+]);
+const fail = () => { throw new Error('Malformed or unsafe XLSX package.'); };
+const attr = (tag, name) => tag.attributes[name]?.value;
+const local = (tag, uri) => tag.uri === uri ? tag.local : '';
+const MAX_CELLS = 10_000, MAX_TEXT = 8_000, MAX_SHEETS = 32;
+function xmlRead(xml, open, text, close, check) {
+  const stack = [];
+  parseXml(xml, {
+    open(tag) { const parent = stack.at(-1) ?? ''; stack.push(tag.local); open?.(tag, parent, stack.length); },
+    text(value) { text?.(value, stack.at(-1), stack.length); },
+    close(tag) { close?.(tag, stack.at(-1), stack.length); stack.pop(); },
+  }, check);
+}
+function relationships(xml, check) {
+  const result = new Map(); let root = false;
+  xmlRead(xml, (tag, parent, depth) => {
+    if (depth === 1) { if (local(tag, P) !== 'Relationships') fail(); root = true; }
+    else if (depth === 2) {
+      if (parent !== 'Relationships' || local(tag, P) !== 'Relationship') fail();
+      const id = attr(tag, 'Id'), type = attr(tag, 'Type'), target = attr(tag, 'Target');
+      if (!id || !type || !target || attr(tag, 'TargetMode') || result.has(id)) fail();
+      result.set(id, { type, target });
+    } else fail();
+  }, null, null, check);
+  if (!root) fail();
+  return result;
+}
+function sharedStrings(xml, check) {
+  const strings = []; let current = null, root = false;
+  xmlRead(xml, (tag, parent, depth) => {
+    const name = local(tag, S);
+    if (depth === 1) { if (name !== 'sst') fail(); root = true; }
+    if (depth === 2 && parent === 'sst' && name === 'si') { current = ''; if (strings.length >= MAX_CELLS) fail(); }
+    if (name === 'si' && depth !== 2 || name === 't' && current === null) fail();
+  }, (value, name) => {
+    if (name === 't' && current !== null) { current += value; if (current.length > MAX_TEXT) fail(); }
+  }, (tag, name, depth) => { if (depth === 2 && name === 'si') { strings.push(current); current = null; } }, check);
+  if (!root) fail();
+  return strings;
+}
+function parseSheet(xml, name, index, shared, items, warnings, check) {
+  let root = false, inData = false, row = 0, cell = null, capture = '', captureText = false, count = 0;
+  const seen = new Set();
+  xmlRead(xml, (tag, parent, depth) => {
+    const n = local(tag, S);
+    if (depth === 1) { if (n !== 'worksheet') fail(); root = true; }
+    if (n === 'sheetData') { if (inData || parent !== 'worksheet') fail(); inData = true; }
+    if (n === 'row') { if (!inData || parent !== 'sheetData') fail();
+      const r = Number(attr(tag, 'r'));
+      if (!Number.isInteger(r) || r <= row || r > 1_048_576) fail(); row = r;
+    }
+    if (n === 'c') {
+      if (!inData || parent !== 'row' || cell) fail();
+      const address = attr(tag, 'r'), match = /^([A-Z]{1,3})([1-9][0-9]*)$/.exec(address ?? '');
+      if (!match || Number(match[2]) !== row || seen.has(address)) fail();
+      let col = 0; for (const ch of match[1]) col = col * 26 + ch.charCodeAt(0) - 64;
+      if (col > 16384) fail(); seen.add(address);
+      cell = { sheet: name, sheet_index: index, address, row, column: match[1], type: attr(tag, 't') ?? 'n', value: null, formula: null, hasValue: false };
+    }
+    if (cell && (n === 'v' || n === 'f' || n === 't')) {
+      if (n === 't' && parent !== 'is' && parent !== 'r') return;
+      capture = ''; captureText = true;
+    }
+  }, (value) => { if (captureText) { capture += value; if (capture.length > MAX_TEXT) fail(); } },
+  (tag, n) => {
+    if (!cell) { if (n === 'sheetData') inData = false; return; }
+    if (n === 'v') { cell.value = capture; cell.hasValue = true; captureText = false; }
+    if (n === 'f') { cell.formula = capture; captureText = false; }
+    if (n === 't' && captureText) { cell.value = (cell.value ?? '') + capture; if (cell.value.length > MAX_TEXT) fail(); cell.hasValue = true; captureText = false; }
+    if (n !== 'c') return;
+    const { type, formula, value, hasValue, ...location } = cell;
+    cell = null;
+    if (!hasValue && formula === null) return;
+    let kind, decoded;
+    if (type === 's') {
+      if (!/^(0|[1-9]\d*)$/.test(value ?? '') || !Number.isSafeInteger(Number(value)) || shared[Number(value)] === undefined) fail();
+      kind = 'text'; decoded = shared[Number(value)];
+    } else if (type === 'inlineStr' || type === 'str') { kind = 'text'; decoded = value ?? ''; }
+    else if (type === 'b') { if (value !== '0' && value !== '1') fail(); kind = 'boolean'; decoded = value === '1'; }
+    else if (type === 'n') { if (hasValue && !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(value)) fail(); kind = 'number'; decoded = value; }
+    else if (type === 'e') { kind = 'error'; decoded = value; warnings.add('Spreadsheet error cells are not computed values.'); }
+    else fail();
+    if (formula !== null) {
+      if (!formula || formula.length > MAX_TEXT) fail();
+      items.push({ ...location, kind: 'formula', formula, cached_value: hasValue ? decoded : null, cached_kind: hasValue ? kind : null });
+      warnings.add('Formula results are cached values only; formulas are not recalculated.');
+      if (!hasValue) warnings.add('Formula has no cached value.');
+    } else items.push({ ...location, kind, value: decoded });
+    if (++count > MAX_CELLS || items.length > MAX_CELLS) fail();
+  }, check);
+  if (!root || inData || cell) fail();
+  if (!count) warnings.add(`Empty sheet ${index}; no extractable cells.`);
+}
+export function parseXlsx(bytes, check) {
+  const zip = zipParts(bytes, check);
+  // Fail closed on unknown parts (including VBA, external links, drawings and embeddings).
+  if (zip.names.some(n => !['[Content_Types].xml', '_rels/.rels', 'xl/workbook.xml', 'xl/_rels/workbook.xml.rels', 'xl/sharedStrings.xml'].includes(n) && !inertParts.has(n) && !/^xl\/worksheets\/sheet[1-9][0-9]*\.xml$/.test(n))) fail();
+  const names = new Set(zip.names);
+  let main = false; const declared = new Map();
+  xmlRead(zip.read('[Content_Types].xml'), (tag, parent, depth) => {
+    const n = local(tag, T);
+    if (depth === 1) { if (n !== 'Types') fail(); main = true; }
+    else if (depth === 2 && parent === 'Types' && n === 'Override') {
+      const part = attr(tag, 'PartName'), type = attr(tag, 'ContentType');
+      if (!part?.startsWith('/') || declared.has(part) || !names.has(part.slice(1))) fail();
+      declared.set(part, type);
+    } else if (depth === 2 && n === 'Default' && ['xml', 'rels'].includes(attr(tag, 'Extension'))) {
+      // Package-level XML defaults are inert; all workbook and sheets require explicit overrides.
+    } else fail();
+  }, null, null, check);
+  if (!main || declared.get('/xl/workbook.xml') !== M) fail();
+  const rootRels = relationships(zip.read('_rels/.rels'), check);
+  if (![...rootRels.values()].some(r => r.type === `${R}/officeDocument` && r.target === 'xl/workbook.xml')) fail();
+  const rels = relationships(zip.read('xl/_rels/workbook.xml.rels'), check);
+  const inertReferenced = new Set();
+  for (const [path, [type, contentType]] of inertParts) {
+    const source = path.startsWith('docProps/') ? rootRels : rels;
+    const target = path.startsWith('docProps/') ? path : path.slice(3);
+    const matches = [...source.values()].filter(r => r.type === type && r.target === target);
+    if (matches.length > 1 || (names.has(path) !== (matches.length === 1)) ||
+        (names.has(path) && declared.get(`/${path}`) !== contentType)) fail();
+    if (matches.length) {
+      // Parse inert XML for well-formedness/DTD and bounds; do not render its contents.
+      xmlRead(zip.read(path), null, null, null, check);
+      inertReferenced.add(path);
+    }
+  }
+  if ([...rootRels.values()].some(r => !(r.type === `${R}/officeDocument` && r.target === 'xl/workbook.xml') &&
+      ![...inertReferenced].some(path => path.startsWith('docProps/') && inertParts.get(path)[0] === r.type && r.target === path))) fail();
+  let root = false, sheets = []; const sheetNames = new Set();
+  xmlRead(zip.read('xl/workbook.xml'), (tag, parent, depth) => {
+    const n = local(tag, S);
+    if (depth === 1) { if (n !== 'workbook') fail(); root = true; }
+    if (n === 'externalReferences' || n === 'externalReference' || n === 'oleLink' || n === 'ddeLink' || n === 'definedName') fail();
+    if (n === 'sheet' && parent === 'sheets') {
+      const name = attr(tag, 'name'), id = tag.attributes[`${R}/id`]?.value ?? tag.attributes['r:id']?.value;
+      if (!name || name.length > 128 || sheetNames.has(name) || !id || sheets.length >= MAX_SHEETS) fail();
+      sheetNames.add(name); sheets.push({ name, id });
+    }
+  }, null, null, check);
+  if (!root || !sheets.length || rels.size !== sheets.length + [...inertReferenced].filter(p => p.startsWith('xl/')).length) fail();
+  const shared = names.has('xl/sharedStrings.xml') ? sharedStrings(zip.read('xl/sharedStrings.xml'), check) : [];
+  const items = [], warnings = new Set(); const referenced = new Set();
+  for (const [i, sheet] of sheets.entries()) {
+    check();
+    const rel = rels.get(sheet.id);
+    if (!rel || rel.type !== `${R}/worksheet` || !/^(?:\/xl\/worksheets\/|worksheets\/)sheet[1-9][0-9]*\.xml$/.test(rel.target)) fail();
+    const path = rel.target.startsWith('/xl/') ? rel.target.slice(1) : `xl/${rel.target}`;
+    if (referenced.has(path) || declared.get(`/${path}`) !== W) fail();
+    referenced.add(path);
+    parseSheet(zip.read(path), sheet.name, i + 1, shared, items, warnings, check);
+  }
+  if (zip.names.some(n => /^xl\/worksheets\//.test(n) && !referenced.has(n))) fail();
+  if ([...rels.entries()].some(([id, r]) => r.type === `${R}/worksheet` && !sheets.some(s => s.id === id))) fail();
+  if (!items.length) warnings.add('No extractable content.');
+  warnings.add('Cell formatting and date interpretation are not extracted; numeric values remain lexical strings.');
+  return { items, header: null, warnings: [...warnings] };
+}

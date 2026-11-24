@@ -1,0 +1,160 @@
+import test, { beforeEach, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { executeLlmCall, fetchAvailableModels } from '../src/api.js';
+
+let previousFetch, previousEnv;
+beforeEach(() => {
+  previousFetch = globalThis.fetch;
+  previousEnv = { ...process.env };
+  Object.assign(process.env, { API_URL: 'https://sdk-fixture.invalid/v1', API_KEY: 'fixture-key', MODEL: 'fixture-model', TOOL_MODE: 'native' });
+});
+afterEach(() => {
+  globalThis.fetch = previousFetch;
+  for (const key of Object.keys(process.env)) if (!(key in previousEnv)) delete process.env[key];
+  Object.assign(process.env, previousEnv);
+});
+const chunk = (delta, finish_reason = null) => ({ choices: [{ index: 0, delta, finish_reason }] });
+function sse(events, { done = true } = {}) {
+  const text = events.map(event => `data: ${JSON.stringify(event)}\r\n\r\n`).join('') + (done ? 'data: [DONE]\r\n\r\n' : '');
+  // Split inside both UTF-8 characters and SSE/JSON framing; the SDK decodes it.
+  const bytes = new TextEncoder().encode(text);
+  return new Response(new ReadableStream({ start(controller) {
+    for (let offset = 0; offset < bytes.length; offset += 3) controller.enqueue(bytes.slice(offset, offset + 3));
+    controller.close();
+  } }), { headers: { 'content-type': 'text/event-stream' } });
+}
+const options = { mode: 'native', retries: 0, timeoutMs: 1000 };
+
+test('official SDK sends native tools and assembles streamed text, metadata, tool arguments and usage', async () => {
+  const texts = [], reasoning = [], usages = [];
+  globalThis.fetch = async (url, request) => {
+    assert.equal(String(url), 'https://sdk-fixture.invalid/v1/chat/completions');
+    const headers = new Headers(request.headers);
+    assert.equal(headers.get('authorization'), 'Bearer fixture-key');
+    assert.match(headers.get('user-agent'), /OpenAI/);
+    const body = JSON.parse(request.body);
+    assert.equal(body.model, 'fixture-model'); assert.equal(body.stream, true);
+    assert.ok(body.tools.length); assert.ok(body.tools.every(tool => !('effect' in tool)));
+    return sse([
+      chunk({ role: 'assistant', reasoning_content: 'Checking ', content: 'Café ', extra_content: { provider: { signature: 'keep' } } }),
+      chunk({ content: 'ready', reasoning_content: 'controls' }),
+      chunk({ tool_calls: [{ index: 0, id: 'call_1', type: 'function', function: { name: 'computer', arguments: '{"action":' } }] }),
+      chunk({ tool_calls: [{ index: 0, function: { arguments: '"observe"}' }, extra_content: { signature: 'tool-proof' } }] }, 'tool_calls'),
+      { choices: [], usage: { total_tokens: 42 } },
+    ]);
+  };
+  const reply = await executeLlmCall([], text => texts.push(text), undefined, { ...options, onReasoning: text => reasoning.push(text), onUsage: usage => usages.push(usage) });
+  assert.equal(reply.text, 'Café ready'); assert.equal(texts.join(''), reply.text);
+  assert.equal(reasoning.join(''), 'Checking controls');
+  assert.equal(reply.message.tool_calls[0].function.arguments, '{"action":"observe"}');
+  assert.equal(reply.message.tool_calls[0].extra_content.signature, 'tool-proof');
+  assert.equal(reply.message.extra_content.provider.signature, 'keep');
+  assert.equal(reply.usage.total_tokens, 42); assert.equal(usages.length, 1);
+});
+
+test('streamed OpenRouter reasoning is shown and its reasoning_details blocks are assembled whole', async () => {
+  const reasoning = [];
+  globalThis.fetch = async () => sse([
+    chunk({ role: 'assistant', reasoning: 'Plan: ', reasoning_details: [{ type: 'reasoning.text', text: 'Plan: ', format: 'unknown', index: 0 }] }),
+    chunk({ reasoning: 'read config', reasoning_details: [{ type: 'reasoning.text', text: 'read config', index: 0 }] }),
+    chunk({ reasoning_details: [{ type: 'reasoning.encrypted', data: 'abc', index: 1 }] }),
+    chunk({ reasoning_details: [{ type: 'reasoning.encrypted', data: 'def', index: 1 }] }),
+    chunk({ tool_calls: [{ index: 0, id: 'call_1', type: 'function', function: { name: 'list_files', arguments: '{"path":"."}' } }] }, 'tool_calls'),
+  ]);
+  const reply = await executeLlmCall([], () => {}, undefined, { ...options, onReasoning: text => reasoning.push(text) });
+  assert.equal(reasoning.join(''), 'Plan: read config');
+  assert.deepEqual(reply.message.reasoning_details, [
+    { type: 'reasoning.text', text: 'Plan: read config', format: 'unknown', index: 0 },
+    { type: 'reasoning.encrypted', data: 'abcdef', index: 1 },
+  ]);
+  assert.equal(reply.message.reasoning, undefined, 'readable reasoning is shown, not stored');
+});
+
+test('compatible JSON gateway replies still use one SDK request', async () => {
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls++;
+    return Response.json({ choices: [{ message: { role: 'assistant', content: 'JSON response' }, finish_reason: 'stop' }] });
+  };
+  assert.equal((await executeLlmCall([], () => {}, undefined, options)).text, 'JSON response');
+  assert.equal(calls, 1);
+});
+
+test('the SDK transports a screenshot as a bounded image message', async () => {
+  const image = { role: 'user', content: [
+    { type: 'text', text: 'Inspect this capture.' },
+    { type: 'image_url', image_url: { url: 'data:image/png;base64,iVBORw0KGgo=', detail: 'high' } },
+  ] };
+  globalThis.fetch = async (_url, request) => {
+    const body = JSON.parse(request.body);
+    assert.deepEqual(body.messages, [image]);
+    return Response.json({ choices: [{ message: { role: 'assistant', content: 'Seen' }, finish_reason: 'stop' }] });
+  };
+  assert.equal((await executeLlmCall([image], () => {}, undefined, options)).text, 'Seen');
+});
+
+test('truncated streamed tools and output limits are rejected', async () => {
+  globalThis.fetch = async () => sse([chunk({ tool_calls: [{ index: 0, id: 'call_1', function: { name: 'computer', arguments: '{"action":"click"}' } }] })]);
+  await assert.rejects(executeLlmCall([], () => {}, undefined, options), /before the reply was complete/);
+  globalThis.fetch = async () => sse([chunk({ content: 'Incomplete' }, 'length')]);
+  await assert.rejects(executeLlmCall([], () => {}, undefined, options), /output limit/);
+  globalThis.fetch = async () => sse([chunk({ content: 'Partial' })], { done: false });
+  await assert.rejects(executeLlmCall([], () => {}, undefined, options), /before the reply was complete/);
+});
+
+test('HTTP retries have one budget and auth failures do not retry', async () => {
+  let calls = 0; const retries = [];
+  globalThis.fetch = async () => {
+    calls++;
+    if (calls < 3) return Response.json({ error: { message: 'Busy' } }, { status: 429, headers: { 'retry-after': '0' } });
+    return sse([chunk({ content: 'Ready' }, 'stop')]);
+  };
+  const reply = await executeLlmCall([], () => {}, undefined, { ...options, retries: 2, onRetry: retry => retries.push(retry) });
+  assert.equal(reply.text, 'Ready'); assert.equal(calls, 3); assert.equal(retries.length, 2);
+  calls = 0;
+  globalThis.fetch = async () => { calls++; return Response.json({ error: { message: 'Invalid key' } }, { status: 401 }); };
+  await assert.rejects(executeLlmCall([], () => {}, undefined, { ...options, retries: 3 }), /401/);
+  assert.equal(calls, 1);
+});
+
+test('stream failure after visible text never replays the request', async () => {
+  let calls = 0; let visible = '';
+  globalThis.fetch = async () => { calls++; return sse([chunk({ content: 'Partial' }), { error: { message: 'stream broke' } }]); };
+  await assert.rejects(executeLlmCall([], text => { visible += text; }, undefined, { ...options, retries: 3 }), /stream broke/);
+  assert.equal(calls, 1); assert.equal(visible, 'Partial');
+});
+
+function waitingResponse(signal) {
+  return new Response(new ReadableStream({ start(controller) {
+    const fail = () => controller.error(signal.reason);
+    if (signal.aborted) fail(); else signal.addEventListener('abort', fail, { once: true });
+  } }), { headers: { 'content-type': 'text/event-stream' } });
+}
+
+test('cancellation and full-stream timeout propagate through the SDK', async () => {
+  const controller = new AbortController();
+  globalThis.fetch = async (_url, request) => {
+    setTimeout(() => controller.abort(new DOMException('Stop requested', 'AbortError')), 10);
+    return waitingResponse(request.signal);
+  };
+  await assert.rejects(executeLlmCall([], () => {}, controller.signal, options), error => error.name === 'AbortError');
+  globalThis.fetch = async (_url, request) => waitingResponse(request.signal);
+  // AbortSignal.timeout is unref'ed; keep a test-owned timer alive during the wait.
+  const keepAlive = setTimeout(() => {}, 1000);
+  try { await assert.rejects(executeLlmCall([], () => {}, undefined, { ...options, timeoutMs: 30 }), error => error.name === 'TimeoutError'); }
+  finally { clearTimeout(keepAlive); }
+});
+
+test('model discovery uses SDK auth and the explicit setup endpoint; changes are not cached', async () => {
+  const seen = [];
+  globalThis.fetch = async (url, request) => {
+    seen.push([String(url), new Headers(request.headers).get('authorization')]);
+    return Response.json({ data: [{ id: 'z' }, { id: 'a' }, { id: 'a' }] });
+  };
+  assert.deepEqual(await fetchAvailableModels(undefined, 'https://setup.invalid/v1', 'setup-key'), ['a', 'z']);
+  process.env.API_URL = 'https://changed.invalid/v1'; process.env.API_KEY = 'changed-key';
+  await fetchAvailableModels();
+  assert.deepEqual(seen, [['https://setup.invalid/v1/models', 'Bearer setup-key'], ['https://changed.invalid/v1/models', 'Bearer changed-key']]);
+  globalThis.fetch = async () => Response.json({ error: { message: 'Not supported' } }, { status: 404 });
+  await assert.rejects(fetchAvailableModels(), /\/model <model-id>/);
+});

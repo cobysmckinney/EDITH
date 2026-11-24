@@ -1,0 +1,52 @@
+// Automatic debug packs. Whenever something breaks (a failed request, a
+// crashed tool, an uncaught exception), EDITH quietly saves a debug pack in
+// ~/.edith/debug for later, instead of asking the user to produce one.
+import { buildDebugPack, saveDebugPack } from "./debug.js";
+import { recordDiagnostic } from "./diagnostics.js";
+import { eventLogEnabled } from "./event-log.js";
+
+const THROTTLE_MS = 60_000;
+const MAX_PER_PROCESS = 25;
+const lastSaved = new Map();
+let saved = 0;
+let listener = () => {};
+
+// The UI hears about saved packs through one optional, quiet callback.
+export function onIncidentSaved(callback) {
+  listener = typeof callback === "function" ? callback : () => {};
+}
+
+// Kinds are short identifiers ("request_failed", "tool_exception", ...).
+// Returns the saved path, or null when throttled, disabled or failed.
+// Never throws: reporting a failure must not cause another one.
+export function reportIncident(kind, { error, phase } = {}) {
+  const safeKind = /^[a-z0-9_]{1,40}$/.test(kind) ? kind : "other";
+  recordDiagnostic("incident", { kind: safeKind, phase, error });
+  if (!eventLogEnabled() || saved >= MAX_PER_PROCESS) return null;
+  const now = Date.now();
+  if (now - (lastSaved.get(safeKind) ?? 0) < THROTTLE_MS) return null;
+  lastSaved.set(safeKind, now);
+  try {
+    const path = saveDebugPack(buildDebugPack({ incident: { kind: safeKind, phase, error } }));
+    saved++;
+    try { listener(path, safeKind); } catch {}
+    return path;
+  } catch (failure) {
+    recordDiagnostic("incident_save_failed", { kind: safeKind, error: failure });
+    return null;
+  }
+}
+
+// Watches for crashes without changing how the process handles them: the
+// monitor event runs before Node's default crash behavior.
+let installed = false;
+export function installCrashReporting(target = process) {
+  if (installed) return;
+  installed = true;
+  target.on("uncaughtExceptionMonitor", (error, origin) => {
+    reportIncident(origin === "unhandledRejection" ? "unhandled_rejection" : "uncaught_exception", { error, phase: "process" });
+  });
+  target.on("warning", (warning) => {
+    if (warning?.name === "MaxListenersExceededWarning") recordDiagnostic("process_warning", { kind: "max_listeners", error: warning });
+  });
+}
