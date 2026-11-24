@@ -107,3 +107,30 @@ test('local runtime config starts without API credentials and switching back res
     Object.assign(process.env, env);
   }
 });
+
+test("balancing settings and catalogs persist, and views show the serving providers without keys", async () => {
+  const { currentRoutes } = await import("../src/load-balancer.js");
+  const env = { ...process.env };
+  try {
+    const second = providers.saveProvider({ name: "Two", apiUrl: "https://two.invalid/v1", apiKey: "two-key", toolMode: "bridge" });
+    providers.setProviderCatalog(second.id, ["acme/model-a", "m9"]);
+    providers.setBalancing(true);
+    providers.saveProvider({ id: second.id, name: "Two renamed", apiUrl: "https://two.invalid/v1", apiKey: "", toolMode: "bridge" });
+    const state = providers.readProviders();
+    assert.equal(state.balance.enabled, true, "later writes keep the balancing setting");
+    assert.deepEqual(providers.findProvider(second.id).catalog, ["acme/model-a", "m9"], "an unchanged endpoint keeps its catalog");
+    Object.assign(process.env, { MODEL: "model-a", TOOL_MODE: "bridge", MODEL_RUNTIME: "api" });
+    const view = providers.providersView(state, "model-a");
+    assert.deepEqual(view.balance.providers.map((entry) => [entry.id, entry.model]), [["default", "model-a"], [second.id, "acme/model-a"]]);
+    assert.equal(view.providers.find((entry) => entry.id === second.id).catalogSize, 2);
+    assert.doesNotMatch(JSON.stringify(view), /first-key|two-key|"catalog"/);
+    assert.equal(currentRoutes(process.env).length, 2);
+    providers.saveProvider({ id: second.id, name: "Two", apiUrl: "https://moved.invalid/v1", apiKey: "", toolMode: "bridge" });
+    assert.deepEqual(providers.findProvider(second.id).catalog, [], "a new endpoint drops the old catalog");
+    providers.setBalancing(false);
+    assert.equal(currentRoutes(process.env).length, 0);
+  } finally {
+    for (const key of Object.keys(process.env)) if (!(key in env)) delete process.env[key];
+    Object.assign(process.env, env);
+  }
+});

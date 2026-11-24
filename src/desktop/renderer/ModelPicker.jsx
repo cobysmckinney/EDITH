@@ -44,6 +44,7 @@ export function ModelPicker({ view, busy, onUse, onManage, onError }) {
   const search = useRef(null);
   const active = view?.providers.find(provider => provider.id === view.active);
   const current = useMemo(() => ({ provider: view?.active, model: view?.model }), [view]);
+  const balanced = view?.balance?.providers ?? [];
 
   useEffect(() => {
     if (!open) return undefined;
@@ -75,13 +76,16 @@ export function ModelPicker({ view, busy, onUse, onManage, onError }) {
     <button type="button" className="model-trigger" aria-haspopup="dialog" aria-expanded={open} disabled={busy}
       title={busy ? 'Finish or stop the current task to switch models' : 'Choose the model for the next message'} onClick={() => setOpen(value => !value)}>
       <span className="model-name">{view.model || 'Choose a model'}</span>
-      {active && view.providers.length > 1 && <span className="model-provider">{active.name}</span>}
+      {balanced.length > 1
+        ? <span className="model-balanced" title={`Balanced across ${balanced.map(entry => entry.name).join(', ')}`}>{balanced.length} providers</span>
+        : active && view.providers.length > 1 && <span className="model-provider">{active.name}</span>}
       <Icon name="chevron" size={14} />
     </button>
     {open && <div className="model-menu" role="dialog" aria-label="Choose a model">
       <label className="model-search"><Icon name="search" size={14} />
         <input ref={search} type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Find a model, or type its ID" aria-label="Find a model" />
       </label>
+      {view.balance?.enabled && <p className="model-balance-note">Load balancing is on: the model you choose is shared across every provider that lists it.</p>}
       <div className="model-groups">
         {view.providers.map(provider => <ProviderModels key={provider.id} provider={provider} current={current} loaded={loaded[provider.id]}
           query={query} onChoose={choose} onLoad={load} />)}

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Icon } from './Icons.jsx';
-import { Field, ConfirmButton, MODE_LABEL } from './ui.jsx';
+import { Field, ConfirmButton, Toggle, MODE_LABEL } from './ui.jsx';
 
 const api = window.edith;
 const BLANK = { kind: 'api', name: '', apiUrl: '', apiKey: '', toolMode: 'native', model: '' };
@@ -69,6 +69,43 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave }) {
   </form>;
 }
 
+function balanceSummary(view) {
+  const serving = view.balance?.providers ?? [];
+  if (!view.model) return 'Choose a model to see which providers serve it.';
+  if (serving.length > 1) return `${view.model} is balanced across ${serving.map(entry => entry.name).join(', ')}.`;
+  return `Only one provider is known to serve ${view.model}. Refresh model lists, or add the model to another provider.`;
+}
+
+// Load balancing: the chosen model is spread across every saved API provider
+// that lists it, moving to another provider when one fails or is rate limited.
+function BalancingSettings({ view, onChanged, onError }) {
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
+  const apiProviders = view.providers.filter(provider => (provider.kind ?? 'api') === 'api');
+  const run = async action => {
+    setBusy(true); setNotice('');
+    try {
+      const { view: next, failed } = await action();
+      onChanged(next);
+      if (failed.length) setNotice(`Could not list models from ${failed.join(', ')}.`);
+    } catch (problem) { onError(problem); }
+    finally { setBusy(false); }
+  };
+  if (apiProviders.length < 2) return null;
+  return <div className="balance-settings">
+    <Toggle id="provider-balance" label="Load balance across providers" checked={view.balance?.enabled === true}
+      description="Each new request goes to the next provider that serves the chosen model; a failing or rate-limited provider is skipped. Providers must use the same tool mode."
+      onChange={enabled => run(() => api.setBalancing(enabled))} />
+    {view.balance?.enabled && <div className="balance-status">
+      <p>{balanceSummary(view)}</p>
+      <button type="button" className="text-button small-button" disabled={busy} onClick={() => run(() => api.refreshProviderCatalogs())}>
+        {busy ? 'Refreshing…' : 'Refresh model lists'}
+      </button>
+    </div>}
+    {notice && <p className="form-error" role="alert">{notice}</p>}
+  </div>;
+}
+
 // Model providers: API endpoints and local vendor sign-ins. The chat picker switches between them.
 export function ProvidersSettings({ view, onChanged, onUse, onError }) {
   const [editing, setEditing] = useState(null);
@@ -91,10 +128,11 @@ export function ProvidersSettings({ view, onChanged, onUse, onError }) {
           <div className="row-main">
             <div className="row-title"><span>{provider.name}</span>
               {provider.id === view.active && <span className="tag tag-sage">In use</span>}
+              {provider.id !== view.active && view.balance?.providers.some(entry => entry.id === provider.id) && <span className="tag tag-brass">Balancing</span>}
               <span className="tag">{MODE_LABEL[provider.toolMode]}</span>
               {(!provider.kind || provider.kind === 'api') && !provider.keyConfigured && <span className="tag tag-rose">No key</span>}
             </div>
-            <div className="row-sub">{provider.kind === 'codex' ? 'Local Codex sign-in' : provider.kind === 'claude' ? 'Local Claude Code sign-in' : provider.apiUrl}{provider.id === view.active && view.model ? `, ${view.model}` : ''}</div>
+            <div className="row-sub">{provider.kind === 'codex' ? 'Local Codex sign-in' : provider.kind === 'claude' ? 'Local Claude Code sign-in' : provider.apiUrl}{provider.id === view.active && view.model ? `, ${view.model}` : ''}{view.balance?.enabled && provider.catalogSize ? `, ${provider.catalogSize} models listed` : ''}</div>
           </div>
           <div className="provider-actions">
             {provider.id !== view.active && <button type="button" className="outline-button small-button" onClick={() => useFirstModel(provider)}>Use</button>}
@@ -106,5 +144,6 @@ export function ProvidersSettings({ view, onChanged, onUse, onError }) {
     {editing === 'new'
       ? <ProviderEditor onSaved={saved} onCancel={view.providers.length ? () => setEditing(null) : null} useAfterSave={!view.providers.length} />
       : <button type="button" className="outline-button small-button add-provider" onClick={() => setEditing('new')}><Icon name="plus" size={14} /> Add a provider</button>}
+    <BalancingSettings view={view} onChanged={onChanged} onError={onError} />
   </section>;
 }

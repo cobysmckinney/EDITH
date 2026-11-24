@@ -153,7 +153,7 @@ export async function runDelegateTask(args, { signal, maxRounds = MAX_ROUNDS } =
   const history = [{ role: "user", content: `${helperInstructions(mode, definitions, rounds)}\n\n${taskMessage(args)}` }];
   const stats = { rounds: 0, tool_calls: 0 };
   const started = Date.now();
-  const options = { mode, tools: providerTools, tuning: tunables, timeoutMs: tunables.requestTimeoutMs, retries: tunables.requestRetries,
+  const options = { mode, tools: providerTools, tuning: tunables, timeoutMs: tunables.requestTimeoutMs, retries: tunables.requestRetries, affinity: history,
     ...(dependencies.runtimeSession ? { runtimeSession: dependencies.runtimeSession } : {}) };
   let protocolRetries = 0;
   let remainingCalls = MAX_CALLS;

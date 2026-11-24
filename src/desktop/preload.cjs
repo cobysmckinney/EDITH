@@ -170,6 +170,8 @@ contextBridge.exposeInMainWorld('edith', Object.freeze({
   saveProvider: fields => invoke('provider-save', fields),
   deleteProvider: id => invoke('provider-delete', id),
   providerModels: id => invoke('provider-models', id),
+  setBalancing: enabled => invoke('provider-balance', enabled),
+  refreshProviderCatalogs: () => invoke('provider-refresh-catalogs'),
   useModel: (providerId, model) => invoke('use-model', providerId, model),
   // Events of the shown chat plus events that belong to no chat.
   onEvent: callback => subscribe(shownListeners, callback),

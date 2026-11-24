@@ -13,6 +13,9 @@ import { runtimeKind } from "./model-runtimes/common.js";
 
 const MAX_PROVIDERS = 20;
 const MAX_RECENT_MODELS = 12;
+// Model lists fetched from each provider, used to find every provider that
+// serves the selected model when load balancing is on.
+const MAX_CATALOG_MODELS = 500;
 const PROVIDER_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
 
 function hostName(apiUrl) {
@@ -32,18 +35,25 @@ function cleanModels(models) {
   return [...new Set(valid)].slice(0, MAX_RECENT_MODELS);
 }
 
+function cleanCatalog(models) {
+  if (!Array.isArray(models)) return [];
+  const valid = models.filter((model) => typeof model === "string" && model.length > 0 && model.length <= 200 && !/[\s\x00-\x1f\x7f]/.test(model));
+  return [...new Set(valid)].slice(0, MAX_CATALOG_MODELS);
+}
+
 function validProvider(entry) {
   if (!entry || typeof entry !== "object" || typeof entry.id !== "string" || !PROVIDER_ID.test(entry.id)) return null;
   try {
     const kind = runtimeKind(entry.kind ?? 'api');
     if (kind !== 'api') return { id: entry.id, kind, name: cleanName(entry.name || (kind === 'codex' ? 'Codex' : 'Claude Code'), ''),
-      apiUrl: '', apiKey: '', toolMode: 'bridge', models: cleanModels(entry.models) };
+      apiUrl: '', apiKey: '', toolMode: 'bridge', models: cleanModels(entry.models), catalog: [] };
     const apiUrl = normalizeConfigValue("API_URL", String(entry.apiUrl ?? ""));
     if (!apiUrl) return null;
     return {
       id: entry.id, kind, name: cleanName(entry.name, apiUrl), apiUrl,
       apiKey: typeof entry.apiKey === "string" ? entry.apiKey : "",
       toolMode: normalizeToolMode(entry.toolMode ?? "bridge"), models: cleanModels(entry.models),
+      catalog: cleanCatalog(entry.catalog),
     };
   } catch { return null; }
 }
@@ -62,27 +72,64 @@ export function readProviders(path = PROVIDERS_PATH, config = readSavedConfig())
     if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
   }
   const providers = Array.isArray(stored?.providers) ? stored.providers.map(validProvider).filter(Boolean).slice(0, MAX_PROVIDERS) : [];
+  const balance = { enabled: stored?.balance?.enabled === true };
   if (!providers.length) {
     const fallback = providerFromConfig(config);
-    return { providers: fallback ? [fallback] : [], active: fallback?.id ?? "" };
+    return { providers: fallback ? [fallback] : [], active: fallback?.id ?? "", balance };
   }
   const active = providers.some((provider) => provider.id === stored.active) ? stored.active : providers[0].id;
-  return { providers, active };
+  return { providers, active, balance };
 }
 
 function writeProviders(state, path = PROVIDERS_PATH) {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const temporary = `${path}.${randomUUID()}.tmp`;
-  writeFileSync(temporary, `${JSON.stringify({ version: 1, ...state }, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+  const saved = { version: 1, providers: state.providers, active: state.active, balance: { enabled: state.balance?.enabled === true } };
+  writeFileSync(temporary, `${JSON.stringify(saved, null, 2)}\n`, { mode: 0o600, flag: "wx" });
   renameSync(temporary, path);
   return state;
 }
 
-// What a UI may see: everything except the keys.
+// The name a model goes by without its vendor prefix, so "openai/gpt-5" on a
+// gateway and "gpt-5" on the vendor's own endpoint count as the same model.
+export function modelKey(model) {
+  return String(model ?? "").trim().toLowerCase().split("/").pop();
+}
+
+// This provider's own ID for the model, or null when it does not list it.
+export function matchModel(provider, model) {
+  const offered = [...provider.models, ...(provider.catalog ?? [])];
+  if (offered.includes(model)) return model;
+  const key = modelKey(model);
+  return key ? offered.find((id) => modelKey(id) === key) ?? null : null;
+}
+
+// Every saved API provider that can serve the selected model, the active one
+// first. Other providers qualify only with the active tool mode, since the
+// conversation is formatted for that mode. Empty unless balancing is on and
+// at least two providers qualify. Routes carry keys: main process only.
+export function balanceRoutes(state, { model, toolMode, kind = "api" } = {}) {
+  if (!state.balance?.enabled || (kind || "api") !== "api" || !model) return [];
+  const active = state.providers.find((provider) => provider.id === state.active);
+  if (!active || (active.kind ?? "api") !== "api") return [];
+  const routes = [];
+  for (const provider of [active, ...state.providers.filter((entry) => entry !== active)]) {
+    if ((provider.kind ?? "api") !== "api" || !provider.apiKey) continue;
+    if (provider !== active && provider.toolMode !== toolMode) continue;
+    const id = provider === active ? model : matchModel(provider, model);
+    if (id) routes.push({ id: provider.id, name: provider.name, apiUrl: provider.apiUrl, apiKey: provider.apiKey, model: id });
+  }
+  return routes.length > 1 ? routes : [];
+}
+
+// What a UI may see: everything except the keys and full model catalogs.
 export function providersView(state = readProviders(), currentModel = process.env.MODEL || "") {
+  const routes = balanceRoutes(state, { model: currentModel, toolMode: normalizeToolMode(process.env.TOOL_MODE || "bridge"),
+    kind: process.env.MODEL_RUNTIME || "api" });
   return {
     active: state.active, model: currentModel,
-    providers: state.providers.map(({ apiKey, ...provider }) => ({ ...provider, keyConfigured: Boolean(apiKey) })),
+    balance: { enabled: state.balance?.enabled === true, providers: routes.map(({ id, name, model }) => ({ id, name, model })) },
+    providers: state.providers.map(({ apiKey, catalog, ...provider }) => ({ ...provider, keyConfigured: Boolean(apiKey), catalogSize: catalog?.length ?? 0 })),
   };
 }
 
@@ -112,9 +159,11 @@ export function saveProvider(fields, path = PROVIDERS_PATH) {
     name: cleanName(fields.name || (kind === 'codex' ? 'Codex' : kind === 'claude' ? 'Claude Code' : ''), apiUrl), apiUrl, apiKey,
     toolMode: kind === 'api' ? normalizeToolMode(fields.toolMode ?? existing?.toolMode ?? 'bridge') : 'bridge',
     models: cleanModels([...(fields.model ? [fields.model] : []), ...(existing?.kind === kind ? existing.models : [])]),
+    // A catalog belongs to one endpoint; a changed endpoint lists models again.
+    catalog: existing?.kind === kind && existing.apiUrl === apiUrl ? existing.catalog : [],
   };
   const providers = existing ? state.providers.map((entry) => entry.id === provider.id ? provider : entry) : [...state.providers, provider];
-  writeProviders({ providers, active: state.active || provider.id }, path);
+  writeProviders({ ...state, providers, active: state.active || provider.id }, path);
   return provider;
 }
 
@@ -122,7 +171,7 @@ export function deleteProvider(id, path = PROVIDERS_PATH) {
   const state = readProviders(path);
   if (id === state.active) throw new Error("Switch to another provider before deleting this one.");
   findProvider(id, state);
-  return writeProviders({ providers: state.providers.filter((entry) => entry.id !== id), active: state.active }, path);
+  return writeProviders({ ...state, providers: state.providers.filter((entry) => entry.id !== id) }, path);
 }
 
 // Marks a provider active and moves the model to the front of its recent
@@ -133,7 +182,7 @@ export function activateProvider(id, model, path = PROVIDERS_PATH) {
   const chosen = normalizeConfigValue("MODEL", String(model ?? "").trim());
   if (!chosen) throw new Error("Choose a model.");
   const updated = { ...provider, models: cleanModels([chosen, ...provider.models]) };
-  writeProviders({ providers: state.providers.map((entry) => entry.id === id ? updated : entry), active: id }, path);
+  writeProviders({ ...state, providers: state.providers.map((entry) => entry.id === id ? updated : entry), active: id }, path);
   return { ...updated, model: chosen };
 }
 
@@ -146,5 +195,21 @@ export function updateActiveProvider(changes, path = PROVIDERS_PATH) {
   const updated = { ...provider,
     ...(changes.toolMode ? { toolMode: normalizeToolMode(changes.toolMode) } : {}),
     ...(changes.model ? { models: cleanModels([changes.model, ...provider.models]) } : {}) };
-  writeProviders({ providers: state.providers.map((entry) => entry.id === updated.id ? updated : entry), active: state.active }, path);
+  writeProviders({ ...state, providers: state.providers.map((entry) => entry.id === updated.id ? updated : entry) }, path);
+}
+
+// Remembers the models a provider listed, for matching when balancing.
+export function setProviderCatalog(id, models, path = PROVIDERS_PATH) {
+  const state = readProviders(path);
+  const provider = findProvider(id, state);
+  if ((provider.kind ?? "api") !== "api") return provider;
+  const updated = { ...provider, catalog: cleanCatalog(models) };
+  writeProviders({ ...state, providers: state.providers.map((entry) => entry.id === id ? updated : entry) }, path);
+  return updated;
+}
+
+export function setBalancing(enabled, path = PROVIDERS_PATH) {
+  const state = readProviders(path);
+  if (!state.providers.length) throw new Error("Add a provider first.");
+  return writeProviders({ ...state, balance: { enabled: enabled === true } }, path);
 }

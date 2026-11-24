@@ -8,7 +8,8 @@ import { DEFAULT_MAX_TOOL_ROUNDS } from "../constants.js";
 import { TOOL_DEFINITIONS } from "../tool-definitions.js";
 import { TOOL_REGISTRY } from "../tools.js";
 import { awaitWithSignal } from "../tool-results.js";
-import { fetchAvailableModels, executeLlmCall } from "../api.js";
+import { fetchAvailableModels } from "../api.js";
+import { balancedLlmCall } from "../load-balancer.js";
 import { createAgentToolHandlers } from "../agent-tools.js";
 import { createTelemetry } from "../telemetry.js";
 import { createUsageTracker, formatUsage } from "../usage.js";
@@ -78,7 +79,9 @@ function createServices(ctx, ui, dependencies) {
   return {
     ui,
     dependencies,
-    callApi: dependencies.executeLlmCall ?? executeLlmCall,
+    // Spreads requests across every saved provider of the model when
+    // balancing is on; otherwise the configured endpoint, as before.
+    callApi: dependencies.executeLlmCall ?? balancedLlmCall,
     getModels: dependencies.fetchAvailableModels ?? fetchAvailableModels,
     // Long-lived local runtime processes (Codex app-server), closed on quit.
     runtimeSessions: dependencies.runtimeSessions ?? createRuntimeSessions(),

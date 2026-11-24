@@ -56,6 +56,8 @@ export function installTurnLoop(ctx) {
       timeoutMs: tunables.requestTimeoutMs,
       retries: tunables.requestRetries,
       runtimeSession: runtimeSessions,
+      // A balanced request keeps its model rounds on one provider.
+      affinity: current,
       onUsage: (usage) => { if (active()) ui.activity(`Usage: ${JSON.stringify(usage)}`); },
       onRetry: ({ attempt, maxRetries, delay, reason }) => {
         if (active()) ui.activity(`Retry ${attempt}/${maxRetries} in ${delay}ms: ${reason}`);
@@ -370,6 +372,10 @@ export function installTurnLoop(ctx) {
       onReasoning: (delta) => {
         if (accept("Thinking")) thinking.write(delta);
       },
+    }).then((reply) => {
+      // Balanced requests name the provider that answered.
+      if (reply?.provider && isCurrent(current)) ui.activity(`Answered by ${reply.provider}`);
+      return reply;
     });
   }
 

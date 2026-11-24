@@ -292,6 +292,21 @@ function applyTuning(request, tuning = {}) {
   return request;
 }
 
+// With several providers, these failures belong to one provider (its key,
+// credit, permissions or model list), so the next provider may still answer.
+// A malformed request (400, 422) would fail everywhere and is not moved.
+export function isProviderSpecificStatus(status) {
+  return status === 401 || status === 402 || status === 403 || status === 404;
+}
+
+// The endpoints one request may use: the configured endpoint, or the
+// balanced routes in the order the balancer chose (options.routes/balancer).
+function requestTargets(options) {
+  const routes = Array.isArray(options.routes) ? options.routes : [];
+  if (routes.length > 1 && options.balancer) return options.balancer.order(routes, options.affinity);
+  return [{ apiUrl: process.env.API_URL, apiKey: process.env.API_KEY, model: process.env.MODEL }];
+}
+
 function isRetryableNetworkError(error) {
   return error instanceof OpenAI.APIConnectionError &&
     !(error instanceof OpenAI.APIConnectionTimeoutError);
@@ -335,7 +350,7 @@ function readJsonReply(data, onText, onReasoning, onUsage) {
 }
 
 export function buildCompletionRequest(messages, mode, options = {}) {
-  const request = { model: process.env.MODEL, messages, stream: true };
+  const request = { model: options.model ?? process.env.MODEL, messages, stream: true };
   if (options.tuning?.streamUsage) request.stream_options = { include_usage: true };
   if (mode === "native") {
     request.tools = providerToolDefinitions(options.tools ?? TOOL_DEFINITIONS);
@@ -378,14 +393,24 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
     onReasoning(text);
   };
 
-  const client = createClient(process.env.API_URL, process.env.API_KEY, timeoutMs);
+  // Balanced requests move to the next provider on a failure, within the same
+  // retry budget; only a provider already tried this request waits a backoff.
+  const targets = requestTargets(options);
+  const balanced = targets.length > 1;
+  const clients = new Map();
+  const clientFor = (target) => {
+    if (!clients.has(target)) clients.set(target, createClient(target.apiUrl, target.apiKey, timeoutMs));
+    return clients.get(target);
+  };
+  let targetIndex = 0;
   for (let attempt = 0; ; attempt++) {
+    const target = targets[targetIndex % targets.length];
     const deadline = streamDeadline(signal, timeoutMs);
     const combinedSignal = deadline.signal;
     let retryReason, retryAfterMs = null;
     try {
-      const { data: stream, response } = await client.chat.completions.create(
-        buildCompletionRequest(messages, mode, options),
+      const { data: stream, response } = await clientFor(target).chat.completions.create(
+        buildCompletionRequest(messages, mode, { ...options, model: target.model }),
         { signal: combinedSignal, headers: { Accept: "text/event-stream, application/json" } },
       ).withResponse();
       try {
@@ -400,7 +425,9 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
             : null;
         combinedSignal.throwIfAborted();
         if (!reply) throw new Error(`Expected an SSE or JSON response, received ${contentType}.`);
-        return reply;
+        if (!balanced) return reply;
+        options.balancer.succeeded(target, options.affinity);
+        return { ...reply, provider: target.name };
       } finally {
         stream.controller.abort();
         if (!response.bodyUsed) await response.body?.cancel();
@@ -408,13 +435,20 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
     } catch (error) {
       if (combinedSignal.aborted) throw combinedSignal.reason;
       const retryable = isRetryableStatus(error.status) || isRetryableNetworkError(error);
-      if (!retryable || emitted || attempt >= maxRetries) throw apiError(error, mode);
+      const movable = balanced && isProviderSpecificStatus(error.status) && targetIndex + 1 < targets.length;
+      if ((!retryable && !movable) || emitted || attempt >= maxRetries) throw apiError(error, mode);
       retryReason = error.status ? `HTTP ${error.status}` : "Connection error";
       retryAfterMs = parseRetryAfter(error.headers?.get("retry-after"));
+      if (balanced) {
+        options.balancer.failed(target, retryAfterMs);
+        targetIndex++;
+        retryReason += ` from ${target.name}; trying ${targets[targetIndex % targets.length].name}`;
+      }
     } finally {
       deadline.dispose();
     }
-    const delay = retryDelay(attempt, retryAfterMs);
+    // A provider not yet tried this request is asked at once.
+    const delay = balanced && targetIndex < targets.length ? 0 : retryDelay(attempt, retryAfterMs);
     onRetry({ attempt: attempt + 1, maxRetries, delay, reason: retryReason });
     await abortableDelay(delay, signal);
   }

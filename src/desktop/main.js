@@ -17,7 +17,7 @@ import { desktopSettingsSnapshot, desktopSettingsChanges } from './settings.js';
 import { sameFile } from '../paths.js';
 import { validateTaskCorrection } from './task-update.js';
 import { setCuaExcludedPids, resetCuaSession, shutdownCua } from '../computer/cua.js';
-import { providersView, saveProvider, deleteProvider, activateProvider, findProvider } from '../providers.js';
+import { providersView, saveProvider, deleteProvider, activateProvider, findProvider, readProviders, setProviderCatalog, setBalancing } from '../providers.js';
 import { createChatManager, createChatListStore } from './chats.js';
 import { installPowerAwareness } from '../desktop-power.js';
 import { disposeScriptCheck } from '../script-check.js';
@@ -305,11 +305,33 @@ function installSettingsHandlers() {
     return providersView();
   });
   handle('provider-delete', id => { checkProviderId(id); deleteProvider(id); return providersView(); });
+  const listProviderModels = async provider =>
+    (await fetchAvailableModels(null, provider.apiUrl, provider.apiKey, 15000, provider.kind ?? 'api')).filter(value => typeof value === 'string' && value.length <= 200).slice(0, 500);
+  // A listed catalog is kept so load balancing knows which providers serve a model.
   handle('provider-models', async id => {
     checkProviderId(id);
-    const provider = findProvider(id);
-    return (await fetchAvailableModels(null, provider.apiUrl, provider.apiKey, 15000, provider.kind ?? 'api')).filter(value => typeof value === 'string' && value.length <= 200).slice(0, 500);
+    const models = await listProviderModels(findProvider(id));
+    setProviderCatalog(id, models);
+    return models;
   });
+  // Load balancing: one model across every saved API provider that lists it.
+  // Turning it on refreshes each provider's model list.
+  handle('provider-balance', async enabled => {
+    if (typeof enabled !== 'boolean') throw new Error('Invalid setting.');
+    setBalancing(enabled);
+    return enabled ? refreshCatalogs() : { view: providersView(), failed: [] };
+  });
+  handle('provider-refresh-catalogs', () => refreshCatalogs());
+  async function refreshCatalogs() {
+    const listed = readProviders().providers.filter(provider => (provider.kind ?? 'api') === 'api' && provider.apiKey);
+    const results = await Promise.allSettled(listed.map(listProviderModels));
+    const failed = [];
+    results.forEach((result, index) => {
+      if (result.status === 'fulfilled') setProviderCatalog(listed[index].id, result.value);
+      else failed.push(listed[index].name);
+    });
+    return { view: providersView(), failed };
+  }
   // Switches provider and model together, from the chat picker or Settings.
   handle('use-model', (id, model) => {
     checkProviderId(id); checkModelId(model); assertIdle({ requireReady: false });
