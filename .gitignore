@@ -24,3 +24,6 @@ coverage/
 # Stray agent scratch output in the repo root
 /.tmp_*
 /STIG*
+
+# Agent worktrees and local tool state
+.claude/
