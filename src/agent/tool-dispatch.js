@@ -186,6 +186,8 @@ export function installToolDispatch(ctx) {
     for (const tool of tools) history.push(toolResultMessage(tool,
       { error: "Not executed: request stopped before this operation ran.", not_executed: true }, mode));
     turn.failureStop = "";
+    // A direct call to a tool of an unloaded group loads the group.
+    const loadedGroups = ctx.autoActivateToolGroups?.(tools) ?? new Map();
     let sequenceFailure = "";
     // Results recorded since the last checkpoint. The next batch's
     // pre-dispatch checkpoint saves them; otherwise one save after the loop.
@@ -215,7 +217,7 @@ export function installToolDispatch(ctx) {
       for (const [i, { tool, index }] of batch.entries()) {
         const result = boundToolResult(results[i]);
         recordToolOutcome(turn, tool, result);
-        history[resultStart + index] = toolResultMessage(tool, withRepeatNote(turn, tool, result), mode);
+        history[resultStart + index] = toolResultMessage(tool, withGroupNote(withRepeatNote(turn, tool, result), loadedGroups.get(tool)), mode);
         if (isToolFailure(result) && !result.blocked_by_verification && !isReadOnlyTool(tool.name, ctx.combinedToolDefinitions, tool.args)) sequenceFailure ||= tool.name;
       }
       unsaved = true;
@@ -337,6 +339,12 @@ export function installToolDispatch(ctx) {
     if (turn.repeat?.key !== toolOperationKey(tool) || turn.repeat.sameResults < 2) return result;
     return { ...result, edith_note: "This exact call already returned this same result earlier in this request, and nothing has changed. " +
       "Use the earlier result instead of repeating the call; a third identical call stops the request." };
+  }
+
+  // Tells the model that its direct call loaded the tool's group.
+  function withGroupNote(result, groupId) {
+    if (!groupId || !result || typeof result !== "object" || Array.isArray(result)) return result;
+    return { ...result, tool_group_loaded: `${groupId} (its tools stay available in this conversation)` };
   }
 
   // Screenshots are sent with the next model request only, never stored.

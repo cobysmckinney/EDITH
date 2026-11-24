@@ -47,6 +47,12 @@ export default {
   name: "event-log",
   definitions,
   readOnly: ["event_log_query", "event_log_list"],
+  group: {
+    id: "eventlog",
+    title: "Event-log triage",
+    summary: "Load to investigate Windows event logs (errors, crashes, failed services or updates) with filtered, " +
+      "grouped queries and known fixes instead of raw Get-WinEvent.",
+  },
   handlers: {
     event_log_query: (args, { signal } = {}) => queryEventLog(args, { signal, writeOutput: writeOutputFile }),
     event_log_list: (args, { signal } = {}) => listEventLogs(args, { signal }),

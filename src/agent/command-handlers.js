@@ -10,6 +10,7 @@ import {
   SHELL_TOOL_NAME, SHELL_DESCRIPTION, DEFAULT_SHELL_TIMEOUT_MS, MAX_SHELL_TIMEOUT_MS, LOG_DIR, DEBUG_DIR,
 } from "../constants.js";
 import { TOOL_DEFINITIONS, providerToolDefinitions } from "../tool-definitions.js";
+import { toolGroupOf, toolGroupStatusLines } from "../toolsets.js";
 import { saveConfig, saveGuidance, readTunables } from "../config.js";
 import { fitRequestHistory, SUMMARY_PREFIX } from "../context.js";
 import { buildRequestMessages, prepareToolCalls, toolResultMessage } from "../protocol.js";
@@ -59,7 +60,8 @@ export function installCommandHandlers(ctx) {
       if (readTunables().tunables.recoveryEnabled) {
         (dependencies.saveRecovery ?? saveRecovery)({ messages: restored, model: process.env.MODEL || "", toolMode: saved.toolMode,
           conversationId: saved.conversationId, plan: saved.plan, activeSkills: saved.activeSkills,
-          taskEvidence: saved.taskEvidence, taskUpdate: saved.taskUpdate, taskWorkspace: saved.taskWorkspace, taskBatch: saved.taskBatch }, nextRecoveryId, recoveryOwner);
+          taskEvidence: saved.taskEvidence, taskUpdate: saved.taskUpdate, taskWorkspace: saved.taskWorkspace, taskBatch: saved.taskBatch,
+          toolGroups: saved.toolGroups }, nextRecoveryId, recoveryOwner);
       }
       await ctx.computerSession.reset();
       ctx.releaseCheckpoint();
@@ -260,12 +262,14 @@ export function installCommandHandlers(ctx) {
   }
 
   function toolsStatusText() {
-    const builtInNames = TOOL_DEFINITIONS.map((tool) => tool.function.name).join(", ");
+    const builtInNames = TOOL_DEFINITIONS.filter((tool) => !toolGroupOf(tool.function.name)).map((tool) => tool.function.name).join(", ");
+    const groups = toolGroupStatusLines(ctx.activeToolGroups).map((line) => `  ${line}`).join("\n");
     const customActive = ctx.userTools.filter((t) => !t.error).map((t) => t.name);
     const customErrors = ctx.userTools.filter((t) => t.error).map((t) => `${t.filename} (${t.error})`);
     return (
       `Mode: ${ctx.toolMode}\n` +
       `Built-in tools: ${builtInNames}\n` +
+      (groups ? `Tool groups (sent once loaded with load_tools or by calling one of their tools; reset by /new):\n${groups}\n` : "") +
       `Shell (${SHELL_TOOL_NAME}): ${SHELL_DESCRIPTION}. ` +
       `Timeout ${DEFAULT_SHELL_TIMEOUT_MS / 1000}s default, ${MAX_SHELL_TIMEOUT_MS / 1000}s max; ` +
       `long output keeps the first ${SHELL_HEAD_CHARS.toLocaleString("en-US")} and last ` +

@@ -6,7 +6,7 @@ import { buildSkillsPromptContext } from "./extensions.js";
 import { skillsForConversation, skillIndex } from "./built-in-skills.js";
 import { isRealUserMessage, SUMMARY_PREFIX, HOST_RESULT_PREFIX } from "./context.js";
 import { boundToolResult } from "./tool-results.js";
-import { FEATURE_GUIDANCE } from "./features/index.js";
+import { visibleToolDefinitions, toolGroupCatalog, toolGuidanceLines } from "./toolsets.js";
 import { isHostRequestStart, unwrapInlineCode, FENCE_LINE } from "./host-requests.js";
 
 // Repeated at the end of every bridge request, where recent text weighs most.
@@ -53,9 +53,14 @@ export function buildRuntimeContext(
   skills = [],
   toolDefinitions = TOOL_DEFINITIONS,
   extraCategories = {},
+  activeToolGroups = [],
 ) {
   const confirmation = extraCategories["Tool approval"] === "required";
-  const toolsCatalog = toolDefinitions && toolDefinitions.length ? toolDefinitions : TOOL_DEFINITIONS;
+  // Tools of on-demand groups that are not loaded are listed in the TOOL
+  // GROUPS catalog instead (src/toolsets.js).
+  const allTools = toolDefinitions && toolDefinitions.length ? toolDefinitions : TOOL_DEFINITIONS;
+  const toolsCatalog = visibleToolDefinitions(allTools, activeToolGroups);
+  const groupCatalog = toolGroupCatalog(allTools, activeToolGroups);
   const protocol = mode === "native"
     ? "This request declares host functions in the API tools field. If the provider " +
       "forwards those declarations, use tool_calls when local inspection or editing is " +
@@ -104,8 +109,9 @@ export function buildRuntimeContext(
     "own context; several run in parallel.\n" +
     "- Scheduling: schedule_task runs a task later or repeatedly; confirm the schedule with " +
     "the user first.\n" +
-    FEATURE_GUIDANCE.map((line) => `- ${line}\n`).join("") +
+    toolGuidanceLines(activeToolGroups).map((line) => `- ${line}\n`).join("") +
     "- Time: EDITH TURN CONTEXT gives the current local time; use it for dates and deadlines.\n\n" +
+    (groupCatalog ? `${groupCatalog}\n\n` : "") +
     "OUTPUT RENDERING\n" +
     "EDITH renders basic Markdown in its desktop and terminal interfaces:\n" +
     "- Prefer short paragraphs and lists. No Markdown tables, wide layouts, or emoji.\n" +
@@ -333,7 +339,7 @@ export function buildRequestMessages(
     message.role === "assistant" && typeof message.content === "string" && /\bedith:\s*computer\(/i.test(message.content));
   const routed = skillsForConversation(skills, requests, { computerUsed, activeNames: turnState.activeSkills ?? [] });
   const workflows = routed.filter((skill) => skill.selected);
-  const context = buildRuntimeContext(mode, guidance, enabled, skillIndex(skills), toolDefinitions, extraCategories);
+  const context = buildRuntimeContext(mode, guidance, enabled, skillIndex(skills), toolDefinitions, extraCategories, turnState.toolGroups ?? []);
   const turnContext = buildTurnContext({
     now: turnState.now, currentMessage: history[currentUserIndex] ?? null, plan: turnState.plan ?? [],
     workflows, notes: [...(turnState.notes ?? []), ...(mode === "bridge" ? [BRIDGE_REMINDER] : [])],

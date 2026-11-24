@@ -40,6 +40,8 @@ function initialState() {
     userTools: [],
     combinedToolDefinitions: [...TOOL_DEFINITIONS],
     combinedToolRegistry: { ...TOOL_REGISTRY },
+    // Loaded on-demand tool groups for this conversation (src/agent/tool-groups.js).
+    activeToolGroups: new Set(),
     // Conversation state outside the message history: the visible plan and
     // the task's workspace (plan and loaded workflows).
     plan: [],

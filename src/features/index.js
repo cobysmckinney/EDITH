@@ -13,6 +13,16 @@
 //                findings make the call ask (shown as risks), details are shown
 //                in the approval text, blocked refuses the call unrun.
 //   guidance:    one line for the model's WORKFLOW FOCUS list, optional
+//   group:       { id, title, summary }, optional. Puts the feature's tools in an
+//                on-demand tool group (src/toolsets.js): requests leave them
+//                out and list one catalog line (title, summary, tool names)
+//                until the model calls load_tools or one of the tools; the
+//                guidance line is sent only while the group is loaded.
+//                id: lowercase letters, digits and -, e.g. "health".
+//                summary: one line saying when to load the group.
+//                Several features may share an id; one of them gives the
+//                title and summary. Without a group the tools are core
+//                (always sent): to make a new feature on-demand, add a group.
 //   createState({ agentId }):  per-chat (per-agent) state, optional
 //   disposeState(state):       cleanup when that agent quits, optional (may be async)
 //   resetState(state):         cleanup on /new (conversation reset), optional (may be async)
@@ -37,7 +47,34 @@ export function featureList() { return FEATURES; }
 
 export const FEATURE_TOOL_DEFINITIONS = FEATURES.flatMap((feature) => feature.definitions ?? []);
 export const FEATURE_READ_ONLY_TOOLS = FEATURES.flatMap((feature) => feature.readOnly ?? []);
-export const FEATURE_GUIDANCE = FEATURES.map((feature) => feature.guidance).filter(Boolean);
+// Guidance of features whose tools are always sent.
+export const FEATURE_CORE_GUIDANCE = FEATURES.filter((feature) => !feature.group).map((feature) => feature.guidance).filter(Boolean);
+
+const GROUP_ID = /^[a-z][a-z0-9-]{0,31}$/;
+const text = (value) => typeof value === "string" && value.trim() ? value.trim() : "";
+
+function addFeatureToGroup(groups, feature) {
+  const { id, title, summary } = feature.group;
+  if (typeof id !== "string" || !GROUP_ID.test(id)) throw new Error(`Feature ${feature.name} has an invalid tool group id.`);
+  const group = groups.get(id) ?? { id, title: "", summary: "", tools: [], guidance: [] };
+  group.title ||= text(title);
+  group.summary ||= text(summary);
+  group.tools.push(...(feature.definitions ?? []).map((definition) => definition.function.name));
+  if (feature.guidance) group.guidance.push(feature.guidance);
+  groups.set(id, group);
+}
+
+// On-demand tool groups declared by features: { id, title, summary, tools, guidance }.
+function collectFeatureGroups() {
+  const groups = new Map();
+  for (const feature of FEATURES) if (feature.group) addFeatureToGroup(groups, feature);
+  for (const group of groups.values()) {
+    if (!group.title || !group.summary) throw new Error(`Tool group ${group.id} needs a title and summary.`);
+  }
+  return [...groups.values()];
+}
+
+export const FEATURE_TOOL_GROUPS = collectFeatureGroups();
 
 export function createFeatureStates(agentId) {
   const states = {};

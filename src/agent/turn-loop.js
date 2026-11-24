@@ -3,7 +3,6 @@
 // reply's warnings. Tool calls in each reply go to tool-dispatch.js.
 import { randomUUID } from "node:crypto";
 import { CONFIG_PATH } from "../constants.js";
-import { providerToolDefinitions } from "../tool-definitions.js";
 import { readTunables } from "../config.js";
 import { compactHistory, measureRequest, renderTranscript, SUMMARY_INSTRUCTIONS, PROTOCOL_ERROR_PREFIX, CLIENT_NOTE_PREFIX } from "../context.js";
 import { buildRequestMessages, prepareToolCalls, looksLikeDetachedToolRefusal, BridgeProtocolError, toolResultMessage, mergeConsecutiveUserMessages, stripStoredReasoning } from "../protocol.js";
@@ -125,13 +124,13 @@ export function installTurnLoop(ctx) {
     }
   }
 
-  // Extensions, guidance and provider tool definitions do not change within a
-  // turn; they are read once per turn rather than once per model round.
+  // Extensions and guidance do not change within a turn; they are read once
+  // per turn rather than once per model round. Provider tool definitions can
+  // (load_tools), so buildTurnRequest takes them from ctx.requestTools().
   async function refreshTurnContext(turn) {
     await ctx.refreshExtensions(turn.current);
     checkCurrent(turn.current);
     ctx.refreshGuidance();
-    turn.providerTools = providerToolDefinitions(ctx.combinedToolDefinitions);
   }
 
   async function runRounds(turn) {
@@ -284,7 +283,8 @@ export function installTurnLoop(ctx) {
     categories.Memory = "Saved memories about the user (read one with memory_search):\n" + memoryIndexText();
     if (!turn.notes) turn.notes = featureTurnNotes(ctx.featureStates);
     Object.assign(categories, turn.notes);
-    const turnState = { now: new Date(), plan: ctx.plan, activeSkills: [...activeSkills], currentImages: turn.currentImages };
+    const turnState = { now: new Date(), plan: ctx.plan, activeSkills: [...activeSkills], currentImages: turn.currentImages,
+      toolGroups: ctx.getActiveToolGroups() };
     const buildMessages = (items) => {
       // Correction metadata is host-owned. A compacted summary may omit or
       // paraphrase it; reserve the exact text in the budget and reattach only
@@ -295,7 +295,8 @@ export function installTurnLoop(ctx) {
         ? [...items, { role: 'user', content: correction }] : items;
       return buildRequestMessages(protectedItems, mode, ctx.guidanceText, ctx.guidanceEnabled, ctx.userSkills, ctx.combinedToolDefinitions, categories, tunables.promptCaching, turnState);
     };
-    const { providerTools } = turn;
+    // Loaded tool groups can change between rounds, so this is per request.
+    const providerTools = ctx.requestTools().provider;
     const measuredTools = mode === "native" ? providerTools : null;
     let messages = buildMessages(history);
     let measured = measureRequest(messages, measuredTools);

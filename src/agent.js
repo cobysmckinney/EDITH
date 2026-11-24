@@ -3,6 +3,7 @@
 //   recovery.js         session snapshots and crash-recovery checkpoints
 //   batch-tools.js      batch_* tools and edit_file batch links
 //   settings.js         extensions, AGENTS.md guidance, model/tool-mode changes
+//   tool-groups.js      on-demand tool groups loaded in this conversation
 //   tool-dispatch.js    approval, dispatch and outcome recording for tool calls
 //   turn-loop.js        model rounds, request building, compaction, task updates
 //   command-handlers.js the longer slash-command handlers
@@ -20,6 +21,7 @@ import { createAgentContext } from "./agent/context.js";
 import { installRecovery } from "./agent/recovery.js";
 import { installBatchTools, pathHasSymlink } from "./agent/batch-tools.js";
 import { installSettings, normalizeMaxToolRounds } from "./agent/settings.js";
+import { installToolGroups } from "./agent/tool-groups.js";
 import { installToolDispatch, toolLocation, groupToolBatches, summarizeToolResult } from "./agent/tool-dispatch.js";
 import { installTurnLoop } from "./agent/turn-loop.js";
 import { installCommandHandlers } from "./agent/command-handlers.js";
@@ -64,6 +66,7 @@ export function createAgent(ui, dependencies = {}) {
   installRecovery(ctx);
   installBatchTools(ctx);
   installSettings(ctx);
+  installToolGroups(ctx);
   installToolDispatch(ctx);
   installLearningHook(ctx);
   installTurnLoop(ctx);
