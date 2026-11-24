@@ -563,3 +563,13 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
 @media (forced-colors: active) {
   .chat-item.selected, .prompt-card, .work-live { border: 1px solid CanvasText; }
 }
+
+/* Learning loop: chat notices and the Skills page (learned skills, history, suggestions). */
+.message-learned .learned-text { margin: 0 0 8px; padding-left: 33px; color: var(--muted); font-size: 13px; }
+.message-learned .row-actions { padding-left: 33px; }
+.skill-stats { font-size: 12px; }
+.skill-history { display: grid; gap: 6px; margin-top: 10px; }
+.skill-diff { max-height: 360px; overflow: auto; margin: 6px 0 0; padding: 10px; border-radius: var(--radius); background: var(--raised); font-family: var(--mono); font-size: 12px; line-height: 1.45; white-space: pre-wrap; word-break: break-word; }
+.learning-mode { margin-bottom: 12px; }
+.archived-skills { margin: 8px 0 16px; color: var(--muted); font-size: 13px; }
+.archived-skills summary { cursor: pointer; margin-bottom: 8px; }

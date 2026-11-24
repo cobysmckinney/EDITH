@@ -7,6 +7,7 @@ import { TOOL_DEFINITIONS } from "./tool-definitions.js";
 import { ensureExtensionDirs, normalizeGuidance } from "./config.js";
 import { readBuiltInSkills } from "./built-in-skills.js";
 import { parseSkillMetadata } from "./skill-metadata.js";
+import { parseLearnedSkill } from "./learning/skill-file.js";
 
 // Skills that ship with EDITH. Always active; no install step.
 export { readBuiltInSkills };
@@ -64,9 +65,13 @@ export function readUserSkills() {
           continue;
         }
         const content = readFileSync(fullPath, "utf8");
-        const parsed = parseSkillMetadata(content);
+        // Learned skills carry provenance and usage counts in front matter;
+        // only the procedure itself reaches the model.
+        const learned = parseLearnedSkill(content);
+        const parsed = parseSkillMetadata(learned.body);
         const skill = { name, filename: file.name, path: fullPath,
-          ...parsed, content: normalizeGuidance(parsed.content) };
+          ...parsed, content: normalizeGuidance(parsed.content),
+          ...(learned.meta ? { description: parsed.description || learned.meta.description, learned: learned.meta } : {}) };
         skillFileCache.set(fullPath, { mtime, skill });
         skills.push(skill);
       } catch {}

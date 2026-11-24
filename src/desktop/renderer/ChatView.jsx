@@ -1,4 +1,4 @@
-import React, { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { Composer } from './Composer.jsx';
 import { PromptCard } from './ApprovalCard.jsx';
@@ -54,13 +54,13 @@ function PlanPanel({ plan }) {
 // elsewhere (the sidebar, the composer) does not re-render it; inside, only
 // the active turn gets the changing phase.
 const NO_ENTRIES = [];
-const Conversation = memo(function Conversation({ groups, turns, currentTurn, phase, phaseSince, reasoning }) {
+const Conversation = memo(function Conversation({ groups, turns, currentTurn, phase, phaseSince, reasoning, onLearnedAction }) {
   // A run that has produced nothing yet still shows its live status.
   const waitingTurn = currentTurn && turns[currentTurn] && !turns[currentTurn].finishedAt &&
     !groups.some(group => group.turnId === currentTurn) ? turns[currentTurn] : null;
   return <div id="messages" aria-label="Messages">
     {groups.map(group => {
-      if (!group.turnId) return <Message key={group.entry.id} entry={group.entry} />;
+      if (!group.turnId) return <Message key={group.entry.id} entry={group.entry} onLearnedAction={onLearnedAction} />;
       const turn = turns[group.turnId] ?? { startedAt: group.entries[0].at, finishedAt: group.entries[0].at };
       const active = group.turnId === currentTurn && !turn.finishedAt;
       return <Turn key={`${group.turnId}-${group.entries[0].id}`} entries={group.entries} turn={turn}
@@ -112,6 +112,8 @@ export function ChatView({ chat, summary, providers, anyWorking, overview, setup
   const waiting = Boolean(chat.prompt);
   const title = chatTitle(summary);
   const activeTurn = chat.currentTurn && chat.turns[chat.currentTurn] && !chat.turns[chat.currentTurn].finishedAt;
+  // Stable per chat (ChatView is keyed by chat id), so the memoized conversation keeps its props.
+  const onLearnedAction = useCallback((entry, action) => actions.learnedAction?.(chat.id, entry, action), [chat.id]);
 
   // Restore this chat's scroll position (or follow its latest output).
   useLayoutEffect(() => {
@@ -160,7 +162,8 @@ export function ChatView({ chat, summary, providers, anyWorking, overview, setup
         </div>}
         {empty && !busy && !waiting && <Welcome overview={overview} onStart={text => setDraft({ text, nonce: Date.now() })}
           onNavigate={actions.navigate} onAttach={() => actions.attach(chat.id)} />}
-        <Conversation groups={chat.groups} turns={chat.turns} currentTurn={chat.currentTurn} phase={chat.phase} phaseSince={chat.phaseSince} reasoning={chat.reasoning} />
+        <Conversation groups={chat.groups} turns={chat.turns} currentTurn={chat.currentTurn} phase={chat.phase} phaseSince={chat.phaseSince} reasoning={chat.reasoning}
+          onLearnedAction={onLearnedAction} />
         {chat.prompt && <PromptCard prompt={chat.prompt} onAnswer={value => actions.answer(chat.id, chat.prompt.id, value)} />}
       </div>
     </div>

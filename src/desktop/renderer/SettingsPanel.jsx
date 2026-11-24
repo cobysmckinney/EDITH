@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { PageHeader, Toggle, Field, ConfirmButton, useLoader } from './ui.jsx';
 import { ProvidersSettings } from './ProvidersSettings.jsx';
+import { LEARNING_MODE_LABELS } from './learning-view.js';
 
 const api = window.edith;
 const SECRET_FIELDS = new Set(['searchKey']);
@@ -106,6 +107,11 @@ export function SettingsPanel({ initial, onSave, onEditGuidance, providers, onPr
               checked={values.recoveryEnabled} onChange={value => change('recoveryEnabled', value)} />
             <Toggle label="Use AGENTS.md" description="Include this workspace's instructions with every request."
               checked={values.agentsEnabled} onChange={value => change('agentsEnabled', value)} />
+            {values.learningMode && <Field label="Learn from my work" hint="After multi-step tasks EDITH reviews what it did and saves reusable skills. Review and undo them on the Skills page.">
+              <select value={values.learningMode} onChange={event => change('learningMode', event.target.value)}>
+                {Object.entries(LEARNING_MODE_LABELS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+              </select>
+            </Field>}
             <div><button type="button" className="outline-button small-button" onClick={onEditGuidance}><Icon name="pencil" size={14} /> Edit AGENTS.md</button></div>
           </Section>
 

@@ -7,6 +7,7 @@ import { collectDebugPack, saveDebugPack, setDebugStateProvider } from '../debug
 import { installCrashReporting, reportIncident, onIncidentSaved } from '../incidents.js';
 import { startScheduler } from '../scheduler.js';
 import * as data from './data.js';
+import * as learning from './learning-data.js';
 import { storeAttachmentFromPath, storeAttachmentFromBytes, MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES } from '../attachments.js';
 import { listSessions, loadSession, groupSessionsByConversation } from '../sessions.js';
 import { saveConfig, readSavedConfig, guidanceSharingEnabled } from '../config.js';
@@ -347,6 +348,15 @@ function installDataHandlers() {
   handle('schedule-create', fields => data.createJobFromDesktop(fields, process.cwd()));
   handle('schedule-action', (id, action) => data.jobActionFromDesktop(id, action));
   handle('skills', () => data.skillsView());
+  // Learning loop: suggestions, history, undo/restore, mode. See learning-data.js.
+  handle('learning', () => learning.learningView());
+  handle('learning-mode', mode => learning.setLearningMode(mode));
+  handle('learning-history', name => learning.historyView(name));
+  handle('learning-undo', (name, version = null) => learning.undoFromDesktop(name, version));
+  handle('learning-restore', (name, version) => learning.restoreVersionFromDesktop(name, version));
+  handle('learning-archive', name => learning.archiveFromDesktop(name));
+  handle('learning-unarchive', name => learning.unarchiveFromDesktop(name));
+  handle('learning-suggestion', (id, decision) => learning.suggestionFromDesktop(id, decision));
   handle('permissions', () => data.permissionsView());
   handle('permission-add', rule => data.addPermissionFromDesktop(rule));
   handle('permission-remove', index => data.removePermissionFromDesktop(index));

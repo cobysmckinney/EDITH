@@ -8,6 +8,7 @@ import { readBuiltInSkills, readUserSkills } from "../extensions.js";
 import { createTaskEvidence } from "../task-evidence.js";
 import { workflowCandidate, rerunWorkflowFixture } from "../workflow-candidate.js";
 import { MAX_ATTACHMENTS } from "../attachments.js";
+import { undoSkillChange } from "../learning/skill-store.js";
 import { COMMANDS, HELP_TEXT } from "./command-catalog.js";
 
 const MAX_TASK_TEXT_CHARS = 50000;
@@ -136,11 +137,36 @@ export function installCommands(ctx) {
     return submit(`Use the ${skill.name} skill for this task:\n${task.trim()}`);
   }
 
-  async function skillsCommand(argument) {
+  // The learning curator on demand: merge near-duplicate learned skills and
+  // retire unused ones (archived, never deleted). See src/learning/curator.js.
+  function curateSkillsCommand(raw) {
+    const learner = ctx.featureStates?.learning;
+    if (!learner?.curateNow) return display("Skills", "The learning loop is not available.");
+    if (ctx.refuseWhenBusy(raw, true)) return;
+    return ctx.startRequest({ kind: "curate", state: "Reviewing learned skills", run: async (current) => {
+      const result = await learner.curateNow({ ...ctx.learningEvent(), skills: ctx.userSkills, signal: current.controller.signal });
+      ctx.checkCurrent(current);
+      return display("Skills", result.text);
+    } });
+  }
+
+  function undoSkillCommand(name) {
+    if (!name) return display("Skills", "Usage: /skills undo <name>  Restores the previous version of a learned or updated skill.");
+    try {
+      const result = undoSkillChange(name);
+      return display("Skills", result.action === "removed"
+        ? `Removed the learned skill ${name}. Its text is kept in ~/.edith/skills/.history/${name}.`
+        : `Restored ${name} to version ${result.version}.`);
+    } catch (err) { return display("Skills", err.message); }
+  }
+
+  async function skillsCommand(argument, { raw = argument } = {}) {
     await ctx.refreshExtensions();
     const arg = (argument || "list").toLowerCase();
     if (arg === "path") return display("Skills Path", `Built-in skills ship with EDITH. User skills: ${SKILLS_DIR}`);
     if (arg.startsWith("run ")) return runSkillCommand(argument);
+    if (arg === "curate") return curateSkillsCommand(raw);
+    if (arg === "undo" || arg.startsWith("undo ")) return undoSkillCommand(argument.slice(4).trim());
     if (!ctx.userSkills.length) {
       return display("Skills", `No skills available.\n\nAdd .md or .txt files to ~/.edith/skills/ to define domain skills and workflows.`);
     }
@@ -150,7 +176,7 @@ export function installCommands(ctx) {
       if (matched) return ui.notice(`Skill: ${matched.name}`, matched.content);
       return display("Skills", `Skill not found: ${argument}. Available: ${ctx.userSkills.map(s => s.name).join(", ")}`);
     }
-    const listing = ctx.userSkills.map((s) => `  ${s.name}${s.builtIn ? "  [built-in]" : "  [personal]"}\n    ${s.description || "Your custom workflow."}`).join("\n\n");
+    const listing = ctx.userSkills.map((s) => `  ${s.name}${s.builtIn ? "  [built-in]" : s.learned ? `  [${s.learned.origin} v${s.learned.version}]` : "  [personal]"}\n    ${s.description || "Your custom workflow."}`).join("\n\n");
     return display("Workflows", `${listing}\n\n/skills show <name>             Read the workflow\n/skills run <name> <task>        Start a workflow\n\nPersonal skills: ${SKILLS_DIR}`);
   }
 

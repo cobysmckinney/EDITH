@@ -119,6 +119,19 @@ contextBridge.exposeInMainWorld('edith', Object.freeze({
   createScheduledTask: fields => invoke('schedule-create', fields),
   scheduleAction: (id, action) => invoke('schedule-action', id, action),
   skills: () => invoke('skills'),
+  // The learning loop (Skills page, chat notices). Names/ids are re-validated in main.
+  learning: Object.freeze({
+    view: () => invoke('learning'),
+    setMode: mode => (['auto', 'suggest', 'off'].includes(mode) ? invoke('learning-mode', mode) : Promise.reject(new Error('Invalid mode.'))),
+    history: name => (typeof name === 'string' ? invoke('learning-history', name) : Promise.reject(new Error('Invalid skill.'))),
+    undo: (name, version = null) => (typeof name === 'string' && (version === null || Number.isSafeInteger(version))
+      ? invoke('learning-undo', name, version) : Promise.reject(new Error('Invalid skill.'))),
+    restore: (name, version) => (typeof name === 'string' && Number.isSafeInteger(version) ? invoke('learning-restore', name, version) : Promise.reject(new Error('Invalid version.'))),
+    archive: name => (typeof name === 'string' ? invoke('learning-archive', name) : Promise.reject(new Error('Invalid skill.'))),
+    unarchive: name => (typeof name === 'string' ? invoke('learning-unarchive', name) : Promise.reject(new Error('Invalid skill.'))),
+    decide: (id, decision) => (typeof id === 'string' && ['approve', 'reject'].includes(decision)
+      ? invoke('learning-suggestion', id, decision) : Promise.reject(new Error('Invalid suggestion.'))),
+  }),
   permissions: () => invoke('permissions'),
   addPermission: rule => invoke('permission-add', rule),
   removePermission: index => invoke('permission-remove', index),

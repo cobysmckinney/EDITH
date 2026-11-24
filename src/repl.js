@@ -449,6 +449,12 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout } 
       return Promise.resolve(false);
     },
 
+    // One line from the background learning loop.
+    learned(notice = {}) {
+      const undo = notice.kind === "skill" && notice.status === "applied" && notice.name ? ` (undo: /skills undo ${notice.name})` : "";
+      out(color.dim(`  ${compactLine(terminalText(notice.text ?? ""), 200)}${undo}`));
+    },
+
     // Resolves true (once), "always" (and remember a rule) or false.
     async confirmTool(tool, { signal, allowAlways = false } = {}) {
       // readLine is the single gatekeeper: buffered input is honored even

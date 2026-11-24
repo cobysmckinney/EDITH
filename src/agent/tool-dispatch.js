@@ -268,6 +268,7 @@ export function installToolDispatch(ctx) {
       ui.activity(summary);
     }
     const failed = isToolFailure(result);
+    ctx.recordToolCall?.(turn, tool, result, failed, failed ? summarizeToolResult(result) : "");
     detectRepetition(turn, tool, result, failed);
     if (tool.name === "computer") queueObservationImage(turn, tool, result);
     if (ctx.queuedImages.length) {

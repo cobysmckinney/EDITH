@@ -9,7 +9,7 @@ import { HistoryPage } from './HistoryPage.jsx';
 import { ActivityDrawer } from './ActivityDrawer.jsx';
 import { WorkspacePrompt } from './Dialogs.jsx';
 import { useLoader } from './ui.jsx';
-import { createStore, receiveEvents, hydrate, selectChat, localError, setReasoning, chatsNeedingSnapshot } from './chat-store.js';
+import { createStore, receiveEvents, hydrate, selectChat, localError, setReasoning, chatsNeedingSnapshot, markLearnedUndone } from './chat-store.js';
 
 const api = window.edith;
 const SIDEBAR_KEY = 'edith.sidebarCollapsed';
@@ -25,6 +25,7 @@ function reducer(store, action) {
     case 'reasoning': return setReasoning(store, action.chatId, action.visible);
     case 'drawer': return { ...store, drawerOpen: action.open ?? !store.drawerOpen };
     case 'setup-done': return { ...store, setupRequired: false };
+    case 'learned-undone': return markLearnedUndone(store, action.chatId, action.entryId);
     default: return store;
   }
 }
@@ -221,6 +222,15 @@ export function App() {
     saveDraft: (chatId, value) => drafts.current.set(chatId, value),
     saveScroll: (chatId, value) => scrolls.current.set(chatId, value),
     consumeCompose: () => setComposeRequest(null),
+    // View or Undo on a "learned" notice in a chat.
+    learnedAction: async (chatId, entry, action) => {
+      if (action === 'view') { navigate('skills'); return; }
+      if (action !== 'undo' || !entry.learned?.undoable) return;
+      try {
+        await api.learning.undo(entry.learned.name, entry.learned.version);
+        dispatch({ type: 'learned-undone', chatId, entryId: entry.id });
+      } catch (error) { report(error); }
+    },
   }), []);
   const compose = text => { setComposeRequest({ text, nonce: Date.now() }); setPage('chat'); };
   const counts = useMemo(() => (overview ? { memories: overview.memories, jobs: overview.jobs, skills: overview.skills } : null), [overview]);

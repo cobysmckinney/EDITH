@@ -211,7 +211,7 @@ test("slash picker filters, navigates and inserts without submitting", async () 
     assert.match(t.text(), new RegExp(`Commands.*1\\/${COMMAND_DETAILS.length}`));
     assert.match(t.text(), /Browse all commands/);
     t.stdin.write("sk");
-    assert.match(t.text(), /Commands.*1\/4/);
+    assert.match(t.text(), /Commands.*1\/6/);
     t.stdin.write("\x1b[B\x1b[B\x1b[B");
     assert.match(t.text(), /\/skills run <name> <task>/);
     t.stdin.write("\t");

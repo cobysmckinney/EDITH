@@ -527,6 +527,31 @@ COMMANDS
            per-ticket timers. Supply your application, rubric and permitted
            changes. The model defers blocked items according to each workflow.
 
+       /skills undo <name> | /skills curate
+           EDITH learns from its own work. After a finished task with at least
+           five tool calls, a correction from you, a skill whose steps failed
+           and were then fixed, or "remember how to do this", one background
+           model call (same provider and model, at most 2,000 output tokens)
+           reviews a redacted record of the task and may create or update a
+           skill in ~/.edith/skills or save a memory. Learned skills carry
+           their origin, version and usage counts in front matter; earlier
+           versions stay in ~/.edith/skills/.history. Skills containing
+           secrets, approval bypasses or EDITH settings are rejected; built-in
+           skills are never changed. /skills undo restores a skill's previous
+           version. /skills curate merges near-duplicate learned skills and
+           archives those unused for 60 days in ~/.edith/skills/.archive
+           (nothing is deleted). Settings in ~/.edith/config:
+               LEARNING=auto|suggest|off   auto (default) applies and notifies with
+                                           undo; suggest queues for review on the
+                                           Skills page
+               LEARNING_DAILY_LIMIT=20     reflections per day
+               LEARNING_SCHEDULED=0        also reflect on scheduled runs
+               LEARNING_MIN_TOOL_CALLS=5   tool calls that make a task "complex"
+               LEARNING_NUDGE_EVERY=8      turns without memory_save before a memory note
+               LEARNING_CURATE_WEEKLY=0    run the curator weekly in the background
+           session_search lets EDITH recall earlier conversations by keyword
+           (index in ~/.edith/index, updated as sessions change).
+
        /author-skill <name> [description]
            Teach EDITH a new reusable skill by describing the task in
            conversation instead of recording one. EDITH interviews you with

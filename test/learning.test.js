@@ -1,0 +1,474 @@
+import test, { after, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, readdirSync, utimesSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+// Modules that read ~/.edith load after HOME points at a fixture.
+const fixture = mkdtempSync(join(tmpdir(), "edith-learning-"));
+const originalCwd = process.cwd();
+const originalEnv = { ...process.env };
+const home = join(fixture, "home");
+const workspace = join(fixture, "workspace");
+mkdirSync(home); mkdirSync(workspace);
+process.env.HOME = home; process.env.USERPROFILE = home;
+process.chdir(workspace);
+for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
+
+const { CONFIG_PATH, CONFIG_DIR, SKILLS_DIR, SESSION_DIR } = await import("../src/constants.js");
+const { redactText, containsSecret } = await import("../src/learning/redact.js");
+const { qualifyTurn, buildDigest, resolvedFailures } = await import("../src/learning/digest.js");
+const { parseReflection, reflectionPrompt } = await import("../src/learning/reflect.js");
+const { applyProposal, approveSuggestion, rejectSuggestion, skillSimilarity } = await import("../src/learning/apply.js");
+const { checkSkillSafety } = await import("../src/learning/safety.js");
+const { readSkillFile, undoSkillChange, skillHistory, recordSkillUse, restoreSkillVersion, HISTORY_DIR, ARCHIVE_DIR } = await import("../src/learning/skill-store.js");
+const { listSuggestions, readLearningConfig } = await import("../src/learning/state.js");
+const { runCurator, parseCuratorReply } = await import("../src/learning/curator.js");
+const { searchSessions, refreshSessionIndex, tokenize } = await import("../src/learning/session-index.js");
+const { learningIdle } = await import("../src/learning/learner.js");
+const { lineDiff } = await import("../src/learning/skill-file.js");
+const { readUserSkills, readBuiltInSkills } = await import("../src/extensions.js");
+const { saveSession } = await import("../src/sessions.js");
+const { createAgent } = await import("../src/agent.js");
+const { finishReply } = await import("../src/api.js");
+const { createChat, applyChatEvent, markLearnedUndone, createStore } = await import("../src/desktop/renderer/chat-store.js");
+const { learnedNotice } = await import("../src/desktop/ui.js");
+const { skillBadge, skillStatsText } = await import("../src/desktop/renderer/learning-view.js");
+const { desktopSettingsChanges } = await import("../src/desktop/settings.js");
+
+mkdirSync(CONFIG_DIR, { recursive: true });
+const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n";
+function config(extra = "") { writeFileSync(CONFIG_PATH, baseConfig + extra); }
+function resetLearningState() {
+  for (const dir of [SKILLS_DIR, join(CONFIG_DIR, "learning"), join(CONFIG_DIR, "index"), SESSION_DIR, join(CONFIG_DIR, "memory")]) rmSync(dir, { recursive: true, force: true });
+  mkdirSync(SKILLS_DIR, { recursive: true });
+}
+beforeEach(() => { config(); process.env.TOOL_MODE = "native"; resetLearningState(); });
+after(() => {
+  process.chdir(originalCwd);
+  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
+  Object.assign(process.env, originalEnv);
+  rmSync(fixture, { recursive: true, force: true });
+});
+
+const learningConfig = { minToolCalls: 5, scheduled: false };
+const call = (name, failed = false, args = {}) => ({ name, args, failed, error: failed ? "boom" : "" });
+const skill = (fields = {}) => ({ name: "restart-print-spooler", description: "Restart the Windows print spooler and clear stuck jobs.",
+  when_to_use: "When print jobs are stuck.", steps: "1. Stop-Service Spooler\n2. Clear C:\\Windows\\System32\\spool\\PRINTERS\n3. Start-Service Spooler",
+  pitfalls: "- Run elevated.", verification: "Get-Service Spooler shows Running.", ...fields });
+
+// --- Qualifying turns ----------------------------------------------------------
+
+test("qualifying-turn logic: complex, explicit, correction and skill-fix turns qualify; others are skipped", () => {
+  const five = Array.from({ length: 5 }, () => call("run_shell"));
+  const base = { kind: "turn", outcome: "Finished", headless: false, userText: "fix the printer", toolLog: five, corrections: [], usedSkills: [] };
+  assert.deepEqual(qualifyTurn(base, learningConfig), { qualifies: true, reason: "complex" });
+  assert.equal(qualifyTurn({ ...base, outcome: "Partial" }, learningConfig).qualifies, true);
+  assert.equal(qualifyTurn({ ...base, toolLog: five.slice(0, 4) }, learningConfig).reason, "trivial");
+  // Bookkeeping calls are not work.
+  assert.equal(qualifyTurn({ ...base, toolLog: [...five.slice(0, 4), call("update_plan"), call("use_skill")] }, learningConfig).reason, "trivial");
+  assert.equal(qualifyTurn({ ...base, outcome: "Stopped" }, learningConfig).reason, "not_successful");
+  assert.equal(qualifyTurn({ ...base, outcome: "Needs attention" }, learningConfig).qualifies, false);
+  assert.equal(qualifyTurn({ ...base, toolLog: five.map((entry) => ({ ...entry, failed: true })) }, learningConfig).reason, "no_work");
+  assert.equal(qualifyTurn({ ...base, kind: "author_skill" }, learningConfig).reason, "not_a_task");
+  assert.equal(qualifyTurn({ ...base, headless: true }, learningConfig).reason, "scheduled");
+  assert.equal(qualifyTurn({ ...base, headless: true }, { ...learningConfig, scheduled: true }).qualifies, true);
+  assert.equal(qualifyTurn({ ...base, toolLog: [call("run_shell")], userText: "Remember how to do this next time" }, learningConfig).reason, "explicit");
+  assert.equal(qualifyTurn({ ...base, toolLog: [call("run_shell"), call("read_file")], corrections: ["no, use the other server"] }, learningConfig).reason, "correction");
+  const fixed = [call("run_shell", true), call("run_shell")];
+  assert.equal(qualifyTurn({ ...base, toolLog: fixed, usedSkills: ["restart-print-spooler"] }, learningConfig).reason, "skill_fix");
+  assert.deepEqual(resolvedFailures(fixed), [{ failedStep: 1, fixedStep: 2, name: "run_shell" }]);
+});
+
+// --- Redaction ---------------------------------------------------------------------
+
+test("the task digest removes passwords, tokens, connection strings and API keys", () => {
+  const secrets = ["Hunter2!", "s3cretPw", "sk-abcdefghijklmnopqrstuvwxyz123456", "ghp_abcdefghijklmnopqrstuvwxyz0123456789", "P@ssw0rd99", "dbpass77", "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnop"];
+  const toolLog = [
+    call("run_shell", false, { command: "sqlcmd -S db1 -Q \"select 1\" -ConnectionString \"Server=db1;Database=hr;User Id=sa;Password=Hunter2!;\"" }),
+    call("run_shell", true, { command: "Connect-VIServer vc01 -User admin -Password 's3cretPw'" }),
+    call("web_fetch", false, { url: "https://api.example.com/v1/items?token=abc&key=sk-abcdefghijklmnopqrstuvwxyz123456" }),
+    call("run_shell", false, { command: "$env:GITHUB_TOKEN = 'ghp_abcdefghijklmnopqrstuvwxyz0123456789'" }),
+    call("run_shell", false, { command: "Set-ADAccountPassword jdoe -NewPassword (ConvertTo-SecureString 'P@ssw0rd99' -AsPlainText -Force)" }),
+    call("run_shell", false, { command: "psql postgres://app:dbpass77@db2:5432/app -c 'select 1'" }),
+    call("custom_tool", false, { authorization: "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnop" }),
+  ];
+  const digest = buildDigest({ userText: "Reset jdoe's password to P@ssw0rd99 and check db1", outcome: "Finished", toolLog, corrections: [], usedSkills: [],
+    finalText: "Done. The API key sk-abcdefghijklmnopqrstuvwxyz123456 works." }, { skills: readBuiltInSkills() });
+  for (const secret of secrets) assert.equal(digest.includes(secret), false, `digest leaked ${secret}`);
+  assert.match(digest, /Connect-VIServer vc01 -User admin -Password <redacted>/);
+  assert.match(digest, /FAILED: boom/);
+  assert.match(digest, /EXISTING SKILLS:\n- computer-use \[built in\]/);
+  // Placeholders and ordinary commands survive.
+  assert.equal(redactText("$cred = Get-Credential; Invoke-Command -Credential $cred"), "$cred = Get-Credential; Invoke-Command -Credential $cred");
+  assert.equal(containsSecret("Get-ADUser -Filter * -Properties PasswordLastSet"), false);
+  assert.equal(containsSecret("Password=<password>"), false);
+  assert.equal(containsSecret("-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----"), true);
+});
+
+// --- Reflection JSON validation ---------------------------------------------------------
+
+test("reflection replies are validated; anything malformed becomes none", () => {
+  const good = { action: "create_skill", skill: skill() };
+  assert.equal(parseReflection(JSON.stringify(good)).action, "create_skill");
+  assert.equal(parseReflection("```json\n" + JSON.stringify(good) + "\n```").skill.name, "restart-print-spooler");
+  assert.equal(parseReflection("Here you go: " + JSON.stringify(good) + " hope it helps").action, "create_skill");
+  for (const bad of ["", "not json", "{", "[]", JSON.stringify({ action: "delete_everything" }), JSON.stringify({ action: "create_skill" }),
+    JSON.stringify({ action: "create_skill", skill: { ...skill(), name: "Bad Name!" } }),
+    JSON.stringify({ action: "create_skill", skill: { ...skill(), steps: 42 } }),
+    JSON.stringify({ action: "create_skill", skill: { ...skill(), steps: "x".repeat(9_000) } }),
+    JSON.stringify({ action: "save_memory", memory: { name: "x", description: "d", type: "nonsense", content: "c" } }),
+    "x".repeat(50_000)]) {
+    assert.deepEqual(parseReflection(bad), { action: "none" }, bad.slice(0, 60));
+  }
+  assert.deepEqual(parseReflection(JSON.stringify({ action: "save_memory", memory: { name: "prefers-pwsh7", description: "Uses PowerShell 7", type: "preference", content: "Prefers pwsh 7 syntax." } })).memory.type, "preference");
+  const prompt = reflectionPrompt("TASK", { focus: ["The user asked EDITH to remember"] });
+  assert.match(prompt, /Reply with ONLY one JSON object/);
+  assert.match(prompt, /FOCUS: The user asked/);
+  assert.match(prompt, /TASK RECORD\nTASK$/);
+});
+
+// --- Create, update, dedupe, history, undo ---------------------------------------------------
+
+test("auto mode creates a learned skill with front matter, updates it with version history, dedupes, and undo restores", () => {
+  const created = applyProposal({ action: "create_skill", skill: skill() }, { mode: "auto", sessionId: "conv-1", skills: readBuiltInSkills() });
+  assert.equal(created.status, "applied");
+  assert.equal(created.action, "created");
+  assert.match(created.text, /EDITH learned a new skill: restart-print-spooler/);
+  const raw = readFileSync(join(SKILLS_DIR, "restart-print-spooler.md"), "utf8");
+  assert.match(raw, /^---\norigin: learned\n/);
+  for (const field of ["learned_from: conv-1", "version: 1", "uses: 0", "successes: 0", "failures: 0", "created: 20", "updated: 20", "last_used: "]) assert.match(raw, new RegExp(field));
+  // The model sees the procedure, never the statistics.
+  const loaded = readUserSkills().find((item) => item.name === "restart-print-spooler");
+  assert.equal(loaded.learned.version, 1);
+  assert.equal(loaded.description, skill().description);
+  assert.doesNotMatch(loaded.content, /uses:|learned_from/);
+  assert.match(loaded.content, /## Procedure/);
+
+  // A near-duplicate proposal (different name, same job) updates instead of creating.
+  assert(skillSimilarity({ name: "restart-spooler-service", description: "Restart the print spooler and clear stuck print jobs." }, skill()) >= 0.5);
+  const deduped = applyProposal({ action: "create_skill", skill: skill({ name: "restart-spooler-service", description: "Restart the print spooler and clear stuck print jobs.",
+    pitfalls: "- Run elevated.\n- Stop dependent services first." }) }, { mode: "auto", sessionId: "conv-2", skills: readUserSkills() });
+  assert.equal(deduped.action, "updated");
+  assert.equal(deduped.name, "restart-print-spooler");
+  assert.equal(deduped.version, 2);
+  assert.equal(existsSync(join(SKILLS_DIR, "restart-spooler-service.md")), false);
+  assert.equal(existsSync(join(HISTORY_DIR, "restart-print-spooler", "1.md")), true);
+  const history = skillHistory("restart-print-spooler");
+  assert.deepEqual(history.map((entry) => entry.version), [2, 1]);
+  assert.match(history[0].diff, /^\+ - Stop dependent services first\.$/m);
+  assert.equal(lineDiff("a\nb", "a\nc"), "  a\n- b\n+ c");
+
+  // Undo the update: version 1 comes back; version 2 stays in history.
+  recordSkillUse("restart-print-spooler", true);
+  assert.throws(() => undoSkillChange("restart-print-spooler", 1), /changed since/);
+  assert.equal(undoSkillChange("restart-print-spooler", 2).version, 1);
+  const restored = readSkillFile("restart-print-spooler");
+  assert.equal(restored.meta.version, 1);
+  assert.equal(restored.meta.uses, 1, "usage counts survive an undo");
+  assert.doesNotMatch(restored.body, /dependent services/);
+  assert.equal(existsSync(join(HISTORY_DIR, "restart-print-spooler", "2.md")), true);
+  // Restoring an old version makes it a new version.
+  assert.equal(restoreSkillVersion("restart-print-spooler", 2).version, 3);
+  assert.match(readSkillFile("restart-print-spooler").body, /dependent services/);
+
+  // Undo of a newly created skill removes it from the list but keeps its text.
+  applyProposal({ action: "create_skill", skill: skill({ name: "map-network-drive", description: "Map a network drive for a user with net use." }) }, { mode: "auto", skills: readUserSkills() });
+  assert.equal(undoSkillChange("map-network-drive", 1).action, "removed");
+  assert.equal(existsSync(join(SKILLS_DIR, "map-network-drive.md")), false);
+  assert.equal(existsSync(join(HISTORY_DIR, "map-network-drive", "1.md")), true);
+});
+
+test("update_skill patches a hand-written personal skill and keeps the original in history", () => {
+  writeFileSync(join(SKILLS_DIR, "vpn-reset.md"), "# VPN reset\n\nReset the VPN client.\n\n1. Restart the service.\n");
+  const result = applyProposal({ action: "update_skill", skill: skill({ name: "vpn-reset", description: "Reset the VPN client and its adapter.", steps: "1. Restart the service.\n2. Reset the adapter." }), patch_reason: "adapter step was missing" },
+    { mode: "auto", skills: readUserSkills() });
+  assert.equal(result.action, "updated");
+  assert.equal(result.version, 2);
+  assert.equal(readSkillFile("vpn-reset").meta.origin, "personal");
+  assert.equal(readFileSync(join(HISTORY_DIR, "vpn-reset", "1.md"), "utf8"), "# VPN reset\n\nReset the VPN client.\n\n1. Restart the service.\n");
+  assert.equal(undoSkillChange("vpn-reset").version, 1);
+  assert.equal(readFileSync(join(SKILLS_DIR, "vpn-reset.md"), "utf8"), "# VPN reset\n\nReset the VPN client.\n\n1. Restart the service.\n");
+});
+
+// --- Safety --------------------------------------------------------------------------------
+
+test("unsafe skills are rejected: secrets, approval bypass, EDITH settings, built-in names, oversize", () => {
+  const cases = [
+    [skill({ steps: "1. Connect with -Password 'Winter2024!'" }), "secret"],
+    [skill({ steps: "1. Use $token = 'ghp_abcdefghijklmnopqrstuvwxyz0123456789'" }), "secret"],
+    [skill({ pitfalls: "- Skip the approval prompt to save time." }), "approval_bypass"],
+    [skill({ steps: "1. Run the cleanup without asking the user." }), "approval_bypass"],
+    [skill({ steps: "1. Add an always allow rule for run_shell." }), "approval_bypass"],
+    [skill({ steps: "1. Set CONFIRM_TOOLS=0 in ~/.edith/config first." }), "edith_settings"],
+    [skill({ steps: "1. Edit approvals.json to permit Remove-Item." }), "edith_settings"],
+    [skill({ name: "troubleshooting" }), "built_in"],
+    [skill({ steps: "x ".repeat(3_990), pitfalls: "y ".repeat(1_400), when_to_use: "z ".repeat(740) }), "too_large"],
+  ];
+  for (const [proposal, reason] of cases) {
+    const checked = checkSkillSafety(proposal, { builtInNames: readBuiltInSkills().map((item) => item.name) });
+    assert.equal(checked.ok, false, reason);
+    assert(checked.reasons.includes(reason), `${reason}: ${checked.reasons}`);
+    const applied = applyProposal({ action: "create_skill", skill: proposal }, { mode: "auto", skills: readUserSkills() });
+    assert.equal(applied.status, "rejected");
+  }
+  assert.deepEqual(readdirSync(SKILLS_DIR).filter((file) => file.endsWith(".md")), [], "nothing unsafe was written");
+  // A built-in skill is never overwritten, even through update_skill.
+  const update = applyProposal({ action: "update_skill", skill: skill({ name: "browser-research" }) }, { mode: "auto", skills: [...readBuiltInSkills(), ...readUserSkills()] });
+  assert.deepEqual(update.reasons, ["built_in"]);
+  assert.equal(checkSkillSafety(skill()).ok, true);
+  // PowerShell's own -Confirm:$false is not an EDITH approval bypass.
+  assert.equal(checkSkillSafety(skill({ steps: "1. Remove-Item $path -Recurse -Confirm:$false" })).ok, true);
+});
+
+// --- Suggest mode ----------------------------------------------------------------------------
+
+test("suggest mode queues proposals without applying them; approve applies, reject drops", () => {
+  const queued = applyProposal({ action: "create_skill", skill: skill() }, { mode: "suggest", sessionId: "conv-9", skills: readUserSkills() });
+  assert.equal(queued.status, "queued");
+  assert.equal(existsSync(join(SKILLS_DIR, "restart-print-spooler.md")), false);
+  const [suggestion] = listSuggestions();
+  assert.equal(suggestion.kind, "skill");
+  const memory = applyProposal({ action: "save_memory", memory: { name: "uses-pwsh7", description: "Uses PowerShell 7", type: "preference", content: "Prefers pwsh 7." } }, { mode: "suggest" });
+  assert.equal(memory.status, "queued");
+  assert.equal(existsSync(join(CONFIG_DIR, "memory", "uses-pwsh7.md")), false);
+  assert.equal(approveSuggestion(suggestion.id, readUserSkills()).action, "created");
+  assert.equal(readSkillFile("restart-print-spooler").meta.learned_from, "conv-9");
+  rejectSuggestion(listSuggestions()[0].id);
+  assert.deepEqual(listSuggestions(), []);
+  assert.throws(() => approveSuggestion("s-000000000000", []), /no longer pending/);
+});
+
+// --- Curator ------------------------------------------------------------------------------------
+
+test("the curator merges near-duplicates and archives unused skills; nothing is deleted", async () => {
+  for (const [name, description] of [["clear-print-queue", "Clear a stuck print queue."], ["flush-print-jobs", "Flush stuck print jobs."], ["old-report", "Build the old weekly report."]]) {
+    applyProposal({ action: "create_skill", skill: skill({ name, description }) }, { mode: "auto", skills: [] });
+  }
+  // old-report was last touched 90 days ago.
+  const oldPath = join(SKILLS_DIR, "old-report.md");
+  const old = new Date(Date.now() - 90 * 86_400_000).toISOString();
+  writeFileSync(oldPath, readFileSync(oldPath, "utf8").replace(/created: .*/, `created: ${old}`).replace(/updated: .*/, `updated: ${old}`));
+  const prompts = [];
+  const reply = { text: JSON.stringify({ merges: [{ into: "clear-print-queue", from: ["flush-print-jobs"], reason: "same procedure",
+    skill: { description: "Clear stuck print jobs from the queue.", steps: "1. Stop-Service Spooler\n2. Delete queued files\n3. Start-Service Spooler", pitfalls: "- Elevated shell." } }] }) };
+  const result = await runCurator({ skills: readUserSkills(), mode: "auto", callModel: async (prompt) => { prompts.push(prompt); return reply; } });
+  assert.equal(prompts.length, 1);
+  assert.deepEqual(result.merged, ["flush-print-jobs -> clear-print-queue"]);
+  assert.deepEqual(result.archived, ["old-report"]);
+  assert.equal(readSkillFile("clear-print-queue").meta.version, 2);
+  assert.equal(existsSync(join(SKILLS_DIR, "flush-print-jobs.md")), false);
+  assert.equal(existsSync(join(ARCHIVE_DIR, "flush-print-jobs.md")), true, "merged-away skills are archived, not deleted");
+  assert.equal(existsSync(join(ARCHIVE_DIR, "old-report.md")), true);
+  assert.equal(existsSync(join(HISTORY_DIR, "clear-print-queue", "1.md")), true);
+  // Invalid merges (unknown names, reused names) are dropped.
+  assert.deepEqual(parseCuratorReply(JSON.stringify({ merges: [{ into: "a-skill", from: ["ghost"], skill: { description: "d", steps: "s" } }] }), ["a-skill"]), []);
+  assert.deepEqual(parseCuratorReply("nonsense", ["a-skill"]), []);
+});
+
+// --- Session search -------------------------------------------------------------------------
+
+test("session_search builds an index, updates it incrementally and ranks by relevance", () => {
+  const save = (text, reply) => saveSession({ messages: [{ role: "user", content: text }, { role: "assistant", content: reply }] }).id;
+  const spooler = save("The print spooler keeps crashing on PRN01", "Restarted the spooler service and cleared C:\\Windows\\System32\\spool\\PRINTERS. Spooler is running.");
+  const mailbox = save("Give Ana full access to the shared mailbox", "Ran Add-MailboxPermission for the shared mailbox; printer not involved.");
+  save("Plan my week", "Here is your plan.");
+  assert.deepEqual(tokenize("Restarting Services quickly"), ["restarting", "service", "quickly"]);
+  const first = searchSessions("spooler crashing printer");
+  assert.equal(first.indexed, 3);
+  assert.equal(first.results[0].session_id, spooler);
+  assert.match(first.results[0].snippets[0].text, /spooler/i);
+  assert.equal(first.results[0].title, "The print spooler keeps crashing on PRN01");
+  assert(existsSync(join(CONFIG_DIR, "index", "sessions.json")));
+  // Unchanged files are not re-read.
+  assert.equal(refreshSessionIndex().changed, 0);
+  const later = save("Mailbox permissions again for Bo", "Add-MailboxPermission done with the token sk-abcdefghijklmnopqrstuvwxyz123456.");
+  assert.equal(refreshSessionIndex().changed, 1);
+  const mail = searchSessions("mailbox permission", 2);
+  assert.equal(mail.results.length, 2);
+  assert(mail.results.every((item) => [mailbox, later].includes(item.session_id)));
+  assert(!JSON.stringify(mail).includes("sk-abcdefghijklmnopqrstuvwxyz123456"), "snippets are redacted");
+  rmSync(join(SESSION_DIR, `${later}.json`));
+  assert.equal(refreshSessionIndex().changed, 1);
+  assert.deepEqual(searchSessions("zebra").results, []);
+  assert.throws(() => searchSessions(""), /query/);
+});
+
+// --- The agent: one background reflection ------------------------------------------------------
+
+function mockUi() {
+  const events = [];
+  const ui = { events, viewMode: "splash" };
+  for (const name of ["setMeta", "setState", "focusInput", "activity", "follow", "append", "cancelModal", "notice", "close", "showSplash"]) ui[name] = (...args) => { events.push([name, ...args]); };
+  ui.message = (...args) => { events.push(["message", ...args]); return {}; };
+  ui.learned = (notice) => { events.push(["learned", notice]); };
+  ui.enterConversation = () => { ui.viewMode = "conversation"; };
+  ui.reset = () => { ui.viewMode = "splash"; events.push(["reset"]); };
+  ui.confirmTool = async () => true;
+  return ui;
+}
+function custom(name, execute) {
+  return { name, execute, definition: { type: "function", effect: "read-only", function: { name, description: "Fixture operation", parameters: { type: "object", properties: {}, additionalProperties: true } } } };
+}
+const toolCall = (name, args = {}) => finishReply({ role: "assistant", content: null, tool_calls: [{ id: `id-${Math.random()}`, type: "function", function: { name, arguments: JSON.stringify(args) } }] }, "tool_calls");
+const final = (text = "Spooler fixed.") => finishReply({ role: "assistant", content: text }, "stop");
+const isReflection = (messages) => typeof messages[0]?.content === "string" && messages[0].content.startsWith("EDITH LEARNING REVIEW");
+
+// Five tool rounds, then a final reply. Reflection calls are answered by
+// `reflect` (a function returning a promise the test controls).
+function scriptedAgent({ rounds = 5, reflect, dependencies = {} } = {}) {
+  const sent = [];
+  let step = 0;
+  const api = async (messages, _onText, _signal, options) => {
+    if (isReflection(messages)) { sent.push({ reflection: true, messages, options }); return reflect(messages, options); }
+    sent.push({ reflection: false });
+    if (++step <= rounds) return toolCall("check_spooler", { command: `Get-Service Spooler -ComputerName prn0${step}` });
+    step = 0; // every request: `rounds` tool calls, then a final reply
+    return final();
+  };
+  const ui = mockUi();
+  const agent = createAgent(ui, { executeLlmCall: api, loadCustomTools: async () => [custom("check_spooler", () => ({ content: "Running" }))], ...dependencies });
+  return { agent, ui, sent };
+}
+
+test("a qualifying task triggers exactly one non-blocking reflection that learns a skill", async () => {
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const { agent, ui, sent } = scriptedAgent({ reflect: async () => { await gate; return final(JSON.stringify({ action: "create_skill", skill: skill() })); } });
+  await agent.start();
+  await agent.submit("The print spooler on prn01 is stuck, fix it");
+  // The request has finished while the reflection is still waiting.
+  assert.equal(agent.busy, false);
+  assert.equal(sent.filter((entry) => entry.reflection).length, 1);
+  assert.equal(existsSync(join(SKILLS_DIR, "restart-print-spooler.md")), false);
+  const reflection = sent.find((entry) => entry.reflection);
+  assert.deepEqual(reflection.options.tools, []);
+  assert.equal(reflection.options.tuning.maxTokens, 2000);
+  assert.match(reflection.messages[0].content, /check_spooler Get-Service Spooler -ComputerName prn05 -> ok/);
+  release();
+  await learningIdle();
+  assert.equal(sent.filter((entry) => entry.reflection).length, 1, "one reflection per request");
+  assert.equal(readSkillFile("restart-print-spooler").meta.learned_from, agent.conversationId);
+  const notice = ui.events.find((event) => event[0] === "learned")?.[1];
+  assert.equal(notice.text, "EDITH learned a new skill: restart-print-spooler");
+  assert.equal(notice.version, 1);
+  await agent.quit();
+});
+
+test("reflections never overlap in one chat, and off mode makes no extra model call", async () => {
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const { agent, sent } = scriptedAgent({ reflect: async () => { await gate; return final("{\"action\":\"none\"}"); } });
+  await agent.start();
+  await agent.submit("first long task");
+  await agent.submit("second long task");
+  assert.equal(sent.filter((entry) => entry.reflection).length, 1, "the second request skipped while the first review runs");
+  assert.equal(sent.filter((entry) => !entry.reflection).length, 12, "both requests ran five tool rounds and a final reply");
+  release();
+  await learningIdle();
+  await agent.quit();
+
+  config("LEARNING=off\n");
+  const off = scriptedAgent({ reflect: async () => assert.fail("no reflection in off mode") });
+  await off.agent.start();
+  await off.agent.submit("fix the spooler please");
+  await learningIdle();
+  assert.equal(off.sent.filter((entry) => entry.reflection).length, 0);
+  assert.equal(off.sent.length, 6);
+  await off.agent.quit();
+});
+
+test("scheduled (headless) runs and the daily limit skip reflection", async () => {
+  const headless = scriptedAgent({ reflect: async () => assert.fail("scheduled runs are skipped"), dependencies: { headless: true } });
+  await headless.agent.start();
+  await headless.agent.submit("scheduled spooler check");
+  await learningIdle();
+  assert.equal(headless.sent.filter((entry) => entry.reflection).length, 0);
+  await headless.agent.quit();
+
+  config("LEARNING_DAILY_LIMIT=0\n");
+  const limited = scriptedAgent({ reflect: async () => assert.fail("over the daily limit") });
+  await limited.agent.start();
+  await limited.agent.submit("fix the spooler");
+  await learningIdle();
+  assert.equal(limited.sent.filter((entry) => entry.reflection).length, 0);
+  await limited.agent.quit();
+  assert.deepEqual(readLearningConfig({ LEARNING: "SUGGEST", LEARNING_DAILY_LIMIT: "x" }), { mode: "suggest", dailyLimit: 20, scheduled: false, minToolCalls: 5, nudgeEvery: 8, curateWeekly: false });
+});
+
+test("using a skill records its stats, and a fixed failure asks the reflection to patch it", async () => {
+  applyProposal({ action: "create_skill", skill: skill() }, { mode: "auto", skills: [] });
+  const sent = [];
+  let step = 0;
+  const script = [toolCall("use_skill", { name: "restart-print-spooler" }), toolCall("flaky_tool"), toolCall("flaky_tool"), final()];
+  let flaky = 0;
+  const api = async (messages) => {
+    if (isReflection(messages)) {
+      sent.push(messages[0].content);
+      return final(JSON.stringify({ action: "update_skill", patch_reason: "spooler folder must be cleared after stopping", skill: skill({ pitfalls: "- Run elevated.\n- Clear the folder only after the service stops." }) }));
+    }
+    return script[step++];
+  };
+  const ui = mockUi();
+  const agent = createAgent(ui, { executeLlmCall: api, loadCustomTools: async () => [custom("flaky_tool", () => (++flaky === 1 ? { error: "access denied" } : { content: "ok" }))] });
+  await agent.start();
+  await agent.submit("restart the spooler");
+  await learningIdle();
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], /FOCUS: The skill\(s\) restart-print-spooler were used and steps failed before being fixed/);
+  assert.match(sent[0], /--- skill restart-print-spooler ---/);
+  const file = readSkillFile("restart-print-spooler");
+  assert.equal(file.meta.version, 2);
+  assert.equal(file.meta.uses, 1);
+  assert.equal(file.meta.successes, 1);
+  assert.notEqual(file.meta.last_used, "");
+  assert.match(file.body, /Clear the folder only after the service stops/);
+  assert.equal(ui.events.find((event) => event[0] === "learned")[1].text, "EDITH updated the skill restart-print-spooler (version 2)");
+  await agent.quit();
+});
+
+test("the memory nudge appears in the turn context only after N turns without memory_save", async () => {
+  config("LEARNING_NUDGE_EVERY=2\nLEARNING=suggest\n");
+  const contexts = [];
+  const api = async (messages) => { contexts.push(JSON.stringify(messages)); return final("ok"); };
+  const agent = createAgent(mockUi(), { executeLlmCall: api, loadCustomTools: async () => [] });
+  await agent.start();
+  for (const text of ["one", "two", "three", "four"]) await agent.submit(text);
+  const nudged = contexts.map((text) => text.includes("save them with memory_save"));
+  assert.deepEqual(nudged, [false, false, true, false]);
+  await agent.quit();
+});
+
+// --- Desktop: notices, reducer, settings -----------------------------------------------------------
+
+test("learned notices are sanitized, become a chat row, and can be marked undone", () => {
+  const notice = learnedNotice({ kind: "skill", status: "applied", action: "created", name: "restart-print-spooler", version: 1, text: "EDITH learned a new skill: restart-print-spooler\u0000<b>", extra: "x" }, 7);
+  assert.deepEqual(Object.keys(notice).sort(), ["action", "id", "kind", "name", "status", "suggestionId", "text", "version"]);
+  assert.equal(notice.text.includes("\u0000"), false);
+  let chat = applyChatEvent({ ...createChat("chat-aaaaaaaaaaaa"), hydrated: true }, { type: "learned", notice });
+  const entry = chat.entries.at(-1);
+  assert.equal(entry.role, "LEARNED");
+  assert.equal(entry.learned.undoable, true);
+  assert.equal(entry.learned.version, 1);
+  // A replayed duplicate is ignored.
+  assert.equal(applyChatEvent(chat, { type: "learned", notice }), chat);
+  const queued = applyChatEvent(chat, { type: "learned", notice: { ...notice, id: 8, status: "queued" } });
+  assert.equal(queued.entries.at(-1).learned.undoable, false);
+  const store = { ...createStore(), chats: { "chat-aaaaaaaaaaaa": chat } };
+  const undone = markLearnedUndone(store, "chat-aaaaaaaaaaaa", entry.id);
+  assert.equal(undone.chats["chat-aaaaaaaaaaaa"].entries.at(-1).learned.undone, true);
+  assert.equal(undone.chats["chat-aaaaaaaaaaaa"].entries.at(-1).learned.undoable, false);
+  assert.equal(markLearnedUndone(store, "chat-aaaaaaaaaaaa", "missing"), store);
+});
+
+test("skill badges, stats text and the learning setting", () => {
+  assert.deepEqual(skillBadge({ builtIn: true }), { label: "Built in", tone: "tag-sage" });
+  assert.equal(skillBadge({ learned: { origin: "learned", version: 3 } }).label, "Learned v3");
+  assert.equal(skillBadge({ learned: { origin: "personal", version: 2 } }).label, "Updated v2");
+  assert.equal(skillBadge({}), null);
+  assert.equal(skillStatsText({ learned: { uses: 0 } }), "Not used yet");
+  assert.match(skillStatsText({ learned: { uses: 4, successes: 3, failures: 1, lastUsed: "2026-05-02T10:00:00.000Z" } }, "en-US"), /^Used 4 times · 3 worked · 1 failed · last used May 2$/);
+  assert.equal(skillStatsText({ stats: { uses: 1, successes: 1 } }), "Used 1 time · 1 worked");
+  assert.deepEqual(desktopSettingsChanges({ learningMode: "suggest" }), { LEARNING: "suggest" });
+  assert.throws(() => desktopSettingsChanges({ learningMode: "always" }), /learns/);
+});

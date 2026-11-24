@@ -9,9 +9,14 @@
 //   guidance:    one line for the model's WORKFLOW FOCUS list, optional
 //   createState({ agentId }):  per-chat (per-agent) state, optional
 //   disposeState(state):       cleanup when that agent quits, optional (may be async)
+//   onRequestFinished(event, { state, agentId }): after each request ends, optional;
+//                must return quickly (start background work, do not await it)
+//   turnNotes(state):          { title: text } added to EDITH TURN CONTEXT, optional
 //
 // Feature modules must not import tool-definitions.js or tools.js (cycle).
-const FEATURES = [];
+import learning from "./learning.js";
+
+const FEATURES = [learning];
 
 export function featureList() { return FEATURES; }
 
@@ -28,6 +33,22 @@ export function createFeatureStates(agentId) {
 export async function disposeFeatureStates(states = {}) {
   await Promise.allSettled(FEATURES.map((feature) =>
     Promise.resolve().then(() => feature.disposeState?.(states[feature.name]))));
+}
+
+// A feature's failure never affects the request that just finished.
+export function notifyRequestFinished(states = {}, agentId, event) {
+  for (const feature of FEATURES) {
+    if (typeof feature.onRequestFinished !== "function") continue;
+    try { feature.onRequestFinished(event, { state: states[feature.name], agentId }); } catch { /* best effort */ }
+  }
+}
+
+export function featureTurnNotes(states = {}) {
+  const notes = {};
+  for (const feature of FEATURES) {
+    try { Object.assign(notes, feature.turnNotes?.(states[feature.name]) ?? {}); } catch { /* best effort */ }
+  }
+  return notes;
 }
 
 // Handlers bound to one agent's feature state.

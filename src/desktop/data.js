@@ -12,6 +12,7 @@ import { ledgerTotals } from '../usage.js';
 import { listDebugPacks } from '../debug.js';
 import { eventLogSummary } from '../event-log.js';
 import { readTunables } from '../config.js';
+import { statsFor } from './learning-data.js';
 import { SCHEDULE_RUNS_DIR, SKILLS_DIR, MEMORY_DIR, DEBUG_DIR, LOG_DIR, ATTACHMENTS_DIR } from '../constants.js';
 
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -98,6 +99,10 @@ export function jobActionFromDesktop(id, action) {
 export function skillsView() {
   return [...readBuiltInSkills(), ...readUserSkills()].map(skill => ({
     name: skill.name, description: skill.description || '', builtIn: Boolean(skill.builtIn), example: skill.example || '', content: skill.content,
+    // Learned (or learning-updated) skills: origin, version and usage counts.
+    learned: skill.learned ? { origin: skill.learned.origin, version: skill.learned.version, uses: skill.learned.uses,
+      successes: skill.learned.successes, failures: skill.learned.failures, lastUsed: skill.learned.last_used, updated: skill.learned.updated } : null,
+    stats: skill.learned ? null : statsFor(skill.name),
   }));
 }
 

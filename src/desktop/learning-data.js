@@ -1,0 +1,76 @@
+// Learning-loop data and actions for the desktop Skills page and the chat's
+// "learned" notices. Every argument from the renderer is validated here.
+import { saveConfig } from '../config.js';
+import { readBuiltInSkills, readUserSkills } from '../extensions.js';
+import { readLearningConfig, listSuggestions, LEARNING_MODES } from '../learning/state.js';
+import { skillHistory, undoSkillChange, restoreSkillVersion, listArchivedSkills, restoreArchivedSkill, archiveSkill, skillStats, SKILL_FILE_NAME } from '../learning/skill-store.js';
+import { approveSuggestion, rejectSuggestion } from '../learning/apply.js';
+import { renderSkillBody } from '../learning/skill-file.js';
+import { recordDiagnostic } from '../diagnostics.js';
+
+const checkName = name => {
+  if (typeof name !== 'string' || !SKILL_FILE_NAME.test(name)) throw new Error('Invalid skill name.');
+  return name;
+};
+const checkVersion = version => {
+  if (!Number.isSafeInteger(version) || version < 1) throw new Error('Invalid version.');
+  return version;
+};
+const SUGGESTION_ID = /^s-[0-9a-f-]{1,40}$/;
+
+function suggestionView(item) {
+  const base = { id: item.id, kind: item.kind, createdAt: item.createdAt, reason: String(item.reason ?? '').slice(0, 300) };
+  if (item.kind === 'memory') return { ...base, name: item.memory?.name ?? '', title: item.memory?.description ?? '', preview: item.memory?.content ?? '' };
+  if (item.kind === 'archive') return { ...base, name: item.name, title: `Archive ${item.name}`, preview: '' };
+  if (item.kind === 'merge') return { ...base, name: item.into, title: `Merge ${item.from.join(', ')} into ${item.into}`, preview: renderSkillBody({ ...item.skill, name: item.into }) };
+  return { ...base, mode: item.mode, name: item.skill?.name ?? '', title: item.skill?.description ?? '', preview: item.skill ? renderSkillBody(item.skill) : '' };
+}
+
+export function learningView() {
+  const config = readLearningConfig();
+  return {
+    mode: config.mode, dailyLimit: config.dailyLimit,
+    suggestions: listSuggestions().map(suggestionView),
+    archived: listArchivedSkills().map(({ name, description }) => ({ name, description })),
+  };
+}
+
+// Usage numbers for built-in and hand-written skills (learned ones carry
+// theirs in their own file and arrive with the skill list).
+export function statsFor(name) {
+  try { return skillStats(name); } catch { return null; }
+}
+
+export function setLearningMode(mode) {
+  if (!LEARNING_MODES.includes(mode)) throw new Error('Choose auto, suggest or off.');
+  saveConfig({ LEARNING: mode });
+  recordDiagnostic('learning_mode', { mode });
+  return learningView();
+}
+
+export function historyView(name) {
+  return skillHistory(checkName(name)).map(({ version, current, updated, text, diff }) => ({ version, current, updated, text, diff }));
+}
+
+export function undoFromDesktop(name, version = null) {
+  const result = undoSkillChange(checkName(name), version === null ? undefined : checkVersion(version));
+  recordDiagnostic('learning_undo', { action: result.action });
+  return result;
+}
+
+export function restoreVersionFromDesktop(name, version) {
+  return restoreSkillVersion(checkName(name), checkVersion(version));
+}
+
+export function archiveFromDesktop(name) { return archiveSkill(checkName(name)); }
+export function unarchiveFromDesktop(name) { return restoreArchivedSkill(checkName(name)); }
+
+export function suggestionFromDesktop(id, decision) {
+  if (typeof id !== 'string' || !SUGGESTION_ID.test(id)) throw new Error('Invalid suggestion.');
+  if (decision === 'reject') { rejectSuggestion(id); return learningView(); }
+  if (decision !== 'approve') throw new Error('Choose approve or reject.');
+  const result = approveSuggestion(id, [...readBuiltInSkills(), ...readUserSkills()]);
+  recordDiagnostic('learning_suggestion', { decision, outcome: result.status });
+  if (result.status === 'rejected') throw new Error(`EDITH could not apply it (${(result.reasons ?? []).join(', ')}).`);
+  return learningView();
+}

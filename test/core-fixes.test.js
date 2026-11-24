@@ -24,7 +24,8 @@ const { isHostRequestStart } = await import("../src/host-requests.js");
 const { createTaskEvidence } = await import("../src/task-evidence.js");
 const { readTunables } = await import("../src/config.js");
 mkdirSync(CONFIG_DIR, { recursive: true });
-const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n";
+// LEARNING=off: these tests count model calls; a background learning review would add one.
+const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\nLEARNING=off\n";
 function config(extra = "", base = baseConfig) { writeFileSync(CONFIG_PATH, base + extra); }
 beforeEach(() => {
   config(); process.env.TOOL_MODE = "native"; process.env.MODEL = "fixture"; process.env.API_KEY = "fixture-not-a-secret";
