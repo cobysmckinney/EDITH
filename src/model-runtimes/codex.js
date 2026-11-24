@@ -5,9 +5,10 @@ import { runtimeEnvironment } from './common.js';
 
 // JSON-RPC over the official local app-server protocol, never HTTP with copied
 // OAuth tokens. A fresh ephemeral thread keeps EDITH history authoritative.
-export function createCodexClient(signal, { spawnProcess = spawn } = {}) {
+// resolveCommand is a test seam; production resolves the real executable.
+export function createCodexClient(signal, { spawnProcess = spawn, resolveCommand = codexCommand } = {}) {
   signal?.throwIfAborted();
-  const command = codexCommand(process.env.EDITH_CODEX_PATH || 'codex');
+  const command = resolveCommand(process.env.EDITH_CODEX_PATH || 'codex');
   const child = spawnProcess(command.file, command.args, {
     stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: runtimeEnvironment('codex'),
   });
@@ -58,7 +59,8 @@ export function createCodexClient(signal, { spawnProcess = spawn } = {}) {
   child.stdin.on('error', () => fail(new Error('Codex disconnected. The reply is incomplete.')));
   child.on('error', () => fail(new Error('Cannot start Codex. Install the Codex CLI, or set EDITH_CODEX_PATH to its executable.')));
   child.on('exit', () => { if (!closed) fail(new Error('Codex exited before completing the request.')); });
-  const abort = () => { fail(signal.reason); close(); };
+  const abort = () => terminate(signal.reason);
+  function terminate(reason) { fail(reason); close(); }
   signal?.addEventListener('abort', abort, { once: true });
   function close() {
     if (closed) return;
@@ -82,6 +84,8 @@ export function createCodexClient(signal, { spawnProcess = spawn } = {}) {
     },
     notify: (method, params = {}) => send({ method, params }),
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+    get usable() { return !failure && !closed; },
+    terminate,
     close,
   };
 }
@@ -109,11 +113,55 @@ export async function codexModels(signal, dependencies) {
   } finally { client.close(); }
 }
 
-export async function codexReply(input, { model, signal, onText, onReasoning, tuning }, dependencies) {
-  const client = createCodexClient(signal, dependencies);
-  let unsubscribe;
+// One app-server process per agent: starting Codex for each model request
+// costs seconds. Every request still uses a fresh ephemeral thread, so EDITH
+// history stays authoritative. Cancelling a request terminates the process,
+// as before; a failed or closed process is replaced on the next request, and
+// a process is recycled after a bounded number of threads.
+const MAX_THREADS_PER_PROCESS = 50;
+export function createCodexSession(dependencies = {}) {
+  let client = null, ready = null, threads = 0, active = 0, closed = false;
+  function current() {
+    if (closed) throw new Error('Codex session closed.');
+    if (!client?.usable || (threads >= MAX_THREADS_PER_PROCESS && active === 0)) {
+      client?.close();
+      const next = createCodexClient(null, dependencies);
+      client = next; threads = 0;
+      ready = initialize(next);
+      ready.catch(() => next.close());
+    }
+    return { client, ready };
+  }
+  return {
+    async run(signal, work) {
+      signal?.throwIfAborted();
+      const { client: owned, ready: initialized } = current();
+      const abort = () => owned.terminate(signal.reason);
+      signal?.addEventListener('abort', abort, { once: true });
+      active++; threads++;
+      try {
+        await initialized;
+        signal?.throwIfAborted();
+        return await work(owned);
+      } finally { active--; signal?.removeEventListener('abort', abort); }
+    },
+    close() { closed = true; client?.close(); client = null; },
+    get process() { return client; },
+  };
+}
+
+export async function codexReply(input, options, dependencies = {}) {
+  if (dependencies.session) return dependencies.session.run(options.signal, client => threadReply(client, input, options));
+  const client = createCodexClient(options.signal, dependencies);
   try {
     await initialize(client);
+    return await threadReply(client, input, options);
+  } finally { client.close(); }
+}
+
+async function threadReply(client, input, { model, onText, onReasoning, tuning }) {
+  let unsubscribe;
+  try {
     const { config: inherited = {} } = await client.request('config/read', { includeLayers: false });
     const config = { web_search: 'disabled', project_doc_max_bytes: 0, developer_instructions: '', notify: [],
       tools: { update_plan: { enabled: false }, experimental_request_user_input: { enabled: false } },
@@ -163,5 +211,5 @@ export async function codexReply(input, { model, signal, onText, onReasoning, tu
       input: [{ type: 'text', text: input.text }, ...input.images.map(url => ({ type: 'image', url }))],
       ...(tuning?.reasoningEffort ? { effort: tuning.reasoningEffort } : {}) });
     return await completion;
-  } finally { unsubscribe?.(); client.close(); }
+  } finally { unsubscribe?.(); }
 }

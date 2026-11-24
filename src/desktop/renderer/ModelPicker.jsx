@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
+import { MODE_LABEL } from './ui.jsx';
 
 const api = window.edith;
-const MODE_LABEL = { bridge: 'Text bridge', native: 'Native tools' };
 
 // Models to offer for one provider: recent ones first, then any loaded list,
 // narrowed by the search text.

@@ -1,4 +1,4 @@
-import { normalizeConfigValue, normalizeToolMode, readTunables } from '../config.js';
+import { normalizeConfigValue, readTunables } from '../config.js';
 import { SEARCH_PROVIDERS } from '../web.js';
 
 const text = value => value === null || value === undefined ? '' : String(value);
@@ -37,7 +37,8 @@ const NUMBER_FIELDS = [
   ['priceCachedInput', 'PRICE_CACHED_INPUT_PER_MTOK', /^\d{1,5}(?:\.\d{1,6})?$/, 'a price in dollars', () => true],
   ['priceOutput', 'PRICE_OUTPUT_PER_MTOK', /^\d{1,5}(?:\.\d{1,6})?$/, 'a price in dollars', () => true],
 ];
-const STRING_FIELDS = ['apiUrl', 'apiKey', 'model', 'toolMode', 'searchProvider', 'searchKey', 'searchUrl', 'compaction',
+// Endpoint, key and tool mode are saved per provider, not here.
+const STRING_FIELDS = ['model', 'searchProvider', 'searchKey', 'searchUrl', 'compaction',
   ...NUMBER_FIELDS.map(([field]) => field)];
 const ALLOWED = new Set([...STRING_FIELDS, ...BOOLEAN_FIELDS.map(([field]) => field)]);
 
@@ -52,10 +53,7 @@ export function desktopSettingsChanges(values) {
     }
   }
   const changes = {};
-  if (values.apiUrl !== undefined) changes.API_URL = normalizeConfigValue('API_URL', values.apiUrl);
-  if (values.apiKey) changes.API_KEY = normalizeConfigValue('API_KEY', values.apiKey);
   if (values.model !== undefined) changes.MODEL = normalizeConfigValue('MODEL', values.model);
-  if (values.toolMode !== undefined) changes.TOOL_MODE = normalizeToolMode(values.toolMode);
   if (values.searchProvider !== undefined) {
     if (!SEARCH_PROVIDERS.includes(values.searchProvider)) throw new Error('Choose a supported search provider.');
     changes.SEARCH_PROVIDER = values.searchProvider;

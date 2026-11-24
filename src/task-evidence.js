@@ -2,6 +2,7 @@ import { canonicalPath, resolveAbsPath } from './paths.js';
 import { createHash } from 'node:crypto';
 import { isAbsolute, normalize } from 'node:path';
 import { CUA_OBSERVING_OPERATIONS } from './computer/operations.js';
+import { toolOperationKey } from './tool-results.js';
 
 // Canonical digest, not an expected value: session evidence and diagnostics must
 // never serialize the predicate's raw text. Session metadata is still private.
@@ -23,6 +24,16 @@ function computerTarget(args = {}) {
 }
 function actionTarget(name, args) {
   return name === 'computer' ? computerTarget(args) : FILE_MUTATIONS.has(name) ? fileTarget(args.path ?? args.file_path) : null;
+}
+// Untargeted actions (run_shell, custom tools, memory_save, ...) are matched
+// by their exact operation. Only a digest is kept: sessions never store arguments.
+const operationHash = (name, args) => createHash('sha256').update(toolOperationKey({ name, args })).digest('hex');
+
+// Whether a host check can ever verify this action: a file write with a
+// returned revision, or a Cua action bound to an expected predicate.
+export function isVerifiable(action) {
+  return action?.name === 'computer' ? Boolean(action.expectedPredicateHash)
+    : FILE_MUTATIONS.has(action?.name) && Boolean(action.expectedRevision);
 }
 const revision = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value) ? value : null;
 const safeFileUri = uri => typeof uri === 'string' && uri.length <= 4096 && isAbsolute(uri) &&
@@ -80,11 +91,13 @@ export function validTaskEvidence(value) {
         (action.expectedRevision !== null && !revision(action.expectedRevision)) || typeof action.observedAt !== 'string' ||
         (action.expectedPredicateHash !== undefined && (!revision(action.expectedPredicateHash) || action.name !== 'computer' ||
           !action.target?.startsWith('window:') || typeof action.operation !== 'string' || action.operation.length > 64)) ||
+        (action.operationHash !== undefined && (!revision(action.operationHash) || action.target !== null)) ||
         (action.artifact !== undefined && (action.state !== 'submitted' && action.state !== 'verified' ||
           !validArtifact(action.artifact, action) || action.artifact.observedAt !== action.observedAt))) return null;
     actions.push({ id: action.id, name: action.name, target: action.target, state: action.state,
       expectedRevision: action.expectedRevision, observedAt: action.observedAt,
       ...(action.expectedPredicateHash ? { expectedPredicateHash: action.expectedPredicateHash, operation: action.operation } : {}),
+      ...(action.operationHash ? { operationHash: action.operationHash } : {}),
       ...(action.artifact ? { artifact: copyArtifact(action.artifact) } : {}),
       ...(action.state === 'verified' && action.verification ? { verification: action.verification } : {}) });
   }
@@ -204,9 +217,10 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined) 
     },
     begin(name, args = {}) {
       reserve();
-      const action = { id: `${taskId}:${++serial}`, name,
-        target: actionTarget(name, args),
+      const target = actionTarget(name, args);
+      const action = { id: `${taskId}:${++serial}`, name, target,
         state: 'outcome_unknown', expectedRevision: null, observedAt: new Date().toISOString(),
+        ...(target === null ? { operationHash: operationHash(name, args) } : {}),
         ...(name === 'computer' && args.expect !== undefined ? {
           operation: args.operation, expectedPredicateHash: predicateHash(args.expect) } : {}) };
       actions.push(action);
@@ -265,6 +279,8 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined) 
       const action = existing ?? { id: `${taskId}:${++serial}` };
       Object.assign(action, { name, target, state, expectedRevision: revision(result.revision), observedAt });
       delete action.artifact;
+      if (target !== null) delete action.operationHash;
+      else action.operationHash ??= operationHash(name, args);
       if (state === 'submitted') {
         const candidate = name === 'edit_file' && target && revision(result.revision)
           ? { version: 1, sourceActionId: action.id, kind: 'file', uri: target,
@@ -284,7 +300,11 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined) 
     unresolved() { return actions.filter(action => action.state !== 'verified' && !excludedActionIds.includes(action.id)); },
     unknownFor(name, args = {}) {
       const target = actionTarget(name, args);
-      return actions.find(action => action.state === 'outcome_unknown' && action.name === name && action.target === target) ?? null;
+      // Without a target, one unknown command must not block unrelated calls
+      // of the same tool. Legacy records without a digest still block by name.
+      const operation = target === null ? operationHash(name, args) : null;
+      return actions.find(action => action.state === 'outcome_unknown' && action.name === name && action.target === target &&
+        (target !== null || !action.operationHash || action.operationHash === operation)) ?? null;
     },
   };
 }

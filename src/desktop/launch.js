@@ -161,22 +161,51 @@ export function resolveElectronExecutable({
   );
 }
 
+export const FORCE_QUIT_GRACE_MS = 20_000;
+
+// Ctrl+C or SIGTERM asks Electron to quit through its normal path (before-quit
+// stops the scheduler, the window close handler runs agent.quit). A hard kill
+// (TerminateProcess on Windows) would skip that and leave a stale scheduler
+// lock, so it is only used after a grace period or a second signal.
+export function createGracefulStop(child, { platform = process.platform, graceMs = FORCE_QUIT_GRACE_MS, log = message => console.error(message) } = {}) {
+  let requested = false, timer = null;
+  const forceKill = () => {
+    clearTimeout(timer);
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+  };
+  const stop = signal => {
+    if (requested) { log('EDITH: forcing the desktop app to quit.'); forceKill(); return; }
+    requested = true;
+    log('EDITH: closing the desktop app. Press Ctrl+C again to force quit.');
+    try { if (child.connected) child.send({ type: 'edith:quit' }); } catch {}
+    // The console already delivers Ctrl+C to the child; only forward SIGTERM,
+    // and never on Windows, where kill() always terminates immediately.
+    if (signal === 'SIGTERM' && platform !== 'win32') child.kill('SIGTERM');
+    timer = setTimeout(forceKill, graceMs);
+    timer.unref?.();
+  };
+  return { stop, dispose: () => clearTimeout(timer) };
+}
+
 export async function launchDesktop(entrypoint = fileURLToPath(new URL('./main.js', import.meta.url))) {
   const executable = resolveElectronExecutable();
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
-  const child = spawn(executable, [entrypoint, ...process.argv.slice(3)], { stdio: 'inherit', env });
-  const stop = () => child.kill();
-  process.once('SIGINT', stop);
-  process.once('SIGTERM', stop);
+  const child = spawn(executable, [entrypoint, ...process.argv.slice(3)], { stdio: ['inherit', 'inherit', 'inherit', 'ipc'], env });
+  const graceful = createGracefulStop(child);
+  const onSigint = () => graceful.stop('SIGINT');
+  const onSigterm = () => graceful.stop('SIGTERM');
+  process.on('SIGINT', onSigint);
+  process.on('SIGTERM', onSigterm);
   try {
     await new Promise((resolve, reject) => {
       child.once('error', reject);
       child.once('exit', code => { process.exitCode = code ?? 1; resolve(); });
     });
   } finally {
-    process.removeListener('SIGINT', stop);
-    process.removeListener('SIGTERM', stop);
+    graceful.dispose();
+    process.removeListener('SIGINT', onSigint);
+    process.removeListener('SIGTERM', onSigterm);
   }
 }
 

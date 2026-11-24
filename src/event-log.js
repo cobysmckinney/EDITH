@@ -1,7 +1,7 @@
 // Persistent, metadata-only event log in ~/.edith/logs. One JSON object per
 // line, one file per day. Entries arrive already sanitized by
 // diagnostics.js; nothing here ever sees conversation or page content.
-import { appendFileSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, chmodSync } from "node:fs";
+import { appendFileSync, mkdirSync, readdirSync, statSync, unlinkSync, chmodSync, openSync, readSync, closeSync, fstatSync } from "node:fs";
 import { join } from "node:path";
 import { LOG_DIR } from "./constants.js";
 
@@ -10,7 +10,11 @@ const MAX_TOTAL_BYTES = 50_000_000;
 const MAX_LINE_CHARS = 4_000;
 const FILE_PATTERN = /^events-(\d{4}-\d{2}-\d{2})\.jsonl$/;
 
-let prepared = false;
+// Long-lived processes (desktop, scheduler daemon) prune again when the day
+// changes and every PRUNE_EVERY_APPENDS lines, not only once at startup.
+const PRUNE_EVERY_APPENDS = 1_000;
+let preparedDay = null;
+let appendsSincePrune = 0;
 let failed = false;
 
 // The test runner sets NODE_TEST_CONTEXT; tests opt in with EDITH_LOG=1 so a
@@ -50,36 +54,61 @@ export function pruneEventLogs(now = Date.now()) {
   }
 }
 
-function prepare() {
+function prepare(day) {
   mkdirSync(LOG_DIR, { recursive: true, mode: 0o700 });
   if (process.platform !== "win32") chmodSync(LOG_DIR, 0o700);
   pruneEventLogs();
-  prepared = true;
+  preparedDay = day;
+  appendsSincePrune = 0;
 }
 
 // Logging must never break the agent: one failure disables it for the process.
 export function appendEventLine(entry) {
   if (failed || !eventLogEnabled()) return;
   try {
-    if (!prepared) prepare();
+    const now = new Date();
+    const day = now.toISOString().slice(0, 10);
+    if (day !== preparedDay || appendsSincePrune >= PRUNE_EVERY_APPENDS) prepare(day);
     const line = JSON.stringify(entry);
     if (line.length > MAX_LINE_CHARS) return;
-    appendFileSync(eventLogPath(), `${line}\n`, { mode: 0o600 });
+    appendFileSync(eventLogPath(now), `${line}\n`, { mode: 0o600 });
+    appendsSincePrune++;
   } catch {
     failed = true;
   }
 }
 
-// The newest `limit` events across the most recent log files.
+// Lines from the end of one file, reading at most maxBytes. A line cut by the
+// read window is dropped.
+function tailLines(path, maxBytes) {
+  const fd = openSync(path, "r");
+  try {
+    const size = fstatSync(fd).size;
+    const length = Math.min(size, maxBytes);
+    const buffer = Buffer.alloc(length);
+    readSync(fd, buffer, 0, length, size - length);
+    const lines = buffer.toString("utf8").split("\n");
+    if (length < size) lines.shift();
+    return lines.filter(Boolean);
+  } finally { closeSync(fd); }
+}
+
+// The newest `limit` events across the most recent log files. Reads only the
+// tail of each file, newest first, so a heavy day cannot exhaust memory.
 export function readRecentEvents(limit = 400) {
-  const lines = [];
+  const perFile = [];
+  let count = 0;
+  let budget = limit * (MAX_LINE_CHARS + 1);
   for (const name of logFiles().reverse()) {
-    let text;
-    try { text = readFileSync(join(LOG_DIR, name), "utf8"); } catch { continue; }
-    lines.unshift(...text.split("\n").filter(Boolean));
-    if (lines.length >= limit) break;
+    if (count >= limit || budget <= 0) break;
+    let lines;
+    try { lines = tailLines(join(LOG_DIR, name), budget); } catch { continue; }
+    budget -= lines.reduce((sum, line) => sum + Buffer.byteLength(line) + 1, 0);
+    perFile.push(lines.slice(-(limit - count)));
+    count += perFile.at(-1).length;
   }
-  return lines.slice(-limit).flatMap((line) => {
+  const newestLast = perFile.reverse().flat();
+  return newestLast.flatMap((line) => {
     try { return [JSON.parse(line)]; } catch { return []; }
   });
 }

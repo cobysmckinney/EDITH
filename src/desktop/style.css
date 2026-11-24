@@ -184,6 +184,8 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .disclosure.open svg { transform: none; }
 .step-status { color: var(--patina); }
 .step-failed .step-status, .step-failed .step-summary { color: var(--pomegranate); }
+.step-stopped .step-status { color: var(--muted); }
+.force-quit { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 6px 0; color: var(--muted); font-size: 13px; }
 .step-label { flex: 0 0 auto; max-width: 50%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
 .step-summary { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--faint); }
 .step-duration { flex: 0 0 auto; margin-left: auto; color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; }
@@ -284,6 +286,9 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .page-note button { color: var(--muted); text-decoration: underline; text-underline-offset: 3px; }
 .section-title { margin: 26px 0 8px; font-size: 13px; font-weight: 600; color: var(--muted); }
 .load-error { padding: 12px 14px; border-radius: 4px; background: var(--pomegranate-deep); color: var(--pomegranate); }
+.load-error + .load-error, .load-error + .rows { margin-top: 12px; }
+.page-warning { margin-top: 18px; padding: 10px 14px; border-radius: 4px; background: var(--bronze-deep); color: var(--bronze); font-size: 13px; overflow-wrap: anywhere; }
+.row-error { margin-top: 4px; color: var(--pomegranate); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .rows { border-top: 1px solid var(--line); }
 .row { border-bottom: 1px solid var(--line); }

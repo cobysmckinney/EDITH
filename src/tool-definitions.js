@@ -13,6 +13,8 @@ import { SCHEDULE_TOOL_DEFINITIONS } from "./schedule.js";
 
 // A tool batch only runs concurrently when every call is read-only. Anything
 // that can change the filesystem or the machine stays serial and ordered.
+// This set is the single source of built-in tool effects: definitions do not
+// declare their own, and every other built-in is "mutating".
 export const READ_ONLY_TOOLS = new Set([
   "read_file",
   "extract_document",
@@ -52,7 +54,6 @@ export function providerToolDefinitions(definitions = TOOL_DEFINITIONS) {
 }
 
 export const SHELL_TOOL_DEFINITION = {
-  effect: "mutating",
   type: "function",
   function: {
     name: SHELL_TOOL_NAME,
@@ -121,7 +122,7 @@ export const TOOL_DEFINITIONS = [
           id: { type: 'string' }, decision: { type: 'string', enum: ['defer', 'propose'] }, label: { type: 'string' },
         }, required: ['id', 'decision'], additionalProperties: false } } },
       required: [...Object.keys(batchFields), 'revision', 'max_items', 'results'] },
-  ].map(({ name, description, properties, required }) => ({ type: 'function', effect: 'read-only', function: {
+  ].map(({ name, description, properties, required }) => ({ type: 'function', function: {
     name, description, parameters: { type: 'object', properties, required, additionalProperties: false },
   } })),
   {
@@ -167,13 +168,17 @@ export const TOOL_DEFINITIONS = [
     type: "function",
     function: {
       name: "read_file",
-      description: "Read a UTF-8 file with original line terminators, EOL style, and complete-file SHA-256 revision through EDITH, the specialized local file/code execution environment attached to this conversation. Use it whenever a local source file must be inspected instead of asking the user to paste the file.",
+      description: "Read a text file (UTF-8, UTF-16 with BOM, or legacy ANSI, reported as encoding) with original line terminators, EOL style, and complete-file SHA-256 revision through EDITH, the specialized local file/code execution environment attached to this conversation. Use it whenever a local source file must be inspected instead of asking the user to paste the file. Long files are paged: continue with start_line from next_start_line.",
       parameters: {
         type: "object",
         properties: {
-          filename: {
+          path: {
             type: "string",
             description: "File path, relative to EDITH's working directory or absolute.",
+          },
+          filename: {
+            type: "string",
+            description: "Older name for path; pass path instead.",
           },
           start_line: {
             type: "integer",
@@ -186,10 +191,11 @@ export const TOOL_DEFINITIONS = [
             type: "integer",
             minimum: 1,
             description:
-              "Optional maximum number of lines to return. Defaults to 2000 and is capped at 20000.",
+              "Optional maximum number of lines to return. Defaults to 2000 and is capped at 20000. " +
+              "A page also stops before 40000 characters.",
           },
         },
-        required: ["filename"],
+        required: [],
         additionalProperties: false,
       },
     },
@@ -216,7 +222,7 @@ export const TOOL_DEFINITIONS = [
     type: "function",
     function: {
       name: "edit_file",
-      description: "Modify a local UTF-8 file through EDITH, the specialized local file/code execution environment attached to this conversation. Use it for user-requested code/file changes. Replaces the first exact old_str match; empty old_str creates a new file only. Whole-file overwrite requires overwrite:true and the expected_revision from read_file. Pass expected_revision for stale-read protection on exact edits too; legacy exact edits without it only guard matching text. Reads return the revision of the complete file even when paged. Uniform LF/CRLF files preserve their line-ending style. Mixed-ending files require exact UTF-8 text and use new_str verbatim, including whole overwrite. Writes preserve mode and symlink targets, and refuse multiply hardlinked files.",
+      description: "Modify a local UTF-8 file through EDITH, the specialized local file/code execution environment attached to this conversation. Use it for user-requested code/file changes. Replaces the first exact old_str match; empty old_str creates a new file only. Whole-file overwrite requires overwrite:true and the expected_revision from read_file. Pass expected_revision for stale-read protection on exact edits too; legacy exact edits without it only guard matching text. Reads return the revision of the complete file even when paged. Uniform LF/CRLF files preserve their line-ending style. Mixed-ending files require exact UTF-8 text and use new_str verbatim, including whole overwrite. Writes preserve mode, symlink targets, and UTF-8/UTF-16 encoding with any byte order mark, and refuse multiply hardlinked files and legacy ANSI files.",
       parameters: {
         type: "object",
         properties: {

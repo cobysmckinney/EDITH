@@ -3,9 +3,9 @@
 // `npm start scheduler` daemon, whichever holds the lock. Each job runs in its
 // own child process (`node src/main.js run-job <id>`) in the job's workspace,
 // so a failing or hung job cannot take the app down with it.
-import { spawn } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync, unlinkSync } from "node:fs";
-import { join } from "node:path";
+import { spawn, execFile } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync, unlinkSync, statSync } from "node:fs";
+import { join, dirname, basename } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
@@ -15,6 +15,7 @@ import { readTunables } from "./config.js";
 import { recordDiagnostic } from "./diagnostics.js";
 import { reportIncident } from "./incidents.js";
 import { taskReceiptReport } from "./task-evidence.js";
+import { processAlive, PROCESS_STARTED_AT } from "./process-owner.js";
 
 const LOCK_PATH = join(CONFIG_DIR, "scheduler.lock");
 const MAIN_PATH = fileURLToPath(new URL("./main.js", import.meta.url));
@@ -23,71 +24,181 @@ const RESULT_MARKER = "EDITH_JOB_RESULT ";
 const RUNS_KEPT_PER_JOB = 50;
 const SESSIONS_KEPT_PER_JOB = 5;
 const DEFAULT_OWNER = randomUUID();
+const RECLAIM_MARKER_MAX_AGE_MS = 86_400_000;
+export const INTERRUPTED_STATUS = "Interrupted";
+const INTERRUPTED_NOTE = "EDITH's scheduler stopped while this task was running. It was not retried; check its effects before running it again.";
 
-function processAlive(pid) {
-  if (!Number.isSafeInteger(pid) || pid < 1) return false;
-  try { process.kill(pid, 0); return true; } catch (error) { return error.code !== "ESRCH"; }
+function readLock(path) {
+  return JSON.parse(readFileSync(path, "utf8"));
+}
+
+// The lock records its acquisition time; for locks from older versions that
+// time still bounds the owner's start from below, which is all the boot check needs.
+function lockOwnerAlive(lock) {
+  return processAlive(lock.pid, Number.isFinite(lock.process_started) ? lock.process_started : Date.parse(lock.started));
+}
+
+function runningJobs() {
+  return readJobs().filter((job) => job.last_status === "running");
+}
+
+// A child of the dead owner that is still alive may still be causing effects.
+function liveOrphanChild(jobs) {
+  return jobs.find((job) => Number.isSafeInteger(job.child_pid) && processAlive(job.child_pid, job.child_started)) ?? null;
+}
+
+const withoutChild = ({ child_pid, child_started, ...job }) => job;
+
+// The claimed slot was already consumed (next_run_at advanced) when the job
+// started, so marking it interrupted never replays it.
+function markInterruptedJobs() {
+  updateJobs((jobs) => jobs.map((job) => job.last_status === "running"
+    ? { ...withoutChild(job), last_status: INTERRUPTED_STATUS, last_error: INTERRUPTED_NOTE } : job));
+}
+
+function reclaimMarkerPath(path, lock) {
+  const identity = typeof lock.owner === "string" && lock.owner ? lock.owner : `pid${lock.pid}-${lock.started}`;
+  return `${path}.reclaimed-${String(identity).replace(/[^A-Za-z0-9-]/g, "_").slice(0, 80)}`;
+}
+
+function pruneReclaimMarkers(path, now = Date.now()) {
+  const prefix = `${basename(path)}.reclaimed-`;
+  let names;
+  try { names = readdirSync(dirname(path)).filter((name) => name.startsWith(prefix)); } catch { return; }
+  for (const name of names) {
+    const marker = join(dirname(path), name);
+    try { if (now - statSync(marker).mtimeMs > RECLAIM_MARKER_MAX_AGE_MS) unlinkSync(marker); } catch {}
+  }
+}
+
+// Reclaims a dead owner's lock. Deleting a pathname is not an atomic
+// compare-and-delete, so contenders first race to create a marker named after
+// the stale owner's unique token: exactly one wins, and no slower contender
+// can later delete the winner's new lock. Markers age out after a day.
+function reclaimStaleLock(path, stale) {
+  if (liveOrphanChild(runningJobs())) return false;
+  const marker = reclaimMarkerPath(path, stale);
+  try { writeFileSync(marker, String(process.pid), { mode: 0o600, flag: "wx" }); } catch { return false; }
+  try {
+    const current = readLock(path);
+    if (current.owner !== stale.owner || current.pid !== stale.pid) { rmSync(marker, { force: true }); return false; }
+    markInterruptedJobs();
+    unlinkSync(path);
+  } catch (error) {
+    rmSync(marker, { force: true });
+    recordDiagnostic("scheduler_lock_reclaim_failed", { phase: "scheduler", error });
+    return false;
+  }
+  recordDiagnostic("scheduler_lock_reclaimed", { phase: "scheduler" });
+  return true;
+}
+
+function createLock(path, owner) {
+  try {
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    writeFileSync(path, JSON.stringify({ pid: process.pid, owner, started: new Date().toISOString(), process_started: PROCESS_STARTED_AT }),
+      { mode: 0o600, flag: "wx" });
+    return readLock(path).owner === owner;
+  } catch { return false; }
 }
 
 // Returns true when this process holds the lock afterwards.
 export function acquireSchedulerLock(path = LOCK_PATH, owner = DEFAULT_OWNER) {
-  try {
-    const current = JSON.parse(readFileSync(path, "utf8"));
+  let current = null;
+  try { current = readLock(path); }
+  catch (error) { if (error.code !== "ENOENT") return false; } // Unreadable or mid-write: not ours to touch.
+  if (current) {
     if (current.pid === process.pid && current.owner === owner) return true;
-    // No portable atomic compare-and-delete of a pathname: two stale-owner
-    // contenders could otherwise unlink each other's newly acquired lock.
-    // Retain even a dead owner's lock until an operator has stopped its child
-    // and explicitly cleared it. Never silently replay an uncertain slot.
-    return false;
-  } catch {}
-  try {
-    mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
-    writeFileSync(path, JSON.stringify({ pid: process.pid, owner, started: new Date().toISOString() }), { mode: 0o600, flag: "wx" });
-    return JSON.parse(readFileSync(path, "utf8")).owner === owner;
-  } catch { return false; }
+    if (lockOwnerAlive(current) || !reclaimStaleLock(path, current)) return false;
+  }
+  const acquired = createLock(path, owner);
+  if (acquired) pruneReclaimMarkers(path);
+  return acquired;
 }
 
 export function releaseSchedulerLock(path = LOCK_PATH, owner = DEFAULT_OWNER) {
-  try { if (JSON.parse(readFileSync(path, "utf8")).pid === process.pid && JSON.parse(readFileSync(path, "utf8")).owner === owner) unlinkSync(path); } catch {}
+  try {
+    const current = readLock(path);
+    if (current.pid === process.pid && current.owner === owner) unlinkSync(path);
+  } catch {}
 }
 
+function blockedReason(lock) {
+  let orphan = null;
+  try { orphan = liveOrphanChild(runningJobs()); }
+  catch { return "The scheduled tasks file is unreadable, so the previous scheduler's work cannot be checked. Fix ~/.edith/schedule.json."; }
+  if (orphan) return `Interrupted task ${orphan.id} still has a running process (pid ${orphan.child_pid}). Stop it; EDITH then clears the lock automatically.`;
+  return `The previous scheduler (pid ${lock.pid}) exited without releasing its lock. EDITH reclaims it on its next check and marks any task it was running as interrupted, without re-running it.`;
+}
+
+// { running, blocked, reason? , pid?, self?, since? }
 export function schedulerStatus(path = LOCK_PATH) {
-  try {
-    const current = JSON.parse(readFileSync(path, "utf8"));
-    return processAlive(current.pid) ? { running: true, pid: current.pid, self: current.pid === process.pid, since: current.started }
-      : { running: false, blocked: true, pid: current.pid };
-  } catch { return existsSync(path) ? { running: false, blocked: true } : { running: false }; }
+  let lock;
+  try { lock = readLock(path); }
+  catch (error) {
+    if (error.code === "ENOENT") return { running: false, blocked: false };
+    return { running: false, blocked: true, reason: "The scheduler lock file is unreadable. Check that no EDITH scheduler is running, then delete ~/.edith/scheduler.lock." };
+  }
+  if (lockOwnerAlive(lock)) return { running: true, blocked: false, pid: lock.pid, self: lock.pid === process.pid, since: lock.started };
+  return { running: false, blocked: true, pid: lock.pid, reason: blockedReason(lock) };
 }
 
 // Scheduled subprocesses have an IPC lifetime bound to their owner. A lost
 // owner stops new work even when the child survives its parent's SIGKILL.
-// This is cooperative; the retained stale lock is the no-replay boundary.
+// Returns a disarm function: a job that finished disconnects deliberately,
+// and must then exit with its own exit code rather than the fence's.
 export function installScheduledJobFence() {
   if (!process.connected) throw new Error('Scheduled job owner IPC is unavailable.');
-  process.once('disconnect', () => process.exit(1));
+  const onDisconnect = () => process.exit(1);
+  process.once('disconnect', onDisconnect);
+  return () => process.removeListener('disconnect', onDisconnect);
+}
+
+// Kills a job process and everything it started. Windows has no process
+// groups, so taskkill walks the tree; elsewhere the child leads its own group.
+export function killProcessTree(pid) {
+  if (!Number.isSafeInteger(pid) || pid < 1) return Promise.resolve();
+  if (process.platform === "win32") {
+    return new Promise((resolve) => execFile("taskkill", ["/T", "/F", "/PID", String(pid)], { windowsHide: true }, () => resolve()));
+  }
+  try { process.kill(-pid, "SIGKILL"); } catch { try { process.kill(pid, "SIGKILL"); } catch {} }
+  return Promise.resolve();
+}
+
+function parseJobResult(stdout) {
+  const line = stdout.split("\n").reverse().find((entry) => entry.startsWith(RESULT_MARKER));
+  try { return line ? JSON.parse(line.slice(RESULT_MARKER.length)) : null; } catch { return null; }
 }
 
 // Launches one job in a child process and resolves with its result. Under
 // Electron, ELECTRON_RUN_AS_NODE makes the same executable behave as Node.
-export function spawnJobProcess(job) {
+export function spawnJobProcess(job, { onSpawn = () => {}, timeoutMs = JOB_TIMEOUT_MS } = {}) {
   return new Promise((resolve) => {
     const cwd = job.workspace && existsSync(job.workspace) ? job.workspace : homedir();
     const child = spawn(process.execPath, [MAIN_PATH, "run-job", job.id], {
-      cwd, env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", EDITH_SCHEDULED_CHILD: "1" }, stdio: ["ignore", "pipe", "pipe", "ipc"], windowsHide: true,
+      cwd, env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", EDITH_SCHEDULED_CHILD: "1" }, stdio: ["ignore", "pipe", "pipe", "ipc"],
+      windowsHide: true, detached: process.platform !== "win32",
     });
+    if (child.pid) {
+      try { onSpawn(child.pid); } catch (error) { recordDiagnostic("scheduled_job_spawn_record_failed", { job: job.id, phase: "scheduler", error }); }
+    }
     let stdout = "";
+    let timedOut = false;
     child.stdout.on("data", (chunk) => { stdout = (stdout + chunk).slice(-200_000); });
     child.stderr.on("data", () => {});
-    const timer = setTimeout(() => child.kill(), JOB_TIMEOUT_MS);
+    const timer = setTimeout(() => { timedOut = true; killProcessTree(child.pid); }, timeoutMs);
     child.on("error", (error) => { clearTimeout(timer); resolve({ outcome: "Failed to start", error: error.message }); });
     child.on("close", (code) => {
       clearTimeout(timer);
-      const line = stdout.split("\n").reverse().find((entry) => entry.startsWith(RESULT_MARKER));
-      let result = null;
-      try { result = line ? JSON.parse(line.slice(RESULT_MARKER.length)) : null; } catch {}
-      resolve(result ?? { outcome: code === null ? "Timed out" : "Crashed", error: `Job process exited with code ${code}.` });
+      const result = timedOut ? null : parseJobResult(stdout);
+      resolve(result ?? { outcome: timedOut ? "Timed out" : "Crashed", error: `Job process exited with code ${code}.` });
     });
   });
+}
+
+function recordChildProcess(job, pid) {
+  updateJobs((jobs) => jobs.map((entry) => entry.id === job.id && entry.last_status === "running"
+    ? { ...entry, child_pid: pid, child_started: Date.now() } : entry));
 }
 
 function markStarted(job, now) {
@@ -107,7 +218,13 @@ function markStarted(job, now) {
 
 function markFinished(job, result) {
   updateJobs((jobs) => jobs.map((entry) => entry.id === job.id
-    ? { ...entry, last_status: result.outcome, runs: (entry.runs ?? 0) + 1, last_session: result.sessionId ?? null } : entry));
+    ? { ...withoutChild(entry), last_status: result.outcome, runs: (entry.runs ?? 0) + 1, last_session: result.sessionId ?? null } : entry));
+}
+
+// Used when the scheduler itself failed around a job it had claimed.
+function markFailed(job) {
+  updateJobs((jobs) => jobs.map((entry) => entry.id === job.id && entry.last_status === "running"
+    ? { ...withoutChild(entry), last_status: "Failed", last_error: "EDITH's scheduler hit an internal error while running this task." } : entry));
 }
 
 export function dueJobs(now = Date.now()) {
@@ -119,15 +236,30 @@ export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob
   let running = false;
   let stopped = false;
   const owner = randomUUID();
+  // Results whose store write failed; retried every tick so a job is not
+  // left "running" forever by one transient write error.
+  const unfinished = new Map();
+
+  function finishJob(job, result) {
+    try { markFinished(job, result); unfinished.delete(job.id); }
+    catch (error) {
+      unfinished.set(job.id, { job, result });
+      recordDiagnostic("scheduled_job_finish_failed", { job: job.id, phase: "scheduler", error });
+    }
+  }
+
+  function retryUnfinished() {
+    for (const { job, result } of [...unfinished.values()]) finishJob(job, result);
+  }
 
   async function runDue(job) {
     if (!markStarted(job, Date.now())) return;
     recordDiagnostic("scheduled_job_started", { job: job.id });
     onEvent({ type: "started", job });
     let result;
-    try { result = await runJob(job); }
+    try { result = await runJob(job, { onSpawn: (pid) => recordChildProcess(job, pid) }); }
     catch (error) { result = { outcome: "Failed to start", error: error.message }; }
-    markFinished(job, result);
+    finishJob(job, result);
     recordDiagnostic("scheduled_job_finished", { job: job.id, outcome: String(result.outcome).replace(/\s+/g, "_").toLowerCase(), ok: ["Finished", "Verified"].includes(result.outcome) });
     if (!["Finished", "Verified", "Partial"].includes(result.outcome)) {
       reportIncident("scheduled_job_failed", { error: result.error || result.outcome, phase: "scheduler" });
@@ -140,15 +272,27 @@ export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob
     if (!readTunables().tunables.schedulerEnabled || !acquireSchedulerLock(LOCK_PATH, owner)) return;
     running = true;
     try {
+      retryUnfinished();
       for (const job of dueJobs()) {
         if (stopped) break;
-        await runDue(job);
+        await runIsolated(job);
       }
     } finally { running = false; if (stopped) releaseSchedulerLock(LOCK_PATH, owner); }
   }
 
-  const timer = setInterval(() => { tick().catch(() => {}); }, intervalMs);
-  const first = setTimeout(() => { tick().catch(() => {}); }, Math.min(5_000, intervalMs));
+  // One bad job must not stop the others or leave itself marked running.
+  async function runIsolated(job) {
+    try { await runDue(job); }
+    catch (error) {
+      recordDiagnostic("scheduled_job_error", { job: typeof job?.id === "string" ? job.id : undefined, phase: "scheduler", error });
+      try { if (!unfinished.has(job.id)) markFailed(job); }
+      catch (markError) { recordDiagnostic("scheduled_job_finish_failed", { job: job.id, phase: "scheduler", error: markError }); }
+    }
+  }
+
+  const safeTick = () => tick().catch((error) => recordDiagnostic("scheduler_tick_failed", { phase: "scheduler", error }));
+  const timer = setInterval(safeTick, intervalMs);
+  const first = setTimeout(safeTick, Math.min(5_000, intervalMs));
   if (!keepAlive) { timer.unref?.(); first.unref?.(); }
   return {
     tick,
@@ -217,13 +361,16 @@ function writeRunRecord(job, record) {
 }
 
 async function saveRunSession(agent, job) {
-  const { saveSession, listSessions, deleteSession } = await import("./sessions.js");
+  const { saveSession, listSessions, deleteSession, pruneScheduledSessions } = await import("./sessions.js");
   const title = `[Scheduled] ${job.name}`;
-  const older = listSessions().filter((entry) => !entry.recovery && entry.title === title.slice(0, 60));
-  for (const entry of older.slice(SESSIONS_KEPT_PER_JOB - 1)) {
+  // Sessions saved before scheduled runs were marked carry only the title.
+  const legacy = listSessions().filter((entry) => !entry.recovery && !entry.scheduled && entry.title === title.slice(0, 60));
+  for (const entry of legacy.slice(SESSIONS_KEPT_PER_JOB - 1)) {
     try { deleteSession(entry.id); } catch {}
   }
-  return saveSession({ ...agent.sessionSnapshot(), title }).id;
+  try { pruneScheduledSessions(job.id, SESSIONS_KEPT_PER_JOB - 1); }
+  catch (error) { recordDiagnostic("scheduled_session_prune_failed", { job: job.id, phase: "run-job", error }); }
+  return saveSession({ ...agent.sessionSnapshot(), title }, { scheduledJob: job.id }).id;
 }
 
 export async function runJobHere(jobId, { createAgent, notify } = {}) {
@@ -275,12 +422,17 @@ export async function runJobHere(jobId, { createAgent, notify } = {}) {
 }
 
 // Entry point for `node src/main.js run-job <id>`.
+// The owner reads the result from stdout; the job then disconnects its IPC
+// channel so nothing keeps the process alive (a listening channel would hold
+// it open until the owner's timeout).
 export async function runJobCli(jobId) {
-  if (process.env.EDITH_SCHEDULED_CHILD === '1') installScheduledJobFence();
-  const [{ createAgent }, { notifyExecute }] = await Promise.all([import("./agent.js"), import("./notify.js")]);
-  const result = await runJobHere(jobId, { createAgent, notify: (args) => notifyExecute(args) });
-  process.stdout.write(`\n${RESULT_MARKER}${JSON.stringify(result)}\n`);
-  return result;
+  const disarm = process.env.EDITH_SCHEDULED_CHILD === '1' ? installScheduledJobFence() : null;
+  try {
+    const [{ createAgent }, { notifyExecute }] = await Promise.all([import("./agent.js"), import("./notify.js")]);
+    const result = await runJobHere(jobId, { createAgent, notify: (args) => notifyExecute(args) });
+    await new Promise((resolve) => process.stdout.write(`\n${RESULT_MARKER}${JSON.stringify(result)}\n`, () => resolve()));
+    return result;
+  } finally {
+    if (disarm) { disarm(); if (process.connected) process.disconnect(); }
+  }
 }
-
-export { LOCK_PATH as SCHEDULER_LOCK_PATH };

@@ -1,4 +1,9 @@
 import { stripVTControlCharacters } from "node:util";
+import { terminalText } from "./ui-helpers.js";
+
+// Model text: drop every escape sequence and bare control character (CR,
+// backspace, BEL, DEL); only the renderer's own colors reach the terminal.
+const plainText = (text) => terminalText(stripVTControlCharacters(text));
 
 function inline(text, color) {
   // Code spans are opaque: underscores, asterisks and paths stay literal.
@@ -18,7 +23,7 @@ const separator = (line) => line.includes("|") && cells(line).every((cell) => /^
 export function createMarkdownRenderer(color, emit, preview = () => {}) {
   let pending = "", fence = null, candidate = null, headers = null;
   function renderLine(raw, newline = "\n") {
-    const line = stripVTControlCharacters(raw).replace(/\r$/, "");
+    const line = plainText(raw);
     const marker = /^\s{0,3}(`{3,}|~{3,})(.*)$/.exec(line);
     if (fence) {
       if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) {
@@ -57,7 +62,7 @@ export function createMarkdownRenderer(color, emit, preview = () => {}) {
       while ((index = pending.indexOf("\n")) !== -1) {
         renderLine(pending.slice(0, index)); pending = pending.slice(index + 1);
       }
-      const partial = stripVTControlCharacters(pending);
+      const partial = plainText(pending);
       preview(fence ? `    ${partial}` : inline(partial.replace(/^#{1,6}\s+/, ""), color));
     },
     flush() {

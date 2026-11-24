@@ -1,6 +1,6 @@
 import { readFileSync, readdirSync, statSync, mkdirSync, writeFileSync, chmodSync, rmSync } from "node:fs";
 import { join, resolve, relative, isAbsolute } from "node:path";
-import { homedir, release, totalmem, freemem, cpus } from "node:os";
+import { release, totalmem, freemem, cpus } from "node:os";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { gzipSync, gunzipSync } from "node:zlib";
@@ -8,7 +8,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { diagnosticEvents, failureKind, errorFingerprint, recordDiagnostic, RUN_ID } from "./diagnostics.js";
 import { readRecentEvents, eventLogSummary } from "./event-log.js";
-import { DEBUG_DIR } from "./constants.js";
+import { CONFIG_DIR, DEBUG_DIR } from "./constants.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
@@ -77,7 +77,14 @@ function edithDirectorySummary(configDir) {
   };
 }
 
+// Source files do not change under a running process; hash them once.
+let cachedSourceHashes;
 function sourceHashes() {
+  cachedSourceHashes ??= hashSources();
+  return { ...cachedSourceHashes };
+}
+
+function hashSources() {
   const sources = {};
   const walk = (directory) => {
     for (const entry of readdirSync(join(root, directory), { withFileTypes: true })) {
@@ -102,12 +109,19 @@ function sourceHashes() {
 export function safeStackFrames(error) {
   const stack = typeof error?.stack === "string" ? error.stack : "";
   return stack.split("\n").slice(1).map((line) => line.trim()).filter((line) => line.startsWith("at ")).slice(0, 25).map((line) => {
-    return line.replace(/(?:file:\/\/)?((?:[A-Za-z]:)?[\\/][^():]+)(?=:\d+:\d+)/g, (path) => {
-      const plain = path.replace(/^file:\/\//, "");
-      const inside = relative(root, plain);
-      return inside && !inside.startsWith("..") && !isAbsolute(inside) ? inside.replaceAll("\\", "/") : "<external>";
-    }).slice(0, 200);
+    return line.replace(/(file:\/\/[^\s()]+?|(?:[A-Za-z]:)?[\\/][^():]+)(?=:\d+:\d+)/g, (path) => safeFramePath(path)).slice(0, 200);
   });
+}
+
+// ESM frames are file:// URLs (percent-encoded, e.g. %20 for a space); they
+// must become real paths before comparing them with the EDITH root.
+function safeFramePath(path) {
+  let plain = path;
+  if (path.startsWith("file://")) {
+    try { plain = fileURLToPath(path); } catch { return "<external>"; }
+  }
+  const inside = relative(root, plain);
+  return inside && !inside.startsWith("..") && !isAbsolute(inside) ? inside.replaceAll("\\", "/") : "<external>";
 }
 
 function describeError(error) {
@@ -134,7 +148,7 @@ function agentState() {
 
 // Synchronous so it also works while the process is crashing.
 export function buildDebugPack({ incident = null } = {}) {
-  const configDir = join(homedir(), ".edith");
+  const configDir = CONFIG_DIR;
   let configText = "", configReadable = false;
   try { configText = readFileSync(join(configDir, "config"), "utf8"); configReadable = true; } catch {}
   let manifest = {};
@@ -173,11 +187,11 @@ export async function collectDebugPack(options = {}) {
       pack.powershell.version = /^[\d.]+$/.test(stdout.trim()) ? stdout.trim() : "unknown";
     } catch (error) { pack.powershell.failure = failureKind(error); }
   } else pack.powershell = { supported_platform: false };
+  // Reports the driver as it is; collecting a pack never starts Cua or waits
+  // behind queued computer actions.
   if (options.probeCua !== false) {
-    const { runCuaOperation } = await import("./computer/cua.js");
-    const cuaStatus = await runCuaOperation("status", {});
-    pack.cua.available = cuaStatus.available === true;
-    if (cuaStatus.error) pack.cua.failure = "initialization_failed";
+    const { getCuaState } = await import("./computer/cua.js");
+    pack.cua.state = getCuaState();
   }
   return pack;
 }

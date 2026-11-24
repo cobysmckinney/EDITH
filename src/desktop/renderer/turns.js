@@ -8,8 +8,10 @@
 export const TURN_ROLES = new Set(['EDITH', 'THINKING', 'STEP']);
 const WORK_ROLES = new Set(['THINKING', 'STEP']);
 
-// Consecutive entries of the same run render as one turn.
-export function groupByTurn(entries) {
+// Consecutive entries of the same run render as one turn. Groups from the
+// previous call whose entries are unchanged are reused as-is, so memoized
+// turns that did not change keep identical props while another one streams.
+export function groupByTurn(entries, previous = []) {
   const groups = [];
   for (const entry of entries) {
     const last = groups.at(-1);
@@ -17,7 +19,28 @@ export function groupByTurn(entries) {
     else if (entry.turnId) groups.push({ turnId: entry.turnId, entries: [entry] });
     else groups.push({ entry });
   }
-  return groups;
+  return groups.map((group, index) => sameGroup(previous[index], group) ? previous[index] : group);
+}
+
+function sameGroup(old, group) {
+  if (!old) return false;
+  if (!group.turnId) return old.entry === group.entry;
+  return old.turnId === group.turnId && old.entries.length === group.entries.length &&
+    old.entries.every((entry, index) => entry === group.entries[index]);
+}
+
+// When a run ends, steps of that run still marked running were interrupted
+// (stopped, or their result never arrived). Returns the same array when
+// nothing changes.
+export function settleRunningSteps(entries, turnId) {
+  if (!entries.some((entry) => entry.role === 'STEP' && entry.status === 'running' && entry.turnId === turnId)) return entries;
+  return entries.map((entry) => entry.role === 'STEP' && entry.status === 'running' && entry.turnId === turnId
+    ? { ...entry, status: 'stopped', summary: entry.summary || 'stopped' } : entry);
+}
+
+// Keeps at most `limit` entries, dropping the oldest.
+export function appendCapped(entries, entry, limit = 200) {
+  return [...entries.slice(-(limit - 1)), entry];
 }
 
 // Everything up to the last reasoning block or step is work; what follows it
@@ -50,8 +73,8 @@ export function workSummary(entries, turn, now) {
   const steps = work.filter((entry) => entry.role === 'STEP');
   const endAt = turn.finishedAt ?? now;
   if (!steps.length) {
-    const thought = work.reduce((total, entry) => total + (entry.role === 'THINKING'
-      ? thinkingDuration(entries, entries.indexOf(entry), endAt) : 0), 0);
+    const thought = work.reduce((total, entry, index) => total + (entry.role === 'THINKING'
+      ? thinkingDuration(entries, index, endAt) : 0), 0);
     return `${turn.outcome && turn.outcome !== 'Finished' ? `${turn.outcome} · ` : ''}Thought for ${formatElapsed(thought)}${turn.usage ? ` · ${turn.usage}` : ''}`;
   }
   const failed = steps.filter((step) => step.status === 'failed').length;

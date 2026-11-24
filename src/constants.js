@@ -41,7 +41,6 @@ export const MAX_SKILLS_CHARS = 40_000;
 export const CHAT_TIMEOUT_MS = 300_000;
 export const DEFAULT_SHELL_TIMEOUT_MS = 60_000;
 export const MAX_SHELL_TIMEOUT_MS = 300_000;
-export const MAX_SHELL_OUTPUT_CHARS = 60_000;
 export function shellLabel(platform = process.platform) {
   return platform === "win32" ? "Windows PowerShell (powershell.exe)" : "bash";
 }
@@ -80,7 +79,6 @@ export const MAX_RETRY_AFTER_MS = 120_000;
 
 // Tool execution limits.
 export const DEFAULT_READ_MAX_LINES = 2_000;
-export const DEFAULT_READ_MAX_CHARS = 100_000;
 export const MAX_BINARY_SAMPLE_BYTES = 8_000;
 export const MAX_SEARCH_RESULTS = 200;
 export const MAX_GLOB_RESULTS = 500;

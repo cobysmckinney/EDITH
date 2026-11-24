@@ -13,6 +13,8 @@ const MAX_MEMORIES = 500;
 const MAX_CONTENT_CHARS = 8_000;
 const MAX_DESCRIPTION_CHARS = 200;
 const MAX_INDEX_CHARS = 6_000;
+const MAX_SEARCH_OUTPUT_CHARS = 40_000;
+const MEMORY_PREVIEW_CHARS = 300;
 const SECRET_PATTERN = /\bsk-[A-Za-z0-9_-]{20,}|\bAKIA[0-9A-Z]{16}\b|-----BEGIN [A-Z ]*PRIVATE KEY-----|\bgh[pousr]_[A-Za-z0-9]{30,}|\bxox[baprs]-[A-Za-z0-9-]{10,}/;
 const SCOPE_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const DATE_PATTERN = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/;
@@ -59,19 +61,47 @@ function formatMemory(memory) {
   return `---\nname: ${memory.name}\ndescription: ${memory.description}\ntype: ${memory.type}\nupdated: ${memory.updated}\n${metadata}---\n\n${memory.content}\n`;
 }
 
-export function listMemories() {
+// Parsed records keyed by the directory listing plus each file's size and
+// mtime, so the per-request memory index and repeated lookups do not re-read
+// and re-parse every file. Saves and deletes invalidate it; external edits
+// change the key.
+let parsedCache = { key: null, records: [] };
+
+function invalidateMemoryCache() {
+  parsedCache = { key: null, records: [] };
+}
+
+function memoryFiles() {
   let names;
   try { names = readdirSync(MEMORY_DIR).filter((name) => name.endsWith(".md")); } catch { return []; }
-  const memories = [];
+  const files = [];
   for (const file of names.sort()) {
     const name = file.slice(0, -3);
     if (!NAME_PATTERN.test(name)) continue;
+    const path = join(MEMORY_DIR, file);
     try {
-      const path = join(MEMORY_DIR, file);
-      if (!statSync(path).isFile()) continue;
-      memories.push({ ...parseMemory(readFileSync(path, "utf8"), name), name, path });
+      const stats = statSync(path);
+      if (stats.isFile()) files.push({ name, path, stamp: `${name}:${stats.size}:${stats.mtimeMs}` });
     } catch {}
   }
+  return files;
+}
+
+function parsedMemories() {
+  const files = memoryFiles();
+  const key = files.map((file) => file.stamp).join("|");
+  if (parsedCache.key === key) return parsedCache.records;
+  const records = [];
+  for (const { name, path } of files) {
+    try { records.push({ ...parseMemory(readFileSync(path, "utf8"), name), name, path }); } catch {}
+  }
+  parsedCache = { key, records };
+  return records;
+}
+
+export function listMemories() {
+  // Copies, because the reverse-link derivation below and callers mutate them.
+  const memories = parsedMemories().map((memory) => ({ ...memory }));
   // The successor is the single commit record for a replacement. Derive the
   // reverse link rather than writing the predecessor in a second transaction.
   const byName = new Map(memories.map(memory => [memory.name, memory]));
@@ -102,14 +132,15 @@ export function saveMemory({ name, description, type = "fact", content, provenan
   if (typeof content !== "string" || !content.trim() || content.length > MAX_CONTENT_CHARS) throw new Error(`content must be 1-${MAX_CONTENT_CHARS} characters.`);
   if (typeof description !== "string" || !description.trim()) throw new Error("description must be a one-line summary.");
   if (SECRET_PATTERN.test(content) || SECRET_PATTERN.test(description)) throw new Error("This looks like a credential. EDITH does not store secrets in memory.");
-  const existing = readMemory(name);
+  const memories = listMemories();
+  const existing = memories.find((memory) => memory.name === name) ?? null;
   if (provenance !== undefined && !['user-explicit', 'inferred'].includes(provenance)) throw new Error('Invalid memory provenance; verified observation cannot be declared by a model.');
   scope(project); scope(application); observedDate(observed_at);
   if (existing?.observed_at && observed_at && observed_at < existing.observed_at)
     throw new Error('Older memory observation cannot overwrite a newer record.');
   if (existing?.provenance === 'user-explicit' && provenance !== 'user-explicit')
     throw new Error('Inferred memory cannot overwrite an explicit record.');
-  const replaced = replaces === undefined ? null : readMemory(replaces);
+  const replaced = replaces === undefined ? null : memories.find((memory) => memory.name === replaces) ?? null;
   if (replaces && existing && existing.replaces !== replaces) throw new Error('Replacement needs a new name.');
   if (replaces !== undefined && (!NAME_PATTERN.test(replaces) || replaces === name || !replaced || replaced.status !== 'active' ||
       (project ?? existing?.project) !== replaced.project || (application ?? existing?.application) !== replaced.application))
@@ -117,7 +148,7 @@ export function saveMemory({ name, description, type = "fact", content, provenan
   if (replaced?.provenance === 'user-explicit' && provenance !== 'user-explicit')
     throw new Error('Inferred memory cannot replace an explicit record.');
 
-  if (!existing && listMemories().length >= MAX_MEMORIES) throw new Error(`Memory is full (${MAX_MEMORIES}). Delete outdated memories first.`);
+  if (!existing && memories.length >= MAX_MEMORIES) throw new Error(`Memory is full (${MAX_MEMORIES}). Delete outdated memories first.`);
   ensureMemoryDir();
   const memory = { name, description: oneLine(description, MAX_DESCRIPTION_CHARS), type, updated: new Date().toISOString(), content: content.trim(),
     provenance: provenance ?? existing?.provenance ?? 'inferred', project: project ?? existing?.project, application: application ?? existing?.application,
@@ -130,14 +161,17 @@ export function saveMemory({ name, description, type = "fact", content, provenan
     renameSync(temporary, path);
   } catch {
     throw new Error('Memory storage failed; no replacement committed.');
-  } finally { rmSync(temporary, { force: true }); }
+  } finally {
+    rmSync(temporary, { force: true });
+    invalidateMemoryCache();
+  }
   return { ...memory, path, created: !existing };
 }
 
 export function deleteMemory(name) {
   const memory = readMemory(name);
   if (!memory) throw new Error(`No memory named ${name}.`);
-  rmSync(memory.path);
+  try { rmSync(memory.path); } finally { invalidateMemoryCache(); }
   return memory;
 }
 
@@ -197,7 +231,27 @@ export function memorySearchTool(args = {}) {
   }
   const limit = Math.min(Math.max(Math.floor(Number(args.max_results) || 8), 1), 25);
   const memories = searchMemories(args.query, limit, { project: args.project, application: args.application }).map(publicMemory);
-  return { count: memories.length, memories };
+  return fitSearchResults(memories);
+}
+
+// Up to 25 memories of 8,000 characters would overflow the tool result
+// budget. Later (lower-ranked) results keep a preview; read one in full by name.
+function fitSearchResults(memories) {
+  let used = 0;
+  let shortened = 0;
+  const fitted = memories.map((memory) => {
+    const size = JSON.stringify(memory).length;
+    if (used + size <= MAX_SEARCH_OUTPUT_CHARS) {
+      used += size;
+      return memory;
+    }
+    shortened++;
+    const preview = { ...memory, content: memory.content.slice(0, MEMORY_PREVIEW_CHARS), content_truncated: true };
+    used += JSON.stringify(preview).length;
+    return preview;
+  });
+  return { count: fitted.length, memories: fitted,
+    ...(shortened ? { note: `${shortened} lower-ranked memories show only a ${MEMORY_PREVIEW_CHARS}-character preview (content_truncated). Read one in full with memory_search name.` } : {}) };
 }
 
 export function memoryDeleteTool(args = {}) {

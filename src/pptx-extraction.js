@@ -18,13 +18,18 @@ function walk(xml, check, open, text, close) {
     close(tag) { close?.(tag, stack); stack.pop(); },
   }, check);
 }
+const HYPERLINK = `${R}/hyperlink`;
+// Hyperlinks (web addresses, other slides, ppaction jumps) are never followed;
+// their visible text is extracted like any other run.
 function relationships(xml, check) {
   const rels = new Map(); let root = false;
   walk(xml, check, (tag, stack) => {
     if (!stack.length) { if (tag.uri !== PR || tag.local !== 'Relationships') fail(); root = true; }
     else if (stack.length === 1 && tag.uri === PR && tag.local === 'Relationship') {
       const id = attr(tag, 'Id'), type = attr(tag, 'Type'), target = attr(tag, 'Target');
-      if (!id || !type || !target || attr(tag, 'TargetMode') || rels.has(id) || /[:\\?#]/.test(target) || target.startsWith('/')) fail();
+      if (!id || !type || target === undefined || rels.has(id)) fail();
+      if (type === HYPERLINK) { rels.set(id, { type, target, hyperlink: true }); return; }
+      if (!target || attr(tag, 'TargetMode') || /[:\\?#]/.test(target) || target.startsWith('/')) fail();
       rels.set(id, { type, target });
     } else fail();
   });
@@ -69,8 +74,9 @@ function extractPart(xml, kind, slide, slideId, items, warnings, check) {
     if (n === 'a:t' && (stack.some(([uri, name]) => uri === P && name === 'sp') ||
       stack.some(([uri, name]) => uri === A && name === 'tc'))) capture = true;
     if (n === 'pic' || n === 'blip') warnings.add('Images omitted; inspect original slides.');
+    if (tag.local === 'hlinkClick' || tag.local === 'hlinkHover') warnings.add('Hyperlink targets are not extracted; their link text is kept.');
 
-    if (n === 'oleObj' || n === 'contentPart' || n === 'externalData' || tag.local === 'hlinkClick' || tag.local === 'hlinkHover') fail();
+    if (n === 'oleObj' || n === 'contentPart' || n === 'externalData') fail();
   }, (text) => { if (capture) { value += text; if (value.length > 8_000) fail(); } }, (tag, stack) => {
     if (tag.uri === A && tag.local === 'p') {
       if (value && (stack.some(([uri, name]) => uri === P && name === 'sp') ||
@@ -107,7 +113,7 @@ const kind = name => {
 const allowed = {
   root: { officeDocument: 'presentation', 'metadata/thumbnail': 'thumbnail', 'metadata/core-properties': 'core', 'extended-properties': 'app' },
   presentation: { slide: 'slide', slideMaster: 'slideMaster', notesMaster: 'notesMaster', theme: 'theme', presProps: 'presProps', viewProps: 'viewProps', tableStyles: 'tableStyles' },
-  slide: { slideLayout: 'slideLayout', notesSlide: 'notesSlide', image: 'image' },
+  slide: { slideLayout: 'slideLayout', notesSlide: 'notesSlide', image: 'image', slide: 'slide' },
   notesSlide: { notesMaster: 'notesMaster', slide: 'slide', image: 'image' },
   slideLayout: { slideMaster: 'slideMaster', image: 'image' },
   slideMaster: { slideLayout: 'slideLayout', theme: 'theme', image: 'image' },
@@ -160,12 +166,14 @@ function packageGraph(zip, names, content, check) {
               (category === 'presProps' ? ['discardImageEditData', 'defaultImageDpi'] : ['creationId']).includes(tag.local);
             if (!inert || !extension) unsupported();
           }
-          if (tag.local === 'hlinkClick' || tag.local === 'hlinkHover' ||
-            ['oleObj', 'contentPart', 'externalData', 'video', 'audio', 'snd', 'alternateContent', 'AlternateContent'].includes(tag.local)) fail();
+          if (['oleObj', 'contentPart', 'externalData', 'video', 'audio', 'snd', 'alternateContent', 'AlternateContent'].includes(tag.local)) fail();
+          const link = tag.local === 'hlinkClick' || tag.local === 'hlinkHover';
           for (const value of Object.values(tag.attributes)) {
             if (value.uri !== R) continue;
             if (value.local === 'link') fail();
-            if (value.local === 'id' || value.local === 'embed') refs.push({ id: value.value, embed: value.local === 'embed' });
+            // An action without a target (ppaction://hlinkshowjump) has r:id="".
+            if (link && value.local === 'id' && value.value === '') continue;
+            if (value.local === 'id' || value.local === 'embed') refs.push({ id: value.value, embed: value.local === 'embed', link });
           }
         });
         referenced.set(part, refs);
@@ -177,6 +185,7 @@ function packageGraph(zip, names, content, check) {
     if (names.has(relationshipPart)) seen.add(relationshipPart);
     const mapped = new Map();
     for (const [id, rel] of rels) {
+      if (rel.hyperlink) { mapped.set(id, { ...rel, part: null }); continue; }
       const relKind = rel.type.startsWith(`${R}/`) ? rel.type.slice(R.length + 1) :
         rel.type === `${PR}/metadata/thumbnail` ? 'metadata/thumbnail' :
         rel.type === `${PR}/metadata/core-properties` ? 'metadata/core-properties' : '';
@@ -188,7 +197,10 @@ function packageGraph(zip, names, content, check) {
     edges.set(part ?? '', mapped);
     for (const ref of referenced.get(part) ?? []) {
       const target = mapped.get(ref.id);
-      if (!target || (ref.embed && kind(target.part) !== 'image')) fail();
+      // Links name hyperlink relationships or another slide (slide jumps);
+      // nothing else may refer to a hyperlink relationship.
+      const badLink = ref.link ? !target?.hyperlink && kind(target?.part ?? '') !== 'slide' : target?.hyperlink;
+      if (!target || badLink || (ref.embed && kind(target.part) !== 'image')) fail();
     }
   };
   visit(null);

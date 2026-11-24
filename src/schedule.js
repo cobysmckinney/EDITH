@@ -5,7 +5,7 @@
 //   "0 8 * * 1-5"          cron: minute hour day-of-month month day-of-week
 //   "every 30m" / "every 2h" / "every 1d"
 //   "at 2026-09-26 09:00"  once
-import { readFileSync, writeFileSync, renameSync, mkdirSync } from "node:fs";
+import { readFileSync, writeFileSync, renameSync, mkdirSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
 import { SCHEDULE_PATH } from "./constants.js";
@@ -18,6 +18,7 @@ const DAY_NAMES = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
 const MONTH_NAMES = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
 
 function parseValue(text, index) {
+  if (text === "") throw new Error("Empty value in cron field.");
   const names = index === 4 ? DAY_NAMES : index === 3 ? MONTH_NAMES : null;
   const lower = text.toLowerCase();
   const value = names && Object.hasOwn(names, lower) ? names[lower] : Number(text);
@@ -30,6 +31,7 @@ function parseField(text, index) {
   const [min, max] = FIELD_RANGES[index];
   const values = new Set();
   for (const part of text.split(",")) {
+    if (!part) throw new Error(`Empty list item in "${text}".`);
     const [range, stepText] = part.split("/");
     const step = stepText === undefined ? 1 : Number(stepText);
     if (!Number.isInteger(step) || step < 1) throw new Error(`Invalid step in "${part}".`);
@@ -74,6 +76,19 @@ function cronDayMatches(schedule, date) {
   return (schedule.dayOfMonth.any || dom) && (schedule.dayOfWeek.any || dow);
 }
 
+const wallMinutes = (date) => date.getHours() * 60 + date.getMinutes();
+
+// True when a scheduled minute fell into a DST gap (a nonexistent local time)
+// immediately before `date`. Such a slot fires at the first valid minute after.
+function skippedSlotBefore(schedule, date) {
+  const previous = new Date(date.getTime() - 60_000);
+  const first = previous.getDate() === date.getDate() ? wallMinutes(previous) + 1 : 0;
+  for (let minute = first; minute < wallMinutes(date); minute++) {
+    if (schedule.hour.values.has(Math.floor(minute / 60)) && schedule.minute.values.has(minute % 60)) return true;
+  }
+  return false;
+}
+
 // The first run strictly after `after` (a timestamp), or null if none.
 export function nextRunAfter(scheduleText, after = Date.now(), lastRun = null) {
   const schedule = typeof scheduleText === "string" ? parseSchedule(scheduleText) : scheduleText;
@@ -93,6 +108,7 @@ export function nextRunAfter(scheduleText, after = Date.now(), lastRun = null) {
     if (!cronDayMatches(schedule, date)) {
       date.setDate(date.getDate() + 1); date.setHours(0, 0, 0, 0); continue;
     }
+    if (skippedSlotBefore(schedule, date)) return date.getTime();
     if (!schedule.hour.values.has(date.getHours())) {
       date.setHours(date.getHours() + 1, 0, 0, 0); continue;
     }
@@ -104,18 +120,52 @@ export function nextRunAfter(scheduleText, after = Date.now(), lastRun = null) {
   return null;
 }
 
+// A missing file means no jobs. Any other failure (corrupt JSON, a file held
+// by antivirus) throws, so a read-modify-write never replaces the stored jobs
+// with an empty list.
 export function readJobs(path = SCHEDULE_PATH) {
-  try {
-    const data = JSON.parse(readFileSync(path, "utf8"));
-    return Array.isArray(data.jobs) ? data.jobs.filter((job) => job && typeof job.id === "string") : [];
-  } catch { return []; }
+  let text;
+  try { text = readFileSync(path, "utf8"); }
+  catch (error) {
+    if (error.code === "ENOENT") return [];
+    throw new Error(`Could not read scheduled tasks (${error.code ?? "read failed"}); they were left unchanged.`, { cause: error });
+  }
+  let data;
+  try { data = JSON.parse(text); }
+  catch (error) { throw new Error(`Scheduled tasks file ${path} is not valid JSON; fix or remove it. It was left unchanged.`, { cause: error }); }
+  if (!data || !Array.isArray(data.jobs)) throw new Error(`Scheduled tasks file ${path} has an unexpected format; fix or remove it. It was left unchanged.`);
+  return data.jobs.filter((job) => job && typeof job.id === "string");
+}
+
+const RENAME_ATTEMPTS = 5;
+const RENAME_RETRY_MS = 50;
+const TRANSIENT_RENAME_CODES = new Set(["EPERM", "EBUSY", "EACCES"]);
+
+function pauseSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+// Windows antivirus and indexers briefly hold files open; retry the rename.
+function renameWithRetry(from, to) {
+  for (let attempt = 1; ; attempt++) {
+    try { renameSync(from, to); return; }
+    catch (error) {
+      if (attempt >= RENAME_ATTEMPTS || !TRANSIENT_RENAME_CODES.has(error.code)) throw error;
+      pauseSync(RENAME_RETRY_MS * attempt);
+    }
+  }
 }
 
 export function writeJobs(jobs, path = SCHEDULE_PATH) {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const temporary = `${path}.${randomUUID()}.tmp`;
-  writeFileSync(temporary, `${JSON.stringify({ jobs }, null, 2)}\n`, { mode: 0o600, flag: "wx" });
-  renameSync(temporary, path);
+  try {
+    writeFileSync(temporary, `${JSON.stringify({ jobs }, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+    renameWithRetry(temporary, path);
+  } catch (error) {
+    rmSync(temporary, { force: true });
+    throw error;
+  }
 }
 
 // Read-modify-write in one step; `change` returns the new job list.
@@ -186,7 +236,9 @@ export function scheduleTaskTool(args = {}) {
 }
 
 export function listScheduledTasksTool() {
-  const jobs = readJobs().map(({ id, name, schedule, prompt, enabled, next_run_at, last_run_at, last_status, workspace, allow_computer }) =>
+  let stored;
+  try { stored = readJobs(); } catch (error) { return { error: error.message }; }
+  const jobs = stored.map(({ id, name, schedule, prompt, enabled, next_run_at, last_run_at, last_status, workspace, allow_computer }) =>
     ({ id, name, schedule, prompt: prompt.slice(0, 300), enabled, next_run_at, last_run_at, last_status, workspace, allow_computer }));
   return { count: jobs.length, jobs };
 }

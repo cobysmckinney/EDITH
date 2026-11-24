@@ -2,6 +2,9 @@ import React, { useCallback, useEffect, useState } from 'react';
 
 // Small pieces shared by the pages.
 
+// How a provider's tool mode is labelled in the picker and in Settings.
+export const MODE_LABEL = { bridge: 'Text bridge', native: 'Native tools' };
+
 // Loads data from the main process; reload() fetches again. `refresh` is any
 // value whose change should trigger a reload (for example, a finished run).
 export function useLoader(fetcher, refresh) {

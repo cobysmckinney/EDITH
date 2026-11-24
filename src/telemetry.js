@@ -2,12 +2,9 @@
 // doing, which tools ran and how long they took. Metadata only; never
 // arguments, results or conversation text.
 import { recordDiagnostic } from "./diagnostics.js";
+import { isToolFailure } from "./tool-results.js";
 
 const TIMELINE_LIMIT = 40;
-
-function toolFailed(result) {
-  return Boolean(result?.error || (typeof result?.exit_code === "number" && result.exit_code !== 0));
-}
 
 export function createTelemetry() {
   const timeline = [];
@@ -35,7 +32,7 @@ export function createTelemetry() {
     },
 
     toolFinished(tool, result, durationMs) {
-      const ok = !toolFailed(result);
+      const ok = !isToolFailure(result);
       const failure = ok ? undefined : result?.error || `Exit ${result?.exit_code}: ${result?.stderr || "command failed"}`;
       const entry = recordDiagnostic("tool_finished", {
         request: request?.id, tool: tool.name, action: tool.args?.operation, source: result?.source, ok,

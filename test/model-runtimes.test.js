@@ -2,14 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { PassThrough, Writable } from 'node:stream';
-import { createCodexClient, codexModels, codexReply } from '../src/model-runtimes/codex.js';
+import { createCodexClient, createCodexSession, codexModels, codexReply } from '../src/model-runtimes/codex.js';
 import { claudeReply } from '../src/model-runtimes/claude.js';
 import { runtimeInput, runtimeEnvironment, runtimeKind } from '../src/model-runtimes/common.js';
 
 const input = { instructions: 'EDITH', text: 'Hello', images: [] };
+// Hermetic: no installed Codex is needed; the command resolver is injected.
 function fakeCodex(handler) {
-  const requests = []; let child;
-  return { requests, get child() { return child; }, spawnProcess(file, args, options) {
+  const requests = []; let child; let spawned = 0;
+  return { requests, get child() { return child; }, get spawned() { return spawned; },
+    resolveCommand: () => ({ file: 'codex-fixture', args: ['app-server'] }), spawnProcess(file, args, options) {
+    spawned++; assert.equal(file, 'codex-fixture');
     child = new EventEmitter(); child.stdout = new PassThrough(); child.stderr = new PassThrough();
     child.exitCode = null; child.killed = false;
     child.kill = () => { child.killed = true; child.exitCode = 0; child.emit('exit', 0); };
@@ -22,7 +25,7 @@ function fakeCodex(handler) {
         else if (message.method === 'initialize') send({ id: message.id, result: {} });
         else if (message.method === 'account/read') send({ id: message.id, result: { account: { type: 'chatgpt' } } });
         else if (message.method === 'config/read') send({ id: message.id, result: { config: { mcp_servers: { private: { enabled: true } } } } });
-        else if (message.method === 'thread/start') send({ id: message.id, result: { thread: { id: 'thread-1' } } });
+        else if (message.method === 'thread/start') send({ id: message.id, result: { thread: { id: handler?.threadId?.() ?? 'thread-1' } } });
       }); callback();
     } });
     assert.equal(options.stdio[0], 'pipe'); assert(!options.shell);
@@ -150,4 +153,58 @@ test('Claude cancellation reaches the SDK controller and closes the query', asyn
   controller.abort(new Error('Cancelled test'));
   await assert.rejects(pending, /Cancelled test/);
   assert(reachedSdk); assert(closed);
+});
+
+function streamingCodex() {
+  let thread = 0;
+  const handler = (message, send) => {
+    if (message.method !== 'turn/start') return;
+    const threadId = message.params.threadId;
+    send({ method: 'item/agentMessage/delta', params: { threadId, delta: `reply ${threadId}` } });
+    send({ method: 'turn/completed', params: { threadId, turn: { status: 'completed' } } });
+    return {};
+  };
+  handler.threadId = () => `thread-${++thread}`;
+  return fakeCodex(handler);
+}
+const reply = (mock, session, signal = AbortSignal.timeout(1000)) =>
+  codexReply(input, { model: 'test', signal, onText() {}, onReasoning() {} }, { session });
+
+test('Codex session reuses one app-server process with a fresh ephemeral thread per request', async () => {
+  const mock = streamingCodex(); const session = createCodexSession(mock);
+  assert.equal((await reply(mock, session)).text, 'reply thread-1');
+  assert.equal((await reply(mock, session)).text, 'reply thread-2');
+  assert.equal(mock.spawned, 1);
+  assert.equal(mock.requests.filter(r => r.method === 'initialize').length, 1);
+  assert.equal(mock.requests.filter(r => r.method === 'thread/start').length, 2);
+  assert(mock.requests.filter(r => r.method === 'thread/start').every(r => r.params.ephemeral === true));
+  assert(!mock.child.killed);
+  session.close();
+  assert(mock.child.killed);
+});
+
+test('Codex session cancellation terminates the owned process and the next request starts a new one', async () => {
+  const mock = fakeCodex(); const session = createCodexSession(mock);
+  const controller = new AbortController();
+  const pending = reply(mock, session, controller.signal);
+  while (!mock.requests.some(r => r.method === 'thread/start')) await new Promise(resolve => setImmediate(resolve));
+  const first = mock.child;
+  controller.abort(new Error('Cancelled test'));
+  await assert.rejects(pending, /Cancelled test/);
+  assert(first.killed);
+  const next = streamingCodex(); const replacement = createCodexSession(next);
+  assert.equal((await reply(next, replacement)).text, 'reply thread-1');
+  replacement.close();
+});
+
+test('Codex session replaces a process that sent malformed output', async () => {
+  const mock = streamingCodex(); const session = createCodexSession(mock);
+  await reply(mock, session);
+  const first = mock.child;
+  first.stdout.write('private malformed text\n');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal((await reply(mock, session)).text, 'reply thread-2');
+  assert.equal(mock.spawned, 2);
+  assert(first.killed);
+  session.close();
 });

@@ -3,7 +3,6 @@ import { computerOperationGuide } from "./computer/operations.js";
 
 export const COMPUTER_TOOL_NAME = "computer";
 export const computerDefinition = {
-  effect: "mutating",
   type: "function",
   function: {
     name: COMPUTER_TOOL_NAME,

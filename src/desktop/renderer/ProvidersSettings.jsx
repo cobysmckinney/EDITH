@@ -1,9 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Icon } from './Icons.jsx';
-import { Field, ConfirmButton } from './ui.jsx';
+import { Field, ConfirmButton, MODE_LABEL } from './ui.jsx';
 
 const api = window.edith;
-const MODE_LABEL = { bridge: 'Text bridge', native: 'Native tools' };
 const BLANK = { kind: 'api', name: '', apiUrl: '', apiKey: '', toolMode: 'native', model: '' };
 
 function ProviderEditor({ provider, onSaved, onCancel, useAfterSave }) {

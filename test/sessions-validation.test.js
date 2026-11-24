@@ -312,7 +312,10 @@ test("bridge recovery marks uncertainty without executing stored host directives
   const saved = sessions.listSessions()[0];
   agent.newConversation();
   await agent.submit(`/resume ${saved.id}`);
-  assert.equal(executions, 1); assert.equal(requests, 3);
+  // Two requests: the tool call and the final reply. fixture_tool is a custom
+  // mutating tool with no host verification path, so no read-only
+  // verification follow-up round is requested (see needsVerificationFollowUp).
+  assert.equal(executions, 1); assert.equal(requests, 2);
   const resumed = sessions.listSessions().find((entry) => entry.owner?.token);
   assert.notEqual(resumed.id, saved.id);
   assert.equal(resumed.conversationId, saved.conversationId);

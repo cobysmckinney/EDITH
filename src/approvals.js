@@ -1,18 +1,23 @@
 // Per-tool approval rules in ~/.edith/approvals.json, for example:
 //   { "rules": [
-//     { "tool": "run_shell", "command": "^git (status|diff|log)\\b", "decision": "allow" },
+//     { "tool": "run_shell", "command": "^git (status|diff|log)( [\\w./=:-]+)*$", "decision": "allow" },
 //     { "tool": "edit_file", "path": "~/Work/**", "decision": "allow" },
 //     { "tool": "computer", "operation": "click", "decision": "ask" },
 //     { "tool": "delete_path", "decision": "deny" } ] }
 // The first matching rule wins. deny applies even when CONFIRM_TOOLS=0;
 // allow and ask refine CONFIRM_TOOLS=1. Without a matching rule, the
 // CONFIRM_TOOLS/CONFIRM_TOOLS_SKIP behavior is unchanged.
+// A command allow rule never auto-allows a command that chains, pipes,
+// substitutes or redirects (; | & ` $( ( < > or a line break): a pattern
+// written for "git status" must not also approve "git status; Remove-Item x".
+// Such commands fall through to the next rule or the default (ask), unless the
+// rule is an exact "always allow" for that very command.
 import { readFileSync, statSync, writeFileSync, renameSync, mkdirSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, isAbsolute } from "node:path";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { APPROVALS_PATH } from "./constants.js";
-import { resolveAbsPath } from "./paths.js";
+import { resolveAbsPath, canonicalPath, wildcardToRegExp } from "./paths.js";
 
 const DECISIONS = ["allow", "ask", "deny"];
 const PATH_FIELDS = ["path", "filename", "source", "destination", "cwd"];
@@ -25,21 +30,35 @@ function expandHome(pattern) {
   return pattern === "~" || pattern.startsWith("~/") ? join(homedir(), pattern.slice(1)) : pattern;
 }
 
+const toSlashes = (path) => path.replace(/\\/g, "/");
+
+// The literal directory prefix of an absolute rule is canonicalized like the
+// tool paths it is compared with (symlinks, 8.3 short names, case).
+function canonicalRulePrefix(glob) {
+  const source = toSlashes(glob);
+  const wildcard = source.search(/[*?]/);
+  const literalEnd = wildcard < 0 ? source.length : source.lastIndexOf("/", wildcard);
+  const prefix = source.slice(0, literalEnd);
+  if (!prefix || !isAbsolute(prefix)) return source;
+  return toSlashes(canonicalPath(prefix)) + source.slice(literalEnd);
+}
+
 // Glob to regex: ** crosses directories, * and ? stay within one segment.
 export function globToRegExp(glob) {
-  const source = expandHome(glob).replace(/\\/g, "/");
-  let pattern = "";
-  for (let index = 0; index < source.length; index++) {
-    const character = source[index];
-    if (character === "*" && source[index + 1] === "*") {
-      pattern += ".*";
-      index++;
-      if (source[index + 1] === "/") index++;
-    } else if (character === "*") pattern += "[^/]*";
-    else if (character === "?") pattern += "[^/]";
-    else pattern += character.replace(/[.+^${}()|[\]\\]/g, "\\$&");
-  }
-  return new RegExp(`^${pattern}$`, process.platform === "win32" ? "i" : "");
+  return wildcardToRegExp(toSlashes(expandHome(glob)), { braces: false, ignoreCase: process.platform === "win32" });
+}
+
+const SHELL_CHAINING = /[;|&`<>(\r\n]|\$\(/;
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+function isExactCommandRule(rule, command) {
+  return rule.command.source === `^${escapeRegExp(command)}$` && !rule.command.flags;
+}
+
+function commandMatches(rule, command) {
+  if (typeof command !== "string" || !rule.command.test(command)) return false;
+  if (rule.decision !== "allow" || !SHELL_CHAINING.test(command)) return true;
+  return isExactCommandRule(rule, command);
 }
 
 export function parseRules(value) {
@@ -57,7 +76,7 @@ export function parseRules(value) {
     const compiled = { tool: rule.tool, decision: rule.decision };
     try {
       if (rule.command !== undefined) compiled.command = new RegExp(String(rule.command));
-      if (rule.path !== undefined) compiled.path = globToRegExp(String(rule.path));
+      if (rule.path !== undefined) compiled.path = globToRegExp(canonicalRulePrefix(expandHome(String(rule.path))));
     } catch (error) { return problem(error.message); }
     if (rule.operation !== undefined) compiled.operation = String(rule.operation);
     rules.push(compiled);
@@ -78,13 +97,13 @@ export function loadApprovalRules(path = APPROVALS_PATH) {
 
 function toolPaths(args = {}) {
   return PATH_FIELDS.filter((field) => typeof args[field] === "string" && args[field])
-    .map((field) => resolveAbsPath(args[field]).replace(/\\/g, "/"));
+    .map((field) => toSlashes(canonicalPath(resolveAbsPath(args[field]))));
 }
 
 export function ruleMatches(rule, tool) {
   if (rule.tool !== "*" && rule.tool !== tool.name) return false;
   const args = tool.args ?? {};
-  if (rule.command && !(typeof args.command === "string" && rule.command.test(args.command))) return false;
+  if (rule.command && !commandMatches(rule, args.command)) return false;
   if (rule.operation && args.operation !== rule.operation) return false;
   if (rule.path) {
     const paths = toolPaths(args);
@@ -104,8 +123,6 @@ export function decideApproval(tool, { readOnly, confirmTools, confirmToolsSkip 
   if (readOnly || !confirmTools || confirmToolsSkip.has(tool.name)) return { decision: "allow", source: "default" };
   return { decision: "ask", source: "default" };
 }
-
-const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 // The narrowest useful rule for "always allow": one exact shell command, one
 // computer operation, one path for deletes and moves, else the whole tool.

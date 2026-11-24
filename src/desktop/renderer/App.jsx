@@ -12,11 +12,32 @@ import { Welcome } from './Welcome.jsx';
 import { ModelPicker } from './ModelPicker.jsx';
 import { Message } from './Message.jsx';
 import { Turn } from './Turn.jsx';
-import { TURN_ROLES, groupByTurn } from './turns.js';
+import { TURN_ROLES, appendCapped, groupByTurn, settleRunningSteps } from './turns.js';
 import { useLoader } from './ui.jsx';
 
 const api = window.edith;
 const PLAN_MARKS = { pending: '○', in_progress: '◐', done: '✓', blocked: '!' };
+const ACTIVITY_LIMIT = 200;
+// After Stop, how long to wait before offering to force quit.
+const STUCK_STOP_MS = 10_000;
+
+// Shown when a stop has not finished: the agent may be stuck in a tool or
+// request that ignores cancellation.
+function StuckStop({ phase, busy, onForceQuit }) {
+  const [stuck, setStuck] = useState(false);
+  const stopping = busy && phase === 'Stopping';
+  useEffect(() => {
+    setStuck(false);
+    if (!stopping) return undefined;
+    const timer = setTimeout(() => setStuck(true), STUCK_STOP_MS);
+    return () => clearTimeout(timer);
+  }, [stopping]);
+  if (!stuck) return null;
+  return <div className="force-quit" role="alert">
+    <span>Stopping is taking longer than expected.</span>
+    <button type="button" className="danger-button small-button" onClick={onForceQuit}>Force quit EDITH</button>
+  </div>;
+}
 
 // The model's checklist for a multi-step task, kept above the composer so
 // progress stays visible while the conversation scrolls.
@@ -51,6 +72,15 @@ function TopBar({ page, title, busy, usage, activityOpen, onOpenRail, onSave, on
   </div>;
 }
 
+// A stable stand-in for a turn with no recorded details, so memoized turns
+// are not re-rendered by a fresh object each time.
+const fallbackTurns = new WeakMap();
+function fallbackTurn(group) {
+  const key = group.entries[0];
+  if (!fallbackTurns.has(key)) fallbackTurns.set(key, { startedAt: key.at });
+  return fallbackTurns.get(key);
+}
+
 export function App() {
   const [messages, setMessages] = useState([]);
   const [activity, setActivity] = useState([]);
@@ -83,7 +113,12 @@ export function App() {
   const following = useRef(true);
   const pendingResume = useRef(null);
   const currentTurn = useRef(null);
-  const report = error => setMessages(previous => [...previous, { id: `error-${Date.now()}`, role: 'ERROR', text: error.message || String(error) }]);
+  const errorSerial = useRef(0);
+  const previousGroups = useRef([]);
+  const report = error => {
+    const id = `error-${++errorSerial.current}`;
+    setMessages(previous => [...previous, { id, role: 'ERROR', text: error.message || String(error) }]);
+  };
   const bump = () => setRefresh(value => value + 1);
   const loadProviders = () => api.providers().then(setProviders).catch(report);
   const { data: overview } = useLoader(api.overview, refresh);
@@ -140,7 +175,7 @@ export function App() {
           const turnId = currentTurn.current;
           const entry = { ...event.entry, at: Date.now() };
           if (turnId && TURN_ROLES.has(entry.role)) setMessages(previous => [...previous, { ...entry, turnId }]);
-          else if (/THINKING|TOOL/.test(entry.role)) setActivity(previous => [...previous, entry]);
+          else if (/THINKING|TOOL/.test(entry.role)) setActivity(previous => appendCapped(previous, entry, ACTIVITY_LIMIT));
           else setMessages(previous => [...previous, entry]);
           break;
         }
@@ -156,7 +191,7 @@ export function App() {
             : [...previous, { id, role: 'STEP', label: event.label ?? 'Tool', at: Date.now(), turnId: currentTurn.current, ...done }]);
           break;
         }
-        case 'activity': setActivity(previous => [...previous.slice(-199), { id: `activity-${Date.now()}-${Math.random()}`, role: 'ACTIVITY', text: event.text }]); break;
+        case 'activity': setActivity(previous => appendCapped(previous, { id: `activity-${Date.now()}-${Math.random()}`, role: 'ACTIVITY', text: event.text }, ACTIVITY_LIMIT)); break;
         case 'clear-activity': setActivity([]); break;
         case 'activity-visible': setActivityOpen(value => event.visible ?? !value); break;
         case 'reasoning-visible': setReasoning(event.visible); break;
@@ -169,11 +204,16 @@ export function App() {
           break;
         case 'restore-input': setDraft({ text: event.text, nonce: Date.now() }); break;
         case 'focus': document.getElementById('input')?.focus(); break;
+        case 'follow': following.current = true; break;
         case 'sessions': setSessions(event.sessions); break;
         case 'finished': {
           const id = currentTurn.current;
           currentTurn.current = null;
-          if (id) setTurns(previous => ({ ...previous, [id]: { ...previous[id], finishedAt: Date.now(), outcome: event.outcome } }));
+          if (id) {
+            setTurns(previous => ({ ...previous, [id]: { ...previous[id], finishedAt: Date.now(), outcome: event.outcome } }));
+            // Steps whose result never arrived (a stop) must not keep spinning.
+            setMessages(previous => settleRunningSteps(previous, id));
+          }
           setBusy(false);
           bump();
           break;
@@ -188,7 +228,7 @@ export function App() {
   useLayoutEffect(() => { if (following.current && conversation.current) conversation.current.scrollTop = conversation.current.scrollHeight; }, [messages, page]);
 
   const refreshSessions = async () => setSessions([...(await api.sessions())]);
-  const submit = (text, attachmentIds = []) => api.submit(text, attachmentIds);
+  const submit = (text, attachmentIds = []) => { following.current = true; return api.submit(text, attachmentIds); };
   const updateTask = async text => {
     const state = await api.taskState();
     if (!state.taskId || !(await api.updateTask(state.taskId, text))) throw new Error('Task update was not accepted; keep the correction and retry or stop.');
@@ -242,7 +282,7 @@ export function App() {
   const answer = value => { if (prompt) api.answer(prompt.id, value).catch(report); };
   const title = sessions.find(item => inSession(item, selectedId))?.title || messages.find(item => /YOU|HISTORY/.test(item.role))?.text?.split('\n')[0]?.slice(0, 64) || 'New conversation';
   const visibleActivity = activity.filter(entry => reasoning || entry.role !== 'THINKING');
-  const groups = useMemo(() => groupByTurn(messages), [messages]);
+  const groups = useMemo(() => (previousGroups.current = groupByTurn(messages, previousGroups.current)), [messages]);
   // Keep scrolling with new output only while the reader is near the bottom.
   const followIfNearBottom = event => {
     const node = event.currentTarget;
@@ -254,10 +294,13 @@ export function App() {
     <main id="conversation" ref={conversation} onScroll={followIfNearBottom} tabIndex={0} aria-label="Conversation">
       {messages.length === 0 && <Welcome overview={overview} onStart={compose} onNavigate={navigate} onAttach={() => setAttachRequest(Date.now())} />}
       <div id="messages" role="log" aria-label="Messages">
-        {groups.map(group => group.turnId
-          ? <Turn key={`${group.turnId}-${group.entries[0].id}`} entries={group.entries} turn={turns[group.turnId] ?? { startedAt: group.entries[0].at }}
-              phase={phase} phaseSince={phaseSince} showReasoning={reasoning} />
-          : <Message key={group.entry.id} entry={group.entry} />)}
+        {groups.map(group => {
+          if (!group.turnId) return <Message key={group.entry.id} entry={group.entry} />;
+          const turn = turns[group.turnId] ?? fallbackTurn(group);
+          const active = !turn.finishedAt;
+          return <Turn key={`${group.turnId}-${group.entries[0].id}`} entries={group.entries} turn={turn}
+            phase={active ? phase : null} phaseSince={active ? phaseSince : 0} showReasoning={reasoning} />;
+        })}
       </div>
     </main>
     <footer className="chat-footer">
@@ -266,6 +309,7 @@ export function App() {
         <div id="status" role="status" aria-live="polite">{phase === 'Ready' ? '' : phase}</div>
         <ModelPicker view={providers} busy={busy} onUse={switchModel} onError={report} onManage={() => navigate('settings')} />
       </div>
+      <StuckStop phase={phase} busy={busy} onForceQuit={() => api.forceQuit().catch(report)} />
       <Composer busy={busy} prompt={prompt} commands={commands} onSubmit={submit} onUpdate={updateTask} onStop={() => api.stop().catch(report)} onError={report}
         draft={draft} attachRequest={attachRequest} />
     </footer>

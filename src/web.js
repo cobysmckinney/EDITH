@@ -2,12 +2,17 @@
 // configured search backend. Both are read-only and much cheaper than driving
 // a browser through screenshots. Pages that need a login or interaction still
 // go through the computer tool.
+import { TextDecoder } from "node:util";
 import { readSavedConfig } from "./config.js";
+import { detectBom } from "./binary.js";
 
 const FETCH_TIMEOUT_MS = 20_000;
 const MAX_DOWNLOAD_BYTES = 5_000_000;
 const DEFAULT_PAGE_CHARS = 20_000;
-const MAX_PAGE_CHARS = 60_000;
+// Below the 60,000-character tool result budget so a page (plus metadata and
+// JSON escaping) normally arrives whole; boundToolResult corrects next_start
+// if it still has to shorten one.
+const MAX_PAGE_CHARS = 40_000;
 const MAX_REDIRECTS = 5;
 const USER_AGENT = "Mozilla/5.0 (compatible; EDITH/4.0; personal agent)";
 export const SEARCH_PROVIDERS = ["duckduckgo", "brave", "tavily", "searxng"];
@@ -56,7 +61,10 @@ export function htmlToText(html, baseUrl = "") {
   const title = decodeEntities(/<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1] ?? "").replace(/\s+/g, " ").trim();
   let text = mainRegion(String(html))
     .replace(/<!--[\s\S]*?-->/g, "")
-    .replace(/<(script|style|noscript|svg|template|iframe|canvas|form|nav|footer)\b[\s\S]*?<\/\1>/gi, "")
+    .replace(/<(script|style|noscript|svg|template|iframe|canvas|nav|footer|select|textarea|button)\b[\s\S]*?<\/\1>/gi, "")
+    // Keep form content (ASP.NET WebForms wraps the whole page in <form>);
+    // drop only the controls.
+    .replace(/<(input|select|textarea|button)\b[^>]*>/gi, "")
     .replace(/<(h[1-6])\b[^>]*>([\s\S]*?)<\/\1>/gi, (_, tag, inner) => `\n\n${"#".repeat(Number(tag[1]))} ${inner.replace(/<[^>]+>/g, "").trim()}\n\n`)
     .replace(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi, (_, attrs, inner) => {
       const label = inner.replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
@@ -127,6 +135,29 @@ function requestSignal(signal) {
   return signal ? AbortSignal.any([signal, timeout]) : timeout;
 }
 
+function charsetLabel(contentType) {
+  return /;\s*charset\s*=\s*["']?([\w.:-]+)/i.exec(contentType || "")?.[1] ?? "";
+}
+
+// <meta charset="..."> or <meta http-equiv="Content-Type" content="...;charset=...">
+// near the start of the document, read as ASCII-compatible bytes.
+function metaCharset(bytes) {
+  const head = bytes.subarray(0, 4096).toString("latin1");
+  return /<meta\b[^>]*?charset\s*=\s*["']?\s*([\w.:-]+)/i.exec(head)?.[1] ?? "";
+}
+
+function decoderFor(label) {
+  try { return label ? new TextDecoder(label.trim().toLowerCase()) : null; } catch { return null; }
+}
+
+// A BOM wins, then the HTTP charset, then a <meta> declaration, then UTF-8.
+export function decodeBody(bytes, contentType = "") {
+  const bom = detectBom(bytes);
+  const decoder = (bom && new TextDecoder(bom)) || decoderFor(charsetLabel(contentType)) ||
+    decoderFor(metaCharset(bytes)) || new TextDecoder("utf-8");
+  return decoder.decode(bytes);
+}
+
 function pageSlice(text, start, maxChars) {
   const content = text.slice(start, start + maxChars);
   const end = start + content.length;
@@ -142,16 +173,17 @@ export async function webFetchTool(args = {}, context = {}) {
   const started = Date.now();
   try {
     const { response, finalUrl } = await fetchFollowing(url, requestSignal(context.signal));
-    const type = (response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+    const contentType = response.headers.get("content-type") || "";
+    const type = contentType.split(";")[0].trim().toLowerCase();
     const { bytes, truncated: downloadTruncated } = await readLimited(response, MAX_DOWNLOAD_BYTES);
     const base = { url: url.href, final_url: finalUrl, status: response.status, content_type: type || "unknown", duration_ms: Date.now() - started };
     if (!response.ok) {
-      return { ...base, error: `HTTP ${response.status} ${response.statusText}`.trim(), content: htmlToText(bytes.toString("utf8"), finalUrl).text.slice(0, 1_000) };
+      return { ...base, error: `HTTP ${response.status} ${response.statusText}`.trim(), content: htmlToText(decodeBody(bytes, contentType), finalUrl).text.slice(0, 1_000) };
     }
     if (/^(image|audio|video)\//.test(type) || type === "application/pdf" || type === "application/octet-stream" || type === "application/zip") {
       return { ...base, bytes: bytes.length, error: `This is ${type} content, not text. Download it with run_shell (for example curl -L -o file URL) and inspect it with a suitable tool.` };
     }
-    const raw = bytes.toString("utf8");
+    const raw = decodeBody(bytes, contentType);
     const page = /html|xml/.test(type) || /^\s*<(?:!doctype|html)/i.test(raw)
       ? htmlToText(raw, finalUrl)
       : { title: "", text: raw };
@@ -275,7 +307,7 @@ export const WEB_TOOL_DEFINITIONS = [
         properties: {
           url: { type: "string", description: "Absolute http(s) URL." },
           start: { type: "integer", minimum: 0, description: "Character offset to start from, for paging a long page. Default 0." },
-          max_chars: { type: "integer", minimum: 500, description: "Characters to return, default 20000, at most 60000." },
+          max_chars: { type: "integer", minimum: 500, description: "Characters to return, default 20000, at most 40000." },
         },
         required: ["url"],
         additionalProperties: false,

@@ -1,10 +1,21 @@
 import { runtimeInput, runtimeKind } from './common.js';
-import { codexModels, codexReply } from './codex.js';
+import { codexModels, codexReply, createCodexSession } from './codex.js';
 import { claudeModels, claudeReply } from './claude.js';
 import { recordDiagnostic } from '../diagnostics.js';
 
 export async function localModels(kind, signal) {
   return runtimeKind(kind) === 'codex' ? codexModels(signal) : claudeModels(signal);
+}
+
+// Long-lived runtime processes owned by one agent. Only Codex is reused: the
+// Claude SDK keeps one conversation per query, which would duplicate EDITH's
+// authoritative history, so each Claude request still opens its own query.
+export function createRuntimeSessions(dependencies = {}) {
+  let codex = null;
+  return {
+    get codex() { return (codex ??= createCodexSession(dependencies.codex)); },
+    close() { codex?.close(); codex = null; },
+  };
 }
 
 export async function localReply(kind, messages, onText, signal, options) {
@@ -15,9 +26,9 @@ export async function localReply(kind, messages, onText, signal, options) {
   const provider = runtimeKind(kind), started = Date.now();
   recordDiagnostic('runtime_request', { provider, phase: 'start' });
   try {
-    const run = provider === 'codex' ? codexReply : claudeReply;
-    const result = await run(runtimeInput(messages), { model: process.env.MODEL, signal, onText,
-      onReasoning: options.onReasoning ?? (() => {}), tuning: options.tuning });
+    const result = provider === 'codex'
+      ? await codexReply(runtimeInput(messages), replyOptions(signal, onText, options), { session: options.runtimeSession?.codex })
+      : await claudeReply(runtimeInput(messages), replyOptions(signal, onText, options));
     signal.throwIfAborted();
     recordDiagnostic('runtime_request', { provider, phase: 'complete', duration_ms: Date.now() - started });
     return result;
@@ -26,4 +37,8 @@ export async function localReply(kind, messages, onText, signal, options) {
     if (signal.aborted) throw signal.reason;
     throw error;
   }
+}
+
+function replyOptions(signal, onText, options) {
+  return { model: process.env.MODEL, signal, onText, onReasoning: options.onReasoning ?? (() => {}), tuning: options.tuning };
 }

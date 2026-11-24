@@ -271,11 +271,17 @@ function parseToolNameSet(key, raw, warnings) {
   return new Set(valid);
 }
 
+// Whole-request deadline (all model rounds and tools of one message).
+export const DEFAULT_REQUEST_DEADLINE_MS = 30 * 60 * 1000;
+const MIN_REQUEST_DEADLINE_MS = 60 * 1000;
+const MAX_REQUEST_DEADLINE_MS = 24 * 60 * 60 * 1000;
+
 export const DEFAULT_TUNABLES = {
   maxContextChars: DEFAULT_MAX_CONTEXT_CHARS,
   keepRecentMessages: DEFAULT_KEEP_RECENT_MESSAGES,
   requestRetries: DEFAULT_REQUEST_RETRIES,
   requestTimeoutMs: CHAT_TIMEOUT_MS,
+  requestDeadlineMs: DEFAULT_REQUEST_DEADLINE_MS,
   temperature: null,
   topP: null,
   maxTokens: null,
@@ -319,6 +325,10 @@ export function readTunables(config = readSavedConfig()) {
     requestTimeoutMs: parseOptionalNumber("REQUEST_TIMEOUT_MS", config.REQUEST_TIMEOUT_MS, {
       min: MIN_REQUEST_TIMEOUT_MS, max: MAX_REQUEST_TIMEOUT_MS, integer: true,
       fallback: CHAT_TIMEOUT_MS, warnings,
+    }),
+    requestDeadlineMs: parseOptionalNumber("REQUEST_DEADLINE_MS", config.REQUEST_DEADLINE_MS, {
+      min: MIN_REQUEST_DEADLINE_MS, max: MAX_REQUEST_DEADLINE_MS, integer: true,
+      fallback: DEFAULT_REQUEST_DEADLINE_MS, warnings,
     }),
     temperature: parseOptionalNumber("TEMPERATURE", config.TEMPERATURE, {
       min: MIN_TEMPERATURE, max: MAX_TEMPERATURE, integer: false, fallback: null, warnings,
@@ -467,6 +477,24 @@ export function normalizeToolMode(value) {
 // Values from the environment are used for this process only. Only answers the
 // user typed are written, so an API key kept in the environment never lands in
 // the plaintext config file.
+// Asks until the answer is a valid value for key. An empty answer uses
+// fallback when one is given; otherwise it shows emptyMessage (or the
+// validation error) and asks again.
+export async function promptConfigValue(ui, key, label, { secret = false, askOptions, fallback = "", emptyMessage } = {}) {
+  for (;;) {
+    const answer = (await ui.ask(label, secret, ...(askOptions ? [askOptions] : []))).trim() || fallback;
+    if (!answer && emptyMessage) {
+      ui.message("SETUP", emptyMessage);
+      continue;
+    }
+    try {
+      return normalizeConfigValue(key, answer);
+    } catch (err) {
+      ui.message("SETUP", err.message);
+    }
+  }
+}
+
 export async function loadConfig(ui) {
   const saved = readSavedConfig();
   const config = {};
@@ -481,26 +509,14 @@ export async function loadConfig(ui) {
   };
 
   for (const [key, label] of Object.entries(prompts)) {
-    let value = process.env[key]?.trim() || saved[key] || "";
+    const existing = process.env[key]?.trim() || saved[key] || "";
 
-    if (value) {
-      config[key] = normalizeConfigValue(key, value);
+    if (existing) {
+      config[key] = normalizeConfigValue(key, existing);
       continue;
     }
 
-    while (!value) {
-      const answer = (await ui.ask(label, key === "API_KEY")).trim();
-      if (!answer) {
-        ui.message("SETUP", `${key} cannot be empty.`);
-        continue;
-      }
-      try {
-        value = normalizeConfigValue(key, answer);
-      } catch (err) {
-        ui.message("SETUP", err.message);
-      }
-    }
-
+    const value = await promptConfigValue(ui, key, label, { secret: key === "API_KEY", emptyMessage: `${key} cannot be empty.` });
     config[key] = value;
     entered[key] = value;
   }

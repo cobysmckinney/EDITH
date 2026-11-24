@@ -21,13 +21,20 @@ export function resolveAbsPath(pathStr) {
   return isAbsolute(expanded) ? expanded : _resolve(process.cwd(), expanded);
 }
 
+// realpathSync.native asks the OS for the final path, which also expands
+// Windows 8.3 short names (C:\Users\COBYMC~1) that realpathSync keeps.
+function realPath(value) {
+  return realpathSync.native(value);
+}
+
 export function canonicalPath(value) {
   let result;
   try {
-    result = realpathSync(value);
+    result = realPath(value);
   } catch {
     // Resolve the nearest existing parent too: new files below a directory
-    // symlink must receive the same protection as existing targets.
+    // symlink or short-name directory must receive the same protection as
+    // existing targets.
     const absolute = _resolve(value);
     const parent = dirname(absolute);
     result = parent === absolute ? absolute : join(canonicalPath(parent), basename(absolute));
@@ -35,39 +42,87 @@ export function canonicalPath(value) {
   return process.platform === "win32" ? result.toLowerCase() : result;
 }
 
-export function sameFile(pathA, pathB) {
-  if (canonicalPath(pathA) === canonicalPath(pathB)) return true;
-  try {
-    const a = statSync(pathA);
-    const b = statSync(pathB);
-    return a.ino !== 0 && a.ino === b.ino && a.dev === b.dev;
-  } catch {
-    return false;
+// Canonical forms of fixed locations (EDITH's own directories, the home
+// directory, the workspace) computed once per input string. Only the path
+// being checked is resolved on every call.
+const rootCanonicals = new Map();
+function canonicalRoot(value) {
+  let canonical = rootCanonicals.get(value);
+  if (canonical === undefined) {
+    canonical = canonicalPath(value);
+    if (rootCanonicals.size > 64) rootCanonicals.clear();
+    rootCanonicals.set(value, canonical);
   }
+  return canonical;
 }
 
-export function isPrivateConfigFile(path) {
-  if ([CONFIG_PATH, LEGACY_NOTES_PATH, join(CONFIG_DIR, "connections.json")].some((candidate) => sameFile(path, candidate)) ||
-      containsPath(canonicalPath(SESSION_DIR), canonicalPath(resolveAbsPath(path)))) return true;
+// NTFS file IDs are 64-bit. As Numbers they lose precision, so two distinct
+// files can report the same inode; identities therefore use BigInt stats.
+function fileIdentity(stats) {
+  return stats && stats.ino !== 0n ? `${stats.dev}:${stats.ino}` : null;
+}
 
-  // realpath resolves symlinks, not hardlinks. Only multiply linked files need
-  // the identity scan; refresh each time so new checkpoints are protected too.
-  let target;
-  try { target = statSync(path); } catch { return false; }
-  if (!target.isFile() || target.nlink <= 1) return false;
-  try {
-    for (const entry of readdirSync(SESSION_DIR)) {
-      try {
-        const candidate = statSync(join(SESSION_DIR, entry));
-        if (target.ino !== 0 && target.ino === candidate.ino && target.dev === candidate.dev) return true;
-      } catch (err) {
-        if (err.code !== "ENOENT") return true; // Cannot establish privacy safely.
-      }
+function statOrNull(path) {
+  try { return statSync(path, { bigint: true }); } catch { return null; }
+}
+
+export function sameFile(pathA, pathB) {
+  if (canonicalPath(pathA) === canonicalPath(pathB)) return true;
+  const a = fileIdentity(statOrNull(pathA));
+  return a !== null && a === fileIdentity(statOrNull(pathB));
+}
+
+const privateFiles = () => [CONFIG_PATH, LEGACY_NOTES_PATH, join(CONFIG_DIR, "connections.json")];
+
+// Identities of saved session files, or null when they cannot be listed
+// safely (privacy cannot be established).
+function sessionFileIdentities() {
+  const identities = new Set();
+  let entries;
+  try { entries = readdirSync(SESSION_DIR); } catch (err) { return err.code === "ENOENT" ? identities : null; }
+  for (const entry of entries) {
+    try {
+      const identity = fileIdentity(statSync(join(SESSION_DIR, entry), { bigint: true }));
+      if (identity) identities.add(identity);
+    } catch (err) {
+      if (err.code !== "ENOENT") return null;
     }
-  } catch (err) {
-    if (err.code !== "ENOENT") return true;
   }
-  return false;
+  return identities;
+}
+
+// Builds a privacy check that reuses the protected roots and the session
+// listing across many calls, as a file search does. Pass the file's stats
+// when they are already known to avoid another stat.
+export function createPrivateFileChecker() {
+  const privateCanonicals = privateFiles().map(canonicalRoot);
+  const sessionRoot = canonicalRoot(SESSION_DIR);
+  const privateStats = privateFiles().map(statOrNull).filter(Boolean);
+  const privateIdentities = new Set(privateStats.map(fileIdentity).filter(Boolean));
+  // Rounded inodes are a cheap prefilter for known (Number) stats; a match
+  // is confirmed with the file's exact identity.
+  const privateInodes = new Set(privateStats.map((stats) => Number(stats.ino)));
+  let sessionIdentities;
+  return function isPrivate(path, knownStats) {
+    const target = canonicalPath(resolveAbsPath(path));
+    if (privateCanonicals.includes(target) || containsPath(sessionRoot, target)) return true;
+    const stats = knownStats ?? statOrNull(path);
+    if (!stats) return false;
+    const multiplyLinked = stats.isFile() && stats.nlink > 1;
+    const identity = privateInodes.has(Number(stats.ino)) || multiplyLinked ? fileIdentity(knownStats ? statOrNull(path) : stats) : null;
+    if (identity && privateIdentities.has(identity)) return true;
+    // realpath resolves symlinks, not hardlinks. Only multiply linked files
+    // need the session identity scan.
+    if (!stats.isFile() || stats.nlink <= 1) return false;
+    if (sessionIdentities === undefined) sessionIdentities = sessionFileIdentities();
+    if (sessionIdentities === null) return true;
+    return identity !== null && sessionIdentities.has(identity);
+  };
+}
+
+// A fresh checker per call so new checkpoints are always protected.
+export function isPrivateConfigFile(path) {
+  return createPrivateFileChecker()(path);
 }
 
 export function isSettingsFile(path) {
@@ -88,8 +143,12 @@ function containsPath(parent, child) {
 
 export function isProtectedPath(path) {
   const target = canonicalPath(resolveAbsPath(path));
-  return protectedRoots().some((root) =>
-    containsPath(canonicalPath(root), target) || sameFile(path, root));
+  if (protectedRoots().some((root) => containsPath(canonicalRoot(root), target))) return true;
+  // A second hardlink to a protected file has its own canonical path.
+  const stats = statOrNull(path);
+  if (!stats?.isFile() || stats.nlink <= 1) return false;
+  const identity = fileIdentity(stats);
+  return protectedRoots().some((root) => identity !== null && identity === fileIdentity(statOrNull(root)));
 }
 
 // Used for deletes and moves, where removing a parent also removes protection.
@@ -97,7 +156,7 @@ export function describeDestructivePath(path) {
   const protection = describeProtection(path);
   if (protection) return protection;
   const target = canonicalPath(resolveAbsPath(path));
-  if (protectedRoots().some((root) => containsPath(target, canonicalPath(root)))) {
+  if (protectedRoots().some((root) => containsPath(target, canonicalRoot(root)))) {
     return "Refusing to remove or move a directory containing EDITH user-managed files.";
   }
   return describeDeletionHazard(path);
@@ -116,7 +175,7 @@ export function describeDeletionHazard(path) {
   const target = canonicalPath(resolveAbsPath(path));
   const forbidden = [process.cwd(), homedir()];
   for (const candidate of forbidden) {
-    const canonical = canonicalPath(candidate);
+    const canonical = canonicalRoot(candidate);
     if (target === canonical) {
       return `refusing to delete ${resolveAbsPath(path)}: it is the ${candidate === process.cwd() ? "current workspace" : "home directory"}.`;
     }
@@ -124,7 +183,38 @@ export function describeDeletionHazard(path) {
       return `refusing to delete ${resolveAbsPath(path)}: it contains the ${candidate === process.cwd() ? "current workspace" : "home directory"}.`;
     }
   }
-  const root = canonicalPath(parse(resolveAbsPath(path)).root);
+  const root = canonicalRoot(parse(resolveAbsPath(path)).root);
   if (target === root) return "refusing to delete a filesystem root.";
   return "";
+}
+
+// One wildcard translator for file-name filters (find_files, search_files)
+// and approval path rules. "**" crosses directories; "*" and "?" stay within
+// one segment. {a,b} alternatives are optional because approval rules have
+// always treated braces literally.
+export function wildcardToRegExp(pattern, { braces = true, ignoreCase = true } = {}) {
+  const source = String(pattern);
+  let regex = "";
+  let inBrace = false;
+  for (let index = 0; index < source.length; index++) {
+    const character = source[index];
+    if (braces && character === "{") {
+      if (inBrace) throw new Error("Nested brace globs are not supported.");
+      inBrace = true;
+      regex += "(?:";
+    } else if (braces && character === "}") {
+      if (!inBrace) throw new Error("Unmatched glob brace.");
+      inBrace = false;
+      regex += ")";
+    } else if (braces && character === "," && inBrace) regex += "|";
+    else if (character === "*" && source[index + 1] === "*") {
+      regex += ".*";
+      index++;
+      if (source[index + 1] === "/") index++;
+    } else if (character === "*") regex += "[^/]*";
+    else if (character === "?") regex += "[^/]";
+    else regex += character.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  }
+  if (inBrace) throw new Error("Unmatched glob brace.");
+  return new RegExp(`^${regex}$`, ignoreCase ? "i" : "");
 }

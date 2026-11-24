@@ -10,9 +10,14 @@ import {
 import { isInternalUserMessage } from "./context.js";
 import { validTaskEvidence } from './task-evidence.js';
 import { validateBatch } from './batch-accounting.js';
+import { processAlive, PROCESS_STARTED_AT } from './process-owner.js';
 
 export const MAX_RECOVERY_FILES = 10;
 const SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$/;
+const JOB_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+// File-name prefixes let counting and pruning work from a directory listing.
+const RECOVERY_PREFIX = "recovery-";
+const SCHEDULED_PREFIX = "scheduled-";
 const record = (value) => value && typeof value === "object" && !Array.isArray(value);
 
 export function makeSessionId(date = new Date()) {
@@ -164,8 +169,10 @@ export function serializeSession({ messages, summary = "", model = "", toolMode 
   };
 }
 
+// Compact JSON: checkpoints rewrite the whole file at every tool boundary.
+// Pretty-printed files from older versions still load.
 function writeSession(id, payload) {
-  const text = JSON.stringify(payload, null, 2);
+  const text = JSON.stringify(payload);
   if (Buffer.byteLength(text, "utf8") > MAX_SESSION_BYTES) throw new Error(`Session exceeds ${MAX_SESSION_BYTES} byte limit. Start /new or reduce context.`);
   ensureSessionDir();
   const file = sessionPath(id);
@@ -191,11 +198,40 @@ function writeSession(id, payload) {
   return { id, file, payload };
 }
 
-export function saveSession(state) {
-  if (listSessions().filter((entry) => !entry.recovery).length >= MAX_SESSION_FILES) {
+function sessionFileNames() {
+  try { return readdirSync(SESSION_DIR).filter((name) => name.endsWith(".json")); }
+  catch (err) { if (err.code === "ENOENT") return []; throw err; }
+}
+
+// Counted from the directory listing alone: recovery and scheduled-run files
+// are recognised by name, so no session file is parsed.
+function manualSessionCount() {
+  return sessionFileNames().filter((name) => !name.startsWith(RECOVERY_PREFIX) && !name.startsWith(SCHEDULED_PREFIX)).length;
+}
+
+// options.scheduledJob marks a scheduled run's session: it is exempt from the
+// manual-save cap and pruned per job by pruneScheduledSessions.
+export function saveSession(state, { scheduledJob } = {}) {
+  const payload = serializeSession({ ...state, conversationId: state.conversationId || makeSessionId() });
+  if (scheduledJob !== undefined) {
+    if (typeof scheduledJob !== "string" || !JOB_ID_PATTERN.test(scheduledJob)) throw new Error("Invalid scheduled job id.");
+    return writeSession(`${SCHEDULED_PREFIX}${scheduledJob}-${makeSessionId()}`, { ...payload, scheduled: scheduledJob });
+  }
+  if (manualSessionCount() >= MAX_SESSION_FILES) {
     throw new Error(`Manual session limit (${MAX_SESSION_FILES}) reached. Use /sessions delete <id> first.`);
   }
-  return writeSession(makeSessionId(), serializeSession({ ...state, conversationId: state.conversationId || makeSessionId() }));
+  return writeSession(makeSessionId(), payload);
+}
+
+// Keeps the newest `keep` sessions of one scheduled job (ids sort by time).
+export function pruneScheduledSessions(jobId, keep) {
+  if (typeof jobId !== "string" || !JOB_ID_PATTERN.test(jobId)) throw new Error("Invalid scheduled job id.");
+  // The timestamp anchor keeps job "ab" from matching job "ab-c".
+  const own = new RegExp(`^${SCHEDULED_PREFIX}${jobId}-\\d{4}-\\d{2}-\\d{2}T`);
+  const names = sessionFileNames().filter((name) => own.test(name)).sort();
+  for (const name of names.slice(0, Math.max(0, names.length - keep))) {
+    try { unlinkSync(join(SESSION_DIR, name)); } catch (err) { if (err.code !== "ENOENT") throw err; }
+  }
 }
 
 function readPayload(id) {
@@ -208,32 +244,57 @@ function readPayload(id) {
   if (!record(payload) || payload.version !== 1) throw new Error("Unsupported session version.");
   const validated = serializeSession({ ...payload, workspace: payload.workspace ?? "", conversationId: payload.conversationId || id });
   return { ...validated, savedAt: typeof payload.savedAt === "string" ? payload.savedAt : stats.mtime.toISOString(),
-    recovery: payload.recovery === true, owner: Object.hasOwn(payload, "owner") ? payload.owner : { unknown: true } };
+    recovery: payload.recovery === true, owner: Object.hasOwn(payload, "owner") ? payload.owner : { unknown: true },
+    ...(typeof payload.scheduled === "string" && JOB_ID_PATTERN.test(payload.scheduled) ? { scheduled: payload.scheduled } : {}) };
 }
 
 export function loadSession(id) {
   return { ...readPayload(id), id, file: sessionPath(id) };
 }
 
+// Parsed metadata per file name, reused while the file's identity, size and
+// modification time are unchanged. Invalid files are cached as null too, so
+// a corrupt 8 MB file is not re-parsed on every listing.
+const metadataCache = new Map();
+
+function fileKey(file) {
+  const stats = lstatSync(file, { bigint: true });
+  return `${stats.mtimeNs}:${stats.size}:${stats.ino}:${stats.isFile()}`;
+}
+
+function sessionMetadata(name) {
+  let key;
+  try { key = fileKey(join(SESSION_DIR, name)); } catch { metadataCache.delete(name); return null; }
+  const cached = metadataCache.get(name);
+  if (cached?.key === key) return cached.metadata;
+  let metadata = null;
+  try {
+    const { messages, summary, ...rest } = loadSession(name.slice(0, -5));
+    metadata = { ...rest, messageCount: messages.length };
+  } catch { /* Corrupt/oversize files never prevent discovery of valid sessions. */ }
+  metadataCache.set(name, { key, metadata });
+  return metadata;
+}
+
 export function listSessions() {
-  let entries;
-  try { entries = readdirSync(SESSION_DIR, { withFileTypes: true }); } catch { return []; }
+  let names;
+  try { names = sessionFileNames(); } catch { return []; }
+  const present = new Set(names);
+  for (const name of metadataCache.keys()) if (!present.has(name)) metadataCache.delete(name);
   const sessions = [];
-  for (const entry of entries) {
-    if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
-    const id = entry.name.slice(0, -5);
-    try {
-      const { messages, summary, ...metadata } = loadSession(id);
-      sessions.push({ ...metadata, messageCount: messages.length });
-    } catch { /* Corrupt/oversize files never prevent discovery of valid sessions. */ }
+  for (const name of names) {
+    const metadata = sessionMetadata(name);
+    if (metadata) sessions.push(structuredClone(metadata));
   }
   return sessions.sort((a, b) => b.savedAt.localeCompare(a.savedAt) || b.id.localeCompare(a.id));
 }
 
+// Records written by this build carry the owner's start time, so an owner
+// from before the last reboot reads as dead even if its PID was reused.
 function ownerAlive(owner) {
   if (owner === null) return false;
   if (!Number.isSafeInteger(owner?.pid) || owner.pid < 1) return true;
-  try { process.kill(owner.pid, 0); return true; } catch (err) { return err.code !== "ESRCH"; }
+  return processAlive(owner.pid, owner.startedAt);
 }
 
 export function assertRecoveryAvailable(session, ownerToken) {
@@ -268,19 +329,29 @@ export function pruneRecoverySessions() {
   }
 }
 
+// Recovery ids this process wrote, with the owner token it wrote them under.
+// A checkpoint to one of these skips re-reading its own (possibly large) file.
+const ownedRecoveries = new Map();
+
+function assertRecoveryWritable(id, ownerToken) {
+  if (ownedRecoveries.get(id) === ownerToken || !existsSync(sessionPath(id))) return;
+  const existing = loadSession(id);
+  if (!existing.recovery) throw new Error("Refusing to replace a manual save with recovery data.");
+  if (existing.owner?.pid !== process.pid || existing.owner?.token !== ownerToken) {
+    throw new Error("Recovery belongs to another instance (possibly a running EDITH process). Use a fresh checkpoint ID; old files are never reclaimed.");
+  }
+}
+
 export function saveRecovery(state, id, ownerToken) {
   if (typeof ownerToken !== "string" || !ownerToken) throw new Error("Recovery requires an instance owner token.");
-  if (existsSync(sessionPath(id))) {
-    const existing = loadSession(id);
-    if (!existing.recovery) throw new Error("Refusing to replace a manual save with recovery data.");
-    if (existing.owner?.pid !== process.pid || existing.owner?.token !== ownerToken) {
-      throw new Error("Recovery belongs to another instance (possibly a running EDITH process). Use a fresh checkpoint ID; old files are never reclaimed.");
-    }
-  }
+  assertRecoveryWritable(id, ownerToken);
   // No prune here: checkpoints run at every tool boundary, and pruning parses
   // every session file. New recovery records only appear per conversation, so
   // startup and releaseRecovery prune often enough.
-  return writeSession(id, { ...serializeSession({ ...state, conversationId: state.conversationId || id }), recovery: true, owner: { pid: process.pid, token: ownerToken } });
+  const saved = writeSession(id, { ...serializeSession({ ...state, conversationId: state.conversationId || id }), recovery: true,
+    owner: { pid: process.pid, token: ownerToken, startedAt: PROCESS_STARTED_AT } });
+  ownedRecoveries.set(id, ownerToken);
+  return saved;
 }
 
 // One entry per conversation. Resuming never rewrites an existing record, so
@@ -303,6 +374,7 @@ export function releaseRecovery(id, ownerToken) {
   if (!id || !existsSync(sessionPath(id))) return;
   const payload = readPayload(id);
   if (!payload.recovery || payload.owner?.pid !== process.pid || payload.owner?.token !== ownerToken) return;
+  ownedRecoveries.delete(id);
   writeSession(id, { ...payload, owner: null });
   pruneRecoverySessions();
 }
@@ -310,6 +382,7 @@ export function releaseRecovery(id, ownerToken) {
 export function deleteSession(id, ownerToken) {
   const session = loadSession(id);
   assertRecoveryAvailable(session, ownerToken);
+  ownedRecoveries.delete(id);
   unlinkSync(session.file);
   return session.file;
 }

@@ -1,17 +1,22 @@
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
-import { searchFilesTool } from "./file-tools.js";
+import { searchFilesTool, findFilesTool } from "./file-tools.js";
 import { DEFAULT_SEARCH_TIMEOUT_MS } from "./constants.js";
 
+const WORKER_TOOLS = { search: searchFilesTool, find: findFilesTool };
+
 if (!isMainThread) {
-  parentPort.postMessage(searchFilesTool(workerData));
+  parentPort.postMessage(WORKER_TOOLS[workerData.tool](workerData.args));
 }
 
-// A regular expression can consume unbounded CPU inside RegExp.test. Run the
-// whole search outside the agent event loop so a deadline can terminate it.
-export function boundedSearchFilesTool(args = {}, context = {}) {
-  if (context.signal?.aborted) return Promise.resolve({ error: "Search cancelled.", complete: false });
+// A regular expression can consume unbounded CPU inside RegExp.test, and a
+// large directory walk is synchronous. Run both outside the agent event loop
+// (the Electron main process) so a hard deadline can terminate them. The tools
+// stop themselves earlier (SEARCH_WORK_BUDGET_MS) to return partial results;
+// this kill timer only fires when they cannot.
+function runInWorker(tool, args, context, label) {
+  if (context.signal?.aborted) return Promise.resolve({ error: `${label} cancelled.`, complete: false });
   return new Promise(resolve => {
-    const worker = new Worker(new URL(import.meta.url), { workerData: args });
+    const worker = new Worker(new URL(import.meta.url), { workerData: { tool, args } });
     let finished = false;
     const finish = result => {
       if (finished) return;
@@ -20,16 +25,24 @@ export function boundedSearchFilesTool(args = {}, context = {}) {
       context.signal?.removeEventListener("abort", onAbort);
       resolve(result);
     };
-    const onAbort = () => { void worker.terminate(); finish({ error: "Search cancelled.", complete: false }); };
+    const onAbort = () => { void worker.terminate(); finish({ error: `${label} cancelled.`, complete: false }); };
     const timer = setTimeout(() => {
       void worker.terminate();
-      finish({ error: "Search exceeded its 30 second time budget.", complete: false });
+      finish({ error: `${label} exceeded its ${DEFAULT_SEARCH_TIMEOUT_MS / 1000} second time budget.`, complete: false });
     }, DEFAULT_SEARCH_TIMEOUT_MS);
     context.signal?.addEventListener("abort", onAbort, { once: true });
     worker.once("message", finish);
     worker.once("error", error => finish({ error: error.message, complete: false }));
     worker.once("exit", code => {
-      if (code !== 0) finish({ error: `Search worker exited with code ${code}.`, complete: false });
+      if (code !== 0) finish({ error: `${label} worker exited with code ${code}.`, complete: false });
     });
   });
+}
+
+export function boundedSearchFilesTool(args = {}, context = {}) {
+  return runInWorker("search", args, context, "Search");
+}
+
+export function boundedFindFilesTool(args = {}, context = {}) {
+  return runInWorker("find", args, context, "File search");
 }

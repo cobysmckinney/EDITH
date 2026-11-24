@@ -20,12 +20,16 @@ export function Prompt({ prompt, onAnswer }) {
   const [value, setValue] = useState(prompt.initial || '');
   const first = useRef(null);
   const confirmButton = useRef(null);
+  // onAnswer is a fresh closure on every App render; read it through a ref so
+  // the Escape listener is attached once per dialog.
+  const answerRef = useRef(onAnswer);
+  answerRef.current = onAnswer;
   useEffect(() => { (first.current ?? confirmButton.current)?.focus(); }, [prompt.id]);
   useEffect(() => {
-    const escape = event => { if (event.key === 'Escape') onAnswer(null); };
+    const escape = event => { if (event.key === 'Escape') answerRef.current(null); };
     window.addEventListener('keydown', escape);
     return () => window.removeEventListener('keydown', escape);
-  }, [onAnswer]);
+  }, []);
   return <div className="modal-backdrop"><dialog id="prompt" data-kind={prompt.kind} open aria-modal="true" aria-labelledby="prompt-title">
     <form id="prompt-form" onSubmit={event => { event.preventDefault(); onAnswer(prompt.kind === 'confirm' ? 'approve' : value); }}>
       <div className="modal-heading">

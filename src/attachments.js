@@ -6,13 +6,15 @@ import { basename, extname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { ATTACHMENTS_DIR } from "./constants.js";
 import { inspectImage, MAX_IMAGE_BYTES } from "./image-format.js";
-import { isProbablyBinaryFile } from "./binary.js";
+import { isProbablyBinaryFile, readTextFile } from "./binary.js";
 import { resolveAbsPath, isPrivateConfigFile } from "./paths.js";
 
 export const MAX_ATTACHMENT_BYTES = 25_000_000;
 export const MAX_ATTACHMENTS = 10;
 const INLINE_TEXT_CHARS = 20_000;
 const RETENTION_DAYS = 90;
+// Formats extract_document reads (document-extraction.js).
+const EXTRACTABLE_EXTENSIONS = new Set([".pdf", ".docx", ".xlsx", ".pptx", ".csv", ".tsv"]);
 
 const MIME_TYPES = {
   ".txt": "text/plain", ".md": "text/markdown", ".csv": "text/csv", ".tsv": "text/tab-separated-values", ".json": "application/json",
@@ -98,11 +100,13 @@ export function describeAttachments(attachments) {
     lines.push(`- ${attachment.name} (${attachment.mime}, ${sizeLabel(attachment.size)}): ${attachment.path}`);
     if (attachment.kind === "image") continue;
     if (attachment.kind === "text") {
-      const text = readFileSync(attachment.path, "utf8");
+      const { text } = readTextFile(attachment.path);
       if (text.length <= INLINE_TEXT_CHARS) inline.push(`Contents of ${attachment.name}:\n\`\`\`\n${text.replace(/```/g, "`​``")}\n\`\`\``);
-      else lines.push(`  Large text file (${text.length.toLocaleString()} characters); read it in pages with read_file.`);
+      else lines.push(`  Large text file (${text.length.toLocaleString()} characters); read it in pages with read_file${EXTRACTABLE_EXTENSIONS.has(extname(attachment.name).toLowerCase()) ? " or extract_document" : ""}.`);
+    } else if (EXTRACTABLE_EXTENSIONS.has(extname(attachment.name).toLowerCase())) {
+      lines.push("  Not plain text. Read its text with extract_document on the saved path above.");
     } else {
-      lines.push("  Not text. Inspect it with run_shell (for example pdftotext for PDFs) or a suitable tool.");
+      lines.push("  Not text. Inspect it with a suitable tool (run_shell) if its contents are needed.");
     }
   }
   if (attachments.some((attachment) => attachment.kind === "image")) lines.push("Images are shown with this message; view_image shows one again later.");

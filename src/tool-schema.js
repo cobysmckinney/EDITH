@@ -46,8 +46,14 @@ export function validateToolSchema(schema) {
   return schema;
 }
 
+// Tool schemas are static objects; check each one once, not on every call.
+const validatedSchemas = new WeakSet();
+
 export function validateSchemaValue(value, schema, label = "arguments") {
-  validateToolSchema(schema);
+  if (!validatedSchemas.has(schema)) {
+    validateToolSchema(schema);
+    validatedSchemas.add(schema);
+  }
   let nodes = 0;
   function visit(item, node, path, depth) {
     const fail = (message) => { throw new Error(`${path}: ${message}`); };

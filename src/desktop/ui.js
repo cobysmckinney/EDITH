@@ -1,9 +1,8 @@
 import { recordDiagnostic } from '../diagnostics.js';
 import { formatToolApproval } from '../ui-helpers.js';
 import { COMMAND_DETAILS, describeTool } from '../repl-style.js';
-import { toolResultDetail } from '../tool-results.js';
+import { toolResultDetail, isToolFailure } from '../tool-results.js';
 
-const isToolFailure = (result) => Boolean(result?.error || (typeof result?.exit_code === 'number' && result.exit_code !== 0));
 const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const firstLine = (text) => String(text ?? '').split(/\r?\n/).find((line) => line.trim())?.trim().slice(0, 200) ?? '';
 
@@ -21,11 +20,22 @@ function stepSummary(result, failed) {
   return typeof result?.action === 'string' ? result.action.replaceAll('_', ' ') : 'done';
 }
 
+export const APPEND_FLUSH_MS = 16;
+
 // The agent's UI contract, independent of Electron so lifecycle and approval
 // behavior can be exercised without a window or a live model.
 export function createDesktopUI(send, onClose = () => {}) {
-  let closed = false, viewMode = 'splash', serial = 0, pending = null;
+  let closed = false, viewMode = 'splash', serial = 0, pending = null, meta = null;
   let phase = 'Starting', busy = false, collapsed = true;
+  // Streamed tokens are batched into at most one IPC message per entry every
+  // APPEND_FLUSH_MS. Any other event flushes them first, so order is kept.
+  let appendBuffer = new Map(), appendTimer = null;
+  const flushAppends = () => {
+    clearTimeout(appendTimer); appendTimer = null;
+    if (!appendBuffer.size) return;
+    const batch = appendBuffer; appendBuffer = new Map();
+    if (!closed) for (const [id, text] of batch) send({ type: 'append', id, text });
+  };
   // Each tool call is a step with its own id, so concurrent calls in a batch
   // finish on the right row.
   const steps = new WeakMap();
@@ -35,14 +45,19 @@ export function createDesktopUI(send, onClose = () => {}) {
     emit('step-start', { id: step.id, label: describeTool(tool) });
     return step;
   };
-  const emit = (type, data = {}) => { if (!closed) send({ type, ...data }); };
+  const emit = (type, data = {}) => { flushAppends(); if (!closed) send({ type, ...data }); };
+  const queueAppend = (id, text) => {
+    if (closed) return;
+    appendBuffer.set(id, (appendBuffer.get(id) ?? '') + text);
+    appendTimer ??= setTimeout(flushAppends, APPEND_FLUSH_MS);
+  };
   const request = (kind, fields) => {
     if (closed) return Promise.resolve(null);
     ui.cancelModal();
     return new Promise(resolve => {
       const id = ++serial;
-      pending = { id, resolve };
-      emit('prompt', { id, kind, ...fields });
+      pending = { id, resolve, event: { id, kind, ...fields } };
+      emit('prompt', pending.event);
     });
   };
   const ui = {
@@ -50,7 +65,7 @@ export function createDesktopUI(send, onClose = () => {}) {
     get viewMode() { return viewMode; },
     get collapsed() { return collapsed; },
     get prompting() { return pending !== null; },
-    setMeta(meta) { emit('meta', { meta, model: process.env.MODEL || '' }); },
+    setMeta(value) { meta = value; emit('meta', { meta, model: process.env.MODEL || '' }); },
     setState(value, running = false) { phase = value; busy = running; emit('state', { phase, busy }); },
     beginRun() { emit('run-start'); },
     setUsage(usage) { emit('usage', { text: usage.text || '', sessionText: usage.sessionText || '' }); },
@@ -62,14 +77,15 @@ export function createDesktopUI(send, onClose = () => {}) {
       emit('message', { entry });
       return entry;
     },
-    append(entry, text) { entry.text += text; emit('append', { id: entry.id, text: String(text) }); },
+    append(entry, text) { entry.text += text; queueAppend(entry.id, String(text)); },
+    flush: flushAppends,
     activity(text) { emit('activity', { text: String(text) }); },
     clearActivity() { emit('clear-activity'); },
     hideActivity() { emit('activity-visible', { visible: false }); },
     toggleActivity() { emit('activity-visible'); },
     toggleCollapsed() { collapsed = !collapsed; emit('reasoning-visible', { visible: !collapsed }); },
-    enterConversation() { viewMode = 'conversation'; emit('conversation'); },
-    showSplash() { viewMode = 'splash'; emit('splash'); },
+    enterConversation() { viewMode = 'conversation'; },
+    showSplash() { viewMode = 'splash'; },
     showStatus() { ui.message('STATUS', `${phase}\n${process.env.MODEL || 'No model configured'}`); },
     follow() { emit('follow'); },
     focusInput() { emit('focus'); },
@@ -123,7 +139,18 @@ export function createDesktopUI(send, onClose = () => {}) {
       for (const warning of result?.warnings || []) ui.activity(warning);
     },
     initialize() { emit('initialize', { commands: COMMAND_DETAILS }); },
-    close() { if (closed) return; ui.cancelModal(); closed = true; onClose(); },
+    // A reloaded renderer starts empty: send it what it needs to carry on.
+    replay() {
+      ui.initialize();
+      if (meta) emit('meta', { meta, model: process.env.MODEL || '' });
+      emit('reasoning-visible', { visible: !collapsed });
+      emit('state', { phase, busy });
+      ui.message('SYSTEM', 'The window reloaded after a display problem. Earlier messages in this view are not shown; the conversation itself is intact.');
+      // Steps and text of a run in progress belong to a turn in the new page.
+      if (busy) emit('run-start');
+      if (pending) emit('prompt', pending.event);
+    },
+    close() { if (closed) return; ui.cancelModal(); flushAppends(); closed = true; onClose(); },
   };
   return ui;
 }

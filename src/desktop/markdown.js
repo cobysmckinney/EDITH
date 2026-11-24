@@ -12,11 +12,14 @@ function inline(parent, text) {
   }
   parent.append(document.createTextNode(text.slice(start)));
 }
+// A line that opens or closes a code fence.
+const FENCE = /^\s*```/;
+
 function renderFragment(text) {
   const fragment = document.createDocumentFragment();
   let code = null, list = null, paragraph = null;
   for (const line of String(text).split('\n')) {
-    if (/^\s*```/.test(line)) {
+    if (FENCE.test(line)) {
       paragraph = list = null;
       if (code) { code = null; continue; }
       const pre = document.createElement('pre'); code = document.createElement('code'); pre.append(code); fragment.append(pre); continue;
@@ -56,7 +59,7 @@ function createBoundaryScanner() {
   return (text) => {
     for (let newline = text.indexOf('\n', lineStart); newline !== -1; newline = text.indexOf('\n', lineStart)) {
       const line = text.slice(lineStart, newline);
-      if (/^\s*```/.test(line)) inCode = !inCode;
+      if (FENCE.test(line)) inCode = !inCode;
       else if (!inCode && !line.trim()) boundary = newline + 1;
       lineStart = newline + 1;
     }
@@ -79,30 +82,64 @@ function extendsText(text, previous) {
 }
 
 // Streaming view: finished blocks are rendered once and kept; only the text
-// after the last stable boundary is rebuilt on each update. The result is
-// the same DOM that renderMarkdown would produce for the whole text.
+// after the last stable point is rebuilt on each update. Stable points are
+// blank lines outside a code fence and fence lines themselves (both reset all
+// paragraph and list state). Inside an open fence each complete line is
+// appended to the open code element, so a long code block streams in linear
+// time. The result is the same DOM that renderMarkdown would produce for the
+// whole text.
 export function createMarkdownView(target) {
-  let previous = '', stableLength = 0, tailNodes = [];
-  let scan = createBoundaryScanner();
+  let previous = '', stableLength = 0, lineStart = 0, openCode = null, tailNodes = [];
+  const reset = () => {
+    target.replaceChildren();
+    stableLength = lineStart = 0;
+    openCode = null;
+    tailNodes = [];
+  };
+  const commitThrough = (text, end) => {
+    if (end > stableLength) target.append(renderFragment(text.slice(stableLength, end)));
+    stableLength = end;
+  };
+  // Consumes complete lines not yet seen.
+  const consumeLines = (text) => {
+    for (let newline = text.indexOf('\n', lineStart); newline !== -1; newline = text.indexOf('\n', lineStart)) {
+      const line = text.slice(lineStart, newline), next = newline + 1;
+      if (openCode) {
+        if (FENCE.test(line)) openCode = null;
+        else openCode.append(document.createTextNode(line + '\n'));
+        stableLength = next;
+      } else if (FENCE.test(line)) {
+        commitThrough(text, lineStart);
+        const pre = document.createElement('pre');
+        openCode = document.createElement('code');
+        pre.append(openCode); target.append(pre);
+        stableLength = next;
+      } else if (!line.trim()) commitThrough(text, next);
+      lineStart = next;
+    }
+  };
+  const renderTail = (text) => {
+    const tail = text.slice(stableLength);
+    if (!openCode) {
+      const fragment = renderFragment(tail);
+      tailNodes = [...fragment.childNodes];
+      target.append(fragment);
+    } else if (!FENCE.test(tail)) {
+      // The unfinished last line of an open fence.
+      const node = document.createTextNode(tail + '\n');
+      tailNodes = [node];
+      openCode.append(node);
+    } else tailNodes = [];
+  };
   return {
     update(text) {
       text = String(text);
-      if (!extendsText(text, previous)) {
-        target.replaceChildren();
-        stableLength = 0;
-        tailNodes = [];
-        scan = createBoundaryScanner();
-      }
+      if (!extendsText(text, previous)) reset();
       previous = text;
       for (const node of tailNodes) node.remove();
-      const boundary = scan(text);
-      if (boundary > stableLength) {
-        target.append(renderFragment(text.slice(stableLength, boundary)));
-        stableLength = boundary;
-      }
-      const tail = renderFragment(text.slice(stableLength));
-      tailNodes = [...tail.childNodes];
-      target.append(tail);
+      tailNodes = [];
+      consumeLines(text);
+      renderTail(text);
     },
   };
 }

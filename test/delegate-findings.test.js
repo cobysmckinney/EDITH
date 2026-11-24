@@ -8,9 +8,9 @@ const call = (...names) => finishReply({ role: 'assistant', content: null, tool_
 const final = (body) => finishReply({ role: 'assistant', content: JSON.stringify(body) }, 'stop');
 const finding = (value, refs = ['read_file.txt']) => ({ key: 'launch', value, refs });
 const body = (findings, extra = {}) => ({ status: 'complete', findings, gaps: [], artifacts: [], ...extra });
-function run(replies, { signal, budget, registry = { read_file: async () => ({ content: 'March 4' }) } } = {}) {
+function run(replies, { signal, maxRounds, registry = { read_file: async () => ({ content: 'March 4' }) } } = {}) {
   let index = 0;
-  return runDelegateTask({ task: 'Find launch' }, { signal, budget }, {
+  return runDelegateTask({ task: 'Find launch' }, { signal, maxRounds }, {
     callApi: async () => replies[index++], mode: 'native',
     tunables: { maxContextChars: 400_000, requestTimeoutMs: 1000, requestRetries: 0 },
     registry, definitions: TOOL_DEFINITIONS,
@@ -45,14 +45,45 @@ test('model cannot promote tool observation to independent source verification',
   assert.equal(result.source_verification, 'tool_result_only');
 });
 
-test('shared parent budget stops oversized parallel material before dispatch', async () => {
+test('calls beyond the per-reply limit get error results while the first ones run', async () => {
   let calls = 0;
-  const result = await run([call('read_file', 'read_file', 'read_file', 'read_file')], {
-    budget: { remainingRounds: 3, remainingCalls: 3 }, registry: { read_file: () => { calls++; return { content: 'x' }; } },
+  const result = await run([call('read_file', 'read_file', 'read_file', 'read_file'), final(body([finding('March 4', ['read_file.txt'])]))], {
+    registry: { read_file: () => { calls++; return { content: 'March 4' }; } },
   });
-  assert.equal(calls, 0);
+  assert.equal(calls, 3);
+  assert.equal(result.tool_calls, 3);
+  assert.equal(result.status, 'partial', 'coverage is incomplete when calls were refused');
+  assert.equal(result.findings.length, 1);
+});
+
+test('each helper has its own budget, so parallel helpers do not share one', async () => {
+  let calls = 0;
+  const registry = { read_file: () => { calls++; return { content: 'March 4' }; } };
+  const replies = () => [call('read_file', 'read_file', 'read_file'), call('read_file', 'read_file', 'read_file'), final(body([finding('March 4')]))];
+  const results = await Promise.all([run(replies(), { registry }), run(replies(), { registry }), run(replies(), { registry })]);
+  assert.equal(calls, 18);
+  for (const result of results) assert.equal(result.status, 'complete');
+});
+
+test('helper round limit follows the parent remaining rounds', async () => {
+  const result = await run([call('read_file'), call('read_file'), final(body([finding('March 4')]))], { maxRounds: 1 });
+  assert.equal(result.rounds, 1);
   assert.equal(result.status, 'partial');
-  assert.equal(result.tool_calls, 0);
+});
+
+test('a malformed native helper call gets a paired error result and can be corrected', async () => {
+  const bad = finishReply({ role: 'assistant', content: null, tool_calls: [{ id: 'bad-1', type: 'function', function: { name: 'read_file', arguments: '{not json' } }] }, 'tool_calls');
+  const seen = [];
+  let index = 0;
+  const replies = [bad, call('read_file'), final(body([finding('March 4')]))];
+  const result = await runDelegateTask({ task: 'Find launch' }, {}, {
+    callApi: async (messages) => { seen.push(messages); return replies[index++]; }, mode: 'native',
+    tunables: { maxContextChars: 400_000, requestTimeoutMs: 1000, requestRetries: 0 },
+    registry: { read_file: async () => ({ content: 'March 4' }) }, definitions: TOOL_DEFINITIONS,
+  });
+  const paired = seen[1].find(message => message.role === 'tool' && message.tool_call_id === 'bad-1');
+  assert.match(JSON.parse(paired.content).error, /Invalid JSON/);
+  assert.equal(result.findings.length, 1);
 });
 
 test('helper respects cancellation while tool is pending and discards late results', async () => {
@@ -87,4 +118,12 @@ test('failed source retrieval cannot be cited as observed evidence', async () =>
   const result = await run([call('read_file'), final(body([finding('March 4')]))], { registry: { read_file: () => ({ error: 'not found' }) } });
   assert.equal(result.status, 'partial');
   assert.equal(result.findings.length, 0);
+});
+
+test('a read_file call that names its file with path is an accepted source ref', async () => {
+  const byPath = finishReply({ role: 'assistant', content: null, tool_calls: [{ id: 'id-0', type: 'function',
+    function: { name: 'read_file', arguments: JSON.stringify({ path: 'notes.txt' }) } }] }, 'tool_calls');
+  const result = await run([byPath, final(body([finding('March 4', ['notes.txt'])]))]);
+  assert.equal(result.status, 'complete');
+  assert.deepEqual(result.findings, [finding('March 4', ['notes.txt'])]);
 });

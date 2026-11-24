@@ -8,7 +8,7 @@ const prefix = 'application/vnd.openxmlformats-officedocument.presentationml.';
 export const slide = body => `<p:sld xmlns:p="${P}" xmlns:a="${A}" xmlns:r="${R}"><p:cSld><p:spTree>${body}</p:spTree></p:cSld></p:sld>`;
 export const shape = text => `<p:sp><p:txBody><a:p><a:r><a:t>${text}</a:t></a:r></a:p></p:txBody></p:sp>`;
 export const table = text => `<p:graphicFrame><a:graphic><a:graphicData><a:tbl><a:tr><a:tc><a:txBody><a:p><a:r><a:t>${text}</a:t></a:r></a:p></a:txBody></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame>`;
-export function pptxZip(slides = [slide(shape('Hello'))], { notes = {}, extra = {}, presentation, rels, types } = {}) {
+export function pptxZip(slides = [slide(shape('Hello'))], { notes = {}, extra = {}, presentation, rels, types, zip = {} } = {}) {
   const names = slides.map((_, i) => i + 1);
   const overrides = [`<Override PartName="/ppt/presentation.xml" ContentType="${prefix}presentation.main+xml"/>`,
     ...names.map(i => `<Override PartName="/ppt/slides/slide${i}.xml" ContentType="${prefix}slide+xml"/>`),
@@ -24,5 +24,5 @@ export function pptxZip(slides = [slide(shape('Hello'))], { notes = {}, extra = 
       [`ppt/slides/_rels/slide${i}.xml.rels`, `<Relationships xmlns="${PR}"><Relationship Id="rNote" Type="${R}/notesSlide" Target="../notesSlides/notesSlide${i}.xml"/></Relationships>`],
     ])),
     ...extra,
-  });
+  }, zip);
 }

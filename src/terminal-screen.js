@@ -1,28 +1,77 @@
 import { stripVTControlCharacters } from "node:util";
+import { terminalText } from "./ui-helpers.js";
 
-const SGR = /\x1b\[[0-9;]*m/g;
+const SGR = /(\x1b\[[0-9;]*m)/;
 const cellWidth = (char) => /\p{Mark}/u.test(char) ? 0 :
-  /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\uff01-\uff60]|\p{Extended_Pictographic}/u.test(char) ? 2 : 1;
+  /[ᄀ-ᅟ⺀-꓏가-힣豈-﫿！-｠]|\p{Extended_Pictographic}/u.test(char) ? 2 : 1;
 
-// Wrap by terminal cells while carrying our own SGR styles across rows.
-export function terminalRows(text, width) {
-  const rows = [];
-  let row = "", cells = 0, style = "";
+// Wrapping state: finished rows, plus the row being filled and the SGR styles
+// carried into the next row.
+const newWrapState = () => ({ rows: [], row: "", cells: 0, style: "" });
+
+// Wrap by terminal cells while carrying our own SGR styles across rows. Text
+// may be fed in pieces: the result is the same as wrapping it all at once.
+function wrapInto(state, text, width) {
   for (const token of String(text).replace(/\t/g, "    ").match(/\x1b\[[0-9;]*m|[^]/gu) || []) {
     if (token.startsWith("\x1b[")) {
-      style = token === "\x1b[0m" ? "" : style + token;
-      row += token;
+      state.style = token === "\x1b[0m" ? "" : state.style + token;
+      state.row += token;
     } else if (token === "\n") {
-      rows.push(row + "\x1b[0m"); row = style; cells = 0;
+      state.rows.push(state.row + "\x1b[0m"); state.row = state.style; state.cells = 0;
     } else {
       const size = cellWidth(token);
-      if (cells + size > width) { rows.push(row + "\x1b[0m"); row = style; cells = 0; }
-      row += token; cells += size;
+      if (state.cells + size > width) { state.rows.push(state.row + "\x1b[0m"); state.row = state.style; state.cells = 0; }
+      state.row += token; state.cells += size;
     }
   }
-  rows.push(row + "\x1b[0m");
-  return rows;
 }
+
+export function terminalRows(text, width) {
+  const state = newWrapState();
+  wrapInto(state, text, width);
+  state.rows.push(state.row + "\x1b[0m");
+  return state.rows;
+}
+
+// Wrapped rows of a transcript that only grows at the end. Only text appended
+// since the last call is wrapped; a width change or reset() (after trimming
+// the transcript's start) starts over. rows(transcript, preview, width) gives
+// terminalRows(transcript + preview, width), without the empty last row when
+// that text ends in a newline, as cached rows followed by tail rows.
+export function createRowCache() {
+  let state = newWrapState(), width = 0, wrappedLength = 0;
+  const reset = () => { state = newWrapState(); wrappedLength = 0; };
+  return {
+    reset,
+    rows(transcript, preview, columns) {
+      if (columns !== width || transcript.length < wrappedLength) { reset(); width = columns; }
+      if (transcript.length > wrappedLength) {
+        wrapInto(state, transcript.slice(wrappedLength), width);
+        wrappedLength = transcript.length;
+      }
+      // The preview continues the partial row without disturbing the cache.
+      const tail = { rows: [], row: state.row, cells: state.cells, style: state.style };
+      wrapInto(tail, preview, width);
+      tail.rows.push(tail.row + "\x1b[0m");
+      if ((preview || transcript).endsWith("\n")) tail.rows.pop();
+      return { committed: state.rows, tail: tail.rows, length: state.rows.length + tail.rows.length };
+    },
+  };
+}
+
+// The rows [start, end) of committed rows followed by tail rows.
+function sliceRows({ committed, tail }, start, end) {
+  const fromCommitted = committed.slice(Math.min(start, committed.length), Math.min(end, committed.length));
+  return fromCommitted.concat(tail.slice(Math.max(0, start - committed.length), Math.max(0, end - committed.length)));
+}
+
+// Only trusted SGR formatting may control the terminal: other escape
+// sequences and bare control characters (\r, \b, BEL, DEL) are removed.
+export function screenText(text) {
+  return String(text).split(SGR).map((part, index) => index % 2 ? part : terminalText(stripVTControlCharacters(part))).join("");
+}
+
+const FRAME_MS = 16;
 
 // An ANSI viewport around plain readline, with no terminal framework. The
 // alternate buffer keeps the shell intact; PageUp/PageDown browse our bounded
@@ -30,21 +79,23 @@ export function terminalRows(text, width) {
 export function createTerminalScreen(stdout) {
   let transcript = "", preview = "";
   let prompt = "  › ", input = "", cursor = 0;
-  let status = "", picker = [], offset = 0, closed = false, suspended = false, timer;
+  let status = "", picker = [], offset = 0, closed = false, suspended = false, timer, lastDraw = 0;
+  const cache = createRowCache();
   const dimensions = () => ({ width: Math.max(8, (stdout.columns || 80) - 1), height: Math.max(4, stdout.rows || 24) });
   stdout.write("\x1b[?1049h\x1b[2J\x1b[H");
 
   function draw() {
     if (closed || suspended) return;
     clearTimeout(timer); timer = null;
+    lastDraw = Date.now();
     const { width, height } = dimensions();
     const menu = picker.slice(0, Math.max(0, height - 5));
     const available = height - menu.length - 2;
-    const rows = terminalRows(transcript + preview, width);
-    if ((transcript + preview).endsWith("\n")) rows.pop();
-    offset = Math.min(offset, Math.max(0, rows.length - available));
-    const end = rows.length - offset;
-    const visible = rows.slice(Math.max(0, end - available), end);
+    const rows = cache.rows(transcript, preview, width);
+    const total = rows.length;
+    offset = Math.min(offset, Math.max(0, total - available));
+    const end = total - offset;
+    const visible = sliceRows(rows, Math.max(0, end - available), end);
     const hint = offset ? "Earlier responses · PageDown to return" : status || "PageUp/PageDown scroll · / commands";
     const body = [...visible, ...Array(Math.max(0, available - visible.length)).fill(""), ...menu,
       `\x1b[2m${terminalRows(stripVTControlCharacters(hint), width)[0]}\x1b[0m`];
@@ -63,23 +114,28 @@ export function createTerminalScreen(stdout) {
   }
 
   function schedule() {
-    if (!timer && !closed) { timer = setTimeout(draw, 16); timer.unref?.(); }
+    if (!timer && !closed) { timer = setTimeout(draw, FRAME_MS); timer.unref?.(); }
+  }
+
+  // Typing should feel immediate, but one key can update the input several
+  // times: draw at once at most once per frame and coalesce the rest.
+  function drawSoon() {
+    if (Date.now() - lastDraw >= FRAME_MS) draw();
+    else schedule();
   }
 
   return {
     write(text) {
-      // Only trusted SGR formatting is allowed to control the terminal.
-      const styles = [];
-      const protectedText = String(text).replace(SGR, (code) => { styles.push(code); return `\u0000${styles.length - 1}\u0000`; });
-      transcript += stripVTControlCharacters(protectedText).replace(/\u0000(\d+)\u0000/g, (_, i) => styles[Number(i)]);
+      transcript += screenText(text);
       if (transcript.length > 200_000) {
         const boundary = transcript.indexOf("\n", transcript.length - 160_000);
         transcript = transcript.slice(boundary === -1 ? -160_000 : boundary + 1);
+        cache.reset();
       }
       schedule();
     },
-    setInput(value, line, position) { prompt = value; input = line; cursor = position; draw(); },
-    setPreview(value) { preview = value; schedule(); },
+    setInput(value, line, position) { prompt = value; input = line; cursor = position; drawSoon(); },
+    setPreview(value) { preview = screenText(value); schedule(); },
     setStatus(value) { status = value; schedule(); },
     setPicker(rows) { picker = rows; draw(); },
     scroll(direction) { offset = Math.max(0, offset + direction * Math.max(1, dimensions().height - 4)); draw(); },

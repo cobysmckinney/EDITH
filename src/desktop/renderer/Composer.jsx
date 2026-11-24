@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { BRAND } from './brand.js';
+import { BUSY_COMMAND_MESSAGE, busyInputAction } from './composer-input.js';
 
 const api = window.edith;
 
@@ -40,8 +41,9 @@ export function Composer({ busy, prompt, commands, onSubmit, onUpdate, onStop, o
     field.style.height = `${Math.min(field.scrollHeight, 180)}px`;
   }, [text]);
 
+  // While a task runs only /stop applies, so only it is suggested.
   const suggestions = useMemo(() => text.startsWith('/') && !text.includes(' ')
-    ? commands.filter(item => item.command.startsWith(text)).slice(0, 8) : [], [commands, text]);
+    ? commands.filter(item => item.command.startsWith(text) && (!busy || item.command === '/stop')).slice(0, 8) : [], [busy, commands, text]);
   const choose = index => { setText(`${suggestions[index].command} `); setSelected(0); input.current?.focus(); };
   const pasteFiles = event => {
     const files = Array.from(event.clipboardData?.files ?? []);
@@ -55,6 +57,11 @@ export function Composer({ busy, prompt, commands, onSubmit, onUpdate, onStop, o
     event.preventDefault();
     const value = text.trim();
     if ((!value && !attachments.length) || prompt || (busy && (!value || attachments.length))) return;
+    if (busy) {
+      const action = busyInputAction(value, commands);
+      if (action === 'stop') { setText(''); setSelected(0); onStop(); return; }
+      if (action === 'refuse') { onError(new Error(BUSY_COMMAND_MESSAGE)); return; }
+    }
     const sent = attachments;
     setText(''); setSelected(0); if (!busy) setAttachments([]);
     const request = busy ? onUpdate(value) : onSubmit(value, sent.map(item => item.id));

@@ -1,0 +1,145 @@
+// The agent context: one object holding the agent's mutable state, its
+// long-lived services, and (once the agent modules install themselves) the
+// functions those modules share. Modules read and write state through it
+// rather than through closures, so each can live in its own file.
+import { randomUUID } from "node:crypto";
+import { makeSessionId } from "../sessions.js";
+import { DEFAULT_MAX_TOOL_ROUNDS } from "../constants.js";
+import { TOOL_DEFINITIONS } from "../tool-definitions.js";
+import { TOOL_REGISTRY } from "../tools.js";
+import { awaitWithSignal } from "../tool-results.js";
+import { fetchAvailableModels, executeLlmCall } from "../api.js";
+import { createAgentToolHandlers } from "../agent-tools.js";
+import { createTelemetry } from "../telemetry.js";
+import { createUsageTracker, formatUsage } from "../usage.js";
+import { createRuntimeSessions } from "../model-runtimes/index.js";
+
+function initialState() {
+  return {
+    conversation: [],
+    generation: 0,
+    // The request in flight ({ controller, generation, id, ... }) or null.
+    operation: null,
+    ready: false,
+    closed: false,
+    guidanceEnabled: true,
+    guidanceText: "",
+    requestNumber: 0,
+    toolMode: "bridge",
+    maxToolRounds: DEFAULT_MAX_TOOL_ROUNDS,
+    recoveryId: `recovery-${makeSessionId()}`,
+    conversationId: makeSessionId(),
+    resumeNotice: "",
+    skillAuthoringName: "",
+    userSkills: [],
+    userTools: [],
+    combinedToolDefinitions: [...TOOL_DEFINITIONS],
+    combinedToolRegistry: { ...TOOL_REGISTRY },
+    // Conversation state outside the message history: the visible plan and
+    // the task's workspace (plan and loaded workflows).
+    plan: [],
+    taskWorkspace: null,
+    // Images queued by tools (view_image) for the next model request.
+    queuedImages: [],
+    // Files staged with /attach for the next message.
+    stagedAttachments: [],
+    activeTaskEvidence: null,
+    taskBatch: null,
+    latestTaskUpdate: null,
+  };
+}
+
+// Read-only tools run concurrently and each may need approval. One prompt
+// at a time: the desktop replaces an open prompt (recorded as a denial)
+// and the REPL would route an answer to the wrong prompt.
+function createSerialConfirmation(ui) {
+  let approvalQueue = Promise.resolve();
+  return function confirmSerially(tool, options) {
+    const { signal } = options;
+    const answer = approvalQueue.then(() => {
+      signal?.throwIfAborted();
+      return ui.confirmTool(tool, options);
+    });
+    const settled = signal ? awaitWithSignal(answer, signal) : answer;
+    approvalQueue = settled.catch(() => {});
+    return settled;
+  };
+}
+
+function createServices(ctx, ui, dependencies) {
+  const usage = createUsageTracker();
+  return {
+    ui,
+    dependencies,
+    callApi: dependencies.executeLlmCall ?? executeLlmCall,
+    getModels: dependencies.fetchAvailableModels ?? fetchAvailableModels,
+    // Long-lived local runtime processes (Codex app-server), closed on quit.
+    runtimeSessions: dependencies.runtimeSessions ?? createRuntimeSessions(),
+    recoveryOwner: randomUUID(),
+    // Workflows the model loaded with use_skill for the current task.
+    activeSkills: new Set(),
+    telemetry: createTelemetry(),
+    usage,
+    publishUsage: () => ui.setUsage?.({ turn: usage.turn, session: usage.session, text: formatUsage(usage.turn), sessionText: formatUsage(usage.session) }),
+    // Per-tool-call bookkeeping, keyed by the call object.
+    toolStarts: new WeakMap(),
+    actionIds: new WeakMap(),
+    batchLinks: new WeakMap(),
+    batchLinkErrors: new WeakMap(),
+    confirmSerially: createSerialConfirmation(ui),
+    agentToolHandlers: createAgentHandlers(ctx, ui),
+  };
+}
+
+// Host-side handlers for update_plan, use_skill, view_image and delegate_task.
+function createAgentHandlers(ctx, ui) {
+  return createAgentToolHandlers({
+    setPlan(next) { ctx.plan = next; if (ctx.taskWorkspace?.taskId === ctx.activeTaskEvidence?.taskId) ctx.taskWorkspace.plan = next; ui.setPlan?.(ctx.plan); },
+    findSkill: (name) => ctx.userSkills.find((skill) => skill.name.toLowerCase() === String(name ?? "").toLowerCase()),
+    activateSkill: (name) => {
+      ctx.activeSkills.add(name);
+      if (ctx.taskWorkspace?.taskId === ctx.activeTaskEvidence?.taskId) {
+        ctx.taskWorkspace.methods = [...ctx.taskWorkspace.methods.filter(method => method.name !== name),
+          { name, input: { name }, receipt: 'skill_loaded' }].slice(-20);
+      }
+    },
+    queueImage: (message) => { ctx.queuedImages.push(message); },
+    delegate: (args, context) => ctx.runDelegate(args, context),
+  });
+}
+
+// Helpers every agent module uses.
+function installCoreHelpers(ctx) {
+  const { ui } = ctx;
+
+  function isCurrent(current) {
+    return (
+      !ctx.closed &&
+      ctx.operation === current &&
+      current.generation === ctx.generation
+    );
+  }
+
+  function checkCurrent(current) {
+    current.controller.signal.throwIfAborted();
+    if (!isCurrent(current)) {
+      throw new DOMException("Conversation was replaced.", "AbortError");
+    }
+  }
+
+  function display(title, text) {
+    if (ui.viewMode === "splash") {
+      return ui.notice(title, text);
+    }
+    return ui.message(title.toUpperCase(), text);
+  }
+
+  Object.assign(ctx, { isCurrent, checkCurrent, display });
+}
+
+export function createAgentContext(ui, dependencies = {}) {
+  const ctx = initialState();
+  Object.assign(ctx, createServices(ctx, ui, dependencies));
+  installCoreHelpers(ctx);
+  return ctx;
+}

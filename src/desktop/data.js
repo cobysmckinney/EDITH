@@ -51,15 +51,27 @@ function lastReport(id) {
   } catch { return ''; }
 }
 
+function jobView(job) {
+  return {
+    id: job.id, name: job.name, schedule: job.schedule, prompt: job.prompt, workspace: job.workspace,
+    enabled: job.enabled, allowComputer: Boolean(job.allow_computer), nextRunAt: job.next_run_at, lastRunAt: job.last_run_at,
+    lastStatus: job.last_status, lastError: typeof job.last_error === 'string' ? job.last_error : null, lastSession: job.last_session ?? null, runs: job.runs ?? 0, lastReport: lastReport(job.id),
+  };
+}
+
+// A corrupt or locked schedule file yields an empty job list plus an `error`
+// message for the renderer, rather than a rejected request.
+function readJobViews() {
+  try { return { jobs: readJobs().map(jobView) }; }
+  catch (error) { return { jobs: [], error: error.message }; }
+}
+
 export function scheduleView() {
   const status = schedulerStatus();
   return {
-    scheduler: { running: status.running, here: Boolean(status.self), enabled: readTunables().tunables.schedulerEnabled },
-    jobs: readJobs().map(job => ({
-      id: job.id, name: job.name, schedule: job.schedule, prompt: job.prompt, workspace: job.workspace,
-      enabled: job.enabled, allowComputer: Boolean(job.allow_computer), nextRunAt: job.next_run_at, lastRunAt: job.last_run_at,
-      lastStatus: job.last_status, lastSession: job.last_session ?? null, runs: job.runs ?? 0, lastReport: lastReport(job.id),
-    })),
+    scheduler: { running: status.running, here: Boolean(status.self), enabled: readTunables().tunables.schedulerEnabled,
+      blocked: Boolean(status.blocked), reason: status.blocked ? status.reason ?? null : null },
+    ...readJobViews(),
   };
 }
 
@@ -124,7 +136,11 @@ export function diagnosticsView() {
 
 // The small facts the welcome screen shows.
 export function overviewView() {
-  const jobs = readJobs().filter(job => job.enabled && job.next_run_at).sort((a, b) => a.next_run_at.localeCompare(b.next_run_at));
+  // An unreadable schedule must not break the welcome screen; the schedule
+  // page reports the error itself.
+  let stored = [];
+  try { stored = readJobs(); } catch {}
+  const jobs = stored.filter(job => job.enabled && job.next_run_at).sort((a, b) => a.next_run_at.localeCompare(b.next_run_at));
   return {
     memories: listMemories().length,
     skills: readBuiltInSkills().length + readUserSkills().length,

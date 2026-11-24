@@ -42,12 +42,7 @@ export function workflowCandidate(evidence, existingSkills = []) {
 
   const metadata = {
     version: 1, summary: 'Update an authorized file and read back its revision.',
-    prerequisites: ['Confirm the intended file and user authorization', 'Check for an existing draft or conflicting change'],
-    parameters: { destination: { type: 'string', required: true }, intended_change: { type: 'string', required: true } },
-    applications: [],
-    steps: ['Inspect the selected file and confirm the desired change', 'Request approval when required and write only the authorized file', 'Read back the exact file and compare the expected revision'],
-    verification: ['Confirm the read-back revision matches the host-issued write receipt'],
-    failureRecovery: ['If the write outcome is unknown, inspect the target before any retry', 'If verification fails, report partial completion without claiming success'],
+    ...fileUpdateMethod(),
     provenance: { level: 'proposed', source: 'host-field' },
   };
   const fingerprint = methodFingerprint(metadata);
@@ -62,7 +57,7 @@ export function workflowCandidate(evidence, existingSkills = []) {
 // write/read-back mechanism, not the user's task or the method in the field.
 export function rerunWorkflowFixture(candidate) {
   if (candidate?.status !== 'proposed' || candidate?.name !== 'verified-file-update' ||
-      methodFingerprint(candidate.metadata) !== methodFingerprint(workflowCandidateFixtureMetadata())) return null;
+      methodFingerprint(candidate.metadata) !== methodFingerprint(fileUpdateMethod())) return null;
   const directory = mkdtempSync(join(process.env.TMPDIR || tmpdir(), 'edith-method-fixture-'));
   try {
     const file = join(directory, 'fixture.txt');
@@ -85,8 +80,9 @@ export function rerunWorkflowFixture(candidate) {
   } finally { rmSync(directory, { recursive: true, force: true }); }
 }
 
-function workflowCandidateFixtureMetadata() {
-  // Restrict reruns to the issued generic method shape, not arbitrary skills.
+// The one generic method EDITH proposes. Reruns are restricted to this exact
+// method shape, not arbitrary skills.
+function fileUpdateMethod() {
   return { prerequisites: ['Confirm the intended file and user authorization', 'Check for an existing draft or conflicting change'],
     parameters: { destination: { type: 'string', required: true }, intended_change: { type: 'string', required: true } },
     applications: [],

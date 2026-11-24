@@ -48,7 +48,7 @@ test('PDF malformed, encrypted and huge inputs fail closed without disclosing co
   for (const [name, bytes, expected] of [
     ['bad.pdf', Buffer.from('SECRET not pdf'), /malformed|invalid/i],
     ['encrypted.pdf', readFileSync(new URL('./fixtures/encrypted.pdf', import.meta.url)), /encrypt|password/i],
-    ['huge.pdf', Buffer.alloc(1_000_001, 32), /limit/i],
+    ['huge.pdf', Buffer.alloc(25_000_001, 32), /limit/i],
   ]) {
     const result = await TOOL_REGISTRY.extract_document({ path: source(name, bytes) });
     assert.equal(result.complete, false);
@@ -67,13 +67,15 @@ test('PDF cancellation does not retain a handle or disclose page text', async ()
   assert(!JSON.stringify(result).includes('PRIVATE TEXT'));
 });
 
-test('PDF refuses excessive page count and oversized decoded page text', async () => {
+test('PDF refuses excessive page count and truncates oversized decoded page text with a warning', async () => {
   const tooMany = await TOOL_REGISTRY.extract_document({ path: source('pages-limit.pdf', pdfFixture({ pages: Array(101).fill('small') })) });
   assert.match(tooMany.error, /page limit/i);
   assert.equal(tooMany.handle, undefined);
   const tooLong = await TOOL_REGISTRY.extract_document({ path: source('text-limit.pdf', pdfFixture({ pages: ['x'.repeat(8_001)], width: 100_000 })) });
-  assert.match(tooLong.error, /item limit/i);
-  assert.equal(tooLong.handle, undefined);
+  assert.equal(tooLong.error, undefined);
+  assert.equal(tooLong.complete, false);
+  assert.equal(tooLong.items[0].text, 'x'.repeat(8_000));
+  assert(tooLong.warnings.some(w => /page 1 text truncated/i.test(w)));
 });
 
 test('PDF asynchronous parse observes in-flight cancellation', async () => {

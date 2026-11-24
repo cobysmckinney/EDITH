@@ -13,6 +13,11 @@ const originalEnv = { ...process.env };
 const home = join(fixture, "home");
 const workspace = join(fixture, "workspace");
 mkdirSync(home); mkdirSync(workspace);
+// Creating symlinks on Windows needs Developer Mode or elevation.
+const symlinkSkip = (() => {
+  try { symlinkSync(join(fixture, 'symlink-probe-target'), join(fixture, 'symlink-probe')); return false; }
+  catch (error) { return `symlinks are unavailable here (${error.code})`; }
+})();
 process.env.HOME = home; process.env.USERPROFILE = home;
 process.chdir(workspace);
 for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
@@ -27,6 +32,8 @@ const { buildRuntimeContext, buildRequestMessages } = await import("../src/proto
 const { readBuiltInSkills } = await import("../src/built-in-skills.js");
 const { runShellTool, buildPowerShellScript } = await import("../src/shell.js");
 const { installCuaTestDriver, shutdownCua, runCuaOperation } = await import("../src/computer/cua.js");
+// Evidence targets are canonical (case-folded on Windows, 8.3 names expanded).
+const { canonicalPath } = await import("../src/paths.js");
 mkdirSync(CONFIG_DIR);
 const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n";
 function config(extra = "") { writeFileSync(CONFIG_PATH, baseConfig + extra); }
@@ -90,7 +97,7 @@ for (const mode of ['native', 'bridge']) test(`${mode} memory tools retain scope
   assert.equal(existsSync(path), false);
 });
 
-for (const mode of ['native', 'bridge']) for (const scenario of ['deny', 'cancel', 'source-drift', 'destination-drift']) test(`${mode} linked row ${scenario} before dispatch never applies`, async () => {
+for (const mode of ['native', 'bridge']) for (const scenario of ['deny', 'cancel', 'source-drift', 'destination-drift']) test(`${mode} linked row ${scenario} before dispatch never applies`, { skip: scenario === 'destination-drift' && symlinkSkip }, async () => {
   process.env.TOOL_MODE = mode; config(`TOOL_MODE=${mode}\nCONFIRM_TOOLS=1\n`);
   const source = join(workspace, `gate-${mode}-${scenario}.csv`), output = join(workspace, `gate-${mode}-${scenario}.txt`);
   writeFileSync(source, `id,destination\na,${output}\n`);
@@ -157,7 +164,7 @@ for (const mode of ['native', 'bridge']) test(`${mode} denied linked row can be 
   assert.notEqual(state.taskBatch.rows[0].effect.actionId, state.taskEvidence.actions[0].id);
 });
 
-for (const mode of ['native', 'bridge']) for (const alias of ['symlink', 'hardlink']) test(`${mode} linked CSV refuses ${alias} output alias without mutation`, async () => {
+for (const mode of ['native', 'bridge']) for (const alias of ['symlink', 'hardlink']) test(`${mode} linked CSV refuses ${alias} output alias without mutation`, { skip: alias === 'symlink' && symlinkSkip }, async () => {
   process.env.TOOL_MODE = mode;
   const source = join(workspace, `alias-${mode}-${alias}.csv`);
   const target = join(workspace, `alias-real-${mode}-${alias}.txt`);
@@ -213,7 +220,7 @@ for (const mode of ['native', 'bridge']) test(`${mode} links only exact CSV outp
   assert.deepEqual(state.taskBatch.rows.map(row => row.effect?.actionId), state.taskEvidence.actions.filter(x => x.name === 'edit_file').map(x => x.id));
   assert.deepEqual(state.taskBatch.rows.map(row => row.decision), ['propose', 'propose']);
   assert.deepEqual(state.taskBatch.rows.map(row => row.effect?.state === 'verified'), [true, false]);
-  assert.equal(state.taskEvidence.actions.find(x => x.target === b).state, 'failed');
+  assert.equal(state.taskEvidence.actions.find(x => x.target === canonicalPath(b)).state, 'failed');
   const { accountBatch } = await import('../src/batch-accounting.js');
   assert.deepEqual(accountBatch(state.taskBatch), { collected: 2, interpreted: 2, proposed: 2,
     applied: 1, verified: 1, deferred: 0, untouched: 0 });
@@ -1210,7 +1217,7 @@ for (const mode of ['native', 'bridge']) {
     await agent.submit('save two outputs');
     const evidence = agent.sessionSnapshot().taskEvidence;
     assert.equal(evidence.actions[0].artifact.kind, 'file');
-    assert.equal(evidence.actions[0].artifact.uri, path);
+    assert.equal(evidence.actions[0].artifact.uri, canonicalPath(path));
     assert.equal(evidence.actions[0].state, 'verified');
     assert.equal(evidence.actions[1].artifact.kind, 'saved_record');
     assert.equal(evidence.actions[1].state, 'submitted');
@@ -1276,20 +1283,26 @@ for (const mode of ['native', 'bridge']) {
   test(`${mode} offers one bounded read-only verification follow-up and refuses new writes`, async () => {
     config(`TOOL_MODE=${mode}\nMAX_TOOL_ROUNDS=3\n`);
     process.env.TOOL_MODE = mode;
-    let writes = 0, reads = 0, requests = 0;
-    const write = custom('fixture_write', () => { writes++; return { ok: true }; }, 'mutating');
+    // A file write has a verification path (its revision), so the one
+    // read-only follow-up is offered; a second write in it is refused.
+    let reads = 0, requests = 0;
+    const target = join(workspace, `follow-up-${mode}.txt`);
     const read = custom('fixture_read', () => { reads++; return { ok: true }; }, 'read-only');
+    const write = (text) => ['edit_file', { path: target, old_str: '', new_str: text }];
+    const issue = (...ops) => mode === 'native'
+      ? finishReply({ role: 'assistant', content: null, tool_calls: ops.map(([name, args], index) => ({ id: `follow-${requests}-${index}`, type: 'function', function: { name, arguments: JSON.stringify(args) } })) }, 'tool_calls')
+      : finishReply({ role: 'assistant', content: ops.map(([name, args]) => `edith: ${name}(${JSON.stringify(args)})`).join('\n') }, 'stop');
     const api = async () => {
       requests++;
-      if (requests === 1) return mode === 'native' ? calls('fixture_write') : finishReply({ role: 'assistant', content: 'edith: fixture_write({})' }, 'stop');
+      if (requests === 1) return issue(write('first'));
       if (requests === 2) return final('done');
-      if (requests === 3) return mode === 'native' ? calls('fixture_write', 'fixture_read') : finishReply({ role: 'assistant', content: 'edith: fixture_write({})\nedith: fixture_read({})' }, 'stop');
+      if (requests === 3) return issue(write('second'), ['fixture_read', {}]);
       return final('still unverified');
     };
     const ui = mockUi(); ui.endRun = outcome => ui.events.push(['endRun', outcome]);
-    const { agent } = await agentWith(api, [write, read], ui);
+    const { agent } = await agentWith(api, [read], ui);
     await agent.submit('Write once and inspect');
-    assert.equal(writes, 1);
+    assert.equal(readFileSync(target, 'utf8'), 'first');
     assert.equal(reads, 1);
     assert.equal(requests, 4);
     assert.equal(agent.sessionSnapshot().taskEvidence.actions.length, 1);

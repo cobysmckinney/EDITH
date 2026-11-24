@@ -12,6 +12,7 @@ import { createTerminalScreen } from "./terminal-screen.js";
 import { createMarkdownRenderer } from "./terminal-markdown.js";
 import { createCommandPicker } from "./command-picker.js";
 import { completeCommand, compactLine, describeTool, elapsedLabel, welcomeLines } from "./repl-style.js";
+import { isToolFailure } from "./tool-results.js";
 
 const ROLE_COLORS = {
   YOU: "bold",
@@ -100,15 +101,19 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout } 
 
   // The pinned footer shows progress even while input is being edited. The
   // line-based TTY fallback only draws status while the prompt is idle.
+  function statusDetail() {
+    const progress = run ? ` · ${elapsedLabel(Date.now() - run.started)} · ${run.steps} actions` : "";
+    return progress + (busy && phase === "Stopping" ? " · Ctrl+C again to quit" : "");
+  }
+
   function renderStatus(text) {
     if (screen) {
-      const detail = run ? ` · ${elapsedLabel(Date.now() - run.started)} · ${run.steps} actions` : "";
-      screen.setStatus(text + detail);
+      screen.setStatus(text + statusDetail());
       return;
     }
     if (!interactive || closed || streaming || waiters.length || rl.line?.length) return;
     const spinner = ["◐", "◓", "◑", "◒"][frame++ % 4];
-    const detail = run ? ` · ${elapsedLabel(Date.now() - run.started)} · ${run.steps} actions` : "";
+    const detail = statusDetail();
     stdout.write(`\r\x1b[K  ${color.cyan(spinner)} ${color.dim(compactLine(text + detail, (stdout.columns || 80) - 5))}`);
     statusLineActive = true;
   }
@@ -172,7 +177,33 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout } 
     });
   }
 
+  // Bracketed paste: a multi-line paste arrives between paste-start and
+  // paste-end keys and becomes one submission rather than one per line.
+  // Piped (non-TTY) input keeps one submission per line.
+  let pasting = false;
+  const pastedLines = [];
+  if (interactive) {
+    stdout.write("\x1b[?2004h");
+    stdin.on("keypress", onPasteKey);
+  }
+  function onPasteKey(_text, key) {
+    if (key?.name === "paste-start") pasting = true;
+    else if (key?.name === "paste-end") {
+      pasting = false;
+      // A paste that ended with a newline is complete; otherwise the pasted
+      // lines are sent with the line being edited when Enter is pressed.
+      if (pastedLines.length && !rl.line) handleLine(pastedLines.splice(0).join("\n"));
+      else if (pastedLines.length) screen?.setStatus(`${pastedLines.length} pasted ${pastedLines.length === 1 ? "line" : "lines"} will be sent with this one · Ctrl+C discards`);
+    }
+  }
+
   rl.on("line", (line) => {
+    if (pasting) { pastedLines.push(line); return; }
+    if (pastedLines.length) line = [...pastedLines.splice(0), line].join("\n");
+    handleLine(line);
+  });
+
+  function handleLine(line) {
     if (busy && !secretInput && line.trim() === "/stop") {
       ui.onCancel(false, "/stop");
       return;
@@ -193,9 +224,17 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout } 
     const waiter = waiters.shift();
     if (waiter) waiter(line);
     else lineBuffer.push(line);
-  });
+  }
 
   rl.on("SIGINT", () => {
+    pastedLines.length = 0;
+    // A second Ctrl+C while a stop is still in progress quits: cancellation
+    // can hang in a tool or request that ignores it.
+    if (busy && phase === "Stopping") {
+      out(color.yellow("  Still stopping; quitting EDITH."));
+      try { ui.onExit(); } catch {}
+      return;
+    }
     // Ctrl+C cancels the active request, or quits when idle. The pending read
     // resolves to null so no prompt is left dangling; the main loop re-prompts.
     const waiter = waiters.shift();
@@ -203,17 +242,26 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout } 
     try { ui.onCancel(true, "Ctrl+C"); } catch {}
   });
 
-  rl.on("close", () => {
-    if (closed) return;
+  // One teardown for both the input closing and ui.close().
+  function teardown() {
+    if (closed) return false;
     closed = true;
     commandPicker?.dispose();
     flushResponse();
+    if (interactive) {
+      stdin.removeListener("keypress", onPasteKey);
+      stdout.write("\x1b[?2004l");
+    }
     screen?.close();
     stdout.removeListener("resize", onResize);
     clearInterval(statusTimer);
+    clearStatusLine();
     for (const waiter of waiters.splice(0)) waiter(null);
     resolveClose();
-  });
+    return true;
+  }
+
+  rl.on("close", teardown);
 
   let hasOutputEntry = false;
 
@@ -292,7 +340,7 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout } 
 
     toolFinished(tool, result) {
       if (run) run.steps++;
-      const failed = result?.error || (typeof result?.exit_code === "number" && result.exit_code !== 0);
+      const failed = isToolFailure(result);
       if (failed) {
         if (run) run.errors++;
         ui.message("ERROR", `${describeTool(tool)}\n${result.error || `Exit ${result.exit_code}: ${result.stderr || "command failed"}`}`);
@@ -464,17 +512,7 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout } 
     },
 
     close() {
-      if (closed) return;
-      closed = true;
-      commandPicker?.dispose();
-      flushResponse();
-      screen?.close();
-      stdout.removeListener("resize", onResize);
-      clearInterval(statusTimer);
-      clearStatusLine();
-      for (const waiter of waiters.splice(0)) waiter(null);
-      try { rl.close(); } catch {}
-      resolveClose();
+      if (teardown()) try { rl.close(); } catch {}
     },
   };
 

@@ -1,0 +1,107 @@
+// Agent lifecycle: start (setup or load config, extensions, guidance), stop
+// a request, start a new conversation, and quit.
+import { runtimeKind } from "../model-runtimes/common.js";
+import { makeSessionId, pruneRecoverySessions } from "../sessions.js";
+import { CONFIG_PATH, AGENTS_PATH, SKILLS_DIR, TOOLS_DIR } from "../constants.js";
+import { loadConfig, readSavedConfig, normalizeToolMode, readTunables } from "../config.js";
+import { resetCuaSession, shutdownCua } from "../computer/cua.js";
+import { interactiveSetup } from "./setup.js";
+
+export function installLifecycle(ctx) {
+  const { ui, runtimeSessions, usage, publishUsage } = ctx;
+  let quitPromise;
+
+  function quit() {
+    if (quitPromise) return quitPromise;
+    ctx.releaseCheckpoint();
+    ctx.closed = true;
+    ctx.operation?.controller.abort(new DOMException("EDITH is closing.", "AbortError"));
+    runtimeSessions.close();
+    quitPromise = shutdownCua();
+    ui.close();
+    return quitPromise;
+  }
+
+  async function newConversation() {
+    ctx.skillAuthoringName = "";
+    ctx.releaseCheckpoint();
+    ctx.recoveryId = `recovery-${makeSessionId()}`;
+    ctx.conversationId = makeSessionId();
+    ctx.resumeNotice = "";
+    ctx.generation++;
+    const old = ctx.operation;
+    ctx.operation = null;
+    ctx.conversation = [];
+    ctx.restoreTaskState();
+    usage.reset();
+    publishUsage();
+    ctx.requestNumber = 0;
+    old?.controller.abort(new DOMException("Conversation reset via /new.", "AbortError"));
+    ui.reset();
+    ui.setMeta({ guidanceEnabled: ctx.guidanceEnabled, toolMode: ctx.toolMode });
+    ui.setState("Ready");
+    ui.focusInput();
+    await resetCuaSession();
+  }
+
+  function cancel(quitWhenIdle = false, source = "/stop") {
+    if (ctx.operation) {
+      if (ctx.operation.controller.signal.aborted) return;
+      ctx.operation.cancelSource = source;
+      if (ctx.operation.pendingUpdate && ctx.latestTaskUpdate?.status === 'received') {
+        ctx.latestTaskUpdate = { ...ctx.latestTaskUpdate, status: 'cancelled' };
+        ctx.operation.pendingUpdate = null;
+        ctx.checkpoint(ctx.operation.tunables ?? readTunables().tunables);
+      }
+      ctx.operation.controller.abort(new DOMException(`Cancelled via ${source}.`, "AbortError"));
+      ui.cancelModal();
+      ui.setState("Stopping", true);
+      ui.activity(`Request #${ctx.operation.id}: cancellation requested via ${source}`);
+    } else if (quitWhenIdle) {
+      quit();
+    }
+  }
+
+  // Runs first-time setup when the connection is not fully configured.
+  async function loadOrSetupConfig() {
+    const saved = readSavedConfig();
+    const configured = (key) => process.env[key]?.trim() || saved[key];
+    const kind = runtimeKind(configured('MODEL_RUNTIME') || 'api');
+    if (!configured('MODEL') || (kind === 'api' && (!configured('API_KEY') || !configured('API_URL')))) {
+      await interactiveSetup(ui);
+    } else {
+      await loadConfig(ui);
+    }
+  }
+
+  function reportStartup(limitProblem) {
+    ui.activity(`Workspace\n${process.cwd()}`);
+    ui.activity(`Configuration\n${CONFIG_PATH}`);
+    try { pruneRecoverySessions(); } catch (err) { ui.activity(`Recovery cleanup failed: ${err.message}`); }
+    ui.activity(`Sessions: /save, /sessions, /resume. Automatic recovery ${readTunables().tunables.recoveryEnabled ? "enabled" : "disabled"} (RECOVERY_ENABLED).`);
+    ui.activity(`Skills\n${SKILLS_DIR} (${ctx.userSkills.length} active)`);
+    ui.activity(`Tools\n${TOOLS_DIR} (${ctx.userTools.filter(t => !t.error).length} active)`);
+    ui.activity(`AGENTS.md\n${AGENTS_PATH}`);
+    ui.activity(`Tool rounds\n${ctx.maxToolRounds} max per request`);
+    if (limitProblem) ui.activity(`MAX_TOOL_ROUNDS ignored: ${limitProblem}`);
+  }
+
+  async function start() {
+    await loadOrSetupConfig();
+    if (ctx.closed) return;
+    ctx.toolMode = normalizeToolMode(process.env.TOOL_MODE);
+    const limitProblem = ctx.refreshLimits();
+    await ctx.refreshExtensions();
+    if (ctx.closed) return;
+    ctx.refreshGuidance();
+    ctx.ready = true;
+
+    ui.setMeta({ guidanceEnabled: ctx.guidanceEnabled, toolMode: ctx.toolMode, skillCount: ctx.userSkills.length });
+    reportStartup(limitProblem);
+    ui.setState("Ready");
+    ui.showSplash();
+    ui.focusInput();
+  }
+
+  Object.assign(ctx, { quit, newConversation, cancel, start });
+}

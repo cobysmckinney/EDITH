@@ -1,36 +1,9 @@
 import { stripVTControlCharacters } from "node:util";
+import { COMMAND_DETAILS } from "./agent/command-catalog.js";
 
-export const COMMAND_DETAILS = [
-  ["/help", "Browse all commands"],
-  ["/new", "Start a fresh conversation"],
-  ["/task", "Show the current task ID and update status"],
-  ["/continue", "Continue the active task", "<task-id> <message>"],
-  ["/update", "Correct a running task", "<task-id> <message>"],
-  ["/scope-drop", "Remove an unresolved obligation", "<action-id>"],
-  ["/save", "Save this conversation"],
-  ["/sessions", "Browse saved conversations"],
-  ["/resume", "Continue a saved conversation", "<id> [--here]"],
-  ["/settings", "Configure EDITH"],
-  ["/model", "Show or change the active model", "[model-id]"],
-  ["/models", "Browse available models", "[filter]"],
-  ["/skills", "Browse your workflows"],
-  ["/skills list", "List available workflows"],
-  ["/skills show", "Read a workflow", "<name>"],
-  ["/skills run", "Start a workflow", "<name> <task>"],
-  ["/author-skill", "Create a reusable workflow", "<name> [description]"],
-  ["/agents", "Manage workspace instructions"],
-  ["/tools", "Inspect or configure tools"],
-  ["/activity", "Show or hide activity details"],
-  ["/attach", "Attach a file to your next message", "<path>"],
-  ["/schedule", "Manage scheduled tasks", "[list|pause|resume|run|remove] [id]"],
-  ["/usage", "Show token usage and cost"],
-  ["/debug", "List saved debug packs", "[save]"],
-  ["/thinking", "Show or hide reasoning"],
-  ["/status", "See what EDITH is doing"],
-  ["/stop", "Stop the current task"],
-  ["/docs", "Read the EDITH manual"],
-  ["/exit", "Leave EDITH"],
-].map(([command, description, usage = ""]) => ({ command, description, usage }));
+// The command list lives in the agent command catalog; re-exported for the
+// REPL picker and the desktop menu.
+export { COMMAND_DETAILS };
 
 export const REPL_COMMANDS = COMMAND_DETAILS.map(({ command }) => command);
 

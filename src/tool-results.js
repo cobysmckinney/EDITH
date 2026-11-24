@@ -1,5 +1,10 @@
 import { MAX_TOOL_RESULT_CHARS } from "./constants.js";
 
+// A tool result counts as failed when it carries an error or a non-zero exit code.
+export function isToolFailure(result) {
+  return Boolean(result?.error || (typeof result?.exit_code === "number" && result.exit_code !== 0));
+}
+
 // Never slice serialized JSON or alter revisions, paths, exit status or errors.
 // Paging metadata must describe the shortened payload, not the original page.
 function shortenPagedContent(result, length) {
@@ -11,12 +16,54 @@ function shortenPagedContent(result, length) {
   const completeLines = (content.match(/\n/g) || []).length;
   result.content = content;
   result.returned_lines = completeLines;
+  if (completeLines) result.next_start_line = result.start_line + completeLines;
+  else delete result.next_start_line;
   result.note = completeLines
     ? `Returned complete lines ${result.start_line}-${result.start_line + completeLines - 1}. Request the next range with start_line ${result.start_line + completeLines}.`
     : `Only a prefix of line ${result.start_line} fits; no complete lines returned. Re-read start_line ${result.start_line} with max_lines 1. If that line still exceeds the limit, use a bounded byte/character-range inspection; do not skip this line.`;
 }
 
-const PAYLOAD_FIELDS = ["content", "stdout", "stderr", "files", "matches", "results", "lines", "entries"];
+// Character-offset paging (web_fetch): next_start must follow the content
+// actually returned, or the omitted characters would be skipped silently.
+function shortenOffsetPagedContent(result, length) {
+  const removed = result.content.length - length;
+  const end = (Number.isInteger(result.next_start) ? result.next_start : result.total_chars) - removed;
+  const start = end - length;
+  result.content = result.content.slice(0, length);
+  result.next_start = end;
+  result.note = `Returned characters ${start}-${end} of ${result.total_chars}. Call the tool again with start ${end} for more.`;
+}
+
+// Item paging (extract_document and similar): mark that more items follow.
+function shortenPagedItems(result, length) {
+  result.items = result.items.slice(0, length);
+  result.has_more = true;
+  if (Number.isInteger(result.start)) result.next_start = result.start + length;
+}
+
+// Command output keeps its beginning and its end, where errors usually are.
+function shortenStream(value, length) {
+  const half = Math.floor(length / 2);
+  const omitted = value.length - half * 2;
+  return `${value.slice(0, half)}\n… [${omitted.toLocaleString("en-US")} characters omitted to fit the result budget] …\n${value.slice(value.length - half)}`;
+}
+
+function shortenField(bounded, field, length) {
+  const value = bounded[field];
+  if (field === "content" && typeof value === "string" && Number.isInteger(bounded.start_line)) {
+    shortenPagedContent(bounded, length);
+  } else if (field === "content" && typeof value === "string" && Number.isInteger(bounded.total_chars)) {
+    shortenOffsetPagedContent(bounded, length);
+  } else if (field === "items" && Array.isArray(value) && "has_more" in bounded) {
+    shortenPagedItems(bounded, length);
+  } else if ((field === "stdout" || field === "stderr") && typeof value === "string") {
+    bounded[field] = shortenStream(value, length);
+  } else {
+    bounded[field] = value.slice(0, length);
+  }
+}
+
+const PAYLOAD_FIELDS = ["content", "stdout", "stderr", "text", "files", "matches", "results", "items", "memories", "lines", "entries"];
 export function boundToolResult(result, limit = MAX_TOOL_RESULT_CHARS) {
   let text;
   try { text = JSON.stringify(result); } catch {
@@ -31,12 +78,10 @@ export function boundToolResult(result, limit = MAX_TOOL_RESULT_CHARS) {
     while (JSON.stringify(bounded).length > limit && bounded[field]?.length) {
       const value = bounded[field];
       if (typeof value !== "string" && !Array.isArray(value)) break;
-      const length = Math.floor(value.length / 2);
-      if (field === "content" && typeof value === "string" && Number.isInteger(bounded.start_line)) {
-        shortenPagedContent(bounded, length);
-      } else {
-        bounded[field] = value.slice(0, length);
-      }
+      const before = JSON.stringify(bounded).length;
+      shortenField(bounded, field, Math.floor(value.length / 2));
+      // A marker can outweigh a tiny remainder; stop instead of looping.
+      if (JSON.stringify(bounded).length >= before) break;
     }
   }
   if (JSON.stringify(bounded).length <= limit && typeof result === "object" && !Array.isArray(result)) return bounded;

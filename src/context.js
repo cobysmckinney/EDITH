@@ -178,29 +178,107 @@ export function startOfRecentWindow(history, keepRecent) {
   return start;
 }
 
+// Base64 images are transport encoding: a screenshot is hundreds of thousands
+// of characters but costs the model a roughly fixed number of tokens. Each
+// image part is measured as this fixed allowance instead of its data URL.
+export const IMAGE_ALLOWANCE_CHARS = 6_000;
+
+function isImagePart(value) {
+  return value !== null && typeof value === "object" && (value.type === "image_url" || value.type === "image");
+}
+
+// Serialized request size with image parts replaced by the allowance. Returns
+// the number of images so callers can exclude image requests from calibration.
+export function measureRequest(messages, tools = null) {
+  let images = 0;
+  const text = JSON.stringify({ messages, ...(tools ? { tools } : {}) }, (key, value) => {
+    if (!isImagePart(value)) return value;
+    images++;
+    return "[image]";
+  });
+  return { chars: text.length + images * IMAGE_ALLOWANCE_CHARS, images };
+}
+
+const SHRINK_MIN_CHARS = 1_000;
+const SHRINK_EXCERPT_CHARS = 400;
+
+function isToolResultMessage(message) {
+  return message?.role === "tool" ||
+    (message?.role === "user" && typeof message.content === "string" && message.content.trimStart().startsWith(HOST_RESULT_PREFIX));
+}
+
+// Keeps the call/result pairing (tool_call_id, bridge prefix) and says that
+// the result was shortened, so the model can repeat the operation if needed.
+function truncatedResult(message) {
+  const original = message.content.length;
+  const note = `EDITH truncated this earlier result (${original} characters) to fit MAX_CONTEXT_CHARS; repeat the operation if you need it again.`;
+  if (message.role === "tool") {
+    return { ...message, content: JSON.stringify({ edith_truncated: true, note, excerpt: message.content.slice(0, SHRINK_EXCERPT_CHARS) }) };
+  }
+  return { ...message, content: `${message.content.slice(0, SHRINK_EXCERPT_CHARS)}\n[${note}]` };
+}
+
+// Shortens large tool results from `start` on, oldest first, until `fits`
+// accepts the list. Results after the last assistant message (the latest
+// batch) stay intact. Returns null if the list still does not fit.
+export function shrinkToolResults(items, start, fits) {
+  let lastAssistant = items.length - 1;
+  while (lastAssistant >= start && items[lastAssistant]?.role !== "assistant") lastAssistant--;
+  const result = items.slice();
+  let shortened = 0;
+  for (let index = start; index < lastAssistant && !fits(result); index++) {
+    const message = result[index];
+    if (!isToolResultMessage(message) || typeof message.content !== "string" || message.content.length < SHRINK_MIN_CHARS) continue;
+    result[index] = truncatedResult(message);
+    shortened++;
+  }
+  return fits(result) ? { items: result, shortened } : null;
+}
+
+const ACTIVE_TURN_TOO_LARGE = "The single active turn exceeds MAX_CONTEXT_CHARS. No current task was removed. Use smaller/paged tool results, increase the budget, or start /new with a concise task.";
+
 // Measure the actual outgoing messages and provider definitions, including JSON
 // escaping/metadata. This is a character budget, not a tokenizer prediction.
+// An active turn that alone exceeds the budget first has its older tool
+// results shortened; history is never dropped to make room for images.
 export function fitRequestHistory(history, buildMessages, tools, budget, keepRecent) {
-  const size = (items) => JSON.stringify({ messages: buildMessages(items), ...(tools ? { tools } : {}) }).length;
-  if (size(history) <= budget) return null;
+  const size = (items) => measureRequest(buildMessages(items), tools).chars;
+  const charsBefore = size(history);
+  if (charsBefore <= budget) return null;
   if (size([]) > budget) {
     throw new Error("Static prompt/tool definitions exceed MAX_CONTEXT_CHARS. Reduce guidance, skills or tools, or increase the budget.");
   }
   let activeStart = history.length - 1;
   while (activeStart > 0 && !isRealUserMessage(history[activeStart])) activeStart--;
+  let working = history;
+  let shortened = 0;
   if (size(history.slice(activeStart)) > budget) {
-    throw new Error("The single active turn exceeds MAX_CONTEXT_CHARS. No current task was removed. Use smaller/paged tool results, increase the budget, or start /new with a concise task.");
+    const shrunk = shrinkToolResults(history.slice(activeStart), 1, (items) => size(items) <= budget);
+    if (!shrunk) throw new Error(ACTIVE_TURN_TOO_LARGE);
+    working = [...history.slice(0, activeStart), ...shrunk.items];
+    shortened = shrunk.shortened;
+    const charsAfter = size(working);
+    if (charsAfter <= budget) return { history: working, dropCount: 0, shortened, charsBefore, charsAfter };
   }
-  let start = startOfRecentWindow(history, keepRecent);
+  let start = startOfRecentWindow(working, keepRecent);
   while (start <= activeStart) {
     if (start > 0) {
-      const summary = summarizeHistory(history.slice(0, start));
-      const replacement = [{ role: "user", content: summary }, ...history.slice(start)];
+      const summary = summarizeHistory(working.slice(0, start));
+      const replacement = [{ role: "user", content: summary }, ...working.slice(start)];
       if (size(replacement) <= budget) {
-        return { history: replacement, dropCount: start, charsBefore: size(history), charsAfter: size(replacement) };
+        return { history: replacement, dropCount: start, shortened, charsBefore, charsAfter: size(replacement) };
       }
     }
-    do { start++; } while (start < activeStart && !isRealUserMessage(history[start]));
+    do { start++; } while (start < activeStart && !isRealUserMessage(working[start]));
+  }
+  // Last resort: the summary plus the active turn, with more of the turn's
+  // older results shortened.
+  if (activeStart > 0) {
+    const replacement = [{ role: "user", content: summarizeHistory(working.slice(0, activeStart)) }, ...working.slice(activeStart)];
+    const shrunk = shrinkToolResults(replacement, 2, (items) => size(items) <= budget);
+    if (shrunk) {
+      return { history: shrunk.items, dropCount: activeStart, shortened: shortened + shrunk.shortened, charsBefore, charsAfter: size(shrunk.items) };
+    }
   }
   throw new Error("Conversation summary and important task state cannot fit MAX_CONTEXT_CHARS. Nothing was discarded. Increase the budget or start /new with the state you need.");
 }
@@ -288,7 +366,7 @@ export function modelSummaryMessage(summaryText, dropped) {
 // Same contract as fitRequestHistory, plus an optional async summarizer.
 export async function compactHistory(history, buildMessages, tools, budget, keepRecent, summarize) {
   const deterministic = fitRequestHistory(history, buildMessages, tools, budget, keepRecent);
-  if (!deterministic || typeof summarize !== "function") return deterministic && { ...deterministic, mode: "deterministic" };
+  if (!deterministic || !deterministic.dropCount || typeof summarize !== "function") return deterministic && { ...deterministic, mode: "deterministic" };
   const dropped = history.slice(0, deterministic.dropCount);
   let text;
   try { text = await summarize(dropped); }
@@ -297,8 +375,9 @@ export async function compactHistory(history, buildMessages, tools, budget, keep
     return { ...deterministic, mode: "deterministic", summaryError: error };
   }
   if (typeof text !== "string" || !text.trim()) return { ...deterministic, mode: "deterministic" };
-  const replacement = [modelSummaryMessage(text, dropped), ...history.slice(deterministic.dropCount)];
-  const size = JSON.stringify({ messages: buildMessages(replacement), ...(tools ? { tools } : {}) }).length;
+  // The deterministic result's tail keeps any shortened active-turn results.
+  const replacement = [modelSummaryMessage(text, dropped), ...deterministic.history.slice(1)];
+  const size = measureRequest(buildMessages(replacement), tools).chars;
   if (size > budget) return { ...deterministic, mode: "deterministic" };
-  return { history: replacement, dropCount: deterministic.dropCount, charsBefore: deterministic.charsBefore, charsAfter: size, mode: "model" };
+  return { history: replacement, dropCount: deterministic.dropCount, shortened: deterministic.shortened, charsBefore: deterministic.charsBefore, charsAfter: size, mode: "model" };
 }

@@ -92,8 +92,8 @@ try {
   assert.equal(await js('typeof window.require'), 'undefined');
   assert.equal(await js('typeof window.process'), 'undefined');
   await shot('empty');
-  await fill('#input', '/s');
-  assert.ok(await js("document.querySelectorAll('#suggestions button').length > 1"));
+  await fill('#input', '/sa');
+  assert.ok(await js("document.querySelectorAll('#suggestions button').length >= 1"));
   await js("document.getElementById('input').dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',bubbles:true}))");
   assert.match(await js("document.getElementById('input').value"), /^\/save /);
   await fill('#input', 'Hello');
@@ -132,9 +132,8 @@ try {
   await js("document.getElementById('stop').click()");
   await until("document.getElementById('stop').hidden && document.getElementById('status').textContent === ''");
   await js("document.getElementById('settings').click()");
-  await until("!!document.getElementById('settings-form') && !!document.querySelector('#settings-connections')");
+  await until("!!document.getElementById('settings-form') && !!document.querySelector('#settings-providers')");
   assert.equal(await js("document.querySelectorAll('.provider-row').length"), 1);
-  assert.match(await js("document.querySelector('#settings-connections').textContent"), /Not connected/);
   assert.equal(await js("window.edith.getSettings().then(value => JSON.stringify(value).includes('smoke-fixture'))"), false);
   assert.equal(await js("window.edith.providers().then(value => JSON.stringify(value).includes('smoke-fixture'))"), false);
   await shot('settings');

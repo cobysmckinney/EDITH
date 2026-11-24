@@ -6,13 +6,20 @@ import { StringDecoder } from "node:string_decoder";
 import {
   DEFAULT_SHELL_TIMEOUT_MS,
   MAX_SHELL_TIMEOUT_MS,
-  MAX_SHELL_OUTPUT_CHARS,
   shellLabel,
 } from "./constants.js";
 
 export const POWERSHELL_EXECUTABLE = "powershell.exe";
 const BASH_EXECUTABLE = "bash";
 const SUPPRESS_OUTPUT = "ignore";
+// Each stream keeps its first and last characters so both the start of the
+// output and the final errors survive. Two full streams stay well inside the
+// 60,000-character tool result budget, including JSON escaping overhead.
+export const SHELL_HEAD_CHARS = 12_000;
+export const SHELL_TAIL_CHARS = 12_000;
+// After the shell exits, background descendants may keep the pipes open.
+// Wait briefly for trailing output, then stop reading.
+export const SHELL_EXIT_GRACE_MS = 1_000;
 
 export function shellForPlatform(platform = process.platform) {
   return platform === "win32"
@@ -94,8 +101,10 @@ export function buildPowerShellScript(command) {
     "$LASTEXITCODE = 0",
     "try {",
     command,
-    "  if (-not $?) { exit 1 }",
-    "  exit $LASTEXITCODE",
+    "  $edithOk = $?",
+    "  if ($LASTEXITCODE) { exit $LASTEXITCODE }",
+    "  if (-not $edithOk) { exit 1 }",
+    "  exit 0",
     "} catch {",
     "  [Console]::Error.WriteLine($_.ToString())",
     "  exit 1",
@@ -103,17 +112,58 @@ export function buildPowerShellScript(command) {
   ].join("\n");
 }
 
+// Returns a flush function for streams that are destroyed before "end".
 function collectStream(stream, onChunk) {
-  if (!stream) return;
+  if (!stream) return () => {};
   // StringDecoder keeps multi-byte UTF-8 sequences intact across chunk borders,
   // which matters for non-ASCII paths and localized output on Windows.
   const decoder = new StringDecoder("utf8");
-  stream.on("data", (chunk) => onChunk(decoder.write(chunk)));
-  stream.on("error", () => {});
-  stream.on("end", () => {
+  let flushed = false;
+  const flush = () => {
+    if (flushed) return;
+    flushed = true;
     const tail = decoder.end();
     if (tail) onChunk(tail);
-  });
+  };
+  stream.on("data", (chunk) => { if (!flushed) onChunk(decoder.write(chunk)); });
+  stream.on("error", () => {});
+  stream.on("end", flush);
+  return flush;
+}
+
+// Keeps the first SHELL_HEAD_CHARS and the last SHELL_TAIL_CHARS of a stream.
+export function createOutputBuffer(headLimit = SHELL_HEAD_CHARS, tailLimit = SHELL_TAIL_CHARS) {
+  let head = "";
+  let tail = "";
+  let totalChars = 0;
+  return {
+    append(text) {
+      totalChars += text.length;
+      if (head.length < headLimit) {
+        const room = headLimit - head.length;
+        head += text.slice(0, room);
+        text = text.slice(room);
+      }
+      if (!text) return;
+      tail += text;
+      // Trim lazily so long outputs are not copied on every chunk.
+      if (tail.length > tailLimit * 2) tail = tail.slice(-tailLimit);
+    },
+    get totalChars() { return totalChars; },
+    get truncated() { return totalChars > headLimit + tailLimit; },
+    text() {
+      if (totalChars <= headLimit + tailLimit) return head + tail;
+      const omitted = totalChars - headLimit - tailLimit;
+      return `${head}\n… [${omitted.toLocaleString("en-US")} characters omitted] …\n${tail.slice(-tailLimit)}`;
+    },
+  };
+}
+
+function truncationNote(buffers) {
+  const parts = Object.entries(buffers)
+    .filter(([, buffer]) => buffer.truncated)
+    .map(([name, buffer]) => `${name} had ${buffer.totalChars.toLocaleString("en-US")} characters`);
+  return `Output was shortened: ${parts.join(", ")}. Each shortened stream keeps its first ${SHELL_HEAD_CHARS.toLocaleString("en-US")} and last ${SHELL_TAIL_CHARS.toLocaleString("en-US")} characters; the middle is omitted. Redirect output to a file and read it in pages for the full text.`;
 }
 
 // When Windows PowerShell's error stream is redirected to a pipe, PowerShell
@@ -197,15 +247,13 @@ export function runShellTool(args = {}, context = {}, dependencies = {}) {
     }
 
     const startedAt = Date.now();
-    const usedBytes = { stdout: 0, stderr: 0 };
-    const truncated = { stdout: false, stderr: false };
-    let stdout = "";
-    let stderr = "";
+    const output = { stdout: createOutputBuffer(), stderr: createOutputBuffer() };
     let settled = false;
     let timedOut = false;
     let cancelled = false;
     let timer = null;
     let forceTimer = null;
+    let graceTimer = null;
 
     const child = spawnProcess(
       shell.executable,
@@ -237,22 +285,25 @@ export function runShellTool(args = {}, context = {}, dependencies = {}) {
       settled = true;
       clearTimeout(timer);
       clearTimeout(forceTimer);
+      clearTimeout(graceTimer);
       signal?.removeEventListener("abort", onAbort);
+      flushStdout();
+      flushStderr();
 
       const result = {
         command,
         shell: shell.label,
         cwd,
         exit_code: typeof exitCode === "number" ? exitCode : null,
-        stdout,
-        stderr: cleanStderr(stderr),
+        stdout: output.stdout.text(),
+        stderr: cleanStderr(output.stderr.text()),
         duration_ms: Date.now() - startedAt,
       };
 
       if (signalName) result.terminated_by_signal = signalName;
-      if (truncated.stdout || truncated.stderr) {
+      if (output.stdout.truncated || output.stderr.truncated) {
         result.truncated = true;
-        result.note = `Output was truncated at ${MAX_SHELL_OUTPUT_CHARS.toLocaleString()} characters per stream.`;
+        result.note = truncationNote(output);
       }
       if (cancelled) {
         result.cancelled = true;
@@ -272,29 +323,15 @@ export function runShellTool(args = {}, context = {}, dependencies = {}) {
       forceTimer = killProcessTree(child, () => finish(null, "SIGKILL"), spawnProcess, platform);
     }, timeoutMs);
 
-    function accumulate(field, text) {
-      const remaining = MAX_SHELL_OUTPUT_CHARS - usedBytes[field];
-      if (remaining <= 0) {
-        truncated[field] = true;
-        return;
-      }
-      if (text.length > remaining) {
-        truncated[field] = true;
-        text = text.slice(0, remaining);
-      }
-      usedBytes[field] += text.length;
-      if (field === "stdout") stdout += text;
-      else stderr += text;
-    }
-
-    collectStream(child.stdout, (text) => accumulate("stdout", text));
-    collectStream(child.stderr, (text) => accumulate("stderr", text));
+    const flushStdout = collectStream(child.stdout, (text) => output.stdout.append(text));
+    const flushStderr = collectStream(child.stderr, (text) => output.stderr.append(text));
 
     child.on("error", (err) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       clearTimeout(forceTimer);
+      clearTimeout(graceTimer);
       signal?.removeEventListener("abort", onAbort);
       resolve({
         command,
@@ -304,6 +341,18 @@ export function runShellTool(args = {}, context = {}, dependencies = {}) {
       });
     });
 
+    // "close" waits for every pipe holder, including background grandchildren
+    // (Start-Process -NoNewWindow, "cmd &"). Resolve shortly after "exit" with
+    // the real exit code instead of waiting for them until the timeout.
+    child.on("exit", (code, signal) => {
+      if (settled) return;
+      graceTimer = setTimeout(() => {
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        finish(code, signal);
+      }, SHELL_EXIT_GRACE_MS);
+      graceTimer.unref?.();
+    });
     child.on("close", (code, signal) => finish(code, signal));
     if (signal?.aborted) onAbort();
   });

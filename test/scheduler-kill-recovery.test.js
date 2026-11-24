@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fork } from 'node:child_process';
+import { fork, spawn } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -25,7 +25,7 @@ function waitFor(run, type) {
   });
 }
 
-test('SIGKILL retains the claimed slot and stale lock; contenders cannot replay', async () => {
+test('SIGKILL spends the claimed slot; a contender reclaims the dead lock, marks the job interrupted and never replays it', async () => {
   const root = mkdtempSync(join(tmpdir(), 'edith-scheduler-kill-'));
   const home = join(root, 'home');
   const config = join(home, '.edith');
@@ -42,18 +42,20 @@ test('SIGKILL retains the claimed slot and stale lock; contenders cannot replay'
     await concurrent.exited;
     owner.child.kill('SIGKILL');
     assert.equal((await owner.exited).signal, 'SIGKILL');
+    assert.equal(JSON.parse(readFileSync(join(config, 'scheduler.lock'), 'utf8')).pid, owner.child.pid);
     const restart = launch(home, 'contender');
     const second = await waitFor(restart, 'done');
-    assert.equal(second.job.last_status, 'running');
-    assert.equal(second.status.blocked, true);
+    // The dead owner had no surviving job child, so its lock is reclaimed and
+    // the slot it claimed is recorded as interrupted rather than re-run.
+    assert.equal(second.job.last_status, 'Interrupted');
+    assert.match(second.job.last_error, /not retried/);
+    assert.equal(second.status.blocked, false);
+    assert.equal(second.status.self, true);
     assert.equal(second.job.runs, 0);
+    assert.ok(Date.parse(second.job.next_run_at) > Date.now());
     assert.equal(restart.messages.some(message => message.type === 'duplicate'), false);
     await restart.exited;
-    assert.equal(JSON.parse(readFileSync(join(config, 'schedule.json'), 'utf8')).jobs[0].last_status, 'running');
-    assert.equal(JSON.parse(readFileSync(join(config, 'scheduler.lock'), 'utf8')).pid, owner.child.pid);
-    // The fixture has no surviving job child. Only now emulate an operator's
-    // inspected/manual lock clearance; the already claimed slot stays spent.
-    rmSync(join(config, 'scheduler.lock'));
+    assert.equal(existsSync(join(config, 'scheduler.lock')), false);
     const recovered = launch(home, 'contender');
     await waitFor(recovered, 'done');
     assert.equal(recovered.messages.some(message => message.type === 'duplicate'), false);
@@ -62,7 +64,7 @@ test('SIGKILL retains the claimed slot and stale lock; contenders cannot replay'
   } finally { owner.child.kill('SIGKILL'); rmSync(root, { recursive: true, force: true }); }
 });
 
-test('concurrent stale-owner contenders retain the original lock and never dispatch the slot', async () => {
+test('concurrent stale-owner contenders: exactly one reclaims the dead lock and the due slot dispatches once', async () => {
   const root = mkdtempSync(join(tmpdir(), 'edith-scheduler-stale-'));
   const home = join(root, 'home');
   const config = join(home, '.edith');
@@ -75,11 +77,48 @@ test('concurrent stale-owner contenders retain the original lock and never dispa
   try {
     await Promise.all(contenders.map(run => waitFor(run, 'done')));
     await Promise.all(contenders.map(run => run.exited));
-    assert.deepEqual(JSON.parse(readFileSync(join(config, 'scheduler.lock'), 'utf8')), lock);
-    assert.equal(contenders.some(run => run.messages.some(message => message.type === 'duplicate')), false);
-    assert.equal(JSON.parse(readFileSync(join(config, 'schedule.json'), 'utf8')).jobs[0].runs, 0);
+    const dispatches = contenders.flatMap(run => run.messages.filter(message => message.type === 'duplicate'));
+    assert.equal(dispatches.length, 1);
+    assert.equal(existsSync(join(config, 'scheduler.lock')), false);
+    const job = JSON.parse(readFileSync(join(config, 'schedule.json'), 'utf8')).jobs[0];
+    assert.equal(job.runs, 1);
+    assert.equal(job.last_status, 'Finished');
   } finally {
     for (const run of contenders) run.child.kill('SIGKILL');
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a dead owner whose job child is still alive stays blocked with a reason; reclaim follows once the child exits', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'edith-scheduler-orphan-lock-'));
+  const home = join(root, 'home');
+  const config = join(home, '.edith');
+  mkdirSync(config, { recursive: true });
+  const orphan = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+  try {
+    writeFileSync(join(config, 'scheduler.lock'), JSON.stringify({ pid: 2147483647, owner: 'dead-owner', started: new Date().toISOString() }));
+    writeFileSync(join(config, 'schedule.json'), JSON.stringify({ jobs: [{ id: 'orphan-fixture', name: 'Research', schedule: 'every 1h', prompt: 'read only', enabled: true, // markStarted already advanced the slot
+      next_run_at: new Date(Date.now() + 3600000).toISOString(), last_run_at: new Date().toISOString(), last_status: 'running', runs: 0,
+      child_pid: orphan.pid, child_started: Date.now() }] }));
+    const blocked = launch(home, 'contender');
+    const first = await waitFor(blocked, 'done');
+    await blocked.exited;
+    assert.equal(first.status.blocked, true);
+    assert.match(first.status.reason, new RegExp(`pid ${orphan.pid}`));
+    assert.equal(first.job.last_status, 'running');
+    assert.equal(blocked.messages.some(message => message.type === 'duplicate'), false);
+    orphan.kill('SIGKILL');
+    await new Promise(resolve => orphan.once('exit', resolve));
+    const reclaimed = launch(home, 'contender');
+    const second = await waitFor(reclaimed, 'done');
+    await reclaimed.exited;
+    assert.equal(second.job.last_status, 'Interrupted');
+    assert.equal(second.job.child_pid, undefined);
+    assert.equal(second.status.self, true);
+    // The interrupted slot is spent; it is not replayed.
+    assert.equal(reclaimed.messages.some(message => message.type === 'duplicate'), false);
+  } finally {
+    orphan.kill('SIGKILL');
     rmSync(root, { recursive: true, force: true });
   }
 });

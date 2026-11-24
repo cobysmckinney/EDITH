@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { memo, useEffect, useState } from 'react';
 import { BRAND } from './brand.js';
 import { Icon } from './Icons.jsx';
 import { Author, Markdown } from './Message.jsx';
@@ -42,11 +42,12 @@ function StepRow({ entry }) {
   const [open, setOpen] = useState(false);
   const running = entry.status === 'running';
   const failed = entry.status === 'failed';
+  const stopped = entry.status === 'stopped';
   const expandable = !running && Boolean(entry.detail);
-  return <div className={`work-row step-row${failed ? ' step-failed' : ''}`}>
+  return <div className={`work-row step-row${failed ? ' step-failed' : ''}${stopped ? ' step-stopped' : ''}`}>
     <button type="button" className="work-row-head" aria-expanded={expandable ? open : undefined}
       disabled={!expandable} onClick={() => setOpen((value) => !value)}>
-      {running ? <Spinner /> : <span className="work-icon step-status" aria-label={failed ? 'Failed' : 'Done'}>{failed ? '✗' : '✓'}</span>}
+      {running ? <Spinner /> : <span className="work-icon step-status" aria-label={failed ? 'Failed' : stopped ? 'Stopped' : 'Done'}>{failed ? '✗' : stopped ? '■' : '✓'}</span>}
       <span className="step-label">{entry.label}</span>
       {entry.summary && <span className="step-summary">{entry.summary}</span>}
       {!running && Number.isFinite(entry.duration_ms) && <span className="step-duration">{formatStepDuration(entry.duration_ms)}</span>}
@@ -72,12 +73,14 @@ function TurnItem({ entries, index, endAt, active, showReasoning }) {
   return <Markdown text={entry.text} />;
 }
 
-export function Turn({ entries, turn, phase, phaseSince, showReasoning }) {
+// Memoized: only the active turn receives the changing phase, so a finished
+// turn re-renders only when its own entries or details change.
+export const Turn = memo(function Turn({ entries, turn, phase, phaseSince, showReasoning }) {
   const active = !turn.finishedAt;
   const now = useNow(active);
   const [open, setOpen] = useState(false);
   const endAt = turn.finishedAt ?? now;
-  const item = (entry) => <TurnItem key={entry.id} entries={entries} index={entries.indexOf(entry)}
+  const item = (offset) => (entry, index) => <TurnItem key={entry.id} entries={entries} index={offset + index}
     endAt={endAt} active={active} showReasoning={showReasoning} />;
 
   if (active) {
@@ -85,7 +88,7 @@ export function Turn({ entries, turn, phase, phaseSince, showReasoning }) {
     return <article className="message turn">
       <Author label={BRAND} />
       <div className="turn-body">
-        {entries.map(item)}
+        {entries.map(item(0))}
         {status && <LiveRow label={status} since={Math.max(phaseSince, turn.startedAt)} now={now} />}
       </div>
     </article>;
@@ -101,9 +104,9 @@ export function Turn({ entries, turn, phase, phaseSince, showReasoning }) {
           <Disclosure open={open} />
           <span>{workSummary(entries, turn, now)}</span>
         </button>
-        {open && <div className="work-items">{work.map(item)}</div>}
+        {open && <div className="work-items">{work.map(item(0))}</div>}
       </div>}
-      {answer.map(item)}
+      {answer.map(item(work.length))}
     </div>
   </article>;
-}
+});

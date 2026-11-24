@@ -1,0 +1,405 @@
+// The longer slash-command handlers: sessions, schedule, usage, debug packs,
+// AGENTS.md, Settings, /tools status and test, /models, /author-skill and
+// /attach. The command table in commands.js routes to them.
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { sameFile } from "../paths.js";
+import { saveSession, listSessions, loadSession, deleteSession, makeSessionId, saveRecovery, assertRecoveryAvailable } from "../sessions.js";
+import {
+  CONFIG_PATH, AGENTS_PATH, LEGACY_NOTES_PATH, SKILLS_DIR, DEFAULT_MAX_TOOL_ROUNDS, HARD_MAX_TOOL_ROUNDS,
+  SHELL_TOOL_NAME, SHELL_DESCRIPTION, DEFAULT_SHELL_TIMEOUT_MS, MAX_SHELL_TIMEOUT_MS, LOG_DIR, DEBUG_DIR,
+} from "../constants.js";
+import { TOOL_DEFINITIONS, providerToolDefinitions } from "../tool-definitions.js";
+import { saveConfig, saveGuidance, readTunables } from "../config.js";
+import { fitRequestHistory, SUMMARY_PREFIX } from "../context.js";
+import { buildRequestMessages, prepareToolCalls, toolResultMessage } from "../protocol.js";
+import { resetCuaSession } from "../computer/cua.js";
+import { collectDebugPack, saveDebugPack, listDebugPacks } from "../debug.js";
+import { formatUsage, ledgerTotals } from "../usage.js";
+import { SHELL_HEAD_CHARS, SHELL_TAIL_CHARS } from "../shell.js";
+import { readJobs, findJob, removeJob, setJobEnabled, updateJobs, describeJob } from "../schedule.js";
+import { schedulerStatus } from "../scheduler.js";
+import { storeAttachmentFromPath, MAX_ATTACHMENTS } from "../attachments.js";
+
+export function installCommandHandlers(ctx) {
+  const { ui, dependencies, callApi, getModels, recoveryOwner, usage, display, checkCurrent } = ctx;
+
+  async function sessionCommand(command, argument) {
+    if (ctx.operation) return display("Sessions", "A request is active. Use /stop and wait for completion before saving, resuming or managing sessions.");
+    try {
+      if (command === "/save") {
+        if (argument) throw new Error("Usage: /save");
+        const saved = saveSession(ctx.sessionState());
+        return display("Sessions", `Saved ${saved.id}\n${saved.file}`);
+      }
+      if (command === "/sessions") {
+        const parts = argument.split(/\s+/);
+        if (parts[0] === "delete" && parts.length >= 2) {
+          const ids = parts.slice(1);
+          // Check every record first so a conversation is never half deleted.
+          for (const id of ids) assertRecoveryAvailable(loadSession(id), recoveryOwner);
+          for (const id of ids) deleteSession(id, recoveryOwner);
+          return display("Sessions", `Deleted ${ids.join(", ")}. Future turns may create new recovery checkpoints.`);
+        }
+        if (argument) throw new Error("Usage: /sessions [delete <id> [<id> ...]]");
+        const entries = listSessions();
+        return display("Sessions", entries.length ? entries.map((entry) =>
+          `${entry.id}${entry.recovery ? " [recovery]" : ""}\n  ${entry.title} | ${entry.model} | ${entry.toolMode}\n  ${entry.workspace} | ${entry.messageCount} messages`).join("\n\n") + "\n\n/resume <id> | /sessions delete <id>" : "No saved sessions. Use /save after a turn.");
+      }
+      const parts = argument.split(/\s+/);
+      if (!parts[0] || parts.length > 2 || (parts.length === 2 && parts[1] !== "--here")) throw new Error("Usage: /resume <id> [--here]");
+      const saved = loadSession(parts[0]);
+      const mismatch = !saved.workspace || !sameFile(saved.workspace, process.cwd());
+      if (mismatch && parts[1] !== "--here") {
+        throw new Error(`Saved workspace: ${saved.workspace || "unknown"}\nCurrent workspace: ${process.cwd()}\nNothing changed. To explicitly continue in this workspace: /resume ${saved.id} --here`);
+      }
+      assertRecoveryAvailable(saved, recoveryOwner);
+      const restored = saved.summary
+        ? [{ role: "user", content: `${SUMMARY_PREFIX}\n${saved.summary}` }, ...saved.messages] : saved.messages;
+      const nextRecoveryId = `recovery-${makeSessionId()}`;
+      if (readTunables().tunables.recoveryEnabled) {
+        (dependencies.saveRecovery ?? saveRecovery)({ messages: restored, model: process.env.MODEL || "", toolMode: saved.toolMode,
+          conversationId: saved.conversationId, plan: saved.plan, activeSkills: saved.activeSkills,
+          taskEvidence: saved.taskEvidence, taskUpdate: saved.taskUpdate, taskWorkspace: saved.taskWorkspace, taskBatch: saved.taskBatch }, nextRecoveryId, recoveryOwner);
+      }
+      await resetCuaSession();
+      ctx.releaseCheckpoint();
+      ctx.generation++;
+      ctx.conversation = restored;
+      ctx.restoreTaskState(saved);
+      ctx.skillAuthoringName = "";
+      ctx.conversationId = saved.conversationId;
+      ctx.recoveryId = nextRecoveryId;
+      ctx.requestNumber = 0;
+      ctx.toolMode = saved.toolMode;
+      ctx.resumeNotice = "History was resumed, not executed. Saved host requests/results are historical; never replay them automatically. Unconfirmed/interrupted operations may already have had side effects. Inspect current state before retrying." +
+        (mismatch ? ` Saved workspace was ${saved.workspace || "unknown"}; user explicitly chose current workspace ${process.cwd()}. Old paths/results may not apply.` : "");
+      ui.reset();
+      ui.enterConversation();
+      ui.setMeta({ guidanceEnabled: ctx.guidanceEnabled, toolMode: ctx.toolMode });
+      for (const message of ctx.conversation) {
+        ui.message(message.role === "user" ? "HISTORY" : message.role === "tool" ? "TOOL HISTORY" : "EDITH", message.content || (message.tool_calls ? "[Historical native tool requests; not executed]" : ""));
+      }
+      ui.message("SESSION", `Resumed ${saved.id}. No saved requests or tools were executed.\nTool mode: ${ctx.toolMode} (in memory only). Current model remains ${process.env.MODEL}; saved model: ${saved.model || "unknown"}. Endpoint/key unchanged.\n${ctx.resumeNotice}`);
+      ui.setState("Ready");
+      ui.focusInput();
+    } catch (err) { return display("Sessions", err.message); }
+  }
+
+  function schedulerRunnerText(status) {
+    if (status.blocked) return `Scheduling is blocked: ${status.reason ?? "the scheduler lock at ~/.edith/scheduler.lock could not be checked."}`;
+    return status.running ? `Scheduler running (pid ${status.pid}${status.self ? ", this window" : ""}).`
+      : "No scheduler is running; tasks run while EDITH is open or `npm start scheduler` runs.";
+  }
+
+  function scheduleListText() {
+    const runner = schedulerRunnerText(schedulerStatus());
+    let jobs;
+    try { jobs = readJobs(); }
+    catch (err) { return `Scheduled tasks could not be read: ${err.message}\n\n${runner}`; }
+    const listing = jobs.length ? jobs.map(describeJob).join("\n\n")
+      : "No scheduled tasks. Ask EDITH to schedule one, e.g. \"every weekday at 8, summarize my unread email\".";
+    return `${listing}\n\n${runner}\n/schedule pause|resume|run|remove <id>`;
+  }
+
+  function scheduleCommand(argument) {
+    const [action = "list", id] = argument.split(/\s+/).filter(Boolean);
+    try {
+      if (action === "list") return display("Schedule", scheduleListText());
+      if (!id) throw new Error("Usage: /schedule [list | pause <id> | resume <id> | run <id> | remove <id>]");
+      if (action === "remove") return display("Schedule", `Removed ${removeJob(id).name}.`);
+      if (action === "pause") return display("Schedule", `Paused ${setJobEnabled(id, false).name}.`);
+      if (action === "resume") return display("Schedule", `Resumed ${setJobEnabled(id, true).name}.`);
+      if (action === "run") {
+        const job = findJob(id);
+        if (!job) throw new Error(`No scheduled task with id ${id}.`);
+        updateJobs((jobs) => jobs.map((entry) => entry.id === id ? { ...entry, enabled: true, next_run_at: new Date().toISOString() } : entry));
+        const status = schedulerStatus();
+        const when = status.blocked ? ` once scheduling is unblocked (${status.reason ?? "scheduler lock could not be checked"})`
+          : status.running ? "" : " once a scheduler is running";
+        return display("Schedule", `${job.name} is queued and starts within a minute${when}.`);
+      }
+      throw new Error("Usage: /schedule [list | pause <id> | resume <id> | run <id> | remove <id>]");
+    } catch (err) { return display("Schedule", err.message); }
+  }
+
+  function usageCommand() {
+    const line = (label, total) => `${label.padEnd(14)}${total.requests ? `${formatUsage(total)} · ${total.requests} requests` : "no usage recorded"}`;
+    const prices = readTunables().tunables.prices;
+    const notes = [];
+    if (usage.session.requests === 0 && usage.turn.requests === 0) notes.push("No token counts yet. If replies have finished, the endpoint may not report usage; set STREAM_USAGE=1 in ~/.edith/config if it supports stream_options.");
+    notes.push(Number.isFinite(prices.input) && Number.isFinite(prices.output)
+      ? "Costs are estimates from the PRICE_* settings."
+      : "Set PRICE_INPUT_PER_MTOK and PRICE_OUTPUT_PER_MTOK (USD per million tokens) in ~/.edith/config for cost estimates.");
+    if (usage.charsPerToken) notes.push(`Measured ${usage.charsPerToken.toFixed(2)} characters per token.`);
+    return display("Usage", [
+      line("Last request", usage.turn), line("Conversation", usage.session),
+      line("Today", ledgerTotals(1)), line("Last 7 days", ledgerTotals(7)), line("Last 30 days", ledgerTotals(30)),
+      "", ...notes,
+    ].join("\n"));
+  }
+
+  async function debugCommand(argument) {
+    if (argument === "save") {
+      const path = saveDebugPack(await collectDebugPack());
+      return display("Debug", `Debug pack saved:\n${path}`);
+    }
+    if (argument) return display("Debug", "Usage: /debug [save]");
+    const packs = listDebugPacks().slice(0, 10);
+    const listing = packs.length
+      ? packs.map((pack) => `${pack.modified}  ${pack.trigger}${pack.kind ? ` (${pack.kind})` : ""}\n  ${pack.path}`).join("\n")
+      : "No debug packs yet. EDITH saves one automatically whenever something goes wrong.";
+    return display("Debug", `${listing}\n\nDebug packs: ${DEBUG_DIR}\nEvent log: ${LOG_DIR}\n/debug save takes a snapshot now.`);
+  }
+
+  async function agentsCommand(argument) {
+    const command = (argument || "status").toLowerCase();
+    if (!["status", "edit", "on", "off", "path"].includes(command)) {
+      return display("AGENTS", "Usage: /agents [status|edit|on|off|path]");
+    }
+    if (command === "edit") return ctx.editAgents();
+    if (command === "on" || command === "off") {
+      saveConfig({ AGENTS_ENABLED: command === "on" ? "1" : "0" });
+      ctx.refreshGuidance();
+      return display("AGENTS", `AGENTS.md sharing ${command.toUpperCase()}. This applies to subsequent requests.`);
+    }
+    if (command === "path") return display("AGENTS", AGENTS_PATH);
+    ctx.refreshGuidance();
+    return display(
+      "AGENTS",
+      `Path: ${AGENTS_PATH}\n` +
+      `Exists: ${existsSync(AGENTS_PATH) ? "yes" : "no"}\n` +
+      `Included with requests: ${ctx.guidanceEnabled ? "yes" : "no"}\n` +
+      `Characters: ${ctx.guidanceText.length}`,
+    );
+  }
+
+  async function settingsCommand() {
+    if (ctx.operation) {
+      return display("Settings", "A request is active. Stop it or wait for completion before changing connection settings.");
+    }
+
+    while (!ctx.closed) {
+      ctx.refreshGuidance();
+      const legacyImportAvailable = existsSync(LEGACY_NOTES_PATH) && !existsSync(AGENTS_PATH);
+      const items = [
+        { key: "api_url", label: `API endpoint    ${process.env.API_URL}` },
+        { key: "api_key", label: "API key         configured (hidden)" },
+        { key: "model", label: `Model           ${process.env.MODEL}` },
+        { key: "model_pick", label: "Select Model    (Browse from /models endpoint)" },
+        { key: "tool_mode", label: `Tool mode       ${ctx.toolMode}` },
+        { key: "agents_edit", label: `Edit AGENTS.md   ${existsSync(AGENTS_PATH) ? "existing file" : "create file"}` },
+        { key: "agents_toggle", label: `Use AGENTS.md    ${ctx.guidanceEnabled ? "ON" : "OFF"}` },
+        { key: "agents_path", label: `AGENTS.md path  ${AGENTS_PATH}` },
+      ];
+      if (legacyImportAvailable) {
+        items.push({ key: "legacy_import", label: "Import legacy ~/.edith/notes.md into AGENTS.md" });
+      }
+      items.push({ key: "close", label: "Close settings" });
+
+      const choice = await ui.pickSetting(items);
+      if (!choice || choice === "close") return;
+
+      try {
+        if (choice === "api_url") {
+          const value = await ui.ask("API base URL (without /chat/completions)", false, {
+            title: "Settings: API endpoint",
+            initial: process.env.API_URL,
+          });
+          ctx.updateConfigValue("API_URL", value.trim());
+        } else if (choice === "api_key") {
+          // No initial value: the current key may come from the environment,
+          // and an empty answer means "keep it", never "save it to disk".
+          const value = (await ui.ask("API key (leave empty to keep the current key)", true, {
+            title: "Settings: API key",
+          })).trim();
+          if (value) ctx.updateConfigValue("API_KEY", value);
+          else ui.activity("API key unchanged");
+        } else if (choice === "model") {
+          const value = await ui.ask("Model ID", false, {
+            title: "Settings: model",
+            initial: process.env.MODEL,
+          });
+          ctx.selectModel(value.trim());
+        } else if (choice === "model_pick") {
+          ui.setState("Fetching models", true);
+          try {
+            const models = await getModels(null);
+            const selected = await ui.pickModel(models, models.length);
+            if (selected) {
+              ctx.selectModel(selected);
+            }
+          } catch (err) {
+            await ui.notice("Models error", err.message);
+          } finally {
+            ui.setState("Ready");
+          }
+        } else if (choice === "tool_mode") {
+          ctx.setToolMode(ctx.toolMode === "native" ? "bridge" : "native");
+        } else if (choice === "agents_edit") {
+          await ctx.editAgents();
+        } else if (choice === "agents_toggle") {
+          saveConfig({ AGENTS_ENABLED: ctx.guidanceEnabled ? "0" : "1" });
+          ctx.refreshGuidance();
+        } else if (choice === "agents_path") {
+          await ui.notice("AGENTS.md", `Current workspace guidance file:\n\n${AGENTS_PATH}\n\nEDITH reads this file before every request when AGENTS is enabled.`);
+        } else if (choice === "legacy_import") {
+          const legacy = readFileSync(LEGACY_NOTES_PATH, "utf8");
+          if (existsSync(AGENTS_PATH)) {
+            throw new Error("AGENTS.md was created before the import completed. Nothing was overwritten.");
+          }
+          saveGuidance(legacy, "");
+          ctx.refreshGuidance();
+          await ui.notice("Legacy notes imported", `Copied ${LEGACY_NOTES_PATH}\ninto\n${AGENTS_PATH}\n\nThe legacy file was left unchanged.`);
+        }
+      } catch (err) {
+        if (err?.message !== "Cancelled.") {
+          await ui.notice("Settings error", err.message);
+        }
+      }
+    }
+  }
+
+  function toolsStatusText() {
+    const builtInNames = TOOL_DEFINITIONS.map((tool) => tool.function.name).join(", ");
+    const customActive = ctx.userTools.filter((t) => !t.error).map((t) => t.name);
+    const customErrors = ctx.userTools.filter((t) => t.error).map((t) => `${t.filename} (${t.error})`);
+    return (
+      `Mode: ${ctx.toolMode}\n` +
+      `Built-in tools: ${builtInNames}\n` +
+      `Shell (${SHELL_TOOL_NAME}): ${SHELL_DESCRIPTION}. ` +
+      `Timeout ${DEFAULT_SHELL_TIMEOUT_MS / 1000}s default, ${MAX_SHELL_TIMEOUT_MS / 1000}s max; ` +
+      `long output keeps the first ${SHELL_HEAD_CHARS.toLocaleString("en-US")} and last ` +
+      `${SHELL_TAIL_CHARS.toLocaleString("en-US")} characters of each stream.\n` +
+      `Computer (computer): Cua SDK only; use status, list_windows and exact handles.\n` +
+      `Custom tools (~/.edith/tools): ${customActive.length ? customActive.join(", ") : "none installed"}\n` +
+      `Tool rounds per request: ${ctx.maxToolRounds} (MAX_TOOL_ROUNDS in ${CONFIG_PATH}; default ${DEFAULT_MAX_TOOL_ROUNDS}, cap ${HARD_MAX_TOOL_ROUNDS})\n` +
+      (customErrors.length ? `Tool load errors: ${customErrors.join("; ")}\n` : "") +
+      `Skills (built in, plus ~/.edith/skills): ${ctx.userSkills.length ? ctx.userSkills.map((s) => s.name).join(", ") : "none installed"}\n\n` +
+      "EDITH sends no competing system/developer prompt. Runtime environment, skills, " +
+      "and AGENTS.md are supplied as user-level context.\n\n" +
+      "Bridge mode (recommended for this gateway): the model emits machine-readable " +
+      "edith: tool_name({JSON}) requests, and EDITH executes them locally.\n\n" +
+      "Native mode: EDITH sends OpenAI-style tools/tool_choice and expects tool_calls.\n\n" +
+      "/tools bridge | /tools native | /tools test | /skills"
+    );
+  }
+
+  async function listModels(filter, current) {
+    const models = await getModels(current.controller.signal);
+    checkCurrent(current);
+    const matching = models.filter((id) => id.toLowerCase().includes(filter.toLowerCase()));
+    if (!matching.length) {
+      return display("Models", models.length ? `No models matched "${filter}".` : "The endpoint returned an empty model list.");
+    }
+    ui.setState("Select model", true);
+    const selected = await ui.pickModel(matching, models.length);
+    checkCurrent(current);
+    if (selected !== null) {
+      ctx.selectModel(selected);
+    }
+  }
+
+  async function testTools(current) {
+    const mode = ctx.toolMode;
+    const history = [{
+      role: "user",
+      content: "Check the EDITH tool connection: request list_files with path '.' exactly once. This is a read-only integration test. Do not request any other function or path.",
+    }];
+    const tunables = ctx.readRequestTunables();
+    const definitions = TOOL_DEFINITIONS.filter((tool) => tool.function.name === "list_files");
+    const options = ctx.apiOptions(current, tunables);
+    if (mode === "native") {
+      options.tools = providerToolDefinitions(definitions);
+      options.toolChoice = { type: "function", function: { name: "list_files" } };
+    }
+    const probeMessages = () => {
+      const build = (items) => buildRequestMessages(items, mode, "", false, [], definitions,
+        { "Tool approval": tunables.confirmTools ? "required" : "autonomous (no host confirmation)" });
+      const compaction = fitRequestHistory(history, build, options.tools, tunables.maxContextChars, tunables.keepRecentMessages);
+      if (compaction) history.splice(0, history.length, ...compaction.history);
+      return build(history);
+    };
+    const reply = await callApi(probeMessages(), () => {}, current.controller.signal, options);
+    checkCurrent(current);
+    const calls = prepareToolCalls(reply, mode);
+    if (calls.length !== 1 || calls[0].name !== "list_files" || calls[0].args.path !== ".") {
+      return display("Tool check", "The endpoint did not return the requested list_files('.') call. Nothing executed.\n\n" + (reply.text ? `Reply:\n${reply.text.slice(0, 1200)}\n\n` : "") + "This cannot distinguish a gateway that dropped the tool definition from a model that declined it.");
+    }
+    const result = await ctx.dispatchTool(calls[0], current, { confirmTools: false });
+    checkCurrent(current);
+    if (result.error) {
+      throw new Error(`Tool invocation received, but the local listing failed: ${result.error}`);
+    }
+    history.push(reply.message, toolResultMessage(calls[0], result, mode));
+    ui.activity("Tool check: list_files ran. Checking tool-result round trip.");
+    const continuationOptions = mode === "native" ? { ...options, toolChoice: "none" } : options;
+    if (mode === "bridge") {
+      history.push({
+        role: "user",
+        content: "The EDITH host bridge test is complete. Briefly acknowledge the result; request no further host operations.",
+      });
+    }
+    const answer = await callApi(probeMessages(), () => {}, current.controller.signal, continuationOptions);
+    checkCurrent(current);
+    if (prepareToolCalls(answer, mode).length || !answer.text.trim()) {
+      throw new Error("The listing worked, but the tool-result round trip did not return final text.");
+    }
+    return display("Tool check", `Passed (${mode}). The endpoint requested list_files, EDITH listed ${result.files.length} entries, and the endpoint accepted the result.\n\nReply:\n${answer.text.slice(0, 1200)}`);
+  }
+
+  async function authorSkillCommand(argument, current) {
+    // Presence and the name pattern are validated synchronously by the /author-skill handler (commands.js)
+    // before this ever runs.
+    const trimmed = argument.trim();
+    const spaceIndex = trimmed.search(/\s/);
+    const name = spaceIndex === -1 ? trimmed : trimmed.slice(0, spaceIndex);
+    ctx.skillAuthoringName = name;
+    const description = spaceIndex === -1 ? "" : trimmed.slice(spaceIndex + 1).trim();
+
+    if (ui.viewMode === "splash") ui.enterConversation();
+    const skillPath = join(SKILLS_DIR, `${name}.md`);
+
+    const seedMessage =
+      `I want to teach EDITH a new reusable skill named "${name}", to be saved at ${skillPath}.` +
+      (description ? ` Here is my first description of the task:\n\n${description}\n\n` : "\n\n") +
+      "Interview me conversationally before writing anything: ask focused follow-up questions, " +
+      "a couple at a time, about the exact goal, the concrete steps, which applications or " +
+      "websites are involved, decision points and edge cases, what must be confirmed with me " +
+      "before acting (anything irreversible), and what should vary between runs (parameters) " +
+      "versus stay fixed. If the task involves a website or application, you may use the " +
+      "computer tool yourself to look around read-only (list_windows, get_window_state, " +
+      "get_browser_state) and ground your questions in what you actually see rather than only in " +
+      "my description - do not take any state-changing action without asking first. Do not write " +
+      "the skill file until you are confident you understand the whole task and I've confirmed it. " +
+      "When ready, write a generalized, step-by-step skill (not a one-time transcript) in the same " +
+      "structure as EDITH's built-in workflows: a title, a first paragraph saying what it does " +
+      "(EDITH shows it in the skill index), then When to use (with Don't use for), Before starting " +
+      "(inputs and what I authorize), a numbered Procedure where each step ends with how to tell " +
+      "it is done, Pitfalls, Report, and Verification. Name EDITH's real tools, keep it under " +
+      `about 5,000 characters, and save it with save_skill for the name ${name}, then show ` +
+      "me the result and ask if it looks right.";
+
+    await ctx.runTurn(seedMessage, current);
+  }
+
+  function attachCommand(argument) {
+    if (!argument) {
+      return display("Attach", ctx.stagedAttachments.length
+        ? `Attached to your next message:\n${ctx.stagedAttachments.map((attachment) => `- ${attachment.name} (${attachment.kind})`).join("\n")}\n/attach clear removes them.`
+        : "Usage: /attach <path>  Attach a file to your next message. /attach clear removes staged files.");
+    }
+    if (argument === "clear") {
+      ctx.stagedAttachments = [];
+      return display("Attach", "Staged attachments removed.");
+    }
+    if (ctx.stagedAttachments.length >= MAX_ATTACHMENTS) return display("Attach", `At most ${MAX_ATTACHMENTS} attachments per message.`);
+    try {
+      const attachment = storeAttachmentFromPath(argument.replace(/^(["'])(.*)\1$/, "$2"));
+      ctx.stagedAttachments.push(attachment);
+      return display("Attach", `${attachment.name} will be attached to your next message.`);
+    } catch (err) { return display("Attach", err.message); }
+  }
+
+  Object.assign(ctx, { sessionCommand, schedulerRunnerText, scheduleListText, scheduleCommand, usageCommand, debugCommand, agentsCommand, settingsCommand, toolsStatusText, listModels, testTools, authorSkillCommand, attachCommand });
+}

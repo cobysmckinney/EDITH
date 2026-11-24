@@ -3,6 +3,22 @@ import { fileURLToPath } from "node:url";
 import { recordDiagnostic } from "./diagnostics.js";
 import { installCrashReporting, reportIncident } from "./incidents.js";
 
+// How long the terminal waits for a clean shutdown (Cua, runtimes) before
+// exiting anyway, so a stuck backend cannot hang the terminal.
+const QUIT_DEADLINE_MS = 5_000;
+
+// Resolves true when quit finished in time, false when the deadline passed.
+// A quit failure still rejects, so it is reported like before.
+async function quitWithinDeadline(agent, deadlineMs = QUIT_DEADLINE_MS) {
+  let timer;
+  const expired = new Promise((resolve) => { timer = setTimeout(() => resolve(false), deadlineMs); });
+  try {
+    return await Promise.race([agent.quit().then(() => true), expired]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function main() {
   if (Number(process.versions.node.split(".")[0]) < 22) {
     throw new Error("EDITH requires Node.js 22 or newer.");
@@ -42,10 +58,14 @@ async function main() {
     }
   } finally {
     scheduler.stop();
-    await agent.quit();
+    const clean = await quitWithinDeadline(agent);
     process.removeListener("SIGTERM", terminate);
     process.removeListener("SIGHUP", terminate);
     process.stdin.pause();
+    if (!clean) {
+      console.error(`EDITH: shutdown did not finish within ${QUIT_DEADLINE_MS / 1000}s; exiting.`);
+      process.exit(process.exitCode ?? 0);
+    }
   }
 }
 
@@ -69,8 +89,8 @@ async function runSchedulerDaemon() {
   await scheduler.tick();
   const status = schedulerStatus();
   log(status.self ? "EDITH scheduler running. Ctrl+C stops it." : status.blocked
-    ? "EDITH scheduler stopped: stale lock retained. Inspect interrupted jobs and stop any orphaned children before manually clearing ~/.edith/scheduler.lock; do not replay uncertain effects."
-    : `Another EDITH process (pid ${status.pid}) runs scheduled tasks; stale owner locks are not automatically reclaimed.`);
+    ? `EDITH scheduler blocked: ${status.reason} Keeps checking; Ctrl+C stops it.`
+    : `Another EDITH process (pid ${status.pid}) runs scheduled tasks; this daemon takes over if that process exits.`);
   const stop = () => { scheduler.stop(); process.exit(0); };
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
@@ -87,6 +107,10 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       reportIncident("scheduled_job_crashed", { error, phase: "run-job" });
       console.error(`EDITH job: ${error.message}`);
       process.exitCode = 1;
+    }).finally(() => {
+      // The result is already reported; a leftover handle must not hold the
+      // job open until the owner's timeout. Unref'd: a clean exit is not delayed.
+      setTimeout(() => process.exit(), 10_000).unref();
     });
   } else if (process.argv[2] === "desktop") {
     import("./desktop/launch.js").then(({ launchDesktop }) => launchDesktop()).catch(error => {

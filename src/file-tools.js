@@ -1,6 +1,6 @@
 import {
   readFileSync, readdirSync, existsSync, statSync, lstatSync,
-  rmSync, rmdirSync, mkdirSync, renameSync,
+  rmSync, rmdirSync, mkdirSync, renameSync, cpSync,
 } from "node:fs";
 import { join, basename } from "node:path";
 import {
@@ -8,8 +8,14 @@ import {
 } from "./constants.js";
 import {
   resolveAbsPath, describeProtection, describeDestructivePath, isPrivateConfigFile,
+  createPrivateFileChecker, sameFile, wildcardToRegExp,
 } from "./paths.js";
-import { isProbablyBinaryFile } from "./binary.js";
+import { isProbablyBinaryFile, decodeText } from "./binary.js";
+
+// The search worker is killed at DEFAULT_SEARCH_TIMEOUT_MS. Walks stop on
+// their own earlier so they can still return partial results.
+export const SEARCH_WORK_BUDGET_MS = DEFAULT_SEARCH_TIMEOUT_MS - 5_000;
+const SEARCH_BUDGET_LABEL = `${SEARCH_WORK_BUDGET_MS / 1000} second`;
 
 // Shared walking limits keep a search from stalling the agent loop on a huge
 // tree. The deadline is a wall-clock budget, not a per-file timeout. This
@@ -30,29 +36,12 @@ function isSkipped(name, includeSkipped) {
 }
 
 // Wildcard patterns are translated into a regular expression so no external
-// program (findstr, Get-ChildItem -Filter, ripgrep) has to be present.
+// program (findstr, Get-ChildItem -Filter, ripgrep) has to be present. Names
+// match case-insensitively and support {a,b} alternatives.
 export function globToRegExp(pattern) {
   const source = String(pattern ?? "").trim();
   if (!source) throw new Error("A wildcard or name pattern is required.");
-
-  let regex = "";
-  let inBrace = false;
-  for (const character of source) {
-    if (character === "{") {
-      if (inBrace) throw new Error("Nested brace globs are not supported.");
-      inBrace = true;
-      regex += "(?:";
-    } else if (character === "}") {
-      if (!inBrace) throw new Error("Unmatched glob brace.");
-      inBrace = false;
-      regex += ")";
-    } else if (character === "," && inBrace) regex += "|";
-    else if (character === "*") regex += ".*";
-    else if (character === "?") regex += ".";
-    else regex += character.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  }
-  if (inBrace) throw new Error("Unmatched glob brace.");
-  return new RegExp(`^${regex}$`, "i");
+  return wildcardToRegExp(source);
 }
 
 export function compileSearchPattern(pattern, caseSensitive) {
@@ -116,12 +105,14 @@ export function searchFilesTool(args = {}) {
     Math.max(Number.isInteger(args.max_results) && args.max_results > 0 ? args.max_results : 100, 1),
     MAX_SEARCH_RESULTS,
   );
-  const deadline = Date.now() + DEFAULT_SEARCH_TIMEOUT_MS;
+  const deadline = Date.now() + SEARCH_WORK_BUDGET_MS;
 
   let regex;
   let matcher;
+  let isPrivate;
   try {
-    if (isPrivateConfigFile(rootPath)) return { path: rootPath, error: describeProtection(rootPath) };
+    isPrivate = createPrivateFileChecker();
+    if (isPrivate(rootPath)) return { path: rootPath, error: describeProtection(rootPath) };
     if (!existsSync(rootPath)) return { path: rootPath, error: "Search path does not exist.", complete: false };
     const rootStats = statSync(rootPath);
     if (!rootStats.isFile() && !rootStats.isDirectory()) return { path: rootPath, error: "Search path must be a regular file or directory.", complete: false };
@@ -140,17 +131,17 @@ export function searchFilesTool(args = {}) {
       stopReason = `Stopped at ${maxResults} matches (max_results cap).`;
       return false;
     }
-    if (isPrivateConfigFile(fullPath)) return undefined;
     if (matcher && !matcher.test(name)) return undefined;
+    let stats;
+    try { stats = statSync(fullPath); } catch { return undefined; }
+    if (stats.size > 4_000_000 || isPrivate(fullPath, stats)) return undefined;
     if (isProbablyBinaryFile(fullPath)) return undefined;
 
     filesScanned++;
 
     let content;
     try {
-      const stats = statSync(fullPath);
-      if (stats.size > 4_000_000) return undefined;
-      content = readFileSync(fullPath, "utf8");
+      content = decodeText(readFileSync(fullPath)).text;
     } catch {
       return undefined;
     }
@@ -158,7 +149,7 @@ export function searchFilesTool(args = {}) {
     const lines = content.split(/\r?\n/);
     for (let index = 0; index < lines.length; index++) {
       if (Date.now() > deadline) {
-        stopReason = "Search stopped at the 30 second time budget.";
+        stopReason = `Search stopped at the ${SEARCH_BUDGET_LABEL} time budget; results are partial.`;
         return false;
       }
       if (!regex.test(lines[index])) continue;
@@ -251,7 +242,7 @@ export function findFilesTool(args = {}) {
         includeDirectories,
         onFile: collect,
         onDirectory: collect,
-        deadline: Date.now() + DEFAULT_SEARCH_TIMEOUT_MS,
+        deadline: Date.now() + SEARCH_WORK_BUDGET_MS,
       });
       truncated = truncated || result.truncated;
     }
@@ -304,7 +295,7 @@ export function fileInfoTool(args = {}) {
     info.binary = binary;
     if (!binary && stats.size <= 4_000_000) {
       try {
-        const content = readFileSync(target, "utf8");
+        const content = decodeText(readFileSync(target)).text;
         info.lines = content.split(/\r?\n/).length;
         info.characters = content.length;
         info.crlf = content.includes("\r\n");
@@ -376,14 +367,39 @@ export function movePathTool(args = {}) {
 
   try {
     if (!existsSync(source)) return { source, destination, error: `Source does not exist: ${source}` };
-    if (existsSync(destination)) {
+    if (existsSync(destination) && !isCaseOnlyRename(source, destination)) {
       return { source, destination, error: `Destination already exists: ${destination}. EDITH never overwrites on move.` };
     }
-    renameSync(source, destination);
+    try {
+      renameSync(source, destination);
+    } catch (err) {
+      if (err.code !== "EXDEV") throw err;
+      copyThenRemove(source, destination);
+      return { source, destination, action: "moved", note: "Moved across volumes by copying and then deleting the source." };
+    }
     return { source, destination, action: "moved" };
   } catch (err) {
     return { source, destination, error: err.message };
   }
+}
+
+// On case-insensitive filesystems "Report.txt" -> "report.txt" names the same
+// entry, so the destination "exists". Allow that only for the very same file.
+function isCaseOnlyRename(source, destination) {
+  return source !== destination && source.toLowerCase() === destination.toLowerCase() &&
+    sameFile(source, destination);
+}
+
+// rename cannot cross drives or volumes (EXDEV). Copy without overwriting,
+// then delete the source; a failed copy removes only what it created.
+function copyThenRemove(source, destination) {
+  try {
+    cpSync(source, destination, { recursive: true, errorOnExist: true, force: false, preserveTimestamps: true });
+  } catch (err) {
+    try { rmSync(destination, { recursive: true, force: true }); } catch {}
+    throw new Error(`Cross-volume move failed while copying; the source was not changed: ${err.message}`);
+  }
+  rmSync(source, { recursive: true, force: true });
 }
 
 export function makeDirectoryTool(args = {}) {

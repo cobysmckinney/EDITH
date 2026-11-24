@@ -12,7 +12,6 @@ const MAX_PLAN_TEXT = 200;
 export const AGENT_TOOL_DEFINITIONS = [
   {
     type: "function",
-    effect: "read-only",
     function: {
       name: "update_plan",
       description: "Show the user a checklist for a multi-step task and keep it current. Send the complete list each time (it replaces the previous one): mark one step in_progress while working on it, done when verified, blocked when waiting on the user. Use it for tasks with three or more steps; skip it for quick questions. The current plan is repeated in EDITH TURN CONTEXT, so it survives long conversations.",
@@ -40,7 +39,6 @@ export const AGENT_TOOL_DEFINITIONS = [
   },
   {
     type: "function",
-    effect: "read-only",
     function: {
       name: "use_skill",
       description: "Load a workflow from the skill index for the current task. Its full instructions then appear in EDITH TURN CONTEXT until the user moves on to a different task. Load a workflow when the task matches its description.",
@@ -54,7 +52,6 @@ export const AGENT_TOOL_DEFINITIONS = [
   },
   {
     type: "function",
-    effect: "read-only",
     function: {
       name: "view_image",
       description: "Look at a PNG or JPEG image file on this computer, such as an attachment, a downloaded chart or a saved screenshot. The image is shown to you with the next step.",
@@ -68,7 +65,6 @@ export const AGENT_TOOL_DEFINITIONS = [
   },
   {
     type: "function",
-    effect: "read-only",
     function: {
       name: "delegate_task",
       description: "Hand a self-contained research or reading task to a helper agent that works in its own context with read-only tools (web_search, web_fetch, file reading and search, memory_search) and returns a concise report. Use it to keep large amounts of source material out of this conversation, and to run independent investigations in parallel: several delegate_task calls in one reply run at the same time. The helper cannot change files, use the computer or ask the user questions, so give it everything it needs.",
@@ -103,23 +99,33 @@ export function planSummary(plan) {
 
 // Validates an image file for view_image and attachments. Returns metadata
 // or throws with a message the model can act on.
-export function inspectImageFile(pathText) {
+// Reads and validates the image once; the bytes are reused for the message.
+function readImageFile(pathText) {
   const path = resolveAbsPath(pathText);
   if (isPrivateConfigFile(path)) throw new Error("EDITH private configuration is not exposed to the model.");
   const stats = statSync(path);
   if (!stats.isFile()) throw new Error("Path is not a file.");
   if (stats.size > MAX_IMAGE_BYTES) throw new Error(`Image exceeds the ${MAX_IMAGE_BYTES / 1_000_000} MB limit.`);
-  const info = inspectImage(readFileSync(path));
+  const bytes = readFileSync(path);
+  if (bytes.length > MAX_IMAGE_BYTES) throw new Error(`Image exceeds the ${MAX_IMAGE_BYTES / 1_000_000} MB limit.`);
+  const info = inspectImage(bytes);
   if (!info) throw new Error("Only PNG and JPEG images can be viewed. Convert other formats with run_shell first.");
-  return { path, size: stats.size, ...info };
+  return { image: { path, size: bytes.length, ...info }, bytes };
+}
+
+export function inspectImageFile(pathText) {
+  return readImageFile(pathText).image;
+}
+
+function imageMessage({ image, bytes }, caption) {
+  return { role: "user", content: [
+    { type: "text", text: caption },
+    { type: "image_url", image_url: { url: `data:${image.mime};base64,${bytes.toString("base64")}`, detail: "high" } },
+  ] };
 }
 
 export function imageMessageForFile(path, caption) {
-  const info = inspectImageFile(path);
-  return { role: "user", content: [
-    { type: "text", text: caption },
-    { type: "image_url", image_url: { url: `data:${info.mime};base64,${readFileSync(info.path).toString("base64")}`, detail: "high" } },
-  ] };
+  return imageMessage(readImageFile(path), caption);
 }
 
 // Handlers bound to one agent's state accessors.
@@ -140,8 +146,9 @@ export function createAgentToolHandlers({ setPlan, findSkill, activateSkill, que
     },
     view_image(args = {}) {
       try {
-        const info = inspectImageFile(args.path);
-        queueImage(imageMessageForFile(info.path, `Image from view_image: ${info.path}`));
+        const file = readImageFile(args.path);
+        const info = file.image;
+        queueImage(imageMessage(file, `Image from view_image: ${info.path}`));
         return { action: "image_queued", path: info.path, mime_type: info.mime, width: info.width, height: info.height,
           note: "The image is attached to your next step." };
       } catch (error) { return { path: args.path, error: error.message }; }

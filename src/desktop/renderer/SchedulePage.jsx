@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { Markdown } from './Message.jsx';
 import { PageHeader, Field, Toggle, Empty, ConfirmButton, useLoader, whenLabel } from './ui.jsx';
+import { schedulerNotice, scheduleLoadError, jobErrorText } from './schedule-view.js';
 
 const api = window.edith;
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -113,11 +114,13 @@ function statusTag(job) {
 
 function TaskRow({ job, onAction, onOpenSession }) {
   const [open, setOpen] = useState(false);
+  const failure = jobErrorText(job);
   return <div className="row">
     <button type="button" className="row-head" aria-expanded={open} onClick={() => setOpen(value => !value)}>
       <div className="row-main">
         <div className="row-title"><span>{job.name}</span>{statusTag(job)}{job.allowComputer && <span className="tag tag-brass">Computer</span>}</div>
         <div className="row-sub">{describeSchedule(job.schedule)}</div>
+        {failure && <div className="row-error">{failure}</div>}
       </div>
       <div className="row-meta">{job.enabled && job.nextRunAt ? `Next ${whenLabel(job.nextRunAt)}` : job.lastRunAt ? `Last ${whenLabel(job.lastRunAt)}` : ''}</div>
     </button>
@@ -142,15 +145,17 @@ function TaskRow({ job, onAction, onOpenSession }) {
 }
 
 function SchedulerLine({ scheduler }) {
-  if (!scheduler.enabled) return <p className="page-note">Scheduled tasks are off in this app (Settings, Scheduling). They still run from npm start scheduler.</p>;
-  if (scheduler.running) return <p className="page-note">{scheduler.here ? 'This window runs scheduled tasks while it is open.' : 'Another EDITH process is running scheduled tasks.'} Each run is saved as a conversation and ends with a notification.</p>;
-  return <p className="page-note">Scheduled tasks run while EDITH is open. To run them when it is closed, keep npm start scheduler running.</p>;
+  const notice = schedulerNotice(scheduler);
+  if (notice.tone === 'warning') return <p className="page-warning" role="status">{notice.text}</p>;
+  return <p className="page-note">{notice.text}</p>;
 }
 
 export function SchedulePage({ refresh, onError, onChanged, onOpenSession }) {
   const { data, error, setData } = useLoader(api.schedule, refresh);
   const [creating, setCreating] = useState(false);
   const create = fields => api.createScheduledTask(fields).then(next => { setData(next); setCreating(false); onChanged(); });
+  const loadError = scheduleLoadError(data);
+  const jobs = Array.isArray(data?.jobs) ? data.jobs : [];
   const act = (id, action) => api.scheduleAction(id, action).then(next => { setData(next); onChanged(); }).catch(onError);
   return <main className="page" aria-label="Schedule">
     <PageHeader title="Schedule" description="Tasks EDITH runs on its own, once or on repeat, and reports back on.">
@@ -158,9 +163,10 @@ export function SchedulePage({ refresh, onError, onChanged, onOpenSession }) {
     </PageHeader>
     {creating && <TaskEditor onCreate={create} onCancel={() => setCreating(false)} />}
     {error && <p className="load-error">{error}</p>}
-    {data && (data.jobs.length
-      ? <div className="rows">{data.jobs.map(job => <TaskRow key={job.id} job={job} onAction={act} onOpenSession={onOpenSession} />)}</div>
-      : <Empty title="Nothing scheduled">Add a task here, or ask in a conversation: "every weekday at 8, summarize my unread email."</Empty>)}
+    {loadError && <p className="load-error" role="alert">{loadError}</p>}
+    {data && (jobs.length
+      ? <div className="rows">{jobs.map(job => <TaskRow key={job.id} job={job} onAction={act} onOpenSession={onOpenSession} />)}</div>
+      : !loadError && <Empty title="Nothing scheduled">Add a task here, or ask in a conversation: "every weekday at 8, summarize my unread email."</Empty>)}
     {data && <SchedulerLine scheduler={data.scheduler} />}
   </main>;
 }

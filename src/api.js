@@ -13,6 +13,37 @@ export function requestSignal(signal, timeoutMs) {
   return signal ? AbortSignal.any([signal, timeout]) : timeout;
 }
 
+// A long reply that keeps streaming must not be cut off by a fixed timeout.
+// The idle timer restarts on every streamed chunk; the overall cap still
+// bounds a stream that trickles forever. User cancellation passes through.
+export const OVERALL_TIMEOUT_FACTOR = 4;
+export function streamDeadline(signal, idleMs, totalMs = idleMs * OVERALL_TIMEOUT_FACTOR) {
+  const controller = new AbortController();
+  const expire = (message) => controller.abort(new DOMException(message, "TimeoutError"));
+  let idleTimer = null;
+  function touch() {
+    if (controller.signal.aborted) return;
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => expire(`The model sent nothing for ${Math.round(idleMs / 1000)} seconds.`), idleMs);
+    idleTimer.unref?.();
+  }
+  const totalTimer = setTimeout(() => expire(`The model reply exceeded ${Math.round(totalMs / 1000)} seconds.`), totalMs);
+  totalTimer.unref?.();
+  touch();
+  return {
+    signal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal,
+    touch,
+    dispose() { clearTimeout(idleTimer); clearTimeout(totalTimer); },
+  };
+}
+
+async function* touchEach(chunks, touch) {
+  for await (const chunk of chunks) {
+    touch();
+    yield chunk;
+  }
+}
+
 // Only genuinely transient failures are retried: rate limits, lock timeouts,
 // and server-side errors. Anything else (400, 401, 404, 422) is a request the
 // provider will keep rejecting, so it is reported immediately.
@@ -321,10 +352,15 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
   const timeoutMs = options.timeoutMs ?? CHAT_TIMEOUT_MS;
   const kind = runtimeKind(process.env.MODEL_RUNTIME || 'api');
   if (kind !== 'api') {
-    const result = await localReply(kind, messages, onText, requestSignal(signal, timeoutMs), { ...options, mode });
-    const reply = finishReply({ role: 'assistant', content: result.text }, 'stop');
-    if (result.usage) onUsage(result.usage);
-    return { ...reply, usage: result.usage };
+    const deadline = streamDeadline(signal, timeoutMs);
+    const touching = (sink) => (text) => { deadline.touch(); sink(text); };
+    try {
+      const result = await localReply(kind, messages, touching(onText), deadline.signal,
+        { ...options, mode, onReasoning: touching(onReasoning) });
+      const reply = finishReply({ role: 'assistant', content: result.text }, 'stop');
+      if (result.usage) onUsage(result.usage);
+      return { ...reply, usage: result.usage };
+    } finally { deadline.dispose(); }
   }
   const maxRetries = Number.isInteger(options.retries) && options.retries >= 0
     ? options.retries
@@ -344,7 +380,8 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
 
   const client = createClient(process.env.API_URL, process.env.API_KEY, timeoutMs);
   for (let attempt = 0; ; attempt++) {
-    const combinedSignal = requestSignal(signal, timeoutMs);
+    const deadline = streamDeadline(signal, timeoutMs);
+    const combinedSignal = deadline.signal;
     let retryReason, retryAfterMs = null;
     try {
       const { data: stream, response } = await client.chat.completions.create(
@@ -359,7 +396,7 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
         const reply = format === "json"
           ? readJsonReply(await response.json(), textSink, reasoningSink, onUsage)
           : format === "sse"
-            ? await readChatStream(stream, textSink, reasoningSink, onUsage)
+            ? await readChatStream(touchEach(stream, deadline.touch), textSink, reasoningSink, onUsage)
             : null;
         combinedSignal.throwIfAborted();
         if (!reply) throw new Error(`Expected an SSE or JSON response, received ${contentType}.`);
@@ -374,6 +411,8 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
       if (!retryable || emitted || attempt >= maxRetries) throw apiError(error, mode);
       retryReason = error.status ? `HTTP ${error.status}` : "Connection error";
       retryAfterMs = parseRetryAfter(error.headers?.get("retry-after"));
+    } finally {
+      deadline.dispose();
     }
     const delay = retryDelay(attempt, retryAfterMs);
     onRetry({ attempt: attempt + 1, maxRetries, delay, reason: retryReason });
@@ -381,8 +420,11 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
   }
 }
 
-export async function fetchAvailableModels(signal, apiUrl = process.env.API_URL, apiKey = process.env.API_KEY, timeoutMs = 15000, kind) {
-  kind = runtimeKind(kind ?? (arguments.length <= 1 ? process.env.MODEL_RUNTIME || 'api' : 'api'));
+// kind defaults to the configured runtime; explicit endpoint arguments
+// (setup, provider tests) pass kind 'api' or the runtime being set up.
+export async function fetchAvailableModels(signal, apiUrl = process.env.API_URL, apiKey = process.env.API_KEY, timeoutMs = 15000,
+  kind = process.env.MODEL_RUNTIME || 'api') {
+  kind = runtimeKind(kind);
   if (kind !== 'api') return localModels(kind, requestSignal(signal, timeoutMs));
   const combinedSignal = requestSignal(signal, timeoutMs);
   try {

@@ -13,6 +13,17 @@ const inertParts = new Map([
   ['docProps/core.xml', ['http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties', 'application/vnd.openxmlformats-package.core-properties+xml']],
   ['docProps/app.xml', [`${R}/extended-properties`, `${O}extended-properties+xml`]],
 ]);
+const CORE_PARTS = new Set(['[Content_Types].xml', '_rels/.rels', 'xl/workbook.xml', 'xl/_rels/workbook.xml.rels', 'xl/sharedStrings.xml']);
+const SHEET_PART = /^xl\/worksheets\/sheet[1-9][0-9]*\.xml$/;
+// Parts that can link outside the file or carry active content stay refused.
+const DENIED_PART = /^xl\/externalLinks\/|activeX|\/embeddings\/|oleObject|^xl\/connections\.xml$|^xl\/queryTables\//i;
+const DENIED_RELATIONSHIP = /\/(externalLink|externalLinkPath|oleObject|package|control|connections|xlMacrosheet|xlIntlMacrosheet|vbaProject)$/;
+// Parts Excel writes into ordinary workbooks that hold no cell content:
+// formula calculation order, printer settings, worksheet relationships
+// (hyperlinks, printer settings), extra themes and custom metadata.
+const SILENT_PARTS = [/^xl\/calcChain\.xml$/, /^xl\/printerSettings\/printerSettings[1-9]\d*\.bin$/,
+  /^xl\/worksheets\/_rels\/sheet[1-9]\d*\.xml\.rels$/, /^xl\/theme\/theme[1-9]\d*\.xml$/,
+  /^docProps\/(custom\.xml|thumbnail\.\w+)$/, /^customXml\//, /^xl\/metadata\.xml$/];
 const fail = () => { throw new Error('Malformed or unsafe XLSX package.'); };
 const attr = (tag, name) => tag.attributes[name]?.value;
 const local = (tag, uri) => tag.uri === uri ? tag.local : '';
@@ -105,10 +116,21 @@ function parseSheet(xml, name, index, shared, items, warnings, check) {
   if (!root || inData || cell) fail();
   if (!count) warnings.add(`Empty sheet ${index}; no extractable cells.`);
 }
+// Unknown parts are never read. Inert ones are skipped (with a warning when
+// they may hold content such as charts or comments); linking or active parts
+// (VBA is refused by zipParts) fail closed.
+function skippedParts(names) {
+  const skipped = [];
+  for (const name of names) {
+    if (CORE_PARTS.has(name) || inertParts.has(name) || SHEET_PART.test(name)) continue;
+    if (DENIED_PART.test(name)) fail();
+    if (!SILENT_PARTS.some(pattern => pattern.test(name))) skipped.push(name);
+  }
+  return skipped;
+}
 export function parseXlsx(bytes, check) {
   const zip = zipParts(bytes, check);
-  // Fail closed on unknown parts (including VBA, external links, drawings and embeddings).
-  if (zip.names.some(n => !['[Content_Types].xml', '_rels/.rels', 'xl/workbook.xml', 'xl/_rels/workbook.xml.rels', 'xl/sharedStrings.xml'].includes(n) && !inertParts.has(n) && !/^xl\/worksheets\/sheet[1-9][0-9]*\.xml$/.test(n))) fail();
+  const skipped = skippedParts(zip.names);
   const names = new Set(zip.names);
   let main = false; const declared = new Map();
   xmlRead(zip.read('[Content_Types].xml'), (tag, parent, depth) => {
@@ -118,8 +140,8 @@ export function parseXlsx(bytes, check) {
       const part = attr(tag, 'PartName'), type = attr(tag, 'ContentType');
       if (!part?.startsWith('/') || declared.has(part) || !names.has(part.slice(1))) fail();
       declared.set(part, type);
-    } else if (depth === 2 && n === 'Default' && ['xml', 'rels'].includes(attr(tag, 'Extension'))) {
-      // Package-level XML defaults are inert; all workbook and sheets require explicit overrides.
+    } else if (depth === 2 && n === 'Default' && attr(tag, 'Extension') && attr(tag, 'ContentType')) {
+      // Defaults (xml, rels, bin, png...) are inert; the workbook and sheets require explicit overrides.
     } else fail();
   }, null, null, check);
   if (!main || declared.get('/xl/workbook.xml') !== M) fail();
@@ -139,34 +161,43 @@ export function parseXlsx(bytes, check) {
       inertReferenced.add(path);
     }
   }
-  if ([...rootRels.values()].some(r => !(r.type === `${R}/officeDocument` && r.target === 'xl/workbook.xml') &&
-      ![...inertReferenced].some(path => path.startsWith('docProps/') && inertParts.get(path)[0] === r.type && r.target === path))) fail();
+  // Other package relationships (custom properties, thumbnails) are not followed.
+  if ([...rootRels.values()].filter(r => r.type === `${R}/officeDocument`).length !== 1 ||
+      [...rootRels.values(), ...rels.values()].some(r => DENIED_RELATIONSHIP.test(r.type))) fail();
   let root = false, sheets = []; const sheetNames = new Set();
   xmlRead(zip.read('xl/workbook.xml'), (tag, parent, depth) => {
     const n = local(tag, S);
     if (depth === 1) { if (n !== 'workbook') fail(); root = true; }
-    if (n === 'externalReferences' || n === 'externalReference' || n === 'oleLink' || n === 'ddeLink' || n === 'definedName') fail();
+    // Defined names (print areas, named ranges) are not extracted and are harmless.
+    if (n === 'externalReferences' || n === 'externalReference' || n === 'oleLink' || n === 'ddeLink') fail();
     if (n === 'sheet' && parent === 'sheets') {
       const name = attr(tag, 'name'), id = tag.attributes[`${R}/id`]?.value ?? tag.attributes['r:id']?.value;
       if (!name || name.length > 128 || sheetNames.has(name) || !id || sheets.length >= MAX_SHEETS) fail();
       sheetNames.add(name); sheets.push({ name, id });
     }
   }, null, null, check);
-  if (!root || !sheets.length || rels.size !== sheets.length + [...inertReferenced].filter(p => p.startsWith('xl/')).length) fail();
+  if (!root || !sheets.length) fail();
   const shared = names.has('xl/sharedStrings.xml') ? sharedStrings(zip.read('xl/sharedStrings.xml'), check) : [];
   const items = [], warnings = new Set(); const referenced = new Set();
   for (const [i, sheet] of sheets.entries()) {
     check();
     const rel = rels.get(sheet.id);
+    if (rel && /\/(chartsheet|dialogsheet)$/.test(rel.type)) {
+      warnings.add(`Chart or dialog sheet ${i + 1} (${sheet.name}) omitted; it has no cells.`);
+      continue;
+    }
     if (!rel || rel.type !== `${R}/worksheet` || !/^(?:\/xl\/worksheets\/|worksheets\/)sheet[1-9][0-9]*\.xml$/.test(rel.target)) fail();
     const path = rel.target.startsWith('/xl/') ? rel.target.slice(1) : `xl/${rel.target}`;
     if (referenced.has(path) || declared.get(`/${path}`) !== W) fail();
     referenced.add(path);
     parseSheet(zip.read(path), sheet.name, i + 1, shared, items, warnings, check);
   }
-  if (zip.names.some(n => /^xl\/worksheets\//.test(n) && !referenced.has(n))) fail();
+  if (zip.names.some(n => SHEET_PART.test(n) && !referenced.has(n))) fail();
   if ([...rels.entries()].some(([id, r]) => r.type === `${R}/worksheet` && !sheets.some(s => s.id === id))) fail();
+  if (skipped.length) {
+    warnings.add(`Workbook parts not extracted (charts, drawings, comments or other unsupported content) omitted: ${skipped.slice(0, 5).join(', ')}${skipped.length > 5 ? ` and ${skipped.length - 5} more` : ''}.`);
+  }
   if (!items.length) warnings.add('No extractable content.');
   warnings.add('Cell formatting and date interpretation are not extracted; numeric values remain lexical strings.');
-  return { items, header: null, warnings: [...warnings] };
+  return { items, header: null, complete: ![...warnings].some(w => /omitted/i.test(w)), warnings: [...warnings] };
 }

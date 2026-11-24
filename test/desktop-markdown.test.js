@@ -95,3 +95,22 @@ test("stable boundaries never fall inside a code fence", () => {
   assert.equal(lastStableBoundary("```\ncode\n```\n\nafter"), 14);
   assert.equal(lastStableBoundary("no blank line yet\n"), 0);
 });
+
+test("streaming a long code block appends to the open fence instead of re-rendering it", () => {
+  const original = document.createTextNode;
+  let created = 0;
+  document.createTextNode = (text) => { created++; return original(text); };
+  try {
+    const lines = Array.from({ length: 2000 }, (_, index) => index % 7 ? `line ${index}` : "");
+    const text = `Intro\n\`\`\`js\n${lines.join("\n")}\n\`\`\`\nAfter`;
+    const target = new FakeElement("div");
+    const view = createMarkdownView(target);
+    for (let end = 0; end < text.length;) {
+      end = Math.min(text.length, end + 9);
+      view.update(text.slice(0, end));
+    }
+    assert.equal(target.html, fullRender(text));
+    // Linear: a few nodes per update, not one per code line per update.
+    assert.ok(created < 10 * Math.ceil(text.length / 9), `${created} text nodes created`);
+  } finally { document.createTextNode = original; }
+});

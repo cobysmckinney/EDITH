@@ -1,0 +1,168 @@
+// The one list of slash commands. The REPL picker, the desktop command menu,
+// /help and the agent's command table (src/agent/commands.js) all read it.
+// Pure data: no agent state, so UI modules can import it cheaply.
+import {
+  AGENTS_PATH, CONFIG_PATH, LEGACY_NOTES_PATH, DEFAULT_MAX_TOOL_ROUNDS, HARD_MAX_TOOL_ROUNDS,
+} from "../constants.js";
+
+// name: what the user types. aliases: other spellings with the same handler.
+// description/usage: one-line picker text. help: the /help entry body.
+// helpUsage: the /help heading when it differs from `name usage`.
+// picker: extra picker-only entries (subcommands) listed after the command.
+export const COMMANDS = [
+  { name: "/help", description: "Browse all commands", help: "Show this help." },
+  { name: "/new", description: "Start a fresh conversation", help:
+    "Clear local conversation context and return to the EDITH splash screen.\n" +
+    "Saved configuration, AGENTS.md, selected model, and workspace files remain." },
+  { name: "/task", description: "Show the current task ID and update status", help:
+    "Show active task ID, objective, and unresolved action IDs. Ordinary messages\n" +
+    "start a new task without inheriting earlier obligations." },
+  { name: "/continue", description: "Continue the active task", usage: "<task-id> <message>", help:
+    "Explicitly link a follow-up to the active task and its obligations." },
+  { name: "/update", description: "Correct a running task", usage: "<task-id> <message>", help:
+    "Correct the running task before its next action or final answer; prior effects cannot be undone." },
+  { name: "/scope-drop", description: "Remove an unresolved obligation", usage: "<action-id>", help:
+    "Remove an action from completion scope, retaining its historical outcome\n" +
+    "and unknown-effect retry protection." },
+  { name: "/save", description: "Save this conversation", help:
+    "Save the idle conversation privately in ~/.edith/sessions." },
+  { name: "/sessions", description: "Browse saved conversations", helpUsage: "/sessions [delete <id> [<id> ...]]", help:
+    "List manual saves and recovery checkpoints, or delete a saved record." },
+  { name: "/resume", description: "Continue a saved conversation", usage: "<id> [--here]", help:
+    "Restore idle history without running saved operations. --here explicitly accepts\n" +
+    "a different workspace; current endpoint/model stay unchanged. Inspect uncertain\n" +
+    "tool outcomes before continuing. Tool mode is restored for this conversation.\n" +
+    "Automatic atomic recovery is on by default at tool/turn boundaries; newest 10\n" +
+    "inactive recovery records are retained, plus live/unknown-owner records.\n" +
+    "Set RECOVERY_ENABLED=0 in ~/.edith/config to disable future checkpoints." },
+  { name: "/settings", description: "Configure EDITH", help:
+    "Open Settings. Change API URL, API key, model, tool mode, and AGENTS.md." },
+  { name: "/model", description: "Show or change the active model", usage: "[model-id]", help:
+    "Show or change the active model." },
+  { name: "/models", description: "Browse available models", usage: "[filter]", help:
+    "Fetch models from the configured endpoint and pick one by number." },
+  { name: "/skills", description: "Browse your workflows", helpUsage: "/skills [list|show <name>|run <name> <task>|path]", help:
+    "Browse built-in and personal workflows, read one, or start a task with it.\n" +
+    "Includes computer use, ticket triage, research, inbox triage, data entry,\n" +
+    "and troubleshooting. Personal workflows live in ~/.edith/skills.",
+  picker: [
+    { command: "/skills list", description: "List available workflows" },
+    { command: "/skills show", description: "Read a workflow", usage: "<name>" },
+    { command: "/skills run", description: "Start a workflow", usage: "<name> <task>" },
+  ] },
+  { name: "/author-skill", description: "Create a reusable workflow", usage: "<name> [description]", help:
+    "Teach EDITH a new reusable skill by describing the task in conversation\n" +
+    "instead of recording one. EDITH interviews you with follow-up questions\n" +
+    "(and may explore a live application or website itself with the computer\n" +
+    "tool) until it understands the task, then writes\n" +
+    "~/.edith/skills/<name>.md. Keep answering normally; there is no separate\n" +
+    "stop step." },
+  { name: "/save-workflow", help:
+    "Preview a generalized file-update candidate only when the current task has\n" +
+    "host-verified read-back receipts. Rerun a synthetic changed-input fixture;\n" +
+    "review required, nothing is installed or field-verified." },
+  { name: "/agents", aliases: ["/notes"], description: "Manage workspace instructions", helpUsage: "/agents [status|edit|on|off|path]", help:
+    "Inspect or manage the current workspace AGENTS.md.\n" +
+    "/notes remains as a compatibility alias and points here." },
+  { name: "/tools", description: "Inspect or configure tools", helpUsage: "/tools [status|bridge|native|test]", help:
+    "Inspect/change the host protocol or run a read-only connection test.\n" +
+    "Bridge mode asks the EDITH client for local operations using machine-readable text;\n" +
+    "it does not require the provider to attach filesystem functions to the model.\n" +
+    "Built-in tools include run_shell, which executes PowerShell on Windows or\n" +
+    "bash on Unix with your own privileges, and computer for graphical tasks.\n" +
+    "Computer and clipboard actions use the Cua SDK. Exact window handles come\n" +
+    "from list_windows and expire when the conversation changes. Read-only\n" +
+    "capability_profile, find_window_control, prepare_window_fill and\n" +
+    "read_window_table refuse incomplete/ambiguous window observations; stable\n" +
+    "snapshot IDs are required for table pages. Fill preparation is not a write\n" +
+    "authorization or atomic fill-if-empty proof. Browser binding may refuse for\n" +
+    "consent; no second graphical backend or automatic foreground fallback.\n" +
+    "Custom user tools located in ~/.edith/tools (*.js) are automatically loaded." },
+  { name: "/activity", description: "Show or hide activity details", help:
+    "Toggle diagnostic detail and show recent activity. Off by default." },
+  { name: "/attach", description: "Attach a file to your next message", usage: "<path>", helpUsage: "/attach <path> | /attach clear", help:
+    "Attach a file to your next message. Text files are included directly, images\n" +
+    "are shown to the model, and every file is copied into ~/.edith/attachments.\n" +
+    "In the desktop app, use the paperclip, drag files in, or paste an image." },
+  { name: "/schedule", description: "Manage scheduled tasks", usage: "[list|pause|resume|run|remove] [id]",
+    helpUsage: "/schedule [list | pause <id> | resume <id> | run <id> | remove <id>]", help:
+    "Manage scheduled tasks. Ask EDITH in plain words to schedule one. Tasks run\n" +
+    "while EDITH is open, or headless with npm start scheduler. Each run is saved\n" +
+    "as a session, logged in ~/.edith/schedule-runs and announced by notification.\n" +
+    "A stale lock from a scheduler that exited uncleanly is reclaimed automatically,\n" +
+    "unless a task process it started is still running; stop that process first.\n" +
+    "An interrupted task is marked interrupted and never re-run automatically.\n" +
+    "/schedule lists, pauses, resumes, runs or removes jobs." },
+  { name: "/usage", description: "Show token usage and cost", help:
+    "Token counts (and cost estimates when PRICE_* is set) for the last request,\n" +
+    "this conversation, today and recent days. Totals are kept in ~/.edith/usage.json." },
+  { name: "/debug", description: "List saved debug packs", usage: "[save]", help:
+    "List debug packs saved in ~/.edith/debug, or take a snapshot now. EDITH saves\n" +
+    "one automatically whenever a request, tool or the app itself fails." },
+  { name: "/thinking", description: "Show or hide reasoning", help:
+    "Show or hide model reasoning (THINKING blocks). Hidden by default." },
+  { name: "/status", description: "See what EDITH is doing", help:
+    "Show the current action, elapsed time, model, and tool mode." },
+  { name: "/stop", description: "Stop the current task", help: "Cancel the active request." },
+  { name: "/docs", description: "Read the EDITH manual", help: "Open the documentation reader (README manual page)." },
+  { name: "/exit", aliases: ["/bye", "/quit"], description: "Leave EDITH", helpUsage: "/bye  /exit  /quit", help:
+    "Exit EDITH. Ctrl+C stops a request, or quits when idle.\n" +
+    "Ctrl+D on an empty prompt quits too." },
+];
+
+// Picker/menu entries in display order. Commands without a description
+// (/save-workflow) are documented in /help but not offered in the picker.
+export const COMMAND_DETAILS = COMMANDS.flatMap((entry) => [
+  ...(entry.description ? [{ command: entry.name, description: entry.description, usage: entry.usage ?? "" }] : []),
+  ...(entry.picker ?? []).map(({ command, description, usage = "" }) => ({ command, description, usage })),
+]);
+
+// Every typed spelling of every command, for the unknown-command check.
+export const COMMAND_NAMES = new Set(COMMANDS.flatMap((entry) => [entry.name, ...(entry.aliases ?? [])]));
+
+function helpEntry(entry) {
+  const heading = entry.helpUsage ?? (entry.usage ? `${entry.name} ${entry.usage}` : entry.name);
+  return `${heading}\n${entry.help.split("\n").map((line) => `  ${line}`).join("\n")}`;
+}
+
+const HELP_REFERENCE = `DOCUMENTS AND BATCHES
+  extract_document/read_document_excerpt read bounded text/CSV/TSV, PDF text
+  layers, and strict DOCX/XLSX/PPTX subsets with source locations and warnings.
+  Handles are process-local; OCR is unavailable and unsupported content is
+  partial or refused. PDF worker time/V8 limits do not cap total process RSS.
+  batch_begin/interpret/read/report account for at most 100 exact CSV IDs,
+  20 per page. Optional edit_file batch_link applies only to exact file
+  destinations under normal approval and read-back; proposals are not writes.
+
+KEYS
+
+Enter              Send (an empty line is ignored)
+Ctrl+C             Stop a request, or quit when idle
+Ctrl+D             Quit from an empty prompt
+
+EXTENSIBILITY (~/.edith)
+
+~/.edith/skills/  Store .md/.txt skill files (e.g. refactor.md) to add reusable domain knowledge.
+~/.edith/tools/   Store .js/.mjs tool modules exporting default { name, description, parameters, execute }.
+
+CONFIG TUNING
+
+MAX_TOOL_ROUNDS=N  Maximum host tool rounds per request (default ${DEFAULT_MAX_TOOL_ROUNDS},
+                   hard cap ${HARD_MAX_TOOL_ROUNDS}). Raise for long agentic sessions.
+                   Edit ~/.edith/config directly; it is re-read on every request.
+REQUEST_DEADLINE_MS=N  Whole-request deadline in milliseconds (default 1800000,
+                   30 minutes; 60000 to 86400000).
+
+PROJECT GUIDANCE
+
+EDITH reads ${AGENTS_PATH} before each request when AGENTS is enabled. This is
+project guidance, not a replacement system prompt. The provider's own identity,
+policy, and formatting instructions remain in force. EDITH describes its local
+client operations as the user-operated local file/code environment available to that prompt.
+
+The old ${LEGACY_NOTES_PATH} file is preserved but no longer injected automatically.
+If it exists and AGENTS.md does not, Settings offers an import action.
+
+The API key is stored in plaintext in ${CONFIG_PATH}.`;
+
+export const HELP_TEXT = `EDITH COMMANDS\n\n${COMMANDS.map(helpEntry).join("\n\n")}\n\n${HELP_REFERENCE}`;

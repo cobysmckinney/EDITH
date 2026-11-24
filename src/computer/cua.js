@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync, existsSync, readdirSync, statSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,7 +16,13 @@ let profiles = new Map();
 let imageDirectory;
 let quarantined = false;
 let closing = false;
+let driverReady = false;
 const imagesOnDisk = [];
+let imageBytesOnDisk = 0;
+const IMAGE_DIRECTORY_PREFIX = "edith-cua-";
+// mkdtemp appends six random characters; nothing else EDITH makes matches.
+const IMAGE_DIRECTORY_PATTERN = /^edith-cua-[A-Za-z0-9]{6}$/;
+const STALE_IMAGE_DIRECTORY_MS = 86_400_000;
 let authorizationPrompt;
 let excludedPids = new Set([process.pid]);
 
@@ -31,6 +37,7 @@ export function setCuaExcludedPids(pids) {
 export function installCuaTestDriver(fake) {
   if (process.env.EDITH_TEST_CUA !== "1") throw new Error("Cua test injection is disabled.");
   driverPromise = Promise.resolve(fake);
+  driverReady = true;
   queue = Promise.resolve();
   closing = false;
   quarantined = false;
@@ -54,8 +61,29 @@ export async function resolveAuthorization(request, options, currentSession, pro
   return { action: approved && !options?.signal?.aborted ? actions.Allow : actions.Deny, requestDigest: digest };
 }
 
+// Screenshot folders left by EDITH processes that crashed before cleanup.
+// Only exact mkdtemp names with our prefix, untouched for a day, are removed.
+export function pruneStaleImageDirectories(directory = tmpdir(), now = Date.now()) {
+  let names;
+  try { names = readdirSync(directory).filter((name) => IMAGE_DIRECTORY_PATTERN.test(name)); } catch { return; }
+  for (const name of names) {
+    const path = join(directory, name);
+    if (path === imageDirectory) continue;
+    try {
+      const stats = statSync(path);
+      if (stats.isDirectory() && now - stats.mtimeMs > STALE_IMAGE_DIRECTORY_MS) rmSync(path, { recursive: true, force: true });
+    } catch { /* Another process may be removing it. */ }
+  }
+}
+
+// Driver state without starting the driver, for diagnostics.
+export function getCuaState() {
+  return { driver: driverReady ? "ready" : driverPromise ? "starting" : "not_started", quarantined, closing };
+}
+
 async function driver() {
   if (!driverPromise) {
+    pruneStaleImageDirectories();
     process.env.CUA_DRIVER_RS_TELEMETRY_ENABLED = "false";
     process.env.CUA_DRIVER_RS_UPDATE_CHECK = "false";
     driverPromise = import("@trycua/cua-driver").then(async ({ CuaDriver, SessionPermissionMode, DriverAuthorizationAction }) => {
@@ -69,7 +97,9 @@ async function driver() {
       catch (error) { await cua.shutdown().catch(() => {}); cua.uniffiDestroy(); throw error; }
       return cua;
     });
-    driverPromise.catch(() => { driverPromise = undefined; });
+    const pending = driverPromise;
+    pending.then(() => { if (driverPromise === pending) driverReady = true; },
+      () => { if (driverPromise === pending) driverPromise = undefined; });
   }
   return driverPromise;
 }
@@ -93,12 +123,15 @@ function saveImage(images) {
   const bytes = Buffer.from(item.dataBase64, "base64");
   const image = inspectImage(bytes);
   if (bytes.length > MAX_IMAGE_BYTES || !image || image.mime !== item.mimeType) return undefined;
-  imageDirectory ??= mkdtempSync(join(tmpdir(), "edith-cua-"));
+  // Another EDITH process's stale-folder cleanup may have removed ours.
+  if (!imageDirectory || !existsSync(imageDirectory)) imageDirectory = mkdtempSync(join(tmpdir(), IMAGE_DIRECTORY_PREFIX));
   const path = join(imageDirectory, `${randomUUID()}.${image.mime === "image/png" ? "png" : "jpg"}`);
   writeFileSync(path, bytes, { mode: 0o600 });
   imagesOnDisk.push({ path, bytes: bytes.length });
-  while (imagesOnDisk.length > 10 || imagesOnDisk.reduce((total, image) => total + image.bytes, 0) > 20_000_000) {
+  imageBytesOnDisk += bytes.length;
+  while (imagesOnDisk.length > 10 || imageBytesOnDisk > 20_000_000) {
     const oldest = imagesOnDisk.shift();
+    imageBytesOnDisk -= oldest.bytes;
     try { rmSync(oldest.path, { force: true }); } catch {}
   }
   return { path, mime_type: item.mimeType };
@@ -226,10 +259,11 @@ async function execute(operation, args, signal) {
   if (["find_window_control", "prepare_window_fill", "read_window_table"].includes(operation) && !handles.has(args.window)) {
     return { error: "Unknown or expired window handle. Call list_windows again.", diagnostic: "stale_reference", not_executed: true };
   }
+  let actionSignal;
   try {
     const cua = await driver();
     const deadline = AbortSignal.timeout(120_000);
-    const actionSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
+    actionSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
     const options = { signal: actionSignal };
     if (actionSignal.aborted) return { error: "Cua operation cancelled before dispatch.", not_executed: true };
     if (operation === "status") {
@@ -294,7 +328,9 @@ async function execute(operation, args, signal) {
     observeCapability(operation, args, result);
     return result;
   } catch (error) {
-    if (dispatched && signal?.aborted) quarantined = true;
+    // Only an interrupted state change is uncertain; an interrupted read is
+    // simply incomplete. The user's cancel and the internal deadline count alike.
+    if (dispatched && actionSignal?.aborted && computerOperationEffect(operation) === "mutating") quarantined = true;
     return { error: error.message, source: "cua", operation,
       diagnostic: !dispatched || error.code === "transport_unavailable" ? "transport_unavailable"
         : computerOperationEffect(operation) === "mutating" ? "uncertain_action_effect"
@@ -310,18 +346,38 @@ export async function runCuaOperation(operation, args = {}, signal) {
   if ((args.delivery_mode === "foreground" || ["bring_to_front", "launch_app"].includes(operation)) && process.env.EDITH_CUA_FOREGROUND !== "1") {
     return { error: "Foreground Cua input requires EDITH_CUA_FOREGROUND=1 set by the user before startup.", not_executed: true };
   }
-  const result = queue.then(() => execute(operation, args, signal));
+  return enqueue(() => execute(operation, args, signal));
+}
+
+// Every driver use, including session resets and shutdown, runs in this one
+// queue: no operation sees a half-reset session, and a reset never destroys
+// a driver another operation is still using.
+function enqueue(task) {
+  const result = queue.then(task);
   queue = result.then(() => undefined, () => undefined);
   return result;
 }
 
 async function discardDriver(cua) {
   driverPromise = undefined;
+  driverReady = false;
   try { await cua.shutdown(); } catch { /* Already unusable. */ } finally { cua.uniffiDestroy(); }
 }
 
-export async function resetCuaSession() {
-  await queue;
+function removeImageDirectory() {
+  if (!imageDirectory) return;
+  rmSync(imageDirectory, { recursive: true, force: true });
+  imageDirectory = undefined;
+  imagesOnDisk.length = 0;
+  imageBytesOnDisk = 0;
+}
+
+// A quarantined driver is shut down and destroyed rather than given a new
+// session: the interrupted native call belonged to it. The next computer
+// call then starts a fresh driver, so the quarantine can end with the reset.
+// The interrupted action's outcome stays recorded as unknown in its
+// conversation; the reset only starts a new or resumed one.
+async function resetSessionNow() {
   const oldSession = session;
   session = `edith_${randomUUID()}`;
   handles = new Map();
@@ -330,7 +386,8 @@ export async function resetCuaSession() {
     const cua = await driverPromise.catch(() => null);
     if (cua) {
       await cua.endSession({ session: oldSession }, { signal: AbortSignal.timeout(10_000) }).catch(() => {});
-      if (!closing) {
+      if (quarantined && !closing) await discardDriver(cua);
+      else if (!closing) {
         // A failed restart must not break /new or resume: drop this driver so
         // the next computer call starts a fresh one (and reports any error).
         try { await cua.startSession({ session }, { signal: AbortSignal.timeout(10_000) }); }
@@ -338,15 +395,22 @@ export async function resetCuaSession() {
       }
     }
   }
-  if (imageDirectory) { rmSync(imageDirectory, { recursive: true, force: true }); imageDirectory = undefined; imagesOnDisk.length = 0; }
+  if (!driverPromise && !closing) quarantined = false;
+  removeImageDirectory();
 }
 
-export async function shutdownCua() {
+export function resetCuaSession() {
+  return enqueue(resetSessionNow);
+}
+
+export function shutdownCua() {
   closing = true;
-  await queue;
-  await resetCuaSession();
-  if (!driverPromise) return;
-  const cua = await driverPromise.catch(() => null);
-  driverPromise = undefined;
-  if (cua) { try { await cua.shutdown(); } finally { cua.uniffiDestroy(); } }
+  return enqueue(async () => {
+    await resetSessionNow();
+    if (!driverPromise) return;
+    const cua = await driverPromise.catch(() => null);
+    driverPromise = undefined;
+    driverReady = false;
+    if (cua) { try { await cua.shutdown(); } finally { cua.uniffiDestroy(); } }
+  });
 }

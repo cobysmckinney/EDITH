@@ -1,0 +1,275 @@
+// Input routing: the slash-command table and submit(). Command names, help
+// and picker text come from command-catalog.js; this file maps each name to
+// its handler and checks at startup that the two lists agree.
+import { existsSync, readFileSync } from "node:fs";
+import { README_PATH, SKILLS_DIR, SKILL_NAME_PATTERN, CONFIG_PATH } from "../constants.js";
+import { readTunables } from "../config.js";
+import { readBuiltInSkills, readUserSkills } from "../extensions.js";
+import { createTaskEvidence } from "../task-evidence.js";
+import { workflowCandidate, rerunWorkflowFixture } from "../workflow-candidate.js";
+import { MAX_ATTACHMENTS } from "../attachments.js";
+import { COMMANDS, HELP_TEXT } from "./command-catalog.js";
+
+const MAX_TASK_TEXT_CHARS = 50000;
+const LINKED_MESSAGE_PATTERN = /^(\S+)\s+([\s\S]+)$/;
+
+// Splits "/name rest" into a lower-cased command word and its argument.
+function parseInput(input) {
+  const separator = input.search(/\s/);
+  return {
+    isCommand: input.startsWith("/"),
+    command: (separator < 0 ? input : input.slice(0, separator)).toLowerCase(),
+    argument: separator < 0 ? "" : input.slice(separator).trim(),
+  };
+}
+
+export function installCommands(ctx) {
+  const { ui, display } = ctx;
+
+  // A correction to the running task, applied before its next action.
+  function updateCommand(argument) {
+    const match = LINKED_MESSAGE_PATTERN.exec(argument);
+    if (!ctx.operation || !ctx.activeTaskEvidence || !match || match[1] !== ctx.activeTaskEvidence.taskId ||
+        !match[2].trim() || match[2].length > MAX_TASK_TEXT_CHARS || ctx.operation.controller.signal.aborted) {
+      return display('Task', 'Update requires a running task, its exact ID, and a message of at most 50000 characters. Nothing queued.');
+    }
+    const previousUpdate = ctx.latestTaskUpdate;
+    const previousPending = ctx.operation.pendingUpdate;
+    const previousRevision = ctx.operation.steeringRevision;
+    ctx.operation.steeringRevision = (previousRevision ?? 0) + 1;
+    ctx.operation.pendingUpdate = { taskId: match[1], text: match[2], status: 'received' };
+    ctx.latestTaskUpdate = { taskId: match[1], text: match[2], status: 'received' };
+    if (!ctx.checkpoint(ctx.operation.tunables ?? readTunables().tunables)) {
+      ctx.operation.pendingUpdate = previousPending;
+      ctx.operation.steeringRevision = previousRevision;
+      ctx.latestTaskUpdate = previousUpdate;
+      return display('Task', 'Update was not saved; nothing queued.');
+    }
+    return display('Task', `Task ${match[1]} update received; awaiting application before another action or final reply. Already-dispatched effects cannot be undone.`);
+  }
+
+  function newCommand(argument) {
+    if (argument) return display("New", "Usage: /new");
+    return ctx.newConversation();
+  }
+
+  function taskCommand(argument) {
+    if (argument) return display("Task", "Usage: /task");
+    const task = ctx.activeTaskEvidence;
+    return display("Task", task ? `Active task: ${task.taskId}\nObjective: ${task.objective ?? '(legacy task; objective not recorded)'}\nUpdate: ${ctx.latestTaskUpdate?.taskId === task.taskId ? ctx.latestTaskUpdate.status : 'none'}\nUnresolved: ${task.unresolved().map(action => `${action.id} (${action.state})`).join(', ') || 'none'}\nUse /update ${task.taskId} <message> during a run; /continue ${task.taskId} <message> after it; a normal message starts a new task.` : "No active task. A normal message starts one.");
+  }
+
+  function saveWorkflowCommand(argument) {
+    if (argument) return display("Workflow candidate", "Usage: /save-workflow");
+    if (ctx.operation) return display("Workflow candidate", "Wait for the active task to finish before reviewing its evidence.");
+    const candidate = workflowCandidate(ctx.activeTaskEvidence, [...readBuiltInSkills(), ...readUserSkills()]);
+    if (candidate) {
+      let tested = null;
+      try { tested = rerunWorkflowFixture(candidate); } catch { /* Never promote an untested candidate. */ }
+      return ui.notice("Workflow candidate — Review required", `${tested?.content ?? candidate.content}\n\n${tested ? 'fixture-tested: synthetic changed-input file write/read-back passed; not field-verified.' : 'proposed: changed-input fixture did not pass; not field-verified.'} Not installed. Review and adapt for real inputs; to save later, explicitly /author-skill and approve save_skill.`);
+    }
+    return display("Workflow candidate", "No eligible host-verified file workflow to propose, or a matching skill already exists. Nothing installed.");
+  }
+
+  function scopeDropCommand(argument) {
+    if (ctx.operation) return display("Busy", "Stop the current request before changing scope.");
+    const previous = ctx.activeTaskEvidence?.snapshot();
+    if (!ctx.activeTaskEvidence?.exclude(argument)) return display("Scope", "Unknown, verified, or already excluded action ID in the active task. Nothing changed.");
+    if (!ctx.checkpoint(readTunables().tunables)) {
+      ctx.activeTaskEvidence = createTaskEvidence(previous.taskId, previous);
+      return display("Scope", "Scope change was not saved; the action remains an obligation.");
+    }
+    return display("Scope", `Action ${argument} removed from this task's completion obligations. Its historical outcome remains recorded; unknown effects still block automatic retry.`);
+  }
+
+  // Runs text as a turn. linkedTaskId continues the active task (/continue);
+  // without it the text starts a new task.
+  function startTurn(text, offered, { linkedTaskId = null, userMessage }) {
+    return ctx.startRequest({
+      kind: "turn", state: "Thinking", taskTurn: true, checkpointAfter: true, userMessage,
+      run: (current) => {
+        const attachments = [...ctx.stagedAttachments, ...offered].slice(0, MAX_ATTACHMENTS);
+        ctx.stagedAttachments = [];
+        return ctx.runTurn(text, current, attachments, linkedTaskId);
+      },
+    });
+  }
+
+  function continueCommand(argument, { raw, offered }) {
+    const match = LINKED_MESSAGE_PATTERN.exec(argument);
+    if (!match || !ctx.activeTaskEvidence || match[1] !== ctx.activeTaskEvidence.taskId) {
+      return display("Task", `Specify the active task ID and follow-up text: /continue ${ctx.activeTaskEvidence?.taskId ?? '<task-id>'} <message>. Nothing executed.`);
+    }
+    if (match[2].length > MAX_TASK_TEXT_CHARS) return display("Task", "Follow-up message exceeds the 50000-character limit; nothing executed.");
+    if (ctx.refuseWhenBusy(raw, true)) return;
+    return startTurn(match[2], offered, { linkedTaskId: match[1], userMessage: false });
+  }
+
+  function docsCommand() {
+    try {
+      const docContent = existsSync(README_PATH)
+        ? readFileSync(README_PATH, "utf8")
+        : "Documentation file (README) not found in the workspace.";
+      return ui.notice("EDITH Manual", docContent);
+    } catch (err) {
+      return display("Docs", `Failed to load manual: ${err.message}`);
+    }
+  }
+
+  function thinkingCommand() {
+    if (ui.viewMode === "splash") {
+      return ui.notice(
+        "Reasoning",
+        "Model reasoning appears as THINKING blocks once a conversation starts.\n\n" +
+        "It is hidden by default. Use /thinking to show or hide it."
+      );
+    }
+    return ui.toggleCollapsed();
+  }
+
+  function runSkillCommand(argument) {
+    if (ctx.operation) return display("Busy", "Stop the current request before starting a workflow.");
+    const [, name, task] = /^run\s+(\S+)\s*([\s\S]*)$/i.exec(argument) || [];
+    const skill = ctx.userSkills.find((s) => s.name.toLowerCase() === name?.toLowerCase());
+    if (!skill) return display("Skills", `Unknown workflow: ${name || ""}. Use /skills to list workflows.`);
+    if (!task?.trim()) return display("Skills", `Usage: /skills run ${skill.name} <task>\n${skill.example || "Describe the outcome and application or files to use."}`);
+    return submit(`Use the ${skill.name} skill for this task:\n${task.trim()}`);
+  }
+
+  async function skillsCommand(argument) {
+    await ctx.refreshExtensions();
+    const arg = (argument || "list").toLowerCase();
+    if (arg === "path") return display("Skills Path", `Built-in skills ship with EDITH. User skills: ${SKILLS_DIR}`);
+    if (arg.startsWith("run ")) return runSkillCommand(argument);
+    if (!ctx.userSkills.length) {
+      return display("Skills", `No skills available.\n\nAdd .md or .txt files to ~/.edith/skills/ to define domain skills and workflows.`);
+    }
+    if (argument && arg !== "list") {
+      const name = arg.replace(/^show\s+/, "");
+      const matched = ctx.userSkills.find((s) => s.name.toLowerCase() === name || s.filename.toLowerCase() === name);
+      if (matched) return ui.notice(`Skill: ${matched.name}`, matched.content);
+      return display("Skills", `Skill not found: ${argument}. Available: ${ctx.userSkills.map(s => s.name).join(", ")}`);
+    }
+    const listing = ctx.userSkills.map((s) => `  ${s.name}${s.builtIn ? "  [built-in]" : "  [personal]"}\n    ${s.description || "Your custom workflow."}`).join("\n\n");
+    return display("Workflows", `${listing}\n\n/skills show <name>             Read the workflow\n/skills run <name> <task>        Start a workflow\n\nPersonal skills: ${SKILLS_DIR}`);
+  }
+
+  async function agentsCommandReportingErrors(argument) {
+    try {
+      return await ctx.agentsCommand(argument);
+    } catch (err) {
+      return display("AGENTS", err.message);
+    }
+  }
+
+  function modelCommand(argument, { raw }) {
+    if (!argument) return display("Model", `Active model: ${process.env.MODEL}\n/model <id> switches; /models opens the picker.`);
+    if (ctx.refuseWhenBusy(raw, true)) return;
+    try { ctx.selectModel(argument); } catch (err) { display("Model", err.message); }
+  }
+
+  function modelsCommand(argument, { raw }) {
+    if (ctx.refuseWhenBusy(raw, true)) return;
+    return ctx.startRequest({ kind: "models", state: "Fetching models", run: (current) => ctx.listModels(argument, current) });
+  }
+
+  function toolsCommand(argument, { raw }) {
+    const arg = argument.toLowerCase();
+    if (!argument || arg === "status") return display("Tools", ctx.toolsStatusText());
+    if (!["native", "bridge", "text", "test"].includes(arg)) {
+      return display("Tools", "Usage: /tools [bridge|native|test|status]");
+    }
+    if (ctx.refuseWhenBusy(raw, true)) return;
+    if (arg === "test") return ctx.startRequest({ kind: "tool_test", state: "Testing tools", run: (current) => ctx.testTools(current) });
+    try {
+      ctx.setToolMode(argument);
+      return display("Tools", `Tool mode: ${ctx.toolMode}. Saved to ${CONFIG_PATH}.`);
+    } catch (err) { return display("Tools", err.message); }
+  }
+
+  function startAuthorSkill(argument, { raw }) {
+    const skillName = argument.trim().split(/\s+/)[0];
+    if (!skillName) return display("Author skill", "Usage: /author-skill <name> [description]");
+    if (!SKILL_NAME_PATTERN.test(skillName)) {
+      return display("Author skill", "Skill name must be 1-64 characters: letters, digits, underscore or dash, starting with a letter or digit.");
+    }
+    if (readBuiltInSkills().some((skill) => skill.name.toLowerCase() === skillName.toLowerCase())) {
+      return display("Author skill", "That name belongs to a built-in skill. Choose a different name.");
+    }
+    if (ctx.refuseWhenBusy(raw, true)) return;
+    return ctx.startRequest({ kind: "author_skill", state: "Authoring skill", checkpointAfter: true,
+      run: (current) => ctx.authorSkillCommand(argument, current) });
+  }
+
+  // name -> handler(argument, { raw, offered, command }). beforeReady
+  // handlers also run while EDITH is still starting.
+  const HANDLERS = {
+    "/help": () => ui.notice("EDITH help", HELP_TEXT),
+    "/new": newCommand,
+    "/task": taskCommand,
+    "/continue": continueCommand,
+    "/update": updateCommand,
+    "/scope-drop": scopeDropCommand,
+    "/save": (argument, { command }) => ctx.sessionCommand(command, argument),
+    "/sessions": (argument, { command }) => ctx.sessionCommand(command, argument),
+    "/resume": (argument, { command }) => ctx.sessionCommand(command, argument),
+    "/settings": () => ctx.settingsCommand(),
+    "/model": modelCommand,
+    "/models": modelsCommand,
+    "/skills": skillsCommand,
+    "/author-skill": startAuthorSkill,
+    "/save-workflow": saveWorkflowCommand,
+    "/agents": agentsCommandReportingErrors,
+    "/tools": toolsCommand,
+    "/activity": () => ui.toggleActivity(),
+    "/attach": (argument) => ctx.attachCommand(argument),
+    "/schedule": (argument) => ctx.scheduleCommand(argument),
+    "/usage": () => ctx.usageCommand(),
+    "/debug": (argument) => ctx.debugCommand(argument.toLowerCase()),
+    "/thinking": thinkingCommand,
+    "/status": () => ui.showStatus?.(),
+    "/stop": Object.assign(() => ctx.cancel(false, "/stop"), { beforeReady: true }),
+    "/docs": docsCommand,
+    "/exit": Object.assign(() => ctx.quit(), { beforeReady: true }),
+  };
+
+  // Every catalog command (and alias) resolves to a handler, and every
+  // handler is documented in the catalog.
+  function buildCommandTable() {
+    const table = new Map();
+    for (const entry of COMMANDS) {
+      const handler = HANDLERS[entry.name];
+      if (!handler) throw new Error(`No handler for ${entry.name}.`);
+      for (const name of [entry.name, ...(entry.aliases ?? [])]) table.set(name, handler);
+    }
+    const undocumented = Object.keys(HANDLERS).filter((name) => !COMMANDS.some((entry) => entry.name === name));
+    if (undocumented.length) throw new Error(`Commands missing from the catalog: ${undocumented.join(", ")}`);
+    return table;
+  }
+  const commandTable = buildCommandTable();
+
+  function submitText(input, raw, offered) {
+    if (ctx.refuseWhenBusy(raw, false)) return;
+    if (input.length > MAX_TASK_TEXT_CHARS) {
+      return display("Task", "Objective exceeds the 50000-character task metadata limit. Split the request into smaller explicitly linked steps; nothing was sent or executed.");
+    }
+    return startTurn(input, offered, { userMessage: true });
+  }
+
+  // options.attachments: files already stored by storeAttachment*.
+  async function submit(raw, options = {}) {
+    const offered = Array.isArray(options.attachments) ? options.attachments : [];
+    const input = raw.trim() || (offered.length ? "Please look at the attached files." : "");
+    if (!input || ctx.closed) return;
+
+    const { isCommand, command, argument } = parseInput(input);
+    const handler = isCommand ? commandTable.get(command) : null;
+    if (handler?.beforeReady) return handler(argument, { raw, offered, command });
+    if (!ctx.ready) return;
+    if (!isCommand) return submitText(input, raw, offered);
+    if (!handler) return display("Error", `Unknown command: ${command}. Type /help.`);
+    return handler(argument, { raw, offered, command });
+  }
+
+  Object.assign(ctx, { submit });
+}

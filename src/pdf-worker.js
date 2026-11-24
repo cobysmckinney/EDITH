@@ -3,7 +3,8 @@ import { parentPort, workerData } from 'node:worker_threads';
 import { getDocument, OPS } from 'pdfjs-dist/legacy/build/pdf.mjs';
 
 const MAX_PAGES = 100;
-const MAX_TEXT_ITEMS = 10_000;
+// Totals bound the worker's work; one dense page is truncated, not fatal.
+const MAX_TEXT_ITEMS = 200_000;
 const MAX_TEXT_CHARS = 8_000;
 const IMAGE_OPS = new Set([OPS.paintImageXObject, OPS.paintInlineImageXObject,
   OPS.paintImageMaskXObject, OPS.paintImageXObjectRepeat, OPS.paintInlineImageXObjectGroup,
@@ -23,18 +24,27 @@ async function parse(bytes) {
     for (let pageNumber = 1; pageNumber <= document.numPages; pageNumber++) {
       const page = await document.getPage(pageNumber);
       const content = await page.getTextContent();
+      if (textCount + content.items.length > MAX_TEXT_ITEMS) {
+        warnings.push(`PDF text item limit reached; pages ${pageNumber}-${document.numPages} omitted.`);
+        page.cleanup();
+        break;
+      }
+      textCount += content.items.length;
       const parts = [];
       let chars = 0;
       for (const entry of content.items) {
-        if (++textCount > MAX_TEXT_ITEMS) throw new Error('PDF text item limit exceeded.');
         if (typeof entry.str !== 'string') continue;
+        // Collect a little past the limit; the page is truncated below.
+        if (chars > MAX_TEXT_CHARS * 2) break;
         chars += entry.str.length + (entry.hasEOL ? 1 : 0);
-        if (chars > MAX_TEXT_CHARS + 2) throw new Error('PDF page text exceeds the extraction item limit.');
         parts.push(entry.str);
         if (entry.hasEOL) parts.push('\n');
       }
-      const text = parts.join('').trim();
-      if (text.length > MAX_TEXT_CHARS) throw new Error('PDF page text exceeds the extraction item limit.');
+      let text = parts.join('').trim();
+      if (text.length > MAX_TEXT_CHARS) {
+        text = text.slice(0, MAX_TEXT_CHARS);
+        warnings.push(`Page ${pageNumber} text truncated at ${MAX_TEXT_CHARS} characters; the rest of the page was omitted.`);
+      }
       if (text) items.push({ page: pageNumber, text });
       else {
         const operators = await page.getOperatorList();

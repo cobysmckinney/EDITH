@@ -2,16 +2,16 @@ import { atomicWriteFile, fileRevision } from "./file-writes.js";
 import { readFileSync, readdirSync, statSync, lstatSync, realpathSync } from "node:fs";
 import { relative, join } from "node:path";
 import {
-  SHELL_TOOL_NAME, DEFAULT_READ_MAX_LINES, DEFAULT_READ_MAX_CHARS, SKILLS_DIR, SKILL_NAME_PATTERN,
+  SHELL_TOOL_NAME, DEFAULT_READ_MAX_LINES, SKILLS_DIR, SKILL_NAME_PATTERN,
 } from "./constants.js";
 import { isPrivateConfigFile, describeProtection, resolveAbsPath } from "./paths.js";
-import { isProbablyBinaryFile } from "./binary.js";
+import { isProbablyBinaryFile, decodeText, encodeText, isLosslessText } from "./binary.js";
 import { runShellTool } from "./shell.js";
 import { COMPUTER_TOOL_NAME, computerExecute } from "./computer.js";
 import {
-  findFilesTool, fileInfoTool, deletePathTool, movePathTool, makeDirectoryTool,
+  fileInfoTool, deletePathTool, movePathTool, makeDirectoryTool,
 } from "./file-tools.js";
-import { boundedSearchFilesTool } from "./search-worker.js";
+import { boundedSearchFilesTool, boundedFindFilesTool } from "./search-worker.js";
 import {
   READ_CLIPBOARD_TOOL_NAME, WRITE_CLIPBOARD_TOOL_NAME, readClipboardTool, writeClipboardTool,
 } from "./clipboard.js";
@@ -24,6 +24,13 @@ import { scheduleTaskTool, listScheduledTasksTool, cancelScheduledTaskTool } fro
 import { extractDocument, readDocumentExcerpt } from "./document-extraction.js";
 
 const READ_MAX_LINES_CEILING = 20_000;
+// Below the 60,000-character tool result budget, leaving room for metadata
+// and JSON escaping, so a page is normally returned exactly as described.
+export const READ_MAX_CHARS = 40_000;
+const READ_CACHE_ENTRIES = 4;
+// Decoded line index per file revision, so paging a large file does not
+// re-read, re-hash and re-split it for every page.
+const readCache = new Map();
 
 // Absolute paths are long and repetitive, so results report a workspace-relative
 // path when the file is inside the workspace and the absolute path otherwise.
@@ -63,11 +70,69 @@ function lineEndingStyle(content) {
   return crlf && lf ? "mixed" : crlf ? "CRLF" : lf ? "LF" : "none";
 }
 
-export function readFileTool(args = {}) {
-  if (!args.filename) {
-    return { error: "read_file needs a filename." };
+function rememberRead(key, entry) {
+  readCache.delete(key);
+  readCache.set(key, entry);
+  while (readCache.size > READ_CACHE_ENTRIES) readCache.delete(readCache.keys().next().value);
+}
+
+// Lines (with their terminators), revision and encoding of the whole file.
+// Reused while size, timestamps and inode are unchanged; the revision is
+// still re-checked by edit_file against the bytes on disk.
+function fileLines(fullPath, stats) {
+  const stamp = `${stats.size}:${stats.mtimeMs}:${stats.ctimeMs}:${stats.ino}`;
+  const cached = readCache.get(fullPath);
+  if (cached?.stamp === stamp) {
+    rememberRead(fullPath, cached);
+    return cached;
   }
-  const fullPath = resolveAbsPath(args.filename);
+  const rawBytes = readFileSync(fullPath);
+  const decoded = decodeText(rawBytes);
+  const entry = {
+    stamp,
+    revision: fileRevision(rawBytes),
+    // Keep each original terminator so returned text can be copied into exact
+    // edits, including files containing both LF and CRLF.
+    lines: decoded.text.split(/(?<=\n)/),
+    eol: lineEndingStyle(decoded.text),
+    encoding: decoded.encoding,
+    bom: decoded.bom,
+  };
+  if (rawBytes.length <= 8_000_000) rememberRead(fullPath, entry);
+  return entry;
+}
+
+// Whole lines up to READ_MAX_CHARS. A single longer line returns a prefix.
+function selectPage(lines, startLine, maxLines) {
+  const selected = lines.slice(startLine - 1, startLine - 1 + maxLines);
+  const parts = [];
+  let length = 0;
+  for (const line of selected) {
+    if (length + line.length > READ_MAX_CHARS) break;
+    parts.push(line);
+    length += line.length;
+  }
+  if (!parts.length && selected.length) {
+    return { content: selected[0].slice(0, READ_MAX_CHARS), consumed: 0, partialLine: true, limitedByChars: true };
+  }
+  return { content: parts.join(""), consumed: parts.length, partialLine: false, limitedByChars: parts.length < selected.length };
+}
+
+function pageNote({ startLine, lastLine, totalLines, partialLine, limitedByChars }) {
+  if (partialLine) {
+    return `Line ${startLine} is longer than ${READ_MAX_CHARS.toLocaleString("en-US")} characters; only its beginning is returned and it is not complete. Use a bounded character-range inspection for the rest of this line; do not skip it. The next line is start_line ${startLine + 1}.`;
+  }
+  const reason = limitedByChars ? ` (stopped before the ${READ_MAX_CHARS.toLocaleString("en-US")}-character page limit)` : "";
+  return `Returned complete lines ${startLine}-${lastLine} of ${totalLines}${reason}. Request the next range with start_line ${lastLine + 1}.`;
+}
+
+export function readFileTool(args = {}) {
+  // "path" matches the other file tools; "filename" remains accepted.
+  const requested = typeof args.path === "string" && args.path ? args.path : args.filename;
+  if (!requested) {
+    return { error: "read_file needs a path." };
+  }
+  const fullPath = resolveAbsPath(requested);
 
   try {
     if (isPrivateConfigFile(fullPath)) {
@@ -94,13 +159,8 @@ export function readFileTool(args = {}) {
     }
 
     const { startLine, maxLines } = readRange(args);
-    const rawBytes = readFileSync(fullPath);
-    const revision = fileRevision(rawBytes);
-    const raw = rawBytes.toString("utf8");
-    // Keep each original terminator so returned text can be copied into exact
-    // edits, including files containing both LF and CRLF.
-    const lines = raw.split(/(?<=\n)/);
-    const totalLines = lines.length;
+    const file = fileLines(fullPath, stats);
+    const totalLines = file.lines.length;
 
     if (startLine > totalLines) {
       return {
@@ -110,33 +170,24 @@ export function readFileTool(args = {}) {
       };
     }
 
-    const selected = lines.slice(startLine - 1, startLine - 1 + maxLines);
-    const consumed = selected.length;
-    const lastLine = startLine - 1 + consumed;
-    const truncatedByLines = lastLine < totalLines;
-    let content = selected.join("");
-    let truncatedByChars = false;
-
-    if (content.length > DEFAULT_READ_MAX_CHARS) {
-      content = content.slice(0, DEFAULT_READ_MAX_CHARS);
-      truncatedByChars = true;
-    }
-
+    const page = selectPage(file.lines, startLine, maxLines);
+    const lastLine = startLine - 1 + page.consumed;
     const result = {
       file_path: displayPath(fullPath),
       total_lines: totalLines,
-      revision,
-      eol: lineEndingStyle(raw),
+      revision: file.revision,
+      eol: file.eol,
+      encoding: file.encoding,
+      ...(file.bom ? { bom: true } : {}),
       start_line: startLine,
-      returned_lines: truncatedByChars ? undefined : consumed,
-      content,
+      returned_lines: page.consumed,
+      content: page.content,
     };
-    if (truncatedByLines && !truncatedByChars) {
+    if (page.partialLine || lastLine < totalLines) {
+      const next = page.partialLine ? startLine + 1 : lastLine + 1;
       result.truncated = true;
-      result.note = `Returned lines ${startLine}-${lastLine} of ${totalLines}. Request the next range with start_line ${lastLine + 1}.`;
-    } else if (truncatedByChars) {
-      result.truncated = true;
-      result.note = `Output stopped at ${DEFAULT_READ_MAX_CHARS.toLocaleString()} characters. Re-read with start_line to page through the file.`;
+      if (next <= totalLines) result.next_start_line = next;
+      result.note = pageNote({ startLine, lastLine, totalLines, ...page });
     }
     return result;
   } catch (err) {
@@ -236,10 +287,16 @@ export function editFileTool(args = {}) {
       return editResult(fullPath, { error: "File looks like binary data, so EDITH refused to rewrite it as UTF-8 text." });
     }
     const originalBytes = readFileSync(writePath);
-    const original = originalBytes.toString("utf8");
-    if (!Buffer.from(original, "utf8").equals(originalBytes)) {
-      return editResult(fullPath, { error: "File is not valid UTF-8; refusing a lossy rewrite." });
+    const decoded = decodeText(originalBytes);
+    if (decoded.encoding !== "utf-8" && !decoded.encoding.startsWith("utf-16")) {
+      return editResult(fullPath, { error: `File is not valid UTF-8 or UTF-16 text (it decodes as ${decoded.encoding}); refusing a lossy rewrite. Convert it to UTF-8 first.` });
     }
+    if (!isLosslessText(originalBytes, decoded)) {
+      return editResult(fullPath, { error: `File is not valid ${decoded.encoding} text; refusing a lossy rewrite.` });
+    }
+    // Writes keep the original encoding and byte order mark.
+    const encode = (text) => encodeText(text, decoded);
+    const original = decoded.text;
     const revision = fileRevision(originalBytes);
     const previous = { mode: stats.mode, uid: stats.uid, gid: stats.gid, ino: stats.ino, dev: stats.dev, revision };
     if (args.expected_revision !== undefined && args.expected_revision !== revision) {
@@ -252,9 +309,9 @@ export function editFileTool(args = {}) {
       if (args.overwrite !== true || args.expected_revision === undefined) {
         return editResult(fullPath, { error: "File already exists. Whole-file replacement requires overwrite:true and expected_revision from read_file. Use nonempty old_str for an exact edit." });
       }
-      const replacement = normalizeText(args.new_str);
-      atomicWriteFile(writePath, replacement, previous);
-      return editResult(fullPath, { action: "file_overwritten", bytes_before: originalBytes.length, bytes_written: Buffer.byteLength(replacement), revision: fileRevision(replacement) });
+      const replacementBytes = encode(normalizeText(args.new_str));
+      atomicWriteFile(writePath, replacementBytes, previous);
+      return editResult(fullPath, { action: "file_overwritten", bytes_before: originalBytes.length, bytes_written: replacementBytes.length, revision: fileRevision(replacementBytes) });
     }
     const normalizedOld = normalizeText(oldStr);
     const occurrences = countOccurrences(original, normalizedOld);
@@ -290,22 +347,24 @@ export function editFileTool(args = {}) {
       });
     }
 
-    atomicWriteFile(writePath, replacement, previous);
+    const replacementBytes = encode(replacement);
+    atomicWriteFile(writePath, replacementBytes, previous);
 
     const linesBefore = original.split("\n").length;
     const linesAfter = replacement.split("\n").length;
 
     return editResult(fullPath, {
       action: "modified",
-      revision: fileRevision(replacement),
+      revision: fileRevision(replacementBytes),
       ...(args.expected_revision === undefined ? { note: "Compatibility exact edit: matching text was checked, but no read revision was supplied; unrelated stale changes are not detected." } : {}),
       replacements: replaceAll ? occurrences : 1,
       first_line: firstIndex === -1 ? null : lineOf(original, firstIndex),
       lines_before: linesBefore,
       lines_after: linesAfter,
       line_delta: linesAfter - linesBefore,
-      bytes_written: Buffer.byteLength(replacement, "utf8"),
+      bytes_written: replacementBytes.length,
       eol: lineEndingStyle(replacement),
+      ...(decoded.encoding !== "utf-8" || decoded.bom ? { encoding: decoded.encoding, bom: decoded.bom } : {}),
     });
   } catch (err) {
     return editResult(fullPath, { error: err.message });
@@ -320,7 +379,7 @@ export const TOOL_REGISTRY = {
   list_files: listFilesTool,
   edit_file: editFileTool,
   search_files: boundedSearchFilesTool,
-  find_files: findFilesTool,
+  find_files: boundedFindFilesTool,
   file_info: fileInfoTool,
   delete_path: deletePathTool,
   move_path: movePathTool,

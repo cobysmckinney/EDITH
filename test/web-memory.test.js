@@ -151,12 +151,20 @@ test("process killed immediately after replacement rename restores both logical 
   assert.equal(memorySaveTool(old).action, 'memory_created');
   const script = `import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module';
     const original = fs.renameSync;
-    fs.renameSync = (...args) => { original(...args); process.kill(process.pid, 'SIGKILL'); };
+    fs.renameSync = (...args) => { original(...args); fs.writeSync(1, 'renamed\\n'); process.kill(process.pid, 'SIGKILL'); };
     syncBuiltinESMExports();
     const { saveMemory } = await import(${JSON.stringify(new URL('../src/memory.js', import.meta.url).href)});
     saveMemory(${JSON.stringify({ ...old, name: 'crash-next', content: 'Next', replaces: old.name })});`;
   const child = spawnSync(process.execPath, ['--input-type=module', '-e', script], { env: { ...process.env, HOME: home, USERPROFILE: home }, encoding: 'utf8' });
-  assert.equal(child.signal, 'SIGKILL');
+  // The marker proves the kill came right after the rename, not from an error.
+  assert.equal(child.stdout, 'renamed\n');
+  if (process.platform === 'win32') {
+    // Windows has no signals: SIGKILL is TerminateProcess, reported as exit 1.
+    assert.equal(child.signal, null);
+    assert.equal(child.status, 1);
+  } else {
+    assert.equal(child.signal, 'SIGKILL');
+  }
   assert.equal(memorySearchTool({ name: 'crash-source' }).memories[0].replaced_by, 'crash-next');
   assert.equal(memorySearchTool({ name: 'crash-next' }).memories[0].replaces, 'crash-source');
 });

@@ -2,22 +2,48 @@
 import { readFileSync, statSync } from 'node:fs';
 import { extname } from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
-import { TextDecoder } from 'node:util';
 import { resolveAbsPath, isPrivateConfigFile } from './paths.js';
+import { decodeText } from './binary.js';
 import { parseDocx } from './docx-extraction.js';
 import { parseXlsx } from './xlsx-extraction.js';
 import { parsePptx } from './pptx-extraction.js';
 import { parsePdf } from './pdf-extraction.js';
 
-const MAX_BYTES = 1_000_000;
+// Office files with images are often several MB; the ZIP reader's per-part
+// and total decompression limits remain the zip-bomb protection.
+const MAX_BYTES = 25_000_000;
 const MAX_RECORDS = 10_000;
 const MAX_ITEM_CHARS = 8_000;
 const MAX_OUTPUT_CHARS = 12_000;
 const MAX_HANDLES = 32;
-const TIME_MS = 2_000;
+const TIME_MS = 5_000;
+// Includes worker startup and loading pdf.js, not only parsing.
+const PDF_TIME_MS = 15_000;
+const MAX_PARSED_CACHE = 6;
 const handles = new Map();
+// Parsed documents by content hash, so paging with read_document_excerpt
+// does not parse the whole file again for every page.
+const parsedCache = new Map();
 const formats = new Map([['.txt', 'text'], ['.md', 'text'], ['.log', 'text'], ['.csv', 'csv'], ['.tsv', 'tsv'], ['.docx', 'docx'], ['.xlsx', 'xlsx'], ['.pptx', 'pptx'], ['.pdf', 'pdf']]);
-const decoder = new TextDecoder('utf-8', { fatal: true });
+function cachedParse(sha, format, parseNow) {
+  const key = `${sha}:${format}`;
+  const cached = parsedCache.get(key);
+  if (cached) {
+    parsedCache.delete(key);
+    parsedCache.set(key, cached);
+    return cached;
+  }
+  const result = parseNow();
+  if (result && typeof result.then === 'function') {
+    return result.then(parsed => remember(key, parsed));
+  }
+  return remember(key, result);
+}
+function remember(key, parsed) {
+  parsedCache.set(key, parsed);
+  while (parsedCache.size > MAX_PARSED_CACHE) parsedCache.delete(parsedCache.keys().next().value);
+  return parsed;
+}
 function check(signal, deadline) {
   if (signal?.aborted) throw new Error('Extraction cancelled.');
   if (Date.now() > deadline) throw new Error('Extraction time limit exceeded.');
@@ -90,10 +116,14 @@ function parse(bytes, format, signal, deadline) {
   if (format === 'docx') return parseDocx(bytes, () => check(signal, deadline));
   if (format === 'xlsx') return parseXlsx(bytes, () => check(signal, deadline));
   if (format === 'pptx') return parsePptx(bytes, () => check(signal, deadline));
-  const text = decoder.decode(bytes);
+  // UTF-8 (with or without BOM), UTF-16 with BOM, or the ANSI code page that
+  // Excel uses for "CSV" exports on Windows.
+  const { text, encoding } = decodeText(bytes);
   if (text.includes('\0')) throw new Error('Binary data is not supported as text.');
-  if (format === 'text') return { items: lines(text, signal, deadline), header: null };
-  return csv(text, format === 'tsv' ? '\t' : ',', signal, deadline);
+  const encodingWarnings = encoding === 'utf-8' || encoding.startsWith('utf-16') ? {} :
+    { warnings: [`Decoded as ${encoding} because the file is not valid UTF-8; check special characters.`] };
+  if (format === 'text') return { items: lines(text, signal, deadline), header: null, encoding, ...encodingWarnings };
+  return { ...csv(text, format === 'tsv' ? '\t' : ',', signal, deadline), encoding, ...encodingWarnings };
 }
 // Reuse the protected path and strict CSV parser; resume re-reads the exact file.
 export function collectCsvBatch(args = {}, context = {}) {
@@ -130,7 +160,7 @@ export function extractDocument(args = {}, context = {}) {
     const count = bound(args.max_items, 10, 20, 'max_items');
     const deadline = Date.now() + TIME_MS;
     const { bytes, sha } = load(path, context.signal, deadline);
-    const parsed = parse(bytes, format, context.signal, deadline);
+    const parsed = cachedParse(sha, format, () => parse(bytes, format, context.signal, deadline));
     const handle = randomUUID();
     const data = { path, sha, format, method: ['docx', 'xlsx', 'pptx'].includes(format) ? 'bounded-ooxml' : format === 'text' ? 'utf8-lines' : 'utf8-rfc4180', ...parsed };
     const output = page(data, 1, count);
@@ -151,7 +181,7 @@ export function readDocumentExcerpt(args = {}, context = {}) {
     const deadline = Date.now() + TIME_MS;
     const { bytes, sha } = load(entry.path, context.signal, deadline);
     if (sha !== entry.sha) throw new Error('Source changed since extraction; extract again.');
-    const data = parse(bytes, entry.format, context.signal, deadline);
+    const data = cachedParse(sha, entry.format, () => parse(bytes, entry.format, context.signal, deadline));
     if (start > data.items.length + 1) throw new Error('Excerpt start is past the end.');
     const result = page(data, start, count);
     check(context.signal, deadline);
@@ -167,10 +197,10 @@ async function pdfResult(args, context, excerpt) {
     const path = entry?.path ?? resolveAbsPath(args.path);
     const start = excerpt ? bound(args.start, 1, MAX_RECORDS, 'start') : 1;
     const count = bound(args.max_items, 10, 20, 'max_items');
-    const deadline = Date.now() + TIME_MS;
+    const deadline = Date.now() + PDF_TIME_MS;
     const { bytes, sha } = load(path, context.signal, deadline);
     if (excerpt && sha !== entry.sha) throw new Error('Source changed since extraction; extract again.');
-    const parsed = await parsePdf(bytes, () => check(context.signal, deadline), context.signal, deadline);
+    const parsed = await cachedParse(sha, 'pdf', () => parsePdf(bytes, () => check(context.signal, deadline), context.signal, deadline));
     if (excerpt && start > parsed.items.length + 1) throw new Error('Excerpt start is past the end.');
     const output = page(parsed, start, count);
     check(context.signal, deadline);

@@ -534,7 +534,24 @@ export function extractToolInvocations(text, toolDefinitions = TOOL_DEFINITIONS)
   return calls;
 }
 
-export function prepareToolCalls(reply, mode, toolDefinitions = TOOL_DEFINITIONS) {
+// Native calls whose arguments are malformed or violate the schema. With
+// collectInvalid, each one is returned with an `invalid` message instead of
+// failing the reply, so the caller can answer it with an error result and
+// keep every call paired with a result.
+function parseNativeArguments(name, call, toolDefinitions) {
+  if (typeof call.function?.arguments !== "string") {
+    throw new BridgeProtocolError("Tool arguments must be JSON-encoded text. Nothing executed.");
+  }
+  let args;
+  try {
+    args = JSON.parse(call.function.arguments);
+  } catch {
+    throw new BridgeProtocolError(`Invalid JSON arguments for ${name}. Nothing executed.`);
+  }
+  return validateToolArguments(name, args, toolDefinitions);
+}
+
+export function prepareToolCalls(reply, mode, toolDefinitions = TOOL_DEFINITIONS, { collectInvalid = false } = {}) {
   const calls = reply.message.tool_calls || [];
 
   if (mode === "bridge") {
@@ -561,21 +578,26 @@ export function prepareToolCalls(reply, mode, toolDefinitions = TOOL_DEFINITIONS
 
     ids.add(call.id);
     const name = call.function?.name;
-
-    if (typeof call.function?.arguments !== "string") {
-      throw new Error("Tool arguments must be JSON-encoded text. Nothing executed.");
-    }
-
-    let args;
     try {
-      args = JSON.parse(call.function.arguments);
-    } catch {
-      throw new Error(`Invalid JSON arguments for ${name}. Nothing executed.`);
+      return { id: call.id, name, args: parseNativeArguments(name, call, toolDefinitions) };
+    } catch (error) {
+      if (!collectInvalid || !(error instanceof BridgeProtocolError)) throw error;
+      return { id: call.id, name: typeof name === "string" ? name : "unknown", args: {}, invalid: error.message };
     }
-
-    validateToolArguments(name, args, toolDefinitions);
-    return { id: call.id, name, args };
   });
+}
+
+// Reasoning is sent back only within the current request's tool loop (see
+// mapHistoryMessage), so finished turns need not keep it in history,
+// sessions or recovery files.
+export function stripStoredReasoning(messages) {
+  for (let index = 0; index < messages.length; index++) {
+    const message = messages[index];
+    if (message?.role !== "assistant" || (message.reasoning_content == null && message.reasoning_details == null)) continue;
+    const { reasoning_content: _content, reasoning_details: _details, ...rest } = message;
+    messages[index] = rest;
+  }
+  return messages;
 }
 
 export function looksLikeDetachedToolRefusal(text) {

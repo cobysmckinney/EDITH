@@ -28,12 +28,39 @@ function handle(name, handler) {
   });
 }
 
+// Sends to the renderer only while the window and its contents are alive.
+function sendEvent(event) {
+  if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send('edith:event', event);
+}
+
+// A second EDITH desktop would run its own agent and scheduler against the
+// same ~/.edith state; it quits and the existing window comes forward.
+const primaryInstance = app.requestSingleInstanceLock();
+if (!primaryInstance) app.quit();
+app.on('second-instance', () => {
+  if (!window || window.isDestroyed()) return;
+  if (window.isMinimized()) window.restore();
+  window.show();
+  window.focus();
+});
+
 installCrashReporting();
 app.on('child-process-gone', (_event, details) => {
   if (details.reason !== 'clean-exit') reportIncident('child_process_gone', { error: `${details.type} ${details.reason}`, phase: 'desktop' });
 });
+// Signals (and the launcher's quit request) take the normal quit path, so
+// before-quit stops the scheduler and the close handler runs agent.quit.
+const quitGracefully = () => app.quit();
+process.on('SIGINT', quitGracefully);
+process.on('SIGTERM', quitGracefully);
+process.on('message', message => { if (message?.type === 'edith:quit') quitGracefully(); });
+// Node removes these once it owns the launcher's IPC channel; never pass them
+// on to tool subprocesses.
+delete process.env.NODE_CHANNEL_FD;
+delete process.env.NODE_CHANNEL_SERIALIZATION_MODE;
 
 app.whenReady().then(async () => {
+  if (!primaryInstance) return;
   Menu.setApplicationMenu(null);
   window = new BrowserWindow({
     width: 1100, height: 800, minWidth: 480, minHeight: 480, title: 'EDITH',
@@ -42,23 +69,37 @@ app.whenReady().then(async () => {
       nodeIntegration: false, contextIsolation: true, sandbox: true, webviewTag: false },
   });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  // A crashed renderer leaves a dead window: reload it (bounded, so a crash
+  // loop cannot spin), and 'ready' replays the current state to the new page.
+  const recentCrashes = [];
   window.webContents.on('render-process-gone', (_event, details) => {
     reportIncident('renderer_gone', { error: details.reason, phase: 'desktop' });
+    if (closing || window.isDestroyed() || details.reason === 'clean-exit') return;
+    const now = Date.now();
+    while (recentCrashes.length && now - recentCrashes[0] > 60_000) recentCrashes.shift();
+    if (recentCrashes.length >= 3) return;
+    recentCrashes.push(now);
+    window.loadURL(page).then(() => setCuaExcludedPids([window.webContents.getOSProcessId()]))
+      .catch(error => reportIncident('renderer_reload_failed', { error, phase: 'desktop' }));
   });
   window.webContents.on('will-navigate', event => event.preventDefault());
   window.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   window.webContents.session.setPermissionCheckHandler(() => false);
-  ui = createDesktopUI(event => { if (!window.isDestroyed()) window.webContents.send('edith:event', event); },
-    () => { if (!closing && !window.isDestroyed()) window.close(); });
+  ui = createDesktopUI(sendEvent, () => { if (!closing && !window.isDestroyed()) window.close(); });
   agent = createAgent(ui);
   const scheduler = startScheduler({ onEvent: ({ type, job, result }) => {
     ui.activity(type === 'started' ? `Scheduled task started: ${job.name}` : `Scheduled task ${job.name}: ${result.outcome}`);
-    if (!window.isDestroyed()) window.webContents.send('edith:event', { type: 'schedule-changed' });
-    if (type === 'finished' && !window.isDestroyed()) sendSessions();
+    sendEvent({ type: 'schedule-changed' });
+    if (type === 'finished') sendSessions();
   } });
   app.on('before-quit', () => scheduler.stop());
   handle('ready', () => {
-    if (started) return;
+    if (started) {
+      // A reloaded renderer (after a crash) starts empty: replay the state.
+      ui.replay();
+      if (ready) sendSessions();
+      return;
+    }
     started = true;
     ui.initialize();
     // Do not hold IPC open during setup: its dialogs need their own IPC replies.
@@ -67,7 +108,7 @@ app.whenReady().then(async () => {
       ui.message('ERROR', error.message);
       ui.setState('Setup incomplete');
       started = false;
-      window.webContents.send('edith:event', { type: 'setup-required' });
+      sendEvent({ type: 'setup-required' });
     });
   });
   // Attachments are stored in the main process; the renderer only ever
@@ -121,6 +162,16 @@ app.whenReady().then(async () => {
     return ['received', 'applied'].includes(agent.sessionSnapshot().taskUpdate?.status);
   });
   handle('stop', () => { ui.cancelModal(); agent.cancel(false, 'Stop button'); });
+  // Offered when a stop does not finish: release the scheduler lock and the
+  // checkpoint (agent.quit does that first, synchronously), then exit without
+  // waiting on the stuck work.
+  handle('force-quit', () => {
+    scheduler.stop();
+    closing = true;
+    const exit = () => app.exit(0);
+    Promise.race([Promise.resolve().then(() => agent.quit()), new Promise(resolve => setTimeout(resolve, 1500))]).then(exit, exit);
+    return true;
+  });
   handle('answer', (id, value) => {
     if (!Number.isSafeInteger(id) || (value !== null && (typeof value !== 'string' || value.length > 100_000))) return false;
     return ui.answer(id, value);
@@ -157,16 +208,18 @@ app.whenReady().then(async () => {
   handle('diagnostics', () => data.diagnosticsView());
   const sessionList = () => groupSessionsByConversation(listSessions()).map(({ id, ids, title, savedAt, model, messageCount, recovery, workspace }) =>
     ({ id, ids, title, savedAt, model, messageCount, recovery, workspace }));
-  const sendSessions = () => window.webContents.send('edith:event', { type: 'sessions', sessions: sessionList() });
-  const checkIdle = () => {
-    if (!ready || submitting || agent.busy || ui.prompting) throw new Error('Finish or stop the current task first.');
+  const sendSessions = () => sendEvent({ type: 'sessions', sessions: sessionList() });
+  // Conversation and configuration changes wait for an idle agent. Provider
+  // switches and settings are also allowed during first-run setup.
+  const assertIdle = ({ requireReady = true } = {}) => {
+    if ((requireReady && !ready) || submitting || agent.busy || ui.prompting) throw new Error('Finish or stop the current task first.');
   };
   const checkSessionId = id => {
     if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,96}$/.test(id)) throw new Error('Invalid session ID.');
   };
   handle('sessions', sessionList);
   handle('save-session', async () => {
-    checkIdle();
+    assertIdle();
     const before = new Set(sessionList().map(item => item.id));
     await agent.submit('/save');
     const saved = sessionList().find(item => !before.has(item.id));
@@ -175,7 +228,7 @@ app.whenReady().then(async () => {
     return saved.id;
   });
   handle('resume-session', async (id, here) => {
-    checkIdle(); checkSessionId(id);
+    assertIdle(); checkSessionId(id);
     if (typeof here !== 'boolean') throw new Error('Invalid resume option.');
     const saved = loadSession(id);
     if (!here && (!saved.workspace || !sameFile(saved.workspace, process.cwd()))) {
@@ -189,7 +242,7 @@ app.whenReady().then(async () => {
   // Deleting a conversation removes every record of it: the manual save and
   // the recovery record that continued it.
   handle('delete-session', async id => {
-    checkIdle(); checkSessionId(id);
+    assertIdle(); checkSessionId(id);
     const ids = sessionList().find(item => item.ids.includes(id))?.ids ?? [id];
     await agent.submit(`/sessions delete ${ids.join(' ')}`);
     if (sessionList().some(item => item.ids.some(existing => ids.includes(existing)))) {
@@ -203,23 +256,14 @@ app.whenReady().then(async () => {
       ...(ready ? { toolMode: agent.toolMode } : {}) };
   };
   handle('get-settings', settingsSnapshot);
-  handle('models', async () => {
-    if (!ready || agent.busy) throw new Error('Finish setup or the current task before browsing models.');
-    return (await fetchAvailableModels(null)).filter(value => typeof value === 'string' && value.length <= 200).slice(0, 200);
-  });
+  // Endpoint, key and tool mode belong to providers (provider-save/use-model).
   handle('save-settings', async values => {
-    if (submitting || agent.busy || ui.prompting) throw new Error('Finish or stop the current task first.');
+    assertIdle({ requireReady: false });
     const changes = desktopSettingsChanges(values);
     if (!Object.keys(changes).length) return settingsSnapshot();
-    if (process.env.MODEL_RUNTIME && process.env.MODEL_RUNTIME !== 'api' && changes.TOOL_MODE && changes.TOOL_MODE !== 'bridge') {
-      throw new Error('Local sign-in providers use EDITH’s text bridge.');
-    }
     saveConfig(changes);
-    for (const key of ['API_URL', 'API_KEY']) if (changes[key]) process.env[key] = changes[key];
     if (changes.MODEL && ready) await agent.submit(`/model ${changes.MODEL}`);
     else if (changes.MODEL) process.env.MODEL = changes.MODEL;
-    if (changes.TOOL_MODE && ready) await agent.submit(`/tools ${changes.TOOL_MODE}`);
-    else if (changes.TOOL_MODE) process.env.TOOL_MODE = changes.TOOL_MODE;
     return settingsSnapshot();
   });
   // Providers: the renderer sees names, endpoints and models, never keys.
@@ -230,9 +274,6 @@ app.whenReady().then(async () => {
   const checkModelId = model => {
     if (typeof model !== 'string' || !model.trim() || model.length > 200) throw new Error('Choose a model.');
   };
-  const checkNotBusy = () => {
-    if (submitting || agent.busy || ui.prompting) throw new Error('Finish or stop the current task first.');
-  };
   handle('providers', () => providersView());
   handle('provider-save', fields => {
     if (!fields || typeof fields !== 'object' || Array.isArray(fields) || Object.keys(fields).some(key => !PROVIDER_FIELDS.has(key)) ||
@@ -240,7 +281,7 @@ app.whenReady().then(async () => {
     if (fields.id) checkProviderId(fields.id);
     const { active } = providersView();
     if (fields.id === active) {
-      checkNotBusy();
+      assertIdle({ requireReady: false });
       if (fields.kind && fields.kind !== (findProvider(active).kind || 'api') && !fields.model?.trim()) {
         throw new Error('Choose a model when changing the active provider’s connection type.');
       }
@@ -258,7 +299,7 @@ app.whenReady().then(async () => {
   });
   // Switches provider and model together, from the chat picker or Settings.
   handle('use-model', (id, model) => {
-    checkProviderId(id); checkModelId(model); checkNotBusy();
+    checkProviderId(id); checkModelId(model); assertIdle({ requireReady: false });
     const saved = findProvider(id);
     if ((!saved.kind || saved.kind === 'api') && !saved.apiKey) throw new Error(`${saved.name} has no saved API key. Add one in Settings, Providers.`);
     agent.useProvider(activateProvider(id, model.trim()));

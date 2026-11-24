@@ -23,10 +23,11 @@ test('desktop settings expose key presence only and reject invalid writes', () =
   assert.equal(snapshot.keyConfigured, true);
   assert.equal(snapshot.toolMode, 'bridge', 'the default matches the runtime default');
   assert.equal(JSON.stringify(snapshot).includes('private-key'), false);
-  assert.deepEqual(desktopSettingsChanges({ apiKey: '', confirmTools: true, recoveryEnabled: false }),
+  assert.deepEqual(desktopSettingsChanges({ confirmTools: true, recoveryEnabled: false }),
     { CONFIRM_TOOLS: '1', RECOVERY_ENABLED: '0' });
-  assert.throws(() => desktopSettingsChanges({ apiUrl: 'file:///tmp/data' }), /http:\/\/ or https:\/\//);
-  assert.throws(() => desktopSettingsChanges({ apiKey: 'a\nINJECTED=1' }), /single-line/);
+  // Endpoint, key and tool mode are provider fields; general settings refuse them.
+  for (const key of ['apiUrl', 'apiKey', 'toolMode']) assert.throws(() => desktopSettingsChanges({ [key]: 'x' }), /Invalid settings request/);
+  assert.throws(() => desktopSettingsChanges({ searchKey: 'a\nINJECTED=1' }), /single-line/);
   assert.throws(() => desktopSettingsChanges({ unexpected: true }), /Invalid settings request/);
   const extended = desktopSettingsSnapshot({ SEARCH_PROVIDER: 'brave', SEARCH_API_KEY: 'private-search', PRICE_INPUT_PER_MTOK: '2.5' }, {}, true);
   assert.equal(extended.searchProvider, 'brave');
@@ -78,7 +79,10 @@ test('desktop streams the agent response without exposing bridge tool requests',
   assert.equal(events.length, 0);
   const reply = createResponseView(ui);
   reply.write('Hello '); reply.write('there'); reply.finish('Hello there', false);
-  assert.deepEqual(events.map(e => e.type), ['message', 'append', 'append']);
+  ui.flush();
+  // Tokens are batched into one IPC message per entry and flush.
+  assert.deepEqual(events.map(e => e.type), ['message', 'append']);
+  assert.equal(events[1].text, 'Hello there');
   assert.equal(events[0].entry.role, 'EDITH');
 });
 

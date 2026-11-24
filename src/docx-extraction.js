@@ -7,9 +7,20 @@ const decoder = new TextDecoder('utf-8', { fatal: true });
 const WORD = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const PKG = 'http://schemas.openxmlformats.org/package/2006/content-types';
 const MAIN = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml';
+// Zip-bomb limits apply to the XML parts EDITH may decompress. Media and other
+// binary members are never inflated, so only their compressed bytes count
+// (bounded by the file size limit).
 const MAX_TOTAL = 4_000_000;
 const MAX_PART = 2_000_000;
-const MAX_ENTRIES = 256;
+const MAX_ENTRIES = 2_048;
+const TEXT_PART = /\.(xml|rels)$/i;
+// General-purpose flags: bit 1-2 deflate level (Office writes 0x0006), bit 3
+// sizes in a trailing data descriptor, bit 11 UTF-8 names. Everything else,
+// including bit 0 (encryption), bit 6 (strong encryption) and bit 13 (masked
+// headers), is refused.
+const ALLOWED_FLAGS = 0x0002 | 0x0004 | 0x0008 | 0x0800;
+const DESCRIPTOR_FLAG = 0x0008;
+const DESCRIPTOR_SIGNATURE = 0x08074b50;
 const MAX_ITEMS = 10_000;
 const MAX_TEXT = 8_000;
 const bad = () => { throw new Error('Malformed or unsafe DOCX package.'); };
@@ -23,8 +34,28 @@ function crc32(bytes) {
   }
   return (crc ^ -1) >>> 0;
 }
+// The local header repeats the central directory fields, except that with a
+// data descriptor (bit 3) CRC and sizes may be zero there.
+function localHeaderMatches(bytes, offset, central) {
+  const { flags, method, crc, compressed, size, nameLen } = central;
+  if (u32(bytes, offset) !== 0x04034b50 || u16(bytes, offset + 6) !== flags ||
+      u16(bytes, offset + 8) !== method || u16(bytes, offset + 26) !== nameLen || u16(bytes, offset + 28)) return false;
+  const fields = [[14, crc], [18, compressed], [22, size]];
+  return fields.every(([at, expected]) => {
+    const value = u32(bytes, offset + at);
+    return value === expected || ((flags & DESCRIPTOR_FLAG) !== 0 && value === 0);
+  });
+}
+
+// End of the member's data descriptor, which must repeat the central values.
+function descriptorEnd(bytes, dataEnd, { crc, compressed, size }) {
+  const start = u32(bytes, dataEnd) === DESCRIPTOR_SIGNATURE ? dataEnd + 4 : dataEnd;
+  if (u32(bytes, start) !== crc || u32(bytes, start + 4) !== compressed || u32(bytes, start + 8) !== size) bad();
+  return start + 12;
+}
+
 export function zipParts(bytes, check) {
-  // Do not accept prepended/trailing data, ZIP64, descriptors, encrypted or overlapping members.
+  // Do not accept prepended/trailing data, ZIP64, encrypted or overlapping members.
   if (bytes.length < 22 || u32(bytes, bytes.length - 22) !== 0x06054b50) bad();
   const end = bytes.length - 22;
   const count = u16(bytes, end + 10);
@@ -44,28 +75,30 @@ export function zipParts(bytes, check) {
     const offset = u32(bytes, cursor + 42);
     const unixType = (u32(bytes, cursor + 38) >>> 16) & 0xf000;
     const next = cursor + 46 + nameLen + extra + comment;
-    if (next > end || !nameLen || (flags !== 0 && flags !== 0x800) || (method !== 0 && method !== 8) || size > MAX_PART ||
+    if (next > end || !nameLen || (flags & ~ALLOWED_FLAGS) || (method !== 0 && method !== 8) ||
         compressed > bytes.length || offset >= dir || (unixType && unixType !== 0x8000) || u16(bytes, cursor + 34)) bad();
-    total += size;
-    if (total > MAX_TOTAL) bad();
     const name = decoder.decode(bytes.subarray(cursor + 46, cursor + 46 + nameLen));
+    if (TEXT_PART.test(name) || name === '[Content_Types].xml') {
+      if (size > MAX_PART) bad();
+      total += size;
+      if (total > MAX_TOTAL) bad();
+    }
     if (!/^[A-Za-z0-9_\[\]./+-]+$/.test(name) || name.startsWith('/') || name.includes('..') ||
         name.includes('\\') || name.split('/').includes('') || entries.has(name) ||
         /(^|\/)([^/]*vba[^/]*|[\w.-]+\.exe)$/i.test(name)) bad();
-    if (u32(bytes, offset) !== 0x04034b50 || u16(bytes, offset + 6) !== flags ||
-        u16(bytes, offset + 8) !== method || u32(bytes, offset + 14) !== crc ||
-        u32(bytes, offset + 18) !== compressed || u32(bytes, offset + 22) !== size ||
-        u16(bytes, offset + 26) !== nameLen || u16(bytes, offset + 28)) bad();
+    if (!localHeaderMatches(bytes, offset, { flags, method, crc, compressed, size, nameLen })) bad();
     const dataStart = offset + 30 + nameLen;
     if (dataStart + compressed > dir || !bytes.subarray(offset + 30, dataStart).equals(bytes.subarray(cursor + 46, cursor + 46 + nameLen))) bad();
-    ranges.push([offset, dataStart + compressed]);
+    const memberEnd = flags & DESCRIPTOR_FLAG ? descriptorEnd(bytes, dataStart + compressed, { crc, compressed, size }) : dataStart + compressed;
+    if (memberEnd > dir) bad();
+    ranges.push([offset, memberEnd]);
     entries.set(name, { method, size, crc, start: dataStart, compressed });
     cursor = next;
   }
   if (cursor !== end || ranges.sort((a, b) => a[0] - b[0]).some((range, i) => range[0] !== (i ? ranges[i - 1][1] : 0))) bad();
   return { read(name) {
     const part = entries.get(name);
-    if (!part) bad();
+    if (!part || part.size > MAX_PART) bad();
     check();
     const input = bytes.subarray(part.start, part.start + part.compressed);
     let output;

@@ -15,9 +15,39 @@ export function fileRevision(content) {
 // are refused because rename would silently split their shared identity.
 // POSIX ownership/mode are preserved; arbitrary ACLs, xattrs and Windows
 // security descriptors are not guaranteed to survive this replacement strategy.
+// Filesystems without hard links (FAT32, exFAT, some network shares) refuse
+// linkSync; new files are then created exclusively in place instead.
+const NO_HARDLINK_CODES = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EINVAL", "EMLINK"]);
+
+function writeNewFileExclusively(target, content) {
+  // "wx" fails with EEXIST rather than replacing someone else's file.
+  const fd = openSync(target, "wx", 0o666 & ~process.umask());
+  let complete = false;
+  try {
+    writeFileSync(fd, content, "utf8");
+    fsyncSync(fd);
+    complete = true;
+  } finally {
+    closeSync(fd);
+    if (!complete) try { unlinkSync(target); } catch {}
+  }
+}
+
+function installNewFile(temporary, target, content) {
+  try {
+    // link is an exclusive installation: a concurrently created destination
+    // fails with EEXIST, never replacing someone else's file.
+    linkSync(temporary, target);
+  } catch (err) {
+    if (!NO_HARDLINK_CODES.has(err.code)) throw err;
+    writeNewFileExclusively(target, content);
+  }
+}
+
 export function atomicWriteFile(target, content, previous = null) {
   const temporary = join(dirname(target), `.${basename(target)}.edith-${randomUUID()}.tmp`);
   let fd;
+  let succeeded = false;
   try {
     fd = openSync(temporary, "wx", 0o600);
     writeFileSync(fd, content, "utf8");
@@ -44,12 +74,12 @@ export function atomicWriteFile(target, content, previous = null) {
       }
       renameSync(temporary, target);
     } else {
-      // link is an exclusive installation: a concurrently created destination
-      // fails with EEXIST, never replacing someone else's file.
-      linkSync(temporary, target);
+      installNewFile(temporary, target, content);
     }
+    succeeded = true;
   } finally {
-    if (fd !== undefined) closeSync(fd);
-    try { unlinkSync(temporary); } catch (err) { if (err.code !== "ENOENT") throw err; }
+    // Cleanup failures must not hide the error that is already propagating.
+    if (fd !== undefined) try { closeSync(fd); } catch (err) { if (succeeded) throw err; }
+    try { unlinkSync(temporary); } catch (err) { if (succeeded && err.code !== "ENOENT") throw err; }
   }
 }
