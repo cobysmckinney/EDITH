@@ -50,7 +50,7 @@ export function installSettings(ctx) {
       ...TOOL_DEFINITIONS,
       ...ctx.userTools.filter((t) => !t.error).map((t) => t.definition),
     ].filter((definition) => !excluded.has(definition.function.name));
-    ctx.combinedToolRegistry = leaseComputerTools(ctx, { ...TOOL_REGISTRY, ...bindFeatureHandlers(ctx.featureStates, ctx.agentId), ...agentToolHandlers, ...ctx.batchHandlers });
+    ctx.combinedToolRegistry = leaseComputerTools(ctx, { ...TOOL_REGISTRY, ...bindFeatureHandlers(ctx.featureStates, ctx.agentId, { ui, headless: () => dependencies?.headless === true || ui.headless === true }), ...agentToolHandlers, ...ctx.batchHandlers });
     for (const tool of ctx.userTools) {
       if (!tool.error) {
         ctx.combinedToolRegistry[tool.name] = tool.execute;

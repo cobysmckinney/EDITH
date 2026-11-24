@@ -432,6 +432,16 @@ export function createChatManager(options) {
     return answered;
   }
 
+  // The secure credential prompt's answer. Only this chat's pending
+  // 'credential' prompt accepts it; the value stays in the main process.
+  function answerCredential(chatId, requestId, value) {
+    const chat = get(chatId);
+    if (!Number.isSafeInteger(requestId)) return false;
+    const answered = chat.ui.answerCredential?.(requestId, value) ?? false;
+    emitStatus();
+    return answered;
+  }
+
   // Stops the chat's work (bounded), keeps its conversation findable in the
   // saved sessions, and closes it. The last chat is replaced by a new one.
   function close(chatId, { timeoutMs = 5000 } = {}) {
@@ -538,7 +548,7 @@ export function createChatManager(options) {
     get activeChatId() { return activeChatId; },
     get configured() { return configured; },
     get(chatId) { return get(chatId); },
-    list, start, create, snapshot, whenStarted, activate, markSeen, rename, submit, command, updateTask, cancel, answer, close,
+    list, start, create, snapshot, whenStarted, activate, markSeen, rename, submit, command, updateTask, cancel, answer, answerCredential, close,
     openSession, chatWithSession, anyWorking, assertNoneWorking, settingsChat, afterSettingsChange, quitAll, debugState, emitStatus,
     workingCount,
   };

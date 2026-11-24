@@ -36,7 +36,8 @@ export const SHELL_SESSION_TOOL_DEFINITION = {
   },
 };
 
-function sessionFor(state) {
+// This chat's PowerShell session (also used by run_remote for cached PSSessions).
+export function sessionFor(state) {
   state.session ??= new PowerShellSession({ cwd: process.cwd() });
   return state.session;
 }

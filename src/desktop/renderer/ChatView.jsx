@@ -161,7 +161,8 @@ export function ChatView({ chat, summary, providers, anyWorking, overview, setup
         {empty && !busy && !waiting && <Welcome overview={overview} onStart={text => setDraft({ text, nonce: Date.now() })}
           onNavigate={actions.navigate} onAttach={() => actions.attach(chat.id)} />}
         <Conversation groups={chat.groups} turns={chat.turns} currentTurn={chat.currentTurn} phase={chat.phase} phaseSince={chat.phaseSince} reasoning={chat.reasoning} />
-        {chat.prompt && <PromptCard prompt={chat.prompt} onAnswer={value => actions.answer(chat.id, chat.prompt.id, value)} />}
+        {chat.prompt && <PromptCard prompt={chat.prompt} onAnswer={value => actions.answer(chat.id, chat.prompt.id, value)}
+          onCredential={value => actions.answerCredential(chat.id, chat.prompt.id, value)} />}
       </div>
     </div>
     <footer className="chat-footer">

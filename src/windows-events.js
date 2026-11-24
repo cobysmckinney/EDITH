@@ -232,11 +232,11 @@ function timeoutFor(maxEvents) {
 }
 
 // Runs a validated query. Resolves { events, truncated, status } or { error, needs_admin? }.
-export async function fetchEvents(query, { signal, run } = {}) {
+export async function fetchEvents(query, { signal, run, remote } = {}) {
   if (process.platform !== "win32" && !run) return { error: "Windows event logs are only available on Windows." };
   const result = await runPowerShellJson(QUERY_SCRIPT, {
     params: { logs: query.logs, start: query.start, end: query.end, levels: query.levels, providers: query.providers, eventIds: query.eventIds, maxEvents: query.maxEvents },
-    timeoutMs: timeoutFor(query.maxEvents), signal, files: ["events.jsonl"], ...(run ? { run } : {}),
+    timeoutMs: timeoutFor(query.maxEvents), signal, files: ["events.jsonl"], ...(run ? { run } : {}), ...(remote ? { remote } : {}),
   });
   if (result.error) return { error: result.error, outcome_unknown: result.outcome_unknown };
   const value = result.value ?? {};
@@ -256,10 +256,10 @@ function eventFileText(events) {
 }
 
 // The full event_log_query result. writeOutput is writeOutputFile (injected for tests).
-export async function queryEventLog(args = {}, { signal, run, writeOutput, memories } = {}) {
+export async function queryEventLog(args = {}, { signal, run, writeOutput, memories, remote } = {}) {
   let query;
   try { query = normalizeQuery(args); } catch (error) { return { error: error.message }; }
-  const fetched = await fetchEvents(query, { signal, run });
+  const fetched = await fetchEvents(query, { signal, run, remote });
   if (fetched.error) return { error: fetched.error, ...(fetched.needs_admin ? { needs_admin: true } : {}), ...(fetched.outcome_unknown ? { outcome_unknown: true } : {}) };
   let events = fetched.events;
   const fetchedCount = events.length;

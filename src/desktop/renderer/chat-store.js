@@ -375,6 +375,19 @@ export const RISK_CATEGORIES = {
 const RISK_LINE = /^⚠ Risky command: /;
 const text = (value, limit) => (typeof value === 'string' ? value.slice(0, limit) : '');
 
+const TARGET_LINE = /^(Targets \(\d+ hosts?\): |Always asks: )/;
+
+// run_remote target hosts for the approval card: { count, hosts, reasons,
+// production } or null.
+export function targetsView(targets) {
+  if (!targets || typeof targets !== 'object' || !Array.isArray(targets.hosts)) return null;
+  const hosts = targets.hosts.slice(0, 100).filter((host) => host && typeof host.name === 'string')
+    .map((host) => ({ name: text(host.name, 80), production: host.production === true, readOnly: host.read_only === true }));
+  const count = Number.isSafeInteger(targets.count) && targets.count >= hosts.length ? targets.count : hosts.length;
+  const reasons = (Array.isArray(targets.reasons) ? targets.reasons : []).slice(0, 5).map((reason) => text(reason, 300)).filter(Boolean);
+  return { count, hosts, reasons, production: hosts.filter((host) => host.production).length };
+}
+
 // What an approval card shows: the tool, a description, the details without
 // the warning lines (shown as findings instead), and the findings.
 export function approvalView(prompt) {
@@ -384,11 +397,14 @@ export function approvalView(prompt) {
       label: text(finding.label, 200), reason: text(finding.reason, 500) }))
     .filter((finding) => finding.label || finding.reason);
   const risky = findings.length > 0;
+  const targets = targetsView(prompt?.targets);
   let details = text(prompt?.label, 100_000);
   if (risky) details = details.split('\n').filter((line) => !RISK_LINE.test(line)).join('\n').replace(/^\n+/, '');
+  if (targets) details = details.split('\n').filter((line) => !TARGET_LINE.test(line)).join('\n').replace(/^\n+/, '');
+  const careful = risky || Boolean(targets?.reasons.length);
   return {
-    tool: text(prompt?.tool, 120), description: text(prompt?.description, 300), details, risky, findings,
-    allowAlways: prompt?.allowAlways === true, defaultAction: risky ? 'deny' : 'approve',
+    tool: text(prompt?.tool, 120), description: text(prompt?.description, 300), details, risky, findings, targets,
+    allowAlways: prompt?.allowAlways === true, defaultAction: careful ? 'deny' : 'approve',
     title: risky ? 'Risky action: approve?' : text(prompt?.title, 200) || 'Allow this action?',
   };
 }

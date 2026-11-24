@@ -9,6 +9,7 @@ import { compactHistory, measureRequest, renderTranscript, SUMMARY_INSTRUCTIONS,
 import { buildRequestMessages, prepareToolCalls, looksLikeDetachedToolRefusal, BridgeProtocolError, toolResultMessage, mergeConsecutiveUserMessages, stripStoredReasoning } from "../protocol.js";
 import { createResponseView, createThinkingView } from "../ui-helpers.js";
 import { memoryIndexText } from "../memory.js";
+import { featureContextCategories } from "../features/index.js";
 import { createTaskEvidence, taskOutcome, isVerifiable } from "../task-evidence.js";
 import { runDelegateTask } from "../delegate.js";
 import { describeAttachments, attachmentRecord, imagePartsFor } from "../attachments.js";
@@ -275,6 +276,7 @@ export function installTurnLoop(ctx) {
         ? { 'Task correction (continuation note)': `An update was applied. Current correction: ${ctx.latestTaskUpdate.text.slice(0, 500)}${ctx.latestTaskUpdate.text.length > 500 ? ' [note abbreviated; consult saved task history before acting]' : ''}. Do not replay earlier proposed actions.` }
         : {}) };
     categories.Memory = "Saved memories about the user (read one with memory_search):\n" + memoryIndexText();
+    Object.assign(categories, featureContextCategories());
     const turnState = { now: new Date(), plan: ctx.plan, activeSkills: [...activeSkills], currentImages: turn.currentImages };
     const buildMessages = (items) => {
       // Correction metadata is host-owned. A compacted summary may omit or

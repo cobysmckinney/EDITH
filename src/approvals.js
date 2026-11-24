@@ -183,14 +183,21 @@ function exactAllowRule(rules, tool) {
 // CONFIRM_TOOLS says and even when a broad allow rule matches; only an exact
 // allow rule for that very command skips the prompt. Such decisions carry
 // risk: { findings: [{ category, label, reason }] }.
-export function decideApproval(tool, { readOnly, confirmTools, confirmToolsSkip = new Set(), approval, rules = [], shell, workspace, parsedFindings }) {
+//
+// Feature tools can add an assessment (features/index.js assessFeatureTool):
+// toolFindings are risk findings for a non-shell tool (they ask like a risky
+// run_shell command), and policy ({ reasons }) always asks, whatever the
+// rules or CONFIRM_TOOLS say; only a deny rule still wins.
+export function decideApproval(tool, { readOnly, confirmTools, confirmToolsSkip = new Set(), approval, rules = [], shell, workspace, parsedFindings, toolFindings, policy }) {
   const rule = rules.find((candidate) => ruleMatches(candidate, tool));
   if (rule?.decision === "deny") return { decision: "deny", source: "rule" };
   // save_skill always shows the workflow for confirmation before saving.
   if (tool.name === "save_skill") return { decision: "ask", source: "builtin" };
-  const risk = shellCommandRisk(tool, { shell, workspace, parsedFindings });
+  const risk = shellCommandRisk(tool, { shell, workspace, parsedFindings })
+    ?? (tool.name !== "run_shell" && toolFindings?.length ? { findings: toolFindings } : null);
+  if (policy) return { decision: "ask", source: "policy", policy, ...(risk ? { risk } : {}) };
   if (risk) {
-    if (rule?.decision !== "ask" && exactAllowRule(rules, tool)) return { decision: "allow", source: "rule", risk };
+    if (rule?.decision !== "ask" && tool.name === "run_shell" && exactAllowRule(rules, tool)) return { decision: "allow", source: "rule", risk };
     return { decision: "ask", source: rule?.decision === "ask" ? "rule" : "risk", risk };
   }
   if (approval === "never") return { decision: "allow", source: "builtin" };
@@ -203,7 +210,7 @@ export function decideApproval(tool, { readOnly, confirmTools, confirmToolsSkip 
 // computer operation, one path for deletes and moves, else the whole tool.
 export function alwaysAllowRule(tool) {
   const args = tool.args ?? {};
-  if (tool.name === "run_shell" && typeof args.command === "string") return { tool: tool.name, command: `^${escapeRegExp(args.command)}$`, decision: "allow" };
+  if (["run_shell", "run_remote"].includes(tool.name) && typeof args.command === "string") return { tool: tool.name, command: `^${escapeRegExp(args.command)}$`, decision: "allow" };
   if (tool.name === "computer" && args.operation) return { tool: tool.name, operation: args.operation, decision: "allow" };
   if (["delete_path", "move_path"].includes(tool.name)) {
     const paths = toolPaths(args);

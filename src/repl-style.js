@@ -49,6 +49,9 @@ const TOOL_LABELS = {
   memory_search: "Checking memory", memory_delete: "Forgetting", update_plan: "Updating plan",
   use_skill: "Loading workflow", view_image: "Viewing image", delegate_task: "Delegating",
   schedule_task: "Scheduling", list_scheduled_tasks: "Checking schedule", cancel_scheduled_task: "Cancelling schedule",
+  run_remote: "Running on hosts", host_list: "Listing hosts", host_add: "Adding host", host_update: "Updating host",
+  host_remove: "Removing host", host_test: "Testing host", host_credential_set: "Storing credential", host_facts: "Checking host facts",
+  host_note: "Noting host fact",
 };
 
 const COMPUTER_LABELS = {
@@ -70,7 +73,8 @@ export function describeTool(tool) {
     : TOOL_LABELS[tool.name] || tool.name;
   // Avoid echoing typed text, clipboard contents, or entire shell commands.
   const target = args.path || args.filename || args.pattern || args.title || args.process ||
-    args.query || args.url || args.task || (tool.name === "use_skill" || tool.name.startsWith("memory_") ? args.name : "");
+    args.query || args.url || args.task || (tool.name === "use_skill" || tool.name.startsWith("memory_") || tool.name.startsWith("host_") ? args.name || args.host : "") ||
+    (tool.name === "run_remote" && Array.isArray(args.hosts) ? args.hosts.join(", ") : "");
   return target ? `${label} · ${compactLine(target, 65)}` : label;
 }
 

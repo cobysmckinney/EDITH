@@ -30,6 +30,7 @@ export function createHeadlessUI({ onActivity = () => {} } = {}) {
     activity(text) { onActivity(String(text)); },
     notice(title, text) { ui.message(title, text); return Promise.resolve(false); },
     async ask() { throw new Error("A scheduled run cannot ask questions."); },
+    async requestCredential() { return null; },
     async confirmTool() { return false; },
     async pickModel() { return null; },
     async pickSetting() { return null; },
