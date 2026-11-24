@@ -17,7 +17,7 @@ export function installRecovery(ctx) {
 
   function sessionState(messages = ctx.conversation) {
     return { messages, model: process.env.MODEL || "", toolMode: ctx.toolMode, conversationId: ctx.conversationId, plan: ctx.plan, activeSkills: [...activeSkills],
-      taskEvidence: ctx.activeTaskEvidence?.snapshot() ?? null, taskUpdate: ctx.latestTaskUpdate, taskWorkspace: ctx.taskWorkspace, taskBatch: ctx.taskBatch };
+      taskEvidence: ctx.activeTaskEvidence?.snapshot() ?? null, taskUpdate: ctx.latestTaskUpdate, taskWorkspace: ctx.taskWorkspace, taskBatch: ctx.taskBatch, toolGroups: ctx.getActiveToolGroups?.() ?? [] };
   }
 
   function restoreTaskState(saved = {}) {
@@ -29,6 +29,8 @@ export function installRecovery(ctx) {
     for (const name of ctx.taskWorkspace?.methods.map(method => method.name) ?? (ctx.activeTaskEvidence ? [] : (saved.activeSkills ?? []))) activeSkills.add(name);
     ctx.queuedImages = [];
     ctx.latestTaskUpdate = saved.taskUpdate ?? null;
+    // Loaded tool groups belong to the conversation: kept on resume, cleared on /new.
+    ctx.setToolGroups?.(saved.toolGroups ?? []);
     ui.setPlan?.(ctx.plan);
   }
 

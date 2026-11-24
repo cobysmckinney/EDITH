@@ -126,6 +126,11 @@ function validSkillNames(names) {
   return Array.isArray(names) ? names.filter((name) => typeof name === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(name)).slice(0, 20) : [];
 }
 
+// Loaded on-demand tool group ids (src/toolsets.js); unknown ids are dropped on restore.
+function validToolGroupIds(ids) {
+  return Array.isArray(ids) ? [...new Set(ids.filter((id) => typeof id === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(id)))].slice(0, 32) : [];
+}
+
 function validTaskUpdate(update, taskEvidence) {
   if (update == null) return null;
   if (!record(update) || !taskEvidence || update.taskId !== taskEvidence.taskId ||
@@ -151,7 +156,7 @@ function validTaskWorkspace(value, evidence) {
   return { taskId: value.taskId, plan: validPlan(value.plan), methods };
 }
 
-export function serializeSession({ messages, summary = "", model = "", toolMode = "bridge", workspace = process.cwd(), conversationId = "", plan = [], activeSkills = [], taskEvidence = null, taskUpdate = null, taskWorkspace = null, taskBatch = null, title }) {
+export function serializeSession({ messages, summary = "", model = "", toolMode = "bridge", workspace = process.cwd(), conversationId = "", plan = [], activeSkills = [], taskEvidence = null, taskUpdate = null, taskWorkspace = null, taskBatch = null, toolGroups = [], title }) {
   if (typeof summary !== "string" || typeof model !== "string" || typeof workspace !== "string" ||
       typeof conversationId !== "string" || (conversationId && !SESSION_ID_PATTERN.test(conversationId)) ||
       !["bridge", "native"].includes(toolMode)) throw new Error("Invalid session metadata or tool mode.");
@@ -165,7 +170,8 @@ export function serializeSession({ messages, summary = "", model = "", toolMode 
     title: typeof title === "string" && title.trim() ? title.trim().slice(0, SESSION_TITLE_CHARS) : sessionTitle(safeMessages),
     model, workspace, toolMode, summary, conversationId, plan: bound?.plan ?? (evidence ? [] : validPlan(plan)),
     activeSkills: bound ? bound.methods.map(method => method.name) : (evidence ? [] : validSkillNames(activeSkills)),
-    taskEvidence: evidence, taskUpdate: validTaskUpdate(taskUpdate, evidence), taskWorkspace: bound, taskBatch: batch, messages: safeMessages,
+    taskEvidence: evidence, taskUpdate: validTaskUpdate(taskUpdate, evidence), taskWorkspace: bound, taskBatch: batch,
+    toolGroups: validToolGroupIds(toolGroups), messages: safeMessages,
   };
 }
 

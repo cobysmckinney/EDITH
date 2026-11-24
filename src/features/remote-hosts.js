@@ -185,11 +185,21 @@ function hostNote(args = {}) {
 
 function environmentContext() {
   const index = environmentIndexText();
-  return { title: "Environment", text: index ? `Remote hosts in the inventory (details: host_list, host_facts):\n${index}` : "" };
+  // The hosts tool group may be unloaded, so the key instruction travels with
+  // the inventory itself whenever there are hosts.
+  return { title: "Environment", text: index ? `Remote hosts in the inventory (details: host_list, host_facts):\n${index}\n` +
+    "Check host_facts before investigating a host and refresh it when stale; use run_remote, not ad-hoc " +
+    "Invoke-Command (load_tools hosts)." : "" };
 }
 
 export default {
   name: "remote-hosts",
+  group: {
+    id: "hosts",
+    title: "Remote hosts and host facts",
+    summary: "Load to work on inventory hosts listed in ENVIRONMENT or to add hosts: run_remote (not ad-hoc Invoke-Command), " +
+      "host facts/notes, host tests, secure credential prompts (never ask for passwords in chat).",
+  },
   definitions,
   readOnly: ["host_list", "host_test", "host_facts"],
   handlers: {

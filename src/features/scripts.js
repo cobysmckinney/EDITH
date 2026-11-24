@@ -198,6 +198,12 @@ export default {
   name: "scripts",
   definitions,
   readOnly: ["script_list", "script_show"],
+  group: {
+    id: "scripts",
+    title: "Script library",
+    summary: "Load before writing a non-trivial PowerShell script (a saved one may already fit; check_script finds " +
+      "syntax and 5.1 problems), or to save, run, test or export the user's saved scripts.",
+  },
   handlers: {
     script_save: handleSave, script_list: handleList, script_show: handleShow, script_run: handleRun, script_test: handleTest,
     script_generate_tests: handleGenerateTests, script_delete: handleDelete, script_export: handleExport,

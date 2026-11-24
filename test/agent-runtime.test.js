@@ -23,6 +23,7 @@ process.chdir(workspace);
 for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
 const { CONFIG_PATH, CONFIG_DIR, AGENTS_PATH, SKILLS_DIR } = await import("../src/constants.js");
 const { TOOL_DEFINITIONS } = await import("../src/tool-definitions.js");
+const { visibleToolDefinitions } = await import("../src/toolsets.js");
 const { createAgent, interactiveSetup } = await import("../src/agent.js");
 const { finishReply, buildCompletionRequest, executeLlmCall } = await import("../src/api.js");
 const { fitRequestHistory, summarizeHistory } = await import("../src/context.js");
@@ -1324,7 +1325,7 @@ test("a final answer after an unchecked mutation is flagged for verification", a
 
 test('compaction preserves the exact applied correction rather than relying on an abbreviated note', async () => {
   const { readBuiltInSkills } = await import('../src/extensions.js');
-  const budget = JSON.stringify({ messages: buildRequestMessages([{ role: 'user', content: 'continue' }], 'native', '', false, readBuiltInSkills()), tools: TOOL_DEFINITIONS }).length + 20000;
+  const budget = JSON.stringify({ messages: buildRequestMessages([{ role: 'user', content: 'continue' }], 'native', '', false, readBuiltInSkills()), tools: visibleToolDefinitions(TOOL_DEFINITIONS, []) }).length + 20000;
   config(`MAX_CONTEXT_CHARS=${budget}\nKEEP_RECENT_MESSAGES=1\nCOMPACTION=deterministic\n`);
   const correction = 'Change target to ' + 'A'.repeat(650) + ' EXACT-END';
   const history = [{ role: 'user', content: 'Original' }, { role: 'user', content: correction }];

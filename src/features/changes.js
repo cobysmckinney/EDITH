@@ -76,6 +76,13 @@ export const changesFeature = {
   name: "changes",
   definitions,
   readOnly: ["change_log"],
+  group: {
+    id: "changes",
+    title: "Safe system changes",
+    summary: "Load before changing system configuration (registry, services, policies, scheduled tasks, firewall, " +
+      "Windows features, system files) instead of using raw run_shell: plan, snapshot, preview, apply with " +
+      "verification, roll back, and the log of what EDITH changed.",
+  },
   handlers: {
     change_plan: (args, context) => planChange(args, context),
     change_snapshot: (args, context) => snapshotChange(args, context),

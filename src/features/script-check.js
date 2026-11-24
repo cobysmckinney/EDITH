@@ -37,6 +37,9 @@ export default {
   name: "script-check",
   definitions: [CHECK_SCRIPT_DEFINITION],
   readOnly: ["check_script"],
+  // Joins the scripts group; its title and summary come from scripts.js.
+  // run_shell's own parse preflight still blocks syntax errors without it.
+  group: { id: "scripts" },
   handlers: { check_script: handleCheckScript },
   guidance: "Before running or saving a non-trivial PowerShell script, check it with check_script and fix syntax errors, "
     + "5.1 compatibility issues and unexpected risky findings first.",

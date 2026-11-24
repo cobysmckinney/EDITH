@@ -131,6 +131,12 @@ export default {
   name: "health",
   definitions,
   readOnly: ["health_check_run", "health_check_list"],
+  group: {
+    id: "health",
+    title: "Health checks and monitoring",
+    summary: "Load for questions about this machine's health (disk, memory, updates, reboot, services, certificates, " +
+      "Defender, BitLocker), to record a known-good baseline, define custom checks, or schedule monitoring.",
+  },
   handlers: {
     health_check_run: healthCheckRun,
     health_baseline: healthBaseline,

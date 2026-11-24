@@ -77,6 +77,12 @@ export async function adminSessionTool(args = {}, context = {}) {
 
 export default {
   name: "elevation",
+  group: {
+    id: "admin",
+    title: "Administrator commands",
+    summary: "Load only after a command fails with \"Access is denied\" or needs elevation: runs commands in this chat's " +
+      "elevated PowerShell session (one UAC prompt; every command asks approval). Explain why admin is needed first.",
+  },
   definitions: windows ? [RUN_SHELL_ELEVATED_DEFINITION, ADMIN_SESSION_DEFINITION] : [],
   readOnly: [],
   handlers: { run_shell_elevated: runShellElevatedTool, admin_session: adminSessionTool },
