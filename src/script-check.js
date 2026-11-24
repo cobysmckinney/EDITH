@@ -37,7 +37,7 @@ import { spawn } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { basename, dirname, extname, join, resolve } from "node:path";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { classifyCommand, classifyParsedCommands } from "./command-safety.js";
 import { recordDiagnostic } from "./diagnostics.js";
 
@@ -82,12 +82,20 @@ function loaderCommand() {
   return Buffer.from(script, "utf16le").toString("base64");
 }
 
+// PowerShell keeps its module-analysis cache under LOCALAPPDATA; when that is
+// unset it writes the cache relative to the working directory instead.
+function workerEnvironment() {
+  const env = { ...process.env };
+  if (!env.LOCALAPPDATA) env.LOCALAPPDATA = join(homedir(), "AppData", "Local");
+  return env;
+}
+
 function startWorker() {
   let child;
   try {
     child = spawn(options.executable, ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-      // A fixed cwd: the worker must not hold the caller's (often temporary) directory open.
-      "-EncodedCommand", loaderCommand()], { cwd: dirname(WORKER_SCRIPT), windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
+      // A fixed cwd outside the source tree: PowerShell may write caches relative to it, and the worker must not hold the caller's (often temporary) directory open.
+      "-EncodedCommand", loaderCommand()], { cwd: tmpdir(), env: workerEnvironment(), windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
   } catch (error) {
     markUnavailable(error);
     return false;

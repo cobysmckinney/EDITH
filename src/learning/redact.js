@@ -1,0 +1,79 @@
+// Credential scrubbing for everything the learning loop sends to a model or
+// writes to disk: task digests, learned skills and the session search index.
+// Redaction replaces the secret value and keeps the surrounding text, so a
+// step such as "Connect-Server -Password <redacted>" stays readable.
+export const REDACTED = "<redacted>";
+
+// Values that name where a secret comes from rather than being one:
+// placeholders, variables, prompts. Left in place so procedures stay usable.
+const PLACEHOLDER = /^["']?(?:<[^>]*>|\$[\w:{}.()-]*|%\w+%|\{\{?[\w. -]+\}?\}|\*+|x{3,}|\.{3}|\(.*|get-credential\b.*|read-host\b.*|redacted|null|none|true|false|your[_-]?\w*|example\w*|placeholder\w*)["']?$/i;
+const keepPlaceholder = (match, prefix, secret) => (PLACEHOLDER.test(secret) ? match : `${prefix}${REDACTED}`);
+
+// A secret value: quoted, an <angle placeholder>, or a bare word.
+const VALUE = String.raw`("[^"\n]*"|'[^'\n]*'|<[^>\n]*>|[^\s;|)"',}]+)`;
+const rule = (prefix, flags = "gi") => new RegExp(`${prefix}${VALUE}`, flags);
+
+// [pattern, replacement]. Order matters: whole structures (private keys,
+// connection strings) go before the generic key=value rules.
+const RULES = [
+  // PEM private keys, whole block.
+  [/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g, REDACTED],
+  // Credentials inside URLs: scheme://user:password@host
+  [/\b([a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:)[^\s@/]+@/gi, `$1${REDACTED}@`],
+  // Connection-string fields: Password=...; Pwd=...; AccountKey=...; SharedAccessKey=...
+  [rule(String.raw`\b((?:password|pwd|passwd|account\s*key|shared\s*access\s*key|sharedaccesskey|accountkey|client\s*secret)\s*=\s*)`), keepPlaceholder],
+  // Well-known token formats.
+  [/\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{16,}/g, REDACTED],
+  [/\bAKIA[0-9A-Z]{16}\b/g, REDACTED],
+  [/\bgh[pousr]_[A-Za-z0-9]{20,}/g, REDACTED],
+  [/\bgithub_pat_[A-Za-z0-9_]{20,}/g, REDACTED],
+  [/\bxox[abprs]-[A-Za-z0-9-]{10,}/g, REDACTED],
+  [/\bAIza[0-9A-Za-z_-]{30,}/g, REDACTED],
+  [/\bglpat-[A-Za-z0-9_-]{16,}/g, REDACTED],
+  [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, REDACTED],
+  // Authorization headers.
+  [/\b((?:authorization|proxy-authorization)\s*[:=]\s*["']?(?:bearer|basic|token)?\s*)[A-Za-z0-9._~+/=-]{8,}/gi, `$1${REDACTED}`],
+  [/\b(bearer\s+)[A-Za-z0-9._~+/=-]{16,}/gi, `$1${REDACTED}`],
+  // PowerShell: -Password 'x', -Token x, ConvertTo-SecureString 'x' -AsPlainText
+  [rule(String.raw`(-(?:password|passwd|pwd|token|apikey|api_key|secret|clientsecret|accesstoken|key)\s+)`), keepPlaceholder],
+  [rule(String.raw`(ConvertTo-SecureString\s+(?:-String\s+)?)`), keepPlaceholder],
+  // CLI flags: --password=x, --token x.
+  [rule(String.raw`(--(?:password|passwd|token|api-key|apikey|secret|client-secret|access-token)(?:=|\s+))`), keepPlaceholder],
+  // Assignments: password = "x", $apiKey = 'x', API_KEY=x, "token": "x"
+  [rule(String.raw`((?:\$|\b)[\w.:-]*(?:password|passwd|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|credential)s?["']?\s*[:=]\s*)`), keepPlaceholder],
+  // "the password is X", "set the password to X" prose.
+  [rule(String.raw`\b(password\s+(?:is|was|to|of)\s+)`), keepPlaceholder],
+  // Long opaque tokens: 32+ hex characters or 40+ base64-like characters.
+  [/\b[a-f0-9]{32,}\b/gi, REDACTED],
+  [/\b[A-Za-z0-9+/_-]{40,}={0,2}(?![A-Za-z0-9+/_-])/g, (match) => (/[0-9]/.test(match) && /[A-Za-z]/.test(match) ? REDACTED : match)],
+];
+
+export function redactText(value) {
+  let text = String(value ?? "");
+  for (const [pattern, replacement] of RULES) text = text.replace(pattern, replacement);
+  return text;
+}
+
+// True when the text carries something redaction would remove. Used to
+// reject learned skills outright rather than store a scrubbed copy.
+export function containsSecret(value) {
+  const text = String(value ?? "");
+  return redactText(text) !== text;
+}
+
+// Deep copy of a JSON-like value with every string redacted and bounded.
+export function redactValue(value, maxString = 400, depth = 0) {
+  if (typeof value === "string") {
+    const text = redactText(value);
+    return text.length > maxString ? `${text.slice(0, maxString)}…` : text;
+  }
+  if (value === null || typeof value !== "object") return value;
+  if (depth > 4) return "[…]";
+  if (Array.isArray(value)) return value.slice(0, 20).map((item) => redactValue(item, maxString, depth + 1));
+  const out = {};
+  for (const [key, item] of Object.entries(value).slice(0, 30)) {
+    out[key] = /password|passwd|secret|token|api[_-]?key|credential|cookie/i.test(key) && typeof item === "string" && !PLACEHOLDER.test(item)
+      ? REDACTED : redactValue(item, maxString, depth + 1);
+  }
+  return out;
+}

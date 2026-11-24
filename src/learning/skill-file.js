@@ -1,0 +1,90 @@
+// The on-disk format of a learned skill: a small front matter block with
+// provenance, version and usage statistics, then the Markdown procedure.
+// Pure functions; extensions.js uses parseLearnedSkill so the statistics
+// never reach the model, only the procedure does.
+//
+//   ---
+//   origin: learned
+//   description: One line shown in the skill index.
+//   learned_from: <conversation id>
+//   created: 2026-01-01T00:00:00.000Z
+//   updated: 2026-01-01T00:00:00.000Z
+//   version: 1
+//   uses: 0
+//   successes: 0
+//   failures: 0
+//   last_used:
+//   ---
+//   # Title
+//   ...
+export const ORIGINS = ["learned", "personal"];
+const FIELDS = ["origin", "description", "learned_from", "created", "updated", "version", "uses", "successes", "failures", "last_used"];
+const COUNTERS = ["version", "uses", "successes", "failures"];
+const BLOCK = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/;
+
+const oneLine = (value, limit) => String(value ?? "").replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, limit);
+
+// Returns { meta, body } when the file carries learning front matter (an
+// origin field), otherwise { meta: null, body: text } unchanged.
+export function parseLearnedSkill(text) {
+  const source = String(text ?? "");
+  const match = BLOCK.exec(source);
+  if (!match) return { meta: null, body: source };
+  const fields = {};
+  for (const line of match[1].split(/\r?\n/)) {
+    const field = /^([a-z_]+):\s?(.*)$/.exec(line);
+    if (field && FIELDS.includes(field[1])) fields[field[1]] = field[2].trim();
+  }
+  if (!ORIGINS.includes(fields.origin)) return { meta: null, body: source };
+  const meta = { origin: fields.origin, description: oneLine(fields.description, 240),
+    learned_from: oneLine(fields.learned_from, 160), created: oneLine(fields.created, 40), updated: oneLine(fields.updated, 40),
+    last_used: oneLine(fields.last_used, 40) };
+  for (const key of COUNTERS) {
+    const number = Number(fields[key]);
+    meta[key] = Number.isSafeInteger(number) && number >= 0 ? number : key === "version" ? 1 : 0;
+  }
+  if (meta.version < 1) meta.version = 1;
+  return { meta, body: source.slice(match[0].length) };
+}
+
+export function formatLearnedSkill(meta, body) {
+  const lines = FIELDS.map((key) => `${key}: ${key === "description" ? oneLine(meta[key], 240) : String(meta[key] ?? "")}`);
+  return `---\n${lines.join("\n")}\n---\n${String(body ?? "").replace(/^\s+/, "")}${String(body ?? "").endsWith("\n") ? "" : "\n"}`;
+}
+
+const titleCase = (name) => name.split(/[-_]+/).filter(Boolean).map((word) => word[0].toUpperCase() + word.slice(1)).join(" ");
+
+// The Markdown body of a proposed skill, in the shape of the built-in
+// workflows: title, summary paragraph, When to use, Procedure, Pitfalls,
+// Verification.
+export function renderSkillBody(skill) {
+  const sections = [`# ${titleCase(skill.name)}`, "", skill.description.trim()];
+  if (skill.when_to_use?.trim()) sections.push("", "## When to use", "", skill.when_to_use.trim());
+  sections.push("", "## Procedure", "", skill.steps.trim());
+  if (skill.pitfalls?.trim()) sections.push("", "## Pitfalls", "", skill.pitfalls.trim());
+  if (skill.verification?.trim()) sections.push("", "## Verification", "", skill.verification.trim());
+  return `${sections.join("\n")}\n`;
+}
+
+// A plain line diff ("  " same, "- " removed, "+ " added) by longest common
+// subsequence. Bounded: very long inputs are compared on their first lines.
+export function lineDiff(before, after, maxLines = 600) {
+  const a = String(before ?? "").split(/\r?\n/).slice(0, maxLines);
+  const b = String(after ?? "").split(/\r?\n/).slice(0, maxLines);
+  const table = Array.from({ length: a.length + 1 }, () => new Uint16Array(b.length + 1));
+  for (let i = a.length - 1; i >= 0; i--) {
+    for (let j = b.length - 1; j >= 0; j--) {
+      table[i][j] = a[i] === b[j] ? table[i + 1][j + 1] + 1 : Math.max(table[i + 1][j], table[i][j + 1]);
+    }
+  }
+  const out = [];
+  let i = 0, j = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) { out.push(`  ${a[i]}`); i++; j++; }
+    else if (table[i + 1][j] >= table[i][j + 1]) out.push(`- ${a[i++]}`);
+    else out.push(`+ ${b[j++]}`);
+  }
+  while (i < a.length) out.push(`- ${a[i++]}`);
+  while (j < b.length) out.push(`+ ${b[j++]}`);
+  return out.join("\n");
+}

@@ -1,0 +1,128 @@
+// Turns a validated reflection proposal into a change: dedupes against
+// existing skills, runs the safety checks, then writes the skill (auto mode)
+// or queues it for review (suggest mode).
+import { saveMemory } from "../memory.js";
+import { readBuiltInSkills } from "../built-in-skills.js";
+import { checkSkillSafety, checkMemorySafety } from "./safety.js";
+import { saveLearnedSkill, readSkillFile, archiveSkill } from "./skill-store.js";
+import { queueSuggestion, takeSuggestion } from "./state.js";
+
+const STOP_WORDS = new Set(["a", "an", "and", "the", "to", "of", "for", "in", "on", "with", "or", "use", "when", "it", "is", "by", "from", "this", "that", "your", "my"]);
+const tokens = (text) => new Set(String(text ?? "").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length > 1 && !STOP_WORDS.has(word)));
+function jaccard(a, b) {
+  if (!a.size || !b.size) return 0;
+  let shared = 0;
+  for (const item of a) if (b.has(item)) shared++;
+  return shared / (a.size + b.size - shared);
+}
+
+// 0..1: mostly the name, partly the one-line description.
+export function skillSimilarity(a, b) {
+  if (a.name.toLowerCase() === b.name.toLowerCase()) return 1;
+  return 0.6 * jaccard(tokens(a.name.replace(/[-_]/g, " ")), tokens(b.name.replace(/[-_]/g, " "))) +
+    0.4 * jaccard(tokens(a.description), tokens(b.description));
+}
+
+export const SIMILAR_THRESHOLD = 0.5;
+
+export function mostSimilar(skill, skills) {
+  let best = null;
+  for (const candidate of skills) {
+    const score = skillSimilarity(skill, candidate);
+    if (score >= SIMILAR_THRESHOLD && (!best || score > best.score)) best = { skill: candidate, score };
+  }
+  return best;
+}
+
+const builtInNames = () => readBuiltInSkills().map((skill) => skill.name);
+
+// Decides create vs update for a proposal against the current skills.
+// Returns { mode: "create"|"update", skill } or { rejected: reason }.
+export function resolveTarget(proposal, skills) {
+  const personal = skills.filter((skill) => !skill.builtIn);
+  const builtIns = builtInNames();
+  let skill = proposal.skill;
+  if (builtIns.some((name) => name.toLowerCase() === skill.name)) return { rejected: "built_in" };
+  if (readSkillFile(skill.name)) return { mode: "update", skill };
+  if (proposal.action === "update_skill") {
+    const similar = mostSimilar(skill, personal);
+    return similar ? { mode: "update", skill: { ...skill, name: similar.skill.name } } : { mode: "create", skill };
+  }
+  const similar = mostSimilar(skill, personal);
+  if (similar && readSkillFile(similar.skill.name)) return { mode: "update", skill: { ...skill, name: similar.skill.name } };
+  return { mode: "create", skill };
+}
+
+function noticeText(result) {
+  if (result.status === "queued") return `EDITH suggests ${result.mode === "update" ? `an update to the skill ${result.name}` : `a new skill: ${result.name}`}. Review it on the Skills page.`;
+  if (result.kind === "memory") return `EDITH saved a memory: ${result.name}`;
+  return result.action === "created" ? `EDITH learned a new skill: ${result.name}` : `EDITH updated the skill ${result.name} (version ${result.version})`;
+}
+
+function writeSkill({ mode, skill }, sessionId) {
+  const saved = saveLearnedSkill({ skill, sessionId, mode });
+  return { status: "applied", kind: "skill", ...saved };
+}
+
+// mode: "auto" applies, "suggest" queues. Returns a result with a notice
+// text, or { status: "rejected"|"skipped", reasons }.
+export function applyProposal(proposal, { mode, sessionId = "", skills = [], reason = "" }) {
+  if (!proposal || proposal.action === "none") return { status: "skipped", reasons: ["none"] };
+  if (proposal.action === "save_memory") {
+    const safety = checkMemorySafety(proposal.memory);
+    if (!safety.ok) return { status: "rejected", kind: "memory", reasons: safety.reasons };
+    if (mode === "suggest") {
+      const queued = queueSuggestion({ kind: "memory", memory: proposal.memory, sessionId, reason });
+      const result = { status: "queued", kind: "memory", name: proposal.memory.name, suggestionId: queued.id };
+      return { ...result, text: `EDITH suggests remembering: ${proposal.memory.description}. Review it on the Skills page.` };
+    }
+    try {
+      saveMemory({ ...proposal.memory, provenance: "inferred" });
+    } catch (error) { return { status: "rejected", kind: "memory", reasons: ["memory_refused"], error: error.message }; }
+    const result = { status: "applied", kind: "memory", action: "saved", name: proposal.memory.name };
+    return { ...result, text: noticeText(result) };
+  }
+  const target = resolveTarget(proposal, skills);
+  if (target.rejected) return { status: "rejected", kind: "skill", reasons: [target.rejected] };
+  const safety = checkSkillSafety(target.skill, { builtInNames: builtInNames() });
+  if (!safety.ok) return { status: "rejected", kind: "skill", reasons: safety.reasons };
+  if (mode === "suggest") {
+    const queued = queueSuggestion({ kind: "skill", mode: target.mode, skill: target.skill, sessionId,
+      reason: proposal.patch_reason || reason });
+    const result = { status: "queued", kind: "skill", mode: target.mode, name: target.skill.name, suggestionId: queued.id };
+    return { ...result, text: noticeText(result) };
+  }
+  const result = writeSkill(target, sessionId);
+  return { ...result, reason: proposal.patch_reason || "", text: noticeText(result) };
+}
+
+// Approves a queued suggestion: re-checked against the skills as they are now.
+export function approveSuggestion(id, skills) {
+  const suggestion = takeSuggestion(id);
+  if (suggestion.kind === "memory") {
+    return applyProposal({ action: "save_memory", memory: suggestion.memory }, { mode: "auto", sessionId: suggestion.sessionId });
+  }
+  if (suggestion.kind === "archive") {
+    archiveSkill(suggestion.name);
+    return { status: "applied", kind: "archive", action: "archived", name: suggestion.name, text: `Archived the skill ${suggestion.name}.` };
+  }
+  if (suggestion.kind === "merge") return applyMerge(suggestion, suggestion.sessionId);
+  return applyProposal({ action: suggestion.mode === "update" ? "update_skill" : "create_skill", skill: suggestion.skill,
+    patch_reason: suggestion.reason }, { mode: "auto", sessionId: suggestion.sessionId, skills });
+}
+
+// A curator merge: the merged text becomes a new version of `into` (its
+// history keeps the old one) and every skill in `from` is archived.
+export function applyMerge({ into, from, skill }, sessionId = "") {
+  const safety = checkSkillSafety({ ...skill, name: into }, { builtInNames: builtInNames() });
+  if (!safety.ok) return { status: "rejected", kind: "merge", reasons: safety.reasons };
+  if (!readSkillFile(into) || from.some((name) => !readSkillFile(name))) return { status: "rejected", kind: "merge", reasons: ["missing_skill"] };
+  const saved = saveLearnedSkill({ skill: { ...skill, name: into }, sessionId, mode: "update" });
+  for (const name of from) archiveSkill(name);
+  return { status: "applied", kind: "merge", ...saved, archived: from, text: `Merged ${from.join(", ")} into ${into}.` };
+}
+
+export function rejectSuggestion(id) {
+  takeSuggestion(id);
+  return { status: "rejected", reasons: ["user"] };
+}

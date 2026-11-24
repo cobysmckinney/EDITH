@@ -58,7 +58,7 @@ Global (not per chat) on `window.edith`: `sessions()`, `getSettings()`,
 `openDebugFolder()`, `openFolder(name)`, `overview()`, `memories()`,
 `saveMemory(fields)`, `deleteMemory(name)`, `schedule()`, `createScheduledTask(fields)`,
 `scheduleAction(id, action)`, `skills()`, `permissions()`, `addPermission(rule)`,
-`removePermission(index)`, `diagnostics()`.
+`removePermission(index)`, `diagnostics()`, and `learning.*` (see Learning loop).
 
 ### Settings while chats work
 
@@ -111,6 +111,7 @@ batched per chat). Events without `chatId` are global.
 | `usage` | `{ text, sessionText }` |
 | `prompt` | `{ id, kind: 'confirm'|'input'|'choice'|'editor', title, label?, items?, secret?, initial?, allowAlways?, ... }`. Approval request fields from the agent (for example a `risk` field) are passed through unchanged. |
 | `dismiss-prompt` | `{ id }` |
+| `learned` | `{ notice: { id, kind, status, action, name, version, suggestionId, text } }` from the background learning loop, after `finished`. `kind`: `skill`, `memory`, `merge`, `archive`, `curator`; `status`: `applied` or `queued`. Show as text with View (Skills page) and, for an applied skill, Undo (`learning.undo(name, version)`). |
 | `reset` | conversation replaced (`/new`, `/resume`); clear the chat view |
 | `activity`, `clear-activity`, `activity-visible`, `reasoning-visible`, `restore-input`, `focus`, `follow` | view hints, as before |
 
@@ -141,3 +142,20 @@ should use `edith.chats.*` directly.
 - `/new` or `/resume` resets the Cua session only when no other chat is working.
 - Closing the window quits every chat (bounded, 15 s), then shuts Cua down.
 - `/exit` in any chat closes the app.
+
+## Learning loop (`window.edith.learning`)
+
+After a qualifying task (see `src/learning/digest.js`) each chat runs one background
+reflection model call and sends a `learned` event when it created, updated or
+queued something. Methods (global; arguments validated in the preload and again in
+`src/desktop/learning-data.js`):
+
+| Method | Returns | Notes |
+| --- | --- | --- |
+| `view()` | `{ mode, dailyLimit, suggestions, archived }` | `mode`: `auto`, `suggest` or `off` (`LEARNING` in `~/.edith/config`). |
+| `setMode(mode)` | view | |
+| `history(name)` | `[{ version, current, updated, text, diff }]` | Newest first; `diff` is plain text against the previous version. |
+| `undo(name, version?)` | `{ action, name, version }` | Restores the previous version, or removes a newly learned skill (its text stays in `.history`). Rejects when the skill changed since `version`. |
+| `restore(name, version)` | `{ action, name, version }` | An earlier version's text becomes a new version. |
+| `archive(name)` / `unarchive(name)` | `{ action, name }` | Moves to or from `~/.edith/skills/.archive`; never deletes. |
+| `decide(suggestionId, decision)` | view | `decision`: `approve` or `reject` (suggest-mode review queue). |

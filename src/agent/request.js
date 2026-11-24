@@ -95,6 +95,8 @@ export function installRequests(ctx) {
         ui.endRun?.(outcome);
         ui.focusInput();
       }
+      // Background work after the request (the learning loop); never awaited.
+      try { ctx.requestFinished?.(request, current, outcome); } catch { /* best effort */ }
     }
   }
 

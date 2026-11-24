@@ -10,6 +10,7 @@
 //   commands.js         the slash-command table and submit()
 //   lifecycle.js        start, cancel, new conversation, quit
 //   computer-lease.js   computer/clipboard calls and Cua authorization across agents
+//   learning-hook.js    finished-request events for the learning loop (src/learning/)
 // Command names, help and picker text live in command-catalog.js.
 import { registerComputerUser } from "./agent/computer-lease.js";
 import { onIncidentSaved } from "./incidents.js";
@@ -25,6 +26,7 @@ import { installCommandHandlers } from "./agent/command-handlers.js";
 import { installRequests } from "./agent/request.js";
 import { installCommands } from "./agent/commands.js";
 import { installLifecycle } from "./agent/lifecycle.js";
+import { installLearningHook } from "./agent/learning-hook.js";
 
 export { interactiveSetup, pathHasSymlink, normalizeMaxToolRounds, toolLocation, groupToolBatches, summarizeToolResult };
 
@@ -63,6 +65,7 @@ export function createAgent(ui, dependencies = {}) {
   installBatchTools(ctx);
   installSettings(ctx);
   installToolDispatch(ctx);
+  installLearningHook(ctx);
   installTurnLoop(ctx);
   installCommandHandlers(ctx);
   installRequests(ctx);

@@ -35,6 +35,16 @@ function describeApproval(tool) {
   catch { return String(tool?.name ?? ''); }
 }
 
+const LEARNED_KINDS = new Set(['skill', 'memory', 'merge', 'archive', 'curator']);
+export function learnedNotice(notice, id) {
+  const text = (value, limit) => (typeof value === 'string' ? value.replace(/[\x00-\x1f\x7f]+/g, ' ').slice(0, limit) : '');
+  return {
+    id, kind: LEARNED_KINDS.has(notice.kind) ? notice.kind : 'skill', status: notice.status === 'queued' ? 'queued' : 'applied',
+    action: text(notice.action, 20), name: text(notice.name, 64), version: Number.isSafeInteger(notice.version) ? notice.version : null,
+    suggestionId: text(notice.suggestionId, 40) || null, text: text(notice.text, 300),
+  };
+}
+
 export const APPEND_FLUSH_MS = 16;
 
 // The agent's UI contract, independent of Electron so lifecycle and approval
@@ -158,6 +168,8 @@ export function createDesktopUI(send, onClose = () => {}) {
         detail: toolResultDetail(result), duration_ms: Date.now() - step.startedAt });
       for (const warning of result?.warnings || []) ui.activity(warning);
     },
+    // A notice from the background learning loop: plain, bounded fields only.
+    learned(notice = {}) { emit('learned', { notice: learnedNotice(notice, ++serial) }); },
     initialize() { emit('initialize', { commands: COMMAND_DETAILS }); },
     // A reloaded renderer starts empty: send it what it needs to carry on.
     replay() {

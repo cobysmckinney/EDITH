@@ -13,6 +13,7 @@ import { createTaskEvidence, taskOutcome, isVerifiable } from "../task-evidence.
 import { runDelegateTask } from "../delegate.js";
 import { describeAttachments, attachmentRecord, imagePartsFor } from "../attachments.js";
 import { yieldToEventLoop } from "./tool-dispatch.js";
+import { featureTurnNotes } from "../features/index.js";
 
 const MAX_PROTOCOL_RETRIES = 3;
 
@@ -91,8 +92,14 @@ export function installTurnLoop(ctx) {
       clarifiedAccess: false,
       verificationFollowUp: false,
       observedSinceMutation: false,
+      // For the learning loop (src/agent/learning-hook.js): what was asked
+      // and which tools ran, kept in memory for this request only.
+      userText: text,
+      toolLog: [],
+      historyStart: ctx.conversation.length,
     };
     current.tunables = turn.tunables;
+    current.turn = turn;
 
     if (ui.viewMode === "splash") {
       ui.enterConversation();
@@ -275,6 +282,8 @@ export function installTurnLoop(ctx) {
         ? { 'Task correction (continuation note)': `An update was applied. Current correction: ${ctx.latestTaskUpdate.text.slice(0, 500)}${ctx.latestTaskUpdate.text.length > 500 ? ' [note abbreviated; consult saved task history before acting]' : ''}. Do not replay earlier proposed actions.` }
         : {}) };
     categories.Memory = "Saved memories about the user (read one with memory_search):\n" + memoryIndexText();
+    if (!turn.notes) turn.notes = featureTurnNotes(ctx.featureStates);
+    Object.assign(categories, turn.notes);
     const turnState = { now: new Date(), plan: ctx.plan, activeSkills: [...activeSkills], currentImages: turn.currentImages };
     const buildMessages = (items) => {
       // Correction metadata is host-owned. A compacted summary may omit or

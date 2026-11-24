@@ -10,6 +10,9 @@
 //   createState({ agentId }):  per-chat (per-agent) state, optional
 //   disposeState(state):       cleanup when that agent quits, optional (may be async)
 //   resetState(state):         cleanup on /new (conversation reset), optional (may be async)
+//   onRequestFinished(event, { state, agentId }): after each request ends, optional;
+//                must return quickly (start background work, do not await it)
+//   turnNotes(state):          { title: text } added to EDITH TURN CONTEXT, optional
 //
 // Feature modules must not import tool-definitions.js or tools.js (cycle).
 // A feature handler with a built-in tool's name (shell-session's run_shell)
@@ -18,10 +21,10 @@ import shellSession from "./shell-session.js";
 import scriptCheck from "./script-check.js";
 import health from "./health.js";
 import eventLog from "./event-log.js";
-
 import { changesFeature } from "./changes.js";
+import learning from "./learning.js";
 
-const FEATURES = [shellSession, scriptCheck, health, eventLog, changesFeature];
+const FEATURES = [shellSession, scriptCheck, health, eventLog, changesFeature, learning];
 
 export function featureList() { return FEATURES; }
 
@@ -43,6 +46,22 @@ export async function disposeFeatureStates(states = {}) {
 export async function resetFeatureStates(states = {}) {
   await Promise.allSettled(FEATURES.map((feature) =>
     Promise.resolve().then(() => feature.resetState?.(states[feature.name]))));
+}
+
+// A feature's failure never affects the request that just finished.
+export function notifyRequestFinished(states = {}, agentId, event) {
+  for (const feature of FEATURES) {
+    if (typeof feature.onRequestFinished !== "function") continue;
+    try { feature.onRequestFinished(event, { state: states[feature.name], agentId }); } catch { /* best effort */ }
+  }
+}
+
+export function featureTurnNotes(states = {}) {
+  const notes = {};
+  for (const feature of FEATURES) {
+    try { Object.assign(notes, feature.turnNotes?.(states[feature.name]) ?? {}); } catch { /* best effort */ }
+  }
+  return notes;
 }
 
 // Handlers bound to one agent's feature state.

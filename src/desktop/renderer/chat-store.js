@@ -76,6 +76,34 @@ function addMessage(chat, event, now) {
   return withGroups(chat, [...chat.entries, entry]);
 }
 
+// A notice from the learning loop ("EDITH learned a new skill: X"), shown as
+// its own row with View and Undo. Fields are copied as plain, bounded values.
+const LEARNED_TEXT = (value, limit) => (typeof value === 'string' ? value.slice(0, limit) : '');
+export function learnedEntry(notice, now) {
+  const source = notice && typeof notice === 'object' ? notice : {};
+  return { id: `learned-${Number.isSafeInteger(source.id) ? source.id : now}`, role: 'LEARNED', at: now,
+    text: LEARNED_TEXT(source.text, 300) || 'EDITH learned something from this task.',
+    learned: { kind: LEARNED_TEXT(source.kind, 20), status: source.status === 'queued' ? 'queued' : 'applied',
+      name: LEARNED_TEXT(source.name, 64), version: Number.isSafeInteger(source.version) ? source.version : null,
+      undoable: source.status !== 'queued' && source.kind === 'skill' && Boolean(source.name), undone: false } };
+}
+
+function addLearned(chat, event, now) {
+  const entry = learnedEntry(event.notice, now);
+  if (entryIndex(chat.entries, entry.id) !== -1) return chat;
+  return withGroups(chat, [...chat.entries, entry]);
+}
+
+// The user undid a learned change from its notice: the row says so.
+export function markLearnedUndone(store, chatId, entryId) {
+  const chat = store.chats[chatId];
+  if (!chat) return store;
+  const index = entryIndex(chat.entries, entryId);
+  if (index === -1 || chat.entries[index].role !== 'LEARNED') return store;
+  const entry = chat.entries[index];
+  return { ...store, chats: { ...store.chats, [chatId]: replaceEntry(chat, index, { ...entry, learned: { ...entry.learned, undone: true, undoable: false } }) } };
+}
+
 function startStep(chat, event, now) {
   const step = { id: `step-${event.id}`, role: 'STEP', label: String(event.label ?? 'Tool'), status: 'running', at: now, turnId: chat.currentTurn };
   return withGroups(chat, [...chat.entries, step]);
@@ -144,6 +172,7 @@ export function applyChatEvent(chat, event, now = Date.now(), replay = false) {
     case 'prompt': return { ...chat, prompt: event };
     case 'dismiss-prompt': return chat.prompt?.id === event.id ? { ...chat, prompt: null } : chat;
     case 'reset': return resetChat(chat);
+    case 'learned': return addLearned(chat, event, now);
     case 'restore-input': return { ...chat, restoreInput: { text: String(event.text ?? ''), nonce: event.seq ?? now } };
     case 'focus': return { ...chat, focusRequest: chat.focusRequest + 1 };
     case 'follow': return { ...chat, followRequest: chat.followRequest + 1 };

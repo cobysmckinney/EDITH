@@ -41,14 +41,19 @@ export const COMMANDS = [
     "Show or change the active model." },
   { name: "/models", description: "Browse available models", usage: "[filter]", help:
     "Fetch models from the configured endpoint and pick one by number." },
-  { name: "/skills", description: "Browse your workflows", helpUsage: "/skills [list|show <name>|run <name> <task>|path]", help:
+  { name: "/skills", description: "Browse your workflows", helpUsage: "/skills [list|show <name>|run <name> <task>|undo <name>|curate|path]", help:
     "Browse built-in and personal workflows, read one, or start a task with it.\n" +
     "Includes computer use, ticket triage, research, inbox triage, data entry,\n" +
-    "and troubleshooting. Personal workflows live in ~/.edith/skills.",
+    "and troubleshooting. Personal workflows live in ~/.edith/skills.\n" +
+    "EDITH also learns skills from finished multi-step tasks (LEARNING=auto|suggest|off\n" +
+    "in ~/.edith/config). /skills undo <name> restores a skill's previous version;\n" +
+    "/skills curate merges near-duplicate learned skills and archives unused ones.",
   picker: [
     { command: "/skills list", description: "List available workflows" },
     { command: "/skills show", description: "Read a workflow", usage: "<name>" },
     { command: "/skills run", description: "Start a workflow", usage: "<name> <task>" },
+    { command: "/skills undo", description: "Undo the last learned change to a skill", usage: "<name>" },
+    { command: "/skills curate", description: "Merge and tidy learned skills" },
   ] },
   { name: "/author-skill", description: "Create a reusable workflow", usage: "<name> [description]", help:
     "Teach EDITH a new reusable skill by describing the task in conversation\n" +

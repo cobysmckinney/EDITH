@@ -1,0 +1,156 @@
+// Keyword recall over saved conversations: a small inverted index in
+// ~/.edith/index/sessions.json (term counts per session file), refreshed
+// incrementally by file size and modification time, and ranked with BM25.
+// Snippets are read from the session file at query time and redacted.
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { CONFIG_DIR, SESSION_DIR } from "../constants.js";
+import { loadSession } from "../sessions.js";
+import { HOST_RESULT_PREFIX, isInternalUserMessage } from "../context.js";
+import { atomicWrite } from "./skill-store.js";
+import { redactText } from "./redact.js";
+
+export const INDEX_DIR = join(CONFIG_DIR, "index");
+const INDEX_PATH = join(INDEX_DIR, "sessions.json");
+const INDEX_VERSION = 1;
+const MAX_TERMS_PER_DOC = 4_000;
+const MAX_TOOL_TEXT = 1_500;
+const MAX_DOCS = 2_000;
+const STOP_WORDS = new Set(("the and for are but not you your with this that from have has had was were will would can could " +
+  "should what when where which who how all any into out our its it's they them then than there their about just also " +
+  "please edith host result").split(" "));
+
+export function tokenize(text) {
+  const words = String(text ?? "").normalize("NFKC").toLowerCase().split(/[^\p{L}\p{N}_]+/u);
+  const terms = [];
+  for (let word of words) {
+    if (word.length < 2 || word.length > 40 || STOP_WORDS.has(word)) continue;
+    if (word.length > 3 && word.endsWith("s") && !word.endsWith("ss")) word = word.slice(0, -1);
+    terms.push(word);
+  }
+  return terms;
+}
+
+const textOf = (content) => typeof content === "string" ? content
+  : Array.isArray(content) ? content.filter((part) => part?.type === "text").map((part) => String(part.text ?? "")).join("\n") : "";
+
+// The searchable text of each message: what the user and EDITH wrote, plus
+// tool results (bounded and redacted). Images and internal notes are skipped.
+export function messageTexts(messages = []) {
+  const out = [];
+  for (const message of messages) {
+    const text = textOf(message?.content);
+    if (!text.trim()) continue;
+    if (message.role === "user") {
+      if (text.trimStart().startsWith(HOST_RESULT_PREFIX)) out.push({ role: "tool", text: redactText(text.slice(0, MAX_TOOL_TEXT)) });
+      else if (!isInternalUserMessage(text)) out.push({ role: "user", text: redactText(text) });
+    } else if (message.role === "assistant") out.push({ role: "assistant", text: redactText(text) });
+    else if (message.role === "tool") out.push({ role: "tool", text: redactText(text.slice(0, MAX_TOOL_TEXT)) });
+  }
+  return out;
+}
+
+function readIndex() {
+  try {
+    const data = JSON.parse(readFileSync(INDEX_PATH, "utf8"));
+    if (data?.version === INDEX_VERSION && data.docs && typeof data.docs === "object") return data;
+  } catch {}
+  return { version: INDEX_VERSION, docs: {} };
+}
+
+function indexDocument(id, stats) {
+  const session = loadSession(id);
+  const counts = new Map();
+  let length = 0;
+  for (const { text } of messageTexts(session.messages)) {
+    for (const term of tokenize(text)) { counts.set(term, (counts.get(term) ?? 0) + 1); length++; }
+  }
+  for (const term of tokenize(session.title)) { counts.set(term, (counts.get(term) ?? 0) + 2); length += 2; }
+  const tf = Object.fromEntries([...counts].sort((a, b) => b[1] - a[1]).slice(0, MAX_TERMS_PER_DOC));
+  return { mtimeMs: stats.mtimeMs, size: stats.size, title: session.title, savedAt: session.savedAt,
+    conversationId: session.conversationId || id, scheduled: Boolean(session.scheduled), recovery: session.recovery === true, length, tf };
+}
+
+// Brings the index in line with the session folder: new and changed files
+// are (re)indexed, removed ones dropped. Returns { index, changed }.
+export function refreshSessionIndex() {
+  const index = readIndex();
+  let names = [];
+  try { names = readdirSync(SESSION_DIR).filter((name) => name.endsWith(".json")).sort().slice(-MAX_DOCS); } catch {}
+  const present = new Set();
+  let changed = 0;
+  for (const name of names) {
+    const id = name.slice(0, -5);
+    present.add(id);
+    let stats;
+    try { stats = statSync(join(SESSION_DIR, name)); } catch { continue; }
+    const doc = index.docs[id];
+    if (doc && doc.mtimeMs === stats.mtimeMs && doc.size === stats.size) continue;
+    try { index.docs[id] = indexDocument(id, stats); }
+    catch { index.docs[id] = { mtimeMs: stats.mtimeMs, size: stats.size, invalid: true, length: 0, tf: {} }; }
+    changed++;
+  }
+  for (const id of Object.keys(index.docs)) if (!present.has(id)) { delete index.docs[id]; changed++; }
+  if (changed) atomicWrite(INDEX_PATH, JSON.stringify(index));
+  return { index, changed };
+}
+
+// BM25 over the indexed sessions.
+export function rankSessions(index, query, { k1 = 1.2, b = 0.75 } = {}) {
+  const terms = [...new Set(tokenize(query))];
+  const docs = Object.entries(index.docs).filter(([, doc]) => !doc.invalid);
+  if (!terms.length || !docs.length) return [];
+  const average = docs.reduce((sum, [, doc]) => sum + doc.length, 0) / docs.length || 1;
+  const idf = new Map(terms.map((term) => {
+    const frequency = docs.filter(([, doc]) => doc.tf[term]).length;
+    return [term, Math.log(1 + (docs.length - frequency + 0.5) / (frequency + 0.5))];
+  }));
+  const scored = [];
+  for (const [id, doc] of docs) {
+    let score = 0;
+    for (const term of terms) {
+      const tf = doc.tf[term];
+      if (!tf) continue;
+      score += idf.get(term) * (tf * (k1 + 1)) / (tf + k1 * (1 - b + b * doc.length / average));
+    }
+    if (score > 0) scored.push({ id, doc, score });
+  }
+  return scored.sort((x, y) => y.score - x.score || String(y.doc.savedAt).localeCompare(String(x.doc.savedAt)));
+}
+
+function snippets(id, query, limit = 3) {
+  const terms = tokenize(query);
+  let texts;
+  try { texts = messageTexts(loadSession(id).messages); } catch { return []; }
+  const found = [];
+  // What the user and EDITH said first; tool output only if nothing else matches.
+  for (const roles of [["user", "assistant"], ["tool"]]) {
+    for (const { role, text } of texts) {
+      if (found.length >= limit || !roles.includes(role)) continue;
+      const lower = text.toLowerCase();
+      const at = terms.map((term) => lower.indexOf(term)).filter((position) => position >= 0).sort((x, y) => x - y)[0];
+      if (at === undefined) continue;
+      const start = Math.max(0, at - 100);
+      found.push({ role, text: `${start ? "…" : ""}${text.slice(start, at + 200).replace(/\s+/g, " ").trim()}${at + 200 < text.length ? "…" : ""}` });
+    }
+  }
+  return found;
+}
+
+// session_search: the best match per conversation (saved sessions and
+// recovery checkpoints of one conversation share a conversation id).
+export function searchSessions(query, limit = 5) {
+  if (typeof query !== "string" || !query.trim() || query.length > 500) throw new Error("query must be 1-500 characters.");
+  const count = Number.isInteger(limit) ? Math.min(Math.max(limit, 1), 10) : 5;
+  const { index } = refreshSessionIndex();
+  const seen = new Set();
+  const results = [];
+  for (const { id, doc, score } of rankSessions(index, query)) {
+    if (seen.has(doc.conversationId)) continue;
+    seen.add(doc.conversationId);
+    results.push({ session_id: id, title: doc.title, date: doc.savedAt, score: Number(score.toFixed(3)),
+      ...(doc.scheduled ? { scheduled: true } : {}), snippets: snippets(id, query) });
+    if (results.length >= count) break;
+  }
+  return { query, results, indexed: Object.keys(index.docs).length };
+}

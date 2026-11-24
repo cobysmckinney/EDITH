@@ -1,5 +1,6 @@
 import { normalizeConfigValue, readTunables } from '../config.js';
 import { SEARCH_PROVIDERS } from '../web.js';
+import { readLearningConfig, LEARNING_MODES } from '../learning/state.js';
 
 const text = value => value === null || value === undefined ? '' : String(value);
 
@@ -25,6 +26,7 @@ export function desktopSettingsSnapshot(saved, env, agentsEnabled) {
     priceCachedInput: text(tunables.prices.cachedInput),
     priceOutput: text(tunables.prices.output),
     schedulerEnabled: tunables.schedulerEnabled,
+    learningMode: readLearningConfig(saved).mode,
   };
 }
 
@@ -38,7 +40,7 @@ const NUMBER_FIELDS = [
   ['priceOutput', 'PRICE_OUTPUT_PER_MTOK', /^\d{1,5}(?:\.\d{1,6})?$/, 'a price in dollars', () => true],
 ];
 // Endpoint, key and tool mode are saved per provider, not here.
-const STRING_FIELDS = ['model', 'searchProvider', 'searchKey', 'searchUrl', 'compaction',
+const STRING_FIELDS = ['model', 'searchProvider', 'searchKey', 'searchUrl', 'compaction', 'learningMode',
   ...NUMBER_FIELDS.map(([field]) => field)];
 const ALLOWED = new Set([...STRING_FIELDS, ...BOOLEAN_FIELDS.map(([field]) => field)]);
 
@@ -63,6 +65,10 @@ export function desktopSettingsChanges(values) {
   if (values.compaction !== undefined) {
     if (!['model', 'deterministic'].includes(values.compaction)) throw new Error('Choose how older messages are summarized.');
     changes.COMPACTION = values.compaction;
+  }
+  if (values.learningMode !== undefined) {
+    if (!LEARNING_MODES.includes(values.learningMode)) throw new Error('Choose how EDITH learns from your work.');
+    changes.LEARNING = values.learningMode;
   }
   for (const [field, key, pattern, description, inRange] of NUMBER_FIELDS) {
     if (values[field] === undefined) continue;
