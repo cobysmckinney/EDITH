@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
-import { MODE_LABEL } from './ui.jsx';
+import { MODE_LABEL, providerOff, offUntilLabel } from './ui.jsx';
 
 const api = window.edith;
 
@@ -17,7 +17,8 @@ function ProviderModels({ provider, current, loaded, query, onChoose, onLoad }) 
   const typed = query.trim();
   const offerTyped = typed && !/\s/.test(typed) && !models.includes(typed);
   return <section className="model-group" aria-label={provider.name}>
-    <header><strong>{provider.name}</strong><span className="tag">{MODE_LABEL[provider.toolMode]}</span></header>
+    <header><strong>{provider.name}</strong><span className="tag">{MODE_LABEL[provider.toolMode]}</span>
+      {providerOff(provider) && <span className="tag tag-rose" title="It reported a usage limit; EDITH uses other providers for its models until then.">Off {offUntilLabel(provider)}</span>}</header>
     <div role="listbox" aria-label={`${provider.name} models`}>
       {models.map(model => {
         const selected = current.provider === provider.id && current.model === model;
@@ -76,9 +77,12 @@ export function ModelPicker({ view, busy, onUse, onManage, onError }) {
     <button type="button" className="model-trigger" aria-haspopup="dialog" aria-expanded={open} disabled={busy}
       title={busy ? 'Finish or stop the current task to switch models' : 'Choose the model for the next message'} onClick={() => setOpen(value => !value)}>
       <span className="model-name">{view.model || 'Choose a model'}</span>
-      {balanced.length > 1
-        ? <span className="model-balanced" title={`Balanced across ${balanced.map(entry => entry.name).join(', ')}`}>{balanced.length} providers</span>
-        : active && view.providers.length > 1 && <span className="model-provider">{active.name}</span>}
+      {view.activeDisabled
+        ? <span className="model-limited" title={`${active?.name ?? 'This provider'} hit its usage limit${balanced.length ? `; using ${balanced.map(entry => entry.name).join(', ')}` : ''}`}>
+          {balanced.length ? `via ${balanced[0].name}${balanced.length > 1 ? ` +${balanced.length - 1}` : ''}` : 'usage limit'}</span>
+        : balanced.length > 1
+          ? <span className="model-balanced" title={`Balanced across ${balanced.map(entry => entry.name).join(', ')}`}>{balanced.length} providers</span>
+          : active && view.providers.length > 1 && <span className="model-provider">{active.name}</span>}
       <Icon name="chevron" size={14} />
     </button>
     {open && <div className="model-menu" role="dialog" aria-label="Choose a model">

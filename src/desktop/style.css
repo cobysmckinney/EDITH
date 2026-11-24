@@ -400,6 +400,8 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .model-provider::before { content: 'via '; }
 .model-balanced { flex-shrink: 0; color: var(--bronze); }
 .model-balanced::before { content: 'balanced · '; }
+.model-limited { flex-shrink: 0; color: var(--pomegranate); }
+.model-group header .tag-rose { margin-left: auto; }
 .model-balance-note { margin: 0; padding: 8px 12px 0; color: var(--faint); font-size: 12px; line-height: 1.45; }
 .balance-settings { margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--line); }
 .balance-status { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; }

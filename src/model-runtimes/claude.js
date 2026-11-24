@@ -49,7 +49,13 @@ export async function claudeReply(input, { model, signal, onText, onReasoning, t
   try {
     for await (const event of session) {
       signal?.throwIfAborted();
-      if (event.type === 'assistant' && event.error) throw new Error(`Claude request failed (${event.error}). Check claude auth status and model access.`);
+      if (event.type === 'assistant' && event.error) {
+        // rate_limit and billing_error mean the plan's usage is used up.
+        if (['rate_limit', 'billing_error'].includes(event.error)) {
+          throw Object.assign(new Error(`Claude Code reached its usage limit (${event.error}).`), { usageLimit: true });
+        }
+        throw new Error(`Claude request failed (${event.error}). Check claude auth status and model access.`);
+      }
       if (event.type === 'stream_event' && event.event?.type === 'content_block_delta') {
         const delta = event.event.delta;
         const value = delta.type === 'text_delta' ? delta.text : delta.type === 'thinking_delta' ? delta.thinking : '';
@@ -62,6 +68,9 @@ export async function claudeReply(input, { model, signal, onText, onReasoning, t
       if (event.type === 'result') {
         if (event.is_error || event.subtype !== 'success' ||
             (event.stop_reason && !['end_turn', 'stop_sequence'].includes(event.stop_reason))) {
+          if (event.is_error && /usage limit|limit reached/i.test(String(event.result ?? ''))) {
+            throw Object.assign(new Error('Claude Code reached its usage limit.'), { usageLimit: true });
+          }
           throw new Error('Claude did not complete the reply. Check sign-in, quota, and model access.');
         }
         if (typeof event.result !== 'string' || event.result.length > MAX_RESPONSE_CHARS) throw new Error('Invalid Claude result.');

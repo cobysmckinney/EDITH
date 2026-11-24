@@ -125,6 +125,8 @@ export function App() {
   }, []);
   // The model of the shown chat changed (a /model command): refresh the picker.
   useEffect(() => { if (chat?.model) loadProviders(); }, [chat?.model]);
+  // A finished run may have switched a provider off (usage limit).
+  useEffect(() => { if (refresh) loadProviders(); }, [refresh]);
   useEffect(() => {
     if (!toast) return undefined;
     const timer = setTimeout(() => setToast(''), TOAST_MS);

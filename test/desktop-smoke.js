@@ -383,6 +383,21 @@ try {
   await until("document.querySelector('.status-pill.tone-settled') && document.getElementById('settle-chat')?.textContent.includes('Reopen')");
   await js("document.getElementById('settle-chat').click()");
   await until(`!document.querySelector('.settled-group') && !!${chatItem(settledChat)}`);
+  // Usage limit: the only provider switched off for the day fails a message
+  // at once with the reason; Settings shows it and Re-enable restores it.
+  const { disableProvider } = await import('../src/providers.js');
+  disableProvider('default', new Date(Date.now() + 3_600_000), 'Usage limit reached');
+  await send('Hello after the limit');
+  await until("[...document.querySelectorAll('#messages .message, #messages .turn')].some(node => node.textContent.includes('reached its usage limit and is off until'))");
+  await until(idle);
+  await shot('usage-limit-chat');
+  await js("document.getElementById('settings').click()");
+  await until("[...document.querySelectorAll('.provider-row .tag-rose')].some(tag => tag.textContent.startsWith('Usage limit, off until'))");
+  await shot('usage-limit-settings');
+  await js("[...document.querySelectorAll('.provider-row button')].find(button => button.textContent === 'Re-enable').click()");
+  await until("![...document.querySelectorAll('.provider-row .tag-rose')].some(tag => tag.textContent.startsWith('Usage limit'))");
+  await js(`${chatItem(settledChat)}.querySelector('.chat-open').click()`);
+  await until("!!document.getElementById('conversation')");
   window.setSize(520, 650);
   await new Promise(resolve => setTimeout(resolve, 150));
   assert.equal(await js('document.documentElement.scrollWidth <= innerWidth'), true);

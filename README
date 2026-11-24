@@ -453,6 +453,20 @@ MODEL PROVIDERS
        appear as one provider until another is added. Every provider needs a
        key; for a local server that needs none, enter any placeholder.
 
+       Load balancing (Settings, Model providers): spreads the chosen model
+       across every saved API provider that lists it, moving to the next on
+       rate limits, server errors and provider-specific failures.
+
+       Usage limits: when a provider reports that its quota, credit or daily
+       cap is used up (HTTP 402, or a 429 that says so; Codex and Claude Code
+       report their plan limits), EDITH switches it off until midnight on this
+       computer and is never retried on it before then. A short per-minute
+       rate limit is only retried. While it is off, the request continues on
+       another saved provider that serves the same model (balancing on or
+       off); if there is none, messages fail at once with the time it comes
+       back. The picker and Settings show "off until"; Re-enable turns it back
+       on early, and saving it with a new key or endpoint clears it.
+
 LEGACY CONNECTION DATA
        Microsoft Graph integration has been retired. Microsoft 365 remains
        available through ordinary browser and desktop workflows. Existing

@@ -134,3 +134,20 @@ test("balancing settings and catalogs persist, and views show the serving provid
     Object.assign(process.env, env);
   }
 });
+
+test("a usage limit's switched-off state is saved, shown, kept across edits, cleared by a new key, and expires", () => {
+  const saved = providers.saveProvider({ name: "Primary", apiUrl: "https://a.invalid/v1", apiKey: "a-key", toolMode: "bridge", model: "m1" });
+  const read = () => providers.findProvider(saved.id);
+  providers.disableProvider(saved.id, new Date(Date.now() + 3_600_000), "Usage limit reached");
+  assert.equal(providers.isProviderDisabled(read()), true);
+  assert.equal(providers.providersView(providers.readProviders(), "m1").providers.find((entry) => entry.id === saved.id).disabledReason, "Usage limit reached");
+  providers.saveProvider({ id: saved.id, name: "Renamed", apiUrl: "https://a.invalid/v1", apiKey: "", toolMode: "bridge" });
+  assert.equal(providers.isProviderDisabled(read()), true, "a rename keeps it off");
+  providers.saveProvider({ id: saved.id, name: "Renamed", apiUrl: "https://a.invalid/v1", apiKey: "new-key", toolMode: "bridge" });
+  assert.equal(providers.isProviderDisabled(read()), false, "a new key clears it");
+  providers.disableProvider(saved.id, new Date(Date.now() + 3_600_000));
+  providers.enableProvider(saved.id);
+  assert.equal(read().disabledUntil, undefined);
+  providers.disableProvider(saved.id, new Date(Date.now() - 1000));
+  assert.equal(providers.isProviderDisabled(read()), false, "the next day it is on again");
+});

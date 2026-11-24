@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Icon } from './Icons.jsx';
-import { Field, ConfirmButton, Toggle, MODE_LABEL } from './ui.jsx';
+import { Field, ConfirmButton, Toggle, MODE_LABEL, providerOff, offUntilLabel } from './ui.jsx';
 
 const api = window.edith;
 const BLANK = { kind: 'api', name: '', apiUrl: '', apiKey: '', toolMode: 'native', model: '' };
@@ -117,6 +117,7 @@ export function ProvidersSettings({ view, onChanged, onUse, onError }) {
     if (use) await onUse(use.id, use.model);
   };
   const remove = id => api.deleteProvider(id).then(onChanged, onError);
+  const enable = id => api.enableProvider(id).then(onChanged, onError);
   const useFirstModel = provider => provider.models[0] ? onUse(provider.id, provider.models[0]) : setEditing(provider.id);
   return <section id="settings-providers" className="settings-section" aria-labelledby="settings-providers-title">
     <h2 id="settings-providers-title">Model providers</h2>
@@ -131,10 +132,13 @@ export function ProvidersSettings({ view, onChanged, onUse, onError }) {
               {provider.id !== view.active && view.balance?.providers.some(entry => entry.id === provider.id) && <span className="tag tag-brass">Balancing</span>}
               <span className="tag">{MODE_LABEL[provider.toolMode]}</span>
               {(!provider.kind || provider.kind === 'api') && !provider.keyConfigured && <span className="tag tag-rose">No key</span>}
+              {providerOff(provider) && <span className="tag tag-rose" title="It reported a usage limit. EDITH uses it again the next day.">Usage limit, off {offUntilLabel(provider)}</span>}
             </div>
             <div className="row-sub">{provider.kind === 'codex' ? 'Local Codex sign-in' : provider.kind === 'claude' ? 'Local Claude Code sign-in' : provider.apiUrl}{provider.id === view.active && view.model ? `, ${view.model}` : ''}{view.balance?.enabled && provider.catalogSize ? `, ${provider.catalogSize} models listed` : ''}</div>
           </div>
           <div className="provider-actions">
+            {providerOff(provider) && <button type="button" className="outline-button small-button" title="Use it again now, for example after raising its limit"
+              onClick={() => enable(provider.id)}>Re-enable</button>}
             {provider.id !== view.active && <button type="button" className="outline-button small-button" onClick={() => useFirstModel(provider)}>Use</button>}
             <button type="button" className="text-button small-button" onClick={() => setEditing(provider.id)}><Icon name="pencil" size={14} /> Edit</button>
             {provider.id !== view.active && <ConfirmButton className="text-button small-button" confirmLabel="Confirm delete" onConfirm={() => remove(provider.id)}>Delete</ConfirmButton>}

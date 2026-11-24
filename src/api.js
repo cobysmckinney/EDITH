@@ -7,6 +7,7 @@ import {
 } from "./constants.js";
 import { TOOL_DEFINITIONS, providerToolDefinitions } from "./tool-definitions.js";
 import { normalizeToolMode, normalizeConfigValue, saveConfig } from "./config.js";
+import { isUsageLimitError } from "./usage-limits.js";
 
 export function requestSignal(signal, timeoutMs) {
   const timeout = AbortSignal.timeout(timeoutMs);
@@ -301,10 +302,19 @@ export function isProviderSpecificStatus(status) {
 
 // The endpoints one request may use: the configured endpoint, or the
 // balanced routes in the order the balancer chose (options.routes/balancer).
+// One route is used too: the active provider is switched off and another
+// provider serves the model in its place.
 function requestTargets(options) {
   const routes = Array.isArray(options.routes) ? options.routes : [];
-  if (routes.length > 1 && options.balancer) return options.balancer.order(routes, options.affinity);
+  if (routes.length && options.balancer) return options.balancer.order(routes, options.affinity);
   return [{ apiUrl: process.env.API_URL, apiKey: process.env.API_KEY, model: process.env.MODEL }];
+}
+
+// A usage limit is reported (options.onUsageLimit switches the provider off)
+// and marked, so the caller can explain it.
+function usageLimitReached(error, target, options) {
+  options.onUsageLimit?.(target?.id ? target : null, error);
+  return Object.assign(error, { usageLimit: true });
 }
 
 function isRetryableNetworkError(error) {
@@ -366,7 +376,8 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
   const mode = normalizeToolMode(options.mode ?? process.env.TOOL_MODE ?? "bridge");
   const timeoutMs = options.timeoutMs ?? CHAT_TIMEOUT_MS;
   const kind = runtimeKind(process.env.MODEL_RUNTIME || 'api');
-  if (kind !== 'api') {
+  const routed = Boolean(options.balancer) && Array.isArray(options.routes) && options.routes.length > 0;
+  if (kind !== 'api' && !routed) {
     const deadline = streamDeadline(signal, timeoutMs);
     const touching = (sink) => (text) => { deadline.touch(); sink(text); };
     try {
@@ -375,6 +386,8 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
       const reply = finishReply({ role: 'assistant', content: result.text }, 'stop');
       if (result.usage) onUsage(result.usage);
       return { ...reply, usage: result.usage };
+    } catch (error) {
+      throw !deadline.signal.aborted && isUsageLimitError(error) ? usageLimitReached(error, null, options) : error;
     } finally { deadline.dispose(); }
   }
   const maxRetries = Number.isInteger(options.retries) && options.retries >= 0
@@ -425,7 +438,7 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
             : null;
         combinedSignal.throwIfAborted();
         if (!reply) throw new Error(`Expected an SSE or JSON response, received ${contentType}.`);
-        if (!balanced) return reply;
+        if (!routed) return reply;
         options.balancer.succeeded(target, options.affinity);
         return { ...reply, provider: target.name };
       } finally {
@@ -434,10 +447,15 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
       }
     } catch (error) {
       if (combinedSignal.aborted) throw combinedSignal.reason;
-      const retryable = isRetryableStatus(error.status) || isRetryableNetworkError(error);
-      const movable = balanced && isProviderSpecificStatus(error.status) && targetIndex + 1 < targets.length;
-      if ((!retryable && !movable) || emitted || attempt >= maxRetries) throw apiError(error, mode);
-      retryReason = error.status ? `HTTP ${error.status}` : "Connection error";
+      // A usage limit will not clear soon: never retried on the same provider.
+      const limited = !emitted && isUsageLimitError(error);
+      if (limited) usageLimitReached(error, target, options);
+      const retryable = !limited && (isRetryableStatus(error.status) || isRetryableNetworkError(error));
+      const movable = balanced && (limited || isProviderSpecificStatus(error.status)) && targetIndex + 1 < targets.length;
+      if ((!retryable && !movable) || emitted || attempt >= maxRetries) {
+        throw limited ? Object.assign(apiError(error, mode), { usageLimit: true }) : apiError(error, mode);
+      }
+      retryReason = limited ? `Usage limit (HTTP ${error.status})` : error.status ? `HTTP ${error.status}` : "Connection error";
       retryAfterMs = parseRetryAfter(error.headers?.get("retry-after"));
       if (balanced) {
         options.balancer.failed(target, retryAfterMs);

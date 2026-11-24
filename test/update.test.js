@@ -11,7 +11,7 @@ import { downloadBuffer } from "../src/update/transport.js";
 import { generateReleaseKeyPair, signRelease, verifyRelease } from "../src/update/signing.js";
 import { RELEASE_PUBLIC_KEYS } from "../src/update/release-key.js";
 import { currentRelease, isNewer, parseManifest, sameCommit } from "../src/update/release.js";
-import { checkForUpdate, downloadRelease, installBlocker, launchApply, stageRelease } from "../src/update/updater.js";
+import { checkForUpdate, downloadRelease, installBlocker, launchApply, lockFingerprint, stageRelease } from "../src/update/updater.js";
 import { applyUpdate } from "../scripts/apply-update.js";
 import { createUpdateController } from "../src/desktop/updates.js";
 
@@ -278,6 +278,17 @@ test("the Updates controller checks, stages, hands over and quits; installing ne
   assert.equal(applied[0].source, "staged");
   await new Promise((resolve) => setTimeout(resolve, 350));
   assert.equal(quits, 1);
+});
+
+test("a version bump alone does not count as changed dependencies", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "edith-update-lock-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const lock = (version, dependency = "1.0.0") => JSON.stringify({ name: "EDITH", version, lockfileVersion: 3,
+    packages: { "": { name: "EDITH", version }, "node_modules/x": { version: dependency } } });
+  const write = (name, text) => { writeFileSync(join(root, name), text); return join(root, name); };
+  assert.equal(lockFingerprint(write("a.json", lock("4.2.1"))), lockFingerprint(write("b.json", lock("4.3.0"))));
+  assert.notEqual(lockFingerprint(write("c.json", lock("4.2.1"))), lockFingerprint(write("d.json", lock("4.2.1", "2.0.0"))));
+  assert.equal(lockFingerprint(join(root, "missing.json")), null);
 });
 
 test("launching the updater copies it out of the install folder and passes a plan", (t) => {

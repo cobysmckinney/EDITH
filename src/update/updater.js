@@ -76,7 +76,18 @@ export function extractZip(archive, destination, run = spawnSync) {
   if (result.error || result.status !== 0) throw new Error(`Could not unpack the release: ${(result.error?.message || result.stderr || `exit ${result.status}`).trim()}`);
 }
 
-const fileHash = (path) => (existsSync(path) ? createHash("sha256").update(readFileSync(path)).digest("hex") : null);
+// The lockfile's dependencies, without EDITH's own version, so a version
+// bump alone does not reinstall dependencies.
+export function lockFingerprint(path) {
+  if (!existsSync(path)) return null;
+  const text = readFileSync(path, "utf8");
+  try {
+    const lock = JSON.parse(text);
+    delete lock.version;
+    if (lock.packages?.[""]) delete lock.packages[""].version;
+    return createHash("sha256").update(JSON.stringify(lock)).digest("hex");
+  } catch { return createHash("sha256").update(text).digest("hex"); }
+}
 
 // npm ci in the staged copy, so the running app's dependencies are untouched
 // until the swap. Needs registry access, like the first install.
@@ -105,7 +116,7 @@ export async function stageRelease(manifest, { root = PACKAGE_ROOT, updatesDir =
   if (!existsSync(join(source, "src", "main.js")) || !sameCommit(stamped?.commit, manifest.commit)) {
     throw new Error("The downloaded release does not contain the expected EDITH files.");
   }
-  const replaceModules = fileHash(join(source, "package-lock.json")) !== fileHash(join(root, "package-lock.json"));
+  const replaceModules = lockFingerprint(join(source, "package-lock.json")) !== lockFingerprint(join(root, "package-lock.json"));
   if (replaceModules) {
     onProgress({ phase: "installing dependencies" });
     install(source, env.EDITH_NODE);

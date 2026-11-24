@@ -17,7 +17,7 @@ import { desktopSettingsSnapshot, desktopSettingsChanges } from './settings.js';
 import { sameFile } from '../paths.js';
 import { validateTaskCorrection } from './task-update.js';
 import { setCuaExcludedPids, resetCuaSession, shutdownCua } from '../computer/cua.js';
-import { providersView, saveProvider, deleteProvider, activateProvider, findProvider, readProviders, setProviderCatalog, setBalancing } from '../providers.js';
+import { providersView, saveProvider, deleteProvider, activateProvider, findProvider, readProviders, setProviderCatalog, setBalancing, enableProvider } from '../providers.js';
 import { createChatManager, createChatListStore } from './chats.js';
 import { createUpdateController } from './updates.js';
 import { installPowerAwareness } from '../desktop-power.js';
@@ -308,6 +308,8 @@ function installSettingsHandlers() {
     return providersView();
   });
   handle('provider-delete', id => { checkProviderId(id); deleteProvider(id); return providersView(); });
+  // A provider switched off after a usage limit, back on before the next day.
+  handle('provider-enable', id => { checkProviderId(id); enableProvider(id); chats.afterSettingsChange(); return providersView(); });
   const listProviderModels = async provider =>
     (await fetchAvailableModels(null, provider.apiUrl, provider.apiKey, 15000, provider.kind ?? 'api')).filter(value => typeof value === 'string' && value.length <= 200).slice(0, 500);
   // A listed catalog is kept so load balancing knows which providers serve a model.

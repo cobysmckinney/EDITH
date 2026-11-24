@@ -1,0 +1,119 @@
+import test, { beforeEach, afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { isUsageLimitError, nextDayStart } from "../src/usage-limits.js";
+import { executeLlmCall } from "../src/api.js";
+import { createBalancer, balancedLlmCall, recordUsageLimit } from "../src/load-balancer.js";
+import { balanceRoutes } from "../src/providers.js";
+
+const http = (status, message, extra = {}) => Object.assign(new Error(message), { status, ...extra });
+
+test("usage limits are told apart from short rate limits", () => {
+  assert.equal(isUsageLimitError(http(429, "You exceeded your current quota, please check your plan and billing details.", { code: "insufficient_quota" })), true);
+  assert.equal(isUsageLimitError(http(402, "Insufficient credits")), true);
+  assert.equal(isUsageLimitError(http(429, "Rate limit exceeded: free-models-per-day")), true);
+  assert.equal(isUsageLimitError(http(429, "Quota exceeded for quota metric 'Generate requests' and limit 'requests per day'")), true);
+  assert.equal(isUsageLimitError(http(429, "Rate limit reached for requests per minute. Try again in 20s.")), false);
+  assert.equal(isUsageLimitError(http(429, "Quota exceeded for metric: generate_content_requests_per_minute")), false);
+  assert.equal(isUsageLimitError(http(429, "Too many requests")), false);
+  assert.equal(isUsageLimitError(http(500, "quota service unavailable")), false);
+  assert.equal(isUsageLimitError(Object.assign(new Error("Codex reached its usage limit"), { usageLimit: true })), true);
+  assert.equal(isUsageLimitError(new Error("Claude did not complete the reply. Check sign-in, quota, and model access.")), false,
+    "the runtimes' generic advice is not a usage limit");
+  const evening = new Date(2026, 10, 24, 21, 30);
+  const next = nextDayStart(evening);
+  assert.deepEqual([next.getFullYear(), next.getMonth(), next.getDate(), next.getHours(), next.getMinutes()], [2026, 10, 25, 0, 0]);
+});
+
+let previousFetch, previousEnv;
+beforeEach(() => {
+  previousFetch = globalThis.fetch;
+  previousEnv = { ...process.env };
+  Object.assign(process.env, { API_URL: "https://active.invalid/v1", API_KEY: "active-key", MODEL: "m1", TOOL_MODE: "bridge", MODEL_RUNTIME: "api" });
+});
+afterEach(() => {
+  globalThis.fetch = previousFetch;
+  for (const key of Object.keys(process.env)) if (!(key in previousEnv)) delete process.env[key];
+  Object.assign(process.env, previousEnv);
+});
+const reply = (text) => new Response(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: text }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`,
+  { headers: { "content-type": "text/event-stream" } });
+const quota = () => Response.json({ error: { message: "You exceeded your current quota", code: "insufficient_quota" } }, { status: 429 });
+const routes = [
+  { id: "a", name: "A", apiUrl: "https://a.invalid/v1", apiKey: "a-key", model: "m1" },
+  { id: "b", name: "B", apiUrl: "https://b.invalid/v1", apiKey: "b-key", model: "m1" },
+];
+
+test("a usage limit moves the request to the next provider at once and reports the provider", async () => {
+  const hosts = [], limited = [], retries = [];
+  globalThis.fetch = async (url) => { hosts.push(new URL(url).host); return hosts.length === 1 ? quota() : reply("From B"); };
+  const result = await executeLlmCall([], () => {}, undefined, { mode: "bridge", retries: 1, timeoutMs: 1000, routes, balancer: createBalancer(),
+    onUsageLimit: (target) => limited.push(target?.id), onRetry: (retry) => retries.push(retry) });
+  assert.equal(result.text, "From B");
+  assert.deepEqual(hosts, ["a.invalid", "b.invalid"]);
+  assert.deepEqual(limited, ["a"]);
+  assert.equal(retries[0].delay, 0);
+  assert.match(retries[0].reason, /Usage limit \(HTTP 429\) from A; trying B/);
+});
+
+test("a usage limit on the only provider is not retried; a per-minute limit still is", async () => {
+  let calls = 0;
+  const limited = [];
+  globalThis.fetch = async () => { calls++; return quota(); };
+  await assert.rejects(executeLlmCall([], () => {}, undefined, { mode: "bridge", retries: 3, timeoutMs: 1000, onUsageLimit: (target) => limited.push(target) }),
+    (error) => error.usageLimit === true && /quota/.test(error.message));
+  assert.equal(calls, 1);
+  assert.deepEqual(limited, [null], "the active provider (no route) hit the limit");
+  calls = 0;
+  globalThis.fetch = async () => (++calls === 1
+    ? Response.json({ error: { message: "Rate limit reached for requests per minute" } }, { status: 429, headers: { "retry-after": "0" } })
+    : reply("ok"));
+  assert.equal((await executeLlmCall([], () => {}, undefined, { mode: "bridge", retries: 1, timeoutMs: 1000 })).text, "ok");
+  assert.equal(calls, 2);
+});
+
+function stateWith({ activeOff = false, otherServes = true, balance = false } = {}) {
+  const until = new Date(Date.now() + 3_600_000).toISOString();
+  return {
+    active: "a", balance: { enabled: balance },
+    providers: [
+      { id: "a", kind: "api", name: "A", apiUrl: "https://a.invalid/v1", apiKey: "a-key", toolMode: "bridge", models: ["m1"], catalog: [],
+        ...(activeOff ? { disabledUntil: until, disabledReason: "Usage limit reached" } : {}) },
+      { id: "b", kind: "api", name: "B", apiUrl: "https://b.invalid/v1", apiKey: "b-key", toolMode: "bridge", models: otherServes ? ["vendor/m1"] : ["m9"], catalog: [] },
+    ],
+  };
+}
+
+test("with the active provider switched off, requests go to another provider that serves the model, even without balancing", async () => {
+  const state = stateWith({ activeOff: true });
+  assert.deepEqual(balanceRoutes(state, { model: "m1", toolMode: "bridge" }).map((route) => [route.id, route.model]), [["b", "vendor/m1"]]);
+  assert.deepEqual(balanceRoutes(stateWith({ balance: true, activeOff: true }), { model: "m1", toolMode: "bridge" }).map((route) => route.id), ["b"],
+    "a switched-off provider is skipped while balancing too");
+  const hosts = [];
+  globalThis.fetch = async (url, request) => { hosts.push([new URL(url).host, JSON.parse(request.body).model]); return reply("From B"); };
+  const result = await balancedLlmCall([], () => {}, undefined, { mode: "bridge", retries: 0, timeoutMs: 1000 }, { read: () => state, record: () => null });
+  assert.equal(result.text, "From B");
+  assert.equal(result.provider, "B");
+  assert.deepEqual(hosts, [["b.invalid", "vendor/m1"]]);
+});
+
+test("with no other provider for the model, the request fails at once with when and how to continue", async () => {
+  let calls = 0;
+  globalThis.fetch = async () => { calls++; return reply("never"); };
+  await assert.rejects(balancedLlmCall([], () => {}, undefined, { mode: "bridge" }, { read: () => stateWith({ activeOff: true, otherServes: false }) }),
+    (error) => error.usageLimit === true && /A reached its usage limit and is off until .*No other saved provider serves m1.*re-enable A/s.test(error.message));
+  assert.equal(calls, 0);
+});
+
+test("hitting the limit switches the provider off until the next day and explains it", async () => {
+  const recorded = [];
+  globalThis.fetch = async () => quota();
+  await assert.rejects(balancedLlmCall([], () => {}, undefined, { mode: "bridge", retries: 2, timeoutMs: 1000 },
+    { read: () => stateWith({ otherServes: false }), record: (id) => { recorded.push(id); return nextDayStart(); } }),
+    (error) => error.usageLimit === true && /A reached its usage limit, so EDITH switched it off until/.test(error.message));
+  assert.deepEqual(recorded, ["a"]);
+  const disabled = [];
+  const until = recordUsageLimit("a", { now: new Date(2026, 10, 24, 15, 0), disable: (id, date, reason) => disabled.push([id, date.getDate(), date.getHours(), reason]) });
+  assert.deepEqual(disabled, [["a", 25, 0, "Usage limit reached"]]);
+  assert.equal(until.getDate(), 25);
+  assert.equal(recordUsageLimit(null), null);
+});

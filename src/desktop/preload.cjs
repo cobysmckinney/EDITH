@@ -179,6 +179,7 @@ contextBridge.exposeInMainWorld('edith', Object.freeze({
   providers: () => invoke('providers'),
   saveProvider: fields => invoke('provider-save', fields),
   deleteProvider: id => invoke('provider-delete', id),
+  enableProvider: id => invoke('provider-enable', id),
   providerModels: id => invoke('provider-models', id),
   setBalancing: enabled => invoke('provider-balance', enabled),
   refreshProviderCatalogs: () => invoke('provider-refresh-catalogs'),

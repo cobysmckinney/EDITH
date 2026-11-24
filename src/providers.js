@@ -41,19 +41,32 @@ function cleanCatalog(models) {
   return [...new Set(valid)].slice(0, MAX_CATALOG_MODELS);
 }
 
+// A provider that hit its usage limit stays off until disabledUntil (the
+// next day). An expired or malformed value means it is on.
+function disabledFields(entry) {
+  const until = typeof entry.disabledUntil === "string" ? Date.parse(entry.disabledUntil) : NaN;
+  if (!Number.isFinite(until)) return {};
+  const reason = typeof entry.disabledReason === "string" ? entry.disabledReason.replace(/\s+/g, " ").trim().slice(0, 120) : "";
+  return { disabledUntil: new Date(until).toISOString(), disabledReason: reason || "Usage limit reached" };
+}
+
+export function isProviderDisabled(provider, now = Date.now()) {
+  return Boolean(provider?.disabledUntil) && Date.parse(provider.disabledUntil) > now;
+}
+
 function validProvider(entry) {
   if (!entry || typeof entry !== "object" || typeof entry.id !== "string" || !PROVIDER_ID.test(entry.id)) return null;
   try {
     const kind = runtimeKind(entry.kind ?? 'api');
     if (kind !== 'api') return { id: entry.id, kind, name: cleanName(entry.name || (kind === 'codex' ? 'Codex' : 'Claude Code'), ''),
-      apiUrl: '', apiKey: '', toolMode: 'bridge', models: cleanModels(entry.models), catalog: [] };
+      apiUrl: '', apiKey: '', toolMode: 'bridge', models: cleanModels(entry.models), catalog: [], ...disabledFields(entry) };
     const apiUrl = normalizeConfigValue("API_URL", String(entry.apiUrl ?? ""));
     if (!apiUrl) return null;
     return {
       id: entry.id, kind, name: cleanName(entry.name, apiUrl), apiUrl,
       apiKey: typeof entry.apiKey === "string" ? entry.apiKey : "",
       toolMode: normalizeToolMode(entry.toolMode ?? "bridge"), models: cleanModels(entry.models),
-      catalog: cleanCatalog(entry.catalog),
+      catalog: cleanCatalog(entry.catalog), ...disabledFields(entry),
     };
   } catch { return null; }
 }
@@ -105,20 +118,26 @@ export function matchModel(provider, model) {
 }
 
 // Every saved API provider that can serve the selected model, the active one
-// first. Other providers qualify only with the active tool mode, since the
-// conversation is formatted for that mode. Empty unless balancing is on and
-// at least two providers qualify. Routes carry keys: main process only.
-export function balanceRoutes(state, { model, toolMode, kind = "api" } = {}) {
-  if (!state.balance?.enabled || (kind || "api") !== "api" || !model) return [];
+// first, skipping providers switched off by a usage limit. Other providers
+// qualify only with the active tool mode, since the conversation is
+// formatted for that mode. Routes carry keys: main process only.
+//   - Balancing on: the routes when at least two qualify, else none.
+//   - The active provider switched off: the other providers that serve the
+//     model (even one, balancing on or off), so work continues elsewhere.
+//   - Otherwise none: requests use the configured endpoint.
+export function balanceRoutes(state, { model, toolMode, kind = "api", now = Date.now() } = {}) {
   const active = state.providers.find((provider) => provider.id === state.active);
-  if (!active || (active.kind ?? "api") !== "api") return [];
+  if (!active || !model) return [];
+  const activeOff = isProviderDisabled(active, now);
+  if (!activeOff && (!state.balance?.enabled || (kind || "api") !== "api" || (active.kind ?? "api") !== "api")) return [];
   const routes = [];
   for (const provider of [active, ...state.providers.filter((entry) => entry !== active)]) {
-    if ((provider.kind ?? "api") !== "api" || !provider.apiKey) continue;
+    if (isProviderDisabled(provider, now) || (provider.kind ?? "api") !== "api" || !provider.apiKey) continue;
     if (provider !== active && provider.toolMode !== toolMode) continue;
     const id = provider === active ? model : matchModel(provider, model);
     if (id) routes.push({ id: provider.id, name: provider.name, apiUrl: provider.apiUrl, apiKey: provider.apiKey, model: id });
   }
+  if (activeOff) return routes;
   return routes.length > 1 ? routes : [];
 }
 
@@ -126,8 +145,11 @@ export function balanceRoutes(state, { model, toolMode, kind = "api" } = {}) {
 export function providersView(state = readProviders(), currentModel = process.env.MODEL || "") {
   const routes = balanceRoutes(state, { model: currentModel, toolMode: normalizeToolMode(process.env.TOOL_MODE || "bridge"),
     kind: process.env.MODEL_RUNTIME || "api" });
+  const activeProvider = state.providers.find((provider) => provider.id === state.active);
   return {
     active: state.active, model: currentModel,
+    // The active provider is off for the day; requests go to these instead.
+    activeDisabled: isProviderDisabled(activeProvider),
     balance: { enabled: state.balance?.enabled === true, providers: routes.map(({ id, name, model }) => ({ id, name, model })) },
     providers: state.providers.map(({ apiKey, catalog, ...provider }) => ({ ...provider, keyConfigured: Boolean(apiKey), catalogSize: catalog?.length ?? 0 })),
   };
@@ -161,6 +183,8 @@ export function saveProvider(fields, path = PROVIDERS_PATH) {
     models: cleanModels([...(fields.model ? [fields.model] : []), ...(existing?.kind === kind ? existing.models : [])]),
     // A catalog belongs to one endpoint; a changed endpoint lists models again.
     catalog: existing?.kind === kind && existing.apiUrl === apiUrl ? existing.catalog : [],
+    // A usage limit belongs to the account: a new endpoint or key clears it.
+    ...(existing?.kind === kind && existing.apiUrl === apiUrl && existing.apiKey === apiKey ? disabledFields(existing) : {}),
   };
   const providers = existing ? state.providers.map((entry) => entry.id === provider.id ? provider : entry) : [...state.providers, provider];
   writeProviders({ ...state, providers, active: state.active || provider.id }, path);
@@ -206,6 +230,22 @@ export function setProviderCatalog(id, models, path = PROVIDERS_PATH) {
   const updated = { ...provider, catalog: cleanCatalog(models) };
   writeProviders({ ...state, providers: state.providers.map((entry) => entry.id === id ? updated : entry) }, path);
   return updated;
+}
+
+function updateProvider(id, change, path) {
+  const state = readProviders(path);
+  const updated = change(findProvider(id, state));
+  writeProviders({ ...state, providers: state.providers.map((entry) => entry.id === id ? updated : entry) }, path);
+  return updated;
+}
+
+// Switches a provider off until `until` (a Date) after a usage limit.
+export function disableProvider(id, until, reason = "Usage limit reached", path = PROVIDERS_PATH) {
+  return updateProvider(id, (provider) => ({ ...provider, ...disabledFields({ disabledUntil: until.toISOString(), disabledReason: reason }) }), path);
+}
+
+export function enableProvider(id, path = PROVIDERS_PATH) {
+  return updateProvider(id, ({ disabledUntil, disabledReason, ...provider }) => provider, path);
 }
 
 export function setBalancing(enabled, path = PROVIDERS_PATH) {

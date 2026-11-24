@@ -5,6 +5,17 @@ import React, { useCallback, useEffect, useState } from 'react';
 // How a provider's tool mode is labelled in the picker and in Settings.
 export const MODE_LABEL = { bridge: 'Text bridge', native: 'Native tools' };
 
+// A provider switched off after a usage limit, until the next day.
+export function providerOff(provider, now = Date.now()) {
+  return Boolean(provider?.disabledUntil) && Date.parse(provider.disabledUntil) > now;
+}
+
+export function offUntilLabel(provider) {
+  const until = new Date(provider.disabledUntil);
+  const time = until.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  return until.toDateString() === new Date().toDateString() ? `until ${time}` : `until ${until.toLocaleDateString(undefined, { weekday: 'short' })} ${time}`;
+}
+
 // Loads data from the main process; reload() fetches again. `refresh` is any
 // value whose change should trigger a reload (for example, a finished run).
 export function useLoader(fetcher, refresh) {

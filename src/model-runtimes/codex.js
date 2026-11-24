@@ -199,7 +199,14 @@ async function threadReply(client, input, { model, onText, onReasoning, tuning }
               completion_tokens_details: { reasoning_tokens: last.reasoningOutputTokens ?? 0 } };
           }
           if (event.method === 'turn/completed') {
-            if (p.turn?.status !== 'completed') throw new Error('Codex did not complete the reply. Check sign-in, quota, and model access.');
+            if (p.turn?.status !== 'completed') {
+              // Codex reports an exhausted plan as a usage-limit turn error.
+              const detail = (() => { try { return JSON.stringify(p.turn?.error ?? ''); } catch { return ''; } })();
+              if (/usage[_ ]?limit|limit[_ ]?exceeded|quota/i.test(detail)) {
+                throw Object.assign(new Error('Codex reached its usage limit for this sign-in.'), { usageLimit: true });
+              }
+              throw new Error('Codex did not complete the reply. Check sign-in, quota, and model access.');
+            }
             resolve({ text, usage });
           }
         } catch (failure) { reject(failure); }
