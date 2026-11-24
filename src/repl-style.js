@@ -53,6 +53,9 @@ const TOOL_LABELS = {
   script_save: "Saving script", script_list: "Checking script library", script_show: "Reading saved script",
   script_run: "Running saved script", script_test: "Testing saved script", script_generate_tests: "Writing script tests",
   script_delete: "Deleting saved script", script_export: "Exporting script",
+  run_remote: "Running on hosts", host_list: "Listing hosts", host_add: "Adding host", host_update: "Updating host",
+  host_remove: "Removing host", host_test: "Testing host", host_credential_set: "Storing credential", host_facts: "Checking host facts",
+  host_note: "Noting host fact",
 };
 
 const COMPUTER_LABELS = {
@@ -74,7 +77,10 @@ export function describeTool(tool) {
     : TOOL_LABELS[tool.name] || tool.name;
   // Avoid echoing typed text, clipboard contents, or entire shell commands.
   const target = args.path || args.filename || args.pattern || args.title || args.process ||
-    args.query || args.url || args.task || (tool.name === "use_skill" || tool.name.startsWith("memory_") || tool.name.startsWith("script_") ? args.name : "");
+    args.query || args.url || args.task ||
+    (tool.name === "use_skill" || tool.name.startsWith("memory_") || tool.name.startsWith("script_") ? args.name : "") ||
+    (tool.name.startsWith("host_") ? args.name || args.host : "") ||
+    (tool.name === "run_remote" && Array.isArray(args.hosts) ? args.hosts.join(", ") : "");
   return target ? `${label} · ${compactLine(target, 65)}` : label;
 }
 

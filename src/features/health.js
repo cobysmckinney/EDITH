@@ -4,6 +4,7 @@ import {
   DEFAULT_THRESHOLDS, NOTIFY_POLICIES, BASELINE_PATH,
 } from "../health.js";
 import { addJob } from "../schedule.js";
+import { remoteTargets, mapLimit } from "../remote.js";
 
 const CHECKS_PARAM = { type: "array", items: { type: "string" }, maxItems: 50, description: "Check names from health_check_list. Default: all built-in and custom checks." };
 const THRESHOLDS_PARAM = {
@@ -19,7 +20,8 @@ function definition(name, description, properties = {}, required = []) {
 const definitions = [
   definition("health_check_run",
     "Run read-only health checks on this Windows machine and return status (ok/warn/fail/error/skipped), metrics and a message per check: disk space, memory/page file, CPU, uptime and pending reboot, last Windows Update, stopped automatic services, expiring certificates, critical/error events, time sync, local Administrators members, firewall, Defender, BitLocker, AD replication (domain controllers only), physical disk health, plus custom checks. Checks that need administrator rights are skipped with needs_admin. By default also reports changes against the saved baseline.",
-    { checks: CHECKS_PARAM, compare_baseline: { type: "boolean", description: "Compare with the baseline saved by health_baseline (default true)." }, thresholds: THRESHOLDS_PARAM }),
+    { checks: CHECKS_PARAM, compare_baseline: { type: "boolean", description: "Compare with the baseline saved by health_baseline (default true; this machine only)." }, thresholds: THRESHOLDS_PARAM,
+      host: { type: "string", description: "Run the same read-only checks on an inventory host (WinRM) or every host with tag:<tag>; results per host. Default this machine." } }),
   definition("health_baseline",
     "Run health checks and save the results as the known-good baseline (~/.edith/health/baseline.json). Later runs report drift against it: new failures, recoveries, admin group membership changes, newly stopped services, certificates newly in the expiry window. With checks, only those entries are updated.",
     { checks: CHECKS_PARAM, thresholds: THRESHOLDS_PARAM }),
@@ -64,7 +66,23 @@ function scheduleHealth({ name, schedule, checks, notify, thresholds }) {
   return { id: job.id, name: job.name, schedule: job.schedule, next_run_at: job.next_run_at, checks: health.checks ?? "all", notify: health.notify };
 }
 
+// health_check_run on inventory hosts: the same checks run remotely
+// (Invoke-Command), a few hosts at a time, one result per host.
+async function healthOnHosts(targets, args, signal) {
+  const results = await mapLimit(targets, 4, async (target) => {
+    if (target.error) return { host: target.name, error: target.error };
+    try { return { host: target.name, ...(await runHealthChecks({ checks: args.checks, thresholds: args.thresholds, signal, remote: target.remote })) }; }
+    catch (error) { return { host: target.name, error: error.message }; }
+  });
+  return { hosts: results.length, results, note: "Baseline comparison applies to this machine only." };
+}
+
 async function healthCheckRun(args = {}, { signal } = {}) {
+  if (args.host !== undefined) {
+    let targets;
+    try { targets = remoteTargets(args.host); } catch (error) { return { error: error.message }; }
+    if (targets.length !== 1 || targets[0].remote || targets[0].error) return healthOnHosts(targets, args, signal);
+  }
   let run;
   try { run = await runHealthChecks({ checks: args.checks, thresholds: args.thresholds, signal }); }
   catch (error) { return { error: error.message }; }

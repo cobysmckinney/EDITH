@@ -13,14 +13,71 @@ function useEscape(onAnswer) {
   };
 }
 
+// The hosts a remote command will run on: the count first, production hosts
+// marked, and why this approval cannot be skipped.
+function TargetHosts({ targets }) {
+  return <div className={`target-hosts${targets.production ? ' target-production' : ''}`} aria-label="Target hosts">
+    <strong className="target-count">Runs on {targets.count} host{targets.count === 1 ? '' : 's'}
+      {targets.production ? ` · ${targets.production} production` : ''}</strong>
+    <ul>
+      {targets.hosts.map(host => <li key={host.name} className={host.production ? 'production' : ''}>
+        {host.name}{host.production && <span className="host-badge">production</span>}{host.readOnly && <span className="host-badge">read-only</span>}
+      </li>)}
+      {targets.count > targets.hosts.length && <li>+{targets.count - targets.hosts.length} more</li>}
+    </ul>
+    {targets.reasons.map((reason, index) => <p key={index} className="target-reason">Always asks: {reason}</p>)}
+  </div>;
+}
+
+// Username and password for a remote host. The password field is never
+// pre-filled or echoed: the answer goes to the main process, which stores it
+// encrypted (DPAPI) and never sends it back here or to the model.
+function CredentialCard({ prompt, onCredential }) {
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const first = useRef(null);
+  useEffect(() => { first.current?.focus(); }, [prompt.id]);
+  const cancel = () => { setPassword(''); onCredential(null); };
+  const submit = event => {
+    event.preventDefault();
+    if (!username.trim() || !password) return;
+    const value = { username, password };
+    setPassword('');
+    onCredential(value);
+  };
+  return <section id="prompt" className="prompt-card" data-kind="credential" aria-labelledby="prompt-title"
+    onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); cancel(); } }}>
+    <form id="prompt-form" onSubmit={submit} autoComplete="off">
+      <header className="prompt-head">
+        <span className="prompt-icon" aria-hidden="true">•</span>
+        <div><h2 id="prompt-title">{typeof prompt.title === 'string' ? prompt.title.slice(0, 200) : 'Credential'}</h2>
+          <p id="prompt-label">{typeof prompt.host === 'string' && prompt.host ? `Host ${prompt.host.slice(0, 80)}${prompt.address ? ` (${String(prompt.address).slice(0, 253)})` : ''}. ` : ''}
+            {typeof prompt.label === 'string' ? prompt.label.slice(0, 500) : ''}</p></div>
+      </header>
+      <label className="credential-field">User name
+        <input ref={first} id="credential-username" type="text" value={username} onChange={event => setUsername(event.target.value)}
+          maxLength={256} autoComplete="off" spellCheck={false} placeholder={'DOMAIN\\user or user@domain'} />
+      </label>
+      <label className="credential-field">Password
+        <input id="credential-password" type="password" value={password} onChange={event => setPassword(event.target.value)}
+          maxLength={1024} autoComplete="new-password" />
+      </label>
+      <div className="prompt-actions">
+        <button id="cancel" type="button" className="outline-button" onClick={cancel}>Cancel</button>
+        <button id="confirm" type="submit" className="primary-button" disabled={!username.trim() || !password}>Store securely</button>
+      </div>
+    </form>
+  </section>;
+}
+
 function ApprovalCard({ prompt, onAnswer }) {
   const view = approvalView(prompt);
   const approveRef = useRef(null);
   const denyRef = useRef(null);
-  // Deny is the default focus for risky and Administrator actions, so Enter
-  // never approves one.
-  const careful = view.risky || view.elevated;
-  useEffect(() => { (careful ? denyRef : approveRef).current?.focus(); }, [prompt.id]);
+  // Deny is the default focus for risky and Administrator actions and for
+  // forced remote approvals (production hosts, large fan-out), so Enter never
+  // approves one.
+  useEffect(() => { (view.defaultAction === 'deny' ? denyRef : approveRef).current?.focus(); }, [prompt.id]);
   return <section id="prompt" className={`prompt-card approval${view.risky ? ' approval-risky' : ''}${view.elevated ? ' approval-elevated' : ''}`} data-kind="confirm"
     role="alertdialog" aria-modal="false" aria-labelledby="prompt-title" aria-describedby="prompt-description" onKeyDown={useEscape(onAnswer)}>
     <header className="prompt-head">
@@ -32,6 +89,7 @@ function ApprovalCard({ prompt, onAnswer }) {
       </div>
       {view.tool && <code className="prompt-tool">{view.tool}</code>}
     </header>
+    {view.targets && <TargetHosts targets={view.targets} />}
     {view.risky && <ul className="risk-findings" aria-label="Why this needs care">
       {view.findings.map((finding, index) => <li key={index}>
         <strong>{finding.label || finding.categoryLabel}</strong>
@@ -80,7 +138,8 @@ function QuestionCard({ prompt, onAnswer }) {
   </section>;
 }
 
-export function PromptCard({ prompt, onAnswer }) {
+export function PromptCard({ prompt, onAnswer, onCredential }) {
+  if (prompt.kind === 'credential') return <CredentialCard key={prompt.id} prompt={prompt} onCredential={onCredential} />;
   return prompt.kind === 'confirm'
     ? <ApprovalCard key={prompt.id} prompt={prompt} onAnswer={onAnswer} />
     : <QuestionCard key={prompt.id} prompt={prompt} onAnswer={onAnswer} />;

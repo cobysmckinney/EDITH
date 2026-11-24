@@ -149,6 +149,15 @@ function installChatHandlers() {
   handle('chats:cancel', chatId => chats.cancel(chatId));
   handle('chats:answer', (chatId, id, value) => chats.answer(chatId, id, value));
   handle('chats:close-admin', chatId => chats.closeAdmin(chatId));
+  // Secure credential prompt: { username, password } strings or null. The
+  // value is validated here and in the chat UI and never sent back.
+  handle('chats:answer-credential', (chatId, id, value) => {
+    if (value !== null && (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length !== 2 ||
+        typeof value.username !== 'string' || typeof value.password !== 'string' || value.username.length > 256 || value.password.length > 1024)) {
+      throw new Error('Invalid credential answer.');
+    }
+    return chats.answerCredential(chatId, id, value === null ? null : { username: value.username, password: value.password });
+  });
   handle('chats:task-state', chatId => {
     const { agent } = chats.get(chatId);
     const { taskEvidence, taskUpdate } = agent.sessionSnapshot();

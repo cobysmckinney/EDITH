@@ -192,7 +192,13 @@ function exactAllowRule(rules, tool) {
 // alwaysConfirm (a tool definition flag, e.g. run_shell_elevated): every call
 // asks; no CONFIRM_TOOLS setting, allow rule or exact rule skips it. A deny
 // rule still wins.
-export function decideApproval(tool, { readOnly, confirmTools, confirmToolsSkip = new Set(), approval, rules = [], shell, workspace, parsedFindings, alwaysConfirm = false }) {
+//
+// Feature tools can add findings: parsedFindings from a feature preflight
+// (script_run: the saved script's risky operations) and toolFindings from a
+// feature assessment (run_remote); both ask like a risky run_shell command.
+// policy ({ reasons }) always asks, whatever the rules or CONFIRM_TOOLS say;
+// only a deny rule still wins.
+export function decideApproval(tool, { readOnly, confirmTools, confirmToolsSkip = new Set(), approval, rules = [], shell, workspace, parsedFindings, toolFindings, policy, alwaysConfirm = false }) {
   const rule = rules.find((candidate) => ruleMatches(candidate, tool));
   if (rule?.decision === "deny") return { decision: "deny", source: "rule" };
   // save_skill always shows the workflow for confirmation before saving.
@@ -200,13 +206,15 @@ export function decideApproval(tool, { readOnly, confirmTools, confirmToolsSkip 
   // A definition with approval: "always" (change_apply, change_rollback) asks
   // every time, even with CONFIRM_TOOLS=0 or an allow rule; only deny wins.
   if (approval === "always") return { decision: "ask", source: "builtin" };
-  // Other tools carry risk only through a feature preflight's findings
-  // (script_run: the saved script's risky operations).
-  const risk = SHELL_COMMAND_TOOLS.has(tool.name) ? shellCommandRisk(tool, { shell, workspace, parsedFindings })
-    : parsedFindings?.length ? { findings: parsedFindings } : null;
+  let risk = shellCommandRisk(tool, { shell, workspace, parsedFindings });
+  if (!risk && !SHELL_COMMAND_TOOLS.has(tool.name)) {
+    const findings = [...(parsedFindings ?? []), ...(toolFindings ?? [])];
+    if (findings.length) risk = { findings };
+  }
   if (alwaysConfirm) return { decision: "ask", source: "always", ...(risk ? { risk } : {}) };
+  if (policy) return { decision: "ask", source: "policy", policy, ...(risk ? { risk } : {}) };
   if (risk) {
-    if (rule?.decision !== "ask" && exactAllowRule(rules, tool)) return { decision: "allow", source: "rule", risk };
+    if (rule?.decision !== "ask" && tool.name === "run_shell" && exactAllowRule(rules, tool)) return { decision: "allow", source: "rule", risk };
     return { decision: "ask", source: rule?.decision === "ask" ? "rule" : "risk", risk };
   }
   if (approval === "never") return { decision: "allow", source: "builtin" };
@@ -219,7 +227,7 @@ export function decideApproval(tool, { readOnly, confirmTools, confirmToolsSkip 
 // computer operation, one path for deletes and moves, else the whole tool.
 export function alwaysAllowRule(tool) {
   const args = tool.args ?? {};
-  if (tool.name === "run_shell" && typeof args.command === "string") return { tool: tool.name, command: `^${escapeRegExp(args.command)}$`, decision: "allow" };
+  if (["run_shell", "run_remote"].includes(tool.name) && typeof args.command === "string") return { tool: tool.name, command: `^${escapeRegExp(args.command)}$`, decision: "allow" };
   if (tool.name === "computer" && args.operation) return { tool: tool.name, operation: args.operation, decision: "allow" };
   if (["delete_path", "move_path"].includes(tool.name)) {
     const paths = toolPaths(args);

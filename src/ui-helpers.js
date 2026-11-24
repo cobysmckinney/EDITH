@@ -83,6 +83,26 @@ function formatShellApproval(tool, color) {
   return lines.join("\n");
 }
 
+// run_remote: the target hosts (count first, production marked) lead, then
+// any forced-approval reasons and risk findings, then the command.
+function formatRemoteApproval(tool, color) {
+  const args = tool?.args ?? {};
+  const targets = tool?.targets;
+  const lines = [];
+  if (targets && Array.isArray(targets.hosts)) {
+    const listed = targets.hosts.map((host) => `${host.name}${host.production ? " [PRODUCTION]" : ""}${host.read_only ? " [read-only]" : ""}`);
+    const more = targets.count > listed.length ? ` +${targets.count - listed.length} more` : "";
+    lines.push(color.bold(`Targets (${targets.count} host${targets.count === 1 ? "" : "s"}): ${listed.join(", ")}${more}`));
+    for (const reason of targets.reasons ?? []) lines.push(color.yellow(`Always asks: ${reason}`));
+  } else if (Array.isArray(args.hosts)) {
+    lines.push(color.bold(`Targets: ${args.hosts.join(", ")}`));
+  }
+  lines.push(...formatRiskLines(tool?.risk, color), "", color.bold(`$ ${args.command ?? ""}`));
+  if (args.timeout_ms) lines.push(color.dim(`  timeout per host: ${args.timeout_ms}ms`));
+  if (args.parallel) lines.push(color.dim(`  parallel: ${args.parallel}`));
+  return lines.join("\n");
+}
+
 // Shared formatter for simple filesystem tools: a bolded headline built from
 // the primary field(s), then any other truthy fields listed underneath.
 function formatFieldApproval(primaryFields) {
@@ -140,6 +160,7 @@ const TOOL_APPROVAL_FORMATTERS = {
   script_run: formatScriptApproval,
   script_test: formatScriptApproval,
   run_shell_elevated: formatShellApproval,
+  run_remote: formatRemoteApproval,
   delete_path: formatFieldApproval(["path"]),
   move_path: formatFieldApproval(["source", "destination"]),
   make_directory: formatFieldApproval(["path"]),

@@ -30,6 +30,28 @@ export function riskFindings(risk) {
     .filter((finding) => finding.label || finding.reason);
 }
 
+// run_remote targets as plain, bounded data: { count, hosts, reasons }.
+const MAX_TARGET_HOSTS = 100;
+export function approvalTargets(targets) {
+  if (!targets || typeof targets !== 'object' || !Array.isArray(targets.hosts)) return null;
+  const hosts = targets.hosts.slice(0, MAX_TARGET_HOSTS).filter((host) => host && typeof host.name === 'string')
+    .map((host) => ({ name: riskText(host.name, 80), production: host.production === true, read_only: host.read_only === true }));
+  const count = Number.isSafeInteger(targets.count) && targets.count >= hosts.length ? targets.count : hosts.length;
+  const reasons = (Array.isArray(targets.reasons) ? targets.reasons : []).slice(0, 5).map((reason) => riskText(reason, 300)).filter(Boolean);
+  return { count, hosts, reasons };
+}
+
+// The credential prompt's answer must be exactly { username, password }
+// strings; the password is never echoed back to the renderer.
+function credentialAnswer(value) {
+  if (value === null) return null;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const keys = Object.keys(value);
+  if (keys.length !== 2 || typeof value.username !== 'string' || typeof value.password !== 'string') return undefined;
+  if (value.username.length > 256 || value.password.length > 1024) return undefined;
+  return { username: value.username, password: value.password };
+}
+
 function describeApproval(tool) {
   try { return tool?.name ? describeTool({ name: String(tool.name), args: tool.args ?? {} }) : ''; }
   catch { return String(tool?.name ?? ''); }
@@ -124,11 +146,34 @@ export function createDesktopUI(send, onClose = () => {}) {
       current.resolve(null);
     },
     answer(id, value) {
-      if (!pending || pending.id !== id || !(value === null || typeof value === 'string')) return false;
+      if (!pending || pending.id !== id || pending.event.kind === 'credential' || !(value === null || typeof value === 'string')) return false;
       const current = pending; pending = null;
       emit('dismiss-prompt', { id });
       current.resolve(value);
       return true;
+    },
+    // Answers a 'credential' prompt only: { username, password } or null.
+    answerCredential(id, value) {
+      const answer = credentialAnswer(value);
+      if (!pending || pending.id !== id || pending.event.kind !== 'credential' || answer === undefined) return false;
+      const current = pending; pending = null;
+      emit('dismiss-prompt', { id });
+      current.resolve(answer);
+      return true;
+    },
+    // A secure credential prompt for a remote host. The event carries only
+    // the host and a title; the answer goes to the main process and is
+    // never sent back to the renderer or the model. Resolves
+    // { username, password } or null.
+    async requestCredential({ host, address, signal } = {}) {
+      if (signal?.aborted) return null;
+      const cancel = () => ui.cancelModal();
+      signal?.addEventListener('abort', cancel, { once: true });
+      try {
+        return await request('credential', { title: 'Credential for remote host', host: String(host ?? '').slice(0, 80),
+          address: String(address ?? '').slice(0, 253),
+          label: 'EDITH stores it encrypted for your Windows account (DPAPI). The model only sees the credential name.' });
+      } finally { signal?.removeEventListener('abort', cancel); }
     },
     async ask(label, secret = false, options = {}) {
       const answer = await request('input', { label, secret, title: options.title || 'Settings', initial: secret ? '' : options.initial || '' });
@@ -147,8 +192,8 @@ export function createDesktopUI(send, onClose = () => {}) {
     // findings as data so the renderer can show them as a warning.
     // elevated: true (run_shell_elevated) adds `elevated: true` to the prompt
     // so the card shows "Runs as Administrator"; such prompts never offer
-    // "Always allow".
-    async confirmTool(tool, { signal, allowAlways = false, risk, elevated = false } = {}) {
+    // "Always allow". targets (run_remote) lists the target hosts.
+    async confirmTool(tool, { signal, allowAlways = false, risk, elevated = false, targets } = {}) {
       if (signal?.aborted) return false;
       const cancel = () => ui.cancelModal();
       signal?.addEventListener('abort', cancel, { once: true });
@@ -156,9 +201,10 @@ export function createDesktopUI(send, onClose = () => {}) {
         const findings = riskFindings(risk ?? tool?.risk);
         const admin = elevated === true || tool?.elevated === true;
         if (admin) allowAlways = false;
+        const hosts = approvalTargets(targets ?? tool?.targets);
         const answer = await request('confirm', { title: admin ? 'Run as Administrator?' : 'Allow this action?', label: formatToolApproval(tool), allowAlways,
           tool: String(tool?.name ?? ''), description: describeApproval(tool), ...(findings.length ? { risk: { findings } } : {}),
-          ...(admin ? { elevated: true } : {}) });
+          ...(admin ? { elevated: true } : {}), ...(hosts ? { targets: hosts } : {}) });
         return answer === 'approve' ? true : answer === 'always' && allowAlways ? 'always' : false;
       } finally { signal?.removeEventListener('abort', cancel); }
     },

@@ -1,6 +1,7 @@
 // Feature module: Windows event log triage (core in ../windows-events.js).
 import { queryEventLog, listEventLogs, DEFAULT_MAX_EVENTS, MAX_EVENTS_CAP } from "../windows-events.js";
 import { writeOutputFile } from "../output-files.js";
+import { remoteTargets, mapLimit } from "../remote.js";
 
 const definitions = [
   {
@@ -22,7 +23,8 @@ const definitions = [
           max_events: { type: "integer", minimum: 1, maximum: MAX_EVENTS_CAP, description: `Newest events fetched at most (default ${DEFAULT_MAX_EVENTS}).` },
           group_by: { type: "string", enum: ["provider_id", "provider", "id", "none"], description: "Default provider_id." },
           top: { type: "integer", minimum: 1, maximum: 100, description: "Groups returned (default 25)." },
-          computer: { type: "string", description: "Only localhost is supported for now." },
+          computer: { type: "string", description: "Only localhost; use host for remote computers." },
+          host: { type: "string", description: "Query an inventory host (WinRM) or every host with tag:<tag> instead of this machine; results per host." },
         },
         required: ["log"],
         additionalProperties: false,
@@ -43,12 +45,27 @@ const definitions = [
   },
 ];
 
+// event_log_query, on this machine or on inventory hosts (the same query
+// script runs remotely through Invoke-Command; one result per host).
+async function eventLogQuery(args = {}, { signal } = {}) {
+  const { host, ...query } = args;
+  if (host === undefined) return queryEventLog(query, { signal, writeOutput: writeOutputFile });
+  let targets;
+  try { targets = remoteTargets(host); } catch (error) { return { error: error.message }; }
+  if (targets.length === 1 && !targets[0].remote && !targets[0].error) return queryEventLog(query, { signal, writeOutput: writeOutputFile });
+  const results = await mapLimit(targets, 4, async (target) => {
+    if (target.error) return { host: target.name, error: target.error };
+    return { host: target.name, ...(await queryEventLog(query, { signal, writeOutput: writeOutputFile, remote: target.remote })) };
+  });
+  return { hosts: results.length, results };
+}
+
 export default {
   name: "event-log",
   definitions,
   readOnly: ["event_log_query", "event_log_list"],
   handlers: {
-    event_log_query: (args, { signal } = {}) => queryEventLog(args, { signal, writeOutput: writeOutputFile }),
+    event_log_query: eventLogQuery,
     event_log_list: (args, { signal } = {}) => listEventLogs(args, { signal }),
   },
   guidance: "Event logs: use event_log_query (filtered, grouped) instead of raw Get-WinEvent. Before troubleshooting a provider/id, read its known_fixes or memory_search with application set to the group's memory_scope; after a fix is confirmed to work, memory_save it with application set to that memory_scope.",

@@ -1,0 +1,651 @@
+// Remote hosts: inventory, DPAPI credentials and the secure prompt,
+// run_remote (fake transports and a real PowerShell session with stand-in
+// remoting cmdlets), the read-only/production/fan-out/unattended policies,
+// ssh argument construction, host facts and the ENVIRONMENT context block.
+// Real remoting against localhost runs only when Test-WSMan localhost works;
+// this suite never enables or configures WinRM.
+import test, { after } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PassThrough } from "node:stream";
+
+const windows = process.platform === "win32";
+const root = mkdtempSync(join(tmpdir(), "edith-remote-hosts-"));
+const home = join(root, "home");
+mkdirSync(home, { recursive: true });
+const realEnv = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+process.env.HOME = home; process.env.USERPROFILE = home;
+const { CONFIG_DIR } = await import("../src/constants.js");
+const hosts = await import("../src/hosts.js");
+const credentials = await import("../src/credentials.js");
+const remote = await import("../src/remote.js");
+const facts = await import("../src/host-facts.js");
+const feature = (await import("../src/features/remote-hosts.js")).default;
+const features = await import("../src/features/index.js");
+const { decideApproval, parseRules } = await import("../src/approvals.js");
+const { formatToolApproval } = await import("../src/ui-helpers.js");
+const { createDesktopUI } = await import("../src/desktop/ui.js");
+const { approvalView } = await import("../src/desktop/renderer/chat-store.js");
+const { buildRuntimeContext } = await import("../src/protocol.js");
+const { PowerShellSession } = await import("../src/ps-session.js");
+const { writeOutputFile } = await import("../src/output-files.js");
+const { parsePowerShell, disposeScriptCheck } = await import("../src/script-check.js");
+const events = await import("../src/windows-events.js");
+const health = await import("../src/health.js");
+for (const [key, value] of Object.entries(realEnv)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+
+const sessions = [];
+after(async () => {
+  await Promise.allSettled(sessions.map((session) => session.dispose()));
+  disposeScriptCheck();
+  rmSync(root, { recursive: true, force: true });
+});
+
+const winHost = (name, extra = {}) => hosts.normalizeHost({ name, address: `${name}.corp.example`, ...extra });
+const sshHost = (name, extra = {}) => hosts.normalizeHost({ name, address: `${name}.corp.example`, transport: "ssh", ...extra });
+// A parser stand-in for platforms without PowerShell: always "unavailable".
+const parse = windows ? parsePowerShell : async () => ({ available: false });
+
+// ---------------------------------------------------------------------------
+// Inventory
+
+test("inventory paths live in the temp home", () => {
+  assert.ok(CONFIG_DIR.startsWith(home));
+  assert.ok(hosts.HOSTS_PATH.startsWith(home));
+  assert.ok(credentials.CREDENTIALS_DIR.startsWith(home));
+});
+
+test("inventory add/update/remove with validation", () => {
+  const path = join(root, "inventory-crud.json");
+  const web = hosts.addHost({ name: "Web01", address: "web01.corp.example", tags: ["IIS", "prod"], production: true }, path);
+  assert.deepEqual(web, { name: "web01", address: "web01.corp.example", transport: "winrm", os: "windows", use_ssl: false, auth: "default",
+    tags: ["iis", "prod"], read_only: false, production: true, notes: "" });
+  assert.throws(() => hosts.addHost({ name: "web01", address: "10.0.0.5" }, path), /already exists/);
+  const lin = hosts.addHost({ name: "lin01", address: "10.0.0.7", transport: "ssh", user: "ops", port: 2222 }, path);
+  assert.equal(lin.os, "linux");
+  assert.equal(lin.auth, "key");
+  const dc = hosts.addHost({ name: "dc01", address: "dc01.corp.example", auth: "credential", read_only: true }, path);
+  assert.equal(dc.credential_ref, "host-dc01");
+
+  for (const [input, pattern] of [
+    [{ name: "bad", address: "-oProxyCommand=calc" }, /address/],
+    [{ name: "bad", address: "a b" }, /address/],
+    [{ name: "bad", address: "root@web" }, /address/],
+    [{ name: "bad", address: "http://web" }, /address/],
+    [{ name: "bad name", address: "web" }, /name/],
+    [{ name: "localhost", address: "web" }, /reserved/],
+    [{ name: "x", address: "web", transport: "ssh", auth: "credential" }, /key authentication/],
+    [{ name: "x", address: "web", transport: "winrm", os: "linux" }, /WinRM hosts must be Windows/],
+    [{ name: "x", address: "web", port: 70000 }, /port/],
+    [{ name: "x", address: "web", tags: ["has space"] }, /tags/],
+    [{ name: "x", address: "web", user: "ops" }, /SSH hosts only/],
+    [{ name: "x", address: "web", password: "nope" }, /Unknown host field/],
+    [{ name: "x", address: "web", transport: "ssh", user: "ops;rm" }, /user/],
+  ]) assert.throws(() => hosts.normalizeHost(input), pattern, JSON.stringify(input));
+
+  const updated = hosts.updateHost("web01", { tags: ["iis"], read_only: true }, path);
+  assert.deepEqual(updated.tags, ["iis"]);
+  assert.equal(updated.read_only, true);
+  assert.equal(updated.production, true);
+  assert.throws(() => hosts.updateHost("web01", { name: "web02" }, path), /renamed/);
+  assert.throws(() => hosts.updateHost("nope", { tags: [] }, path), /No host named/);
+  const switched = hosts.updateHost("dc01", { transport: "ssh" }, path);
+  assert.equal(switched.auth, "key");
+  assert.equal(switched.credential_ref, undefined);
+  assert.equal(hosts.removeHost("lin01", path).name, "lin01");
+  assert.deepEqual(hosts.readHosts(path).map((host) => host.name), ["web01", "dc01"]);
+  assert.throws(() => hosts.removeHost("lin01", path), /No host named/);
+});
+
+test("tag expansion resolves names and tags without duplicates", () => {
+  const list = [winHost("web01", { tags: ["iis", "prod"] }), winHost("web02", { tags: ["iis"] }), winHost("dc01", { tags: ["dc", "prod"] }), sshHost("lin01", { tags: ["linux"] })];
+  assert.deepEqual(hosts.resolveTargets(["tag:iis", "web01", "tag:prod"], list).map((host) => host.name), ["web01", "web02", "dc01"]);
+  assert.deepEqual(hosts.resolveTargets("TAG:linux", list).map((host) => host.name), ["lin01"]);
+  assert.throws(() => hosts.resolveTargets(["web09", "tag:nothing"], list), /unknown host web09; no host has tag:nothing/);
+  assert.throws(() => hosts.resolveTargets([], list), /hosts must list/);
+});
+
+test("host tools: add, list, update and remove through the feature handlers", () => {
+  const added = feature.handlers.host_add({ name: "app01", address: "app01.corp.example", auth: "credential", tags: ["app"] });
+  assert.equal(added.action, "host_added");
+  assert.match(added.next, /host_credential_set/);
+  assert.equal(added.host.credential_stored, false);
+  feature.handlers.host_add({ name: "app02", address: "10.1.1.2", tags: ["app"] });
+  const listed = feature.handlers.host_list({ tag: "app" });
+  assert.deepEqual(listed.hosts.map((host) => host.name), ["app01", "app02"]);
+  assert.equal(feature.handlers.host_update({ name: "app02", production: true, clear: ["notes"] }).host.production, true);
+  assert.match(feature.handlers.host_add({ name: "x", address: "bad address" }).error, /address/);
+  assert.equal(feature.handlers.host_remove({ name: "app02" }).action, "host_removed");
+  assert.ok(!JSON.stringify(hosts.readHosts()).includes("password"));
+});
+
+// ---------------------------------------------------------------------------
+// Credentials
+
+const SECRET = "Dummy-Pa55word!";
+const USER = "CORP\\svc-edith";
+
+test("DPAPI credential store/load round trip; the file is not plaintext and only the ref reaches results", { skip: !windows, timeout: 120_000 }, async () => {
+  feature.handlers.host_add({ name: "sql01", address: "sql01.corp.example", auth: "credential", credential_ref: "sql-admin" });
+  const prompts = [];
+  const ui = { requestCredential: async (request) => { prompts.push(request); return { username: USER, password: SECRET }; } };
+  const result = await feature.handlers.host_credential_set({ name: "sql01" }, { ui, headless: () => false });
+  assert.equal(result.action, "credential_stored", JSON.stringify(result));
+  assert.equal(result.credential_ref, "sql-admin");
+  const resultText = JSON.stringify(result);
+  assert.ok(!resultText.includes(SECRET) && !resultText.includes("svc-edith"), "the tool result names the ref only");
+  assert.deepEqual(prompts.map((prompt) => prompt.host), ["sql01"]);
+
+  const path = credentials.credentialPath("sql-admin");
+  assert.ok(path.startsWith(home));
+  const bytes = readFileSync(path);
+  for (const encoding of ["utf8", "utf16le"]) assert.ok(!bytes.toString(encoding).includes(SECRET), `password is not stored as ${encoding} text`);
+  assert.match(bytes.toString("utf16le"), /System\.Management\.Automation\.PSCredential/);
+  assert.ok(!JSON.stringify(hosts.readHosts()).includes(SECRET));
+  assert.equal(hosts.getHost("sql01").auth, "credential");
+  assert.equal(feature.handlers.host_list({}).hosts.find((host) => host.name === "sql01").credential_stored, true);
+
+  // Loading by path (as remote scripts do) gives back the same credential;
+  // the check prints only booleans. The expected value travels by stdin.
+  const script = `${credentials.credentialLoadScript("sql-admin", "c")}
+$expected = [Console]::In.ReadToEnd()
+$acl = Get-Acl -LiteralPath '${path.replace(/'/g, "''")}'
+$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$rules = @($acl.Access)
+Write-Output ([string]($c.GetNetworkCredential().Password -ceq $expected) + ' ' + [string]($c.UserName -eq '${USER.replace(/'/g, "''")}') + ' ' + [string]$acl.AreAccessRulesProtected + ' ' + $rules.Count + ' ' + [string]($rules[0].IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -eq $sid))`;
+  const verify = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { input: SECRET, encoding: "utf8" });
+  assert.equal(verify.stdout.trim(), "True True True 1 True", verify.stderr);
+
+  // Validation never echoes the value and rejects malformed answers.
+  for (const bad of [null, "x", { username: "a" }, { username: "a", password: "b", extra: 1 }, { username: "", password: "p" }, { username: "a\nb", password: "p" }, { username: "a", password: "" }, { username: "a", password: "x".repeat(2000) }]) {
+    assert.throws(() => credentials.validateCredentialAnswer(bad), (error) => !String(error.message).includes("x".repeat(50)));
+  }
+  assert.equal(credentials.removeCredential("sql-admin"), true);
+  assert.equal(existsSync(path), false);
+});
+
+test("host_credential_set refuses SSH hosts, unattended runs and cancelled prompts", async () => {
+  feature.handlers.host_add({ name: "ssh01", address: "ssh01.corp.example", transport: "ssh" });
+  feature.handlers.host_add({ name: "win05", address: "win05.corp.example" });
+  assert.match((await feature.handlers.host_credential_set({ name: "ssh01" }, {})).error, /never stores SSH passwords/);
+  const headless = await feature.handlers.host_credential_set({ name: "win05" }, { ui: { requestCredential: async () => ({ username: "u", password: "p" }) }, headless: () => true });
+  assert.match(headless.error, /unattended/);
+  const cancelled = await feature.handlers.host_credential_set({ name: "win05" }, { ui: { requestCredential: async () => null }, headless: () => false });
+  assert.match(cancelled.error, /cancelled/);
+  assert.equal(hosts.getHost("win05").auth, "default");
+});
+
+test("credential prompt: the renderer gets no secret back and only answerCredential answers it", async () => {
+  const sent = [];
+  const ui = createDesktopUI((event) => sent.push(structuredClone(event)));
+  const pending = ui.requestCredential({ host: "sql01", address: "sql01.corp.example" });
+  const prompt = sent.find((event) => event.type === "prompt");
+  assert.equal(prompt.kind, "credential");
+  assert.equal(prompt.host, "sql01");
+  assert.ok(!("password" in prompt) && !("initial" in prompt));
+  assert.equal(ui.answer(prompt.id, "approve"), false, "a plain answer cannot satisfy a credential prompt");
+  for (const bad of ["text", { username: "u" }, { username: "u", password: 5 }, { username: "u", password: "p", extra: true }, { username: "u".repeat(300), password: "p" }]) {
+    assert.equal(ui.answerCredential(prompt.id, bad), false);
+  }
+  assert.equal(ui.answerCredential(prompt.id + 99, { username: "u", password: SECRET }), false);
+  assert.equal(ui.answerCredential(prompt.id, { username: "CORP\\u", password: SECRET }), true);
+  assert.deepEqual(await pending, { username: "CORP\\u", password: SECRET });
+  assert.ok(!JSON.stringify(sent).includes(SECRET), "no event carries the password");
+  assert.ok(sent.some((event) => event.type === "dismiss-prompt" && event.id === prompt.id));
+
+  // A confirm prompt cannot be answered through the credential channel; a
+  // cancelled credential prompt resolves null.
+  const confirm = ui.confirmTool({ name: "run_remote", args: { hosts: ["web01"], command: "Get-Date" } });
+  const confirmEvent = sent.filter((event) => event.type === "prompt").at(-1);
+  assert.equal(ui.answerCredential(confirmEvent.id, { username: "u", password: "p" }), false);
+  ui.answer(confirmEvent.id, null);
+  assert.equal(await confirm, false);
+  const cancelled = ui.requestCredential({ host: "x" });
+  ui.cancelModal();
+  assert.equal(await cancelled, null);
+
+  // The preload, main handler and chat manager all expose the narrow channel.
+  const preload = readFileSync(new URL("../src/desktop/preload.cjs", import.meta.url), "utf8");
+  assert.match(preload, /answerCredential: \(chatId, requestId, value\) =>/);
+  assert.match(preload, /chats:answer-credential/);
+  const main = readFileSync(new URL("../src/desktop/main.js", import.meta.url), "utf8");
+  assert.match(main, /handle\('chats:answer-credential'/);
+});
+
+// ---------------------------------------------------------------------------
+// run_remote with fake transports
+
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test("run_remote builds a per-host table and saves every host's full output", async () => {
+  const list = [winHost("web01"), winHost("web02"), sshHost("lin01")];
+  const requests = [];
+  const winrm = async (request) => {
+    requests.push(request);
+    return [
+      { host: "web01", output: `${"A".repeat(5_000)}MIDDLE${"Z".repeat(5_000)}`, exit_code: 0, had_errors: false, duration_ms: 12, session: "created" },
+      { host: "web02", output: "", exit_code: 1, had_errors: true, error: "Access is denied.", duration_ms: 8, session: "reused" },
+    ];
+  };
+  const ssh = async (host, command) => ({ host: host.name, output: `${host.name}: ${command}\n`, exit_code: 0, duration_ms: 5 });
+  const writeOutput = (entry) => writeOutputFile({ ...entry, root: join(root, "outputs") });
+  const result = await remote.runRemote({ hosts: ["web01", "lin01", "web02"], command: "hostname", parallel: 4, timeout_ms: 5_000 },
+    { winrm, ssh, hosts: list, writeOutput });
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].parallel, 4);
+  assert.equal(requests[0].timeoutMs, 5_000);
+  assert.deepEqual(requests[0].hosts.map((host) => host.name), ["web01", "web02"]);
+  assert.deepEqual(result.results.map((row) => [row.host, row.ok]), [["web01", true], ["lin01", true], ["web02", false]]);
+  const web01 = result.results[0];
+  assert.equal(web01.session, "created");
+  assert.ok(web01.output_tail && web01.output_omitted_chars > 0 && !web01.output_head.includes("MIDDLE"));
+  assert.equal(result.results[2].error, "Access is denied.");
+  assert.equal(result.results[2].had_errors, true);
+  assert.deepEqual({ ...result.summary, duration_ms: 0 }, { hosts: 3, ok: 2, failed: 1, timed_out: 0, duration_ms: 0 });
+  const full = readFileSync(result.full_output_path, "utf8");
+  assert.ok(full.includes("MIDDLE") && full.includes("lin01: hostname") && full.includes("error: Access is denied."));
+  assert.ok(!full.split("\n").slice(0, 3).join("\n").includes("hostname"), "the header never repeats the command");
+});
+
+test("run_remote limits parallel hosts and times out each host separately", async () => {
+  const list = Array.from({ length: 7 }, (_, index) => sshHost(`lin${index}`));
+  let running = 0;
+  let peak = 0;
+  const ssh = async (host, command, { signal }) => {
+    running++; peak = Math.max(peak, running);
+    try {
+      if (host.name === "lin3") {
+        await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
+        return { host: host.name, cancelled: true, error: "stopped" };
+      }
+      await delay(40);
+      return { host: host.name, output: "ok", exit_code: 0, duration_ms: 40 };
+    } finally { running--; }
+  };
+  const started = Date.now();
+  const result = await remote.runRemote({ hosts: list.map((host) => host.name), command: "uptime", parallel: 3, timeout_ms: 200 }, { ssh, hosts: list });
+  assert.equal(peak, 3);
+  assert.equal(result.summary.ok, 6);
+  const slow = result.results.find((row) => row.host === "lin3");
+  assert.equal(slow.timed_out, true);
+  assert.equal(slow.ok, false);
+  assert.ok(Date.now() - started < 5_000);
+});
+
+test("run_remote validates its arguments before anything runs", async () => {
+  const list = [winHost("web01")];
+  let called = false;
+  const winrm = async () => { called = true; return []; };
+  assert.match((await remote.runRemote({ hosts: ["nope"], command: "x" }, { winrm, hosts: list })).error, /unknown host nope/);
+  assert.match((await remote.runRemote({ hosts: ["web01"], command: "  " }, { winrm, hosts: list })).error, /nonempty command/);
+  assert.match((await remote.runRemote({ hosts: ["web01"], command: "x", parallel: 99 }, { winrm, hosts: list })).error, /parallel/);
+  assert.equal(called, false);
+});
+
+// ---------------------------------------------------------------------------
+// WinRM script in a real PowerShell session, with stand-in remoting cmdlets
+
+// Shadow New-PSSession, Remove-PSSession and Invoke-Command with functions:
+// sessions are plain objects and commands run as local background jobs, so
+// the real session-cache, throttling, timeout and recreation logic runs
+// without WinRM.
+const FAKE_REMOTING = String.raw`
+$global:FakeCreated = 0
+$global:FakeRemoved = 0
+function global:New-PSSession {
+  [CmdletBinding()] param([string[]]$ComputerName, $SessionOption, $ThrottleLimit, $Port, [switch]$UseSSL, $Credential)
+  foreach ($c in $ComputerName) {
+    if ($c -like 'down*') { Write-Error -Message ('[' + $c + '] Connecting to remote server ' + $c + ' failed: WinRM cannot complete the operation.') -TargetObject $c; continue }
+    $global:FakeCreated += 1
+    [pscustomobject]@{ ComputerName = $c; State = 'Opened'; Availability = 'Available'; Fail = ($c -like 'flaky*') }
+  }
+}
+function global:Remove-PSSession { [CmdletBinding()] param($Session) $global:FakeRemoved += 1 }
+function global:Invoke-Command {
+  [CmdletBinding()] param($Session, [scriptblock]$ScriptBlock, $ArgumentList, [switch]$AsJob)
+  if ($Session.Fail) { $Session.State = 'Broken'; return (Start-Job -ScriptBlock { throw 'The connection to the remote host was lost.' }) }
+  Start-Job -ScriptBlock $ScriptBlock -ArgumentList $ArgumentList
+}
+`;
+
+test("WinRM run: sessions are created, reused, recreated when broken; per-host timeout and connect errors", { skip: !windows, timeout: 240_000 }, async () => {
+  const session = new PowerShellSession({ cwd: root, stopGraceMs: 2_000 });
+  sessions.push(session);
+  const setup = await session.run({ command: FAKE_REMOTING });
+  assert.equal(setup.exit_code, 0, setup.stderr);
+  const winrm = remote.createWinRmTransport({ sessionFor: () => session });
+  const list = [winHost("web01"), winHost("web02"), hosts.normalizeHost({ name: "down01", address: "down01.corp.example" }), hosts.normalizeHost({ name: "flaky01", address: "flaky01.corp.example" })];
+  const run = (names, command, extra = {}) => remote.runRemote({ hosts: names, command, ...extra }, { winrm, hosts: list, state: {} });
+
+  const first = await run(["web01", "web02", "down01"], "Write-Output ('hello ' + (2 + 3)); cmd /c exit 3");
+  const byName = Object.fromEntries(first.results.map((row) => [row.host, row]));
+  assert.equal(byName.web01.session, "created", JSON.stringify(first));
+  assert.match(byName.web01.output_head, /hello 5/);
+  assert.equal(byName.web01.exit_code, 3);
+  assert.equal(byName.web01.ok, false);
+  assert.equal(byName.down01.connect_failed, true);
+  assert.match(byName.down01.error, /down01/);
+
+  const second = await run(["web01", "web02"], "Get-Item -LiteralPath 'C:\\does-not-exist-edith'; Write-Output 'after'");
+  for (const row of second.results) {
+    assert.equal(row.session, "reused");
+    assert.equal(row.had_errors, true, "non-terminating errors are reported");
+    assert.match(row.output_head, /after/);
+    assert.equal(row.exit_code, 0);
+  }
+
+  // A broken cached session is replaced on the next call.
+  await session.run({ command: "$global:EdithRemoteSessions['web01'].State = 'Broken'" });
+  const third = await run(["web01", "web02"], "Write-Output ok");
+  assert.deepEqual(third.results.map((row) => [row.host, row.session, row.ok]), [["web01", "recreated", true], ["web02", "reused", true]]);
+
+  // A connection lost during the command drops the session for next time.
+  const lost = await run(["flaky01"], "Write-Output ok");
+  assert.equal(lost.results[0].ok, false);
+  assert.match(lost.results[0].error, /connection to the remote host was lost/);
+  assert.equal(lost.results[0].session_broken, true);
+  const cache = await session.run({ command: "Write-Output ([string]$global:EdithRemoteSessions.ContainsKey('flaky01') + ' ' + $global:FakeCreated)" });
+  assert.match(cache.stdout, /^False \d+/);
+
+  // Each host gets its own timeout; the others finish normally.
+  const timed = await run(["web01", "web02"], "if ($env:COMPUTERNAME) { Start-Sleep -Seconds 30 }; 'done'", { timeout_ms: 2_000, parallel: 1 });
+  assert.ok(timed.results.every((row) => row.timed_out), JSON.stringify(timed.results));
+  assert.equal(timed.summary.timed_out, 2);
+});
+
+// ---------------------------------------------------------------------------
+// Policies: read-only hosts, production, fan-out, unattended runs
+
+test("read-only hosts refuse mutating or risky commands and allow read-only ones", { timeout: 120_000 }, async () => {
+  const list = [winHost("dc01", { read_only: true }), sshHost("lin01", { read_only: true })];
+  const assess = (command, names = ["dc01"]) => remote.assessRemoteCommand({ hosts: names, command }, { hosts: list, parse });
+  for (const command of ["Restart-Service W3SVC", "Get-Process notepad | Stop-Process", "Remove-Item C:\\temp\\x -Recurse -Force", "sc.exe stop spooler",
+    "Get-Service | Export-Csv C:\\x.csv", "Set-ItemProperty HKLM:\\Software\\X -Name a -Value 1", "Get-Date > C:\\out.txt", "& (Get-Command Remove-Item) C:\\x"]) {
+    const result = await assess(command);
+    assert.ok(result.blocked, command);
+    assert.match(result.blocked.error, /dc01 is marked read-only/, command);
+    assert.equal(result.blocked.not_executed, true);
+  }
+  if (windows) {
+    for (const command of ["Get-Service W3SVC | Format-Table -AutoSize", "Get-WinEvent -LogName System -MaxEvents 5", "ipconfig /all", "Get-CimInstance Win32_OperatingSystem | Select-Object Caption"]) {
+      const result = await assess(command);
+      assert.equal(result.blocked, undefined, `${command}: ${result.blocked?.error}`);
+      assert.equal(result.readOnly, true);
+    }
+  }
+  for (const command of ["systemctl restart nginx", "rm -rf /tmp/x", "cat /etc/hosts > /tmp/copy", "sed -i s/a/b/ /etc/x", "find / -name x -delete", "sudo cat /etc/shadow"]) {
+    assert.ok((await assess(command, ["lin01"])).blocked, command);
+  }
+  for (const command of ["systemctl status nginx", "df -h | grep sda", "journalctl -u nginx --since today | tail -n 50", "cat /etc/os-release"]) {
+    const result = await assess(command, ["lin01"]);
+    assert.equal(result.blocked, undefined, `${command}: ${result.blocked?.error}`);
+  }
+  // The feature handler re-checks, so a read-only host is safe even if the
+  // dispatcher's check were skipped.
+  hosts.addHost({ name: "ro01", address: "ro01.corp.example", read_only: true });
+  const handled = await feature.handlers.run_remote({ hosts: ["ro01"], command: "Stop-Computer -Force" }, { headless: () => false });
+  assert.match(handled.error, /read-only/);
+});
+
+test("syntax errors are refused before any remote run", { skip: !windows, timeout: 60_000 }, async () => {
+  const result = await remote.assessRemoteCommand({ hosts: ["web01"], command: "Get-Service | Where-Object { $_.Status -eq " }, { hosts: [winHost("web01")], parse });
+  assert.match(result.blocked.error, /syntax error/);
+});
+
+test("production hosts always ask, even with approval rules or autonomous mode; deny rules still win", async () => {
+  const list = [winHost("web01", { production: true }), winHost("web02")];
+  const assessment = await remote.assessRemoteCommand({ hosts: ["web01", "web02"], command: "Get-Date" }, { hosts: list, parse });
+  assert.equal(assessment.blocked, undefined);
+  assert.match(assessment.policy.reasons[0], /production host: web01/);
+  assert.equal(assessment.targets.count, 2);
+  const tool = { name: "run_remote", args: { hosts: ["web01", "web02"], command: "Get-Date" } };
+  const allowAll = parseRules({ rules: [{ tool: "run_remote", decision: "allow" }] }).rules;
+  for (const options of [{ confirmTools: false }, { confirmTools: true, rules: allowAll }, { confirmTools: false, approval: "never" }]) {
+    const decision = decideApproval(tool, { readOnly: false, ...options, policy: assessment.policy, toolFindings: assessment.findings });
+    assert.equal(decision.decision, "ask", JSON.stringify(options));
+    assert.equal(decision.source, "policy");
+  }
+  assert.equal(decideApproval(tool, { readOnly: false, confirmTools: false, rules: parseRules({ rules: [{ tool: "run_remote", decision: "deny" }] }).rules, policy: assessment.policy }).decision, "deny");
+  // Without production/fan-out, the normal rules apply.
+  const plain = await remote.assessRemoteCommand({ hosts: ["web02"], command: "Get-Date" }, { hosts: list, parse });
+  assert.equal(plain.policy, null);
+  assert.equal(decideApproval(tool, { readOnly: false, confirmTools: false, policy: plain.policy }).decision, "allow");
+  // Risky remote commands ask with their findings; an exact allow rule does not skip them.
+  const risky = await remote.assessRemoteCommand({ hosts: ["web02"], command: "Remove-Item C:\\inetpub\\logs -Recurse -Force" }, { hosts: list, parse });
+  assert.ok(risky.findings.length);
+  const exact = parseRules({ rules: [{ tool: "run_remote", command: "^Remove-Item C:\\\\inetpub\\\\logs -Recurse -Force$", decision: "allow" }] }).rules;
+  assert.equal(exact.length, 1);
+  const riskyTool = { name: "run_remote", args: { hosts: ["web02"], command: "Remove-Item C:\\inetpub\\logs -Recurse -Force" } };
+  const riskyDecision = decideApproval(riskyTool, { readOnly: false, confirmTools: false, rules: exact, toolFindings: risky.findings, policy: risky.policy });
+  assert.equal(riskyDecision.decision, "ask");
+  assert.ok(riskyDecision.risk.findings.length);
+
+  // The approval card and terminal text lead with the targets.
+  const text = formatToolApproval({ ...tool, targets: assessment.targets });
+  assert.match(text.split("\n")[0], /^Targets \(2 hosts\): web01 \[PRODUCTION\], web02$/);
+  assert.match(text, /Always asks: production host: web01/);
+  const sent = [];
+  const ui = createDesktopUI((event) => sent.push(structuredClone(event)));
+  const pending = ui.confirmTool({ ...tool, targets: assessment.targets }, { targets: assessment.targets, allowAlways: false });
+  const prompt = sent.find((event) => event.type === "prompt");
+  assert.deepEqual(prompt.targets, { count: 2, hosts: [{ name: "web01", production: true, read_only: false }, { name: "web02", production: false, read_only: false }], reasons: assessment.targets.reasons });
+  const view = approvalView(prompt);
+  assert.equal(view.targets.count, 2);
+  assert.equal(view.targets.production, 1);
+  assert.equal(view.defaultAction, "deny");
+  assert.equal(view.allowAlways, false);
+  assert.ok(!/^Targets/m.test(view.details), "targets are shown once, as a block");
+  ui.answer(prompt.id, "approve");
+  assert.equal(await pending, true);
+});
+
+test("fan-out above the threshold always asks", async () => {
+  const list = Array.from({ length: remote.FANOUT_ASK_THRESHOLD + 1 }, (_, index) => winHost(`srv${index}`, { tags: ["fleet"] }));
+  const many = await remote.assessRemoteCommand({ hosts: ["tag:fleet"], command: "Get-Date" }, { hosts: list, parse });
+  assert.match(many.policy.reasons.join(" "), new RegExp(`fan-out to ${remote.FANOUT_ASK_THRESHOLD + 1} hosts`));
+  const few = await remote.assessRemoteCommand({ hosts: list.slice(0, remote.FANOUT_ASK_THRESHOLD).map((host) => host.name), command: "Get-Date" }, { hosts: list, parse });
+  assert.equal(few.policy, null);
+});
+
+test("unattended runs refuse non-read-only remote commands and allow read-only ones", { timeout: 60_000 }, async () => {
+  const list = [winHost("web01", { production: true }), sshHost("lin01")];
+  const mutating = await remote.assessRemoteCommand({ hosts: ["web01"], command: "Restart-Service W3SVC" }, { hosts: list, headless: true, parse });
+  assert.match(mutating.blocked.error, /unattended/);
+  const bash = await remote.assessRemoteCommand({ hosts: ["lin01"], command: "systemctl restart nginx" }, { hosts: list, headless: true, parse });
+  assert.match(bash.blocked.error, /unattended/);
+  if (windows) {
+    const reading = await remote.assessRemoteCommand({ hosts: ["web01"], command: "Get-Service W3SVC" }, { hosts: list, headless: true, parse });
+    assert.equal(reading.blocked, undefined);
+    assert.equal(reading.policy, null, "nobody can answer; read-only monitoring goes ahead");
+  }
+  const handled = await feature.handlers.run_remote({ hosts: ["win05"], command: "Restart-Computer -Force" }, { headless: () => true });
+  assert.match(handled.error, /unattended/);
+});
+
+test("feature assessment hook is wired for run_remote only", async () => {
+  assert.equal(await features.assessFeatureTool({ name: "run_shell", args: { command: "x" } }), null);
+  const result = await features.assessFeatureTool({ name: "run_remote", args: { hosts: ["nope"], command: "Get-Date" } }, { parse });
+  assert.match(result.blocked.error, /unknown host nope/);
+});
+
+// ---------------------------------------------------------------------------
+// SSH
+
+test("ssh arguments are an array with a validated address after --", () => {
+  const linux = sshHost("lin01", { user: "ops", port: 2222 });
+  const args = remote.sshArguments(linux, "echo 'it''s'; uptime && df -h $HOME");
+  assert.deepEqual(args.slice(0, 5), ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-T"]);
+  assert.deepEqual(args.slice(5, 9), ["-p", "2222", "-l", "ops"]);
+  assert.equal(args.at(-3), "--");
+  assert.equal(args.at(-2), "lin01.corp.example");
+  assert.equal(args.at(-1), `bash -c 'echo '\\''it'\\'''\\''s'\\''; uptime && df -h $HOME'`);
+  const windowsTarget = hosts.normalizeHost({ name: "win10", address: "10.0.0.10", transport: "ssh", os: "windows" });
+  const winArgs = remote.sshArguments(windowsTarget, "Get-Date");
+  assert.match(winArgs.at(-1), /^powershell -NoProfile -NonInteractive -EncodedCommand [A-Za-z0-9+/=]+$/);
+  assert.equal(Buffer.from(winArgs.at(-1).split(" ").at(-1), "base64").toString("utf16le"), "Get-Date");
+  assert.throws(() => remote.sshArguments({ name: "x", address: "-oProxyCommand=calc", transport: "ssh" }, "id"), /Invalid address/);
+  assert.throws(() => remote.sshArguments({ name: "x", address: "ok.example", user: "a b", transport: "ssh" }, "id"), /Invalid user/);
+});
+
+test("runSsh spawns ssh without a shell and reports exit codes and auth failures", async () => {
+  const calls = [];
+  const fakeSpawn = (exe, args, options) => {
+    calls.push({ exe, args, options });
+    const child = new EventEmitter();
+    child.stdout = new PassThrough(); child.stderr = new PassThrough();
+    child.kill = () => {};
+    setImmediate(() => {
+      if (args.at(-2) === "denied.example") { child.stderr.end("Permission denied (publickey).\n"); child.stdout.end(); child.emit("close", 255); }
+      else { child.stdout.end("edith-ok\n"); child.stderr.end(); child.emit("close", 0); }
+    });
+    return child;
+  };
+  const ok = await remote.runSsh(sshHost("lin01"), "echo edith-ok", { spawnProcess: fakeSpawn });
+  assert.equal(ok.exit_code, 0);
+  assert.equal(ok.output, "edith-ok\n");
+  assert.equal(calls[0].exe, "ssh");
+  assert.ok(Array.isArray(calls[0].args));
+  assert.equal(calls[0].options.shell, undefined);
+  assert.deepEqual(calls[0].options.stdio, ["ignore", "pipe", "pipe"]);
+  const denied = await remote.runSsh({ ...sshHost("x"), address: "denied.example" }, "id", { spawnProcess: fakeSpawn });
+  assert.equal(denied.exit_code, 255);
+  assert.match(denied.error, /key authentication only/);
+});
+
+// ---------------------------------------------------------------------------
+// Connectivity and real remoting
+
+function wsmanLocalhost() {
+  if (!windows) return false;
+  const probe = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "try { Test-WSMan localhost -ErrorAction Stop | Out-Null; 'yes' } catch { 'no' }"], { encoding: "utf8", timeout: 60_000 });
+  return probe.stdout.trim() === "yes";
+}
+const wsman = wsmanLocalhost();
+
+test("host_test reports an unreachable WinRM port without changing anything", { skip: !windows, timeout: 60_000 }, async () => {
+  const result = await remote.hostTest(hosts.normalizeHost({ name: "closed", address: "127.0.0.1", port: 1 }), {});
+  assert.equal(result.tcp_open, false);
+  assert.equal(result.ok, false);
+  assert.match(result.error, /not reachable/);
+});
+
+test("real WinRM to localhost (only when WinRM is already enabled here)", { skip: !wsman ? "Test-WSMan localhost fails; WinRM is not enabled on this machine (not changed by tests)" : false, timeout: 180_000 }, async () => {
+  const session = new PowerShellSession({ cwd: root });
+  sessions.push(session);
+  const winrm = remote.createWinRmTransport({ sessionFor: () => session });
+  const list = [hosts.normalizeHost({ name: "local", address: "localhost" })];
+  const result = await remote.runRemote({ hosts: ["local"], command: "$env:COMPUTERNAME" }, { winrm, hosts: list, state: {} });
+  assert.equal(result.results[0].ok, true, JSON.stringify(result));
+  const again = await remote.runRemote({ hosts: ["local"], command: "$PSVersionTable.PSVersion.Major" }, { winrm, hosts: list, state: {} });
+  assert.equal(again.results[0].session, "reused");
+  const tested = await remote.hostTest(list[0], {});
+  assert.equal(tested.ok, true, JSON.stringify(tested));
+});
+
+test("remote collection wrapper runs the same scripts through Invoke-Command (in-process loopback)", { skip: !windows, timeout: 240_000 }, async () => {
+  // An empty connection splat makes Invoke-Command run the script block in
+  // the local process: the remote wrapper (temp folder, result and file
+  // return) runs for real without WinRM.
+  const loopback = { name: "loopback", connect: "$__connect = @{}" };
+  const query = events.normalizeQuery({ log: "System", since_hours: 72, max_events: 20 });
+  const fetched = await events.fetchEvents(query, { remote: loopback });
+  assert.equal(fetched.error, undefined, fetched.error);
+  assert.ok(Array.isArray(fetched.events));
+  const run = await health.runHealthChecks({ checks: ["disk_space", "uptime_reboot"], remote: loopback });
+  assert.equal(run.computer, "loopback");
+  assert.ok(run.results.every((result) => result.status !== "error"), JSON.stringify(run.results));
+  const gathered = await facts.collectFacts({ remote: loopback });
+  assert.equal(gathered.error, undefined, gathered.error);
+  assert.match(gathered.facts.os_caption, /Windows/);
+  // Unreachable hosts become per-host errors in the tools.
+  hosts.addHost({ name: "gone01", address: "127.0.0.1", port: 1 });
+  const viaTool = await (await import("../src/features/event-log.js")).default.handlers.event_log_query({ log: "System", host: "gone01", max_events: 5 });
+  assert.equal(viaTool.hosts, 1);
+  assert.equal(viaTool.results[0].host, "gone01");
+  assert.ok(viaTool.results[0].error);
+});
+
+// ---------------------------------------------------------------------------
+// Facts
+
+const NOW = Date.parse("2026-11-24T12:00:00Z");
+
+test("facts: normalization, provenance, change history and staleness", () => {
+  const factsRoot = join(root, "facts");
+  const raw = { computer_name: "WEB01", os_caption: "Microsoft Windows Server 2019 Standard", os_build: 17763, roles: "Web-Server", ip_addresses: "10.0.0.5",
+    disks: { drive: "C:", size_gb: 100, free_gb: 40 }, uptime_hours: 10, pending_reboot: false, local_admins: ["CORP\\Domain Admins"], software: "7-Zip 23.01", ignored: "x" };
+  const normalized = facts.normalizeObservedFacts(raw);
+  assert.deepEqual(normalized.roles, ["Web-Server"]);
+  assert.deepEqual(normalized.ip_addresses, ["10.0.0.5"]);
+  assert.deepEqual(normalized.disks, [{ drive: "C:", size_gb: 100, free_gb: 40 }]);
+  assert.equal(normalized.os_build, "17763");
+  assert.equal(normalized.ignored, undefined);
+
+  const first = hosts.saveObservedFacts("web01", normalized, { now: new Date(NOW), root: factsRoot, ignore: facts.VOLATILE_FACTS });
+  assert.equal(first.first, true);
+  assert.deepEqual(first.record.facts.os_caption, { value: "Microsoft Windows Server 2019 Standard", observed_at: new Date(NOW).toISOString(), source: "host_facts", verified: true });
+  const changed = facts.normalizeObservedFacts({ ...raw, roles: ["Web-Server", "DNS"], uptime_hours: 34, pending_reboot: true });
+  const second = hosts.saveObservedFacts("web01", changed, { now: new Date(NOW + 86_400_000), root: factsRoot, ignore: facts.VOLATILE_FACTS });
+  assert.deepEqual(second.changes.map((change) => change.fact).sort(), ["pending_reboot", "roles"], "uptime is volatile and not a change");
+  assert.equal(second.record.history.length, 1);
+
+  hosts.addHostNote("web01", { note: "App pools recycle at 02:00", provenance: "user-explicit" }, { now: new Date(NOW), root: factsRoot });
+  assert.throws(() => hosts.addHostNote("web01", { note: "admin password: hunter2" }, { root: factsRoot }), /secret/);
+  assert.throws(() => hosts.addHostNote("web01", { note: "x", provenance: "verified" }, { root: factsRoot }), /provenance/);
+  const record = hosts.readFacts("web01", factsRoot);
+  assert.equal(record.notes[0].provenance, "user-explicit");
+  const fresh = hosts.factsView(record, { now: NOW + 2 * 86_400_000 });
+  assert.equal(fresh.stale, false);
+  const stale = hosts.factsView(record, { now: NOW + (hosts.STALE_FACT_DAYS + 2) * 86_400_000 });
+  assert.equal(stale.stale, true);
+  assert.equal(hosts.isStale(null), true);
+});
+
+test("host_facts gathers this machine for real and records notes", { skip: !windows, timeout: 180_000 }, async () => {
+  const first = await feature.handlers.host_facts({ host: "localhost", refresh: true }, {});
+  assert.equal(first.error, undefined, first.error);
+  assert.equal(first.source, "observed");
+  assert.match(first.facts.os_caption.value, /Windows/);
+  assert.equal(first.facts.os_caption.source, "host_facts");
+  assert.equal(first.facts.os_caption.verified, true);
+  for (const key of ["os_build", "last_boot", "ram_gb", "ps_version", "pending_reboot"]) assert.ok(first.facts[key], key);
+  assert.ok(existsSync(join(hosts.HOST_FACTS_DIR, "localhost", "facts.json")));
+  const stored = await feature.handlers.host_facts({ host: "localhost" }, {});
+  assert.equal(stored.source, "stored");
+  assert.equal(stored.stale, false);
+  const note = feature.handlers.host_note({ host: "localhost", note: "Dev workstation; not a server." });
+  assert.equal(note.action, "host_note_saved");
+  assert.match(feature.handlers.host_note({ host: "nope", note: "x" }).error, /No host named nope/);
+  const sshFacts = await feature.handlers.host_facts({ host: "ssh01", refresh: true }, {});
+  assert.match(sshFacts.error, /WinRM/);
+});
+
+// ---------------------------------------------------------------------------
+// Environment index in the model context
+
+test("environment index is bounded and injected into the model context", () => {
+  const many = Array.from({ length: 300 }, (_, index) => winHost(`server${String(index).padStart(3, "0")}`, { tags: ["fleet", "iis"], production: index % 2 === 0, read_only: index % 3 === 0 }));
+  const text = hosts.environmentIndexText({ hosts: many, now: NOW, root: join(root, "no-facts") });
+  assert.ok(text.length <= hosts.MAX_ENVIRONMENT_INDEX_CHARS + 80, String(text.length));
+  assert.match(text, /^- server000 \(winrm, windows\); tags: fleet,iis; READ-ONLY; PRODUCTION; facts: none$/m);
+  assert.match(text, /\[\d+ more hosts not listed; see host_list\.\]$/);
+
+  const factsRoot = join(root, "facts");
+  const withFacts = hosts.environmentIndexText({ hosts: [winHost("web01", { tags: ["iis"] })], now: NOW + 86_400_000, root: factsRoot });
+  assert.match(withFacts, /web01 \(winrm, Windows Server 2019 Standard\); roles: Web-Server, DNS; tags: iis; facts: 0d old; 1 note/);
+  const staleText = hosts.environmentIndexText({ hosts: [winHost("web01")], now: NOW + 30 * 86_400_000, root: factsRoot });
+  assert.match(staleText, /facts: STALE \(29d\)/);
+  assert.equal(hosts.environmentIndexText({ hosts: [] }), "");
+
+  // The live inventory (temp home) feeds the ENVIRONMENT block.
+  const categories = features.featureContextCategories();
+  assert.match(categories.Environment, /^Remote hosts in the inventory/);
+  assert.match(categories.Environment, /- web01|- app01/);
+  const context = buildRuntimeContext("native", "", false, [], undefined, { ...categories });
+  assert.match(context, /\nENVIRONMENT\nRemote hosts in the inventory/);
+  assert.match(context, /Check host_facts before investigating a host/);
+});

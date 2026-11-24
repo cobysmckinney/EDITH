@@ -76,6 +76,14 @@ const chats = Object.freeze({
   // Ends that chat's elevated (Administrator) session.
   closeAdmin: chatId => callChat('chats:close-admin', chatId),
   answer: (chatId, requestId, value) => callChat('chats:answer', chatId, requestId, value),
+  // Secure credential prompt: { username, password } (strings) or null to
+  // cancel. Resolves true/false only; nothing is echoed back.
+  answerCredential: (chatId, requestId, value) => {
+    if (value !== null && (!value || typeof value !== 'object' || typeof value.username !== 'string' || typeof value.password !== 'string')) {
+      return Promise.reject(new Error('Invalid credential answer.'));
+    }
+    return callChat('chats:answer-credential', chatId, requestId, value === null ? null : { username: value.username, password: value.password });
+  },
   taskState: chatId => callChat('chats:task-state', chatId),
   updateTask: (chatId, taskId, text) => callChat('chats:task-update', chatId, taskId, text),
   attachDialog: chatId => callChat('chats:attach-dialog', chatId),

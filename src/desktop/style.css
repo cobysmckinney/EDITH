@@ -313,6 +313,16 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .admin-pill { flex-shrink: 0; height: 20px; display: inline-flex; align-items: center; gap: 4px; padding: 0 2px 0 8px; border-radius: 10px; font-size: 11px; font-weight: 600; background: var(--pomegranate-deep); color: var(--pomegranate); }
 .admin-close { width: 18px; height: 18px; border: 0; border-radius: 9px; background: transparent; color: inherit; font-size: 14px; line-height: 1; cursor: pointer; }
 .admin-close:hover, .admin-close:focus-visible { background: var(--pomegranate); color: var(--marble-ink); }
+.target-hosts { margin: 12px 0 0; padding: 10px 12px; border-radius: var(--radius); background: var(--well); border: 1px solid var(--line); }
+.target-production { border-color: var(--pomegranate); }
+.target-count { display: block; font-size: 14px; font-weight: 650; color: var(--ink); }
+.target-production .target-count { color: var(--pomegranate); }
+.target-hosts ul { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; max-height: 18vh; overflow: auto; }
+.target-hosts li { padding: 2px 8px; border-radius: 3px; background: var(--raised); font: 12.5px var(--mono); color: var(--ink); }
+.target-hosts li.production { background: var(--pomegranate-deep); }
+.host-badge { margin-left: 6px; font: 600 10.5px var(--sans); letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.target-reason { margin-top: 6px; font-size: 13px; color: var(--bronze); }
+.credential-field { display: flex; flex-direction: column; gap: 4px; margin-top: 12px; font-size: 13px; color: var(--muted); }
 
 /* Welcome: the one expressive moment. */
 .welcome { max-width: 640px; margin: 6vh auto 0; padding: 0 4px; }

@@ -12,6 +12,7 @@ import { recordDiagnostic } from "../diagnostics.js";
 import { loadApprovalRules, decideApproval, addApprovalRule, alwaysAllowRule, describeRule, preflightShell, ruleMatches } from "../approvals.js";
 import { reportIncident } from "../incidents.js";
 import { featurePreflight } from "../features/index.js";
+import { assessFeatureTool } from "../features/index.js";
 
 export function toolLocation(args = {}) {
   if (args.path || args.filename) return args.path || args.filename;
@@ -130,10 +131,19 @@ export function installToolDispatch(ctx) {
       return { error: preflight.message, not_executed: true,
         ...(errors.length ? { syntax_errors: errors.slice(0, 10).map(({ line, column, message }) => ({ line, column, message })) } : {}) };
     }
-    const { decision, source, risk } = decideApproval(tool, {
+    // Feature checks (run_remote: target hosts, read-only hosts, production,
+    // fan-out, unattended runs). A refusal never runs anything.
+    const assessment = denied ? null : await assessFeatureTool(tool, { headless: isHeadless(), signal: context.signal });
+    checkCurrent(current);
+    if (assessment?.blocked) {
+      recordDiagnostic("approval", { tool: tool.name, decision: "refused", source: "policy" });
+      return assessment.blocked;
+    }
+    const { decision, source, risk, policy } = decideApproval(tool, {
       readOnly: isReadOnlyTool(tool.name, ctx.combinedToolDefinitions, tool.args), confirmTools: tunables.confirmTools,
       confirmToolsSkip: tunables.confirmToolsSkip, approval: definition?.approval, rules: approvalRules.rules,
-      parsedFindings: preflight?.findings, alwaysConfirm: definition?.alwaysConfirm === true,
+      parsedFindings: preflight?.findings, toolFindings: assessment?.findings, policy: assessment?.policy,
+      alwaysConfirm: definition?.alwaysConfirm === true,
     });
     const elevated = definition?.elevated === true;
     if (decision !== "allow" || source === "rule") recordDiagnostic("approval", { tool: tool.name, decision, source });
@@ -149,11 +159,17 @@ export function installToolDispatch(ctx) {
       if (typeof ui.confirmTool !== "function") throw new Error("Tool approval UI is unavailable; nothing executed.");
       // The UI receives the risk twice: as tool.risk (folded into the
       // approval text by formatToolApproval) and as options.risk.
-      // elevated marks a call that runs as Administrator (badge, [ADMIN]).
+      // elevated marks a call that runs as Administrator (badge, [ADMIN]);
+      // targets (run_remote) lists the hosts and why the prompt is forced.
+      // A forced, always-ask or risky remote prompt cannot become an "always allow" rule.
+      const targets = assessment?.targets;
       const base = await approvalRequest(tool, definition, risk);
-      const request = { ...base, ...(preflight?.details ? { details: preflight.details } : {}), ...(elevated ? { elevated: true } : {}) };
-      const allowAlways = tool.name !== "save_skill" && definition?.approval !== "always" && source !== "always";
-      const approved = await confirmSerially(request, { ...context, allowAlways, ...(request.risk ? { risk: request.risk } : {}), ...(elevated ? { elevated: true } : {}) });
+      const request = { ...base, ...(preflight?.details ? { details: preflight.details } : {}),
+        ...(elevated ? { elevated: true } : {}), ...(targets ? { targets } : {}) };
+      const allowAlways = tool.name !== "save_skill" && definition?.approval !== "always" && source !== "always"
+        && !policy && !(targets && risk);
+      const approved = await confirmSerially(request, { ...context, allowAlways, ...(request.risk ? { risk: request.risk } : {}),
+        ...(elevated ? { elevated: true } : {}), ...(targets ? { targets } : {}) });
       checkCurrent(current);
       if (approved === "always" && allowAlways) {
         try {

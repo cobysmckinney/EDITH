@@ -489,6 +489,20 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout } 
       return answer || (secret ? options.initial || "" : "");
     },
 
+    // Secure credential prompt for a remote host: the password is read with
+    // hidden input and never echoed or kept in history. Resolves
+    // { username, password } or null (cancelled).
+    async requestCredential({ host, address, signal } = {}) {
+      if (signal?.aborted) return null;
+      out(`\n${color.bold(`Credential for ${terminalText(host ?? "")}${address ? ` (${terminalText(address)})` : ""}`)}\n` +
+        "Stored encrypted for your Windows account (DPAPI); the model only sees the credential name. Enter cancels.");
+      const username = await readLine("  User name (DOMAIN\\user): ", { signal, commands: false });
+      if (username === null || !username.trim()) return null;
+      const password = await readLine("  Password: ", { signal, secret: true });
+      if (password === null || !password) return null;
+      return { username: username.trim(), password };
+    },
+
     async pickModel(models, total) {
       if (!models?.length) return null;
       const shown = models.slice(0, 50);

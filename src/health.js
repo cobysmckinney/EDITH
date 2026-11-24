@@ -358,9 +358,9 @@ const DRIFT_LABELS = {
 
 const BUILTIN_NAMES = new Set(BUILTIN_CHECKS.map((check) => check.name));
 
-async function runEventErrors({ thresholds, signal, run }) {
+async function runEventErrors({ thresholds, signal, run, remote }) {
   const fetched = await fetchEvents({ logs: ["System", "Application"], levels: [1, 2], providers: [], eventIds: [],
-    start: new Date(Date.now() - thresholds.event_hours * 3_600_000).toISOString(), end: null, maxEvents: 5_000 }, { signal, run });
+    start: new Date(Date.now() - thresholds.event_hours * 3_600_000).toISOString(), end: null, maxEvents: 5_000 }, { signal, run, remote });
   if (fetched.error) return fetched.needs_admin ? { needs_admin: true } : { error: fetched.error };
   const { groups, totals } = groupEvents(fetched.events, { groupBy: "provider_id", top: 50 });
   return { data: { groups, by_level: totals.by_level, truncated: fetched.truncated } };
@@ -372,7 +372,7 @@ async function runEventErrors({ thresholds, signal, run }) {
 
 const READ_ONLY_VERBS = new Set(["write-output", "write-host", "write-verbose", "write-warning", "write-debug", "write-information", "write-progress",
   "out-string", "out-null", "set-location", "push-location", "pop-location", "set-strictmode", "import-module", "set-variable", "new-object",
-  "new-timespan", "start-sleep"]);
+  "new-timespan", "start-sleep", "format-table", "format-list", "format-wide", "format-custom", "format-hex"]);
 const MUTATING_VERB = /\b(Set|New|Remove|Stop|Start|Restart|Clear|Disable|Enable|Install|Uninstall|Add|Rename|Move|Copy|Update|Register|Unregister|Suspend|Resume|Reset|Format|Initialize|Mount|Dismount|Repair|Publish|Unpublish|Grant|Revoke|Block|Unblock|Lock|Unlock|Save|Export|Import|Send|Write|Out|Invoke|Push|Pop)-[A-Za-z]+/gi;
 const MUTATING_METHOD = /::(Write|Append|Delete|Move|Copy|Create|Replace|Encrypt|Decrypt)\w*\s*\(|\.(Delete|Kill|Terminate|Put|Stop|Start|SetValue|InvokeMethod|Remove|Create\w*)\s*\(/i;
 const FILE_REDIRECT = /(?:^|[^\w-])\d?>>?(?!\s*(?:&\d|\$null\b))/i;
@@ -382,13 +382,27 @@ const FILE_REDIRECT = /(?:^|[^\w-])\d?>>?(?!\s*(?:&\d|\$null\b))/i;
 export function customCommandProblem(command) {
   if (typeof command !== "string" || !command.trim()) return "command is required.";
   if (command.length > MAX_COMMAND_CHARS) return `command must be at most ${MAX_COMMAND_CHARS} characters.`;
+  return readOnlyCommandProblem(command, "Health checks must be read-only.");
+}
+
+// The conservative read-only test shared with run_remote (read-only hosts,
+// unattended runs): the safety classifier, state-changing verbs, .NET write
+// methods and file redirection. Returns null or the reason, ending in suffix.
+export function readOnlyCommandProblem(command, suffix = "The command must be read-only.") {
   const risk = classifyCommand(command, { shell: "powershell" });
-  if (risk.risky) return `Refused: the safety classifier flagged this command (${describeRisk(risk.findings).join("; ")}). Health checks must be read-only.`;
-  const verbs = [...command.matchAll(MUTATING_VERB)].map((match) => match[0].toLowerCase()).filter((verb) => !READ_ONLY_VERBS.has(verb));
-  if (verbs.length) return `Refused: ${[...new Set(verbs)].join(", ")} can change the system. Health checks must be read-only.`;
-  if (MUTATING_METHOD.test(command)) return "Refused: the command calls a .NET method that can change files or processes. Health checks must be read-only.";
-  if (FILE_REDIRECT.test(command)) return "Refused: the command redirects output to a file. Health checks must be read-only.";
+  if (risk.risky) return `Refused: the safety classifier flagged this command (${describeRisk(risk.findings).join("; ")}). ${suffix}`;
+  const verbs = mutatingVerbs(command);
+  if (verbs.length) return `Refused: ${verbs.join(", ")} can change the system. ${suffix}`;
+  if (MUTATING_METHOD.test(command)) return `Refused: the command calls a .NET method that can change files or processes. ${suffix}`;
+  if (FILE_REDIRECT.test(command)) return `Refused: the command redirects output to a file. ${suffix}`;
   return null;
+}
+
+// Verb-Noun command names in text (or a parsed command name) whose verb can
+// change state, lowercased and de-duplicated.
+export function mutatingVerbs(text) {
+  return [...new Set([...String(text ?? "").matchAll(MUTATING_VERB)].map((match) => match[0].toLowerCase())
+    .filter((verb) => !READ_ONLY_VERBS.has(verb)))];
 }
 
 const OPS = ["eq", "ne", "gt", "gte", "lt", "lte", "contains", "exists", "not_exists"];
@@ -514,12 +528,12 @@ if ($null -eq $text) { $text = '' }
 Write-EdithResult @{ exit_code = $code; output = $text.Substring(0, [Math]::Min($text.Length, 100000)) }
 `;
 
-async function runCustomCheck(check, { signal, run }) {
+async function runCustomCheck(check, { signal, run, remote }) {
   const problem = customCommandProblem(check.command);
   if (problem) return { name: check.name, custom: true, status: "error", message: problem, metrics: {} };
   let expect;
   try { expect = normalizeExpect(check.expect); } catch (error) { return { name: check.name, custom: true, status: "error", message: error.message, metrics: {} }; }
-  const result = await runPowerShellJson(CUSTOM_SCRIPT, { params: { command: Buffer.from(check.command, "utf8").toString("base64") }, timeoutMs: CUSTOM_TIMEOUT_MS, signal, ...(run ? { run } : {}) });
+  const result = await runPowerShellJson(CUSTOM_SCRIPT, { params: { command: Buffer.from(check.command, "utf8").toString("base64") }, timeoutMs: CUSTOM_TIMEOUT_MS, signal, ...(run ? { run } : {}), ...(remote ? { remote } : {}) });
   if (result.error) return { name: check.name, custom: true, status: "error", message: result.error, metrics: {} };
   if (result.value?.__error) return { name: check.name, custom: true, status: "error", message: result.value.__error, metrics: {} };
   return { name: check.name, custom: true, ...evaluateExpectation(expect, { exit_code: Number(result.value?.exit_code), output: String(result.value?.output ?? "") }) };
@@ -594,25 +608,25 @@ export function summarize(results) {
 
 // Runs checks: built-ins share one PowerShell process; the event check and
 // custom checks run in their own. `run` replaces runPowerShellScript (tests).
-export async function runHealthChecks({ checks, thresholds: overrides, signal, run, customChecks, platform = process.platform } = {}) {
+export async function runHealthChecks({ checks, thresholds: overrides, signal, run, customChecks, platform = process.platform, remote } = {}) {
   const thresholds = resolveThresholds(overrides);
   const selected = selectChecks(checks, customChecks);
   const at = new Date().toISOString();
-  const base = { at, computer: hostname() };
+  const base = { at, computer: remote?.name ?? hostname() };
   if (platform !== "win32" && !run) {
     const results = [...selected.builtin, ...selected.custom].map((check) => ({ name: check.name, status: "skipped", message: "Windows only", metrics: {} }));
     return { ...base, is_admin: null, summary: summarize(results), results };
   }
   const scripted = selected.builtin.filter((check) => check.script);
   const runners = selected.builtin.filter((check) => check.run);
-  const options = run ? { run } : {};
+  const options = { ...(run ? { run } : {}), ...(remote ? { remote } : {}) };
   const batch = scripted.length
     ? runPowerShellJson(batchScript(scripted), { params: { thresholds }, timeoutMs: BATCH_TIMEOUT_MS, signal, ...options })
     : Promise.resolve({ value: { checks: {} } });
-  const ran = Promise.all(runners.map((check) => check.run({ thresholds, signal, run }).catch((error) => ({ error: error.message }))));
+  const ran = Promise.all(runners.map((check) => check.run({ thresholds, signal, run, remote }).catch((error) => ({ error: error.message }))));
   const [batchResult, runResults] = await Promise.all([batch, ran]);
   const custom = [];
-  for (const check of selected.custom) custom.push(await runCustomCheck(check, { signal, run }));
+  for (const check of selected.custom) custom.push(await runCustomCheck(check, { signal, run, remote }));
   const isAdmin = typeof batchResult.value?.is_admin === "boolean" ? batchResult.value.is_admin : null;
   const batchError = batchResult.error ?? batchResult.value?.__error;
   const now = Date.now();

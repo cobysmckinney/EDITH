@@ -215,6 +215,7 @@ export function App() {
     stop: chatId => { api.chats.cancel(chatId).catch(report); },
     closeAdmin: chatId => { api.chats.closeAdmin(chatId).catch(report); },
     answer: (chatId, requestId, value) => { api.chats.answer(chatId, requestId, value).catch(report); },
+    answerCredential: (chatId, requestId, value) => { api.chats.answerCredential(chatId, requestId, value).catch(report); },
     save: chatId => api.chats.save(chatId).then(refreshSessions).catch(report),
     forceQuit: () => api.forceQuit().catch(report),
     attach: chatId => setAttachRequest({ chatId, nonce: Date.now() }),
