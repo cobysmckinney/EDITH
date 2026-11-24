@@ -77,7 +77,8 @@ function ApprovalCard({ prompt, onAnswer }) {
   // Deny is the default focus for risky and Administrator actions and for
   // forced remote approvals (production hosts, large fan-out), so Enter never
   // approves one.
-  useEffect(() => { (view.defaultAction === 'deny' ? denyRef : approveRef).current?.focus(); }, [prompt.id]);
+  const careful = view.defaultAction === 'deny';
+  useEffect(() => { (careful ? denyRef : approveRef).current?.focus(); }, [prompt.id]);
   return <section id="prompt" className={`prompt-card approval${view.risky ? ' approval-risky' : ''}${view.elevated ? ' approval-elevated' : ''}`} data-kind="confirm"
     role="alertdialog" aria-modal="false" aria-labelledby="prompt-title" aria-describedby="prompt-description" onKeyDown={useEscape(onAnswer)}>
     <header className="prompt-head">
