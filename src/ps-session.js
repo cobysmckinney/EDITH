@@ -168,12 +168,16 @@ function Get-EdithStatus {
   return @{ cwd = (Get-EdithLocation); ps_version = $PSVersionTable.PSVersion.ToString(); modules = $modules; ps_sessions = $remote }
 }
 
-$edithPipe = New-Object System.IO.Pipes.NamedPipeClientStream('.', [string]$edithConfig.pipe, [System.IO.Pipes.PipeDirection]::InOut, [System.IO.Pipes.PipeOptions]::Asynchronous)
-$edithPipe.Connect(15000)
-$edithHello = $edithUtf8.GetBytes([string]$edithConfig.token + [char]10)
-$edithPipe.Write($edithHello, 0, $edithHello.Length)
-$edithPipe.Flush()
-$edithReader = New-Object System.IO.StreamReader($edithPipe, $edithUtf8)
+# A loader that already connected and authenticated (the elevated helper,
+# src/elevation.js) leaves $edithPipe and $edithReader set.
+if ($null -eq $edithReader) {
+  $edithPipe = New-Object System.IO.Pipes.NamedPipeClientStream('.', [string]$edithConfig.pipe, [System.IO.Pipes.PipeDirection]::InOut, [System.IO.Pipes.PipeOptions]::Asynchronous)
+  $edithPipe.Connect(15000)
+  $edithHello = $edithUtf8.GetBytes([string]$edithConfig.token + [char]10)
+  $edithPipe.Write($edithHello, 0, $edithHello.Length)
+  $edithPipe.Flush()
+  $edithReader = New-Object System.IO.StreamReader($edithPipe, $edithUtf8)
+}
 
 $edithRunspace = [runspacefactory]::CreateRunspace($Host)
 $edithRunspace.ThreadOptions = [System.Management.Automation.Runspaces.PSThreadOptions]::ReuseThread
@@ -188,7 +192,9 @@ $edithInit.Commands.Clear()
 $edithInit.Dispose()
 
 $global:edithPending = $edithReader.ReadLineAsync()
-Send-EdithReply ([string]$edithConfig.token) @{ ready = $true; pid = $PID; ps_version = $PSVersionTable.PSVersion.ToString(); cwd = (Get-EdithLocation) }
+$edithIdentity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$edithElevated = ([Security.Principal.WindowsPrincipal]$edithIdentity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+Send-EdithReply ([string]$edithConfig.token) @{ ready = $true; pid = $PID; ps_version = $PSVersionTable.PSVersion.ToString(); cwd = (Get-EdithLocation); elevated = $edithElevated; user_sid = $edithIdentity.User.Value }
 while ($true) {
   $line = Receive-EdithLine
   if ($null -eq $line) { break }
@@ -300,7 +306,7 @@ async function settlesWithin(promise, ms) {
   try { return await Promise.race([promise.then(() => true), expired]); } finally { clearTimeout(timer); }
 }
 
-function killProcessTree(pid, spawnProcess) {
+export function killProcessTree(pid, spawnProcess = spawn) {
   return new Promise((resolve) => {
     try {
       const killer = spawnProcess("taskkill", ["/PID", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
@@ -311,11 +317,15 @@ function killProcessTree(pid, spawnProcess) {
 }
 
 // Resolves with the authenticated pipe connection: the first line a client
-// sends must be the token. Other clients are dropped.
-function acceptAuthenticated(server, token) {
+// sends must be the token. Clients with a wrong token are dropped; once one
+// client authenticated the server is closed and any later connection that
+// still slips in is dropped, so exactly one client is ever served.
+export function acceptAuthenticated(server, token) {
   return new Promise((resolve) => {
+    let accepted = false;
     server.on("connection", (socket) => {
       socket.on("error", () => {});
+      if (accepted) { socket.destroy(); return; }
       let received = "";
       const onData = (chunk) => {
         received += chunk.toString("utf8");
@@ -325,22 +335,66 @@ function acceptAuthenticated(server, token) {
           return;
         }
         socket.off("data", onData);
-        if (received.slice(0, newline).trim() === token) resolve(socket);
-        else socket.destroy();
+        if (!accepted && received.slice(0, newline).trim() === token) {
+          accepted = true;
+          server.close();
+          resolve(socket);
+        } else socket.destroy();
       };
       socket.on("data", onData);
     });
   });
 }
 
-function listen(server, path) {
+export function listen(server, path) {
   return new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(path, () => { server.off("error", reject); resolve(); });
   });
 }
 
+export const PIPE_PREFIX = "\\\\.\\pipe\\";
+
+// Starts the host as a child of EDITH with its stdout/stderr piped and its
+// settings in the environment. Host launchers (see PowerShellSession) resolve
+// with { pid, stdout, stderr, exited, kill(), handles?, onConnected?(socket),
+// verify?(info) }: `exited` settles when the host process is gone, `kill()`
+// ends it (bounded) and `handles` are unref'd once the session is ready.
+export async function launchLocalHost({ config, cwd, spawn: spawnProcess = spawn }) {
+  const child = spawnProcess(POWERSHELL_EXECUTABLE,
+    ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", HOST_LOADER], {
+      cwd,
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe"],
+      env: {
+        ...process.env,
+        EDITH_PS_BOOT: Buffer.from(SESSION_HOST_SCRIPT, "utf8").toString("base64"),
+        EDITH_PS_CONFIG: Buffer.from(JSON.stringify(config), "utf8").toString("base64"),
+      },
+    });
+  const exited = new Promise((resolve) => { child.once("exit", resolve); child.once("error", resolve); });
+  return {
+    pid: child.pid,
+    stdout: child.stdout,
+    stderr: child.stderr,
+    exited,
+    handles: [child, child.stdout, child.stderr],
+    async kill() {
+      if (child.pid) await killProcessTree(child.pid, spawnProcess);
+      if (!await settlesWithin(exited, EXIT_WAIT_MS)) try { child.kill("SIGKILL"); } catch { /* already gone */ }
+    },
+  };
+}
+
 const SESSION_LOST_NOTE = "Session state (variables, functions, imported modules, PSSessions, location) was lost; the next run_shell call starts a new session in the workspace.";
+
+// Never leave the model without a shell: run this call one-off.
+async function runOneOffAfterStartFailure(err, args, signal) {
+  const result = await runShellTool(args, { signal });
+  result.session = "one-off";
+  result.note = [result.note, `The persistent PowerShell session could not start (${err.message}); this command ran in a one-off process, so state does not persist.`].filter(Boolean).join(" ");
+  return result;
+}
 
 export class PowerShellSession {
   #options;
@@ -351,19 +405,37 @@ export class PowerShellSession {
   #commands = 0;
   #cwd;
 
+  // options (all optional):
+  //   cwd, spawn, stopGraceMs, startupTimeoutMs
+  //   launcher(context)   starts the host process (default launchLocalHost);
+  //                       context: { config, token, pipeName, cwd, spawn, signal }
+  //   onStartFailure(err, args, signal)  the result when no host could start
+  //                       (default: run this call in a one-off process)
+  //   label, lostNote, diagnosticName   wording of results and diagnostics
   constructor(options = {}) {
     this.#options = {
       cwd: process.cwd(),
       spawn,
       stopGraceMs: SESSION_STOP_GRACE_MS,
       startupTimeoutMs: SESSION_STARTUP_TIMEOUT_MS,
+      launcher: launchLocalHost,
+      onStartFailure: runOneOffAfterStartFailure,
+      label: `${shellLabel("win32")}, persistent session`,
+      lostNote: SESSION_LOST_NOTE,
+      diagnosticName: "shell_session",
       ...options,
     };
     this.#cwd = this.#options.cwd;
   }
 
   // PID of the running host process, or null.
-  get pid() { return this.#host?.alive ? this.#host.child.pid : null; }
+  get pid() { return this.#host?.alive ? this.#host.pid : null; }
+
+  // Whether a host process is running.
+  get running() { return Boolean(this.#host?.alive); }
+
+  // Startup facts the host reported ({ pid, elevated, user_sid, ... }), or null.
+  get info() { return this.#host?.alive ? { ...this.#host.info } : null; }
 
   run(args = {}, context = {}) { return this.#enqueue(() => this.#run(args, context.signal)); }
 
@@ -384,41 +456,32 @@ export class PowerShellSession {
     return run;
   }
 
-  async #start() {
-    const spawnProcess = this.#options.spawn;
-    const token = randomBytes(16).toString("hex");
-    const pipePath = `\\\\.\\pipe\\edith-ps-${process.pid}-${randomBytes(8).toString("hex")}`;
+  async #start(signal) {
+    // 256-bit token; the pipe name is random too.
+    const token = randomBytes(32).toString("hex");
+    const pipeName = `edith-ps-${process.pid}-${randomBytes(16).toString("hex")}`;
     const server = createServer();
-    let child = null;
+    const diagnostic = this.#options.diagnosticName;
+    let launched = null;
     try {
-      await listen(server, pipePath);
+      await listen(server, `${PIPE_PREFIX}${pipeName}`);
       const connection = acceptAuthenticated(server, token);
-      const config = { pipe: pipePath.slice("\\\\.\\pipe\\".length), token, cwd: this.#options.cwd };
-      child = spawnProcess(POWERSHELL_EXECUTABLE,
-        ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", HOST_LOADER], {
-          cwd: this.#options.cwd,
-          windowsHide: true,
-          stdio: ["ignore", "pipe", "pipe"],
-          env: {
-            ...process.env,
-            EDITH_PS_BOOT: Buffer.from(SESSION_HOST_SCRIPT, "utf8").toString("base64"),
-            EDITH_PS_CONFIG: Buffer.from(JSON.stringify(config), "utf8").toString("base64"),
-          },
-        });
+      const config = { pipe: pipeName, token, cwd: this.#options.cwd };
+      const startedAt = Date.now();
+      launched = await this.#options.launcher({ config, token, pipeName, cwd: this.#options.cwd, spawn: this.#options.spawn, signal });
       const host = {
-        child, socket: null, alive: true, startedAt: Date.now(), onExit: null,
-        stdout: createMarkerReader(child.stdout), stderr: createMarkerReader(child.stderr),
+        pid: launched.pid, launched, socket: null, alive: true, startedAt, onExit: null,
+        stdout: createMarkerReader(launched.stdout), stderr: createMarkerReader(launched.stderr),
       };
       host.exited = new Promise((resolve) => {
-        const ended = () => {
+        launched.exited.then(() => {
           if (!host.alive) return;
           host.alive = false;
           resolve();
           host.onExit?.();
-        };
-        child.once("exit", ended);
-        child.once("error", ended);
+        });
       });
+      if (launched.onConnected) connection.then((socket) => launched.onConnected(socket)).catch(() => {});
       let startupError = "";
       host.stderr.expect({ id: token, onText: (text) => { startupError = (startupError + text).slice(-STARTUP_STDERR_CHARS); }, onMarker: () => {} });
       const ready = new Promise((resolve) => {
@@ -438,15 +501,19 @@ export class PowerShellSession {
       host.socket = outcome[0];
       host.socket.on("error", () => {});
       host.info = outcome[1] ?? {};
+      // A launcher may check what the host reported (elevation, owner) and
+      // refuse it; the host is then ended like any failed start.
+      if (launched.verify) await launched.verify(host.info);
+      if (Number.isSafeInteger(launched.hostPid?.(host.info))) host.pid = launched.hostPid(host.info);
       // Never keep EDITH alive just for an idle session; the pipe closing
       // when EDITH exits makes the host exit too.
-      for (const handle of [child, child.stdout, child.stderr, host.socket]) handle?.unref?.();
+      for (const handle of [...(launched.handles ?? []), host.socket]) handle?.unref?.();
       this.#cwd = host.info.cwd || this.#options.cwd;
-      recordDiagnostic("shell_session_started", { duration_ms: Date.now() - host.startedAt });
+      recordDiagnostic(`${diagnostic}_started`, { duration_ms: Date.now() - host.startedAt });
       return host;
     } catch (err) {
-      if (child?.pid) await killProcessTree(child.pid, spawnProcess);
-      recordDiagnostic("shell_session_start_failed", { error: err });
+      if (launched) await launched.kill().catch(() => {});
+      recordDiagnostic(`${diagnostic}_start_failed`, { error: err });
       throw err;
     } finally {
       server.close();
@@ -462,10 +529,9 @@ export class PowerShellSession {
   async #kill(host, reason) {
     if (this.#host === host) this.#host = null;
     if (!host.alive) return;
-    await killProcessTree(host.child.pid, this.#options.spawn);
-    const exited = await settlesWithin(host.exited, EXIT_WAIT_MS);
-    if (!exited) try { host.child.kill("SIGKILL"); } catch { /* already gone */ }
-    recordDiagnostic("shell_session_killed", { kind: reason, duration_ms: Date.now() - host.startedAt });
+    await host.launched.kill();
+    await settlesWithin(host.exited, EXIT_WAIT_MS);
+    recordDiagnostic(`${this.#options.diagnosticName}_killed`, { kind: reason, duration_ms: Date.now() - host.startedAt });
   }
 
   async #shutdown(reason) {
@@ -479,14 +545,14 @@ export class PowerShellSession {
       try { host.socket?.destroy(); } catch { /* already closed */ }
       if (!await settlesWithin(host.exited, EXIT_WAIT_MS)) await this.#kill(host, reason);
     }
-    recordDiagnostic("shell_session_closed", { kind: reason, duration_ms: Date.now() - host.startedAt });
-    return { ended: true, pid: host.child.pid };
+    recordDiagnostic(`${this.#options.diagnosticName}_closed`, { kind: reason, duration_ms: Date.now() - host.startedAt });
+    return { ended: true, pid: host.pid };
   }
 
-  async #ensureHost() {
+  async #ensureHost(signal) {
     if (this.#host?.alive) return this.#host;
     this.#host = null;
-    this.#host = await this.#start();
+    this.#host = await this.#start(signal);
     this.#starts++;
     return this.#host;
   }
@@ -504,15 +570,15 @@ export class PowerShellSession {
     }
     let host;
     try {
-      host = await this.#ensureHost();
+      host = await this.#ensureHost(signal);
     } catch (err) {
-      // Never leave the model without a shell: run this call one-off.
-      const result = await runShellTool(args, { signal });
-      result.session = "one-off";
-      result.note = [result.note, `The persistent PowerShell session could not start (${err.message}); this command ran in a one-off process, so state does not persist.`].filter(Boolean).join(" ");
-      return result;
+      return this.#options.onStartFailure(err, args, signal);
     }
-    if (this.#disposed) return { command, error: "The PowerShell session was closed; the command was not run." };
+    if (this.#disposed) {
+      // Closed while the host was starting: end it instead of leaving it behind.
+      await this.#shutdown("dispose");
+      return { command, error: "The PowerShell session was closed; the command was not run." };
+    }
     if (signal?.aborted) return { command, error: "Cancelled before execution; the command was not run." };
     this.#commands++;
     return this.#execute(host, command, timeoutMs, cwd, signal);
@@ -521,7 +587,7 @@ export class PowerShellSession {
   #execute(host, command, timeoutMs, cwd, signal) {
     return new Promise((resolve) => {
       const id = randomBytes(12).toString("hex");
-      const capture = createShellCapture();
+      const capture = createShellCapture({ kind: this.#options.captureKind ?? "run_shell" });
       const startedAt = Date.now();
       let reply = null;
       let stdoutDone = false;
@@ -545,7 +611,7 @@ export class PowerShellSession {
         if (reply?.cwd) this.#cwd = reply.cwd;
         const result = {
           command,
-          shell: `${shellLabel("win32")}, persistent session`,
+          shell: this.#options.label,
           session: "persistent",
           cwd: reply?.cwd ?? this.#cwd,
           exit_code: !lost && !stopReason && typeof reply?.exit_code === "number" ? reply.exit_code : null,
@@ -574,7 +640,7 @@ export class PowerShellSession {
         }
         if (lost) {
           result.session_reset = true;
-          notes.push(SESSION_LOST_NOTE);
+          notes.push(this.#options.lostNote);
         }
         if (notes.length) result.note = [result.note, ...notes].filter(Boolean).join(" ");
         resolve(result);
@@ -636,11 +702,11 @@ export class PowerShellSession {
       return { ...base, running: false, cwd: this.#cwd, note: "No session process is running; the next run_shell call starts one in the workspace." };
     }
     const reply = await this.#query(host);
-    if (!reply) return { ...base, running: host.alive, pid: host.child.pid, error: "The session did not answer the status request." };
+    if (!reply) return { ...base, running: host.alive, pid: host.pid, error: "The session did not answer the status request." };
     return {
       ...base,
       running: true,
-      pid: host.child.pid,
+      pid: host.pid,
       ps_version: reply.ps_version ?? host.info.ps_version,
       cwd: reply.cwd ?? this.#cwd,
       modules: Array.isArray(reply.modules) ? reply.modules : [],

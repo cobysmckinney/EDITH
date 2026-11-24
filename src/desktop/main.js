@@ -148,6 +148,7 @@ function installChatHandlers() {
   });
   handle('chats:cancel', chatId => chats.cancel(chatId));
   handle('chats:answer', (chatId, id, value) => chats.answer(chatId, id, value));
+  handle('chats:close-admin', chatId => chats.closeAdmin(chatId));
   handle('chats:task-state', chatId => {
     const { agent } = chats.get(chatId);
     const { taskEvidence, taskUpdate } = agent.sessionSnapshot();

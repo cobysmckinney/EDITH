@@ -413,11 +413,15 @@ export function approvalView(prompt) {
       label: text(finding.label, 200), reason: text(finding.reason, 500) }))
     .filter((finding) => finding.label || finding.reason);
   const risky = findings.length > 0;
+  // A command that runs as Administrator (run_shell_elevated): never
+  // "Always allow", and Deny is the default like for risky actions.
+  const elevated = prompt?.elevated === true;
   let details = text(prompt?.label, 100_000);
   if (risky) details = details.split('\n').filter((line) => !RISK_LINE.test(line)).join('\n').replace(/^\n+/, '');
   return {
-    tool: text(prompt?.tool, 120), description: text(prompt?.description, 300), details, risky, findings,
-    allowAlways: prompt?.allowAlways === true, defaultAction: risky ? 'deny' : 'approve',
-    title: risky ? 'Risky action: approve?' : text(prompt?.title, 200) || 'Allow this action?',
+    tool: text(prompt?.tool, 120), description: text(prompt?.description, 300), details, risky, findings, elevated,
+    allowAlways: prompt?.allowAlways === true && !elevated, defaultAction: risky || elevated ? 'deny' : 'approve',
+    title: risky ? (elevated ? 'Risky action as Administrator: approve?' : 'Risky action: approve?')
+      : text(prompt?.title, 200) || (elevated ? 'Run as Administrator?' : 'Allow this action?'),
   };
 }

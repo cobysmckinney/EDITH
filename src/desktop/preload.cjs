@@ -73,6 +73,8 @@ const chats = Object.freeze({
   openSession: (sessionId, here = false) => invoke('chats:open-session', sessionId, here),
   submit: (chatId, text, attachmentIds = []) => callChat('chats:submit', chatId, text, attachmentIds),
   cancel: chatId => callChat('chats:cancel', chatId),
+  // Ends that chat's elevated (Administrator) session.
+  closeAdmin: chatId => callChat('chats:close-admin', chatId),
   answer: (chatId, requestId, value) => callChat('chats:answer', chatId, requestId, value),
   taskState: chatId => callChat('chats:task-state', chatId),
   updateTask: (chatId, taskId, text) => callChat('chats:task-update', chatId, taskId, text),

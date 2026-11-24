@@ -167,6 +167,7 @@ export function createChatManager(options) {
       phase: chat.phase, promptKind: chat.promptKind, outcome: chat.lastOutcome, unseen: chat.unseen,
       active: chat.id === activeChatId, createdAt: chat.createdAt, lastActivity: chat.lastActivity,
       sessionId: chat.agent?.conversation.length ? chat.agent.recoveryId : null, ready: Boolean(chat.agent?.ready),
+      admin: chat.admin === true,
     };
   }
 
@@ -205,6 +206,7 @@ export function createChatManager(options) {
       case "state": chat.phase = event.phase; break;
       case "prompt": chat.promptKind = event.kind; break;
       case "dismiss-prompt": if (!chat.ui.prompting) chat.promptKind = null; break;
+      case "admin-session": chat.admin = event.active === true; break;
       case "run-start": chat.unseen = false; chat.lastOutcome = null; chat.lastActivity = now(); break;
       case "finished":
         chat.lastOutcome = event.outcome;
@@ -249,7 +251,7 @@ export function createChatManager(options) {
     if (!CHAT_ID_PATTERN.test(id) || chats.has(id)) throw new Error("Invalid chat.");
     const chat = {
       id, title, customTitle, restoreSessionId, seq: 0, phase: "Starting", promptKind: null,
-      lastOutcome: null, unseen: false, submitting: false, starting: false, startError: null, startPromise: null,
+      lastOutcome: null, unseen: false, submitting: false, starting: false, startError: null, startPromise: null, admin: false,
       closing: null, createdAt: now(), lastActivity: now(), replay: createReplayBuffer(replayLimits),
       staged: new Map(), agent: null,
     };
@@ -424,6 +426,13 @@ export function createChatManager(options) {
     return true;
   }
 
+  // Ends the chat's elevated (Administrator) session, if it has one.
+  async function closeAdmin(chatId) {
+    const chat = get(chatId);
+    const result = await chat.agent.closeAdminSession?.();
+    return result?.closed === true;
+  }
+
   function answer(chatId, requestId, value) {
     const chat = get(chatId);
     if (!Number.isSafeInteger(requestId) || (value !== null && (typeof value !== "string" || value.length > 100_000))) return false;
@@ -538,7 +547,7 @@ export function createChatManager(options) {
     get activeChatId() { return activeChatId; },
     get configured() { return configured; },
     get(chatId) { return get(chatId); },
-    list, start, create, snapshot, whenStarted, activate, markSeen, rename, submit, command, updateTask, cancel, answer, close,
+    list, start, create, snapshot, whenStarted, activate, markSeen, rename, submit, command, updateTask, cancel, answer, close, closeAdmin,
     openSession, chatWithSession, anyWorking, assertNoneWorking, settingsChat, afterSettingsChange, quitAll, debugState, emitStatus,
     workingCount,
   };

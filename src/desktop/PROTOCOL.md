@@ -41,6 +41,7 @@ on `edith:<channel>` and the main process rejects requests from any other frame.
 | `openSession(sessionId, here = false)` | `ChatSummary` | Opens a saved conversation in a new chat, or activates the chat that already has it open. `here` resumes a session from another workspace in this one (otherwise rejects with `...different workspace...`). |
 | `submit(chatId, text, attachmentIds = [])` | `undefined` | Starts a turn or slash command in that chat; resolves once accepted (not when finished; watch events). Rejects when the chat is busy or awaiting an answer, or when `maxWorking` chats are already working: `N chats are already working, the most allowed at once...`. |
 | `cancel(chatId)` | `true` | Stop button: dismisses that chat's prompt and cancels its request only. |
+| `closeAdmin(chatId)` | `boolean` | Ends that chat's elevated (Administrator) PowerShell session (`true` if one was running). The header's "Admin session ×" button. |
 | `answer(chatId, requestId, value)` | `boolean` | `value`: `null` (dismiss/deny), or a string. Confirm prompts take `'approve'`, `'always'` (when `allowAlways`), anything else denies. `false` if that prompt is no longer pending. |
 | `taskState(chatId)` | `{ taskId, status }` | For in-flight corrections. |
 | `updateTask(chatId, taskId, text)` | `boolean` | `/update` for the running task. |
@@ -103,9 +104,12 @@ batched per chat). Events without `chatId` are global.
   ```
   ChatsView = { chats: ChatSummary[], activeChatId, maxWorking, working, awaitingApproval }
   ChatSummary = { id, title, customTitle, status, phase, promptKind, outcome, unseen, active,
-                  createdAt, lastActivity, sessionId, ready }
+                  createdAt, lastActivity, sessionId, ready, admin }
   status: 'idle' | 'working' | 'awaiting_approval' | 'error' | 'done'
   ```
+  `admin` is `true` while the chat has an elevated (Administrator) PowerShell
+  session (`run_shell_elevated`); the header shows "Admin session" with a close
+  button (`closeAdmin`).
   `awaitingApproval` is the badge count. `done`/`error` are unseen results of a
   chat that finished while not active (`error` = outcome `Needs attention` or a
   failed start); `activate`/`markSeen` return it to `idle`. `working` counts
@@ -128,9 +132,10 @@ batched per chat). Events without `chatId` are global.
 | `step-start` / `step-finish` | `{ id, label }` / `{ id, ok, summary, detail, duration_ms }` |
 | `plan` | `{ plan: [{ text, status }] }` |
 | `usage` | `{ text, sessionText }` |
-| `prompt` | `{ id, kind: 'confirm'|'input'|'choice'|'editor', title, label?, items?, secret?, initial?, allowAlways?, ... }`. Approval request fields from the agent (for example a `risk` field) are passed through unchanged. |
+| `prompt` | `{ id, kind: 'confirm'|'input'|'choice'|'editor', title, label?, items?, secret?, initial?, allowAlways?, ... }`. Approval request fields from the agent (for example a `risk` field) are passed through unchanged. `elevated: true` marks a command that runs as Administrator: show a prominent "Runs as Administrator" badge, default to Deny; such prompts never have `allowAlways`. |
 | `dismiss-prompt` | `{ id }` |
 | `learned` | `{ notice: { id, kind, status, action, name, version, suggestionId, text } }` from the background learning loop, after `finished`. `kind`: `skill`, `memory`, `merge`, `archive`, `curator`; `status`: `applied` or `queued`. Show as text with View (Skills page) and, for an applied skill, Undo (`learning.undo(name, version)`). |
+| `admin-session` | `{ active }` the chat's elevated session started (`true`) or ended (`false`); also reflected in `ChatSummary.admin` |
 | `reset` | conversation replaced (`/new`, `/resume`); clear the chat view |
 | `activity`, `clear-activity`, `activity-visible`, `reasoning-visible`, `restore-input`, `focus`, `follow` | view hints, as before |
 

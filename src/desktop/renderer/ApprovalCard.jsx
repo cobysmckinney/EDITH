@@ -17,14 +17,17 @@ function ApprovalCard({ prompt, onAnswer }) {
   const view = approvalView(prompt);
   const approveRef = useRef(null);
   const denyRef = useRef(null);
-  // Deny is the default focus for risky actions, so Enter never approves one.
-  useEffect(() => { (view.risky ? denyRef : approveRef).current?.focus(); }, [prompt.id]);
-  return <section id="prompt" className={`prompt-card approval${view.risky ? ' approval-risky' : ''}`} data-kind="confirm"
+  // Deny is the default focus for risky and Administrator actions, so Enter
+  // never approves one.
+  const careful = view.risky || view.elevated;
+  useEffect(() => { (careful ? denyRef : approveRef).current?.focus(); }, [prompt.id]);
+  return <section id="prompt" className={`prompt-card approval${view.risky ? ' approval-risky' : ''}${view.elevated ? ' approval-elevated' : ''}`} data-kind="confirm"
     role="alertdialog" aria-modal="false" aria-labelledby="prompt-title" aria-describedby="prompt-description" onKeyDown={useEscape(onAnswer)}>
     <header className="prompt-head">
-      <span className="prompt-icon" aria-hidden="true">{view.risky ? '⚠' : '?'}</span>
+      <span className="prompt-icon" aria-hidden="true">{careful ? '⚠' : '?'}</span>
       <div>
         <h2 id="prompt-title">{view.title}</h2>
+        {view.elevated && <p className="admin-badge">Runs as Administrator</p>}
         <p id="prompt-description">{view.description || view.tool || 'EDITH wants to take an action.'}</p>
       </div>
       {view.tool && <code className="prompt-tool">{view.tool}</code>}
@@ -38,11 +41,11 @@ function ApprovalCard({ prompt, onAnswer }) {
     </ul>}
     {view.details && <pre id="prompt-label" className="prompt-details">{view.details}</pre>}
     <div className="prompt-actions">
-      <button id="cancel" ref={denyRef} type="button" className={view.risky ? 'primary-button' : 'outline-button'} onClick={() => onAnswer(null)}>Deny</button>
+      <button id="cancel" ref={denyRef} type="button" className={careful ? 'primary-button' : 'outline-button'} onClick={() => onAnswer(null)}>Deny</button>
       {view.allowAlways && <button id="always" type="button" className="outline-button" onClick={() => onAnswer('always')}
         title="Saves a rule you can remove in Settings, Permissions">Always allow</button>}
-      <button id="confirm" ref={approveRef} type="button" className={view.risky ? 'danger-button' : 'primary-button'} onClick={() => onAnswer('approve')}>
-        {view.risky ? 'Approve anyway' : 'Approve'}
+      <button id="confirm" ref={approveRef} type="button" className={careful ? 'danger-button' : 'primary-button'} onClick={() => onAnswer('approve')}>
+        {view.elevated ? 'Run as Administrator' : view.risky ? 'Approve anyway' : 'Approve'}
       </button>
     </div>
   </section>;

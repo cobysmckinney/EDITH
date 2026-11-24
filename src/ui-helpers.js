@@ -139,6 +139,7 @@ const TOOL_APPROVAL_FORMATTERS = {
   run_shell: formatShellApproval,
   script_run: formatScriptApproval,
   script_test: formatScriptApproval,
+  run_shell_elevated: formatShellApproval,
   delete_path: formatFieldApproval(["path"]),
   move_path: formatFieldApproval(["source", "destination"]),
   make_directory: formatFieldApproval(["path"]),
