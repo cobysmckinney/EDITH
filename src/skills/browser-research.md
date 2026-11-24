@@ -14,7 +14,7 @@ Don't use for: one quick fact in the middle of another task (one web_search or w
 ## Tools
 
 - web_search finds leads. web_fetch reads public pages; page long ones with start and next_start. Both are far faster than the computer tool.
-- computer only for pages behind a login or that need interaction.
+- computer only for pages behind a login or that need interaction. Use its browser operations (browser_prepare, get_browser_state, browser_navigate) on a browser the user already has open; they run in the background. Never open a browser, tab or URL with run_shell (Start-Process, start, open, xdg-open). If no suitable browser window is open, ask the user to open one.
 - delegate_task for independent sub-questions or heavy reading. Run several in parallel. Give each the exact question, criteria, recency and preferred sources, and ask for URLs with dates. A helper's report is evidence only for what it cites.
 - memory_search first when the question touches the user's accounts, preferences or earlier research.
 

@@ -65,8 +65,22 @@ function expectsObservationImage(operation, args = {}) {
   return false;
 }
 
+const riskCategories = (risk) => [...new Set(risk.findings.map((finding) => finding.category))].join("/").slice(0, 80);
+
+// Scheduled runs have nobody to approve a risky command: refuse it with the
+// reason and the ways forward, instead of a generic "user denied".
+function headlessRiskDenial(risk) {
+  return {
+    error: `Not executed: this shell command was flagged as risky (${risk.findings.map((finding) => finding.label).join("; ")}) `
+      + "and this unattended run has no one to approve it. Do not retry or work around it. Tell the user so they can run it "
+      + `in an interactive EDITH session, or add an exact allow rule for this command in ${APPROVALS_PATH}.`,
+    denied: true, risk,
+  };
+}
+
 export function installToolDispatch(ctx) {
   const { ui, telemetry, toolStarts, actionIds, batchLinks, batchLinkErrors, confirmSerially, checkCurrent, isCurrent } = ctx;
+  const isHeadless = () => ctx.dependencies?.headless === true || ui.headless === true;
 
   async function dispatchTool(tool, current, tunables, onDispatch = () => {}) {
     checkCurrent(current);
@@ -76,18 +90,24 @@ export function installToolDispatch(ctx) {
     const approvalRules = loadApprovalRules();
     for (const warning of approvalRules.warnings) ui.activity(warning);
     const definition = ctx.combinedToolDefinitions.find((candidate) => candidate.function?.name === tool.name);
-    const { decision, source } = decideApproval(tool, {
+    const { decision, source, risk } = decideApproval(tool, {
       readOnly: isReadOnlyTool(tool.name, ctx.combinedToolDefinitions, tool.args), confirmTools: tunables.confirmTools,
       confirmToolsSkip: tunables.confirmToolsSkip, approval: definition?.approval, rules: approvalRules.rules,
     });
     if (decision !== "allow" || source === "rule") recordDiagnostic("approval", { tool: tool.name, decision, source });
+    // Categories only: the command text is a tool argument and never logged.
+    if (risk) recordDiagnostic("command_risk", { tool: tool.name, decision, kind: riskCategories(risk), count: risk.findings.length });
     if (decision === "deny") {
       return { error: `Blocked by an approval rule in ${APPROVALS_PATH}; nothing executed. Do not retry; ask the user if this is needed.`, denied: true };
     }
     if (decision === "ask") {
+      if (risk && isHeadless()) return headlessRiskDenial(risk);
       ui.setState(`Approval: ${tool.name}`, true);
       if (typeof ui.confirmTool !== "function") throw new Error("Tool approval UI is unavailable; nothing executed.");
-      const approved = await confirmSerially(tool, { ...context, allowAlways: tool.name !== "save_skill" });
+      // The UI receives the risk twice: as tool.risk (folded into the
+      // approval text by formatToolApproval) and as options.risk.
+      const request = risk ? { ...tool, risk } : tool;
+      const approved = await confirmSerially(request, { ...context, allowAlways: tool.name !== "save_skill", ...(risk ? { risk } : {}) });
       checkCurrent(current);
       if (approved === "always") {
         try {

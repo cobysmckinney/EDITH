@@ -13,6 +13,9 @@ import { changeModel } from "../api.js";
 import { readBuiltInSkills, readUserSkills, loadCustomTools } from "../extensions.js";
 import { TOOL_REGISTRY } from "../tools.js";
 import { updateActiveProvider } from "../providers.js";
+import { leaseComputerTools } from "./computer-lease.js";
+
+export const OTHER_WORK_ACTIVE_MESSAGE = "Another chat is working. Wait for it or stop it before changing the model, provider or tool mode.";
 
 export function normalizeMaxToolRounds(value) {
   if (value === undefined || value === null || value === "") {
@@ -46,7 +49,7 @@ export function installSettings(ctx) {
       ...TOOL_DEFINITIONS,
       ...ctx.userTools.filter((t) => !t.error).map((t) => t.definition),
     ].filter((definition) => !excluded.has(definition.function.name));
-    ctx.combinedToolRegistry = { ...TOOL_REGISTRY, ...agentToolHandlers, ...ctx.batchHandlers };
+    ctx.combinedToolRegistry = leaseComputerTools(ctx, { ...TOOL_REGISTRY, ...agentToolHandlers, ...ctx.batchHandlers });
     for (const tool of ctx.userTools) {
       if (!tool.error) {
         ctx.combinedToolRegistry[tool.name] = tool.execute;
@@ -73,7 +76,27 @@ export function installSettings(ctx) {
     }
   }
 
+  // Model, endpoint, key and tool mode live in process.env and are read by
+  // every request, so they change only while no other agent is working.
+  function assertNoOtherWork() {
+    if (dependencies.otherWorkActive?.()) throw new Error(OTHER_WORK_ACTIVE_MESSAGE);
+  }
+
+  function settingsChanged() {
+    try { dependencies.onSettingsChanged?.(); } catch (err) { ui.activity(`Settings sync failed: ${err.message}`); }
+  }
+
+  // Re-reads the process-wide settings another agent may have changed.
+  function syncSettings() {
+    if (ctx.operation) return false;
+    ctx.toolMode = normalizeToolMode(process.env.TOOL_MODE);
+    ctx.guidanceEnabled = guidanceSharingEnabled();
+    ui.setMeta({ guidanceEnabled: ctx.guidanceEnabled, toolMode: ctx.toolMode });
+    return true;
+  }
+
   function updateConfigValue(key, value) {
+    assertNoOtherWork();
     if (key === 'TOOL_MODE' && process.env.MODEL_RUNTIME && process.env.MODEL_RUNTIME !== 'api' && normalizeToolMode(value) !== 'bridge') {
       throw new Error('Local sign-in providers use EDITH’s text bridge.');
     }
@@ -91,6 +114,7 @@ export function installSettings(ctx) {
 
     ui.setMeta({ guidanceEnabled: ctx.guidanceEnabled, toolMode: ctx.toolMode });
     ui.activity(`${key} updated in ${CONFIG_PATH}`);
+    settingsChanged();
     return normalized;
   }
 
@@ -113,6 +137,7 @@ export function installSettings(ctx) {
   }
 
   function selectModel(id) {
+    assertNoOtherWork();
     const model = changeModel(id);
     try { updateActiveProvider({ model }); } catch (err) { ui.activity(`Provider list not updated: ${err.message}`); }
     ui.setMeta({ guidanceEnabled: ctx.guidanceEnabled, toolMode: ctx.toolMode });
@@ -120,12 +145,14 @@ export function installSettings(ctx) {
     if (ui.viewMode === "conversation") {
       ui.message("SYSTEM", `Active model: ${model}`);
     }
+    settingsChanged();
   }
 
   // Switches endpoint, key, model and tool mode together (a saved provider).
   // The config file is updated too, since scheduled runs read it.
   function useProvider({ name, apiUrl, apiKey, model, toolMode: mode, kind = 'api' }) {
     if (ctx.operation) throw new Error("Finish or stop the current task first.");
+    assertNoOtherWork();
     runtimeKind(kind);
     const values = {
       MODEL_RUNTIME: kind,
@@ -137,7 +164,8 @@ export function installSettings(ctx) {
     ctx.toolMode = values.TOOL_MODE;
     ui.setMeta({ guidanceEnabled: ctx.guidanceEnabled, toolMode: ctx.toolMode });
     ui.activity(`Now using ${values.MODEL} via ${name} (${ctx.toolMode} tool mode)`);
+    settingsChanged();
   }
 
-  Object.assign(ctx, { refreshExtensions, refreshGuidance, refreshLimits, updateConfigValue, editAgents, setToolMode, selectModel, useProvider });
+  Object.assign(ctx, { refreshExtensions, refreshGuidance, refreshLimits, updateConfigValue, editAgents, setToolMode, selectModel, useProvider, syncSettings });
 }

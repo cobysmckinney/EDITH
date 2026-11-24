@@ -42,7 +42,26 @@ function SessionRow({ item, selected, busy, onResume, onDelete }) {
   </div>;
 }
 
-export function Rail({ page, onNavigate, counts, sessions, selectedId, onNew, onResume, onDelete, busy, open, onClose, model }) {
+const CHAT_STATUS = { idle: '', working: 'Working', awaiting_approval: 'Needs your answer', error: 'Needs attention', done: 'Done' };
+
+// Chats open in this window. Each keeps running while another is shown.
+function OpenChats({ chats, shownChatId, onShow, onCloseChat }) {
+  if (chats.length < 2) return null;
+  const waiting = chats.filter(chat => chat.status === 'awaiting_approval').length;
+  return <section className="open-chats" aria-label="Open chats">
+    <div className="conversations-head"><h2>Open chats</h2>{waiting > 0 && <span className="nav-count" title="Chats waiting for your answer">{waiting}</span>}</div>
+    {chats.map(chat => <div key={chat.id} className={`chat-row ${chat.id === shownChatId ? 'selected' : ''}`}>
+      <button className="chat-open" onClick={() => onShow(chat.id)} title={CHAT_STATUS[chat.status] || chat.title}>
+        <span className={`chat-status chat-${chat.status}`} aria-label={CHAT_STATUS[chat.status] || 'Idle'} />
+        <span className="session-title">{chat.title}</span>
+      </button>
+      <button className="chat-close icon-button" aria-label={`Close ${chat.title}`} title="Close chat" onClick={() => onCloseChat(chat.id)}>×</button>
+    </div>)}
+  </section>;
+}
+
+export function Rail({ page, onNavigate, counts, sessions, selectedId, onNew, onResume, onDelete, busy, open, onClose, model,
+  chats = [], shownChatId = null, onShowChat, onCloseChat }) {
   const [query, setQuery] = useState('');
   const groups = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -56,7 +75,7 @@ export function Rail({ page, onNavigate, counts, sessions, selectedId, onNew, on
       <div className="brand">{BRAND}</div>
       <button className="icon-button close-rail" onClick={onClose} aria-label="Close menu">×</button>
     </div>
-    <button id="new-chat" className="new-chat" onClick={() => { onNew(); onClose(); }} disabled={busy}><Icon name="plus" /> New chat</button>
+    <button id="new-chat" className="new-chat" onClick={() => { onNew(); onClose(); }}><Icon name="plus" /> New chat</button>
     <nav className="rail-nav" aria-label="Sections">
       {PAGES.map(item => <button key={item.id} id={item.id === 'settings' ? 'settings' : `nav-${item.id}`} className="nav-item"
         aria-current={page === item.id ? 'page' : undefined} onClick={() => go(item.id)}>
@@ -65,6 +84,7 @@ export function Rail({ page, onNavigate, counts, sessions, selectedId, onNew, on
         {item.count && counts?.[item.count] > 0 && <span className="nav-count">{counts[item.count]}</span>}
       </button>)}
     </nav>
+    <OpenChats chats={chats} shownChatId={shownChatId} onShow={id => { onShowChat(id); onClose(); }} onCloseChat={onCloseChat} />
     <section className="conversations" aria-label="Saved conversations">
       <div className="conversations-head"><h2>Conversations</h2></div>
       <label className="session-search"><Icon name="search" size={15} />

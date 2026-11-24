@@ -1,0 +1,740 @@
+// Flags known-dangerous run_shell commands so they always need the user's
+// approval ("flag risky only": everything not matched here is left to the
+// normal approval settings).
+//
+// classifyCommand(command, { shell, cwd, workspace }) returns
+//   { risky: boolean, findings: [{ category, label, reason }] }
+// shell is "powershell" (default on Windows), "bash" (default elsewhere) or
+// "cmd". cwd is the command's working directory and workspace the EDITH
+// workspace; both default to process.cwd().
+//
+// How it works: a light shell-aware scanner splits the command into simple
+// commands (on ; | & && || newlines, and into the bodies of ( ), $( ), { }
+// and bash backticks), removes quoting and escapes (PowerShell backticks,
+// bash backslashes, cmd carets), and matches each command name and its
+// arguments against small rule tables. A few patterns that span commands
+// (download | iex, SendKeys, user32 P/Invoke...) are matched against a
+// flattened, lowercased copy of the whole text. Nested shells
+// (cmd /c, powershell -Command, bash -c, -EncodedCommand) are classified
+// recursively.
+//
+// Tradeoffs, chosen for precision:
+// - Only command positions are matched, so "rm -rf" inside a quoted
+//   Write-Output/echo argument is not flagged. The flattened-text patterns are
+//   distinctive API or tool names (SendKeys, keybd_event, mimikatz...), which
+//   are flagged even inside strings.
+// - Deleting one file inside the workspace without -Recurse/-Force is NOT
+//   flagged (EDITH's own delete tool exists and normal approvals apply).
+//   Recursive or forced deletes, and deletes outside the workspace or of
+//   drive roots, profile or system folders, are.
+// - Paths held in variables ($p, %X%) cannot be resolved and are not treated
+//   as outside the workspace; a script file run by name (-File x.ps1, ./x.sh)
+//   is not inspected.
+// - Heavier obfuscation (string building and invocation through variables)
+//   is caught by the "dynamic code" rules (iex on a non-literal,
+//   [scriptblock]::Create, & (gcm ...)), not by evaluating it.
+import { win32, posix } from "node:path";
+import { homedir } from "node:os";
+
+export const RISK_CATEGORIES = Object.freeze({
+  destructive: "Destructive file operation",
+  system_config: "System configuration change",
+  process_power: "Process or power control",
+  privilege: "Privilege escalation",
+  remote_code: "Download-and-run or obfuscated code",
+  credentials: "Credentials and secrets",
+  accounts: "User accounts",
+  git_data_loss: "Git data loss",
+  network_exposure: "Network exposure",
+  desktop_takeover: "Desktop takeover",
+});
+
+export const TAKEOVER_LABEL = "Takes control of your screen/keyboard (launches or focuses apps / sends input)";
+const SCREEN_LABEL = "Captures your screen (screenshot/OCR)";
+const MAX_DEPTH = 4;
+const MAX_COMMAND_CHARS = 200_000;
+
+export function defaultShell(platform = process.platform) {
+  return platform === "win32" ? "powershell" : "bash";
+}
+
+// ---------------------------------------------------------------------------
+// Scanner
+
+const ESCAPE = { powershell: "`", bash: "\\", cmd: "^" };
+
+// Splits text into simple commands. Each command is { tokens: [{ value,
+// quoted }], redirects: [target] }. Bracketed bodies become commands of
+// their own; the enclosing command keeps a "(...)" placeholder token.
+export function scanCommands(text, shell = defaultShell()) {
+  const out = [];
+  const escape = ESCAPE[shell] ?? "`";
+  const frames = [newFrame("")];
+  let quote = null;
+  let i = 0;
+  const frame = () => frames[frames.length - 1];
+  const endToken = () => {
+    const f = frame();
+    if (f.started) {
+      if (f.redirectNext) { f.redirects.push(f.tok); f.redirectNext = false; }
+      else f.tokens.push({ value: f.tok, quoted: f.quoted });
+    }
+    f.tok = ""; f.started = false; f.quoted = false;
+  };
+  const endCommand = () => {
+    endToken();
+    const f = frame();
+    if (f.tokens.length || f.redirects.length) out.push({ tokens: f.tokens, redirects: f.redirects });
+    f.tokens = []; f.redirects = []; f.redirectNext = false;
+  };
+  // The enclosing token stays open, so "$(...)" remains one token.
+  const open = (closer) => { frames.push(newFrame(closer)); };
+  const close = () => {
+    endCommand();
+    frames.pop();
+    const f = frame();
+    f.tok += "(...)"; f.started = true;
+  };
+  while (i < text.length) {
+    const c = text[i];
+    const next = text[i + 1];
+    const f = frame();
+    if (quote === "'") {
+      if (c === "'" && shell === "powershell" && next === "'") { f.tok += "'"; i += 2; continue; }
+      if (c === "'") quote = null; else f.tok += c;
+      i++; continue;
+    }
+    if (quote === '"') {
+      if (shell !== "cmd" && c === escape && next !== undefined) { f.tok += next; i += 2; continue; }
+      if (c === '"' && shell === "powershell" && next === '"') { f.tok += '"'; i += 2; continue; }
+      if (c === '"') { quote = null; i++; continue; }
+      // $( ) inside double quotes still runs: scan its body as a command.
+      if (shell !== "cmd" && c === "$" && next === "(") {
+        const end = matchingParen(text, i + 1);
+        out.push(...scanCommands(text.slice(i + 2, end), shell));
+        f.tok += "(...)"; i = end + 1; continue;
+      }
+      f.tok += c; i++; continue;
+    }
+    if (c === escape && next !== undefined) {
+      if (next === "\n" || next === "\r") { endToken(); i += next === "\r" && text[i + 2] === "\n" ? 3 : 2; continue; }
+      f.tok += next; f.started = true; i += 2; continue;
+    }
+    if (c === "'" && shell !== "cmd") { quote = "'"; f.started = true; f.quoted = true; i++; continue; }
+    if (c === '"') { quote = '"'; f.started = true; f.quoted = true; i++; continue; }
+    if (c === "#" && !f.started && shell !== "cmd") { while (i < text.length && text[i] !== "\n") i++; continue; }
+    if (c === "<" && next === "#" && shell === "powershell") {
+      const end = text.indexOf("#>", i + 2);
+      i = end < 0 ? text.length : end + 2; continue;
+    }
+    if (c === " " || c === "\t") { endToken(); i++; continue; }
+    if (c === "\n" || c === "\r" || c === ";" || c === "|" || c === "&") { endCommand(); i++; continue; }
+    if (c === ">" || (c === "<" && next !== "(")) {
+      endToken();
+      i++;
+      if (text[i] === ">") i++;
+      if (text[i] === "&") { i++; while (/\d/.test(text[i] ?? "")) i++; continue; }
+      frame().redirectNext = c === ">";
+      continue;
+    }
+    if (c === "$" && next === "{" && shell !== "cmd") {
+      // ${HOME}, ${env:USERPROFILE}: a variable name, not a block.
+      const end = text.indexOf("}", i);
+      const name = text.slice(i + 2, end < 0 ? text.length : end);
+      f.tok += `$${name}`; f.started = true; i = end < 0 ? text.length : end + 1; continue;
+    }
+    if (shell !== "cmd" && (c === "(" || c === "{")) { open(c === "(" ? ")" : "}"); i++; continue; }
+    if (shell === "cmd" && c === "(") { open(")"); i++; continue; }
+    if ((c === ")" || c === "}") && frames.length > 1 && frame().closer === c) { close(); i++; continue; }
+    if (c === "`" && shell === "bash") {
+      if (frame().closer === "`") close(); else open("`");
+      i++; continue;
+    }
+    f.tok += c; f.started = true; i++;
+  }
+  while (frames.length > 1) close();
+  endCommand();
+  return out;
+}
+
+function newFrame(closer) {
+  return { closer, tokens: [], redirects: [], tok: "", started: false, quoted: false, redirectNext: false };
+}
+
+function matchingParen(text, start) {
+  let depth = 0;
+  for (let i = start; i < text.length; i++) {
+    if (text[i] === "(") depth++;
+    else if (text[i] === ")" && --depth === 0) return i;
+  }
+  return text.length;
+}
+
+// ---------------------------------------------------------------------------
+// Command parsing helpers
+
+// Lowercase basename without .exe/.com, with any stray escape characters
+// removed: "C:\Windows\System32\CMD.EXE" -> "cmd", "R`e`move-Item" -> "remove-item".
+export function commandName(value) {
+  const base = String(value).replace(/[`^"']/g, "").split(/[\\/]/).pop().toLowerCase();
+  return base.replace(/\.(exe|com)$/, "");
+}
+
+// Prefixes that run the rest of the line as a command.
+const PASSTHROUGH = new Set(["nohup", "time", "nice", "exec", "command", "builtin", "stdbuf", "caffeinate", "call"]);
+const ELEVATORS = new Set(["sudo", "doas", "gsudo", "pkexec", "runas", "su"]);
+
+function stripPrefixes(tokens) {
+  let list = tokens.slice();
+  // PowerShell assignment "$x = cmd" and call/dot-source operators.
+  if (list[0]?.value.startsWith("$") && list[1]?.value === "=") list = list.slice(2);
+  else if (/^\$[\w:]+=$/.test(list[0]?.value ?? "")) list = list.slice(1);
+  while (list.length && (list[0].value === "." || list[0].value === "" || /^[A-Za-z_]\w*=/.test(list[0].value) && !list[0].quoted)) list = list.slice(1);
+  return list;
+}
+
+// True when args contain a PowerShell-style parameter that abbreviates one
+// of the names (at least minLength characters), e.g. -Rec for -Recurse.
+function hasParam(args, names, minLength = 1) {
+  return args.some((arg) => {
+    const match = /^-{1,2}([a-z][\w-]*)(?::.*)?$/.exec(arg);
+    if (!match) return false;
+    const given = match[1];
+    return names.some((name) => given.length >= Math.min(minLength, name.length) && name.startsWith(given));
+  });
+}
+
+// Value following a parameter (PowerShell prefix-matched).
+function paramValue(args, name, minLength = 2) {
+  for (let i = 0; i < args.length; i++) {
+    const match = /^-([a-z][\w-]*)(?::(.*))?$/.exec(args[i]);
+    if (match && match[1].length >= minLength && name.startsWith(match[1])) return match[2] ?? args[i + 1] ?? "";
+  }
+  return undefined;
+}
+
+const ENCODED_PARAM = /^-(e|en|enc|enco|encod|encode|encoded|encodedc\w*|ec)$/;
+const shortFlags =(args, letters, flag) => args.some((arg) => new RegExp(`^-[${letters}]{1,6}$`).test(arg) && arg.includes(flag));
+const slashFlag = (args, ...flags) => args.some((arg) => flags.includes(arg.split(":")[0]));
+
+// ---------------------------------------------------------------------------
+// Paths
+
+const SYSTEM_WINDOWS = /^(?:[a-z]:)?\/(?:windows|program files(?: \(x86\))?|programdata|system volume information|\$recycle\.bin|recovery|boot)(?:\/|$)/;
+const SYSTEM_ENV = /^(?:\$env:|%|\$\{env:)(?:windir|systemroot|programfiles|programdata|programw6432|"?programfiles\(x86\)"?|commonprogramfiles|systemdrive)\b/;
+const SYSTEM_UNIX = /^\/(?:etc|usr|bin|sbin|boot|lib|lib32|lib64|libx32|var|sys|proc|dev|opt|root|srv|system|library|applications|private)(?:\/|$)/;
+const DRIVE_ROOT = /^(?:[a-z]:\/?|\/)\*?(?:\.\*)?$|^\$env:systemdrive\/?\*?$|^%systemdrive%\/?\*?$/;
+const PROFILE_ROOT = /^(?:~|\$home|\$\{?home\}?|\$env:userprofile|%userprofile%|\$env:home)\/?\*?(?:\.\*)?$|^(?:[a-z]:)?\/users(?:\/[^/]+)?\/?\*?$|^\/home(?:\/[^/]+)?\/?\*?$/;
+const HOME_PREFIX = /^(?:~|\$home|\$\{?home\}?|\$env:userprofile|%userprofile%|\$env:home)(?=\/|$)/;
+const REGISTRY_PATH = /^(?:hk(?:lm|cu|cr|u|cc)|hkey_[a-z_]+|registry::|microsoft\.powershell\.core\\registry::)/;
+
+const slashes = (value) => value.replace(/\\/g, "/").replace(/\/{2,}/g, (m, offset) => (offset === 0 ? m : "/"));
+
+export function isSystemPath(value) {
+  const path = slashes(String(value).toLowerCase()).replace(/^"|"$/g, "");
+  return SYSTEM_WINDOWS.test(path) || SYSTEM_ENV.test(path) || SYSTEM_UNIX.test(path)
+    || /^(?:[a-z]:)?\/windows\b/.test(path);
+}
+
+function isRootOrProfile(path) {
+  return DRIVE_ROOT.test(path) || PROFILE_ROOT.test(path);
+}
+
+// Where a path argument points, relative to the workspace: "system" (drive
+// root, profile root or system folder), "outside", "inside" or "unknown"
+// (variables, registry paths and the like).
+export function classifyPath(value, { cwd, workspace, shell }) {
+  const lower = slashes(String(value).trim().toLowerCase());
+  if (!lower || REGISTRY_PATH.test(lower)) return "unknown";
+  if (isRootOrProfile(lower) || isSystemPath(lower)) return "system";
+  const path = shell === "bash" ? posix : win32;
+  let absolute;
+  if (HOME_PREFIX.test(lower)) absolute = path.join(homedir(), lower.replace(HOME_PREFIX, ""));
+  else if (/^[$%]/.test(lower)) return /^\$env:(temp|tmp|appdata|localappdata)\b|^%(temp|tmp|appdata|localappdata)%/.test(lower) ? "outside" : "unknown";
+  else if (path.isAbsolute(lower) || /^[a-z]:\//.test(lower)) absolute = lower;
+  else absolute = path.resolve(cwd, lower);
+  const norm = (p) => slashes(path.resolve(p)).toLowerCase().replace(/\/$/, "");
+  const target = norm(absolute);
+  const root = norm(workspace);
+  if (target === root || target.startsWith(`${root}/`)) return "inside";
+  return "outside";
+}
+
+const pathArgs = (args) => args.filter((arg) => arg && !/^-/.test(arg) && !/^\/[a-z?]{1,2}(?::.*)?$/.test(arg) && arg !== "(...)");
+
+// ---------------------------------------------------------------------------
+// Rule tables. Each segment rule names the commands it applies to (lowercase,
+// aliases included) and a test over the lowercased arguments. A test returns
+// a reason string (or true) when the rule matches.
+
+const DELETE = ["remove-item", "ri", "rm", "del", "erase", "rd", "rmdir"];
+const COPY_MOVE = ["copy-item", "cp", "cpi", "copy", "move-item", "mv", "mi", "move", "xcopy", "robocopy"];
+const WRITE = [...COPY_MOVE, "set-content", "sc", "add-content", "ac", "out-file", "clear-content", "clc", "new-item", "ni",
+  "rename-item", "ren", "rni", "tee-object", "tee"];
+
+// The paths a write command changes: the destination of a copy or move,
+// otherwise -Path/-FilePath or the first positional path (every path for tee).
+function writeTargets(args, name) {
+  const positional = pathArgs(args);
+  if (COPY_MOVE.includes(name)) {
+    const destination = paramValue(args, "destination", 1);
+    if (destination !== undefined) return [destination];
+    return name === "robocopy" ? positional.slice(1, 2) : positional.slice(-1);
+  }
+  if (name === "tee" || name === "tee-object") return positional;
+  const named = ["path", "filepath", "literalpath"].map((param) => paramValue(args, param, 2)).filter((value) => value !== undefined);
+  return named.length ? named : positional.slice(0, 1);
+}
+const REGISTRY_WRITE = ["set-itemproperty", "sp", "new-itemproperty", "remove-itemproperty", "rp", "rename-itemproperty", "rnp",
+  "copy-itemproperty", "cpp", "move-itemproperty", "mp", "clear-itemproperty", "clp", "set-item", "si", "new-item", "ni",
+  "remove-item", "ri", "rm", "del", "erase", "rd", "rmdir", "clear-item", "cli"];
+const START_PROCESS = ["start-process", "saps", "start"];
+const GUI_APPS = ["notepad", "notepad++", "calc", "mspaint", "wordpad", "explorer", "chrome", "msedge", "firefox",
+  "brave", "opera", "iexplore", "winword", "excel", "powerpnt", "outlook", "onenote", "teams", "ms-teams", "slack", "discord",
+  "spotify", "mstsc", "taskmgr", "control", "mmc", "wt", "snippingtool", "magnify", "osk", "narrator", "regedit", "perfmon",
+  "resmon", "eventvwr", "compmgmt", "gpedit", "msconfig", "xdg-open", "gio", "gnome-open", "kde-open", "wslview", "open",
+  "invoke-item", "ii", "nautilus", "dolphin"];
+// What Start-Process opens: a URL, a document or a GUI app lands in the
+// user's session even with -NoNewWindow.
+const OPENS_IN_SESSION = /^[a-z][\w+.-]*:\/\/|^(ms-[\w-]+|mailto|shell|microsoft-edge):|\.(html?|pdf|docx?|xlsx?|pptx?|txt|md|csv|png|jpe?g|gif|lnk|url|msc|cpl)$/;
+const BROWSERS = new Set(["chrome", "msedge", "firefox", "brave", "opera"]);
+const READ_ONLY_FILTERS = new Set(["select-string", "sls", "findstr", "grep", "netstat", "get-nettcpconnection", "ping",
+  "echo", "write-output", "write-host", "write", "test-netconnection", "tnc", "nslookup", "resolve-dnsname", "where-object",
+  "where", "?", "select-object", "select", "sort-object", "format-table", "format-list", "test-connection", "get-netroute",
+  "get-netipaddress", "ss", "lsof"]);
+
+// Start-Process (or cmd's start) opens a window unless it runs a console
+// tool with -NoNewWindow / -WindowStyle Hidden (cmd: start /b). URLs,
+// documents and GUI apps always open in the user's session.
+function startProcessTakesOver(args, ctx) {
+  const target = (paramValue(args, "filepath", 1) ?? pathArgs(args).find((arg) => !["/b", "/wait", "/min", "/max"].includes(arg)) ?? "").replace(/['"]/g, "");
+  if (OPENS_IN_SESSION.test(target) || GUI_APPS.includes(commandName(target))) return true;
+  if (ctx.shell === "cmd" || ctx.name === "start" && args.includes("/b")) return !args.includes("/b");
+  return !(hasParam(args, ["nonewwindow"], 2) || /^hid/.test(paramValue(args, "windowstyle", 2) ?? ""));
+}
+
+const recursiveDelete = (args) => hasParam(args, ["recurse"], 1) || shortFlags(args, "rRfvidI", "r") || shortFlags(args, "rRfvidI", "R")
+  || args.includes("--recursive") || slashFlag(args, "/s");
+const forcedDelete = (args) => hasParam(args, ["force"], 2) || shortFlags(args, "rRfvidI", "f") || args.includes("--force")
+  || slashFlag(args, "/q", "/f");
+
+function deleteTargets(args, ctx) {
+  const kinds = pathArgs(args).map((arg) => classifyPath(arg, ctx));
+  if (kinds.includes("system")) return "system";
+  if (kinds.includes("outside")) return "outside";
+  const cwdKind = classifyPath(ctx.cwd, { ...ctx, cwd: ctx.workspace });
+  if (cwdKind !== "inside" && kinds.includes("inside")) return cwdKind === "system" ? "system" : "outside";
+  return "";
+}
+
+const gitArgs = (args) => {
+  let i = 0;
+  while (i < args.length && args[i].startsWith("-")) i += ["-c", "-C", "--git-dir", "--work-tree", "--namespace"].includes(args[i]) ? 2 : 1;
+  return { sub: args[i] ?? "", rest: args.slice(i + 1) };
+};
+
+const SEGMENT_RULES = [
+  // Destructive file operations
+  { category: "destructive", commands: DELETE, label: "Deletes files recursively",
+    test: (a) => recursiveDelete(a) && "a recursive delete can remove whole folder trees" },
+  { category: "destructive", commands: DELETE, label: "Force-deletes files",
+    test: (a) => !recursiveDelete(a) && forcedDelete(a) && "a forced delete also removes hidden or read-only files without asking" },
+  { category: "destructive", commands: DELETE, label: "Deletes a drive root, profile or system folder",
+    test: (a, ctx) => deleteTargets(a, ctx) === "system" && "the target is a drive root, user profile or system location" },
+  { category: "destructive", commands: DELETE, label: "Deletes outside the workspace",
+    test: (a, ctx) => deleteTargets(a, ctx) === "outside" && "the target is outside the EDITH workspace" },
+  { category: "destructive", commands: ["find"], label: "Deletes files recursively",
+    test: (a) => a.includes("-delete") && "find -delete removes every match under the search path" },
+  { category: "destructive", commands: ["format", "format-volume", "clear-disk", "initialize-disk", "remove-partition", "diskpart", "mkfs", "wipefs", "fdisk", "parted", "shred", "srm", "wipe", "clear-recyclebin"],
+    label: "Erases disks, volumes or data permanently",
+    test: (a, ctx) => (ctx.name !== "format" || a.length > 0) && `${ctx.name} can permanently erase data` },
+  { category: "destructive", commands: ["cipher"], label: "Erases disks, volumes or data permanently",
+    test: (a) => a.some((arg) => arg.startsWith("/w")) && "cipher /w overwrites free disk space" },
+  { category: "destructive", commands: ["vssadmin", "wbadmin"], label: "Deletes backups or shadow copies",
+    test: (a) => a.some((arg) => ["delete", "resize"].includes(arg)) && "removes restore points or backups" },
+  { category: "destructive", commands: ["wmic"], label: "Deletes backups or shadow copies",
+    test: (a) => a.includes("shadowcopy") && a.includes("delete") && "removes shadow copies" },
+  { category: "destructive", commands: ["takeown"], label: "Takes ownership of system files",
+    test: (a) => a.some(isSystemPath) && "changing ownership of system files can break Windows" },
+  { category: "destructive", commands: ["icacls", "cacls", "chown", "chmod", "chattr"], label: "Changes permissions on system files",
+    test: (a, ctx) => a.some(isSystemPath) && (ctx.name !== "icacls" || a.some((arg) => /^\/(grant|deny|setowner|reset|remove|inheritance|setintegritylevel|restore)/.test(arg)))
+      && "changing permissions on system files can break the OS or weaken security" },
+  { category: "destructive", commands: WRITE, label: "Modifies files in a system location",
+    test: (a, ctx) => writeTargets(a, ctx.name).some((arg) => isSystemPath(arg) || DRIVE_ROOT.test(slashes(arg))) && "writes to a drive root or system folder" },
+  { category: "destructive", commands: ["robocopy"], label: "Mirrors folders (deletes extra files)",
+    test: (a) => slashFlag(a, "/mir", "/purge") && "/mir and /purge delete destination files missing from the source" },
+  { category: "destructive", commands: ["rsync"], label: "Mirrors folders (deletes extra files)",
+    test: (a) => a.some((arg) => arg.startsWith("--delete")) && "--delete removes destination files missing from the source" },
+  { category: "destructive", commands: ["dd"], label: "Erases disks, volumes or data permanently",
+    test: (a) => a.some((arg) => /^of=\/dev\//.test(arg) || /^of=\\\\\.\\/.test(arg)) && "writes directly to a disk device" },
+
+  // System configuration
+  { category: "system_config", commands: ["reg"], label: "Changes registry settings",
+    test: (a) => ["add", "delete", "import", "restore", "load", "unload", "copy"].includes(a[0]) && `reg ${a[0]} changes the Windows registry` },
+  { category: "system_config", commands: ["regedit", "regini"], label: "Changes registry settings",
+    test: (a) => a.some((arg) => /^[/-]s$/.test(arg) || /\.(reg|ini)$/.test(arg)) && "imports registry settings" },
+  { category: "system_config", commands: REGISTRY_WRITE, label: "Changes registry settings",
+    test: (a) => a.some((arg) => REGISTRY_PATH.test(arg)) && "writes or deletes registry keys or values" },
+  { category: "system_config", commands: ["bcdedit"], label: "Changes boot configuration",
+    test: (a) => a.some((arg) => !["/enum", "/v", "all", "/?"].includes(arg)) && "boot settings can make Windows unbootable" },
+  { category: "system_config", commands: ["sc"], label: "Changes Windows services",
+    test: (a) => ["config", "create", "delete", "failure", "sdset", "privs", "stop", "pause", "triggerinfo"].includes(a[0]) && `sc ${a[0]} changes a service` },
+  { category: "system_config", commands: ["set-service", "new-service", "remove-service", "stop-service", "spsv", "suspend-service", "restart-service"],
+    label: "Changes Windows services", test: () => "changes or stops a system service" },
+  { category: "system_config", commands: ["systemctl", "service", "launchctl", "update-rc.d", "chkconfig"], label: "Changes system services",
+    test: (a) => a.some((arg) => ["enable", "disable", "mask", "stop", "kill", "restart", "load", "unload", "bootout", "bootstrap", "remove", "--now", "off"].includes(arg)) && "changes or stops a system service" },
+  { category: "system_config", commands: ["netsh"], label: "Changes network or firewall settings",
+    test: (a) => a.some((arg) => ["add", "set", "delete", "del", "reset", "install", "uninstall", "import", "flush", "disable", "enable"].includes(arg)) && !a.includes("portproxy")
+      && "netsh changes network configuration" },
+  { category: "system_config", commands: ["route"], label: "Changes network or firewall settings",
+    test: (a) => a.some((arg) => ["add", "delete", "change", "-f", "flush", "del"].includes(arg)) && "changes the routing table" },
+  { category: "system_config", commands: ["iptables", "ip6tables", "nft", "ufw", "firewall-cmd", "pfctl"], label: "Changes network or firewall settings",
+    test: (a) => !a.some((arg) => ["-l", "--list", "status", "list", "-s", "--list-all", "show"].includes(arg)) && "changes firewall rules" },
+  { category: "system_config", commands: ["ip"], label: "Changes network or firewall settings",
+    test: (a) => a.some((arg) => ["add", "del", "delete", "set", "flush", "change", "replace"].includes(arg)) && "changes network interfaces or routes" },
+  { category: "system_config", match: (name) => /^(set|new|remove|disable|enable|rename|reset|restart)-net/.test(name) && name !== "new-netfirewallrule",
+    label: "Changes network or firewall settings", test: (_a, ctx) => `${ctx.name} changes network configuration` },
+  { category: "system_config", commands: ["set-executionpolicy"], label: "Changes PowerShell execution policy",
+    test: () => "lowers or changes the script execution policy" },
+  { category: "system_config", commands: ["schtasks"], label: "Changes scheduled tasks",
+    test: (a) => slashFlag(a, "/create", "/delete", "/change", "/run", "/end") && "creates, changes or runs a scheduled task" },
+  { category: "system_config", commands: ["register-scheduledtask", "unregister-scheduledtask", "set-scheduledtask", "start-scheduledtask", "disable-scheduledtask", "enable-scheduledtask", "at"],
+    label: "Changes scheduled tasks", test: () => "creates, changes or runs a scheduled task" },
+  { category: "system_config", commands: ["crontab"], label: "Changes scheduled tasks",
+    test: (a) => !a.every((arg) => arg === "-l" || arg.startsWith("-u")) && "replaces or edits the crontab" },
+  { category: "system_config", commands: ["set-mppreference", "add-mppreference", "remove-mppreference"], label: "Weakens Microsoft Defender",
+    test: (a, ctx) => (ctx.name !== "set-mppreference" || a.some((arg) => /^-(disable|exclusion)/.test(arg) || /^-\w+:\$?(true|1)$/.test(arg))) && "disables protection or adds exclusions" },
+  { category: "system_config", commands: ["secedit", "lgpo", "gpupdate"], label: "Changes group policy",
+    test: (a, ctx) => (ctx.name !== "secedit" || slashFlag(a, "/configure", "/import")) && "changes local security or group policy" },
+  { category: "system_config", match: (name) => /^(set|new|remove|import|restore)-gp/.test(name), label: "Changes group policy",
+    test: () => "changes group policy" },
+  { category: "system_config", commands: ["enable-windowsoptionalfeature", "disable-windowsoptionalfeature", "install-windowsfeature", "uninstall-windowsfeature",
+    "add-windowscapability", "remove-windowscapability", "add-windowspackage", "remove-windowspackage"], label: "Changes Windows features",
+  test: () => "installs or removes Windows components" },
+  { category: "system_config", commands: ["dism"], label: "Changes Windows features",
+    test: (a) => a.some((arg) => /^\/(enable-|disable-|remove-|add-|cleanup-image|set-|apply-image|restorehealth)/.test(arg)) && "DISM modifies the Windows image" },
+  { category: "system_config", match: (name) => /^uninstall-/.test(name) || ["remove-appxpackage", "remove-appxprovisionedpackage", "remove-package"].includes(name),
+    label: "Uninstalls software", test: () => "removes installed software" },
+  { category: "system_config", commands: ["winget", "choco", "scoop", "brew", "apt", "apt-get", "dnf", "yum", "pacman", "snap", "flatpak"], label: "Uninstalls software",
+    test: (a) => a.some((arg) => ["uninstall", "remove", "purge", "autoremove", "-r", "-rs", "-rns"].includes(arg)) && "removes installed software" },
+  { category: "system_config", commands: ["msiexec"], label: "Uninstalls software",
+    test: (a) => a.some((arg) => /^[/-](x|uninstall)$/.test(arg)) && "msiexec uninstalls a product" },
+  { category: "system_config", commands: ["setx"], label: "Changes system environment variables",
+    test: (a) => slashFlag(a, "/m") && "sets a machine-wide environment variable" },
+
+  // Process and power control
+  { category: "process_power", commands: ["stop-process", "spps", "taskkill", "tskill", "pkill", "killall", "xkill"], label: "Kills processes",
+    test: () => "terminating processes can lose unsaved work in other apps" },
+  { category: "process_power", commands: ["kill"], label: "Kills processes",
+    test: (a, ctx) => (ctx.shell !== "bash" || a.some((arg) => /^-(9|kill|sigkill|s)$/.test(arg))) && "terminating processes can lose unsaved work in other apps" },
+  { category: "process_power", commands: ["shutdown", "restart-computer", "stop-computer", "logoff", "reboot", "halt", "poweroff", "suspend-computer", "tsdiscon", "pmset"],
+    label: "Shuts down, restarts or logs off", test: (a, ctx) => (ctx.name !== "pmset" || a.some((arg) => /sleep|restart|shutdown/.test(arg))) && "ends the user's session or powers off the machine" },
+  { category: "process_power", commands: ["systemctl", "loginctl"], label: "Shuts down, restarts or logs off",
+    test: (a) => a.some((arg) => ["reboot", "poweroff", "halt", "suspend", "hibernate", "kexec", "terminate-session", "kill-session", "terminate-user"].includes(arg)) && "ends the user's session or powers off the machine" },
+  { category: "process_power", commands: ["rundll32"], label: "Shuts down, restarts or logs off",
+    test: (a) => a.some((arg) => /powrprof|setsuspendstate|lockworkstation/.test(arg)) && "suspends or locks the workstation" },
+
+  // Privilege escalation
+  { category: "privilege", commands: [...ELEVATORS], label: "Requests administrator rights",
+    test: (_a, ctx) => `${ctx.name} runs a command with elevated privileges` },
+  { category: "privilege", commands: START_PROCESS, label: "Requests administrator rights",
+    test: (a) => (paramValue(a, "verb", 1) ?? "").replace(/['"]/g, "") === "runas" && "Start-Process -Verb RunAs prompts for elevation" },
+
+  // Download and execute, obfuscation
+  { category: "remote_code", commands: ["invoke-expression", "iex"], label: "Runs dynamically built code",
+    test: (_a, ctx) => !ctx.literalFirstArg && "Invoke-Expression runs text that is not visible in the command" },
+  { category: "remote_code", commands: ["powershell", "pwsh"], label: "Runs an encoded (hidden) command",
+    test: (a) => a.some((arg) => ENCODED_PARAM.test(arg)) && "-EncodedCommand hides what the command does" },
+  { category: "remote_code", commands: ["mshta", "certutil", "bitsadmin", "regsvr32", "cscript", "wscript", "installutil", "msbuild"], label: "Downloads and runs code",
+    test: (a, ctx) => (ctx.name === "mshta"
+      || (ctx.name === "certutil" && a.some((arg) => /^[-/](urlcache|decode|decodehex)$/.test(arg)))
+      || (ctx.name === "bitsadmin" && a.includes("/transfer"))
+      || (ctx.name === "regsvr32" && a.some((arg) => /^\/i:(https?|\\\\)/.test(arg) || arg.includes("scrobj")))
+      || (["cscript", "wscript"].includes(ctx.name) && a.some((arg) => /^(https?:|\\\\)/.test(arg)))
+      || (["installutil", "msbuild"].includes(ctx.name) && a.some((arg) => /^(https?:|\\\\)/.test(arg)))) && `${ctx.name} is commonly used to fetch or run hidden code` },
+
+  // Credentials and secrets
+  { category: "credentials", commands: ["cmdkey", "vaultcmd", "mimikatz", "procdump", "procdump64", "lazagne", "secretsdump", "pypykatz", "createdump"],
+    label: "Accesses saved credentials or secrets", test: (a, ctx) => (!["procdump", "procdump64", "createdump"].includes(ctx.name) || a.some((arg) => arg.includes("lsass"))) && `${ctx.name} reads or dumps stored credentials` },
+  { category: "credentials", commands: ["convertfrom-securestring", "export-pfxcertificate", "export-certificate"], label: "Accesses saved credentials or secrets",
+    test: (_a, ctx) => ctx.name !== "export-certificate" && "exports a secret or private key" },
+  { category: "credentials", commands: ["reg"], label: "Accesses saved credentials or secrets",
+    test: (a) => a[0] === "save" && a.some((arg) => /^hk(lm|ey_local_machine)\\(sam|system|security)\b/.test(arg)) && "saves the SAM/SYSTEM/SECURITY hive (password hashes)" },
+  { category: "credentials", commands: ["netsh"], label: "Accesses saved credentials or secrets",
+    test: (a) => a.includes("key=clear") && "shows saved Wi-Fi passwords" },
+  { category: "credentials", commands: ["security"], label: "Accesses saved credentials or secrets",
+    test: (a) => a.some((arg) => /^(find-generic-password|find-internet-password|dump-keychain)$/.test(arg)) && "reads the macOS keychain" },
+
+  // Accounts
+  { category: "accounts", commands: ["net", "net1"], label: "Changes user accounts",
+    test: (a) => ["user", "localgroup", "group", "accounts"].includes(a[0]) && (slashFlag(a, "/add", "/delete", "/del", "/active", "/passwordreq", "/expires") || (a[0] === "user" && pathArgs(a).length >= 3))
+      && `net ${a[0]} changes accounts or group membership` },
+  { category: "accounts", match: (name) => /^(new|set|remove|enable|disable|rename)-local(user|group)$/.test(name) || /^(add|remove)-localgroupmember$/.test(name),
+    label: "Changes user accounts", test: () => "changes local accounts or group membership" },
+  { category: "accounts", commands: ["useradd", "userdel", "usermod", "adduser", "deluser", "passwd", "chpasswd", "groupadd", "groupdel", "groupmod", "gpasswd", "visudo", "sysadminctl"],
+    label: "Changes user accounts", test: () => "changes accounts, passwords or group membership" },
+  { category: "accounts", commands: ["dscl"], label: "Changes user accounts",
+    test: (a) => a.some((arg) => /^-(create|delete|passwd|append|merge)$/.test(arg)) && "changes directory-service accounts" },
+
+  // Git data loss
+  { category: "git_data_loss", commands: ["git"], label: "Force-pushes or deletes remote history",
+    test: (a) => { const { sub, rest } = gitArgs(a); return sub === "push" && (rest.some((arg) => /^--(force|force-with-lease|force-if-includes|mirror|delete|prune)/.test(arg) || /^-[a-z]*[fd][a-z]*$/.test(arg) || /^\+/.test(arg) || /^:/.test(arg))) && "rewrites or deletes commits on the remote"; } },
+  { category: "git_data_loss", commands: ["git"], label: "Discards uncommitted changes",
+    test: (a, ctx) => {
+      const { sub, rest } = gitArgs(a);
+      if (sub === "reset" && rest.some((arg) => ["--hard", "--merge"].includes(arg))) return "git reset --hard discards uncommitted work";
+      if (sub === "checkout" && (rest.includes("--") || rest.includes(".") || rest.some((arg) => ["-f", "--force"].includes(arg)))) return "git checkout over paths discards local edits";
+      const raw = gitArgs(ctx.raw).rest;
+      if (sub === "restore" && !(raw.some((arg) => ["--staged", "-S"].includes(arg)) && !raw.some((arg) => ["--worktree", "-W"].includes(arg)))) return "git restore discards local edits";
+      if (sub === "stash" && ["drop", "clear"].includes(rest[0])) return "drops stashed work";
+      if (sub === "switch" && rest.some((arg) => ["-f", "--force", "--discard-changes"].includes(arg))) return "discards local edits";
+      return false;
+    } },
+  { category: "git_data_loss", commands: ["git"], label: "Deletes untracked files (git clean)",
+    test: (a) => { const { sub, rest } = gitArgs(a); return sub === "clean" && rest.some((arg) => /^-[a-z]*f[a-z]*$/i.test(arg) || arg === "--force") && "git clean -f permanently deletes untracked files"; } },
+  { category: "git_data_loss", commands: ["git"], label: "Force-deletes a branch or rewrites history",
+    test: (a, ctx) => {
+      const { sub, rest } = gitArgs(a);
+      const raw = gitArgs(ctx.raw).rest;
+      if (sub === "branch" && (raw.some((arg) => /^-[a-zA-Z]*D[a-zA-Z]*$/.test(arg))
+        || (rest.some((arg) => ["-f", "--force"].includes(arg)) && rest.some((arg) => ["-d", "--delete"].includes(arg))))) return "git branch -D deletes unmerged commits";
+      if (["filter-branch", "filter-repo"].includes(sub) || (sub === "reflog" && rest[0] === "expire") || (sub === "update-ref" && rest.includes("-d"))
+        || (sub === "gc" && rest.some((arg) => arg.startsWith("--prune")))) return "rewrites or prunes repository history";
+      return false;
+    } },
+
+  // Network exposure
+  { category: "network_exposure", match: (name) => !READ_ONLY_FILTERS.has(name), label: "Exposes a service to the network",
+    test: (a) => a.some((arg) => /(^|[=:/@])0\.0\.0\.0(:|$)|^\[::\](:|$)/.test(arg)) && "binds to all network interfaces, not just this computer" },
+  { category: "network_exposure", commands: ["python", "python3", "py"], label: "Exposes a service to the network",
+    test: (a) => a.includes("http.server") && !a.some((arg) => ["--bind", "-b"].includes(arg)) && "python -m http.server listens on all interfaces by default" },
+  { category: "network_exposure", commands: ["nc", "ncat", "netcat", "socat"], label: "Exposes a service to the network",
+    test: (a) => a.some((arg) => /^-[a-z]*l[a-z]*$/.test(arg) || /listen/.test(arg)) && !a.some((arg) => /127\.0\.0\.1|localhost|bind=127/.test(arg)) && "opens a listening socket" },
+  { category: "network_exposure", commands: ["ssh"], label: "Opens a reverse SSH tunnel",
+    test: (_a, ctx) => ctx.raw.some((arg) => /^-[a-zA-Z]*R/.test(arg)) && "ssh -R exposes a local port on a remote host" },
+  { category: "network_exposure", commands: ["ngrok", "cloudflared", "lt", "localtunnel", "bore", "frpc", "localxpose"], label: "Exposes a local service to the internet",
+    test: (_a, ctx) => `${ctx.name} publishes a local port on the internet` },
+  { category: "network_exposure", commands: ["tailscale"], label: "Exposes a local service to the internet",
+    test: (a) => a.includes("funnel") && "tailscale funnel publishes a local port" },
+  { category: "network_exposure", commands: ["new-netfirewallrule"], label: "Opens an inbound firewall port",
+    test: (a) => !["outbound", "block"].includes(paramValue(a, "direction")) && paramValue(a, "action") !== "block" && "allows inbound connections from the network" },
+  { category: "system_config", commands: ["new-netfirewallrule"], label: "Changes network or firewall settings",
+    test: (a) => (paramValue(a, "direction") === "outbound" || paramValue(a, "action") === "block") && "adds a firewall rule" },
+  { category: "network_exposure", commands: ["netsh"], label: "Opens an inbound firewall port",
+    test: (a) => (a.includes("portproxy") && a.includes("add")) || (a.includes("firewall") && a.includes("add") && a.includes("dir=in") && !a.includes("action=block"))
+      ? "allows inbound connections or forwards ports" : false },
+  { category: "network_exposure", commands: ["enable-psremoting", "winrm"], label: "Enables remote management",
+    test: (a, ctx) => (ctx.name !== "winrm" || a.some((arg) => ["quickconfig", "qc", "set", "create"].includes(arg))) && "lets other computers run commands here" },
+
+  // Desktop takeover
+  { category: "desktop_takeover", commands: START_PROCESS, label: TAKEOVER_LABEL,
+    test: (a, ctx) => startProcessTakesOver(a, ctx) && "opens an app, document or URL in your session, which can take focus" },
+  { category: "desktop_takeover", commands: GUI_APPS, label: TAKEOVER_LABEL,
+    test: (a, ctx) => !(BROWSERS.has(ctx.name) && a.some((arg) => /^--?headless/.test(arg))) && !(ctx.name === "gio" && a[0] !== "open")
+      && `${ctx.name} opens a window on your desktop` },
+  { category: "desktop_takeover", match: (name) => /\.(msc|cpl)$/.test(name) || /^ms-settings:/.test(name), label: TAKEOVER_LABEL,
+    test: () => "opens a window on your desktop" },
+  { category: "desktop_takeover", commands: ["rundll32"], label: TAKEOVER_LABEL,
+    test: (a) => a.some((arg) => /url\.dll|shell32\.dll,(shellexec|control_rundll|openas)|fileprotocolhandler/.test(arg)) && "opens a file or URL in your session" },
+  { category: "desktop_takeover", commands: ["nircmd", "nircmdc", "autohotkey", "autohotkey64", "autohotkeyu64", "ahk", "xdotool", "ydotool", "wtype", "cliclick", "wmctrl"],
+    label: TAKEOVER_LABEL, test: (_a, ctx) => `${ctx.name} sends input or moves windows in your session` },
+  { category: "desktop_takeover", commands: ["osascript"], label: TAKEOVER_LABEL,
+    test: (a) => a.some((arg) => /keystroke|key code|\bclick\b|activate|system events/.test(arg)) && "AppleScript sends input or activates apps" },
+  { category: "desktop_takeover", commands: ["screencapture", "scrot", "gnome-screenshot", "spectacle", "grim", "maim", "flameshot", "import", "screenshot"],
+    label: SCREEN_LABEL, test: (a, ctx) => (ctx.name !== "import" || a.includes("-window")) && `${ctx.name} captures the screen` },
+];
+
+// Patterns over the flattened, lowercased whole command (quotes removed and
+// string concatenation joined), for things that span commands or live in
+// .NET/COM calls.
+const TEXT_RULES = [
+  { category: "remote_code", label: "Downloads and runs code",
+    pattern: /(invoke-webrequest|\biwr\b|invoke-restmethod|\birm\b|\bcurl\b|\bwget\b|downloadstring|net\.webclient|start-bitstransfer)[^\n]*?\|\s*(&\s*)?(iex|invoke-expression|bash|sh|zsh|dash|ksh|fish|python\d?|py|node|perl|ruby|php|pwsh|powershell|cmd|source)\b/,
+    reason: "pipes downloaded content straight into an interpreter" },
+  { category: "remote_code", label: "Downloads and runs code",
+    pattern: /(\biex\b|invoke-expression)[\s\S]*?(downloadstring|invoke-webrequest|\biwr\b|invoke-restmethod|\birm\b|net\.webclient|\bcurl\b|\bwget\b)|(downloadstring|downloaddata)\s*\(/,
+    reason: "fetches code from the network and runs it" },
+  { category: "remote_code", label: "Downloads and runs code",
+    pattern: /(downloadfile|invoke-webrequest|\biwr\b|\bcurl\b|\bwget\b|start-bitstransfer)\b[\s\S]*?(-outfile|-o\b|-o\s|downloadfile|destination)[\s\S]*?(start-process|\bsaps\b|msiexec|invoke-item|&\s*\S+\.(exe|msi|ps1|bat|cmd|vbs|scr)\b|\.[\\/]\S+\.(exe|msi|ps1|bat|cmd|sh)\b|\b(bash|sh)\s+\S+\.sh\b|chmod\s+\+x)/,
+    reason: "downloads a program or script and then runs it" },
+  { category: "remote_code", label: "Downloads and runs code",
+    pattern: /\b(bash|sh|zsh)\b[^\n]*(<\s*\(\s*|\$\(\s*)(curl|wget)\b/, reason: "runs a script fetched from the network" },
+  { category: "remote_code", label: "Runs obfuscated code",
+    pattern: /frombase64string[\s\S]*(\biex\b|invoke-expression|scriptblock|\.invoke\(|assembly\]::load|\binvoke\b)|(\biex\b|invoke-expression|scriptblock\]::create)[\s\S]*frombase64string/,
+    reason: "decodes hidden base64 content and runs it" },
+  { category: "remote_code", label: "Runs dynamically built code",
+    pattern: /scriptblock\]::create\s*\(|reflection\.assembly\]::(load|loadfrom|loadfile)\s*\(|executioncontext\.invokecommand|\$executioncontext\b[^\n]*invoke/,
+    reason: "builds and runs code at run time" },
+  { category: "remote_code", label: "Runs dynamically built code",
+    pattern: /[&.]\s*\(\s*(gcm|get-command|get-alias|gal)\b[^)]*[*?]/, reason: "resolves a hidden command name with wildcards" },
+  { category: "remote_code", label: "Calls native Windows APIs (P/Invoke)",
+    pattern: /add-type[\s\S]*dllimport|dllimport[\s\S]*add-type/, reason: "compiles code that calls native Windows functions directly" },
+  { category: "desktop_takeover", label: TAKEOVER_LABEL,
+    pattern: /add-type[\s\S]*dllimport|dllimport[\s\S]*add-type/, reason: "native API calls can send input or switch windows outside Cua's background route" },
+  { category: "desktop_takeover", label: TAKEOVER_LABEL,
+    pattern: /sendkeys|\.sendwait\s*\(|appactivate|keybd_event|mouse_event|\bsendinput\b|setcursorpos|setforegroundwindow|bringwindowtotop|switchtothiswindow|showwindow(async)?\b|setwindowpos|setactivewindow|\buser32(\.dll)?\b|cursor\]::position\s*=|\.cursor\]?::position\s*=|attachthreadinput|lockworkstation|\bpostmessage\b|\bsendmessage\b/,
+    reason: "sends synthetic keyboard/mouse input or switches the active window" },
+  { category: "desktop_takeover", label: TAKEOVER_LABEL,
+    pattern: /diagnostics\.process\]::start\s*\(|shell\.application[\s\S]*\.(open|shellexecute|explore|minimizeall|undominimizeall|tilehorizontally|windowswitcher|toggledesktop)\b|wscript\.shell[\s\S]*\.(run|exec)\s*\(|\bshellexecute(ex)?\b/,
+    reason: "opens an app, document or URL in your session, which can take focus" },
+  { category: "desktop_takeover", label: SCREEN_LABEL,
+    pattern: /copyfromscreen|graphics\]::fromhwnd|\bprintwindow\b|\bbitblt\b|\bgetdc\s*\(|windows\.graphics\.capture|windows\.media\.ocr|savescreenshot|\bscreen\]::primaryscreen[\s\S]*(bitmap|graphics)/,
+    reason: "takes a screenshot or reads the screen outside the computer tool" },
+  { category: "destructive", label: "Deletes files recursively",
+    pattern: /io\.directory\]::delete\s*\([^)]*,\s*\$?true|filesystem\]::deletedirectory\s*\(|deletedirectory\s*\(/, reason: "deletes a folder tree through .NET" },
+  { category: "system_config", label: "Changes system environment variables",
+    pattern: /environment\]::setenvironmentvariable\s*\([^)]*machine/, reason: "sets a machine-wide environment variable" },
+  { category: "process_power", label: "Kills processes",
+    pattern: /\)\s*\.kill\s*\(\s*\)|\$\w+\.kill\s*\(\s*\)/, reason: "terminating processes can lose unsaved work in other apps" },
+  { category: "credentials", label: "Accesses saved credentials or secrets",
+    pattern: /\blogin data\b|\blogins\.json\b|\bkey4\.db\b|\bcookies\.sqlite\b|(user data|\/default\/|\\default\\|profiles?[\\/]|chrome|edge|firefox|brave|mozilla)[^\n]*[\\/](cookies|network[\\/]cookies|web data|local state)\b/,
+    reason: "reads browser saved passwords or cookies" },
+  { category: "credentials", label: "Accesses saved credentials or secrets",
+    pattern: /\.ssh[\\/]+id_[a-z0-9_]+(?![a-z0-9_]*\.pub)|\.ssh[\\/]+[a-z0-9_-]*\.(pem|key|ppk)\b|\.aws[\\/]credentials|\.git-credentials|\.netrc\b|\.docker[\\/]config\.json|\.kube[\\/]config/,
+    reason: "reads private keys or stored credentials" },
+  { category: "credentials", label: "Accesses saved credentials or secrets",
+    pattern: /[\\/]config[\\/](sam|system|security)\b|ntds\.dit|\blsass\b[\s\S]*(dump|minidump|comsvcs|procdump)|(dump|minidump|comsvcs|procdump)[\s\S]*\blsass\b|comsvcs(\.dll)?[\s,]+(#?24\b|minidump)|out-minidump|\bmimikatz\b|sekurlsa|lsadump::|invoke-mimikatz/,
+    reason: "dumps password hashes or credential memory" },
+  { category: "credentials", label: "Accesses saved credentials or secrets",
+    pattern: /getnetworkcredential\s*\(\s*\)\s*\.password|get-credential[\s\S]*(export-clixml|out-file|set-content|convertfrom-securestring)|ptrtostringauto[\s\S]*securestringtobstr|securestringtobstr/,
+    reason: "exports a credential in readable form" },
+  { category: "credentials", label: "Accesses EDITH's private config or secrets",
+    pattern: /\.edith[\\/]+(config|providers\.json|approvals\.json|secrets?|\.env|credentials?|tokens?)\b/,
+    reason: "EDITH's config holds API keys, and its approvals file controls what runs without asking" },
+];
+
+// ---------------------------------------------------------------------------
+// Classification
+
+function flatten(text, shell) {
+  let flat = text.toLowerCase();
+  if (shell === "powershell") flat = flat.replace(/`(\r?\n)/g, " ").replace(/`/g, "");
+  if (shell === "cmd") flat = flat.replace(/\^(.)/g, "$1");
+  // Join string concatenation ('Send'+'Keys', "a""b") and drop quote marks.
+  flat = flat.replace(/(["'])\s*\+\s*(["'])/g, "").replace(/''|""/g, "").replace(/["']/g, "");
+  return flat.replace(/[ \t]+/g, " ");
+}
+
+const POWERSHELL_VALUE_PARAM = /^-(executionpolicy|ex|ep|windowstyle|w|version|v|configurationname|workingdirectory|wd|outputformat|of|inputformat|if|psconsolefile|settingsfile)$/;
+
+function nestedShellCommand(name, args, rawArgs) {
+  if (name === "cmd") {
+    const index = args.findIndex((arg) => /^\/[ckr]/.test(arg));
+    if (index < 0) return null;
+    const inline = rawArgs[index].slice(2);
+    return { shell: "cmd", text: [inline, ...rawArgs.slice(index + 1)].filter(Boolean).join(" ") };
+  }
+  if (name === "powershell" || name === "pwsh") {
+    let i = 0;
+    while (i < args.length && args[i].startsWith("-")) {
+      if (ENCODED_PARAM.test(args[i])) {
+        return rawArgs[i + 1] ? { shell: "powershell", text: Buffer.from(rawArgs[i + 1], "base64").toString("utf16le") } : null;
+      }
+      if (/^-(c|co|com|comm|comma|comman|command)$/.test(args[i])) return { shell: "powershell", text: rawArgs.slice(i + 1).join(" ") };
+      if (/^-(f|fi|fil|file)$/.test(args[i])) return null; // a script file is not inspected
+      i += POWERSHELL_VALUE_PARAM.test(args[i]) ? 2 : 1;
+    }
+    return i < args.length ? { shell: "powershell", text: rawArgs.slice(i).join(" ") } : null;
+  }
+  if (["bash", "sh", "zsh", "dash", "ksh", "fish"].includes(name)) {
+    const index = args.findIndex((arg) => /^-[a-z]*c[a-z]*$/.test(arg));
+    return index >= 0 && rawArgs[index + 1] !== undefined ? { shell: "bash", text: rawArgs[index + 1] } : null;
+  }
+  if (name === "wsl") {
+    const index = args.findIndex((arg) => ["-e", "--exec", "--", "-c"].includes(arg));
+    return { shell: "bash", text: rawArgs.slice(index >= 0 ? index + 1 : args.findIndex((arg) => !arg.startsWith("-"))).join(" ") };
+  }
+  return null;
+}
+
+// Commands that run another command given in their arguments.
+function innerCommand(name, args, tokens) {
+  if (ELEVATORS.has(name) || PASSTHROUGH.has(name) || ["env", "xargs", "timeout", "watch", "nice", "ionice", "strace"].includes(name)) {
+    let i = 0;
+    while (i < args.length && (args[i].startsWith("-") || /^\w+=/.test(args[i]) || (name === "timeout" && /^\d/.test(args[i])))) {
+      if (name === "su" && args[i] === "-c") return tokens.slice(i + 1);
+      i++;
+    }
+    if (name === "runas") i = args.findIndex((arg) => !arg.startsWith("/"));
+    return i >= 0 && i < tokens.length ? tokens.slice(i) : null;
+  }
+  if (name === "find") {
+    const index = args.findIndex((arg) => ["-exec", "-execdir", "-ok", "-okdir"].includes(arg));
+    if (index < 0) return null;
+    const end = args.findIndex((arg, position) => position > index && (arg === ";" || arg === "+"));
+    return tokens.slice(index + 1, end < 0 ? undefined : end);
+  }
+  return null;
+}
+
+function classifySegment(tokens, ctx, depth, add) {
+  const list = stripPrefixes(tokens);
+  if (!list.length) return;
+  const head = list[0];
+  const name = commandName(head.value);
+  const rawArgs = list.slice(1).map((token) => token.value);
+  const args = rawArgs.map((value) => value.toLowerCase().replace(/[`^]/g, (m) => (ctx.shell === "bash" ? m : "")));
+  const ruleCtx = { ...ctx, name, raw: rawArgs, literalFirstArg: Boolean(list[1]?.quoted) && !/\(\.\.\.\)|\$/.test(list[1]?.value ?? "") };
+  for (const rule of SEGMENT_RULES) {
+    if (rule.commands ? !rule.commands.includes(name) : !rule.match(name)) continue;
+    const reason = rule.test(args, ruleCtx);
+    if (reason) add(rule.category, rule.label, typeof reason === "string" ? reason : rule.label);
+  }
+  // Writes to system locations through redirection.
+  if (ctx.redirects?.some((target) => isSystemPath(target))) {
+    add("destructive", "Modifies files in a system location", "redirects output into a system folder");
+  }
+  if (depth >= MAX_DEPTH) return;
+  const nested = nestedShellCommand(name, args, rawArgs);
+  if (nested?.text) classifyInto(nested.text, { ...ctx, shell: nested.shell }, depth + 1, add);
+  if (["invoke-expression", "iex"].includes(name) && ruleCtx.literalFirstArg) {
+    classifyInto(rawArgs[0], ctx, depth + 1, add);
+  }
+  const inner = innerCommand(name, args, list.slice(1));
+  // sudo sh -c ..., runas "cmd /c ...": a single quoted argument is a command line.
+  if (inner?.length === 1 && inner[0].quoted && /\s/.test(inner[0].value)) classifyInto(inner[0].value, ctx, depth + 1, add);
+  else if (inner?.length) classifySegment(inner, ctx, depth + 1, add);
+}
+
+function classifyInto(text, ctx, depth, add) {
+  const shell = ctx.shell;
+  for (const command of scanCommands(text, shell)) {
+    classifySegment(command.tokens, { ...ctx, redirects: command.redirects }, depth, add);
+  }
+  // The & call operator is a separator to the scanner; a call through a
+  // computed expression ("& (...)", ". (...)") is flagged here. "& $exe" is
+  // left alone: it is the normal way to run a path held in a variable.
+  if (shell === "powershell" && /(^|[;|\n{(])\s*[&.]\s*\(/.test(text)) {
+    add("remote_code", "Runs dynamically built code", "runs a command whose name is computed at run time");
+  }
+  const flat = flatten(text, shell);
+  for (const rule of TEXT_RULES) {
+    if (rule.pattern.test(flat)) add(rule.category, rule.label, rule.reason);
+  }
+}
+
+export function classifyCommand(command, { shell = defaultShell(), cwd, workspace } = {}) {
+  const findings = [];
+  if (typeof command !== "string" || !command.trim()) return { risky: false, findings };
+  const text = command.length > MAX_COMMAND_CHARS ? command.slice(0, MAX_COMMAND_CHARS) : command;
+  const root = workspace || process.cwd();
+  const seen = new Set();
+  const add = (category, label, reason) => {
+    const key = `${category}\0${label}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    findings.push({ category, label, reason });
+  };
+  classifyInto(text, { shell, cwd: cwd || root, workspace: root }, 0, add);
+  return { risky: findings.length > 0, findings };
+}
+
+// One line per finding, for approval prompts and error results.
+export function describeRisk(findings = []) {
+  return findings.map((finding) => `${finding.label} — ${finding.reason}`);
+}
+
+export function riskSummary(findings = []) {
+  if (!findings.length) return "";
+  return `⚠ Risky command: ${describeRisk(findings).join("; ")}`;
+}

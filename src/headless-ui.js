@@ -9,6 +9,8 @@ export function createHeadlessUI({ onActivity = () => {} } = {}) {
   let outcome = null;
   const ui = {
     transcript,
+    // No person is watching: risky shell commands are refused, not prompted.
+    headless: true,
     get closed() { return closed; },
     get viewMode() { return viewMode; },
     get outcome() { return outcome; },

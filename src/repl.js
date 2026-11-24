@@ -454,7 +454,9 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout } 
       // readLine is the single gatekeeper: buffered input is honored even
       // after EOF, and null (closed, drained) denies.
       if (signal?.aborted) return false;
-      out(`\nApprove local operation?\n${formatToolApproval(tool, { color })}\n\nRuns with your privileges; not a sandbox.`);
+      // Risky shell commands lead with their ⚠ findings (see formatToolApproval).
+      const heading = tool?.risk?.findings?.length ? color.yellow(color.bold("Approve RISKY local operation?")) : "Approve local operation?";
+      out(`\n${heading}\n${formatToolApproval(tool, { color })}\n\nRuns with your privileges; not a sandbox.`);
       const answer = await readLine(allowAlways ? "  Approve? [y/N/a=always] › " : "  Approve? [y/N] › ", { signal });
       const choice = answer?.trim().toLowerCase();
       if (allowAlways && choice === "a") return "always";

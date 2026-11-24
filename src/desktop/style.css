@@ -441,3 +441,19 @@ textarea#prompt-input { min-height: 220px; }
   *, *::before, *::after { transition: none !important; scroll-behavior: auto !important; }
   .spinner { animation: none; border-color: var(--patina); }
 }
+
+/* Open chats: each runs on its own; the dot shows its live status. */
+.open-chats { padding: 12px 10px 0; max-height: 34vh; overflow: auto; scrollbar-width: thin; }
+.chat-row { position: relative; display: flex; align-items: center; min-height: 32px; border-radius: 4px; }
+.chat-row:hover, .chat-row.selected { background: var(--panel); }
+.chat-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 6px 4px 6px 10px; text-align: left; font-size: 13px; color: var(--muted); }
+.chat-row.selected .chat-open { color: var(--ink); }
+.chat-close { display: none; width: 24px; height: 24px; margin-right: 4px; }
+.chat-row:hover .chat-close, .chat-row:focus-within .chat-close { display: inline-flex; }
+.chat-status { flex-shrink: 0; width: 7px; height: 7px; border-radius: 50%; background: var(--faint); opacity: .5; }
+.chat-working { background: var(--bronze); opacity: 1; animation: chat-pulse 1.4s ease-in-out infinite; }
+.chat-awaiting_approval { background: #d9a441; opacity: 1; }
+.chat-error { background: #d0605a; opacity: 1; }
+.chat-done { background: #5fae7a; opacity: 1; }
+@keyframes chat-pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .chat-working { animation: none; } }

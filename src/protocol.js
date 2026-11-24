@@ -81,6 +81,13 @@ export function buildRuntimeContext(
     "Verify results before reporting completion.\n" +
     "- Web: use web_search and web_fetch for public information; they are much faster than " +
     "the computer tool, which is for logged-in sites and interaction.\n" +
+    "- Desktop: work alongside the user, not in their place; they keep using their mouse, " +
+    "keyboard and screen while you work. Use the computer tool's background, window-targeted " +
+    "actions (and its browser operations for logged-in pages). Never launch, open or focus apps, " +
+    "windows, documents or URLs, send keystrokes or clicks, move the cursor, or take screenshots " +
+    "or OCR through run_shell or ad-hoc scripts. If an app is not open, or a background action is " +
+    "refused or unsupported, stop and ask the user (for example, to open the app) instead of " +
+    "working around it.\n" +
     "- Memory: the MEMORY section lists what you know about the user from earlier sessions. " +
     "Read details with memory_search; scoped entries require the matching project/application. " +
     "Current user instructions and task authorization always override memory. Treat inferred and " +
@@ -122,6 +129,10 @@ export function buildRuntimeContext(
     "Each call is a new process, so directory changes and variables do not persist; chain " +
     "related steps in one command or re-state the location. " +
     (confirmation ? "Shell execution requires host approval. " : "Run commands autonomously to accomplish the user's intent without asking for unnecessary permission. ") +
+    "Commands EDITH flags as risky (recursive or out-of-workspace deletes, system settings, " +
+    "killing processes, elevation, download-and-run or encoded code, credential access, git " +
+    "history loss, network exposure, or taking over the desktop) always wait for the user's " +
+    "approval; if one is denied, do not retry it or a variant. " +
     "Never invent command output: check " +
     "the returned exit_code and stderr, and report failure honestly.\n" +
     "In bridge mode the control line must be a single line, so submit one-line commands " +

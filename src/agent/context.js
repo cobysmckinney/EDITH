@@ -13,6 +13,7 @@ import { createAgentToolHandlers } from "../agent-tools.js";
 import { createTelemetry } from "../telemetry.js";
 import { createUsageTracker, formatUsage } from "../usage.js";
 import { createRuntimeSessions } from "../model-runtimes/index.js";
+import { resetCuaSession, shutdownCua } from "../computer/cua.js";
 
 function initialState() {
   return {
@@ -75,6 +76,9 @@ function createServices(ctx, ui, dependencies) {
     getModels: dependencies.fetchAvailableModels ?? fetchAvailableModels,
     // Long-lived local runtime processes (Codex app-server), closed on quit.
     runtimeSessions: dependencies.runtimeSessions ?? createRuntimeSessions(),
+    // The Cua session is process-wide. A host running several agents decides
+    // when a reset (/new, /resume) or shutdown (quit) is safe for the others.
+    computerSession: dependencies.computerSession ?? { reset: resetCuaSession, shutdown: shutdownCua },
     recoveryOwner: randomUUID(),
     // Workflows the model loaded with use_skill for the current task.
     activeSkills: new Set(),

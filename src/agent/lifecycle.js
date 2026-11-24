@@ -4,11 +4,10 @@ import { runtimeKind } from "../model-runtimes/common.js";
 import { makeSessionId, pruneRecoverySessions } from "../sessions.js";
 import { CONFIG_PATH, AGENTS_PATH, SKILLS_DIR, TOOLS_DIR } from "../constants.js";
 import { loadConfig, readSavedConfig, normalizeToolMode, readTunables } from "../config.js";
-import { resetCuaSession, shutdownCua } from "../computer/cua.js";
 import { interactiveSetup } from "./setup.js";
 
 export function installLifecycle(ctx) {
-  const { ui, runtimeSessions, usage, publishUsage } = ctx;
+  const { ui, runtimeSessions, usage, publishUsage, computerSession } = ctx;
   let quitPromise;
 
   function quit() {
@@ -17,7 +16,8 @@ export function installLifecycle(ctx) {
     ctx.closed = true;
     ctx.operation?.controller.abort(new DOMException("EDITH is closing.", "AbortError"));
     runtimeSessions.close();
-    quitPromise = shutdownCua();
+    ctx.unregisterComputerUser?.();
+    quitPromise = Promise.resolve(computerSession.shutdown());
     ui.close();
     return quitPromise;
   }
@@ -41,7 +41,7 @@ export function installLifecycle(ctx) {
     ui.setMeta({ guidanceEnabled: ctx.guidanceEnabled, toolMode: ctx.toolMode });
     ui.setState("Ready");
     ui.focusInput();
-    await resetCuaSession();
+    await computerSession.reset();
   }
 
   function cancel(quitWhenIdle = false, source = "/stop") {

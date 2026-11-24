@@ -12,12 +12,17 @@
 // written for "git status" must not also approve "git status; Remove-Item x".
 // Such commands fall through to the next rule or the default (ask), unless the
 // rule is an exact "always allow" for that very command.
+// Commands that command-safety.js flags as risky (recursive deletes, registry
+// edits, download-and-run, desktop takeover...) always ask, even with
+// CONFIRM_TOOLS=0 or a matching pattern allow rule; only an exact allow rule
+// for that command skips the prompt, and a deny rule still wins.
 import { readFileSync, statSync, writeFileSync, renameSync, mkdirSync } from "node:fs";
-import { dirname, join, isAbsolute } from "node:path";
+import { dirname, join, isAbsolute, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { APPROVALS_PATH } from "./constants.js";
 import { resolveAbsPath, canonicalPath, wildcardToRegExp } from "./paths.js";
+import { classifyCommand, defaultShell } from "./command-safety.js";
 
 const DECISIONS = ["allow", "ask", "deny"];
 const PATH_FIELDS = ["path", "filename", "source", "destination", "cwd"];
@@ -51,8 +56,10 @@ export function globToRegExp(glob) {
 const SHELL_CHAINING = /[;|&`<>(\r\n]|\$\(/;
 const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+// Compares the pattern as written: RegExp.source escapes "/" as "\/", so it
+// never equals the escaped text of a command containing a slash.
 function isExactCommandRule(rule, command) {
-  return rule.command.source === `^${escapeRegExp(command)}$` && !rule.command.flags;
+  return typeof command === "string" && (rule.commandText ?? rule.command.source) === `^${escapeRegExp(command)}$` && !rule.command.flags;
 }
 
 function commandMatches(rule, command) {
@@ -75,7 +82,10 @@ export function parseRules(value) {
     if (!DECISIONS.includes(rule.decision)) return problem("decision must be allow, ask or deny.");
     const compiled = { tool: rule.tool, decision: rule.decision };
     try {
-      if (rule.command !== undefined) compiled.command = new RegExp(String(rule.command));
+      if (rule.command !== undefined) {
+        compiled.command = new RegExp(String(rule.command));
+        compiled.commandText = String(rule.command);
+      }
       if (rule.path !== undefined) compiled.path = globToRegExp(canonicalRulePrefix(expandHome(String(rule.path))));
     } catch (error) { return problem(error.message); }
     if (rule.operation !== undefined) compiled.operation = String(rule.operation);
@@ -112,12 +122,41 @@ export function ruleMatches(rule, tool) {
   return true;
 }
 
+// The command-safety findings for a run_shell call, or null when the call is
+// not a shell command or nothing risky was found. Relative and ~ cwd values
+// are resolved the way run_shell resolves them.
+export function shellCommandRisk(tool, { shell = defaultShell(), workspace = process.cwd() } = {}) {
+  const args = tool?.args ?? {};
+  if (tool?.name !== "run_shell" || typeof args.command !== "string") return null;
+  let cwd = typeof args.cwd === "string" && args.cwd.trim() ? args.cwd.trim() : workspace;
+  if (cwd === "~" || cwd.startsWith("~/") || cwd.startsWith("~\\")) cwd = join(homedir(), cwd.slice(1));
+  else if (!isAbsolute(cwd)) cwd = resolve(workspace, cwd);
+  const { risky, findings } = classifyCommand(args.command, { shell, cwd, workspace });
+  return risky ? { findings } : null;
+}
+
+// An "always allow" rule written for exactly this command string.
+function exactAllowRule(rules, tool) {
+  const command = tool.args?.command;
+  return rules.some((rule) => (rule.tool === tool.name || rule.tool === "*") && rule.decision === "allow"
+    && rule.command && !rule.path && !rule.operation && isExactCommandRule(rule, command));
+}
+
 // Returns "allow", "ask" or "deny" with the reason, for one tool call.
-export function decideApproval(tool, { readOnly, confirmTools, confirmToolsSkip = new Set(), approval, rules = [] }) {
+// A run_shell command flagged by command-safety.js always asks, whatever
+// CONFIRM_TOOLS says and even when a broad allow rule matches; only an exact
+// allow rule for that very command skips the prompt. Such decisions carry
+// risk: { findings: [{ category, label, reason }] }.
+export function decideApproval(tool, { readOnly, confirmTools, confirmToolsSkip = new Set(), approval, rules = [], shell, workspace }) {
   const rule = rules.find((candidate) => ruleMatches(candidate, tool));
   if (rule?.decision === "deny") return { decision: "deny", source: "rule" };
   // save_skill always shows the workflow for confirmation before saving.
   if (tool.name === "save_skill") return { decision: "ask", source: "builtin" };
+  const risk = shellCommandRisk(tool, { shell, workspace });
+  if (risk) {
+    if (rule?.decision !== "ask" && exactAllowRule(rules, tool)) return { decision: "allow", source: "rule", risk };
+    return { decision: "ask", source: rule?.decision === "ask" ? "rule" : "risk", risk };
+  }
   if (approval === "never") return { decision: "allow", source: "builtin" };
   if (rule) return { decision: rule.decision, source: "rule" };
   if (readOnly || !confirmTools || confirmToolsSkip.has(tool.name)) return { decision: "allow", source: "default" };

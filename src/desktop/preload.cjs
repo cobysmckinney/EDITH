@@ -1,47 +1,143 @@
+// The renderer's only bridge to the main process. See PROTOCOL.md.
+// window.edith.chats.* addresses chats by id. The older top-level methods
+// (submit, stop, answer, onEvent, ...) act on the chat this window shows
+// (the "shown" chat), so the single-conversation renderer keeps working.
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
+
+const CHAT_ID = /^chat-[0-9a-f]{12}$/;
+const invoke = (channel, ...args) => ipcRenderer.invoke(`edith:${channel}`, ...args);
+const checkChat = chatId => {
+  if (typeof chatId !== 'string' || !CHAT_ID.test(chatId)) throw new Error('Invalid chat.');
+  return chatId;
+};
+const callChat = (channel, chatId, ...args) => {
+  try { return invoke(channel, checkChat(chatId), ...args); }
+  catch (error) { return Promise.reject(error); }
+};
+// Dropped files: only their paths cross into the main process.
+const filePaths = files => Array.from(files, file => webUtils.getPathForFile(file)).filter(Boolean);
+
+const allListeners = new Set();
+const shownListeners = new Set();
+let shown = null;     // the chat whose events reach the older onEvent listeners
+let switching = null; // { chatId, queue } while its snapshot is on the way
+const deliverShown = event => { for (const listener of shownListeners) listener(event); };
+
+ipcRenderer.on('edith:event', (_event, data) => {
+  for (const listener of allListeners) listener(data);
+  if (!data || typeof data !== 'object') return;
+  if (data.chatId === undefined) return deliverShown(data);
+  if (switching && data.chatId === switching.chatId) { switching.queue.push(data); return; }
+  if (data.chatId === shown) deliverShown(data);
+});
+
+// Shows a chat to the older listeners: a reset, the chat's buffered events,
+// then anything newer that arrived while the snapshot was on its way.
+async function show(chatId, activate = true) {
+  const token = switching = { chatId: checkChat(chatId), queue: [] };
+  try {
+    const snapshot = await invoke(activate ? 'chats:activate' : 'chats:snapshot', chatId);
+    if (switching !== token) return false;
+    shown = chatId;
+    deliverShown({ type: 'reset', chatId, replay: true });
+    if (snapshot.truncated) deliverShown({ type: 'message', chatId, replay: true, entry: { id: -1, role: 'SYSTEM', text: 'Earlier messages of this chat are not shown.' } });
+    for (const event of snapshot.events) deliverShown(event);
+    for (const event of token.queue) if (event.seq > snapshot.seq) deliverShown(event);
+    return true;
+  } finally { if (switching === token) switching = null; }
+}
+const requireShown = () => {
+  if (!shown) throw new Error('EDITH is still starting.');
+  return shown;
+};
+const onShown = (channel, ...args) => {
+  try { return invoke(channel, requireShown(), ...args); }
+  catch (error) { return Promise.reject(error); }
+};
+const subscribe = (set, callback) => {
+  if (typeof callback !== 'function') throw new Error('Invalid listener.');
+  set.add(callback);
+  return () => set.delete(callback);
+};
+
+const chats = Object.freeze({
+  list: () => invoke('chats:list'),
+  create: (options = {}) => invoke('chats:create', options),
+  close: chatId => callChat('chats:close', chatId),
+  rename: (chatId, title) => callChat('chats:rename', chatId, title),
+  activate: chatId => callChat('chats:activate', chatId),
+  snapshot: chatId => callChat('chats:snapshot', chatId),
+  markSeen: chatId => callChat('chats:mark-seen', chatId),
+  openSession: (sessionId, here = false) => invoke('chats:open-session', sessionId, here),
+  submit: (chatId, text, attachmentIds = []) => callChat('chats:submit', chatId, text, attachmentIds),
+  cancel: chatId => callChat('chats:cancel', chatId),
+  answer: (chatId, requestId, value) => callChat('chats:answer', chatId, requestId, value),
+  taskState: chatId => callChat('chats:task-state', chatId),
+  updateTask: (chatId, taskId, text) => callChat('chats:task-update', chatId, taskId, text),
+  attachDialog: chatId => callChat('chats:attach-dialog', chatId),
+  attachFiles: (chatId, files) => callChat('chats:attach-paths', chatId, filePaths(files)),
+  attachData: (chatId, name, bytes) => callChat('chats:attach-data', chatId, name, bytes),
+  removeAttachment: (chatId, id) => callChat('chats:remove-attachment', chatId, id),
+  save: chatId => callChat('chats:save', chatId),
+  resume: (chatId, sessionId, here = false) => callChat('chats:resume', chatId, sessionId, here),
+  deleteSession: (chatId, sessionId) => callChat('sessions:delete', chatId, sessionId),
+  usage: chatId => callChat('chats:usage', chatId),
+  // Every event of every chat (chat events carry chatId and seq).
+  onEvent: callback => subscribe(allListeners, callback),
+  // Older-renderer helpers: which chat it shows, and switching it.
+  shown: () => shown,
+  show: chatId => show(chatId),
+});
+
 contextBridge.exposeInMainWorld('edith', Object.freeze({
-  ready: () => ipcRenderer.invoke('edith:ready'),
-  submit: (text, attachmentIds = []) => ipcRenderer.invoke('edith:submit', text, attachmentIds),
-  taskState: () => ipcRenderer.invoke('edith:task-state'),
-  updateTask: (taskId, text) => ipcRenderer.invoke('edith:task-update', taskId, text),
-  attachDialog: () => ipcRenderer.invoke('edith:attach-dialog'),
-  // Dropped files: only their paths cross into the main process.
-  attachFiles: files => ipcRenderer.invoke('edith:attach-paths', Array.from(files, file => webUtils.getPathForFile(file)).filter(Boolean)),
-  attachData: (name, bytes) => ipcRenderer.invoke('edith:attach-data', name, bytes),
-  removeAttachment: id => ipcRenderer.invoke('edith:remove-attachment', id),
-  stop: () => ipcRenderer.invoke('edith:stop'),
-  forceQuit: () => ipcRenderer.invoke('edith:force-quit'),
-  answer: (id, value) => ipcRenderer.invoke('edith:answer', id, value),
-  debug: () => ipcRenderer.invoke('edith:debug'),
-  openDebugFolder: () => ipcRenderer.invoke('edith:open-debug-folder'),
-  openFolder: name => ipcRenderer.invoke('edith:open-folder', name),
-  overview: () => ipcRenderer.invoke('edith:overview'),
-  memories: () => ipcRenderer.invoke('edith:memories'),
-  saveMemory: fields => ipcRenderer.invoke('edith:memory-save', fields),
-  deleteMemory: name => ipcRenderer.invoke('edith:memory-delete', name),
-  schedule: () => ipcRenderer.invoke('edith:schedule'),
-  createScheduledTask: fields => ipcRenderer.invoke('edith:schedule-create', fields),
-  scheduleAction: (id, action) => ipcRenderer.invoke('edith:schedule-action', id, action),
-  skills: () => ipcRenderer.invoke('edith:skills'),
-  permissions: () => ipcRenderer.invoke('edith:permissions'),
-  addPermission: rule => ipcRenderer.invoke('edith:permission-add', rule),
-  removePermission: index => ipcRenderer.invoke('edith:permission-remove', index),
-  usage: () => ipcRenderer.invoke('edith:usage'),
-  diagnostics: () => ipcRenderer.invoke('edith:diagnostics'),
-  sessions: () => ipcRenderer.invoke('edith:sessions'),
-  saveSession: () => ipcRenderer.invoke('edith:save-session'),
-  resumeSession: (id, here = false) => ipcRenderer.invoke('edith:resume-session', id, here),
-  deleteSession: id => ipcRenderer.invoke('edith:delete-session', id),
-  getSettings: () => ipcRenderer.invoke('edith:get-settings'),
-  saveSettings: values => ipcRenderer.invoke('edith:save-settings', values),
-  providers: () => ipcRenderer.invoke('edith:providers'),
-  saveProvider: fields => ipcRenderer.invoke('edith:provider-save', fields),
-  deleteProvider: id => ipcRenderer.invoke('edith:provider-delete', id),
-  providerModels: id => ipcRenderer.invoke('edith:provider-models', id),
-  useModel: (providerId, model) => ipcRenderer.invoke('edith:use-model', providerId, model),
-  onEvent: callback => {
-    const listener = (_event, data) => callback(data);
-    ipcRenderer.on('edith:event', listener);
-    return () => ipcRenderer.removeListener('edith:event', listener);
+  chats,
+  ready: async () => {
+    const { activeChatId } = await invoke('ready');
+    await show(activeChatId, false);
+    return { activeChatId };
   },
+  submit: (text, attachmentIds = []) => onShown('chats:submit', text, attachmentIds),
+  taskState: () => onShown('chats:task-state'),
+  updateTask: (taskId, text) => onShown('chats:task-update', taskId, text),
+  attachDialog: () => onShown('chats:attach-dialog'),
+  attachFiles: files => onShown('chats:attach-paths', filePaths(files)),
+  attachData: (name, bytes) => onShown('chats:attach-data', name, bytes),
+  removeAttachment: id => onShown('chats:remove-attachment', id),
+  stop: () => onShown('chats:cancel'),
+  forceQuit: () => invoke('force-quit'),
+  answer: (id, value) => onShown('chats:answer', id, value),
+  debug: () => invoke('debug'),
+  openDebugFolder: () => invoke('open-debug-folder'),
+  openFolder: name => invoke('open-folder', name),
+  overview: () => invoke('overview'),
+  memories: () => invoke('memories'),
+  saveMemory: fields => invoke('memory-save', fields),
+  deleteMemory: name => invoke('memory-delete', name),
+  schedule: () => invoke('schedule'),
+  createScheduledTask: fields => invoke('schedule-create', fields),
+  scheduleAction: (id, action) => invoke('schedule-action', id, action),
+  skills: () => invoke('skills'),
+  permissions: () => invoke('permissions'),
+  addPermission: rule => invoke('permission-add', rule),
+  removePermission: index => invoke('permission-remove', index),
+  usage: () => onShown('chats:usage'),
+  diagnostics: () => invoke('diagnostics'),
+  sessions: () => invoke('sessions'),
+  saveSession: () => onShown('chats:save'),
+  // Resumes into the shown chat, or switches to the chat that has it open.
+  resumeSession: async (id, here = false) => {
+    const { chatId } = await onShown('chats:resume', id, here);
+    if (chatId !== shown) await show(chatId, false);
+    return true;
+  },
+  deleteSession: id => onShown('sessions:delete', id),
+  getSettings: () => invoke('get-settings'),
+  saveSettings: values => invoke('save-settings', values),
+  providers: () => invoke('providers'),
+  saveProvider: fields => invoke('provider-save', fields),
+  deleteProvider: id => invoke('provider-delete', id),
+  providerModels: id => invoke('provider-models', id),
+  useModel: (providerId, model) => invoke('use-model', providerId, model),
+  // Events of the shown chat plus events that belong to no chat.
+  onEvent: callback => subscribe(shownListeners, callback),
 }));

@@ -10,7 +10,9 @@ export const computerDefinition = {
       "First call list_windows, then use its opaque window handle. Observe after an action " +
       "to verify the same target. Optional expect on a window mutation binds a verify_state " +
       "predicate array before dispatch; only a later matching verify_state with verified true proves it. " +
-      "Foreground delivery requires an explicit user choice and may briefly change focus. " +
+      "Actions are delivered in the background so the user keeps their mouse, keyboard and focus. " +
+      "Foreground delivery, bring_to_front and launch_app take focus and are refused unless the user enabled them; " +
+      "if refused, ask the user (for example to open the app) instead of using run_shell. " +
       "prepare_window_fill is read-only: it refuses populated/unknown values and does not reserve a token. " +
       "No atomic fill-if-empty or exact unique-control verify is available; do not treat preparation as permission to overwrite " +
       "unsaved text or as proof that a subsequent set_value targets the same control. " +

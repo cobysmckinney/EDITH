@@ -1,0 +1,143 @@
+# Desktop chat protocol
+
+The desktop runs several chats at once in the main process (`src/desktop/chats.js`).
+Each chat owns one agent: its own conversation, recovery record, cancellation,
+usage, approvals and staged attachments. The renderer talks to it only through
+`window.edith` (`src/desktop/preload.cjs`); every call is an `ipcRenderer.invoke`
+on `edith:<channel>` and the main process rejects requests from any other frame.
+
+## Ids and validation
+
+- `chatId`: `chat-` + 12 lowercase hex (`/^chat-[0-9a-f]{12}$/`). Checked in the
+  preload and again in main; an unknown or closing chat rejects with
+  `That chat is closed.`, a malformed one with `Invalid chat.`
+- `requestId` (prompts): a safe integer, unique **within one chat only**. Always
+  answer by `(chatId, requestId)`.
+- `sessionId`: a saved session or recovery record id (`/^[A-Za-z0-9_-]{1,96}$/`).
+- Text input: at most 100,000 characters. Chat names: 1 to 80 characters.
+
+## Startup
+
+1. Subscribe: `edith.chats.onEvent(cb)` (all events of all chats).
+2. `edith.ready()` -> `{ activeChatId }`. Restores the open-chat list saved in
+   `~/.edith/desktop-chats.json` (or creates one chat), starts the active chat
+   (first-run setup prompts appear in that chat), then the others. Restored chats
+   reopen their conversation with `/resume <sessionId>`. Calling `ready` again
+   (renderer reload, setup finished) is safe and re-sends `chats:status`.
+3. For each chat you show, `edith.chats.snapshot(chatId)` (or `activate`) gives
+   its buffered events to rebuild the view (see Replay).
+
+## Methods (`window.edith.chats`)
+
+| Method | Returns | Notes |
+| --- | --- | --- |
+| `list()` | `ChatsView` | Same payload as `chats:status`. |
+| `create({ title?, activate? = true })` | `ChatSummary` | Starts the agent once EDITH is configured. At most 24 open chats. |
+| `close(chatId)` | `{ closed, sessionId, activeChatId }` | Cancels work (bounded, 5 s), saves a recovery checkpoint (or a manual save when recovery is off), quits the agent. Closing the last chat opens a new one. |
+| `rename(chatId, title)` | `ChatSummary` | Sets a custom title (kept across restarts). |
+| `activate(chatId)` | `Snapshot` | Marks the chat shown (clears `done`/unseen) and returns its snapshot. |
+| `snapshot(chatId)` | `Snapshot` | Without changing the active chat. |
+| `markSeen(chatId)` | `true` | Clears unseen `done`/`error`. |
+| `openSession(sessionId, here = false)` | `ChatSummary` | Opens a saved conversation in a new chat, or activates the chat that already has it open. `here` resumes a session from another workspace in this one (otherwise rejects with `...different workspace...`). |
+| `submit(chatId, text, attachmentIds = [])` | `undefined` | Starts a turn or slash command in that chat; resolves once accepted (not when finished; watch events). Rejects when the chat is busy or awaiting an answer, or when `maxWorking` chats are already working: `N chats are already working, the most allowed at once...`. |
+| `cancel(chatId)` | `true` | Stop button: dismisses that chat's prompt and cancels its request only. |
+| `answer(chatId, requestId, value)` | `boolean` | `value`: `null` (dismiss/deny), or a string. Confirm prompts take `'approve'`, `'always'` (when `allowAlways`), anything else denies. `false` if that prompt is no longer pending. |
+| `taskState(chatId)` | `{ taskId, status }` | For in-flight corrections. |
+| `updateTask(chatId, taskId, text)` | `boolean` | `/update` for the running task. |
+| `attachDialog(chatId)` / `attachFiles(chatId, files)` / `attachData(chatId, name, bytes)` | `[{ id, name, kind, size }]` | Staged per chat, at most 10 per message. |
+| `removeAttachment(chatId, id)` | `boolean` | |
+| `save(chatId)` | session id | `/save` in that chat (chat must be idle). |
+| `resume(chatId, sessionId, here = false)` | `{ chatId }` | Resumes into that chat, replacing its conversation; if another chat already has the session open, activates that chat and returns its id instead. |
+| `deleteSession(chatId, sessionId)` | `true` | Deletes every record of the conversation, run as a command in that (idle) chat. A recovery record owned by another open chat cannot be deleted. |
+| `usage(chatId)` | usage view | That chat's session usage plus ledger totals. |
+| `onEvent(cb)` | unsubscribe fn | Every event (chat events and global events). |
+
+Global (not per chat) on `window.edith`: `sessions()`, `getSettings()`,
+`saveSettings(values)`, `providers()`, `saveProvider(fields)`, `deleteProvider(id)`,
+`providerModels(id)`, `useModel(providerId, model)`, `forceQuit()`, `debug()`,
+`openDebugFolder()`, `openFolder(name)`, `overview()`, `memories()`,
+`saveMemory(fields)`, `deleteMemory(name)`, `schedule()`, `createScheduledTask(fields)`,
+`scheduleAction(id, action)`, `skills()`, `permissions()`, `addPermission(rule)`,
+`removePermission(index)`, `diagnostics()`.
+
+### Settings while chats work
+
+Model, provider, endpoint, key and tool mode are process-wide. `saveSettings`,
+`useModel` and saving the active provider reject with
+`Finish or stop the tasks in every chat first.` while any chat is working or
+awaiting an answer; when they succeed they apply to every chat (each chat's
+tool mode and `meta` are refreshed). The same rule holds inside chats: `/model`,
+`/models`, `/tools <mode>` and `/settings` edits in one chat are refused with
+`Another chat is working...` while another chat works. Memory, schedule, skills
+and permissions can change at any time.
+
+## Events
+
+All arrive on `onEvent`. Chat events carry `chatId` and `seq` (per chat,
+strictly increasing; ordering within a chat is preserved, streamed text is
+batched per chat). Events without `chatId` are global.
+
+### Global
+
+- `chats:status` -> `ChatsView`, sent whenever a chat's status, phase, title,
+  prompt kind or the active chat changes:
+  ```
+  ChatsView = { chats: ChatSummary[], activeChatId, maxWorking, working, awaitingApproval }
+  ChatSummary = { id, title, customTitle, status, phase, promptKind, outcome, unseen, active,
+                  createdAt, lastActivity, sessionId, ready }
+  status: 'idle' | 'working' | 'awaiting_approval' | 'error' | 'done'
+  ```
+  `awaitingApproval` is the badge count. `done`/`error` are unseen results of a
+  chat that finished while not active (`error` = outcome `Needs attention` or a
+  failed start); `activate`/`markSeen` return it to `idle`. `working` counts
+  working + awaiting chats. `sessionId` is the chat's current recovery record
+  (null until it has a conversation). The taskbar flashes when a chat starts
+  waiting while the window is in the background.
+- `sessions` `{ sessions }`: saved sessions changed (same as `sessions()`).
+- `schedule-changed`, `setup-required`, `activity` `{ text }` (scheduler, debug packs).
+
+### Per chat (`chatId`, `seq`)
+
+| type | payload |
+| --- | --- |
+| `initialize` | `{ commands }` (slash command list) |
+| `meta` | `{ meta: { guidanceEnabled, toolMode, skillCount? }, model }` |
+| `state` | `{ phase, busy }` live status line |
+| `run-start` / `finished` | `finished: { outcome }` e.g. `Finished`, `Stopped`, `Needs attention`, `Verified`, `Partial` |
+| `message` | `{ entry: { id, role, text } }` (`YOU`, `EDITH`, `THINKING`, `ERROR`, `SYSTEM`, `HISTORY`, ...); render as text/safe Markdown, never raw HTML |
+| `append` | `{ id, text }` streamed text for a message entry |
+| `step-start` / `step-finish` | `{ id, label }` / `{ id, ok, summary, detail, duration_ms }` |
+| `plan` | `{ plan: [{ text, status }] }` |
+| `usage` | `{ text, sessionText }` |
+| `prompt` | `{ id, kind: 'confirm'|'input'|'choice'|'editor', title, label?, items?, secret?, initial?, allowAlways?, ... }`. Approval request fields from the agent (for example a `risk` field) are passed through unchanged. |
+| `dismiss-prompt` | `{ id }` |
+| `reset` | conversation replaced (`/new`, `/resume`); clear the chat view |
+| `activity`, `clear-activity`, `activity-visible`, `reasoning-visible`, `restore-input`, `focus`, `follow` | view hints, as before |
+
+## Replay
+
+`Snapshot = { chatId, seq, events, truncated }`: the chat's buffered events since
+its last `reset`, oldest first (consecutive `append`s merged; one-off hints
+`restore-input`, `focus`, `follow`, `activity-visible` omitted). Bounded to 5000
+events / ~3M characters; `truncated` means the oldest were dropped. To switch
+views without gaps: buffer live events for the chat, apply the snapshot, then
+apply buffered events with `seq > snapshot.seq` (the preload's `show()` does this).
+
+## Older single-chat API
+
+The top-level `window.edith.submit/stop/answer/taskState/updateTask/attach*/
+saveSession/resumeSession/deleteSession/usage/onEvent/ready` act on the chat the
+window shows (`edith.chats.shown()`), and `onEvent` there only delivers that
+chat's events plus global ones. `edith.chats.show(chatId)` switches it (sends a
+`reset` followed by the snapshot). The current renderer uses this; a sidebar UI
+should use `edith.chats.*` directly.
+
+## Limits and process-wide resources
+
+- Working chats: `MAX_WORKING_CHATS` in `~/.edith/config` (default 4, 1-16).
+- Computer and clipboard tool calls from different chats run one at a time
+  (`src/agent/computer-lease.js`); Cua authorization prompts appear in the chat
+  whose call is running.
+- `/new` or `/resume` resets the Cua session only when no other chat is working.
+- Closing the window quits every chat (bounded, 15 s), then shuts Cua down.
+- `/exit` in any chat closes the app.

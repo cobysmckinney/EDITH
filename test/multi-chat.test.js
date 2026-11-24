@@ -1,0 +1,304 @@
+// Several chats (agents) running at once in one process, as the desktop app
+// runs them: no Electron, real agents, mock model clients.
+import test, { after, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const fixture = mkdtempSync(join(tmpdir(), "edith-multi-chat-"));
+const originalCwd = process.cwd();
+const originalEnv = { ...process.env };
+const home = join(fixture, "home");
+const workspace = join(fixture, "workspace");
+mkdirSync(home); mkdirSync(workspace);
+process.env.HOME = home; process.env.USERPROFILE = home;
+process.chdir(workspace);
+for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
+const { CONFIG_PATH, CONFIG_DIR, SESSION_DIR } = await import("../src/constants.js");
+const { createAgent } = await import("../src/agent.js");
+const { finishReply } = await import("../src/api.js");
+const { createChatManager, normalizeMaxWorking, CHAT_ID_PATTERN } = await import("../src/desktop/chats.js");
+const { withComputerLease, authorizeComputerRequest, computerLeaseHolder } = await import("../src/agent/computer-lease.js");
+mkdirSync(CONFIG_DIR);
+const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n";
+const config = (extra = "") => writeFileSync(CONFIG_PATH, baseConfig + extra);
+beforeEach(() => { config(); process.env.MODEL = "fixture"; process.env.TOOL_MODE = "native"; });
+after(() => {
+  process.chdir(originalCwd);
+  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
+  Object.assign(process.env, originalEnv);
+  rmSync(fixture, { recursive: true, force: true });
+});
+
+const final = (text) => finishReply({ role: "assistant", content: text }, "stop");
+const call = (name, id = "call-1") => finishReply({ role: "assistant", content: null,
+  tool_calls: [{ id, type: "function", function: { name, arguments: "{}" } }] }, "tool_calls");
+function deferred() { let resolve; const promise = new Promise((r) => { resolve = r; }); return { promise, resolve }; }
+function custom(name, execute) {
+  return { name, execute, definition: { type: "function", function: { name, description: "Fixture operation", parameters: { type: "object", properties: {}, additionalProperties: false } } } };
+}
+// Waits for the promise unless the request is cancelled first.
+function abortable(promise, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason);
+    signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+    promise.then(resolve);
+  });
+}
+// The text the user typed in this chat (the request also carries client context).
+const userSaid = (messages, text) => messages.some((message) => message.role === "user" && typeof message.content === "string" && message.content.includes(text));
+async function until(condition, label = "condition") {
+  for (let i = 0; i < 400; i++) { if (condition()) return; await new Promise((resolve) => setTimeout(resolve, 5)); }
+  throw new Error(`Timed out waiting for ${label}`);
+}
+
+// A manager whose model replies through `reply(messages, signal)`; every
+// event the renderer would receive is kept in `events`.
+async function managerWith(reply, { tools = [], maxWorking = 4, store = null, resetComputer = async () => {} } = {}) {
+  const events = [];
+  const manager = createChatManager({
+    createAgent, send: (event) => events.push(event), store, maxWorking, resetComputer,
+    agentDependencies: { executeLlmCall: (messages, _onText, signal) => reply(messages, signal), loadCustomTools: async () => tools },
+  });
+  const first = manager.start();
+  await until(() => manager.configured && manager.get(first).agent.ready, "first chat start");
+  return { manager, events, first };
+}
+async function newChat(manager) {
+  const { id } = manager.create();
+  await manager.whenStarted(id);
+  return id;
+}
+const statusOf = (manager, id) => manager.list().chats.find((chat) => chat.id === id)?.status;
+const chatEvents = (events, id) => events.filter((event) => event.chatId === id);
+
+test("two chats run at once with independent conversations, events and recovery records", async () => {
+  const gate = deferred();
+  const { manager, events, first } = await managerWith(async (messages, signal) => {
+    if (userSaid(messages, "alpha task")) { await abortable(gate.promise, signal); return final("alpha done"); }
+    return final("beta done");
+  });
+  const second = await newChat(manager);
+  assert.match(first, CHAT_ID_PATTERN); assert.notEqual(first, second);
+  const alpha = manager.submit(first, "alpha task").done;
+  await until(() => statusOf(manager, first) === "working", "first chat working");
+  await manager.submit(second, "beta task").done;
+  assert.equal(statusOf(manager, first), "working", "the first chat keeps working while the second finishes");
+  assert.equal(statusOf(manager, second), "idle", "the shown chat finishing is not unseen");
+  gate.resolve();
+  await alpha;
+  const a = manager.get(first).agent, b = manager.get(second).agent;
+  assert.ok(a.conversation.some((m) => m.content === "alpha done"));
+  assert.ok(!a.conversation.some((m) => String(m.content).includes("beta")), "no cross-talk into the first conversation");
+  assert.ok(!b.conversation.some((m) => String(m.content).includes("alpha")), "no cross-talk into the second conversation");
+  assert.notEqual(a.recoveryId, b.recoveryId);
+  assert.ok(existsSync(join(SESSION_DIR, `${a.recoveryId}.json`)) && existsSync(join(SESSION_DIR, `${b.recoveryId}.json`)));
+  // Every chat event is tagged, and each chat's sequence is strictly increasing.
+  for (const id of [first, second]) {
+    const seqs = chatEvents(events, id).map((event) => event.seq);
+    assert.ok(seqs.length > 3);
+    assert.deepEqual(seqs, seqs.slice().sort((x, y) => x - y));
+    assert.equal(new Set(seqs).size, seqs.length);
+  }
+  assert.ok(!chatEvents(events, first).some((event) => event.type === "message" && event.entry.text.includes("beta")));
+  // The first chat finished while not shown: done (unseen) until shown.
+  assert.equal(statusOf(manager, first), "done");
+  const snapshot = manager.activate(first);
+  assert.equal(statusOf(manager, first), "idle");
+  assert.equal(snapshot.seq, chatEvents(events, first).at(-1).seq);
+  assert.ok(snapshot.events.some((event) => event.type === "message" && event.entry.text.includes("alpha task")));
+  await manager.quitAll({ timeoutMs: 2000 });
+});
+
+test("approvals are per chat: answering or cancelling one never touches the other", async () => {
+  config("CONFIRM_TOOLS=1\n");
+  const ran = [];
+  let count = 0;
+  const tool = custom("fixture_write", () => { ran.push(++count); return { ok: true }; });
+  const { manager, events, first } = await managerWith(async (messages) => {
+    if (messages.some((message) => message.role === "tool")) return final("finished");
+    return call("fixture_write");
+  }, { tools: [tool] });
+  const second = await newChat(manager);
+  const runA = manager.submit(first, "write in a").done;
+  const runB = manager.submit(second, "write in b").done;
+  await until(() => statusOf(manager, first) === "awaiting_approval" && statusOf(manager, second) === "awaiting_approval", "two pending approvals");
+  assert.equal(manager.list().awaitingApproval, 2);
+  const promptA = chatEvents(events, first).findLast((event) => event.type === "prompt");
+  const promptB = chatEvents(events, second).findLast((event) => event.type === "prompt");
+  assert.equal(promptA.kind, "confirm"); assert.equal(promptB.kind, "confirm");
+  const status = events.findLast((event) => event.type === "chats:status");
+  assert.equal(status.awaitingApproval, 2);
+  // Prompt ids are per chat; an answer is routed only by (chatId, requestId).
+  if (promptA.id !== promptB.id) assert.equal(manager.answer(second, promptA.id, "approve"), false);
+  assert.equal(manager.answer(second, promptB.id, "approve"), true);
+  await runB;
+  assert.deepEqual(ran, [1]);
+  assert.equal(statusOf(manager, first), "awaiting_approval", "chat A is still waiting after chat B was answered");
+  manager.cancel(first);
+  await runA;
+  assert.deepEqual(ran, [1], "the cancelled chat's tool never ran");
+  assert.ok(manager.get(second).agent.conversation.some((m) => m.content === "finished"));
+  assert.ok(chatEvents(events, first).some((event) => event.type === "dismiss-prompt" && event.id === promptA.id));
+  // Chat B saw exactly one dismissal (its own answer), none from cancelling chat A.
+  assert.equal(chatEvents(events, second).filter((event) => event.type === "dismiss-prompt" && event.id === promptB.id).length, 1);
+  await manager.quitAll({ timeoutMs: 2000 });
+});
+
+test("cancelling one chat leaves the other running", async () => {
+  const gates = { a: deferred(), b: deferred() };
+  const { manager, events, first } = await managerWith(async (messages, signal) => {
+    const key = userSaid(messages, "first long task") ? "a" : "b";
+    await abortable(gates[key].promise, signal);
+    return final(`${key} done`);
+  });
+  const second = await newChat(manager);
+  const runA = manager.submit(first, "first long task").done;
+  const runB = manager.submit(second, "second long task").done;
+  await until(() => manager.get(first).agent.busy && manager.get(second).agent.busy, "both busy");
+  manager.cancel(first);
+  await runA;
+  assert.equal(manager.get(first).agent.busy, false);
+  assert.equal(manager.get(second).agent.busy, true, "the other chat is still working");
+  assert.equal(chatEvents(events, first).findLast((event) => event.type === "finished").outcome, "Stopped");
+  gates.b.resolve();
+  await runB;
+  assert.equal(chatEvents(events, second).findLast((event) => event.type === "finished").outcome, "Finished");
+  assert.ok(manager.get(second).agent.conversation.some((m) => m.content === "b done"));
+  await manager.quitAll({ timeoutMs: 2000 });
+});
+
+test("the working-chat limit is enforced and global settings wait for every chat", async () => {
+  const gate = deferred();
+  const { manager, first } = await managerWith(async (messages, signal) => {
+    if (userSaid(messages, "hold")) await abortable(gate.promise, signal);
+    return final("ok");
+  }, { maxWorking: 2 });
+  const second = await newChat(manager);
+  const third = await newChat(manager);
+  const runs = [manager.submit(first, "hold one").done, manager.submit(second, "hold two").done];
+  await until(() => manager.workingCount() === 2, "two working");
+  assert.throws(() => manager.submit(third, "one more"), /2 chats are already working/);
+  assert.throws(() => manager.submit(first, "again"), /Finish or stop the current task in this chat/);
+  assert.throws(() => manager.assertNoneWorking(), /every chat/);
+  // A model change typed in an idle chat is refused while others work.
+  await manager.command(third, "/model other-model");
+  assert.equal(process.env.MODEL, "fixture");
+  assert.ok(manager.snapshot(third).events.some((event) => event.type === "message" && /Another chat is working/.test(event.entry.text)));
+  gate.resolve();
+  await Promise.all(runs);
+  manager.assertNoneWorking();
+  await manager.command(third, "/model other-model");
+  assert.equal(process.env.MODEL, "other-model");
+  assert.equal(normalizeMaxWorking("3"), 3); assert.equal(normalizeMaxWorking("0"), 4); assert.equal(normalizeMaxWorking(99), 16);
+  await manager.quitAll({ timeoutMs: 2000 });
+});
+
+test("the Cua session is reset only when no other chat is working", async () => {
+  const gate = deferred();
+  let resets = 0;
+  const { manager, first } = await managerWith(async (messages, signal) => {
+    if (userSaid(messages, "hold the computer")) await abortable(gate.promise, signal);
+    return final("ok");
+  }, { resetComputer: async () => { resets++; } });
+  const second = await newChat(manager);
+  const run = manager.submit(first, "hold the computer").done;
+  await until(() => manager.get(first).agent.busy, "first busy");
+  await manager.command(second, "/new");
+  assert.equal(resets, 0, "the reset is skipped while the first chat works");
+  gate.resolve();
+  await run;
+  await manager.command(second, "/new");
+  assert.equal(resets, 1);
+  await manager.quitAll({ timeoutMs: 2000 });
+});
+
+test("closing a working chat stops only it, and the open-chat list is restored on restart", async () => {
+  let saved = null;
+  const store = { load: () => saved && structuredClone(saved), save: (data) => { saved = structuredClone(data); } };
+  const gate = deferred();
+  const { manager, first } = await managerWith(async (messages, signal) => {
+    if (userSaid(messages, "hold forever")) await abortable(gate.promise, signal);
+    return final("reply");
+  }, { store });
+  await manager.submit(first, "remember this conversation").done;
+  const second = await newChat(manager);
+  manager.rename(second, "Errands");
+  const third = await newChat(manager);
+  const run = manager.submit(third, "hold forever").done;
+  await until(() => manager.get(third).agent.busy, "third busy");
+  const closed = await manager.close(third, { timeoutMs: 2000 });
+  await run;
+  assert.equal(closed.closed, true);
+  assert.throws(() => manager.get(third), /closed/);
+  assert.equal(manager.list().chats.length, 2);
+  assert.deepEqual(saved.chats.map((chat) => chat.id), [first, second]);
+  assert.equal(saved.chats[1].title, "Errands");
+  assert.ok(saved.chats[0].sessionId, "the conversation's recovery record is remembered");
+  await manager.quitAll({ timeoutMs: 2000 });
+
+  // A new process: the same chats come back, with the conversation resumed.
+  const restarted = await managerWith(async () => final("after restart"), { store });
+  const view = restarted.manager.list();
+  assert.deepEqual(view.chats.map((chat) => chat.id), [first, second]);
+  await until(() => restarted.manager.get(first).agent.conversation.length > 0 && !restarted.manager.list().chats.some((chat) => chat.status === "working"), "restored conversation");
+  assert.ok(restarted.manager.get(first).agent.conversation.some((m) => m.content === "remember this conversation"));
+  assert.equal(view.chats[1].title, "Errands");
+  await restarted.manager.quitAll({ timeoutMs: 2000 });
+});
+
+test("chat input is validated and the replay buffer is ordered and bounded", async () => {
+  const { manager, first } = await managerWith(async () => final("hello"));
+  assert.throws(() => manager.get("../etc"), /Invalid chat/);
+  assert.throws(() => manager.get("chat-000000000000"), /closed/);
+  assert.throws(() => manager.rename(first, ""), /chat name/);
+  assert.throws(() => manager.rename(first, "x".repeat(200)), /chat name/);
+  assert.equal(manager.answer(first, "1", "approve"), false);
+  assert.equal(manager.answer(first, 1, 42), false);
+  await manager.submit(first, "say hello").done;
+  const { events, seq } = manager.snapshot(first);
+  assert.ok(events.every((event, index) => index === 0 || event.seq > events[index - 1].seq));
+  assert.ok(events.at(-1).seq <= seq);
+  assert.ok(!events.some((event) => event.type === "focus" || event.type === "restore-input"), "one-off nudges are not replayed");
+  await manager.command(first, "/new");
+  assert.equal(manager.snapshot(first).events[0].type, "reset", "a reset starts the buffer again");
+  await manager.quitAll({ timeoutMs: 2000 });
+});
+
+test("computer calls from different chats never overlap, and Cua authorization reaches the chat holding the lease", async () => {
+  const asked = [];
+  const agentCtx = (name) => ({ name, closed: false, ui: { confirmTool: () => {} },
+    confirmSerially: async (tool) => { asked.push([name, tool.args.summary]); return true; } });
+  const a = agentCtx("a"), b = agentCtx("b");
+  const order = [];
+  const release = deferred();
+  const first = withComputerLease(a, undefined, async () => {
+    order.push("a start");
+    assert.equal(await authorizeComputerRequest("click in a", undefined), true);
+    await release.promise;
+    order.push("a end");
+  });
+  const second = withComputerLease(b, undefined, async () => {
+    order.push("b start");
+    assert.equal(computerLeaseHolder(), b);
+    await authorizeComputerRequest("click in b", undefined);
+    order.push("b end");
+  });
+  await until(() => order.length === 1, "first call");
+  assert.equal(computerLeaseHolder(), a);
+  release.resolve();
+  await Promise.all([first, second]);
+  assert.deepEqual(order, ["a start", "a end", "b start", "b end"]);
+  assert.deepEqual(asked, [["a", "click in a"], ["b", "click in b"]]);
+  // A waiting call can be cancelled without running.
+  const hold = deferred();
+  const holding = withComputerLease(a, undefined, () => hold.promise);
+  const controller = new AbortController();
+  let ran = false;
+  const waiting = withComputerLease(b, controller.signal, async () => { ran = true; });
+  controller.abort(new DOMException("Cancelled.", "AbortError"));
+  await assert.rejects(waiting, /Cancelled/);
+  hold.resolve(); await holding;
+  assert.equal(ran, false);
+});

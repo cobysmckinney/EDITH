@@ -13,7 +13,6 @@ import { TOOL_DEFINITIONS, providerToolDefinitions } from "../tool-definitions.j
 import { saveConfig, saveGuidance, readTunables } from "../config.js";
 import { fitRequestHistory, SUMMARY_PREFIX } from "../context.js";
 import { buildRequestMessages, prepareToolCalls, toolResultMessage } from "../protocol.js";
-import { resetCuaSession } from "../computer/cua.js";
 import { collectDebugPack, saveDebugPack, listDebugPacks } from "../debug.js";
 import { formatUsage, ledgerTotals } from "../usage.js";
 import { SHELL_HEAD_CHARS, SHELL_TAIL_CHARS } from "../shell.js";
@@ -62,7 +61,7 @@ export function installCommandHandlers(ctx) {
           conversationId: saved.conversationId, plan: saved.plan, activeSkills: saved.activeSkills,
           taskEvidence: saved.taskEvidence, taskUpdate: saved.taskUpdate, taskWorkspace: saved.taskWorkspace, taskBatch: saved.taskBatch }, nextRecoveryId, recoveryOwner);
       }
-      await resetCuaSession();
+      await ctx.computerSession.reset();
       ctx.releaseCheckpoint();
       ctx.generation++;
       ctx.conversation = restored;

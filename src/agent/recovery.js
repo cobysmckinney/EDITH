@@ -1,7 +1,8 @@
 // Session state snapshots and crash-recovery checkpoints. A checkpoint saves
 // the conversation and task state atomically at tool and turn boundaries so a
 // crash never presents a possibly-run operation as not executed.
-import { saveRecovery, releaseRecovery } from "../sessions.js";
+import { saveRecovery, releaseRecovery, saveSession } from "../sessions.js";
+import { readTunables } from "../config.js";
 import { toolResultMessage } from "../protocol.js";
 import { reportIncident } from "../incidents.js";
 import { createTaskEvidence } from "../task-evidence.js";
@@ -57,5 +58,16 @@ export function installRecovery(ctx) {
     return checkpoint(tunables, snapshot);
   }
 
-  Object.assign(ctx, { releaseCheckpoint, sessionState, restoreTaskState, checkpoint, checkpointTools });
+  // Keeps an idle conversation findable after its chat closes: a fresh
+  // recovery checkpoint when recovery is enabled, otherwise a manual save.
+  // Returns the session id, or null when there was nothing (or no way) to save.
+  function persistConversation() {
+    if (!ctx.conversation.length || ctx.operation) return null;
+    const tunables = readTunables().tunables;
+    if (tunables.recoveryEnabled) return checkpoint(tunables) ? ctx.recoveryId : null;
+    try { return saveSession(sessionState()).id; }
+    catch (err) { ui.activity(`Conversation not saved: ${err.message}`); return null; }
+  }
+
+  Object.assign(ctx, { persistConversation, releaseCheckpoint, sessionState, restoreTaskState, checkpoint, checkpointTools });
 }

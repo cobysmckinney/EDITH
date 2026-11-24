@@ -9,8 +9,9 @@
 //   request.js          one request's lifecycle (deadline, errors, checkpoint)
 //   commands.js         the slash-command table and submit()
 //   lifecycle.js        start, cancel, new conversation, quit
+//   computer-lease.js   computer/clipboard calls and Cua authorization across agents
 // Command names, help and picker text live in command-catalog.js.
-import { setCuaAuthorizationPrompt } from "./computer/cua.js";
+import { registerComputerUser } from "./agent/computer-lease.js";
 import { onIncidentSaved } from "./incidents.js";
 import { setDebugStateProvider } from "./debug.js";
 import { interactiveSetup } from "./agent/setup.js";
@@ -27,30 +28,35 @@ import { installLifecycle } from "./agent/lifecycle.js";
 
 export { interactiveSetup, pathHasSymlink, normalizeMaxToolRounds, toolLocation, groupToolBatches, summarizeToolResult };
 
-// Cua asks for authorization through the same serial approval prompt.
-function connectCuaAuthorization(ctx) {
-  const { ui, confirmSerially } = ctx;
-  setCuaAuthorizationPrompt(async (summary, signal) => {
-    if (typeof ui.confirmTool !== "function") return false;
-    const answer = await confirmSerially({ name: "Cua authorization", args: { summary } }, { signal, allowAlways: false });
-    return answer === true || answer === "always";
-  });
-}
-
-// Headless agents run in their own process (scheduled jobs), so every
-// agent owns its process's debug state.
-function connectDiagnostics(ctx) {
-  const { ui, dependencies, telemetry } = ctx;
-  setDebugStateProvider(() => telemetry.snapshot({
+// Content-free agent state for debug packs (counts and timings only).
+function debugState(ctx) {
+  const { dependencies, telemetry } = ctx;
+  return telemetry.snapshot({
     headless: Boolean(dependencies.headless),
     busy: ctx.operation !== null, tool_mode: ctx.toolMode, messages: ctx.conversation.length,
     skills: ctx.userSkills.length, custom_tools: ctx.userTools.filter((tool) => !tool.error).length,
     custom_tool_errors: ctx.userTools.filter((tool) => tool.error).length,
-  }));
+  });
+}
+
+// A lone agent (REPL, scheduled job) owns its process's debug state and
+// incident notices. Hosts running several agents in one process (desktop
+// chats) pass processHooks: false and aggregate these themselves.
+function connectDiagnostics(ctx) {
+  const { ui } = ctx;
+  setDebugStateProvider(() => debugState(ctx));
   // Saved quietly: a line in Activity, never a dialog or conversation message.
   onIncidentSaved((path) => ui.activity(`Debug pack saved automatically: ${path}`));
 }
 
+// dependencies (all optional; tests and hosts override them):
+//   executeLlmCall, fetchAvailableModels, loadCustomTools, saveRecovery,
+//   runtimeSessions, excludeTools, headless  - see src/agent/context.js
+//   processHooks: false     do not claim process-wide debug/incident hooks
+//   computerSession         { reset(), shutdown() } for the shared Cua session
+//   otherWorkActive()       true while another agent in this process is working;
+//                           global model/provider/tool-mode changes are refused
+//   onSettingsChanged()     called after this agent changed global settings
 export function createAgent(ui, dependencies = {}) {
   const ctx = createAgentContext(ui, dependencies);
   installRecovery(ctx);
@@ -62,8 +68,10 @@ export function createAgent(ui, dependencies = {}) {
   installRequests(ctx);
   installCommands(ctx);
   installLifecycle(ctx);
-  connectCuaAuthorization(ctx);
-  connectDiagnostics(ctx);
+  // Cua authorization reaches this agent's serial approval prompt while it
+  // holds the computer lease (src/agent/computer-lease.js).
+  ctx.unregisterComputerUser = registerComputerUser(ctx);
+  if (dependencies.processHooks !== false) connectDiagnostics(ctx);
 
   ui.onSubmit = ctx.submit;
   ui.onCancel = ctx.cancel;
@@ -78,8 +86,15 @@ export function createAgent(ui, dependencies = {}) {
     get toolMode() { return ctx.toolMode; },
     useProvider: ctx.useProvider,
     get busy() { return ctx.operation !== null; },
+    get ready() { return ctx.ready; },
+    get closed() { return ctx.closed; },
+    get recoveryId() { return ctx.recoveryId; },
+    get conversationId() { return ctx.conversationId; },
     sessionSnapshot() { return ctx.sessionState(); },
     usageSnapshot() { return { turn: ctx.usage.turn, session: ctx.usage.session }; },
+    debugState: () => debugState(ctx),
+    syncSettings: ctx.syncSettings,
+    persistConversation: ctx.persistConversation,
     start: ctx.start,
   };
 }

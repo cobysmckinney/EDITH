@@ -6,6 +6,7 @@ import { validateComputerOperation, computerOperationEffect, CUA_OPERATIONS } fr
 import { uniqueWindowControl, prepareWindowFill } from "./control-lookup.js";
 import { pageWindowTable } from "./table-read.js";
 import { inspectImage, MAX_IMAGE_BYTES } from "../image-format.js";
+import { recordDiagnostic } from "../diagnostics.js";
 
 const MAX_RESULT_CHARS = 40_000;
 let driverPromise;
@@ -76,6 +77,34 @@ export function pruneStaleImageDirectories(directory = tmpdir(), now = Date.now(
   }
 }
 
+// The agent cursor is a session-owned overlay that shows where EDITH acts.
+// Per the pinned SDK (0.28.2) it never moves the real mouse pointer: its move
+// tool is documented as "Move the agent cursor overlay to (x, y). Does NOT move
+// the real mouse cursor", and window-targeted actions move only the overlay.
+// On by default; EDITH_AGENT_CURSOR=0 (or false/off/no) turns it off.
+export function agentCursorWanted(env = process.env) {
+  return !/^(0|false|off|no)$/i.test(String(env.EDITH_AGENT_CURSOR ?? "1").trim());
+}
+
+// Applies the setting to a fresh session. Unsupported platforms or drivers
+// degrade silently: the result is recorded as a diagnostic only.
+export async function applyAgentCursor(cua, sessionName, env = process.env) {
+  if (typeof cua?.setAgentCursorEnabled !== "function") {
+    recordDiagnostic("cua_agent_cursor", { outcome: "unsupported" });
+    return false;
+  }
+  const enabled = agentCursorWanted(env);
+  try {
+    const result = await cua.setAgentCursorEnabled({ session: sessionName, enabled }, { signal: AbortSignal.timeout(5_000) });
+    if (result?.isError) throw new Error(`agent cursor refused (${result.errorCode ?? "unknown"})`);
+    recordDiagnostic("cua_agent_cursor", { outcome: enabled ? "enabled" : "disabled" });
+    return enabled;
+  } catch (error) {
+    recordDiagnostic("cua_agent_cursor", { outcome: "unavailable", error });
+    return false;
+  }
+}
+
 // Driver state without starting the driver, for diagnostics.
 export function getCuaState() {
   return { driver: driverReady ? "ready" : driverPromise ? "starting" : "not_started", quarantined, closing };
@@ -95,6 +124,7 @@ async function driver() {
       }, { authorize: (request, options) => resolveAuthorization(request, options, session, authorizationPrompt, DriverAuthorizationAction) });
       try { await cua.startSession({ session }, { signal: AbortSignal.timeout(10_000) }); }
       catch (error) { await cua.shutdown().catch(() => {}); cua.uniffiDestroy(); throw error; }
+      await applyAgentCursor(cua, session);
       return cua;
     });
     const pending = driverPromise;
@@ -390,8 +420,10 @@ async function resetSessionNow() {
       else if (!closing) {
         // A failed restart must not break /new or resume: drop this driver so
         // the next computer call starts a fresh one (and reports any error).
-        try { await cua.startSession({ session }, { signal: AbortSignal.timeout(10_000) }); }
-        catch { await discardDriver(cua); }
+        try {
+          await cua.startSession({ session }, { signal: AbortSignal.timeout(10_000) });
+          await applyAgentCursor(cua, session);
+        } catch { await discardDriver(cua); }
       }
     }
   }

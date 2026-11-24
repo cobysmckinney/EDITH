@@ -85,6 +85,8 @@ export function App() {
   const [messages, setMessages] = useState([]);
   const [activity, setActivity] = useState([]);
   const [sessions, setSessions] = useState([]);
+  // Open chats run concurrently; this view shows one of them at a time.
+  const [openChats, setOpenChats] = useState([]);
   const [commands, setCommands] = useState([]);
   const [prompt, setPrompt] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -164,6 +166,7 @@ export function App() {
           break;
         }
         case 'schedule-changed': bump(); break;
+        case 'chats:status': setOpenChats(Array.isArray(event.chats) ? event.chats : []); break;
         case 'run-start': {
           const id = `turn-${Date.now()}-${Math.random().toString(36).slice(2)}`;
           currentTurn.current = id;
@@ -198,6 +201,7 @@ export function App() {
         case 'prompt': setPrompt(event); break;
         case 'dismiss-prompt': setPrompt(current => current?.id === event.id ? null : current); break;
         case 'reset':
+          setPrompt(null);
           setMessages([]); setActivity([]); setTurns({}); setPlan([]); setSessionUsage(''); currentTurn.current = null;
           setBusy(false); setReasoning(false); setPage('chat');
           setSelectedId(pendingResume.current); pendingResume.current = null; following.current = true;
@@ -234,7 +238,22 @@ export function App() {
     if (!state.taskId || !(await api.updateTask(state.taskId, text))) throw new Error('Task update was not accepted; keep the correction and retry or stop.');
   };
   const compose = text => { setPage('chat'); setDraft({ text, nonce: Date.now() }); };
-  const newChat = () => { pendingResume.current = null; setSelectedId(null); setPage('chat'); return submit('/new').catch(report); };
+  const showChat = async id => {
+    setPage('chat');
+    if (id !== api.chats.shown()) { pendingResume.current = null; setSelectedId(null); await api.chats.show(id); }
+  };
+  // A new chat runs alongside the others; the current one keeps working.
+  const newChat = async () => {
+    // The shown chat is still empty: use it rather than open another.
+    if (!messages.length && !busy) { setPage('chat'); return; }
+    try { const chat = await api.chats.create(); await showChat(chat.id); } catch (error) { report(error); }
+  };
+  const closeChat = async id => {
+    try {
+      const { activeChatId } = await api.chats.close(id);
+      if (id === api.chats.shown() || !api.chats.shown()) await showChat(activeChatId);
+    } catch (error) { report(error); }
+  };
   const resume = async (id, here = false) => {
     pendingResume.current = id;
     try {
@@ -317,6 +336,7 @@ export function App() {
 
   return <div className="app-shell">
     <Rail page={page} onNavigate={navigate} counts={counts} sessions={sessions} selectedId={selectedId} onNew={newChat} onResume={resume}
+      chats={openChats} shownChatId={api.chats.shown()} onShowChat={id => showChat(id).catch(report)} onCloseChat={closeChat}
       onDelete={deleteSaved} busy={busy} open={railOpen} onClose={() => setRailOpen(false)} model={model} />
     <div className="main-column">
       <TopBar page={page} title={title} busy={busy} usage={sessionUsage} activityOpen={activityOpen} onOpenRail={() => setRailOpen(true)}

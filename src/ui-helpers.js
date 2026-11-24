@@ -65,9 +65,19 @@ function formatEditFileApproval(tool, color) {
   return `${color.bold(`edit_file: ${args.path}${replaceAll}`)}\n\n${capLines(oldLines)}\n${capLines(newLines)}`;
 }
 
+// tool.risk = { findings: [{ category, label, reason }] } is attached by the
+// tool dispatcher when command-safety.js flags a run_shell command. The
+// warning leads the approval text so every UI shows it without changes.
+function formatRiskLines(risk, color) {
+  const findings = Array.isArray(risk?.findings) ? risk.findings : [];
+  return findings.map((finding) => color.yellow(color.bold(`⚠ Risky command: ${finding.label}`)) +
+    (finding.reason ? color.yellow(` — ${finding.reason}`) : ""));
+}
+
 function formatShellApproval(tool, color) {
   const args = tool?.args ?? {};
-  const lines = [color.bold(`$ ${args.command ?? ""}`)];
+  const risk = formatRiskLines(tool?.risk, color);
+  const lines = [...risk, ...(risk.length ? [""] : []), color.bold(`$ ${args.command ?? ""}`)];
   if (args.cwd) lines.push(color.dim(`  cwd: ${args.cwd}`));
   if (args.timeout_ms) lines.push(color.dim(`  timeout: ${args.timeout_ms}ms`));
   return lines.join("\n");
