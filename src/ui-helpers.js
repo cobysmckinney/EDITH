@@ -115,6 +115,7 @@ function formatGenericApproval(tool, color) {
 
 const TOOL_APPROVAL_FORMATTERS = {
   run_shell: formatShellApproval,
+  run_shell_elevated: formatShellApproval,
   delete_path: formatFieldApproval(["path"]),
   move_path: formatFieldApproval(["source", "destination"]),
   make_directory: formatFieldApproval(["path"]),

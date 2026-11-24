@@ -78,6 +78,17 @@ function headlessRiskDenial(risk) {
   };
 }
 
+// Tools that ask on every call (alwaysConfirm, e.g. run_shell_elevated)
+// cannot run without a person to approve them.
+function headlessAlwaysConfirmDenial(tool, elevated) {
+  return {
+    error: `Not executed: ${tool.name} needs the user's approval for every call${elevated ? " (it runs as Administrator)" : ""}, `
+      + "and this unattended run has no one to approve it. Do not retry or work around it. Tell the user so they can run it "
+      + "in an interactive EDITH chat.",
+    denied: true, not_executed: true,
+  };
+}
+
 export function installToolDispatch(ctx) {
   const { ui, telemetry, toolStarts, actionIds, batchLinks, batchLinkErrors, confirmSerially, checkCurrent, isCurrent } = ctx;
   const isHeadless = () => ctx.dependencies?.headless === true || ui.headless === true;
@@ -103,8 +114,9 @@ export function installToolDispatch(ctx) {
     const { decision, source, risk } = decideApproval(tool, {
       readOnly: isReadOnlyTool(tool.name, ctx.combinedToolDefinitions, tool.args), confirmTools: tunables.confirmTools,
       confirmToolsSkip: tunables.confirmToolsSkip, approval: definition?.approval, rules: approvalRules.rules,
-      parsedFindings: preflight?.findings,
+      parsedFindings: preflight?.findings, alwaysConfirm: definition?.alwaysConfirm === true,
     });
+    const elevated = definition?.elevated === true;
     if (decision !== "allow" || source === "rule") recordDiagnostic("approval", { tool: tool.name, decision, source });
     // Categories only: the command text is a tool argument and never logged.
     if (risk) recordDiagnostic("command_risk", { tool: tool.name, decision, kind: riskCategories(risk), count: risk.findings.length });
@@ -112,15 +124,18 @@ export function installToolDispatch(ctx) {
       return { error: `Blocked by an approval rule in ${APPROVALS_PATH}; nothing executed. Do not retry; ask the user if this is needed.`, denied: true };
     }
     if (decision === "ask") {
+      if (source === "always" && isHeadless()) return headlessAlwaysConfirmDenial(tool, elevated);
       if (risk && isHeadless()) return headlessRiskDenial(risk);
       ui.setState(`Approval: ${tool.name}`, true);
       if (typeof ui.confirmTool !== "function") throw new Error("Tool approval UI is unavailable; nothing executed.");
       // The UI receives the risk twice: as tool.risk (folded into the
       // approval text by formatToolApproval) and as options.risk.
-      const request = risk ? { ...tool, risk } : tool;
-      const approved = await confirmSerially(request, { ...context, allowAlways: tool.name !== "save_skill", ...(risk ? { risk } : {}) });
+      // elevated marks a call that runs as Administrator (badge, [ADMIN]).
+      const request = risk || elevated ? { ...tool, ...(risk ? { risk } : {}), ...(elevated ? { elevated: true } : {}) } : tool;
+      const allowAlways = tool.name !== "save_skill" && source !== "always";
+      const approved = await confirmSerially(request, { ...context, allowAlways, ...(risk ? { risk } : {}), ...(elevated ? { elevated: true } : {}) });
       checkCurrent(current);
-      if (approved === "always") {
+      if (approved === "always" && allowAlways) {
         try {
           const rule = addApprovalRule(alwaysAllowRule(tool));
           ui.activity(`Approval rule added to ${APPROVALS_PATH}: ${describeRule(rule)}`);

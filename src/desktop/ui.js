@@ -135,17 +135,25 @@ export function createDesktopUI(send, onClose = () => {}) {
     // The prompt carries the formatted label (which leads with any risk
     // warning), the tool name, a short description, and the command-safety
     // findings as data so the renderer can show them as a warning.
-    async confirmTool(tool, { signal, allowAlways = false, risk } = {}) {
+    // elevated: true (run_shell_elevated) adds `elevated: true` to the prompt
+    // so the card shows "Runs as Administrator"; such prompts never offer
+    // "Always allow".
+    async confirmTool(tool, { signal, allowAlways = false, risk, elevated = false } = {}) {
       if (signal?.aborted) return false;
       const cancel = () => ui.cancelModal();
       signal?.addEventListener('abort', cancel, { once: true });
       try {
         const findings = riskFindings(risk ?? tool?.risk);
-        const answer = await request('confirm', { title: 'Allow this action?', label: formatToolApproval(tool), allowAlways,
-          tool: String(tool?.name ?? ''), description: describeApproval(tool), ...(findings.length ? { risk: { findings } } : {}) });
+        const admin = elevated === true || tool?.elevated === true;
+        if (admin) allowAlways = false;
+        const answer = await request('confirm', { title: admin ? 'Run as Administrator?' : 'Allow this action?', label: formatToolApproval(tool), allowAlways,
+          tool: String(tool?.name ?? ''), description: describeApproval(tool), ...(findings.length ? { risk: { findings } } : {}),
+          ...(admin ? { elevated: true } : {}) });
         return answer === 'approve' ? true : answer === 'always' && allowAlways ? 'always' : false;
       } finally { signal?.removeEventListener('abort', cancel); }
     },
+    // This chat's elevated (Administrator) session started or ended.
+    adminSession({ active } = {}) { emit('admin-session', { active: active === true }); },
     toolStarted(tool) {
       startStep(tool);
       ui.setState(describeTool(tool), true);

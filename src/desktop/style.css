@@ -306,6 +306,13 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .risk-findings strong { color: var(--pomegranate); }
 .risk-category { margin-left: 8px; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
 .risk-findings p { margin-top: 2px; font-size: 13px; color: var(--ink); }
+/* Commands that run as Administrator (run_shell_elevated). */
+.approval-elevated { border-color: var(--pomegranate); border-left-color: var(--pomegranate); }
+.approval-elevated .prompt-icon { background: var(--pomegranate); color: var(--marble-ink); }
+.admin-badge { display: inline-block; margin: 4px 0 2px; padding: 2px 8px; border-radius: 3px; background: var(--pomegranate); color: var(--marble-ink); font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+.admin-pill { flex-shrink: 0; height: 20px; display: inline-flex; align-items: center; gap: 4px; padding: 0 2px 0 8px; border-radius: 10px; font-size: 11px; font-weight: 600; background: var(--pomegranate-deep); color: var(--pomegranate); }
+.admin-close { width: 18px; height: 18px; border: 0; border-radius: 9px; background: transparent; color: inherit; font-size: 14px; line-height: 1; cursor: pointer; }
+.admin-close:hover, .admin-close:focus-visible { background: var(--pomegranate); color: var(--marble-ink); }
 
 /* Welcome: the one expressive moment. */
 .welcome { max-width: 640px; margin: 6vh auto 0; padding: 0 4px; }

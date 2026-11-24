@@ -25,6 +25,7 @@ import { installCommandHandlers } from "./agent/command-handlers.js";
 import { installRequests } from "./agent/request.js";
 import { installCommands } from "./agent/commands.js";
 import { installLifecycle } from "./agent/lifecycle.js";
+import { closeElevatedSession } from "./elevation.js";
 
 export { interactiveSetup, pathHasSymlink, normalizeMaxToolRounds, toolLocation, groupToolBatches, summarizeToolResult };
 
@@ -95,6 +96,8 @@ export function createAgent(ui, dependencies = {}) {
     debugState: () => debugState(ctx),
     syncSettings: ctx.syncSettings,
     persistConversation: ctx.persistConversation,
+    // Ends this chat's elevated (Administrator) session, if any.
+    closeAdminSession: () => closeElevatedSession(ctx.featureStates.elevation, "user"),
     start: ctx.start,
   };
 }

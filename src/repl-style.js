@@ -42,7 +42,8 @@ export function elapsedLabel(ms) {
 const TOOL_LABELS = {
   read_file: "Reading", list_files: "Listing files", search_files: "Searching",
   find_files: "Finding files", file_info: "Checking file", edit_file: "Editing",
-  run_shell: "Running command", delete_path: "Deleting", move_path: "Moving",
+  run_shell: "Running command", run_shell_elevated: "Running as Administrator", admin_session: "Checking admin session",
+  delete_path: "Deleting", move_path: "Moving",
   make_directory: "Creating folder", read_clipboard: "Reading clipboard",
   write_clipboard: "Updating clipboard", notify: "Sending notification",
   web_search: "Searching the web", web_fetch: "Reading page", memory_save: "Remembering",

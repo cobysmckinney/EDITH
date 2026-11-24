@@ -12,6 +12,8 @@
 // written for "git status" must not also approve "git status; Remove-Item x".
 // Such commands fall through to the next rule or the default (ask), unless the
 // rule is an exact "always allow" for that very command.
+// Tools defined with alwaysConfirm (run_shell_elevated) ask for every call;
+// only a deny rule changes that.
 // Commands that command-safety.js flags as risky (recursive deletes, registry
 // edits, download-and-run, desktop takeover...) always ask, even with
 // CONFIRM_TOOLS=0 or a matching pattern allow rule; only an exact allow rule
@@ -26,6 +28,8 @@ import { classifyCommand, defaultShell } from "./command-safety.js";
 import { preflightShellCommand } from "./script-check.js";
 
 const DECISIONS = ["allow", "ask", "deny"];
+// Tools whose `command` is a shell command: parsed, classified and shown as one.
+const SHELL_COMMAND_TOOLS = new Set(["run_shell", "run_shell_elevated"]);
 const PATH_FIELDS = ["path", "filename", "source", "destination", "cwd"];
 const RULE_FIELDS = new Set(["tool", "decision", "command", "path", "operation", "note"]);
 const MAX_RULES = 500;
@@ -131,7 +135,7 @@ export function ruleMatches(rule, tool) {
 // instead of them.
 export function shellCommandRisk(tool, { shell = defaultShell(), workspace = process.cwd(), parsedFindings = [] } = {}) {
   const args = tool?.args ?? {};
-  if (tool?.name !== "run_shell" || typeof args.command !== "string") return null;
+  if (!SHELL_COMMAND_TOOLS.has(tool?.name) || typeof args.command !== "string") return null;
   const cwd = shellCommandCwd(args, workspace);
   const { findings } = classifyCommand(args.command, { shell, cwd, workspace });
   const seen = new Set(findings.map((finding) => `${finding.category}\0${finding.label}`));
@@ -158,7 +162,7 @@ function shellCommandCwd(args, workspace) {
 // parsedFindings.
 export async function preflightShell(tool, { shell = defaultShell(), workspace = process.cwd(), signal } = {}) {
   const args = tool?.args ?? {};
-  if (tool?.name !== "run_shell" || shell !== "powershell" || typeof args.command !== "string" || !args.command.trim()) return null;
+  if (!SHELL_COMMAND_TOOLS.has(tool?.name) || shell !== "powershell" || typeof args.command !== "string" || !args.command.trim()) return null;
   let result;
   try {
     result = await preflightShellCommand(args.command, { cwd: shellCommandCwd(args, workspace), workspace, signal });
@@ -183,12 +187,16 @@ function exactAllowRule(rules, tool) {
 // CONFIRM_TOOLS says and even when a broad allow rule matches; only an exact
 // allow rule for that very command skips the prompt. Such decisions carry
 // risk: { findings: [{ category, label, reason }] }.
-export function decideApproval(tool, { readOnly, confirmTools, confirmToolsSkip = new Set(), approval, rules = [], shell, workspace, parsedFindings }) {
+// alwaysConfirm (a tool definition flag, e.g. run_shell_elevated): every call
+// asks; no CONFIRM_TOOLS setting, allow rule or exact rule skips it. A deny
+// rule still wins.
+export function decideApproval(tool, { readOnly, confirmTools, confirmToolsSkip = new Set(), approval, rules = [], shell, workspace, parsedFindings, alwaysConfirm = false }) {
   const rule = rules.find((candidate) => ruleMatches(candidate, tool));
   if (rule?.decision === "deny") return { decision: "deny", source: "rule" };
   // save_skill always shows the workflow for confirmation before saving.
   if (tool.name === "save_skill") return { decision: "ask", source: "builtin" };
   const risk = shellCommandRisk(tool, { shell, workspace, parsedFindings });
+  if (alwaysConfirm) return { decision: "ask", source: "always", ...(risk ? { risk } : {}) };
   if (risk) {
     if (rule?.decision !== "ask" && exactAllowRule(rules, tool)) return { decision: "allow", source: "rule", risk };
     return { decision: "ask", source: rule?.decision === "ask" ? "rule" : "risk", risk };

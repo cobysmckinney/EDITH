@@ -147,7 +147,7 @@ function installCoreHelpers(ctx) {
 
 export function createAgentContext(ui, dependencies = {}) {
   const ctx = initialState();
-  ctx.featureStates = createFeatureStates(ctx.agentId);
+  ctx.featureStates = createFeatureStates(ctx.agentId, { ui });
   Object.assign(ctx, createServices(ctx, ui, dependencies));
   installCoreHelpers(ctx);
   return ctx;

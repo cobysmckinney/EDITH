@@ -82,13 +82,17 @@ function useChange(value, effect) {
 }
 
 function ChatHeader({ title, summary, busy, usage, providers, anyWorking, activityOpen, sidebarCollapsed,
-  onShowSidebar, onUseModel, onManageModels, onSave, onToggleActivity, onStop, onError }) {
+  onShowSidebar, onUseModel, onManageModels, onSave, onToggleActivity, onStop, onCloseAdmin, onError }) {
   const status = chatStatusView(summary);
   return <header className="chat-header">
     {sidebarCollapsed && <button type="button" className="icon-button" onClick={onShowSidebar} aria-label="Show sidebar" title="Show sidebar"><Icon name="panel" size={17} /></button>}
     <div className="chat-heading">
       <h1 id="chat-title">{title}</h1>
       {status.label && <span className={`status-pill tone-${status.tone}`}>{status.label}</span>}
+      {summary?.admin === true && <span id="admin-session" className="admin-pill" title="This chat has an elevated PowerShell session. Commands still ask before they run.">
+        Admin session
+        <button type="button" className="admin-close" onClick={onCloseAdmin} aria-label="Close admin session" title="Close admin session">×</button>
+      </span>}
     </div>
     <div className="chat-tools">
       <ModelPicker view={providers} busy={anyWorking} onUse={onUseModel} onError={onError} onManage={onManageModels} />
@@ -151,7 +155,7 @@ export function ChatView({ chat, summary, providers, anyWorking, overview, setup
     <ChatHeader title={title} summary={summary} busy={busy} usage={chat.sessionUsage} providers={providers} anyWorking={anyWorking}
       activityOpen={activityOpen} sidebarCollapsed={sidebarCollapsed} onShowSidebar={actions.showSidebar} onUseModel={actions.useModel}
       onManageModels={() => actions.navigate('settings')} onSave={() => actions.save(chat.id)} onToggleActivity={actions.toggleActivity}
-      onStop={() => actions.stop(chat.id)} onError={actions.report} />
+      onStop={() => actions.stop(chat.id)} onCloseAdmin={() => actions.closeAdmin(chat.id)} onError={actions.report} />
     <div id="conversation" ref={conversation} onScroll={onScroll} tabIndex={-1} aria-label="Conversation">
       <div className="conversation-inner">
         {setupRequired && <div className="setup-banner" role="alert">
