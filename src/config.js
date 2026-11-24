@@ -295,6 +295,7 @@ export const DEFAULT_TUNABLES = {
   compaction: "model",
   prices: { input: null, cachedInput: null, output: null },
   schedulerEnabled: true,
+  keepAwake: true,
 };
 
 // OpenAI documents stream_options; other gateways may reject it, so it is
@@ -363,6 +364,10 @@ export function readTunables(config = readSavedConfig()) {
       output: parsePrice("PRICE_OUTPUT_PER_MTOK", config.PRICE_OUTPUT_PER_MTOK, warnings),
     },
     schedulerEnabled: parseOptionalBoolean("SCHEDULER_ENABLED", config.SCHEDULER_ENABLED, true, warnings),
+    // Keeps the PC from idle sleep while the desktop app has a chat working or
+    // a scheduled task running. The EDITH_KEEP_AWAKE environment variable
+    // overrides the saved KEEP_AWAKE value. The display may still turn off/lock.
+    keepAwake: parseOptionalBoolean("KEEP_AWAKE", process.env.EDITH_KEEP_AWAKE ?? config.KEEP_AWAKE, true, warnings),
   };
 
   return { tunables, warnings, raw: config };

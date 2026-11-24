@@ -109,6 +109,8 @@ contextBridge.exposeInMainWorld('edith', Object.freeze({
   debug: () => invoke('debug'),
   openDebugFolder: () => invoke('open-debug-folder'),
   openFolder: name => invoke('open-folder', name),
+  // A link from a reply: opened in the system browser (http, https, mailto).
+  openExternal: url => (typeof url === 'string' && url.length <= 2048 ? invoke('open-external', url) : Promise.reject(new Error('Invalid link.'))),
   overview: () => invoke('overview'),
   memories: () => invoke('memories'),
   saveMemory: fields => invoke('memory-save', fields),

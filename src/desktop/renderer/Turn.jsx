@@ -1,12 +1,16 @@
 import React, { memo, useEffect, useState } from 'react';
 import { BRAND } from './brand.js';
 import { Icon } from './Icons.jsx';
-import { Author, Markdown } from './Message.jsx';
-import { formatElapsed, formatStepDuration, liveStatus, splitTurn, thinkingDuration, workSummary } from './turns.js';
+import { Author } from './Message.jsx';
+import { Markdown } from './Markdown.jsx';
+import { copyText } from './clipboard.js';
+import { formatElapsed, formatStepDuration, splitTurn, thinkingDuration } from './turns.js';
+import { foldSummary, liveLabel, outcomeView, outputPreview, stepParts } from './chat-store.js';
 
-// One run of EDITH's work. While it runs, reasoning, tool steps and text show
-// in order as they happen. Once it finishes, everything before the answer
-// folds into a single summary line that can be expanded again.
+// One reply of EDITH. While it runs, a compact work block shows reasoning,
+// tool steps and a live status line as they happen, with the answer so far
+// below it. Once it finishes, the work folds into one summary line and the
+// answer stands on its own.
 
 // Re-renders every second while `active`, for elapsed-time labels.
 function useNow(active) {
@@ -20,57 +24,107 @@ function useNow(active) {
   return now;
 }
 
-const Spinner = () => <span className="spinner" aria-hidden="true" />;
-const Disclosure = ({ open }) => <span className={`work-icon disclosure${open ? ' open' : ''}`} aria-hidden="true"><Icon name="chevron" size={14} /></span>;
+export const Spinner = () => <span className="spinner" aria-hidden="true" />;
+const Disclosure = ({ open }) => <span className={`disclosure${open ? ' open' : ''}`} aria-hidden="true"><Icon name="chevron" size={14} /></span>;
 
-// Reasoning is an indicator by default; its text shows when opened (or when
-// "Show reasoning" / /thinking is on).
-function ThinkingRow({ entry, duration, active, showReasoning }) {
-  const [open, setOpen] = useState(showReasoning);
-  useEffect(() => { setOpen(showReasoning); }, [showReasoning]);
-  const label = active ? `Thinking · ${formatElapsed(duration)}` : `Thought for ${formatElapsed(duration)}`;
-  return <div className="work-row thinking-row">
-    <button type="button" className="work-row-head" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
-      {active ? <Spinner /> : <Disclosure open={open} />}
-      <span>{label}</span>
-    </button>
-    {open && entry.text && <div className="work-detail reasoning-text">{entry.text}</div>}
+const STEP_ICONS = { done: '✓', failed: '✗', stopped: '■' };
+const STEP_STATES = { running: 'Running', done: 'Done', failed: 'Failed', stopped: 'Stopped' };
+
+function CopyButton({ text, label = 'Copy' }) {
+  const [state, setState] = useState(label);
+  const copy = () => copyText(text).then(() => setState('Copied'), () => setState('Copy failed'))
+    .finally(() => setTimeout(() => setState(label), 1500));
+  return <button type="button" className="text-button small-button" onClick={copy}>{state}</button>;
+}
+
+// A step's output, collapsed to its first lines when long.
+function StepOutput({ text }) {
+  const [all, setAll] = useState(false);
+  const preview = outputPreview(text);
+  return <div className="step-output">
+    <div className="step-output-head">
+      <span>Output{preview.truncated ? ` · ${preview.total} lines` : ''}</span>
+      <CopyButton text={text} label="Copy output" />
+    </div>
+    <pre>{all ? text : preview.text}</pre>
+    {preview.truncated && <button type="button" className="text-button small-button" onClick={() => setAll(value => !value)}>
+      {all ? 'Show less' : `Show all ${preview.total} lines`}
+    </button>}
   </div>;
 }
 
-function StepRow({ entry }) {
+export const StepRow = memo(function StepRow({ entry }) {
   const [open, setOpen] = useState(false);
+  const { action, target } = stepParts(entry.label);
   const running = entry.status === 'running';
-  const failed = entry.status === 'failed';
-  const stopped = entry.status === 'stopped';
-  const expandable = !running && Boolean(entry.detail);
-  return <div className={`work-row step-row${failed ? ' step-failed' : ''}${stopped ? ' step-stopped' : ''}`}>
-    <button type="button" className="work-row-head" aria-expanded={expandable ? open : undefined}
-      disabled={!expandable} onClick={() => setOpen((value) => !value)}>
-      {running ? <Spinner /> : <span className="work-icon step-status" aria-label={failed ? 'Failed' : stopped ? 'Stopped' : 'Done'}>{failed ? '✗' : stopped ? '■' : '✓'}</span>}
-      <span className="step-label">{entry.label}</span>
-      {entry.summary && <span className="step-summary">{entry.summary}</span>}
-      {!running && Number.isFinite(entry.duration_ms) && <span className="step-duration">{formatStepDuration(entry.duration_ms)}</span>}
+  const expandable = !running;
+  const detailId = `${entry.id}-detail`;
+  return <li className={`step step-${entry.status}`}>
+    <button type="button" className="step-head" aria-expanded={expandable ? open : undefined} aria-controls={expandable ? detailId : undefined}
+      disabled={!expandable} onClick={() => setOpen(value => !value)}>
+      <span className="step-icon" role="img" aria-label={STEP_STATES[entry.status] ?? entry.status}>
+        {running ? <Spinner /> : STEP_ICONS[entry.status] ?? '•'}
+      </span>
+      <span className="step-action">{action}</span>
+      {target && <span className="step-target">{target}</span>}
+      {entry.summary && !running && <span className="step-summary">{entry.summary}</span>}
+      <span className="step-duration">{running ? '' : Number.isFinite(entry.duration_ms) ? formatStepDuration(entry.duration_ms) : ''}</span>
     </button>
-    {open && expandable && <pre className="work-detail">{entry.detail}</pre>}
-  </div>;
+    {open && expandable && <div className="step-detail" id={detailId}>
+      <dl className="step-facts">
+        <dt>Action</dt><dd>{action}</dd>
+        {target && <><dt>Target</dt><dd>{target}</dd></>}
+        <dt>Result</dt><dd>{STEP_STATES[entry.status]}{entry.summary ? ` · ${entry.summary}` : ''}</dd>
+      </dl>
+      {entry.detail ? <StepOutput text={entry.detail} /> : null}
+    </div>}
+  </li>;
+});
+
+// Reasoning is an indicator; its text shows only with "Show reasoning" on.
+function ThinkingRow({ entry, duration, active, showReasoning }) {
+  const [open, setOpen] = useState(false);
+  const label = active ? `Thinking · ${formatElapsed(duration)}` : `Thought for ${formatElapsed(duration)}`;
+  if (!showReasoning || !entry.text.trim()) {
+    return <li className="work-line thinking">{active ? <Spinner /> : <span className="step-icon" aria-hidden="true">·</span>}<span>{label}</span></li>;
+  }
+  return <li className="work-line thinking">
+    <button type="button" className="step-head" aria-expanded={open} onClick={() => setOpen(value => !value)}>
+      {active ? <Spinner /> : <Disclosure open={open} />}<span>{label}</span>
+    </button>
+    {(open || active) && <div className="reasoning-text">{entry.text}</div>}
+  </li>;
 }
 
-function LiveRow({ label, since, now }) {
-  return <div className="work-row live-row" role="status">
-    <Spinner />
-    <span>{label} · {formatElapsed(now - since)}</span>
-  </div>;
-}
-
-function TurnItem({ entries, index, endAt, active, showReasoning }) {
+function WorkItem({ entries, index, endAt, active, showReasoning }) {
   const entry = entries[index];
   if (entry.role === 'THINKING') {
-    return <ThinkingRow entry={entry} duration={thinkingDuration(entries, index, endAt)}
-      active={active && index === entries.length - 1} showReasoning={showReasoning} />;
+    return <ThinkingRow entry={entry} duration={thinkingDuration(entries, index, endAt)} active={active && index === entries.length - 1}
+      showReasoning={showReasoning} />;
   }
   if (entry.role === 'STEP') return <StepRow entry={entry} />;
-  return <Markdown text={entry.text} />;
+  return <li className="work-line interim"><Markdown text={entry.text} /></li>;
+}
+
+function WorkList({ entries, count, endAt, active, showReasoning }) {
+  return <ol className="work-list">
+    {entries.slice(0, count).map((entry, index) => <WorkItem key={entry.id} entries={entries} index={index} endAt={endAt}
+      active={active} showReasoning={showReasoning} />)}
+  </ol>;
+}
+
+function LiveStatus({ label, since, now }) {
+  return <div className="live-status"><Spinner /><span>{label}</span><span className="live-time">{formatElapsed(now - since)}</span></div>;
+}
+
+function Answer({ entries }) {
+  if (!entries.length) return null;
+  return <div className="answer">{entries.map(entry => <Markdown key={entry.id} text={entry.text} />)}</div>;
+}
+
+function OutcomeBadge({ outcome }) {
+  const view = outcomeView(outcome);
+  return view ? <span className={`outcome outcome-${view.tone}`}>{view.label}</span> : null;
 }
 
 // Memoized: only the active turn receives the changing phase, so a finished
@@ -80,33 +134,33 @@ export const Turn = memo(function Turn({ entries, turn, phase, phaseSince, showR
   const now = useNow(active);
   const [open, setOpen] = useState(false);
   const endAt = turn.finishedAt ?? now;
-  const item = (offset) => (entry, index) => <TurnItem key={entry.id} entries={entries} index={offset + index}
-    endAt={endAt} active={active} showReasoning={showReasoning} />;
+  const { work, answer } = splitTurn(entries);
 
   if (active) {
-    const status = liveStatus(entries, phase);
-    return <article className="message turn">
+    const status = liveLabel(entries, phase);
+    return <article className="turn turn-active" aria-label={`${BRAND} reply, in progress`} aria-busy="true">
       <Author label={BRAND} />
-      <div className="turn-body">
-        {entries.map(item(0))}
-        {status && <LiveRow label={status} since={Math.max(phaseSince, turn.startedAt)} now={now} />}
+      <div className="work work-live">
+        {work.length > 0 && <WorkList entries={entries} count={work.length} endAt={endAt} active showReasoning={showReasoning} />}
+        {status && status !== 'Ready' && <LiveStatus label={status} since={Math.max(phaseSince, turn.startedAt)} now={now} />}
       </div>
+      <Answer entries={answer} />
     </article>;
   }
 
-  if (!entries.length) return null;
-  const { work, answer } = splitTurn(entries);
-  return <article className="message turn">
-    <Author label={BRAND} />
-    <div className="turn-body">
-      {work.length > 0 && <div className="work">
-        <button type="button" className="work-row-head work-summary" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
-          <Disclosure open={open} />
-          <span>{workSummary(entries, turn, now)}</span>
-        </button>
-        {open && <div className="work-items">{work.map(item(0))}</div>}
-      </div>}
-      {answer.map(item(work.length))}
-    </div>
+  if (!entries.length) {
+    if (!outcomeView(turn.outcome)) return null;
+    return <article className="turn"><Author label={BRAND}><OutcomeBadge outcome={turn.outcome} /></Author></article>;
+  }
+  const summary = foldSummary(entries, turn);
+  return <article className={`turn turn-${outcomeView(turn.outcome)?.tone ?? 'done'}`} aria-label={`${BRAND} reply`}>
+    <Author label={BRAND}><OutcomeBadge outcome={turn.outcome} /></Author>
+    {work.length > 0 && <div className={`work work-folded${summary.attention ? ' work-attention' : ''}`}>
+      <button type="button" className="work-summary" aria-expanded={open} onClick={() => setOpen(value => !value)}>
+        <Disclosure open={open} /><span>{summary.text}</span>
+      </button>
+      {open && <WorkList entries={entries} count={work.length} endAt={endAt} active={false} showReasoning={showReasoning} />}
+    </div>}
+    <Answer entries={answer} />
   </article>;
 });

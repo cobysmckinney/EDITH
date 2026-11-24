@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { groupByTurn, splitTurn, workSummary, liveStatus, thinkingDuration, formatElapsed, formatStepDuration } from "../src/desktop/renderer/turns.js";
+import { groupByTurn, splitTurn, thinkingDuration, formatElapsed, formatStepDuration } from "../src/desktop/renderer/turns.js";
+import { foldSummary, liveLabel, outcomeView } from "../src/desktop/renderer/chat-store.js";
 
 import { validateTaskCorrection } from '../src/desktop/task-update.js';
 
@@ -32,14 +33,15 @@ test("the answer is what follows the last reasoning block or step; interim text 
   assert.deepEqual(splitTurn([text(0)]), { work: [], answer: [text(0)] });
 });
 
-test("the folded summary counts steps and failures, or reports only thinking time", () => {
+test("the folded summary counts steps, failures and stops, or reports only thinking time", () => {
   const turn = { startedAt: 0, finishedAt: 9_200 };
-  assert.equal(workSummary([think(0), step(1_000), step(2_000, "failed"), text(8_000)], turn, 0), "Worked for 9s · 2 steps · 1 failed");
-  assert.equal(workSummary([step(0)], turn, 0), "Worked for 9s · 1 step");
-  assert.equal(workSummary([step(0)], { ...turn, outcome: "Stopped" }, 0), "Stopped after 9s · 1 step");
-  assert.equal(workSummary([step(0)], { ...turn, outcome: "Partial" }, 0), "Partial · 9s · 1 step");
-  assert.equal(workSummary([step(0)], { ...turn, outcome: "Verified" }, 0), "Verified · 9s · 1 step");
-  assert.equal(workSummary([think(1_000), text(7_000)], turn, 0), "Thought for 6s");
+  assert.equal(foldSummary([think(0), step(1_000), step(2_000, "failed"), text(8_000)], turn).text, "2 steps · 9s · 1 failed");
+  assert.equal(foldSummary([step(0)], turn).text, "1 step · 9s");
+  assert.equal(foldSummary([step(0, "stopped")], { ...turn, outcome: "Stopped" }).text, "1 step · 9s · 1 stopped");
+  assert.equal(foldSummary([think(1_000), text(7_000)], turn).text, "Thought · 9s");
+  // The outcome is a badge beside the reply, not part of the line.
+  assert.deepEqual(outcomeView("Partial"), { label: "Partial", tone: "warning" });
+  assert.deepEqual(outcomeView("Verified"), { label: "Verified", tone: "done" });
 });
 
 test("durations and labels read naturally", () => {
@@ -51,16 +53,16 @@ test("durations and labels read naturally", () => {
   assert.equal(formatStepDuration(1_250), "1.3s");
 });
 
-test("the live status row appears only when nothing else shows progress", () => {
-  assert.equal(liveStatus([], "Thinking"), "Thinking");
-  assert.equal(liveStatus([text(0)], "Waiting for response"), "Waiting for response");
-  assert.equal(liveStatus([text(0)], "Streaming"), null);
-  assert.equal(liveStatus([think(0)], "Thinking"), null, "the reasoning row has its own indicator");
-  assert.equal(liveStatus([step(0, "running")], "Tool: read_file"), null, "a running step has its own indicator");
-  assert.equal(liveStatus([step(0)], "Ready"), null);
+test("the live status line names what is happening while a reply runs", () => {
+  assert.equal(liveLabel([], "Thinking"), "Thinking");
+  assert.equal(liveLabel([text(0)], "Waiting for response"), "Waiting for response");
+  assert.equal(liveLabel([text(0)], "Streaming"), "Writing");
+  assert.equal(liveLabel([think(0)], "Streaming"), "Thinking");
+  assert.equal(liveLabel([step(0, "running")], "Reading · a.md"), "Reading · a.md");
+  assert.equal(liveLabel([step(0)], "Ready"), null);
 });
 
 test("the folded work line includes the turn's token usage when reported", () => {
   const step = { role: "STEP", status: "done", at: 0 };
-  assert.equal(workSummary([step], { startedAt: 0, finishedAt: 9_000, usage: "12k tokens · $0.03" }, 0), "Worked for 9s · 1 step · 12k tokens · $0.03");
+  assert.equal(foldSummary([step], { startedAt: 0, finishedAt: 9_000, usage: "12k tokens · $0.03" }).text, "1 step · 9s · 12k tokens · $0.03");
 });

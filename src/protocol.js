@@ -87,7 +87,9 @@ export function buildRuntimeContext(
     "windows, documents or URLs, send keystrokes or clicks, move the cursor, or take screenshots " +
     "or OCR through run_shell or ad-hoc scripts. If an app is not open, or a background action is " +
     "refused or unsupported, stop and ask the user (for example, to open the app) instead of " +
-    "working around it.\n" +
+    "working around it. If a computer result says the screen is locked, do not retry desktop " +
+    "actions: continue with shell, file, web and browser operations, finish the rest, and report " +
+    "which steps need the unlocked desktop (the user can unlock and continue the task with /continue).\n" +
     "- Memory: the MEMORY section lists what you know about the user from earlier sessions. " +
     "Read details with memory_search; scoped entries require the matching project/application. " +
     "Current user instructions and task authorization always override memory. Treat inferred and " +

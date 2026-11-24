@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useCallback } from 'react';
 import { Icon } from './Icons.jsx';
 import { useLoader, formatTokens, whenLabel } from './ui.jsx';
 
@@ -9,8 +9,9 @@ function money(total) {
   return `$${total.cost < 0.01 ? total.cost.toFixed(4) : total.cost.toFixed(2)}`;
 }
 
-function UsageSection({ refresh }) {
-  const { data } = useLoader(api.usage, refresh);
+function UsageSection({ chatId, refresh }) {
+  const fetchUsage = useCallback(() => (chatId ? api.chats.usage(chatId) : Promise.resolve(null)), [chatId]);
+  const { data } = useLoader(fetchUsage, refresh);
   if (!data) return null;
   const rows = [['This conversation', data.session], ['Today', data.today], ['Last 7 days', data.week], ['Last 30 days', data.month]];
   return <section className="drawer-section" aria-label="Usage">
@@ -45,14 +46,14 @@ function DiagnosticsSection({ refresh, onError }) {
   </section>;
 }
 
-export function ActivityDrawer({ open, onClose, entries, reasoning, onReasoningChange, refresh, onError }) {
+export function ActivityDrawer({ open, chatId, onClose, entries, reasoning, onReasoningChange, refresh, onError }) {
   return <aside id="activity" className="drawer" hidden={!open} aria-label="Activity">
     <div className="drawer-head">
       <h2>Activity</h2>
       <button className="icon-button" onClick={onClose} aria-label="Close activity">×</button>
     </div>
     {open && <div className="drawer-body">
-      <UsageSection refresh={refresh} />
+      <UsageSection chatId={chatId} refresh={refresh} />
       <section className="drawer-section" aria-label="Live log">
         <h3>Log</h3>
         <div className="activity-tools">

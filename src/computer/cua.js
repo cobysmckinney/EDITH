@@ -7,6 +7,7 @@ import { uniqueWindowControl, prepareWindowFill } from "./control-lookup.js";
 import { pageWindowTable } from "./table-read.js";
 import { inspectImage, MAX_IMAGE_BYTES } from "../image-format.js";
 import { recordDiagnostic } from "../diagnostics.js";
+import { isScreenLocked } from "../screen-lock.js";
 
 const MAX_RESULT_CHARS = 40_000;
 let driverPromise;
@@ -266,9 +267,38 @@ function cuaSuccessResult(operation, args, response, bounded, image) {
   return result;
 }
 
+// While the session is locked Windows shows the secure desktop: window
+// screenshots come back blank and synthesized input does not reach apps.
+// These operations observe or act on native windows or the screen, so they are
+// refused before dispatch. Browser operations go through the browser's
+// DevTools connection and stay allowed; list_windows, list_apps, status,
+// clipboard and wait do not depend on what is on screen.
+export const SCREEN_OPERATIONS = Object.freeze(new Set(["get_window_state", "get_desktop_state", "zoom", "verify_state",
+  "find_window_control", "prepare_window_fill", "read_window_table", "click", "drag", "type_text", "set_value",
+  "press_key", "hotkey", "scroll", "bring_to_front", "launch_app"]));
+const BROWSER_OPERATIONS = new Set(["browser_prepare", "get_browser_state", "browser_navigate", "browser_click", "browser_type"]);
+const LOCKED_IMAGE_NOTE = "The user's screen is locked: this screenshot may be blank or stale. Rely on the page refs and text.";
+let lockedRefusals = 0;
+
+// Refusals are counted per lock so a model that keeps trying hears it plainly.
+function screenLockedResult(operation) {
+  lockedRefusals += 1;
+  recordDiagnostic("cua_screen_locked", { tool: "computer", action: operation, count: lockedRefusals });
+  const repeat = lockedRefusals > 1
+    ? ` ${lockedRefusals} desktop actions have been refused while locked; stop trying desktop actions in this request.` : "";
+  return { error: "The user's screen is locked, so desktop windows cannot be seen or controlled. Nothing was done. " +
+    "Do not retry desktop actions while locked. Continue with shell, file, web and browser operations, finish everything " +
+    "else, and tell the user which steps need the unlocked desktop (they can unlock and send /continue)." + repeat,
+  source: "cua", operation, not_executed: true, screen_locked: true, diagnostic: "screen_locked" };
+}
+
 async function execute(operation, args, signal) {
   if (signal?.aborted) return { error: "Cua operation cancelled before dispatch.", not_executed: true };
   if (closing || quarantined) return { error: "Cua is unavailable after shutdown or an interrupted native action. Restart EDITH before another computer action.", not_executed: true };
+  if (SCREEN_OPERATIONS.has(operation)) {
+    if (await isScreenLocked()) return screenLockedResult(operation);
+    lockedRefusals = 0;
+  }
   if (operation === "wait") {
     return new Promise(resolve => {
       const onAbort = () => { clearTimeout(timer); resolve({ error: "Wait cancelled.", not_executed: true }); };
@@ -356,6 +386,7 @@ async function execute(operation, args, signal) {
       result.diagnostic = "incomplete_observation";
     }
     observeCapability(operation, args, result);
+    if (result.image && BROWSER_OPERATIONS.has(operation) && await isScreenLocked()) result.screen_locked_note = LOCKED_IMAGE_NOTE;
     return result;
   } catch (error) {
     // Only an interrupted state change is uncertain; an interrupted read is

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, dialog, Menu, shell } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, Menu, shell, powerMonitor, powerSaveBlocker } from 'electron';
 import { fileURLToPath } from 'node:url';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -18,6 +18,7 @@ import { validateTaskCorrection } from './task-update.js';
 import { setCuaExcludedPids, resetCuaSession, shutdownCua } from '../computer/cua.js';
 import { providersView, saveProvider, deleteProvider, activateProvider, findProvider } from '../providers.js';
 import { createChatManager, createChatListStore } from './chats.js';
+import { installPowerAwareness } from '../desktop-power.js';
 
 const page = new URL('./dist/index.html', import.meta.url).href;
 let window, chats, closing = false;
@@ -328,6 +329,16 @@ function installDataHandlers() {
   };
   handle('open-debug-folder', () => openFolder('debug'));
   handle('open-folder', openFolder);
+  // Links in replies open in the system browser; only web and mail links.
+  handle('open-external', async url => {
+    let parsed;
+    try { parsed = new URL(url); } catch { throw new Error('Invalid link.'); }
+    if (typeof url !== 'string' || url.length > 2048 || !['http:', 'https:', 'mailto:'].includes(parsed.protocol) || parsed.username || parsed.password) {
+      throw new Error('Only web and mail links can be opened.');
+    }
+    await shell.openExternal(parsed.href);
+    return true;
+  });
   handle('overview', () => data.overviewView());
   handle('memories', () => data.memoriesView());
   handle('memory-save', fields => data.saveMemoryFromDesktop(fields));
@@ -377,6 +388,13 @@ app.whenReady().then(async () => {
     if (type === 'finished') sendSessions();
   } });
   app.on('before-quit', () => scheduler.stop());
+  // Keep the PC from idle-sleeping while work runs; desktop actions pause while the screen is locked.
+  const power = installPowerAwareness({ powerMonitor, powerSaveBlocker,
+    isBusy: () => chats.anyWorking() || scheduler.running,
+    onLockChange: (locked) => globalActivity(locked
+      ? 'Screen locked: EDITH keeps working on non-screen steps; desktop actions wait until you unlock.'
+      : 'Screen unlocked.') });
+  app.on('before-quit', () => power.dispose());
   installChatHandlers();
   installAttachmentHandlers();
   installSessionHandlers();

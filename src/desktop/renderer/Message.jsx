@@ -1,33 +1,31 @@
-import React, { memo, useLayoutEffect, useRef } from 'react';
-import { createMarkdownView } from '../markdown.js';
+import React, { memo } from 'react';
+import { Markdown } from './Markdown.jsx';
 import { BRAND, BRAND_INITIAL } from './brand.js';
 
-// One streaming view per message: finished blocks render once, and each
-// update only rebuilds the unfinished tail.
-export function Markdown({ text }) {
-  const target = useRef(null);
-  const view = useRef(null);
-  useLayoutEffect(() => {
-    if (!target.current) return;
-    view.current ??= createMarkdownView(target.current);
-    view.current.update(text);
-  }, [text]);
-  return <div className="message-content" ref={target} />;
-}
+export { Markdown };
 
-export function Author({ label, error = false }) {
+export function Author({ label, error = false, children }) {
   return <div className="message-author">
-    <span className="avatar">{error ? '!' : BRAND_INITIAL}</span>
-    <span>{label}</span>
+    <span className={`avatar${error ? ' avatar-error' : ''}`} aria-hidden="true">{error ? '!' : BRAND_INITIAL}</span>
+    <span className="author-name">{label}</span>
+    {children}
   </div>;
 }
 
+const ROLE_LABELS = { EDITH: BRAND, ERROR: 'Problem', SYSTEM: 'Notice', SETUP: 'Setup', STATUS: 'Status', CANCELLED: 'Stopped' };
+
+// A message outside a reply: the user's own, an error, or a notice.
 // Memoized so a streamed token re-renders only the message it belongs to.
 export const Message = memo(function Message({ entry }) {
   const user = /YOU|HISTORY/.test(entry.role);
   const error = /ERROR/.test(entry.role);
-  return <article className={`message ${user ? 'message-user' : ''} ${error ? 'message-error' : ''}`}>
-    {!user && <Author error={error} label={entry.role === 'EDITH' ? BRAND : entry.role} />}
+  if (user) {
+    return <article className="message message-user" aria-label="You">
+      <Markdown text={entry.text} />
+    </article>;
+  }
+  return <article className={`message message-notice${error ? ' message-error' : ''}`} role={error ? 'alert' : undefined}>
+    <Author error={error} label={ROLE_LABELS[entry.role] ?? entry.role} />
     <Markdown text={entry.text} />
   </article>;
 });

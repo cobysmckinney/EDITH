@@ -86,6 +86,7 @@ permission prompts, native dialogs and file pickers.
 - refused, or a stale token or handle: observe again or call list_windows
   again, then retry once with fresh values.
 - not_executed: nothing happened; fix the arguments.
+- screen_locked: the user's screen is locked; nothing happened. See below.
 - outcome_unknown: the action may have happened. Inspect the target before
   any retry, especially for sends, submits and payments.
 - verified: true only when Cua read the state back.
@@ -95,6 +96,17 @@ Foreground delivery, bring_to_front and launch_app take focus from the user.
 They are refused unless the user set EDITH_CUA_FOREGROUND=1 before startup;
 even then use them only when the user asked for it. If refused, say so, ask
 the user to open or focus the app themselves, and do not imply the action ran.
+
+## When the screen is locked
+
+While the user's screen is locked, desktop windows cannot be observed or
+controlled: window operations return screen_locked with not_executed, and
+browser screenshots may be blank. Do not retry desktop actions or wait for an
+unlock. Continue with run_shell, file tools, web_search, web_fetch and the
+browser operations (get_browser_state, browser_navigate, browser_click,
+browser_type), which keep working. Finish everything else, then tell the user
+exactly which steps still need the unlocked desktop; they can unlock and send
+/continue to resume the task.
 
 ## Care with consequential actions
 

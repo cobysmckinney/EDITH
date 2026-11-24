@@ -30,9 +30,15 @@ class FakeNode {
 }
 class FakeFragment extends FakeNode {}
 class FakeElement extends FakeNode {
-  constructor(tag) { super(); this.tagName = tag.toUpperCase(); }
+  constructor(tag) { super(); this.tagName = tag.toUpperCase(); this.attributes = []; }
   set textContent(text) { this.replaceChildren(new FakeText(text)); }
-  get html() { return `<${this.tagName.toLowerCase()}>${super.html}</${this.tagName.toLowerCase()}>`; }
+  setAttribute(name, value) { this.attributes.push([name, String(value)]); }
+  getAttribute(name) { return this.attributes.findLast(([key]) => key === name)?.[1] ?? null; }
+  get html() {
+    const tag = this.tagName.toLowerCase();
+    const attributes = this.attributes.map(([name, value]) => ` ${name}="${value}"`).join("");
+    return `<${tag}${attributes}>${super.html}</${tag}>`;
+  }
 }
 class FakeText extends FakeNode {
   constructor(text) { super(); this.text = String(text); }
@@ -44,7 +50,7 @@ globalThis.document = {
   createTextNode: (text) => new FakeText(text),
 };
 
-const { renderMarkdown, createMarkdownView, lastStableBoundary } = await import("../src/desktop/markdown.js");
+const { renderMarkdown, createMarkdownView, lastStableBoundary, safeLinkUrl } = await import("../src/desktop/markdown.js");
 
 function fullRender(text) {
   const target = new FakeElement("div");
@@ -56,6 +62,7 @@ const BLOCKS = [
   "Plain paragraph with **bold**, *em* and `code`.", "Second line of the same paragraph.",
   "# Heading", "### Deep *heading*", "- first item", "- second item", "1. numbered", "2. numbered again",
   "* star item", "```js", "const x = 1;", "", "```", "  ```", "", "", "> quote-like line", "tail without newline",
+  "| Name | Count |", "| --- | ---: |", "| a | 1 |", "See [docs](https://example.com/a) or https://example.org/x.", "[bad](javascript:alert(1))",
 ];
 
 function randomText(seed) {
@@ -113,4 +120,23 @@ test("streaming a long code block appends to the open fence instead of re-render
     // Linear: a few nodes per update, not one per code line per update.
     assert.ok(created < 10 * Math.ceil(text.length / 9), `${created} text nodes created`);
   } finally { document.createTextNode = original; }
+});
+
+test("links: only http(s) and mailto become links; other targets stay text", () => {
+  assert.equal(fullRender("See [docs](https://example.com/a) and https://example.org/b."),
+    '<div><p>See <a href="https://example.com/a" rel="noopener noreferrer">docs</a> and <a href="https://example.org/b" rel="noopener noreferrer">https://example.org/b</a>.</p></div>');
+  assert.equal(fullRender("[x](javascript:alert(1)) [y](file:///etc/passwd) [m](mailto:me@example.com)"),
+    '<div><p>x y <a href="mailto:me@example.com" rel="noopener noreferrer">m</a></p></div>');
+  assert.equal(fullRender("[wiki](https://en.example.org/wiki/Foo_(bar))"),
+    '<div><p><a href="https://en.example.org/wiki/Foo_(bar)" rel="noopener noreferrer">wiki</a></p></div>');
+  assert.equal(safeLinkUrl("https://ok.example/path?q=1"), "https://ok.example/path?q=1");
+  for (const bad of ["javascript:alert(1)", "data:text/html,x", "https://a b", 'https://x"onclick=1', "//evil.example"]) assert.equal(safeLinkUrl(bad), null, bad);
+});
+
+test("pipe tables render with a header, body rows and alignment; text inside stays text", () => {
+  const table = ["| A | B |", "| :--- | ---: |", "| **x** | <b>2</b> |", String.raw`| y \| z | 3 |`].join("\n");
+  assert.equal(fullRender(table),
+    '<div><div><table><thead><tr><th align="left">A</th><th align="right">B</th></tr></thead>' +
+    '<tbody><tr><td align="left"><strong>x</strong></td><td align="right">&lt;b>2&lt;/b></td></tr><tr><td align="left">y | z</td><td align="right">3</td></tr></tbody></table></div></div>');
+  assert.equal(fullRender("| not a table |\nplain"), "<div><p>| not a table |\nplain</p></div>");
 });

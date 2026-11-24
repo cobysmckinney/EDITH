@@ -1,0 +1,394 @@
+// The renderer's chat store: pure functions that turn protocol events (see
+// src/desktop/PROTOCOL.md) into per-chat view state. No DOM, no React, so it
+// is unit-tested in Node. Every function returns a new object for whatever
+// changed and keeps the old object for whatever did not, so memoized views
+// (a finished turn, the sidebar) skip re-rendering while one turn streams.
+import { TURN_ROLES, groupByTurn, settleRunningSteps, appendCapped, splitTurn, formatElapsed } from './turns.js';
+
+export const ACTIVITY_LIMIT = 200;
+// Live events that arrive for a chat before its snapshot do: kept, bounded.
+export const QUEUE_LIMIT = 20_000;
+const MAX_TITLE = 80;
+
+// ---------------------------------------------------------------- chats --
+
+export function createChat(id) {
+  return {
+    id, seq: 0, hydrated: false, queue: [],
+    entries: [], groups: [], turns: {}, currentTurn: null,
+    phase: 'Starting', phaseSince: 0, busy: false,
+    prompt: null, plan: [], sessionUsage: '', commands: [], meta: null, model: '',
+    activity: [], reasoning: false,
+    // One-off hints for the view: { nonce, ... } changes when they repeat.
+    restoreInput: null, focusRequest: 0, followRequest: 0,
+  };
+}
+
+export function createStore() {
+  return {
+    chats: {},            // chatId -> chat state
+    list: [],             // ChatSummary[] from chats:status, in order
+    selectedChatId: null, // the chat this window shows
+    serverActiveId: null, // the main process's activeChatId, last seen
+    maxWorking: 0, working: 0, awaitingApproval: 0,
+    sessions: [], setupRequired: false, scheduleVersion: 0, runsFinished: 0,
+    globalActivity: [], drawerOpen: false, activitySerial: 0,
+  };
+}
+
+const withGroups = (chat, entries) => ({ ...chat, entries, groups: groupByTurn(entries, chat.groups) });
+
+// Index of the entry with this id, searching from the end (streams append to
+// the latest entries).
+function entryIndex(entries, id) {
+  for (let index = entries.length - 1; index >= 0; index--) if (entries[index].id === id) return index;
+  return -1;
+}
+
+function replaceEntry(chat, index, entry) {
+  const entries = chat.entries.slice();
+  entries[index] = entry;
+  return withGroups(chat, entries);
+}
+
+function addActivity(chat, entry) {
+  return { ...chat, activity: appendCapped(chat.activity, entry, ACTIVITY_LIMIT) };
+}
+
+function appendText(chat, id, text) {
+  let next = chat;
+  const index = entryIndex(chat.entries, id);
+  if (index !== -1) next = replaceEntry(chat, index, { ...chat.entries[index], text: chat.entries[index].text + text });
+  const activityIndex = entryIndex(chat.activity, id);
+  if (activityIndex !== -1) {
+    const activity = next.activity.slice();
+    activity[activityIndex] = { ...activity[activityIndex], text: activity[activityIndex].text + text };
+    next = { ...next, activity };
+  }
+  return next;
+}
+
+function addMessage(chat, event, now) {
+  const source = event.entry && typeof event.entry === 'object' ? event.entry : {};
+  const entry = { id: source.id, role: String(source.role ?? 'SYSTEM'), text: String(source.text ?? ''), at: now };
+  if (chat.currentTurn && TURN_ROLES.has(entry.role)) return withGroups(chat, [...chat.entries, { ...entry, turnId: chat.currentTurn }]);
+  if (/THINKING|TOOL/.test(entry.role)) return addActivity(chat, entry);
+  return withGroups(chat, [...chat.entries, entry]);
+}
+
+function startStep(chat, event, now) {
+  const step = { id: `step-${event.id}`, role: 'STEP', label: String(event.label ?? 'Tool'), status: 'running', at: now, turnId: chat.currentTurn };
+  return withGroups(chat, [...chat.entries, step]);
+}
+
+function finishStep(chat, event, now) {
+  const id = `step-${event.id}`;
+  const done = { status: event.ok ? 'done' : 'failed', summary: String(event.summary ?? ''), detail: String(event.detail ?? ''),
+    duration_ms: Number.isFinite(event.duration_ms) ? event.duration_ms : undefined };
+  const index = entryIndex(chat.entries, id);
+  if (index !== -1) return replaceEntry(chat, index, { ...chat.entries[index], ...done });
+  return withGroups(chat, [...chat.entries, { id, role: 'STEP', label: String(event.label ?? 'Tool'), at: now, turnId: chat.currentTurn, ...done }]);
+}
+
+function startTurn(chat, event, now, replay) {
+  const id = `turn-${event.seq ?? chat.seq}`;
+  return { ...chat, currentTurn: id, turns: { ...chat.turns, [id]: { id, startedAt: now, replayed: Boolean(replay) } } };
+}
+
+function finishTurn(chat, event, now) {
+  const id = chat.currentTurn;
+  let next = { ...chat, currentTurn: null, busy: false };
+  if (!id) return next;
+  next.turns = { ...chat.turns, [id]: { ...chat.turns[id], finishedAt: now, outcome: event.outcome ? String(event.outcome) : 'Finished' } };
+  // Steps whose result never arrived (a stop) must not keep spinning.
+  const settled = settleRunningSteps(chat.entries, id);
+  return settled === chat.entries ? next : withGroups(next, settled);
+}
+
+function setTurnUsage(chat, text) {
+  const id = chat.currentTurn;
+  if (!id || !text) return chat;
+  return { ...chat, turns: { ...chat.turns, [id]: { ...chat.turns[id], usage: String(text) } } };
+}
+
+// A conversation was replaced (/new, /resume): keep what describes the
+// agent (commands, model), drop what described the conversation.
+function resetChat(chat) {
+  return { ...createChat(chat.id), seq: chat.seq, hydrated: chat.hydrated, queue: chat.queue,
+    commands: chat.commands, meta: chat.meta, model: chat.model, phase: chat.phase, phaseSince: chat.phaseSince,
+    focusRequest: chat.focusRequest, followRequest: chat.followRequest + 1 };
+}
+
+// Applies one event of this chat (already known to be in order).
+// `now` is the arrival time; `replay` marks events rebuilt from a snapshot,
+// whose arrival time says nothing about when they happened.
+export function applyChatEvent(chat, event, now = Date.now(), replay = false) {
+  switch (event.type) {
+    case 'initialize': return { ...chat, commands: Array.isArray(event.commands) ? event.commands : [] };
+    case 'meta': return { ...chat, meta: event.meta ?? null, model: event.model || chat.model };
+    case 'state': {
+      const phase = String(event.phase ?? '');
+      return { ...chat, phase, busy: Boolean(event.busy), phaseSince: phase === chat.phase ? chat.phaseSince : now };
+    }
+    case 'run-start': return startTurn(chat, event, now, replay);
+    case 'finished': return finishTurn(chat, event, now);
+    case 'message': return addMessage(chat, event, now);
+    case 'append': return appendText(chat, event.id, String(event.text ?? ''));
+    case 'step-start': return startStep(chat, event, now);
+    case 'step-finish': return finishStep(chat, event, now);
+    case 'plan': return { ...chat, plan: Array.isArray(event.plan) ? event.plan : [] };
+    case 'usage': return { ...setTurnUsage(chat, event.text), sessionUsage: String(event.sessionText ?? '') };
+    case 'activity': return addActivity(chat, { id: `activity-${chat.id}-${event.seq ?? now}`, role: 'ACTIVITY', text: String(event.text ?? ''), at: now });
+    case 'clear-activity': return { ...chat, activity: [] };
+    case 'reasoning-visible': return { ...chat, reasoning: Boolean(event.visible) };
+    case 'prompt': return { ...chat, prompt: event };
+    case 'dismiss-prompt': return chat.prompt?.id === event.id ? { ...chat, prompt: null } : chat;
+    case 'reset': return resetChat(chat);
+    case 'restore-input': return { ...chat, restoreInput: { text: String(event.text ?? ''), nonce: event.seq ?? now } };
+    case 'focus': return { ...chat, focusRequest: chat.focusRequest + 1 };
+    case 'follow': return { ...chat, followRequest: chat.followRequest + 1 };
+    default: return chat;
+  }
+}
+
+// Applies a live event: in order, once. Events at or below the chat's seq
+// were already applied (or are part of its snapshot) and are dropped.
+export function receiveChatEvent(chat, event, now = Date.now()) {
+  if (!chat.hydrated) {
+    if (chat.queue.length >= QUEUE_LIMIT) return chat;
+    return { ...chat, queue: [...chat.queue, event] };
+  }
+  if (Number.isFinite(event.seq) && event.seq <= chat.seq) return chat;
+  const next = applyChatEvent(chat, event, now);
+  return { ...next, seq: Number.isFinite(event.seq) ? event.seq : chat.seq };
+}
+
+// Rebuilds a chat from its snapshot, then applies the live events that
+// arrived while the snapshot was on its way and are newer than it.
+export function hydrateChat(chat, snapshot, now = Date.now()) {
+  let next = { ...createChat(chat.id), reasoning: chat.reasoning };
+  if (snapshot?.truncated) {
+    next = withGroups(next, [{ id: 'truncated', role: 'SYSTEM', text: 'Earlier messages of this chat are not shown.', at: now }]);
+  }
+  for (const event of Array.isArray(snapshot?.events) ? snapshot.events : []) {
+    next = applyChatEvent(next, event, now, true);
+  }
+  const seq = Number.isFinite(snapshot?.seq) ? snapshot.seq : 0;
+  next = { ...next, seq, hydrated: true, queue: [] };
+  for (const event of chat.queue) next = receiveChatEvent(next, event, now);
+  return next;
+}
+
+// ---------------------------------------------------------------- store --
+
+function cleanSummary(item) {
+  return item && typeof item === 'object' && typeof item.id === 'string' ? item : null;
+}
+
+function applyStatus(store, view) {
+  const list = (Array.isArray(view.chats) ? view.chats : []).map(cleanSummary).filter(Boolean);
+  const ids = new Set(list.map((item) => item.id));
+  const chats = {};
+  for (const item of list) chats[item.id] = store.chats[item.id] ?? createChat(item.id);
+  const serverActiveId = typeof view.activeChatId === 'string' ? view.activeChatId : store.serverActiveId;
+  // The main process moved the active chat (a resume, a close): follow it.
+  // Otherwise keep the chat the window picked, while it is still open.
+  let selectedChatId = store.selectedChatId;
+  if (serverActiveId !== store.serverActiveId || !ids.has(selectedChatId)) selectedChatId = ids.has(serverActiveId) ? serverActiveId : list[0]?.id ?? null;
+  return { ...store, chats, list, serverActiveId, selectedChatId,
+    maxWorking: view.maxWorking ?? store.maxWorking, working: view.working ?? 0, awaitingApproval: view.awaitingApproval ?? 0 };
+}
+
+function addGlobalActivity(store, text, now) {
+  const serial = store.activitySerial + 1;
+  return { ...store, activitySerial: serial,
+    globalActivity: appendCapped(store.globalActivity, { id: `global-${serial}`, role: 'ACTIVITY', text: String(text ?? ''), at: now }, ACTIVITY_LIMIT) };
+}
+
+function updateChat(store, chatId, update) {
+  const chat = store.chats[chatId] ?? createChat(chatId);
+  const next = update(chat);
+  return next === chat ? store : { ...store, chats: { ...store.chats, [chatId]: next } };
+}
+
+// Routes one event from window.edith.chats.onEvent.
+export function receiveEvent(store, event, now = Date.now()) {
+  if (!event || typeof event !== 'object') return store;
+  if (typeof event.chatId === 'string') {
+    let next = updateChat(store, event.chatId, (chat) => receiveChatEvent(chat, event, now));
+    if (event.type === 'finished' && next !== store) next = { ...next, runsFinished: store.runsFinished + 1 };
+    // The drawer is shared: only the shown chat may open or close it.
+    if (event.type === 'activity-visible' && event.chatId === store.selectedChatId) {
+      next = { ...next, drawerOpen: event.visible ?? !store.drawerOpen };
+    }
+    return next;
+  }
+  switch (event.type) {
+    case 'chats:status': return applyStatus(store, event);
+    case 'sessions': return Array.isArray(event.sessions) ? { ...store, sessions: event.sessions } : store;
+    case 'setup-required': return { ...store, setupRequired: true };
+    case 'schedule-changed': return { ...store, scheduleVersion: store.scheduleVersion + 1 };
+    case 'activity': return addGlobalActivity(store, event.text, now);
+    default: return store;
+  }
+}
+
+export function receiveEvents(store, events, now = Date.now()) {
+  return events.reduce((current, event) => receiveEvent(current, event, now), store);
+}
+
+export function hydrate(store, chatId, snapshot, now = Date.now()) {
+  if (!store.chats[chatId]) return store;
+  return updateChat(store, chatId, (chat) => hydrateChat(chat, snapshot, now));
+}
+
+export function selectChat(store, chatId) {
+  if (!store.chats[chatId] || store.selectedChatId === chatId) return store;
+  return { ...store, selectedChatId: chatId };
+}
+
+// A message from the renderer itself (a refused request), shown in a chat.
+export function localError(store, chatId, text, now = Date.now()) {
+  if (!chatId || !store.chats[chatId]) return addGlobalActivity(store, text, now);
+  const serial = store.activitySerial + 1;
+  return updateChat({ ...store, activitySerial: serial }, chatId, (chat) =>
+    withGroups(chat, [...chat.entries, { id: `local-error-${serial}`, role: 'ERROR', text: String(text), at: now }]));
+}
+
+export function setReasoning(store, chatId, visible) {
+  return updateChat(store, chatId, (chat) => (chat.reasoning === visible ? chat : { ...chat, reasoning: visible }));
+}
+
+export function chatsNeedingSnapshot(store) {
+  return Object.values(store.chats).filter((chat) => !chat.hydrated).map((chat) => chat.id);
+}
+
+// ------------------------------------------------------------ view data --
+
+const STATUS_VIEW = {
+  working: { label: 'Working', tone: 'working' },
+  awaiting_approval: { label: 'Needs approval', tone: 'attention' },
+  done: { label: 'Done', tone: 'done' },
+  error: { label: 'Needs attention', tone: 'error' },
+  idle: { label: '', tone: 'idle' },
+};
+
+// What the sidebar shows for one chat: a label, a tone for its icon, and
+// whether it waits on the user.
+export function chatStatusView(summary) {
+  const status = STATUS_VIEW[summary?.status] ? summary.status : 'idle';
+  const view = { status, ...STATUS_VIEW[status] };
+  if (status === 'awaiting_approval' && summary.promptKind && summary.promptKind !== 'confirm') view.label = 'Needs your answer';
+  if (status === 'working' && summary.phase && !['Ready', 'Starting', 'Streaming'].includes(summary.phase)) view.detail = String(summary.phase).slice(0, 80);
+  return view;
+}
+
+export function chatTitle(summary) {
+  const title = typeof summary?.title === 'string' ? summary.title.trim() : '';
+  return (title || 'New chat').slice(0, MAX_TITLE);
+}
+
+// "now", "5m", "3h", "Yesterday", or a short date.
+export function relativeTime(time, now = Date.now()) {
+  if (!Number.isFinite(time)) return '';
+  const minutes = Math.floor((now - time) / 60_000);
+  if (minutes < 1) return 'now';
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h`;
+  const day = new Date(time), today = new Date(now);
+  const yesterday = new Date(today); yesterday.setDate(today.getDate() - 1);
+  if (day.toDateString() === yesterday.toDateString()) return 'Yesterday';
+  return day.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+// How long a finished turn took. A turn rebuilt from a snapshot has no real
+// timestamps, so its steps' own durations stand in.
+export function turnDuration(turn, entries) {
+  if (turn.replayed) {
+    const total = entries.reduce((sum, entry) => sum + (entry.role === 'STEP' && Number.isFinite(entry.duration_ms) ? entry.duration_ms : 0), 0);
+    return total > 0 ? total : null;
+  }
+  return Number.isFinite(turn.finishedAt) ? turn.finishedAt - turn.startedAt : null;
+}
+
+const OUTCOME_TONES = {
+  Finished: 'done', Verified: 'done', Partial: 'warning', 'Needs attention': 'error', 'Needs verification': 'warning',
+  Stopped: 'stopped', Failed: 'error', Interrupted: 'error',
+};
+
+export function outcomeView(outcome) {
+  if (!outcome || outcome === 'Finished') return null;
+  return { label: String(outcome), tone: OUTCOME_TONES[outcome] ?? 'warning' };
+}
+
+// The one line a finished turn folds into: "6 steps · 41s · 1 failed".
+export function foldSummary(entries, turn) {
+  const { work } = splitTurn(entries);
+  const steps = work.filter((entry) => entry.role === 'STEP');
+  const failed = steps.filter((step) => step.status === 'failed').length;
+  const stopped = steps.filter((step) => step.status === 'stopped').length;
+  const parts = [];
+  if (steps.length) parts.push(`${steps.length} ${steps.length === 1 ? 'step' : 'steps'}`);
+  else if (work.some((entry) => entry.role === 'THINKING')) parts.push('Thought');
+  else parts.push('Worked');
+  const duration = turnDuration(turn, entries);
+  if (duration !== null) parts.push(formatElapsed(duration));
+  if (failed) parts.push(`${failed} failed`);
+  if (stopped) parts.push(`${stopped} stopped`);
+  if (turn.usage) parts.push(turn.usage);
+  return { text: parts.join(' · '), steps: steps.length, failed, stopped, attention: failed > 0 || turn.outcome === 'Needs attention' };
+}
+
+// The live status line of a running turn: what EDITH is doing right now.
+export function liveLabel(entries, phase) {
+  const value = String(phase ?? '').trim();
+  if (value === 'Ready') return null;
+  if (value === 'Streaming') return entries.at(-1)?.role === 'THINKING' ? 'Thinking' : 'Writing';
+  const running = entries.filter((entry) => entry.role === 'STEP' && entry.status === 'running');
+  if (running.length > 1) return `Running ${running.length} steps`;
+  return value || 'Working';
+}
+
+// Splits a step label from describeTool ("Reading · notes.md") into what it
+// does and what it acts on.
+export function stepParts(label) {
+  const text = String(label ?? '');
+  const split = text.indexOf(' · ');
+  return split === -1 ? { action: text, target: '' } : { action: text.slice(0, split), target: text.slice(split + 3) };
+}
+
+// Long output is shown collapsed to its first lines.
+export const OUTPUT_PREVIEW_LINES = 12;
+export function outputPreview(text, lines = OUTPUT_PREVIEW_LINES) {
+  const all = String(text ?? '').replace(/\s+$/, '').split('\n');
+  return { text: all.slice(0, lines).join('\n'), total: all.length, truncated: all.length > lines };
+}
+
+// ------------------------------------------------------------- approvals --
+
+export const RISK_CATEGORIES = {
+  destructive: 'Destructive', system_config: 'System configuration', process_power: 'Processes and power',
+  privilege: 'Elevated privileges', remote_code: 'Remote code', credentials: 'Credentials', accounts: 'Accounts',
+  git_data_loss: 'Git data loss', network_exposure: 'Network exposure', desktop_takeover: 'Desktop takeover',
+};
+const RISK_LINE = /^⚠ Risky command: /;
+const text = (value, limit) => (typeof value === 'string' ? value.slice(0, limit) : '');
+
+// What an approval card shows: the tool, a description, the details without
+// the warning lines (shown as findings instead), and the findings.
+export function approvalView(prompt) {
+  const findings = (Array.isArray(prompt?.risk?.findings) ? prompt.risk.findings : []).slice(0, 20)
+    .filter((finding) => finding && typeof finding === 'object')
+    .map((finding) => ({ category: text(finding.category, 40), categoryLabel: RISK_CATEGORIES[finding.category] ?? '',
+      label: text(finding.label, 200), reason: text(finding.reason, 500) }))
+    .filter((finding) => finding.label || finding.reason);
+  const risky = findings.length > 0;
+  let details = text(prompt?.label, 100_000);
+  if (risky) details = details.split('\n').filter((line) => !RISK_LINE.test(line)).join('\n').replace(/^\n+/, '');
+  return {
+    tool: text(prompt?.tool, 120), description: text(prompt?.description, 300), details, risky, findings,
+    allowAlways: prompt?.allowAlways === true, defaultAction: risky ? 'deny' : 'approve',
+    title: risky ? 'Risky action: approve?' : text(prompt?.title, 200) || 'Allow this action?',
+  };
+}

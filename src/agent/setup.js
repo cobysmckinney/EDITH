@@ -16,6 +16,9 @@ async function pickRuntimeKind(ui, saved) {
     { key: "codex", label: "Codex — existing ChatGPT sign-in" },
     { key: "claude", label: "Claude Code — existing sign-in" },
   ]);
+  // Dismissing the choice cancels setup, like dismissing any later step;
+  // it must not silently continue as an API setup.
+  if (picked === null || picked === undefined) throw new Error("Setup cancelled.");
   return runtimeKind(picked || "api");
 }
 

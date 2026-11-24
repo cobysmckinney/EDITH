@@ -20,6 +20,21 @@ function stepSummary(result, failed) {
   return typeof result?.action === 'string' ? result.action.replaceAll('_', ' ') : 'done';
 }
 
+// Command-safety findings as plain, bounded strings: { category, label, reason }.
+const MAX_RISK_FINDINGS = 20;
+const riskText = (value, limit) => (typeof value === 'string' ? value.slice(0, limit) : '');
+export function riskFindings(risk) {
+  if (!Array.isArray(risk?.findings)) return [];
+  return risk.findings.slice(0, MAX_RISK_FINDINGS).filter((finding) => finding && typeof finding === 'object')
+    .map((finding) => ({ category: riskText(finding.category, 40), label: riskText(finding.label, 200), reason: riskText(finding.reason, 500) }))
+    .filter((finding) => finding.label || finding.reason);
+}
+
+function describeApproval(tool) {
+  try { return tool?.name ? describeTool({ name: String(tool.name), args: tool.args ?? {} }) : ''; }
+  catch { return String(tool?.name ?? ''); }
+}
+
 export const APPEND_FLUSH_MS = 16;
 
 // The agent's UI contract, independent of Electron so lifecycle and approval
@@ -117,12 +132,17 @@ export function createDesktopUI(send, onClose = () => {}) {
       return value === null ? null : save(value);
     },
     // Resolves true (once), "always" (and remember a rule) or false.
-    async confirmTool(tool, { signal, allowAlways = false } = {}) {
+    // The prompt carries the formatted label (which leads with any risk
+    // warning), the tool name, a short description, and the command-safety
+    // findings as data so the renderer can show them as a warning.
+    async confirmTool(tool, { signal, allowAlways = false, risk } = {}) {
       if (signal?.aborted) return false;
       const cancel = () => ui.cancelModal();
       signal?.addEventListener('abort', cancel, { once: true });
       try {
-        const answer = await request('confirm', { title: 'Allow this action?', label: formatToolApproval(tool), allowAlways });
+        const findings = riskFindings(risk ?? tool?.risk);
+        const answer = await request('confirm', { title: 'Allow this action?', label: formatToolApproval(tool), allowAlways,
+          tool: String(tool?.name ?? ''), description: describeApproval(tool), ...(findings.length ? { risk: { findings } } : {}) });
         return answer === 'approve' ? true : answer === 'always' && allowAlways ? 'always' : false;
       } finally { signal?.removeEventListener('abort', cancel); }
     },

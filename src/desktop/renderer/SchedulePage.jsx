@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Icon } from './Icons.jsx';
-import { Markdown } from './Message.jsx';
+import { Markdown } from './Markdown.jsx';
 import { PageHeader, Field, Toggle, Empty, ConfirmButton, useLoader, whenLabel } from './ui.jsx';
 import { schedulerNotice, scheduleLoadError, jobErrorText } from './schedule-view.js';
 

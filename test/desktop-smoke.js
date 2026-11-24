@@ -1,6 +1,8 @@
 // Run with npm run test:desktop. Uses the actual desktop entrypoint, isolated
 // configuration and a local fake provider; never touches the user's credentials.
-import { app, BrowserWindow } from 'electron';
+// --setup starts without configuration and goes through first-run setup.
+// Screenshots: set EDITH_DESKTOP_SCREENSHOT_DIR, or pass --screenshots.
+import { app, BrowserWindow, clipboard, nativeTheme } from 'electron';
 import os from 'node:os';
 import { syncBuiltinESMExports } from 'node:module';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
@@ -8,7 +10,45 @@ import { join } from 'node:path';
 import { createServer } from 'node:http';
 import assert from 'node:assert/strict';
 
+const REPLY = '## Ready\n\nA **clean** reply with [the docs](https://example.com/docs) and [bad](javascript:alert(1)).\n\n- First item\n- Second item\n\n' +
+  '| Name | Count |\n| --- | ---: |\n| alpha | 1 |\n| beta | 2 |\n\n```js\nconst ready = true;\n```\n\n<img src=x onerror=alert(1)>';
+// Flagged by the command-safety filter (recursive delete); the smoke test
+// always denies it, and the folder does not exist anyway.
+const RISKY_COMMAND = 'Remove-Item -Recurse -Force .\\edith-smoke-nonexistent';
+
+const sse = (response, ...chunks) => {
+  response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+  for (const chunk of chunks.slice(0, -1)) response.write(`data: ${JSON.stringify(chunk)}\n\n`);
+  response.end(`data: ${JSON.stringify(chunks.at(-1))}\n\ndata: [DONE]\n\n`);
+};
+
+function fakeProvider(request, response, body) {
+  if (request.url.endsWith('/models')) {
+    response.writeHead(200, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify({ data: [{ id: 'fixture' }] }));
+    return;
+  }
+  const messages = (() => { try { return JSON.parse(body).messages ?? []; } catch { return []; } })();
+  const lastUser = messages.findLast(message => message.role === 'user')?.content;
+  const lastText = typeof lastUser === 'string' ? lastUser : JSON.stringify(lastUser ?? '');
+  const answeredTool = messages.some(message => message.role === 'tool' && message.tool_call_id === 'call_risky');
+  if (lastText.includes('Wait for cancellation') && !answeredTool) {
+    response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    response.write(': waiting\n\n');
+    return;
+  }
+  if (lastText.includes('Run the risky command') && !answeredTool) {
+    sse(response,
+      { choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call_risky', type: 'function', function: { name: 'run_shell', arguments: JSON.stringify({ command: RISKY_COMMAND }) } }] } }] },
+      { choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] });
+    return;
+  }
+  sse(response, { choices: [{ index: 0, delta: { content: answeredTool ? 'The command was not run.' : REPLY } }] },
+    { choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] });
+}
+
 async function runSmoke() {
+const setupMode = process.argv.includes('--setup');
 const fixture = mkdtempSync(join(os.tmpdir(), 'edith-desktop-smoke-'));
 const originalHome = os.homedir;
 os.homedir = () => fixture;
@@ -17,26 +57,12 @@ app.setPath('userData', join(fixture, 'electron'));
 const server = createServer((request, response) => {
   let body = '';
   request.on('data', chunk => { body += chunk; });
-  request.on('end', () => {
-    if (request.url.endsWith('/models')) {
-      response.writeHead(200, { 'Content-Type': 'application/json' });
-      response.end(JSON.stringify({ data: [{ id: 'fixture' }] }));
-      return;
-    }
-    if (body.includes('Wait for cancellation')) {
-      response.writeHead(200, { 'Content-Type': 'text/event-stream' });
-      response.write(': waiting\n\n');
-      return;
-    }
-    response.writeHead(200, { 'Content-Type': 'text/event-stream' });
-    response.write(`data: ${JSON.stringify({ choices: [{ delta: { content: '## Ready\n\nA **clean** reply.\n\n- First item\n- Second item\n\n```js\nconst ready = true;\n```\n\n<img src=x onerror=alert(1)>' } }] })}\n\n`);
-    response.end(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`);
-  });
+  request.on('end', () => fakeProvider(request, response, body));
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 mkdirSync(join(fixture, '.edith'));
 const endpoint = `http://127.0.0.1:${server.address().port}/v1`;
-if (!process.argv.includes('--setup')) {
+if (!setupMode) {
   writeFileSync(join(fixture, '.edith/config'), `API_URL=${endpoint}\nAPI_KEY=smoke-fixture\nMODEL=fixture\nTOOL_MODE=native\nRECOVERY_ENABLED=0\n`);
 }
 // Fixture memory and schedule so the pages have something to show.
@@ -48,8 +74,8 @@ writeFileSync(join(fixture, '.edith/schedule.json'), JSON.stringify({ jobs: [{
   allow_computer: false, enabled: true, created_at: '2026-09-20T10:00:00.000Z', next_run_at: '2099-01-01T08:00:00.000Z',
   last_run_at: null, last_status: null, runs: 0 }] }));
 // These are fixture settings, never inherited live credentials.
-for (const key of ['API_URL', 'API_KEY', 'MODEL']) delete process.env[key];
-const timeout = setTimeout(() => { console.error('Desktop smoke test timed out'); app.exit(1); }, 45000);
+for (const key of ['API_URL', 'API_KEY', 'MODEL', 'CONFIRM_TOOLS', 'MODEL_RUNTIME']) delete process.env[key];
+const timeout = setTimeout(() => { console.error('Desktop smoke test timed out'); app.exit(1); }, 90000);
 let result = 1;
 try {
   await import('../src/desktop/main.js');
@@ -66,106 +92,213 @@ try {
     setter.call(field, ${JSON.stringify(value)});
     field.dispatchEvent(new Event('input', { bubbles: true }));
   })()`);
-  async function until(code) {
-    for (let i = 0; i < 200; i++) { if (await js(code)) return; await new Promise(resolve => setTimeout(resolve, 25)); }
+  async function until(code, tries = 400) {
+    for (let i = 0; i < tries; i++) { if (await js(code)) return; await new Promise(resolve => setTimeout(resolve, 25)); }
     throw new Error(`Timed out: ${code}`);
   }
+  const screenshotDirectory = process.env.EDITH_DESKTOP_SCREENSHOT_DIR ||
+    (process.argv.includes('--screenshots') ? join(os.tmpdir(), 'edith-desktop-review') : null);
   const shot = async name => {
-    const directory = process.env.EDITH_DESKTOP_SCREENSHOT_DIR ||
-      (process.argv.includes('--screenshots') ? join(os.tmpdir(), 'edith-desktop-review') : null);
-    if (directory) { mkdirSync(directory, { recursive: true }); writeFileSync(join(directory, name + '.png'), (await window.webContents.capturePage()).toPNG()); }
+    if (!screenshotDirectory) return;
+    // Let the last update paint before capturing.
+    await new Promise(resolve => setTimeout(resolve, 300));
+    mkdirSync(screenshotDirectory, { recursive: true });
+    writeFileSync(join(screenshotDirectory, `${setupMode ? 'setup-' : ''}${name}.png`), (await window.webContents.capturePage()).toPNG());
   };
-  if (process.argv.includes('--setup')) {
-    await until("document.getElementById('prompt')?.open === true");
+  const send = async text => {
+    await fill('#input', text);
+    await js("document.getElementById('input').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))");
+  };
+  const selectedChat = () => js("document.querySelector('.chat-item.selected')?.dataset.chatId ?? null");
+  const chatItem = id => `document.querySelector('.chat-item[data-chat-id=${JSON.stringify(id)}]')`;
+  // The newest reply in the shown chat.
+  await js("window.lastTurn = () => [...document.querySelectorAll('#messages .turn')].at(-1) ?? document.createElement('div'); true");
+  const answerText = "lastTurn().querySelector('.answer')?.textContent ?? ''";
+  const idle = "document.getElementById('stop')?.hidden === true && document.getElementById('status')?.textContent === ''";
+
+  if (setupMode) {
+    // First run: the runtime choice appears inline in the chat. Dismissing it
+    // cancels setup (it used to fall through to the API questions).
+    await until("!!document.getElementById('prompt') && !!document.getElementById('dismiss')");
+    assert.equal(await js("document.querySelector('.modal-backdrop')"), null, 'agent questions are inline, not modal');
+    await shot('setup-prompt');
     await js("document.getElementById('dismiss').click()");
-    await until("document.getElementById('status').textContent.includes('Setup incomplete')");
+    await until("!document.getElementById('prompt') && document.getElementById('status').textContent.includes('Setup incomplete')");
+    await until("!!document.querySelector('.setup-banner')");
     await js("document.getElementById('settings').click()");
-    // First run: adding the first provider also starts the agent.
+    // Adding the first provider also starts the agent.
     await until("!!document.querySelector('#settings-providers form.editor')");
     await fill('#settings-providers input[type="url"]', endpoint);
     await fill('#settings-providers input[type="password"]', 'smoke-fixture');
     await fill('#provider-model', 'fixture');
     await js("document.querySelector('#settings-providers form.editor').requestSubmit()");
+    await until("!!document.getElementById('conversation') && !document.querySelector('.setup-banner')");
   }
-  await until("document.getElementById('status')?.textContent === ''");
+  await until(idle);
   await js("document.getElementById('new-chat').click()");
   assert.equal(await js('typeof window.require'), 'undefined');
   assert.equal(await js('typeof window.process'), 'undefined');
+  // Landmarks: the sidebar, the chat list and the sections are labelled.
+  assert.equal(await js("!!document.querySelector('aside#sidebar nav[aria-label=\"Open chats\"]') && !!document.querySelector('nav[aria-label=Sections]')"), true);
+  assert.equal(await js("document.getElementById('status').getAttribute('aria-live')"), 'polite');
   await shot('empty');
+
+  // Slash commands.
   await fill('#input', '/sa');
   assert.ok(await js("document.querySelectorAll('#suggestions button').length >= 1"));
   await js("document.getElementById('input').dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',bubbles:true}))");
   assert.match(await js("document.getElementById('input').value"), /^\/save /);
-  await fill('#input', 'Hello');
-  await js("document.getElementById('input').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))");
-  await until("document.querySelector('#messages strong')?.textContent === 'clean' && document.getElementById('status').textContent === ''");
+
+  // A reply: safe Markdown with a table, links and a copyable code block.
+  await send('Hello');
+  await until(`document.querySelector('#messages .answer strong')?.textContent === 'clean' && ${idle}`);
   assert.equal(await js("document.querySelectorAll('#messages img, #messages script').length"), 0);
-  assert.equal(await js("document.querySelectorAll('#messages li').length"), 2);
+  assert.equal(await js("document.querySelectorAll('#messages .answer li').length"), 2);
+  assert.equal(await js("document.querySelectorAll('#messages .answer table tbody tr').length"), 2);
+  assert.equal(await js("document.querySelector('#messages .answer td[align=right]')?.textContent"), '1');
+  assert.equal(await js("[...document.querySelectorAll('#messages a')].map(a => a.getAttribute('href')).join(' ')"), 'https://example.com/docs');
+  assert.equal(await js("document.querySelectorAll('#messages a[href^=javascript]').length"), 0);
+  assert.equal(await js("document.querySelectorAll('#messages pre .copy-code').length"), 1);
+  // The copy button writes the code to the clipboard. The user's clipboard is
+  // restored afterwards, and its contents are never printed.
+  const savedClipboard = await clipboard.readText();
+  try {
+    await clipboard.writeText('');
+    window.focus(); window.webContents.focus();
+    await window.webContents.executeJavaScript("document.querySelector('#messages pre .copy-code').click()", true);
+    await until("document.querySelector('#messages pre .copy-code').textContent === 'Copied'");
+    let copied = false;
+    for (let i = 0; i < 40 && !copied; i++) {
+      copied = (await clipboard.readText()).trimEnd() === 'const ready = true;';
+      if (!copied) await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    assert.ok(copied, 'the copy button did not put the code block on the clipboard');
+  } finally { if (typeof savedClipboard === 'string') await clipboard.writeText(savedClipboard); }
   assert.equal(await js("document.getElementById('activity').hidden"), true);
   await shot('conversation');
+
   // The chat model picker lists the provider's models and marks the current one.
   await js("document.querySelector('.model-picker .model-trigger').click()");
   await until("document.querySelector('.model-option[aria-selected=true]')?.textContent.includes('fixture')");
   await shot('model-picker');
   await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))");
   await until("!document.querySelector('.model-menu')");
+
+  // Sessions: save, clear the chat, resume from History, delete.
   await js("document.getElementById('save-conversation').click()");
-  const manualRows = "[...document.querySelectorAll('.session-row')].filter(row => !row.textContent.includes('Recovery'))";
-  await until(`${manualRows}.length === 1`);
+  await until("window.edith.sessions().then(items => items.length === 1)");
+  await fill('#input', '/new'); await js("document.getElementById('composer').requestSubmit()");
+  await until("document.querySelectorAll('#messages .turn, #messages .message-user').length === 0");
+  await js("document.getElementById('nav-history').click()");
+  await until("document.querySelectorAll('.session-row').length === 1");
   await fill('.session-search input', 'Hello');
-  assert.equal(await js(`${manualRows}.length`), 1);
+  assert.equal(await js("document.querySelectorAll('.session-row').length"), 1);
   await fill('.session-search input', 'No matching session');
   assert.equal(await js("document.querySelectorAll('.session-row').length"), 0);
   await fill('.session-search input', '');
-  await js(`${manualRows}[0].querySelector('.session-open').click()`);
-  await until("document.getElementById('messages').textContent.includes('Hello') && document.getElementById('messages').textContent.includes('Resumed')");
-  await js(`${manualRows}[0].querySelector('.session-delete').click()`);
+  await until("document.querySelectorAll('.session-row').length === 1");
+  await shot('history');
+  await js("document.querySelector('.session-row .session-open').click()");
+  await until("!!document.getElementById('messages') && document.getElementById('messages').textContent.includes('Hello') && document.getElementById('messages').textContent.includes('Resumed')");
+  await js("document.getElementById('nav-history').click()");
+  await until("!!document.querySelector('.session-row .session-delete')");
+  await js("document.querySelector('.session-row .session-delete').click()");
   await until("!!document.querySelector('.delete-confirm')");
   await js("document.querySelector('.delete-confirm button:last-child').click()");
-  await until(`${manualRows}.length === 0`);
+  await until("document.querySelectorAll('.session-row').length === 0");
+  await js("document.querySelector('.chat-item .chat-open').click()");
+  await until("!!document.getElementById('conversation')");
+
+  // A running task: live work block, in-flight correction, then stop.
   await fill('#input', 'Wait for cancellation'); await js("document.getElementById('composer').requestSubmit()");
-  await until("!document.getElementById('stop').hidden");
+  await until("!document.getElementById('stop').hidden && !!document.querySelector('.turn-active .live-status')");
   await until("document.getElementById('input')?.getAttribute('aria-label') === 'Update running task'");
   await fill('#input', 'Change destination while running');
   await js("document.getElementById('input').form.requestSubmit()");
   await until("document.querySelector('#messages')?.textContent.includes('update received')");
   await js("document.getElementById('stop').click()");
-  await until("document.getElementById('stop').hidden && document.getElementById('status').textContent === ''");
+  await until(`${idle} && !document.querySelector('.turn-active')`);
+  assert.match(await js("[...document.querySelectorAll('#messages .message-notice')].at(-1)?.textContent ?? ''"), /Stopped.*cancelled via Stop button/s);
+
   // Concurrent chats: a second chat answers while the first keeps working.
   assert.match(await js("window.edith.chats.submit('chat-zzzz', 'x').then(() => 'accepted', error => error.message)"), /Invalid chat/);
   assert.match(await js("window.edith.chats.submit('chat-000000000000', 'x').then(() => 'accepted', error => error.message)"), /closed/);
-  const firstChat = await js('window.edith.chats.shown()');
+  const firstChat = await selectedChat();
+  assert.ok(firstChat);
   await fill('#input', 'Wait for cancellation'); await js("document.getElementById('composer').requestSubmit()");
   await until("!document.getElementById('stop').hidden");
+  await until(`!!${chatItem(firstChat)}?.querySelector('.chat-icon-working .spinner')`);
+  // A draft typed in a working chat survives switching away and back.
+  await fill('#input', 'draft kept for later');
   await js("document.getElementById('new-chat').click()");
-  await until(`window.edith.chats.shown() !== ${JSON.stringify(firstChat)} && document.getElementById('stop').hidden`);
-  await until("document.querySelectorAll('.chat-row').length >= 2");
-  await fill('#input', 'Hello from the second chat');
-  await js("document.getElementById('input').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))");
-  await until("document.querySelector('#messages strong')?.textContent === 'clean' && document.getElementById('status').textContent === ''");
+  await until(`document.querySelectorAll('.chat-item').length >= 2 && document.querySelector('.chat-item.selected')?.dataset.chatId !== ${JSON.stringify(firstChat)} && document.getElementById('stop').hidden`);
+  const secondChat = await selectedChat();
+  await until("document.activeElement?.id === 'input'");
+  await send('Hello from the second chat');
+  await until(`document.querySelector('#messages .answer strong')?.textContent === 'clean' && ${idle}`);
   const statusOf = id => js(`window.edith.chats.list().then(view => view.chats.find(chat => chat.id === ${JSON.stringify(id)})?.status)`);
   assert.equal(await statusOf(firstChat), 'working');
   assert.match(await js("window.edith.useModel('fixture', 'fixture').then(() => 'changed', error => error.message)"), /every chat/);
-  await shot('two-chats');
-  await js(`[...document.querySelectorAll('.chat-row')].find(row => row.classList.contains('selected') === false && row.querySelector('.chat-status.chat-working')).querySelector('.chat-open').click()`);
-  await until(`window.edith.chats.shown() === ${JSON.stringify(firstChat)} && !document.getElementById('stop').hidden`);
+
+  // A risky approval waits inline in the second chat while the first works.
+  await send('Run the risky command');
+  await until("!!document.querySelector('#prompt.approval-risky')");
+  assert.equal(await js("document.querySelector('.modal-backdrop')"), null, 'approvals are inline, not modal');
+  assert.match(await js("document.querySelector('.risk-findings').textContent"), /Deletes files recursively/);
+  assert.match(await js("document.querySelector('.risk-findings').textContent"), /recursive delete/);
+  assert.equal(await js("document.activeElement?.id"), 'cancel', 'Deny has focus for a risky approval');
+  assert.match(await js("document.getElementById('prompt-label').textContent"), /edith-smoke-nonexistent/);
+  assert.doesNotMatch(await js("document.getElementById('prompt-label').textContent"), /Risky command/);
+  await until(`${chatItem(secondChat)}?.classList.contains('status-awaiting_approval') && document.querySelector('.sidebar-heading .chat-badge')?.textContent === '1'`);
+  await shot('two-chats-working-and-risky-approval');
+  if (screenshotDirectory) {
+    // The same view in the light theme (prefers-color-scheme: light).
+    nativeTheme.themeSource = 'light';
+    await shot('two-chats-working-and-risky-approval-light');
+    nativeTheme.themeSource = 'system';
+  }
+
+  // Switching keeps each chat's own view: the first shows its work, its
+  // draft, and no approval card.
+  await js(`${chatItem(firstChat)}.querySelector('.chat-open').click()`);
+  await until(`document.querySelector('.chat-item.selected')?.dataset.chatId === ${JSON.stringify(firstChat)} && !document.getElementById('stop').hidden`);
   assert.equal(await js("document.getElementById('messages').textContent.includes('Hello from the second chat')"), false);
+  assert.equal(await js("!!document.getElementById('prompt')"), false);
+  assert.equal(await js("document.getElementById('input').value"), 'draft kept for later');
+  await shot('first-chat-working');
+  await fill('#input', '');
   await js("document.getElementById('stop').click()");
-  await until("document.getElementById('stop').hidden && document.getElementById('status').textContent === ''");
+  await until(idle);
+
+  // Deny the risky command from its own chat.
+  await js(`${chatItem(secondChat)}.querySelector('.chat-open').click()`);
+  await until("!!document.querySelector('#prompt.approval-risky')");
+  await js("document.getElementById('cancel').click()");
+  await until(`!document.getElementById('prompt') && ${idle} && (${answerText}).includes('not run')`);
+  // The finished reply folds its work into one line above the answer.
+  assert.equal(await js("lastTurn().querySelector('.step-head')"), null, 'work is folded');
+  assert.match(await js("lastTurn().querySelector('.work-summary')?.textContent ?? ''"), /1 step · .* · 1 failed/);
+  await js("lastTurn().querySelector('.work-summary').click()");
+  await until("!!lastTurn().querySelector('.step-failed .step-head')");
+  assert.match(await js("lastTurn().querySelector('.step-failed').textContent"), /Running command/);
+  await js("lastTurn().querySelector('.step-head').click()");
+  await until("!!lastTurn().querySelector('.step-detail .step-facts')");
+  await shot('step-details');
   await until(`window.edith.chats.list().then(view => view.working === 0)`);
-  const secondChat = await js(`window.edith.chats.list().then(view => view.chats.find(chat => chat.id !== ${JSON.stringify(firstChat)}).id)`);
-  await js(`window.edith.chats.close(${JSON.stringify(secondChat)})`);
-  await until(`window.edith.chats.list().then(view => !view.chats.some(chat => chat.id === ${JSON.stringify(secondChat)}))`);
+  await js(`${chatItem(secondChat)}.querySelector('.chat-close').click()`);
+  await until(`!${chatItem(secondChat)} && document.querySelector('.chat-item.selected')?.dataset.chatId === ${JSON.stringify(firstChat)}`);
+
   await js("document.getElementById('settings').click()");
   await until("!!document.getElementById('settings-form') && !!document.querySelector('#settings-providers')");
   assert.equal(await js("document.querySelectorAll('.provider-row').length"), 1);
   assert.equal(await js("window.edith.getSettings().then(value => JSON.stringify(value).includes('smoke-fixture'))"), false);
   assert.equal(await js("window.edith.providers().then(value => JSON.stringify(value).includes('smoke-fixture'))"), false);
   await shot('settings');
-  await js("document.getElementById('nav-chat').click()");
+  await js("document.querySelector('.chat-item .chat-open').click()");
   await until("!!document.getElementById('conversation')");
+  const chatsBefore = await js("document.querySelectorAll('.chat-item').length");
   await js("document.getElementById('new-chat').click()");
-  await until("document.querySelectorAll('#messages .message').length === 0");
+  await until(`document.querySelectorAll('.chat-item').length === ${chatsBefore + 1} && document.querySelectorAll('#messages .turn, #messages .message').length === 0`);
   await until("document.querySelector('.brief')?.textContent.includes('Morning inbox summary')");
   await shot('welcome');
   // Every section is reachable and renders its data.
@@ -174,7 +307,7 @@ try {
   await js("document.querySelector('main[aria-label=Memory] .row-head').click()");
   await shot('memory');
   await js("document.getElementById('nav-schedule').click()");
-  await until("document.querySelector('main[aria-label=Schedule] .row-sub')?.textContent === 'Weekdays at 8:00 AM' || document.querySelector('main[aria-label=Schedule] .row-sub')?.textContent.startsWith('Weekdays at')");
+  await until("document.querySelector('main[aria-label=Schedule] .row-sub')?.textContent.startsWith('Weekdays at')");
   await js("[...document.querySelectorAll('.page-actions button')].at(-1).click()");
   await until("!!document.querySelector('.editor')");
   await shot('schedule');
@@ -183,18 +316,27 @@ try {
   await shot('skills');
   await js("document.getElementById('settings').click()");
   await until("!!document.querySelector('#settings-permissions')");
+  await js("document.querySelector('.chat-item .chat-open').click()");
+  await until("!!document.getElementById('activity-toggle')");
   await js("document.getElementById('activity-toggle').click()");
   await until("!document.getElementById('activity').hidden && !!document.querySelector('.usage-table')");
   await shot('activity');
   await js("document.getElementById('activity-toggle').click()");
-  await js("document.getElementById('nav-chat').click()");
+  await until("document.getElementById('activity').hidden");
   window.setSize(520, 650);
-  await new Promise(resolve => setTimeout(resolve, 100));
+  await new Promise(resolve => setTimeout(resolve, 150));
   assert.equal(await js('document.documentElement.scrollWidth <= innerWidth'), true);
   assert.equal(await js("document.getElementById('composer').getBoundingClientRect().bottom < innerHeight"), true);
   await shot('narrow');
+  // The sidebar collapses, and a chat header button brings it back.
+  await js("document.querySelector('.sidebar-top .icon-button').click()");
+  await until("!document.querySelector('#sidebar') || getComputedStyle(document.querySelector('#sidebar')).display === 'none'");
+  assert.equal(await js('document.documentElement.scrollWidth <= innerWidth'), true);
+  await shot('narrow-collapsed');
+  await js("document.querySelector('.chat-header .icon-button').click()");
+  await until("getComputedStyle(document.querySelector('#sidebar')).display !== 'none'");
   assert.deepEqual(errors, []);
-  console.log('Desktop smoke passed: streaming, cancellation, isolated IPC, safe Markdown, sessions, settings, providers, model picker, connections, commands, responsive composer.');
+  console.log(`Desktop smoke passed${setupMode ? ' (first-run setup)' : ''}: streaming, cancellation, concurrent chats, inline risky approval, isolated IPC, safe Markdown (tables, links, copy), sessions, settings, providers, model picker, commands, responsive layout.`);
   result = 0;
 } catch (error) { console.error(error); }
 finally {

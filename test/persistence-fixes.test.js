@@ -19,6 +19,9 @@ const schedule = await import('../src/schedule.js');
 const scheduler = await import('../src/scheduler.js');
 const sessions = await import('../src/sessions.js');
 const cua = await import('../src/computer/cua.js');
+// These tests check Cua queue/quarantine ordering, not lock detection: pin the
+// screen as unlocked so the real (asynchronous) tasklist probe never delays dispatch.
+(await import('../src/screen-lock.js')).setScreenLocked(false, 'test');
 const { processAlive, PROCESS_STARTED_AT, bootTime } = await import('../src/process-owner.js');
 const { safeStackFrames, collectDebugPack } = await import('../src/debug.js');
 const { appendEventLine, readRecentEvents } = await import('../src/event-log.js');

@@ -1,0 +1,177 @@
+import React, { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Icon } from './Icons.jsx';
+import { Composer } from './Composer.jsx';
+import { PromptCard } from './ApprovalCard.jsx';
+import { Welcome } from './Welcome.jsx';
+import { ModelPicker } from './ModelPicker.jsx';
+import { Message } from './Message.jsx';
+import { Turn } from './Turn.jsx';
+import { chatStatusView, chatTitle } from './chat-store.js';
+
+const PLAN_MARKS = { pending: '○', in_progress: '◐', done: '✓', blocked: '!' };
+// After Stop, how long to wait before offering to force quit.
+export const STUCK_STOP_MS = 10_000;
+// How close to the bottom counts as "at the bottom" for following output.
+const FOLLOW_SLACK_PX = 80;
+
+// Shown when a stop has not finished: the agent may be stuck in a tool or
+// request that ignores cancellation.
+function StuckStop({ phase, busy, onForceQuit }) {
+  const [stuck, setStuck] = useState(false);
+  const stopping = busy && phase === 'Stopping';
+  useEffect(() => {
+    setStuck(false);
+    if (!stopping) return undefined;
+    const timer = setTimeout(() => setStuck(true), STUCK_STOP_MS);
+    return () => clearTimeout(timer);
+  }, [stopping]);
+  if (!stuck) return null;
+  return <div className="force-quit" role="alert">
+    <span>Stopping is taking longer than expected.</span>
+    <button type="button" className="danger-button small-button" onClick={onForceQuit}>Force quit EDITH</button>
+  </div>;
+}
+
+// The model's checklist for a multi-step task, kept above the composer so
+// progress stays visible while the conversation scrolls.
+function PlanPanel({ plan }) {
+  const [open, setOpen] = useState(true);
+  if (!plan.length) return null;
+  const done = plan.filter(item => item.status === 'done').length;
+  return <section id="plan" aria-label="Plan">
+    <button type="button" className="plan-head" aria-expanded={open} onClick={() => setOpen(value => !value)}>
+      <Icon name="chevron" size={14} /> Plan <span>{done} of {plan.length} done</span>
+    </button>
+    {open && <ol className="plan-items">
+      {plan.map((item, index) => <li key={index} className={`plan-item plan-${item.status}`}>
+        <span className="plan-mark" aria-label={String(item.status).replace('_', ' ')}>{PLAN_MARKS[item.status] ?? '•'}</span>{item.text}
+      </li>)}
+    </ol>}
+  </section>;
+}
+
+// The conversation. Memoized on the chat's groups and turns, so a change
+// elsewhere (the sidebar, the composer) does not re-render it; inside, only
+// the active turn gets the changing phase.
+const NO_ENTRIES = [];
+const Conversation = memo(function Conversation({ groups, turns, currentTurn, phase, phaseSince, reasoning }) {
+  // A run that has produced nothing yet still shows its live status.
+  const waitingTurn = currentTurn && turns[currentTurn] && !turns[currentTurn].finishedAt &&
+    !groups.some(group => group.turnId === currentTurn) ? turns[currentTurn] : null;
+  return <div id="messages" aria-label="Messages">
+    {groups.map(group => {
+      if (!group.turnId) return <Message key={group.entry.id} entry={group.entry} />;
+      const turn = turns[group.turnId] ?? { startedAt: group.entries[0].at, finishedAt: group.entries[0].at };
+      const active = group.turnId === currentTurn && !turn.finishedAt;
+      return <Turn key={`${group.turnId}-${group.entries[0].id}`} entries={group.entries} turn={turn}
+        phase={active ? phase : null} phaseSince={active ? phaseSince : 0} showReasoning={reasoning} />;
+    })}
+    {waitingTurn && <Turn key={`${currentTurn}-waiting`} entries={NO_ENTRIES} turn={waitingTurn} phase={phase} phaseSince={phaseSince} showReasoning={reasoning} />}
+  </div>;
+});
+
+// Runs `effect` when `value` changes after mount (not for the value the view
+// mounted with: those hints were for an earlier showing of the chat).
+function useChange(value, effect) {
+  const first = useRef(value);
+  useEffect(() => {
+    if (value === first.current) return;
+    first.current = value;
+    effect(value);
+  }, [value]);
+}
+
+function ChatHeader({ title, summary, busy, usage, providers, anyWorking, activityOpen, sidebarCollapsed,
+  onShowSidebar, onUseModel, onManageModels, onSave, onToggleActivity, onStop, onError }) {
+  const status = chatStatusView(summary);
+  return <header className="chat-header">
+    {sidebarCollapsed && <button type="button" className="icon-button" onClick={onShowSidebar} aria-label="Show sidebar" title="Show sidebar"><Icon name="panel" size={17} /></button>}
+    <div className="chat-heading">
+      <h1 id="chat-title">{title}</h1>
+      {status.label && <span className={`status-pill tone-${status.tone}`}>{status.label}</span>}
+    </div>
+    <div className="chat-tools">
+      <ModelPicker view={providers} busy={anyWorking} onUse={onUseModel} onError={onError} onManage={onManageModels} />
+      {usage && <button type="button" className="text-button usage-button" onClick={onToggleActivity} title="Tokens used in this conversation">{usage}</button>}
+      <button id="save-conversation" type="button" className="icon-button" onClick={onSave} disabled={busy} aria-label="Save conversation" title="Save conversation"><Icon name="save" size={16} /></button>
+      <button id="activity-toggle" type="button" className="icon-button" onClick={onToggleActivity} aria-expanded={activityOpen} aria-controls="activity"
+        aria-label="Activity and diagnostics" title="Activity and diagnostics"><Icon name="pulse" size={16} /></button>
+      <button id="stop" type="button" className="stop-button" onClick={onStop} hidden={!busy}><Icon name="stop" size={14} /> Stop</button>
+    </div>
+  </header>;
+}
+
+export function ChatView({ chat, summary, providers, anyWorking, overview, setupRequired, activityOpen, sidebarCollapsed, savedDraft, savedScroll,
+  composeRequest, attachRequest, actions }) {
+  const conversation = useRef(null);
+  const input = useRef(null);
+  const following = useRef(savedScroll?.following ?? true);
+  const [atBottom, setAtBottom] = useState(true);
+  const [draft, setDraft] = useState(composeRequest);
+  const busy = chat.busy;
+  const waiting = Boolean(chat.prompt);
+  const title = chatTitle(summary);
+  const activeTurn = chat.currentTurn && chat.turns[chat.currentTurn] && !chat.turns[chat.currentTurn].finishedAt;
+
+  // Restore this chat's scroll position (or follow its latest output).
+  useLayoutEffect(() => {
+    const node = conversation.current;
+    if (!node) return;
+    node.scrollTop = following.current || !savedScroll ? node.scrollHeight : savedScroll.top;
+    setAtBottom(following.current);
+  }, []);
+  useEffect(() => { if (!chat.prompt) input.current?.focus(); if (composeRequest) actions.consumeCompose(); }, []);
+  // Keep scrolling with new output only while the reader is at the bottom.
+  useLayoutEffect(() => {
+    const node = conversation.current;
+    if (node && following.current) node.scrollTop = node.scrollHeight;
+  }, [chat.groups, chat.prompt, chat.plan]);
+  useChange(chat.restoreInput, value => value && setDraft(value));
+  useChange(composeRequest, value => { if (value) { setDraft(value); actions.consumeCompose(); } });
+  useChange(chat.focusRequest, () => input.current?.focus());
+  useChange(chat.followRequest, () => { following.current = true; setAtBottom(true); });
+
+  const onScroll = event => {
+    const node = event.currentTarget;
+    const bottom = node.scrollHeight - node.scrollTop - node.clientHeight < FOLLOW_SLACK_PX;
+    following.current = bottom;
+    if (bottom !== atBottom) setAtBottom(bottom);
+    actions.saveScroll(chat.id, { top: node.scrollTop, following: bottom });
+  };
+  const jumpToLatest = () => {
+    const node = conversation.current;
+    following.current = true; setAtBottom(true);
+    if (node) node.scrollTop = node.scrollHeight;
+  };
+  const submit = (text, attachmentIds) => { following.current = true; setAtBottom(true); return actions.submit(chat.id, text, attachmentIds); };
+  const empty = chat.entries.length === 0;
+  const phaseText = chat.phase === 'Ready' ? '' : chat.phase;
+
+  return <section className="chat" aria-labelledby="chat-title">
+    <ChatHeader title={title} summary={summary} busy={busy} usage={chat.sessionUsage} providers={providers} anyWorking={anyWorking}
+      activityOpen={activityOpen} sidebarCollapsed={sidebarCollapsed} onShowSidebar={actions.showSidebar} onUseModel={actions.useModel}
+      onManageModels={() => actions.navigate('settings')} onSave={() => actions.save(chat.id)} onToggleActivity={actions.toggleActivity}
+      onStop={() => actions.stop(chat.id)} onError={actions.report} />
+    <div id="conversation" ref={conversation} onScroll={onScroll} tabIndex={-1} aria-label="Conversation">
+      <div className="conversation-inner">
+        {setupRequired && <div className="setup-banner" role="alert">
+          <span>Setup is not finished. Add a model provider to start.</span>
+          <button type="button" className="primary-button small-button" onClick={() => actions.navigate('settings')}>Open Settings</button>
+        </div>}
+        {empty && !busy && !waiting && <Welcome overview={overview} onStart={text => setDraft({ text, nonce: Date.now() })}
+          onNavigate={actions.navigate} onAttach={() => actions.attach(chat.id)} />}
+        <Conversation groups={chat.groups} turns={chat.turns} currentTurn={chat.currentTurn} phase={chat.phase} phaseSince={chat.phaseSince} reasoning={chat.reasoning} />
+        {chat.prompt && <PromptCard prompt={chat.prompt} onAnswer={value => actions.answer(chat.id, chat.prompt.id, value)} />}
+      </div>
+    </div>
+    <footer className="chat-footer">
+      {!atBottom && <button type="button" className="jump-latest" onClick={jumpToLatest}><Icon name="chevron" size={14} /> Jump to latest</button>}
+      <PlanPanel plan={chat.plan} />
+      <StuckStop phase={chat.phase} busy={busy} onForceQuit={actions.forceQuit} />
+      <div id="status" role="status" aria-live="polite" className={activeTurn || !phaseText ? 'sr-only' : 'status-line'}>{phaseText}</div>
+      <Composer key={chat.id} chatId={chat.id} busy={busy} waiting={waiting} commands={chat.commands} saved={savedDraft}
+        onDraft={value => actions.saveDraft(chat.id, value)} onSubmit={submit} onUpdate={text => actions.updateTask(chat.id, text)}
+        onStop={() => actions.stop(chat.id)} onError={actions.report} draft={draft} attachRequest={attachRequest} inputRef={input} />
+    </footer>
+  </section>;
+}

@@ -1,30 +1,106 @@
 // A deliberately small, text-only Markdown renderer. No HTML, remote images,
-// navigation or executable URLs from model output enter the DOM.
+// navigation or executable URLs from model output enter the DOM. Links are
+// limited to http(s) and mailto addresses; the page opens them through the
+// main process (window.edith.openExternal), never by navigating.
+
+// The only link targets that become links; anything else stays text.
+export function safeLinkUrl(value) {
+  const text = String(value ?? '').trim();
+  if (!/^(?:https?:\/\/|mailto:)/i.test(text) || text.length > 2048 || /[\s<>"'`\\]/.test(text)) return null;
+  return text;
+}
+
+function link(parent, label, url) {
+  const href = safeLinkUrl(url);
+  if (!href) { parent.append(document.createTextNode(label)); return; }
+  const element = document.createElement('a');
+  element.setAttribute('href', href);
+  element.setAttribute('rel', 'noopener noreferrer');
+  element.textContent = label;
+  parent.append(element);
+}
+
+const INLINE = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*|\[[^\]\n]+\]\((?:[^()\s]|\([^()\s]*\))+\)|https?:\/\/[^\s<>()`]*[^\s<>()`.,;:!?'"*])/g;
 function inline(parent, text) {
-  const pattern = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*)/g;
   let start = 0;
-  for (const match of text.matchAll(pattern)) {
+  for (const match of text.matchAll(INLINE)) {
     parent.append(document.createTextNode(text.slice(start, match.index)));
-    const token = match[0], marker = token.startsWith('**') ? 2 : 1;
+    const token = match[0];
+    start = match.index + token.length;
+    if (token[0] === '[') {
+      const split = token.indexOf('](');
+      link(parent, token.slice(1, split), token.slice(split + 2, -1));
+      continue;
+    }
+    if (/^https?:/i.test(token)) { link(parent, token, token); continue; }
+    const marker = token.startsWith('**') ? 2 : 1;
     const element = document.createElement(token[0] === '`' ? 'code' : marker === 2 ? 'strong' : 'em');
     element.textContent = token.slice(marker, -marker); parent.append(element);
-    start = match.index + token.length;
   }
   parent.append(document.createTextNode(text.slice(start)));
 }
 // A line that opens or closes a code fence.
 const FENCE = /^\s*```/;
+// Pipe tables: a header row, a separator row, then body rows.
+const TABLE_ROW = /^\s*\|.*\|\s*$/;
+const TABLE_SEPARATOR = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$/;
+const MAX_TABLE_COLUMNS = 40;
+
+function tableCells(line) {
+  return line.trim().replace(/^\|/, '').replace(/\|$/, '').split(/(?<!\\)\|/)
+    .slice(0, MAX_TABLE_COLUMNS).map((cell) => cell.replace(/\\\|/g, '|').trim());
+}
+
+function tableAlignments(separator) {
+  return tableCells(separator).map((cell) => cell.startsWith(':') && cell.endsWith(':') ? 'center' : cell.endsWith(':') ? 'right' : cell.startsWith(':') ? 'left' : '');
+}
+
+function tableRow(section, cells, tag, alignments, columns) {
+  const row = document.createElement('tr');
+  for (let index = 0; index < columns; index++) {
+    const cell = document.createElement(tag);
+    if (alignments[index]) cell.setAttribute('align', alignments[index]);
+    inline(cell, cells[index] ?? '');
+    row.append(cell);
+  }
+  section.append(row);
+}
+
+function createTable(header, separator) {
+  const wrapper = document.createElement('div');
+  wrapper.className = 'table-wrap';
+  const table = document.createElement('table');
+  const head = document.createElement('thead');
+  const body = document.createElement('tbody');
+  const headings = tableCells(header);
+  const alignments = tableAlignments(separator);
+  tableRow(head, headings, 'th', alignments, headings.length);
+  table.append(head, body);
+  wrapper.append(table);
+  return { element: wrapper, addRow: (line) => tableRow(body, tableCells(line), 'td', alignments, headings.length) };
+}
 
 function renderFragment(text) {
   const fragment = document.createDocumentFragment();
-  let code = null, list = null, paragraph = null;
-  for (const line of String(text).split('\n')) {
+  let code = null, list = null, paragraph = null, table = null;
+  const lines = String(text).split('\n');
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index];
     if (FENCE.test(line)) {
-      paragraph = list = null;
+      paragraph = list = table = null;
       if (code) { code = null; continue; }
       const pre = document.createElement('pre'); code = document.createElement('code'); pre.append(code); fragment.append(pre); continue;
     }
     if (code) { code.append(document.createTextNode(line + '\n')); continue; }
+    if (table && TABLE_ROW.test(line)) { table.addRow(line); continue; }
+    table = null;
+    if (TABLE_ROW.test(line) && TABLE_SEPARATOR.test(lines[index + 1] ?? '')) {
+      paragraph = list = null;
+      table = createTable(line, lines[index + 1]);
+      fragment.append(table.element);
+      index++;
+      continue;
+    }
     const heading = /^(#{1,6})\s+(.+)$/.exec(line);
     const item = /^\s*(?:([-*+])|\d+\.)\s+(.+)$/.exec(line);
     if (heading) {

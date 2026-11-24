@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Icon } from './Icons.jsx';
-import { Markdown } from './Message.jsx';
+import { Markdown } from './Markdown.jsx';
 import { PageHeader, Empty, useLoader } from './ui.jsx';
 
 const api = window.edith;
