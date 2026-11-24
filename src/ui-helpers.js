@@ -85,15 +85,23 @@ function formatShellApproval(tool, color) {
 
 // run_remote: the target hosts (count first, production marked) lead, then
 // any forced-approval reasons and risk findings, then the command.
+// The target hosts of a remote (or elevated) call, production marked, and
+// why the prompt is forced. Empty when the call has no targets.
+function formatTargetLines(targets, color) {
+  if (!targets || !Array.isArray(targets.hosts)) return [];
+  const listed = targets.hosts.map((host) => `${host.name}${host.production ? " [PRODUCTION]" : ""}${host.read_only ? " [read-only]" : ""}`);
+  const count = Number.isSafeInteger(targets.count) ? targets.count : listed.length;
+  const more = count > listed.length ? ` +${count - listed.length} more` : "";
+  return [color.bold(`Targets (${count} host${count === 1 ? "" : "s"}): ${listed.join(", ")}${more}`),
+    ...(targets.reasons ?? []).map((reason) => color.yellow(`Always asks: ${reason}`))];
+}
+
 function formatRemoteApproval(tool, color) {
   const args = tool?.args ?? {};
   const targets = tool?.targets;
   const lines = [];
   if (targets && Array.isArray(targets.hosts)) {
-    const listed = targets.hosts.map((host) => `${host.name}${host.production ? " [PRODUCTION]" : ""}${host.read_only ? " [read-only]" : ""}`);
-    const more = targets.count > listed.length ? ` +${targets.count - listed.length} more` : "";
-    lines.push(color.bold(`Targets (${targets.count} host${targets.count === 1 ? "" : "s"}): ${listed.join(", ")}${more}`));
-    for (const reason of targets.reasons ?? []) lines.push(color.yellow(`Always asks: ${reason}`));
+    lines.push(...formatTargetLines(targets, color));
   } else if (Array.isArray(args.hosts)) {
     lines.push(color.bold(`Targets: ${args.hosts.join(", ")}`));
   }
@@ -125,7 +133,8 @@ function formatGenericApproval(tool, color) {
   const args = tool?.args ?? {};
   const headlineField = ["path", "filename", "action", "command"].find((field) => args[field]);
   const headline = headlineField ? `: ${formatArgValue(args[headlineField])}` : "";
-  const lines = [color.bold(`${tool?.name ?? "(unknown tool)"}${headline}`)];
+  const targets = formatTargetLines(tool?.targets, color);
+  const lines = [...targets, ...(targets.length ? [""] : []), color.bold(`${tool?.name ?? "(unknown tool)"}${headline}`)];
   for (const [key, value] of Object.entries(args)) {
     if (key === headlineField || value === undefined) continue;
     lines.push(color.dim(`  ${key}: ${formatArgValue(value)}`));
@@ -142,7 +151,8 @@ function formatScriptApproval(tool, color) {
   const risk = formatRiskLines(tool?.risk, color);
   const version = details.version ? ` v${details.version}` : "";
   const headline = tool?.name === "script_test" ? `Test saved script: ${args.name}${version} (Pester tests may run it)` : `Run saved script: ${args.name}${version}`;
-  const lines = [...risk, ...(risk.length ? [""] : []), color.bold(headline)];
+  const targets = formatTargetLines(tool?.targets, color);
+  const lines = [...targets, ...risk, ...(risk.length || targets.length ? [""] : []), color.bold(headline)];
   if (tool?.name === "script_run") {
     const parameters = Object.entries(details.parameters ?? args.parameters ?? {});
     if (!parameters.length) lines.push(color.dim("  (no parameters)"));
@@ -180,7 +190,8 @@ export function formatToolApproval(tool, { color = NOOP_COLOR } = {}) {
 // that text, led by any risk findings.
 function formatDetailedApproval(tool, color) {
   const risk = formatRiskLines(tool.risk, color).map((line) => line.replace("Risky command:", "Risk:"));
-  return [...risk, ...(risk.length ? [""] : []), color.bold(tool.name), tool.approval_text].join("\n");
+  const targets = formatTargetLines(tool.targets, color);
+  return [...targets, ...risk, ...(risk.length || targets.length ? [""] : []), color.bold(tool.name), tool.approval_text].join("\n");
 }
 
 // Model reasoning (reasoning_content) streams into its own transcript entry so

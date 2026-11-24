@@ -11,21 +11,39 @@
 //     diff.json            before -> after differences
 //
 // Statuses: planned, applying, applied, verify_failed, failed, rolling_back,
-// rolled_back, rollback_failed. Targets are local for now; records carry a
-// host field ("localhost") so remote execution can be added later.
-// Windows only: every program here is PowerShell (see changes-powershell.js).
+// rolled_back, rollback_failed. Windows only: every program here is
+// PowerShell (see changes-powershell.js).
+//
+// Where the PowerShell runs (runnerFor):
+// - host "localhost": EDITH's own process. When the change needs admin and
+//   EDITH is not elevated, the change_* call runs in the chat's elevated
+//   session (src/elevation.js runElevated, owner = the handler context) --
+//   only for calls the user approved as "Runs as Administrator": change_apply
+//   and change_rollback always ask, and change_snapshot/preview/verify ask
+//   whenever they would run elevated (assessChangeTool). Unattended runs and
+//   direct calls without that approval never elevate.
+// - an inventory host (WinRM, Windows): every program and script runs there
+//   through the chat's cached PSSession (src/remote.js runRemoteChild), in a
+//   private temp folder; snapshot artifacts (state JSON, .reg export, file
+//   copy, task XML, policy export) come back as content into this record's
+//   folder (bounded, REMOTE_FILE_BUDGET_BYTES per target), and rollback sends
+//   them back. read_only hosts refuse apply/rollback; production hosts are
+//   shown prominently in the approval.
 import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { join, win32 } from "node:path";
 import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { CONFIG_DIR } from "./constants.js";
+import { CONFIG_DIR, MAX_SHELL_TIMEOUT_MS } from "./constants.js";
 import { runPowerShellScript } from "./powershell-run.js";
 import { POWERSHELL_EXECUTABLE, powerShellArguments, encodePowerShellCommand } from "./shell.js";
 import { classifyCommand, describeRisk, isSystemPath } from "./command-safety.js";
 import { writeOutputFile } from "./output-files.js";
 import { recordDiagnostic } from "./diagnostics.js";
 import { snapshotProgram, restoreProgram, analyzeProgram, ELEVATION_PROGRAM } from "./changes-powershell.js";
+import { runElevated } from "./elevation.js";
+import { getHost, isLocalHostName } from "./hosts.js";
+import { runRemoteChild, winRmTarget, chatWinRm, assessRemoteCommand, REMOTE_FILE_BUDGET_BYTES } from "./remote.js";
 
 export const TARGET_TYPES = ["registry", "service", "file", "scheduled_task", "firewall_rule", "local_policy", "windows_feature", "custom"];
 const APPLYABLE = new Set(["planned", "failed"]);
@@ -44,20 +62,23 @@ const WINDOWS_ONLY = "Safe changes (change_*) currently support Windows only.";
 export function changesDir() { return join(CONFIG_DIR, "changes"); }
 
 // ---------------------------------------------------------------------------
-// Runners. The local runner runs as EDITH's own user. An admin helper can
-// install an elevated runner with the same two methods; it is used for
-// changes that need admin when EDITH itself is not elevated.
+// Runners. Each has kind ("local", "elevated", "remote") and two methods:
+//   runProgram(script, { timeoutMs, signal, files?, collect? })
+//     -> { stdout, files?, skipped? } | { error, outcome_unknown?, not_executed? }
+//   runScript({ script, scriptPath, logPath, timeoutMs, signal })
+//     -> runScriptProcess-shaped { exit_code, output_head, output_tail, bytes, error?, ... }
+// The local runner runs as EDITH's own user; the others are chosen per call
+// from the handler context (runnerFor).
 
 const localRunner = {
+  kind: "local",
   runProgram: (script, { timeoutMs, signal } = {}) => runPowerShellScript(script, timeoutMs, signal),
   runScript: (options) => runScriptProcess(options),
 };
-let elevatedRunner = null;
 let elevationOverride = null;
 let elevationCache;
 
-export function setElevatedRunner(runner) { elevatedRunner = runner ?? null; }
-// Tests (and the future admin helper) may answer the elevation question.
+// Tests may answer the "is EDITH itself elevated" question.
 export function setElevationProbe(probe) { elevationOverride = probe ?? null; elevationCache = undefined; }
 
 export async function isElevated(signal) {
@@ -70,30 +91,132 @@ export async function isElevated(signal) {
   return elevationCache;
 }
 
-async function runnerFor(record, signal) {
+const isRemoteRecord = (record) => Boolean(record?.host) && record.host !== "localhost";
+const clampTimeout = (ms) => Math.min(ms ?? SNAPSHOT_TIMEOUT_MS, MAX_SHELL_TIMEOUT_MS);
+const psLiteral = (value) => `'${String(value).replace(/['‘’‚‛]/g, "$&$&")}'`;
+
+// Writes a run's complete output to logPath; returns the runScriptProcess
+// shape (head/tail for the tool result).
+function loggedRun(logPath, output, result) {
+  const body = String(output ?? "");
+  try { writeFileSync(logPath, body, { mode: 0o600 }); } catch { /* the result still carries head/tail */ }
+  return { ...result, output_head: body.slice(0, HEAD_CHARS), output_tail: body.length > HEAD_CHARS ? body.slice(-TAIL_CHARS) : "", bytes: Buffer.byteLength(body) };
+}
+
+function sessionOutput(run) {
+  if (run?.full_output_path) { try { return readFileSync(run.full_output_path, "utf8"); } catch { /* below */ } }
+  const errors = String(run?.stderr ?? "").trim();
+  return `${run?.stdout ?? ""}${errors ? `\r\n---- errors and warnings ----\r\n${errors}\r\n` : ""}`;
+}
+
+// Programs and scripts in the chat's elevated session (one UAC prompt per
+// session). Programs run in their own scope (& { }), scripts as a .ps1 file,
+// so nothing (preferences such as $WhatIfPreference, variables, functions)
+// leaks into the session that run_shell_elevated shares.
+function elevatedSessionRunner(owner) {
+  return {
+    kind: "elevated",
+    async runProgram(script, { timeoutMs, signal } = {}) {
+      const run = await runElevated(owner, `& {\n${script}\n}`, { signal, timeoutMs: clampTimeout(timeoutMs) });
+      if (run?.not_executed) return { error: run.error, not_executed: true };
+      if (run?.timed_out || run?.cancelled) return { error: run.error, outcome_unknown: true };
+      const stdout = String(run?.stdout ?? "");
+      if (run?.error && !stdout.includes("@@EDITH@@")) return { error: run.error, outcome_unknown: true };
+      return { stdout };
+    },
+    async runScript({ script, scriptPath, logPath, timeoutMs, signal }) {
+      if (signal?.aborted) return { error: "Cancelled before the script started; nothing executed.", not_executed: true };
+      writeFileSync(scriptPath, `﻿${script}`, { mode: 0o600 });
+      const run = await runElevated(owner, `& ${psLiteral(scriptPath)}`, { signal, timeoutMs: clampTimeout(timeoutMs) });
+      if (run?.not_executed) return loggedRun(logPath, "", { error: run.error, not_executed: true });
+      const status = run.timed_out ? { error: run.error, timed_out: true, exit_code: null }
+        : run.cancelled ? { error: run.error, cancelled: true, exit_code: null }
+          : { exit_code: run.exit_code ?? null, ...(run.error ? { error: run.error } : {}) };
+      return loggedRun(logPath, sessionOutput(run), status);
+    },
+  };
+}
+
+// Programs and scripts on a WinRM inventory host (see runRemoteChild).
+// context: the handler context (featureStates["shell-session"] holds the
+// chat's PSSessions); tests may pass winrm and shellState.
+function remoteRunner(host, context = {}) {
+  const transport = context.winrm ?? chatWinRm;
+  const state = context.shellState ?? context.featureStates?.["shell-session"];
+  const bom = (text) => Buffer.from(`﻿${text}`, "utf8");
+  return {
+    kind: "remote", host,
+    async runProgram(script, { timeoutMs, signal, files = {}, collect = "" } = {}) {
+      const run = await runRemoteChild(host, { files: { ...files, "main.ps1": bom(script) }, collect, timeoutMs: clampTimeout(timeoutMs), signal, state, winrm: transport });
+      if (run.error && !String(run.output ?? "").includes("@@EDITH@@")) return { error: `${host.name}: ${run.error}`, outcome_unknown: !run.connect_failed };
+      return { stdout: run.output, files: run.files, skipped: run.skipped };
+    },
+    async runScript({ script, scriptPath, logPath, timeoutMs, signal }) {
+      if (signal?.aborted) return { error: "Cancelled before the script started; nothing executed.", not_executed: true };
+      writeFileSync(scriptPath, `﻿${script}`, { mode: 0o600 });
+      const run = await runRemoteChild(host, { files: { "main.ps1": bom(script) }, timeoutMs: clampTimeout(timeoutMs), signal, state, winrm: transport });
+      const output = `${run.output ?? ""}${run.error ? `\r\n---- ${host.name}: ${run.error} ----\r\n` : ""}`;
+      const status = run.connect_failed ? { error: `${host.name}: ${run.error}`, not_executed: true }
+        : run.timed_out ? { error: `${host.name}: ${run.error}`, timed_out: true, exit_code: null }
+          : run.cancelled ? { error: `${host.name}: ${run.error}`, cancelled: true, exit_code: null }
+            : run.error && typeof run.exit_code !== "number" ? { error: `${host.name}: ${run.error}`, exit_code: null }
+              : { exit_code: run.exit_code ?? null };
+      return loggedRun(logPath, output, status);
+    },
+  };
+}
+
+// Calls the user approved as "Runs as Administrator" (assessChangeTool),
+// keyed by the args object the dispatcher passes to assess and handler.
+const elevationApproved = new WeakSet();
+
+// The runner for one change_* call: the record's remote host, else the
+// chat's elevated session when the change needs admin, EDITH is not
+// elevated and the user approved this call to run elevated, else local.
+async function runnerFor(record, { signal, args, context } = {}) {
+  if (isRemoteRecord(record)) return { runner: remoteRunner(winRmTarget(record.host), context), elevated: null, via: "remote" };
   const elevated = await isElevated(signal);
-  if (record.requires_admin && !elevated && elevatedRunner) return { runner: elevatedRunner, elevated, via: "elevated-runner" };
+  if (!record.requires_admin || elevated) return { runner: localRunner, elevated, via: "local" };
+  if (context && args && elevationApproved.has(args) && context.headless?.() !== true) {
+    return { runner: elevatedSessionRunner(context), elevated, via: "elevated-session" };
+  }
   return { runner: localRunner, elevated, via: "local" };
+}
+
+// An approved elevated call first makes sure the session starts (UAC), so a
+// declined prompt changes nothing and says so.
+async function ensureRunner(runner, signal) {
+  if (runner.kind !== "elevated") return null;
+  const reply = await runner.runProgram(ELEVATION_PROGRAM, { timeoutMs: 60_000, signal });
+  if (!reply?.error) return null;
+  return { error: `Not executed: the elevated (Administrator) session is not available: ${reply.error}`, not_executed: true, needs_admin: true };
 }
 
 function needsAdminError(record) {
   const targets = record.targets.filter((target) => target.needs_admin).map((target) => target.label);
   return {
     error: `${record.id} needs administrator rights (${targets.join("; ")}), and EDITH is not running elevated. Nothing was changed. `
-      + "Restart EDITH as administrator (or run the steps in an elevated session) and try again.",
+      + "Call it again through the agent so the user can approve running it as Administrator (UAC), or restart EDITH as administrator.",
     needs_admin: true, not_executed: true,
   };
 }
 
-// Runs one generated program and parses its @@EDITH@@ JSON reply.
-async function runProgram(runner, script, { timeoutMs = SNAPSHOT_TIMEOUT_MS, signal } = {}) {
-  const reply = await runner.runProgram(script, { timeoutMs, signal });
+function readOnlyHostError(record, action) {
+  return { error: `Not executed: ${record.host} is marked read-only, so ${action} is refused. Nothing was changed. The user can clear read_only with host_update if this change is intended.`, not_executed: true, read_only_host: true };
+}
+
+// Runs one generated program and parses its @@EDITH@@ JSON reply. Remote
+// runners also return the files the program wrote (collect prefix).
+async function runProgram(runner, script, { timeoutMs = SNAPSHOT_TIMEOUT_MS, signal, files, collect } = {}) {
+  const reply = await runner.runProgram(script, { timeoutMs, signal, ...(files ? { files } : {}), ...(collect ? { collect } : {}) });
   if (reply?.error) return { ok: false, error: reply.error, outcome_unknown: reply.outcome_unknown === true };
   const text = String(reply?.stdout ?? "");
   const marker = text.lastIndexOf("@@EDITH@@");
   if (marker < 0) return { ok: false, error: `Unexpected PowerShell reply: ${text.trim().slice(0, 300) || "(empty)"}` };
-  try { return JSON.parse(text.slice(marker + 9)); }
+  let parsed;
+  try { parsed = JSON.parse(text.slice(marker + 9)); }
   catch { return { ok: false, error: `Unreadable PowerShell reply: ${text.slice(marker + 9, marker + 309)}` }; }
+  return reply.files ? { ...parsed, files: reply.files, skipped: reply.skipped ?? [] } : parsed;
 }
 
 // Large inputs (scripts) go through a JSON file: -EncodedCommand is limited
@@ -274,13 +397,19 @@ function checkScript(name, value, required) {
 }
 
 // Validates change_plan arguments; returns the normalized plan or throws.
-export function validatePlan(args = {}) {
+// host: "localhost" (or this machine's name) or one WinRM inventory host.
+export function planHost(value, { hosts } = {}) {
+  const name = text(value) || "localhost";
+  if (/^(localhost|\.|127\.0\.0\.1)$/i.test(name) || isLocalHostName(name)) return "localhost";
+  return winRmTarget(name, hosts).name;
+}
+
+export function validatePlan(args = {}, { hosts } = {}) {
   const title = text(args.title);
   const reason = text(args.reason);
   if (!title || title.length > 200) throw new Error("title is required (up to 200 characters).");
   if (!reason || reason.length > 2000) throw new Error("reason is required (up to 2000 characters).");
-  const host = text(args.host) || "localhost";
-  if (!/^(localhost|\.|127\.0\.0\.1)$/i.test(host)) throw new Error("Only local changes are supported for now; plan with host \"localhost\".");
+  const host = planHost(args.host, { hosts });
   if (!Array.isArray(args.targets) || !args.targets.length) throw new Error("targets must list at least one target.");
   if (args.targets.length > MAX_TARGETS) throw new Error(`A change may have at most ${MAX_TARGETS} targets; split it.`);
   const targets = args.targets.map(normalizeTarget);
@@ -296,7 +425,7 @@ export function validatePlan(args = {}) {
     timeoutSeconds = Number(args.timeout_seconds);
     if (!Number.isInteger(timeoutSeconds) || timeoutSeconds < 10 || timeoutSeconds > 3600) throw new Error("timeout_seconds must be an integer from 10 to 3600.");
   }
-  return { title, reason, host: "localhost", targets, scripts: { apply, verify, rollback }, timeout_seconds: timeoutSeconds };
+  return { title, reason, host, targets, scripts: { apply, verify, rollback }, timeout_seconds: timeoutSeconds };
 }
 
 // ---------------------------------------------------------------------------
@@ -446,12 +575,17 @@ export async function planChange(args = {}, { agentId, signal } = {}) {
   addHistory(record, "planned");
   saveRecord(record);
   recordDiagnostic("change", { action: "plan", outcome: "planned", count: plan.targets.length });
-  const elevated = await isElevated(signal);
+  const remoteHost = isRemoteRecord(record) ? getHost(record.host) : null;
+  const elevated = remoteHost ? null : await isElevated(signal);
+  const warnings = [];
+  if (record.requires_admin && elevated === false) warnings.push("This change needs administrator rights and EDITH is not elevated: change_apply and change_rollback will ask the user to run it as Administrator in this chat's elevated session (Windows shows one UAC prompt), and snapshots, preview and verify ask before running elevated.");
+  if (remoteHost?.read_only) warnings.push(`${remoteHost.name} is marked read-only: change_apply and change_rollback will be refused there.`);
+  if (remoteHost && plan.timeout_seconds * 1000 > MAX_SHELL_TIMEOUT_MS) warnings.push(`Remote scripts are limited to ${MAX_SHELL_TIMEOUT_MS / 1000} s.`);
   return {
-    action: "change_planned", id, status: record.status, record_path: dir,
+    action: "change_planned", id, status: record.status, host: record.host, record_path: dir,
     targets: plan.targets.map((target) => target.label),
-    requires_admin: record.requires_admin, elevated,
-    ...(record.requires_admin && !elevated ? { warning: `This change needs administrator rights and EDITH is not elevated${elevatedRunner ? "; an elevated helper will be used" : "; apply will be refused until EDITH runs as administrator"}.` } : {}),
+    requires_admin: record.requires_admin, ...(remoteHost ? { production: remoteHost.production, read_only: remoteHost.read_only } : { elevated }),
+    ...(warnings.length ? { warning: warnings.join(" ") } : {}),
     rollback: plan.scripts.rollback ? "rollback_script provided" : "generated from the before snapshot",
     ...(risk.length ? { risk: describeRisk(risk) } : {}),
     ...(scriptCheck ? { script_check: scriptCheck } : {}),
@@ -481,16 +615,54 @@ export function readState(id, phase, target) {
   try { return JSON.parse(readFileSync(statePath(id, phase, target), "utf8").replace(/^\uFEFF/, "")); } catch { return null; }
 }
 
+// Remote programs see these paths relative to their own temp folder (see
+// changes-powershell.js); "out-" files come back, "in-" files are sent.
+const REMOTE_ROOT = "@@ROOT@@";
+const REMOTE_STATE = "out-state.json";
+const REMOTE_ARTIFACT = "out-artifact-";
+
+// Snapshots one target on a remote host and stores the state JSON and the
+// artifacts it returned under this record's phase folder.
+async function remoteSnapshotTarget(record, phase, target, { signal, runner }) {
+  const args = { ...targetArgs(target), state_path: `${REMOTE_ROOT}${REMOTE_STATE}`, artifact: `${REMOTE_ROOT}${REMOTE_ARTIFACT}${artifactName(target)}`,
+    max_copy: Math.floor(REMOTE_FILE_BUDGET_BYTES * 0.8) };
+  const reply = await runProgram(runner, snapshotProgram(target.type, args), { signal, collect: "out-" });
+  if (!reply.ok) return reply;
+  const files = reply.files ?? {};
+  if (!files[REMOTE_STATE]) {
+    return { ok: false, error: reply.skipped?.includes(REMOTE_STATE) ? "The target's state is too large to transfer from the remote host; choose a narrower target." : "The remote host returned no state for this target." };
+  }
+  const dir = join(recordDir(record.id), phase);
+  const state = JSON.parse(files[REMOTE_STATE].toString("utf8").replace(/^﻿/, ""));
+  const skipped = (reply.skipped ?? []).filter((name) => name.startsWith(REMOTE_ARTIFACT)).map((name) => name.slice(REMOTE_ARTIFACT.length));
+  // A file copy that could not be transferred cannot be restored from.
+  if (target.type === "file" && skipped.length && state.copied) state.copied = false;
+  writeFileSync(statePath(record.id, phase, target), JSON.stringify(state), { mode: 0o600 });
+  for (const [name, content] of Object.entries(files)) {
+    if (!name.startsWith(REMOTE_ARTIFACT)) continue;
+    const local = name.slice(REMOTE_ARTIFACT.length);
+    if (local.startsWith(`t${target.index}-`) && !/[\\/]/.test(local)) writeFileSync(join(dir, local), content, { mode: 0o600 });
+  }
+  return { ...reply, ...(skipped.length ? { result: { ...reply.result, artifacts_not_transferred: skipped } } : {}) };
+}
+
+function snapshotTarget(record, phase, target, { signal, runner }) {
+  if (runner.kind === "remote") return remoteSnapshotTarget(record, phase, target, { signal, runner });
+  const args = { ...targetArgs(target), state_path: statePath(record.id, phase, target), artifact: join(recordDir(record.id), phase, artifactName(target)) };
+  return runProgram(runner, snapshotProgram(target.type, args), { signal });
+}
+
 async function takeSnapshot(record, phase, { signal, runner }) {
   const dir = join(recordDir(record.id), phase);
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const elevated = await isElevated(signal);
+  const elevated = runner.kind === "elevated" ? true : runner.kind === "remote" ? null : await isElevated(signal);
   const results = [];
   for (const target of record.targets) {
     if (signal?.aborted) break;
-    const args = { ...targetArgs(target), state_path: statePath(record.id, phase, target), artifact: join(dir, artifactName(target)) };
-    const reply = await runProgram(runner, snapshotProgram(target.type, args), { signal });
+    let reply;
+    try { reply = await snapshotTarget(record, phase, target, { signal, runner }); }
+    catch (error) { reply = { ok: false, error: error.message }; }
     const needsAdmin = reply.ok && reply.result?.needs_admin === true;
     results.push({
       index: target.index, label: target.label, ok: reply.ok === true && !needsAdmin,
@@ -498,14 +670,16 @@ async function takeSnapshot(record, phase, { signal, runner }) {
       ...(needsAdmin ? { needs_admin: true, error: "Reading this target needs administrator rights." } : {}),
     });
   }
-  const summary = { at: nowIso(), elevated, complete: results.length === record.targets.length && results.every((result) => result.ok), targets: results };
+  const summary = { at: nowIso(), elevated, ...(runner.kind === "remote" ? { host: record.host } : {}),
+    complete: results.length === record.targets.length && results.every((result) => result.ok), targets: results };
   record.snapshots[phase] = summary;
   addHistory(record, `snapshot_${phase}`, { complete: summary.complete });
   saveRecord(record);
   return summary;
 }
 
-export async function snapshotChange(args = {}, { signal } = {}) {
+export async function snapshotChange(args = {}, context = {}) {
+  const { signal } = context;
   return changeOperation(args, async (record) => {
     const phase = args.phase;
     if (!["before", "after"].includes(phase)) return { error: 'phase must be "before" or "after".' };
@@ -513,16 +687,22 @@ export async function snapshotChange(args = {}, { signal } = {}) {
       return { error: `${record.id} is ${record.status}; its before snapshot is locked once a change has been applied.` };
     }
     if (phase === "after" && record.status === "planned") return { error: `${record.id} has not been applied yet; take a before snapshot instead.` };
-    const { runner } = await runnerFor(record, signal);
+    const { runner } = await runnerFor(record, { signal, args, context });
+    const unavailable = await ensureRunner(runner, signal);
+    if (unavailable) return unavailable;
     const summary = await takeSnapshot(record, phase, { signal, runner });
     recordDiagnostic("change", { action: `snapshot_${phase}`, outcome: summary.complete ? "complete" : "incomplete", count: summary.targets.length });
-    const result = { action: "change_snapshot", id: record.id, phase, complete: summary.complete, elevated: summary.elevated, targets: summary.targets, snapshot_path: join(recordDir(record.id), phase) };
+    const result = { action: "change_snapshot", id: record.id, host: record.host, phase, complete: summary.complete, elevated: summary.elevated, targets: summary.targets, snapshot_path: join(recordDir(record.id), phase) };
     if (phase === "after" && record.snapshots.before) {
       const diff = computeDiff(record, "before", "after");
       writeDiff(record, diff);
       result.diff = boundedDiff(diff);
     }
-    if (summary.targets.some((target) => target.needs_admin)) result.warning = "Some targets need administrator rights to read; run EDITH as administrator for a complete snapshot.";
+    if (summary.targets.some((target) => target.needs_admin)) {
+      result.warning = runner.kind === "local" && !summary.elevated
+        ? "Some targets need administrator rights to read. Call change_snapshot again through the agent so the user can approve running it as Administrator, for a complete snapshot."
+        : "Some targets need administrator rights to read and could not be read.";
+    }
     return result;
   });
 }
@@ -717,7 +897,8 @@ export function classifyPreviewCommand(command) {
   }
 }
 
-export async function previewChange(args = {}, { signal } = {}) {
+export async function previewChange(args = {}, context = {}) {
+  const { signal } = context;
   return changeOperation(args, async (record) => {
     const apply = readScript(record.id, "apply");
     const analysis = await analyzeScripts({ apply }, ["apply"], signal);
@@ -742,13 +923,16 @@ export async function previewChange(args = {}, { signal } = {}) {
         ...(scriptCheck ? { script_check: scriptCheck } : {}),
       };
     }
-    const run = await runRecordScript(record, "apply", { signal, runner: localRunner, whatIf: true, timeoutMs: 120_000 });
-    record.preview = { at: nowIso(), executed: true, exit_code: run.exit_code ?? null, log: run.log };
+    const { runner } = await runnerFor(record, { signal, args, context });
+    const unavailable = await ensureRunner(runner, signal);
+    if (unavailable) return unavailable;
+    const run = await runRecordScript(record, "apply", { signal, runner, whatIf: true, timeoutMs: 120_000 });
+    record.preview = { at: nowIso(), executed: true, exit_code: run.exit_code ?? null, log: run.log, ...(runner.kind !== "local" ? { via: runner.kind } : {}) };
     addHistory(record, "previewed", { exit_code: run.exit_code ?? null });
     saveRecord(record);
     recordDiagnostic("change", { action: "preview", outcome: passed(run) ? "ok" : "error", exit_code: run.exit_code ?? undefined });
     return {
-      action: "change_preview", id: record.id, executed: true, whatif: true, ...scriptSummary(run),
+      action: "change_preview", id: record.id, host: record.host, executed: true, whatif: true, ...scriptSummary(run),
       whatif_capable: whatIfCapable.slice(0, 50), note,
       ...(scriptCheck ? { script_check: scriptCheck } : {}),
     };
@@ -758,13 +942,24 @@ export async function previewChange(args = {}, { signal } = {}) {
 // ---------------------------------------------------------------------------
 // change_apply
 
-export async function applyChange(args = {}, { signal } = {}) {
+// The runner for apply/rollback, or the refusal: read-only host, admin
+// needed without an approved elevated session, or a declined UAC prompt.
+async function changingRunner(record, action, { signal, args, context }) {
+  if (isRemoteRecord(record) && getHost(record.host)?.read_only) return { refusal: readOnlyHostError(record, action) };
+  const { runner, elevated } = await runnerFor(record, { signal, args, context });
+  if (record.requires_admin && elevated === false && runner.kind === "local") return { refusal: needsAdminError(record) };
+  const unavailable = await ensureRunner(runner, signal);
+  return unavailable ? { refusal: unavailable } : { runner };
+}
+
+export async function applyChange(args = {}, context = {}) {
+  const { signal } = context;
   return changeOperation(args, async (record) => {
     if (!APPLYABLE.has(record.status)) {
       return { error: `${record.id} is ${record.status}; only planned (or failed) changes can be applied. Roll it back or plan a new change.` };
     }
-    const { runner, elevated } = await runnerFor(record, signal);
-    if (record.requires_admin && !elevated && runner === localRunner) return needsAdminError(record);
+    const { runner, refusal } = await changingRunner(record, "change_apply", { signal, args, context });
+    if (refusal) return refusal;
     if (!record.snapshots.before) await takeSnapshot(record, "before", { signal, runner });
     const incomplete = record.snapshots.before.targets.filter((target) => !target.ok);
     if (incomplete.length && !record.scripts.rollback) {
@@ -797,7 +992,8 @@ export async function applyChange(args = {}, { signal } = {}) {
     const outputFile = saveOutputFile(`change-apply-${record.id}`, [["apply", applyRun], ["verify", verifyRun]]);
     recordDiagnostic("change", { action: "apply", outcome: record.status, count: record.targets.length, exit_code: applyRun.exit_code ?? undefined });
     return {
-      action: "change_applied", id: record.id, status: record.status,
+      action: "change_applied", id: record.id, host: record.host, status: record.status,
+      ...(runner.kind === "elevated" ? { elevated: true } : {}),
       apply: scriptSummary(applyRun),
       ...(verifyRun ? { verify: { passed: passed(verifyRun), ...scriptSummary(verifyRun) } } : { verify: "not run (apply did not succeed)" }),
       ...(diff ? { diff: boundedDiff(diff) } : { diff: "not captured (cancelled)" }),
@@ -813,10 +1009,13 @@ export async function applyChange(args = {}, { signal } = {}) {
 // ---------------------------------------------------------------------------
 // change_verify
 
-export async function verifyChange(args = {}, { signal } = {}) {
+export async function verifyChange(args = {}, context = {}) {
+  const { signal } = context;
   return changeOperation(args, async (record) => {
     if (record.status === "planned") return { error: `${record.id} has not been applied yet.` };
-    const { runner } = await runnerFor(record, signal);
+    const { runner } = await runnerFor(record, { signal, args, context });
+    const unavailable = await ensureRunner(runner, signal);
+    if (unavailable) return unavailable;
     const run = await runRecordScript(record, "verify", { signal, runner, timeoutMs: VERIFY_TIMEOUT_MS });
     const ok = passed(run);
     record.verify = { at: nowIso(), passed: ok, exit_code: run.exit_code ?? null, log: run.log };
@@ -826,7 +1025,7 @@ export async function verifyChange(args = {}, { signal } = {}) {
     saveRecord(record);
     recordDiagnostic("change", { action: "verify", outcome: ok ? "passed" : "failed", exit_code: run.exit_code ?? undefined });
     return {
-      action: "change_verified", id: record.id, passed: ok, status: record.status, ...scriptSummary(run),
+      action: "change_verified", id: record.id, host: record.host, passed: ok, status: record.status, ...scriptSummary(run),
       ...(["rolled_back", "rollback_failed"].includes(record.status) ? { note: "This change was rolled back; a failing verify_script is expected." } : {}),
     };
   });
@@ -846,14 +1045,37 @@ function restorableProblems(record) {
   });
 }
 
-export async function rollbackChange(args = {}, { signal } = {}) {
+// Restores one target from the before snapshot. On a remote host the before
+// state and artifacts are sent along as files ("in-" names).
+function restoreTarget(record, target, { signal, runner }) {
+  const dir = recordDir(record.id);
+  const remote = runner.kind === "remote";
+  const files = {};
+  if (remote) {
+    files["in-before.json"] = readFileSync(statePath(record.id, "before", target));
+    const stateName = `t${target.index}-${target.type}.json`;
+    for (const name of readdirSync(join(dir, "before"))) {
+      if (name !== stateName && name.startsWith(artifactName(target))) files[`in-artifact-${name}`] = readFileSync(join(dir, "before", name));
+    }
+  }
+  const program = restoreProgram(target.type, {
+    ...targetArgs(target),
+    before_path: remote ? `${REMOTE_ROOT}in-before.json` : statePath(record.id, "before", target),
+    before_artifact: remote ? `${REMOTE_ROOT}in-artifact-${artifactName(target)}` : join(dir, "before", artifactName(target)),
+  });
+  writeFileSync(join(dir, "scripts", `restore-t${target.index}-${target.type}.ps1`), program, { mode: 0o600 });
+  return runProgram(runner, program, { signal, ...(remote ? { files } : {}) });
+}
+
+export async function rollbackChange(args = {}, context = {}) {
+  const { signal } = context;
   return changeOperation(args, async (record) => {
     if (!ROLLBACKABLE.has(record.status)) return { error: `${record.id} is ${record.status}; there is nothing to roll back.` };
     const useScript = Boolean(record.scripts.rollback);
     const problems = useScript ? [] : restorableProblems(record);
     if (problems.length) return { error: `${record.id} cannot be restored from its snapshots: ${problems.join("; ")}. Nothing was changed.`, not_executed: true };
-    const { runner, elevated } = await runnerFor(record, signal);
-    if (record.requires_admin && !elevated && runner === localRunner) return needsAdminError(record);
+    const { runner, refusal } = await changingRunner(record, "change_rollback", { signal, args, context });
+    if (refusal) return refusal;
     if (signal?.aborted) return { error: "Cancelled before rollback; nothing executed.", not_executed: true };
 
     record.status = "rolling_back";
@@ -868,11 +1090,9 @@ export async function rollbackChange(args = {}, { signal } = {}) {
     } else {
       for (const target of [...record.targets].reverse()) {
         if (signal?.aborted) { steps.push({ label: target.label, ok: false, error: "cancelled before this target" }); continue; }
-        const program = restoreProgram(target.type, {
-          ...targetArgs(target), before_path: statePath(record.id, "before", target), before_artifact: join(dir, "before", artifactName(target)),
-        });
-        writeFileSync(join(dir, "scripts", `restore-t${target.index}-${target.type}.ps1`), program, { mode: 0o600 });
-        const reply = await runProgram(runner, program, { signal });
+        let reply;
+        try { reply = await restoreTarget(record, target, { signal, runner }); }
+        catch (error) { reply = { ok: false, error: error.message }; }
         steps.push({ label: target.label, ok: reply.ok === true, ...(reply.ok ? reply.result : { error: reply.error }) });
       }
     }
@@ -887,7 +1107,8 @@ export async function rollbackChange(args = {}, { signal } = {}) {
     const outputFile = scriptRun ? saveOutputFile(`change-rollback-${record.id}`, [["rollback", scriptRun]]) : undefined;
     recordDiagnostic("change", { action: "rollback", outcome: record.status, count: record.targets.length });
     return {
-      action: "change_rolled_back", id: record.id, status: record.status, method: useScript ? "rollback_script" : "restore from before snapshot",
+      action: "change_rolled_back", id: record.id, host: record.host, status: record.status, method: useScript ? "rollback_script" : "restore from before snapshot",
+      ...(runner.kind === "elevated" ? { elevated: true } : {}),
       steps,
       restored_matches_before: record.status === "rolled_back",
       ...(remaining.length ? { differences_from_before: boundedDiff({ count: comparison.count, targets: remaining }) } : {}),
@@ -943,9 +1164,12 @@ export async function changeLog(args = {}) {
     const until = parseWhen(args.until, "until");
     const status = text(args.status);
     const target = text(args.target).toLowerCase();
+    const hostArg = text(args.host).toLowerCase();
+    const host = !hostArg ? "" : /^(localhost|\.|127\.0\.0\.1)$/.test(hostArg) || isLocalHostName(hostArg) ? "localhost" : hostArg;
     const limit = Number.isInteger(args.limit) && args.limit > 0 ? Math.min(args.limit, 200) : 50;
     const inRange = (at) => { const time = Date.parse(at); return (since === null || time >= since) && (until === null || time <= until); };
     const matches = listRecords().filter((record) => (!status || record.status === status)
+      && (!host || String(record.host ?? "localhost").toLowerCase() === host)
       && (!target || record.targets.some((entry) => entry.label.toLowerCase().includes(target)))
       && (since === null && until === null || [record.created_at, ...record.history.map((event) => event.at)].some(inRange)))
       .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
@@ -962,18 +1186,93 @@ export async function changeLog(args = {}) {
 }
 
 // ---------------------------------------------------------------------------
-// Approval text for change_apply / change_rollback (always asked).
+// Approval: text for change_apply / change_rollback (always asked) and the
+// approval-time assessment of every change_* call that runs PowerShell.
 
-const ADMIN_FINDING = { category: "privilege", label: "Needs administrator rights", reason: "EDITH is not elevated, so this will be refused unless an elevated helper is available." };
+const ELEVATION_REASON = "runs as Administrator in this chat's elevated PowerShell session (EDITH is not elevated); Windows shows a UAC prompt if that session is not open yet";
+const ELEVATION_FINDING = { category: "privilege", label: "Runs as Administrator", reason: `This change needs administrator rights: it ${ELEVATION_REASON}.` };
 
 function indent(block) { return block.split(/\r?\n/).map((line) => `    ${line}`).join("\n"); }
 
-export function applyApprovalDetail(args = {}) {
+// Where a record's PowerShell will run: { host (inventory record) } for a
+// remote change, else { elevate } when it needs the elevated session.
+async function executionPlace(record, signal) {
+  if (isRemoteRecord(record)) return { host: getHost(record.host) ?? { name: record.host, missing: true } };
+  return { elevate: record.requires_admin && !(await isElevated(signal)) };
+}
+
+function hostLine(record, place) {
+  if (!place.host) return `Host: localhost (this machine)${place.elevate ? "   RUNS AS ADMINISTRATOR" : ""}`;
+  const flags = [place.host.production ? "PRODUCTION" : "", place.host.read_only ? "read-only" : "", place.host.missing ? "NOT IN THE INVENTORY" : ""].filter(Boolean);
+  return `Host: ${place.host.name}${flags.length ? ` [${flags.join(", ")}]` : ""} (remote, WinRM)`;
+}
+
+function placeLines(place) {
+  if (place.elevate) return ["Runs as Administrator: EDITH is not elevated, so the scripts run in this chat's elevated PowerShell session.", "Windows shows a UAC prompt if that session is not open yet."];
+  if (place.host) return [`Runs on ${place.host.name} through this chat's PowerShell remoting session; snapshots are copied back to this machine.`];
+  return [];
+}
+
+const placeFindings = (place) => [
+  ...(place.elevate ? [ELEVATION_FINDING] : []),
+  ...(place.host?.production ? [{ category: "remote", label: `Production host ${place.host.name}`, reason: "The change runs on a host marked production." }] : []),
+];
+
+// The approval card's host view (desktop and terminal).
+function placeTargets(place, reasons = []) {
+  const host = place.host ? { name: place.host.name, production: place.host.production === true, read_only: place.host.read_only === true } : { name: "localhost" };
+  return { count: 1, hosts: [host], ...(reasons.length ? { reasons } : {}) };
+}
+
+// Approval-time assessment for change_snapshot, change_preview,
+// change_verify, change_apply and change_rollback (see assessFeatureTool):
+// - local change that needs admin while EDITH is not elevated (interactive
+//   runs only): marks this call as approved to run elevated and returns
+//   elevated: true; snapshot/preview/verify are made to ask (policy), since
+//   they would otherwise run as Administrator without a prompt. Simple and
+//   safe: every elevated call is approved, even when the session is open
+//   (then no UAC prompt appears). Unattended runs never elevate.
+// - remote change: read_only hosts refuse apply and rollback; preview and
+//   verify scripts and custom snapshot read_commands get run_remote's checks
+//   (read_only hosts and unattended runs refuse what is not read-only,
+//   production asks).
+export async function assessChangeTool(name, args = {}, { headless = false, signal } = {}) {
+  let record;
+  try { record = loadRecord(text(args.id)); } catch { return null; }
+  const place = await executionPlace(record, signal);
+  if (!place.host) {
+    if (!place.elevate || headless) return null;
+    elevationApproved.add(args);
+    const always = name === "change_apply" || name === "change_rollback";
+    const reasons = [ELEVATION_REASON];
+    return { elevated: true, targets: placeTargets(place, reasons), ...(always ? {} : { policy: { reasons } }) };
+  }
+  if (place.host.missing) return { blocked: { error: `Not executed: ${record.host} is no longer in the host inventory.`, not_executed: true } };
+  if ((name === "change_apply" || name === "change_rollback") && place.host.read_only) return { blocked: readOnlyHostError(record, name) };
+  const commands = name === "change_verify" ? [readScript(record.id, "verify")]
+    : name === "change_preview" ? [readScript(record.id, "apply")]
+      : name === "change_snapshot" ? record.targets.filter((target) => target.type === "custom").map((target) => target.read_command) : [];
+  const findings = [];
+  const reasons = [];
+  for (const command of commands.filter(Boolean)) {
+    const assessment = await assessRemoteCommand({ hosts: [record.host], command }, { headless, signal });
+    if (assessment.blocked) return { blocked: { ...assessment.blocked, error: String(assessment.blocked.error).replace("this command is", `this ${name} script is`) } };
+    findings.push(...(assessment.findings ?? []));
+    reasons.push(...(assessment.policy?.reasons ?? []));
+  }
+  if (place.host.production && !headless && !reasons.length && name !== "change_snapshot") reasons.push(`production host: ${place.host.name}`);
+  const unique = [...new Set(reasons)];
+  return { findings, ...(unique.length ? { policy: { reasons: unique } } : {}), targets: placeTargets(place, unique) };
+}
+
+export async function applyApprovalDetail(args = {}) {
   const record = loadRecord(text(args.id));
+  const place = await executionPlace(record);
   const apply = readScript(record.id, "apply");
   const before = record.snapshots.before;
   const lines = [
-    `${record.id}: ${record.title}`, `Reason: ${record.reason}`, `Host: ${record.host}   Status: ${record.status}`,
+    hostLine(record, place), ...placeLines(place), "",
+    `${record.id}: ${record.title}`, `Reason: ${record.reason}`, `Status: ${record.status}`,
     "Targets:", ...record.targets.map((target) => `  - ${target.label}${target.needs_admin ? " (admin)" : ""}`),
     before ? `Before snapshot: ${before.at}${before.complete ? "" : " (INCOMPLETE)"}` : "Before snapshot: will be taken first",
     `Rollback: ${record.scripts.rollback ? "rollback_script" : "restore from the before snapshot"}`,
@@ -981,19 +1280,23 @@ export function applyApprovalDetail(args = {}) {
     "", "Verify script:", indent(headLines(readScript(record.id, "verify"), 12)),
   ];
   const findings = [
-    { category: "system_config", label: "Applies a recorded system change", reason: "Runs the apply script with your privileges, then verifies it and snapshots the result for rollback." },
+    { category: "system_config", label: "Applies a recorded system change", reason: place.host
+      ? `Runs the apply script on ${place.host.name}, then verifies it and snapshots the result for rollback.`
+      : "Runs the apply script with your privileges, then verifies it and snapshots the result for rollback." },
     ...scriptRisk(apply),
-    ...(record.requires_admin && elevationCache === false && !elevatedRunner ? [ADMIN_FINDING] : []),
+    ...placeFindings(place),
   ];
   return { approval_text: lines.join("\n"), risk: { findings } };
 }
 
-export function rollbackApprovalDetail(args = {}) {
+export async function rollbackApprovalDetail(args = {}) {
   const record = loadRecord(text(args.id));
+  const place = await executionPlace(record);
   const diff = readDiff(record.id);
   const rollback = record.scripts.rollback ? readScript(record.id, "rollback") : "";
   const lines = [
-    `${record.id}: ${record.title}`, `Status: ${record.status}   Host: ${record.host}`,
+    hostLine(record, place), ...placeLines(place), "",
+    `${record.id}: ${record.title}`, `Status: ${record.status}`,
     `Method: ${rollback ? "run rollback_script" : "restore each target from the before snapshot"}`,
     "Targets:", ...record.targets.map((target) => `  - ${target.label}`),
   ];
@@ -1010,7 +1313,7 @@ export function rollbackApprovalDetail(args = {}) {
     { category: "system_config", label: "Rolls back a recorded system change", reason: "Restores the targets to their before state, then compares them with the before snapshot." },
     ...scriptRisk(rollback),
     ...(record.targets.some((target) => target.type === "local_policy") ? [{ category: "system_config", label: "Reapplies local security policy", reason: "secedit /configure from the before export; needs admin, and domain Group Policy can override it." }] : []),
-    ...(record.requires_admin && elevationCache === false && !elevatedRunner ? [ADMIN_FINDING] : []),
+    ...placeFindings(place),
   ];
   return { approval_text: lines.join("\n"), risk: { findings } };
 }

@@ -393,14 +393,73 @@ test("the agent asks before a risky saved script runs and shows its findings", {
   assert.equal(echoed(safe.result).text, "from the agent");
 });
 
-test("remote host runs are refused until remote hosts exist", { skip: !windows, timeout: 60_000 }, async () => {
-  // Once src/remote-hosts.js exists, its own tests cover remote runs.
-  if (existsSync(new URL("../src/remote-hosts.js", import.meta.url))) return;
-  const result = await features.featurePreflight({ name: "script_run", args: { name: "Echo-Params", parameters: { Text: "x" }, host: "srv01" } }, {});
-  assert.equal(result.blocked, true);
-  assert.match(result.message, /remote hosts not available yet/);
+// Stand-in remoting cmdlets (as in remote-hosts.test.js): PSSessions are
+// plain objects and Invoke-Command runs the real remote block as a local job.
+const FAKE_REMOTING = String.raw`
+function global:New-PSSession {
+  [CmdletBinding()] param([string[]]$ComputerName, $SessionOption, $ThrottleLimit, $Port, [switch]$UseSSL, $Credential)
+  foreach ($c in $ComputerName) { [pscustomobject]@{ ComputerName = $c; State = 'Opened'; Availability = 'Available' } }
+}
+function global:Remove-PSSession { [CmdletBinding()] param($Session) }
+function global:Invoke-Command {
+  [CmdletBinding()] param($Session, [scriptblock]$ScriptBlock, $ArgumentList, [switch]$AsJob)
+  Start-Job -ScriptBlock $ScriptBlock -ArgumentList $ArgumentList
+}
+`;
+
+test("script_run host: unknown and non-WinRM hosts are refused before approval", { skip: !windows, timeout: 60_000 }, async () => {
+  const hostsModule = await import("../src/hosts.js");
+  if (!hostsModule.getHost("lin-scripts")) hostsModule.addHost({ name: "lin-scripts", address: "lin.corp.example", transport: "ssh" });
+  const unknown = await features.featurePreflight({ name: "script_run", args: { name: "Echo-Params", parameters: { Text: "x" }, host: "srv01" } }, {});
+  assert.equal(unknown.blocked, true);
+  assert.match(unknown.message, /unknown host srv01/);
+  const ssh = await features.featurePreflight({ name: "script_run", args: { name: "Echo-Params", parameters: { Text: "x" }, host: "lin-scripts" } }, {});
+  assert.match(ssh.message, /WinRM/);
   const direct = await handlers.script_run({ name: "Echo-Params", parameters: { Text: "x" }, host: "srv01" });
-  assert.match(direct.error, /remote hosts not available yet/);
+  assert.equal(direct.not_executed, true);
+  assert.match(direct.error, /unknown host srv01/);
+});
+
+test("script_run host: parameters arrive as data on the host; read_only, production and unattended policies apply", { skip: !windows, timeout: 180_000 }, async () => {
+  const hostsModule = await import("../src/hosts.js");
+  for (const host of [{ name: "web-scripts", address: "web-scripts.corp.example" }, { name: "ro-scripts", address: "ro.corp.example", read_only: true },
+    { name: "prod-scripts", address: "prod.corp.example", production: true }]) if (!hostsModule.getHost(host.name)) hostsModule.addHost(host);
+  const setup = await handlers.run_shell({ command: FAKE_REMOTING });
+  assert.equal(setup.exit_code, 0, setup.stderr);
+
+  const text = "'; Remove-Item -LiteralPath 'C:\\nope'; $(calc) \"x\"";
+  const result = await handlers.script_run({ name: "Echo-Params", parameters: { Text: text, Items: [text, "b"], Count: "5", Flag: true }, host: "web-scripts" });
+  assert.equal(result.ok, true, JSON.stringify(result).slice(0, 2000));
+  assert.equal(result.exit_code, 0);
+  assert.equal(result.results.length, 1);
+  const line = result.results[0].output_head.split(/\r?\n/).find((entry) => entry.startsWith("ECHO "));
+  const payload = JSON.parse(line.slice(5));
+  assert.equal(payload.text, text);
+  assert.equal(payload.textType, "String");
+  assert.deepEqual(payload.items, [text, "b"]);
+  assert.equal(payload.count, 5);
+  assert.equal(payload.flag, true);
+  assert.equal(scripts.readScriptMeta("Echo-Params").last_run.host, "web-scripts");
+
+  const failing = "param([int]$Code = 3)\r\nWrite-Output 'before'\r\nexit $Code\r\n";
+  await handlers.script_save({ name: "Exit-Code", text: failing, description: "Exits with a code." });
+  const exited = await handlers.script_run({ name: "Exit-Code", parameters: { Code: 4 }, host: "web-scripts" });
+  assert.equal(exited.exit_code, 4, JSON.stringify(exited).slice(0, 1500));
+  assert.equal(exited.ok, false);
+  assert.match(exited.results[0].output_head, /before/);
+
+  await handlers.script_save({ name: "Remove-Thing", text: "param([string]$Path)\r\nRemove-Item -LiteralPath $Path -Recurse\r\n", description: "Removes a path." });
+  const readOnly = await features.assessFeatureTool({ name: "script_run", args: { name: "Remove-Thing", parameters: { Path: "C:\\x" }, host: "ro-scripts" } }, { headless: false });
+  assert.match(readOnly.blocked.error, /ro-scripts is marked read-only, and script Remove-Thing is not read-only/);
+  const unattended = await features.assessFeatureTool({ name: "script_run", args: { name: "Remove-Thing", parameters: { Path: "C:\\x" }, host: "web-scripts" } }, { headless: true });
+  assert.match(unattended.blocked.error, /unattended/);
+  const production = await features.assessFeatureTool({ name: "script_run", args: { name: "Echo-Params", parameters: { Text: "x" }, host: "prod-scripts" } }, { headless: false });
+  assert.match(production.policy.reasons.join(" "), /production host/);
+  assert.deepEqual(production.targets.hosts.map((host) => [host.name, host.production]), [["prod-scripts", true]]);
+  const local = await features.assessFeatureTool({ name: "script_run", args: { name: "Echo-Params", parameters: { Text: "x" } } }, { headless: false });
+  assert.equal(local, null, "local runs have no remote policy");
+  const direct = await handlers.script_run({ name: "Remove-Thing", parameters: { Path: "C:\\x" }, host: "ro-scripts" });
+  assert.equal(direct.not_executed, true, "the handler re-checks the policy");
 });
 
 test("starter tests and Pester commands parse for Pester 3, 4 and 5", { skip: !windows, timeout: 120_000 }, async () => {

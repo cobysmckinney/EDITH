@@ -3,6 +3,9 @@
 // program receives its inputs as base64 JSON ($A), so paths and names need no
 // quoting, writes bulky state to files under the change record, and prints
 // one short JSON line: {"ok":true,"result":...} or {"ok":false,"error":"..."}.
+// Paths starting with @@ROOT@@ are relative to the program's own folder: on a
+// remote host the program runs as main.ps1 in a private temp folder that
+// holds its input files and collects its output files (src/changes.js).
 
 const PRELUDE = String.raw`
 $ErrorActionPreference = 'Stop'
@@ -10,6 +13,7 @@ $ProgressPreference = 'SilentlyContinue'
 try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch {}
 $A = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('__ARGS__')) | ConvertFrom-Json
 if ($A.args_file) { $A = [IO.File]::ReadAllText([string]$A.args_file, (New-Object Text.UTF8Encoding $false)) | ConvertFrom-Json }
+if ($PSScriptRoot) { foreach ($__p in @($A.PSObject.Properties)) { if ($__p.Value -is [string] -and $__p.Value.StartsWith('@@ROOT@@')) { $__p.Value = Join-Path $PSScriptRoot $__p.Value.Substring(8) } } }
 $Utf8 = New-Object Text.UTF8Encoding $false
 $Elevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 function Save-Json($Value, [string]$Path) { [IO.File]::WriteAllText($Path, (ConvertTo-Json -InputObject $Value -Depth 12 -Compress), $Utf8) }
@@ -240,7 +244,8 @@ $hash = (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash
 $sddl = ''
 try { $sddl = (Get-Acl -LiteralPath $p).Sddl } catch {}
 $copied = $false
-if ($item.Length -le 67108864) { Copy-Item -LiteralPath $p -Destination $A.artifact -Force; $copied = $true }
+$copyLimit = if ($A.max_copy) { [long]$A.max_copy } else { 67108864 }
+if ($item.Length -le $copyLimit) { Copy-Item -LiteralPath $p -Destination $A.artifact -Force; $copied = $true }
 Save-Json ([pscustomobject]@{ type = 'file'; exists = $true; sha256 = $hash; size = $item.Length; attributes = $item.Attributes.ToString(); sddl = $sddl; copied = $copied }) $A.state_path
 return @{ exists = $true; size = $item.Length; copied = $copied }
 `;
@@ -256,7 +261,7 @@ if (-not $S.exists) {
 }
 $current = if ($present) { (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash } else { '' }
 if ($current -ne $S.sha256) {
-  if (-not $S.copied) { throw 'The before snapshot holds no copy of this file (it was over 64 MB), so its content cannot be restored automatically.' }
+  if (-not $S.copied) { throw 'The before snapshot holds no copy of this file (it was too large to copy: over 64 MB, or over 1 MB on a remote host), so its content cannot be restored automatically.' }
   $dir = Split-Path -Parent $p
   if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
   if ($present) { (Get-Item -LiteralPath $p -Force).Attributes = 'Normal' }

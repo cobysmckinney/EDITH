@@ -53,6 +53,45 @@ Remove-Item -LiteralPath Env:EDITH_PS_CONFIG, Env:EDITH_PS_BOOT -ErrorAction Sil
 $edithMark = [string][char]10 + [char]1 + 'EDITH-END:'
 $edithFlags = [Reflection.BindingFlags]'Instance,NonPublic,Public'
 
+# Renders error records like the console host (message, position, category,
+# error id), but never shows EDITH's wrapper script: a position inside the
+# wrapper (Write-Error at the command's top level, a parse error) is left out,
+# and a command name prefix is shown only for real commands and functions.
+# Installed as the first ErrorRecord view of the session runspace, so errors
+# still flow through Out-Default (in order with other output), and native
+# programs keep writing straight to the inherited stdout/stderr.
+$edithErrorView = @'
+& {
+  param($Record)
+  $inv = $Record.InvocationInfo
+  $lines = New-Object System.Collections.Generic.List[string]
+  $name = $null
+  if ($null -ne $inv -and $null -ne $inv.MyCommand -and [string]$inv.MyCommand.CommandType -ne 'Script' -and [string]$inv.MyCommand.Name) { $name = [string]$inv.MyCommand.Name }
+  $message = $Record.ToString()
+  if ($name) { $lines.Add($name + ' : ' + $message) } else { $lines.Add($message) }
+  if ($null -ne $inv -and $inv.ScriptLineNumber -gt 0 -and ([string]$inv.Line) -notmatch '__edith_' -and ([string]$inv.PositionMessage)) { $lines.Add([string]$inv.PositionMessage) }
+  if ($null -ne $Record.CategoryInfo) { $lines.Add('    + CategoryInfo          : ' + $Record.CategoryInfo.ToString()) }
+  if ($Record.FullyQualifiedErrorId) { $lines.Add('    + FullyQualifiedErrorId : ' + $Record.FullyQualifiedErrorId) }
+  ($lines -join [Environment]::NewLine) + [Environment]::NewLine
+} $_
+'@
+
+function New-EdithSessionState {
+  $iss = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault()
+  try {
+    $control = [System.Management.Automation.CustomControl]::Create().StartEntry().AddScriptBlockExpressionBinding($edithErrorView).EndEntry().EndControl()
+    $control.OutOfBand = $true
+    $views = New-Object 'System.Collections.Generic.List[System.Management.Automation.FormatViewDefinition]'
+    $views.Add((New-Object System.Management.Automation.FormatViewDefinition 'ErrorInstance', $control))
+    $definition = New-Object System.Management.Automation.ExtendedTypeDefinition 'System.Management.Automation.ErrorRecord', $views
+    $builtIn = @($iss.Formats)
+    $iss.Formats.Clear()
+    $iss.Formats.Add((New-Object System.Management.Automation.Runspaces.SessionStateFormatEntry $definition))
+    foreach ($entry in $builtIn) { $iss.Formats.Add($entry) }
+  } catch { }
+  return $iss
+}
+
 function Send-EdithReply([string]$Id, $Payload) {
   $json = ConvertTo-Json -InputObject $Payload -Compress -Depth 5
   $data = [Convert]::ToBase64String($edithUtf8.GetBytes($json))
@@ -117,8 +156,9 @@ function Invoke-EdithRun($Request) {
   $ps = [powershell]::Create()
   $ps.Runspace = $edithRunspace
   [void]$ps.AddScript([string]$Request.script, $false)
-  # Like the console host: errors render through Out-Default to stderr, and
-  # native programs write straight to the inherited stdout/stderr.
+  # Like the console host: errors render through Out-Default to stderr (with
+  # the session's error view), and native programs write straight to the
+  # inherited stdout/stderr.
   $ps.Commands.Commands[0].MergeMyResults([System.Management.Automation.Runspaces.PipelineResultTypes]::Error, [System.Management.Automation.Runspaces.PipelineResultTypes]::Output)
   [void]$ps.AddCommand('Out-Default')
   $since = [DateTime]::Now.AddMilliseconds(-250)
@@ -179,7 +219,7 @@ if ($null -eq $edithReader) {
   $edithReader = New-Object System.IO.StreamReader($edithPipe, $edithUtf8)
 }
 
-$edithRunspace = [runspacefactory]::CreateRunspace($Host)
+$edithRunspace = [runspacefactory]::CreateRunspace($Host, (New-EdithSessionState))
 $edithRunspace.ThreadOptions = [System.Management.Automation.Runspaces.PSThreadOptions]::ReuseThread
 $edithRunspace.Open()
 $edithInit = [powershell]::Create()
@@ -226,22 +266,33 @@ function quotePowerShellLiteral(text) {
 // session's global scope and without exiting: native exit code if set, else 1
 // when the last statement failed or a terminating error occurred, else 0.
 // ErrorActionPreference is Stop at the start of every call.
+//
+// The command runs as a script block created from its own text and
+// dot-sourced (so it still runs in the global scope): error positions then
+// count lines and characters within the command, as in a console, instead of
+// within this wrapper. Its success ($?) is taken by a statement appended after
+// the command's last line. A terminating error is emitted as its ErrorRecord;
+// the host's error formatter (SESSION_ERROR_FILTER) renders it.
 export function buildSessionScript(command, cwd) {
+  const encoded = Buffer.from(String(command), "utf8").toString("base64");
   return [
     "$ProgressPreference = 'SilentlyContinue'",
     "$ErrorActionPreference = 'Stop'",
     "$global:LASTEXITCODE = 0",
+    "$global:__edith_ok = $true",
     "try {",
     ...(cwd ? [`Set-Location -LiteralPath ${quotePowerShellLiteral(cwd)}`] : []),
     "try { [Environment]::CurrentDirectory = $ExecutionContext.SessionState.Path.CurrentFileSystemLocation.ProviderPath } catch { }",
-    command,
-    "  $__edith_ok = $?",
-    "  if ($LASTEXITCODE) { $global:__edith_exit = $LASTEXITCODE } elseif (-not $__edith_ok) { $global:__edith_exit = 1 } else { $global:__edith_exit = 0 }",
+    `  $__edith_text = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encoded}'))`,
+    "  try { $__edith_block = [ScriptBlock]::Create($__edith_text + [Environment]::NewLine + [Environment]::NewLine + '$__edith_ok = $?') }",
+    "  catch { $__edith_parse = $_.Exception; while ($null -ne $__edith_parse.InnerException) { $__edith_parse = $__edith_parse.InnerException }; throw $__edith_parse }",
+    "  . $__edith_block",
+    "  if ($LASTEXITCODE) { $global:__edith_exit = $LASTEXITCODE } elseif (-not $global:__edith_ok) { $global:__edith_exit = 1 } else { $global:__edith_exit = 0 }",
     "} catch {",
-    "  [Console]::Error.WriteLine($_.ToString())",
     "  $global:__edith_exit = 1",
+    "  [Console]::Error.Write(($_ | Out-String -Width 4096))",
     "}",
-    "Remove-Variable -Name __edith_ok -Scope Global -ErrorAction Ignore",
+    "Remove-Variable -Name __edith_ok, __edith_text, __edith_block, __edith_parse -Scope Global -ErrorAction Ignore",
   ].join("\n");
 }
 

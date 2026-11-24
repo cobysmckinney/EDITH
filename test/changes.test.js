@@ -79,7 +79,7 @@ test("plan validation rejects incomplete or unsafe plans", () => {
     [{ targets: [{ type: "bogus" }] }, /type must be one of/],
     [{ targets: [{ type: "custom", read_command: "Get-Date" }] }, /rollback_script/],
     [{ targets: Array.from({ length: 26 }, () => ({ type: "local_policy" })) }, /at most 25/],
-    [{ host: "server01" }, /Only local changes/],
+    [{ host: "server01" }, /unknown host server01/],
     [{ apply_script: "" }, /apply_script is required/],
     [{ verify_script: 5 }, /verify_script must be/],
     [{ timeout_seconds: 5 }, /timeout_seconds/],
@@ -368,4 +368,292 @@ test("the agent always asks before change_apply; denial executes nothing", { ski
     assert.equal(keyExists(key), true);
     assert.equal(changes.loadRecord(id).status, "applied");
   } finally { await agent.quit?.(); }
+});
+
+// ---------------------------------------------------------------------------
+// Changes that need admin run in the chat's elevated session. No UAC prompt
+// ever appears: configureElevationForTests starts the helper NOT elevated
+// with the real loader, pipes and protocol, and EDITH is told it is not
+// elevated (setElevationProbe), so a custom target marked requires_admin
+// takes the elevated path on HKCU test keys.
+
+async function withElevationHarness(work) {
+  const elevation = await import("../src/elevation.js");
+  const { setScreenLocked } = await import("../src/screen-lock.js");
+  mkdirSync(join(home, "AppData", "Local"), { recursive: true });
+  let launches = 0;
+  elevation.configureElevationForTests({ launch: async (request) => { launches++; return elevation.startHelperWithoutElevation(request); } });
+  setScreenLocked(false, "test");
+  changes.setElevationProbe(() => false);
+  const agentId = `agent-changes-${randomBytes(3).toString("hex")}`;
+  const state = elevation.createElevationState({ agentId, ui: {} });
+  const context = { agentId, headless: () => false, featureStates: { elevation: state } };
+  try { return await work({ elevation, context, state, agentId, launches: () => launches }); }
+  finally {
+    await elevation.disposeElevationState(state);
+    elevation.resetElevationForTests();
+    changes.setElevationProbe(null);
+  }
+}
+
+const adminPlan = (key, extra = {}) => ({
+  title: "Admin change", reason: "needs admin", targets: [{ type: "registry", path: key },
+    { type: "custom", read_command: `(Get-ItemProperty -LiteralPath '${key}' -ErrorAction SilentlyContinue).Mode`, requires_admin: true }],
+  apply_script: `New-Item -Path '${key}' -Force | Out-Null; Set-ItemProperty -LiteralPath '${key}' -Name Mode -Value 7 -Type DWord`,
+  verify_script: verifyValue(key, "Mode", 7),
+  rollback_script: `Remove-Item -LiteralPath '${key}' -Recurse -Force`, ...extra,
+});
+
+test("admin changes run in the chat's elevated session only after approval; headless never elevates", { skip: skipWindows, timeout: 240_000 }, async () => {
+  await withElevationHarness(async ({ elevation, context, agentId, launches }) => {
+    const key = newKey();
+    const id = await planned(adminPlan(key));
+    assert.equal(changes.loadRecord(id).requires_admin, true);
+
+    // Without an approved elevated call nothing runs and no helper starts.
+    const refused = await changes.applyChange({ id }, context);
+    assert.equal(refused.needs_admin, true, JSON.stringify(refused));
+    assert.equal(refused.not_executed, true);
+    assert.equal(launches(), 0);
+    assert.equal(keyExists(key), false);
+
+    // Unattended: no elevation is offered.
+    const headlessArgs = { id };
+    assert.equal(await changes.assessChangeTool("change_apply", headlessArgs, { headless: true }), null);
+    const headless = await changes.applyChange(headlessArgs, { ...context, headless: () => true });
+    assert.equal(headless.needs_admin, true);
+    assert.equal(launches(), 0);
+
+    // The approval says it runs as Administrator and may show a UAC prompt.
+    const detail = await changes.applyApprovalDetail({ id });
+    assert.match(detail.approval_text, /RUNS AS ADMINISTRATOR/);
+    assert.match(detail.approval_text, /UAC prompt/);
+    assert.ok(detail.risk.findings.some((finding) => finding.label === "Runs as Administrator"));
+    const rollbackDetail = await changes.rollbackApprovalDetail({ id });
+    assert.match(rollbackDetail.approval_text, /elevated PowerShell session/);
+
+    // A read-only phase asks before it would run elevated.
+    const snapshotArgs = { id, phase: "before" };
+    const snapshotAssessment = await changes.assessChangeTool("change_snapshot", snapshotArgs, { headless: false });
+    assert.equal(snapshotAssessment.elevated, true);
+    assert.match(snapshotAssessment.policy.reasons[0], /Administrator/);
+    const snapshot = await changes.snapshotChange(snapshotArgs, context);
+    assert.equal(snapshot.complete, true, JSON.stringify(snapshot));
+    assert.equal(snapshot.elevated, true);
+    assert.equal(launches(), 1, "one helper (one UAC prompt) for the chat");
+
+    // The preview's -WhatIf stays in its own script scope.
+    const previewArgs = { id };
+    await changes.assessChangeTool("change_preview", previewArgs, { headless: false });
+    const preview = await changes.previewChange(previewArgs, context);
+    assert.equal(preview.executed, true, JSON.stringify(preview));
+    assert.equal(keyExists(key), false, "preview changes nothing");
+    const leak = await elevation.runElevated(agentId, "Write-Output \"whatif=$WhatIfPreference\"");
+    assert.match(leak.stdout, /whatif=False/);
+
+    const applyArgs = { id };
+    const applyAssessment = await changes.assessChangeTool("change_apply", applyArgs, { headless: false });
+    assert.equal(applyAssessment.elevated, true);
+    assert.equal(applyAssessment.policy, undefined, "change_apply asks anyway (approval: always)");
+    const applied = await changes.applyChange(applyArgs, context);
+    assert.equal(applied.status, "applied", JSON.stringify(applied).slice(0, 3000));
+    assert.equal(applied.elevated, true);
+    assert.equal(applied.verify.passed, true);
+    assert.equal(regValue(key, "Mode"), "7");
+    assert.ok(applied.diff.targets.some((target) => target.changes > 0));
+    assert.ok(existsSync(join(home, ".edith", "changes", id, "scripts", "run-apply.ps1")), "what ran is recorded");
+    assert.equal(launches(), 1, "the session is reused");
+
+    const verifyArgs = { id };
+    await changes.assessChangeTool("change_verify", verifyArgs, { headless: false });
+    const verified = await changes.verifyChange(verifyArgs, context);
+    assert.equal(verified.passed, true, JSON.stringify(verified));
+
+    const failing = await planned(adminPlan(newKey(), { apply_script: "Write-Output 'partial'; throw 'deliberate admin failure'" }));
+    const failArgs = { id: failing };
+    await changes.assessChangeTool("change_apply", failArgs, { headless: false });
+    const failed = await changes.applyChange(failArgs, context);
+    assert.equal(failed.status, "failed");
+    assert.equal(failed.apply.exit_code, 1);
+    assert.match(failed.apply.output, /deliberate admin failure/);
+    assert.doesNotMatch(failed.apply.output, /__edith/);
+
+    const rollbackArgs = { id };
+    await changes.assessChangeTool("change_rollback", rollbackArgs, { headless: false });
+    const rolled = await changes.rollbackChange(rollbackArgs, context);
+    assert.equal(rolled.status, "rolled_back", JSON.stringify(rolled).slice(0, 3000));
+    assert.equal(keyExists(key), false);
+  });
+});
+
+test("a declined UAC prompt changes nothing and says so", { skip: skipWindows, timeout: 120_000 }, async () => {
+  const elevation = await import("../src/elevation.js");
+  const { setScreenLocked } = await import("../src/screen-lock.js");
+  elevation.configureElevationForTests({ launch: async () => { const error = new Error("The operation was canceled by the user."); error.nativeCode = 1223; throw error; } });
+  setScreenLocked(false, "test");
+  changes.setElevationProbe(() => false);
+  const agentId = `agent-changes-declined-${randomBytes(3).toString("hex")}`;
+  const state = elevation.createElevationState({ agentId, ui: {} });
+  try {
+    const key = newKey();
+    const id = await planned(adminPlan(key));
+    const args = { id };
+    await changes.assessChangeTool("change_apply", args, { headless: false });
+    const result = await changes.applyChange(args, { agentId, headless: () => false });
+    assert.equal(result.not_executed, true, JSON.stringify(result));
+    assert.match(result.error, /declined/);
+    assert.equal(changes.loadRecord(id).status, "planned");
+    assert.equal(changes.loadRecord(id).snapshots.before, undefined);
+    assert.equal(keyExists(key), false);
+  } finally {
+    await elevation.disposeElevationState(state);
+    elevation.resetElevationForTests();
+    changes.setElevationProbe(null);
+  }
+});
+
+test("through the agent, an admin change_apply shows the Administrator badge and runs elevated after approval", { skip: skipWindows, timeout: 240_000 }, async () => {
+  const elevation = await import("../src/elevation.js");
+  const { setScreenLocked } = await import("../src/screen-lock.js");
+  const { createAgent } = await import("../src/agent.js");
+  const { finishReply } = await import("../src/api.js");
+  mkdirSync(join(home, "AppData", "Local"), { recursive: true });
+  elevation.configureElevationForTests({ launch: (request) => elevation.startHelperWithoutElevation(request) });
+  setScreenLocked(false, "test");
+  changes.setElevationProbe(() => false);
+  const key = newKey();
+  const id = await planned(adminPlan(key));
+  const approvals = [];
+  const ui = { viewMode: "conversation" };
+  for (const name of ["setMeta", "setState", "focusInput", "activity", "follow", "append", "cancelModal", "notice", "close", "showSplash", "enterConversation", "reset", "adminSession"]) ui[name] = () => {};
+  ui.message = () => ({});
+  ui.confirmTool = async (tool, options) => { approvals.push({ tool, options }); return true; };
+  let step = 0;
+  const api = async () => (step++ % 2 === 0
+    ? finishReply({ role: "assistant", content: null, tool_calls: [{ id: `call-${step}`, type: "function", function: { name: "change_apply", arguments: JSON.stringify({ id }) } }] }, "tool_calls")
+    : finishReply({ role: "assistant", content: "done" }, "stop"));
+  const agent = createAgent(ui, { executeLlmCall: api, loadCustomTools: async () => [] });
+  await agent.start();
+  try {
+    await agent.submit("Apply the admin change");
+    assert.equal(approvals.length, 1);
+    assert.equal(approvals[0].options.elevated, true);
+    assert.equal(approvals[0].options.allowAlways, false);
+    assert.match(approvals[0].tool.approval_text, /Runs as Administrator/);
+    assert.match(formatToolApproval(approvals[0].tool), /Always asks: runs as Administrator/);
+    assert.equal(changes.loadRecord(id).status, "applied");
+    assert.equal(regValue(key, "Mode"), "7");
+  } finally {
+    await agent.quit?.();
+    elevation.resetElevationForTests();
+    changes.setElevationProbe(null);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Changes on an inventory host. Stand-in remoting cmdlets (as in
+// remote-hosts.test.js) run the real remote block as local jobs, so the real
+// file transfer, snapshot, apply and restore paths run without WinRM.
+
+const FAKE_REMOTING = String.raw`
+function global:New-PSSession {
+  [CmdletBinding()] param([string[]]$ComputerName, $SessionOption, $ThrottleLimit, $Port, [switch]$UseSSL, $Credential)
+  foreach ($c in $ComputerName) { [pscustomobject]@{ ComputerName = $c; State = 'Opened'; Availability = 'Available' } }
+}
+function global:Remove-PSSession { [CmdletBinding()] param($Session) }
+function global:Invoke-Command {
+  [CmdletBinding()] param($Session, [scriptblock]$ScriptBlock, $ArgumentList, [switch]$AsJob)
+  Start-Job -ScriptBlock $ScriptBlock -ArgumentList $ArgumentList
+}
+`;
+
+async function remoteHarness() {
+  const hostsModule = await import("../src/hosts.js");
+  const remote = await import("../src/remote.js");
+  const { PowerShellSession } = await import("../src/ps-session.js");
+  for (const host of [{ name: "web-chg", address: "web-chg.corp.example" }, { name: "ro-chg", address: "ro-chg.corp.example", read_only: true },
+    { name: "prod-chg", address: "prod-chg.corp.example", production: true }]) if (!hostsModule.getHost(host.name)) hostsModule.addHost(host);
+  const session = new PowerShellSession({ cwd: workspace, stopGraceMs: 2_000 });
+  const setup = await session.run({ command: FAKE_REMOTING });
+  assert.equal(setup.exit_code, 0, setup.stderr);
+  return { session, context: { winrm: remote.createWinRmTransport({ sessionFor: () => session }), shellState: {}, headless: () => false } };
+}
+
+test("a change on an inventory host snapshots there, copies artifacts back, applies and rolls back", { skip: skipWindows, timeout: 300_000 }, async () => {
+  const { session, context } = await remoteHarness();
+  try {
+    const key = newKey();
+    run(`New-Item -Path '${key}' -Force | Out-Null; Set-ItemProperty -LiteralPath '${key}' -Name Mode -Value 1 -Type DWord`);
+    const file = join(fixture, `remote-${randomBytes(3).toString("hex")}.txt`);
+    writeFileSync(file, "remote original\n");
+    const id = await planned({ title: "Remote change", reason: "remote test", host: "web-chg",
+      targets: [{ type: "registry", path: key }, { type: "file", path: file }],
+      apply_script: `Set-ItemProperty -LiteralPath '${key}' -Name Mode -Value 9 -Type DWord; Set-Content -LiteralPath '${file}' -Value 'remote changed'; Write-Output 'applied on remote'`,
+      verify_script: verifyValue(key, "Mode", 9) });
+    assert.equal(changes.loadRecord(id).host, "web-chg");
+
+    const snapshot = await changes.snapshotChange({ id, phase: "before" }, context);
+    assert.equal(snapshot.complete, true, JSON.stringify(snapshot));
+    assert.equal(snapshot.host, "web-chg");
+    const beforeDir = join(home, ".edith", "changes", id, "before");
+    assert.equal(JSON.parse(readFileSync(join(beforeDir, "t0-registry.json"), "utf8")).keys[0].values[0].data, 1);
+    assert.ok(existsSync(join(beforeDir, "t0-registry.reg")), "the remote reg export came back");
+    assert.equal(readFileSync(join(beforeDir, "t1-file.bin"), "utf8"), "remote original\n", "the remote file copy came back");
+
+    const applied = await changes.applyChange({ id }, context);
+    assert.equal(applied.status, "applied", JSON.stringify(applied).slice(0, 3000));
+    assert.equal(applied.host, "web-chg");
+    assert.match(applied.apply.output, /applied on remote/);
+    assert.equal(applied.verify.passed, true);
+    assert.equal(regValue(key, "Mode"), "9");
+    assert.ok(applied.diff.targets[0].details.some((change) => change.field === "[(key)] Mode"));
+
+    const verified = await changes.verifyChange({ id }, context);
+    assert.equal(verified.passed, true);
+
+    const rolled = await changes.rollbackChange({ id }, context);
+    assert.equal(rolled.status, "rolled_back", JSON.stringify(rolled).slice(0, 3000));
+    assert.equal(regValue(key, "Mode"), "1");
+    assert.equal(readFileSync(file, "utf8"), "remote original\n", "the file was pushed back");
+
+    const onHost = await changes.changeLog({ host: "web-chg" });
+    assert.ok(onHost.changes.some((entry) => entry.id === id));
+    assert.ok(onHost.changes.every((entry) => entry.host === "web-chg"));
+    assert.ok(!(await changes.changeLog({ host: "localhost" })).changes.some((entry) => entry.id === id));
+  } finally { await session.dispose(); }
+});
+
+test("remote changes: read_only hosts refuse apply and rollback, production is shown and asks, unattended verify must be read-only", { skip: skipWindows, timeout: 240_000 }, async () => {
+  const { session, context } = await remoteHarness();
+  try {
+    const key = newKey();
+    const base = { title: "Policy test", reason: "remote policy", targets: [{ type: "registry", path: key }],
+      apply_script: `New-Item -Path '${key}' -Force | Out-Null`, verify_script: `if (Test-Path '${key}') { exit 0 } else { exit 1 }` };
+    const readOnlyPlan = await changes.planChange({ ...base, host: "ro-chg" });
+    assert.match(readOnlyPlan.warning, /read-only/);
+    const roId = readOnlyPlan.id;
+    const blocked = await changes.assessChangeTool("change_apply", { id: roId }, { headless: false });
+    assert.match(blocked.blocked.error, /ro-chg is marked read-only/);
+    const direct = await changes.applyChange({ id: roId }, context);
+    assert.equal(direct.read_only_host, true);
+    assert.equal(keyExists(key), false, "nothing ran on the read-only host");
+    const roSnapshot = await changes.assessChangeTool("change_snapshot", { id: roId, phase: "before" }, { headless: false });
+    assert.equal(roSnapshot.blocked, undefined, "snapshots are read-only");
+
+    const prodId = await planned({ ...base, host: "prod-chg" });
+    const detail = await changes.applyApprovalDetail({ id: prodId });
+    assert.match(detail.approval_text.split("\n")[0], /^Host: prod-chg \[PRODUCTION\] \(remote, WinRM\)/);
+    assert.ok(detail.risk.findings.some((finding) => /Production host prod-chg/.test(finding.label)));
+    const prodApply = await changes.assessChangeTool("change_apply", { id: prodId }, { headless: false });
+    assert.deepEqual(prodApply.targets.hosts, [{ name: "prod-chg", production: true, read_only: false }]);
+    assert.match(formatToolApproval({ name: "change_apply", args: { id: prodId }, approval_text: detail.approval_text, targets: prodApply.targets }), /Targets \(1 host\): prod-chg \[PRODUCTION\]/);
+    const prodVerify = await changes.assessChangeTool("change_verify", { id: prodId }, { headless: false });
+    assert.match(prodVerify.policy.reasons.join(" "), /production host/);
+
+    const mutatingVerify = await planned({ ...base, host: "web-chg", verify_script: `Remove-Item -LiteralPath '${key}' -Recurse; exit 0` });
+    const unattended = await changes.assessChangeTool("change_verify", { id: mutatingVerify }, { headless: true });
+    assert.match(unattended.blocked.error, /unattended/);
+    const roVerify = await planned({ ...base, host: "ro-chg", verify_script: `Remove-Item -LiteralPath '${key}' -Recurse; exit 0` });
+    assert.match((await changes.assessChangeTool("change_verify", { id: roVerify }, { headless: false })).blocked.error, /read-only/);
+  } finally { await session.dispose(); }
 });

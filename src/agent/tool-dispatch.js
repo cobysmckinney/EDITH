@@ -145,7 +145,9 @@ export function installToolDispatch(ctx) {
       parsedFindings: preflight?.findings, toolFindings: assessment?.findings, policy: assessment?.policy,
       alwaysConfirm: definition?.alwaysConfirm === true,
     });
-    const elevated = definition?.elevated === true;
+    // A feature assessment may mark one call as running elevated (change_*
+    // through the chat's elevated session): same badge and no Always allow.
+    const elevated = definition?.elevated === true || assessment?.elevated === true;
     if (decision !== "allow" || source === "rule") recordDiagnostic("approval", { tool: tool.name, decision, source });
     // Categories only: the command text is a tool argument and never logged.
     if (risk) recordDiagnostic("command_risk", { tool: tool.name, decision, kind: riskCategories(risk), count: risk.findings.length });
@@ -167,7 +169,7 @@ export function installToolDispatch(ctx) {
       const request = { ...base, ...(preflight?.details ? { details: preflight.details } : {}),
         ...(elevated ? { elevated: true } : {}), ...(targets ? { targets } : {}) };
       const allowAlways = tool.name !== "save_skill" && definition?.approval !== "always" && source !== "always"
-        && !policy && !(targets && risk);
+        && !policy && !(targets && risk) && !elevated;
       const approved = await confirmSerially(request, { ...context, allowAlways, ...(request.risk ? { risk: request.risk } : {}),
         ...(elevated ? { elevated: true } : {}), ...(targets ? { targets } : {}) });
       checkCurrent(current);

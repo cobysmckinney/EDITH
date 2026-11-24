@@ -27,6 +27,7 @@ import { isValidAddress, resolveTargets, readHosts, isLocalHostName } from "./ho
 import { credentialPath } from "./credentials.js";
 import { runPowerShellJson } from "./powershell-json.js";
 import { recordDiagnostic } from "./diagnostics.js";
+import { sessionFor } from "./features/shell-session.js";
 
 export const DEFAULT_REMOTE_TIMEOUT_MS = 60_000;
 export const DEFAULT_PARALLEL = 8;
@@ -216,13 +217,16 @@ const decode = (base64) => `[System.Text.Encoding]::UTF8.GetString([Convert]::Fr
 // whether errors were written. ErrorActionPreference Continue keeps the
 // output of a command that writes non-terminating errors.
 export const REMOTE_COMMAND_BLOCK = String.raw`
-param($__edithCommand)
+param($__edithCommand, $__edithData)
 $ErrorActionPreference = 'Continue'
 $ProgressPreference = 'SilentlyContinue'
 $global:LASTEXITCODE = 0
 $__fatal = $null
 $__items = @()
-try { $__items = @(& ([scriptblock]::Create($__edithCommand)) 2>&1) } catch { $__fatal = $_.ToString() }
+try {
+  if ($__edithData) { $__items = @(& ([scriptblock]::Create($__edithCommand)) $__edithData 2>&1) }
+  else { $__items = @(& ([scriptblock]::Create($__edithCommand)) 2>&1) }
+} catch { $__fatal = $_.ToString() }
 $__errorCount = @($__items | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] }).Count
 $__text = [string]($__items | Out-String -Width 400)
 $__truncated = $false
@@ -301,7 +305,7 @@ try {
     while ($__queue.Count -gt 0 -and $__running.Count -lt [int]$__spec.parallel) {
       $__h = $__queue.Dequeue()
       try {
-        $__job = Invoke-Command -Session $global:EdithRemoteSessions[[string]$__h.name] -ScriptBlock $__block -ArgumentList ([string]$__spec.command) -AsJob -ErrorAction Stop
+        $__job = Invoke-Command -Session $global:EdithRemoteSessions[[string]$__h.name] -ScriptBlock $__block -ArgumentList ([string]$__spec.command), ([string]$__spec.data) -AsJob -ErrorAction Stop
         $__running[$__job.Id] = @{ name = [string]$__h.name; job = $__job; started = [DateTime]::UtcNow }
       } catch {
         $__results[[string]$__h.name].error = 'Could not start the command: ' + $_.Exception.Message
@@ -383,13 +387,13 @@ function readResultFile(path) {
 // Returns the WinRM transport: (request) => per-host results. `sessionFor`
 // maps the chat's feature state to its PowerShellSession.
 export function createWinRmTransport({ sessionFor, credentialDir } = {}) {
-  return async function runWinRm({ hosts, command, timeoutMs, parallel, signal, state }) {
+  return async function runWinRm({ hosts, command, data, timeoutMs, parallel, signal, state }) {
     const session = sessionFor?.(state);
     if (!session) return hosts.map((host) => ({ host: host.name, error: "WinRM needs EDITH running on Windows." }));
     const directory = mkdtempSync(join(tmpdir(), "edith-remote-"));
     const resultPath = join(directory, "result.json");
     try {
-      const spec = { hosts: hosts.map((host) => winRmHostSpec(host, { credentialDir })), command, timeout_ms: timeoutMs, parallel, open_timeout_ms: OPEN_TIMEOUT_MS, result_path: resultPath };
+      const spec = { hosts: hosts.map((host) => winRmHostSpec(host, { credentialDir })), command, ...(data ? { data } : {}), timeout_ms: timeoutMs, parallel, open_timeout_ms: OPEN_TIMEOUT_MS, result_path: resultPath };
       const waves = Math.ceil(hosts.length / parallel);
       const budget = Math.min(MAX_SHELL_TIMEOUT_MS, OPEN_TIMEOUT_MS * 2 + waves * (timeoutMs + 2_000) + 10_000);
       const run = await session.run({ command: buildWinRmScript(spec), timeout_ms: budget }, { signal });
@@ -543,7 +547,10 @@ function fullOutputText(rows, results, targets) {
 }
 
 // run_remote. `deps`: { winrm(request), ssh(host, command, options), hosts, writeOutput }.
-export async function runRemote(args = {}, { signal, state, winrm, ssh = runSsh, hosts, writeOutput } = {}) {
+// `data` (internal callers only, never a tool argument) is a string passed to
+// the remote command as its first argument through Invoke-Command
+// -ArgumentList: data, never code (see runRemoteScript, runRemoteChild).
+export async function runRemote(args = {}, { signal, state, winrm, ssh = runSsh, hosts, writeOutput, data } = {}) {
   let targets, command, timeoutMs, parallel;
   try {
     targets = resolveTargets(args.hosts, hosts ?? readHosts());
@@ -557,7 +564,7 @@ export async function runRemote(args = {}, { signal, state, winrm, ssh = runSsh,
   const sshHosts = targets.filter((host) => host.transport === "ssh");
   const [winrmResults, sshResults] = await Promise.all([
     winrmHosts.length
-      ? Promise.resolve(winrm ? winrm({ hosts: winrmHosts, command, timeoutMs, parallel, signal, state }) : winrmHosts.map((host) => ({ host: host.name, error: "WinRM is unavailable." })))
+      ? Promise.resolve(winrm ? winrm({ hosts: winrmHosts, command, ...(data ? { data } : {}), timeoutMs, parallel, signal, state }) : winrmHosts.map((host) => ({ host: host.name, error: "WinRM is unavailable." })))
         .catch((error) => winrmHosts.map((host) => ({ host: host.name, error: error.message })))
       : [],
     mapLimit(sshHosts, parallel, (host) => withHostTimeout(host, timeoutMs, signal, (hostSignal) => ssh(host, command, { timeoutMs, signal: hostSignal }))
@@ -583,6 +590,136 @@ export async function runRemote(args = {}, { signal, state, winrm, ssh = runSsh,
   // Counts only: host names, commands and output never reach diagnostics.
   recordDiagnostic("remote_run", { count: summary.hosts, ok: summary.ok, dropped: summary.failed, duration_ms: summary.duration_ms });
   return result;
+}
+
+// ---------------------------------------------------------------------------
+// Scripts and programs on WinRM hosts (script_run host, safe changes)
+
+// The WinRM transport bound to a chat's persistent PowerShell session (the
+// same PSSession cache run_remote uses). `state` is the chat's shell-session
+// feature state.
+export const chatWinRm = createWinRmTransport({ sessionFor: (state) => (process.platform === "win32" && state ? sessionFor(state) : null) });
+
+export const REMOTE_FILE_BUDGET_BYTES = 1_200_000;
+const FILE_LINE = "EDITH-FILE:";
+const SKIPPED_LINE = "EDITH-SKIPPED:";
+
+// Runs on the remote host with one argument: JSON { files: { name: base64 },
+// collect, max_collect_bytes }. It writes the files into a private temp
+// folder, runs main.ps1 there in a child Windows PowerShell (-File, so
+// `exit N` and terminating errors give the same exit codes as a local
+// powershell.exe; the child's -ExecutionPolicy Bypass affects only that
+// process), then prints the files whose names start with `collect` as
+// EDITH-FILE:<name>:<base64> lines (bounded) and removes the folder. Nothing
+// from the data is ever turned into code here; main.ps1 is EDITH-generated.
+export const REMOTE_CHILD_COMMAND = String.raw`
+param($__edithData)
+$ErrorActionPreference = 'Stop'
+$__d = $__edithData | ConvertFrom-Json
+$__dir = Join-Path ([System.IO.Path]::GetTempPath()) ('edith-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $__dir -Force | Out-Null
+try {
+  foreach ($__f in @($__d.files.PSObject.Properties)) {
+    if ([System.IO.Path]::GetFileName([string]$__f.Name) -ne [string]$__f.Name) { throw 'Invalid file name.' }
+    [System.IO.File]::WriteAllBytes((Join-Path $__dir ([string]$__f.Name)), [Convert]::FromBase64String([string]$__f.Value))
+  }
+  try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch { }
+  $ErrorActionPreference = 'Continue'
+  $__exe = Join-Path $PSHOME 'powershell.exe'
+  & $__exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $__dir 'main.ps1') 2>&1 | ForEach-Object { [string]$_ }
+  $__code = $LASTEXITCODE
+  if ($__d.collect) {
+    $__total = 0
+    foreach ($__item in @(Get-ChildItem -LiteralPath $__dir -File | Where-Object { $_.Name.StartsWith([string]$__d.collect) } | Sort-Object Name)) {
+      if ($__total + $__item.Length -gt [long]$__d.max_collect_bytes) { 'EDITH-SKIPPED:' + $__item.Name; continue }
+      $__total += $__item.Length
+      'EDITH-FILE:' + $__item.Name + ':' + [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($__item.FullName))
+    }
+  }
+  $global:LASTEXITCODE = $__code
+} finally {
+  Remove-Item -LiteralPath $__dir -Recurse -Force -ErrorAction SilentlyContinue
+}
+`;
+
+// Splits a child run's output into the program output and the collected
+// files ({ name: Buffer }) and skipped (over budget) file names.
+export function parseChildOutput(text) {
+  const files = {};
+  const skipped = [];
+  const lines = [];
+  for (const line of String(text ?? "").split(/\r?\n/)) {
+    if (line.startsWith(FILE_LINE)) {
+      const rest = line.slice(FILE_LINE.length);
+      const colon = rest.indexOf(":");
+      if (colon > 0) files[rest.slice(0, colon)] = Buffer.from(rest.slice(colon + 1).trim(), "base64");
+    } else if (line.startsWith(SKIPPED_LINE)) skipped.push(line.slice(SKIPPED_LINE.length).trim());
+    else lines.push(line);
+  }
+  return { output: lines.join("\n").replace(/\n+$/, ""), files, skipped };
+}
+
+// One WinRM (Windows) inventory host, or throws.
+export function winRmTarget(name, hosts) {
+  const targets = resolveTargets([name], hosts ?? readHosts());
+  if (targets.length !== 1) throw new Error(`${name} must name one inventory host, not a tag.`);
+  const host = targets[0];
+  if (host.transport !== "winrm" || host.os !== "windows") throw new Error(`${host.name} uses ${host.transport}; this needs a WinRM (Windows) host.`);
+  return host;
+}
+
+// Runs main.ps1 (in `files`, { name: string | Buffer }) on one WinRM host in
+// the chat's PSSession. Resolves { output, exit_code, files, skipped, error?,
+// timed_out?, cancelled?, connect_failed?, output_truncated?, duration_ms }.
+export async function runRemoteChild(host, { files, collect = "", maxCollectBytes = REMOTE_FILE_BUDGET_BYTES, timeoutMs = DEFAULT_REMOTE_TIMEOUT_MS, signal, state, winrm = chatWinRm } = {}) {
+  if (!files?.["main.ps1"]) throw new Error("runRemoteChild needs main.ps1.");
+  const encoded = Object.fromEntries(Object.entries(files).map(([name, value]) => [name, Buffer.from(value).toString("base64")]));
+  const data = JSON.stringify({ files: encoded, collect, max_collect_bytes: maxCollectBytes });
+  let results;
+  try {
+    results = await winrm({ hosts: [host], command: REMOTE_CHILD_COMMAND, data, timeoutMs: Math.min(normalizeRemoteTimeout(timeoutMs), MAX_SHELL_TIMEOUT_MS), parallel: 1, signal, state });
+  } catch (error) { results = [{ host: host.name, error: error.message }]; }
+  const result = (results ?? []).find((entry) => entry?.host === host.name) ?? { host: host.name, error: "No result was reported for this host." };
+  const parsed = parseChildOutput(result.output);
+  return { ...result, output: parsed.output, files: parsed.files, skipped: parsed.skipped };
+}
+
+// The child script for a saved script: parameters are read from params.json
+// next to it and splatted, exactly like the local buildRunCommand.
+const SCRIPT_LAUNCHER = String.raw`
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch { }
+$edithParams = @{}
+$edithJson = [System.IO.File]::ReadAllText((Join-Path $PSScriptRoot 'params.json'), [System.Text.Encoding]::UTF8)
+foreach ($edithProperty in @((ConvertFrom-Json -InputObject $edithJson).PSObject.Properties)) { $edithParams[$edithProperty.Name] = $edithProperty.Value }
+& (Join-Path $PSScriptRoot 'script.ps1') @edithParams
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+exit 0
+`;
+
+// Runs a saved script on WinRM inventory hosts with named parameters. The
+// script text and the parameter values travel as data (Invoke-Command
+// -ArgumentList, then files on the remote side); they are never pasted into
+// code. Resolves run_remote's per-host table ({ summary, results, ... }).
+// Policy checks (read_only, production, unattended) are the caller's job
+// (assessRemoteCommand on the script text).
+export async function runRemoteScript({ hosts: names, script, parameters = {}, timeoutMs, parallel } = {}, { signal, state, winrm = chatWinRm, hosts, writeOutput } = {}) {
+  let targets;
+  try {
+    targets = resolveTargets(typeof names === "string" ? [names] : names, hosts ?? readHosts());
+    const unsupported = targets.filter((host) => host.transport !== "winrm" || host.os !== "windows");
+    if (unsupported.length) throw new Error(`${unsupported.map((host) => host.name).join(", ")} ${unsupported.length === 1 ? "is not a WinRM (Windows) host" : "are not WinRM (Windows) hosts"}; saved scripts run on WinRM hosts only.`);
+    if (typeof script !== "string" || !script.trim()) throw new Error("script must be non-empty PowerShell.");
+  } catch (error) { return { error: `Not executed: ${error.message}`, not_executed: true }; }
+  const files = {
+    "main.ps1": Buffer.from(`﻿${SCRIPT_LAUNCHER}`, "utf8"),
+    "script.ps1": Buffer.from(`﻿${script}`, "utf8"),
+    "params.json": Buffer.from(JSON.stringify(parameters ?? {}), "utf8"),
+  };
+  const data = JSON.stringify({ files: Object.fromEntries(Object.entries(files).map(([name, value]) => [name, value.toString("base64")])), collect: "" });
+  return runRemote({ hosts: targets.map((host) => host.name), command: REMOTE_CHILD_COMMAND, ...(timeoutMs ? { timeout_ms: timeoutMs } : {}), ...(parallel ? { parallel } : {}) },
+    { signal, state, winrm, hosts: targets, writeOutput, data });
 }
 
 // ---------------------------------------------------------------------------

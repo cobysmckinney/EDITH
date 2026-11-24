@@ -5,8 +5,13 @@
 // off) and an approvalDetail that shows the change record and its risk.
 import {
   TARGET_TYPES, planChange, snapshotChange, previewChange, applyChange, verifyChange, rollbackChange, changeLog,
-  applyApprovalDetail, rollbackApprovalDetail,
+  applyApprovalDetail, rollbackApprovalDetail, assessChangeTool,
 } from "../changes.js";
+
+// Approval-time checks: running as Administrator through the chat's elevated
+// session, remote host policies (see assessChangeTool).
+const assess = Object.fromEntries(["change_snapshot", "change_preview", "change_verify", "change_apply", "change_rollback"]
+  .map((name) => [name, (args, options) => assessChangeTool(name, args, options)]));
 
 const ID = { type: "string", description: "Change id, like CHG-20261124-001." };
 const STATUSES = ["planned", "applying", "applied", "verify_failed", "failed", "rolling_back", "rolled_back", "rollback_failed"];
@@ -33,7 +38,7 @@ function tool(name, description, properties, required = [], extra = {}) {
 
 const definitions = [
   tool("change_plan",
-    "Plan a recorded, reversible change to this machine's configuration (registry, services, files, scheduled tasks, firewall rules, local security/audit policy, Windows features). Creates a change record (status planned) with the targets to snapshot, the PowerShell apply_script, and a verify_script that exits 0 only when the desired state holds. Scripts run with $ErrorActionPreference = 'Stop'. Rollback is generated from the before snapshot unless rollback_script is given (required for custom targets). Nothing on the system changes yet.",
+    "Plan a recorded, reversible change to the configuration of this machine or a WinRM inventory host (registry, services, files, scheduled tasks, firewall rules, local security/audit policy, Windows features). Creates a change record (status planned) with the targets to snapshot, the PowerShell apply_script, and a verify_script that exits 0 only when the desired state holds. Scripts run with $ErrorActionPreference = 'Stop'. Rollback is generated from the before snapshot unless rollback_script is given (required for custom targets). Nothing on the system changes yet.",
     {
       title: { type: "string", description: "Short title, e.g. \"STIG V-93147: disable SMBv1\"." },
       reason: { type: "string", description: "Why the change is made (ticket, STIG rule, user request)." },
@@ -41,7 +46,7 @@ const definitions = [
       apply_script: { type: "string", description: "Windows PowerShell 5.1 script that makes the change." },
       verify_script: { type: "string", description: "PowerShell that exits 0 when the desired state holds and non-zero otherwise." },
       rollback_script: { type: "string", description: "Optional PowerShell that undoes the change; omit to restore from snapshots." },
-      host: { type: "string", description: "Only \"localhost\" for now." },
+      host: { type: "string", description: "\"localhost\" (default) or one WinRM (Windows) inventory host name: every snapshot, script and rollback then runs there and snapshots are copied back. Read-only hosts refuse apply/rollback." },
       timeout_seconds: { type: "integer", minimum: 10, maximum: 3600, description: "Apply/rollback time limit (default 600)." },
     },
     ["title", "reason", "targets", "apply_script", "verify_script"], { approval: "never" }),
@@ -61,13 +66,14 @@ const definitions = [
     "Undo an applied change: always asks for approval, restores every target from its before snapshot (or runs the planned rollback_script), then checks that the restored state matches the before snapshot. Status becomes rolled_back or rollback_failed.",
     { id: ID }, ["id"], { approval: "always", approvalDetail: rollbackApprovalDetail }),
   tool("change_log",
-    "List or show EDITH's recorded changes on this machine. With id: the full record (scripts, snapshots, diff, history). Otherwise filter by target text, status, and a since/until window (ISO dates; resolve phrases like \"last Tuesday\" from the current date first).",
+    "List or show EDITH's recorded changes (on this machine and remote hosts). With id: the full record (scripts, snapshots, diff, history). Otherwise filter by host, target text, status, and a since/until window (ISO dates; resolve phrases like \"last Tuesday\" from the current date first).",
     {
       id: ID,
       target: { type: "string", description: "Text to match in target labels, e.g. \"Spooler\" or \"HKLM\\SOFTWARE\\Policies\"." },
       since: { type: "string", description: "ISO date or date-time; changes with activity at or after it." },
       until: { type: "string", description: "ISO date or date-time; changes with activity at or before it." },
       status: { type: "string", enum: STATUSES },
+      host: { type: "string", description: "Only changes on this host (an inventory host name, or localhost)." },
       limit: { type: "integer", minimum: 1, maximum: 200 },
     }),
 ];
@@ -92,5 +98,6 @@ export const changesFeature = {
     change_rollback: (args, context) => rollbackChange(args, context),
     change_log: (args) => changeLog(args),
   },
-  guidance: "System changes: for any change to system configuration (registry, services, policies, scheduled tasks, firewall, Windows features, system files), use change_plan -> change_snapshot (before) -> change_preview -> change_apply (which verifies) and offer change_rollback; don't make such changes with raw run_shell. change_log answers what EDITH changed and when.",
+  assess,
+  guidance: "System changes: for any change to system configuration (registry, services, policies, scheduled tasks, firewall, Windows features, system files), use change_plan -> change_snapshot (before) -> change_preview -> change_apply (which verifies) and offer change_rollback; don't make such changes with raw run_shell or run_shell_elevated (changes that need admin run elevated after the user approves). For an inventory host, plan with host; change_log answers what EDITH changed, where and when.",
 };

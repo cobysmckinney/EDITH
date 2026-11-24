@@ -255,6 +255,17 @@ test("the helper connects through the elevated launch path; commands run and sta
   assert.deepEqual(ui.seen, [true, false]);
 });
 
+test("elevated errors render like a console, without the session wrapper", { skip: !windows }, async () => {
+  const state = newState();
+  const soft = await runElevated(state, "$ErrorActionPreference = 'Continue'\nGet-Item -LiteralPath C:\\definitely-missing-edith-admin\n'after'");
+  assert.equal(soft.exit_code, 0, soft.stderr);
+  assert.match(soft.stderr, /Get-Item : Cannot find path[\s\S]*At line:2 char:1/);
+  const hard = await runElevated(state, "Write-Error 'admin-failure'");
+  assert.equal(hard.exit_code, 1);
+  assert.match(hard.stderr, /^admin-failure/);
+  for (const result of [soft, hard]) assert.doesNotMatch(result.stderr, /__edith|FromBase64String|\$ProgressPreference/);
+});
+
 test("a wrong token is rejected, and the pipes accept no second connection", { skip: !windows }, async () => {
   let names = null;
   let wrongToken = null;
