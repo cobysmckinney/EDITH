@@ -15,7 +15,7 @@ import { saveConfig, saveGuidance, readTunables } from "../config.js";
 import { fitRequestHistory, SUMMARY_PREFIX } from "../context.js";
 import { buildRequestMessages, prepareToolCalls, toolResultMessage } from "../protocol.js";
 import { collectDebugPack, saveDebugPack, listDebugPacks } from "../debug.js";
-import { formatUsage, ledgerTotals } from "../usage.js";
+import { formatUsage, usageReport, USAGE_PERIODS } from "../usage.js";
 import { SHELL_HEAD_CHARS, SHELL_TAIL_CHARS } from "../shell.js";
 import { readJobs, findJob, removeJob, setJobEnabled, updateJobs, describeJob } from "../schedule.js";
 import { schedulerStatus } from "../scheduler.js";
@@ -135,7 +135,7 @@ export function installCommandHandlers(ctx) {
     if (usage.charsPerToken) notes.push(`Measured ${usage.charsPerToken.toFixed(2)} characters per token.`);
     return display("Usage", [
       line("Last request", usage.turn), line("Conversation", usage.session),
-      line("Today", ledgerTotals(1)), line("Last 7 days", ledgerTotals(7)), line("Last 30 days", ledgerTotals(30)),
+      ...Object.entries(USAGE_PERIODS).map(([id, period]) => line(period.label, usageReport(id).totals)),
       "", ...notes,
     ].join("\n"));
   }

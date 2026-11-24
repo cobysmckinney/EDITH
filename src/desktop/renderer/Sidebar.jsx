@@ -1,20 +1,21 @@
 import React, { memo, useEffect, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { BRAND } from './brand.js';
-import { chatStatusView, chatTitle, relativeTime } from './chat-store.js';
+import { chatStatusView, chatTitle, relativeTime, canSettle } from './chat-store.js';
 
 export const NAV_PAGES = [
   { id: 'schedule', label: 'Schedule', icon: 'clock', count: 'jobs' },
   { id: 'skills', label: 'Skills', icon: 'layers', count: 'skills' },
   { id: 'scripts', label: 'Scripts', icon: 'code', count: 'scripts' },
   { id: 'memory', label: 'Memory', icon: 'memory', count: 'memories' },
+  { id: 'usage', label: 'Usage', icon: 'chart' },
   { id: 'history', label: 'History', icon: 'save' },
   { id: 'settings', label: 'Settings', icon: 'settings' },
 ];
 
 function StatusIcon({ view }) {
   if (view.status === 'working') return <span className="chat-icon chat-icon-working" aria-hidden="true"><span className="spinner" /></span>;
-  const glyph = { awaiting_approval: '!', done: '✓', error: '✗' }[view.status];
+  const glyph = { awaiting_approval: '!', done: '✓', error: '✗', settled: '✓' }[view.status];
   return <span className={`chat-icon chat-icon-${view.tone}`} aria-hidden="true">{glyph ?? ''}</span>;
 }
 
@@ -41,20 +42,22 @@ function RenameField({ title, onDone }) {
     }} />;
 }
 
-const ChatItem = memo(function ChatItem({ summary, selected, now, onSelect, onRename, onClose }) {
+
+const ChatItem = memo(function ChatItem({ summary, selected, now, onSelect, onRename, onClose, onSettle }) {
   const [renaming, setRenaming] = useState(false);
   const [menu, setMenu] = useState(false);
-  const view = chatStatusView(summary);
+  const view = summary.settled && summary.status === 'idle' ? { status: 'settled', tone: 'settled', label: '' } : chatStatusView(summary);
   const title = chatTitle(summary);
-  const time = relativeTime(summary.lastActivity, now);
-  const sub = view.detail || view.label || time || 'Idle';
+  const time = relativeTime(summary.settled ? summary.settledAt : summary.lastActivity, now);
+  const sub = view.detail || view.label || (summary.settled ? `Settled${time ? ` · ${time}` : ''}` : time) || 'Idle';
+  const settleLabel = summary.settled ? 'Reopen' : 'Settle';
   useEffect(() => {
     if (!menu) return undefined;
     const close = () => setMenu(false);
     window.addEventListener('click', close);
     return () => window.removeEventListener('click', close);
   }, [menu]);
-  return <li className={`chat-item status-${view.status}${selected ? ' selected' : ''}`} data-chat-id={summary.id}
+  return <li className={`chat-item status-${view.status}${summary.settled ? ' settled' : ''}${selected ? ' selected' : ''}`} data-chat-id={summary.id}
     onContextMenu={event => { event.preventDefault(); setMenu(true); }}>
     {renaming
       ? <RenameField title={title} onDone={value => { setRenaming(false); if (value) onRename(summary.id, value); }} />
@@ -67,19 +70,47 @@ const ChatItem = memo(function ChatItem({ summary, selected, now, onSelect, onRe
         </span>
       </button>}
     {!renaming && <span className="chat-actions">
+      {(summary.settled || canSettle(summary)) && <button type="button" className="icon-button" aria-label={`${settleLabel} ${title}`}
+        title={summary.settled ? 'Reopen: move back to Chats' : 'Settle: work is complete'} onClick={() => onSettle(summary.id, !summary.settled)}>
+        <Icon name={summary.settled ? 'back' : 'check'} size={13} /></button>}
       <button type="button" className="icon-button" aria-label={`Rename ${title}`} title="Rename" onClick={() => setRenaming(true)}><Icon name="pencil" size={13} /></button>
       <button type="button" className="icon-button chat-close" aria-label={`Close ${title}`} title="Close chat" onClick={() => onClose(summary.id)}>×</button>
     </span>}
     {menu && <div className="chat-menu" role="menu" aria-label={`${title} actions`} onKeyDown={event => { if (event.key === 'Escape') setMenu(false); }}>
+      {(summary.settled || canSettle(summary)) && <button type="button" role="menuitem" onClick={() => { setMenu(false); onSettle(summary.id, !summary.settled); }}>{settleLabel}</button>}
       <button type="button" role="menuitem" autoFocus onClick={() => { setMenu(false); setRenaming(true); }}>Rename</button>
       <button type="button" role="menuitem" onClick={() => { setMenu(false); onClose(summary.id); }}>Close chat</button>
     </div>}
   </li>;
 });
 
+const SETTLED_KEY = 'edith.settledOpen';
+
+// Settled chats: work that is complete, kept below the open chats until
+// cleared (their conversations stay in History).
+function SettledGroup({ items, selectedChatId, page, now, onSelect, onRename, onClose, onSettle, onClearSettled }) {
+  const [open, setOpen] = useState(() => { try { return localStorage.getItem(SETTLED_KEY) === '1'; } catch { return false; } });
+  useEffect(() => { try { localStorage.setItem(SETTLED_KEY, open ? '1' : '0'); } catch { /* storage unavailable */ } }, [open]);
+  if (!items.length) return null;
+  return <div className="settled-group">
+    <h2 className="sidebar-heading settled-heading">
+      <button type="button" className="settled-toggle" aria-expanded={open} aria-controls="settled-list" onClick={() => setOpen(value => !value)}>
+        <Icon name="chevron" size={12} /> Settled <span className="nav-count">{items.length}</span>
+      </button>
+      <button type="button" className="text-button small-button settled-clear" title="Close settled chats; their conversations stay in History" onClick={onClearSettled}>Clear</button>
+    </h2>
+    {open && <ul id="settled-list">
+      {items.map(summary => <ChatItem key={summary.id} summary={summary} selected={page === 'chat' && summary.id === selectedChatId} now={now}
+        onSelect={onSelect} onRename={onRename} onClose={onClose} onSettle={onSettle} />)}
+    </ul>}
+  </div>;
+}
+
 export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, counts, awaitingApproval, collapsed, onToggle,
-  onNewChat, onSelect, onRename, onClose, onNavigate }) {
+  onNewChat, onSelect, onRename, onClose, onSettle, onClearSettled, onNavigate }) {
   const now = useMinuteClock();
+  const openChats = list.filter(summary => !summary.settled);
+  const settledChats = list.filter(summary => summary.settled).sort((a, b) => (b.settledAt ?? 0) - (a.settledAt ?? 0));
   return <aside id="sidebar" className={`sidebar${collapsed ? ' collapsed' : ''}`} aria-label="Chats and sections">
     <div className="sidebar-top">
       <span className="brand">{BRAND}</span>
@@ -89,9 +120,11 @@ export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, count
     <nav className="chat-nav" aria-label="Open chats">
       <h2 className="sidebar-heading">Chats{awaitingApproval > 0 && <span className="chat-badge" title="Chats waiting for your approval">{awaitingApproval}</span>}</h2>
       <ul id="chat-list">
-        {list.map(summary => <ChatItem key={summary.id} summary={summary} selected={page === 'chat' && summary.id === selectedChatId} now={now}
-          onSelect={onSelect} onRename={onRename} onClose={onClose} />)}
+        {openChats.map(summary => <ChatItem key={summary.id} summary={summary} selected={page === 'chat' && summary.id === selectedChatId} now={now}
+          onSelect={onSelect} onRename={onRename} onClose={onClose} onSettle={onSettle} />)}
       </ul>
+      <SettledGroup items={settledChats} selectedChatId={selectedChatId} page={page} now={now}
+        onSelect={onSelect} onRename={onRename} onClose={onClose} onSettle={onSettle} onClearSettled={onClearSettled} />
     </nav>
     <nav className="page-nav" aria-label="Sections">
       {NAV_PAGES.map(item => <button key={item.id} type="button" id={item.id === 'settings' ? 'settings' : `nav-${item.id}`} className="nav-item"

@@ -6,7 +6,7 @@ import { Welcome } from './Welcome.jsx';
 import { ModelPicker } from './ModelPicker.jsx';
 import { Message } from './Message.jsx';
 import { Turn } from './Turn.jsx';
-import { chatStatusView, chatTitle } from './chat-store.js';
+import { chatStatusView, chatTitle, canSettle } from './chat-store.js';
 
 const PLAN_MARKS = { pending: '○', in_progress: '◐', done: '✓', blocked: '!' };
 // After Stop, how long to wait before offering to force quit.
@@ -82,13 +82,15 @@ function useChange(value, effect) {
 }
 
 function ChatHeader({ title, summary, busy, usage, providers, anyWorking, activityOpen, sidebarCollapsed,
-  onShowSidebar, onUseModel, onManageModels, onSave, onToggleActivity, onStop, onCloseAdmin, onError }) {
+  onShowSidebar, onUseModel, onManageModels, onSave, onSettle, onToggleActivity, onStop, onCloseAdmin, onError }) {
   const status = chatStatusView(summary);
+  const settled = summary?.settled === true;
   return <header className="chat-header">
     {sidebarCollapsed && <button type="button" className="icon-button" onClick={onShowSidebar} aria-label="Show sidebar" title="Show sidebar"><Icon name="panel" size={17} /></button>}
     <div className="chat-heading">
       <h1 id="chat-title">{title}</h1>
       {status.label && <span className={`status-pill tone-${status.tone}`}>{status.label}</span>}
+      {settled && <span className="status-pill tone-settled" title="This chat's work is complete. Sending a message reopens it.">Settled</span>}
       {summary?.admin === true && <span id="admin-session" className="admin-pill" title="This chat has an elevated PowerShell session. Commands still ask before they run.">
         Admin session
         <button type="button" className="admin-close" onClick={onCloseAdmin} aria-label="Close admin session" title="Close admin session">×</button>
@@ -97,6 +99,10 @@ function ChatHeader({ title, summary, busy, usage, providers, anyWorking, activi
     <div className="chat-tools">
       <ModelPicker view={providers} busy={anyWorking} onUse={onUseModel} onError={onError} onManage={onManageModels} />
       {usage && <button type="button" className="text-button usage-button" onClick={onToggleActivity} title="Tokens used in this conversation">{usage}</button>}
+      {(settled || canSettle(summary)) && <button id="settle-chat" type="button" className="outline-button small-button settle-button"
+        onClick={() => onSettle(!settled)} title={settled ? 'Move this chat back to Chats' : 'Mark the work complete and move on to a new chat'}>
+        <Icon name={settled ? 'back' : 'check'} size={14} /> {settled ? 'Reopen' : 'Settle'}
+      </button>}
       <button id="save-conversation" type="button" className="icon-button" onClick={onSave} disabled={busy} aria-label="Save conversation" title="Save conversation"><Icon name="save" size={16} /></button>
       <button id="activity-toggle" type="button" className="icon-button" onClick={onToggleActivity} aria-expanded={activityOpen} aria-controls="activity"
         aria-label="Activity and diagnostics" title="Activity and diagnostics"><Icon name="pulse" size={16} /></button>
@@ -156,7 +162,7 @@ export function ChatView({ chat, summary, providers, anyWorking, overview, setup
   return <section className="chat" aria-labelledby="chat-title">
     <ChatHeader title={title} summary={summary} busy={busy} usage={chat.sessionUsage} providers={providers} anyWorking={anyWorking}
       activityOpen={activityOpen} sidebarCollapsed={sidebarCollapsed} onShowSidebar={actions.showSidebar} onUseModel={actions.useModel}
-      onManageModels={() => actions.navigate('settings')} onSave={() => actions.save(chat.id)} onToggleActivity={actions.toggleActivity}
+      onManageModels={() => actions.navigate('settings')} onSave={() => actions.save(chat.id)} onSettle={value => actions.settle(chat.id, value)} onToggleActivity={actions.toggleActivity}
       onStop={() => actions.stop(chat.id)} onCloseAdmin={() => actions.closeAdmin(chat.id)} onError={actions.report} />
     <div id="conversation" ref={conversation} onScroll={onScroll} tabIndex={-1} aria-label="Conversation">
       <div className="conversation-inner">

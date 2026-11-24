@@ -143,7 +143,7 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .new-chat:hover:not(:disabled) { background: var(--hover); border-color: var(--bronze); }
 .chat-nav { flex: 1; min-height: 0; overflow: auto; padding: 4px 8px 10px; scrollbar-width: thin; }
 .sidebar-heading { display: flex; align-items: center; gap: 8px; padding: 6px 10px; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--faint); }
-#chat-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
+#chat-list, #settled-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
 .chat-item { position: relative; display: flex; align-items: center; border-radius: var(--radius); }
 .chat-item:hover { background: var(--hover); }
 .chat-item.selected { background: var(--raised); }
@@ -160,6 +160,14 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .chat-icon-attention { background: var(--bronze); color: var(--marble-ink); }
 .chat-icon-done { background: var(--patina-deep); color: var(--patina); }
 .chat-icon-error { background: var(--pomegranate-deep); color: var(--pomegranate); }
+.chat-icon-settled { background: transparent; color: var(--patina); }
+.chat-item.settled .chat-title { color: var(--muted); }
+.settled-group { margin-top: 10px; }
+.settled-heading { justify-content: space-between; padding-right: 4px; }
+.settled-toggle { display: inline-flex; align-items: center; gap: 6px; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; }
+.settled-toggle svg { transform: rotate(-90deg); transition: transform .15s; }
+.settled-toggle[aria-expanded=true] svg { transform: none; }
+.settled-clear { height: 22px; padding: 0 6px; text-transform: none; letter-spacing: 0; font-weight: 500; }
 .chat-actions { display: none; gap: 0; padding-right: 2px; }
 .chat-item:hover .chat-actions, .chat-item:focus-within .chat-actions { display: inline-flex; }
 .chat-actions .icon-button { width: 26px; height: 26px; }
@@ -187,6 +195,8 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .tone-attention { background: var(--bronze); color: var(--marble-ink); }
 .tone-error { background: var(--pomegranate-deep); color: var(--pomegranate); }
 .tone-done { background: var(--patina-deep); color: var(--patina); }
+.tone-settled { background: var(--patina-deep); color: var(--patina); }
+.settle-button { display: inline-flex; align-items: center; gap: 5px; }
 .chat-tools { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
 .usage-button { font-variant-numeric: tabular-nums; font-size: 12px; }
 .stop-button { height: 32px; display: inline-flex; align-items: center; gap: 6px; padding: 0 12px; margin-left: 4px; border-radius: var(--radius); background: var(--pomegranate-deep); color: var(--pomegranate); font-weight: 600; font-size: 13px; }
@@ -427,6 +437,31 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .segmented button { height: 28px; padding: 0 10px; border-radius: 3px; font-size: 12px; color: var(--muted); }
 .segmented button[aria-pressed=true] { background: var(--raised); color: var(--ink); }
 .page-note { margin-top: 18px; font-size: 12px; color: var(--faint); }
+
+/* Usage page */
+.usage-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin: 4px 0 22px; }
+.usage-tile { padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
+.usage-tile dt { color: var(--faint); font-size: 12px; }
+.usage-tile dd { margin-top: 4px; font-size: 22px; font-variant-numeric: tabular-nums; color: var(--ink); }
+.usage-chart { margin: 0 0 26px; }
+.usage-chart figcaption { display: flex; justify-content: space-between; margin-bottom: 8px; font-size: 13px; font-weight: 600; color: var(--ink); }
+.usage-chart figcaption span { font-weight: 400; color: var(--faint); font-size: 12px; }
+.usage-plot { position: relative; display: flex; align-items: flex-end; gap: 2px; height: 180px; padding-bottom: 1px; border-bottom: 1px solid var(--line); }
+.usage-bar { flex: 1 1 0; min-width: 0; height: 100%; display: flex; align-items: flex-end; padding: 0; border-radius: 0; }
+.usage-bar span { display: block; width: 100%; max-width: 28px; margin: 0 auto; border-radius: 4px 4px 0 0; background: var(--bronze); opacity: .85; }
+.usage-bar.active span, .usage-bar:focus-visible span { opacity: 1; }
+.usage-bar.active { background: var(--hover); }
+.usage-tooltip { position: absolute; top: 8px; transform: translateX(-50%); z-index: 2; display: flex; flex-direction: column; gap: 2px; min-width: 150px; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--raised); box-shadow: 0 10px 24px var(--shadow); font-size: 12px; color: var(--muted); pointer-events: none; white-space: nowrap; }
+.usage-tooltip strong { color: var(--ink); font-weight: 600; }
+.usage-axis { display: flex; gap: 2px; margin-top: 6px; }
+.usage-axis span { flex: 1 1 0; min-width: 0; overflow: visible; white-space: nowrap; font-size: 11px; color: var(--faint); }
+.usage-models { width: 100%; border-collapse: collapse; font-size: 13px; }
+.usage-models th { padding: 6px 8px; text-align: left; font-size: 12px; font-weight: 600; color: var(--faint); border-bottom: 1px solid var(--line); }
+.usage-models td { padding: 8px; border-bottom: 1px solid var(--line); color: var(--ink); font-variant-numeric: tabular-nums; }
+.usage-models td:first-child { word-break: break-all; }
+.usage-models td:last-child { display: flex; align-items: center; gap: 8px; color: var(--muted); }
+.usage-share { flex: 0 0 90px; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.usage-share span { display: block; height: 100%; border-radius: 3px; background: var(--bronze); }
 .page-note button { color: var(--muted); text-decoration: underline; text-underline-offset: 3px; }
 .section-title { margin: 26px 0 8px; font-size: 13px; font-weight: 600; color: var(--muted); }
 .load-error { padding: 12px 14px; border-radius: var(--radius); background: var(--pomegranate-deep); color: var(--pomegranate); }

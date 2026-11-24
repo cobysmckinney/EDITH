@@ -1,11 +1,24 @@
-// Token accounting: per turn and per session in memory, and a daily ledger in
-// ~/.edith/usage.json. Costs are estimates from the PRICE_* settings.
+// Token accounting: per turn and per session in memory, and a ledger in
+// ~/.edith/usage.json with daily totals (400 days) and hourly totals (the
+// last few days, for the rolling 24-hour view). Bucket keys are UTC. Costs
+// are estimates from the PRICE_* settings.
 import { readFileSync, writeFileSync, renameSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
 import { USAGE_PATH } from "./constants.js";
 
 const LEDGER_DAYS = 400;
+const LEDGER_HOURS = 96;
+const HOUR_MS = 3_600_000;
+const DAY_MS = 86_400_000;
+// The periods the usage views offer: a rolling 24 hours in hourly buckets,
+// and whole days (including today) in daily buckets.
+export const USAGE_PERIODS = Object.freeze({
+  "24h": { label: "Last 24 hours", unit: "hour", count: 24 },
+  "7d": { label: "Last 7 days", unit: "day", count: 7 },
+  "30d": { label: "Last 30 days", unit: "day", count: 30 },
+  "90d": { label: "Last 90 days", unit: "day", count: 90 },
+});
 const EMPTY = { requests: 0, input: 0, cached: 0, output: 0, reasoning: 0, cost: 0, priced: true };
 
 // Providers report the same numbers under different names.
@@ -56,26 +69,42 @@ export function formatUsage(total) {
   return parts.join(" · ");
 }
 
+function isBucketMap(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
 function readLedger(path) {
   try {
     const ledger = JSON.parse(readFileSync(path, "utf8"));
-    return ledger && typeof ledger.days === "object" ? ledger : { days: {} };
-  } catch { return { days: {} }; }
+    if (!ledger || !isBucketMap(ledger.days)) return { days: {}, hours: {} };
+    return { ...ledger, hours: isBucketMap(ledger.hours) ? ledger.hours : {} };
+  } catch { return { days: {}, hours: {} }; }
 }
 
-// Adds one reply to today's totals. Failures are ignored: accounting must
-// never break a request.
+const dayKey = (date) => date.toISOString().slice(0, 10);
+const hourKey = (date) => date.toISOString().slice(0, 13);
+
+// Adds one reply to a bucket, with its tokens per model.
+function addToBucket(entry = { ...EMPTY, models: {} }, usage, cost, model) {
+  const models = { ...entry.models };
+  if (model) models[model] = (models[model] ?? 0) + usage.input + usage.output;
+  return { ...add(entry, usage, cost), models };
+}
+
+function keepNewest(buckets, limit) {
+  const keys = Object.keys(buckets).sort();
+  for (const old of keys.slice(0, Math.max(0, keys.length - limit))) delete buckets[old];
+}
+
+// Adds one reply to this day's and this hour's totals. Failures are ignored:
+// accounting must never break a request.
 export function recordLedger(usage, cost, { model = "", path = USAGE_PATH, date = new Date() } = {}) {
   try {
     const ledger = readLedger(path);
-    const day = date.toISOString().slice(0, 10);
-    const entry = ledger.days[day] ?? { ...EMPTY, models: {} };
-    const updated = add(entry, usage, cost);
-    const models = { ...entry.models };
-    if (model) models[model] = (models[model] ?? 0) + usage.input + usage.output;
-    ledger.days[day] = { ...updated, models };
-    const days = Object.keys(ledger.days).sort();
-    for (const old of days.slice(0, Math.max(0, days.length - LEDGER_DAYS))) delete ledger.days[old];
+    ledger.days[dayKey(date)] = addToBucket(ledger.days[dayKey(date)], usage, cost, model);
+    ledger.hours[hourKey(date)] = addToBucket(ledger.hours[hourKey(date)], usage, cost, model);
+    keepNewest(ledger.days, LEDGER_DAYS);
+    keepNewest(ledger.hours, LEDGER_HOURS);
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     const temporary = `${path}.${randomUUID()}.tmp`;
     writeFileSync(temporary, JSON.stringify(ledger), { mode: 0o600 });
@@ -83,16 +112,56 @@ export function recordLedger(usage, cost, { model = "", path = USAGE_PATH, date 
   } catch {}
 }
 
+const count = (value) => (Number.isFinite(value) && value >= 0 ? value : 0);
+
+function sumBuckets(entries) {
+  return entries.reduce((total, entry) => ({
+    requests: total.requests + count(entry.requests), input: total.input + count(entry.input),
+    cached: total.cached + count(entry.cached), output: total.output + count(entry.output),
+    reasoning: total.reasoning + count(entry.reasoning), cost: total.cost + count(entry.cost),
+    priced: total.priced && entry.priced !== false,
+  }), { ...EMPTY });
+}
+
 export function ledgerTotals(days = 7, { path = USAGE_PATH, now = new Date() } = {}) {
   const ledger = readLedger(path);
-  const cutoff = new Date(now.getTime() - (days - 1) * 86_400_000).toISOString().slice(0, 10);
-  return Object.entries(ledger.days).filter(([day]) => day >= cutoff)
-    .reduce((total, [, entry]) => ({
-      requests: total.requests + (entry.requests ?? 0), input: total.input + (entry.input ?? 0),
-      cached: total.cached + (entry.cached ?? 0), output: total.output + (entry.output ?? 0),
-      reasoning: total.reasoning + (entry.reasoning ?? 0), cost: total.cost + (entry.cost ?? 0),
-      priced: total.priced && entry.priced !== false,
-    }), { ...EMPTY });
+  const cutoff = dayKey(new Date(now.getTime() - (days - 1) * DAY_MS));
+  return sumBuckets(Object.entries(ledger.days).filter(([day]) => day >= cutoff).map(([, entry]) => entry));
+}
+
+// The bucket keys of a period, oldest first, ending with the current one.
+function periodKeys(period, now) {
+  const step = period.unit === "hour" ? HOUR_MS : DAY_MS;
+  const key = period.unit === "hour" ? hourKey : dayKey;
+  return Array.from({ length: period.count }, (_, index) => key(new Date(now.getTime() - (period.count - 1 - index) * step)));
+}
+
+// Totals, a per-bucket series and a per-model breakdown for one period
+// ("24h", "7d", "30d" or "90d"). Hourly data starts when this version first
+// recorded usage, so the 24-hour view may be shorter than the daily ones.
+export function usageReport(periodId = "7d", { path = USAGE_PATH, now = new Date() } = {}) {
+  const period = USAGE_PERIODS[periodId];
+  if (!period) throw new Error("Choose 24h, 7d, 30d or 90d.");
+  const ledger = readLedger(path);
+  const buckets = period.unit === "hour" ? ledger.hours : ledger.days;
+  const keys = periodKeys(period, now);
+  const entries = keys.map((key) => (isBucketMap(buckets[key]) ? buckets[key] : { ...EMPTY }));
+  const models = new Map();
+  for (const entry of entries) {
+    for (const [model, tokens] of Object.entries(isBucketMap(entry.models) ? entry.models : {})) {
+      models.set(model, (models.get(model) ?? 0) + count(tokens));
+    }
+  }
+  return {
+    period: periodId, label: period.label, unit: period.unit,
+    totals: sumBuckets(entries),
+    series: keys.map((key, index) => ({
+      start: period.unit === "hour" ? `${key}:00:00.000Z` : `${key}T00:00:00.000Z`,
+      input: count(entries[index].input), output: count(entries[index].output),
+      cached: count(entries[index].cached), reasoning: count(entries[index].reasoning), requests: count(entries[index].requests),
+    })),
+    models: [...models].map(([model, tokens]) => ({ model, tokens })).sort((a, b) => b.tokens - a.tokens).slice(0, 20),
+  };
 }
 
 export function createUsageTracker({ ledger = true } = {}) {

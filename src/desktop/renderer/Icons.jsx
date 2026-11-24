@@ -15,6 +15,8 @@ const paths = {
   clock: <><circle cx="12" cy="12" r="8" /><path d="M12 8v4l3 2" /></>,
   layers: <><path d="m12 4 8 4-8 4-8-4 8-4Z" /><path d="m4 12 8 4 8-4M4 16l8 4 8-4" /></>,
   pulse: <path d="M3 12h4l2-5 4 10 2-5h6" />,
+  chart: <path d="M4 20h16M7 16v-5M12 16V6M17 16v-8" />,
+  check: <path d="m5 12.5 4.5 4.5L19 7.5" />,
   folder: <path d="M4 7a1 1 0 0 1 1-1h4l2 2h8a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7Z" />,
   play: <path d="M8 6v12l10-6-10-6Z" />,
   code: <path d="m9 7-5 5 5 5M15 7l5 5-5 5" />,

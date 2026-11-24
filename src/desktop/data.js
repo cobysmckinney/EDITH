@@ -8,7 +8,7 @@ import { readJobs, addJob, removeJob, setJobEnabled, updateJobs, findJob } from 
 import { schedulerStatus } from '../scheduler.js';
 import { readBuiltInSkills, readUserSkills } from '../extensions.js';
 import { readApprovalRules, addApprovalRule, removeApprovalRule, parseRules } from '../approvals.js';
-import { ledgerTotals } from '../usage.js';
+import { usageReport, USAGE_PERIODS } from '../usage.js';
 import { listDebugPacks } from '../debug.js';
 import { eventLogSummary } from '../event-log.js';
 import { readTunables } from '../config.js';
@@ -166,12 +166,23 @@ export function removePermissionFromDesktop(index) {
   return readApprovalRules();
 }
 
-export function usageView(session) {
+function pricesConfigured() {
   const prices = readTunables().tunables.prices;
+  return Number.isFinite(prices.input) && Number.isFinite(prices.output);
+}
+
+// One conversation's usage beside the totals for every period.
+export function usageView(session) {
   return {
-    session, today: ledgerTotals(1), week: ledgerTotals(7), month: ledgerTotals(30),
-    priced: Number.isFinite(prices.input) && Number.isFinite(prices.output),
+    session, priced: pricesConfigured(),
+    periods: Object.keys(USAGE_PERIODS).map(id => ({ id, label: USAGE_PERIODS[id].label, total: usageReport(id).totals })),
   };
+}
+
+// The Usage page: one period's totals, series and models.
+export function usageReportView(period) {
+  if (typeof period !== 'string' || !Object.hasOwn(USAGE_PERIODS, period)) throw new Error('Choose 24h, 7d, 30d or 90d.');
+  return { ...usageReport(period), priced: pricesConfigured() };
 }
 
 export function diagnosticsView() {

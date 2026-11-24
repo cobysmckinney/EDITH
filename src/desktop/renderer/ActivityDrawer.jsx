@@ -13,7 +13,7 @@ function UsageSection({ chatId, refresh }) {
   const fetchUsage = useCallback(() => (chatId ? api.chats.usage(chatId) : Promise.resolve(null)), [chatId]);
   const { data } = useLoader(fetchUsage, refresh);
   if (!data) return null;
-  const rows = [['This conversation', data.session], ['Today', data.today], ['Last 7 days', data.week], ['Last 30 days', data.month]];
+  const rows = [['This conversation', data.session], ...data.periods.map(period => [period.label, period.total])];
   return <section className="drawer-section" aria-label="Usage">
     <h3>Usage</h3>
     <table className="usage-table"><tbody>

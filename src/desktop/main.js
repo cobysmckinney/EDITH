@@ -130,6 +130,8 @@ function installChatHandlers() {
   });
   handle('chats:close', async chatId => { const result = await chats.close(chatId); sendSessions(); return result; });
   handle('chats:rename', (chatId, title) => chats.rename(chatId, title));
+  handle('chats:settle', (chatId, settled = true) => { const result = chats.settle(chatId, settled); sendSessions(); return result; });
+  handle('chats:clear-settled', async () => { const closed = await chats.clearSettled(); sendSessions(); return closed; });
   handle('chats:activate', chatId => chats.activate(chatId));
   handle('chats:snapshot', chatId => chats.snapshot(chatId));
   handle('chats:mark-seen', chatId => chats.markSeen(chatId));
@@ -374,6 +376,7 @@ function installDataHandlers() {
     return true;
   });
   handle('overview', () => data.overviewView());
+  handle('usage-report', period => data.usageReportView(period));
   handle('memories', () => data.memoriesView());
   handle('memory-save', fields => data.saveMemoryFromDesktop(fields));
   handle('memory-delete', name => data.deleteMemoryFromDesktop(name));

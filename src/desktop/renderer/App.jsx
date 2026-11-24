@@ -7,6 +7,7 @@ import { SchedulePage } from './SchedulePage.jsx';
 import { SkillsPage } from './SkillsPage.jsx';
 import { ScriptsPage } from './ScriptsPage.jsx';
 import { HistoryPage } from './HistoryPage.jsx';
+import { UsagePage } from './UsagePage.jsx';
 import { ActivityDrawer } from './ActivityDrawer.jsx';
 import { WorkspacePrompt } from './Dialogs.jsx';
 import { useLoader } from './ui.jsx';
@@ -148,6 +149,16 @@ export function App() {
     catch (error) { report(error); }
   }, []);
   const rename = useCallback((chatId, title) => { api.chats.rename(chatId, title).catch(report); }, []);
+  // Settling the shown chat moves on to a fresh one (the main process picks
+  // it and the store follows its active chat).
+  const settle = useCallback((chatId, settled) => {
+    if (settled) setPage('chat');
+    api.chats.settle(chatId, settled).catch(report);
+  }, []);
+  const clearSettled = useCallback(() => {
+    api.chats.list().then(view => view.chats.filter(item => item.settled).forEach(item => { drafts.current.delete(item.id); scrolls.current.delete(item.id); }))
+      .then(() => api.chats.clearSettled()).catch(report);
+  }, []);
   const close = useCallback(chatId => {
     drafts.current.delete(chatId); scrolls.current.delete(chatId);
     api.chats.close(chatId).catch(report);
@@ -214,6 +225,7 @@ export function App() {
     },
     stop: chatId => { api.chats.cancel(chatId).catch(report); },
     closeAdmin: chatId => { api.chats.closeAdmin(chatId).catch(report); },
+    settle: (chatId, settled) => { api.chats.settle(chatId, settled).catch(report); },
     answer: (chatId, requestId, value) => { api.chats.answer(chatId, requestId, value).catch(report); },
     answerCredential: (chatId, requestId, value) => { api.chats.answerCredential(chatId, requestId, value).catch(report); },
     save: chatId => api.chats.save(chatId).then(refreshSessions).catch(report),
@@ -248,7 +260,7 @@ export function App() {
     <a className="skip-link" href="#input" onClick={event => { event.preventDefault(); document.getElementById('input')?.focus(); }}>Skip to message box</a>
     <Sidebar list={store.list} selectedChatId={selectedId} page={page} counts={counts} awaitingApproval={store.awaitingApproval}
       collapsed={collapsed} onToggle={toggleSidebar} onNewChat={newChat} onSelect={select}
-      onRename={rename} onClose={close} onNavigate={navigate} />
+      onRename={rename} onClose={close} onSettle={settle} onClearSettled={clearSettled} onNavigate={navigate} />
     {!collapsed && <button type="button" className="sidebar-scrim" onClick={() => setCollapsed(true)} aria-label="Hide sidebar" tabIndex={-1} />}
     <div className="main-pane">
       {toast && <div className="toast" role="alert"><span>{toast}</span><button type="button" className="icon-button" onClick={() => setToast('')} aria-label="Dismiss">×</button></div>}
@@ -263,6 +275,7 @@ export function App() {
       {page === 'schedule' && <SchedulePage refresh={refresh} onError={report} onChanged={() => {}} onOpenSession={id => resume(id)} />}
       {page === 'skills' && <SkillsPage refresh={refresh} onError={report} onCompose={compose} />}
       {page === 'scripts' && <ScriptsPage refresh={refresh} onError={report} onCompose={compose} />}
+      {page === 'usage' && <UsagePage refresh={refresh} />}
       {page === 'history' && <HistoryPage sessions={store.sessions} openSessionIds={openSessionIds} onResume={id => resume(id)} onDelete={deleteSaved} />}
       {page === 'settings' && <SettingsPanel initial={settings} onSave={saveSettings} onError={report}
         onEditGuidance={() => { if (selectedId) { setPage('chat'); actions.submit(selectedId, '/agents edit').catch(report); } }}

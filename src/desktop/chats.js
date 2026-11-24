@@ -85,6 +85,8 @@ export function createChatListStore(path) {
           title: typeof entry.title === "string" ? entry.title.slice(0, MAX_TITLE_CHARS) : NEW_CHAT_TITLE,
           customTitle: entry.customTitle === true,
           sessionId: typeof entry.sessionId === "string" && SESSION_ID_PATTERN.test(entry.sessionId) ? entry.sessionId : null,
+          settled: entry.settled === true,
+          settledAt: entry.settled === true && Number.isFinite(entry.settledAt) ? entry.settledAt : null,
         }));
       const activeChatId = chats.some((entry) => entry.id === data.activeChatId) ? data.activeChatId : chats[0]?.id ?? null;
       return { activeChatId, chats };
@@ -167,7 +169,7 @@ export function createChatManager(options) {
       phase: chat.phase, promptKind: chat.promptKind, outcome: chat.lastOutcome, unseen: chat.unseen,
       active: chat.id === activeChatId, createdAt: chat.createdAt, lastActivity: chat.lastActivity,
       sessionId: chat.agent?.conversation.length ? chat.agent.recoveryId : null, ready: Boolean(chat.agent?.ready),
-      admin: chat.admin === true,
+      admin: chat.admin === true, settled: chat.settled, settledAt: chat.settledAt,
     };
   }
 
@@ -196,6 +198,7 @@ export function createChatManager(options) {
       store.save({ activeChatId, chats: [...chats.values()].filter((chat) => !chat.closing).map((chat) => ({
         id: chat.id, title: titleOf(chat), customTitle: chat.customTitle,
         sessionId: chat.agent?.conversation.length ? chat.agent.recoveryId : chat.restoreSessionId ?? null,
+        settled: chat.settled, settledAt: chat.settledAt,
       })) });
     } catch { /* The list is a convenience; chats keep working without it. */ }
   }
@@ -246,11 +249,11 @@ export function createChatManager(options) {
     for (const chat of chats.values()) if (chat !== source && chat.agent?.ready) chat.agent.syncSettings?.();
   }
 
-  function createChat({ id = newChatId(), title = NEW_CHAT_TITLE, customTitle = false, restoreSessionId = null } = {}) {
-    if (chats.size >= MAX_OPEN_CHATS) throw new Error(`At most ${MAX_OPEN_CHATS} chats can be open. Close one first.`);
+  function createChat({ id = newChatId(), title = NEW_CHAT_TITLE, customTitle = false, restoreSessionId = null, settled = false, settledAt = null } = {}) {
+    if (chats.size >= MAX_OPEN_CHATS) throw new Error(`At most ${MAX_OPEN_CHATS} chats can be open. Close one or clear settled chats first.`);
     if (!CHAT_ID_PATTERN.test(id) || chats.has(id)) throw new Error("Invalid chat.");
     const chat = {
-      id, title, customTitle, restoreSessionId, seq: 0, phase: "Starting", promptKind: null,
+      id, title, customTitle, restoreSessionId, settled, settledAt: settled ? settledAt ?? now() : null, seq: 0, phase: "Starting", promptKind: null,
       lastOutcome: null, unseen: false, submitting: false, starting: false, startError: null, startPromise: null, admin: false,
       closing: null, createdAt: now(), lastActivity: now(), replay: createReplayBuffer(replayLimits),
       staged: new Map(), agent: null,
@@ -303,7 +306,7 @@ export function createChatManager(options) {
     restored = true;
     const saved = store?.load();
     for (const entry of saved?.chats ?? []) {
-      try { createChat({ id: entry.id, title: entry.title, customTitle: entry.customTitle, restoreSessionId: entry.sessionId }); }
+      try { createChat({ id: entry.id, title: entry.title, customTitle: entry.customTitle, restoreSessionId: entry.sessionId, settled: entry.settled, settledAt: entry.settledAt }); }
       catch { /* Skip an entry that cannot be restored. */ }
     }
     activeChatId = chats.has(saved?.activeChatId) ? saved.activeChatId : chats.keys().next().value ?? null;
@@ -386,7 +389,50 @@ export function createChatManager(options) {
   function submit(chatId, text, attachments = []) {
     const chat = get(chatId);
     assertCanSubmit(chat);
+    // Writing in a settled chat picks its work back up.
+    if (chat.settled) { chat.settled = false; chat.settledAt = null; }
     return { done: run(chat, () => chat.agent.submit(text, { attachments })) };
+  }
+
+  // The chat to show after the active one is settled: an empty open chat,
+  // else a new one, else the most recently used open chat.
+  function nextTaskChat(settledChat) {
+    const open = [...chats.values()].filter((chat) => chat !== settledChat && !chat.closing && !chat.settled);
+    const empty = open.find((chat) => !chat.agent?.conversation.length && !isWorking(chat) && !chat.starting && !chat.restoreSessionId);
+    if (empty) return empty.id;
+    if (chats.size < MAX_OPEN_CHATS) return create({ activate: false }).id;
+    return open.sort((a, b) => b.lastActivity - a.lastActivity)[0]?.id ?? settledChat.id;
+  }
+
+  // Settling marks a chat's work complete: its conversation is saved to
+  // History, it moves to the Settled group, and when it was the active chat
+  // EDITH moves on to a fresh one. Unsettling (or sending) reopens it.
+  function settle(chatId, settled = true) {
+    if (typeof settled !== "boolean") throw new Error("Invalid settle request.");
+    const chat = get(chatId);
+    if (chat.settled === settled) return { settled, activeChatId };
+    if (settled) {
+      if (isWorking(chat) || chat.ui.prompting || chat.starting) throw new Error("Finish or stop this chat's task before settling it.");
+      if (!chat.agent?.conversation.length) throw new Error("This chat has no conversation to settle yet.");
+      try { chat.agent.persistConversation?.(); } catch { /* History is a convenience; settling still applies. */ }
+    }
+    chat.settled = settled;
+    chat.settledAt = settled ? now() : null;
+    chat.unseen = false;
+    if (settled && activeChatId === chat.id) activeChatId = nextTaskChat(chat);
+    recordChat(settled ? "settle" : "unsettle");
+    persistList();
+    emitStatus();
+    onSessionsChanged();
+    return { settled, activeChatId };
+  }
+
+  // Closes every settled chat that is not working; their conversations stay
+  // in History. Returns how many were closed.
+  async function clearSettled() {
+    const settled = [...chats.values()].filter((chat) => chat.settled && !chat.closing && !isWorking(chat) && !chat.ui.prompting);
+    for (const chat of settled) await close(chat.id).catch(() => {});
+    return settled.length;
   }
 
   async function run(chat, work) {
@@ -557,7 +603,7 @@ export function createChatManager(options) {
     get activeChatId() { return activeChatId; },
     get configured() { return configured; },
     get(chatId) { return get(chatId); },
-    list, start, create, snapshot, whenStarted, activate, markSeen, rename, submit, command, updateTask, cancel, answer, answerCredential, close, closeAdmin,
+    list, start, create, snapshot, whenStarted, activate, markSeen, rename, submit, settle, clearSettled, command, updateTask, cancel, answer, answerCredential, close, closeAdmin,
     openSession, chatWithSession, anyWorking, assertNoneWorking, settingsChat, afterSettingsChange, quitAll, debugState, emitStatus,
     workingCount,
   };

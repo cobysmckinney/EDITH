@@ -35,6 +35,8 @@ on `edith:<channel>` and the main process rejects requests from any other frame.
 | `create({ title?, activate? = true })` | `ChatSummary` | Starts the agent once EDITH is configured. At most 24 open chats. |
 | `close(chatId)` | `{ closed, sessionId, activeChatId }` | Cancels work (bounded, 5 s), saves a recovery checkpoint (or a manual save when recovery is off), quits the agent. Closing the last chat opens a new one. |
 | `rename(chatId, title)` | `ChatSummary` | Sets a custom title (kept across restarts). |
+| `settle(chatId, settled = true)` | `{ settled, activeChatId }` | Marks the chat's work complete (saved to History, shown under Settled) or reopens it. Settling the active chat activates an empty chat or a new one. Rejects while the chat works or has no conversation. Sending a message reopens a settled chat. |
+| `clearSettled()` | number | Closes every idle settled chat; their conversations stay in History. |
 | `activate(chatId)` | `Snapshot` | Marks the chat shown (clears `done`/unseen) and returns its snapshot. |
 | `snapshot(chatId)` | `Snapshot` | Without changing the active chat. |
 | `markSeen(chatId)` | `true` | Clears unseen `done`/`error`. |
@@ -51,7 +53,7 @@ on `edith:<channel>` and the main process rejects requests from any other frame.
 | `save(chatId)` | session id | `/save` in that chat (chat must be idle). |
 | `resume(chatId, sessionId, here = false)` | `{ chatId }` | Resumes into that chat, replacing its conversation; if another chat already has the session open, activates that chat and returns its id instead. |
 | `deleteSession(chatId, sessionId)` | `true` | Deletes every record of the conversation, run as a command in that (idle) chat. A recovery record owned by another open chat cannot be deleted. |
-| `usage(chatId)` | usage view | That chat's session usage plus ledger totals. |
+| `usage(chatId)` | usage view | That chat's session usage plus totals for the last 24 hours, 7, 30 and 90 days. |
 | `onEvent(cb)` | unsubscribe fn | Every event (chat events and global events). |
 
 Global (not per chat) on `window.edith`: `sessions()`, `getSettings()`,
@@ -105,7 +107,7 @@ batched per chat). Events without `chatId` are global.
   ```
   ChatsView = { chats: ChatSummary[], activeChatId, maxWorking, working, awaitingApproval }
   ChatSummary = { id, title, customTitle, status, phase, promptKind, outcome, unseen, active,
-                  createdAt, lastActivity, sessionId, ready, admin }
+                  createdAt, lastActivity, sessionId, ready, admin, settled, settledAt }
   status: 'idle' | 'working' | 'awaiting_approval' | 'error' | 'done'
   ```
   `admin` is `true` while the chat has an elevated (Administrator) PowerShell

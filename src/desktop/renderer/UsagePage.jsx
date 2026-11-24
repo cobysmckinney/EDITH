@@ -1,0 +1,115 @@
+import React, { useCallback, useState } from 'react';
+import { PageHeader, Empty, useLoader, formatTokens } from './ui.jsx';
+
+const api = window.edith;
+const PERIODS = [['24h', '24 hours'], ['7d', '7 days'], ['30d', '30 days'], ['90d', '90 days']];
+
+function money(total) {
+  if (!total.priced || !total.cost) return '—';
+  return `$${total.cost < 0.01 ? total.cost.toFixed(4) : total.cost.toFixed(2)}`;
+}
+
+// Bucket starts are UTC; labels are shown in local time.
+function bucketLabel(start, unit, long = false) {
+  const date = new Date(start);
+  if (unit === 'hour') {
+    const hour = date.toLocaleTimeString(undefined, { hour: 'numeric' });
+    return long ? `${date.toLocaleDateString(undefined, { weekday: 'short' })} ${hour}` : hour;
+  }
+  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
+}
+
+function StatTiles({ report }) {
+  const { totals } = report;
+  const tiles = [
+    ['Total tokens', formatTokens(totals.input + totals.output)],
+    ['Input', formatTokens(totals.input)],
+    ['Output', formatTokens(totals.output)],
+    ['Cached input', totals.input ? `${Math.round((totals.cached / totals.input) * 100)}%` : '—'],
+    ['Requests', totals.requests.toLocaleString()],
+    ...(report.priced ? [['Estimated cost', money(totals)]] : []),
+  ];
+  return <dl className="usage-tiles">
+    {tiles.map(([label, value]) => <div key={label} className="usage-tile"><dt>{label}</dt><dd>{value}</dd></div>)}
+  </dl>;
+}
+
+// Tokens per hour or day, one series. Each bar has a hover/focus tooltip
+// with its breakdown; the axis shows the period's peak and a few dates.
+function UsageChart({ report }) {
+  const [hover, setHover] = useState(null);
+  const values = report.series.map(bucket => bucket.input + bucket.output);
+  const peak = Math.max(...values, 0);
+  const labelEvery = Math.ceil(report.series.length / 6);
+  const shown = hover === null ? null : report.series[hover];
+  return <figure className="usage-chart" aria-label={`Tokens per ${report.unit}, ${report.label.toLowerCase()}`}>
+    <figcaption>Tokens per {report.unit} <span>peak {formatTokens(peak)}</span></figcaption>
+    <div className="usage-plot" onMouseLeave={() => setHover(null)}>
+      {report.series.map((bucket, index) => {
+        const total = values[index];
+        return <button key={bucket.start} type="button" className={`usage-bar${hover === index ? ' active' : ''}`}
+          aria-label={`${bucketLabel(bucket.start, report.unit, true)}: ${formatTokens(total)} tokens`}
+          onMouseEnter={() => setHover(index)} onFocus={() => setHover(index)} onBlur={() => setHover(null)}>
+          <span style={{ height: peak ? `${Math.max(total ? 2 : 0, (total / peak) * 100)}%` : 0 }} />
+        </button>;
+      })}
+      {shown && <div className="usage-tooltip" role="status"
+        style={{ left: `${Math.min(88, Math.max(12, ((hover + 0.5) / report.series.length) * 100))}%` }}>
+        <strong>{bucketLabel(shown.start, report.unit, true)}</strong>
+        <span>{formatTokens(shown.input + shown.output)} tokens</span>
+        <span>{formatTokens(shown.input)} in · {formatTokens(shown.output)} out</span>
+        {shown.cached > 0 && <span>{formatTokens(shown.cached)} cached</span>}
+        <span>{shown.requests} {shown.requests === 1 ? 'request' : 'requests'}</span>
+      </div>}
+    </div>
+    <div className="usage-axis" aria-hidden="true">
+      {report.series.map((bucket, index) => <span key={bucket.start}>
+        {index % labelEvery === 0 ? bucketLabel(bucket.start, report.unit) : ''}
+      </span>)}
+    </div>
+  </figure>;
+}
+
+function ModelTable({ report }) {
+  const total = report.models.reduce((sum, entry) => sum + entry.tokens, 0);
+  if (!report.models.length) return null;
+  return <section aria-labelledby="usage-models-title">
+    <h2 id="usage-models-title" className="section-title">By model</h2>
+    <table className="usage-models">
+      <thead><tr><th scope="col">Model</th><th scope="col">Tokens</th><th scope="col">Share</th></tr></thead>
+      <tbody>{report.models.map(entry => <tr key={entry.model}>
+        <td>{entry.model}</td>
+        <td>{formatTokens(entry.tokens)}</td>
+        <td><span className="usage-share"><span style={{ width: `${total ? (entry.tokens / total) * 100 : 0}%` }} /></span>
+          {total ? `${Math.round((entry.tokens / total) * 100)}%` : ''}</td>
+      </tr>)}</tbody>
+    </table>
+  </section>;
+}
+
+// Token usage across every chat and scheduled run, over a chosen period.
+export function UsagePage({ refresh }) {
+  const [period, setPeriod] = useState('7d');
+  const fetchReport = useCallback(() => api.usageReport(period), [period]);
+  const { data: report, error } = useLoader(fetchReport, refresh);
+  return <main className="page" aria-label="Usage">
+    <PageHeader title="Usage" description="Tokens used by every chat, helper and scheduled run, as reported by your providers." />
+    <div className="page-toolbar">
+      <div className="segmented" role="group" aria-label="Period">
+        {PERIODS.map(([id, label]) => <button key={id} type="button" aria-pressed={period === id} onClick={() => setPeriod(id)}>{label}</button>)}
+      </div>
+    </div>
+    {error && <p className="form-error" role="alert">{error}</p>}
+    {report && report.period === period && (report.totals.requests
+      ? <>
+        <StatTiles report={report} />
+        <UsageChart report={report} />
+        <ModelTable report={report} />
+        {!report.priced && <p className="page-note">Add token prices in Settings, Context and cost, to see cost estimates.</p>}
+        {report.unit === 'hour' && <p className="page-note">Hourly totals are kept for the last four days.</p>}
+      </>
+      : <Empty title="No usage recorded in this period">
+        Token counts appear once a provider reports them. If replies finish but nothing shows here, turn on “Ask for token counts” in Settings.
+      </Empty>)}
+  </main>;
+}

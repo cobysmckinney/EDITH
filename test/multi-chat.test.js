@@ -302,3 +302,50 @@ test("computer calls from different chats never overlap, and Cua authorization r
   hold.resolve(); await holding;
   assert.equal(ran, false);
 });
+
+test("settling a chat saves it, moves on to a fresh chat, persists, and a new message reopens it", async () => {
+  let saved = null;
+  const store = { load: () => null, save: (data) => { saved = data; } };
+  const gate = deferred();
+  const { manager, first } = await managerWith(async (messages, signal) => {
+    if (userSaid(messages, "slow task")) { await abortable(gate.promise, signal); return final("slow done"); }
+    return final("done");
+  }, { store });
+  assert.throws(() => manager.settle(first), /no conversation to settle/);
+  await manager.submit(first, "first task").done;
+  const result = manager.settle(first);
+  assert.equal(result.settled, true);
+  assert.notEqual(result.activeChatId, first, "the active chat moves on");
+  assert.equal(manager.activeChatId, result.activeChatId);
+  const summary = manager.list().chats.find((chat) => chat.id === first);
+  assert.equal(summary.settled, true); assert.ok(Number.isFinite(summary.settledAt));
+  assert.ok(existsSync(join(SESSION_DIR, `${manager.get(first).agent.recoveryId}.json`)), "the conversation is in History");
+  assert.equal(saved.chats.find((chat) => chat.id === first).settled, true, "the open-chat list keeps the flag");
+  // Settling again moves to the same empty chat rather than opening another.
+  const next = result.activeChatId;
+  await manager.whenStarted(next);
+  const slow = manager.submit(next, "slow task").done;
+  await until(() => statusOf(manager, next) === "working", "second chat working");
+  assert.throws(() => manager.settle(next), /Finish or stop/);
+  gate.resolve(); await slow;
+  // Writing in a settled chat reopens it.
+  await manager.submit(first, "follow-up").done;
+  assert.equal(manager.list().chats.find((chat) => chat.id === first).settled, false);
+  manager.settle(first); manager.settle(next);
+  assert.equal(await manager.clearSettled(), 2);
+  assert.ok(manager.list().chats.every((chat) => !chat.settled));
+  assert.throws(() => manager.settle(manager.activeChatId, "yes"), /Invalid settle/);
+});
+
+test("a restarted chat list restores settled chats", async () => {
+  const { createChatListStore } = await import("../src/desktop/chats.js");
+  const path = join(fixture, "open-chats-settled.json");
+  const store = createChatListStore(path);
+  store.save({ activeChatId: "chat-aaaaaaaaaaaa", chats: [
+    { id: "chat-aaaaaaaaaaaa", title: "Open", customTitle: false, sessionId: null },
+    { id: "chat-bbbbbbbbbbbb", title: "Done", customTitle: true, sessionId: null, settled: true, settledAt: 1234 },
+  ] });
+  const loaded = store.load();
+  assert.deepEqual(loaded.chats.map((chat) => [chat.id, chat.settled, chat.settledAt]),
+    [["chat-aaaaaaaaaaaa", false, null], ["chat-bbbbbbbbbbbb", true, 1234]]);
+});

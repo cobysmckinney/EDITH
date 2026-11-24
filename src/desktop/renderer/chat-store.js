@@ -441,3 +441,8 @@ export function approvalView(prompt) {
       : text(prompt?.title, 200) || (elevated ? 'Run as Administrator?' : 'Allow this action?'),
   };
 }
+
+// A chat can be settled once it has a conversation and is not working.
+export function canSettle(summary) {
+  return Boolean(summary?.sessionId) && summary.settled !== true && !['working', 'awaiting_approval'].includes(summary.status);
+}

@@ -620,3 +620,36 @@ test("desktop data layer validates writes from the renderer for memory, schedule
   assert.equal(typeof data.overviewView().memories, "number");
   assert.equal(data.usageView({ requests: 0 }).session.requests, 0);
 });
+
+test("the usage report covers a rolling 24 hours and 7, 30 and 90 days with per-model totals", async () => {
+  const { recordLedger, usageReport, USAGE_PERIODS } = await import("../src/usage.js");
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const directory = mkdtempSync(join(tmpdir(), "edith-usage-report-"));
+  const path = join(directory, "usage.json");
+  try {
+    const now = new Date("2026-11-24T15:30:00Z");
+    const at = (hoursAgo) => new Date(now.getTime() - hoursAgo * 3_600_000);
+    const usage = (input, output) => ({ input, output, cached: 0, reasoning: 0 });
+    recordLedger(usage(100, 10), null, { model: "a", path, date: at(0) });
+    recordLedger(usage(200, 20), null, { model: "b", path, date: at(23) });
+    recordLedger(usage(400, 40), null, { model: "a", path, date: at(30) });        // yesterday, outside 24h
+    recordLedger(usage(800, 80), null, { model: "a", path, date: at(24 * 20) });   // 20 days ago
+    recordLedger(usage(1600, 160), null, { model: "c", path, date: at(24 * 60) }); // 60 days ago
+    const tokens = (id) => { const { totals } = usageReport(id, { path, now }); return totals.input + totals.output; };
+    assert.deepEqual(Object.keys(USAGE_PERIODS), ["24h", "7d", "30d", "90d"]);
+    assert.equal(tokens("24h"), 330);
+    assert.equal(tokens("7d"), 770);
+    assert.equal(tokens("30d"), 1650);
+    assert.equal(tokens("90d"), 3410);
+    const day = usageReport("24h", { path, now });
+    assert.equal(day.series.length, 24);
+    assert.equal(day.series.at(-1).start, "2026-11-24T15:00:00.000Z");
+    assert.equal(day.series.at(-1).input, 100);
+    const quarter = usageReport("90d", { path, now });
+    assert.equal(quarter.series.length, 90);
+    assert.deepEqual(quarter.models.map((entry) => entry.model), ["c", "a", "b"]);
+    assert.throws(() => usageReport("1y", { path, now }), /Choose/);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});

@@ -43,8 +43,9 @@ function fakeProvider(request, response, body) {
       { choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] });
     return;
   }
+  // Token counts feed the Usage page and the conversation's usage line.
   sse(response, { choices: [{ index: 0, delta: { content: answeredTool ? 'The command was not run.' : REPLY } }] },
-    { choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] });
+    { choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], usage: { prompt_tokens: 1200, completion_tokens: 300 } });
 }
 
 async function runSmoke() {
@@ -340,6 +341,17 @@ try {
   await until("document.getElementById('input')?.value.includes('Get-Smoke with script_run')");
   await js("(() => { const input = document.getElementById('input'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, ''); input.dispatchEvent(new Event('input', { bubbles: true })); })()");
   await until("document.getElementById('input').value === ''");
+  // Usage: totals, a bar per day or hour with a hover/focus breakdown, models.
+  await js("document.getElementById('nav-usage').click()");
+  await until("!!document.querySelector('main[aria-label=Usage] .usage-tile')");
+  assert.equal(await js("document.querySelectorAll('main[aria-label=Usage] .usage-bar').length"), 7);
+  assert.equal(await js("document.querySelector('main[aria-label=Usage] .usage-models td')?.textContent"), 'fixture');
+  await js("[...document.querySelectorAll('main[aria-label=Usage] .usage-bar')].at(-1).focus()");
+  await until("!!document.querySelector('main[aria-label=Usage] .usage-tooltip')");
+  await shot('usage');
+  await js("[...document.querySelectorAll('main[aria-label=Usage] .segmented button')].find(button => button.textContent === '24 hours').click()");
+  await until("document.querySelectorAll('main[aria-label=Usage] .usage-bar').length === 24");
+  await shot('usage-24h');
   await js("document.getElementById('settings').click()");
   await until("!!document.querySelector('#settings-permissions')");
   await js("document.querySelector('.chat-item .chat-open').click()");
@@ -349,6 +361,18 @@ try {
   await shot('activity');
   await js("document.getElementById('activity-toggle').click()");
   await until("document.getElementById('activity').hidden");
+  // Settling: the chat moves to the Settled group and EDITH moves on to an
+  // empty chat; sending in the settled chat reopens it.
+  const settledChat = await selectedChat();
+  await js("document.getElementById('settle-chat').click()");
+  await until(`document.querySelector('.chat-item.selected')?.dataset.chatId !== ${JSON.stringify(settledChat)} && !!document.querySelector('.settled-group')`);
+  await js("document.querySelector('.settled-toggle').click()");
+  await until(`!!document.querySelector('#settled-list ${'.chat-item'}[data-chat-id=${JSON.stringify(settledChat)}]')`);
+  await shot('settled');
+  await js(`${chatItem(settledChat)}.querySelector('.chat-open').click()`);
+  await until("document.querySelector('.status-pill.tone-settled') && document.getElementById('settle-chat')?.textContent.includes('Reopen')");
+  await js("document.getElementById('settle-chat').click()");
+  await until(`!document.querySelector('.settled-group') && !!${chatItem(settledChat)}`);
   window.setSize(520, 650);
   await new Promise(resolve => setTimeout(resolve, 150));
   assert.equal(await js('document.documentElement.scrollWidth <= innerWidth'), true);

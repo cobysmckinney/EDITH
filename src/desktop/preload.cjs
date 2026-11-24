@@ -67,6 +67,9 @@ const chats = Object.freeze({
   create: (options = {}) => invoke('chats:create', options),
   close: chatId => callChat('chats:close', chatId),
   rename: (chatId, title) => callChat('chats:rename', chatId, title),
+  // Marks a chat's work complete (true) or picks it back up (false).
+  settle: (chatId, settled = true) => (typeof settled === 'boolean' ? callChat('chats:settle', chatId, settled) : Promise.reject(new Error('Invalid settle request.'))),
+  clearSettled: () => invoke('chats:clear-settled'),
   activate: chatId => callChat('chats:activate', chatId),
   snapshot: chatId => callChat('chats:snapshot', chatId),
   markSeen: chatId => callChat('chats:mark-seen', chatId),
@@ -124,6 +127,7 @@ contextBridge.exposeInMainWorld('edith', Object.freeze({
   // A link from a reply: opened in the system browser (http, https, mailto).
   openExternal: url => (typeof url === 'string' && url.length <= 2048 ? invoke('open-external', url) : Promise.reject(new Error('Invalid link.'))),
   overview: () => invoke('overview'),
+  usageReport: period => (['24h', '7d', '30d', '90d'].includes(period) ? invoke('usage-report', period) : Promise.reject(new Error('Invalid period.'))),
   memories: () => invoke('memories'),
   saveMemory: fields => invoke('memory-save', fields),
   deleteMemory: name => invoke('memory-delete', name),
