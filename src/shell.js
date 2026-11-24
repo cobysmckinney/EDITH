@@ -3,6 +3,7 @@ import { existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve as resolvePath } from "node:path";
 import { StringDecoder } from "node:string_decoder";
+import { createOutputSpool } from "./output-files.js";
 import {
   DEFAULT_SHELL_TIMEOUT_MS,
   MAX_SHELL_TIMEOUT_MS,
@@ -159,11 +160,61 @@ export function createOutputBuffer(headLimit = SHELL_HEAD_CHARS, tailLimit = SHE
   };
 }
 
-function truncationNote(buffers) {
+function truncationNote(buffers, fullOutputPath) {
   const parts = Object.entries(buffers)
     .filter(([, buffer]) => buffer.truncated)
     .map(([name, buffer]) => `${name} had ${buffer.totalChars.toLocaleString("en-US")} characters`);
-  return `Output was shortened: ${parts.join(", ")}. Each shortened stream keeps its first ${SHELL_HEAD_CHARS.toLocaleString("en-US")} and last ${SHELL_TAIL_CHARS.toLocaleString("en-US")} characters; the middle is omitted. Redirect output to a file and read it in pages for the full text.`;
+  const next = fullOutputPath
+    ? "The complete stdout and stderr are saved, labeled, in the file at full_output_path; read it in pages with read_file or search it with search_files instead of re-running the command."
+    : "Redirect output to a file and read it in pages for the full text.";
+  return `Output was shortened: ${parts.join(", ")}. Each shortened stream keeps its first ${SHELL_HEAD_CHARS.toLocaleString("en-US")} and last ${SHELL_TAIL_CHARS.toLocaleString("en-US")} characters; the middle is omitted. ${next}`;
+}
+
+// Collects a command's stdout and stderr: head+tail text for the tool result,
+// and the complete streams spooled to an output file once either stream is
+// longer than the head+tail budget. Memory stays bounded either way.
+export function createShellCapture({ kind = "run_shell", spool = createOutputSpool } = {}) {
+  const buffers = { stdout: createOutputBuffer(), stderr: createOutputBuffer() };
+  let fullOutput = null;
+  try { fullOutput = spool({ kind, threshold: SHELL_HEAD_CHARS + SHELL_TAIL_CHARS }); } catch { fullOutput = null; }
+  return {
+    append(stream, text) {
+      if (!text) return;
+      buffers[stream].append(text);
+      try { fullOutput?.append(stream, text); } catch { fullOutput?.discard(); fullOutput = null; }
+    },
+    // Adds stdout, stderr and (when shortened) truncated, note and
+    // full_output_path to `result`.
+    applyTo(result, { header = "" } = {}) {
+      result.stdout = buffers.stdout.text();
+      result.stderr = cleanStderr(buffers.stderr.text());
+      if (!buffers.stdout.truncated && !buffers.stderr.truncated) {
+        fullOutput?.discard();
+        return result;
+      }
+      let saved = null;
+      try { saved = fullOutput?.finish({ header }) ?? null; } catch { fullOutput?.discard(); }
+      result.truncated = true;
+      if (saved) {
+        result.full_output_path = saved.path;
+        if (saved.truncated) result.full_output_truncated = true;
+      }
+      result.note = truncationNote(buffers, saved?.path);
+      return result;
+    },
+    discard() { fullOutput?.discard(); },
+  };
+}
+
+// First lines of a full-output file: when and how the command ran, never
+// the command text itself.
+export function fullOutputHeader(result) {
+  return [
+    `EDITH run_shell full output, saved ${new Date().toISOString()}`,
+    `shell: ${result.shell ?? ""}`,
+    `cwd: ${result.cwd ?? ""}`,
+    `exit_code: ${result.exit_code ?? "none"}`,
+  ].join("\n");
 }
 
 // When Windows PowerShell's error stream is redirected to a pipe, PowerShell
@@ -247,7 +298,7 @@ export function runShellTool(args = {}, context = {}, dependencies = {}) {
     }
 
     const startedAt = Date.now();
-    const output = { stdout: createOutputBuffer(), stderr: createOutputBuffer() };
+    const output = createShellCapture();
     let settled = false;
     let timedOut = false;
     let cancelled = false;
@@ -295,16 +346,13 @@ export function runShellTool(args = {}, context = {}, dependencies = {}) {
         shell: shell.label,
         cwd,
         exit_code: typeof exitCode === "number" ? exitCode : null,
-        stdout: output.stdout.text(),
-        stderr: cleanStderr(output.stderr.text()),
+        stdout: "",
+        stderr: "",
         duration_ms: Date.now() - startedAt,
       };
 
       if (signalName) result.terminated_by_signal = signalName;
-      if (output.stdout.truncated || output.stderr.truncated) {
-        result.truncated = true;
-        result.note = truncationNote(output);
-      }
+      output.applyTo(result, { header: fullOutputHeader(result) });
       if (cancelled) {
         result.cancelled = true;
         result.error = "Command was cancelled; process-tree termination was requested. Verify child processes if needed. Any partial output above is incomplete.";
@@ -323,12 +371,13 @@ export function runShellTool(args = {}, context = {}, dependencies = {}) {
       forceTimer = killProcessTree(child, () => finish(null, "SIGKILL"), spawnProcess, platform);
     }, timeoutMs);
 
-    const flushStdout = collectStream(child.stdout, (text) => output.stdout.append(text));
-    const flushStderr = collectStream(child.stderr, (text) => output.stderr.append(text));
+    const flushStdout = collectStream(child.stdout, (text) => output.append("stdout", text));
+    const flushStderr = collectStream(child.stderr, (text) => output.append("stderr", text));
 
     child.on("error", (err) => {
       if (settled) return;
       settled = true;
+      output.discard();
       clearTimeout(timer);
       clearTimeout(forceTimer);
       clearTimeout(graceTimer);

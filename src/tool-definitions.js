@@ -66,10 +66,17 @@ export const SHELL_TOOL_DEFINITION = {
       "system, or otherwise interact with the machine beyond reading and editing files. " +
       "Use it whenever the task requires running a command instead of guessing its output. " +
       `The command runs in ${SHELL_DESCRIPTION} with the ` +
-      "workspace as the working directory. Each call starts a fresh process, so directory changes " +
-      "and variables do not persist between calls. Returns stdout, stderr, and the exit code. " +
+      "workspace as the initial working directory. " +
+      (process.platform === "win32"
+        ? "Calls share one persistent PowerShell session per chat: variables, functions, imported " +
+          "modules, PSSessions and Set-Location carry over to later calls (reset it with shell_session, " +
+          "or pass fresh: true for an isolated one-off process). Prompts such as Read-Host fail " +
+          "instead of waiting for input. "
+        : "Each call starts a fresh process, so directory changes and variables do not persist between calls. ") +
+      "Returns stdout, stderr, and the exit code. " +
       "The exit code reflects the shell's result. On Windows, cmdlet errors are " +
-      "treated as failures; benign native stderr alone is not failure.",
+      "treated as failures; benign native stderr alone is not failure. Long output keeps its " +
+      "beginning and end; the complete output is then saved to the file named by full_output_path.",
     parameters: {
       type: "object",
       properties: {
@@ -84,15 +91,26 @@ export const SHELL_TOOL_DEFINITION = {
         cwd: {
           type: "string",
           description:
-            "Optional working directory for the command. Defaults to the EDITH workspace. " +
-            "The path must already exist. Because every call is a new process, pass cwd " +
-            "instead of relying on Set-Location from an earlier call.",
+            "Optional working directory for the command. The path must already exist. " +
+            (process.platform === "win32"
+              ? "In the persistent session it sets the session's location, which later calls keep; " +
+                "omitted, the command runs in the session's current location (initially the workspace)."
+              : "Defaults to the EDITH workspace. Because every call is a new process, pass cwd " +
+                "instead of relying on cd from an earlier call."),
         },
         timeout_ms: {
           type: "integer",
           description:
             "Optional timeout in milliseconds. Defaults to 60000 and is capped at 300000. " +
-            "When it elapses the process tree is terminated and the call returns a timeout error.",
+            "When it elapses the command is stopped (with the processes it started) and the call " +
+            "returns a timeout error. If a stuck command cannot be stopped, the session restarts " +
+            "and the result says session_reset.",
+        },
+        fresh: {
+          type: "boolean",
+          description:
+            "Optional. true runs this command in a separate one-off shell process that shares no " +
+            "state with the persistent session (and does not change it).",
         },
       },
       required: ["command"],

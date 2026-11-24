@@ -1,0 +1,366 @@
+// Persistent PowerShell session per chat (src/ps-session.js, the
+// shell-session feature) and full command output saved to files. Real
+// powershell.exe cases run on Windows only; the protocol and spool cases run
+// everywhere.
+import test, { after } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PassThrough } from "node:stream";
+
+const windows = process.platform === "win32";
+// Long path form, as PowerShell reports locations.
+const fixture = realpathSync.native(mkdtempSync(join(tmpdir(), "edith-ps-session-")));
+const home = join(fixture, "home");
+const workspace = join(fixture, "workspace");
+mkdirSync(home);
+mkdirSync(workspace);
+const oldCwd = process.cwd();
+const oldHome = process.env.HOME;
+const oldProfile = process.env.USERPROFILE;
+process.env.HOME = home;
+process.env.USERPROFILE = home;
+process.chdir(workspace);
+
+const { CONFIG_DIR, MAX_TOOL_RESULT_CHARS } = await import("../src/constants.js");
+const { PowerShellSession, createMarkerReader, buildSessionScript } = await import("../src/ps-session.js");
+const { createOutputSpool, OUTPUT_DIR } = await import("../src/output-files.js");
+const { boundToolResult } = await import("../src/tool-results.js");
+const features = await import("../src/features/index.js");
+const { TOOL_DEFINITIONS } = await import("../src/tool-definitions.js");
+const { validateToolArguments } = await import("../src/protocol.js");
+
+const sessions = [];
+function newSession(options = {}) {
+  const session = new PowerShellSession({ cwd: workspace, stopGraceMs: 2_000, ...options });
+  sessions.push(session);
+  return session;
+}
+
+function isAlive(pid) {
+  try { process.kill(pid, 0); return true; } catch { return false; }
+}
+
+async function waitUntilGone(pid, ms = 10_000) {
+  const until = Date.now() + ms;
+  while (isAlive(pid) && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 100));
+  return !isAlive(pid);
+}
+
+after(async () => {
+  await Promise.allSettled(sessions.map((session) => session.dispose()));
+  process.chdir(oldCwd);
+  if (oldHome === undefined) delete process.env.HOME; else process.env.HOME = oldHome;
+  if (oldProfile === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = oldProfile;
+  rmSync(fixture, { recursive: true, force: true });
+});
+
+// ---- portable cases ------------------------------------------------------
+
+test("marker reader routes text per request and finds markers split across chunks", () => {
+  const stream = new PassThrough();
+  const reader = createMarkerReader(stream);
+  let text = "";
+  let payload = null;
+  reader.expect({ id: "abc", onText: (chunk) => { text += chunk; }, onMarker: (value) => { payload = value; } });
+  for (const chunk of ["hello ", "world\n\u0001EDI", "TH-END:ab", "c:PAYLOAD\nlate output"]) stream.write(chunk);
+  assert.equal(text, "hello world");
+  assert.equal(payload, "PAYLOAD");
+  // A forged marker with another id is ordinary output.
+  let second = "";
+  reader.expect({ id: "xyz", onText: (chunk) => { second += chunk; }, onMarker: () => {} });
+  stream.write("fake \n\u0001EDITH-END:abc:NOPE\nreal");
+  reader.release();
+  assert.equal(second, "fake \n\u0001EDITH-END:abc:NOPE\nreal");
+});
+
+test("session script keeps the one-off exit-code rules and quotes cwd literally", () => {
+  const script = buildSessionScript("Write-Output hi", "C:\\it's [odd]");
+  assert.match(script, /\$__edith_ok = \$\?/);
+  assert.match(script, /if \(\$LASTEXITCODE\) \{ \$global:__edith_exit = \$LASTEXITCODE \}/);
+  assert.match(script, /Set-Location -LiteralPath 'C:\\it''s \[odd\]'/);
+  assert.match(script, /\$ErrorActionPreference = 'Stop'/);
+});
+
+test("output spool keeps small output in memory and streams large output to one labeled file", () => {
+  const root = join(fixture, "spool");
+  const small = createOutputSpool({ root, threshold: 100 });
+  small.append("stdout", "short");
+  assert.equal(small.spilled, false);
+  assert.equal(small.finish(), null);
+  assert.equal(existsSync(root), false, "nothing written for small output");
+
+  const large = createOutputSpool({ root, threshold: 100 });
+  large.append("stderr", "early-error\n");
+  for (let i = 0; i < 50; i++) large.append("stdout", `line ${i}\n`);
+  assert.equal(large.spilled, true);
+  const saved = large.finish({ header: "header line" });
+  const body = readFileSync(saved.path, "utf8");
+  assert.match(body, /^header line\n/);
+  assert.match(body, /===== stdout \(\d+ bytes\) =====\nline 0\n[\s\S]*line 49\n/);
+  assert.match(body, /===== stderr \(\d+ bytes\) =====\nearly-error\n/);
+  assert.deepEqual(readdirSync(join(root, readdirSync(root)[0])).filter((name) => name.endsWith(".part")), [], "part files removed");
+
+  const capped = createOutputSpool({ root, threshold: 10, maxBytes: 64 });
+  capped.append("stdout", "x".repeat(500));
+  const cappedSaved = capped.finish();
+  assert.equal(cappedSaved.truncated, true);
+  assert.match(readFileSync(cappedSaved.path, "utf8"), /output file truncated/);
+
+  const discarded = createOutputSpool({ root, threshold: 10 });
+  discarded.append("stdout", "y".repeat(50));
+  discarded.discard();
+  for (const day of readdirSync(root)) {
+    assert.deepEqual(readdirSync(join(root, day)).filter((name) => name.endsWith(".part")), []);
+  }
+});
+
+test("run_shell accepts fresh and shell_session is declared", () => {
+  assert.doesNotThrow(() => validateToolArguments("run_shell", { command: "x", fresh: true }));
+  assert.throws(() => validateToolArguments("run_shell", { command: "x", fresh: "yes" }));
+  assert.ok(TOOL_DEFINITIONS.some((definition) => definition.function.name === "shell_session"));
+  assert.doesNotThrow(() => validateToolArguments("shell_session", { action: "status" }));
+  assert.throws(() => validateToolArguments("shell_session", { action: "explode" }));
+});
+
+// ---- Windows PowerShell cases ---------------------------------------------
+
+test("state persists: variables, functions, location and imported modules", { skip: !windows }, async () => {
+  const session = newSession();
+  const moduleDir = join(fixture, "mods");
+  mkdirSync(moduleDir, { recursive: true });
+  const modulePath = join(moduleDir, "EdithFixture.psm1");
+  writeFileSync(modulePath, "function Get-EdithFixture { 'from-module' }\nExport-ModuleMember -Function Get-EdithFixture\n");
+  const sub = join(workspace, "sub dir");
+  mkdirSync(sub, { recursive: true });
+
+  let result = await session.run({ command: `$kept = 41 + 1; function Get-Kept { "fn-$kept" }; Set-Location -LiteralPath '${sub}'; Import-Module -Name '${modulePath}'` });
+  assert.equal(result.exit_code, 0, JSON.stringify(result));
+  assert.equal(result.cwd, sub);
+  result = await session.run({ command: "Write-Output \"$kept|$(Get-Kept)|$((Get-Location).Path)|$(Get-EdithFixture)\"" });
+  assert.equal(result.exit_code, 0, JSON.stringify(result));
+  assert.equal(result.stdout.trim(), `42|fn-42|${sub}|from-module`);
+  // Native programs start in the session location too.
+  result = await session.run({ command: "cmd /c cd" });
+  assert.equal(result.stdout.trim(), sub);
+  const status = await session.status();
+  assert.equal(status.running, true);
+  assert.equal(status.cwd, sub);
+  assert.ok(status.modules.includes("EdithFixture"), JSON.stringify(status));
+  assert.match(status.ps_version, /^5\.1\./);
+});
+
+test("exit codes match the one-off wrapper", { skip: !windows }, async () => {
+  const session = newSession();
+  const cases = [
+    ["cmd /c exit 7", 7],
+    ["cmd /c exit 7; Write-Output after", 7],
+    ["Write-Output fine", 0],
+    ["Write-Error boom", 1],
+    ["throw 'thrown'", 1],
+    ["Invoke-EdithDefinitelyMissingCmdlet", 1],
+    ["Get-Item C:\\definitely-missing-edith -ErrorAction SilentlyContinue", 1],
+    ["exit 4", 4],
+    ["if (1) {", 1],
+    ["Write-Output recovered", 0],
+  ];
+  for (const [command, expected] of cases) {
+    const result = await session.run({ command });
+    assert.equal(result.exit_code, expected, `${command}: ${JSON.stringify(result)}`);
+  }
+  const thrown = await session.run({ command: "throw 'thrown-message'" });
+  assert.match(thrown.stderr, /thrown-message/);
+  const parse = await session.run({ command: "if (1) {" });
+  assert.match(parse.stderr, /Missing closing/);
+});
+
+test("stderr, warnings and UTF-8 text are captured", { skip: !windows }, async () => {
+  const session = newSession();
+  const result = await session.run({ command: "cmd /c \"echo native-err 1>&2\"; Write-Warning 'careful'; $word = 'héllo ✓ 日本'; Write-Output $word" });
+  assert.equal(result.exit_code, 0, "benign native stderr is not failure");
+  assert.match(result.stderr, /native-err/);
+  assert.match(result.stdout, /WARNING: careful/);
+  assert.match(result.stdout, /héllo ✓ 日本/);
+  const again = await session.run({ command: "Write-Output $word.Length" });
+  assert.equal(again.stdout.trim(), "10");
+});
+
+test("timeout stops the command and its native children while keeping session state", { skip: !windows }, async () => {
+  const session = newSession();
+  await session.run({ command: "$keep = 'kept'" });
+  const pid = session.pid;
+  let result = await session.run({ command: "Start-Sleep -Seconds 30", timeout_ms: 1_000 });
+  assert.equal(result.timed_out, true);
+  assert.equal(result.session_reset, undefined, JSON.stringify(result));
+  assert.ok(result.duration_ms < 8_000, `took ${result.duration_ms}ms`);
+  result = await session.run({ command: "cmd /c \"ping -n 30 127.0.0.1 >nul\"", timeout_ms: 1_500 });
+  assert.equal(result.timed_out, true);
+  assert.equal(result.session_reset, undefined, JSON.stringify(result));
+  result = await session.run({ command: "@(Get-CimInstance Win32_Process -Filter \"ParentProcessId = $PID\" | Where-Object Name -ne 'conhost.exe').Count; $keep" });
+  assert.deepEqual(result.stdout.trim().split(/\r?\n/), ["0", "kept"], "native child terminated, variable kept");
+  assert.equal(session.pid, pid, "same session process");
+});
+
+test("a command that cannot be stopped restarts the session and says state was lost", { skip: !windows }, async () => {
+  const session = newSession({ stopGraceMs: 1_500 });
+  await session.run({ command: "$keep = 'kept'" });
+  const pid = session.pid;
+  const result = await session.run({ command: "[Threading.Thread]::Sleep(60000)", timeout_ms: 1_000 });
+  assert.equal(result.timed_out, true);
+  assert.equal(result.session_reset, true);
+  assert.match(result.note, /state .* was lost/);
+  assert.ok(await waitUntilGone(pid), "old session process is gone");
+  const next = await session.run({ command: "if ($keep) { 'still' } else { 'fresh' }" });
+  assert.equal(next.stdout.trim(), "fresh");
+  assert.notEqual(session.pid, pid);
+});
+
+test("cancellation through AbortSignal stops the command promptly", { skip: !windows }, async () => {
+  const session = newSession();
+  await session.run({ command: "$keep = 'kept'" });
+  const controller = new AbortController();
+  const started = Date.now();
+  setTimeout(() => controller.abort(), 500);
+  const result = await session.run({ command: "Start-Sleep -Seconds 30" }, { signal: controller.signal });
+  assert.equal(result.cancelled, true);
+  assert.ok(Date.now() - started < 8_000, `took ${Date.now() - started}ms`);
+  const before = await session.run({ command: "$keep" }, { signal: AbortSignal.abort() });
+  assert.match(before.error, /Cancelled before execution/);
+  assert.equal((await session.run({ command: "$keep" })).stdout.trim(), "kept");
+});
+
+test("interactive prompts fail fast instead of hanging", { skip: !windows }, async () => {
+  const session = newSession();
+  for (const command of ["Read-Host 'Name'", "pause", "Get-Credential", "$host.UI.PromptForChoice('t', 'm', @('&Yes', '&No'), 0)"]) {
+    const started = Date.now();
+    const result = await session.run({ command, timeout_ms: 20_000 });
+    assert.equal(result.timed_out, undefined, `${command}: ${JSON.stringify(result)}`);
+    assert.equal(result.exit_code, 1, `${command}: ${JSON.stringify(result)}`);
+    assert.ok(Date.now() - started < 10_000);
+  }
+  const readHost = await session.run({ command: "Read-Host 'Name'" });
+  assert.match(readHost.stderr, /NonInteractive/);
+  // Native programs reading stdin see end-of-file, not the protocol pipe.
+  const native = await session.run({ command: "cmd /c \"set /p answer=Answer? & echo got:[%answer%]\"", timeout_ms: 20_000 });
+  assert.equal(native.timed_out, undefined, JSON.stringify(native));
+  assert.equal((await session.run({ command: "Write-Output alive" })).stdout.trim(), "alive");
+});
+
+test("two agents get separate sessions and quitting one ends only its process", { skip: !windows }, async () => {
+  const statesA = features.createFeatureStates("agent-a");
+  const statesB = features.createFeatureStates("agent-b");
+  const a = features.bindFeatureHandlers(statesA, "agent-a");
+  const b = features.bindFeatureHandlers(statesB, "agent-b");
+  await a.run_shell({ command: "$who = 'A'" });
+  await b.run_shell({ command: "$who = 'B'" });
+  const pidA = Number((await a.run_shell({ command: "$PID" })).stdout.trim());
+  const pidB = Number((await b.run_shell({ command: "$PID" })).stdout.trim());
+  assert.notEqual(pidA, pidB);
+  assert.equal((await a.run_shell({ command: "$who" })).stdout.trim(), "A");
+  assert.equal((await b.run_shell({ command: "$who" })).stdout.trim(), "B");
+  assert.equal((await a.shell_session({ action: "status" })).pid, pidA);
+
+  await features.disposeFeatureStates(statesA);
+  assert.ok(await waitUntilGone(pidA), "agent A's powershell.exe exited");
+  assert.ok(isAlive(pidB), "agent B's session is untouched");
+  // /new resets the session: the process ends and state starts over.
+  await features.resetFeatureStates(statesB);
+  assert.ok(await waitUntilGone(pidB), "agent B's powershell.exe exited on reset");
+  assert.equal((await b.run_shell({ command: "if ($who) { $who } else { 'none' }" })).stdout.trim(), "none");
+  await features.disposeFeatureStates(statesB);
+});
+
+test("concurrent calls on one session run one at a time in order", { skip: !windows }, async () => {
+  const session = newSession();
+  await session.run({ command: "$global:order = @()" });
+  const first = session.run({ command: "$global:order += 'a-start'; Start-Sleep -Milliseconds 700; $global:order += 'a-end'" });
+  const second = session.run({ command: "$global:order += 'b'; $global:order -join ','" });
+  const [, result] = await Promise.all([first, second]);
+  assert.equal(result.stdout.trim(), "a-start,a-end,b");
+});
+
+test("fresh: true runs in an isolated one-off process", { skip: !windows }, async () => {
+  const states = features.createFeatureStates("agent-fresh");
+  const tools = features.bindFeatureHandlers(states, "agent-fresh");
+  try {
+    await tools.run_shell({ command: "$isolated = 'session'" });
+    const sessionPid = (await tools.shell_session({ action: "status" })).pid;
+    const fresh = await tools.run_shell({ command: "$fresh = 1; if ($isolated) { 'leak' } else { \"clean $PID\" }", fresh: true });
+    assert.equal(fresh.session, "one-off");
+    assert.match(fresh.stdout, /^clean \d+/);
+    assert.notEqual(Number(fresh.stdout.trim().split(" ")[1]), sessionPid);
+    const back = await tools.run_shell({ command: "if ($fresh) { 'leak' } else { $isolated }" });
+    assert.equal(back.stdout.trim(), "session");
+  } finally {
+    await features.disposeFeatureStates(states);
+  }
+});
+
+test("large output keeps head and tail and saves everything to full_output_path", { skip: !windows }, async () => {
+  const session = newSession();
+  const command = "1..20000 | ForEach-Object { \"line $_\" }; Write-Output 'END-MARKER'; cmd /c \"echo err-marker 1>&2\"";
+  const result = await session.run({ command });
+  assert.equal(result.exit_code, 0);
+  assert.equal(result.truncated, true);
+  assert.match(result.stdout, /^line 1\r?\n/);
+  assert.match(result.stdout, /END-MARKER/);
+  assert.match(result.note, /full_output_path/);
+  assert.ok(result.full_output_path.startsWith(join(CONFIG_DIR, "outputs")), result.full_output_path);
+  const body = readFileSync(result.full_output_path, "utf8");
+  for (const line of ["line 1\r\n", "line 10000\r\n", "line 20000\r\n", "END-MARKER", "===== stdout", "===== stderr", "err-marker"]) {
+    assert.ok(body.includes(line), `full output has ${JSON.stringify(line)}`);
+  }
+  assert.ok(!body.includes("characters omitted"), "the file is not the shortened text");
+  assert.ok(!body.includes(command), "the command text is not written to the file");
+  assert.ok(JSON.stringify(boundToolResult(result)).length <= MAX_TOOL_RESULT_CHARS);
+  assert.equal(boundToolResult(result).stdout, result.stdout, "fits the result budget without further cuts");
+
+  const small = await session.run({ command: "Write-Output small" });
+  assert.equal(small.full_output_path, undefined);
+
+  // The one-off path saves full output the same way.
+  const states = features.createFeatureStates("agent-large");
+  const tools = features.bindFeatureHandlers(states, "agent-large");
+  const oneOff = await tools.run_shell({ command, fresh: true });
+  assert.ok(existsSync(oneOff.full_output_path));
+  assert.ok(readFileSync(oneOff.full_output_path, "utf8").includes("line 10000"));
+  await features.disposeFeatureStates(states);
+  assert.ok(readdirSync(OUTPUT_DIR).length >= 1);
+});
+
+test("dispose ends the session process, also while a command runs", { skip: !windows }, async () => {
+  const idle = newSession();
+  await idle.run({ command: "Write-Output up" });
+  const idlePid = idle.pid;
+  await idle.dispose();
+  assert.ok(await waitUntilGone(idlePid), "idle session process exited");
+  assert.match((await idle.run({ command: "Write-Output again" })).error, /closed/);
+
+  const busy = newSession();
+  await busy.run({ command: "Write-Output up" });
+  const busyPid = busy.pid;
+  const running = busy.run({ command: "cmd /c \"ping -n 60 127.0.0.1 >nul\"" });
+  await new Promise((resolve) => setTimeout(resolve, 800));
+  await busy.dispose();
+  const result = await running;
+  assert.equal(result.session_reset, true, JSON.stringify(result));
+  assert.ok(await waitUntilGone(busyPid), "busy session process exited");
+});
+
+test("shell_session reset starts a fresh session", { skip: !windows }, async () => {
+  const states = features.createFeatureStates("agent-reset");
+  const tools = features.bindFeatureHandlers(states, "agent-reset");
+  try {
+    const before = await tools.shell_session({ action: "status" });
+    assert.equal(before.running, false);
+    await tools.run_shell({ command: "$v = 'x'" });
+    const pid = (await tools.shell_session({ action: "status" })).pid;
+    const reset = await tools.shell_session({ action: "reset" });
+    assert.equal(reset.ended_running_session, true);
+    assert.ok(await waitUntilGone(pid));
+    assert.equal((await tools.run_shell({ command: "if ($v) { 'old' } else { 'new' }" })).stdout.trim(), "new");
+  } finally {
+    await features.disposeFeatureStates(states);
+  }
+});
