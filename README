@@ -307,6 +307,28 @@ INSTALLING AND MOVING EDITH
        .exe; the desktop app is the vendored Electron runtime started by
        node src/main.js desktop.
 
+       Windows setup (PowerShell; no Git Bash needed):
+       scripts/install-edith.cmd          (double-click), or
+       powershell -ExecutionPolicy Bypass -File scripts/install-edith.ps1
+       npm run install:windows
+           Clears the "copied from another computer" mark on the EDITH files,
+           runs npm ci --omit=dev if node_modules is missing, unpacks and
+           test-starts the desktop runtime, then creates EDITH shortcuts on
+           the Desktop and in the Start Menu. If Windows refuses to start the
+           runtime, setup prints the reason Windows gave (for example "blocked
+           by group policy") and what to do, keeps the shortcuts, and exits
+           with code 2.
+           -AllUsers (administrator): unpacks the runtime under
+           Program Files/EDITH/electron and creates shortcuts for every user.
+           Use it where policy (such as AppLocker's default rules) only allows
+           programs from Program Files. EDITH uses that copy automatically.
+           -Remove deletes the shortcuts; -NoDeps skips npm ci;
+           -SkipRuntimeCheck skips the runtime check; -Node <path> picks
+           node.exe. Re-run after moving the EDITH folder.
+           The runtime (electron.exe) is not digitally signed. Where policy
+           allows only signed or approved programs, IT must allow it by path
+           or file hash.
+
        Shortcut (Windows Git Bash or Linux):
        bash scripts/install-edith.sh      (or npm run install:shortcut)
            Runs npm ci if node_modules is missing, then creates an EDITH
@@ -317,9 +339,8 @@ INSTALLING AND MOVING EDITH
            stay out of the source tree. The Node launcher console starts
            minimized and must stay open while EDITH runs.
            --remove deletes the shortcuts; --no-deps skips npm ci. Set
-           EDITH_NODE if node is not on PATH or in C:Program Files
-odejs.
-           Re-run after moving the EDITH folder.
+           EDITH_NODE if node is not on PATH or in the standard Node.js
+           install folder. Re-run after moving the EDITH folder.
 
        Vendored bundle — for transferring to the work computer:
        npm run release:vendored   (npm run bundle remains an alias)
@@ -331,12 +352,18 @@ odejs.
 
        On the destination (for example after copying the zip through OneDrive),
        compare Get-FileHash with the printed SHA-256, expand the zip, then run
-       bash scripts/install-edith.sh (or npm ci and npm start desktop). The
+       scripts/install-edith.cmd (or npm ci and npm start desktop). The
        first desktop launch verifies the Electron archive against
        vendor/electron/win32-x64/manifest.json. Node.js 22.13+ and npm registry
        access are still required on the destination. Use npm ci --omit=dev if
        you only need to run the shipped UI; this skips the renderer build tools.
        No Electron download happens.
+
+       "spawn UNKNOWN" when starting the desktop: Windows refused to start
+       the runtime, usually because of an application-control policy
+       (AppLocker, WDAC, Smart App Control) or antivirus. EDITH now reports
+       the runtime's path and the reason Windows gave. To check a computer
+       without opening the app: node src/desktop/launch.js --check
 
        GitHub Actions: run "Release" (or push a vendored-v* tag) to build the
        vendored bundle as a workflow artifact. It does not publish a public

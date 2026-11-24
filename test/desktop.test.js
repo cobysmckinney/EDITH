@@ -5,7 +5,7 @@ import { diagnosticEvents } from '../src/diagnostics.js';
 import { createTelemetry } from '../src/telemetry.js';
 import { createResponseView } from '../src/ui-helpers.js';
 import tool from '../src/computer.js';
-import { assembleBundledElectronArchive, resolveElectronExecutable } from '../src/desktop/launch.js';
+import { assembleBundledElectronArchive, resolveElectronExecutable, machineRuntimeDirectory, describeLaunchFailure, checkDesktopRuntime } from '../src/desktop/launch.js';
 import { desktopSettingsSnapshot, desktopSettingsChanges } from '../src/desktop/settings.js';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
@@ -69,6 +69,75 @@ test('bundled Electron parts must reconstruct to the recorded SHA-256', () => {
     writeFileSync(join(directory, 'part-01'), 'changed');
     assert.throws(() => assembleBundledElectronArchive(manifest, directory, join(directory, 'bad.zip')),
       /SHA-256 check/);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('the launcher prefers a runtime an administrator unpacked under Program Files', () => {
+  const root = mkdtempSync(join(tmpdir(), 'edith-electron-machine-'));
+  try {
+    const sha256 = 'a'.repeat(64);
+    const bundle = join(root, 'bundle');
+    mkdirSync(bundle);
+    writeFileSync(join(bundle, 'manifest.json'), JSON.stringify({ platform: 'win32', arch: 'x64', version: '44.4.5',
+      archive: 'electron-v44.4.5-win32-x64.zip', sha256, size: 1, parts: ['part-00'] }));
+    const prepare = directory => {
+      const folder = join(directory, `win32-x64-v44.4.5-${sha256.slice(0, 12)}`);
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(join(folder, 'electron.exe'), 'fixture');
+      writeFileSync(join(folder, 'version'), 'v44.4.5');
+      return join(folder, 'electron.exe');
+    };
+    const env = { ProgramFiles: join(root, 'Program Files'), LOCALAPPDATA: join(root, 'local') };
+    const options = { env, platform: 'win32', arch: 'x64', bundleDirectory: bundle };
+    const perUser = prepare(join(env.LOCALAPPDATA, 'edith-electron'));
+    assert.equal(resolveElectronExecutable(options), perUser, 'without a machine copy, the per-user runtime is used');
+    const machine = prepare(join(env.ProgramFiles, 'EDITH', 'electron'));
+    assert.equal(resolveElectronExecutable(options), machine);
+    assert.equal(machineRuntimeDirectory(env), join(env.ProgramFiles, 'EDITH', 'electron'));
+    assert.equal(resolveElectronExecutable({ ...options, cacheDirectory: join(env.LOCALAPPDATA, 'edith-electron') }), perUser,
+      'an explicit runtime folder is the only one used');
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('a refused desktop runtime is explained with the reason Windows gave and what to do', () => {
+  const unknown = Object.assign(new Error('spawn UNKNOWN'), { code: 'UNKNOWN' });
+  const exe = 'C:\\Users\\someone\\AppData\\Local\\edith-electron\\electron.exe';
+  const policy = describeLaunchFailure(exe, unknown, { platform: 'win32',
+    probe: () => ({ started: false, code: 1260, message: 'This program is blocked by group policy.', signature: 'NotSigned' }) });
+  assert.match(policy.message, /Runtime: .*electron\.exe/);
+  assert.match(policy.message, /Windows says: This program is blocked by group policy\. \(error 1260\)/);
+  assert.match(policy.message, /AppLocker/);
+  assert.match(policy.message, /install-edith\.ps1 -AllUsers/);
+  assert.equal(policy.windowsCode, 1260);
+  // Constrained Language Mode gives a message without a code.
+  const constrained = describeLaunchFailure(exe, unknown, { platform: 'win32',
+    probe: () => ({ started: false, code: null, message: 'This command cannot be run due to the error: Your organization used Device Guard (Windows Defender Application Control) to block this app.' }) });
+  assert.match(constrained.message, /file hash/);
+  assert.equal(constrained.windowsCode, 4551);
+  const antivirus = describeLaunchFailure(exe, unknown, { platform: 'win32', probe: () => ({ started: false, code: 225, message: 'Operation did not complete successfully because the file contains a virus.' }) });
+  assert.match(antivirus.message, /Antivirus/);
+  let probed = 0;
+  const probe = () => { probed++; return null; };
+  assert.match(describeLaunchFailure(exe, Object.assign(new Error('spawn x ENOENT'), { code: 'ENOENT' }), { platform: 'win32', probe }).message, /npm start/);
+  describeLaunchFailure(exe, unknown, { platform: 'linux', probe });
+  assert.equal(probed, 0, 'only Windows refusals are probed');
+  const passed = describeLaunchFailure(exe, unknown, { platform: 'win32', probe: () => ({ started: true }) });
+  assert.match(passed.message, /Try again/);
+});
+
+test('the install-time check reports a runtime that will not start', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'edith-electron-check-'));
+  try {
+    const executable = join(directory, 'dist', 'electron.exe');
+    mkdirSync(join(directory, 'dist'));
+    writeFileSync(executable, 'fixture');
+    const options = { packageDirectory: directory, platform: 'win32', bundleDirectory: null, env: {} };
+    const started = checkDesktopRuntime(options, { run: () => ({ status: 0, stdout: 'v44.4.5\n' }) });
+    assert.deepEqual(started, { executable, version: 'v44.4.5' });
+    const refused = Object.assign(new Error('spawnSync UNKNOWN'), { code: 'UNKNOWN' });
+    assert.throws(() => checkDesktopRuntime(options, { run: () => ({ error: refused }), describe: (path, error) => new Error(`described ${error.code} ${path}`) }),
+      /described UNKNOWN .*electron\.exe/);
+    assert.throws(() => checkDesktopRuntime(options, { run: () => ({ status: 3 }) }), /exited with code 3/);
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 

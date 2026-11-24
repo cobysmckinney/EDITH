@@ -4,6 +4,7 @@ import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, 
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { recordDiagnostic } from '../diagnostics.js';
 
 const require = createRequire(import.meta.url);
 const projectDirectory = fileURLToPath(new URL('../../', import.meta.url));
@@ -92,16 +93,40 @@ function renameDirectoryWithRetry(source, destination) {
   }
 }
 
-function prepareBundledElectron(bundleDirectory, cacheDirectory) {
+// An administrator can unpack the runtime under Program Files
+// (scripts/install-edith.ps1 -AllUsers). Organizations that only allow
+// programs from Program Files (AppLocker's default rules) can then run it.
+export function machineRuntimeDirectory(env = process.env) {
+  const programFiles = env.ProgramFiles?.trim();
+  return programFiles ? join(programFiles, 'EDITH', 'electron') : null;
+}
+
+function runtimeFolder(directory, manifest) {
+  return join(directory, `win32-x64-v${manifest.version}-${manifest.sha256.slice(0, 12)}`);
+}
+
+// The unpacked runtime for this manifest in a directory, if it is complete.
+function preparedExecutable(directory, manifest) {
+  const destination = runtimeFolder(directory, manifest);
+  const executable = join(destination, 'electron.exe');
+  return isFile(executable) && extractedVersionMatches(destination, manifest.version) ? executable : null;
+}
+
+// searchDirectories: already-unpacked runtimes to prefer (Program Files);
+// otherwise the runtime is verified and unpacked into cacheDirectory.
+function prepareBundledElectron(bundleDirectory, cacheDirectory, searchDirectories = []) {
   const manifest = readBundleManifest(bundleDirectory);
   if (!manifest) return null;
   if (manifest.version !== '44.4.5') {
     throw new Error(`Bundled Electron version ${manifest.version} does not match EDITH's tested Electron version 44.4.5.`);
   }
+  for (const directory of [...searchDirectories, cacheDirectory]) {
+    const ready = directory && preparedExecutable(directory, manifest);
+    if (ready) return ready;
+  }
   mkdirSync(cacheDirectory, { recursive: true });
-  const destination = join(cacheDirectory, `win32-x64-v${manifest.version}-${manifest.sha256.slice(0, 12)}`);
+  const destination = runtimeFolder(cacheDirectory, manifest);
   const executable = join(destination, 'electron.exe');
-  if (isFile(executable) && extractedVersionMatches(destination, manifest.version)) return executable;
 
   const staging = mkdtempSync(join(cacheDirectory, '.extract-'));
   try {
@@ -142,7 +167,11 @@ export function resolveElectronExecutable({
   }
 
   if (platform === 'win32' && arch === 'x64' && bundleDirectory) {
-    const bundled = prepareBundledElectron(bundleDirectory, cacheDirectory ?? resolveDefaultCacheDirectory(env, platform));
+    // An explicit cache directory is the only place used (install-time
+    // preparation); otherwise an administrator's copy is preferred.
+    const bundled = cacheDirectory
+      ? prepareBundledElectron(bundleDirectory, cacheDirectory)
+      : prepareBundledElectron(bundleDirectory, resolveDefaultCacheDirectory(env, platform), [machineRuntimeDirectory(env)]);
     if (bundled) return bundled;
   }
 
@@ -159,6 +188,96 @@ export function resolveElectronExecutable({
     'Install the approved Electron binary for this platform, or set EDITH_ELECTRON_PATH to an extracted Electron executable. ' +
     'EDITH did not attempt a download.'
   );
+}
+
+// When Windows refuses to start a program for a reason Node does not name
+// (policy, antivirus), spawn fails with a bare "spawn UNKNOWN". These are the
+// Win32 errors behind it, with what to do about each.
+const LAUNCH_BLOCKS = {
+  1260: 'Your organization\'s AppLocker or Software Restriction policy does not allow programs to run from this folder. ' +
+    'Ask IT to allow this file. It is not digitally signed, so the rule must allow its path or file hash rather than a publisher. ' +
+    'Or, as an administrator, run scripts\\install-edith.ps1 -AllUsers to install the runtime under Program Files.',
+  4551: 'Windows Defender Application Control or Smart App Control blocks this unsigned program. ' +
+    'Ask IT to allow it by file hash. Smart App Control cannot allow single programs; it can only be turned off in Windows Security.',
+  225: 'Antivirus software blocked this program. Ask IT to review the detection or exclude the folder.',
+  5: 'Windows denied access to this program. Check the folder\'s permissions, or ask IT whether a security tool blocks it.',
+};
+LAUNCH_BLOCKS[4556] = LAUNCH_BLOCKS[4551];
+LAUNCH_BLOCKS[226] = LAUNCH_BLOCKS[225];
+const BLOCKED_SPAWN_CODES = new Set(['UNKNOWN', 'EACCES', 'EPERM', 'EFTYPE']);
+// When only a message is available (Constrained Language Mode), the
+// standard English Windows messages identify the same causes.
+const BLOCK_MESSAGES = [[/group policy/i, 1260], [/application control|smart app control/i, 4551], [/virus|potentially unwanted/i, 225]];
+
+function blockCode(found) {
+  if (Number.isInteger(found.code)) return found.code;
+  return BLOCK_MESSAGES.find(([pattern]) => pattern.test(String(found.message ?? '')))?.[1] ?? null;
+}
+
+// Starts the runtime with --version through PowerShell, whose error keeps
+// the Win32 code and message that Node reports only as UNKNOWN. Uses only
+// cmdlets and property reads, so it also works where policy puts PowerShell
+// in Constrained Language Mode. Returns { started, code, message, signature },
+// or null if the probe itself could not run.
+export function probeWindowsLaunch(executable, run = spawnSync) {
+  const script = [
+    "$ErrorActionPreference = 'Stop'",
+    "$signature = try { [string](Get-AuthenticodeSignature -LiteralPath $env:EDITH_PROBE_EXE).Status } catch { '' }",
+    '$result = $null',
+    // .NET keeps the numeric Win32 code; Constrained Language Mode refuses
+    // the type, and then Start-Process (message only) answers instead.
+    'try {',
+    '  $info = New-Object System.Diagnostics.ProcessStartInfo $env:EDITH_PROBE_EXE',
+    "  $info.Arguments = '--version'; $info.UseShellExecute = $false; $info.CreateNoWindow = $true",
+    '  $process = [System.Diagnostics.Process]::Start($info); if (-not $process.WaitForExit(15000)) { $process.Kill() }',
+    '  $result = @{ started = $true; signature = $signature }',
+    '} catch {',
+    '  $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }',
+    '  if ($e.NativeErrorCode) { $result = @{ started = $false; code = $e.NativeErrorCode; message = $e.Message; signature = $signature } }',
+    '}',
+    'if (-not $result) {',
+    '  try {',
+    "    Start-Process -FilePath $env:EDITH_PROBE_EXE -ArgumentList '--version' -WindowStyle Hidden -Wait | Out-Null",
+    '    $result = @{ started = $true; signature = $signature }',
+    '  } catch {',
+    '    $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }',
+    '    $result = @{ started = $false; code = $e.NativeErrorCode; message = $e.Message; signature = $signature }',
+    '  }',
+    '}',
+    'Write-Output ($result | ConvertTo-Json -Compress)',
+  ].join('\n');
+  const result = run('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script],
+    { encoding: 'utf8', windowsHide: true, timeout: 30_000, env: { ...process.env, EDITH_PROBE_EXE: executable } });
+  try { return JSON.parse(result.stdout); } catch { return null; }
+}
+
+// A launch error that says what Windows refused and what to do about it.
+export function describeLaunchFailure(executable, error, { platform = process.platform, probe = probeWindowsLaunch } = {}) {
+  const lines = [`Could not start the desktop runtime (${error.code ?? error.message}).`, `Runtime: ${executable}`];
+  const found = platform === 'win32' && BLOCKED_SPAWN_CODES.has(error.code) ? probe(executable) : null;
+  const code = found && !found.started ? blockCode(found) : null;
+  if (found && !found.started) {
+    lines.push(`Windows says: ${String(found.message ?? '').trim()}${Number.isInteger(found.code) ? ` (error ${found.code})` : ''}`);
+    if (LAUNCH_BLOCKS[code]) lines.push(LAUNCH_BLOCKS[code]);
+  } else if (found?.started) {
+    lines.push('Windows can start this file directly, so the failure may be intermittent (for example an antivirus scan of a new file). Try again.');
+  }
+  if (found?.signature === 'NotSigned' && !LAUNCH_BLOCKS[code]) lines.push('The runtime is not digitally signed; policies that allow only signed programs will block it.');
+  lines.push('The terminal interface still works without it: npm start');
+  const result = new Error(lines.join('\n'), { cause: error });
+  result.code = error.code;
+  result.windowsCode = code;
+  return result;
+}
+
+// Install-time check: the runtime unpacks, verifies and actually starts.
+// Returns { executable, version } or throws a described launch failure.
+export function checkDesktopRuntime(options = {}, { run = spawnSync, describe = describeLaunchFailure } = {}) {
+  const executable = resolveElectronExecutable(options);
+  const result = run(executable, ['--version'], { encoding: 'utf8', windowsHide: true, timeout: 60_000 });
+  if (result.error) throw describe(executable, result.error);
+  if (result.status !== 0) throw new Error(`The desktop runtime started but exited with code ${result.status}.\nRuntime: ${executable}`);
+  return { executable, version: String(result.stdout ?? '').trim() };
 }
 
 export const FORCE_QUIT_GRACE_MS = 20_000;
@@ -191,7 +310,16 @@ export async function launchDesktop(entrypoint = fileURLToPath(new URL('./main.j
   const executable = resolveElectronExecutable();
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
-  const child = spawn(executable, [entrypoint, ...process.argv.slice(3)], { stdio: ['inherit', 'inherit', 'inherit', 'ipc'], env });
+  const failed = error => {
+    const described = describeLaunchFailure(executable, error);
+    recordDiagnostic('desktop_launch_failed', { status: String(error.code ?? 'error'), exit_code: described.windowsCode });
+    return described;
+  };
+  // Windows refusing the file throws here, synchronously, rather than
+  // emitting 'error' on the child.
+  let child;
+  try { child = spawn(executable, [entrypoint, ...process.argv.slice(3)], { stdio: ['inherit', 'inherit', 'inherit', 'ipc'], env }); }
+  catch (error) { throw failed(error); }
   const graceful = createGracefulStop(child);
   const onSigint = () => graceful.stop('SIGINT');
   const onSigterm = () => graceful.stop('SIGTERM');
@@ -199,7 +327,7 @@ export async function launchDesktop(entrypoint = fileURLToPath(new URL('./main.j
   process.on('SIGTERM', onSigterm);
   try {
     await new Promise((resolve, reject) => {
-      child.once('error', reject);
+      child.once('error', error => reject(failed(error)));
       child.once('exit', code => { process.exitCode = code ?? 1; resolve(); });
     });
   } finally {
@@ -209,8 +337,22 @@ export async function launchDesktop(entrypoint = fileURLToPath(new URL('./main.j
   }
 }
 
+// node src/desktop/launch.js --check [--runtime-dir <folder>]
+//   Unpacks and test-starts the runtime (scripts/install-edith.ps1 uses it).
+//   --runtime-dir unpacks into that folder, for example under Program Files.
+// node src/desktop/launch.js [entrypoint]
+//   Starts the desktop app (the smoke test passes its own entrypoint).
+function runCli(args) {
+  if (args[0] !== '--check') return launchDesktop(args[0] ? resolve(args[0]) : undefined);
+  const directoryIndex = args.indexOf('--runtime-dir');
+  const runtimeDirectory = directoryIndex > 0 ? args[directoryIndex + 1] : null;
+  if (directoryIndex > 0 && !runtimeDirectory) throw new Error('--runtime-dir needs a folder.');
+  const { executable, version } = checkDesktopRuntime(runtimeDirectory ? { cacheDirectory: resolve(runtimeDirectory) } : {});
+  console.log(`Desktop runtime ${version || ''} starts: ${executable}`);
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  launchDesktop(process.argv[2] ? resolve(process.argv[2]) : undefined).catch(error => {
+  Promise.resolve().then(() => runCli(process.argv.slice(2))).catch(error => {
     console.error(`EDITH: ${error.message}`);
     process.exitCode = 1;
   });

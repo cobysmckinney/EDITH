@@ -12,7 +12,8 @@
     "release:vendored": "node scripts/bundle.js",
     "test": "node --test \"test/*.test.js\"",
     "test:desktop": "node src/desktop/launch.js test/desktop-smoke.js",
-    "install:shortcut": "bash scripts/install-edith.sh"
+    "install:shortcut": "bash scripts/install-edith.sh",
+    "install:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-edith.ps1"
   },
   "keywords": [],
   "author": "",

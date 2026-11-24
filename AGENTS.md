@@ -41,6 +41,7 @@
 - Plain readline REPL in src/repl.js (no TUI framework); it is a maintenance
   tool for fixing the desktop app, not a primary interface. EDITH runs from
   source with Node.js: no packaged installer or .exe. scripts/install-edith.sh
-  only creates a shortcut that runs `node src/main.js desktop`.
+  and scripts/install-edith.ps1 (Windows; also checks the desktop runtime
+  starts) only create shortcuts that run `node src/main.js desktop`.
 - Built-in tools live in src/ (computer tool + Cua service in src/computer/);
   user extensions live in ~/.edith/skills and ~/.edith/tools

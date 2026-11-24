@@ -75,3 +75,37 @@ test('no electron-builder or packaged-application tooling remains', () => {
     assert.ok(!existsSync(new URL(file, import.meta.url)), `${file} should be removed`);
   }
 });
+
+const ps1 = fileURLToPath(new URL('../scripts/install-edith.ps1', import.meta.url));
+function runPowerShell(args) {
+  return spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps1, '-Node', process.execPath, ...args],
+    { encoding: 'utf8' });
+}
+
+test('the Windows installer creates and removes the Node.js shortcuts', { skip: process.platform !== 'win32' }, (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'edith ps1 shortcut '));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dirs = [join(root, 'desktop'), join(root, 'menu')];
+  const created = runPowerShell(['-NoDeps', '-SkipRuntimeCheck', '-ShortcutDirectories', dirs.join(';')]);
+  assert.equal(created.status, 0, created.stdout + created.stderr);
+  for (const dir of dirs) assert.ok(existsSync(join(dir, 'EDITH.lnk')), `missing EDITH.lnk in ${dir}`);
+  const link = readWindowsShortcut(join(dirs[0], 'EDITH.lnk'));
+  assert.equal(link.target.toLowerCase(), process.execPath.toLowerCase());
+  assert.equal(link.args, `"${mainJs}" desktop`);
+  assert.equal(link.style, 7);
+  assert.ok(!link.cwd.toLowerCase().startsWith(fileURLToPath(new URL('..', import.meta.url)).toLowerCase().replace(/\$/, '')),
+    'shortcut must not start inside the source tree');
+
+  const removed = runPowerShell(['-Remove', '-ShortcutDirectories', dirs.join(';')]);
+  assert.equal(removed.status, 0, removed.stdout + removed.stderr);
+  for (const dir of dirs) assert.ok(!existsSync(join(dir, 'EDITH.lnk')));
+});
+
+test('the Windows installer refuses an all-users install without administrator rights', { skip: process.platform !== 'win32' }, (t) => {
+  const elevated = /S-1-16-12288/.test(spawnSync('whoami', ['/groups'], { encoding: 'utf8' }).stdout ?? '');
+  if (elevated) return t.skip('running elevated');
+  const result = runPowerShell(['-AllUsers', '-SkipRuntimeCheck', '-ShortcutDirectories', join(tmpdir(), 'edith-never-created')]);
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /administrator/);
+  assert.ok(!existsSync(join(tmpdir(), 'edith-never-created')));
+});

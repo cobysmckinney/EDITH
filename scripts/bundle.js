@@ -64,7 +64,7 @@ function printSummary(path, digest, manifest) {
   console.log("On the Windows computer, after copying the zip from OneDrive:");
   console.log(`  (Get-FileHash .\\${name} -Algorithm SHA256).Hash   # must match the SHA-256 above`);
   console.log(`  Expand-Archive .\\${name} -DestinationPath .`);
-  console.log("  cd EDITH; npm ci; npm start desktop");
+  console.log("  .\\EDITH\\scripts\\install-edith.cmd   # dependencies, runtime check and shortcuts");
 }
 
 async function main() {
