@@ -67,6 +67,8 @@ const chats = Object.freeze({
   create: (options = {}) => invoke('chats:create', options),
   close: chatId => callChat('chats:close', chatId),
   rename: (chatId, title) => callChat('chats:rename', chatId, title),
+  // The providers this chat's requests use (balancing, usage limits).
+  routing: chatId => callChat('chats:routing', chatId),
   // Marks a chat's work complete (true) or picks it back up (false).
   settle: (chatId, settled = true) => (typeof settled === 'boolean' ? callChat('chats:settle', chatId, settled) : Promise.reject(new Error('Invalid settle request.'))),
   clearSettled: () => invoke('chats:clear-settled'),
@@ -183,7 +185,11 @@ contextBridge.exposeInMainWorld('edith', Object.freeze({
   providerModels: id => invoke('provider-models', id),
   setBalancing: enabled => invoke('provider-balance', enabled),
   refreshProviderCatalogs: () => invoke('provider-refresh-catalogs'),
-  useModel: (providerId, model) => invoke('use-model', providerId, model),
+  // With a chat id: that chat's model (and the default for new chats).
+  useModel: (providerId, model, chatId) => {
+    if (chatId === undefined) return invoke('use-model', providerId, model);
+    try { return invoke('use-model', providerId, model, checkChat(chatId)); } catch (error) { return Promise.reject(error); }
+  },
   // Events of the shown chat plus events that belong to no chat.
   onEvent: callback => subscribe(shownListeners, callback),
 }));

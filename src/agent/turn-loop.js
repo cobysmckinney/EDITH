@@ -30,7 +30,7 @@ export function installTurnLoop(ctx) {
     const result = await runDelegateTask(args, { ...context, maxRounds: ctx.operation?.helperRounds }, {
       callApi, mode: ctx.toolMode, tunables, registry: ctx.combinedToolRegistry, definitions: ctx.combinedToolDefinitions, runtimeSession: runtimeSessions,
       onActivity: (text) => ui.activity(`Helper (${label.slice(0, 40)}): ${text}`),
-      onUsage: (reported) => { if (usage.record(reported, { prices: tunables.prices, model: process.env.MODEL })) publishUsage(); },
+      onUsage: (reported) => { if (usage.record(reported, { prices: tunables.prices, model: ctx.currentModel() })) publishUsage(); },
     });
     ui.activity(`Helper finished: ${label}${result.error ? ` (${result.error})` : ` after ${result.rounds} rounds, ${result.tool_calls} tool calls`}`);
     return result;
@@ -60,8 +60,10 @@ export function installTurnLoop(ctx) {
       affinity: current,
       onUsage: (usage) => { if (active()) ui.activity(`Usage: ${JSON.stringify(usage)}`); },
       onRetry: ({ attempt, maxRetries, delay, reason }) => {
-        if (active()) ui.activity(`Retry ${attempt}/${maxRetries} in ${delay}ms: ${reason}`);
+        if (active()) ui.activity(attempt ? `Retry ${attempt}/${maxRetries} in ${delay}ms: ${reason}` : `Waiting ${Math.ceil(delay / 1000)}s: ${reason}`);
       },
+      // Routing notes from the balancer (a slow provider, a second one asked).
+      onNotice: (text) => { if (active()) ui.activity(text); },
     };
   }
 
@@ -150,7 +152,7 @@ export function installTurnLoop(ctx) {
         const { messages, providerTools, textChars } = await buildTurnRequest(turn);
         const requestedAt = Date.now();
         reply = await requestReply(turn, messages, providerTools, view, thinking);
-        if (usage.record(reply.usage, { prices: turn.tunables.prices, requestChars: textChars, model: process.env.MODEL })) publishUsage();
+        if (usage.record(reply.usage, { prices: turn.tunables.prices, requestChars: textChars, model: ctx.currentModel() })) publishUsage();
         turn.pendingImages = [];
 
         checkCurrent(current);
@@ -345,7 +347,7 @@ export function installTurnLoop(ctx) {
     const reply = await callApi([{ role: "user", content: SUMMARY_INSTRUCTIONS + renderTranscript(dropped) }], () => {}, turn.signal,
       { ...apiOptions(turn.current, turn.tunables), mode: "bridge", tools: [] });
     checkCurrent(turn.current);
-    if (usage.record(reply.usage, { prices: turn.tunables.prices, model: process.env.MODEL })) publishUsage();
+    if (usage.record(reply.usage, { prices: turn.tunables.prices, model: ctx.currentModel() })) publishUsage();
     ui.setState("Waiting for response", true);
     return reply.text;
   }

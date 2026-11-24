@@ -36,16 +36,19 @@ function ProviderModels({ provider, current, loaded, query, onChoose, onLoad }) 
   </section>;
 }
 
-// Chooses the provider and model for the next message, from the chat.
-export function ModelPicker({ view, busy, onUse, onManage, onError }) {
+// Chooses this chat's provider and model. selection: the chat's own choice
+// ({ providerId, model }); routing: the providers its requests use.
+export function ModelPicker({ view, selection, routing, busy, onUse, onManage, onError }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [loaded, setLoaded] = useState({});
   const root = useRef(null);
   const search = useRef(null);
-  const active = view?.providers.find(provider => provider.id === view.active);
-  const current = useMemo(() => ({ provider: view?.active, model: view?.model }), [view]);
-  const balanced = view?.balance?.providers ?? [];
+  const current = useMemo(() => (selection ? { provider: selection.providerId, model: selection.model } : { provider: view?.active, model: view?.model }),
+    [view, selection]);
+  const active = view?.providers.find(provider => provider.id === current.provider);
+  const balanced = routing?.providers ?? view?.balance?.providers ?? [];
+  const activeDisabled = routing ? routing.activeDisabled : view?.activeDisabled;
 
   useEffect(() => {
     if (!open) return undefined;
@@ -75,9 +78,9 @@ export function ModelPicker({ view, busy, onUse, onManage, onError }) {
   }
   return <div className="model-picker" ref={root}>
     <button type="button" className="model-trigger" aria-haspopup="dialog" aria-expanded={open} disabled={busy}
-      title={busy ? 'Finish or stop the current task to switch models' : 'Choose the model for the next message'} onClick={() => setOpen(value => !value)}>
-      <span className="model-name">{view.model || 'Choose a model'}</span>
-      {view.activeDisabled
+      title={busy ? 'Finish or stop this chat’s task to switch its model' : 'Choose the model for this chat'} onClick={() => setOpen(value => !value)}>
+      <span className="model-name">{current.model || 'Choose a model'}</span>
+      {activeDisabled
         ? <span className="model-limited" title={`${active?.name ?? 'This provider'} hit its usage limit${balanced.length ? `; using ${balanced.map(entry => entry.name).join(', ')}` : ''}`}>
           {balanced.length ? `via ${balanced[0].name}${balanced.length > 1 ? ` +${balanced.length - 1}` : ''}` : 'usage limit'}</span>
         : balanced.length > 1
@@ -89,7 +92,8 @@ export function ModelPicker({ view, busy, onUse, onManage, onError }) {
       <label className="model-search"><Icon name="search" size={14} />
         <input ref={search} type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Find a model, or type its ID" aria-label="Find a model" />
       </label>
-      {view.balance?.enabled && <p className="model-balance-note">Load balancing is on: the model you choose is shared across every provider that lists it.</p>}
+      <p className="model-balance-note">For this chat only; other chats keep theirs. New chats start with your latest choice.
+        {view.balance?.enabled ? ' Load balancing is on: the model is shared across every provider that lists it.' : ''}</p>
       <div className="model-groups">
         {view.providers.map(provider => <ProviderModels key={provider.id} provider={provider} current={current} loaded={loaded[provider.id]}
           query={query} onChoose={choose} onLoad={load} />)}

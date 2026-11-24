@@ -2,7 +2,6 @@
 // guidance, the tool-round limit, and model/tool-mode/provider changes.
 // Every model and tool-mode change goes through selectModel and setToolMode,
 // so the saved provider list stays in step.
-import { runtimeKind } from "../model-runtimes/common.js";
 import { CONFIG_PATH, DEFAULT_MAX_TOOL_ROUNDS, HARD_MAX_TOOL_ROUNDS } from "../constants.js";
 import { TOOL_DEFINITIONS } from "../tool-definitions.js";
 import {
@@ -12,7 +11,7 @@ import {
 import { changeModel } from "../api.js";
 import { readBuiltInSkills, readUserSkills, loadCustomTools } from "../extensions.js";
 import { TOOL_REGISTRY } from "../tools.js";
-import { updateActiveProvider } from "../providers.js";
+import { updateActiveProvider, findProvider, providerConfigValues, providerToolMode } from "../providers.js";
 import { leaseComputerTools } from "./computer-lease.js";
 import { bindFeatureHandlers } from "../features/index.js";
 
@@ -64,7 +63,7 @@ export function installSettings(ctx) {
     ctx.guidanceText = guidance.text;
     for (const warning of guidance.warnings) ui.activity(`Guidance warning: ${warning}`);
     ctx.guidanceEnabled = guidanceSharingEnabled();
-    ui.setMeta({ guidanceEnabled: ctx.guidanceEnabled, toolMode: ctx.toolMode });
+    ui.setMeta({ guidanceEnabled: ctx.guidanceEnabled, toolMode: ctx.toolMode, model: currentModel() });
   }
 
   // Re-read each request so editing ~/.edith/config takes effect without a restart.
@@ -88,13 +87,48 @@ export function installSettings(ctx) {
     try { dependencies.onSettingsChanged?.(); } catch (err) { ui.activity(`Settings sync failed: ${err.message}`); }
   }
 
-  // Re-reads the process-wide settings another agent may have changed.
+  // The model this agent's requests use: its own chat's choice, or the
+  // process-wide default (terminal, scheduled runs, first-run setup).
+  function currentModel() {
+    return ctx.selection?.model ?? process.env.MODEL ?? "";
+  }
+
+  function publishMeta() {
+    ui.setMeta({ guidanceEnabled: ctx.guidanceEnabled, toolMode: ctx.toolMode, model: currentModel() });
+  }
+
+  // The saved provider a chat chose, or null when it was deleted since.
+  function selectedProvider() {
+    if (!ctx.selection) return null;
+    try { return findProvider(ctx.selection.providerId); } catch { return null; }
+  }
+
+  // Re-reads the process-wide settings another agent may have changed. A
+  // chat with its own provider keeps it; only that provider's tool mode is
+  // re-read (it may have been edited in Settings).
   function syncSettings() {
     if (ctx.operation) return false;
-    ctx.toolMode = normalizeToolMode(process.env.TOOL_MODE);
+    const provider = selectedProvider();
+    if (ctx.selection && !provider) ctx.selection = null;
+    ctx.toolMode = provider ? providerToolMode(provider) : normalizeToolMode(process.env.TOOL_MODE);
     ctx.guidanceEnabled = guidanceSharingEnabled();
-    ui.setMeta({ guidanceEnabled: ctx.guidanceEnabled, toolMode: ctx.toolMode });
+    publishMeta();
     return true;
+  }
+
+  // This chat's own provider and model (desktop chats). Other chats and the
+  // process-wide default are untouched, so only this chat must be idle.
+  function useChatModel({ providerId, model }) {
+    if (ctx.operation) throw new Error("Finish or stop the current task in this chat first.");
+    const provider = findProvider(providerId);
+    if ((provider.kind ?? "api") === "api" && !provider.apiKey) throw new Error(`${provider.name} has no saved API key. Add one in Settings, Providers.`);
+    const chosen = normalizeConfigValue("MODEL", String(model ?? "").trim());
+    if (!chosen) throw new Error("Choose a model.");
+    ctx.selection = { providerId: provider.id, model: chosen };
+    ctx.toolMode = providerToolMode(provider);
+    publishMeta();
+    ui.activity(`This chat now uses ${chosen} via ${provider.name} (${ctx.toolMode} tool mode)`);
+    return { ...ctx.selection };
   }
 
   function updateConfigValue(key, value) {
@@ -114,7 +148,7 @@ export function installSettings(ctx) {
       ctx.toolMode = normalized;
     }
 
-    ui.setMeta({ guidanceEnabled: ctx.guidanceEnabled, toolMode: ctx.toolMode });
+    publishMeta();
     ui.activity(`${key} updated in ${CONFIG_PATH}`);
     settingsChanged();
     return normalized;
@@ -133,16 +167,33 @@ export function installSettings(ctx) {
   // Model and tool-mode changes from /model, /models, /tools and Settings all
   // go through these two functions, so the saved provider list stays in step.
   function setToolMode(value) {
+    const provider = selectedProvider();
+    if (provider) {
+      // A chat's own provider: its tool mode is a provider setting.
+      if ((provider.kind ?? "api") !== "api" && normalizeToolMode(value) !== "bridge") throw new Error("Local sign-in providers use EDITH’s text bridge.");
+      updateActiveProvider({ toolMode: value }, undefined, provider.id);
+      ctx.toolMode = normalizeToolMode(value);
+      publishMeta();
+      ui.activity(`${provider.name} now uses ${ctx.toolMode} tool mode`);
+      settingsChanged();
+      return ctx.toolMode;
+    }
     updateConfigValue("TOOL_MODE", value);
     try { updateActiveProvider({ toolMode: ctx.toolMode }); } catch (err) { ui.activity(`Provider list not updated: ${err.message}`); }
     return ctx.toolMode;
   }
 
   function selectModel(id) {
+    if (selectedProvider()) {
+      const { model } = useChatModel({ providerId: ctx.selection.providerId, model: id });
+      try { updateActiveProvider({ model }, undefined, ctx.selection.providerId); } catch (err) { ui.activity(`Provider list not updated: ${err.message}`); }
+      if (ui.viewMode === "conversation") ui.message("SYSTEM", `Active model for this chat: ${model}`);
+      return;
+    }
     assertNoOtherWork();
     const model = changeModel(id);
     try { updateActiveProvider({ model }); } catch (err) { ui.activity(`Provider list not updated: ${err.message}`); }
-    ui.setMeta({ guidanceEnabled: ctx.guidanceEnabled, toolMode: ctx.toolMode });
+    publishMeta();
     ui.activity(`Model changed to ${model}`);
     if (ui.viewMode === "conversation") {
       ui.message("SYSTEM", `Active model: ${model}`);
@@ -155,19 +206,14 @@ export function installSettings(ctx) {
   function useProvider({ name, apiUrl, apiKey, model, toolMode: mode, kind = 'api' }) {
     if (ctx.operation) throw new Error("Finish or stop the current task first.");
     assertNoOtherWork();
-    runtimeKind(kind);
-    const values = {
-      MODEL_RUNTIME: kind,
-      ...(kind === 'api' ? { API_URL: normalizeConfigValue('API_URL', apiUrl), API_KEY: normalizeConfigValue('API_KEY', apiKey) } : { API_URL: '', API_KEY: '' }),
-      MODEL: normalizeConfigValue('MODEL', model), TOOL_MODE: kind === 'api' ? normalizeToolMode(mode) : 'bridge',
-    };
+    const values = providerConfigValues({ kind, apiUrl, apiKey, model, toolMode: mode });
     saveConfig(values);
     Object.assign(process.env, values);
     ctx.toolMode = values.TOOL_MODE;
-    ui.setMeta({ guidanceEnabled: ctx.guidanceEnabled, toolMode: ctx.toolMode });
+    publishMeta();
     ui.activity(`Now using ${values.MODEL} via ${name} (${ctx.toolMode} tool mode)`);
     settingsChanged();
   }
 
-  Object.assign(ctx, { refreshExtensions, refreshGuidance, refreshLimits, updateConfigValue, editAgents, setToolMode, selectModel, useProvider, syncSettings });
+  Object.assign(ctx, { refreshExtensions, refreshGuidance, refreshLimits, updateConfigValue, editAgents, setToolMode, selectModel, useProvider, useChatModel, currentModel, syncSettings });
 }

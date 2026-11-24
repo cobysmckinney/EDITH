@@ -17,9 +17,10 @@ import { desktopSettingsSnapshot, desktopSettingsChanges } from './settings.js';
 import { sameFile } from '../paths.js';
 import { validateTaskCorrection } from './task-update.js';
 import { setCuaExcludedPids, resetCuaSession, shutdownCua } from '../computer/cua.js';
-import { providersView, saveProvider, deleteProvider, activateProvider, findProvider, readProviders, setProviderCatalog, setBalancing, enableProvider } from '../providers.js';
+import { providersView, saveProvider, deleteProvider, activateProvider, findProvider, readProviders, setProviderCatalog, setBalancing, enableProvider, providerConfigValues } from '../providers.js';
+import { routingView } from '../load-balancer.js';
 import { createChatManager, createChatListStore } from './chats.js';
-import { createUpdateController } from './updates.js';
+import { createUpdateController, updateDownloads } from './updates.js';
 import { trustSystemCertificates } from '../system-ca.js';
 
 // Company root certificates from the Windows store, for HTTPS on work networks
@@ -96,6 +97,11 @@ function createChats() {
     onExitRequest: () => { if (!closing && window && !window.isDestroyed()) window.close(); },
     onSessionsChanged: () => sendSessions(),
     onStatus: createApprovalNotifier(),
+    // New chats start on the default: the provider and model last chosen.
+    defaultSelection: () => {
+      try { const { active } = readProviders(); return active && process.env.MODEL ? { providerId: active, model: process.env.MODEL } : null; }
+      catch { return null; }
+    },
   });
   // Several agents share this process: debug packs and incident notices
   // cover all chats instead of whichever agent was created last.
@@ -136,6 +142,8 @@ function installChatHandlers() {
   });
   handle('chats:close', async chatId => { const result = await chats.close(chatId); sendSessions(); return result; });
   handle('chats:rename', (chatId, title) => chats.rename(chatId, title));
+  // Which providers this chat's requests use (balancing, usage limits). No keys.
+  handle('chats:routing', chatId => routingView(chats.get(chatId).agent.selection));
   handle('chats:settle', (chatId, settled = true) => { const result = chats.settle(chatId, settled); sendSessions(); return result; });
   handle('chats:clear-settled', async () => { const closed = await chats.clearSettled(); sendSessions(); return closed; });
   handle('chats:activate', chatId => chats.activate(chatId));
@@ -343,11 +351,24 @@ function installSettingsHandlers() {
     return { view: providersView(), failed };
   }
   // Switches provider and model together, from the chat picker or Settings.
-  handle('use-model', (id, model) => {
-    checkProviderId(id); checkModelId(model); assertIdle({ requireReady: false });
+  // With a chat: that chat's provider and model (other chats keep theirs and
+  // may keep working), which also becomes the default for new chats, the
+  // terminal and scheduled runs. Without one (first-run setup): the default.
+  handle('use-model', (id, model, chatId) => {
+    checkProviderId(id); checkModelId(model);
+    const global = chatId === undefined || !chats.configured;
+    if (global) assertIdle({ requireReady: false });
     const saved = findProvider(id);
     if ((!saved.kind || saved.kind === 'api') && !saved.apiKey) throw new Error(`${saved.name} has no saved API key. Add one in Settings, Providers.`);
-    settingsChat().agent.useProvider(activateProvider(id, model.trim()));
+    if (global) {
+      settingsChat().agent.useProvider(activateProvider(id, model.trim()));
+      chats.afterSettingsChange();
+      return providersView();
+    }
+    chats.setModel(chatId, { providerId: id, model: model.trim() });
+    const values = providerConfigValues(activateProvider(id, model.trim()));
+    saveConfig(values);
+    Object.assign(process.env, values);
     chats.afterSettingsChange();
     return providersView();
   });
@@ -357,9 +378,9 @@ function installSettingsHandlers() {
 // Installing waits for every chat to be idle, then quits; the updater starts
 // EDITH again.
 function installUpdateHandlers() {
-  // Chromium's network stack: Windows certificates and proxy, like a browser.
+  // curl.exe on Windows; without it, Chromium's network stack (certificates, proxy).
   const updates = createUpdateController({ quit: quitGracefully, assertIdle: () => chats.assertNoneWorking(),
-    transport: { fetchImpl: (url, init) => net.fetch(String(url), init), followsRedirects: true } });
+    downloads: updateDownloads({ transport: { fetchImpl: (url, init) => net.fetch(String(url), init), followsRedirects: true } }) });
   handle('update-status', () => updates.view());
   handle('update-check', () => updates.checkNow());
   handle('update-install', () => updates.install());

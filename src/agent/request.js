@@ -71,7 +71,7 @@ export function installRequests(ctx) {
     let failure;
     telemetry.requestStarted(current.id, ctx.toolMode, request.kind);
     usage.startTurn();
-    ui.activity(`Request #${current.id} started: ${process.env.MODEL} | tools=${ctx.toolMode}`);
+    ui.activity(`Request #${current.id} started: ${ctx.currentModel()} | tools=${ctx.toolMode}`);
     ui.setState(request.state, true);
 
     try {

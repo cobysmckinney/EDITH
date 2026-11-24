@@ -212,14 +212,31 @@ export function activateProvider(id, model, path = PROVIDERS_PATH) {
 
 // Keeps the active provider in step when the tool mode or model is changed
 // elsewhere (Settings, /tools, /model).
-export function updateActiveProvider(changes, path = PROVIDERS_PATH) {
+export function updateActiveProvider(changes, path = PROVIDERS_PATH, id = null) {
   const state = readProviders(path);
-  if (!state.active) return;
-  const provider = findProvider(state.active, state);
+  const target = id ?? state.active;
+  if (!target) return;
+  const provider = findProvider(target, state);
   const updated = { ...provider,
-    ...(changes.toolMode ? { toolMode: normalizeToolMode(changes.toolMode) } : {}),
+    ...(changes.toolMode && (provider.kind ?? "api") === "api" ? { toolMode: normalizeToolMode(changes.toolMode) } : {}),
     ...(changes.model ? { models: cleanModels([changes.model, ...provider.models]) } : {}) };
   writeProviders({ ...state, providers: state.providers.map((entry) => entry.id === updated.id ? updated : entry) }, path);
+}
+
+// The config values (~/.edith/config) that make a provider and model the
+// default: what new chats, the terminal and scheduled runs use.
+export function providerConfigValues({ kind = "api", apiUrl, apiKey, model, toolMode }) {
+  runtimeKind(kind);
+  return {
+    MODEL_RUNTIME: kind,
+    ...(kind === "api" ? { API_URL: normalizeConfigValue("API_URL", apiUrl), API_KEY: normalizeConfigValue("API_KEY", apiKey) } : { API_URL: "", API_KEY: "" }),
+    MODEL: normalizeConfigValue("MODEL", model), TOOL_MODE: kind === "api" ? normalizeToolMode(toolMode) : "bridge",
+  };
+}
+
+// The tool mode requests to a provider use (local sign-ins: the text bridge).
+export function providerToolMode(provider) {
+  return (provider?.kind ?? "api") === "api" ? normalizeToolMode(provider?.toolMode ?? "bridge") : "bridge";
 }
 
 // Remembers the models a provider listed, for matching when balancing.

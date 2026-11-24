@@ -215,8 +215,12 @@ export function App() {
   };
   // Switches provider and model together. During first-run setup, choosing
   // the first provider also starts the agent.
-  const switchModel = useCallback(async (providerId, modelId) => {
-    try { setProviders(await api.useModel(providerId, modelId)); await finishSetup(); } catch (error) { report(error); }
+  // A chat's model (from its picker, or the shown chat from Settings), which
+  // also becomes the default for new chats. During first-run setup there is
+  // no chat yet: it sets the default and finishes setup.
+  const switchModel = useCallback(async (providerId, modelId, chatId) => {
+    const target = storeRef.current.setupRequired ? undefined : chatId ?? storeRef.current.selectedChatId ?? undefined;
+    try { setProviders(await api.useModel(providerId, modelId, target)); await finishSetup(); } catch (error) { report(error); }
   }, []);
 
   const actions = useMemo(() => ({

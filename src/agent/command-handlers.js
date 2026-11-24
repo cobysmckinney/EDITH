@@ -58,7 +58,7 @@ export function installCommandHandlers(ctx) {
         ? [{ role: "user", content: `${SUMMARY_PREFIX}\n${saved.summary}` }, ...saved.messages] : saved.messages;
       const nextRecoveryId = `recovery-${makeSessionId()}`;
       if (readTunables().tunables.recoveryEnabled) {
-        (dependencies.saveRecovery ?? saveRecovery)({ messages: restored, model: process.env.MODEL || "", toolMode: saved.toolMode,
+        (dependencies.saveRecovery ?? saveRecovery)({ messages: restored, model: ctx.currentModel(), toolMode: saved.toolMode,
           conversationId: saved.conversationId, plan: saved.plan, activeSkills: saved.activeSkills,
           taskEvidence: saved.taskEvidence, taskUpdate: saved.taskUpdate, taskWorkspace: saved.taskWorkspace, taskBatch: saved.taskBatch,
           toolGroups: saved.toolGroups }, nextRecoveryId, recoveryOwner);
@@ -77,11 +77,11 @@ export function installCommandHandlers(ctx) {
         (mismatch ? ` Saved workspace was ${saved.workspace || "unknown"}; user explicitly chose current workspace ${process.cwd()}. Old paths/results may not apply.` : "");
       ui.reset();
       ui.enterConversation();
-      ui.setMeta({ guidanceEnabled: ctx.guidanceEnabled, toolMode: ctx.toolMode });
+      ui.setMeta({ guidanceEnabled: ctx.guidanceEnabled, toolMode: ctx.toolMode, model: ctx.currentModel() });
       for (const message of ctx.conversation) {
         ui.message(message.role === "user" ? "HISTORY" : message.role === "tool" ? "TOOL HISTORY" : "EDITH", message.content || (message.tool_calls ? "[Historical native tool requests; not executed]" : ""));
       }
-      ui.message("SESSION", `Resumed ${saved.id}. No saved requests or tools were executed.\nTool mode: ${ctx.toolMode} (in memory only). Current model remains ${process.env.MODEL}; saved model: ${saved.model || "unknown"}. Endpoint/key unchanged.\n${ctx.resumeNotice}`);
+      ui.message("SESSION", `Resumed ${saved.id}. No saved requests or tools were executed.\nTool mode: ${ctx.toolMode} (in memory only). Current model remains ${ctx.currentModel()}; saved model: ${saved.model || "unknown"}. Endpoint/key unchanged.\n${ctx.resumeNotice}`);
       ui.setState("Ready");
       ui.focusInput();
     } catch (err) { return display("Sessions", err.message); }

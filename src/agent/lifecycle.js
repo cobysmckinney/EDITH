@@ -39,7 +39,7 @@ export function installLifecycle(ctx) {
     ctx.requestNumber = 0;
     old?.controller.abort(new DOMException("Conversation reset via /new.", "AbortError"));
     ui.reset();
-    ui.setMeta({ guidanceEnabled: ctx.guidanceEnabled, toolMode: ctx.toolMode });
+    ui.setMeta({ guidanceEnabled: ctx.guidanceEnabled, toolMode: ctx.toolMode, model: ctx.currentModel() });
     ui.setState("Ready");
     ui.focusInput();
     // A new conversation starts from a clean shell session too.
@@ -98,7 +98,7 @@ export function installLifecycle(ctx) {
     ctx.refreshGuidance();
     ctx.ready = true;
 
-    ui.setMeta({ guidanceEnabled: ctx.guidanceEnabled, toolMode: ctx.toolMode, skillCount: ctx.userSkills.length });
+    ui.setMeta({ guidanceEnabled: ctx.guidanceEnabled, toolMode: ctx.toolMode, skillCount: ctx.userSkills.length, model: ctx.currentModel() });
     reportStartup(limitProblem);
     ui.setState("Ready");
     ui.showSplash();

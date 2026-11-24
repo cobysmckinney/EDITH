@@ -6,18 +6,26 @@ import { currentRelease } from "../update/release.js";
 import { checkForUpdate, installBlocker, lastUpdateResult, launchApply, stageRelease, updateBaseUrl } from "../update/updater.js";
 import { recordDiagnostic } from "../diagnostics.js";
 import { downloadBuffer, retrieve } from "../update/transport.js";
+import { curlDownload, curlDownloadBuffer, findCurl } from "../update/curl.js";
 
 const BUSY = new Set(["checking", "installing", "restarting"]);
 
-// deps: { quit(), assertIdle(), check, stage, apply, root, env, transport }
-//   transport: download options for HTTP(S), e.g. { fetchImpl: Electron's
-//   net.fetch, followsRedirects: true }, so updates use Windows' certificate
-//   store and proxy settings like a browser.
+// How updates are downloaded. On Windows: curl.exe from System32 (Windows'
+// own TLS and certificate store). Otherwise, or without curl.exe: fetch with
+// `transport` options (the desktop passes Electron's net.fetch).
+export function updateDownloads({ platform = process.platform, curl = platform === "win32" ? findCurl({ platform }) : null, transport = {} } = {}) {
+  if (curl) {
+    return { via: "curl", download: (url, options) => curlDownloadBuffer(url, { ...options, curl }),
+      downloadFile: (url, path, options) => curlDownload(url, path, { ...options, curl }) };
+  }
+  return { via: "fetch", download: (url, options) => downloadBuffer(url, { ...options, ...transport }),
+    retrieve: (url, onChunk, options) => retrieve(url, onChunk, { ...options, ...transport }) };
+}
+
+// deps: { quit(), assertIdle(), check, stage, apply, root, env, downloads }
 export function createUpdateController({ quit, assertIdle = () => {}, check = checkForUpdate, stage = stageRelease, apply = launchApply,
-  root = PACKAGE_ROOT, env = process.env, transport = {} } = {}) {
+  root = PACKAGE_ROOT, env = process.env, downloads = updateDownloads() } = {}) {
   const current = currentRelease(root);
-  const download = (url, options) => downloadBuffer(url, { ...options, ...transport });
-  const retrieveWith = (url, onChunk, options) => retrieve(url, onChunk, { ...options, ...transport });
   let state = { phase: "idle", latest: null, available: false, blocker: installBlocker(current, env), progress: null, error: "" };
   const set = (changes) => { state = { ...state, ...changes }; };
 
@@ -35,7 +43,7 @@ export function createUpdateController({ quit, assertIdle = () => {}, check = ch
     if (BUSY.has(state.phase)) return view();
     set({ phase: "checking", error: "", progress: null });
     try {
-      const result = await check({ root, env, download });
+      const result = await check({ root, env, download: downloads.download });
       set({ phase: "idle", latest: result.latest, available: result.available, blocker: result.blocker });
     } catch (error) {
       set({ phase: "error", error: error.message });
@@ -51,7 +59,8 @@ export function createUpdateController({ quit, assertIdle = () => {}, check = ch
     assertIdle();
     set({ phase: "installing", error: "", progress: { phase: "downloading", received: 0, total: state.latest.size } });
     try {
-      const staged = await stage(state.latest, { root, env, retrieve: retrieveWith, onProgress: (progress) => set({ progress }) });
+      const staged = await stage(state.latest, { root, env, retrieve: downloads.retrieve, downloadFile: downloads.downloadFile,
+        onProgress: (progress) => set({ progress }) });
       assertIdle();
       apply({ ...staged, current, latest: state.latest }, { root, env });
       set({ phase: "restarting", progress: { phase: "restarting" } });

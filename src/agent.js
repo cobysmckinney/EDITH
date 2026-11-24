@@ -92,6 +92,9 @@ export function createAgent(ui, dependencies = {}) {
     get conversation() { return ctx.conversation; },
     get toolMode() { return ctx.toolMode; },
     useProvider: ctx.useProvider,
+    // This chat's own provider and model (desktop), and the current choice.
+    useChatModel: ctx.useChatModel,
+    get selection() { return ctx.selection ? { ...ctx.selection } : null; },
     get busy() { return ctx.operation !== null; },
     get ready() { return ctx.ready; },
     get closed() { return ctx.closed; },

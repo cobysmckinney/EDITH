@@ -253,6 +253,16 @@ try {
   const statusOf = id => js(`window.edith.chats.list().then(view => view.chats.find(chat => chat.id === ${JSON.stringify(id)})?.status)`);
   assert.equal(await statusOf(firstChat), 'working');
   assert.match(await js("window.edith.useModel('fixture', 'fixture').then(() => 'changed', error => error.message)"), /every chat/);
+  // Each chat has its own model: the second chat switches while the first is
+  // still working, and the first keeps its own.
+  const selectionOf = id => js(`window.edith.chats.list().then(view => JSON.stringify(view.chats.find(chat => chat.id === ${JSON.stringify(id)})?.selection))`);
+  assert.equal(await js(`window.edith.useModel('default', 'fixture-two', ${JSON.stringify(secondChat)}).then(() => 'changed', error => error.message)`), 'changed');
+  assert.deepEqual(JSON.parse(await selectionOf(secondChat)), { providerId: 'default', model: 'fixture-two' });
+  assert.deepEqual(JSON.parse(await selectionOf(firstChat)), { providerId: 'default', model: 'fixture' });
+  await until("document.querySelector('.model-trigger .model-name')?.textContent === 'fixture-two'");
+  assert.match(await js(`window.edith.useModel('default', 'fixture', ${JSON.stringify(firstChat)}).then(() => 'changed', error => error.message)`), /Finish or stop the current task in this chat/);
+  await shot('per-chat-model');
+  assert.equal(await js(`window.edith.useModel('default', 'fixture', ${JSON.stringify(secondChat)}).then(() => 'changed', error => error.message)`), 'changed');
 
   // A risky approval waits inline in the second chat while the first works.
   await send('Run the risky command');

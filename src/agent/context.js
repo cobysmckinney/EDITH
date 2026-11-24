@@ -23,6 +23,9 @@ function initialState() {
     generation: 0,
     // The request in flight ({ controller, generation, id, ... }) or null.
     operation: null,
+    // This chat's own { providerId, model } (desktop chats), or null for the
+    // process-wide default (terminal, scheduled runs).
+    selection: null,
     ready: false,
     closed: false,
     guidanceEnabled: true,
@@ -81,7 +84,8 @@ function createServices(ctx, ui, dependencies) {
     dependencies,
     // Spreads requests across every saved provider of the model when
     // balancing is on; otherwise the configured endpoint, as before.
-    callApi: dependencies.executeLlmCall ?? balancedLlmCall,
+    callApi: dependencies.executeLlmCall ?? ((messages, onText, signal, options = {}) =>
+      balancedLlmCall(messages, onText, signal, { ...options, selection: ctx.selection })),
     getModels: dependencies.fetchAvailableModels ?? fetchAvailableModels,
     // Long-lived local runtime processes (Codex app-server), closed on quit.
     runtimeSessions: dependencies.runtimeSessions ?? createRuntimeSessions(),

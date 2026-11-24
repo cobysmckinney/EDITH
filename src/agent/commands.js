@@ -189,7 +189,7 @@ export function installCommands(ctx) {
   }
 
   function modelCommand(argument, { raw }) {
-    if (!argument) return display("Model", `Active model: ${process.env.MODEL}\n/model <id> switches; /models opens the picker.`);
+    if (!argument) return display("Model", `Active model: ${ctx.currentModel()}\n/model <id> switches; /models opens the picker.`);
     if (ctx.refuseWhenBusy(raw, true)) return;
     try { ctx.selectModel(argument); } catch (err) { display("Model", err.message); }
   }

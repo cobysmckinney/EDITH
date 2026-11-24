@@ -16,7 +16,7 @@ export function installRecovery(ctx) {
   }
 
   function sessionState(messages = ctx.conversation) {
-    return { messages, model: process.env.MODEL || "", toolMode: ctx.toolMode, conversationId: ctx.conversationId, plan: ctx.plan, activeSkills: [...activeSkills],
+    return { messages, model: ctx.currentModel(), toolMode: ctx.toolMode, conversationId: ctx.conversationId, plan: ctx.plan, activeSkills: [...activeSkills],
       taskEvidence: ctx.activeTaskEvidence?.snapshot() ?? null, taskUpdate: ctx.latestTaskUpdate, taskWorkspace: ctx.taskWorkspace, taskBatch: ctx.taskBatch, toolGroups: ctx.getActiveToolGroups?.() ?? [] };
   }
 

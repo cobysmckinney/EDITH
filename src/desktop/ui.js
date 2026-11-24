@@ -112,7 +112,8 @@ export function createDesktopUI(send, onClose = () => {}) {
     get viewMode() { return viewMode; },
     get collapsed() { return collapsed; },
     get prompting() { return pending !== null; },
-    setMeta(value) { meta = value; emit('meta', { meta, model: process.env.MODEL || '' }); },
+    // meta.model is this chat's own model when it has one.
+    setMeta(value) { meta = value; emit('meta', { meta, model: value?.model || process.env.MODEL || '' }); },
     setState(value, running = false) { phase = value; busy = running; emit('state', { phase, busy }); },
     beginRun() { emit('run-start'); },
     setUsage(usage) { emit('usage', { text: usage.text || '', sessionText: usage.sessionText || '' }); },
@@ -133,7 +134,7 @@ export function createDesktopUI(send, onClose = () => {}) {
     toggleCollapsed() { collapsed = !collapsed; emit('reasoning-visible', { visible: !collapsed }); },
     enterConversation() { viewMode = 'conversation'; },
     showSplash() { viewMode = 'splash'; },
-    showStatus() { ui.message('STATUS', `${phase}\n${process.env.MODEL || 'No model configured'}`); },
+    showStatus() { ui.message('STATUS', `${phase}\n${meta?.model || process.env.MODEL || 'No model configured'}`); },
     follow() { emit('follow'); },
     focusInput() { emit('focus'); },
     restoreInput(text) { emit('restore-input', { text }); },
@@ -228,7 +229,7 @@ export function createDesktopUI(send, onClose = () => {}) {
     // A reloaded renderer starts empty: send it what it needs to carry on.
     replay() {
       ui.initialize();
-      if (meta) emit('meta', { meta, model: process.env.MODEL || '' });
+      if (meta) emit('meta', { meta, model: meta.model || process.env.MODEL || '' });
       emit('reasoning-visible', { visible: !collapsed });
       emit('state', { phase, busy });
       ui.message('SYSTEM', 'The window reloaded after a display problem. Earlier messages in this view are not shown; the conversation itself is intact.');

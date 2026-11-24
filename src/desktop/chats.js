@@ -36,6 +36,14 @@ export function newChatId() {
   return `chat-${randomBytes(6).toString("hex")}`;
 }
 
+// A chat's own provider and model, as saved in the open-chat list.
+const PROVIDER_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,39}$/;
+export function validSelection(value) {
+  if (!value || typeof value !== "object" || !PROVIDER_ID_PATTERN.test(value.providerId ?? "")) return null;
+  const model = typeof value.model === "string" ? value.model.trim() : "";
+  return model && model.length <= 200 && !/[\s\x00-\x1f\x7f]/.test(model) ? { providerId: value.providerId, model } : null;
+}
+
 function cleanTitle(value) {
   if (typeof value !== "string") throw new Error("Enter a chat name.");
   const title = value.replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim();
@@ -86,6 +94,7 @@ export function createChatListStore(path) {
           customTitle: entry.customTitle === true,
           sessionId: typeof entry.sessionId === "string" && SESSION_ID_PATTERN.test(entry.sessionId) ? entry.sessionId : null,
           settled: entry.settled === true,
+          selection: validSelection(entry.selection),
           settledAt: entry.settled === true && Number.isFinite(entry.settledAt) ? entry.settledAt : null,
         }));
       const activeChatId = chats.some((entry) => entry.id === data.activeChatId) ? data.activeChatId : chats[0]?.id ?? null;
@@ -129,7 +138,7 @@ export function createChatManager(options) {
   const {
     createAgent, send, createUI = createDesktopUI, store = null, agentDependencies = {},
     resetComputer = async () => {}, shutdownComputer = async () => {}, onExitRequest = () => {},
-    onSessionsChanged = () => {}, onStatus = () => {}, replayLimits = REPLAY_LIMITS, now = Date.now,
+    onSessionsChanged = () => {}, onStatus = () => {}, replayLimits = REPLAY_LIMITS, now = Date.now, defaultSelection = () => null,
   } = options;
   const chats = new Map();
   let activeChatId = null, configured = false, quitting = false, restored = false, lastStatusKey = "";
@@ -170,6 +179,7 @@ export function createChatManager(options) {
       active: chat.id === activeChatId, createdAt: chat.createdAt, lastActivity: chat.lastActivity,
       sessionId: chat.agent?.conversation.length ? chat.agent.recoveryId : null, ready: Boolean(chat.agent?.ready),
       admin: chat.admin === true, settled: chat.settled, settledAt: chat.settledAt,
+      selection: chat.agent?.selection ?? chat.pendingSelection ?? null,
     };
   }
 
@@ -199,6 +209,7 @@ export function createChatManager(options) {
         id: chat.id, title: titleOf(chat), customTitle: chat.customTitle,
         sessionId: chat.agent?.conversation.length ? chat.agent.recoveryId : chat.restoreSessionId ?? null,
         settled: chat.settled, settledAt: chat.settledAt,
+        selection: chat.agent?.selection ?? chat.pendingSelection ?? null,
       })) });
     } catch { /* The list is a convenience; chats keep working without it. */ }
   }
@@ -249,11 +260,11 @@ export function createChatManager(options) {
     for (const chat of chats.values()) if (chat !== source && chat.agent?.ready) chat.agent.syncSettings?.();
   }
 
-  function createChat({ id = newChatId(), title = NEW_CHAT_TITLE, customTitle = false, restoreSessionId = null, settled = false, settledAt = null } = {}) {
+  function createChat({ id = newChatId(), title = NEW_CHAT_TITLE, customTitle = false, restoreSessionId = null, settled = false, settledAt = null, selection = null } = {}) {
     if (chats.size >= MAX_OPEN_CHATS) throw new Error(`At most ${MAX_OPEN_CHATS} chats can be open. Close one or clear settled chats first.`);
     if (!CHAT_ID_PATTERN.test(id) || chats.has(id)) throw new Error("Invalid chat.");
     const chat = {
-      id, title, customTitle, restoreSessionId, settled, settledAt: settled ? settledAt ?? now() : null, seq: 0, phase: "Starting", promptKind: null,
+      id, title, customTitle, restoreSessionId, settled, settledAt: settled ? settledAt ?? now() : null, pendingSelection: selection, seq: 0, phase: "Starting", promptKind: null,
       lastOutcome: null, unseen: false, submitting: false, starting: false, startError: null, startPromise: null, admin: false,
       closing: null, createdAt: now(), lastActivity: now(), replay: createReplayBuffer(replayLimits),
       staged: new Map(), agent: null,
@@ -289,12 +300,39 @@ export function createChatManager(options) {
       if (!chat.agent.ready) throw new Error("Setup incomplete.");
       configured = true;
       await restoreConversation(chat);
+      applySelection(chat);
     })().catch((error) => {
       chat.startPromise = null;
       chat.startError = error.message;
       throw error;
     }).finally(() => { chat.starting = false; emitStatus(); });
     return chat.startPromise;
+  }
+
+  // Gives a started chat its provider and model: the one it had, else the
+  // current default. A provider deleted since falls back to the default.
+  function applySelection(chat) {
+    const saved = chat.pendingSelection;
+    chat.pendingSelection = null;
+    for (const selection of [saved, defaultSelection()]) {
+      if (!selection) continue;
+      try { chat.agent.useChatModel?.(selection); return; }
+      catch (error) { if (selection === saved) chat.ui.activity(`The saved model for this chat is unavailable (${error.message}); using the default.`); }
+    }
+  }
+
+  // This chat's provider and model; other chats keep theirs and may keep
+  // working.
+  function setModel(chatId, selection) {
+    const chat = get(chatId);
+    const valid = validSelection(selection);
+    if (!valid) throw new Error("Choose a provider and model.");
+    if (isWorking(chat) || chat.ui.prompting) throw new Error("Finish or stop the current task in this chat first.");
+    if (!chat.agent.ready) { chat.pendingSelection = valid; persistList(); emitStatus(true); return summary(chat); }
+    chat.agent.useChatModel(valid);
+    persistList();
+    emitStatus(true);
+    return summary(chat);
   }
 
   function startOthers() {
@@ -306,7 +344,7 @@ export function createChatManager(options) {
     restored = true;
     const saved = store?.load();
     for (const entry of saved?.chats ?? []) {
-      try { createChat({ id: entry.id, title: entry.title, customTitle: entry.customTitle, restoreSessionId: entry.sessionId, settled: entry.settled, settledAt: entry.settledAt }); }
+      try { createChat({ id: entry.id, title: entry.title, customTitle: entry.customTitle, restoreSessionId: entry.sessionId, settled: entry.settled, settledAt: entry.settledAt, selection: entry.selection }); }
       catch { /* Skip an entry that cannot be restored. */ }
     }
     activeChatId = chats.has(saved?.activeChatId) ? saved.activeChatId : chats.keys().next().value ?? null;
@@ -603,7 +641,7 @@ export function createChatManager(options) {
     get activeChatId() { return activeChatId; },
     get configured() { return configured; },
     get(chatId) { return get(chatId); },
-    list, start, create, snapshot, whenStarted, activate, markSeen, rename, submit, settle, clearSettled, command, updateTask, cancel, answer, answerCredential, close, closeAdmin,
+    list, start, create, snapshot, whenStarted, activate, markSeen, rename, submit, settle, clearSettled, setModel, command, updateTask, cancel, answer, answerCredential, close, closeAdmin,
     openSession, chatWithSession, anyWorking, assertNoneWorking, settingsChat, afterSettingsChange, quitAll, debugState, emitStatus,
     workingCount,
   };

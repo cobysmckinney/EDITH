@@ -4,7 +4,7 @@
 // Nothing in the install folder changes until the staged release is complete.
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, copyFileSync, createReadStream, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { CONFIG_DIR, PACKAGE_ROOT } from "../constants.js";
 import { downloadBuffer, retrieve as transportRetrieve } from "./transport.js";
@@ -45,22 +45,52 @@ export async function checkForUpdate({ root = PACKAGE_ROOT, baseUrl = updateBase
   return { current, latest, available: isNewer(latest, current), blocker: installBlocker(current, env) };
 }
 
-// Downloads the release zip, checking its size and SHA-256 against the
-// signed manifest before it is kept.
-export async function downloadRelease(manifest, path, { baseUrl = updateBaseUrl(), retrieve = transportRetrieve, onProgress = () => {}, signal } = {}) {
-  const partial = `${path}.part`;
+function hashFile(path) {
+  return new Promise((resolve, reject) => {
+    const hash = createHash("sha256");
+    let size = 0;
+    createReadStream(path).on("data", (chunk) => { hash.update(chunk); size += chunk.length; })
+      .once("error", reject).once("end", () => resolve({ size, sha256: hash.digest("hex") }));
+  });
+}
+
+// Streams the zip through `retrieve`, hashing as it arrives.
+async function streamToFile(url, partial, manifest, { retrieve, onProgress, signal }) {
   const hash = createHash("sha256");
   const output = openSync(partial, "w", 0o600);
   let received = 0;
   try {
-    await retrieve(`${baseUrl}${manifest.file}`, (chunk) => {
+    await retrieve(url, (chunk) => {
       hash.update(chunk);
       for (let offset = 0; offset < chunk.length;) offset += writeSync(output, chunk, offset);
       received += chunk.length;
       onProgress({ phase: "downloading", received, total: manifest.size });
     }, { maxBytes: manifest.size, signal });
   } finally { closeSync(output); }
-  if (received !== manifest.size || hash.digest("hex") !== manifest.sha256) {
+  return { size: received, sha256: hash.digest("hex") };
+}
+
+// Downloads the release zip, checking its size and SHA-256 against the
+// signed manifest before it is kept. downloadFile(url, path, options), when
+// given (curl.exe on Windows), writes the file itself; it is hashed after.
+export async function downloadRelease(manifest, path, { baseUrl = updateBaseUrl(), retrieve = transportRetrieve, downloadFile = null,
+  onProgress = () => {}, signal } = {}) {
+  const partial = `${path}.part`;
+  const url = `${baseUrl}${manifest.file}`;
+  let result;
+  try {
+    if (downloadFile) {
+      await downloadFile(url, partial, { maxBytes: manifest.size, signal,
+        onProgress: ({ received }) => onProgress({ phase: "downloading", received, total: manifest.size }) });
+      result = await hashFile(partial);
+    } else {
+      result = await streamToFile(url, partial, manifest, { retrieve, onProgress, signal });
+    }
+  } catch (error) {
+    rmSync(partial, { force: true });
+    throw error;
+  }
+  if (result.size !== manifest.size || result.sha256 !== manifest.sha256) {
     rmSync(partial, { force: true });
     throw new Error("The downloaded release did not match its signed checksum, so it was discarded. Try again.");
   }

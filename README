@@ -375,9 +375,14 @@ INSTALLING AND MOVING EDITH
            unencrypted). Refuses to sign with a key the app does not trust.
        Settings, Updates (desktop):
            Check for updates reads latest.json over HTTPS, verifies its
-           signature and offers the release if it is newer. Update and
+           signature and offers the release if it is newer. On Windows the
+           files are downloaded with curl.exe from System32, which uses
+           Windows' TLS and certificate store (so networks that inspect HTTPS
+           with a company certificate work); without it, Electron's network
+           stack is used. EDITH also trusts the Windows certificate store for
+           its own HTTPS (model APIs). Update and
            restart downloads the zip, checks its size and SHA-256 against the
-           signed manifest, unpacks it in ~/.edith/updates, runs npm ci there
+           signed manifest, expands it (Expand-Archive) in ~/.edith/updates, runs npm ci there
            if package-lock.json changed, then quits. scripts/apply-update.js
            backs up and replaces the files, swaps node_modules if needed,
            restores everything on any failure and starts EDITH again. The
@@ -453,9 +458,26 @@ MODEL PROVIDERS
        appear as one provider until another is added. Every provider needs a
        key; for a local server that needs none, enter any placeholder.
 
+       Each desktop chat has its own provider and model, chosen in that
+       chat's model picker and kept across restarts. Switching needs only that
+       chat to be idle; other chats keep theirs and may keep working. The
+       latest choice is also the default for new chats, the terminal and
+       scheduled runs (it is written to ~/.edith/config). /model and /tools in
+       a chat change that chat's model and its provider's tool mode.
+
        Load balancing (Settings, Model providers): spreads the chosen model
-       across every saved API provider that lists it, moving to the next on
-       rate limits, server errors and provider-specific failures.
+       across every saved API provider that lists it. Each request goes to the
+       provider expected to answer soonest: the fewest requests in flight
+       (across all chats), weighted by how quickly it usually starts
+       answering. Rate-limit headers (OpenAI, Anthropic, OpenRouter) rest a
+       provider before it returns 429, until its window resets; a failure
+       rests it briefly (a 429 about 20 s or its retry-after, a server error
+       30 s). When a provider has not started answering within about three
+       times its usual time (4 to 15 s), a second free provider is asked too
+       and the first to start wins; the other request is cancelled (the
+       provider may still bill its prompt). When every provider is resting,
+       a request waits only until the first is free. A request's later tool
+       rounds stay on the provider that answered.
 
        Usage limits: when a provider reports that its quota, credit or daily
        cap is used up (HTTP 402, or a 429 that says so; Codex and Claude Code

@@ -19,7 +19,7 @@ export function installLearningHook(ctx) {
       tuning: { ...tunables, maxTokens: Math.min(tunables.maxTokens ?? maxTokens, maxTokens) },
       timeoutMs: tunables.requestTimeoutMs, retries: tunables.requestRetries, runtimeSession: ctx.runtimeSessions,
     });
-    if (ctx.usage.record(reply?.usage, { prices: tunables.prices, model: process.env.MODEL })) ctx.publishUsage();
+    if (ctx.usage.record(reply?.usage, { prices: tunables.prices, model: ctx.currentModel() })) ctx.publishUsage();
     return reply;
   }
 

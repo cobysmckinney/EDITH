@@ -34,6 +34,9 @@ export function streamDeadline(signal, idleMs, totalMs = idleMs * OVERALL_TIMEOU
   return {
     signal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal,
     touch,
+    // Ends this attempt only (a hedged request that lost the race).
+    cancel() { controller.abort(new DOMException("Another provider answered first.", "AbortError")); },
+    get cancelled() { return controller.signal.aborted && controller.signal.reason?.name === "AbortError"; },
     dispose() { clearTimeout(idleTimer); clearTimeout(totalTimer); },
   };
 }
@@ -307,6 +310,7 @@ export function isProviderSpecificStatus(status) {
 function requestTargets(options) {
   const routes = Array.isArray(options.routes) ? options.routes : [];
   if (routes.length && options.balancer) return options.balancer.order(routes, options.affinity);
+  if (options.endpoint) return [options.endpoint];
   return [{ apiUrl: process.env.API_URL, apiKey: process.env.API_KEY, model: process.env.MODEL }];
 }
 
@@ -369,20 +373,70 @@ export function buildCompletionRequest(messages, mode, options = {}) {
   return applyTuning(request, options.tuning);
 }
 
+// Ends an opened response that is no longer needed.
+function closeResponse(handle) {
+  handle.deadline.cancel();
+  handle.stream.controller.abort();
+  if (!handle.response.bodyUsed) handle.response.body?.cancel().catch(() => {});
+  handle.deadline.dispose();
+  handle.release();
+}
+
+// The first attempt that opens a response; the others are cancelled (and
+// closed if they open later). Rejects with the first attempt's error when
+// every attempt fails.
+function firstAnswer(attempts) {
+  return new Promise((resolve, reject) => {
+    let winner = null;
+    const failures = new Array(attempts.length);
+    attempts.forEach(({ promise }, index) => promise.then((handle) => {
+      if (winner) return closeResponse(handle);
+      winner = handle;
+      for (const other of attempts) if (other.promise !== promise) other.cancel();
+      resolve(handle);
+    }, (error) => {
+      failures[index] = error;
+      if (!winner && failures.filter(Boolean).length === attempts.length) reject(failures[0]);
+    }));
+  });
+}
+
+// The next provider to ask: an untried one that is free, else any free one,
+// else the one that frees up first (waitMs until then).
+function pickTarget(targets, tried, balancer) {
+  const free = (target) => !balancer || balancer.isAvailable(target);
+  const fresh = targets.find((target) => !tried.has(target) && free(target));
+  if (fresh) return { target: fresh, waitMs: 0, fresh: true };
+  const ready = targets.find(free);
+  if (ready) return { target: ready, waitMs: 0, fresh: false };
+  const soonest = [...targets].sort((a, b) => balancer.availableIn(a) - balancer.availableIn(b))[0];
+  return { target: soonest, waitMs: Math.min(balancer.availableIn(soonest), MAX_RETRY_AFTER_MS), fresh: false };
+}
+
+// How a failure counts for the balancer's rest period.
+function failureKind(error) {
+  if (error.usageLimit || isProviderSpecificStatus(error.status)) return "provider";
+  if (error.status === 429) return "rateLimit";
+  return error.status ? "server" : "network";
+}
+
 export async function executeLlmCall(messages, onText = () => {}, signal, options = {}) {
   const onReasoning = typeof options.onReasoning === "function" ? options.onReasoning : () => {};
   const onUsage = typeof options.onUsage === "function" ? options.onUsage : () => {};
   const onRetry = typeof options.onRetry === "function" ? options.onRetry : () => {};
-  const mode = normalizeToolMode(options.mode ?? process.env.TOOL_MODE ?? "bridge");
+  const onNotice = typeof options.onNotice === "function" ? options.onNotice : () => {};
+  // options.endpoint: a chat's own provider; otherwise the configured default.
+  const endpoint = options.endpoint ?? null;
+  const mode = normalizeToolMode(options.mode ?? endpoint?.toolMode ?? process.env.TOOL_MODE ?? "bridge");
   const timeoutMs = options.timeoutMs ?? CHAT_TIMEOUT_MS;
-  const kind = runtimeKind(process.env.MODEL_RUNTIME || 'api');
+  const kind = runtimeKind(endpoint?.kind ?? (process.env.MODEL_RUNTIME || 'api'));
   const routed = Boolean(options.balancer) && Array.isArray(options.routes) && options.routes.length > 0;
   if (kind !== 'api' && !routed) {
     const deadline = streamDeadline(signal, timeoutMs);
     const touching = (sink) => (text) => { deadline.touch(); sink(text); };
     try {
       const result = await localReply(kind, messages, touching(onText), deadline.signal,
-        { ...options, mode, onReasoning: touching(onReasoning) });
+        { ...options, mode, model: endpoint?.model ?? options.model, onReasoning: touching(onReasoning) });
       const reply = finishReply({ role: 'assistant', content: result.text }, 'stop');
       if (result.usage) onUsage(result.usage);
       return { ...reply, usage: result.usage };
@@ -406,69 +460,119 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
     onReasoning(text);
   };
 
-  // Balanced requests move to the next provider on a failure, within the same
-  // retry budget; only a provider already tried this request waits a backoff.
+  // Balanced requests go to the provider expected to answer soonest and move
+  // to another on a failure, within the same retry budget.
   const targets = requestTargets(options);
+  const balancer = routed ? options.balancer : null;
   const balanced = targets.length > 1;
   const clients = new Map();
   const clientFor = (target) => {
     if (!clients.has(target)) clients.set(target, createClient(target.apiUrl, target.apiKey, timeoutMs));
     return clients.get(target);
   };
-  let targetIndex = 0;
-  for (let attempt = 0; ; attempt++) {
-    const target = targets[targetIndex % targets.length];
+
+  // Sends the request to one provider; resolves once its response starts.
+  // A failure is recorded for the balancer here, so a hedged attempt that
+  // fails counts too.
+  function open(target) {
     const deadline = streamDeadline(signal, timeoutMs);
-    const combinedSignal = deadline.signal;
-    let retryReason, retryAfterMs = null;
-    try {
-      const { data: stream, response } = await clientFor(target).chat.completions.create(
-        buildCompletionRequest(messages, mode, { ...options, model: target.model }),
-        { signal: combinedSignal, headers: { Accept: "text/event-stream, application/json" } },
-      ).withResponse();
+    const release = balancer?.begin(target) ?? (() => {});
+    const started = Date.now();
+    const promise = (async () => {
       try {
-        const contentType = response.headers.get("content-type") || "";
-        const format = detectResponseFormat(contentType);
-        // Some compatible gateways return JSON even when stream:true is sent.
-        // withResponse exposes the same response without a second model request.
-        const reply = format === "json"
-          ? readJsonReply(await response.json(), textSink, reasoningSink, onUsage)
-          : format === "sse"
-            ? await readChatStream(touchEach(stream, deadline.touch), textSink, reasoningSink, onUsage)
-            : null;
-        combinedSignal.throwIfAborted();
-        if (!reply) throw new Error(`Expected an SSE or JSON response, received ${contentType}.`);
-        if (!routed) return reply;
-        options.balancer.succeeded(target, options.affinity);
-        return { ...reply, provider: target.name };
-      } finally {
-        stream.controller.abort();
-        if (!response.bodyUsed) await response.body?.cancel();
+        const { data: stream, response } = await clientFor(target).chat.completions.create(
+          buildCompletionRequest(messages, mode, { ...options, model: target.model }),
+          { signal: deadline.signal, headers: { Accept: "text/event-stream, application/json" } },
+        ).withResponse();
+        balancer?.responded(target, Date.now() - started, response.headers);
+        return { target, stream, response, deadline, release };
+      } catch (error) {
+        deadline.dispose();
+        release();
+        if (deadline.cancelled || signal?.aborted) throw Object.assign(error, { target, cancelled: true });
+        const failure = deadline.signal.aborted ? deadline.signal.reason : error;
+        if (!emitted && isUsageLimitError(failure)) usageLimitReached(failure, target, options);
+        balancer?.failed(target, { retryAfterMs: parseRetryAfter(failure.headers?.get?.("retry-after")), headers: failure.headers, kind: failureKind(failure) });
+        throw Object.assign(failure, { target });
       }
+    })();
+    return { promise, cancel: () => deadline.cancel() };
+  }
+
+  // Asks `target`; when another provider is free and the first has not
+  // started answering within its hedge delay, asks that one too and keeps
+  // whichever starts first.
+  async function openHedged(target, tried) {
+    const first = open(target);
+    const alternate = balanced && balancer ? targets.find((other) => other !== target && !tried.has(other) && balancer.isAvailable(other)) : null;
+    if (!alternate) return first.promise;
+    let timer;
+    const slow = new Promise((resolve) => { timer = setTimeout(resolve, balancer.hedgeDelay(target), "slow"); timer.unref?.(); });
+    const early = await Promise.race([first.promise.then(() => "answered", () => "failed"), slow]);
+    clearTimeout(timer);
+    if (early !== "slow" || signal?.aborted) return first.promise;
+    tried.add(alternate);
+    onNotice(`${target.name} is slow to answer; also asking ${alternate.name}`);
+    return firstAnswer([first, open(alternate)]);
+  }
+
+  const tried = new Set();
+  let { target, waitMs } = pickTarget(targets, tried, balancer);
+  if (waitMs > 0) {
+    onRetry({ attempt: 0, maxRetries, delay: waitMs, reason: `Every provider for this model is rate limited; waiting for ${target.name}` });
+    await abortableDelay(waitMs, signal);
+  }
+  for (let attempt = 0; ; attempt++) {
+    tried.add(target);
+    let handle;
+    try {
+      handle = await openHedged(target, tried);
+      const { response, stream, deadline } = handle;
+      const contentType = response.headers.get("content-type") || "";
+      const format = detectResponseFormat(contentType);
+      // Some compatible gateways return JSON even when stream:true is sent.
+      // withResponse exposes the same response without a second model request.
+      const reply = format === "json"
+        ? readJsonReply(await response.json(), textSink, reasoningSink, onUsage)
+        : format === "sse"
+          ? await readChatStream(touchEach(stream, deadline.touch), textSink, reasoningSink, onUsage)
+          : null;
+      deadline.signal.throwIfAborted();
+      if (!reply) throw new Error(`Expected an SSE or JSON response, received ${contentType}.`);
+      if (!routed) return reply;
+      balancer.succeeded(handle.target, options.affinity);
+      return { ...reply, provider: handle.target.name };
     } catch (error) {
-      if (combinedSignal.aborted) throw combinedSignal.reason;
+      if (signal?.aborted) throw signal.reason;
+      if (handle?.deadline.signal.aborted && !handle.deadline.cancelled) throw handle.deadline.signal.reason;
+      if (error.name === "TimeoutError") throw error;
+      const failed = error.target ?? handle?.target ?? target;
       // A usage limit will not clear soon: never retried on the same provider.
-      const limited = !emitted && isUsageLimitError(error);
-      if (limited) usageLimitReached(error, target, options);
+      const limited = !emitted && error.usageLimit === true;
       const retryable = !limited && (isRetryableStatus(error.status) || isRetryableNetworkError(error));
-      const movable = balanced && (limited || isProviderSpecificStatus(error.status)) && targetIndex + 1 < targets.length;
+      const untried = targets.some((other) => !tried.has(other));
+      const movable = balanced && (limited || isProviderSpecificStatus(error.status)) && untried;
       if ((!retryable && !movable) || emitted || attempt >= maxRetries) {
         throw limited ? Object.assign(apiError(error, mode), { usageLimit: true }) : apiError(error, mode);
       }
-      retryReason = limited ? `Usage limit (HTTP ${error.status})` : error.status ? `HTTP ${error.status}` : "Connection error";
-      retryAfterMs = parseRetryAfter(error.headers?.get("retry-after"));
-      if (balanced) {
-        options.balancer.failed(target, retryAfterMs);
-        targetIndex++;
-        retryReason += ` from ${target.name}; trying ${targets[targetIndex % targets.length].name}`;
-      }
+      const next = pickTarget(targets, tried, balancer);
+      let reason = limited ? `Usage limit (HTTP ${error.status})` : error.status ? `HTTP ${error.status}` : "Connection error";
+      if (balanced) reason += ` from ${failed.name}; ${next.waitMs ? `every provider is busy, waiting for ${next.target.name}` : `trying ${next.target.name}`}`;
+      // A provider not yet tried, or another free one, is asked at once;
+      // the same provider again waits a backoff (or its retry-after).
+      const delay = next.waitMs || (next.target !== failed && balanced ? 0 : retryDelay(attempt, parseRetryAfter(error.headers?.get?.("retry-after"))));
+      onRetry({ attempt: attempt + 1, maxRetries, delay, reason });
+      await abortableDelay(delay, signal);
+      target = next.target;
+      continue;
     } finally {
-      deadline.dispose();
+      if (handle) {
+        handle.stream.controller.abort();
+        if (!handle.response.bodyUsed) await handle.response.body?.cancel();
+        handle.deadline.dispose();
+        handle.release();
+      }
     }
-    // A provider not yet tried this request is asked at once.
-    const delay = balanced && targetIndex < targets.length ? 0 : retryDelay(attempt, retryAfterMs);
-    onRetry({ attempt: attempt + 1, maxRetries, delay, reason: retryReason });
-    await abortableDelay(delay, signal);
   }
 }
 

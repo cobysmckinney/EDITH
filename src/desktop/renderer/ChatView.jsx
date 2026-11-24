@@ -81,10 +81,25 @@ function useChange(value, effect) {
   }, [value]);
 }
 
-function ChatHeader({ title, summary, busy, usage, providers, anyWorking, activityOpen, sidebarCollapsed,
+// Which providers this chat's requests use (balancing, a provider off after
+// a usage limit), refreshed when its model or the provider list changes.
+function useRouting(chatId, selection, providers) {
+  const [routing, setRouting] = useState(null);
+  const key = selection ? `${selection.providerId}|${selection.model}` : '';
+  useEffect(() => {
+    if (!chatId) return undefined;
+    let live = true;
+    window.edith.chats.routing(chatId).then(value => { if (live) setRouting(value); }, () => { if (live) setRouting(null); });
+    return () => { live = false; };
+  }, [chatId, key, providers]);
+  return routing;
+}
+
+function ChatHeader({ title, summary, busy, usage, providers, activityOpen, sidebarCollapsed,
   onShowSidebar, onUseModel, onManageModels, onSave, onSettle, onToggleActivity, onStop, onCloseAdmin, onError }) {
   const status = chatStatusView(summary);
   const settled = summary?.settled === true;
+  const routing = useRouting(summary?.id, summary?.selection, providers);
   return <header className="chat-header">
     {sidebarCollapsed && <button type="button" className="icon-button" onClick={onShowSidebar} aria-label="Show sidebar" title="Show sidebar"><Icon name="panel" size={17} /></button>}
     <div className="chat-heading">
@@ -97,7 +112,8 @@ function ChatHeader({ title, summary, busy, usage, providers, anyWorking, activi
       </span>}
     </div>
     <div className="chat-tools">
-      <ModelPicker view={providers} busy={anyWorking} onUse={onUseModel} onError={onError} onManage={onManageModels} />
+      <ModelPicker view={providers} selection={summary?.selection} routing={routing} busy={busy}
+        onUse={(providerId, model) => onUseModel(providerId, model, summary?.id)} onError={onError} onManage={onManageModels} />
       {usage && <button type="button" className="text-button usage-button" onClick={onToggleActivity} title="Tokens used in this conversation">{usage}</button>}
       {(settled || canSettle(summary)) && <button id="settle-chat" type="button" className="outline-button small-button settle-button"
         onClick={() => onSettle(!settled)} title={settled ? 'Move this chat back to Chats' : 'Mark the work complete and move on to a new chat'}>
@@ -160,7 +176,7 @@ export function ChatView({ chat, summary, providers, anyWorking, overview, setup
   const phaseText = chat.phase === 'Ready' ? '' : chat.phase;
 
   return <section className="chat" aria-labelledby="chat-title">
-    <ChatHeader title={title} summary={summary} busy={busy} usage={chat.sessionUsage} providers={providers} anyWorking={anyWorking}
+    <ChatHeader title={title} summary={summary} busy={busy} usage={chat.sessionUsage} providers={providers}
       activityOpen={activityOpen} sidebarCollapsed={sidebarCollapsed} onShowSidebar={actions.showSidebar} onUseModel={actions.useModel}
       onManageModels={() => actions.navigate('settings')} onSave={() => actions.save(chat.id)} onSettle={value => actions.settle(chat.id, value)} onToggleActivity={actions.toggleActivity}
       onStop={() => actions.stop(chat.id)} onCloseAdmin={() => actions.closeAdmin(chat.id)} onError={actions.report} />
