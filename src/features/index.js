@@ -11,7 +11,10 @@
 //   disposeState(state):       cleanup when that agent quits, optional (may be async)
 //
 // Feature modules must not import tool-definitions.js or tools.js (cycle).
-const FEATURES = [];
+import health from "./health.js";
+import eventLog from "./event-log.js";
+
+const FEATURES = [health, eventLog];
 
 export function featureList() { return FEATURES; }
 

@@ -218,7 +218,18 @@ function markStarted(job, now) {
 
 function markFinished(job, result) {
   updateJobs((jobs) => jobs.map((entry) => entry.id === job.id
-    ? { ...withoutChild(entry), last_status: result.outcome, runs: (entry.runs ?? 0) + 1, last_session: result.sessionId ?? null } : entry));
+    ? { ...withoutChild(entry), last_status: result.outcome, runs: (entry.runs ?? 0) + 1, last_session: result.sessionId ?? null,
+      ...(entry.kind === "health" ? { last_health: healthSummary(result.health) } : {}) } : entry));
+}
+
+// The bounded, display-only part of a health job's result kept on the job.
+function healthSummary(health) {
+  if (!health || typeof health !== "object") return null;
+  const summary = {};
+  for (const status of ["ok", "warn", "fail", "error", "skipped"]) summary[status] = Number.isSafeInteger(health.summary?.[status]) ? health.summary[status] : 0;
+  return { at: typeof health.at === "string" ? health.at : null, summary, changes: Number.isSafeInteger(health.changes) ? health.changes : 0,
+    change_lines: Array.isArray(health.change_lines) ? health.change_lines.filter((line) => typeof line === "string").slice(0, 5).map((line) => line.slice(0, 200)) : [],
+    report_path: typeof health.report_path === "string" ? health.report_path : null };
 }
 
 // Used when the scheduler itself failed around a job it had claimed.
@@ -373,9 +384,39 @@ async function saveRunSession(agent, job) {
   return saveSession({ ...agent.sessionSnapshot(), title }, { scheduledJob: job.id }).id;
 }
 
+// A health job runs its checks directly: no agent, no model request.
+export async function runHealthJobHere(job, { notify, runScheduledHealth } = {}) {
+  const started = new Date().toISOString();
+  const errors = [];
+  let outcome = "Failed";
+  let reply = "";
+  let health = null;
+  let message = null;
+  try {
+    const run = runScheduledHealth ?? (await import("./health.js")).runScheduledHealth;
+    const { writeOutputFile } = await import("./output-files.js");
+    const result = await run(job, { writeOutput: writeOutputFile });
+    ({ outcome, health } = result);
+    reply = result.markdown;
+    message = result.notify;
+  } catch (error) {
+    errors.push(error.message);
+    message = `Health check could not run: ${error.message}`.slice(0, 480);
+  }
+  const runRecord = writeRunRecord(job, { started, finished: new Date().toISOString(), outcome, reply, errors, sessionId: null,
+    evidence: "health check job (no model; results from read-only checks)" });
+  recordDiagnostic("health_job_finished", { job: job.id, ok: outcome === "Finished", phase: "run-job" });
+  if (notify && message) {
+    try { await notify({ title: `EDITH · ${job.name}`.slice(0, 200), message }); } catch {}
+  }
+  const counts = health ? Object.entries(health.summary).filter(([, count]) => count).map(([status, count]) => `${count} ${status}`).join(", ") : "";
+  return { outcome, sessionId: null, runRecord, reply: (health ? [counts, ...health.change_lines].join("\n") : reply).slice(0, 2_000), error: errors[0], health };
+}
+
 export async function runJobHere(jobId, { createAgent, notify } = {}) {
   const job = findJob(jobId);
   if (!job) return { outcome: "Missing", error: `No scheduled task with id ${jobId}.` };
+  if (job.kind === "health") return runHealthJobHere(job, { notify });
   const { createHeadlessUI } = await import("./headless-ui.js");
   const started = new Date().toISOString();
   const ui = createHeadlessUI();
@@ -428,8 +469,12 @@ export async function runJobHere(jobId, { createAgent, notify } = {}) {
 export async function runJobCli(jobId) {
   const disarm = process.env.EDITH_SCHEDULED_CHILD === '1' ? installScheduledJobFence() : null;
   try {
-    const [{ createAgent }, { notifyExecute }] = await Promise.all([import("./agent.js"), import("./notify.js")]);
-    const result = await runJobHere(jobId, { createAgent, notify: (args) => notifyExecute(args) });
+    const { notifyExecute } = await import("./notify.js");
+    const notify = (args) => notifyExecute(args);
+    // Health jobs never load the agent (and so never reach a model).
+    const job = findJob(jobId);
+    const result = job?.kind === "health" ? await runHealthJobHere(job, { notify })
+      : await runJobHere(jobId, { createAgent: (await import("./agent.js")).createAgent, notify });
     await new Promise((resolve) => process.stdout.write(`\n${RESULT_MARKER}${JSON.stringify(result)}\n`, () => resolve()));
     return result;
   } finally {

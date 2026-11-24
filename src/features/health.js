@@ -1,0 +1,124 @@
+// Feature module: recurring health checks with baselines (core in ../health.js).
+import {
+  runHealthChecks, readBaseline, saveBaseline, diffResults, defineCustomCheck, healthCatalog, normalizeHealthJobOptions,
+  DEFAULT_THRESHOLDS, NOTIFY_POLICIES, BASELINE_PATH,
+} from "../health.js";
+import { addJob } from "../schedule.js";
+
+const CHECKS_PARAM = { type: "array", items: { type: "string" }, maxItems: 50, description: "Check names from health_check_list. Default: all built-in and custom checks." };
+const THRESHOLDS_PARAM = {
+  type: "object", additionalProperties: false,
+  description: "Optional threshold overrides; anything omitted uses the defaults listed by health_check_list.",
+  properties: Object.fromEntries(Object.keys(DEFAULT_THRESHOLDS).map((key) => [key, { type: "number", minimum: 0 }])),
+};
+
+function definition(name, description, properties = {}, required = []) {
+  return { type: "function", function: { name, description, parameters: { type: "object", properties, required, additionalProperties: false } } };
+}
+
+const definitions = [
+  definition("health_check_run",
+    "Run read-only health checks on this Windows machine and return status (ok/warn/fail/error/skipped), metrics and a message per check: disk space, memory/page file, CPU, uptime and pending reboot, last Windows Update, stopped automatic services, expiring certificates, critical/error events, time sync, local Administrators members, firewall, Defender, BitLocker, AD replication (domain controllers only), physical disk health, plus custom checks. Checks that need administrator rights are skipped with needs_admin. By default also reports changes against the saved baseline.",
+    { checks: CHECKS_PARAM, compare_baseline: { type: "boolean", description: "Compare with the baseline saved by health_baseline (default true)." }, thresholds: THRESHOLDS_PARAM }),
+  definition("health_baseline",
+    "Run health checks and save the results as the known-good baseline (~/.edith/health/baseline.json). Later runs report drift against it: new failures, recoveries, admin group membership changes, newly stopped services, certificates newly in the expiry window. With checks, only those entries are updated.",
+    { checks: CHECKS_PARAM, thresholds: THRESHOLDS_PARAM }),
+  definition("health_check_define",
+    "Define or replace a custom read-only health check: a PowerShell command plus an expectation. Commands the safety classifier flags, or that use state-changing cmdlets, .NET write methods or file redirection, are refused. Optionally schedule it right away.",
+    {
+      name: { type: "string", description: "Lowercase name, e.g. sql-service or backup-age." },
+      command: { type: "string", maxLength: 4000, description: "Read-only PowerShell, e.g. (Get-Service MSSQLSERVER).Status, or ... | ConvertTo-Json for json_path checks." },
+      expect: {
+        type: "object", additionalProperties: false, description: "All given conditions must hold; default exit_code 0.",
+        properties: {
+          exit_code: { type: "integer", description: "Expected exit code ($LASTEXITCODE; 1 if the command threw)." },
+          match: { type: "string", description: "Case-insensitive regular expression the output must match." },
+          json_path: { type: "string", description: "Path into JSON output, e.g. Status or items[0].Count." },
+          op: { type: "string", enum: ["eq", "ne", "gt", "gte", "lt", "lte", "contains", "exists", "not_exists"] },
+          value: { type: "string", description: "Comparison value (numbers compare numerically)." },
+          severity: { type: "string", enum: ["warn", "fail"], description: "Status when the expectation fails (default fail)." },
+        },
+      },
+      description: { type: "string", maxLength: 200 },
+      schedule: { type: "string", description: "Optional: also schedule this check (same formats as schedule_task), notifying on changes." },
+    }, ["name", "command"]),
+  definition("health_check_list", "List available health checks (built-in and custom), the default thresholds, and whether a baseline exists."),
+  definition("health_schedule",
+    "Schedule recurring health checks. They run directly in EDITH's scheduler with no model and no API cost, save a report and history, and show a notification per the notify policy: changes (default; only when something changed since the previous run), failures (any check failed) or always. Confirm the schedule with the user first.",
+    {
+      schedule: { type: "string", description: "Local time. Cron \"minute hour day month weekday\" (\"0 7 * * *\" = daily 7:00), \"every 4h\", or \"at 2026-09-26 09:00\"." },
+      checks: CHECKS_PARAM,
+      notify: { type: "string", enum: NOTIFY_POLICIES, description: "When to show a notification (default changes)." },
+      name: { type: "string", description: "Name shown in the schedule and notifications (default \"Health check\")." },
+      thresholds: THRESHOLDS_PARAM,
+    }, ["schedule"]),
+];
+
+function describeOptions({ checks, notify }) {
+  return `Health checks (${checks ? checks.join(", ") : "all checks"}); notify on ${notify}. Runs directly without a model.`;
+}
+
+function scheduleHealth({ name, schedule, checks, notify, thresholds }) {
+  const health = normalizeHealthJobOptions({ checks, notify, thresholds });
+  const job = addJob({ name: typeof name === "string" && name.trim() ? name : "Health check", schedule, prompt: describeOptions(health), kind: "health", health });
+  return { id: job.id, name: job.name, schedule: job.schedule, next_run_at: job.next_run_at, checks: health.checks ?? "all", notify: health.notify };
+}
+
+async function healthCheckRun(args = {}, { signal } = {}) {
+  let run;
+  try { run = await runHealthChecks({ checks: args.checks, thresholds: args.thresholds, signal }); }
+  catch (error) { return { error: error.message }; }
+  const result = { ...run };
+  if (args.compare_baseline !== false) {
+    let baseline = null;
+    try { baseline = readBaseline(); } catch (error) { result.baseline = { error: error.message }; }
+    if (baseline) result.baseline = { created_at: baseline.created_at, changes: diffResults(baseline.checks, run.results).map(({ check, type, message, added, removed }) => ({ check, type, message, added, removed })) };
+    else if (!result.baseline) result.baseline = { note: "No baseline saved yet; health_baseline records one for drift detection." };
+  }
+  return result;
+}
+
+async function healthBaseline(args = {}, { signal } = {}) {
+  try {
+    const run = await runHealthChecks({ checks: args.checks, thresholds: args.thresholds, signal });
+    const usable = run.results.filter((result) => result.status !== "error");
+    if (!usable.length) return { error: "No check produced a usable result; the baseline was not changed.", results: run.results };
+    const baseline = saveBaseline({ ...run, results: usable });
+    return { action: "baseline_saved", path: BASELINE_PATH, created_at: baseline.created_at, summary: run.summary, checks: usable.map((result) => `${result.name}: ${result.status}`),
+      ...(usable.length < run.results.length ? { not_saved: run.results.filter((result) => result.status === "error").map((result) => `${result.name}: ${result.message}`) } : {}) };
+  } catch (error) { return { error: error.message }; }
+}
+
+function healthCheckDefine(args = {}) {
+  try {
+    const { check, replaced } = defineCustomCheck({ name: args.name, command: args.command, expect: args.expect, description: args.description });
+    const result = { action: replaced ? "check_replaced" : "check_defined", name: check.name, expect: check.expect };
+    if (args.schedule !== undefined) result.scheduled = scheduleHealth({ name: `Health: ${check.name}`, schedule: args.schedule, checks: [check.name], notify: "changes" });
+    return result;
+  } catch (error) { return { error: error.message }; }
+}
+
+function healthCheckList() {
+  let baseline = null;
+  try { baseline = readBaseline(); } catch {}
+  return { checks: healthCatalog(), thresholds: DEFAULT_THRESHOLDS, baseline: baseline ? { created_at: baseline.created_at, checks: Object.keys(baseline.checks) } : null };
+}
+
+function healthSchedule(args = {}) {
+  try { return { action: "health_scheduled", ...scheduleHealth(args), note: "Runs while EDITH is open or `npm start scheduler` is running; no model is used." }; }
+  catch (error) { return { error: error.message }; }
+}
+
+export default {
+  name: "health",
+  definitions,
+  readOnly: ["health_check_run", "health_check_list"],
+  handlers: {
+    health_check_run: healthCheckRun,
+    health_baseline: healthBaseline,
+    health_check_define: healthCheckDefine,
+    health_check_list: healthCheckList,
+    health_schedule: healthSchedule,
+  },
+  guidance: "System health: use health_check_run for questions about this machine's health (disk, memory, updates, reboot, services, certificates, events, time, firewall, Defender, BitLocker, disks); offer health_baseline to record a known-good state and health_schedule for ongoing monitoring (runs without a model).",
+};

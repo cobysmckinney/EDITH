@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { Markdown } from './Markdown.jsx';
 import { PageHeader, Field, Toggle, Empty, ConfirmButton, useLoader, whenLabel } from './ui.jsx';
-import { schedulerNotice, scheduleLoadError, jobErrorText } from './schedule-view.js';
+import { schedulerNotice, scheduleLoadError, jobErrorText, isHealthJob, healthSummaryText, healthTone, healthChangeLines, healthOptionsText } from './schedule-view.js';
 
 const api = window.edith;
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -112,20 +112,26 @@ function statusTag(job) {
   return null;
 }
 
+const HEALTH_TAG = { ok: 'tag tag-sage', warn: 'tag tag-brass', fail: 'tag tag-rose' };
+
 function TaskRow({ job, onAction, onOpenSession }) {
   const [open, setOpen] = useState(false);
   const failure = jobErrorText(job);
+  const health = isHealthJob(job);
+  const healthSummary = healthSummaryText(job);
+  const changes = healthChangeLines(job);
   return <div className="row">
     <button type="button" className="row-head" aria-expanded={open} onClick={() => setOpen(value => !value)}>
       <div className="row-main">
-        <div className="row-title"><span>{job.name}</span>{statusTag(job)}{job.allowComputer && <span className="tag tag-brass">Computer</span>}</div>
-        <div className="row-sub">{describeSchedule(job.schedule)}</div>
+        <div className="row-title"><span>{job.name}</span>{statusTag(job)}{health && <span className={HEALTH_TAG[healthTone(job)] ?? 'tag'}>Health check</span>}{job.allowComputer && <span className="tag tag-brass">Computer</span>}</div>
+        <div className="row-sub">{describeSchedule(job.schedule)}{healthSummary && ` · Last: ${healthSummary}`}</div>
         {failure && <div className="row-error">{failure}</div>}
       </div>
       <div className="row-meta">{job.enabled && job.nextRunAt ? `Next ${whenLabel(job.nextRunAt)}` : job.lastRunAt ? `Last ${whenLabel(job.lastRunAt)}` : ''}</div>
     </button>
     {open && <div className="row-body">
-      <p className="row-text">{job.prompt}</p>
+      <p className="row-text">{health ? healthOptionsText(job) : job.prompt}</p>
+      {changes.length > 0 && <ul className="row-text">{changes.map((line, index) => <li key={index}>{line}</li>)}</ul>}
       <dl className="row-facts">
         <dt>Last run</dt><dd>{job.lastRunAt ? `${whenLabel(job.lastRunAt)}, ${job.lastStatus}` : 'Not run yet'}</dd>
         <dt>Runs</dt><dd>{job.runs}</dd>

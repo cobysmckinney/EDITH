@@ -175,15 +175,19 @@ export function updateJobs(change, path = SCHEDULE_PATH) {
   return jobs;
 }
 
-export function createJob({ name, schedule, prompt, allowComputer = false, workspace = process.cwd() }, now = Date.now()) {
+// kind "health" jobs run health checks directly, with no model; `health`
+// holds their options (validated by health.js) and `prompt` describes them.
+export function createJob({ name, schedule, prompt, allowComputer = false, workspace = process.cwd(), kind, health }, now = Date.now()) {
   const title = typeof name === "string" ? name.replace(/\s+/g, " ").trim().slice(0, 80) : "";
   if (!title) throw new Error("name is required.");
   if (typeof prompt !== "string" || !prompt.trim() || prompt.length > MAX_PROMPT_CHARS) throw new Error(`prompt must be 1-${MAX_PROMPT_CHARS} characters.`);
+  if (kind !== undefined && kind !== "health") throw new Error(`Unknown job kind ${kind}.`);
+  if (kind === "health" && (!health || typeof health !== "object" || Array.isArray(health))) throw new Error("Health jobs need health options.");
   const parsed = parseSchedule(schedule);
   const next = nextRunAfter(parsed, now);
   if (!next) throw new Error("That schedule never runs in the future.");
   return {
-    id: randomUUID().slice(0, 8), name: title, schedule: parsed.spec, prompt: prompt.trim(), workspace,
+    id: randomUUID().slice(0, 8), name: title, ...(kind === "health" ? { kind, health } : {}), schedule: parsed.spec, prompt: prompt.trim(), workspace,
     allow_computer: allowComputer === true, enabled: true, created_at: new Date(now).toISOString(),
     next_run_at: new Date(next).toISOString(), last_run_at: null, last_status: null, runs: 0,
   };
@@ -238,8 +242,9 @@ export function scheduleTaskTool(args = {}) {
 export function listScheduledTasksTool() {
   let stored;
   try { stored = readJobs(); } catch (error) { return { error: error.message }; }
-  const jobs = stored.map(({ id, name, schedule, prompt, enabled, next_run_at, last_run_at, last_status, workspace, allow_computer }) =>
-    ({ id, name, schedule, prompt: prompt.slice(0, 300), enabled, next_run_at, last_run_at, last_status, workspace, allow_computer }));
+  const jobs = stored.map(({ id, name, schedule, prompt, enabled, next_run_at, last_run_at, last_status, workspace, allow_computer, kind, last_health }) =>
+    ({ id, name, ...(kind ? { kind } : {}), schedule, prompt: String(prompt ?? "").slice(0, 300), enabled, next_run_at, last_run_at, last_status, workspace, allow_computer,
+      ...(last_health ? { last_health: { summary: last_health.summary, changes: last_health.changes } } : {}) }));
   return { count: jobs.length, jobs };
 }
 
