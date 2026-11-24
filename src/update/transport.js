@@ -23,8 +23,19 @@ function idleDeadline(signal, idleMs) {
   return { signal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal, touch, dispose: () => clearTimeout(timer) };
 }
 
-// Follows redirects by hand so HTTPS is never downgraded to HTTP.
-async function fetchFollowing(url, signal, fetchImpl) {
+// Follows redirects by hand so HTTPS is never downgraded to HTTP. A fetch
+// that cannot hand back a redirect (Electron's net.fetch) follows them
+// itself, and the final address is checked instead.
+async function fetchFollowing(url, signal, fetchImpl, followsRedirects = false) {
+  if (followsRedirects) {
+    const response = await fetchImpl(String(url), { redirect: "follow", signal, headers: { "Cache-Control": "no-cache" } });
+    const final = response.url ? new URL(response.url) : new URL(url);
+    if (new URL(url).protocol === "https:" && final.protocol !== "https:") {
+      await response.body?.cancel();
+      throw new Error("The update server redirected from HTTPS to an insecure address; refused.");
+    }
+    return response;
+  }
   let current = new URL(url);
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     const response = await fetchImpl(current, { redirect: "manual", signal, headers: { "Cache-Control": "no-cache" } });
@@ -43,22 +54,28 @@ const UNREACHABLE = /ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONNRESET|EHOST
 // any response; asking again opens a fresh connection.
 const STALE_CONNECTION = /ECONNRESET|EPIPE|UND_ERR_SOCKET|other side closed/;
 
-async function fetchOnce(url, signal, fetchImpl) {
-  try { return await fetchFollowing(url, signal, fetchImpl); }
+async function fetchOnce(url, signal, fetchImpl, followsRedirects) {
+  try { return await fetchFollowing(url, signal, fetchImpl, followsRedirects); }
   catch (error) {
     if (signal.aborted || !STALE_CONNECTION.test(`${error.cause?.code ?? ""} ${error.cause?.message ?? ""}`)) throw error;
-    return fetchFollowing(url, signal, fetchImpl);
+    return fetchFollowing(url, signal, fetchImpl, followsRedirects);
   }
 }
 
-async function httpRetrieve(url, onChunk, { maxBytes = Infinity, timeoutMs = DOWNLOAD_IDLE_MS, signal, fetchImpl = fetch } = {}) {
+// fetchImpl: the desktop app passes Electron's net.fetch (with
+// followsRedirects), which uses Windows' certificates and proxy settings.
+async function httpRetrieve(url, onChunk, { maxBytes = Infinity, timeoutMs = DOWNLOAD_IDLE_MS, signal, fetchImpl = fetch, followsRedirects = false } = {}) {
   const deadline = idleDeadline(signal, timeoutMs);
   try {
     let response;
-    try { response = await fetchOnce(url, deadline.signal, fetchImpl); }
+    try { response = await fetchOnce(url, deadline.signal, fetchImpl, followsRedirects); }
     catch (error) {
       if (deadline.signal.aborted) throw deadline.signal.reason;
       const cause = `${error.cause?.code ?? ""} ${error.cause?.message ?? error.message}`;
+      if (/CERT|certificate|self[- ]signed|issuer/i.test(cause)) {
+        throw new Error(`The update server's certificate is not trusted on this computer (${cause.trim()}). This usually means the network inspects HTTPS ` +
+          "with a company certificate. EDITH trusts the Windows certificate store, so ask IT to install the company root certificate there.", { cause: error });
+      }
       if (UNREACHABLE.test(cause)) throw new Error(`Could not reach the update server ${new URL(url).host}: ${cause.trim()}. Try again later.`, { cause: error });
       throw error;
     }

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, dialog, Menu, shell, powerMonitor, powerSaveBlocker } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, Menu, shell, powerMonitor, powerSaveBlocker, net } from 'electron';
 import { fileURLToPath } from 'node:url';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -20,6 +20,11 @@ import { setCuaExcludedPids, resetCuaSession, shutdownCua } from '../computer/cu
 import { providersView, saveProvider, deleteProvider, activateProvider, findProvider, readProviders, setProviderCatalog, setBalancing, enableProvider } from '../providers.js';
 import { createChatManager, createChatListStore } from './chats.js';
 import { createUpdateController } from './updates.js';
+import { trustSystemCertificates } from '../system-ca.js';
+
+// Company root certificates from the Windows store, for HTTPS on work networks
+// (model APIs and updates), as a browser would trust them.
+trustSystemCertificates();
 import { installPowerAwareness } from '../desktop-power.js';
 import { disposeScriptCheck } from '../script-check.js';
 
@@ -352,7 +357,9 @@ function installSettingsHandlers() {
 // Installing waits for every chat to be idle, then quits; the updater starts
 // EDITH again.
 function installUpdateHandlers() {
-  const updates = createUpdateController({ quit: quitGracefully, assertIdle: () => chats.assertNoneWorking() });
+  // Chromium's network stack: Windows certificates and proxy, like a browser.
+  const updates = createUpdateController({ quit: quitGracefully, assertIdle: () => chats.assertNoneWorking(),
+    transport: { fetchImpl: (url, init) => net.fetch(String(url), init), followsRedirects: true } });
   handle('update-status', () => updates.view());
   handle('update-check', () => updates.checkNow());
   handle('update-install', () => updates.install());

@@ -2,6 +2,10 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { recordDiagnostic } from "./diagnostics.js";
 import { installCrashReporting, reportIncident } from "./incidents.js";
+import { trustSystemCertificates } from "./system-ca.js";
+
+// Company root certificates from the Windows store, for HTTPS on work networks.
+trustSystemCertificates();
 
 // How long the terminal waits for a clean shutdown (Cua, runtimes) before
 // exiting anyway, so a stuck backend cannot hang the terminal.
