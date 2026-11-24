@@ -1,0 +1,135 @@
+// Updates from the release server (HTTPS, or FTP): check (signed manifest), stage (download,
+// verify, unpack, install changed dependencies) and hand over to
+// scripts/apply-update.js, which replaces the files once EDITH has quit.
+// Nothing in the install folder changes until the staged release is complete.
+import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { CONFIG_DIR, PACKAGE_ROOT } from "../constants.js";
+import { downloadBuffer, retrieve as transportRetrieve } from "./transport.js";
+import { verifyRelease, MAX_SIGNATURE_CHARS } from "./signing.js";
+import { currentRelease, isNewer, parseManifest, sameCommit, MAX_MANIFEST_BYTES } from "./release.js";
+
+// HTTPS (Caddy) serves the same tree as the FTP server; ftp:// addresses
+// still work through EDITH_UPDATE_URL.
+export const DEFAULT_UPDATE_URL = "https://ftp.ascii.computer/pub/edith/";
+export const UPDATES_DIR = join(CONFIG_DIR, "updates");
+export const LAST_UPDATE_PATH = join(UPDATES_DIR, "last-update.json");
+
+export function updateBaseUrl(env = process.env) {
+  const url = env.EDITH_UPDATE_URL?.trim() || DEFAULT_UPDATE_URL;
+  return url.endsWith("/") ? url : `${url}/`;
+}
+
+// Why this copy cannot install updates itself, or null.
+export function installBlocker(current, env = process.env) {
+  if (current.checkout) return "This copy is a git checkout. Update it with git pull instead.";
+  if (!env.EDITH_NODE) return "Start EDITH from its shortcut (node src/main.js desktop) to install updates.";
+  return null;
+}
+
+// { current, latest, available, blocker }. Throws if the manifest is not
+// signed by a trusted release key.
+export async function checkForUpdate({ root = PACKAGE_ROOT, baseUrl = updateBaseUrl(), download = downloadBuffer, publicKeys, env = process.env, signal } = {}) {
+  const current = currentRelease(root);
+  const bytes = await download(`${baseUrl}latest.json`, { maxBytes: MAX_MANIFEST_BYTES, signal }).catch((error) => {
+    if (error.notFound) throw new Error(`No EDITH release has been published at ${baseUrl} yet.`);
+    throw error;
+  });
+  const signature = await download(`${baseUrl}latest.json.sig`, { maxBytes: MAX_SIGNATURE_CHARS, signal });
+  if (!verifyRelease(bytes, signature.toString("utf8"), publicKeys)) {
+    throw new Error("The release on the update server is not signed by the EDITH release key, so it was not used. Ask whoever publishes EDITH to republish it.");
+  }
+  const latest = parseManifest(bytes);
+  return { current, latest, available: isNewer(latest, current), blocker: installBlocker(current, env) };
+}
+
+// Downloads the release zip, checking its size and SHA-256 against the
+// signed manifest before it is kept.
+export async function downloadRelease(manifest, path, { baseUrl = updateBaseUrl(), retrieve = transportRetrieve, onProgress = () => {}, signal } = {}) {
+  const partial = `${path}.part`;
+  const hash = createHash("sha256");
+  const output = openSync(partial, "w", 0o600);
+  let received = 0;
+  try {
+    await retrieve(`${baseUrl}${manifest.file}`, (chunk) => {
+      hash.update(chunk);
+      for (let offset = 0; offset < chunk.length;) offset += writeSync(output, chunk, offset);
+      received += chunk.length;
+      onProgress({ phase: "downloading", received, total: manifest.size });
+    }, { maxBytes: manifest.size, signal });
+  } finally { closeSync(output); }
+  if (received !== manifest.size || hash.digest("hex") !== manifest.sha256) {
+    rmSync(partial, { force: true });
+    throw new Error("The downloaded release did not match its signed checksum, so it was discarded. Try again.");
+  }
+  renameSync(partial, path);
+}
+
+export function extractZip(archive, destination, run = spawnSync) {
+  const result = process.platform === "win32"
+    ? run("powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+      "$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath $env:EDITH_ZIP -DestinationPath $env:EDITH_DEST -Force"],
+    { encoding: "utf8", windowsHide: true, timeout: 600_000, env: { ...process.env, EDITH_ZIP: archive, EDITH_DEST: destination } })
+    : run("unzip", ["-q", "-o", archive, "-d", destination], { encoding: "utf8", timeout: 600_000 });
+  if (result.error || result.status !== 0) throw new Error(`Could not unpack the release: ${(result.error?.message || result.stderr || `exit ${result.status}`).trim()}`);
+}
+
+const fileHash = (path) => (existsSync(path) ? createHash("sha256").update(readFileSync(path)).digest("hex") : null);
+
+// npm ci in the staged copy, so the running app's dependencies are untouched
+// until the swap. Needs registry access, like the first install.
+export function installDependencies(directory, node, run = spawnSync) {
+  const npm = join(dirname(node), "node_modules", "npm", "bin", "npm-cli.js");
+  if (!existsSync(npm)) throw new Error("The release changes dependencies, but npm was not found next to Node.js.");
+  const result = run(node, [npm, "ci", "--omit=dev", "--no-audit", "--no-fund"], { cwd: directory, encoding: "utf8", windowsHide: true, timeout: 900_000 });
+  if (result.error || result.status !== 0) {
+    throw new Error(`The release changes dependencies and npm ci failed, so nothing was installed: ${(result.error?.message || result.stderr || "").trim().split("\n").slice(-3).join(" ")}`);
+  }
+}
+
+// Returns { source, replaceModules } for apply-update.js.
+export async function stageRelease(manifest, { root = PACKAGE_ROOT, updatesDir = UPDATES_DIR, env = process.env, extract = extractZip,
+  install = installDependencies, onProgress = () => {}, ...options } = {}) {
+  const directory = join(updatesDir, manifest.commit);
+  rmSync(directory, { recursive: true, force: true });
+  mkdirSync(directory, { recursive: true });
+  const archive = join(directory, manifest.file);
+  await downloadRelease(manifest, archive, { ...options, onProgress });
+  onProgress({ phase: "unpacking" });
+  extract(archive, join(directory, "contents"));
+  rmSync(archive, { force: true });
+  const source = join(directory, "contents", "EDITH");
+  const stamped = (() => { try { return JSON.parse(readFileSync(join(source, "release.json"), "utf8")); } catch { return null; } })();
+  if (!existsSync(join(source, "src", "main.js")) || !sameCommit(stamped?.commit, manifest.commit)) {
+    throw new Error("The downloaded release does not contain the expected EDITH files.");
+  }
+  const replaceModules = fileHash(join(source, "package-lock.json")) !== fileHash(join(root, "package-lock.json"));
+  if (replaceModules) {
+    onProgress({ phase: "installing dependencies" });
+    install(source, env.EDITH_NODE);
+  }
+  return { source, replaceModules };
+}
+
+// Writes the plan, copies the updater out of the install folder and starts
+// it detached. The caller then quits EDITH; the updater waits for pids.
+export function launchApply({ source, replaceModules, current, latest }, { root = PACKAGE_ROOT, updatesDir = UPDATES_DIR, env = process.env,
+  pids = [process.pid, process.ppid], start = spawn } = {}) {
+  const script = join(updatesDir, "apply-update.mjs");
+  copyFileSync(join(root, "scripts", "apply-update.js"), script);
+  const plan = {
+    source, target: root, pids, node: env.EDITH_NODE, replaceModules,
+    backupDir: join(updatesDir, "backup"), resultPath: join(updatesDir, "last-update.json"),
+    from: current.commit, to: latest.commit,
+  };
+  const planPath = join(updatesDir, "apply-plan.json");
+  writeFileSync(planPath, JSON.stringify(plan, null, 2));
+  start(env.EDITH_NODE, [script, planPath], { detached: true, stdio: "ignore", windowsHide: true }).unref?.();
+  return plan;
+}
+
+export function lastUpdateResult(path = LAST_UPDATE_PATH) {
+  try { return JSON.parse(readFileSync(path, "utf8")); } catch { return null; }
+}

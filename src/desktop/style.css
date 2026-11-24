@@ -570,6 +570,12 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .rule-form { display: grid; grid-template-columns: 1fr 1fr 110px; gap: 10px; margin-top: 14px; }
 .rule-form .wide { grid-column: 1 / -1; }
 .folder-list { display: flex; flex-wrap: wrap; gap: 8px; }
+.update-row { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+.update-available { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 18px; margin-top: 14px; padding: 14px 16px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--panel); }
+.update-available > div { flex: 1 1 260px; }
+.update-available p { margin-top: 4px; color: var(--muted); font-size: 13px; }
+.update-available small { display: block; margin-top: 6px; color: var(--faint); font-size: 12px; }
+.update-progress { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
 .provider-list { border-top: 1px solid var(--line); }
 .provider-row { display: flex; align-items: center; gap: 14px; padding: 12px 2px; border-bottom: 1px solid var(--line); }
 .provider-row .row-title { flex-wrap: wrap; }

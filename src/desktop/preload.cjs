@@ -127,6 +127,12 @@ contextBridge.exposeInMainWorld('edith', Object.freeze({
   // A link from a reply: opened in the system browser (http, https, mailto).
   openExternal: url => (typeof url === 'string' && url.length <= 2048 ? invoke('open-external', url) : Promise.reject(new Error('Invalid link.'))),
   overview: () => invoke('overview'),
+  // Settings, Updates: status, check the release server, install and restart.
+  updates: Object.freeze({
+    status: () => invoke('update-status'),
+    check: () => invoke('update-check'),
+    install: () => invoke('update-install'),
+  }),
   usageReport: period => (['24h', '7d', '30d', '90d'].includes(period) ? invoke('usage-report', period) : Promise.reject(new Error('Invalid period.'))),
   memories: () => invoke('memories'),
   saveMemory: fields => invoke('memory-save', fields),

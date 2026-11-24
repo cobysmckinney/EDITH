@@ -310,6 +310,9 @@ export async function launchDesktop(entrypoint = fileURLToPath(new URL('./main.j
   const executable = resolveElectronExecutable();
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
+  // The updater (src/update) runs with this Node.js; inside Electron,
+  // process.execPath is the Electron runtime.
+  env.EDITH_NODE = process.execPath;
   const failed = error => {
     const described = describeLaunchFailure(executable, error);
     recordDiagnostic('desktop_launch_failed', { status: String(error.code ?? 'error'), exit_code: described.windowsCode });

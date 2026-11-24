@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { PageHeader, Toggle, Field, ConfirmButton, useLoader } from './ui.jsx';
 import { ProvidersSettings } from './ProvidersSettings.jsx';
+import { UpdatesSettings } from './UpdatesSettings.jsx';
 import { LEARNING_MODE_LABELS } from './learning-view.js';
 
 const api = window.edith;
@@ -11,7 +12,7 @@ const DISPLAY_ONLY = new Set(['keyConfigured', 'searchKeyConfigured', 'apiUrl', 
 
 const SECTIONS = [
   ['providers', 'Model providers'], ['behavior', 'Behavior'], ['web', 'Web search'], ['context', 'Context and cost'],
-  ['scheduling', 'Scheduling'], ['permissions', 'Permissions'], ['storage', 'Storage'],
+  ['scheduling', 'Scheduling'], ['permissions', 'Permissions'], ['storage', 'Storage'], ['updates', 'Updates'],
 ];
 
 function Section({ id, title, description, children }) {
@@ -167,6 +168,7 @@ export function SettingsPanel({ initial, onSave, onEditGuidance, providers, onPr
         </form>
         <Permissions onError={onError} />
         <Storage onError={onError} />
+        <UpdatesSettings onError={onError} />
       </div>
     </div>}
   </main>;

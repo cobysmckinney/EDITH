@@ -308,6 +308,16 @@ try {
   assert.equal(await js("window.edith.getSettings().then(value => JSON.stringify(value).includes('smoke-fixture'))"), false);
   assert.equal(await js("window.edith.providers().then(value => JSON.stringify(value).includes('smoke-fixture'))"), false);
   await shot('settings');
+  // Updates: the installed release shows; this source checkout updates with git.
+  await until("!!document.querySelector('#settings-updates') && document.querySelector('#settings-updates p')?.textContent.includes('Installed: EDITH')");
+  await js("document.getElementById('settings-updates').scrollIntoView()");
+  assert.equal(await js("window.edith.updates.status().then(view => JSON.stringify(view).includes('sha256'))"), false);
+  // Checking ends in an offer, "Up to date" or an error (offline, or no
+  // release published yet); this checkout never offers to install.
+  await js("[...document.querySelectorAll('#settings-updates button')].find(button => button.textContent.includes('Check for updates')).click()");
+  await until("!!document.querySelector('#settings-updates .update-available, #settings-updates .tag-sage, #settings-updates .form-error')", 1600);
+  assert.equal(await js("!!document.querySelector('#settings-updates .primary-button')"), false);
+  await shot('settings-updates');
   await js("document.querySelector('.chat-item .chat-open').click()");
   await until("!!document.getElementById('conversation')");
   const chatsBefore = await js("document.querySelectorAll('.chat-item').length");

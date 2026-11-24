@@ -359,6 +359,40 @@ INSTALLING AND MOVING EDITH
        you only need to run the shipped UI; this skips the renderer build tools.
        No Electron download happens.
 
+       Distribution and updates (https://ftp.ascii.computer/pub/edith/, the
+       same files the FTP server ftp://ftp.ascii.computer:2121 offers):
+       npm run release:key        once, on the computer that publishes releases
+           Creates the Ed25519 release key in ~/.edith-release (back it up;
+           never commit or share it) and prints the public key for
+           src/update/release-key.js. Installed copies accept only releases
+           signed by a key listed there.
+       npm run release:ftp [-- --upload ftp://<server>:2121/pub/edith/]
+           Builds release/ftp/edith/: EDITH-<version>-<commit>.zip,
+           latest.json (version, commit, size, SHA-256) and latest.json.sig.
+           Copy them to /pub/edith on the server, the zip first and
+           latest.json last, or pass --upload with EDITH_FTP_USER and
+           EDITH_FTP_PASSWORD set (sent by curl; plain FTP sends them
+           unencrypted). Refuses to sign with a key the app does not trust.
+       Settings, Updates (desktop):
+           Check for updates reads latest.json over HTTPS, verifies its
+           signature and offers the release if it is newer. Update and
+           restart downloads the zip, checks its size and SHA-256 against the
+           signed manifest, unpacks it in ~/.edith/updates, runs npm ci there
+           if package-lock.json changed, then quits. scripts/apply-update.js
+           backs up and replaces the files, swaps node_modules if needed,
+           restores everything on any failure and starts EDITH again. The
+           result shows under Updates. Chats, settings and memory live in
+           ~/.edith and are untouched. Files removed from a release are left
+           in place. A git checkout is updated with git, not here.
+           EDITH_UPDATE_URL overrides the server (https://, http:// or
+           ftp://); HTTPS is never redirected to plain HTTP.
+       Releases are signed even though HTTPS already authenticates the server:
+       the signature also covers anything that could change the files on the
+       server, and the FTP route has no transport security at all. New
+       computers can download the zip named in
+       https://ftp.ascii.computer/pub/edith/latest.json and run
+       scripts/install-edith.cmd; later updates come from Settings.
+
        "spawn UNKNOWN" when starting the desktop: Windows refused to start
        the runtime, usually because of an application-control policy
        (AppLocker, WDAC, Smart App Control) or antivirus. EDITH now reports

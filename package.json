@@ -10,6 +10,8 @@
     "build:desktop": "vite build",
     "bundle": "node scripts/bundle.js",
     "release:vendored": "node scripts/bundle.js",
+    "release:ftp": "node scripts/release-ftp.js",
+    "release:key": "node scripts/release-key.js",
     "test": "node --test \"test/*.test.js\"",
     "test:desktop": "node src/desktop/launch.js test/desktop-smoke.js",
     "install:shortcut": "bash scripts/install-edith.sh",

@@ -19,6 +19,7 @@ import { validateTaskCorrection } from './task-update.js';
 import { setCuaExcludedPids, resetCuaSession, shutdownCua } from '../computer/cua.js';
 import { providersView, saveProvider, deleteProvider, activateProvider, findProvider, readProviders, setProviderCatalog, setBalancing } from '../providers.js';
 import { createChatManager, createChatListStore } from './chats.js';
+import { createUpdateController } from './updates.js';
 import { installPowerAwareness } from '../desktop-power.js';
 import { disposeScriptCheck } from '../script-check.js';
 
@@ -345,6 +346,16 @@ function installSettingsHandlers() {
   });
 }
 
+// Settings, Updates: check the release server and install a newer release.
+// Installing waits for every chat to be idle, then quits; the updater starts
+// EDITH again.
+function installUpdateHandlers() {
+  const updates = createUpdateController({ quit: quitGracefully, assertIdle: () => chats.assertNoneWorking() });
+  handle('update-status', () => updates.view());
+  handle('update-check', () => updates.checkNow());
+  handle('update-install', () => updates.install());
+}
+
 // Memory, schedule, skills, permissions, folders and diagnostics: shared
 // by every chat.
 function installDataHandlers() {
@@ -459,6 +470,7 @@ app.whenReady().then(async () => {
   installAttachmentHandlers();
   installSessionHandlers();
   installSettingsHandlers();
+  installUpdateHandlers();
   installDataHandlers();
   // Offered when a stop does not finish: release the scheduler lock and every
   // chat's checkpoint (agent.quit does that first, synchronously), then exit

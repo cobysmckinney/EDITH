@@ -43,5 +43,10 @@
   source with Node.js: no packaged installer or .exe. scripts/install-edith.sh
   and scripts/install-edith.ps1 (Windows; also checks the desktop runtime
   starts) only create shortcuts that run `node src/main.js desktop`.
+- Releases are distributed from https://ftp.ascii.computer/pub/edith/ (also
+  plain anonymous FTP on port 2121). Never install anything from it without verifying the
+  Ed25519 signature on latest.json against src/update/release-key.js and the
+  zip's SHA-256 from that signed manifest. The private release key never
+  enters the repository.
 - Built-in tools live in src/ (computer tool + Cua service in src/computer/);
   user extensions live in ~/.edith/skills and ~/.edith/tools
