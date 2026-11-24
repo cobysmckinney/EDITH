@@ -12,12 +12,13 @@ import { ledgerTotals } from '../usage.js';
 import { listDebugPacks } from '../debug.js';
 import { eventLogSummary } from '../event-log.js';
 import { readTunables } from '../config.js';
+import { listScripts, showScript, deleteScript, exportScript, SCRIPT_NAME_PATTERN, SCRIPTS_DIR } from '../scripts.js';
 import { SCHEDULE_RUNS_DIR, SKILLS_DIR, MEMORY_DIR, DEBUG_DIR, LOG_DIR, ATTACHMENTS_DIR } from '../constants.js';
 
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const shortText = (value, limit) => typeof value === 'string' && value.length <= limit;
 
-export const FOLDERS = { skills: SKILLS_DIR, memory: MEMORY_DIR, debug: DEBUG_DIR, logs: LOG_DIR, attachments: ATTACHMENTS_DIR, runs: SCHEDULE_RUNS_DIR };
+export const FOLDERS = { skills: SKILLS_DIR, memory: MEMORY_DIR, debug: DEBUG_DIR, logs: LOG_DIR, attachments: ATTACHMENTS_DIR, runs: SCHEDULE_RUNS_DIR, scripts: SCRIPTS_DIR };
 
 export function memoriesView() {
   return listMemories().map(({ name, description, type, updated, content }) => ({ name, description, type, updated, content }))
@@ -108,6 +109,37 @@ export function skillsView() {
   }));
 }
 
+// Script library. Names and versions are checked here; the core module
+// validates again.
+const checkScriptName = name => {
+  if (typeof name !== 'string' || !SCRIPT_NAME_PATTERN.test(name)) throw new Error('Invalid script name.');
+  return name;
+};
+
+export function scriptsView() {
+  const { scripts, total } = listScripts();
+  return { scripts, total, folder: SCRIPTS_DIR };
+}
+
+export function scriptView(name, version) {
+  checkScriptName(name);
+  if (version !== undefined && version !== null && (!Number.isInteger(version) || version < 1)) throw new Error('Invalid version.');
+  const detail = showScript({ name, version: version ?? undefined, diff: true });
+  return { ...detail, has_tests: detail.tests.exists };
+}
+
+export function deleteScriptFromDesktop(name) {
+  deleteScript({ name: checkScriptName(name) });
+  return scriptsView();
+}
+
+// path comes from the main process's save dialog, never from the renderer.
+export function exportScriptFromDesktop(name, path) {
+  checkScriptName(name);
+  if (typeof path !== 'string' || !path || path.length > 4096) throw new Error('Invalid export path.');
+  return exportScript({ name, path, overwrite: true });
+}
+
 export function permissionsView() {
   return readApprovalRules();
 }
@@ -151,6 +183,7 @@ export function overviewView() {
   return {
     memories: listMemories().length,
     skills: readBuiltInSkills().length + readUserSkills().length,
+    scripts: listScripts().total,
     nextJob: jobs[0] ? { name: jobs[0].name, at: jobs[0].next_run_at } : null,
     jobs: jobs.length,
   };

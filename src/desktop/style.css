@@ -447,6 +447,24 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .row-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .report { margin-top: 12px; padding: 12px 14px; border-left: 2px solid var(--patina); background: var(--panel); border-radius: 0 4px 4px 0; }
 .report .message-content { font-size: 13px; }
+
+/* Scripts page */
+.script-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.script-search { flex: 1; min-width: 180px; }
+.script-version { color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; }
+.script-badges { display: inline-flex; flex-wrap: wrap; gap: 4px; margin-left: 6px; vertical-align: middle; }
+.script-badge { padding: 0 6px; border-radius: 3px; font-size: 11px; line-height: 18px; background: var(--raised); color: var(--muted); }
+.script-badge-warning { background: var(--bronze-deep); color: var(--bronze); }
+.script-badge-danger { background: var(--pomegranate-deep); color: var(--pomegranate); }
+.script-code { margin: 12px 0; max-height: 480px; overflow: auto; padding: 12px 14px; white-space: pre; border: 1px solid var(--line); border-radius: var(--radius); background: var(--well); color: var(--ink); font: 12px/1.55 var(--mono); }
+.script-diff .diff-add { color: var(--patina); }
+.script-diff .diff-remove { color: var(--pomegranate); }
+.script-diff .diff-hunk, .script-diff .diff-meta { color: var(--faint); }
+.script-params { width: 100%; border-collapse: collapse; font-size: 13px; }
+.script-params th, .script-params td { padding: 4px 8px 4px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+.script-params th { color: var(--faint); font-weight: 500; }
+.script-risks { margin: 8px 0; padding-left: 18px; color: var(--pomegranate); font-size: 13px; }
+.script-versions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 14px; font-size: 13px; }
 .empty { padding: 40px 6px; color: var(--muted); max-width: 32em; }
 .empty strong { display: block; margin-bottom: 4px; color: var(--ink); font-size: 15px; }
 

@@ -49,6 +49,9 @@ const TOOL_LABELS = {
   memory_search: "Checking memory", memory_delete: "Forgetting", update_plan: "Updating plan",
   use_skill: "Loading workflow", view_image: "Viewing image", delegate_task: "Delegating",
   schedule_task: "Scheduling", list_scheduled_tasks: "Checking schedule", cancel_scheduled_task: "Cancelling schedule",
+  script_save: "Saving script", script_list: "Checking script library", script_show: "Reading saved script",
+  script_run: "Running saved script", script_test: "Testing saved script", script_generate_tests: "Writing script tests",
+  script_delete: "Deleting saved script", script_export: "Exporting script",
 };
 
 const COMPUTER_LABELS = {
@@ -70,7 +73,7 @@ export function describeTool(tool) {
     : TOOL_LABELS[tool.name] || tool.name;
   // Avoid echoing typed text, clipboard contents, or entire shell commands.
   const target = args.path || args.filename || args.pattern || args.title || args.process ||
-    args.query || args.url || args.task || (tool.name === "use_skill" || tool.name.startsWith("memory_") ? args.name : "");
+    args.query || args.url || args.task || (tool.name === "use_skill" || tool.name.startsWith("memory_") || tool.name.startsWith("script_") ? args.name : "");
   return target ? `${label} · ${compactLine(target, 65)}` : label;
 }
 

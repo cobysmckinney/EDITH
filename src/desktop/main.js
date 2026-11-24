@@ -348,6 +348,18 @@ function installDataHandlers() {
   handle('schedule-create', fields => data.createJobFromDesktop(fields, process.cwd()));
   handle('schedule-action', (id, action) => data.jobActionFromDesktop(id, action));
   handle('skills', () => data.skillsView());
+  handle('scripts', () => data.scriptsView());
+  handle('script', (name, version) => data.scriptView(name, version));
+  handle('script-delete', name => data.deleteScriptFromDesktop(name));
+  // The export path comes from a save dialog shown here, never from the renderer.
+  handle('script-export', async name => {
+    const detail = data.scriptView(name);
+    const { canceled, filePath } = await dialog.showSaveDialog(window, {
+      title: `Export ${detail.name}`, defaultPath: `${detail.name}.ps1`,
+      filters: [{ name: 'PowerShell script', extensions: ['ps1'] }],
+    });
+    return canceled || !filePath ? null : data.exportScriptFromDesktop(name, filePath);
+  });
   handle('permissions', () => data.permissionsView());
   handle('permission-add', rule => data.addPermissionFromDesktop(rule));
   handle('permission-remove', index => data.removePermissionFromDesktop(index));

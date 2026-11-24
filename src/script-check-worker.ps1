@@ -5,7 +5,7 @@
 # dot-sources or imports them. Get-Command / Get-Module -ListAvailable are
 # used only to describe names (and are cached).
 #
-# Request:  {"id":1,"textB64":"<utf-8 base64>","resolveTypes":false,"analyzer":false}
+# Request:  {"id":1,"textB64":"<utf-8 base64>","resolveTypes":false,"analyzer":false,"scriptInfo":false}
 # Reply:    "\u0001EDITH " + {"id":1,"ok":true,"result":{...}} | {"id":1,"ok":false,"error":"..."}
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -131,6 +131,58 @@ function Get-Depth($node) {
     $parent = $parent.Parent
   }
   return $depth
+}
+
+# Script-level param() block and comment-based help (request.scriptInfo).
+function Get-AttributeValue($expression) {
+  if ($null -eq $expression) { return $null }
+  try { return $expression.SafeGetValue() } catch { return (Get-ShortText $expression.Extent.Text 200) }
+}
+
+function Get-ScriptParameters($ast) {
+  $list = @()
+  if (-not $ast.ParamBlock) { return , $list }
+  foreach ($parameter in $ast.ParamBlock.Parameters) {
+    $info = @{ name = $parameter.Name.VariablePath.UserPath; type = $null; static_type = $parameter.StaticType.FullName
+      mandatory = $false; position = $null; help_message = $null; validate_set = $null; validate_range = $null
+      validate_pattern = $null; aliases = @(); default = $null; line = $parameter.Extent.StartLineNumber }
+    if ($parameter.DefaultValue) { $info.default = Get-ShortText $parameter.DefaultValue.Extent.Text 200 }
+    foreach ($attribute in $parameter.Attributes) {
+      if ($attribute -is [System.Management.Automation.Language.TypeConstraintAst]) {
+        if (-not $info.type) { $info.type = $attribute.TypeName.FullName }
+        continue
+      }
+      if (-not ($attribute -is [System.Management.Automation.Language.AttributeAst])) { continue }
+      $attributeName = ($attribute.TypeName.FullName -replace '^System\.Management\.Automation\.', '' -replace 'Attribute$', '').ToLowerInvariant()
+      switch ($attributeName) {
+        'parameter' {
+          foreach ($named in $attribute.NamedArguments) {
+            $argumentName = $named.ArgumentName.ToLowerInvariant()
+            $value = if ($named.ExpressionOmitted) { $true } else { Get-AttributeValue $named.Argument }
+            if ($argumentName -eq 'mandatory') { $info.mandatory = [bool]$value }
+            elseif ($argumentName -eq 'position') { $info.position = $value }
+            elseif ($argumentName -eq 'helpmessage') { $info.help_message = [string]$value }
+          }
+        }
+        'validateset' { $info.validate_set = @($attribute.PositionalArguments | ForEach-Object { [string](Get-AttributeValue $_) }) }
+        'validaterange' { $info.validate_range = @($attribute.PositionalArguments | ForEach-Object { Get-AttributeValue $_ }) }
+        'validatepattern' { if ($attribute.PositionalArguments.Count) { $info.validate_pattern = [string](Get-AttributeValue $attribute.PositionalArguments[0]) } }
+        'alias' { $info.aliases = @($attribute.PositionalArguments | ForEach-Object { [string](Get-AttributeValue $_) }) }
+      }
+    }
+    $list += , $info
+  }
+  return , $list
+}
+
+function Get-ScriptHelp($ast) {
+  $help = $null
+  try { $help = $ast.GetHelpContent() } catch { $help = $null }
+  if (-not $help) { return $null }
+  $parameterHelp = @{}
+  foreach ($key in $help.Parameters.Keys) { $parameterHelp[$key] = Get-ShortText $help.Parameters[$key] 500 }
+  return @{ synopsis = (Get-ShortText $help.Synopsis 500); description = (Get-ShortText $help.Description 2000)
+    parameters = $parameterHelp; examples = @($help.Examples).Count }
 }
 
 function Invoke-Parse($request) {
@@ -284,6 +336,11 @@ function Invoke-Parse($request) {
     errors = $errorList; commands = $commands; functions = $functions; scripts = $scripts; modules = $modules
     dynamic = $dynamic; types = $types; requires = $requires; truncated = $truncated
     scriptBlocks = @{ count = $blocks.Count; maxDepth = $maxDepth }
+  }
+  if ($request.scriptInfo) {
+    $result.parameters = Get-ScriptParameters $ast
+    $result.help = Get-ScriptHelp $ast
+    $result.hasParamBlock = [bool]$ast.ParamBlock
   }
   if ($request.analyzer) { $result.analyzer = Invoke-Analyzer $text }
   return $result

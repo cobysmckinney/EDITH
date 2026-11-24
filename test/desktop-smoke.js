@@ -73,6 +73,19 @@ writeFileSync(join(fixture, '.edith/schedule.json'), JSON.stringify({ jobs: [{
   id: 'fixture1', name: 'Morning inbox summary', schedule: '0 8 * * 1-5', prompt: 'Summarize unread email.', workspace: fixture,
   allow_computer: false, enabled: true, created_at: '2026-09-20T10:00:00.000Z', next_run_at: '2099-01-01T08:00:00.000Z',
   last_run_at: null, last_status: null, runs: 0 }] }));
+// A saved script with two versions for the Scripts page. The code contains
+// markup that must show as text.
+mkdirSync(join(fixture, '.edith/scripts/Get-Smoke/versions'), { recursive: true });
+const smokeScript = version => `param([Parameter(Mandatory)][string]$Name)\r\nWrite-Output "<b>hi</b> $Name v${version}"\r\n`;
+for (const version of [1, 2]) writeFileSync(join(fixture, `.edith/scripts/Get-Smoke/versions/${version}.ps1`), smokeScript(version));
+writeFileSync(join(fixture, '.edith/scripts/Get-Smoke/script.ps1'), smokeScript(2));
+writeFileSync(join(fixture, '.edith/scripts/Get-Smoke/meta.json'), JSON.stringify({
+  name: 'Get-Smoke', description: 'Says hi for the smoke test.', tags: ['smoke'], version: 2, sha256: 'x', origin: 'edith',
+  parameters: [{ name: 'Name', type: 'string', mandatory: true, default: null, help: 'Who to greet' }],
+  requires: { admin: { required: true, reasons: ['test'] } }, risks: [{ category: 'delete', label: 'Recursive delete', reason: 'fixture' }],
+  created: '2026-09-20T10:00:00.000Z', updated: '2026-09-21T10:00:00.000Z', runs: 2, failures: 1,
+  last_run: { at: '2026-09-21T10:00:00.000Z', ok: false, exit: 1, version: 2 },
+  versions: [{ version: 1, at: '2026-09-20T10:00:00.000Z' }, { version: 2, at: '2026-09-21T10:00:00.000Z' }] }));
 // These are fixture settings, never inherited live credentials.
 for (const key of ['API_URL', 'API_KEY', 'MODEL', 'CONFIRM_TOOLS', 'MODEL_RUNTIME']) delete process.env[key];
 const timeout = setTimeout(() => { console.error('Desktop smoke test timed out'); app.exit(1); }, 90000);
@@ -314,6 +327,19 @@ try {
   await js("document.getElementById('nav-skills').click()");
   await until("document.querySelectorAll('main[aria-label=Skills] .row').length >= 6");
   await shot('skills');
+  await js("document.getElementById('nav-scripts').click()");
+  await until("document.querySelector('main[aria-label=Scripts] .row-title')?.textContent.includes('Get-Smoke')");
+  assert.equal(await js("[...document.querySelectorAll('main[aria-label=Scripts] .script-badge')].map(badge => badge.textContent).join('|')"), 'Admin|Risky: Recursive delete');
+  await js("document.querySelector('main[aria-label=Scripts] .row-head').click()");
+  await until("document.querySelector('main[aria-label=Scripts] .script-code code')?.textContent.includes('<b>hi</b>')");
+  assert.equal(await js("!!document.querySelector('main[aria-label=Scripts] .script-code b')"), false);
+  await js("[...document.querySelectorAll('main[aria-label=Scripts] button')].find(button => button.textContent.startsWith('Changes from')).click()");
+  await until("document.querySelector('main[aria-label=Scripts] .diff-add')?.textContent.includes('v2')");
+  await shot('scripts');
+  await js("[...document.querySelectorAll('main[aria-label=Scripts] button')].find(button => button.textContent === 'Ask EDITH to run').click()");
+  await until("document.getElementById('input')?.value.includes('Get-Smoke with script_run')");
+  await js("(() => { const input = document.getElementById('input'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, ''); input.dispatchEvent(new Event('input', { bubbles: true })); })()");
+  await until("document.getElementById('input').value === ''");
   await js("document.getElementById('settings').click()");
   await until("!!document.querySelector('#settings-permissions')");
   await js("document.querySelector('.chat-item .chat-open').click()");
