@@ -33,3 +33,40 @@ export function jobErrorText(job) {
   if (!job || !ERROR_STATUSES.has(job.lastStatus)) return '';
   return text(job.lastError);
 }
+
+export function isHealthJob(job) {
+  return Boolean(job && job.kind === 'health');
+}
+
+// "8 ok, 2 warn, 1 fail · 3 changes" for a health job's last run, or ''.
+export function healthSummaryText(job) {
+  const last = isHealthJob(job) && job.lastHealth && typeof job.lastHealth === 'object' ? job.lastHealth : null;
+  if (!last || !last.summary || typeof last.summary !== 'object') return '';
+  const counts = ['ok', 'warn', 'fail', 'error', 'skipped']
+    .map(status => [status, Number.isSafeInteger(last.summary[status]) ? last.summary[status] : 0])
+    .filter(([status, count]) => count > 0 || ['ok', 'warn', 'fail'].includes(status))
+    .map(([status, count]) => `${count} ${status}`).join(', ');
+  const changes = Number.isSafeInteger(last.changes) ? last.changes : 0;
+  return `${counts} · ${changes === 0 ? 'no changes' : changes === 1 ? '1 change' : `${changes} changes`}`;
+}
+
+// The worst status in a health job's last run, for the row tag tone.
+export function healthTone(job) {
+  const summary = isHealthJob(job) ? job.lastHealth?.summary : null;
+  if (!summary || typeof summary !== 'object') return '';
+  if (summary.fail > 0 || summary.error > 0) return 'fail';
+  if (summary.warn > 0) return 'warn';
+  return 'ok';
+}
+
+export function healthChangeLines(job) {
+  const lines = isHealthJob(job) ? job.lastHealth?.change_lines : null;
+  return Array.isArray(lines) ? lines.filter(line => typeof line === 'string' && line.trim()).slice(0, 5) : [];
+}
+
+export function healthOptionsText(job) {
+  if (!isHealthJob(job)) return '';
+  const checks = Array.isArray(job.health?.checks) && job.health.checks.length ? job.health.checks.join(', ') : 'all checks';
+  const notify = { changes: 'when something changes', always: 'after every run', failures: 'when a check fails' }[job.health?.notify] ?? 'when something changes';
+  return `Checks: ${checks}. Notifies ${notify}. Runs directly, without a model.`;
+}

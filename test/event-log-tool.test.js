@@ -1,0 +1,168 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, readFileSync } from "node:fs";
+import { tmpdir, hostname } from "node:os";
+import { join } from "node:path";
+
+const root = mkdtempSync(join(tmpdir(), "edith-event-log-"));
+const home = join(root, "home");
+mkdirSync(home, { recursive: true });
+const realEnv = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+process.env.HOME = home; process.env.USERPROFILE = home;
+const events = await import("../src/windows-events.js");
+const { writeOutputFile, OUTPUT_DIR } = await import("../src/output-files.js");
+const memory = await import("../src/memory.js");
+const feature = (await import("../src/features/event-log.js")).default;
+for (const [key, value] of Object.entries(realEnv)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+
+const windows = process.platform === "win32";
+
+test("message normalization collapses variable parts", () => {
+  const a = events.normalizeMessage("The service {12345678-1234-1234-1234-123456789abc} terminated with error 0x80070005 after 42 seconds at 2026-11-24T10:00:00Z from 10.0.0.5");
+  const b = events.normalizeMessage("The service {87654321-4321-4321-4321-cba987654321} terminated with error 0x8007000E after 7 seconds at 2026-11-23T09:15:30Z from 192.168.1.20");
+  assert.equal(a, b);
+  assert.match(a, /<guid>.*<hex>.*<n> seconds.*<time>.*<ip>/);
+  assert.equal(events.normalizeMessage("User S-1-5-21-1-2-3-1001 logged on at 11/24/2026 3:15:00 PM"), "User <sid> logged on at <date> <time>");
+  assert.ok(events.normalizeMessage("x".repeat(1000)).length <= 300);
+  assert.equal(events.normalizeMessage(null), "");
+});
+
+const sample = [
+  { time: "2026-11-24T10:00:00Z", level: 2, provider: "Service Control Manager", id: 7000, record_id: 1, log: "System", message: "The Foo service failed to start due to error 1053." },
+  { time: "2026-11-24T11:00:00Z", level: 2, provider: "Service Control Manager", id: 7000, record_id: 2, log: "System", message: "The Foo service failed to start due to error 1068." },
+  { time: "2026-11-24T09:00:00Z", level: 1, provider: "Microsoft-Windows-Kernel-Power", id: 41, record_id: 3, log: "System", message: "The system has rebooted without cleanly shutting down first." },
+  { time: "2026-11-24T08:00:00Z", level: 3, provider: "Service Control Manager", id: 7031, record_id: 4, log: "System", message: "The Bar service terminated unexpectedly. It has done this 1 time(s)." },
+];
+
+test("grouping by provider/id with counts, levels, time range and representative message", () => {
+  const { groups, totals } = events.groupEvents(sample);
+  assert.equal(totals.events, 4);
+  assert.equal(totals.groups, 3);
+  assert.deepEqual(totals.by_level, { error: 2, critical: 1, warning: 1 });
+  assert.equal(totals.first, "2026-11-24T08:00:00Z");
+  assert.equal(totals.last, "2026-11-24T11:00:00Z");
+  const scm = groups[0];
+  assert.equal(scm.provider, "Service Control Manager");
+  assert.equal(scm.id, 7000);
+  assert.equal(scm.count, 2);
+  assert.equal(scm.first, "2026-11-24T10:00:00Z");
+  assert.equal(scm.last, "2026-11-24T11:00:00Z");
+  assert.equal(scm.variants, 1, "messages differing only in numbers group together");
+  assert.equal(scm.message, "The Foo service failed to start due to error <n>.");
+  const byProvider = events.groupEvents(sample, { groupBy: "provider" });
+  assert.equal(byProvider.groups[0].count, 3);
+  assert.equal(byProvider.groups[0].level, "error");
+  assert.deepEqual(byProvider.groups[0].ids.sort(), [7000, 7031]);
+  assert.equal(events.groupEvents(sample, { groupBy: "id" }).groups.length, 3);
+  assert.equal(events.groupEvents(sample, { groupBy: "none" }).groups.length, 4);
+  assert.equal(events.groupEvents(sample, { top: 1 }).groups.length, 1);
+});
+
+test("query arguments are validated", () => {
+  assert.throws(() => events.normalizeQuery({}), /log is required/);
+  assert.throws(() => events.normalizeQuery({ log: "System", computer: "server01" }), /local computer/);
+  assert.equal(events.normalizeQuery({ log: "System", computer: hostname() }).logs[0], "System");
+  assert.throws(() => events.normalizeQuery({ log: "System", levels: ["fatal"] }), /levels/);
+  assert.throws(() => events.normalizeQuery({ log: "System", max_events: 20_001 }), /max_events/);
+  assert.throws(() => events.normalizeQuery({ log: "System", group_by: "message" }), /group_by/);
+  assert.throws(() => events.normalizeQuery({ log: "System", start: "2026-11-24T10:00:00Z", end: "2026-11-24T09:00:00Z" }), /after start/);
+  const query = events.normalizeQuery({ log: "Microsoft-Windows-TaskScheduler/Operational", levels: ["error", "information"], since_hours: 2 });
+  assert.deepEqual(query.levels.sort(), [0, 2, 4]);
+  assert.equal(query.maxEvents, 2_000);
+  assert.ok(Date.now() - Date.parse(query.start) < 2 * 3_600_000 + 60_000);
+});
+
+test("known fixes come from memories scoped to the event's provider/id", () => {
+  const scope = events.eventMemoryScope("Service Control Manager", 7000);
+  assert.equal(scope, "event-service-control-manager-7000");
+  assert.ok(events.eventMemoryScope("Microsoft-Windows-" + "Very-Long-Provider-Name-".repeat(5), 12345).length <= 64);
+  assert.match(events.eventMemoryScope("Microsoft-Windows-" + "Very-Long-Provider-Name-".repeat(5), 12345), /-12345$/);
+  memory.saveMemory({ name: "fix-foo-service", description: "Foo service 7000: set dependency", content: "sc.exe config Foo depend= Bar fixed it.", application: scope });
+  memory.saveMemory({ name: "unrelated", description: "other", content: "x" });
+  const { groups } = events.groupEvents(sample);
+  const fixes = events.knownFixesFor(groups);
+  assert.equal(fixes.length, 1);
+  assert.equal(fixes[0].event, "Service Control Manager/7000");
+  assert.equal(fixes[0].memory, "fix-foo-service");
+  // The scope is a valid memory_search application slug.
+  assert.equal(memory.searchMemories("foo", 5, { application: scope })[0].name, "fix-foo-service");
+});
+
+test("queryEventLog groups, filters and writes the full events file (fake PowerShell)", async () => {
+  const lines = sample.map((event) => JSON.stringify(event)).join("\n");
+  const run = async (loader) => {
+    // The loader reads script.ps1 from the private temp dir; write the fake result there.
+    const path = /FromBase64String\('([^']+)'\)/.exec(loader)[1];
+    const directory = Buffer.from(path, "base64").toString("utf8").replace(/[\\/]script\.ps1$/, "");
+    const { writeFileSync } = await import("node:fs");
+    writeFileSync(join(directory, "events.jsonl"), lines);
+    writeFileSync(join(directory, "result.json"), JSON.stringify({ status: "ok", count: sample.length }));
+    return { stdout: "edith-done" };
+  };
+  const result = await events.queryEventLog({ log: "System", contains: "service", max_events: 4 }, { run, writeOutput: writeOutputFile, memories: [] });
+  assert.equal(result.fetched, 4);
+  assert.equal(result.matched, 3);
+  assert.equal(result.truncated, true);
+  assert.match(result.note, /max_events/);
+  assert.match(result.contains_filter, /3 of 4/);
+  assert.equal(result.groups[0].memory_scope, "event-service-control-manager-7000");
+  assert.ok(result.full_output_path.startsWith(OUTPUT_DIR));
+  const written = readFileSync(result.full_output_path, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  assert.equal(written.length, 3);
+  assert.deepEqual(Object.keys(written[0]).sort(), ["id", "level", "log", "message", "provider", "record_id", "time"]);
+  assert.equal(written[0].level, "error");
+});
+
+test("real query of the System log for the last 24 hours succeeds", { skip: !windows, timeout: 120_000 }, async () => {
+  const result = await feature.handlers.event_log_query({ log: "System", since_hours: 24, max_events: 500 });
+  assert.equal(result.error, undefined, result.error);
+  assert.equal(result.log, "System");
+  assert.ok(Number.isInteger(result.matched));
+  assert.ok(Array.isArray(result.groups));
+  assert.equal(result.groups_total >= result.groups.length, true);
+  if (result.matched > 0) {
+    const written = readFileSync(result.full_output_path, "utf8").trim().split("\n");
+    assert.equal(written.length, result.matched);
+    const first = JSON.parse(written[0]);
+    for (const key of ["time", "level", "provider", "id", "record_id", "message"]) assert.ok(key in first, key);
+    assert.ok(result.groups[0].count >= 1 && typeof result.groups[0].message === "string");
+  } else {
+    assert.equal(result.full_output_path, undefined);
+  }
+});
+
+test("an empty result is not an error", { skip: !windows, timeout: 60_000 }, async () => {
+  const result = await events.queryEventLog({ log: "System", event_ids: [65_000], since_hours: 1 });
+  assert.equal(result.error, undefined);
+  assert.equal(result.matched, 0);
+  assert.deepEqual(result.groups, []);
+});
+
+test("the Security log reports that it needs administrator rights when not elevated", { skip: !windows, timeout: 60_000 }, async () => {
+  const { runPowerShellScript } = await import("../src/powershell-run.js");
+  const probe = await runPowerShellScript("([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)");
+  const elevated = /True/.test(probe.stdout ?? "");
+  const result = await events.queryEventLog({ log: "Security", since_hours: 1, max_events: 10 });
+  if (elevated) assert.equal(result.error, undefined);
+  else {
+    assert.equal(result.needs_admin, true);
+    assert.match(result.error, /administrator/);
+  }
+});
+
+test("a missing log is a clear error", { skip: !windows, timeout: 60_000 }, async () => {
+  const result = await events.queryEventLog({ log: "No-Such-Log-EDITH" });
+  assert.match(result.error, /No event log named/);
+});
+
+test("event_log_list lists logs with record counts", { skip: !windows, timeout: 60_000 }, async () => {
+  const result = await feature.handlers.event_log_list({ filter: "System" });
+  assert.equal(result.count, 1);
+  assert.equal(result.logs[0].name, "System");
+  assert.equal(typeof result.logs[0].enabled, "boolean");
+  assert.match((await feature.handlers.event_log_list({ filter: "bad;name" })).error, /filter/);
+});
+
+test("event log tools are read-only", () => {
+  assert.deepEqual(feature.readOnly.sort(), ["event_log_list", "event_log_query"]);
+});

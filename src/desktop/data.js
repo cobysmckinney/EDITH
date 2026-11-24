@@ -56,7 +56,14 @@ function jobView(job) {
     id: job.id, name: job.name, schedule: job.schedule, prompt: job.prompt, workspace: job.workspace,
     enabled: job.enabled, allowComputer: Boolean(job.allow_computer), nextRunAt: job.next_run_at, lastRunAt: job.last_run_at,
     lastStatus: job.last_status, lastError: typeof job.last_error === 'string' ? job.last_error : null, lastSession: job.last_session ?? null, runs: job.runs ?? 0, lastReport: lastReport(job.id),
+    ...(job.kind === 'health' ? { kind: 'health', health: healthOptionsView(job.health), lastHealth: job.last_health ?? null } : {}),
   };
+}
+
+function healthOptionsView(options) {
+  const value = options && typeof options === 'object' ? options : {};
+  return { checks: Array.isArray(value.checks) ? value.checks.filter(name => typeof name === 'string') : null,
+    notify: ['changes', 'always', 'failures'].includes(value.notify) ? value.notify : 'changes' };
 }
 
 // A corrupt or locked schedule file yields an empty job list plus an `error`

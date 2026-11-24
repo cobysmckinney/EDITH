@@ -12,8 +12,10 @@
 //
 // Feature modules must not import tool-definitions.js or tools.js (cycle).
 import scriptCheck from "./script-check.js";
+import health from "./health.js";
+import eventLog from "./event-log.js";
 
-const FEATURES = [scriptCheck];
+const FEATURES = [scriptCheck, health, eventLog];
 
 export function featureList() { return FEATURES; }
 
