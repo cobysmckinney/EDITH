@@ -1,10 +1,8 @@
 # Bundled Electron runtime
 
-This archive belongs to the **vendored** release channel (`npm run
-release:vendored`, also available as `npm run bundle`). The **application**
-channel (`npm run release:app`) uses electron-builder to package an installed
-desktop application with the same Electron version. Application packages do
-not include these archive parts. See `README` for both distribution workflows.
+This archive is the desktop runtime for EDITH. It is used by `npm start desktop`
+(and the shortcut from `scripts/install-edith.sh`) and is included in the
+vendored bundle (`npm run release:vendored`). There is no packaged installer.
 
 EDITH ships the official Electron 44.4.5 Windows x64 release archive in five
 parts so each Git object stays below common single-file upload limits. The

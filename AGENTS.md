@@ -38,7 +38,9 @@
   arguments. Base64 is transport encoding, not encryption. Keep debug packs bounded.
   Record events through recordDiagnostic (src/diagnostics.js): it feeds the
   ~/.edith/logs event log and the automatic incident packs in ~/.edith/debug.
-- Plain readline REPL in src/repl.js (no TUI framework). The vendored release
-  ships source; the application release packages the Electron desktop app.
+- Plain readline REPL in src/repl.js (no TUI framework); it is a maintenance
+  tool for fixing the desktop app, not a primary interface. EDITH runs from
+  source with Node.js: no packaged installer or .exe. scripts/install-edith.sh
+  only creates a shortcut that runs `node src/main.js desktop`.
 - Built-in tools live in src/ (computer tool + Cua service in src/computer/);
   user extensions live in ~/.edith/skills and ~/.edith/tools

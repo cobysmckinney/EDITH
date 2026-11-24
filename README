@@ -302,11 +302,26 @@ DEBUG PACKS AND LOGS
        or beyond 50 MB in total, are removed. Test runs do not write logs
        unless EDITH_LOG=1; EDITH_LOG=0 turns logging off.
 
-RELEASE CHANNELS
-       EDITH has two distribution channels sharing the same agent, desktop UI
-       and ~/.edith data. Neither channel automatically updates the application.
+INSTALLING AND MOVING EDITH
+       EDITH runs from source with Node.js. There is no packaged installer or
+       .exe; the desktop app is the vendored Electron runtime started by
+       node src/main.js desktop.
 
-       Vendored channel — for transferring to the work computer:
+       Shortcut (Windows Git Bash or Linux):
+       bash scripts/install-edith.sh      (or npm run install:shortcut)
+           Runs npm ci if node_modules is missing, then creates an EDITH
+           shortcut on the Desktop and in the Start Menu (Linux: the
+           applications menu). The shortcut runs
+               node "<this folder>srcmain.js" desktop
+           starting in your home folder, so shell commands and scratch files
+           stay out of the source tree. The Node launcher console starts
+           minimized and must stay open while EDITH runs.
+           --remove deletes the shortcuts; --no-deps skips npm ci. Set
+           EDITH_NODE if node is not on PATH or in C:Program Files
+odejs.
+           Re-run after moving the EDITH folder.
+
+       Vendored bundle — for transferring to the work computer:
        npm run release:vendored   (npm run bundle remains an alias)
            Writes release/vendored/EDITH-<version>-vendored-<commit>.zip from the last commit and
            prints its SHA-256. The zip contains the tracked source and the
@@ -316,73 +331,16 @@ RELEASE CHANNELS
 
        On the destination (for example after copying the zip through OneDrive),
        compare Get-FileHash with the printed SHA-256, expand the zip, then run
-       npm ci and npm start desktop. The first desktop launch verifies the
-       Electron archive against vendor/electron/win32-x64/manifest.json.
-       Node.js 22.13+ and npm registry access are still required on the destination.
-       Use npm ci --omit=dev if you only need to run the shipped UI; this skips
-       application-build tooling. No Electron download happens in this channel.
+       bash scripts/install-edith.sh (or npm ci and npm start desktop). The
+       first desktop launch verifies the Electron archive against
+       vendor/electron/win32-x64/manifest.json. Node.js 22.13+ and npm registry
+       access are still required on the destination. Use npm ci --omit=dev if
+       you only need to run the shipped UI; this skips the renderer build tools.
+       No Electron download happens.
 
-       Application channel — a desktop application with its runtime included:
-       npm ci
-       npm run release:app
-           Rebuilds the renderer and packages the current working tree into
-           release/application. Unlike the vendored command, this includes
-           uncommitted source changes. Build official releases from a clean,
-           versioned checkout. The build machine needs npm registry and GitHub
-           access for dependencies, Electron and packaging tools.
-
-       Build on the matching OS so native Cua and Claude dependencies match:
-           Windows x64: npm run release:app -- --win --x64
-           Linux x64:   npm run release:app -- --linux --x64
-           macOS ARM:   npm run release:app -- --mac --arm64
-           macOS Intel: npm run release:app -- --mac --x64
-
-       Outputs are named EDITH-<version>-application-<os>-<arch>:
-           Windows: -setup.exe (per-user NSIS installer)
-           Linux:   .AppImage and install-edith.sh (Bash installer)
-           macOS:   .dmg (copy EDITH.app to Applications)
-       Recipients do not need Node.js, npm ci, or a separate Electron runtime.
-       Linux installation: download the AppImage and install-edith.sh into the
-       same folder, then run (no sudo needed):
-           bash install-edith.sh
-       Or choose the AppImage explicitly:
-           bash install-edith.sh /path/to/EDITH-<version>-application-linux-x64.AppImage
-       The installer copies EDITH to ~/.local/share/edith/EDITH.AppImage and
-       adds EDITH to the applications menu. It honors XDG_DATA_HOME if set.
-       Run the same command with a new release to update; close EDITH first.
-       To uninstall, remove the edith directory and applications/edith.desktop
-       under ${XDG_DATA_HOME:-$HOME/.local/share}. Your ~/.edith data is retained.
-       The host still needs AppImage/FUSE support and Electron system libraries.
-       Provider access, optional local Codex sign-in/CLI, OS permissions and
-       normal platform libraries are still needed for the features using them.
-       Packaged app launches start with the home directory as their workspace.
-       The readline REPL and standalone scheduler commands remain available
-       through the vendored/source channel.
-
-       npm run verify:app
-           Checks the unpacked application for the current host architecture:
-           entrypoint, renderer, dependencies, workers and Node subprocesses.
-           Run after packaging. Also test opening the actual installed app,
-           provider setup, a computer action and a scheduled task before release.
-
-       Electron is pinned to the vendored manifest's tested version. Application
-       packages contain production dependencies, not the vendored archive or
-       build tools. Files remain outside ASAR for native libraries and children.
-       electron-builder configuration: electron-builder.config.cjs
-       Configuration reference: https://www.electron.build/v26/docs/configuration/
-
-       Builds are unsigned unless release signing credentials are configured.
-       For public Windows distribution configure electron-builder's Windows
-       signing credentials. For macOS distribution configure a Developer ID
-       identity and Apple notarization credentials on the Mac build machine;
-       packaging alone does not verify Gatekeeper acceptance. No signing keys
-       or notarization credentials are stored in this repository.
-
-       GitHub Actions: run "Release channels" with vendored, application or both.
-       Tags vendored-v* build the source channel; app-v* build the application
-       channel on Windows x64, Linux x64 and macOS ARM64. Set package.json and
-       package-lock.json versions before tagging. Download the channel-specific
-       workflow artifacts; the workflow does not publish a public GitHub Release.
+       GitHub Actions: run "Release" (or push a vendored-v* tag) to build the
+       vendored bundle as a workflow artifact. It does not publish a public
+       GitHub Release.
 
 PRODUCT DIRECTION
        EDITH is becoming a general-purpose personal and workflow agent: browser work,

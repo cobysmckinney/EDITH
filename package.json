@@ -10,10 +10,9 @@
     "build:desktop": "vite build",
     "bundle": "node scripts/bundle.js",
     "release:vendored": "node scripts/bundle.js",
-    "release:app": "npm run build:desktop && electron-builder --config electron-builder.config.cjs --publish never",
-    "verify:app": "node scripts/verify-application.js",
     "test": "node --test \"test/*.test.js\"",
-    "test:desktop": "node src/desktop/launch.js test/desktop-smoke.js"
+    "test:desktop": "node src/desktop/launch.js test/desktop-smoke.js",
+    "install:shortcut": "bash scripts/install-edith.sh"
   },
   "keywords": [],
   "author": "",
@@ -30,7 +29,6 @@
     "saxes": "6.0.0"
   },
   "devDependencies": {
-    "electron-builder": "26.15.3",
     "react": "19.2.4",
     "react-dom": "19.2.4",
     "vite": "8.3.1"

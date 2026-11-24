@@ -1,0 +1,77 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const script = fileURLToPath(new URL('../scripts/install-edith.sh', import.meta.url));
+const mainJs = fileURLToPath(new URL('../src/main.js', import.meta.url));
+const bash = spawnSync('bash', ['--version']).status === 0;
+const supported = bash && ['win32', 'linux'].includes(process.platform);
+
+function run(args, dirs) {
+  // Git Bash understands forward-slash Windows paths (C:/...) in variables.
+  const toBash = (path) => path.replaceAll('\\', '/');
+  return spawnSync('bash', [toBash(script), ...args], {
+    encoding: 'utf8',
+    env: { ...process.env, EDITH_NODE: toBash(process.execPath), EDITH_SHORTCUT_DIRS: dirs.join(';') },
+  });
+}
+
+function readWindowsShortcut(path) {
+  const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+    '$l=(New-Object -ComObject WScript.Shell).CreateShortcut($env:EDITH_LNK); ' +
+    '[Console]::Out.Write((@{target=$l.TargetPath;args=$l.Arguments;cwd=$l.WorkingDirectory;style=$l.WindowStyle} | ConvertTo-Json -Compress))'],
+  { encoding: 'utf8', env: { ...process.env, EDITH_LNK: path } });
+  assert.equal(result.status, 0, result.stderr);
+  return JSON.parse(result.stdout);
+}
+
+test('installer creates a Node.js shortcut for the desktop app and removes it again', { skip: !supported }, (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'edith shortcut '));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dirs = [join(root, 'desktop'), join(root, 'menu')];
+  const name = process.platform === 'win32' ? 'EDITH.lnk' : 'edith.desktop';
+
+  const created = run(['--no-deps'], dirs);
+  assert.equal(created.status, 0, created.stderr);
+  for (const dir of dirs) assert.ok(existsSync(join(dir, name)), `missing ${name} in ${dir}`);
+
+  if (process.platform === 'win32') {
+    const link = readWindowsShortcut(join(dirs[0], name));
+    assert.equal(link.target.toLowerCase(), process.execPath.toLowerCase());
+    assert.equal(link.args, `"${mainJs}" desktop`);
+    assert.equal(link.style, 7);
+    assert.ok(!link.cwd.toLowerCase().startsWith(fileURLToPath(new URL('..', import.meta.url)).toLowerCase().replace(/\\$/, '')),
+      'shortcut must not start inside the source tree');
+  } else {
+    const entry = readFileSync(join(dirs[0], name), 'utf8');
+    assert.match(entry, /^Exec=".*node.*" ".*src\/main\.js" desktop$/m);
+    assert.match(entry, /^Terminal=false$/m);
+  }
+
+  const removed = run(['--remove'], dirs);
+  assert.equal(removed.status, 0, removed.stderr);
+  for (const dir of dirs) assert.ok(!existsSync(join(dir, name)));
+});
+
+test('installer rejects unknown options without creating anything', { skip: !supported }, (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'edith-shortcut-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const result = run(['--bogus'], [join(root, 'x')]);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Unknown option/);
+  assert.ok(!existsSync(join(root, 'x')));
+});
+
+test('no electron-builder or packaged-application tooling remains', () => {
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.equal(pkg.devDependencies?.['electron-builder'], undefined);
+  assert.equal(pkg.scripts['release:app'], undefined);
+  assert.equal(pkg.scripts['verify:app'], undefined);
+  for (const file of ['../electron-builder.config.cjs', '../scripts/verify-application.js', '../src/desktop/application.js']) {
+    assert.ok(!existsSync(new URL(file, import.meta.url)), `${file} should be removed`);
+  }
+});

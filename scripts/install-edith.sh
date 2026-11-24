@@ -1,74 +1,162 @@
 #!/usr/bin/env bash
-# Install a downloaded EDITH AppImage for the current user.
+# Creates a shortcut that starts the EDITH desktop app from this source folder
+# with Node.js (`node src/main.js desktop`). Nothing is copied or compiled and
+# no installer or .exe is produced: the shortcut runs the code in place.
+#
+# Windows (Git Bash): Desktop and Start Menu shortcuts (.lnk).
+# Linux:              an applications-menu entry (~/.local/share/applications).
 set -euo pipefail
 
-fail() { printf 'EDITH installer: %s\n' "$*" >&2; exit 1; }
+fail() { printf 'EDITH shortcut: %s\n' "$*" >&2; exit 1; }
+say() { printf '%s\n' "$*"; }
 
-if [[ ${1:-} == --help || ${1:-} == -h ]]; then
-  printf 'Usage: bash install-edith.sh [path/to/EDITH.AppImage]\nWithout a path, selects the matching AppImage beside this script. No sudo needed.\n'
+usage() {
+  cat <<'EOF'
+Usage: bash scripts/install-edith.sh [--remove] [--no-deps]
+
+Creates shortcuts that run EDITH's desktop app with Node.js from this folder.
+  --remove   Delete the shortcuts this script created.
+  --no-deps  Don't run "npm ci" when node_modules is missing.
+Environment overrides (mainly for tests):
+  EDITH_NODE            Path to node (default: node on PATH, then the standard install folder)
+  EDITH_SHORTCUT_DIRS   Folders for the shortcut, separated by ";" (default: Desktop and Start Menu / applications)
+EOF
+}
+
+remove=0
+install_deps=1
+for arg in "$@"; do
+  case $arg in
+    -h|--help) usage; exit 0 ;;
+    --remove) remove=1 ;;
+    --no-deps) install_deps=0 ;;
+    *) fail "Unknown option: $arg (use --help)" ;;
+  esac
+done
+
+repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+[[ -f $repo/src/main.js && -f $repo/package.json ]] || fail "Run this script from inside the EDITH folder ($repo has no src/main.js)."
+
+case $(uname -s) in
+  MINGW*|MSYS*|CYGWIN*) platform=windows ;;
+  Linux) platform=linux ;;
+  *) fail 'Supported on Windows (Git Bash) and Linux.' ;;
+esac
+
+to_native() { if [[ $platform == windows ]]; then cygpath -w "$1"; else printf '%s' "$1"; fi; }
+
+default_dirs() {
+  if [[ $platform == windows ]]; then
+    local desktop start_menu
+    desktop=$(powershell.exe -NoProfile -NonInteractive -Command "[Environment]::GetFolderPath('Desktop')" | tr -d '\r')
+    start_menu=$(powershell.exe -NoProfile -NonInteractive -Command "[Environment]::GetFolderPath('Programs')" | tr -d '\r')
+    printf '%s;%s' "$desktop" "$start_menu"
+  else
+    printf '%s' "${XDG_DATA_HOME:-${HOME:?HOME must be set}/.local/share}/applications"
+  fi
+}
+
+shortcut_name() { if [[ $platform == windows ]]; then printf 'EDITH.lnk'; else printf 'edith.desktop'; fi; }
+
+# ";" separates folders because ":" appears in Windows drive paths (C:\...).
+IFS=';' read -r -a shortcut_dirs <<< "${EDITH_SHORTCUT_DIRS:-$(default_dirs)}"
+if [[ $platform == windows ]]; then
+  for i in "${!shortcut_dirs[@]}"; do
+    [[ -n ${shortcut_dirs[$i]} ]] && shortcut_dirs[$i]=$(cygpath -u "${shortcut_dirs[$i]}")
+  done
+fi
+
+if (( remove )); then
+  for dir in "${shortcut_dirs[@]}"; do
+    target=$dir/$(shortcut_name)
+    if [[ -f $target ]]; then rm -f -- "$target"; say "Removed $target"; fi
+  done
   exit 0
 fi
-[[ $# -le 1 ]] || fail 'Expected at most one AppImage path. Use --help for usage.'
-[[ $(uname -s) == Linux ]] || fail 'This installer requires Linux.'
-case $(uname -m) in
-  x86_64) arch=x64 ;;
-  aarch64|arm64) arch=arm64 ;;
-  *) fail 'Unsupported CPU architecture.' ;;
-esac
 
-if [[ $# == 1 ]]; then
-  source_image=$1
-else
-  script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-  shopt -s nullglob
-  candidates=("$script_dir"/EDITH-*-application-linux-"$arch".AppImage)
-  [[ ${#candidates[@]} == 1 ]] || fail "Expected one Linux $arch EDITH AppImage beside the script; pass its path explicitly."
-  source_image=${candidates[0]}
+find_node() {
+  if [[ -n ${EDITH_NODE:-} ]]; then printf '%s' "$EDITH_NODE"; return; fi
+  if command -v node >/dev/null 2>&1; then command -v node; return; fi
+  local candidate
+  for candidate in "/c/Program Files/nodejs/node.exe" "${LOCALAPPDATA:-}/Programs/nodejs/node.exe"; do
+    [[ -n $candidate && -x $candidate ]] && { printf '%s' "$candidate"; return; }
+  done
+  return 1
+}
+
+node=$(find_node) || fail 'Node.js 22.13+ was not found. Install it or set EDITH_NODE to node.exe.'
+[[ -x $node ]] || fail "Node.js is not executable: $node"
+version=$("$node" -p 'process.versions.node') || fail "Could not run $node"
+IFS=. read -r major minor _ <<< "$version"
+(( major > 22 || (major == 22 && minor >= 13) )) || fail "EDITH needs Node.js 22.13 or newer; found $version."
+
+if [[ ! -d $repo/node_modules ]] && (( install_deps )); then
+  say 'Installing JavaScript dependencies (npm ci)...'
+  npm_cli=$(dirname -- "$node")/node_modules/npm/bin/npm-cli.js
+  [[ -f $npm_cli ]] || fail 'npm was not found next to node. Run "npm ci" in the EDITH folder, then rerun this script.'
+  (cd -- "$repo" && "$node" "$npm_cli" ci --no-audit --no-fund) || fail 'npm ci failed.'
 fi
-[[ -f $source_image && -r $source_image && -s $source_image ]] || fail "AppImage is missing, empty or unreadable: $source_image"
-[[ $source_image == *.AppImage ]] || fail 'Expected an .AppImage file.'
-# Catch a wrong-architecture official release even when selected explicitly.
-case ${source_image##*/} in
-  EDITH-*-application-linux-*.AppImage)
-    [[ $source_image == *-linux-"$arch".AppImage ]] || fail "This machine needs the $arch AppImage." ;;
-esac
 
-data_home=${XDG_DATA_HOME:-${HOME:?HOME must be set}/.local/share}
-[[ $data_home == /* ]] || fail 'XDG_DATA_HOME must be an absolute path.'
-[[ $data_home != *$'\n'* && $data_home != *$'\r'* && $data_home != *$'\t'* ]] || fail 'Installation path contains unsupported control characters.'
-install_dir=$data_home/edith
-applications_dir=$data_home/applications
-mkdir -p -- "$install_dir" "$applications_dir"
-image_tmp=''
-desktop_tmp=''
-trap 'rm -f -- "${image_tmp:-}" "${desktop_tmp:-}"' EXIT
-image_tmp=$(mktemp "$install_dir/.EDITH.AppImage.XXXXXX")
-cp -- "$source_image" "$image_tmp"
-chmod 755 "$image_tmp"
+node_native=$(to_native "$node")
+main_native=$(to_native "$repo/src/main.js")
+# Start in the home folder so shell commands and scratch files don't land in
+# the source tree.
+home_native=$(to_native "${HOME:?HOME must be set}")
 
-# Desktop Exec has its own quoting rules, in addition to desktop-string escapes.
-exec_path=$install_dir/EDITH.AppImage
-exec_path=${exec_path//\\/\\\\\\\\}
-exec_path=${exec_path//\"/\\\\\"}
-exec_path=${exec_path//\$/\\\\\$}
-exec_path=${exec_path//\`/\\\\\`}
-exec_path=${exec_path//%/%%}
-desktop_tmp=$(mktemp "$applications_dir/.edith.desktop.XXXXXX")
-cat > "$desktop_tmp" <<EOF
+write_windows_shortcut() {
+  local path_native
+  path_native=$(cygpath -w "$1")
+  # Values travel through environment variables, so paths with quotes or
+  # spaces never need PowerShell escaping. WindowStyle 7 keeps the Node
+  # launcher's console minimized; it must stay open while EDITH runs.
+  EDITH_LNK=$path_native EDITH_TARGET=$node_native EDITH_ARGS="\"$main_native\" desktop" \
+  EDITH_CWD=$home_native EDITH_ICON="$node_native,0" \
+    powershell.exe -NoProfile -NonInteractive -Command '
+      $shell = New-Object -ComObject WScript.Shell
+      $link = $shell.CreateShortcut($env:EDITH_LNK)
+      $link.TargetPath = $env:EDITH_TARGET
+      $link.Arguments = $env:EDITH_ARGS
+      $link.WorkingDirectory = $env:EDITH_CWD
+      $link.WindowStyle = 7
+      $link.IconLocation = $env:EDITH_ICON
+      $link.Description = "EDITH desktop (runs from source with Node.js)"
+      $link.Save()' || fail "Could not create $1"
+}
+
+desktop_quote() {
+  # Desktop Entry Exec quoting: wrap in quotes, escape \ " ` $, double %.
+  local value=$1
+  value=${value//\\/\\\\}; value=${value//\"/\\\"}; value=${value//\`/\\\`}; value=${value//\$/\\\$}; value=${value//%/%%}
+  printf '"%s"' "$value"
+}
+
+write_linux_entry() {
+  local tmp
+  tmp=$(mktemp "$(dirname -- "$1")/.edith.desktop.XXXXXX")
+  cat > "$tmp" <<EOF
 [Desktop Entry]
 Type=Application
 Name=EDITH
-Comment=Personal and workflow assistant
-Exec="$exec_path"
-Icon=application-x-executable
+Comment=Personal and workflow assistant (runs from source with Node.js)
+Exec=$(desktop_quote "$node") $(desktop_quote "$repo/src/main.js") desktop
+Path=$HOME
+Icon=utilities-terminal
 Terminal=false
 Categories=Utility;
 EOF
-chmod 644 "$desktop_tmp"
-# Stage beside each destination so replacement does not expose a partial file.
-mv -fT -- "$image_tmp" "$install_dir/EDITH.AppImage"
-mv -fT -- "$desktop_tmp" "$applications_dir/edith.desktop"
-if command -v update-desktop-database >/dev/null 2>&1; then
-  update-desktop-database "$applications_dir" || printf 'Could not refresh the menu cache; log out and back in if EDITH is not visible.\n' >&2
+  chmod 644 "$tmp"
+  mv -f -- "$tmp" "$1"
+}
+
+for dir in "${shortcut_dirs[@]}"; do
+  [[ -n $dir ]] || continue
+  mkdir -p -- "$dir"
+  target=$dir/$(shortcut_name)
+  if [[ $platform == windows ]]; then write_windows_shortcut "$target"; else write_linux_entry "$target"; fi
+  say "Created $target"
+done
+if [[ $platform == linux ]] && command -v update-desktop-database >/dev/null 2>&1; then
+  update-desktop-database "${shortcut_dirs[@]}" 2>/dev/null || true
 fi
-printf 'Installed EDITH to %s\nLaunch EDITH from your applications menu.\n' "$install_dir/EDITH.AppImage"
+say "Shortcut runs: $node_native \"$main_native\" desktop"
+say 'Remove it later with: bash scripts/install-edith.sh --remove'
