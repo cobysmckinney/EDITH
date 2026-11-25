@@ -8,7 +8,8 @@ node src\main.js desktop from this folder. The script
   1. removes the "downloaded from another computer" mark from the copied
      files, so PowerShell and Windows treat them like local files;
   2. installs JavaScript dependencies (npm ci) when node_modules is missing;
-  3. unpacks the bundled desktop runtime, verifies it, and test-starts it, so a
+  3. downloads the desktop runtime (first run only, unless the vendored bundle
+     brought it), verifies it, unpacks it and test-starts it, so a
      security policy that blocks it is reported now, with the reason;
   4. creates EDITH shortcuts on the Desktop and in the Start Menu.
 
@@ -28,7 +29,7 @@ Deletes the shortcuts this script created.
 Skips npm ci when node_modules is missing.
 
 .PARAMETER SkipRuntimeCheck
-Skips unpacking and test-starting the desktop runtime.
+Skips downloading, unpacking and test-starting the desktop runtime.
 
 .PARAMETER Node
 Path to node.exe (default: node on PATH, then the standard install folders).
@@ -124,11 +125,12 @@ function Install-Dependencies([string]$Repo, [string]$NodePath) {
   }
 }
 
-# Unpacks, verifies and test-starts the runtime. Returns $true when it starts.
+# Downloads (first run), verifies, unpacks and test-starts the runtime.
+# Returns $true when it starts.
 function Test-DesktopRuntime([string]$Repo, [string]$NodePath) {
   $arguments = @((Join-Path $Repo 'src\desktop\launch.js'), '--check')
   if ($AllUsers) { $arguments += @('--runtime-dir', (Join-Path $env:ProgramFiles 'EDITH\electron')) }
-  Write-Host 'Checking the desktop runtime (the first run unpacks about 100 MB)...'
+  Write-Host 'Checking the desktop runtime (the first run downloads and unpacks about 160 MB)...'
   # Out-Host keeps node's output out of this function's return value.
   & $NodePath @arguments | Out-Host
   return ($LASTEXITCODE -eq 0)

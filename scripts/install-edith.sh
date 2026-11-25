@@ -2,6 +2,9 @@
 # Creates a shortcut that starts the EDITH desktop app from this source folder
 # with Node.js (`node src/main.js desktop`). Nothing is copied or compiled and
 # no installer or .exe is produced: the shortcut runs the code in place.
+# On Windows x64 the first desktop launch downloads and verifies the pinned
+# Electron runtime (see vendor/electron/README.md); elsewhere set
+# EDITH_ELECTRON_PATH to an approved Electron executable.
 #
 # Windows (Git Bash): Desktop and Start Menu shortcuts (.lnk).
 # Linux:              an applications-menu entry (~/.local/share/applications).
