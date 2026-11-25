@@ -13,6 +13,30 @@ import {
 
 export const POWERSHELL_EXECUTABLE = "powershell.exe";
 const BASH_EXECUTABLE = "bash";
+
+// PowerShell 7 (pwsh) puts its own module folders on PSModulePath, and
+// processes started from it inherit them. Windows PowerShell 5.1 then loads
+// PowerShell 7's copies of built-in modules: Microsoft.PowerShell.Security
+// fails to load and Get-FileHash disappears. pwsh drops these folders when it
+// starts powershell.exe itself; EDITH's children need the same. pwsh adds
+// them back when it starts, so a pwsh run from EDITH is unaffected.
+const POWERSHELL_7_MODULE_PATHS = [
+  /\\powershell\\\d+(\.\d+)*(-preview)?\\modules\\?$/i,
+  /^[a-z]:\\program files( \(x86\))?\\powershell\\modules\\?$/i,
+  /\\documents\\powershell\\modules\\?$/i,
+];
+
+export function withoutPowerShell7ModulePaths(modulePath) {
+  if (typeof modulePath !== "string" || !modulePath) return modulePath;
+  return modulePath.split(";")
+    .filter((entry) => !POWERSHELL_7_MODULE_PATHS.some((pattern) => pattern.test(entry.trim())))
+    .join(";");
+}
+
+// Loaded before anything starts powershell.exe, and children inherit it.
+if (process.platform === "win32" && process.env.PSModulePath) {
+  process.env.PSModulePath = withoutPowerShell7ModulePaths(process.env.PSModulePath);
+}
 const SUPPRESS_OUTPUT = "ignore";
 // Each stream keeps its first and last characters so both the start of the
 // output and the final errors survive. Two full streams stay well inside the

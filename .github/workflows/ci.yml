@@ -37,14 +37,9 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci
-      - name: npm test
-        shell: pwsh
-        # Steps start from pwsh 7, whose PSModulePath would make the suite's
-        # Windows PowerShell 5.1 children load PS7 modules (Get-FileHash and
-        # ConvertTo-SecureString then fail). Unset, 5.1 uses its own defaults.
-        run: |
-          Remove-Item Env:PSModulePath -ErrorAction SilentlyContinue
-          npm test
+      # Windows steps start from pwsh 7, as a user's terminal might, so this
+      # also covers src/shell.js dropping pwsh 7's module folders.
+      - run: npm test
 
   renderer-build:
     name: Renderer build is up to date
