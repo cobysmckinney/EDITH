@@ -122,7 +122,8 @@ export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, count
     <nav className="chat-nav" aria-label="Open chats">
       <ChatGroup id="working" label={<>Working{awaitingApproval > 0 && <span className="chat-badge" title="Chats waiting for your approval">{awaitingApproval}</span>}</>}
         storageKey="edith.workingOpen" openByDefault items={working} {...itemProps} />
-      <h2 className="sidebar-heading">Chats</h2>
+      {/* No empty heading when every chat is working or settled. */}
+      {openChats.length > 0 && <h2 className="sidebar-heading">Chats</h2>}
       <ul id="chat-list">
         {openChats.map(summary => <ChatItem key={summary.id} summary={summary} selected={page === 'chat' && summary.id === selectedChatId} now={now}
           onSelect={onSelect} onRename={onRename} onClose={onClose} onSettle={onSettle} />)}
