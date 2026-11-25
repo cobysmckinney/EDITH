@@ -144,7 +144,7 @@ test("preview classification blocks what ignores -WhatIf", () => {
   for (const [command, blocking] of cases) assert.equal(changes.classifyPreviewCommand(command).blocking, blocking, JSON.stringify(command));
 });
 
-test("change_apply and change_rollback always ask, even with CONFIRM_TOOLS off or an allow rule", () => {
+test("change_apply and change_rollback always ask, even with CONFIRM_TOOLS off or an allow rule", { skip: skipWindows }, () => {
   const definition = (name) => TOOL_DEFINITIONS.find((candidate) => candidate.function.name === name);
   for (const name of ["change_apply", "change_rollback"]) {
     assert.equal(definition(name).approval, "always");

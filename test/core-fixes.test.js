@@ -152,15 +152,17 @@ test("stored reasoning is stripped from finished turns", async () => {
 // 8. The idle timeout restarts on progress; the overall cap still applies.
 test("stream deadline restarts on each chunk and still has an overall cap", async () => {
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  const active = streamDeadline(undefined, 80, 10_000);
-  for (let i = 0; i < 6; i++) { await wait(30); active.touch(); }
+  // Real timers: chunks come 40ms apart against a 200ms idle timeout, leaving
+  // room for a busy machine (CI, or the full suite) to delay a timer.
+  const active = streamDeadline(undefined, 200, 10_000);
+  for (let i = 0; i < 8; i++) { await wait(40); active.touch(); }
   assert.equal(active.signal.aborted, false, "steady progress keeps the request alive past the idle timeout");
-  await wait(150);
+  await wait(400);
   assert.equal(active.signal.aborted, true);
   assert.equal(active.signal.reason.name, "TimeoutError");
   active.dispose();
-  const capped = streamDeadline(undefined, 80, 120);
-  for (let i = 0; i < 8; i++) { await wait(25); capped.touch(); }
+  const capped = streamDeadline(undefined, 200, 300);
+  for (let i = 0; i < 10; i++) { await wait(40); capped.touch(); }
   assert.equal(capped.signal.aborted, true);
   capped.dispose();
   const user = new AbortController();

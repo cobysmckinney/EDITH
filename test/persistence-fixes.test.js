@@ -217,6 +217,10 @@ test('scheduled-run sessions are exempt from the manual cap and pruned per job',
   assert.throws(() => sessions.saveSession(state()), /Manual session limit/);
   const saved = [];
   for (let index = 0; index < 7; index++) {
+    // Ids order by their millisecond timestamp; two saves in the same
+    // millisecond have no defined order, so give each run its own.
+    const started = Date.now();
+    while (Date.now() === started) { /* wait for the next millisecond */ }
     sessions.pruneScheduledSessions('abc12345', 4);
     saved.push(sessions.saveSession({ ...state(`run ${index}`), title: '[Scheduled] Check' }, { scheduledJob: 'abc12345' }).id);
   }

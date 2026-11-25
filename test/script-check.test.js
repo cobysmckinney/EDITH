@@ -282,7 +282,7 @@ test("when parsing times out the text classifier still decides (never an automat
 
 // --- check_script --------------------------------------------------------------
 
-test("check_script is a registered read-only tool with guidance", () => {
+test("check_script is a registered read-only tool with guidance", { skip: !WINDOWS && "the Windows admin pack is loaded only on Windows" }, () => {
   const definition = TOOL_DEFINITIONS.find((tool) => tool.function.name === "check_script");
   assert.ok(definition);
   assert.equal(isReadOnlyTool("check_script"), true);
