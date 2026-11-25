@@ -10,7 +10,7 @@ import { createServer } from "node:http";
 
 const home = mkdtempSync(join(tmpdir(), "edith-web-memory-"));
 process.env.HOME = home; process.env.USERPROFILE = home;
-const { htmlToText, parseDuckDuckGoResults, webFetchTool, webSearchTool } = await import("../src/web.js");
+const { htmlToText, parseDuckDuckGoResults, webFetchTool, webSearchTool, clearWebFetchCache } = await import("../src/web.js");
 const { isPrivateAddress } = await import("../src/web-guard.js");
 const { memorySaveTool, memorySearchTool, memoryDeleteTool, memoryIndexText, listMemories } = await import("../src/memory.js");
 test.after(() => rmSync(home, { recursive: true, force: true }));
@@ -61,6 +61,39 @@ test("web_fetch refuses non-web URLs and reports binary content instead of decod
   await withFetch(async () => new Response(Buffer.from("%PDF-1.7"), { headers: { "content-type": "application/pdf" } }), async () => {
     assert.match((await webFetchTool({ url: "https://example.test/a.pdf" }, { lookup: publicLookup })).error, /run_shell/);
   });
+});
+
+test("web_fetch pages from a bounded, expiring cache instead of downloading again", async (t) => {
+  clearWebFetchCache();
+  const requested = [];
+  const body = `<html><body><main><p>${"cached ".repeat(1000)}</p></main></body></html>`;
+  await withFetch(async (url) => {
+    requested.push(String(url));
+    if (String(url) === "https://example.test/start") return new Response(null, { status: 301, headers: { location: "/final" } });
+    return new Response(body, { headers: { "content-type": "text/html" } });
+  }, async () => {
+    const first = await webFetchTool({ url: "https://example.test/start", max_chars: 1000 }, { lookup: publicLookup });
+    const second = await webFetchTool({ url: "https://example.test/start", start: first.next_start, max_chars: 1000 }, { lookup: publicLookup });
+    const byFinal = await webFetchTool({ url: "https://example.test/final", start: 2000, max_chars: 1000 }, { lookup: publicLookup });
+    assert.equal(requested.length, 2);
+    assert.equal(second.from_cache, true);
+    assert.equal(second.final_url, "https://example.test/final");
+    const text = htmlToText(body, "https://example.test/final").text;
+    assert.equal(first.content + second.content + byFinal.content, text.slice(0, 3000));
+    assert.equal(byFinal.from_cache, true);
+    for (let page = 0; page < 8; page++) await webFetchTool({ url: `https://example.test/other-${page}` }, { lookup: publicLookup });
+    requested.length = 0;
+    await webFetchTool({ url: "https://example.test/final" }, { lookup: publicLookup });
+    assert.equal(requested.length, 1, "the oldest page is evicted beyond eight entries");
+    t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+    await webFetchTool({ url: "https://example.test/final" }, { lookup: publicLookup });
+    assert.equal(requested.length, 1);
+    t.mock.timers.tick(5 * 60_000 + 1);
+    await webFetchTool({ url: "https://example.test/final" }, { lookup: publicLookup });
+    assert.equal(requested.length, 2, "an expired page is downloaded again");
+    t.mock.timers.reset();
+  });
+  clearWebFetchCache();
 });
 
 test("private, loopback and link-local addresses are classified as not public", () => {

@@ -164,12 +164,56 @@ function pageSlice(text, start, maxChars) {
     note: `Returned characters ${start}-${end} of ${text.length}. Call web_fetch again with start ${end} for more.` } : { total_chars: text.length }) };
 }
 
+// Converted pages, so paging with start does not download and convert the
+// page again. Each entry is stored under the requested and the final URL;
+// both the entry count and the total characters are bounded.
+const PAGE_CACHE_TTL_MS = 5 * 60_000;
+const MAX_CACHED_PAGES = 8;
+const MAX_CACHED_CHARS = 8_000_000;
+const pageCache = new Map();
+
+export function clearWebFetchCache() {
+  pageCache.clear();
+}
+
+function forgetPage(entry) {
+  for (const key of entry.keys) if (pageCache.get(key) === entry) pageCache.delete(key);
+}
+
+function cachedPage(key, now = Date.now()) {
+  const entry = pageCache.get(key);
+  if (!entry) return null;
+  if (entry.expires <= now) { forgetPage(entry); return null; }
+  return entry;
+}
+
+function rememberPage(keys, value) {
+  if (value.page.text.length > MAX_CACHED_CHARS) return;
+  const entry = { ...value, keys: [...new Set(keys)], expires: Date.now() + PAGE_CACHE_TTL_MS };
+  for (const key of entry.keys) { const old = pageCache.get(key); if (old) forgetPage(old); }
+  for (const key of entry.keys) pageCache.set(key, entry);
+  const entries = () => [...new Set(pageCache.values())];
+  const chars = () => entries().reduce((sum, item) => sum + item.page.text.length, 0);
+  while (entries().length > MAX_CACHED_PAGES || chars() > MAX_CACHED_CHARS) forgetPage(entries()[0]);
+}
+
+function pageResult(base, page, start, maxChars, downloadTruncated) {
+  if (start > page.text.length) return { ...base, title: page.title, total_chars: page.text.length, error: `start ${start} is past the end of the page (${page.text.length} characters).` };
+  return { ...base, title: page.title, ...pageSlice(page.text, start, maxChars),
+    ...(downloadTruncated ? { download_truncated: true } : {}), notice: UNTRUSTED_NOTE };
+}
+
 export async function webFetchTool(args = {}, context = {}) {
   let url;
   try { url = checkUrl(args.url); } catch (error) { return { error: error.message }; }
   const maxChars = Math.min(Math.max(Number(args.max_chars) || DEFAULT_PAGE_CHARS, 500), MAX_PAGE_CHARS);
   const start = Math.max(0, Math.floor(Number(args.start) || 0));
   const started = Date.now();
+  const cached = cachedPage(url.href);
+  if (cached) {
+    return pageResult({ url: url.href, final_url: cached.finalUrl, status: cached.status, content_type: cached.contentType,
+      duration_ms: Date.now() - started, from_cache: true }, cached.page, start, maxChars, cached.downloadTruncated);
+  }
   try {
     const { response, finalUrl } = await fetchFollowing(url, requestSignal(context.signal, FETCH_TIMEOUT_MS), { lookup: context.lookup });
     const contentType = response.headers.get("content-type") || "";
@@ -186,9 +230,8 @@ export async function webFetchTool(args = {}, context = {}) {
     const page = /html|xml/.test(type) || /^\s*<(?:!doctype|html)/i.test(raw)
       ? htmlToText(raw, finalUrl)
       : { title: "", text: raw };
-    if (start > page.text.length) return { ...base, title: page.title, total_chars: page.text.length, error: `start ${start} is past the end of the page (${page.text.length} characters).` };
-    return { ...base, title: page.title, ...pageSlice(page.text, start, maxChars),
-      ...(downloadTruncated ? { download_truncated: true } : {}), notice: UNTRUSTED_NOTE };
+    rememberPage([url.href, finalUrl], { finalUrl, status: response.status, contentType: base.content_type, page, downloadTruncated });
+    return pageResult(base, page, start, maxChars, downloadTruncated);
   } catch (error) {
     if (context.signal?.aborted) throw error;
     if (error.privateTarget) return { url: url.href, error: error.message };
@@ -301,7 +344,7 @@ export const WEB_TOOL_DEFINITIONS = [
     type: "function",
     function: {
       name: "web_fetch",
-      description: "Fetch a web page or text/JSON URL directly and return its readable text (headings, lists and links kept as Markdown). Much faster than the computer tool for public pages. Long pages are paged: pass start from next_start to continue. Public internet addresses only; local and private-network addresses are refused. Use the computer tool instead for pages behind a login or that need interaction.",
+      description: "Fetch a web page or text/JSON URL directly and return its readable text (headings, lists and links kept as Markdown). Much faster than the computer tool for public pages. Long pages are paged: pass start from next_start to continue (served from a 5-minute cache). Public internet addresses only; local and private-network addresses are refused. Use the computer tool instead for pages behind a login or that need interaction.",
       parameters: {
         type: "object",
         properties: {
