@@ -13,10 +13,13 @@ DESCRIPTION
        EDITH is a personal and workflow agent with terminal and desktop interfaces.
        Requires Node.js 22.13+. Run npm install once for JavaScript dependencies,
        then npm start desktop to open the desktop app, or npm start for the
-       terminal. The official Electron 44.4.5 Windows x64 runtime ships in
-       vendor/electron and is verified and unpacked locally on first desktop
-       launch; npm install does not download Electron. On other platforms,
-       set EDITH_ELECTRON_PATH to an approved Electron executable.
+       terminal. The official Electron 44.4.5 Windows x64 runtime is not kept
+       in git: the first desktop launch downloads it (158 MB) from
+       https://ftp.ascii.computer/pub/edith/electron/, checks its exact size
+       and SHA-256 against src/desktop/electron-runtime.json, and unpacks it
+       locally (see vendor/electron/README.md); npm install does not download
+       Electron. On other platforms, set EDITH_ELECTRON_PATH to an approved
+       Electron executable.
        The pinned Cua SDK provides computer and clipboard use on supported
        platforms, including exact-window background targeting. Run from source.
 
@@ -326,16 +329,22 @@ DEBUG PACKS AND LOGS
 
 INSTALLING AND MOVING EDITH
        EDITH runs from source with Node.js. There is no packaged installer or
-       .exe; the desktop app is the vendored Electron runtime started by
-       node src/main.js desktop.
+       .exe; the desktop app is the pinned Electron runtime started by
+       node src/main.js desktop. The runtime is downloaded and verified on
+       first launch (or taken from vendor/electron in a vendored bundle),
+       unpacked with Windows' tar.exe (Expand-Archive as a fallback) into
+       %LOCALAPPDATA%/edith-electron, and the SHA-256 of electron.exe is
+       recorded there; every launch checks it and unpacks again on a
+       mismatch. EDITH_ELECTRON_PATH overrides the runtime.
 
        Windows setup (PowerShell; no Git Bash needed):
        scripts/install-edith.cmd          (double-click), or
        powershell -ExecutionPolicy Bypass -File scripts/install-edith.ps1
        npm run install:windows
            Clears the "copied from another computer" mark on the EDITH files,
-           runs npm ci --omit=dev if node_modules is missing, unpacks and
-           test-starts the desktop runtime, then creates EDITH shortcuts on
+           runs npm ci --omit=dev if node_modules is missing, downloads (first
+           run only), verifies, unpacks and test-starts the desktop runtime,
+           then creates EDITH shortcuts on
            the Desktop and in the Start Menu. If Windows refuses to start the
            runtime, setup prints the reason Windows gave (for example "blocked
            by group policy") and what to do, keeps the shortcuts, and exits
@@ -368,18 +377,24 @@ INSTALLING AND MOVING EDITH
        npm run release:vendored   (npm run bundle remains an alias)
            Writes release/vendored/EDITH-<version>-vendored-<commit>.zip from the last commit and
            prints its SHA-256. The zip contains the tracked source and the
-           vendored Electron runtime once; it leaves out .git and node_modules.
+           Electron archive once (as vendor/electron/<archive>); it leaves out
+           .git and node_modules. The archive is downloaded into
+           release/cache/electron and verified against
+           src/desktop/electron-runtime.json; a verified cached copy is reused.
            Uncommitted changes to tracked files stop the build, so the zip
            always matches a commit.
 
        On the destination (for example after copying the zip through OneDrive),
        compare Get-FileHash with the printed SHA-256, expand the zip, then run
        scripts/install-edith.cmd (or npm ci and npm start desktop). The
-       first desktop launch verifies the Electron archive against
-       vendor/electron/win32-x64/manifest.json. Node.js 22.13+ and npm registry
+       first desktop launch verifies the bundled Electron archive against
+       src/desktop/electron-runtime.json. Node.js 22.13+ and npm registry
        access are still required on the destination. Use npm ci --omit=dev if
        you only need to run the shipped UI; this skips the renderer build tools.
        No Electron download happens.
+
+       Release zips on the update server do not include Electron; a copy
+       installed from one downloads the runtime on first desktop launch.
 
        Distribution and updates (https://ftp.ascii.computer/pub/edith/, the
        same files the FTP server ftp://ftp.ascii.computer:2121 offers):
