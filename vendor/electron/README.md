@@ -7,7 +7,7 @@ in git. Its version, download address, size and SHA-256 are committed in
 `SHASUMS256.txt`.
 
 Source: https://github.com/electron/electron/releases/tag/v44.4.5
-Mirror used by EDITH: https://ftp.ascii.computer/pub/edith/electron/
+Mirror used by EDITH: https://agent.ascii.computer/content/electron/
 
 On the first `npm start desktop` (or `scripts/install-edith.ps1`), EDITH:
 

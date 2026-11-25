@@ -26,6 +26,13 @@
   `npm start` keeps the readline interface. Both share the same agent and tools.
 - The React renderer is built with Vite into `src/desktop/dist`; commit updated
   build output with renderer changes. Electron loads the built files directly.
+- The website (https://agent.ascii.computer) is `site/`; `site/public` is what
+  gets deployed (see site/README.md). Its live demo bundles the renderer
+  unchanged with a stand-in `window.edith` (site/demo/backend.js) that replays
+  runs recorded from the real app. After renderer changes run
+  `npm run build:site`; after protocol or tool-output changes run
+  `npm run site:record` then `npm run build:site`, and commit both outputs.
+  The installers (site/public/install.*) never install Node.js.
 - Keep the renderer sandboxed and context-isolated, with Node integration disabled.
   Expose only narrow validated IPC methods; never render model output as raw HTML.
 - Conversation and composer come first. Show the model's live work inline in each

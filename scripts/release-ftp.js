@@ -257,7 +257,7 @@ async function main() {
     upload(target, uploads);
     console.log(`Uploaded. Installed copies on ${channel} download it within a few hours, or at once from Settings, Updates.`);
   } else {
-    console.log("Copy these to /pub/edith on the update server in this order (manifests last):");
+    console.log("Copy these to /content/ on the release server (https://agent.ascii.computer/content/), manifests last:");
     for (const file of uploads) console.log(`  ${file}`);
   }
 }

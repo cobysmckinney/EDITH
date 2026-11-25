@@ -8,6 +8,8 @@
     "dev": "node src/main.js",
     "debug": "node src/debug.js",
     "build:desktop": "vite build",
+    "build:site": "vite build -c site/vite.config.js",
+    "site:record": "node src/desktop/launch.js site/demo/record.js",
     "bundle": "node scripts/bundle.js",
     "release:vendored": "node scripts/bundle.js",
     "release:ftp": "node scripts/release-ftp.js",
