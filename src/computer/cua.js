@@ -137,6 +137,61 @@ export function getCuaState() {
   return { driver: driverReady ? "ready" : driverPromise ? "starting" : "not_started", quarantined, closing };
 }
 
+// The driver ends a session that no call has used for about five minutes, and
+// it never revives an ended session on its own: every later call using it is
+// refused with session_ended until start_session is called again. A generic
+// call returns the refusal; a typed call throws it.
+// EDITH uses two sessions, and each one idles out separately: the named one
+// that almost every call carries, and the transport's implicit one, used by
+// the typed list_windows and list_apps calls, which cannot name a session.
+const SESSION_ENDED = "session_ended";
+const NAMED_SESSION = "named";
+const IMPLICIT_SESSION = "implicit";
+const SESSION_RESTARTED_NOTE = "The Cua session had ended after inactivity and was restarted before this call ran. " +
+  "Element tokens, refs, target_id and tab_id from before the restart may no longer be valid: observe again before " +
+  "acting, and call browser_prepare again if a browser call is refused.";
+let sessionRestarts = 0; // Named session only: these are the restarts the model is told about.
+
+function refusedForEndedSession(outcome) {
+  return (outcome?.isError === true && outcome.errorCode === SESSION_ENDED) || outcome?.inner?.errorCode === SESSION_ENDED;
+}
+
+// The named session keeps its label, so authorization requests keep naming the
+// live session. Browser bindings observed for the ended session are forgotten,
+// not assumed. The implicit session owns nothing EDITH keeps.
+async function restartEndedSession(cua, kind) {
+  try {
+    await cua.startSession(kind === NAMED_SESSION ? { session } : {}, { signal: AbortSignal.timeout(10_000) });
+  } catch (error) {
+    recordDiagnostic("cua_session_restart", { outcome: "failed", kind, error });
+    return false;
+  }
+  recordDiagnostic("cua_session_restart", { outcome: "restarted", kind });
+  if (kind !== NAMED_SESSION) return true;
+  sessionRestarts += 1;
+  profiles = new Map();
+  await applyAgentCursor(cua, session);
+  return true;
+}
+
+// Runs one driver call that uses the given session. The refusal is decided
+// before the operation runs, so dispatching once more after a restart cannot
+// repeat an action. When the restart fails the original refusal is reported.
+async function withLiveSession(cua, kind, call) {
+  let refusal;
+  try {
+    const response = await call();
+    if (!refusedForEndedSession(response)) return response;
+    refusal = { response };
+  } catch (error) {
+    if (!refusedForEndedSession(error)) throw error;
+    refusal = { error };
+  }
+  if (await restartEndedSession(cua, kind)) return call();
+  if (refusal.error) throw refusal.error;
+  return refusal.response;
+}
+
 async function driver() {
   if (!driverPromise) {
     pruneStaleImageDirectories();
@@ -299,7 +354,7 @@ function cuaErrorResult(operation, response, bounded, image) {
 // One read-only browser_wait_for sample. A Cua refusal arrives either as an
 // error response or as a status other than "ok"; both end the wait.
 async function sampleBrowserState(cua, request, options) {
-  const response = await cua.callTool("get_browser_state", JSON.stringify({ ...request, session }), options);
+  const response = await withLiveSession(cua, NAMED_SESSION, () => cua.callTool("get_browser_state", JSON.stringify({ ...request, session }), options));
   const data = responseData(response);
   const bounded = boundResult(data);
   if (response.isError) return { failure: cuaErrorResult("browser_wait_for", response, bounded) };
@@ -396,8 +451,8 @@ async function execute(operation, args, signal) {
     }
     if (operation === "list_windows") {
       dispatched = true;
-      const response = await cua.listWindows({ ...(args.pid === undefined ? {} : { pid: args.pid }),
-        ...(args.on_screen_only === undefined ? {} : { onScreenOnly: args.on_screen_only }) }, options);
+      const response = await withLiveSession(cua, IMPLICIT_SESSION, () => cua.listWindows({ ...(args.pid === undefined ? {} : { pid: args.pid }),
+        ...(args.on_screen_only === undefined ? {} : { onScreenOnly: args.on_screen_only }) }, options));
       const next = new Map();
       const windows = response.windows.filter(window => !excludedPids.has(window.pid) && Number.isSafeInteger(window.pid) && window.pid > 0
         && typeof window.windowId === "bigint" && window.windowId >= 0n).map(window => {
@@ -413,14 +468,14 @@ async function execute(operation, args, signal) {
     }
     if (operation === "list_apps") {
       dispatched = true;
-      const bounded = boundResult(await cua.listApps({}, options));
+      const bounded = boundResult(await withLiveSession(cua, IMPLICIT_SESSION, () => cua.listApps({}, options)));
       return { ok: true, source: "cua", operation, ...bounded };
     }
     if (["find_window_control", "prepare_window_fill", "read_window_table"].includes(operation)) {
       const target = targetFor(args.window);
       dispatched = true;
-      const state = await cua.getWindowState({ pid: target.pid, windowId: target.windowId, session,
-        includeAccessibilityTree: true, includeScreenshot: false, maxElements: operation === "read_window_table" ? 500 : args.max_elements ?? 500 }, options);
+      const state = await withLiveSession(cua, NAMED_SESSION, () => cua.getWindowState({ pid: target.pid, windowId: target.windowId, session,
+        includeAccessibilityTree: true, includeScreenshot: false, maxElements: operation === "read_window_table" ? 500 : args.max_elements ?? 500 }, options));
       if (actionSignal.aborted) return { error: "Window read cancelled.", diagnostic: "incomplete_observation", complete: false };
       const found = operation === "read_window_table"
         ? pageWindowTable(state, { ...target, handle: args.window }, args)
@@ -439,7 +494,7 @@ async function execute(operation, args, signal) {
     }
     const wireArgs = wireArguments(operation, args);
     dispatched = true;
-    const response = await cua.callTool(driverToolName(operation), wireArgs, options);
+    const response = await withLiveSession(cua, NAMED_SESSION, () => cua.callTool(driverToolName(operation), wireArgs, options));
     if (actionSignal.aborted && computerOperationEffect(operation) === "mutating") {
       quarantined = true;
       return { error: "Cua action was interrupted; its outcome is unknown. Restart EDITH before another computer action.", outcome_unknown: true };
@@ -460,10 +515,12 @@ async function execute(operation, args, signal) {
     // Only an interrupted state change is uncertain; an interrupted read is
     // simply incomplete. The user's cancel and the internal deadline count alike.
     if (dispatched && actionSignal?.aborted && computerOperationEffect(operation) === "mutating") quarantined = true;
-    return { error: error.message, source: "cua", operation,
-      diagnostic: !dispatched || error.code === "transport_unavailable" ? "transport_unavailable"
+    // A typed SDK call throws DriverError.Tool, whose reason is in `inner`.
+    const code = error.inner?.errorCode ?? error.code;
+    return { error: error.inner?.message ?? error.message, source: "cua", operation,
+      diagnostic: !dispatched || code === "transport_unavailable" ? "transport_unavailable"
         : computerOperationEffect(operation) === "mutating" ? "uncertain_action_effect"
-          : diagnosticForError(error.code, operation),
+          : diagnosticForError(code, operation),
       ...(dispatched && computerOperationEffect(operation) === "mutating" ? { outcome_unknown: true } : { not_executed: true }) };
   }
 }
@@ -475,7 +532,17 @@ export async function runCuaOperation(operation, args = {}, signal) {
   if ((args.delivery_mode === "foreground" || ["bring_to_front", "launch_app"].includes(operation)) && !foregroundAllowed) {
     return { error: "Not executed: foreground control is off. This takes focus from the user, so only they can turn it on: ask them to switch on Foreground under the message box (or type /foreground on), then try again.", not_executed: true, foreground_off: true };
   }
-  return enqueue(() => execute(operation, args, signal));
+  return enqueue(() => executeNotingRestart(operation, args, signal));
+}
+
+// The queue runs one operation at a time, so a restart counted during this
+// call belongs to it. The model is told, because what it observed earlier may
+// have ended with the old session.
+async function executeNotingRestart(operation, args, signal) {
+  const restartsBefore = sessionRestarts;
+  const result = await execute(operation, args, signal);
+  if (sessionRestarts === restartsBefore) return result;
+  return { ...result, session_restarted: true, session_note: SESSION_RESTARTED_NOTE };
 }
 
 // Every driver use, including session resets and shutdown, runs in this one
