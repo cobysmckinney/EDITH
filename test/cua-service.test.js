@@ -157,3 +157,131 @@ test("cancelled queued Cua calls never dispatch", async () => {
     assert.equal(dispatched, 1);
   } finally { await shutdownCua(); delete process.env.EDITH_TEST_CUA; }
 });
+
+// The pinned driver ends a session nobody has named for five minutes and then
+// refuses every call naming it until start_session is called again.
+const ENDED_MESSAGE = "this session has ended; call start_session explicitly to reuse its label";
+const endedRefusal = () => ({ isError: true, errorCode: "session_ended", text: ENDED_MESSAGE,
+  structuredJson: JSON.stringify({ refusal: { code: "session_ended", message: ENDED_MESSAGE }, status: "refused" }) });
+const endedError = () => Object.assign(new Error("DriverError.Tool"),
+  { tag: "Tool", inner: { tool: "get_window_state", message: ENDED_MESSAGE, errorCode: "session_ended" } });
+
+// A driver whose session can be ended from the test, as the idle timeout does.
+function expiringDriver(overrides = {}) {
+  const log = { calls: [], starts: [], cursor: [], ended: false };
+  const fake = {
+    listWindows: async () => ({ windows: [{ windowId: 5n, pid: 42, appName: "Fixture", title: "Editor" }] }),
+    callTool: async (name, json) => {
+      log.calls.push({ name, args: JSON.parse(json), ended: log.ended });
+      return log.ended ? endedRefusal() : { isError: false, structuredJson: "{}", images: [] };
+    },
+    getWindowState: async () => {
+      log.calls.push({ name: "getWindowState", ended: log.ended });
+      if (log.ended) throw endedError();
+      return { elements: [], elementsComplete: true, treeMarkdown: "" };
+    },
+    startSession: async (input) => { log.starts.push(input.session); log.ended = false; return { active: true, revived: true }; },
+    setAgentCursorEnabled: async (input) => { log.cursor.push(input.session); return { isError: false }; },
+    endSession: async () => ({}), shutdown: async () => {}, uniffiDestroy: () => {}, ...overrides,
+  };
+  return { fake, log };
+}
+
+test("a session the driver ended while idle is restarted and the refused action dispatched once more", async () => {
+  process.env.EDITH_TEST_CUA = "1";
+  const { fake, log } = expiringDriver();
+  installCuaTestDriver(fake);
+  try {
+    const window = (await runCuaOperation("list_windows", {})).data.windows[0].handle;
+    const before = await runCuaOperation("click", { window, x: 1, y: 2 });
+    assert.equal(before.ok, true, before.error);
+    assert.equal(before.session_restarted, undefined);
+
+    log.ended = true;
+    const after = await runCuaOperation("click", { window, x: 1, y: 2 });
+    assert.equal(after.ok, true, after.error);
+    assert.equal(after.session_restarted, true);
+    assert.match(after.session_note, /observe again/);
+    assert.equal(log.starts.length, 1);
+    assert.equal(log.starts[0], log.calls[0].args.session, "the session keeps its label");
+    assert.deepEqual(log.cursor, log.starts, "the agent cursor setting is applied to the restarted session");
+    assert.deepEqual(log.calls.map((call) => call.ended), [false, true, false], "refused once, then dispatched once");
+
+    const later = await runCuaOperation("click", { window, x: 1, y: 2 });
+    assert.equal(later.ok, true, later.error);
+    assert.equal(later.session_restarted, undefined, "only the call that restarted the session reports it");
+    assert.equal(log.starts.length, 1);
+  } finally { await shutdownCua(); delete process.env.EDITH_TEST_CUA; }
+});
+
+test("typed window reads and browser waits also restart an ended session", async () => {
+  process.env.EDITH_TEST_CUA = "1";
+  const { fake, log } = expiringDriver({});
+  const browserState = { status: "ok", target_id: "target", tab_id: "tab", url: "https://example.test/done", title: "Done" };
+  fake.callTool = async (name) => {
+    log.calls.push({ name, ended: log.ended });
+    return log.ended ? endedRefusal() : { isError: false, structuredJson: JSON.stringify(browserState), images: [] };
+  };
+  installCuaTestDriver(fake);
+  try {
+    const window = (await runCuaOperation("list_windows", {})).data.windows[0].handle;
+    log.ended = true;
+    const table = await runCuaOperation("read_window_table", { window, label: "Results" });
+    assert.equal(table.session_restarted, true);
+    assert.doesNotMatch(String(table.error), /session has ended|DriverError/);
+    assert.equal(log.starts.length, 1);
+
+    log.ended = true;
+    const waited = await runCuaOperation("browser_wait_for", { target_id: "target", tab_id: "tab", url_contains: "/done", timeout_ms: 1000 });
+    assert.equal(waited.ok, true, waited.error);
+    assert.equal(waited.session_restarted, true);
+    assert.equal(log.starts.length, 2);
+  } finally { await shutdownCua(); delete process.env.EDITH_TEST_CUA; }
+});
+
+test("when an ended session cannot be restarted the driver's refusal is reported, not hidden", async () => {
+  process.env.EDITH_TEST_CUA = "1";
+  const { fake, log } = expiringDriver({ startSession: async () => { throw new Error("runtime is not accepting new sessions"); } });
+  installCuaTestDriver(fake);
+  try {
+    const window = (await runCuaOperation("list_windows", {})).data.windows[0].handle;
+    log.ended = true;
+    const refused = await runCuaOperation("get_window_state", { window });
+    assert.equal(refused.ok, undefined);
+    assert.equal(refused.code, "session_ended");
+    assert.equal(refused.session_restarted, undefined);
+    assert.equal(log.calls.length, 1, "nothing is dispatched again without a live session");
+
+    const typed = await runCuaOperation("find_window_control", { window, role: "button", label: "Save" });
+    assert.match(typed.error, /session has ended/, "a typed call reports the driver's reason, not the error class name");
+  } finally { await shutdownCua(); delete process.env.EDITH_TEST_CUA; }
+});
+
+test("list_windows and list_apps restart the driver's implicit session, which idles out on its own", async () => {
+  process.env.EDITH_TEST_CUA = "1";
+  const { fake, log } = expiringDriver();
+  let implicitEnded = false;
+  const starts = [];
+  const listError = (tool) => Object.assign(new Error("DriverError.Tool"), { tag: "Tool", inner: { tool, message: ENDED_MESSAGE, errorCode: "session_ended" } });
+  fake.listWindows = async () => {
+    if (implicitEnded) throw listError("list_windows");
+    return { windows: [{ windowId: 5n, pid: 42, appName: "Fixture", title: "Editor" }] };
+  };
+  fake.listApps = async () => { if (implicitEnded) throw listError("list_apps"); return { apps: [] }; };
+  fake.startSession = async (input) => { starts.push(input); if (input.session === undefined) implicitEnded = false; return { active: true, revived: true }; };
+  installCuaTestDriver(fake);
+  try {
+    implicitEnded = true;
+    const listed = await runCuaOperation("list_windows", {});
+    assert.equal(listed.ok, true, listed.error);
+    assert.equal(listed.data.windows.length, 1);
+    assert.deepEqual(starts, [{}], "the implicit session is restarted without a label");
+    assert.equal(listed.session_restarted, undefined, "nothing the model observed belonged to the implicit session");
+    assert.deepEqual(log.cursor, [], "the named session and its cursor are untouched");
+
+    implicitEnded = true;
+    const apps = await runCuaOperation("list_apps", {});
+    assert.equal(apps.ok, true, apps.error);
+    assert.equal(starts.length, 2);
+  } finally { await shutdownCua(); delete process.env.EDITH_TEST_CUA; }
+});

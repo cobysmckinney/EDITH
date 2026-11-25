@@ -153,8 +153,14 @@ test("the installer unpacks the release's prebuilt dependencies for this platfor
     [`${process.platform}-${process.arch}`]: { file: "modules/deps.zip", size: zip.length, sha256: sha(zip) } } } });
   const site = await server(t, { ...files, "modules/deps.zip": zip });
   const target = join(folder(t), "EDITH");
-  const result = await install({ directory: target, base: site.base, ...quiet, npmCi: () => assert.fail("npm ci is not needed") });
+  const steps = [];
+  const report = { ...silentReporter, start: (label, detail) => steps.push(`${label}: ${detail}`), update: (detail, fraction) => steps.push(fraction) };
+  const result = await install({ directory: target, base: site.base, ...quiet, report, npmCi: () => assert.fail("npm ci is not needed") });
   assert.equal(result.dependencies, "prebuilt");
+  // The largest download shows how far it is, then that it unpacks.
+  const from = steps.indexOf("Dependencies: downloading");
+  assert.ok(from > 0, steps.join("|"));
+  assert.deepEqual(steps.slice(from + 1).filter((step) => step === 1 || typeof step === "string"), [1, "Dependencies: unpacking"]);
   assert.equal(readFileSync(join(target, "node_modules", "dep", "index.js"), "utf8"), "export default 1;");
   assert.ok(!existsSync(join(target, ".modules.zip")));
 });
