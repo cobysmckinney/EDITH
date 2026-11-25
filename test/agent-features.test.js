@@ -316,6 +316,15 @@ test("model compaction summarizes dropped turns, keeps the factual record, and f
   assert.equal(fallback.summaryError.message, "provider down");
 });
 
+test("the summary prompt is sized to the request budget and keeps its instructions", async () => {
+  const { summaryPrompt, SUMMARY_INSTRUCTIONS } = await import("../src/context.js");
+  const dropped = Array.from({ length: 40 }, (_, index) => ({ role: "user", content: `request ${index} `.repeat(500) }));
+  const prompt = summaryPrompt(dropped, 32_000);
+  assert.ok(prompt.startsWith(SUMMARY_INSTRUCTIONS));
+  assert.ok(prompt.length <= 32_000 - 8_000, `prompt is ${prompt.length} characters`);
+  assert.ok(summaryPrompt(dropped, 1_000).length < 6_000, "a tiny budget still sends a small bounded transcript");
+});
+
 test("the agent asks the model for a summary when the request budget is exceeded", async () => {
   // Full earlier results, so this exercises compaction, not OLD_RESULT_CHARS.
   config("MAX_CONTEXT_CHARS=200000\nKEEP_RECENT_MESSAGES=1\nOLD_RESULT_CHARS=0\n");

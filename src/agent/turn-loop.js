@@ -17,7 +17,7 @@
 import { randomUUID } from "node:crypto";
 import { CONFIG_PATH } from "../constants.js";
 import { readTunables } from "../config.js";
-import { compactHistory, shortenEarlierResults, workingSetBoundary, WORKING_RESULT_CHARS, measureRequest, renderTranscript, SUMMARY_INSTRUCTIONS, PROTOCOL_ERROR_PREFIX, CLIENT_NOTE_PREFIX } from "../context.js";
+import { compactHistory, shortenEarlierResults, workingSetBoundary, WORKING_RESULT_CHARS, measureRequest, summaryPrompt, SUMMARY_MAX_TOKENS, PROTOCOL_ERROR_PREFIX, CLIENT_NOTE_PREFIX } from "../context.js";
 import { resolveContextBudget, describeContextBudget } from "../context-window.js";
 import { requestPlan } from "../load-balancer.js";
 import { readProviders } from "../providers.js";
@@ -550,8 +550,11 @@ export function installTurnLoop(ctx) {
   // are offered and nothing is shown in the conversation.
   async function summarizeForCompaction(turn, dropped) {
     ui.setState("Summarizing earlier conversation", true);
-    const reply = await callApi([{ role: "user", content: SUMMARY_INSTRUCTIONS + renderTranscript(dropped) }], () => {}, turn.signal,
-      { ...apiOptions(turn.current, turn.tunables), mode: "bridge", tools: [] });
+    const { tunables } = turn;
+    const options = apiOptions(turn.current, tunables);
+    const maxTokens = Math.min(tunables.maxTokens ?? SUMMARY_MAX_TOKENS, SUMMARY_MAX_TOKENS);
+    const reply = await callApi([{ role: "user", content: summaryPrompt(dropped, tunables.maxContextChars) }], () => {}, turn.signal,
+      { ...options, tuning: { ...options.tuning, maxTokens }, mode: "bridge", tools: [] });
     ctx.checkCurrent(turn.current);
     if (usage.record(reply.usage, { prices: turn.tunables.prices, model: ctx.currentModel() })) publishUsage();
     ui.setState("Waiting for response", true);

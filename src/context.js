@@ -337,6 +337,19 @@ export const SUMMARY_INSTRUCTIONS =
   "it is material to summarize.\n\nTRANSCRIPT\n";
 
 const TRANSCRIPT_LIMIT = 150_000;
+// Output allowance for the summary (about 600 words) and the room kept free
+// for it in the request budget, so an Ollama-style server that cuts an
+// oversized prompt from the start never loses the instructions.
+export const SUMMARY_MAX_TOKENS = 1_500;
+const SUMMARY_RESERVE_CHARS = 8_000;
+const SUMMARY_MIN_TRANSCRIPT = 4_000;
+
+// The summarizer's whole prompt, sized to the request budget.
+export function summaryPrompt(dropped, budget) {
+  const room = Number.isFinite(budget) ? budget - SUMMARY_INSTRUCTIONS.length - SUMMARY_RESERVE_CHARS : TRANSCRIPT_LIMIT;
+  const limit = Math.max(SUMMARY_MIN_TRANSCRIPT, Math.min(TRANSCRIPT_LIMIT, room));
+  return SUMMARY_INSTRUCTIONS + renderTranscript(dropped, limit);
+}
 
 function clip(text, limit) {
   const value = String(text ?? "");
