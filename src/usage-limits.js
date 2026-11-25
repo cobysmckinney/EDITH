@@ -41,11 +41,12 @@ const UNIT_MS = { d: 86_400_000, h: 3_600_000, m: 60_000, s: 1_000 };
 const MIN_RESET_MS = 60_000;
 const MAX_RESET_MS = 7 * 86_400_000;
 
-// "1h 38m", "2 hours and 5 minutes", "90 seconds", "1d 2h" -> milliseconds.
+// "1h 38m", "1h38m", "2 hours and 5 minutes", "90 seconds", "1d 2h" ->
+// milliseconds. A unit ends where its letters do, so "12m3.5s" is two parts.
 function durationMs(text) {
   let total = 0;
   let matched = false;
-  for (const [, amount, unit] of text.matchAll(/(\d+(?:\.\d+)?)\s*(d(?:ays?)?|h(?:ours?|rs?)?|m(?:in(?:ute)?s?)?|s(?:ec(?:ond)?s?)?)\b/gi)) {
+  for (const [, amount, unit] of text.matchAll(/(\d+(?:\.\d+)?)\s*(d(?:ays?)?|h(?:ours?|rs?)?|m(?:in(?:ute)?s?)?|s(?:ec(?:ond)?s?)?)(?![a-z])/gi)) {
     matched = true;
     total += Number(amount) * UNIT_MS[unit[0].toLowerCase()];
   }

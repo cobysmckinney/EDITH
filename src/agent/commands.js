@@ -343,8 +343,10 @@ export function installCommands(ctx) {
     const { isCommand, command, argument } = parseInput(input);
     const handler = isCommand ? commandTable.get(command) : null;
     // The user acting replaces a paused task's automatic continuation
-    // (/stop reports it itself).
-    if (!(isCommand && command === "/stop") && ctx.cancelPendingResume?.()) ui.activity("Automatic continuation cancelled.");
+    // (/stop reports it itself). options.housekeeping: a host button that
+    // does not act on the task (the desktop's Save, deleting a conversation
+    // in History) leaves it waiting.
+    if (!(isCommand && command === "/stop") && options.housekeeping !== true && ctx.cancelPendingResume?.()) ui.activity("Automatic continuation cancelled.");
     if (handler?.beforeReady) return handler(argument, { raw, offered, command });
     if (!ctx.ready) return;
     if (!isCommand) return submitText(input, raw, offered);

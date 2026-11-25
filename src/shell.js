@@ -222,14 +222,18 @@ export function fullOutputHeader(result) {
 // envelope so the model sees the human-readable message instead of raw XML.
 export function cleanStderr(text) {
   if (typeof text !== "string" || !text) return "";
-  if (!text.startsWith("#< CLIXML")) return text;
+  // A native program's own stderr can come before the envelope.
+  const marker = text.indexOf("#< CLIXML");
+  if (marker < 0) return text;
+  const before = text.slice(0, marker);
+  const envelope = text.slice(marker);
 
-  const matches = [...text.matchAll(/<S S="Error">([\s\S]*?)<\/S>/g)];
+  const matches = [...envelope.matchAll(/<S S="Error">([\s\S]*?)<\/S>/g)];
   if (!matches.length) {
-    return text.replace(/^#< CLIXML\r?\n?/, "");
+    return before + envelope.replace(/^#< CLIXML\r?\n?/, "");
   }
 
-  return matches
+  return before + matches
     .map((match) =>
       match[1]
         .replace(/_x000D_/g, "")

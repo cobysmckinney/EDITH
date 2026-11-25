@@ -111,7 +111,11 @@ function healthCheckDefine(args = {}) {
   try {
     const { check, replaced } = defineCustomCheck({ name: args.name, command: args.command, expect: args.expect, description: args.description });
     const result = { action: replaced ? "check_replaced" : "check_defined", name: check.name, expect: check.expect };
-    if (args.schedule !== undefined) result.scheduled = scheduleHealth({ name: `Health: ${check.name}`, schedule: args.schedule, checks: [check.name], notify: "changes" });
+    if (args.schedule !== undefined) {
+      // The check is already saved; a bad schedule must not report it as failed.
+      try { result.scheduled = scheduleHealth({ name: `Health: ${check.name}`, schedule: args.schedule, checks: [check.name], notify: "changes" }); }
+      catch (error) { result.schedule_error = `The check was saved but not scheduled: ${error.message}`; }
+    }
     return result;
   } catch (error) { return { error: error.message }; }
 }

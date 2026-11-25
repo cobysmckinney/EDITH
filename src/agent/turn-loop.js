@@ -198,7 +198,6 @@ export function installTurnLoop(ctx) {
       // calls are recorded here too: they are part of what the task did.
       userText: text,
       toolLog: [],
-      historyStart: ctx.conversation.length,
     });
     current.turn = turn;
 
@@ -211,6 +210,7 @@ export function installTurnLoop(ctx) {
     // Where "earlier turns" end for this request: the task's first message,
     // so a continued (or automatically resumed) task keeps its own results
     // whole and only older tasks' results are shortened.
+    turn.userMessage = turn.history.at(-1);
     if (!linkedTaskId || !turn.history.includes(ctx.taskStartMessage)) ctx.taskStartMessage = turn.history.at(-1);
     turn.startMessage = ctx.taskStartMessage;
     ui.message("YOU", attachments.length ? `${text}\n\n${attachments.map((attachment) => `📎 ${attachment.name}`).join("\n")}` : text);

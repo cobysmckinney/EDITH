@@ -173,6 +173,16 @@ function boundResult(data) {
   return { data: JSON.parse(output), complete: true };
 }
 
+// Long clipboard text is cut before the size bound, which would otherwise
+// drop all of it and leave a read that looks like "no text".
+const MAX_CLIPBOARD_TEXT_CHARS = 25_000;
+function clipClipboardText(data) {
+  const holder = typeof data?.text === "string" ? data : typeof data?.content?.text === "string" ? data.content : null;
+  if (!holder || holder.text.length <= MAX_CLIPBOARD_TEXT_CHARS) return data;
+  const clipped = { ...holder, text: holder.text.slice(0, MAX_CLIPBOARD_TEXT_CHARS), truncated: true, total_chars: holder.text.length };
+  return holder === data ? clipped : { ...data, content: clipped };
+}
+
 function saveImage(images) {
   const item = images?.find(entry => ["image/png", "image/jpeg"].includes(entry.mimeType));
   if (!item?.dataBase64 || item.dataBase64.length > Math.ceil(MAX_IMAGE_BYTES / 3) * 4 + 16) return undefined;
@@ -341,7 +351,9 @@ async function execute(operation, args, signal) {
     return { ok: true, source: "cua", operation, data: structuredClone(profile), complete: true,
       note: "Only observed support is recorded; unknown is not unsupported. This does not verify application state." };
   }
-  if (["find_window_control", "prepare_window_fill", "read_window_table"].includes(operation) && !handles.has(args.window)) {
+  // Every operation on a window: an expired handle is a stale reference,
+  // not an unavailable transport.
+  if (typeof args.window === "string" && !handles.has(args.window)) {
     return { error: "Unknown or expired window handle. Call list_windows again.", diagnostic: "stale_reference", not_executed: true };
   }
   let actionSignal;
@@ -403,7 +415,8 @@ async function execute(operation, args, signal) {
       return { error: "Cua action was interrupted; its outcome is unknown. Restart EDITH before another computer action.", outcome_unknown: true };
     }
     const image = saveImage(response.images);
-    const bounded = boundResult(responseData(response));
+    const data = responseData(response);
+    const bounded = boundResult(operation === "clipboard_read" && !response.isError ? clipClipboardText(data) : data);
     const result = response.isError
       ? cuaErrorResult(operation, response, bounded, image)
       : cuaSuccessResult(operation, args, response, bounded, image);

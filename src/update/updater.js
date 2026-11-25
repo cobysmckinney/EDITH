@@ -4,7 +4,7 @@
 // Nothing in the install folder changes until the staged release is complete.
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, copyFileSync, createReadStream, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, copyFileSync, createReadStream, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { CONFIG_DIR, PACKAGE_ROOT } from "../constants.js";
 import { downloadBuffer, retrieve as transportRetrieve } from "./transport.js";
@@ -122,11 +122,24 @@ export function lockFingerprint(path) {
 // npm ci in the staged copy, so the running app's dependencies are untouched
 // until the swap. Needs registry access, like the first install.
 export function installDependencies(directory, node, run = spawnSync) {
-  const npm = join(dirname(node), "node_modules", "npm", "bin", "npm-cli.js");
-  if (!existsSync(npm)) throw new Error("The release changes dependencies, but npm was not found next to Node.js.");
+  // Windows keeps npm beside node.exe; Linux and macOS keep it under ../lib.
+  const npm = [join(dirname(node), "node_modules", "npm", "bin", "npm-cli.js"),
+    join(dirname(node), "..", "lib", "node_modules", "npm", "bin", "npm-cli.js")].find((candidate) => existsSync(candidate));
+  if (!npm) throw new Error("The release changes dependencies, but npm was not found next to Node.js.");
   const result = run(node, [npm, "ci", "--omit=dev", "--no-audit", "--no-fund"], { cwd: directory, encoding: "utf8", windowsHide: true, timeout: 900_000 });
   if (result.error || result.status !== 0) {
     throw new Error(`The release changes dependencies and npm ci failed, so nothing was installed: ${(result.error?.message || result.stderr || "").trim().split("\n").slice(-3).join(" ")}`);
+  }
+}
+
+// Earlier releases staged here were installed or abandoned; each is a full
+// copy of EDITH, so they are removed before the next one is downloaded.
+function removeStagedReleases(updatesDir) {
+  let names = [];
+  try { names = readdirSync(updatesDir); } catch { return; }
+  for (const name of names) {
+    if (!/^[0-9a-f]{7,40}$/.test(name)) continue;
+    try { rmSync(join(updatesDir, name), { recursive: true, force: true }); } catch { /* left for the next update */ }
   }
 }
 
@@ -134,6 +147,7 @@ export function installDependencies(directory, node, run = spawnSync) {
 export async function stageRelease(manifest, { root = PACKAGE_ROOT, updatesDir = UPDATES_DIR, env = process.env, extract = extractZip,
   install = installDependencies, onProgress = () => {}, ...options } = {}) {
   const directory = join(updatesDir, manifest.commit);
+  removeStagedReleases(updatesDir);
   rmSync(directory, { recursive: true, force: true });
   mkdirSync(directory, { recursive: true });
   const archive = join(directory, manifest.file);

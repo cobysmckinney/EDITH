@@ -4,7 +4,7 @@
 import { saveMemory } from "../memory.js";
 import { readBuiltInSkills } from "../built-in-skills.js";
 import { checkSkillSafety, checkMemorySafety } from "./safety.js";
-import { saveLearnedSkill, readSkillFile, archiveSkill } from "./skill-store.js";
+import { saveLearnedSkill, readSkillFile, archiveSkill, SKILL_FILE_NAME } from "./skill-store.js";
 import { queueSuggestion, takeSuggestion } from "./state.js";
 
 const STOP_WORDS = new Set(["a", "an", "and", "the", "to", "of", "for", "in", "on", "with", "or", "use", "when", "it", "is", "by", "from", "this", "that", "your", "my"]);
@@ -39,7 +39,9 @@ const builtInNames = () => readBuiltInSkills().map((skill) => skill.name);
 // Decides create vs update for a proposal against the current skills.
 // Returns { mode: "create"|"update", skill } or { rejected: reason }.
 export function resolveTarget(proposal, skills) {
-  const personal = skills.filter((skill) => !skill.builtIn);
+  // A hand-written file may have any name ("meeting notes.md"); a proposal
+  // can only update skills the store can address.
+  const personal = skills.filter((skill) => !skill.builtIn && SKILL_FILE_NAME.test(skill.name));
   const builtIns = builtInNames();
   let skill = proposal.skill;
   if (builtIns.some((name) => name.toLowerCase() === skill.name)) return { rejected: "built_in" };

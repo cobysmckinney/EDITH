@@ -51,21 +51,29 @@ function relationships(xml, check) {
   return result;
 }
 function sharedStrings(xml, check) {
-  const strings = []; let current = null, root = false;
+  // phonetic: inside <rPh>, a reading aid (furigana) that is not cell text.
+  const strings = []; let current = null, root = false, phonetic = false;
   xmlRead(xml, (tag, parent, depth) => {
     const name = local(tag, S);
     if (depth === 1) { if (name !== 'sst') fail(); root = true; }
     if (depth === 2 && parent === 'sst' && name === 'si') { current = ''; if (strings.length >= MAX_CELLS) fail(); }
     if (name === 'si' && depth !== 2 || name === 't' && current === null) fail();
+    if (name === 'rPh') phonetic = true;
   }, (value, name) => {
-    if (name === 't' && current !== null) { current += value; if (current.length > MAX_TEXT) fail(); }
-  }, (tag, name, depth) => { if (depth === 2 && name === 'si') { strings.push(current); current = null; } }, check);
+    if (name === 't' && current !== null && !phonetic) { current += value; if (current.length > MAX_TEXT) fail(); }
+  }, (tag, name, depth) => {
+    if (name === 'rPh') phonetic = false;
+    if (depth === 2 && name === 'si') { strings.push(current); current = null; }
+  }, check);
   if (!root) fail();
   return strings;
 }
 function parseSheet(xml, name, index, shared, items, warnings, check) {
   let root = false, inData = false, row = 0, cell = null, capture = '', captureText = false, count = 0;
   const seen = new Set();
+  // A filled-down formula is written once, in its first cell; the cells
+  // below carry an empty <f t="shared" si="N"/> that refers to it.
+  const sharedFormulas = new Map();
   xmlRead(xml, (tag, parent, depth) => {
     const n = local(tag, S);
     if (depth === 1) { if (n !== 'worksheet') fail(); root = true; }
@@ -84,16 +92,28 @@ function parseSheet(xml, name, index, shared, items, warnings, check) {
     }
     if (cell && (n === 'v' || n === 'f' || n === 't')) {
       if (n === 't' && parent !== 'is' && parent !== 'r') return;
+      if (n === 'f') cell.sharedIndex = attr(tag, 't') === 'shared' ? attr(tag, 'si') ?? null : null;
       capture = ''; captureText = true;
     }
   }, (value) => { if (captureText) { capture += value; if (capture.length > MAX_TEXT) fail(); } },
   (tag, n) => {
     if (!cell) { if (n === 'sheetData') inData = false; return; }
     if (n === 'v') { cell.value = capture; cell.hasValue = true; captureText = false; }
-    if (n === 'f') { cell.formula = capture; captureText = false; }
+    if (n === 'f') {
+      cell.formula = capture; captureText = false;
+      if (cell.sharedIndex !== null) {
+        if (capture) sharedFormulas.set(cell.sharedIndex, { address: cell.address, formula: capture });
+        else {
+          const first = sharedFormulas.get(cell.sharedIndex);
+          if (!first) fail();
+          cell.formula = `(shared formula of ${first.address}: ${first.formula})`;
+          warnings.add('Shared formulas are shown as written in their first cell; their references are relative to that cell.');
+        }
+      }
+    }
     if (n === 't' && captureText) { cell.value = (cell.value ?? '') + capture; if (cell.value.length > MAX_TEXT) fail(); cell.hasValue = true; captureText = false; }
     if (n !== 'c') return;
-    const { type, formula, value, hasValue, ...location } = cell;
+    const { type, formula, value, hasValue, sharedIndex: _sharedIndex, ...location } = cell;
     cell = null;
     if (!hasValue && formula === null) return;
     let kind, decoded;

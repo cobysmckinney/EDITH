@@ -53,11 +53,14 @@ export function copyRelease(source, target, backupDir, journal) {
   }
 }
 
-function moveDirectory(from, to) {
+// onCopied: across volumes the move is a copy followed by a delete; it runs
+// once the copy is complete, before the original starts to disappear.
+function moveDirectory(from, to, onCopied = () => {}) {
   try { renameSync(from, to); }
   catch (error) {
     if (error.code !== "EXDEV") throw error;
     cpSync(from, to, { recursive: true });
+    onCopied();
     rmSync(from, { recursive: true, force: true });
   }
 }
@@ -65,7 +68,12 @@ function moveDirectory(from, to) {
 // Swaps in the dependencies the app installed in the staged copy.
 export function swapModules(source, target, backupDir, journal) {
   const current = join(target, "node_modules");
-  if (existsSync(current)) { moveDirectory(current, join(backupDir, "node_modules")); journal.modulesBackedUp = true; }
+  // Marked as soon as the backup is whole: a delete that then fails partway
+  // (a locked file) has already damaged the original, which must be restored.
+  if (existsSync(current)) {
+    moveDirectory(current, join(backupDir, "node_modules"), () => { journal.modulesBackedUp = true; });
+    journal.modulesBackedUp = true;
+  }
   moveDirectory(join(source, "node_modules"), current);
   journal.modulesReplaced = true;
 }
@@ -73,7 +81,9 @@ export function swapModules(source, target, backupDir, journal) {
 export function rollback(target, backupDir, journal) {
   for (const file of journal.added) rmSync(join(target, file), { force: true });
   for (const file of journal.replaced) copyFileSync(join(backupDir, file), join(target, file));
-  if (journal.modulesReplaced) rmSync(join(target, "node_modules"), { recursive: true, force: true });
+  // Whatever is there now (the new modules, or a partly moved copy) makes
+  // way for the backup.
+  if (journal.modulesReplaced || journal.modulesBackedUp) rmSync(join(target, "node_modules"), { recursive: true, force: true });
   if (journal.modulesBackedUp) moveDirectory(join(backupDir, "node_modules"), join(target, "node_modules"));
 }
 

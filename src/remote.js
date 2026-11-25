@@ -72,15 +72,33 @@ const READ_ONLY_SUBCOMMANDS = {
   klist: /^(tickets|tgt|sessions)?$/i,
   nltest: /^\/(dsgetdc|sc_query|dclist|domain_trusts|parentdomain|dsgetsite)/i,
   query: /^(user|session|process)$/i,
+  // /release, /renew, /flushdns and /registerdns change the network state.
+  ipconfig: /^(\/(all|displaydns|allcompartments))?$/i,
+  // -d and -s edit the ARP table.
+  arp: /^(\/[ag])?$/i,
+  // Case matters: -R and -RR purge and re-register names, -r only lists.
+  nbtstat: /^(\/[aAcnrsS])?$/,
 };
+
+// Arguments that make an otherwise read-only program change something,
+// wherever they appear.
+const MUTATING_ARGUMENTS = {
+  dcdiag: /^\/(fix|fixmachineaccount|recreatemachineaccount)$/i,
+  sort: /^\/o/i,
+};
+
+const elementText = (element) => (element.kind === "parameter" ? `-${element.name}` : String(element.value ?? "")).replace(/^-/, "/");
 
 function nativeProblem(command) {
   const name = String(command.resolved ?? command.name ?? "").toLowerCase().replace(/^.*[\\/]/, "").replace(/\.exe$/, "");
   if (!READ_ONLY_NATIVE.has(name)) return name || "an unnamed command";
+  const elements = (command.elements ?? []).filter((element) => element.kind === "argument" || element.kind === "parameter");
+  const mutating = MUTATING_ARGUMENTS[name] && elements.map(elementText).find((text) => MUTATING_ARGUMENTS[name].test(text));
+  if (mutating) return `${name} ${mutating}`;
   const rule = READ_ONLY_SUBCOMMANDS[name];
   if (!rule) return null;
-  const first = (command.elements ?? []).find((element) => element.kind === "argument" || element.kind === "parameter");
-  const text = first ? (first.kind === "parameter" ? `-${first.name}` : String(first.value ?? "")).replace(/^-/, "/") : "";
+  const first = elements[0];
+  const text = first ? elementText(first) : "";
   return rule.test(text) || (name === "klist" && !first) ? null : `${name} ${text}`.trim();
 }
 
@@ -114,15 +132,21 @@ const BASH_READ_ONLY = new Set(["cat", "ls", "df", "du", "free", "uptime", "unam
 export function bashReadOnlyProblem(command, suffix = "The command must be read-only.") {
   const text = String(command ?? "");
   if (/`|\$\(|<\(|>\(/.test(text)) return `Refused: command substitution is not allowed here. ${suffix}`;
-  if (/(^|[^0-9&>])>{1,2}(?!\s*\/dev\/null\b)|&>(?!\s*\/dev\/null\b)/.test(text)) return `Refused: the command redirects output to a file. ${suffix}`;
+  // Any descriptor's output to a file (1>file, 2>>file); /dev/null and
+  // descriptor duplication (2>&1, >&2) write no file.
+  if (/(?<![&>])>{1,2}(?!>|\s*(?:\/dev\/null\b|&\d))|&>(?!\s*\/dev\/null\b)/.test(text)) return `Refused: the command redirects output to a file. ${suffix}`;
   const blocked = [];
-  for (const raw of text.split(/\|\||&&|[;|&\n]/)) {
+  // 2>&1 and &>/dev/null are not a command separator followed by a program.
+  for (const raw of text.replace(/\d*>&\d+|&>\s*\/dev\/null\b/g, " ").split(/\|\||&&|[;|&\n]/)) {
     const words = raw.trim().split(/\s+/).filter(Boolean);
     while (words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0])) words.shift();
     if (!words.length) continue;
     const program = words[0].replace(/^.*\//, "");
     const rest = words.slice(1).join(" ");
     if (!BASH_READ_ONLY.has(program)) { blocked.push(program); continue; }
+    // env with arguments runs another program; alone it only lists variables.
+    if (program === "env" && words.length > 1) blocked.push("env running a command");
+    if (program === "sort" && /(^|\s)(-[a-zA-Z]*o|--output)/.test(rest)) blocked.push("sort --output");
     if (program === "sed" && /(^|\s)-[a-zA-Z]*i|--in-place/.test(rest)) blocked.push("sed -i");
     if (program === "awk" && /system\s*\(|print\s*>|\|\s*getline|close\s*\(/.test(rest)) blocked.push("awk with side effects");
     if (program === "find" && /(^|\s)-(delete|exec|execdir|ok|okdir|fprint\w*|fls)\b/.test(rest)) blocked.push("find with actions");

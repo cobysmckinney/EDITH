@@ -92,7 +92,9 @@ IFS=. read -r major minor _ <<< "$version"
 
 if [[ ! -d $repo/node_modules ]] && (( install_deps )); then
   say 'Installing JavaScript dependencies (npm ci)...'
+  # Windows keeps npm beside node.exe; Linux and macOS keep it under ../lib.
   npm_cli=$(dirname -- "$node")/node_modules/npm/bin/npm-cli.js
+  [[ -f $npm_cli ]] || npm_cli=$(dirname -- "$node")/../lib/node_modules/npm/bin/npm-cli.js
   [[ -f $npm_cli ]] || fail 'npm was not found next to node. Run "npm ci" in the EDITH folder, then rerun this script.'
   (cd -- "$repo" && "$node" "$npm_cli" ci --no-audit --no-fund) || fail 'npm ci failed.'
 fi

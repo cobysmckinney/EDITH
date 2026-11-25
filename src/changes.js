@@ -56,6 +56,8 @@ const DEFAULT_APPLY_TIMEOUT_S = 600;
 const VERIFY_TIMEOUT_MS = 180_000;
 const HEAD_CHARS = 6_000;
 const TAIL_CHARS = 6_000;
+// How long a finished script's output pipes are read before it is reported.
+const EXIT_GRACE_MS = 1_000;
 const MAX_ENCODED_COMMAND = 24_000;
 const WINDOWS_ONLY = "Safe changes (change_*) currently support Windows only.";
 
@@ -100,7 +102,9 @@ const psLiteral = (value) => `'${String(value).replace(/['‘’‚‛]/g, "$&$&
 function loggedRun(logPath, output, result) {
   const body = String(output ?? "");
   try { writeFileSync(logPath, body, { mode: 0o600 }); } catch { /* the result still carries head/tail */ }
-  return { ...result, output_head: body.slice(0, HEAD_CHARS), output_tail: body.length > HEAD_CHARS ? body.slice(-TAIL_CHARS) : "", bytes: Buffer.byteLength(body) };
+  // The tail never repeats text the head already shows.
+  return { ...result, output_head: body.slice(0, HEAD_CHARS),
+    output_tail: body.length > HEAD_CHARS ? body.slice(Math.max(HEAD_CHARS, body.length - TAIL_CHARS)) : "", bytes: Buffer.byteLength(body) };
 }
 
 function sessionOutput(run) {
@@ -273,13 +277,14 @@ export function runScriptProcess({ script, scriptPath, logPath, timeoutMs = DEFA
       ? powerShellArguments(script)
       : ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", scriptPath];
     const fd = openSync(logPath, "w", 0o600);
-    let head = "", tail = "", bytes = 0, stopped = "", settled = false, timer = null, onAbort = null;
+    let head = "", tail = "", bytes = 0, chars = 0, stopped = "", settled = false, timer = null, graceTimer = null, onAbort = null;
     const stderrChunks = [];
     let stderrBytes = 0;
     const collect = (chunk) => {
       try { writeSync(fd, chunk); } catch {}
       bytes += chunk.length;
       const textValue = chunk.toString("utf8");
+      chars += textValue.length;
       if (head.length < HEAD_CHARS) head += textValue.slice(0, HEAD_CHARS - head.length);
       tail = (tail + textValue).slice(-TAIL_CHARS);
     };
@@ -287,11 +292,14 @@ export function runScriptProcess({ script, scriptPath, logPath, timeoutMs = DEFA
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      clearTimeout(graceTimer);
       if (onAbort) signal?.removeEventListener("abort", onAbort);
       const errors = decodeCliXml(Buffer.concat(stderrChunks).toString("utf8")).trim();
       if (errors) collect(Buffer.from(`${bytes ? "\r\n" : ""}---- errors and warnings ----\r\n${errors}\r\n`, "utf8"));
       try { closeSync(fd); } catch {}
-      resolve({ ...result, output_head: head, output_tail: bytes > HEAD_CHARS ? tail : "", bytes });
+      // Only what the head does not already show.
+      const tailChars = Math.min(TAIL_CHARS, chars - head.length);
+      resolve({ ...result, output_head: head, output_tail: tailChars > 0 ? tail.slice(-tailChars) : "", bytes });
     };
     let child;
     try { child = spawn(POWERSHELL_EXECUTABLE, args, { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] }); }
@@ -307,11 +315,24 @@ export function runScriptProcess({ script, scriptPath, logPath, timeoutMs = DEFA
     onAbort = () => stop("cancelled");
     signal?.addEventListener("abort", onAbort, { once: true });
     child.on("error", (error) => finish({ error: `Could not start ${POWERSHELL_EXECUTABLE}: ${error.message}`, not_executed: true }));
-    child.on("close", (code) => {
+    const ended = (code) => {
       if (stopped === "timed_out") return finish({ error: `The script timed out after ${Math.round(timeoutMs / 1000)} s and was stopped; it may have partly run.`, timed_out: true, exit_code: code });
       if (stopped === "cancelled") return finish({ error: "Cancelled while the script was running; it may have partly run.", cancelled: true, exit_code: code });
       finish({ exit_code: code });
+    };
+    // "close" waits for every holder of the output pipes, including a program
+    // the script left running in the background. Report the script's own exit
+    // shortly after it instead of a false timeout once that program ends.
+    child.on("exit", (code) => {
+      if (settled) return;
+      graceTimer = setTimeout(() => {
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        ended(code);
+      }, EXIT_GRACE_MS);
+      graceTimer.unref?.();
     });
+    child.on("close", ended);
   });
 }
 

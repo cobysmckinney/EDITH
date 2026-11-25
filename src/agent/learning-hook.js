@@ -4,6 +4,8 @@
 import { readTunables } from "../config.js";
 import { notifyRequestFinished } from "../features/index.js";
 import { looksLikeCorrection } from "../learning/digest.js";
+import { requestPlan } from "../load-balancer.js";
+import { readProviders } from "../providers.js";
 
 const MAX_TOOL_LOG = 200;
 
@@ -12,11 +14,18 @@ export function installLearningHook(ctx) {
 
   // One side request: no tools, nothing shown, bounded output. Uses the
   // agent's own model client and runtime session (no second HTTP client).
+  // Local sign-in runtimes (Codex, Claude Code) refuse a max-token override.
+  function acceptsMaxTokens() {
+    let plan = null;
+    try { plan = requestPlan(process.env, readProviders, ctx.selection); } catch { /* the process-wide runtime decides */ }
+    return (plan?.endpoint?.kind ?? (process.env.MODEL_RUNTIME || "api")) === "api";
+  }
+
   async function callModel(prompt, signal, { maxTokens = 2_000 } = {}) {
     const { tunables } = readTunables();
     const reply = await ctx.callApi([{ role: "user", content: prompt }], () => {}, signal, {
       mode: "bridge", tools: [],
-      tuning: { ...tunables, maxTokens: Math.min(tunables.maxTokens ?? maxTokens, maxTokens) },
+      tuning: acceptsMaxTokens() ? { ...tunables, maxTokens: Math.min(tunables.maxTokens ?? maxTokens, maxTokens) } : tunables,
       timeoutMs: tunables.requestTimeoutMs, retries: tunables.requestRetries, runtimeSession: ctx.runtimeSessions,
     });
     if (ctx.usage.record(reply?.usage, { prices: tunables.prices, model: ctx.currentModel() })) ctx.publishUsage();
@@ -53,8 +62,10 @@ export function installLearningHook(ctx) {
     const usedSkills = [...new Set([...ctx.activeSkills,
       ...turn.toolLog.filter((call) => call.name === "use_skill" && !call.failed).map((call) => String(call.args?.name ?? ""))])]
       .map((name) => ctx.userSkills.find((skill) => skill.name.toLowerCase() === name.toLowerCase())?.name).filter(Boolean);
+    // Found by identity: a compaction during the turn moves every index.
+    const start = turn.history.indexOf(turn.userMessage);
     return { userText: turn.userText, toolLog: turn.toolLog, corrections, usedSkills,
-      finalText: finalReply(turn.history, turn.historyStart ?? 0) };
+      finalText: finalReply(turn.history, Math.max(0, start)) };
   }
 
   function baseEvent() {

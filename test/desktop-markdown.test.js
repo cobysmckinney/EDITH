@@ -133,6 +133,24 @@ test("links: only http(s) and mailto become links; other targets stay text", () 
   for (const bad of ["javascript:alert(1)", "data:text/html,x", "https://a b", 'https://x"onclick=1', "//evil.example"]) assert.equal(safeLinkUrl(bad), null, bad);
 });
 
+test("numbered steps keep their numbers, lone asterisks stay text, and CRLF text has the same blocks", () => {
+  assert.equal(fullRender("1. A\n\n2. B\n\n3. C"), '<div><ol><li>A</li></ol><ol start="2"><li>B</li></ol><ol start="3"><li>C</li></ol></div>');
+  assert.equal(fullRender("1. A\n2. B"), "<div><ol><li>A</li><li>B</li></ol></div>");
+  assert.equal(fullRender("Matches *.js and *.ts files"), "<div><p>Matches *.js and *.ts files</p></div>");
+  assert.equal(fullRender("2 * 3 * 4 = 24"), "<div><p>2 * 3 * 4 = 24</p></div>");
+  assert.equal(fullRender("an *emphasised* and **strong** word"), "<div><p>an <em>emphasised</em> and <strong>strong</strong> word</p></div>");
+  assert.equal(fullRender("See https://en.example.org/wiki/Foo_(bar)."),
+    '<div><p>See <a href="https://en.example.org/wiki/Foo_(bar)" rel="noopener noreferrer">https://en.example.org/wiki/Foo_(bar)</a>.</p></div>');
+  assert.equal(fullRender("(see https://example.com/a)"),
+    '<div><p>(see <a href="https://example.com/a" rel="noopener noreferrer">https://example.com/a</a>)</p></div>');
+  assert.equal(fullRender("# Title\r\n\r\n- one\r\n- two\r\n"), fullRender("# Title\n\n- one\n- two\n"));
+  const streamed = new FakeElement("div");
+  const view = createMarkdownView(streamed);
+  const text = "1. A\r\n\r\n2. B\r\n```\r\ncode\r\n```\r\n";
+  for (let length = 1; length <= text.length; length++) view.update(text.slice(0, length));
+  assert.equal(streamed.html, fullRender(text));
+});
+
 test("pipe tables render with a header, body rows and alignment; text inside stays text", () => {
   const table = ["| A | B |", "| :--- | ---: |", "| **x** | <b>2</b> |", String.raw`| y \| z | 3 |`].join("\n");
   assert.equal(fullRender(table),

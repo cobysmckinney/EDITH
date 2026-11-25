@@ -54,14 +54,30 @@ function PlanPanel({ plan }) {
 // elsewhere (the sidebar, the composer) does not re-render it; inside, only
 // the active turn gets the changing phase.
 const NO_ENTRIES = [];
+
+// A notice in the middle of a run (a correction, an approved plan) splits
+// its reply in two. Only the last part is the running one and carries the
+// run's outcome, time and usage; an earlier part shows as finished work.
+// Kept per group so a memoized Turn sees the same object while it is unchanged.
+const earlierParts = new WeakMap();
+function earlierPart(group, turn) {
+  if (!earlierParts.has(group)) {
+    earlierParts.set(group, { startedAt: group.entries[0].at, finishedAt: group.entries.at(-1).at, replayed: turn?.replayed === true });
+  }
+  return earlierParts.get(group);
+}
+
 const Conversation = memo(function Conversation({ groups, turns, currentTurn, phase, phaseSince, reasoning, onLearnedAction }) {
   // A run that has produced nothing yet still shows its live status.
   const waitingTurn = currentTurn && turns[currentTurn] && !turns[currentTurn].finishedAt &&
     !groups.some(group => group.turnId === currentTurn) ? turns[currentTurn] : null;
+  const lastPart = new Map();
+  groups.forEach((group, index) => { if (group.turnId) lastPart.set(group.turnId, index); });
   return <div id="messages" aria-label="Messages">
-    {groups.map(group => {
+    {groups.map((group, index) => {
       if (!group.turnId) return <Message key={group.entry.id} entry={group.entry} onLearnedAction={onLearnedAction} />;
-      const turn = turns[group.turnId] ?? { startedAt: group.entries[0].at, finishedAt: group.entries[0].at };
+      const turn = lastPart.get(group.turnId) !== index ? earlierPart(group, turns[group.turnId])
+        : turns[group.turnId] ?? { startedAt: group.entries[0].at, finishedAt: group.entries[0].at };
       const active = group.turnId === currentTurn && !turn.finishedAt;
       return <Turn key={`${group.turnId}-${group.entries[0].id}`} entries={group.entries} turn={turn}
         phase={active ? phase : null} phaseSince={active ? phaseSince : 0} showReasoning={reasoning} />;

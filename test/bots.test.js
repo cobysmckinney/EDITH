@@ -108,6 +108,34 @@ test("a finished bot run keeps the bot active and waiting", async () => {
   assert.equal(after.last_status, "Finished");
 });
 
+test("editing a bot without changing its schedule does not postpone its next run", () => {
+  const now = Date.parse("2026-11-24T10:00:00Z");
+  const bot = bots.createBot({ name: "Daily", mission: "Check.", schedule: "every 1d" });
+  const due = bots.findBot(bot.id).next_run_at;
+  // The desktop edit form always sends the schedule along with the name.
+  const renamed = bots.updateBot(bot.id, { name: "Daily check", schedule: "every 1d" }, now);
+  assert.equal(renamed.name, "Daily check");
+  assert.equal(renamed.next_run_at, due);
+  assert.notEqual(bots.updateBot(bot.id, { schedule: "every 2d" }, now).next_run_at, due);
+});
+
+test("Run now on a paused bot runs it once and leaves it paused", async () => {
+  const bot = bots.createBot({ name: "Paused", mission: "Do it.", schedule: "0 17 * * 5" });
+  bots.updateBot(bot.id, { enabled: false });
+  bots.queueBotRun(bot.id, Date.now() - 1_000);
+  const ran = [];
+  const scheduler = startScheduler({ intervalMs: 60_000, runJob: async (job) => { ran.push(job.id); return { outcome: "Finished", sessionId: "s1" }; } });
+  try { await scheduler.tick(); } finally { scheduler.stop(); }
+  assert.deepEqual(ran, [bot.id]);
+  const after = bots.findBot(bot.id);
+  assert.equal(after.enabled, false);
+  assert.equal(after.next_run_at, null);
+  assert.equal(after.pause_after_run, undefined);
+  assert.equal(after.runs, 1);
+  // Resuming by hand puts it back on its schedule.
+  assert.ok(bots.updateBot(bot.id, { enabled: true }).next_run_at);
+});
+
 test("the notebook keeps one earlier version and refuses secrets and oversize text", () => {
   const bot = bots.createBot({ name: "Notes", mission: "Learn." });
   assert.equal(bots.readNotebook(bot.id), "");

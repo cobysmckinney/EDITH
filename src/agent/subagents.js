@@ -132,10 +132,12 @@ function compactSubagentHistory(turn, build, measuredTools) {
     const isResult = message.role === "tool" || (message.role === "user" && String(message.content).startsWith(HOST_RESULT_PREFIX));
     if (!isResult || typeof message.content !== "string" || message.content.length <= 600) continue;
     const shortened = `${message.content.slice(0, 400)}\n[Earlier result shortened to fit the subagent's budget.]`;
-    size -= message.content.length - shortened.length;
     turn.history[index] = { ...message, content: shortened };
+    // Measured again each time: the request already carries results outside
+    // the working set shortened, so the stored length overstates the saving.
+    size = measureRequest(build(turn.history), measuredTools).chars;
   }
-  if (measureRequest(build(turn.history), measuredTools).chars > budget) {
+  if (size > budget) {
     throw Object.assign(new Error("The subagent's material exceeds its context budget (MAX_CONTEXT_CHARS)."), { subagentStop: true });
   }
 }

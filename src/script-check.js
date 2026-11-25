@@ -419,7 +419,9 @@ const lower = (value) => String(value ?? "").toLowerCase();
 const unique = (values) => [...new Set(values)].slice(0, MAX_LISTED);
 const paramNames = (command) => command.elements.flatMap((element) =>
   element.kind === "parameter" ? [lower(element.name)] : element.kind === "splat" ? (element.entries ?? []).map((entry) => lower(entry.name)) : []);
-const matchesParam = (given, full) => given.length > 0 && full.startsWith(given);
+// Exact names only: a prefix is often a complete Windows PowerShell 5.1
+// parameter (Split-Path -Leaf is not -LeafBase, Get-ChildItem -Fo is -Force).
+const matchesParam = (given, full) => given === full;
 
 function groupCommands(parsed) {
   const groups = { cmdlets: [], functions: [], external_apps: [], scripts: [], unknown: [], dynamic: [] };

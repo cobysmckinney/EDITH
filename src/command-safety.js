@@ -229,6 +229,9 @@ const PROFILE_ROOT = /^(?:~|\$home|\$\{?home\}?|\$env:userprofile|%userprofile%|
 const HOME_PREFIX = /^(?:~|\$home|\$\{?home\}?|\$env:userprofile|%userprofile%|\$env:home)(?=\/|$)/;
 const REGISTRY_PATH = /^(?:hk(?:lm|cu|cr|u|cc)|hkey_[a-z_]+|registry::|microsoft\.powershell\.core\\registry::)/;
 
+// Discarding output or writing to the terminal changes no file.
+const DEVICE_SINK = /^\/dev\/(?:null|stdout|stderr|tty|fd\/\d+)$/i;
+
 const slashes = (value) => value.replace(/\\/g, "/").replace(/\/{2,}/g, (m, offset) => (offset === 0 ? m : "/"));
 
 export function isSystemPath(value) {
@@ -273,12 +276,34 @@ const COPY_MOVE = ["copy-item", "cp", "cpi", "copy", "move-item", "mv", "mi", "m
 const WRITE = [...COPY_MOVE, "set-content", "sc", "add-content", "ac", "out-file", "clear-content", "clc", "new-item", "ni",
   "rename-item", "ren", "rni", "tee-object", "tee"];
 
+// PowerShell parameters whose following argument is a value, never a path
+// the command writes to (New-Item -ItemType File <path>).
+const VALUE_PARAMS = ["itemtype", "type", "encoding", "filter", "include", "exclude", "value", "credential", "stream", "delimiter"];
+
+function withoutParamValues(args) {
+  return args.filter((_arg, index) => {
+    const before = /^-([a-z][\w-]*)$/.exec(args[index - 1] ?? "");
+    return !(before && before[1].length >= 2 && VALUE_PARAMS.some((name) => name.startsWith(before[1])));
+  });
+}
+
+function bashTargetDirectory(args) {
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "-t") return args[i + 1] ?? "";
+    if (args[i].startsWith("--target-directory=")) return args[i].slice("--target-directory=".length);
+  }
+  return undefined;
+}
+
 // The paths a write command changes: the destination of a copy or move,
 // otherwise -Path/-FilePath or the first positional path (every path for tee).
-function writeTargets(args, name) {
-  const positional = pathArgs(args);
+function writeTargets(args, name, shell) {
+  const bash = shell === "bash";
+  const positional = pathArgs(bash ? args : withoutParamValues(args));
   if (COPY_MOVE.includes(name)) {
-    const destination = paramValue(args, "destination", 1);
+    // -Destination is PowerShell's; in bash "-d" is a cp flag, and the
+    // directory form is -t DIR or --target-directory=DIR.
+    const destination = bash ? bashTargetDirectory(args) : paramValue(args, "destination", 1);
     if (destination !== undefined) return [destination];
     return name === "robocopy" ? positional.slice(1, 2) : positional.slice(-1);
   }
@@ -302,7 +327,9 @@ const BROWSERS = new Set(["chrome", "msedge", "firefox", "brave", "opera"]);
 const READ_ONLY_FILTERS = new Set(["select-string", "sls", "findstr", "grep", "netstat", "get-nettcpconnection", "ping",
   "echo", "write-output", "write-host", "write", "test-netconnection", "tnc", "nslookup", "resolve-dnsname", "where-object",
   "where", "?", "select-object", "select", "sort-object", "format-table", "format-list", "test-connection", "get-netroute",
-  "get-netipaddress", "ss", "lsof"]);
+  "get-netipaddress", "ss", "lsof",
+  // Clients connect to an address; they never listen on one.
+  "curl", "wget", "iwr", "irm", "invoke-webrequest", "invoke-restmethod"]);
 
 // Start-Process (or cmd's start) opens a window unless it runs a console
 // tool with -NoNewWindow / -WindowStyle Hidden (cmd: start /b). URLs,
@@ -361,7 +388,7 @@ const SEGMENT_RULES = [
     test: (a, ctx) => a.some(isSystemPath) && (ctx.name !== "icacls" || a.some((arg) => /^\/(grant|deny|setowner|reset|remove|inheritance|setintegritylevel|restore)/.test(arg)))
       && "changing permissions on system files can break the OS or weaken security" },
   { category: "destructive", commands: WRITE, label: "Modifies files in a system location",
-    test: (a, ctx) => writeTargets(a, ctx.name).some((arg) => isSystemPath(arg) || DRIVE_ROOT.test(slashes(arg))) && "writes to a drive root or system folder" },
+    test: (a, ctx) => writeTargets(a, ctx.name, ctx.shell).some((arg) => isSystemPath(arg) || DRIVE_ROOT.test(slashes(arg))) && "writes to a drive root or system folder" },
   { category: "destructive", commands: ["robocopy"], label: "Mirrors folders (deletes extra files)",
     test: (a) => slashFlag(a, "/mir", "/purge") && "/mir and /purge delete destination files missing from the source" },
   { category: "destructive", commands: ["rsync"], label: "Mirrors folders (deletes extra files)",
@@ -402,7 +429,8 @@ const SEGMENT_RULES = [
   { category: "system_config", commands: ["register-scheduledtask", "unregister-scheduledtask", "set-scheduledtask", "start-scheduledtask", "disable-scheduledtask", "enable-scheduledtask", "at"],
     label: "Changes scheduled tasks", test: () => "creates, changes or runs a scheduled task" },
   { category: "system_config", commands: ["crontab"], label: "Changes scheduled tasks",
-    test: (a) => !a.every((arg) => arg === "-l" || arg.startsWith("-u")) && "replaces or edits the crontab" },
+    // Listing another user's crontab (-l -u bob) changes nothing either.
+    test: (a) => !a.every((arg, index) => arg === "-l" || arg.startsWith("-u") || (a[index - 1] === "-u" && a.includes("-l"))) && "replaces or edits the crontab" },
   { category: "system_config", commands: ["set-mppreference", "add-mppreference", "remove-mppreference"], label: "Weakens Microsoft Defender",
     test: (a, ctx) => (ctx.name !== "set-mppreference" || a.some((arg) => /^-(disable|exclusion)/.test(arg) || /^-\w+:\$?(true|1)$/.test(arg))) && "disables protection or adds exclusions" },
   { category: "system_config", commands: ["secedit", "lgpo", "gpupdate"], label: "Changes group policy",
@@ -550,7 +578,7 @@ const SEGMENT_RULES = [
 // .NET/COM calls.
 const TEXT_RULES = [
   { category: "remote_code", label: "Downloads and runs code",
-    pattern: /(invoke-webrequest|\biwr\b|invoke-restmethod|\birm\b|\bcurl\b|\bwget\b|downloadstring|net\.webclient|start-bitstransfer)[^\n]*?\|\s*(&\s*)?(iex|invoke-expression|bash|sh|zsh|dash|ksh|fish|python\d?|py|node|perl|ruby|php|pwsh|powershell|cmd|source)\b/,
+    pattern: /(invoke-webrequest|\biwr\b|invoke-restmethod|\birm\b|\bcurl\b|\bwget\b|downloadstring|net\.webclient|start-bitstransfer)[^\n]*?\|\s*(&\s*)?(?:(?:iex|invoke-expression|bash|sh|zsh|dash|ksh|fish|pwsh|powershell|cmd|source)\b|(?:python\d?|py|node|perl|ruby|php)\b(?!\s+-[cme]\s))/,
     reason: "pipes downloaded content straight into an interpreter" },
   { category: "remote_code", label: "Downloads and runs code",
     pattern: /(\biex\b|invoke-expression)[\s\S]*?(downloadstring|invoke-webrequest|\biwr\b|invoke-restmethod|\birm\b|net\.webclient|\bcurl\b|\bwget\b)|(downloadstring|downloaddata)\s*\(/,
@@ -682,7 +710,7 @@ function classifySegment(tokens, ctx, depth, add) {
     if (reason) add(rule.category, rule.label, typeof reason === "string" ? reason : rule.label);
   }
   // Writes to system locations through redirection.
-  if (ctx.redirects?.some((target) => isSystemPath(target))) {
+  if (ctx.redirects?.some((target) => isSystemPath(target) && !DEVICE_SINK.test(target))) {
     add("destructive", "Modifies files in a system location", "redirects output into a system folder");
   }
   if (depth >= MAX_DEPTH) return;

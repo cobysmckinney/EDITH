@@ -65,6 +65,9 @@ export function installCommandHandlers(ctx) {
           toolGroups: saved.toolGroups, approvalMode: saved.approvalMode }, nextRecoveryId, recoveryOwner);
       }
       await ctx.computerSession.reset();
+      // A request that started while the desktop session was resetting would
+      // be orphaned by the swap below and leave the chat busy for good.
+      if (ctx.operation) throw new Error("A request started while the session was loading. Nothing changed; use /stop, then /resume again.");
       ctx.releaseCheckpoint();
       ctx.generation++;
       ctx.conversation = restored;
@@ -73,12 +76,17 @@ export function installCommandHandlers(ctx) {
       ctx.conversationId = saved.conversationId;
       ctx.recoveryId = nextRecoveryId;
       ctx.requestNumber = 0;
+      // The totals belong to the conversation that was just replaced.
+      usage.reset();
+      ctx.publishUsage();
       ctx.toolMode = saved.toolMode;
       ctx.resumeNotice = "History was resumed, not executed. Saved host requests/results are historical; never replay them automatically. Unconfirmed/interrupted operations may already have had side effects. Inspect current state before retrying." +
         (mismatch ? ` Saved workspace was ${saved.workspace || "unknown"}; user explicitly chose current workspace ${process.cwd()}. Old paths/results may not apply.` : "");
       ui.reset();
       ui.enterConversation();
       ctx.publishMeta();
+      // ui.reset() cleared the plan that restoreTaskState published.
+      ui.setPlan?.(ctx.plan);
       for (const message of ctx.conversation) {
         ui.message(message.role === "user" ? "HISTORY" : message.role === "tool" ? "TOOL HISTORY" : "EDITH", message.content || (message.tool_calls ? "[Historical native tool requests; not executed]" : ""));
       }
@@ -291,7 +299,12 @@ export function installCommandHandlers(ctx) {
   }
 
   async function listModels(filter, current) {
-    const models = await getModels(current.controller.signal);
+    // A chat with its own provider lists that provider's models, not the
+    // process-wide endpoint's.
+    const provider = ctx.selectedProvider();
+    const models = provider
+      ? await getModels(current.controller.signal, provider.apiUrl, provider.apiKey, undefined, provider.kind ?? "api")
+      : await getModels(current.controller.signal);
     checkCurrent(current);
     const matching = models.filter((id) => id.toLowerCase().includes(filter.toLowerCase()));
     if (!matching.length) {
@@ -301,7 +314,7 @@ export function installCommandHandlers(ctx) {
     const selected = await ui.pickModel(matching, models.length);
     checkCurrent(current);
     if (selected !== null) {
-      ctx.selectModel(selected);
+      ctx.selectModel(selected, { within: current });
     }
   }
 

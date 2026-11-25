@@ -208,9 +208,11 @@ export function wildcardToRegExp(pattern, { braces = true, ignoreCase = true } =
       regex += ")";
     } else if (braces && character === "," && inBrace) regex += "|";
     else if (character === "*" && source[index + 1] === "*") {
-      regex += ".*";
       index++;
-      if (source[index + 1] === "/") index++;
+      // "**/" is zero or more whole folders: "**/notes.md" must not match
+      // "secretnotes.md".
+      if (source[index + 1] === "/") { regex += "(?:.*/)?"; index++; }
+      else regex += ".*";
     } else if (character === "*") regex += "[^/]*";
     else if (character === "?") regex += "[^/]";
     else regex += character.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
