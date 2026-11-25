@@ -272,7 +272,6 @@ test("usage is normalized across providers, priced, and kept in a daily ledger",
   tracker.record({ prompt_tokens: 3000, completion_tokens: 1000 }, { prices: { input: 1, output: 2 }, requestChars: 12_000 });
   assert.equal(tracker.session.input, 3000);
   assert.equal(tracker.charsPerToken, 4);
-  assert.equal(tracker.contextChars(10_000), 36_000);
   assert.equal(ledgerTotals(1).output, 1000);
   assert.equal(formatUsage(tracker.session), "4.0k tokens · $0.0050");
 });

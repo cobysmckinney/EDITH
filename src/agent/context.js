@@ -8,7 +8,8 @@ import { DEFAULT_MAX_TOOL_ROUNDS } from "../constants.js";
 import { TOOL_DEFINITIONS } from "../tool-definitions.js";
 import { TOOL_REGISTRY } from "../tools.js";
 import { awaitWithSignal } from "../tool-results.js";
-import { fetchAvailableModels } from "../api.js";
+import { fetchAvailableModels, fetchModelListing } from "../api.js";
+import { createWindowDetector } from "../context-window.js";
 import { balancedLlmCall } from "../load-balancer.js";
 import { createAgentToolHandlers } from "../agent-tools.js";
 import { createTelemetry } from "../telemetry.js";
@@ -80,6 +81,10 @@ function createSerialConfirmation(ui) {
   };
 }
 
+// Context windows the endpoints' model listings report, shared by every chat
+// of the process (src/context-window.js).
+const modelWindows = createWindowDetector({ list: fetchModelListing });
+
 function createServices(ctx, ui, dependencies) {
   const usage = createUsageTracker();
   return {
@@ -91,6 +96,9 @@ function createServices(ctx, ui, dependencies) {
     callApi: dependencies.executeLlmCall ?? ((messages, onText, signal, options = {}) =>
       balancedLlmCall(messages, onText, signal, { selection: ctx.selection, ...options })),
     getModels: dependencies.fetchAvailableModels ?? fetchAvailableModels,
+    // An injected model call (tests, embedding hosts) has no real endpoint to
+    // list, so the budget uses the configured or assumed window instead.
+    contextWindows: dependencies.contextWindows ?? (dependencies.executeLlmCall ? null : modelWindows),
     // Long-lived local runtime processes (Codex app-server), closed on quit.
     runtimeSessions: dependencies.runtimeSessions ?? createRuntimeSessions(),
     // The Cua session is process-wide. A host running several agents decides

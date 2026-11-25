@@ -382,6 +382,25 @@ export async function compactHistory(history, buildMessages, tools, budget, keep
   return { history: replacement, dropCount: deterministic.dropCount, shortened: deterministic.shortened, charsBefore: deterministic.charsBefore, charsAfter: size, mode: "model" };
 }
 
+// The current task's rolling working set. Without it, every round of a long
+// task resends all of the task's earlier results in full, so the cost of a
+// task grows with the square of its rounds. Results before the index
+// returned here are sent shortened (shortenEarlierResults); the latest
+// `keepRounds` to `keepRounds + step - 1` rounds stay whole. The index moves
+// only every `step` rounds, so the request prefix stays the same for `step`
+// rounds at a time and prompt caches keep hitting in between. Returns -1
+// when nothing needs shortening yet.
+export const WORKING_SET_ROUNDS = 4;
+export const WORKING_RESULT_CHARS = 6_000;
+export function workingSetBoundary(items, start, { keepRounds = WORKING_SET_ROUNDS, step = WORKING_SET_ROUNDS } = {}) {
+  const rounds = [];
+  for (let index = Math.max(0, start); index < items.length; index++) {
+    if (items[index]?.role === "assistant") rounds.push(index);
+  }
+  const cut = Math.floor((rounds.length - keepRounds) / step) * step;
+  return cut > 0 ? rounds[cut] : -1;
+}
+
 // Tool results before `boundary` (earlier turns), shortened for one request
 // to `limit` characters, keeping their beginning and end. The history itself
 // is unchanged, and the boundary is fixed for a turn, so every round of the

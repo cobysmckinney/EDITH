@@ -17,7 +17,10 @@
 import { randomUUID } from "node:crypto";
 import { CONFIG_PATH } from "../constants.js";
 import { readTunables } from "../config.js";
-import { compactHistory, shortenEarlierResults, measureRequest, renderTranscript, SUMMARY_INSTRUCTIONS, PROTOCOL_ERROR_PREFIX, CLIENT_NOTE_PREFIX } from "../context.js";
+import { compactHistory, shortenEarlierResults, workingSetBoundary, WORKING_RESULT_CHARS, measureRequest, renderTranscript, SUMMARY_INSTRUCTIONS, PROTOCOL_ERROR_PREFIX, CLIENT_NOTE_PREFIX } from "../context.js";
+import { resolveContextBudget, describeContextBudget } from "../context-window.js";
+import { requestPlan } from "../load-balancer.js";
+import { readProviders } from "../providers.js";
 import { buildRequestMessages, prepareToolCalls, looksLikeDetachedToolRefusal, BridgeProtocolError, toolResultMessage, mergeConsecutiveUserMessages, stripStoredReasoning } from "../protocol.js";
 import { createResponseView, createThinkingView } from "../ui-helpers.js";
 import { memoryIndexText } from "../memory.js";
@@ -49,7 +52,7 @@ export function installTurnLoop(ctx) {
 
   function readRequestTunables() {
     const { tunables, warnings } = readTunables();
-    if (tunables.contextTokens) tunables.maxContextChars = usage.contextChars(tunables.contextTokens);
+    applyContextBudget(tunables);
     for (const warning of warnings) {
       ui.activity(`Configuration warning: ${warning}`);
       ui.message("SYSTEM", warning);
@@ -57,6 +60,53 @@ export function installTurnLoop(ctx) {
     const notice = ctx.refreshLimits();
     if (notice) ui.message("SYSTEM", `Ignoring invalid MAX_TOOL_ROUNDS: ${notice}`);
     return tunables;
+  }
+
+  // ------------------------------------------------------ context budget --
+
+  // The endpoints this chat's next request may use (balanced routes, its own
+  // provider, or the process-wide endpoint) and their runtime kind.
+  function contextEndpoints() {
+    let plan = null;
+    try { plan = requestPlan(process.env, readProviders, ctx.selection); } catch { /* the budget falls back to its default */ }
+    const kind = plan?.endpoint?.kind ?? (process.env.MODEL_RUNTIME || "api");
+    const endpoints = plan?.routes?.length ? plan.routes : plan?.endpoint ? [plan.endpoint]
+      : [{ apiUrl: process.env.API_URL, apiKey: process.env.API_KEY, model: plan?.model ?? process.env.MODEL }];
+    return { kind, endpoints };
+  }
+
+  // Sets the request budget (maxContextChars) from the model's context window
+  // as currently known (src/context-window.js).
+  function applyContextBudget(tunables, plan = null) {
+    const target = plan ?? (ctx.contextWindows ? contextEndpoints() : { kind: process.env.MODEL_RUNTIME || "api", endpoints: [] });
+    const budget = resolveContextBudget(tunables, {
+      detected: ctx.contextWindows?.known(target.endpoints) ?? null,
+      charsPerToken: usage.charsPerToken,
+      runtime: target.kind,
+    });
+    tunables.maxContextChars = budget.chars;
+    tunables.contextBudget = budget;
+    return budget;
+  }
+
+  // Before a turn's first request: asks the endpoint's model listing for the
+  // window (cached; a failed listing is retried later) and notes the budget
+  // in Activity whenever it changes.
+  async function refreshContextBudget(turn) {
+    const { tunables } = turn;
+    if (ctx.contextWindows && !tunables.contextTokens && !tunables.maxContextCharsExplicit) {
+      const plan = contextEndpoints();
+      if (plan.kind === "api") {
+        await ctx.contextWindows.refresh(plan.endpoints, turn.signal);
+        ctx.checkCurrent(turn.current);
+        applyContextBudget(tunables, plan);
+      }
+    }
+    const note = describeContextBudget(tunables.contextBudget ?? applyContextBudget(tunables), ctx.currentModel());
+    if (note !== ctx.contextBudgetNote) {
+      ctx.contextBudgetNote = note;
+      ui.activity(note);
+    }
   }
 
   // sink: where retry and routing notes go (a subagent's own sink, or the UI).
@@ -188,6 +238,7 @@ export function installTurnLoop(ctx) {
     await ctx.refreshExtensions(turn.current);
     ctx.checkCurrent(turn.current);
     ctx.refreshGuidance();
+    await refreshContextBudget(turn);
   }
 
   // The conversation's decision points: task updates, the bridge access
@@ -390,8 +441,14 @@ export function installTurnLoop(ctx) {
         ? ctx.latestTaskUpdate.text : null;
       const protectedItems = correction && !items.some(item => item.role === 'user' && item.content === correction)
         ? [...items, { role: 'user', content: correction }] : items;
-      // Earlier tasks' tool results go shortened (OLD_RESULT_CHARS).
-      const lean = shortenEarlierResults(protectedItems, protectedItems.indexOf(turn.startMessage), tunables.oldResultChars);
+      // Earlier tasks' tool results go shortened (OLD_RESULT_CHARS), and so
+      // do this task's results outside its working set. OLD_RESULT_CHARS=0
+      // (send earlier results in full) turns both off.
+      const taskStart = protectedItems.indexOf(turn.startMessage);
+      const earlier = shortenEarlierResults(protectedItems, taskStart, tunables.oldResultChars);
+      const lean = tunables.oldResultChars
+        ? shortenEarlierResults(earlier, workingSetBoundary(earlier, taskStart), Math.max(tunables.oldResultChars, WORKING_RESULT_CHARS))
+        : earlier;
       return buildRequestMessages(lean, mode, ctx.guidanceText, ctx.guidanceEnabled, ctx.userSkills, turn.toolset.definitions, categories, tunables.promptCaching, turnState);
     };
     return { build };
@@ -400,9 +457,23 @@ export function installTurnLoop(ctx) {
   async function compactRootHistory(turn, buildMessages, measuredTools) {
     const { history, tunables } = turn;
     const summarize = tunables.compaction === "model" ? (dropped) => summarizeForCompaction(turn, dropped) : null;
-    const compaction = await compactHistory(history, buildMessages, measuredTools, tunables.maxContextChars, tunables.keepRecentMessages, summarize);
+    let compaction;
+    try {
+      compaction = await compactHistory(history, buildMessages, measuredTools, tunables.maxContextChars, tunables.keepRecentMessages, summarize);
+    } catch (error) {
+      throw explainBudget(error, tunables.contextBudget);
+    }
     checkTurn(turn);
     if (compaction) applyCompaction(history, compaction);
+  }
+
+  // A budget that comes from an assumed or detected window says so, since
+  // MAX_CONTEXT_CHARS alone would point at the wrong setting.
+  function explainBudget(error, budget) {
+    if (error?.name === "AbortError" || !budget?.tokens || budget.source === "CONTEXT_TOKENS") return error;
+    error.message += `\n${describeContextBudget(budget, ctx.currentModel())}` +
+      (budget.source === "unknown" ? "" : " Set CONTEXT_TOKENS if the model's actual window is larger.");
+    return error;
   }
 
   // Compacts history to the request budget and builds the outgoing messages,
@@ -555,5 +626,5 @@ export function installTurnLoop(ctx) {
     return true;
   }
 
-  Object.assign(ctx, { readRequestTunables, apiOptions, createRootTurn, runTurn, refreshTurnContext, runRounds, needsVerificationFollowUp, answerInvalidNativeCalls, applyPendingUpdate, toolRoundLimitError, buildTurnRequest, applyCompaction, summarizeForCompaction, requestReply, reportFinalReply, clarifyLocalAccess, retryAfterProtocolError });
+  Object.assign(ctx, { readRequestTunables, applyContextBudget, apiOptions, createRootTurn, runTurn, refreshTurnContext, runRounds, needsVerificationFollowUp, answerInvalidNativeCalls, applyPendingUpdate, toolRoundLimitError, buildTurnRequest, applyCompaction, summarizeForCompaction, requestReply, reportFinalReply, clarifyLocalAccess, retryAfterProtocolError });
 }

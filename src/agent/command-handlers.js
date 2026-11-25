@@ -13,6 +13,7 @@ import { TOOL_DEFINITIONS, providerToolDefinitions } from "../tool-definitions.j
 import { toolGroupOf, toolGroupStatusLines } from "../toolsets.js";
 import { saveConfig, saveGuidance, readTunables } from "../config.js";
 import { fitRequestHistory, SUMMARY_PREFIX } from "../context.js";
+import { describeContextBudget } from "../context-window.js";
 import { buildRequestMessages, prepareToolCalls, toolResultMessage } from "../protocol.js";
 import { collectDebugPack, saveDebugPack, listDebugPacks } from "../debug.js";
 import { formatUsage, usageReport, USAGE_PERIODS } from "../usage.js";
@@ -133,6 +134,7 @@ export function installCommandHandlers(ctx) {
       ? "Costs are estimates from the PRICE_* settings."
       : "Set PRICE_INPUT_PER_MTOK and PRICE_OUTPUT_PER_MTOK (USD per million tokens) in ~/.edith/config for cost estimates.");
     if (usage.charsPerToken) notes.push(`Measured ${usage.charsPerToken.toFixed(2)} characters per token.`);
+    notes.push(describeContextBudget(ctx.applyContextBudget(readTunables().tunables), ctx.currentModel()));
     return display("Usage", [
       line("Last request", usage.turn), line("Conversation", usage.session),
       ...Object.entries(USAGE_PERIODS).map(([id, period]) => line(period.label, usageReport(id).totals)),

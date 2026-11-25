@@ -52,8 +52,9 @@ export const SKILL_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 export const TOOL_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 
 // Conversation management. MAX_CONTEXT_CHARS is an approximate request budget
-// measured in characters (roughly four characters per token), not a provider
-// token count, so EDITH never has to guess a model's context window.
+// measured in characters, not a provider token count. Unless it is set, the
+// budget for an API endpoint follows the model's context window instead
+// (src/context-window.js); this default applies to local model runtimes.
 export const DEFAULT_MAX_CONTEXT_CHARS = 400_000;
 export const MIN_CONTEXT_CHARS = 20_000;
 export const MAX_CONTEXT_CHARS_LIMIT = 4_000_000;

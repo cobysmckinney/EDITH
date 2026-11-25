@@ -1251,7 +1251,9 @@ for (const mode of ['native', 'bridge']) {
 
   test(`${mode} models issue 110 real file dispatches and preserve receipt IDs`, async () => {
     process.env.TOOL_MODE = mode;
-    config(`TOOL_MODE=${mode}\nMAX_TOOL_ROUNDS=30\nCONFIRM_TOOLS=0\n`);
+    // The bulk task's history alone outgrows the window assumed for an
+    // unknown endpoint; this test is about receipts, not the budget.
+    config(`TOOL_MODE=${mode}\nMAX_TOOL_ROUNDS=30\nCONFIRM_TOOLS=0\nMAX_CONTEXT_CHARS=400000\n`);
     const count = 110;
     let request = 0;
     const call = (name, args, id) => ({ id: `bulk-${id}`, type: 'function', function: { name, arguments: JSON.stringify(args) } });

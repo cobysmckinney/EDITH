@@ -1,0 +1,179 @@
+// The context engine's budget and working set: the request budget follows the
+// model's context window (configured, reported by the endpoint, or a
+// conservative assumption), and a long task sends its older results
+// shortened, in steps that keep the request prefix stable.
+import test, { after, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const fixture = mkdtempSync(join(tmpdir(), "edith-context-"));
+const originalCwd = process.cwd();
+const originalEnv = { ...process.env };
+const home = join(fixture, "home");
+const workspace = join(fixture, "workspace");
+mkdirSync(home); mkdirSync(workspace);
+process.env.HOME = home; process.env.USERPROFILE = home;
+process.chdir(workspace);
+for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
+const { CONFIG_PATH, CONFIG_DIR, DEFAULT_MAX_CONTEXT_CHARS, MIN_CONTEXT_CHARS } = await import("../src/constants.js");
+const { createAgent } = await import("../src/agent.js");
+const { finishReply } = await import("../src/api.js");
+const { workingSetBoundary } = await import("../src/context.js");
+const { modelContextWindow, contextWindowsFromListing, windowBudgetChars, resolveContextBudget, createWindowDetector, cloudProviderWindow, UNKNOWN_WINDOW_TOKENS } =
+  await import("../src/context-window.js");
+mkdirSync(CONFIG_DIR, { recursive: true });
+const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n";
+beforeEach(() => writeFileSync(CONFIG_PATH, baseConfig));
+after(() => {
+  process.chdir(originalCwd);
+  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
+  Object.assign(process.env, originalEnv);
+  rmSync(fixture, { recursive: true, force: true });
+});
+
+function mockUi() {
+  const events = [];
+  const ui = { events, viewMode: "splash" };
+  for (const name of ["setMeta", "setState", "focusInput", "activity", "follow", "append", "cancelModal", "notice", "close", "showSplash", "beginRun", "endRun"]) ui[name] = (...args) => { events.push([name, ...args]); };
+  ui.message = (...args) => { events.push(["message", ...args]); return {}; };
+  ui.enterConversation = () => { ui.viewMode = "conversation"; };
+  ui.reset = () => { ui.viewMode = "splash"; };
+  ui.confirmTool = async () => true;
+  return ui;
+}
+const final = (text = "done") => finishReply({ role: "assistant", content: text }, "stop");
+const calls = (name, args) => finishReply({ role: "assistant", content: null, tool_calls: [{ id: `id-${Math.random().toString(16).slice(2)}`, type: "function", function: { name, arguments: JSON.stringify(args) } }] }, "tool_calls");
+const activities = (ui) => ui.events.filter((event) => event[0] === "activity").map((event) => String(event[1]));
+
+test("listing entries report windows from the fields providers use, preferring the runtime setting", () => {
+  assert.equal(modelContextWindow({ id: "a", context_length: 131_072 }), 131_072);
+  assert.equal(modelContextWindow({ id: "b", max_model_len: 32_768 }), 32_768);
+  assert.equal(modelContextWindow({ id: "c", top_provider: { context_length: 200_000 } }), 200_000);
+  assert.equal(modelContextWindow({ id: "d", info: { params: { num_ctx: 8192 } }, context_length: 131_072 }), 8192, "Open WebUI's num_ctx is what the server uses");
+  assert.equal(modelContextWindow({ id: "e", info: { params: { num_ctx: "16384" } } }), 16_384);
+  assert.equal(modelContextWindow({ id: "f", context_length: 12 }), null, "implausible values are ignored");
+  assert.equal(modelContextWindow({ id: "g" }), null);
+  const windows = contextWindowsFromListing([{ id: "x", context_length: 64_000 }, { id: "y" }, null]);
+  assert.deepEqual([...windows], [["x", 64_000]]);
+});
+
+test("the budget leaves room for the reply and never assumes more than four characters per token", () => {
+  assert.equal(windowBudgetChars(32_000), Math.floor((32_000 - 4_800) * 3.5));
+  assert.equal(windowBudgetChars(32_000, { charsPerToken: 7 }), (32_000 - 4_800) * 4, "an inflated measured ratio is capped");
+  assert.equal(windowBudgetChars(32_000, { charsPerToken: 3 }), (32_000 - 4_800) * 3);
+  assert.equal(windowBudgetChars(1_000_000), Math.floor((1_000_000 - 16_000) * 3.5), "the reply reserve is capped");
+  assert.equal(windowBudgetChars(32_000, { maxTokens: 2_000 }), Math.floor(30_000 * 3.5), "MAX_TOKENS is the reply reserve when set");
+  assert.equal(windowBudgetChars(4_000), MIN_CONTEXT_CHARS);
+});
+
+test("CONTEXT_TOKENS, then an explicit MAX_CONTEXT_CHARS, then the detected window, then the assumed one", () => {
+  const base = { maxContextChars: DEFAULT_MAX_CONTEXT_CHARS, maxContextCharsExplicit: false, contextTokens: null, maxTokens: null };
+  assert.equal(resolveContextBudget({ ...base, contextTokens: 100_000 }, { detected: { tokens: 8_000, source: "detected" } }).source, "CONTEXT_TOKENS");
+  assert.deepEqual(resolveContextBudget({ ...base, maxContextChars: 250_000, maxContextCharsExplicit: true }, { detected: { tokens: 8_000, source: "detected" } }),
+    { chars: 250_000, tokens: null, source: "MAX_CONTEXT_CHARS" });
+  assert.equal(resolveContextBudget(base, { detected: { tokens: 128_000, source: "detected" } }).tokens, 128_000);
+  assert.equal(resolveContextBudget(base).source, "unknown");
+  assert.equal(resolveContextBudget(base).tokens, UNKNOWN_WINDOW_TOKENS);
+  assert.equal(resolveContextBudget(base, { runtime: "codex" }).chars, DEFAULT_MAX_CONTEXT_CHARS, "local runtimes keep the old default");
+});
+
+test("the detector caches listings, uses the smallest window of balanced routes and retries a failed listing later", async () => {
+  let clock = 0;
+  const listed = [];
+  const listings = { "https://a": [{ id: "m", context_length: 64_000 }], "https://b": [{ id: "vendor/m", context_length: 32_000 }] };
+  let down = true;
+  const detector = createWindowDetector({ now: () => clock, list: async (url) => {
+    listed.push(url);
+    if (url === "https://b" && down) throw new Error("listing down");
+    return listings[url];
+  } });
+  const routes = [{ apiUrl: "https://a", model: "m" }, { apiUrl: "https://b", model: "m" }];
+  assert.equal(await detector.refresh(routes), false);
+  assert.equal(detector.known(routes), null, "one route is unknown");
+  assert.deepEqual(detector.known([routes[0]]), { tokens: 64_000, source: "detected" });
+  await detector.refresh(routes);
+  assert.deepEqual(listed, ["https://a", "https://b"], "nothing is listed again while fresh");
+  down = false;
+  clock += 5 * 60_000;
+  assert.equal(await detector.refresh(routes), true);
+  assert.deepEqual(detector.known(routes), { tokens: 32_000, source: "detected" }, "matched by model name without its vendor prefix");
+  assert.deepEqual(detector.known([{ apiUrl: "https://api.openai.com/v1", model: "gpt-x" }]), { tokens: 128_000, source: "provider" },
+    "a vendor's own API that lists no window gets the cloud assumption");
+  assert.equal(cloudProviderWindow("http://localhost:11434/v1"), null);
+  const controller = new AbortController();
+  controller.abort(new DOMException("stop", "AbortError"));
+  clock += 60 * 60_000;
+  await assert.rejects(createWindowDetector({ list: async () => { throw new Error("aborted"); } }).refresh(routes, controller.signal), /stop/);
+});
+
+test("the working-set boundary keeps the latest rounds whole and moves only every few rounds", () => {
+  const task = (rounds) => [{ role: "user", content: "go" }, ...Array.from({ length: rounds }, (_, index) => [
+    { role: "assistant", content: null, tool_calls: [{ id: `c${index}` }] }, { role: "tool", tool_call_id: `c${index}`, content: "r" }]).flat()];
+  assert.equal(workingSetBoundary(task(7), 0), -1);
+  const at8 = workingSetBoundary(task(8), 0);
+  assert.equal(at8, 1 + 4 * 2, "rounds 1-4 are outside the working set");
+  assert.equal(workingSetBoundary(task(11), 0), at8, "the boundary holds for four rounds");
+  assert.equal(workingSetBoundary(task(12), 0), 1 + 8 * 2);
+  assert.equal(workingSetBoundary(task(12), 1 + 8 * 2), -1, "counted from the task's start");
+});
+
+test("a long task sends its older results shortened with a stable prefix, and the saved history stays whole", async () => {
+  for (let index = 1; index <= 11; index++) writeFileSync(join(workspace, `page${index}.txt`), `START${index} ${"x".repeat(12_000)} END${index}`);
+  const sent = [];
+  const api = async (messages) => {
+    sent.push(messages);
+    return sent.length <= 11 ? calls("read_file", { path: `page${sent.length}.txt` }) : final("Read them all.");
+  };
+  writeFileSync(CONFIG_PATH, `${baseConfig}MAX_CONTEXT_CHARS=1000000\n`);
+  const agent = createAgent(mockUi(), { executeLlmCall: api, loadCustomTools: async () => [] });
+  await agent.start();
+  await agent.submit("Read page1.txt to page11.txt one at a time");
+  const results = (messages) => messages.filter((message) => message.role === "tool").map((message) => message.content);
+  // Request 9 follows eight rounds: rounds 1-4 go shortened, 5-8 whole.
+  const ninth = results(sent[8]);
+  assert.equal(ninth.length, 8);
+  for (const content of ninth.slice(0, 4)) assert.match(content, /omitted to save tokens/);
+  for (const content of ninth.slice(4)) assert.doesNotMatch(content, /omitted to save tokens/);
+  assert.ok(results(sent[7]).every((content) => !/omitted to save tokens/.test(content)), "seven rounds are all whole");
+  // Requests 9-12 share the same shortened prefix.
+  assert.deepEqual(results(sent[11]).slice(0, 8), ninth);
+  assert.match(JSON.stringify(agent.conversation), /START1 x{12000} END1/, "the saved history is unchanged");
+  agent.quit();
+});
+
+test("the request budget follows the endpoint's reported window and is noted in Activity", async () => {
+  const sent = [];
+  const windows = { known: () => ({ tokens: 50_000, source: "detected" }), refresh: async () => false };
+  const ui = mockUi();
+  const agent = createAgent(ui, { executeLlmCall: async (messages) => { sent.push(messages); return final("ok"); }, loadCustomTools: async () => [], contextWindows: windows });
+  await agent.start();
+  await agent.submit("hello");
+  assert.ok(activities(ui).some((line) => /Context window 50,000 tokens for fixture \(reported by the endpoint\)/.test(line)), activities(ui).join("\n"));
+  agent.quit();
+
+  const other = mockUi();
+  const fallback = createAgent(other, { executeLlmCall: async () => final("ok"), loadCustomTools: async () => [] });
+  await fallback.start();
+  await fallback.submit("hello");
+  assert.ok(activities(other).some((line) => /Context window unknown for fixture; assuming 32,000 tokens/.test(line)));
+  fallback.quit();
+});
+
+test("a task too large for an assumed window says which window was assumed", async () => {
+  // One batch of three large reads: the latest batch is never shortened, so
+  // it cannot fit the assumed window.
+  for (let index = 1; index <= 3; index++) writeFileSync(join(workspace, `huge${index}.txt`), "y\n".repeat(25_000));
+  let request = 0;
+  const batch = () => finishReply({ role: "assistant", content: null, tool_calls: [1, 2, 3].map((index) => ({ id: `huge-${index}`, type: "function",
+    function: { name: "read_file", arguments: JSON.stringify({ path: `huge${index}.txt`, max_lines: 25_000 }) } })) }, "tool_calls");
+  const api = async () => (++request === 1 ? batch() : final("done"));
+  const ui = mockUi();
+  const agent = createAgent(ui, { executeLlmCall: api, loadCustomTools: async () => [] });
+  await agent.start();
+  await agent.submit("Read the huge files");
+  const errors = ui.events.filter((event) => event[0] === "message" && event[1] === "ERROR").map((event) => String(event[2]));
+  assert.ok(errors.some((text) => /Context window unknown for fixture; assuming 32,000 tokens/.test(text)), errors.join("\n"));
+  agent.quit();
+});

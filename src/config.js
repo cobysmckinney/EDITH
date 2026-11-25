@@ -279,6 +279,7 @@ const MAX_REQUEST_DEADLINE_MS = 24 * 60 * 60 * 1000;
 
 export const DEFAULT_TUNABLES = {
   maxContextChars: DEFAULT_MAX_CONTEXT_CHARS,
+  maxContextCharsExplicit: false,
   keepRecentMessages: DEFAULT_KEEP_RECENT_MESSAGES,
   oldResultChars: DEFAULT_OLD_RESULT_CHARS,
   requestRetries: DEFAULT_REQUEST_RETRIES,
@@ -376,6 +377,10 @@ export function readTunables(config = readSavedConfig()) {
     // overrides the saved KEEP_AWAKE value. The display may still turn off/lock.
     keepAwake: parseOptionalBoolean("KEEP_AWAKE", process.env.EDITH_KEEP_AWAKE ?? config.KEEP_AWAKE, true, warnings),
   };
+  // A saved MAX_CONTEXT_CHARS that parsed is the user's own budget and wins
+  // over a detected or assumed context window (src/context-window.js).
+  tunables.maxContextCharsExplicit = String(config.MAX_CONTEXT_CHARS ?? "").trim() !== "" &&
+    tunables.maxContextChars === Number(String(config.MAX_CONTEXT_CHARS).trim());
 
   return { tunables, warnings, raw: config };
 }

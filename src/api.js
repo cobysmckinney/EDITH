@@ -608,6 +608,15 @@ export async function fetchAvailableModels(signal, apiUrl = process.env.API_URL,
   }
 }
 
+// The raw entries of an endpoint's model listing, with whatever fields it adds
+// (context windows: src/context-window.js). Short timeout: this only refines
+// the request budget and must not hold up a request for long.
+export async function fetchModelListing(apiUrl, apiKey, signal, timeoutMs = 5000) {
+  const client = createClient(apiUrl, apiKey, timeoutMs);
+  const page = await client.models.list({ signal: requestSignal(signal, timeoutMs) });
+  return Array.isArray(page.data) ? page.data : [];
+}
+
 export function changeModel(modelId) {
   const model = normalizeConfigValue("MODEL", modelId.trim());
   if (!model || /[\s\x00-\x1f\x7f]/.test(model)) {

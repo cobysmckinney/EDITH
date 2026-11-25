@@ -22,7 +22,7 @@
 import { isReadOnlyTool } from "../tool-definitions.js";
 import { createAgentToolHandlers } from "../agent-tools.js";
 import { buildRequestMessages, toolResultMessage } from "../protocol.js";
-import { CLIENT_NOTE_PREFIX, HOST_RESULT_PREFIX, measureRequest } from "../context.js";
+import { CLIENT_NOTE_PREFIX, HOST_RESULT_PREFIX, measureRequest, shortenEarlierResults, workingSetBoundary, WORKING_RESULT_CHARS } from "../context.js";
 import { memoryIndexText } from "../memory.js";
 import { featureContextCategories } from "../features/index.js";
 import { readProviders, matchModel, providerToolMode, isProviderDisabled } from "../providers.js";
@@ -207,7 +207,11 @@ export function installSubagents(ctx) {
       ...featureContextCategories(),
     };
     const turnState = { now: new Date(), plan: [], activeSkills: [], currentImages: [], toolGroups: toolset.activeGroups() };
-    return { build: (items) => buildRequestMessages(items, mode, ctx.guidanceText, ctx.guidanceEnabled, [], toolset.definitions, categories, tunables.promptCaching, turnState) };
+    // The child's whole history is one task: results outside its working set
+    // go shortened, as in the conversation's own task (turn-loop.js).
+    const lean = (items) => tunables.oldResultChars
+      ? shortenEarlierResults(items, workingSetBoundary(items, 0), Math.max(tunables.oldResultChars, WORKING_RESULT_CHARS)) : items;
+    return { build: (items) => buildRequestMessages(lean(items), mode, ctx.guidanceText, ctx.guidanceEnabled, [], toolset.definitions, categories, tunables.promptCaching, turnState) };
   }
 
   // The child's decision points: stop on a task update, insist once on a

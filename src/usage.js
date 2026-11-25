@@ -186,10 +186,6 @@ export function createUsageTracker({ ledger = true } = {}) {
       if (ledger) recordLedger(usage, cost, { model });
       return usage;
     },
-    // MAX_CONTEXT_CHARS equivalent of a token budget, leaving 10% headroom.
-    contextChars(contextTokens) {
-      return Math.floor(contextTokens * (charsPerToken ?? 4) * 0.9);
-    },
     get charsPerToken() { return charsPerToken; },
     get turn() { return { ...turn }; },
     get session() { return { ...session }; },
