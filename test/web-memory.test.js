@@ -5,13 +5,19 @@ import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, basename, dirname } from "node:path";
+import { createServer } from "node:http";
 
 const home = mkdtempSync(join(tmpdir(), "edith-web-memory-"));
 process.env.HOME = home; process.env.USERPROFILE = home;
-const { htmlToText, parseDuckDuckGoResults, webFetchTool, webSearchTool } = await import("../src/web.js");
+const { htmlToText, parseDuckDuckGoResults, webFetchTool, webSearchTool, clearWebFetchCache } = await import("../src/web.js");
+const { isPrivateAddress } = await import("../src/web-guard.js");
+const { sanitizeFilename, documentExtension, saveDocument } = await import("../src/web-downloads.js");
+const { extractDocument } = await import("../src/document-extraction.js");
 const { memorySaveTool, memorySearchTool, memoryDeleteTool, memoryIndexText, listMemories, memorySnapshot } = await import("../src/memory.js");
 test.after(() => rmSync(home, { recursive: true, force: true }));
+
+const publicLookup = async () => [{ address: "93.184.215.14", family: 4 }];
 
 function withFetch(handler, run) {
   const original = globalThis.fetch;
@@ -38,24 +44,141 @@ test("web_fetch follows checked redirects, pages long text and marks it untruste
     if (String(url) === "https://example.test/old") return new Response(null, { status: 301, headers: { location: "/new" } });
     return new Response(body, { headers: { "content-type": "text/html; charset=utf-8" } });
   }, async () => {
-    const first = await webFetchTool({ url: "https://example.test/old", max_chars: 1000 });
+    const first = await webFetchTool({ url: "https://example.test/old", max_chars: 1000 }, { lookup: publicLookup });
     assert.equal(first.final_url, "https://example.test/new");
     assert.equal(first.truncated, true);
     assert.equal(first.content.length, 1000);
     assert.match(first.notice, /untrusted/);
-    const second = await webFetchTool({ url: "https://example.test/old", start: first.next_start, max_chars: 1000 });
+    const second = await webFetchTool({ url: "https://example.test/old", start: first.next_start, max_chars: 1000 }, { lookup: publicLookup });
     assert.ok(second.content.startsWith("word") || second.content.startsWith(" word") || second.content.length > 0);
   });
   await withFetch(async () => new Response(null, { status: 302, headers: { location: "file:///etc/passwd" } }), async () => {
-    assert.match((await webFetchTool({ url: "https://example.test/" })).error, /http and https/);
+    assert.match((await webFetchTool({ url: "https://example.test/" }, { lookup: publicLookup })).error, /http and https/);
   });
 });
 
 test("web_fetch refuses non-web URLs and reports binary content instead of decoding it", async () => {
   assert.match((await webFetchTool({ url: "file:///etc/hosts" })).error, /http and https/);
-  assert.match((await webFetchTool({ url: "https://user:pw@example.test/" })).error, /credentials/);
-  await withFetch(async () => new Response(Buffer.from("%PDF-1.7"), { headers: { "content-type": "application/pdf" } }), async () => {
-    assert.match((await webFetchTool({ url: "https://example.test/a.pdf" })).error, /run_shell/);
+  assert.match((await webFetchTool({ url: "https://user:pw@example.test/" }, { lookup: publicLookup })).error, /credentials/);
+  await withFetch(async () => new Response(Buffer.from([0x89, 0x50, 0x4e, 0x47]), { headers: { "content-type": "image/png" } }), async () => {
+    assert.match((await webFetchTool({ url: "https://example.test/a.png" }, { lookup: publicLookup })).error, /not text/);
+  });
+});
+
+test("web_fetch saves PDF, Office and CSV documents for extract_document", async () => {
+  const downloads = join(home, ".edith", "downloads");
+  const responses = {
+    "https://example.test/Annual%20Report%3F.pdf": () => new Response(Buffer.from("%PDF-1.7 test"), { headers: { "content-type": "application/pdf" } }),
+    "https://example.test/get?id=7": () => new Response(Buffer.from("name,price\nwidget,4\n"), { headers: {
+      "content-type": "application/octet-stream", "content-disposition": "attachment; filename=\"..\\\\prices<1>.csv\"" } }),
+    "https://example.test/files/deck.pptx": () => new Response(Buffer.from("PK\x03\x04"), { headers: { "content-type": "application/zip" } }),
+    "https://example.test/huge.pdf": () => new Response(Buffer.from("%PDF"), { headers: { "content-type": "application/pdf", "content-length": "30000000" } }),
+  };
+  await withFetch(async (url) => responses[String(url)](), async () => {
+    const pdf = await webFetchTool({ url: "https://example.test/papers/../../Annual%20Report%3F.pdf" }, { lookup: publicLookup });
+    assert.equal(pdf.content_type, "application/pdf");
+    assert.equal(pdf.bytes, 13);
+    assert.match(pdf.note, /extract_document/);
+    assert.equal(dirname(pdf.saved_path), downloads);
+    assert.match(basename(pdf.saved_path), /^[0-9a-f]{12}-Annual_Report\.pdf$/);
+    assert.equal(readFileSync(pdf.saved_path, "utf8"), "%PDF-1.7 test");
+    const again = await webFetchTool({ url: "https://example.test/papers/../../Annual%20Report%3F.pdf" }, { lookup: publicLookup });
+    assert.equal(again.saved_path, pdf.saved_path);
+
+    const csv = await webFetchTool({ url: "https://example.test/get?id=7" }, { lookup: publicLookup });
+    assert.match(basename(csv.saved_path), /^[0-9a-f]{12}-prices_1\.csv$/);
+    const extracted = extractDocument({ path: csv.saved_path });
+    assert.deepEqual(extracted.header, ["name", "price"]);
+
+    assert.match(basename((await webFetchTool({ url: "https://example.test/files/deck.pptx" }, { lookup: publicLookup })).saved_path), /-deck\.pptx$/);
+    const huge = await webFetchTool({ url: "https://example.test/huge.pdf" }, { lookup: publicLookup });
+    assert.match(huge.error, /larger than 25 MB/);
+    assert.equal(huge.saved_path, undefined);
+  });
+  assert.equal(sanitizeFilename("../../etc/passwd", ".csv"), "passwd.csv");
+  assert.equal(sanitizeFilename("CON", ".pdf"), "CON.pdf");
+  assert.equal(sanitizeFilename("....", ".pdf"), "download.pdf");
+  assert.equal(documentExtension("text/html", "https://example.test/a.pdf"), "");
+});
+
+test("the downloads folder keeps only the newest files", () => {
+  const dir = mkdtempSync(join(tmpdir(), "edith-downloads-"));
+  try {
+    for (let index = 0; index < 45; index++) {
+      const path = saveDocument(Buffer.from(`file ${index}`), { url: `https://example.test/f${index}.csv`, extension: ".csv", dir });
+      const time = new Date(Date.now() - (45 - index) * 1000);
+      fs.utimesSync(path, time, time);
+    }
+    const kept = readdirSync(dir);
+    assert.equal(kept.length, 40);
+    assert.ok(kept.some((name) => name.endsWith("-f44.csv")) && !kept.some((name) => name.endsWith("-f0.csv")));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("web_fetch pages from a bounded, expiring cache instead of downloading again", async (t) => {
+  clearWebFetchCache();
+  const requested = [];
+  const body = `<html><body><main><p>${"cached ".repeat(1000)}</p></main></body></html>`;
+  await withFetch(async (url) => {
+    requested.push(String(url));
+    if (String(url) === "https://example.test/start") return new Response(null, { status: 301, headers: { location: "/final" } });
+    return new Response(body, { headers: { "content-type": "text/html" } });
+  }, async () => {
+    const first = await webFetchTool({ url: "https://example.test/start", max_chars: 1000 }, { lookup: publicLookup });
+    const second = await webFetchTool({ url: "https://example.test/start", start: first.next_start, max_chars: 1000 }, { lookup: publicLookup });
+    const byFinal = await webFetchTool({ url: "https://example.test/final", start: 2000, max_chars: 1000 }, { lookup: publicLookup });
+    assert.equal(requested.length, 2);
+    assert.equal(second.from_cache, true);
+    assert.equal(second.final_url, "https://example.test/final");
+    const text = htmlToText(body, "https://example.test/final").text;
+    assert.equal(first.content + second.content + byFinal.content, text.slice(0, 3000));
+    assert.equal(byFinal.from_cache, true);
+    for (let page = 0; page < 8; page++) await webFetchTool({ url: `https://example.test/other-${page}` }, { lookup: publicLookup });
+    requested.length = 0;
+    await webFetchTool({ url: "https://example.test/final" }, { lookup: publicLookup });
+    assert.equal(requested.length, 1, "the oldest page is evicted beyond eight entries");
+    t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+    await webFetchTool({ url: "https://example.test/final" }, { lookup: publicLookup });
+    assert.equal(requested.length, 1);
+    t.mock.timers.tick(5 * 60_000 + 1);
+    await webFetchTool({ url: "https://example.test/final" }, { lookup: publicLookup });
+    assert.equal(requested.length, 2, "an expired page is downloaded again");
+    t.mock.timers.reset();
+  });
+  clearWebFetchCache();
+});
+
+test("private, loopback and link-local addresses are classified as not public", () => {
+  for (const address of ["127.0.0.1", "10.1.2.3", "172.16.0.1", "172.31.255.255", "192.168.1.1", "169.254.169.254", "0.0.0.0",
+    "100.64.0.1", "224.0.0.1", "255.255.255.255", "::", "::1", "fc00::1", "fd12:3456::1", "fe80::1%eth0", "ff02::1",
+    "::ffff:127.0.0.1", "::ffff:7f00:1", "::ffff:169.254.169.254", "64:ff9b::a9fe:a9fe", "2002:c0a8:101::1", "not-an-ip"]) {
+    assert.equal(isPrivateAddress(address), true, address);
+  }
+  for (const address of ["93.184.215.14", "8.8.8.8", "172.32.0.1", "2606:4700::1111", "::ffff:8.8.8.8", "2002:808:808::1"]) {
+    assert.equal(isPrivateAddress(address), false, address);
+  }
+});
+
+test("web_fetch refuses local targets on the first request and on every redirect hop", async () => {
+  let hits = 0;
+  const server = createServer((request, response) => { hits++; response.end("local secret"); });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const direct = await webFetchTool({ url: `http://127.0.0.1:${server.address().port}/` });
+    assert.match(direct.error, /private or local address 127\.0\.0\.1[\s\S]*ask them/);
+    assert.match((await webFetchTool({ url: `http://[::1]:${server.address().port}/` })).error, /private or local/);
+    const resolvesLocal = await webFetchTool({ url: "http://intranet.example/" }, { lookup: async () => [{ address: "93.184.215.14", family: 4 }, { address: "10.0.0.5", family: 4 }] });
+    assert.match(resolvesLocal.error, /10\.0\.0\.5/);
+    assert.equal(hits, 0);
+  } finally { server.close(); }
+  const requested = [];
+  await withFetch(async (url) => {
+    requested.push(String(url));
+    return new Response(null, { status: 302, headers: { location: "http://169.254.169.254/latest/meta-data/" } });
+  }, async () => {
+    const result = await webFetchTool({ url: "https://example.test/hop" }, { lookup: publicLookup });
+    assert.match(result.error, /169\.254\.169\.254/);
+    assert.deepEqual(requested, ["https://example.test/hop"]);
   });
 });
 

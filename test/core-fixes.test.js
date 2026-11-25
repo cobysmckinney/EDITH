@@ -411,3 +411,19 @@ test("file identity uses exact inodes, not rounded Numbers", async (t) => {
     rmSync(directory, { recursive: true, force: true });
   }
 });
+test("a longer cycle of identical read-only calls and results stops the request", async () => {
+  let requests = 0;
+  const { agent, ui } = await agentWith(async () => (++requests <= 20 ? calls(requests % 2 ? "reader_a" : "reader_b") : final()),
+    [custom("reader_a", () => ({ content: "A" }), "read-only"), custom("reader_b", () => ({ content: "B" }), "read-only")]);
+  await agent.submit("alternate reads forever");
+  assert.equal(requests, 9, "the fifth identical reader_a result stops the request");
+  assert(ui.events.some((event) => event[1] === "ERROR" && /going in circles/.test(String(event[2]))));
+});
+test("an approvals.json warning is shown once per session, not on every call", async () => {
+  writeFileSync(APPROVALS_PATH, JSON.stringify({ rules: "not a list" }));
+  let requests = 0;
+  const { agent, ui } = await agentWith(async () => (++requests <= 3 ? calls(`reader_${requests}`) : final()),
+    [1, 2, 3].map((index) => custom(`reader_${index}`, () => ({ content: `${index}` }), "read-only")));
+  await agent.submit("read three things");
+  assert.equal(ui.events.filter((event) => event[0] === "activity" && /approvals\.json must contain/.test(String(event[1]))).length, 1);
+});

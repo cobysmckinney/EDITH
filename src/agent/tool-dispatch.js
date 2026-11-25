@@ -10,15 +10,13 @@
 import { MAX_PARALLEL_TOOLS, APPROVALS_PATH } from "../constants.js";
 import { isReadOnlyTool } from "../tool-definitions.js";
 import { boundToolResult, toolOperationKey, toolResultFingerprint, awaitWithSignal, isToolFailure } from "../tool-results.js";
-import { reconcileBatchEffect } from "../batch-accounting.js";
 import { toolResultMessage } from "../protocol.js";
 import { imageMessageForComputerResult } from "../vision.js";
 import { MAX_IMAGE_BYTES } from "../image-format.js";
 import { recordDiagnostic } from "../diagnostics.js";
 import { loadApprovalRules, decideApproval, addApprovalRule, alwaysAllowRule, describeRule, preflightShell, ruleMatches } from "../approvals.js";
 import { reportIncident } from "../incidents.js";
-import { featurePreflight } from "../features/index.js";
-import { assessFeatureTool } from "../features/index.js";
+import { featurePreflight, assessFeatureTool, prepareFeatureCall, bindFeatureCall, checkFeatureCall, notifyFeatureEvidence } from "../features/index.js";
 
 export const DELEGATE_TOOL_NAME = "delegate_task";
 // Subagents started by one reply that run at the same time.
@@ -135,12 +133,29 @@ const updateRejection = () => ({ error: 'Not executed: task update received befo
 // own effects. The delegation itself is never an action in the task record.
 // A bot's notebook is EDITH's own validated record of the bot's lessons, not
 // a task effect: writing it must not leave a bot run Partial.
+// Non-consecutive loop detection (detectRepetition).
+const CYCLE_WINDOW = 12;
+const CYCLE_REPEATS = 5;
 const recordsEvidence = (tool) => tool.name !== "save_skill" && tool.name !== DELEGATE_TOOL_NAME && tool.name !== "bot_notebook";
 
+// A tool's onOutput(text) callback: forwards chunks to the frame's sink as
+// step progress. A display failure never affects the tool.
+export function liveOutput(sink, tool) {
+  return (text) => {
+    if (typeof text !== "string" || !text || typeof sink?.toolProgress !== "function") return;
+    try { sink.toolProgress(tool, text); } catch { /* display only */ }
+  };
+}
+
 export function installToolDispatch(ctx) {
-  const { telemetry, toolStarts, actionIds, batchLinks, batchLinkErrors, confirmSerially, checkCurrent, isCurrent } = ctx;
+  const { telemetry, toolStarts, actionIds, featureClaims, featureRefusals, confirmSerially, checkCurrent, isCurrent } = ctx;
+  // Feature dispatch hooks (src/features/index.js) see the agent's feature
+  // states and the active task.
+  const hookContext = (extra) => ({ taskId: ctx.activeTaskEvidence?.taskId ?? null, ...extra });
   const isHeadless = () => ctx.dependencies?.headless === true || ctx.ui.headless === true;
   const readOnly = (turn, tool) => isReadOnlyTool(tool.name, turn.toolset.definitions, tool.args);
+  // Approval-file warnings are shown once, not on every call.
+  const shownApprovalWarnings = new Set();
 
   // A frame is current while its request is, and until its own signal (the
   // request's, or a subagent's linked to it) aborts.
@@ -154,13 +169,20 @@ export function installToolDispatch(ctx) {
     checkTurn(turn);
     const proposalRevision = current.steeringRevision;
     const context = { signal: turn.signal, requestId: current.id, generation: current.generation,
-      authorizedSkillName: ctx.skillAuthoringName, conversationId: ctx.conversationId };
+      authorizedSkillName: ctx.skillAuthoringName, conversationId: ctx.conversationId,
+      // Live output of a long-running tool, for the user's view only: it
+      // never reaches the result, history or diagnostics.
+      onOutput: liveOutput(sink, tool) };
     // A frame's own policy (a subagent's access, budget, desktop claim) is
     // checked before anything else, so a refused call never asks the user.
     const refused = turn.admit?.(tool);
     if (refused) return refused;
     const approvalRules = loadApprovalRules();
-    for (const warning of approvalRules.warnings) sink.activity(warning);
+    for (const warning of approvalRules.warnings) {
+      if (shownApprovalWarnings.has(warning)) continue;
+      shownApprovalWarnings.add(warning);
+      sink.activity(warning);
+    }
     const definition = toolset.definitions.find((candidate) => candidate.function?.name === tool.name);
     // PowerShell commands are parsed first: a syntax error never runs, and
     // the parsed commands add precise findings to the text classifier's.
@@ -239,14 +261,10 @@ export function installToolDispatch(ctx) {
     const result = await awaitWithSignal(Promise.resolve().then(() => {
       checkTurn(turn);
       if (current.steeringRevision !== proposalRevision || current.pendingUpdate) return updateRejection();
-      if (tool.args.batch_link !== undefined) {
-        try {
-          const link = ctx.batchLink(tool, context, actionIds.get(tool));
-          if (link.target !== batchLinks.get(tool)?.target) throw new Error('Batch destination drift.');
-        } catch {
-          return { error: 'Not executed: batch source, row or destination changed during approval.', not_executed: true };
-        }
-      }
+      // Features recheck what their claim bound before approval.
+      const featureRefusal = checkFeatureCall(ctx.featureStates, tool, featureClaims.get(tool),
+        hookContext({ signal: context.signal, actionId: actionIds.get(tool) ?? null }));
+      if (featureRefusal) return featureRefusal;
       onDispatch();
       return handler(tool.args, context);
     }), context.signal);
@@ -310,24 +328,18 @@ export function installToolDispatch(ctx) {
     const { current, history, mode, signal, sink } = turn;
     sink.setState(batch.length === 1 ? `Tool: ${batch[0].tool.name}` : `Tools (${batch.length})`, true);
     for (const { tool, index } of batch) {
-      if (tool.name === 'edit_file' && tool.args.batch_link !== undefined) {
-        try {
-          const link = ctx.batchLink(tool, { signal });
-          batchLinks.set(tool, link);
-        } catch {
-          batchLinkErrors.set(tool, true);
-        }
-      }
-      if (!batchLinkErrors.has(tool) && !turn.verificationFollowUp && recordsEvidence(tool) && !readOnly(turn, tool)) {
+      // Features may claim a call (a batch row for edit_file) or refuse it
+      // before anything in this batch is dispatched or checkpointed.
+      const prepared = prepareFeatureCall(ctx.featureStates, tool, hookContext({ signal }));
+      if (prepared.refused) featureRefusals.set(tool, prepared.refused);
+      else featureClaims.set(tool, prepared.claims);
+      if (!featureRefusals.has(tool) && !turn.verificationFollowUp && recordsEvidence(tool) && !readOnly(turn, tool)) {
         const unknown = turn.taskEvidence.unknownFor(tool.name, tool.args);
         const action = unknown ? null : turn.taskEvidence.begin(tool.name, tool.args);
         actionIds.set(tool, unknown ? `blocked:${unknown.id}` : action.id);
         if (action) turn.ownActions?.add(action.id);
-        const link = batchLinks.get(tool);
-        if (link && action) {
-          if (action.target !== link.target) throw new Error('Batch action target drift before dispatch.');
-          ctx.taskBatch = reconcileBatchEffect(ctx.taskBatch, link.rowId, action);
-        }
+        const refusal = action ? bindFeatureCall(ctx.featureStates, tool, prepared.claims, action, hookContext({ signal })) : null;
+        if (refusal) featureRefusals.set(tool, refusal);
       }
       toolStarts.set(tool, Date.now());
       telemetry.toolStarted(tool);
@@ -342,7 +354,7 @@ export function installToolDispatch(ctx) {
     return Promise.all(batch.map(async ({ tool }) => {
       let dispatched = false;
       try {
-        if (batchLinkErrors.has(tool)) return { error: 'Not executed: invalid batch row, changed source or destination; no action dispatched.', not_executed: true, blocked_by_batch: true };
+        if (featureRefusals.has(tool)) return featureRefusals.get(tool);
         if (turn.verificationFollowUp && !readOnly(turn, tool)) {
           return { error: 'Not executed: verification follow-up permits read-only calls only.', not_executed: true, blocked_by_verification: true };
         }
@@ -393,9 +405,9 @@ export function installToolDispatch(ctx) {
   }
 
   // Stops the turn after three consecutive identical failing calls, or three
-  // consecutive identical read-only calls that return the same result. Any
-  // different call in between (including a mutation) starts the count over;
-  // repeating a mutating call is never treated as "no progress".
+  // consecutive identical read-only calls that return the same result, or a
+  // longer cycle (cycleRepeats). Repeating a successful mutating call is never
+  // treated as "no progress".
   function detectRepetition(turn, tool, result, failed) {
     const key = toolOperationKey(tool);
     const observed = toolResultFingerprint(result);
@@ -406,6 +418,22 @@ export function installToolDispatch(ctx) {
     turn.repeat = { key, observed, failures, sameResults };
     if (failures >= 3) turn.failureStop = `Stopped after 3 identical failing ${tool.name} operations. Inspect the error and change the arguments or resolve the underlying problem before continuing.`;
     if (sameResults >= 3) turn.failureStop = `Stopped after 3 identical ${tool.name} operations returned the same result. Inspect progress before trying again.`;
+    if (!turn.failureStop && cycleRepeats(turn, tool, `${key}\u0000${observed}`, failed) >= CYCLE_REPEATS) {
+      turn.failureStop = `Stopped after the same ${tool.name} operation returned the same result ${CYCLE_REPEATS} times among the last ${CYCLE_WINDOW} calls ` +
+        "with nothing changed in between. The request is going in circles; inspect progress before trying again.";
+    }
+  }
+
+  // Non-consecutive loops (A, B, A, B, ...): occurrences of one exact call
+  // and result among recent calls. A successful mutation clears the window,
+  // since it can change what a later read returns.
+  function cycleRepeats(turn, tool, entry, failed) {
+    if (!failed && !readOnly(turn, tool)) {
+      turn.recentCalls = [];
+      return 0;
+    }
+    turn.recentCalls = [...(turn.recentCalls ?? []), entry].slice(-CYCLE_WINDOW);
+    return turn.recentCalls.filter((recent) => recent === entry).length;
   }
 
   // A read-only call that returns the same result a second time usually
@@ -440,12 +468,9 @@ export function installToolDispatch(ctx) {
     // A successful custom tool or shell exit only proves dispatch, never a
     // target postcondition. Exclusive skill installation checks itself, and
     // a delegation's effects are its subagent's own recorded calls.
-    if (recordsEvidence(tool) && !result.blocked_by_unknown && !result.blocked_by_verification && !result.blocked_by_batch) {
+    if (recordsEvidence(tool) && !result.blocked_by_unknown && !result.blocked_by_verification && !featureRefusals.has(tool)) {
       turn.taskEvidence.record(tool.name, tool.args, result, readOnly(turn, tool) ? "read-only" : "mutating", actionIds.get(tool));
-      if (ctx.taskBatch) for (const row of ctx.taskBatch.rows) {
-        const action = turn.taskEvidence.actions.find(item => item.id === row.effect?.actionId);
-        if (action) ctx.taskBatch = reconcileBatchEffect(ctx.taskBatch, row.id, action);
-      }
+      notifyFeatureEvidence(ctx.featureStates, turn.taskEvidence, hookContext({ signal: turn.signal }));
     }
   }
 

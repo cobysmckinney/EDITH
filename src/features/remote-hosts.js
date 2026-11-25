@@ -137,12 +137,12 @@ async function hostCredentialSet(args = {}, { signal, ui, headless } = {}) {
     note: "Stored encrypted for this Windows account (DPAPI). The user name and password are not available to you; run_remote and host_test load it by name." };
 }
 
-async function runRemoteTool(args = {}, { signal, featureStates, headless } = {}) {
+async function runRemoteTool(args = {}, { signal, featureStates, headless, onOutput } = {}) {
   // Defense in depth: the dispatcher already assessed this call; refusals
   // (read-only hosts, unattended non-read-only commands) are re-checked here.
   const assessment = await assessRemoteCommand(args, { headless: headless?.() === true, signal });
   if (assessment.blocked) return assessment.blocked;
-  return runRemote(args, { signal, state: featureStates?.["shell-session"], winrm, writeOutput: writeOutputFile });
+  return runRemote(args, { signal, state: featureStates?.["shell-session"], winrm, writeOutput: writeOutputFile, onOutput });
 }
 
 // The local machine or an inventory host for facts and notes.
@@ -194,6 +194,7 @@ function environmentContext() {
 
 export default {
   name: "remote-hosts",
+  platforms: ["win32"],
   group: {
     id: "hosts",
     title: "Remote hosts and host facts",

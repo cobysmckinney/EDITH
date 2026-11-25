@@ -70,11 +70,32 @@ wait {"ms":1000} is only for when no predicate is available.
 For page content, prefer the browser operations over window clicks. Run
 browser_prepare on an exact browser window when binding is needed; it uses the
 existing profile and cannot launch a new browser. Then get_browser_state gives
-target and tab IDs and page refs. Use browser_navigate, browser_click and
-browser_type with those exact IDs and refs. Refresh refs after navigation or
+target and tab IDs and page refs; called with the window handle it also lists
+that window's tabs (tab_id, title, url). Address a tab by its tab_id; Cua
+never switches the visible tab, and may refuse input to a background tab.
+Use browser_navigate, browser_click and browser_type with those exact IDs
+and refs. Refresh refs after navigation or
 any new snapshot. browser_type with replace:true replaces a field, and
-text:"" with replace:true clears it. Use window operations for browser chrome,
-permission prompts, native dialogs and file pickers.
+text:"" with replace:true clears it. browser_scroll scrolls at a ref (or at
+viewport x and y) by delta_y/delta_x CSS pixels (positive is down/right); its
+effect is usually unverifiable, so take a new snapshot to see what came into
+view. browser_upload attaches existing local files (absolute paths) to the
+<input type=file> ref itself, without opening the file picker; read the
+field again to confirm the file names. browser_wait_for waits (read-only, at
+most 10 s, default 5 s) for exactly one of text (visible on the page),
+url_contains, or settled:true (two matching snapshots). satisfied:false with
+timed_out means not seen yet, not absent. One check can take several seconds
+on a real page, so a wait may overrun timeout_ms by one check (see
+elapsed_ms). Each check is a new snapshot, so get
+fresh refs afterwards. Use it instead of wait after navigation or a submit.
+
+The browser binding has no exact operation for key presses, choosing an
+<option> in a native select, back/forward/reload, opening or closing tabs, or
+downloads. Do not imitate them with window hotkeys aimed at a browser: those
+reach whichever tab is active, not the exact tab. Prefer the page's own
+controls (a search button instead of Enter, a link instead of back), navigate
+to a known URL, or ask the user. Use window operations for browser
+chrome, permission prompts and native dialogs.
 
 ## Reading results
 
@@ -105,7 +126,8 @@ controlled: window operations return screen_locked with not_executed, and
 browser screenshots may be blank. Do not retry desktop actions or wait for an
 unlock. Continue with run_shell, file tools, web_search, web_fetch and the
 browser operations (get_browser_state, browser_navigate, browser_click,
-browser_type), which keep working. Finish everything else, then tell the user
+browser_type, browser_scroll, browser_upload, browser_wait_for), which keep
+working. Finish everything else, then tell the user
 exactly which steps still need the unlocked desktop; they can unlock and send
 /continue to resume the task.
 

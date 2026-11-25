@@ -12,7 +12,7 @@ process.env.HOME = home; process.env.USERPROFILE = home;
 const events = await import("../src/windows-events.js");
 const { writeOutputFile, OUTPUT_DIR } = await import("../src/output-files.js");
 const memory = await import("../src/memory.js");
-const feature = (await import("../src/features/event-log.js")).default;
+const feature = (await import("../src/features/windows-events.js")).default;
 for (const [key, value] of Object.entries(realEnv)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
 
 const windows = process.platform === "win32";

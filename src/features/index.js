@@ -2,6 +2,10 @@
 // lives in its own file and is listed in FEATURES. A feature module exports:
 //
 //   name:        unique id, e.g. "ps-session"
+//   platforms:   process.platform values the feature supports, e.g. ["win32"],
+//                optional (default: every platform). On other platforms the
+//                feature is left out entirely: no tools, group, catalog line,
+//                handlers, state or context block.
 //   definitions: tool definitions ({ type: "function", function: {...} }), optional.
 //                Host-only flags beside `function`: alwaysConfirm (every call asks the
 //                user, whatever CONFIRM_TOOLS or allow rules say; refused when unattended)
@@ -41,24 +45,104 @@
 //   turnNotes(state, turn):    { title: text } added to EDITH TURN CONTEXT, optional;
 //                turn is { userText, skills } (the current message, the chat's skills).
 //                Turn notes go at the end of the request, never in its cached prefix.
+//   parameters:  { toolName: { property: schema } }, optional. Extra optional
+//                parameters for a built-in tool's definition (the batch
+//                ledger's edit_file batch_link); the feature's dispatch hooks
+//                give them meaning.
+//   dispatch:    optional hooks that bind any tool call (including built-in
+//                ones) to the feature's state around dispatch. Each `ctx` is
+//                { state, featureStates, taskId, signal }; a hook that returns
+//                { refuse: result } stops the call unrun with that result
+//                (which should say not_executed). A prepare or bind refusal
+//                leaves the call out of task evidence, like any call refused
+//                before dispatch.
+//     prepare(tool, ctx) → null | { claim } | { refuse }: before the batch is
+//                checkpointed and before the call's task-evidence action
+//                begins. The claim is kept for the hooks below.
+//     bind(tool, claim, action, ctx) → null | { refuse }: right after the
+//                call's task-evidence action began (mutating calls only;
+//                nothing in the batch has been dispatched yet).
+//     beforeRun(tool, claim, { ...ctx, actionId }) → null | { refuse }: after
+//                approval, immediately before the handler runs. Called for
+//                every call; claim is undefined when prepare made none. This
+//                refusal is the call's result and is recorded in task
+//                evidence like any other not-executed result.
+//     afterEvidence(evidence, ctx): after a call's outcome was recorded in
+//                the frame's task evidence.
+//   session:     per-task state saved with sessions and recovery checkpoints,
+//                optional: { field, validate, save, restore }.
+//     field:     top-level session field name, e.g. "taskBatch"
+//     validate(value, { taskId }) → normalized value; throws when invalid.
+//                Only called for a present (non-null) value; taskId is the
+//                saved task evidence's id (undefined without evidence).
+//     save(state) → value or null
+//     restore(state, value, { taskId }): on resume, recovery and a new task
+//                (value is then undefined). Keep the value only when it
+//                belongs to taskId.
+// Handler and hook contexts carry taskId: the active task's id, or null.
+//   actions:     { actionName: (state, ...args) => result }, optional. Named
+//                operations the host calls on a chat's feature state without
+//                importing the feature (runFeatureAction), e.g. the desktop's
+//                "close admin session" button.
+//   jobKinds:    { kind: { run, keep, evidence, label } }, optional. Scheduled
+//                jobs of this kind run directly in the scheduler, with no agent
+//                or model: run(job, { writeOutput }) resolves to
+//                { outcome, reply, notify, summary, result } (result: extra
+//                fields for the run's result), keep(result) returns the
+//                bounded fields stored on the job entry, evidence is the run
+//                record's evidence line and label names the job in errors.
 //
 // Feature modules must not import tool-definitions.js or tools.js (cycle).
 // A feature handler with a built-in tool's name (shell-session's run_shell)
 // replaces the built-in handler for that agent; the definition stays built-in.
+//
+// The Windows admin pack (./windows-admin.js) is imported here only on the
+// platforms it supports.
+import batchLedger from "./batch-ledger.js";
 import shellSession from "./shell-session.js";
-import scriptCheck from "./script-check.js";
-import health from "./health.js";
-import eventLog from "./event-log.js";
-import { changesFeature } from "./changes.js";
 import learning from "./learning.js";
-import scripts from "./scripts.js";
-import elevation from "./elevation.js";
-import remoteHosts from "./remote-hosts.js";
 import bots from "./bots.js";
+import { loadWindowsAdminPack } from "./windows-admin.js";
 
-const FEATURES = [shellSession, scriptCheck, health, eventLog, changesFeature, learning, scripts, elevation, remoteHosts, bots];
+const admin = await loadWindowsAdminPack();
+
+// Order is the tool definition order in requests; keep it stable. batchLedger
+// is first: its "batch" group keeps its place at the top of the catalog.
+const ALL_FEATURES = [batchLedger, shellSession, admin.scriptCheck, admin.health, admin.windowsEvents, admin.changes, learning,
+  admin.scripts, admin.elevation, admin.remoteHosts, bots].filter(Boolean);
+
+// Whether a feature declaration supports a platform (see `platforms` above).
+export function supportsPlatform(feature, platform = process.platform) {
+  return !Array.isArray(feature?.platforms) || feature.platforms.includes(platform);
+}
+
+export function featuresForPlatform(features, platform = process.platform) {
+  return features.filter((feature) => supportsPlatform(feature, platform));
+}
+
+const FEATURES = featuresForPlatform(ALL_FEATURES);
 
 export function featureList() { return FEATURES; }
+
+// Runs a feature action (see `actions` above) on this chat's state of the
+// feature that declares it; undefined when no loaded feature does.
+export function runFeatureAction(states = {}, action, ...args) {
+  for (const feature of FEATURES) {
+    const run = feature.actions?.[action];
+    if (typeof run === "function") return run(states[feature.name], ...args);
+  }
+  return undefined;
+}
+
+// The direct (model-free) job kind a feature declares, or null.
+export function featureJobKind(kind) {
+  if (typeof kind !== "string") return null;
+  for (const feature of FEATURES) {
+    const definition = feature.jobKinds?.[kind];
+    if (definition && typeof definition.run === "function") return definition;
+  }
+  return null;
+}
 
 export const FEATURE_TOOL_DEFINITIONS = FEATURES.flatMap((feature) => feature.definitions ?? []);
 export const FEATURE_READ_ONLY_TOOLS = FEATURES.flatMap((feature) => feature.readOnly ?? []);
@@ -80,9 +164,9 @@ function addFeatureToGroup(groups, feature) {
 }
 
 // On-demand tool groups declared by features: { id, title, summary, tools, guidance }.
-function collectFeatureGroups() {
+export function collectFeatureGroups(features = FEATURES) {
   const groups = new Map();
-  for (const feature of FEATURES) if (feature.group) addFeatureToGroup(groups, feature);
+  for (const feature of features) if (feature.group) addFeatureToGroup(groups, feature);
   for (const group of groups.values()) {
     if (!group.title || !group.summary) throw new Error(`Tool group ${group.id} needs a title and summary.`);
   }
@@ -123,15 +207,101 @@ export function featureTurnNotes(states = {}, turn = {}) {
   return notes;
 }
 
-// Handlers bound to one agent's feature state. extras: { ui, headless }.
-export function bindFeatureHandlers(states, agentId, { ui = null, headless = () => false } = {}) {
+// Handlers bound to one agent's feature state. extras: { ui, headless, taskId }
+// where taskId() returns the active task's id (or null) at call time.
+export function bindFeatureHandlers(states, agentId, { ui = null, headless = () => false, taskId = () => null } = {}) {
   const bound = {};
   for (const feature of FEATURES) {
     for (const [name, handler] of Object.entries(feature.handlers ?? {})) {
-      bound[name] = (args, context = {}) => handler(args, { ...context, state: states[feature.name], featureStates: states, agentId, ui, headless });
+      bound[name] = (args, context = {}) => handler(args, { ...context, state: states[feature.name], featureStates: states, agentId, ui, headless, taskId: taskId() });
     }
   }
   return bound;
+}
+
+// Built-in definitions with the parameters features add to them.
+export function withFeatureParameters(definitions) {
+  return definitions.map((definition) => {
+    const added = FEATURES.reduce((properties, feature) =>
+      ({ ...properties, ...(feature.parameters?.[definition.function?.name] ?? {}) }), {});
+    if (!Object.keys(added).length) return definition;
+    const parameters = definition.function.parameters;
+    return { ...definition, function: { ...definition.function,
+      parameters: { ...parameters, properties: { ...parameters.properties, ...added } } } };
+  });
+}
+
+// --- Dispatch hooks (see `dispatch` above) ---------------------------------
+// context: { signal, taskId }. Each helper calls every feature's hook in
+// FEATURES order and stops at the first refusal.
+
+const hookContext = (states, feature, context) => ({ ...context, state: states[feature.name], featureStates: states });
+
+// { claims } with each feature's claim by feature name, or { refused: result }.
+export function prepareFeatureCall(states = {}, tool, context = {}) {
+  const claims = {};
+  for (const feature of FEATURES) {
+    const outcome = feature.dispatch?.prepare?.(tool, hookContext(states, feature, context));
+    if (outcome?.refuse) return { refused: outcome.refuse };
+    if (outcome && "claim" in outcome) claims[feature.name] = outcome.claim;
+  }
+  return { claims };
+}
+
+// A refusal result, or null, once the call's task-evidence action began.
+export function bindFeatureCall(states = {}, tool, claims = {}, action, context = {}) {
+  for (const feature of FEATURES) {
+    const outcome = feature.dispatch?.bind?.(tool, claims[feature.name], action, hookContext(states, feature, context));
+    if (outcome?.refuse) return outcome.refuse;
+  }
+  return null;
+}
+
+// A refusal result, or null, immediately before the handler runs.
+export function checkFeatureCall(states = {}, tool, claims = {}, context = {}) {
+  for (const feature of FEATURES) {
+    const outcome = feature.dispatch?.beforeRun?.(tool, claims[feature.name], hookContext(states, feature, context));
+    if (outcome?.refuse) return outcome.refuse;
+  }
+  return null;
+}
+
+export function notifyFeatureEvidence(states = {}, evidence, context = {}) {
+  for (const feature of FEATURES) feature.dispatch?.afterEvidence?.(evidence, hookContext(states, feature, context));
+}
+
+// --- Per-task session state (see `session` above) --------------------------
+
+const sessionFeatures = () => FEATURES.filter((feature) => feature.session);
+
+// The features' validated session fields from an untrusted payload
+// ({ field: value | null }); throws when a present value is invalid.
+export function validateFeatureSessionFields(payload = {}, taskId) {
+  const fields = {};
+  for (const { session } of sessionFeatures()) {
+    const value = payload[session.field];
+    fields[session.field] = value == null ? null : session.validate(value, { taskId });
+  }
+  return fields;
+}
+
+// The features' session fields of one agent ({ field: value | null }).
+export function featureSessionFields(states = {}) {
+  const fields = {};
+  for (const feature of sessionFeatures()) fields[feature.session.field] = feature.session.save(states[feature.name]) ?? null;
+  return fields;
+}
+
+// The features' fields copied from a loaded session, as they were saved.
+export function pickFeatureSessionFields(saved = {}) {
+  const fields = {};
+  for (const { session } of sessionFeatures()) fields[session.field] = saved[session.field];
+  return fields;
+}
+
+// Restores (or, with no saved fields, clears) each feature's per-task state.
+export function restoreFeatureSessionFields(states = {}, saved = {}, taskId) {
+  for (const feature of sessionFeatures()) feature.session.restore(states[feature.name], saved[feature.session.field], { taskId });
 }
 
 // The feature preflight for a tool call, or null when no feature has one.
