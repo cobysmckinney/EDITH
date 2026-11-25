@@ -9,7 +9,6 @@ import { NOTIFY_TOOL_DEFINITION } from "./notify.js";
 import { WEB_TOOL_DEFINITIONS } from "./web.js";
 import { MEMORY_TOOL_DEFINITIONS } from "./memory.js";
 import { AGENT_TOOL_DEFINITIONS } from "./agent-tools.js";
-import { SCHEDULE_TOOL_DEFINITIONS } from "./schedule.js";
 import { FEATURE_TOOL_DEFINITIONS, FEATURE_READ_ONLY_TOOLS } from "./features/index.js";
 import { LOAD_TOOLS_DEFINITION, LOAD_TOOLS_NAME } from "./toolsets.js";
 
@@ -34,7 +33,6 @@ export const READ_ONLY_TOOLS = new Set([
   "task_notes",
   "use_skill",
   "view_image",
-  "list_scheduled_tasks",
   LOAD_TOOLS_NAME,
   ...FEATURE_READ_ONLY_TOOLS,
 ]);
@@ -434,7 +432,6 @@ export const TOOL_DEFINITIONS = [
   ...AGENT_TOOL_DEFINITIONS,
   // Adds on-demand tool groups (src/toolsets.js) to the conversation.
   LOAD_TOOLS_DEFINITION,
-  ...SCHEDULE_TOOL_DEFINITIONS,
   computerDefinition,
   ...CLIPBOARD_TOOL_DEFINITIONS,
   // Windows toast via powershell.exe, notify-send on Linux, osascript on macOS.
