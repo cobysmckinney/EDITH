@@ -72,7 +72,8 @@ export function createLearner({ readConfig = readLearningConfig } = {}) {
       // Re-read the mode: the user may have switched learning off meanwhile.
       const mode = readConfig().mode;
       if (mode === "off") return { status: "skipped", reasons: ["off"] };
-      const result = applyProposal(proposal, { mode, sessionId: event.conversationId ?? "", skills: event.skills ?? [] });
+      const result = applyProposal(proposal, { mode, sessionId: event.conversationId ?? "", skills: event.skills ?? [],
+        seenSkills: usedSkillContents.map((skill) => skill.name) });
       recordDiagnostic("learning_reflection", { kind: reason, action: proposal.action, outcome: result.status, mode,
         tool_calls: workCalls(info.toolLog).length, duration_ms: Date.now() - started });
       if (result.status === "applied" || result.status === "queued") {

@@ -37,8 +37,18 @@ export function mostSimilar(skill, skills) {
 const builtInNames = () => readBuiltInSkills().map((skill) => skill.name);
 
 // Decides create vs update for a proposal against the current skills.
-// Returns { mode: "create"|"update", skill } or { rejected: reason }.
-export function resolveTarget(proposal, skills) {
+// Returns { mode: "create"|"update", skill, unseen? } or { rejected: reason }.
+// seenSkills: names of the skills whose text the reflection read (null when
+// the caller is not a reflection, e.g. an approved suggestion). An update of
+// a skill the reflection never read is marked unseen: it was written blind.
+export function resolveTarget(proposal, skills, seenSkills = null) {
+  const target = resolveMode(proposal, skills);
+  if (target.rejected || target.mode !== "update" || !seenSkills) return target;
+  const seen = seenSkills.some((name) => name.toLowerCase() === target.skill.name.toLowerCase());
+  return seen ? target : { ...target, unseen: true };
+}
+
+function resolveMode(proposal, skills) {
   const personal = skills.filter((skill) => !skill.builtIn);
   const builtIns = builtInNames();
   let skill = proposal.skill;
@@ -64,9 +74,10 @@ function writeSkill({ mode, skill }, sessionId) {
   return { status: "applied", kind: "skill", ...saved };
 }
 
-// mode: "auto" applies, "suggest" queues. Returns a result with a notice
-// text, or { status: "rejected"|"skipped", reasons }.
-export function applyProposal(proposal, { mode, sessionId = "", skills = [], reason = "" }) {
+// mode: "auto" applies, "suggest" queues; an update of a skill whose text the
+// reflection never saw (see resolveTarget) is always queued for review.
+// Returns a result with a notice text, or { status: "rejected"|"skipped", reasons }.
+export function applyProposal(proposal, { mode, sessionId = "", skills = [], reason = "", seenSkills = null }) {
   if (!proposal || proposal.action === "none") return { status: "skipped", reasons: ["none"] };
   if (proposal.action === "save_memory") {
     const safety = checkMemorySafety(proposal.memory);
@@ -82,11 +93,11 @@ export function applyProposal(proposal, { mode, sessionId = "", skills = [], rea
     const result = { status: "applied", kind: "memory", action: "saved", name: proposal.memory.name };
     return { ...result, text: noticeText(result) };
   }
-  const target = resolveTarget(proposal, skills);
+  const target = resolveTarget(proposal, skills, seenSkills);
   if (target.rejected) return { status: "rejected", kind: "skill", reasons: [target.rejected] };
   const safety = checkSkillSafety(target.skill, { builtInNames: builtInNames() });
   if (!safety.ok) return { status: "rejected", kind: "skill", reasons: safety.reasons };
-  if (mode === "suggest") {
+  if (mode === "suggest" || target.unseen) {
     const queued = queueSuggestion({ kind: "skill", mode: target.mode, skill: target.skill, sessionId,
       reason: proposal.patch_reason || reason });
     const result = { status: "queued", kind: "skill", mode: target.mode, name: target.skill.name, suggestionId: queued.id };

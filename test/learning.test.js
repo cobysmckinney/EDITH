@@ -191,6 +191,31 @@ test("update_skill patches a hand-written personal skill and keeps the original 
   assert.equal(readFileSync(join(SKILLS_DIR, "vpn-reset.md"), "utf8"), "# VPN reset\n\nReset the VPN client.\n\n1. Restart the service.\n");
 });
 
+test("a reflection that never read a skill cannot rewrite it: the update is queued for review", () => {
+  applyProposal({ action: "create_skill", skill: skill() }, { mode: "auto", skills: [] });
+  const handWritten = "# VPN reset\n\nReset the VPN client.\n\n1. Restart the service.\n";
+  writeFileSync(join(SKILLS_DIR, "vpn-reset.md"), handWritten);
+  const near = skill({ name: "restart-spooler-service", description: "Restart the print spooler and clear stuck print jobs.", pitfalls: "- Blind rewrite." });
+  const queued = applyProposal({ action: "create_skill", skill: near }, { mode: "auto", skills: readUserSkills(), seenSkills: [] });
+  assert.equal(queued.status, "queued");
+  assert.equal(queued.mode, "update");
+  assert.equal(queued.name, "restart-print-spooler");
+  assert.match(queued.text, /suggests an update to the skill restart-print-spooler\. Review it on the Skills page/);
+  assert.equal(readSkillFile("restart-print-spooler").meta.version, 1);
+  assert.doesNotMatch(readSkillFile("restart-print-spooler").body, /Blind rewrite/);
+  // A hand-written skill under the exact same name is not overwritten either.
+  const hand = applyProposal({ action: "create_skill", skill: skill({ name: "vpn-reset", description: "Reset the VPN client." }) }, { mode: "auto", skills: readUserSkills(), seenSkills: ["restart-print-spooler"] });
+  assert.equal(hand.status, "queued");
+  assert.equal(readFileSync(join(SKILLS_DIR, "vpn-reset.md"), "utf8"), handWritten);
+  // When the reflection read the skill it may update it directly.
+  const seen = applyProposal({ action: "update_skill", skill: skill({ pitfalls: "- Seen fix." }) }, { mode: "auto", skills: readUserSkills(), seenSkills: ["restart-print-spooler"] });
+  assert.equal(seen.status, "applied");
+  assert.equal(seen.version, 2);
+  // Approving the queued suggestion applies it after review.
+  assert.equal(approveSuggestion(queued.suggestionId, readUserSkills()).version, 3);
+  assert.match(readSkillFile("restart-print-spooler").body, /Blind rewrite/);
+});
+
 // --- Safety --------------------------------------------------------------------------------
 
 test("unsafe skills are rejected: secrets, approval bypass, EDITH settings, built-in names, oversize", () => {
