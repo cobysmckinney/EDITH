@@ -306,7 +306,7 @@ export function App() {
 
   return <div className={`app-shell${collapsed ? ' sidebar-collapsed' : ''}`}>
     <a className="skip-link" href="#input" onClick={event => { event.preventDefault(); document.getElementById('input')?.focus(); }}>Skip to message box</a>
-    <Sidebar list={store.list} selectedChatId={selectedId} page={page} bots={sidebarBots}
+    <Sidebar list={store.list} selectedChatId={selectedId} page={page} bots={sidebarBots} featurePacks={overview?.featurePacks}
       collapsed={collapsed} onToggle={toggleSidebar} onNewChat={newChat} onSelect={select}
       onRename={rename} onClose={close} onSettle={settle} onClearSettled={clearSettled} onNavigate={navigate}
       onOpenBot={openBot} onRunBot={runBot} onNewBot={newBot} />
@@ -324,7 +324,7 @@ export function App() {
       {page === 'bots' && <BotsPage refresh={refresh} focus={botFocus} onChanged={reloadBots} onError={report} onCompose={compose} onOpenSession={id => resume(id)} />}
       {page === 'schedule' && <SchedulePage refresh={refresh} onError={report} onChanged={() => {}} onOpenSession={id => resume(id)} />}
       {page === 'skills' && <SkillsPage refresh={refresh} onError={report} onCompose={compose} />}
-      {page === 'scripts' && <ScriptsPage refresh={refresh} onError={report} onCompose={compose} />}
+      {page === 'scripts' && overview?.featurePacks?.windowsAdmin === true && <ScriptsPage refresh={refresh} onError={report} onCompose={compose} />}
       {page === 'usage' && <UsagePage refresh={refresh} />}
       {page === 'history' && <HistoryPage sessions={store.sessions} openSessionIds={openSessionIds} onResume={id => resume(id)} onDelete={deleteSaved} />}
       {page === 'settings' && <SettingsPanel initial={settings} tab={settingsTab} onTab={setSettingsTab} onSave={saveSettings} onError={report}

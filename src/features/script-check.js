@@ -35,6 +35,7 @@ async function handleCheckScript(args = {}, context = {}) {
 
 export default {
   name: "script-check",
+  platforms: ["win32"],
   definitions: [CHECK_SCRIPT_DEFINITION],
   readOnly: ["check_script"],
   // Joins the scripts group; its title and summary come from scripts.js.

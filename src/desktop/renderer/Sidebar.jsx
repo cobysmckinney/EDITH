@@ -10,11 +10,15 @@ import { whenLabel } from './ui.jsx';
 export const NAV_PAGES = [
   { id: 'schedule', label: 'Schedule', icon: 'clock' },
   { id: 'skills', label: 'Skills', icon: 'layers' },
-  { id: 'scripts', label: 'Scripts', icon: 'code' },
+  // pack: shown only when the overview says this platform has that feature pack.
+  { id: 'scripts', label: 'Scripts', icon: 'code', pack: 'windowsAdmin' },
   { id: 'memory', label: 'Memory', icon: 'memory' },
   { id: 'history', label: 'History', icon: 'save' },
   { id: 'usage', label: 'Usage', icon: 'chart' },
 ];
+
+// The section pages this platform offers (featurePacks from the overview).
+export const navPagesFor = featurePacks => NAV_PAGES.filter(item => !item.pack || featurePacks?.[item.pack] === true);
 
 function StatusIcon({ view }) {
   if (view.status === 'working') return <span className="chat-icon chat-icon-working" aria-hidden="true"><span className="spinner" /></span>;
@@ -152,18 +156,18 @@ function BotsGroup({ bots, onOpenBot, onRunBot, onNewBot, onNavigate }) {
   </SidebarGroup>;
 }
 
-function SectionNav({ page, onNavigate }) {
+function SectionNav({ page, featurePacks, onNavigate }) {
   const item = ({ id, label, icon }, domId = `nav-${id}`) => <button key={id} type="button" id={domId} className="nav-icon"
     aria-current={page === id ? 'page' : undefined} aria-label={label} title={label} onClick={() => onNavigate(id)}>
     <Icon name={icon} size={17} />
   </button>;
   return <nav className="page-nav" aria-label="Sections">
-    <div className="nav-icons">{NAV_PAGES.map(entry => item(entry))}</div>
+    <div className="nav-icons">{navPagesFor(featurePacks).map(entry => item(entry))}</div>
     {item({ id: 'settings', label: 'Settings', icon: 'settings' }, 'settings')}
   </nav>;
 }
 
-export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, bots, collapsed, onToggle,
+export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, bots, featurePacks, collapsed, onToggle,
   onNewChat, onSelect, onRename, onClose, onSettle, onClearSettled, onNavigate, onOpenBot, onRunBot, onNewBot }) {
   const now = useMinuteClock();
   const { attention, working, open: openChats, settled } = sidebarSections(list);
@@ -188,6 +192,6 @@ export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, bots,
           <ChatList id="settled-list" items={settled} {...listProps} /></SidebarGroup>}
       </nav>
     </div>
-    <SectionNav page={page} onNavigate={onNavigate} />
+    <SectionNav page={page} featurePacks={featurePacks} onNavigate={onNavigate} />
   </aside>;
 });

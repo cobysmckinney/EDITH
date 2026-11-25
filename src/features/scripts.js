@@ -230,6 +230,7 @@ function handleExport(args = {}) {
 
 export default {
   name: "scripts",
+  platforms: ["win32"],
   definitions,
   readOnly: ["script_list", "script_show"],
   group: {

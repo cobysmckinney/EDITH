@@ -1,3 +1,4 @@
+import { isRecord } from "./is-record.js";
 import OpenAI from "openai";
 import { localReply, localModels } from "./model-runtimes/index.js";
 import { runtimeKind } from "./model-runtimes/common.js";
@@ -8,11 +9,9 @@ import {
 import { TOOL_DEFINITIONS, providerToolDefinitions } from "./tool-definitions.js";
 import { normalizeToolMode, normalizeConfigValue, saveConfig } from "./config.js";
 import { isUsageLimitError } from "./usage-limits.js";
+import { requestSignal } from "./request-signal.js";
 
-export function requestSignal(signal, timeoutMs) {
-  const timeout = AbortSignal.timeout(timeoutMs);
-  return signal ? AbortSignal.any([signal, timeout]) : timeout;
-}
+export { requestSignal };
 
 // A long reply that keeps streaming must not be cut off by a fixed timeout.
 // The idle timer restarts on every streamed chunk; the overall cap still
@@ -113,9 +112,7 @@ export function getApiErrorMessage(data, fallback) {
   return fallback;
 }
 
-export function isRecord(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
+export { isRecord };
 
 export function mergeMetadata(previous, update) {
   if (!isRecord(update)) return structuredClone(update);

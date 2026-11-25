@@ -98,10 +98,6 @@ export const COMMANDS = [
     { command: "/subagents list", description: "List subagents" },
     { command: "/subagents show", description: "Read a subagent's role and tools", usage: "<name>" },
   ] },
-  { name: "/save-workflow", help:
-    "Preview a generalized file-update candidate only when the current task has\n" +
-    "host-verified read-back receipts. Rerun a synthetic changed-input fixture;\n" +
-    "review required, nothing is installed or field-verified." },
   { name: "/agents", aliases: ["/notes"], description: "Manage workspace instructions", helpUsage: "/agents [status|edit|on|off|path]", help:
     "Inspect or manage the current workspace AGENTS.md.\n" +
     "/notes remains as a compatibility alias and points here." },
@@ -157,14 +153,11 @@ export const COMMANDS = [
 ];
 
 // Picker/menu entries in display order. Commands without a description
-// (/save-workflow) are documented in /help but not offered in the picker.
+// are documented in /help but not offered in the picker.
 export const COMMAND_DETAILS = COMMANDS.flatMap((entry) => [
   ...(entry.description ? [{ command: entry.name, description: entry.description, usage: entry.usage ?? "" }] : []),
   ...(entry.picker ?? []).map(({ command, description, usage = "" }) => ({ command, description, usage })),
 ]);
-
-// Every typed spelling of every command, for the unknown-command check.
-export const COMMAND_NAMES = new Set(COMMANDS.flatMap((entry) => [entry.name, ...(entry.aliases ?? [])]));
 
 function helpEntry(entry) {
   const heading = entry.helpUsage ?? (entry.usage ? `${entry.name} ${entry.usage}` : entry.name);

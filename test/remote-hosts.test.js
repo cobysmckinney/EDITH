@@ -609,7 +609,7 @@ test("remote collection wrapper runs the same scripts through Invoke-Command (in
   assert.match(gathered.facts.os_caption, /Windows/);
   // Unreachable hosts become per-host errors in the tools.
   hosts.addHost({ name: "gone01", address: "127.0.0.1", port: 1 });
-  const viaTool = await (await import("../src/features/event-log.js")).default.handlers.event_log_query({ log: "System", host: "gone01", max_events: 5 });
+  const viaTool = await (await import("../src/features/windows-events.js")).default.handlers.event_log_query({ log: "System", host: "gone01", max_events: 5 });
   assert.equal(viaTool.hosts, 1);
   assert.equal(viaTool.results[0].host, "gone01");
   assert.ok(viaTool.results[0].error);
