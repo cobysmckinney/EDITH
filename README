@@ -472,6 +472,10 @@ WEB, MEMORY AND PLANS
        desktop composer, printed in the terminal, repeated to the model each
        step, and saved with the session.
 
+       task_notes keeps the chat's findings and their sources (at most 30
+       notes): repeated to the model each step, kept when older turns are
+       compacted, saved with the session and cleared by /new.
+
        use_skill loads a workflow from the skill index for the current task;
        view_image shows the model a PNG or JPEG file.
 
@@ -513,7 +517,7 @@ SUBAGENTS
        or after a failure is marked partial, stopped or failed.
 
        What the host enforces for every subagent:
-           - its toolset: never delegate_task, update_plan, use_skill,
+           - its toolset: never delegate_task, update_plan, task_notes, use_skill,
              memory writes, schedules, saved hosts, scripts, skills, the
              elevated shell or the batch ledger; run_shell runs one-off
              processes and never touches the chat's persistent session;
@@ -1011,7 +1015,7 @@ TOOL EXECUTION PROTOCOLS
            on macOS. Title/message limited to 500 characters each.
 
        web_search / web_fetch, memory_save / memory_search / memory_delete,
-       update_plan, use_skill, view_image, delegate_task
+       update_plan, task_notes, use_skill, view_image, delegate_task
            See WEB, MEMORY AND PLANS and SUBAGENTS.
 
        bot_create / bot_list / bot_get / bot_update / bot_run /

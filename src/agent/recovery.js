@@ -6,6 +6,7 @@ import { readTunables } from "../config.js";
 import { toolResultMessage } from "../protocol.js";
 import { reportIncident } from "../incidents.js";
 import { createTaskEvidence } from "../task-evidence.js";
+import { normalizeTaskNotes } from "../task-notes.js";
 
 export function installRecovery(ctx) {
   const { ui, dependencies, recoveryOwner, activeSkills } = ctx;
@@ -17,7 +18,7 @@ export function installRecovery(ctx) {
 
   function sessionState(messages = ctx.conversation) {
     return { messages, model: ctx.currentModel(), toolMode: ctx.toolMode, conversationId: ctx.conversationId, plan: ctx.plan, activeSkills: [...activeSkills],
-      taskEvidence: ctx.activeTaskEvidence?.snapshot() ?? null, taskUpdate: ctx.latestTaskUpdate, taskWorkspace: ctx.taskWorkspace, taskBatch: ctx.taskBatch, toolGroups: ctx.getActiveToolGroups?.() ?? [], approvalMode: ctx.approvalMode };
+      taskEvidence: ctx.activeTaskEvidence?.snapshot() ?? null, taskUpdate: ctx.latestTaskUpdate, taskWorkspace: ctx.taskWorkspace, taskBatch: ctx.taskBatch, toolGroups: ctx.getActiveToolGroups?.() ?? [], approvalMode: ctx.approvalMode, taskNotes: ctx.taskNotes };
   }
 
   function restoreTaskState(saved = {}) {
@@ -28,6 +29,7 @@ export function installRecovery(ctx) {
     activeSkills.clear();
     for (const name of ctx.taskWorkspace?.methods.map(method => method.name) ?? (ctx.activeTaskEvidence ? [] : (saved.activeSkills ?? []))) activeSkills.add(name);
     ctx.queuedImages = [];
+    ctx.taskNotes = normalizeTaskNotes(saved.taskNotes);
     ctx.latestTaskUpdate = saved.taskUpdate ?? null;
     // Loaded tool groups belong to the conversation: kept on resume, cleared on /new.
     ctx.setToolGroups?.(saved.toolGroups ?? []);
