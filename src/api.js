@@ -1,3 +1,4 @@
+import { isRecord } from "./is-record.js";
 import OpenAI from "openai";
 import { localReply, localModels } from "./model-runtimes/index.js";
 import { runtimeKind } from "./model-runtimes/common.js";
@@ -111,9 +112,7 @@ export function getApiErrorMessage(data, fallback) {
   return fallback;
 }
 
-export function isRecord(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
+export { isRecord };
 
 export function mergeMetadata(previous, update) {
   if (!isRecord(update)) return structuredClone(update);

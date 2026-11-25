@@ -25,7 +25,7 @@ const { decideApproval } = await import("../src/approvals.js");
 const { formatToolApproval } = await import("../src/ui-helpers.js");
 const { TOOL_DEFINITIONS, isReadOnlyTool } = await import("../src/tool-definitions.js");
 const { validateToolSchema } = await import("../src/tool-schema.js");
-const data = await import("../src/desktop/data.js");
+const data = await import("../src/desktop/scripts-data.js");
 const view = await import("../src/desktop/renderer/scripts-view.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
@@ -549,7 +549,7 @@ test("desktop data validates its input", { skip: !windows, timeout: 60_000 }, as
   assert.equal(data.exportScriptFromDesktop("Get-Report", path).path, path);
   const after = data.deleteScriptFromDesktop("Has-Help");
   assert.ok(!after.scripts.some((script) => script.name === "Has-Help"));
-  assert.equal(typeof data.overviewView().scripts, "number");
+  assert.equal(typeof data.scriptsOverview().scripts, "number");
 });
 
 // ---- renderer view helpers (portable) ------------------------------------

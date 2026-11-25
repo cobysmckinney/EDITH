@@ -1,16 +1,19 @@
 // Builds one zip of the last commit for moving EDITH to another computer
 // (for example through OneDrive). The zip holds the tracked source and the
-// vendored Electron archive exactly once: no .git history and no
-// node_modules. Run `npm ci` on the destination to install dependencies.
+// official Electron archive once, at vendor/electron/, so the destination
+// needs no download: no .git history and no node_modules. Run `npm ci` on
+// the destination to install dependencies.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createReadStream, mkdirSync, readFileSync, statSync } from "node:fs";
+import { createReadStream, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const outputDirectory = join(root, "release", "vendored");
-const electronManifestPath = "vendor/electron/win32-x64/manifest.json";
+// Downloaded archives are kept here (release/ is ignored by git).
+const electronCacheDirectory = join(root, "release", "cache", "electron");
+const electronManifestPath = "src/desktop/electron-runtime.json";
 
 export function git(...args) {
   return execFileSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 16_000_000 }).trimEnd();
@@ -25,13 +28,12 @@ export function assertCommittedTree() {
   }
 }
 
-// Every Electron part named by the committed manifest must be in the commit,
-// or the destination could not assemble and verify the runtime.
-export function assertElectronCommitted() {
+// The Electron manifest as committed: the archive must match this commit.
+export function committedElectronManifest() {
   const manifest = JSON.parse(git("show", `HEAD:${electronManifestPath}`));
-  const tracked = new Set(git("ls-tree", "--name-only", "HEAD", "vendor/electron/win32-x64/").split("\n"));
-  const missing = manifest.parts.filter((part) => !tracked.has(`vendor/electron/win32-x64/${part}`));
-  if (missing.length) throw new Error(`Electron parts missing from the commit: ${missing.join(", ")}`);
+  if (!manifest.archive || !manifest.url || !/^[a-f0-9]{64}$/.test(manifest.sha256) || !Number.isSafeInteger(manifest.size)) {
+    throw new Error(`${electronManifestPath} does not name an archive, url, size and SHA-256.`);
+  }
   return manifest;
 }
 
@@ -47,12 +49,16 @@ export function releaseStamp() {
   return { version, commit: git("rev-parse", "--short=12", "HEAD"), releasedAt: git("log", "-1", "--format=%cI", "HEAD") };
 }
 
-// Level 0 stores entries without recompressing: the Electron parts are
-// already a zip, so compressing them again only costs time.
-export function writeArchive(path, stamp = releaseStamp()) {
+// Level 0 stores entries without recompressing: the Electron archive is
+// already a zip, so compressing it again only costs time. electronArchive,
+// when given, is added as EDITH/vendor/electron/<its name>.
+export function writeArchive(path, stamp = releaseStamp(), { electronArchive = null } = {}) {
   mkdirSync(dirname(path), { recursive: true });
   // --prefix does not apply to a virtual file, so its path names the folder.
-  git("archive", "--format=zip", "-0", "--prefix=EDITH/", `--add-virtual-file=EDITH/release.json:${JSON.stringify(stamp, null, 2)}\n`, "-o", path, "HEAD");
+  // --add-file uses the last --prefix before it; tracked files the last one.
+  const electron = electronArchive ? ["--prefix=EDITH/vendor/electron/", `--add-file=${electronArchive}`] : [];
+  git("archive", "--format=zip", "-0", `--add-virtual-file=EDITH/release.json:${JSON.stringify(stamp, null, 2)}\n`,
+    ...electron, "--prefix=EDITH/", "-o", path, "HEAD");
 }
 
 export function sha256File(path) {
@@ -63,6 +69,33 @@ export function sha256File(path) {
   });
 }
 
+async function matchesManifest(path, manifest) {
+  try { if (statSync(path).size !== manifest.size) return false; }
+  catch { return false; }
+  return (await sha256File(path)) === manifest.sha256;
+}
+
+async function defaultDownload(manifest, path) {
+  const { createProgressReporter, downloadElectronArchive } = await import("../src/desktop/launch.js");
+  await downloadElectronArchive(manifest, path, { onProgress: createProgressReporter(process.stdout).progress });
+}
+
+// A verified copy of the Electron archive in cacheDirectory, downloaded from
+// the manifest's url when it is missing or does not match.
+export async function ensureElectronArchive(manifest, { cacheDirectory = electronCacheDirectory, download = defaultDownload, log = console.log } = {}) {
+  const path = join(cacheDirectory, manifest.archive);
+  if (await matchesManifest(path, manifest)) return path;
+  rmSync(path, { force: true });
+  mkdirSync(cacheDirectory, { recursive: true });
+  log(`Downloading ${manifest.url} (${(manifest.size / 1_000_000).toFixed(0)} MB)...`);
+  await download(manifest, path);
+  if (!(await matchesManifest(path, manifest))) {
+    rmSync(path, { force: true });
+    throw new Error(`The downloaded ${manifest.archive} did not match the size and SHA-256 in ${electronManifestPath}; it was deleted.`);
+  }
+  return path;
+}
+
 function printSummary(path, digest, manifest) {
   const megabytes = (statSync(path).size / 1_000_000).toFixed(1);
   const name = relative(outputDirectory, path);
@@ -70,16 +103,17 @@ function printSummary(path, digest, manifest) {
   console.log(`SHA-256: ${digest}`);
   console.log("");
   console.log("On the Windows computer, after copying the zip from OneDrive:");
-  console.log(`  (Get-FileHash .\\${name} -Algorithm SHA256).Hash   # must match the SHA-256 above`);
-  console.log(`  Expand-Archive .\\${name} -DestinationPath .`);
-  console.log("  .\\EDITH\\scripts\\install-edith.cmd   # dependencies, runtime check and shortcuts");
+  console.log(`  (Get-FileHash .\${name} -Algorithm SHA256).Hash   # must match the SHA-256 above`);
+  console.log(`  Expand-Archive .\${name} -DestinationPath .`);
+  console.log("  .\EDITH\scripts\install-edith.cmd   # dependencies, runtime check and shortcuts");
 }
 
 async function main() {
   assertCommittedTree();
-  const manifest = assertElectronCommitted();
+  const manifest = committedElectronManifest();
+  const electronArchive = await ensureElectronArchive(manifest);
   const path = bundlePath();
-  writeArchive(path);
+  writeArchive(path, releaseStamp(), { electronArchive });
   printSummary(path, await sha256File(path), manifest);
 }
 

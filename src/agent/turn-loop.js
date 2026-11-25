@@ -17,7 +17,7 @@
 import { randomUUID } from "node:crypto";
 import { CONFIG_PATH } from "../constants.js";
 import { readTunables } from "../config.js";
-import { compactHistory, shortenEarlierResults, workingSetBoundary, WORKING_RESULT_CHARS, measureRequest, renderTranscript, SUMMARY_INSTRUCTIONS, PROTOCOL_ERROR_PREFIX, CLIENT_NOTE_PREFIX } from "../context.js";
+import { compactHistory, shortenEarlierResults, workingSetBoundary, WORKING_RESULT_CHARS, measureRequest, summaryPrompt, SUMMARY_MAX_TOKENS, PROTOCOL_ERROR_PREFIX, CLIENT_NOTE_PREFIX } from "../context.js";
 import { resolveContextBudget, describeContextBudget } from "../context-window.js";
 import { requestPlan } from "../load-balancer.js";
 import { readProviders } from "../providers.js";
@@ -28,7 +28,7 @@ import { featureContextCategories } from "../features/index.js";
 import { createTaskEvidence, taskOutcome, isVerifiable } from "../task-evidence.js";
 import { describeAttachments, attachmentRecord, imagePartsFor } from "../attachments.js";
 import { yieldToEventLoop, toolLocation, summarizeToolResult } from "./tool-dispatch.js";
-import { featureTurnNotes } from "../features/index.js";
+import { featureTurnNotes, restoreFeatureSessionFields } from "../features/index.js";
 
 const MAX_PROTOCOL_RETRIES = 3;
 
@@ -182,7 +182,7 @@ export function installTurnLoop(ctx) {
     // New tasks retain conversation history, but never inherit prior effects.
     if (!linkedTaskId) {
       ctx.activeTaskEvidence = createTaskEvidence(randomUUID(), null, text);
-      ctx.taskBatch = null;
+      restoreFeatureSessionFields(ctx.featureStates, {}, ctx.activeTaskEvidence.taskId);
       ctx.taskWorkspace = { taskId: ctx.activeTaskEvidence.taskId, plan: [], methods: [] };
       ctx.plan = [];
       activeSkills.clear();
@@ -264,6 +264,13 @@ export function installTurnLoop(ctx) {
       reportFinalReply(turn, reply);
       return { done: true };
     },
+    // The last allowed reply: ask for a wrap-up instead of more tool calls,
+    // so the work so far reaches the user instead of a bare limit error.
+    onLastRound(turn) {
+      turn.history.push({ role: "user", content: `${CLIENT_NOTE_PREFIX}
+This is the last reply allowed for this request (MAX_TOOL_ROUNDS). Do not request any tools. Tell the user what was done and found, and what remains; they can send another message to continue.` });
+      return turn.mode === "native" ? { toolChoice: "none" } : {};
+    },
     roundLimitError: () => toolRoundLimitError(),
   };
 
@@ -280,6 +287,9 @@ export function installTurnLoop(ctx) {
 
       try {
         sink.setState("Waiting for response", true);
+        if (round > 0 && round === turn.maxRounds() && !turn.lastRoundOptions) {
+          turn.lastRoundOptions = policy.onLastRound?.(turn) ?? {};
+        }
         const { messages, providerTools, textChars } = await buildTurnRequest(turn);
         const requestedAt = Date.now();
         reply = await requestReply(turn, messages, providerTools, view, thinking);
@@ -294,7 +304,7 @@ export function installTurnLoop(ctx) {
         }
         const tools = prepareToolCalls(reply, turn.mode, turn.toolset.definitions, { collectInvalid: turn.mode === "native" });
         telemetry.replyReceived({ round, durationMs: Date.now() - requestedAt, chars: reply.text.length, toolCalls: tools.length, usage: reply.usage });
-        if (tools.length && round === turn.maxRounds()) throw policy.roundLimitError(turn);
+        if (tools.length && round === turn.maxRounds() && !policy.acceptsLastCalls?.(tools)) throw policy.roundLimitError(turn);
         if (tools.length) await yieldToEventLoop();
         checkTurn(turn);
         if (policy.interrupt?.(turn, round, "calls")) {
@@ -454,7 +464,7 @@ export function installTurnLoop(ctx) {
     Object.assign(categories, featureContextCategories());
     const notes = volatileNotes(turn);
     if (memory.changes) notes.push(`\n${memory.changes}`);
-    const turnState = { now: new Date(), plan: ctx.plan, activeSkills: [...activeSkills], currentImages: turn.currentImages,
+    const turnState = { now: new Date(), plan: ctx.plan, taskNotes: ctx.taskNotes, activeSkills: [...activeSkills], currentImages: turn.currentImages,
       toolGroups: turn.toolset.activeGroups(), notes };
     const build = (items) => {
       // Correction metadata is host-owned. A compacted summary may omit or
@@ -550,8 +560,11 @@ export function installTurnLoop(ctx) {
   // are offered and nothing is shown in the conversation.
   async function summarizeForCompaction(turn, dropped) {
     ui.setState("Summarizing earlier conversation", true);
-    const reply = await callApi([{ role: "user", content: SUMMARY_INSTRUCTIONS + renderTranscript(dropped) }], () => {}, turn.signal,
-      { ...apiOptions(turn.current, turn.tunables), mode: "bridge", tools: [] });
+    const { tunables } = turn;
+    const options = apiOptions(turn.current, tunables);
+    const maxTokens = Math.min(tunables.maxTokens ?? SUMMARY_MAX_TOKENS, SUMMARY_MAX_TOKENS);
+    const reply = await callApi([{ role: "user", content: summaryPrompt(dropped, tunables.maxContextChars) }], () => {}, turn.signal,
+      { ...options, tuning: { ...options.tuning, maxTokens }, mode: "bridge", tools: [] });
     ctx.checkCurrent(turn.current);
     if (usage.record(reply.usage, { prices: turn.tunables.prices, model: ctx.currentModel() })) publishUsage();
     ui.setState("Waiting for response", true);
@@ -579,6 +592,7 @@ export function installTurnLoop(ctx) {
       // on its own model (src/agent/subagents.js).
       ...(turn.affinity ? { affinity: turn.affinity } : {}),
       ...(turn.apiOverrides ?? {}),
+      ...(turn.lastRoundOptions ?? {}),
       mode: turn.mode,
       tools: providerTools,
       onReasoning: (delta) => {
