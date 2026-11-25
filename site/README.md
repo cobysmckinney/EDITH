@@ -79,6 +79,24 @@ once with the one-line command).
    which the installers need: until a channel manifest is published,
    `install.ps1` and `install.sh` stop with "No EDITH release has been published".
 
+## Publishing from GitHub Actions
+
+`.github/workflows/publish.yml` runs the release script on a Windows runner,
+after `npm test`, and records each release as a GitHub release:
+
+- **stable**: push a tag `v<version>` matching package.json's version, on
+  master (`git tag v5.3.0 && git push origin v5.3.0`).
+- **beta (nightly)**: every night at 00:00 Pacific it cuts `nightly-YYYYMMDD`
+  from master, unless master's commit is already released. Running the
+  workflow by hand (`gh workflow run publish.yml`) cuts one now; pushing a
+  `nightly-*` tag publishes that commit to beta.
+
+The tag and GitHub release are created only after the upload succeeds and
+`channels/<channel>.json` names the new commit. Secrets are in the repository's
+`release` environment (deployable from master and `v*`/`nightly-*` tags only):
+`EDITH_RELEASE_KEY_PEM`, `EDITH_FTP_PASSWORD`, and the variable
+`EDITH_FTP_USER`.
+
 ## The installers
 
 `install.ps1` (Windows) and `install.sh` (macOS, Linux) find Node.js 22.13 or
