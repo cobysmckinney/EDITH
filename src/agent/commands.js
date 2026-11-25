@@ -6,9 +6,8 @@ import { README_PATH, SKILLS_DIR, SKILL_NAME_PATTERN, CONFIG_PATH, SUBAGENTS_DIR
 import { findProfile, profileLine } from "../subagents/profiles.js";
 import { cuaForegroundAllowed, setCuaForegroundAllowed } from "../computer/cua.js";
 import { readTunables } from "../config.js";
-import { readBuiltInSkills, readUserSkills } from "../extensions.js";
+import { readBuiltInSkills } from "../extensions.js";
 import { createTaskEvidence } from "../task-evidence.js";
-import { workflowCandidate, rerunWorkflowFixture } from "../workflow-candidate.js";
 import { MAX_ATTACHMENTS } from "../attachments.js";
 import { undoSkillChange } from "../learning/skill-store.js";
 import { COMMANDS, HELP_TEXT } from "./command-catalog.js";
@@ -60,18 +59,6 @@ export function installCommands(ctx) {
     if (argument) return display("Task", "Usage: /task");
     const task = ctx.activeTaskEvidence;
     return display("Task", task ? `Active task: ${task.taskId}\nObjective: ${task.objective ?? '(legacy task; objective not recorded)'}\nUpdate: ${ctx.latestTaskUpdate?.taskId === task.taskId ? ctx.latestTaskUpdate.status : 'none'}\nUnresolved: ${task.unresolved().map(action => `${action.id} (${action.state})`).join(', ') || 'none'}\nUse /update ${task.taskId} <message> during a run; /continue ${task.taskId} <message> after it; a normal message starts a new task.` : "No active task. A normal message starts one.");
-  }
-
-  function saveWorkflowCommand(argument) {
-    if (argument) return display("Workflow candidate", "Usage: /save-workflow");
-    if (ctx.operation) return display("Workflow candidate", "Wait for the active task to finish before reviewing its evidence.");
-    const candidate = workflowCandidate(ctx.activeTaskEvidence, [...readBuiltInSkills(), ...readUserSkills()]);
-    if (candidate) {
-      let tested = null;
-      try { tested = rerunWorkflowFixture(candidate); } catch { /* Never promote an untested candidate. */ }
-      return ui.notice("Workflow candidate — Review required", `${tested?.content ?? candidate.content}\n\n${tested ? 'fixture-tested: synthetic changed-input file write/read-back passed; not field-verified.' : 'proposed: changed-input fixture did not pass; not field-verified.'} Not installed. Review and adapt for real inputs; to save later, explicitly /author-skill and approve save_skill.`);
-    }
-    return display("Workflow candidate", "No eligible host-verified file workflow to propose, or a matching skill already exists. Nothing installed.");
   }
 
   // The chat's approval mode (src/agent/modes.js). Allowed while working.
@@ -295,7 +282,6 @@ export function installCommands(ctx) {
     "/mode": modeCommand,
     "/foreground": foregroundCommand,
     "/subagents": subagentsCommand,
-    "/save-workflow": saveWorkflowCommand,
     "/agents": agentsCommandReportingErrors,
     "/tools": toolsCommand,
     "/activity": () => ui.toggleActivity(),
