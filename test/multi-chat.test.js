@@ -262,7 +262,33 @@ test("chat input is validated and the replay buffer is ordered and bounded", asy
   assert.ok(events.at(-1).seq <= seq);
   assert.ok(!events.some((event) => event.type === "focus" || event.type === "restore-input"), "one-off nudges are not replayed");
   await manager.command(first, "/new");
-  assert.equal(manager.snapshot(first).events[0].type, "reset", "a reset starts the buffer again");
+  // The command list is sent once, at start: it survives the reset so a view
+  // that hydrates afterwards still has its slash commands.
+  assert.deepEqual(manager.snapshot(first).events.slice(0, 2).map((event) => event.type), ["initialize", "reset"],
+    "a reset starts the buffer again, keeping only the command list");
+  await manager.quitAll({ timeoutMs: 2000 });
+});
+
+test("the Foreground switch reaches the host's setter", async () => {
+  const calls = [];
+  const manager = createChatManager({ createAgent, send: () => {}, setForeground: (allowed) => { calls.push(allowed); return allowed; },
+    agentDependencies: { executeLlmCall: async () => final("ok"), loadCustomTools: async () => [] } });
+  const first = manager.start();
+  await until(() => manager.configured && manager.get(first).agent.ready, "first chat start");
+  assert.equal(manager.setForeground(true), true);
+  assert.equal(manager.setForeground(false), false);
+  assert.deepEqual(calls, [true, false]);
+  assert.throws(() => manager.setForeground("on"), /Invalid foreground/);
+  await manager.quitAll({ timeoutMs: 2000 });
+});
+
+test("closing the shown chat shows the next one at once", async () => {
+  const { manager, first } = await managerWith(async () => final("hello"));
+  const second = await newChat(manager);
+  manager.activate(second);
+  const closing = manager.close(second);
+  assert.equal(manager.list().activeChatId, first, "the successor is chosen before the close finishes");
+  assert.equal((await closing).activeChatId, first);
   await manager.quitAll({ timeoutMs: 2000 });
 });
 

@@ -201,12 +201,16 @@ function markStarted(job, now) {
     if (entry.id !== job.id) return entry;
     if (!entry.enabled || entry.next_run_at !== job.next_run_at || Date.parse(entry.next_run_at) > now) return entry;
     claimed = true;
+    // A new run starts clean: an earlier run's error note no longer applies.
+    // pause_after_run: a paused bot queued with Run now (queueBotRun) runs
+    // this once and stays paused.
+    const { last_error: _earlierError, pause_after_run: pauseAfterRun, ...rest } = entry;
     // Next run counts from now, so a job missed while EDITH was closed runs
     // once on catch-up rather than once per missed slot.
-    const next = entry.schedule ? nextRunAfter(entry.schedule, now, now) : null;
+    const next = entry.schedule && !pauseAfterRun ? nextRunAfter(entry.schedule, now, now) : null;
     // A bot with no further slot stays active and waits to be run again.
-    return { ...entry, last_run_at: new Date(now).toISOString(), last_status: "running",
-      next_run_at: next ? new Date(next).toISOString() : null, enabled: next || isBotJob(entry) ? entry.enabled : false };
+    return { ...rest, last_run_at: new Date(now).toISOString(), last_status: "running",
+      next_run_at: next ? new Date(next).toISOString() : null, enabled: pauseAfterRun ? false : next || isBotJob(entry) ? entry.enabled : false };
   }));
   return claimed;
 }

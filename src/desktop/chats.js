@@ -76,7 +76,14 @@ export function createReplayBuffer(limits = REPLAY_LIMITS) {
       }
       if (event.type === "step-finish") live.delete(event.id);
       if (event.type === "finished") live.clear();
-      if (event.type === "reset") { events = []; chars = 0; truncated = false; live.clear(); }
+      if (event.type === "reset") {
+        // The command list is sent once, when the chat starts. A /resume
+        // right after must not lose it for a view that hydrates later.
+        events = events.filter((earlier) => earlier.type === "initialize").slice(-1);
+        chars = events.reduce((sum, earlier) => sum + eventSize(earlier), 0);
+        truncated = false;
+        live.clear();
+      }
       const last = events.at(-1);
       // Consecutive streamed text for one entry is stored as one event.
       if (event.type === "append" && last?.type === "append" && last.id === event.id) {
@@ -142,13 +149,14 @@ async function waitUntil(condition, ms, interval = 25) {
 //   maxWorking                     number, or a function read at each submit
 //   agentDependencies              merged into every agent's dependencies
 //   resetComputer / shutdownComputer   the process-wide Cua session
+//   setForeground(allowed)         allows or forbids foreground Cua control
 //   onExitRequest()                /exit in any chat (closes the app)
 //   onSessionsChanged()            saved sessions may have changed
 //   onStatus(summary)              after every chats:status event
 export function createChatManager(options) {
   const {
     createAgent, send, createUI = createDesktopUI, store = null, agentDependencies = {},
-    resetComputer = async () => {}, shutdownComputer = async () => {}, onExitRequest = () => {},
+    resetComputer = async () => {}, shutdownComputer = async () => {}, setForeground: applyForeground = () => false, onExitRequest = () => {},
     onSessionsChanged = () => {}, onStatus = () => {}, replayLimits = REPLAY_LIMITS, now = Date.now, defaultSelection = () => null,
   } = options;
   const chats = new Map();
@@ -297,6 +305,9 @@ export function createChatManager(options) {
     try { loadSession(id); }
     catch { chat.ui.message("SYSTEM", "The saved conversation for this chat could not be found. It starts empty."); return; }
     await chat.agent.submit(`/resume ${id}`);
+    // A refused resume (EDITH started from another folder, the session is
+    // open elsewhere) must not make the chat forget its conversation.
+    if (!chat.agent.conversation.length) chat.restoreSessionId = id;
   }
 
   // Starts a chat's agent once. The first start may run first-time setup
@@ -500,11 +511,14 @@ export function createChatManager(options) {
   }
 
   // Runs a slash command for the main process (save, resume, delete, model).
-  function command(chatId, text) {
+  // housekeeping: a button that does not act on the chat's task (Save,
+  // deleting a conversation in History), so a task paused on a usage limit
+  // still continues by itself.
+  function command(chatId, text, { housekeeping = false } = {}) {
     const chat = get(chatId);
     if (!configured || !chat.agent.ready) throw new Error("Finish setup first.");
     if (isWorking(chat) || chat.ui.prompting) throw new Error("Finish or stop the current task in this chat first.");
-    return run(chat, () => chat.agent.submit(text));
+    return run(chat, () => chat.agent.submit(text, housekeeping ? { housekeeping: true } : {}));
   }
 
   // A correction to the chat's running task (/update), alongside the run.
@@ -534,7 +548,7 @@ export function createChatManager(options) {
   // Foreground Cua control for the whole app (every chat's meta follows).
   function setForeground(allowed) {
     if (typeof allowed !== "boolean") throw new Error("Invalid foreground setting.");
-    return setCuaForegroundAllowed(allowed);
+    return applyForeground(allowed);
   }
 
   // Ends the chat's elevated (Administrator) session, if it has one.
@@ -570,6 +584,12 @@ export function createChatManager(options) {
     // Marked before any work: agent.quit() closes the UI synchronously, and
     // that must not read as /exit.
     chat.closing = true;
+    // The next chat is chosen now: stopping a working chat can take seconds,
+    // and until then the window would fall back to the oldest chat.
+    if (activeChatId === chat.id) {
+      const next = nextActiveChat(chat, { includeSettled: true });
+      if (next) { activeChatId = next; chats.get(next).unseen = false; }
+    }
     chat.closing = (async () => {
       await null;
       if (isWorking(chat) || chat.ui.prompting) {

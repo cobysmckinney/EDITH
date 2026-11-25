@@ -35,7 +35,8 @@ export function decodeEntities(text) {
 }
 
 function attribute(tag, name) {
-  const match = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, "i").exec(tag);
+  // The whole attribute name: href, not the end of data-href.
+  const match = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, "i").exec(tag);
   return match ? decodeEntities(match[1] ?? match[2] ?? match[3]) : "";
 }
 
@@ -46,11 +47,15 @@ function absoluteUrl(href, base) {
   } catch { return ""; }
 }
 
+// Where a tag name ends. A word boundary is not enough: <nav-bar> and
+// <svg-icon> are custom elements, not <nav> and <svg>.
+const TAG_END = "(?=[\\s/>])";
+
 // The main content region when the page marks one, so navigation and
 // footers do not crowd out the text the model is looking for.
 function mainRegion(html) {
   for (const tag of ["main", "article"]) {
-    const match = new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*?)</${tag}>`, "i").exec(html);
+    const match = new RegExp(`<${tag}${TAG_END}[^>]*>([\\s\\S]*?)</${tag}>`, "i").exec(html);
     if (match && match[1].replace(/<[^>]+>/g, "").trim().length > 400) return match[1];
   }
   const body = /<body\b[^>]*>([\s\S]*)<\/body>/i.exec(html);
@@ -64,7 +69,9 @@ export function htmlToText(html, baseUrl = "") {
   const title = decodeEntities(/<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1] ?? "").replace(/\s+/g, " ").trim();
   let text = mainRegion(String(html))
     .replace(/<!--[\s\S]*?-->/g, "")
-    .replace(/<(script|style|noscript|svg|template|iframe|canvas|nav|footer|select|textarea|button)\b[\s\S]*?<\/\1>/gi, "")
+    // RSS and Atom feeds wrap titles and descriptions in CDATA; it is text.
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+    .replace(/<(script|style|noscript|svg|template|iframe|canvas|nav|footer|select|textarea|button)(?=[\s/>])[\s\S]*?<\/\1>/gi, "")
     // Keep form content (ASP.NET WebForms wraps the whole page in <form>);
     // drop only the controls.
     .replace(/<(input|select|textarea|button)\b[^>]*>/gi, "")

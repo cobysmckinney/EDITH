@@ -143,7 +143,10 @@ export function saveMemory({ name, description, type = "fact", content, provenan
     throw new Error('Inferred memory cannot overwrite an explicit record.');
   const replaced = replaces === undefined ? null : memories.find((memory) => memory.name === replaces) ?? null;
   if (replaces && existing && existing.replaces !== replaces) throw new Error('Replacement needs a new name.');
-  if (replaces !== undefined && (!NAME_PATTERN.test(replaces) || replaces === name || !replaced || replaced.status !== 'active' ||
+  // Saving a successor again with the same `replaces` is an update: its
+  // predecessor is already marked replaced, by this very memory.
+  const alreadyReplacedByThis = existing?.replaces === replaces && replaced?.replaced_by === name;
+  if (replaces !== undefined && (!NAME_PATTERN.test(replaces) || replaces === name || !replaced || (replaced.status !== 'active' && !alreadyReplacedByThis) ||
       (project ?? existing?.project) !== replaced.project || (application ?? existing?.application) !== replaced.application))
     throw new Error('Replacement must name an active memory in the same scope.');
   if (replaced?.provenance === 'user-explicit' && provenance !== 'user-explicit')

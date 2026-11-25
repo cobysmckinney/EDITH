@@ -107,15 +107,17 @@ export function rankSessions(index, query, { k1 = 1.2, b = 0.75 } = {}) {
   const docs = Object.entries(index.docs).filter(([, doc]) => !doc.invalid);
   if (!terms.length || !docs.length) return [];
   const average = docs.reduce((sum, [, doc]) => sum + doc.length, 0) / docs.length || 1;
+  // Own entries only: "constructor" is a word in a query, not Object's.
+  const count = (doc, term) => (Object.hasOwn(doc.tf, term) ? doc.tf[term] : 0);
   const idf = new Map(terms.map((term) => {
-    const frequency = docs.filter(([, doc]) => doc.tf[term]).length;
+    const frequency = docs.filter(([, doc]) => count(doc, term)).length;
     return [term, Math.log(1 + (docs.length - frequency + 0.5) / (frequency + 0.5))];
   }));
   const scored = [];
   for (const [id, doc] of docs) {
     let score = 0;
     for (const term of terms) {
-      const tf = doc.tf[term];
+      const tf = count(doc, term);
       if (!tf) continue;
       score += idf.get(term) * (tf * (k1 + 1)) / (tf + k1 * (1 - b + b * doc.length / average));
     }

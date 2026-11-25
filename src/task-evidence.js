@@ -202,6 +202,15 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined) 
     if (actions.length >= 100) compact();
     if (actions.length >= 100) throw new TaskEvidenceCapacityError('Task evidence capacity reached: preserve this task and start a new one before dispatch; archived and unresolved receipts cannot be evicted.');
   }
+  // The saved record holds at most 100 observations: plain screen states go
+  // first, then observations no retained verification refers to.
+  function trimObservations() {
+    while (observations.length > 100) {
+      const firstComputer = observations.findIndex(item => item.kind === 'computer_state');
+      if (firstComputer < 0) { compact(); break; }
+      observations.splice(firstComputer, 1);
+    }
+  }
   return {
     taskId,
     objective: taskObjective,
@@ -245,11 +254,7 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined) 
             } else {
               observations.push({ target, revision: null, observedAt, kind: 'computer_state', actionId: action?.id ?? null });
             }
-            while (observations.length > 100) {
-              const firstComputer = observations.findIndex(item => item.kind === 'computer_state');
-              if (firstComputer < 0) { compact(); break; }
-              observations.splice(firstComputer, 1);
-            }
+            trimObservations();
           }
         }
         if (FILE_OBSERVATIONS.has(name) && !result.error && result.complete !== false) {
@@ -265,6 +270,7 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined) 
               action.state = 'verified';
               action.verification = { observation, predicate: 'revision_equal' };
               observations.push(observation);
+              trimObservations();
             }
           }
         }

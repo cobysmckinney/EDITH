@@ -128,7 +128,12 @@ export async function ftpRetrieve(url, onChunk, { maxBytes = Infinity, timeoutMs
       data.once("close", (hadError) => { if (!hadError) resolve(); });
     });
     await expect(reader, control, `RETR ${decodeURIComponent(target.pathname)}`, [125, 150]);
+    // The control connection says nothing while the file transfers; its idle
+    // timeout would end any download longer than timeoutMs. The data
+    // connection keeps its own.
+    control.setTimeout(0);
     await finished;
+    control.setTimeout(timeoutMs);
     await expect(reader, control, null, [226, 250]);
     control.end("QUIT\r\n");
     return received;

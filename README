@@ -656,8 +656,9 @@ USAGE LIMITS AND PAUSED TASKS
 
        Each model round re-sends the conversation, so long tasks spend most
        of their tokens on material they already read. OLD_RESULT_CHARS
-       (default 3000) sends earlier tasks' tool results shortened; the
-       current task's results and the saved history stay whole. Delegating
+       (default 3000) sends earlier tasks' tool results shortened; within
+       the current task only the latest rounds of results are sent whole,
+       and the saved history is never shortened. Delegating
        bulky reading to a researcher subagent keeps it out of the
        conversation altogether.
 

@@ -142,8 +142,10 @@ export function installSettings(ctx) {
 
   // This chat's own provider and model (desktop chats). Other chats and the
   // process-wide default are untouched, so only this chat must be idle.
-  function useChatModel({ providerId, model }) {
-    if (ctx.operation) throw new Error("Finish or stop the current task in this chat first.");
+  // within: the request making the change itself (/models picks a model
+  // inside its own request), which must not count as the chat being busy.
+  function useChatModel({ providerId, model }, { within = null } = {}) {
+    if (ctx.operation && ctx.operation !== within) throw new Error("Finish or stop the current task in this chat first.");
     const provider = findProvider(providerId);
     if ((provider.kind ?? "api") === "api" && !provider.apiKey) throw new Error(`${provider.name} has no saved API key. Add one in Settings, Providers.`);
     const chosen = normalizeConfigValue("MODEL", String(model ?? "").trim());
@@ -207,9 +209,9 @@ export function installSettings(ctx) {
     return ctx.toolMode;
   }
 
-  function selectModel(id) {
+  function selectModel(id, { within = null } = {}) {
     if (selectedProvider()) {
-      const { model } = useChatModel({ providerId: ctx.selection.providerId, model: id });
+      const { model } = useChatModel({ providerId: ctx.selection.providerId, model: id }, { within });
       try { updateActiveProvider({ model }, undefined, ctx.selection.providerId); } catch (err) { ui.activity(`Provider list not updated: ${err.message}`); }
       if (ui.viewMode === "conversation") ui.message("SYSTEM", `Active model for this chat: ${model}`);
       return;
@@ -239,5 +241,5 @@ export function installSettings(ctx) {
     settingsChanged();
   }
 
-  Object.assign(ctx, { refreshExtensions, refreshSubagents, refreshGuidance, refreshLimits, updateConfigValue, editAgents, setToolMode, selectModel, useProvider, useChatModel, currentModel, syncSettings });
+  Object.assign(ctx, { refreshExtensions, refreshSubagents, refreshGuidance, refreshLimits, updateConfigValue, editAgents, setToolMode, selectModel, useProvider, useChatModel, currentModel, syncSettings, selectedProvider });
 }

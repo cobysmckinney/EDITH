@@ -5,7 +5,7 @@ import { isRecord as record } from '../is-record.js';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { listMemories, saveMemory, deleteMemory, MEMORY_TYPES } from '../memory.js';
-import { readJobs, addJob, removeJob, setJobEnabled, updateJobs, findJob, isBotJob } from '../schedule.js';
+import { readJobs, addJob, removeJob, setJobEnabled, updateJobs, findJob, isBotJob, runReportText } from '../schedule.js';
 import { schedulerStatus } from '../scheduler.js';
 import { readBuiltInSkills, readUserSkills } from '../extensions.js';
 import { readApprovalRules, addApprovalRule, removeApprovalRule, parseRules } from '../approvals.js';
@@ -48,8 +48,7 @@ function lastReport(id) {
     const newest = readdirSync(directory).filter(name => name.endsWith('.md')).sort().at(-1);
     if (!newest) return '';
     const text = readFileSync(join(directory, newest), 'utf8');
-    const report = text.split('\n## Report\n')[1]?.split('\n## Errors\n')[0] ?? '';
-    return report.trim().slice(0, 1_500);
+    return runReportText(text).slice(0, 1_500);
   } catch { return ''; }
 }
 

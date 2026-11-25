@@ -57,7 +57,9 @@ export function parseSchedule(text) {
   if (once) {
     const [year, month, day] = once[1].split("-").map(Number);
     const date = new Date(year, month - 1, day, Number(once[2]), Number(once[3]));
-    if (Number.isNaN(date.getTime()) || date.getMonth() !== month - 1) throw new Error("Invalid date.");
+    // Date rolls out-of-range parts over (25:00 becomes 01:00 the next day);
+    // a one-off run must happen at the time that was written.
+    if (Number.isNaN(date.getTime()) || date.getMonth() !== month - 1 || date.getDate() !== day || Number(once[2]) > 23 || Number(once[3]) > 59) throw new Error("Invalid date.");
     return { kind: "once", at: date.getTime(), spec };
   }
   const fields = spec.split(" ");
@@ -101,6 +103,9 @@ export function nextRunAfter(scheduleText, after = Date.now(), lastRun = null) {
   date.setSeconds(0, 0);
   date.setMinutes(date.getMinutes() + 1);
   const limit = after + 4 * 366 * 86_400_000;
+  // Setting local fields during the hour a clock change repeats picks its
+  // first pass, which can lie before `after`. A slot is never in the past.
+  const laterThan = (found) => (found > after ? found : nextRunAfter(schedule, after + 60_000, lastRun));
   while (date.getTime() < limit) {
     if (!schedule.month.values.has(date.getMonth() + 1)) {
       date.setMonth(date.getMonth() + 1, 1); date.setHours(0, 0, 0, 0); continue;
@@ -108,14 +113,14 @@ export function nextRunAfter(scheduleText, after = Date.now(), lastRun = null) {
     if (!cronDayMatches(schedule, date)) {
       date.setDate(date.getDate() + 1); date.setHours(0, 0, 0, 0); continue;
     }
-    if (skippedSlotBefore(schedule, date)) return date.getTime();
+    if (skippedSlotBefore(schedule, date)) return laterThan(date.getTime());
     if (!schedule.hour.values.has(date.getHours())) {
       date.setHours(date.getHours() + 1, 0, 0, 0); continue;
     }
     if (!schedule.minute.values.has(date.getMinutes())) {
       date.setMinutes(date.getMinutes() + 1, 0, 0); continue;
     }
-    return date.getTime();
+    return laterThan(date.getTime());
   }
   return null;
 }
@@ -231,11 +236,26 @@ export function setJobEnabled(id, enabled, path = SCHEDULE_PATH, now = Date.now(
   updateJobs((jobs) => jobs.map((job) => {
     if (job.id !== id) return job;
     const next = enabled && job.schedule ? nextRunAfter(job.schedule, now, job.last_run_at ? Date.parse(job.last_run_at) : null) : null;
-    found = { ...job, enabled, next_run_at: next ? new Date(next).toISOString() : null };
+    const { pause_after_run: _queuedRun, ...rest } = job;
+    found = { ...rest, enabled, next_run_at: next ? new Date(next).toISOString() : null };
     return found;
   }), path);
   if (!found) throw new Error(`No scheduled task with id ${id}.`);
   return found;
+}
+
+// The reply part of a run record (scheduler.js writes "## Report", the reply,
+// then an optional "## Errors" list). The reply may contain those headings
+// itself, so only the record's own first and last sections count.
+export function runReportText(text) {
+  const marker = "\n## Report\n";
+  const start = String(text ?? "").indexOf(marker);
+  if (start < 0) return "";
+  let body = text.slice(start + marker.length);
+  const errors = body.lastIndexOf("\n## Errors\n");
+  const hostList = errors >= 0 && body.slice(errors + "\n## Errors\n".length).split("\n").every((line) => !line.trim() || line.startsWith("- "));
+  if (hostList) body = body.slice(0, errors);
+  return body.trim();
 }
 
 export function describeJob(job) {

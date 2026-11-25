@@ -132,11 +132,14 @@ const updateRejection = () => ({ error: 'Not executed: task update received befo
 // Delegating is a container for the subagent's own calls, which record their
 // own effects. The delegation itself is never an action in the task record.
 // A bot's notebook is EDITH's own validated record of the bot's lessons, not
-// a task effect: writing it must not leave a bot run Partial.
+// a task effect: writing it must not leave a bot run Partial. Presenting a
+// plan changes nothing either; once approved the chat leaves plan mode, so
+// its definition (and read-only effect) is gone by the time it is recorded.
 // Non-consecutive loop detection (detectRepetition).
 const CYCLE_WINDOW = 12;
 const CYCLE_REPEATS = 5;
-const recordsEvidence = (tool) => tool.name !== "save_skill" && tool.name !== DELEGATE_TOOL_NAME && tool.name !== "bot_notebook";
+const recordsEvidence = (tool) => tool.name !== "save_skill" && tool.name !== DELEGATE_TOOL_NAME && tool.name !== "bot_notebook" &&
+  tool.name !== "propose_plan";
 
 // A tool's onOutput(text) callback: forwards chunks to the frame's sink as
 // step progress. A display failure never affects the tool.

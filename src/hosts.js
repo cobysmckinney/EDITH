@@ -2,7 +2,7 @@
 // (~/.edith/hosts/<name>/facts.json). No secrets live here: a host names its
 // credential by credential_ref only; the DPAPI-protected credential file is
 // handled by credentials.js in the main process.
-import { readFileSync, writeFileSync, mkdirSync, renameSync, rmSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, renameSync, rmSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
@@ -214,6 +214,14 @@ function writeFacts(record, root = HOST_FACTS_DIR) {
   return path;
 }
 
+// Deletes a host's stored facts and notes. Returns true when there were any.
+export function removeFacts(name, root = HOST_FACTS_DIR) {
+  const folder = join(factsPath(name, root), "..");
+  if (!existsSync(folder)) return false;
+  rmSync(folder, { recursive: true, force: true });
+  return true;
+}
+
 const sameValue = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
 // Per-fact differences between two plain fact maps ({ key: value }).
@@ -238,15 +246,18 @@ export function saveObservedFacts(name, observed, { now = new Date(), root = HOS
     if (value === undefined) continue;
     facts[key] = { value, observed_at: at, source: "host_facts", verified: true };
   }
-  const changes = previous ? diffFacts(factValues(previous), factValues({ facts }), { ignore }) : [];
+  // A record that holds only notes (addHostNote creates it) has no earlier
+  // observation to compare with.
+  const observedBefore = Boolean(previous?.observed_at);
+  const changes = observedBefore ? diffFacts(factValues(previous), factValues({ facts }), { ignore }) : [];
   const history = [...(previous?.history ?? [])];
-  if (previous && changes.length) history.push({ at, changes });
+  if (changes.length) history.push({ at, changes });
   const record = {
     host: name, observed_at: at, facts, notes: previous?.notes ?? [],
     history: history.slice(-MAX_FACT_HISTORY),
   };
   const path = writeFacts(record, root);
-  return { record, changes, path, first: !previous };
+  return { record, changes, path, first: !observedBefore };
 }
 
 export function addHostNote(name, { note, provenance = "inferred" } = {}, { now = new Date(), root = HOST_FACTS_DIR } = {}) {

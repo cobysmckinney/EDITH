@@ -120,7 +120,10 @@ export async function storeCredential(ref, answer, { directory = CREDENTIALS_DIR
   try { path = credentialPath(ref, directory); credential = validateCredentialAnswer(answer); }
   catch (error) { return { error: error.message }; }
   mkdirSync(directory, { recursive: true, mode: 0o700 });
-  const input = JSON.stringify({ path, directory, username: credential.username, password: credential.password });
+  // ASCII only: Windows PowerShell decodes redirected stdin with the OEM code
+  // page, which would silently store a different password for "ä" or "€".
+  const input = JSON.stringify({ path, directory, username: credential.username, password: credential.password })
+    .replace(/[\u0080-￿]/g, (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`);
   const result = await runWithStdin(STORE_SCRIPT, input, { spawnProcess });
   if (result.code !== 0 || !result.stdout.includes("edith-stored") || !existsSync(path)) {
     const detail = String(result.stderr || "").replaceAll(credential.password, "[redacted]").replace(/\s+/g, " ").trim().slice(0, 300);

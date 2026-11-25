@@ -6,7 +6,7 @@
 // UI's secure prompt, and the answer goes straight to the DPAPI store in this
 // (main) process. Tool results carry credential_ref names only.
 import {
-  readHosts, getHost, addHost, updateHost, removeHost, resolveTargets, readFacts, saveObservedFacts, addHostNote,
+  readHosts, getHost, addHost, updateHost, removeHost, resolveTargets, readFacts, saveObservedFacts, addHostNote, removeFacts,
   factsView, environmentIndexText, isStale, isLocalHostName, HOSTS_PATH, STALE_FACT_DAYS, TRANSPORTS, HOST_OS, AUTH_MODES,
 } from "../hosts.js";
 import { storeCredential, hasCredential, removeCredential } from "../credentials.js";
@@ -111,7 +111,13 @@ function hostRemove(args = {}) {
     const host = removeHost(args.name);
     let credentialRemoved = false;
     if (host.credential_ref && !readHosts().some((other) => other.credential_ref === host.credential_ref)) credentialRemoved = removeCredential(host.credential_ref);
-    return { action: "host_removed", name: host.name, credential_removed: credentialRemoved, facts_kept: args.keep_facts !== false };
+    // Reports what is on disk: a later host with the same name would
+    // otherwise inherit this machine's facts and notes.
+    let factsKept = true;
+    if (args.keep_facts === false) {
+      try { removeFacts(host.name); factsKept = false; } catch { /* still there; reported as kept */ }
+    }
+    return { action: "host_removed", name: host.name, credential_removed: credentialRemoved, facts_kept: factsKept };
   } catch (error) { return fail(error); }
 }
 

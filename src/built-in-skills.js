@@ -35,12 +35,14 @@ const GRAPHICAL_TASK = /\b(?:computer|screen|desktop|windows?|browser|web pages?
 const SOURCE_REQUEST = /\b(?:sources?|citations?|documentation|references?)\b/i;
 const CONTINUATION = /^(?:(?:please|now)\s+)*(?:continue\b|keep going\b|next\s+(?:batch|ticket|thread|message|row|record|item)s?\b|do the next\b|same (?:workflow|task|process)\b|proceed with (?:those|the next)\b)/i;
 
+// A personal skill's file name is free text ("c++ tips"), never a pattern.
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 function mentionsSkill(request, name) {
-  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  if (new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`, "i").test(request)) return true;
+  if (new RegExp(`(^|[^a-z0-9])${escapeRegExp(name)}([^a-z0-9]|$)`, "i").test(request)) return true;
   const words = name.toLowerCase().split(/[-_\s]+/).filter(Boolean);
   return words.length > 1 && words.every((word) =>
-    new RegExp(`(^|[^a-z0-9])${word}([^a-z0-9]|$)`, "i").test(request));
+    new RegExp(`(^|[^a-z0-9])${escapeRegExp(word)}([^a-z0-9]|$)`, "i").test(request));
 }
 
 export function skillSummary(skill) {
