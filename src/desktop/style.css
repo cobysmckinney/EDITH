@@ -679,9 +679,26 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
   .editor-grid, .rule-form { grid-template-columns: 1fr; }
   .chat-actions { display: inline-flex; }
 }
+/* Launch splash: the wordmark rises letter by letter out of the dark, the
+   Greek key is drawn beneath it, the full name surfaces, then it all fades
+   into the app. */
+.splash { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: 16px; background: radial-gradient(ellipse at 50% 45%, var(--panel), var(--rail) 70%); color: var(--marble); cursor: default; user-select: none; transition: opacity .45s ease, visibility 0s linear .45s; }
+.splash-leaving { opacity: 0; visibility: hidden; pointer-events: none; }
+.splash-leaving .splash-mark { transform: scale(1.03); }
+.splash-mark { display: grid; justify-items: center; max-width: 100%; transition: transform .45s ease; }
+.splash-word { margin: 0; white-space: nowrap; font-family: var(--display); font-size: clamp(56px, 14vw, 104px); font-weight: 400; line-height: 1; letter-spacing: .14em; padding-left: .14em; }
+.splash-word span { display: inline-block; opacity: 0; filter: blur(6px); transform: translateY(18px); animation: splash-rise .7s cubic-bezier(.2, .7, .2, 1) forwards; animation-delay: calc(120ms + var(--i) * 90ms); }
+.splash-band { width: 100%; clip-path: inset(0 50% 0 50%); animation: splash-draw .8s cubic-bezier(.6, 0, .2, 1) .55s forwards; }
+.splash-band .meander { margin: 18px 0 14px; }
+.splash-tagline { margin: 0; font-family: var(--display); font-size: 15px; letter-spacing: .32em; text-transform: uppercase; color: var(--muted); opacity: 0; animation: splash-fade .8s ease 1s forwards; text-align: center; }
+@keyframes splash-rise { to { opacity: 1; filter: blur(0); transform: none; } }
+@keyframes splash-draw { to { clip-path: inset(0 0 0 0); } }
+@keyframes splash-fade { to { opacity: 1; } }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; scroll-behavior: auto !important; }
   .spinner { animation: none; border-color: var(--bronze); }
+  .splash-word span, .splash-band, .splash-tagline { animation: none; opacity: 1; filter: none; transform: none; clip-path: none; }
 }
 @media (forced-colors: active) {
   .chat-item.selected, .prompt-card, .work-live { border: 1px solid CanvasText; }
