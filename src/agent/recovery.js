@@ -6,6 +6,7 @@ import { readTunables } from "../config.js";
 import { toolResultMessage } from "../protocol.js";
 import { reportIncident } from "../incidents.js";
 import { createTaskEvidence } from "../task-evidence.js";
+import { featureSessionFields, restoreFeatureSessionFields } from "../features/index.js";
 import { normalizeTaskNotes } from "../task-notes.js";
 
 export function installRecovery(ctx) {
@@ -18,12 +19,13 @@ export function installRecovery(ctx) {
 
   function sessionState(messages = ctx.conversation) {
     return { messages, model: ctx.currentModel(), toolMode: ctx.toolMode, conversationId: ctx.conversationId, plan: ctx.plan, activeSkills: [...activeSkills],
-      taskEvidence: ctx.activeTaskEvidence?.snapshot() ?? null, taskUpdate: ctx.latestTaskUpdate, taskWorkspace: ctx.taskWorkspace, taskBatch: ctx.taskBatch, toolGroups: ctx.getActiveToolGroups?.() ?? [], approvalMode: ctx.approvalMode, taskNotes: ctx.taskNotes };
+      taskEvidence: ctx.activeTaskEvidence?.snapshot() ?? null, taskUpdate: ctx.latestTaskUpdate, taskWorkspace: ctx.taskWorkspace, ...featureSessionFields(ctx.featureStates), toolGroups: ctx.getActiveToolGroups?.() ?? [], approvalMode: ctx.approvalMode, taskNotes: ctx.taskNotes };
   }
 
   function restoreTaskState(saved = {}) {
     ctx.activeTaskEvidence = saved.taskEvidence ? createTaskEvidence(saved.taskEvidence.taskId, saved.taskEvidence) : null;
-    ctx.taskBatch = saved.taskBatch?.taskId === ctx.activeTaskEvidence?.taskId ? saved.taskBatch : null;
+    // Per-task feature state (the batch ledger) is kept only for its task.
+    restoreFeatureSessionFields(ctx.featureStates, saved, ctx.activeTaskEvidence?.taskId);
     ctx.taskWorkspace = saved.taskWorkspace?.taskId === ctx.activeTaskEvidence?.taskId ? saved.taskWorkspace : null;
     ctx.plan = ctx.taskWorkspace?.plan ?? (ctx.activeTaskEvidence ? [] : (Array.isArray(saved.plan) ? saved.plan : []));
     activeSkills.clear();

@@ -9,7 +9,7 @@ import { NOTIFY_TOOL_DEFINITION } from "./notify.js";
 import { WEB_TOOL_DEFINITIONS } from "./web.js";
 import { MEMORY_TOOL_DEFINITIONS } from "./memory.js";
 import { AGENT_TOOL_DEFINITIONS } from "./agent-tools.js";
-import { FEATURE_TOOL_DEFINITIONS, FEATURE_READ_ONLY_TOOLS } from "./features/index.js";
+import { FEATURE_TOOL_DEFINITIONS, FEATURE_READ_ONLY_TOOLS, withFeatureParameters } from "./features/index.js";
 import { LOAD_TOOLS_DEFINITION, LOAD_TOOLS_NAME } from "./toolsets.js";
 
 // A tool batch only runs concurrently when every call is read-only. Anything
@@ -20,7 +20,6 @@ export const READ_ONLY_TOOLS = new Set([
   "read_file",
   "extract_document",
   "read_document_excerpt",
-  "batch_begin", "batch_interpret", "batch_report", "batch_read",
   "list_files",
   "search_files",
   "find_files",
@@ -123,32 +122,7 @@ export const SHELL_TOOL_DEFINITION = {
   },
 };
 
-const batchFields = {
-  path: { type: 'string', description: 'Exact local CSV source file; reread on every call.' },
-  id_column: { type: 'string', description: 'Unique CSV header containing stable row IDs.' },
-  method_version: { type: 'string', description: 'Stable bounded method identifier, e.g. classify-v1.' },
-  parameters: { type: 'string', description: 'JSON object of bounded string-valued method parameters (up to 20 keys); no secrets.' },
-};
-const batchRevision = { revision: { type: 'string', description: 'Host input revision returned by batch_begin.' } };
-export const TOOL_DEFINITIONS = [
-  ...[
-    { name: 'batch_begin', description: 'Start or revalidate one read-only CSV interpretation ledger for the active task; no external action.',
-      properties: batchFields, required: Object.keys(batchFields) },
-    { name: 'batch_report', description: 'Re-read the exact CSV and report host-derived counts and next IDs. Reject changed source/method/parameters.',
-      properties: { ...batchFields, ...batchRevision }, required: [...Object.keys(batchFields), 'revision'] },
-    { name: 'batch_read', description: 'Read up to 20 saved interpretation states from 1-based start after checking the exact source/revision/method/parameters. No external effects.',
-      properties: { ...batchFields, ...batchRevision, start: { type: 'integer', minimum: 1, maximum: 101 } },
-      required: [...Object.keys(batchFields), 'revision', 'start'] },
-    { name: 'batch_interpret', description: 'Interpret exactly the next max_items untouched CSV IDs; one defer or propose with a short label per ID. No application or verification is performed.',
-      properties: { ...batchFields, ...batchRevision,
-        max_items: { type: 'integer', minimum: 1, maximum: 20 },
-        results: { type: 'array', minItems: 1, maxItems: 20, items: { type: 'object', properties: {
-          id: { type: 'string' }, decision: { type: 'string', enum: ['defer', 'propose'] }, label: { type: 'string' },
-        }, required: ['id', 'decision'], additionalProperties: false } } },
-      required: [...Object.keys(batchFields), 'revision', 'max_items', 'results'] },
-  ].map(({ name, description, properties, required }) => ({ type: 'function', function: {
-    name, description, parameters: { type: 'object', properties, required, additionalProperties: false },
-  } })),
+export const TOOL_DEFINITIONS = withFeatureParameters([
   {
     type: "function",
     function: {
@@ -251,7 +225,6 @@ export const TOOL_DEFINITIONS = [
         type: "object",
         properties: {
           path: { type: "string", description: "Path of the file to modify." },
-          batch_link: { type: "string", description: "Optional JSON of batch_begin arguments plus revision and row_id; host revalidates the CSV output_path_column and exact destination before dispatch. Does not grant approval." },
           old_str: {
             type: "string",
             description: "Exact text to replace; empty creates only unless overwrite:true and expected_revision are supplied.",
@@ -437,7 +410,7 @@ export const TOOL_DEFINITIONS = [
   // Windows toast via powershell.exe, notify-send on Linux, osascript on macOS.
   NOTIFY_TOOL_DEFINITION,
   ...FEATURE_TOOL_DEFINITIONS,
-].map((definition) => ({
+]).map((definition) => ({
   ...definition,
   // delegate_task computes its effect from the chosen subagent's access.
   effect: typeof definition.effect === "function" ? definition.effect
