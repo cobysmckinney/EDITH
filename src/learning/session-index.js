@@ -9,7 +9,7 @@ import { loadSession } from "../sessions.js";
 import { HOST_RESULT_PREFIX, isInternalUserMessage } from "../context.js";
 import { atomicWrite } from "./skill-store.js";
 import { redactText } from "./redact.js";
-import { tokenize } from "../search-terms.js";
+import { tokenize, termMatches } from "../search-terms.js";
 
 export const INDEX_DIR = join(CONFIG_DIR, "index");
 const INDEX_PATH = join(INDEX_DIR, "sessions.json");
@@ -141,4 +141,53 @@ export function searchSessions(query, limit = 5) {
     if (results.length >= count) break;
   }
   return { query, results, indexed: Object.keys(index.docs).length };
+}
+
+// session_read: an excerpt of one saved session's messages, redacted and
+// bounded. Tool results are shortened to a summary line. Starts at offset
+// (a message index), else a little before the first message matching query,
+// else at the beginning; next_offset continues where the excerpt stopped.
+const READ_MAX_CHARS = 12_000;
+const READ_MAX_MESSAGES = 30;
+const READ_MESSAGE_CHARS = 2_000;
+const READ_TOOL_CHARS = 300;
+const READ_CONTEXT_BEFORE = 2;
+
+const shorten = (text, limit) => {
+  const value = text.replace(/\s+/g, " ").trim();
+  return value.length > limit ? `${value.slice(0, limit)}… [${value.length} characters]` : value;
+};
+
+function firstMatch(texts, query) {
+  const terms = [...new Set(tokenize(query))];
+  if (!terms.length) return -1;
+  return texts.findIndex(({ text }) => tokenize(text).some((word) => terms.some((term) => termMatches(term, word))));
+}
+
+export function readSessionExcerpt(sessionId, { query, offset } = {}) {
+  if (typeof sessionId !== "string" || !sessionId) throw new Error("session_id is required (from session_search).");
+  if (query !== undefined && (typeof query !== "string" || query.length > 500)) throw new Error("query must be at most 500 characters.");
+  if (offset !== undefined && (!Number.isInteger(offset) || offset < 0)) throw new Error("offset must be a message index (0 or more).");
+  let session;
+  try { session = loadSession(sessionId); } catch { throw new Error(`No readable saved session ${JSON.stringify(sessionId.slice(0, 160))}.`); }
+  const texts = messageTexts(session.messages);
+  let start = offset ?? 0;
+  let note;
+  if (offset === undefined && query?.trim()) {
+    const found = firstMatch(texts, query);
+    if (found >= 0) start = Math.max(0, found - READ_CONTEXT_BEFORE);
+    else note = "No message matches the query; showing the beginning.";
+  }
+  const messages = [];
+  let used = 0;
+  let index = start;
+  for (; index < texts.length && messages.length < READ_MAX_MESSAGES; index++) {
+    const { role, text } = texts[index];
+    const shown = shorten(text, role === "tool" ? READ_TOOL_CHARS : READ_MESSAGE_CHARS);
+    if (messages.length && used + shown.length > READ_MAX_CHARS) break;
+    used += shown.length;
+    messages.push({ index, role, text: shown });
+  }
+  return { session_id: sessionId, title: session.title ?? "", date: session.savedAt ?? "", total_messages: texts.length, offset: start,
+    messages, ...(index < texts.length ? { next_offset: index } : {}), ...(note ? { note } : {}) };
 }

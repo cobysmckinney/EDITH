@@ -2,7 +2,7 @@
 // session_search tool, a per-chat learner that reflects on finished tasks in
 // the background, and an occasional memory note in the turn context.
 import { createLearner } from "../learning/learner.js";
-import { searchSessions } from "../learning/session-index.js";
+import { searchSessions, readSessionExcerpt } from "../learning/session-index.js";
 import { listMemories, rankMemories, scopeLabel } from "../memory.js";
 import { tokenize } from "../search-terms.js";
 
@@ -56,7 +56,28 @@ const definitions = [{
       additionalProperties: false,
     },
   },
+}, {
+  type: "function",
+  function: {
+    name: "session_read",
+    description: "Read a session_search result's messages (redacted, tool results shortened). Read-only.",
+    parameters: {
+      type: "object",
+      properties: {
+        session_id: { type: "string" },
+        query: { type: "string", description: "Start near the first match." },
+        offset: { type: "integer", minimum: 0, description: "Message index; next_offset pages on." },
+      },
+      required: ["session_id"],
+      additionalProperties: false,
+    },
+  },
 }];
+
+function sessionRead(args = {}) {
+  try { return readSessionExcerpt(args.session_id, { query: args.query, offset: args.offset }); }
+  catch (error) { return { error: error.message }; }
+}
 
 function sessionSearch(args = {}) {
   try { return searchSessions(args.query, args.limit ?? 5); }
@@ -66,9 +87,9 @@ function sessionSearch(args = {}) {
 export default {
   name: "learning",
   definitions,
-  readOnly: ["session_search"],
-  handlers: { session_search: sessionSearch },
-  guidance: "Use session_search to recall how a task was done in an earlier conversation before working it out again.",
+  readOnly: ["session_search", "session_read"],
+  handlers: { session_search: sessionSearch, session_read: sessionRead },
+  guidance: "Use session_search (then session_read) to recall how a task was done in an earlier conversation before working it out again.",
   createState: () => createLearner(),
   disposeState: (state) => state?.close?.(),
   onRequestFinished: (event, { state }) => state?.onRequestFinished?.(event),

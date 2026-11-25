@@ -24,7 +24,7 @@ const { checkSkillSafety } = await import("../src/learning/safety.js");
 const { readSkillFile, undoSkillChange, skillHistory, recordSkillUse, restoreSkillVersion, HISTORY_DIR, ARCHIVE_DIR } = await import("../src/learning/skill-store.js");
 const { listSuggestions, readLearningConfig } = await import("../src/learning/state.js");
 const { runCurator, parseCuratorReply } = await import("../src/learning/curator.js");
-const { searchSessions, refreshSessionIndex, tokenize } = await import("../src/learning/session-index.js");
+const { searchSessions, refreshSessionIndex, tokenize, readSessionExcerpt } = await import("../src/learning/session-index.js");
 const { learningIdle, createLearner } = await import("../src/learning/learner.js");
 const { lastCurated } = await import("../src/learning/state.js");
 const { recalledMemoriesNote } = await import("../src/features/learning.js");
@@ -377,6 +377,35 @@ test("session_search builds an index, updates it incrementally and ranks by rele
   assert.equal(refreshSessionIndex().changed, 1);
   assert.deepEqual(searchSessions("zebra").results, []);
   assert.throws(() => searchSessions(""), /query/);
+});
+
+test("session_read opens a saved session: redacted, bounded, tool results shortened, pageable", () => {
+  const messages = [{ role: "user", content: "Set up the VPN for Ana" }];
+  for (let step = 0; step < 40; step++) {
+    messages.push({ role: "assistant", content: `Step ${step}: checking the adapter. ${"detail ".repeat(step === 30 ? 1 : 300)}`,
+      tool_calls: [{ id: `c${step}`, type: "function", function: { name: "run_shell", arguments: "{}" } }] });
+    messages.push({ role: "tool", tool_call_id: `c${step}`, content: `${step === 30 ? "firewall rule added " : ""}${"output ".repeat(200)}` });
+  }
+  messages.push({ role: "assistant", content: "Done. The token was sk-abcdefghijklmnopqrstuvwxyz123456." });
+  const id = saveSession({ messages }).id;
+  const first = readSessionExcerpt(id);
+  assert.equal(first.offset, 0);
+  assert.equal(first.messages[0].text, "Set up the VPN for Ana");
+  assert.ok(JSON.stringify(first.messages).length < 14_000);
+  assert.ok(first.next_offset > 0);
+  const tool = first.messages.find((message) => message.role === "tool");
+  assert.ok(tool.text.length < 340);
+  assert.match(tool.text, /\[\d+ characters\]$/);
+  const page = readSessionExcerpt(id, { offset: first.next_offset });
+  assert.equal(page.messages[0].index, first.next_offset);
+  const near = readSessionExcerpt(id, { query: "firewall" });
+  assert.ok(near.messages.slice(0, 3).some((message) => /firewall rule added/.test(message.text)));
+  const end = readSessionExcerpt(id, { offset: near.total_messages - 1 });
+  assert.equal(end.next_offset, undefined);
+  assert.doesNotMatch(JSON.stringify(end), /sk-abcdefghijklmnopqrstuvwxyz123456/);
+  assert.match(readSessionExcerpt(id, { query: "zebra" }).note, /No message matches/);
+  assert.throws(() => readSessionExcerpt("../etc/passwd"), /No readable saved session/);
+  assert.throws(() => readSessionExcerpt(id, { offset: -1 }), /offset/);
 });
 
 // --- The agent: one background reflection ------------------------------------------------------
