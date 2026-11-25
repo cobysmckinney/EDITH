@@ -49,7 +49,7 @@ function fakeProvider(request, response, body) {
       { choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] });
     return;
   }
-  if (lastText.includes('Stream live output')) {
+  if (messages.some(message => message.role === 'user' && JSON.stringify(message.content ?? '').includes('Stream live output'))) {
     if (!messages.some(message => message.role === 'tool' && message.tool_call_id === 'call_stream')) {
       sse(response,
         { choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call_stream', type: 'function', function: { name: 'run_shell', arguments: JSON.stringify({ command: STREAM_COMMAND }) } }] } }] },
