@@ -107,7 +107,8 @@ export function parseManifest(bytes, channel, now = Date.now()) {
 class NotFound extends Error {}
 
 // Downloads url into memory (at most maxBytes). fetch first; curl when fetch
-// cannot connect (some proxies and TLS setups only work through it).
+// cannot connect or is refused (some proxies, TLS setups and web filters only
+// let curl through).
 export async function download(url, maxBytes, { fetchImpl = fetch, curl = curlDownload } = {}) {
   let response;
   try { response = await fetchImpl(url, { redirect: "follow", headers: { "Cache-Control": "no-cache" } }); }
@@ -118,7 +119,13 @@ export async function download(url, maxBytes, { fetchImpl = fetch, curl = curlDo
   }
   if (new URL(url).protocol === "https:" && response.url && new URL(response.url).protocol !== "https:") throw new Error("The release server redirected to an insecure address; refused.");
   if (response.status === 404) throw new NotFound(`${url} was not found.`);
-  if (!response.ok) throw new Error(`${url} returned HTTP ${response.status}.`);
+  if (!response.ok) {
+    // Often a web filter's block page: never shown, and curl may be let through.
+    await response.body?.cancel().catch(() => {});
+    const fallback = curl(url, maxBytes);
+    if (fallback) return fallback;
+    throw new Error(`${url} returned HTTP ${response.status}. If this network filters the web, ask IT to allow ${new URL(url).host}.`);
+  }
   const chunks = [];
   let size = 0;
   for await (const chunk of response.body) {

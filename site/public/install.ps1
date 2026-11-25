@@ -1,5 +1,7 @@
 # Installs EDITH on Windows:
 #   irm https://agent.ascii.computer/install.ps1 | iex
+# Where the network refuses that (PowerShell's web client), curl.exe may work:
+#   curl.exe -fsSL https://agent.ascii.computer/install.ps1 | Out-String | iex
 # Options, as environment variables set before running it:
 #   $env:EDITH_CHANNEL = 'beta'                 stable (default) or beta
 #   $env:EDITH_INSTALL_DIR = 'D:\Apps\EDITH'    default %LOCALAPPDATA%\Programs\EDITH
@@ -7,7 +9,8 @@
 # What it does:
 #   1. finds Node.js 22.13 or newer (it never installs Node.js: without it,
 #      it stops and says where to get it);
-#   2. downloads install.mjs from this site and runs it: it checks the
+#   2. downloads install.mjs from this site (with curl.exe, which ships with
+#      Windows; PowerShell's web client where that fails) and runs it: it checks the
 #      release's Ed25519 signature and every file's SHA-256 before anything
 #      is installed (read it at https://agent.ascii.computer/install.mjs);
 #   3. runs the installed copy's scripts\install-edith.ps1, which downloads and
@@ -59,10 +62,70 @@ function Install-Edith {
   if (-not $node) { Stop-Install 'Node.js 22.13 or newer is needed. Install the LTS release from https://nodejs.org, open a new PowerShell window and run this again.' }
   Write-Host "    Node.js $(Get-NodeVersion $node) at $node"
 
+  # install.mjs starts with this line; a web filter's block page does not.
+  $installerMark = '// EDITH installer'
+  function Test-Installer([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path)) { return $false }
+    $first = Get-Content -LiteralPath $Path -TotalCount 1 -ErrorAction SilentlyContinue
+    return [bool]($first -and "$first".StartsWith($installerMark))
+  }
+
+  # The title of a web page that arrived in place of a file, e.g. ' "Website Blocked"'.
+  function Get-PageTitle([string]$Path) {
+    try {
+      $text = (Get-Content -LiteralPath $Path -TotalCount 40 -ErrorAction Stop) -join ' '
+      if ($text.Length -gt 8000) { $text = $text.Substring(0, 8000) }
+      if ($text -match '<title[^>]*>\s*([^<]{1,80}?)\s*</title>') { return " `"$($Matches[1] -replace '[^\x20-\x7E]', '')`"" }
+    } catch { }
+    return ''
+  }
+
+  # The two ways to download: each saves $Url to $Path and returns nothing, or
+  # returns why it could not. curl.exe ships with Windows (System32 only, never
+  # one from PATH) and uses Windows' TLS and certificate store.
+  function Get-WithCurl([string]$Url, [string]$Path) {
+    $curl = Join-Path $env:SystemRoot 'System32\curl.exe'
+    if (-not (Test-Path -LiteralPath $curl)) { return 'curl.exe is not in System32' }
+    $protocols = if ($Url -like 'https:*') { '=https' } else { '=https,http' }
+    # Silent: nothing on stderr. The page is saved even when refused, to name it.
+    $status = & $curl --silent --location --max-redirs 5 --proto $protocols --proto-redir $protocols `
+      --connect-timeout 30 --ssl-revoke-best-effort --header 'Cache-Control: no-cache' `
+      --output $Path --write-out '%{http_code}' $Url
+    if ($LASTEXITCODE -ne 0) { return "could not connect (curl exit code $LASTEXITCODE)" }
+    if ("$status" -ne '200') { return "HTTP $status$(Get-PageTitle $Path)" }
+  }
+
+  function Get-WithPowerShell([string]$Url, [string]$Path) {
+    try { Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $Path }
+    catch {
+      # Never the error's details: they are the whole page the network sent.
+      $response = $_.Exception.Response
+      if ($response) { return "HTTP $([int]$response.StatusCode)" }
+      return 'could not connect'
+    }
+  }
+
+  # Downloads install.mjs with curl.exe: some work networks refuse PowerShell's
+  # web client. PowerShell's is tried where curl.exe is missing or refused.
+  function Save-Installer([string]$Url, [string]$Path) {
+    $failures = @()
+    foreach ($client in @(@('curl.exe', 'Get-WithCurl'), @('PowerShell', 'Get-WithPowerShell'))) {
+      Remove-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+      $reason = & $client[1] $Url $Path
+      if (-not $reason -and (Test-Installer $Path)) { return }
+      if (-not $reason) { $reason = "a web page$(Get-PageTitle $Path) arrived instead of the installer" }
+      $failures += "    $($client[0]): $reason"
+    }
+    Write-Host "Could not download $Url" -ForegroundColor Yellow
+    $failures | ForEach-Object { Write-Host $_ -ForegroundColor Yellow }
+    Write-Host "This network may be filtering the web: ask IT to allow $(([uri]$Url).Host), or try another network." -ForegroundColor Yellow
+    Stop-Install 'the installer could not be downloaded. Nothing was installed.'
+  }
+
   Write-Step "Installing EDITH ($channel) into $directory"
   $installer = Join-Path ([IO.Path]::GetTempPath()) "edith-install-$PID.mjs"
   try {
-    Invoke-WebRequest -UseBasicParsing -Uri "$site/install.mjs" -OutFile $installer
+    Save-Installer "$site/install.mjs" $installer
     & $node $installer --dir $directory --channel $channel
     $code = $LASTEXITCODE
   } finally {

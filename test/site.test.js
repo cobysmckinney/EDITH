@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { generateReleaseKeyPair, signRelease } from "../src/update/signing.js";
 import { RELEASE_PUBLIC_KEYS } from "../src/update/release-key.js";
 import { DEFAULT_UPDATE_URL } from "../src/update/updater.js";
-import { install, parseManifest, safePath, RELEASE_PUBLIC_KEYS as INSTALLER_KEYS, DEFAULT_BASE } from "../site/public/install.mjs";
+import { download, install, parseManifest, safePath, RELEASE_PUBLIC_KEYS as INSTALLER_KEYS, DEFAULT_BASE } from "../site/public/install.mjs";
 import { createDemoBackend, readOnlyFallback, shiftDates, titleFor } from "../site/demo/backend.js";
 import { SCENARIOS, matchScenario } from "../site/demo/scenarios.js";
 import { createStore, receiveEvents, hydrate } from "../src/desktop/renderer/chat-store.js";
@@ -145,6 +145,88 @@ test("installer manifest checks match the app's path rules", () => {
   for (const path of ["src/main.js", "docs/a b.txt", "scripts/install-edith.ps1"]) assert.ok(safePath(path), path);
   for (const path of ["../x", "a/../b", "/abs", "C:/x", "node_modules/x", "release.json", ".git/config", "con.txt", "a/b. ", "versions/x"]) assert.ok(!safePath(path), path);
   assert.throws(() => parseManifest(Buffer.from("{}"), "stable"), /missing fields/);
+});
+
+// --- Networks that filter the web --------------------------------------------
+
+// What a work network's web filter sends instead of the file it refuses.
+const BLOCK_PAGE = "<html><head><title>Website Blocked</title><style>.block-body { height: 80%; }</style></head><body class=\"block-body\"><h1>Website Blocked</h1></body></html>";
+
+test("the installer retries with curl when the network answers fetch with a block page", async () => {
+  const blocked = async () => new Response(BLOCK_PAGE, { status: 403 });
+  const calls = [];
+  const bytes = await download("https://agent.ascii.computer/content/channels/stable.json", 100, { fetchImpl: blocked, curl: (url, maxBytes) => { calls.push([url, maxBytes]); return Buffer.from("real"); } });
+  assert.equal(bytes.toString(), "real");
+  assert.deepEqual(calls, [["https://agent.ascii.computer/content/channels/stable.json", 100]]);
+  // Refused both ways: one line that names the refusal, never the page itself.
+  await assert.rejects(download("https://agent.ascii.computer/content/channels/stable.json", 100, { fetchImpl: blocked, curl: () => null }),
+    (error) => /HTTP 403/.test(error.message) && /agent\.ascii\.computer/.test(error.message) && /network/i.test(error.message) && !/block-body/.test(error.message));
+  // A missing file is the server's answer, not the network's: no second request.
+  await assert.rejects(download("https://agent.ascii.computer/content/channels/beta.json", 100, { fetchImpl: async () => new Response("", { status: 404 }), curl: () => assert.fail("curl is not needed") }), /was not found/);
+});
+
+const installPs1 = readFileSync(new URL("../site/public/install.ps1", import.meta.url), "utf8");
+const INSTALLER_MARK = "// EDITH installer";
+
+test("install.ps1 recognises install.mjs by its first line", () => {
+  assert.ok(readFileSync(new URL("../site/public/install.mjs", import.meta.url), "utf8").startsWith(INSTALLER_MARK));
+  assert.ok(installPs1.includes(`'${INSTALLER_MARK}'`), "install.ps1 checks for the same first line");
+});
+
+// Runs install.ps1 in Windows PowerShell against a local stand-in for the
+// site whose `answer(userAgent)` decides what each client is sent.
+async function runInstallPs1(t, answer) {
+  const listener = http.createServer((request, response) => {
+    const reply = answer(request.headers["user-agent"] ?? "");
+    response.writeHead(reply.status, { "Content-Type": reply.status === 200 && !reply.page ? "text/javascript" : "text/html" });
+    response.end(reply.body);
+  });
+  await new Promise((done) => listener.listen(0, "127.0.0.1", done));
+  t.after(() => listener.close());
+  const directory = folder(t);
+  const script = join(directory, "install.ps1");
+  const local = installPs1.replace("$site = 'https://agent.ascii.computer'", `$site = 'http://127.0.0.1:${listener.address().port}'`);
+  assert.notEqual(local, installPs1, "the site address was replaced");
+  writeFileSync(script, local);
+  // Not spawnSync: the stand-in site above answers from this process.
+  const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script],
+    { env: { ...process.env, EDITH_INSTALL_DIR: join(directory, "EDITH"), EDITH_CHANNEL: "stable" }, windowsHide: true });
+  let output = "";
+  for (const stream of [child.stdout, child.stderr]) stream.setEncoding("utf8").on("data", (text) => { output += text; });
+  const status = await new Promise((done) => child.once("close", done));
+  return { status, output: output.replace(/\s+/g, " ") };
+}
+
+// Stands in for install.mjs: says it ran, installs nothing.
+const STUB = { status: 200, body: `${INSTALLER_MARK} (test stand-in)\nconsole.log("STAND-IN RAN " + process.argv.slice(2).join(" "));\nprocess.exit(1);\n` };
+const REFUSED = { status: 403, body: BLOCK_PAGE };
+const windowsOnly = { skip: process.platform !== "win32" && "install.ps1 runs in Windows PowerShell" };
+
+test("install.ps1 downloads the installer where the network refuses PowerShell's web client", windowsOnly, async (t) => {
+  const { output } = await runInstallPs1(t, (agent) => (/PowerShell/i.test(agent) ? REFUSED : STUB));
+  assert.match(output, /STAND-IN RAN --dir .*EDITH --channel stable/);
+  assert.doesNotMatch(output, /block-body|Website Blocked/);
+});
+
+test("install.ps1 downloads the installer where the network refuses curl", windowsOnly, async (t) => {
+  const { output } = await runInstallPs1(t, (agent) => (/curl/i.test(agent) ? REFUSED : STUB));
+  assert.match(output, /STAND-IN RAN --dir .*EDITH --channel stable/);
+  assert.doesNotMatch(output, /block-body/);
+});
+
+test("install.ps1 says in a few lines when the network refuses the download, and runs nothing", windowsOnly, async (t) => {
+  const refused = await runInstallPs1(t, () => REFUSED);
+  assert.notEqual(refused.status, 0);
+  assert.match(refused.output, /could not download http:\/\/127\.0\.0\.1:\d+\/install\.mjs/i);
+  assert.match(refused.output, /403/);
+  assert.match(refused.output, /Website Blocked/);
+  assert.match(refused.output, /ask IT to allow/i);
+  assert.doesNotMatch(refused.output, /block-body|STAND-IN RAN/);
+  // A block page sent as a normal answer (HTTP 200) is not run as the installer.
+  const page = await runInstallPs1(t, () => ({ status: 200, page: true, body: BLOCK_PAGE }));
+  assert.notEqual(page.status, 0);
+  assert.match(page.output, /instead of the installer/i);
+  assert.doesNotMatch(page.output, /block-body|SyntaxError|STAND-IN RAN/);
 });
 
 // --- The live demo ----------------------------------------------------------

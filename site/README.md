@@ -105,7 +105,12 @@ Both run `install.mjs`, which installs only a release whose channel manifest
 carries a valid Ed25519 signature from the key in `src/update/release-key.js`,
 and only files whose size and SHA-256 match that manifest. It stages the copy
 next to the target folder and moves it into place at the end, so a failure
-leaves nothing behind. On Windows the installed copy's
+leaves nothing behind. Work networks that filter the web may refuse one
+client and allow another: `install.ps1` downloads `install.mjs` with
+`curl.exe` from System32 (PowerShell's web client only where that fails) and
+runs it only if it starts with `// EDITH installer`, and `install.mjs` retries
+with curl when `fetch` is refused. A refusal is reported in a few lines, never
+as the filter's page. On Windows the installed copy's
 `scripts/install-edith.ps1` then verifies and test-starts the desktop runtime
 and creates the shortcuts. Options are environment variables:
 `EDITH_CHANNEL=beta`, `EDITH_INSTALL_DIR`, and on macOS and Linux
