@@ -1,0 +1,57 @@
+name: CI
+
+# Runs the test suite on every pull request and on pushes to master, on
+# Windows (the primary platform) and Linux. Also checks that the committed
+# renderer build in src/desktop/dist matches the React source.
+# The desktop smoke test (npm run test:desktop) needs Electron and a display,
+# so it stays a local check.
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: Tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
+  renderer-build:
+    name: Renderer build is up to date
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run build:desktop
+      - name: Check committed dist matches the source
+        run: |
+          if ! git diff --exit-code --stat -- src/desktop/dist || [ -n "$(git status --porcelain -- src/desktop/dist)" ]; then
+            echo "::error::src/desktop/dist is stale. Run 'npm run build:desktop' and commit the output."
+            git status --porcelain -- src/desktop/dist
+            exit 1
+          fi
