@@ -959,8 +959,8 @@ TOOL EXECUTION PROTOCOLS
            browser_upload (absolute paths of existing regular files, set on an
            <input type=file> ref without the file picker; checked before
            dispatch) and the read-only browser_wait_for (exactly one of text,
-           url_contains or settled:true, at most 10 s; a timeout means "not
-           observed", not absent). The pinned binding has no exact key-press,
+           url_contains or settled:true, at most 10 s plus one in-flight check;
+           a timeout means "not observed", not absent). The pinned binding has no exact key-press,
            select-option, back/forward/reload, tab open/close or download
            operation, so EDITH offers none. No automatic foreground fallback or atomic
            fill-if-empty/exact-token proof is available. Successful input

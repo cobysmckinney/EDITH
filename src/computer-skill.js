@@ -84,7 +84,9 @@ view. browser_upload attaches existing local files (absolute paths) to the
 field again to confirm the file names. browser_wait_for waits (read-only, at
 most 10 s, default 5 s) for exactly one of text (visible on the page),
 url_contains, or settled:true (two matching snapshots). satisfied:false with
-timed_out means not seen yet, not absent. Each check is a new snapshot, so get
+timed_out means not seen yet, not absent. One check can take several seconds
+on a real page, so a wait may overrun timeout_ms by one check (see
+elapsed_ms). Each check is a new snapshot, so get
 fresh refs afterwards. Use it instead of wait after navigation or a submit.
 
 The browser binding has no exact operation for key presses, choosing an

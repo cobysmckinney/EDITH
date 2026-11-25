@@ -3,6 +3,9 @@
 // until one condition is observed or a bounded timeout passes. Nothing is
 // dispatched to the page. A timeout is reported as "not observed", never as
 // proof that the text is absent or that the page is still loading.
+// The deadline is checked between samples and a sample is never cut short,
+// so a wait can overrun timeout_ms by one sample (seconds on a real page,
+// measured live); the 120 s Cua action deadline still bounds the whole call.
 
 export const WAIT_POLL_MS = 400;
 export const DEFAULT_WAIT_MS = 5_000;
