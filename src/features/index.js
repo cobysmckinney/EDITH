@@ -39,6 +39,38 @@
 //   onRequestFinished(event, { state, agentId }): after each request ends, optional;
 //                must return quickly (start background work, do not await it)
 //   turnNotes(state):          { title: text } added to EDITH TURN CONTEXT, optional
+//   parameters:  { toolName: { property: schema } }, optional. Extra optional
+//                parameters for a built-in tool's definition (the batch
+//                ledger's edit_file batch_link); the feature's dispatch hooks
+//                give them meaning.
+//   dispatch:    optional hooks that bind any tool call (including built-in
+//                ones) to the feature's state around dispatch. Each `ctx` is
+//                { state, featureStates, taskId, signal }; a hook that returns
+//                { refuse: result } stops the call unrun with that result
+//                (which should say not_executed), and the call is then left
+//                out of task evidence like any call refused before dispatch.
+//     prepare(tool, ctx) → null | { claim } | { refuse }: before the batch is
+//                checkpointed and before the call's task-evidence action
+//                begins. The claim is kept for the hooks below.
+//     bind(tool, claim, action, ctx) → null | { refuse }: right after the
+//                call's task-evidence action began (mutating calls only;
+//                nothing in the batch has been dispatched yet).
+//     beforeRun(tool, claim, { ...ctx, actionId }) → null | { refuse }: after
+//                approval, immediately before the handler runs. Called for
+//                every call; claim is undefined when prepare made none.
+//     afterEvidence(evidence, ctx): after a call's outcome was recorded in
+//                the frame's task evidence.
+//   session:     per-task state saved with sessions and recovery checkpoints,
+//                optional: { field, validate, save, restore }.
+//     field:     top-level session field name, e.g. "taskBatch"
+//     validate(value, { taskId }) → normalized value; throws when invalid.
+//                Only called for a present (non-null) value; taskId is the
+//                saved task evidence's id (undefined without evidence).
+//     save(state) → value or null
+//     restore(state, value, { taskId }): on resume, recovery and a new task
+//                (value is then undefined). Keep the value only when it
+//                belongs to taskId.
+// Handler and hook contexts carry taskId: the active task's id, or null.
 //
 // Feature modules must not import tool-definitions.js or tools.js (cycle).
 // A feature handler with a built-in tool's name (shell-session's run_shell)
@@ -121,15 +153,101 @@ export function featureTurnNotes(states = {}) {
   return notes;
 }
 
-// Handlers bound to one agent's feature state. extras: { ui, headless }.
-export function bindFeatureHandlers(states, agentId, { ui = null, headless = () => false } = {}) {
+// Handlers bound to one agent's feature state. extras: { ui, headless, taskId }
+// where taskId() returns the active task's id (or null) at call time.
+export function bindFeatureHandlers(states, agentId, { ui = null, headless = () => false, taskId = () => null } = {}) {
   const bound = {};
   for (const feature of FEATURES) {
     for (const [name, handler] of Object.entries(feature.handlers ?? {})) {
-      bound[name] = (args, context = {}) => handler(args, { ...context, state: states[feature.name], featureStates: states, agentId, ui, headless });
+      bound[name] = (args, context = {}) => handler(args, { ...context, state: states[feature.name], featureStates: states, agentId, ui, headless, taskId: taskId() });
     }
   }
   return bound;
+}
+
+// Built-in definitions with the parameters features add to them.
+export function withFeatureParameters(definitions) {
+  return definitions.map((definition) => {
+    const added = FEATURES.reduce((properties, feature) =>
+      ({ ...properties, ...(feature.parameters?.[definition.function?.name] ?? {}) }), {});
+    if (!Object.keys(added).length) return definition;
+    const parameters = definition.function.parameters;
+    return { ...definition, function: { ...definition.function,
+      parameters: { ...parameters, properties: { ...parameters.properties, ...added } } } };
+  });
+}
+
+// --- Dispatch hooks (see `dispatch` above) ---------------------------------
+// context: { signal, taskId }. Each helper calls every feature's hook in
+// FEATURES order and stops at the first refusal.
+
+const hookContext = (states, feature, context) => ({ ...context, state: states[feature.name], featureStates: states });
+
+// { claims } with each feature's claim by feature name, or { refused: result }.
+export function prepareFeatureCall(states = {}, tool, context = {}) {
+  const claims = {};
+  for (const feature of FEATURES) {
+    const outcome = feature.dispatch?.prepare?.(tool, hookContext(states, feature, context));
+    if (outcome?.refuse) return { refused: outcome.refuse };
+    if (outcome && "claim" in outcome) claims[feature.name] = outcome.claim;
+  }
+  return { claims };
+}
+
+// A refusal result, or null, once the call's task-evidence action began.
+export function bindFeatureCall(states = {}, tool, claims = {}, action, context = {}) {
+  for (const feature of FEATURES) {
+    const outcome = feature.dispatch?.bind?.(tool, claims[feature.name], action, hookContext(states, feature, context));
+    if (outcome?.refuse) return outcome.refuse;
+  }
+  return null;
+}
+
+// A refusal result, or null, immediately before the handler runs.
+export function checkFeatureCall(states = {}, tool, claims = {}, context = {}) {
+  for (const feature of FEATURES) {
+    const outcome = feature.dispatch?.beforeRun?.(tool, claims[feature.name], hookContext(states, feature, context));
+    if (outcome?.refuse) return outcome.refuse;
+  }
+  return null;
+}
+
+export function notifyFeatureEvidence(states = {}, evidence, context = {}) {
+  for (const feature of FEATURES) feature.dispatch?.afterEvidence?.(evidence, hookContext(states, feature, context));
+}
+
+// --- Per-task session state (see `session` above) --------------------------
+
+const sessionFeatures = () => FEATURES.filter((feature) => feature.session);
+
+// The features' validated session fields from an untrusted payload
+// ({ field: value | null }); throws when a present value is invalid.
+export function validateFeatureSessionFields(payload = {}, taskId) {
+  const fields = {};
+  for (const { session } of sessionFeatures()) {
+    const value = payload[session.field];
+    fields[session.field] = value == null ? null : session.validate(value, { taskId });
+  }
+  return fields;
+}
+
+// The features' session fields of one agent ({ field: value | null }).
+export function featureSessionFields(states = {}) {
+  const fields = {};
+  for (const feature of sessionFeatures()) fields[feature.session.field] = feature.session.save(states[feature.name]) ?? null;
+  return fields;
+}
+
+// The features' fields copied from a loaded session, as they were saved.
+export function pickFeatureSessionFields(saved = {}) {
+  const fields = {};
+  for (const { session } of sessionFeatures()) fields[session.field] = saved[session.field];
+  return fields;
+}
+
+// Restores (or, with no saved fields, clears) each feature's per-task state.
+export function restoreFeatureSessionFields(states = {}, saved = {}, taskId) {
+  for (const feature of sessionFeatures()) feature.session.restore(states[feature.name], saved[feature.session.field], { taskId });
 }
 
 // The feature preflight for a tool call, or null when no feature has one.
