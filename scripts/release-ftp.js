@@ -1,7 +1,7 @@
 // Builds a signed release of the last commit for the update server, in
 // release/ftp/edith/:
 //   objects/<sha256>                 every tracked file but the tests, named by its content
-//   modules/<fingerprint>-<os-arch>.zip  node_modules for the lockfile, built
+//   modules/<fingerprint>-<os-arch>-<sha256, 16 chars>.zip  node_modules for the lockfile, built
 //                                    here with npm ci (installs then need no npm)
 //   channels/<channel>.json(.sig)    the signed channel manifest (format 2)
 // A stable release also writes the format-1 files that copies before the
@@ -151,6 +151,13 @@ function buildModules(files) {
   } finally { rmSync(work, { recursive: true, force: true }); }
 }
 
+// The archive's name on the server. Two builds of one lockfile differ byte for
+// byte (the desktop's and CI's), and the upload skips names a published
+// manifest already lists, so the name carries the content.
+export function modulesFileName({ fingerprint, platform }, sha256) {
+  return `${fingerprint}-${platform}-${sha256.slice(0, 16)}.zip`;
+}
+
 function writeSigned(path, value, privateKey) {
   const bytes = Buffer.from(`${JSON.stringify(value, null, 2)}\n`);
   const signature = signRelease(bytes, privateKey);
@@ -192,8 +199,10 @@ async function buildRelease(channel) {
     if (!existsSync(path)) { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, file.content); }
   }
   const modules = buildModules(files);
+  const modulesSha256 = await sha256File(modules.path);
+  const modulesFile = `modules/${modulesFileName(modules, modulesSha256)}`;
   mkdirSync(join(outputDirectory, "modules"), { recursive: true });
-  copyFileSync(modules.path, join(outputDirectory, "modules", modules.name));
+  copyFileSync(modules.path, join(outputDirectory, modulesFile));
   const previous = Object.fromEntries(await Promise.all(CHANNELS.map(async (name) => [name, await publishedManifest(name)])));
   const releasedAt = stamp.releasedAt;
   const manifest = {
@@ -202,14 +211,14 @@ async function buildRelease(channel) {
     notes: releaseNotes(previous[channel]?.commit),
     files: files.map((file) => [file.path, sha256(file.content), file.content.length]),
     modules: { fingerprint: modules.fingerprint, builds: { [modules.platform]: {
-      file: `modules/${modules.name}`, size: statSync(modules.path).size, sha256: await sha256File(modules.path) } } },
+      file: modulesFile, size: statSync(modules.path).size, sha256: modulesSha256 } } },
   };
   const bytes = writeSigned(join(outputDirectory, "channels", `${channel}.json`), manifest, privateKey);
   parseChannelManifest(bytes, channel);
   // Already on the server: anything a published channel manifest lists.
   const published = new Set(Object.values(previous).filter(Boolean).flatMap((item) => [
     ...item.files.map((file) => `objects/${file.sha256}`), ...Object.values(item.modules?.builds ?? {}).map((build) => build.file)]));
-  const uploads = [...new Set([...files.map((file) => `objects/${sha256(file.content)}`), `modules/${modules.name}`])].filter((path) => !published.has(path));
+  const uploads = [...new Set([...files.map((file) => `objects/${sha256(file.content)}`), modulesFile])].filter((path) => !published.has(path));
   const manifests = [`channels/${channel}.json.sig`, `channels/${channel}.json`];
   if (channel === "stable") {
     const file = `EDITH-${stamp.version}-${stamp.commit}.zip`;

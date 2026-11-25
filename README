@@ -406,7 +406,7 @@ INSTALLING AND MOVING EDITH
        npm run release:ftp [-- --channel stable|beta] [-- --upload ftp://agent.ascii.computer:2121/content/]
            Builds release/ftp/edith/ from the last commit:
              objects/<sha256>            every tracked file but test/, named by content
-             modules/<fp>-<os>-<arch>.zip  node_modules for the lockfile
+             modules/<fp>-<os>-<arch>-<sha>.zip  node_modules for the lockfile
                                          (npm ci --omit=dev on this computer;
                                          cached in release/cache/modules)
              channels/<channel>.json(.sig)  the signed channel manifest:

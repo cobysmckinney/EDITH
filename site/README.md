@@ -17,7 +17,7 @@ host:
 content/channels/stable.json(.sig)   signed manifest of the newest stable release
 content/channels/beta.json(.sig)     signed manifest of the newest beta release
 content/objects/<sha256>             every file of every release, named by content
-content/modules/<fp>-<os>-<arch>.zip prebuilt node_modules per lockfile and platform
+content/modules/<fp>-<os>-<arch>-<sha>.zip prebuilt node_modules, named by content
 content/electron/<archive>           the pinned desktop runtime
 content/latest.json(.sig), EDITH-*.zip   the format-1 release that copies older than 5.1 read
 ```
