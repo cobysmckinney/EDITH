@@ -6,3 +6,7 @@ test/fixtures/*.pdf -diff
 # LF everywhere keeps Windows and Linux builds identical (CI compares them).
 src/desktop/index.html text eol=lf
 src/desktop/dist/index.html text eol=lf
+# Not part of a release (git archive leaves them out; scripts/release-ftp.js
+# and scripts/bundle.js build from it). Installed copies never run the tests,
+# and some quote malicious commands that network filters refuse to deliver.
+/test export-ignore

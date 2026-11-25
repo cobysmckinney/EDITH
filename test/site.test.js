@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { generateReleaseKeyPair, signRelease } from "../src/update/signing.js";
 import { RELEASE_PUBLIC_KEYS } from "../src/update/release-key.js";
 import { DEFAULT_UPDATE_URL } from "../src/update/updater.js";
-import { download, install, parseManifest, safePath, RELEASE_PUBLIC_KEYS as INSTALLER_KEYS, DEFAULT_BASE } from "../site/public/install.mjs";
+import { arrivedInstead, download, install, parseManifest, safePath, RELEASE_PUBLIC_KEYS as INSTALLER_KEYS, DEFAULT_BASE } from "../site/public/install.mjs";
 import { createDemoBackend, readOnlyFallback, shiftDates, titleFor } from "../site/demo/backend.js";
 import { SCENARIOS, matchScenario } from "../site/demo/scenarios.js";
 import { createStore, receiveEvents, hydrate } from "../src/desktop/renderer/chat-store.js";
@@ -163,6 +163,21 @@ test("the installer retries with curl when the network answers fetch with a bloc
     (error) => /HTTP 403/.test(error.message) && /agent\.ascii\.computer/.test(error.message) && /network/i.test(error.message) && !/block-body/.test(error.message));
   // A missing file is the server's answer, not the network's: no second request.
   await assert.rejects(download("https://agent.ascii.computer/content/channels/beta.json", 100, { fetchImpl: async () => new Response("", { status: 404 }), curl: () => assert.fail("curl is not needed") }), /was not found/);
+});
+
+test("the installer says when the network sent something else in place of a release file", async (t) => {
+  assert.equal(arrivedInstead(Buffer.from(BLOCK_PAGE), 19121), ' (this network sent a web page instead: "Website Blocked")');
+  assert.equal(arrivedInstead(Buffer.from("cut short"), 19121), " (9 of 19121 bytes arrived)");
+  assert.equal(arrivedInstead(Buffer.from("same size"), 9), "");
+  // A filter that swaps one file for its page, as HTTP 200: named, not shown.
+  const main = `// EDITH\n${"// a file longer than the page\n".repeat(20)}`;
+  const files = release({ ...FILES, "src/main.js": main });
+  files[`objects/${sha(Buffer.from(main))}`] = Buffer.from(BLOCK_PAGE);
+  const site = await server(t, files);
+  const parent = folder(t);
+  await assert.rejects(install({ directory: join(parent, "EDITH"), base: site.base, ...quiet }),
+    (error) => error.message === 'src/main.js did not match its signed checksum (this network sent a web page instead: "Website Blocked"), so nothing was installed.');
+  assert.deepEqual(readdirSync(parent), []);
 });
 
 const installPs1 = readFileSync(new URL("../site/public/install.ps1", import.meta.url), "utf8");

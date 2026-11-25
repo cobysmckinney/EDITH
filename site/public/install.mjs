@@ -174,11 +174,20 @@ async function inParallel(items, limit, work) {
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
 }
 
+// What came in place of a file, when that tells the release's files (intact
+// on the server) from a network that swaps or cuts them: a filter's page by
+// its title, never its content, else the size.
+export function arrivedInstead(bytes, size) {
+  const title = /<title[^>]*>\s*([^<]{1,80}?)\s*<\/title>/i.exec(bytes.subarray(0, 8000).toString("latin1"))?.[1].replace(/[^\x20-\x7E]/g, "");
+  if (title) return ` (this network sent a web page instead: "${title}")`;
+  return bytes.length === size ? "" : ` (${bytes.length} of ${size} bytes arrived)`;
+}
+
 async function verifiedDownload(base, file, size, hash, label, options) {
   for (let attempt = 1; ; attempt++) {
     try {
       const bytes = await download(`${base}${file}`, size, options);
-      if (bytes.length !== size || sha256(bytes) !== hash) throw Object.assign(new Error(`${label} did not match its signed checksum, so nothing was installed.`), { mismatch: true });
+      if (bytes.length !== size || sha256(bytes) !== hash) throw Object.assign(new Error(`${label} did not match its signed checksum${arrivedInstead(bytes, size)}, so nothing was installed.`), { mismatch: true });
       return bytes;
     } catch (error) {
       if (attempt >= 3 || error instanceof NotFound) throw error;
