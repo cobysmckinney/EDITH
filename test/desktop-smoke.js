@@ -374,15 +374,16 @@ try {
   await shot('usage-24h');
   await js("document.getElementById('settings').click()");
   await until("!!document.querySelector('#settings-permissions')");
-  await js("document.querySelector('.chat-item .chat-open').click()");
+  // The oldest chat (it has a conversation): chats are listed newest first.
+  await js("[...document.querySelectorAll('#chat-list .chat-item .chat-open')].at(-1).click()");
   await until("!!document.getElementById('activity-toggle')");
   await js("document.getElementById('activity-toggle').click()");
   await until("!document.getElementById('activity').hidden && !!document.querySelector('.usage-table')");
   await shot('activity');
   await js("document.getElementById('activity-toggle').click()");
   await until("document.getElementById('activity').hidden");
-  // Settling: the chat moves to the Settled group and EDITH moves on to an
-  // empty chat; sending in the settled chat reopens it.
+  // Settling: the chat moves to the Settled group and EDITH shows the most
+  // recent open chat (none is created); reopening it moves it back.
   const settledChat = await selectedChat();
   await js("document.getElementById('settle-chat').click()");
   await until(`document.querySelector('.chat-item.selected')?.dataset.chatId !== ${JSON.stringify(settledChat)} && !!document.querySelector('.settled-group')`);

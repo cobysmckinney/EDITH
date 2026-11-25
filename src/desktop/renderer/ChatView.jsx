@@ -202,7 +202,8 @@ export function ChatView({ chat, summary, providers, anyWorking, overview, setup
       <Composer key={chat.id} chatId={chat.id} busy={busy} waiting={waiting} commands={chat.commands} saved={savedDraft}
         onDraft={value => actions.saveDraft(chat.id, value)} onSubmit={submit} onUpdate={text => actions.updateTask(chat.id, text)}
         onStop={() => actions.stop(chat.id)} onError={actions.report} draft={draft} attachRequest={attachRequest} inputRef={input}
-        mode={chat.meta?.approvalMode} onMode={mode => actions.setMode(chat.id, mode)} />
+        mode={chat.meta?.approvalMode} onMode={mode => actions.setMode(chat.id, mode)}
+        foreground={chat.meta?.foreground} onForeground={actions.setForeground} />
     </footer>
   </section>;
 }

@@ -454,6 +454,20 @@ export function approvalView(prompt) {
   };
 }
 
+const isWorkingChat = (summary) => summary.status === 'working' || summary.status === 'awaiting_approval';
+// Newest first.
+const byNewest = (a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0);
+
+// The sidebar's sections, each newest first: Working (running or waiting
+// for an approval), then the other open Chats, then Settled (most recently
+// settled first).
+export function sidebarSections(list) {
+  const working = list.filter(summary => !summary.settled && isWorkingChat(summary)).sort(byNewest);
+  const open = list.filter(summary => !summary.settled && !isWorkingChat(summary)).sort(byNewest);
+  const settled = list.filter(summary => summary.settled).sort((a, b) => (b.settledAt ?? 0) - (a.settledAt ?? 0));
+  return { working, open, settled };
+}
+
 // A chat can be settled once it has a conversation and is not working.
 export function canSettle(summary) {
   return Boolean(summary?.sessionId) && summary.settled !== true && !['working', 'awaiting_approval'].includes(summary.status);

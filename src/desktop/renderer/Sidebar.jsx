@@ -1,7 +1,7 @@
 import React, { memo, useEffect, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { BRAND } from './brand.js';
-import { chatStatusView, chatTitle, relativeTime, canSettle } from './chat-store.js';
+import { chatStatusView, chatTitle, relativeTime, canSettle, sidebarSections } from './chat-store.js';
 
 export const NAV_PAGES = [
   { id: 'schedule', label: 'Schedule', icon: 'clock', count: 'jobs' },
@@ -84,33 +84,35 @@ const ChatItem = memo(function ChatItem({ summary, selected, now, onSelect, onRe
   </li>;
 });
 
-const SETTLED_KEY = 'edith.settledOpen';
-
-// Settled chats: work that is complete, kept below the open chats until
-// cleared (their conversations stay in History).
-function SettledGroup({ items, selectedChatId, page, now, onSelect, onRename, onClose, onSettle, onClearSettled }) {
-  const [open, setOpen] = useState(() => { try { return localStorage.getItem(SETTLED_KEY) === '1'; } catch { return false; } });
-  useEffect(() => { try { localStorage.setItem(SETTLED_KEY, open ? '1' : '0'); } catch { /* storage unavailable */ } }, [open]);
+// A sidebar section that folds away, remembering whether it was open.
+// Working chats (running, or waiting for an approval) sit above the open
+// chats, open by default; settled chats (work that is complete) sit below
+// them, folded by default, until cleared (their conversations stay in History).
+function ChatGroup({ id, label, storageKey, openByDefault, items, selectedChatId, page, now, onSelect, onRename, onClose, onSettle, action }) {
+  const [open, setOpen] = useState(() => { try { const saved = localStorage.getItem(storageKey); return saved === null ? openByDefault : saved === '1'; } catch { return openByDefault; } });
+  useEffect(() => { try { localStorage.setItem(storageKey, open ? '1' : '0'); } catch { /* storage unavailable */ } }, [open]);
   if (!items.length) return null;
-  return <div className="settled-group">
-    <h2 className="sidebar-heading settled-heading">
-      <button type="button" className="settled-toggle" aria-expanded={open} aria-controls="settled-list" onClick={() => setOpen(value => !value)}>
-        <Icon name="chevron" size={12} /> Settled <span className="nav-count">{items.length}</span>
+  return <div className={`chat-group ${id}-group`}>
+    <h2 className={`sidebar-heading group-heading ${id}-heading`}>
+      <button type="button" className={`group-toggle ${id}-toggle`} aria-expanded={open} aria-controls={`${id}-list`} onClick={() => setOpen(value => !value)}>
+        <Icon name="chevron" size={12} /> {label} <span className="nav-count">{items.length}</span>
       </button>
-      <button type="button" className="text-button small-button settled-clear" title="Close settled chats; their conversations stay in History" onClick={onClearSettled}>Clear</button>
+      {action}
     </h2>
-    {open && <ul id="settled-list">
+    {open && <ul id={`${id}-list`}>
       {items.map(summary => <ChatItem key={summary.id} summary={summary} selected={page === 'chat' && summary.id === selectedChatId} now={now}
         onSelect={onSelect} onRename={onRename} onClose={onClose} onSettle={onSettle} />)}
     </ul>}
   </div>;
 }
 
+
+
 export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, counts, awaitingApproval, collapsed, onToggle,
   onNewChat, onSelect, onRename, onClose, onSettle, onClearSettled, onNavigate }) {
   const now = useMinuteClock();
-  const openChats = list.filter(summary => !summary.settled);
-  const settledChats = list.filter(summary => summary.settled).sort((a, b) => (b.settledAt ?? 0) - (a.settledAt ?? 0));
+  const { working, open: openChats, settled: settledChats } = sidebarSections(list);
+  const itemProps = { selectedChatId, page, now, onSelect, onRename, onClose, onSettle };
   return <aside id="sidebar" className={`sidebar${collapsed ? ' collapsed' : ''}`} aria-label="Chats and sections">
     <div className="sidebar-top">
       <span className="brand">{BRAND}</span>
@@ -118,13 +120,15 @@ export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, count
     </div>
     <button id="new-chat" type="button" className="new-chat" onClick={onNewChat}><Icon name="plus" size={16} /> New chat</button>
     <nav className="chat-nav" aria-label="Open chats">
-      <h2 className="sidebar-heading">Chats{awaitingApproval > 0 && <span className="chat-badge" title="Chats waiting for your approval">{awaitingApproval}</span>}</h2>
+      <ChatGroup id="working" label={<>Working{awaitingApproval > 0 && <span className="chat-badge" title="Chats waiting for your approval">{awaitingApproval}</span>}</>}
+        storageKey="edith.workingOpen" openByDefault items={working} {...itemProps} />
+      <h2 className="sidebar-heading">Chats</h2>
       <ul id="chat-list">
         {openChats.map(summary => <ChatItem key={summary.id} summary={summary} selected={page === 'chat' && summary.id === selectedChatId} now={now}
           onSelect={onSelect} onRename={onRename} onClose={onClose} onSettle={onSettle} />)}
       </ul>
-      <SettledGroup items={settledChats} selectedChatId={selectedChatId} page={page} now={now}
-        onSelect={onSelect} onRename={onRename} onClose={onClose} onSettle={onSettle} onClearSettled={onClearSettled} />
+      <ChatGroup id="settled" label="Settled" storageKey="edith.settledOpen" openByDefault={false} items={settledChats} {...itemProps}
+        action={<button type="button" className="text-button small-button settled-clear" title="Close settled chats; their conversations stay in History" onClick={onClearSettled}>Clear</button>} />
     </nav>
     <nav className="page-nav" aria-label="Sections">
       {NAV_PAGES.map(item => <button key={item.id} type="button" id={item.id === 'settings' ? 'settings' : `nav-${item.id}`} className="nav-item"

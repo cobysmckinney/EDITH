@@ -93,7 +93,8 @@ permission prompts, native dialogs and file pickers.
 
 A successful dispatch alone does not prove the application changed.
 Foreground delivery, bring_to_front and launch_app take focus from the user.
-They are refused unless the user set EDITH_CUA_FOREGROUND=1 before startup;
+They are refused unless the user turned on foreground control (the Foreground
+switch under the message box, /foreground on, or EDITH_CUA_FOREGROUND=1);
 even then use them only when the user asked for it. If refused, say so, ask
 the user to open or focus the app themselves, and do not imply the action ran.
 

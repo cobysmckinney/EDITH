@@ -33,9 +33,9 @@ on `edith:<channel>` and the main process rejects requests from any other frame.
 | --- | --- | --- |
 | `list()` | `ChatsView` | Same payload as `chats:status`. |
 | `create({ title?, activate? = true })` | `ChatSummary` | Starts the agent once EDITH is configured. At most 24 open chats. |
-| `close(chatId)` | `{ closed, sessionId, activeChatId }` | Cancels work (bounded, 5 s), saves a recovery checkpoint (or a manual save when recovery is off), quits the agent. Closing the last chat opens a new one. |
+| `close(chatId)` | `{ closed, sessionId, activeChatId }` | Cancels work (bounded, 5 s), saves a recovery checkpoint (or a manual save when recovery is off), quits the agent. Closing the active chat activates the most recently used remaining chat (open ones first); closing the last chat opens a new one. |
 | `rename(chatId, title)` | `ChatSummary` | Sets a custom title (kept across restarts). |
-| `settle(chatId, settled = true)` | `{ settled, activeChatId }` | Marks the chat's work complete (saved to History, shown under Settled) or reopens it. Settling the active chat activates an empty chat or a new one. Rejects while the chat works or has no conversation. Sending a message reopens a settled chat. |
+| `settle(chatId, settled = true)` | `{ settled, activeChatId }` | Marks the chat's work complete (saved to History, shown under Settled) or reopens it. Settling the active chat activates the most recently used open chat (or keeps it active when there is none); no chat is created. Rejects while the chat works or has no conversation. Sending a message reopens a settled chat. |
 | `clearSettled()` | number | Closes every idle settled chat; their conversations stay in History. |
 | `activate(chatId)` | `Snapshot` | Marks the chat shown (clears `done`/unseen) and returns its snapshot. |
 | `snapshot(chatId)` | `Snapshot` | Without changing the active chat. |
@@ -43,6 +43,7 @@ on `edith:<channel>` and the main process rejects requests from any other frame.
 | `openSession(sessionId, here = false)` | `ChatSummary` | Opens a saved conversation in a new chat, or activates the chat that already has it open. `here` resumes a session from another workspace in this one (otherwise rejects with `...different workspace...`). |
 | `submit(chatId, text, attachmentIds = [])` | `undefined` | Starts a turn or slash command in that chat; resolves once accepted (not when finished; watch events). Rejects when the chat is busy or awaiting an answer, or when `maxWorking` chats are already working: `N chats are already working, the most allowed at once...`. |
 | `cancel(chatId)` | `true` | Stop button: dismisses that chat's prompt and cancels its request only. |
+| `setForeground(allowed)` (on `edith.chats`) | boolean | Foreground Cua control for the whole app (boolean only, validated in the preload and main). Every chat's `meta.foreground` follows. Allowed while chats work. |
 | `setMode(chatId, mode)` | `mode` | The chat's approval mode: `'ask'`, `'auto'` or `'plan'` (validated in the preload and main). Allowed while the chat works. The current mode is `meta.approvalMode`. |
 | `closeAdmin(chatId)` | `boolean` | Ends that chat's elevated (Administrator) PowerShell session (`true` if one was running). The header's "Admin session ×" button. |
 | `answer(chatId, requestId, value)` | `boolean` | `value`: `null` (dismiss/deny), or a string. Confirm prompts take `'approve'`, `'always'` (when `allowAlways`), anything else denies. `false` if that prompt is no longer pending. |
@@ -128,7 +129,7 @@ batched per chat). Events without `chatId` are global.
 | type | payload |
 | --- | --- |
 | `initialize` | `{ commands }` (slash command list) |
-| `meta` | `{ meta: { guidanceEnabled, toolMode, approvalMode, skillCount? }, model }`. `approvalMode`: `ask`, `auto` or `plan`. |
+| `meta` | `{ meta: { guidanceEnabled, toolMode, approvalMode, skillCount? }, model }`. `approvalMode`: `ask`, `auto` or `plan`. `foreground`: whether the computer tool may take focus (process-wide). |
 | `state` | `{ phase, busy }` live status line |
 | `run-start` / `finished` | `finished: { outcome }` e.g. `Finished`, `Stopped`, `Needs attention`, `Verified`, `Partial`, `Paused` (out of quota; the task continues by itself after the reset, see the following SYSTEM message) |
 | `message` | `{ entry: { id, role, text } }` (`YOU`, `EDITH`, `THINKING`, `ERROR`, `SYSTEM`, `HISTORY`, ...); render as text/safe Markdown, never raw HTML |

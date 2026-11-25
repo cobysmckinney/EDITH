@@ -906,9 +906,12 @@ TOOL EXECUTION PROTOCOLS
            fill-if-empty/exact-token proof is available. Successful input
            means delivery, not completion. PNG/JPEG images up to 5 MB are
            sent for one model request, subject to the context budget.
-           Background input is the default. Foreground delivery requires the
-           user to set EDITH_CUA_FOREGROUND=1 before starting EDITH; it may
-           briefly change focus. Unsupported background input is not retried
+           Background input is the default. Foreground delivery,
+           bring_to_front and launch_app take focus, so they need foreground
+           control, which only you can turn on, at any time and without a
+           restart: the Foreground switch under the desktop message box, or
+           /foreground on (EDITH_CUA_FOREGROUND=1 turns it on at startup).
+           It applies to every chat; /foreground off turns it back off. Unsupported background input is not retried
            in foreground. Browser profile attachment may ask for a separate
            trusted host authorization.
            Personal skills using the retired action=observe/uia_action syntax

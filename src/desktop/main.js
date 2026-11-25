@@ -166,6 +166,7 @@ function installChatHandlers() {
   handle('chats:answer', (chatId, id, value) => chats.answer(chatId, id, value));
   handle('chats:close-admin', chatId => chats.closeAdmin(chatId));
   handle('chats:set-mode', (chatId, mode) => chats.setMode(chatId, mode));
+  handle('foreground:set', allowed => chats.setForeground(allowed));
   // Secure credential prompt: { username, password } strings or null. The
   // value is validated here and in the chat UI and never sent back.
   handle('chats:answer-credential', (chatId, id, value) => {

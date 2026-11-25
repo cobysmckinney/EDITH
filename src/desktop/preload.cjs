@@ -80,6 +80,8 @@ const chats = Object.freeze({
   cancel: chatId => callChat('chats:cancel', chatId),
   // Ends that chat's elevated (Administrator) session.
   closeAdmin: chatId => callChat('chats:close-admin', chatId),
+  // Foreground Cua control for the whole app: true or false.
+  setForeground: allowed => (typeof allowed === 'boolean' ? invoke('foreground:set', allowed) : Promise.reject(new Error('Invalid foreground setting.'))),
   // The chat's approval mode: 'ask', 'auto' or 'plan'.
   setMode: (chatId, mode) => (['ask', 'auto', 'plan'].includes(mode) ? callChat('chats:set-mode', chatId, mode) : Promise.reject(new Error('Invalid mode.'))),
   answer: (chatId, requestId, value) => callChat('chats:answer', chatId, requestId, value),

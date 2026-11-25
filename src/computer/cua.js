@@ -28,6 +28,31 @@ const STALE_IMAGE_DIRECTORY_MS = 86_400_000;
 let authorizationPrompt;
 let excludedPids = new Set([process.pid]);
 
+// Foreground Cua input (foreground delivery, bring_to_front, launch_app)
+// takes focus from the user, so only the user turns it on: EDITH_CUA_FOREGROUND=1
+// at startup, or at any time with /foreground or the desktop switch. The
+// model has no way to change it. Process-wide: there is one desktop.
+let foregroundAllowed = process.env.EDITH_CUA_FOREGROUND === "1";
+const foregroundListeners = new Set();
+
+export function cuaForegroundAllowed() {
+  return foregroundAllowed;
+}
+
+export function setCuaForegroundAllowed(allowed) {
+  const next = allowed === true;
+  if (next === foregroundAllowed) return foregroundAllowed;
+  foregroundAllowed = next;
+  for (const listener of foregroundListeners) { try { listener(next); } catch { /* a listener never blocks the change */ } }
+  return foregroundAllowed;
+}
+
+// Returns a function that stops listening.
+export function onCuaForegroundChange(listener) {
+  foregroundListeners.add(listener);
+  return () => foregroundListeners.delete(listener);
+}
+
 export function setCuaAuthorizationPrompt(prompt) {
   authorizationPrompt = prompt;
 }
@@ -404,8 +429,8 @@ export async function runCuaOperation(operation, args = {}, signal) {
   try { validateComputerOperation(operation, args); }
   catch (error) { return { error: error.message, not_executed: true }; }
   args = structuredClone(args);
-  if ((args.delivery_mode === "foreground" || ["bring_to_front", "launch_app"].includes(operation)) && process.env.EDITH_CUA_FOREGROUND !== "1") {
-    return { error: "Foreground Cua input requires EDITH_CUA_FOREGROUND=1 set by the user before startup.", not_executed: true };
+  if ((args.delivery_mode === "foreground" || ["bring_to_front", "launch_app"].includes(operation)) && !foregroundAllowed) {
+    return { error: "Not executed: foreground control is off. This takes focus from the user, so only they can turn it on: ask them to switch on Foreground under the message box (or type /foreground on), then try again.", not_executed: true, foreground_off: true };
   }
   return enqueue(() => execute(operation, args, signal));
 }

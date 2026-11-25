@@ -34,7 +34,19 @@ function ModeSwitch({ mode, onMode }) {
   </div>;
 }
 
-export function Composer({ chatId, busy, waiting, commands, saved, onDraft, onSubmit, onUpdate, onStop, onError, draft, attachRequest, inputRef, mode, onMode }) {
+// Foreground control for the whole app: lets the computer tool bring apps
+// to the front and take focus. Only the user can switch it.
+function ForegroundSwitch({ foreground, onForeground }) {
+  if (typeof foreground !== 'boolean') return null;
+  return <button type="button" role="switch" aria-checked={foreground} className={'mode-switch foreground-switch' + (foreground ? ' on' : '')}
+    title={foreground ? 'EDITH may bring apps to the front and take focus (all chats). Click to turn off.'
+      : 'EDITH works in the background. Click to let it bring apps to the front (all chats).'}
+    onClick={() => onForeground(!foreground)}>
+    <span className="mode-option selected">{foreground ? 'Foreground on' : 'Foreground off'}</span>
+  </button>;
+}
+
+export function Composer({ chatId, busy, waiting, commands, saved, onDraft, onSubmit, onUpdate, onStop, onError, draft, attachRequest, inputRef, mode, onMode, foreground, onForeground }) {
   const [text, setText] = useState(saved?.text ?? '');
   const [attachments, setAttachments] = useState(saved?.attachments ?? []);
   const [selected, setSelected] = useState(0);
@@ -126,6 +138,9 @@ export function Composer({ chatId, busy, waiting, commands, saved, onDraft, onSu
       <button id="send" className="send-button" type="submit" aria-label="Send message" hidden={busy} disabled={!text.trim() && !attachments.length}><Icon name="arrow" /></button>
       <button id="update-task" className="send-button update-button" type="submit" aria-label="Update running task" hidden={!busy} disabled={!text.trim() || attachments.length > 0}>Update</button>
     </div>
-    <ModeSwitch mode={mode} onMode={onMode} />
+    <div className="composer-switches">
+      <ModeSwitch mode={mode} onMode={onMode} />
+      <ForegroundSwitch foreground={foreground} onForeground={onForeground} />
+    </div>
   </form>;
 }

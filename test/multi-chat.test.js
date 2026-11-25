@@ -303,7 +303,7 @@ test("computer calls from different chats never overlap, and Cua authorization r
   assert.equal(ran, false);
 });
 
-test("settling a chat saves it, moves on to a fresh chat, persists, and a new message reopens it", async () => {
+test("settling a chat saves it, shows the most recent open chat without creating one, persists, and a new message reopens it", async () => {
   let saved = null;
   const store = { load: () => null, save: (data) => { saved = data; } };
   const gate = deferred();
@@ -315,14 +315,14 @@ test("settling a chat saves it, moves on to a fresh chat, persists, and a new me
   await manager.submit(first, "first task").done;
   const result = manager.settle(first);
   assert.equal(result.settled, true);
-  assert.notEqual(result.activeChatId, first, "the active chat moves on");
-  assert.equal(manager.activeChatId, result.activeChatId);
+  assert.equal(result.activeChatId, first, "with no other open chat, the settled chat stays shown");
+  assert.equal(manager.list().chats.length, 1, "no chat is opened automatically");
   const summary = manager.list().chats.find((chat) => chat.id === first);
   assert.equal(summary.settled, true); assert.ok(Number.isFinite(summary.settledAt));
   assert.ok(existsSync(join(SESSION_DIR, `${manager.get(first).agent.recoveryId}.json`)), "the conversation is in History");
   assert.equal(saved.chats.find((chat) => chat.id === first).settled, true, "the open-chat list keeps the flag");
-  // Settling again moves to the same empty chat rather than opening another.
-  const next = result.activeChatId;
+  // New chats come from the New chat button.
+  const next = manager.create({ activate: false }).id;
   await manager.whenStarted(next);
   const slow = manager.submit(next, "slow task").done;
   await until(() => statusOf(manager, next) === "working", "second chat working");
@@ -331,7 +331,10 @@ test("settling a chat saves it, moves on to a fresh chat, persists, and a new me
   // Writing in a settled chat reopens it.
   await manager.submit(first, "follow-up").done;
   assert.equal(manager.list().chats.find((chat) => chat.id === first).settled, false);
-  manager.settle(first); manager.settle(next);
+  manager.activate(first);
+  manager.settle(first);
+  assert.equal(manager.activeChatId, next, "settling the shown chat moves to the most recent open chat");
+  manager.settle(next);
   assert.equal(await manager.clearSettled(), 2);
   assert.ok(manager.list().chats.every((chat) => !chat.settled));
   assert.throws(() => manager.settle(manager.activeChatId, "yes"), /Invalid settle/);

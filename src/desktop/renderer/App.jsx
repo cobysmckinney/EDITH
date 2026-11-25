@@ -151,8 +151,8 @@ export function App() {
     catch (error) { report(error); }
   }, []);
   const rename = useCallback((chatId, title) => { api.chats.rename(chatId, title).catch(report); }, []);
-  // Settling the shown chat moves on to a fresh one (the main process picks
-  // it and the store follows its active chat).
+  // Settling the shown chat moves to the most recent open chat (the main
+  // process picks it and the store follows its active chat).
   const settle = useCallback((chatId, settled) => {
     if (settled) setPage('chat');
     api.chats.settle(chatId, settled).catch(report);
@@ -232,6 +232,7 @@ export function App() {
     stop: chatId => { api.chats.cancel(chatId).catch(report); },
     closeAdmin: chatId => { api.chats.closeAdmin(chatId).catch(report); },
     setMode: (chatId, mode) => { api.chats.setMode(chatId, mode).catch(report); },
+    setForeground: allowed => { api.chats.setForeground(allowed).catch(report); },
     settle: (chatId, settled) => { api.chats.settle(chatId, settled).catch(report); },
     answer: (chatId, requestId, value) => { api.chats.answer(chatId, requestId, value).catch(report); },
     answerCredential: (chatId, requestId, value) => { api.chats.answerCredential(chatId, requestId, value).catch(report); },

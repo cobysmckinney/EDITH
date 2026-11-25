@@ -4,6 +4,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { README_PATH, SKILLS_DIR, SKILL_NAME_PATTERN, CONFIG_PATH, SUBAGENTS_DIR } from "../constants.js";
 import { findProfile, profileLine } from "../subagents/profiles.js";
+import { cuaForegroundAllowed, setCuaForegroundAllowed } from "../computer/cua.js";
 import { readTunables } from "../config.js";
 import { readBuiltInSkills, readUserSkills } from "../extensions.js";
 import { createTaskEvidence } from "../task-evidence.js";
@@ -81,6 +82,17 @@ export function installCommands(ctx) {
     const notes = { ask: "Every change waits for your approval.", auto: "Changes run without asking; risky commands and Administrator actions still ask.",
       plan: "Read-only: EDITH investigates and presents a plan. Approving it switches to auto and runs it." };
     return display("Mode", `Approval mode: ${ctx.currentMode()}. ${notes[ctx.currentMode()]}`);
+  }
+
+  // Foreground Cua control (process-wide; src/computer/cua.js). A user
+  // command only: nothing the model sends reaches it. Allowed while working.
+  function foregroundCommand(argument) {
+    const value = argument.trim().toLowerCase();
+    if (value === "on" || value === "off") setCuaForegroundAllowed(value === "on");
+    else if (value) return display("Foreground", "Usage: /foreground [on|off]");
+    return display("Foreground", cuaForegroundAllowed()
+      ? "Foreground control is on: EDITH may bring apps to the front, launch apps and use foreground input. /foreground off stops it."
+      : "Foreground control is off: EDITH works in the background and asks you to open or focus apps. /foreground on allows it.");
   }
 
   // The subagents delegate_task can use, as of the last extension reload.
@@ -277,6 +289,7 @@ export function installCommands(ctx) {
     "/skills": skillsCommand,
     "/author-skill": startAuthorSkill,
     "/mode": modeCommand,
+    "/foreground": foregroundCommand,
     "/subagents": subagentsCommand,
     "/save-workflow": saveWorkflowCommand,
     "/agents": agentsCommandReportingErrors,

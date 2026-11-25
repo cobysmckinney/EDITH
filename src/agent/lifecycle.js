@@ -14,6 +14,7 @@ export function installLifecycle(ctx) {
   function quit() {
     if (quitPromise) return quitPromise;
     ctx.cancelPendingResume?.();
+    ctx.stopForegroundUpdates?.();
     ctx.releaseCheckpoint();
     ctx.closed = true;
     ctx.operation?.controller.abort(new DOMException("EDITH is closing.", "AbortError"));

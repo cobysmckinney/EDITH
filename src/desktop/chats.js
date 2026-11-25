@@ -432,19 +432,19 @@ export function createChatManager(options) {
     return { done: run(chat, () => chat.agent.submit(text, { attachments })) };
   }
 
-  // The chat to show after the active one is settled: an empty open chat,
-  // else a new one, else the most recently used open chat.
-  function nextTaskChat(settledChat) {
-    const open = [...chats.values()].filter((chat) => chat !== settledChat && !chat.closing && !chat.settled);
-    const empty = open.find((chat) => !chat.agent?.conversation.length && !isWorking(chat) && !chat.starting && !chat.restoreSessionId);
-    if (empty) return empty.id;
-    if (chats.size < MAX_OPEN_CHATS) return create({ activate: false }).id;
-    return open.sort((a, b) => b.lastActivity - a.lastActivity)[0]?.id ?? settledChat.id;
+  // The chat to show when the active one is settled or closed: the most
+  // recently used open chat, else (closing) the most recent settled one.
+  // No chat is created for it: new chats come from the New chat button.
+  function nextActiveChat(leaving, { includeSettled = false } = {}) {
+    const others = [...chats.values()].filter((chat) => chat !== leaving && !chat.closing);
+    const recent = (list) => list.sort((a, b) => b.lastActivity - a.lastActivity)[0]?.id ?? null;
+    return recent(others.filter((chat) => !chat.settled)) ?? (includeSettled ? recent(others) : null);
   }
 
   // Settling marks a chat's work complete: its conversation is saved to
   // History, it moves to the Settled group, and when it was the active chat
-  // EDITH moves on to a fresh one. Unsettling (or sending) reopens it.
+  // EDITH shows the most recent open chat (or keeps showing this one).
+  // Unsettling (or sending) reopens it.
   function settle(chatId, settled = true) {
     if (typeof settled !== "boolean") throw new Error("Invalid settle request.");
     const chat = get(chatId);
@@ -457,7 +457,7 @@ export function createChatManager(options) {
     chat.settled = settled;
     chat.settledAt = settled ? now() : null;
     chat.unseen = false;
-    if (settled && activeChatId === chat.id) activeChatId = nextTaskChat(chat);
+    if (settled && activeChatId === chat.id) activeChatId = nextActiveChat(chat) ?? chat.id;
     recordChat(settled ? "settle" : "unsettle");
     persistList();
     emitStatus();
@@ -520,6 +520,12 @@ export function createChatManager(options) {
     return chat.agent.approvalMode;
   }
 
+  // Foreground Cua control for the whole app (every chat's meta follows).
+  function setForeground(allowed) {
+    if (typeof allowed !== "boolean") throw new Error("Invalid foreground setting.");
+    return setCuaForegroundAllowed(allowed);
+  }
+
   // Ends the chat's elevated (Administrator) session, if it has one.
   async function closeAdmin(chatId) {
     const chat = get(chatId);
@@ -546,7 +552,8 @@ export function createChatManager(options) {
   }
 
   // Stops the chat's work (bounded), keeps its conversation findable in the
-  // saved sessions, and closes it. The last chat is replaced by a new one.
+  // saved sessions, and closes it. The window always shows a chat, so only
+  // closing the very last one opens a new, empty chat.
   function close(chatId, { timeoutMs = 5000 } = {}) {
     const chat = get(chatId);
     // Marked before any work: agent.quit() closes the UI synchronously, and
@@ -564,7 +571,7 @@ export function createChatManager(options) {
       chats.delete(chat.id);
       recordChat("close");
       if (activeChatId === chat.id) {
-        activeChatId = chats.keys().next().value ?? null;
+        activeChatId = nextActiveChat(chat, { includeSettled: true });
         if (!activeChatId) activeChatId = create({ activate: true }).id;
       }
       persistList();
@@ -651,7 +658,7 @@ export function createChatManager(options) {
     get activeChatId() { return activeChatId; },
     get configured() { return configured; },
     get(chatId) { return get(chatId); },
-    list, start, create, snapshot, whenStarted, activate, markSeen, rename, submit, settle, clearSettled, setModel, command, updateTask, cancel, answer, answerCredential, close, closeAdmin, setMode,
+    list, start, create, snapshot, whenStarted, activate, markSeen, rename, submit, settle, clearSettled, setModel, command, updateTask, cancel, answer, answerCredential, close, closeAdmin, setMode, setForeground,
     openSession, chatWithSession, anyWorking, assertNoneWorking, settingsChat, afterSettingsChange, quitAll, debugState, emitStatus,
     workingCount,
   };

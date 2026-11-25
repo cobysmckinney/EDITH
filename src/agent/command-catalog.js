@@ -73,6 +73,17 @@ export const COMMANDS = [
     { command: "/mode auto", description: "Run changes without asking" },
     { command: "/mode plan", description: "Read-only: plan first, then run it on approval" },
   ] },
+  { name: "/foreground", description: "Let EDITH bring apps to the front", usage: "[on|off]", help:
+    "Foreground control lets the computer tool take focus: bring a window to the\n" +
+    "front, launch an app, or deliver input in the foreground. It is off by default\n" +
+    "so EDITH works alongside you; only you can turn it on (also the Foreground\n" +
+    "switch under the desktop message box). Applies to every chat at once, takes\n" +
+    "effect immediately, and lasts until you turn it off or EDITH restarts\n" +
+    "(EDITH_CUA_FOREGROUND=1 turns it on at startup).",
+  picker: [
+    { command: "/foreground on", description: "Allow bringing apps to the front" },
+    { command: "/foreground off", description: "Background only" },
+  ] },
   { name: "/subagents", description: "Browse the subagents EDITH can delegate to", helpUsage: "/subagents [list|show <name>|path]", help:
     "EDITH hands self-contained work to subagents with delegate_task. Each works in\n" +
     "its own context with its own tools and budget and returns a checked report.\n" +

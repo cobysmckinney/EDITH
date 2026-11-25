@@ -26,7 +26,7 @@ const { diagnosticEvents } = await import("../src/diagnostics.js");
 const { buildRuntimeContext } = await import("../src/protocol.js");
 const { TOOL_DEFINITIONS } = await import("../src/tool-definitions.js");
 const { COMPUTER_SKILL_TEXT, COMPUTER_SKILL_SUMMARY } = await import("../src/computer-skill.js");
-const { applyAgentCursor, agentCursorWanted, installCuaTestDriver, resetCuaSession, shutdownCua, runCuaOperation } = await import("../src/computer/cua.js");
+const { applyAgentCursor, agentCursorWanted, installCuaTestDriver, resetCuaSession, shutdownCua, runCuaOperation, setCuaForegroundAllowed } = await import("../src/computer/cua.js");
 
 mkdirSync(CONFIG_DIR);
 const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n";
@@ -231,11 +231,11 @@ test("a new Cua session re-enables the agent cursor; foreground operations stay 
   assert.equal(calls.length, 1);
   assert.match(calls[0].session, /^edith_/);
   assert.equal(calls[0].enabled, true);
-  delete process.env.EDITH_CUA_FOREGROUND;
+  setCuaForegroundAllowed(false);
   for (const [operation, args] of [["launch_app", { name: "notepad" }], ["bring_to_front", { window: "w_0123456789" }]]) {
     const result = await runCuaOperation(operation, args);
     assert.equal(result.not_executed, true);
-    assert.match(result.error, /EDITH_CUA_FOREGROUND=1/);
+    assert.match(result.error, /foreground control is off.*\/foreground on/);
   }
   await shutdownCua();
 });
