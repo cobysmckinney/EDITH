@@ -2,6 +2,7 @@
 // their overrides (on/off, model, budget), and creating or deleting personal
 // ones. Every argument from the renderer is validated here; profiles and
 // overrides are re-read from disk, never taken from the renderer.
+import { isRecord as record } from '../is-record.js';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { SUBAGENTS_DIR } from '../constants.js';
@@ -12,7 +13,6 @@ import {
 import { readSubagentSettings, saveSubagentSettings, normalizeSubagentSettings } from '../subagents/settings.js';
 import { recordDiagnostic } from '../diagnostics.js';
 
-const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const readOnlyTool = name => isReadOnlyTool(name, TOOL_DEFINITIONS);
 
 function readProfiles(directory) {
