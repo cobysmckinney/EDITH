@@ -379,6 +379,29 @@ test("session_search builds an index, updates it incrementally and ranks by rele
   assert.throws(() => searchSessions(""), /query/);
 });
 
+test("session_search marks sessions with unfinished task actions and reindexes a large history in bounded steps", () => {
+  const observedAt = new Date().toISOString();
+  const action = (id, state) => ({ id: `migrate:${id}`, name: "run_shell", target: null, state, expectedRevision: null, observedAt });
+  const unfinished = saveSession({ messages: [{ role: "user", content: "Migrate the mailbox archive" }, { role: "assistant", content: "Started the mailbox migration." }],
+    taskEvidence: { version: 1, taskId: "migrate", actions: [action(1, "submitted"), action(2, "outcome_unknown"), action(3, "failed")],
+      excludedActionIds: ["migrate:1"], observations: [] } }).id;
+  const done = saveSession({ messages: [{ role: "user", content: "Check the mailbox quota" }, { role: "assistant", content: "Mailbox quota is fine." }] }).id;
+  const found = searchSessions("mailbox");
+  assert.equal(found.results.find((result) => result.session_id === unfinished).unresolved, 2);
+  assert.equal(found.results.find((result) => result.session_id === done).unresolved, undefined);
+  assert.match(found.note, /may be unfinished/);
+
+  for (let index = 0; index < 5; index++) save(`Old printer chat ${index}`, "Printer notes.");
+  rmSync(join(CONFIG_DIR, "index"), { recursive: true, force: true });
+  const step = refreshSessionIndex({ maxReindex: 3 });
+  assert.equal(step.changed, 3);
+  assert.equal(step.pending, 4);
+  assert.equal(refreshSessionIndex({ maxReindex: 3 }).pending, 1);
+  assert.equal(refreshSessionIndex({ maxReindex: 3 }).pending, 0);
+  assert.equal(refreshSessionIndex().changed, 0);
+});
+const save = (text, reply) => saveSession({ messages: [{ role: "user", content: text }, { role: "assistant", content: reply }] }).id;
+
 test("session_read opens a saved session: redacted, bounded, tool results shortened, pageable", () => {
   const messages = [{ role: "user", content: "Set up the VPN for Ana" }];
   for (let step = 0; step < 40; step++) {

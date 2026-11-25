@@ -13,10 +13,15 @@ import { tokenize, termMatches } from "../search-terms.js";
 
 export const INDEX_DIR = join(CONFIG_DIR, "index");
 const INDEX_PATH = join(INDEX_DIR, "sessions.json");
-const INDEX_VERSION = 1;
+// 2: documents record unresolved task actions.
+const INDEX_VERSION = 2;
 const MAX_TERMS_PER_DOC = 4_000;
 const MAX_TOOL_TEXT = 1_500;
 const MAX_DOCS = 2_000;
+// Sessions (re)indexed per refresh, newest first, so a first search over a
+// large history does not read every session at once; the rest follow on
+// later searches.
+export const MAX_REINDEX_PER_REFRESH = 200;
 export { tokenize };
 
 const textOf = (content) => typeof content === "string" ? content
@@ -46,6 +51,14 @@ function readIndex() {
   return { version: INDEX_VERSION, docs: {} };
 }
 
+// Actions of the session's saved task that never reached a verified state
+// (and were not excluded): work that may still be unfinished.
+export function unresolvedActions(taskEvidence) {
+  if (!taskEvidence || !Array.isArray(taskEvidence.actions)) return 0;
+  const excluded = new Set(Array.isArray(taskEvidence.excludedActionIds) ? taskEvidence.excludedActionIds : []);
+  return taskEvidence.actions.filter((action) => action?.state !== "verified" && !excluded.has(action?.id)).length;
+}
+
 function indexDocument(id, stats) {
   const session = loadSession(id);
   const counts = new Map();
@@ -56,31 +69,36 @@ function indexDocument(id, stats) {
   for (const term of tokenize(session.title)) { counts.set(term, (counts.get(term) ?? 0) + 2); length += 2; }
   const tf = Object.fromEntries([...counts].sort((a, b) => b[1] - a[1]).slice(0, MAX_TERMS_PER_DOC));
   return { mtimeMs: stats.mtimeMs, size: stats.size, title: session.title, savedAt: session.savedAt,
-    conversationId: session.conversationId || id, scheduled: Boolean(session.scheduled), recovery: session.recovery === true, length, tf };
+    conversationId: session.conversationId || id, scheduled: Boolean(session.scheduled), recovery: session.recovery === true,
+    unresolved: unresolvedActions(session.taskEvidence), length, tf };
 }
 
 // Brings the index in line with the session folder: new and changed files
-// are (re)indexed, removed ones dropped. Returns { index, changed }.
-export function refreshSessionIndex() {
+// (by size and modification time) are (re)indexed, newest first and at most
+// maxReindex per call; removed ones are dropped. Returns { index, changed,
+// pending }, pending being the changed sessions left for a later refresh.
+export function refreshSessionIndex({ maxReindex = MAX_REINDEX_PER_REFRESH } = {}) {
   const index = readIndex();
   let names = [];
   try { names = readdirSync(SESSION_DIR).filter((name) => name.endsWith(".json")).sort().slice(-MAX_DOCS); } catch {}
   const present = new Set();
-  let changed = 0;
-  for (const name of names) {
+  let changed = 0, reindexed = 0, pending = 0;
+  for (const name of names.reverse()) {
     const id = name.slice(0, -5);
     present.add(id);
     let stats;
     try { stats = statSync(join(SESSION_DIR, name)); } catch { continue; }
     const doc = index.docs[id];
     if (doc && doc.mtimeMs === stats.mtimeMs && doc.size === stats.size) continue;
+    if (reindexed >= maxReindex) { pending++; continue; }
+    reindexed++;
     try { index.docs[id] = indexDocument(id, stats); }
     catch { index.docs[id] = { mtimeMs: stats.mtimeMs, size: stats.size, invalid: true, length: 0, tf: {} }; }
     changed++;
   }
   for (const id of Object.keys(index.docs)) if (!present.has(id)) { delete index.docs[id]; changed++; }
   if (changed) atomicWrite(INDEX_PATH, JSON.stringify(index));
-  return { index, changed };
+  return { index, changed, pending };
 }
 
 // BM25 over the indexed sessions.
@@ -130,17 +148,19 @@ function snippets(id, query, limit = 3) {
 export function searchSessions(query, limit = 5) {
   if (typeof query !== "string" || !query.trim() || query.length > 500) throw new Error("query must be 1-500 characters.");
   const count = Number.isInteger(limit) ? Math.min(Math.max(limit, 1), 10) : 5;
-  const { index } = refreshSessionIndex();
+  const { index, pending } = refreshSessionIndex();
   const seen = new Set();
   const results = [];
   for (const { id, doc, score } of rankSessions(index, query)) {
     if (seen.has(doc.conversationId)) continue;
     seen.add(doc.conversationId);
     results.push({ session_id: id, title: doc.title, date: doc.savedAt, score: Number(score.toFixed(3)),
-      ...(doc.scheduled ? { scheduled: true } : {}), snippets: snippets(id, query) });
+      ...(doc.scheduled ? { scheduled: true } : {}), ...(doc.unresolved ? { unresolved: doc.unresolved } : {}), snippets: snippets(id, query) });
     if (results.length >= count) break;
   }
-  return { query, results, indexed: Object.keys(index.docs).length };
+  return { query, results, indexed: Object.keys(index.docs).length,
+    ...(results.some((result) => result.unresolved) ? { note: "unresolved: task actions in that session never verified; the task may be unfinished (session_read to check)." } : {}),
+    ...(pending ? { pending, pending_note: `${pending} older sessions are not indexed yet; search again to include them.` } : {}) };
 }
 
 // session_read: an excerpt of one saved session's messages, redacted and
