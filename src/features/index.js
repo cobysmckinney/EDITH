@@ -50,7 +50,7 @@
 import shellSession from "./shell-session.js";
 import scriptCheck from "./script-check.js";
 import health from "./health.js";
-import eventLog from "./event-log.js";
+import windowsEvents from "./windows-events.js";
 import { changesFeature } from "./changes.js";
 import learning from "./learning.js";
 import scripts from "./scripts.js";
@@ -58,7 +58,7 @@ import elevation from "./elevation.js";
 import remoteHosts from "./remote-hosts.js";
 import bots from "./bots.js";
 
-const ALL_FEATURES = [shellSession, scriptCheck, health, eventLog, changesFeature, learning, scripts, elevation, remoteHosts, bots];
+const ALL_FEATURES = [shellSession, scriptCheck, health, windowsEvents, changesFeature, learning, scripts, elevation, remoteHosts, bots];
 
 // Whether a feature declaration supports a platform (see `platforms` above).
 export function supportsPlatform(feature, platform = process.platform) {
