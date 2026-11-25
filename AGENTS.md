@@ -55,3 +55,9 @@
   same engine. Add behavior as frame policy; never a second agent loop.
 - Built-in tools live in src/ (computer tool + Cua service in src/computer/);
   user extensions live in ~/.edith/skills and ~/.edith/tools
+- Self-contained capabilities (shell session, health, remote hosts, the CSV
+  batch ledger, ...) are feature modules in src/features/; the contract is in
+  src/features/index.js. A feature reaches dispatch, sessions and recovery only
+  through its generic hooks (dispatch, session, parameters, ...): no
+  feature-specific code in src/agent/tool-dispatch.js. Add a small general
+  hook to the contract when a feature needs a new one.
