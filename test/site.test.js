@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { generateReleaseKeyPair, signRelease } from "../src/update/signing.js";
 import { RELEASE_PUBLIC_KEYS } from "../src/update/release-key.js";
 import { DEFAULT_UPDATE_URL } from "../src/update/updater.js";
-import { arrivedInstead, download, install, parseManifest, safePath, RELEASE_PUBLIC_KEYS as INSTALLER_KEYS, DEFAULT_BASE } from "../site/public/install.mjs";
+import { arrivedInstead, download, install, parseManifest, safePath, tenths, RELEASE_PUBLIC_KEYS as INSTALLER_KEYS, DEFAULT_BASE } from "../site/public/install.mjs";
 import { createDemoBackend, readOnlyFallback, shiftDates, titleFor } from "../site/demo/backend.js";
 import { SCENARIOS, matchScenario } from "../site/demo/scenarios.js";
 import { createStore, receiveEvents, hydrate } from "../src/desktop/renderer/chat-store.js";
@@ -91,10 +91,22 @@ test("the installer unpacks the release's prebuilt dependencies for this platfor
     [`${process.platform}-${process.arch}`]: { file: "modules/deps.zip", size: zip.length, sha256: sha(zip) } } } });
   const site = await server(t, { ...files, "modules/deps.zip": zip });
   const target = join(folder(t), "EDITH");
-  const result = await install({ directory: target, base: site.base, ...quiet, npmCi: () => assert.fail("npm ci is not needed") });
+  const said = [];
+  const result = await install({ directory: target, base: site.base, ...quiet, progress: (line) => said.push(line), npmCi: () => assert.fail("npm ci is not needed") });
   assert.equal(result.dependencies, "prebuilt");
+  // The largest download says its size and how far it is, then that it unpacks.
+  const from = said.findIndex((line) => /^Downloading the dependencies, \d+ MB\.\.\.$/.test(line));
+  assert.ok(from > 0, said.join("|"));
+  assert.deepEqual(said.slice(from + 1), ["  100%", "Unpacking the dependencies..."]);
   assert.equal(readFileSync(join(target, "node_modules", "dep", "index.js"), "utf8"), "export default 1;");
   assert.ok(!existsSync(join(target, ".modules.zip")));
+});
+
+test("download progress is shown once for each tenth, and again when a download restarts", () => {
+  const shown = [];
+  const count = tenths(1000, (percent) => shown.push(percent));
+  for (const received of [50, 100, 150, 460, 990, 1000, 300, 1000]) count(received);
+  assert.deepEqual(shown, [10, 40, 90, 100, 30, 100]);
 });
 
 test("the installer refuses unsigned, tampered, unsafe and expired releases and leaves nothing behind", async (t) => {
