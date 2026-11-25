@@ -523,6 +523,18 @@ test("the renderer counts a subagent's steps in its own row and shows who asked 
   assert.doesNotMatch(view.details, /Requested by/);
 });
 
+test("a document saved by web_fetch is citable by its URL once it was extracted", () => {
+  const downloads = new Map();
+  const fetch = { name: "web_fetch", args: { url: "https://example.test/report.pdf" } };
+  const saved = join(workspace, "report.pdf");
+  assert.deepEqual(readSources(fetch, { saved_path: saved, bytes: 10 }, downloads), [], "saving is not reading");
+  const extracted = readSources({ name: "extract_document", args: { path: saved } }, { text: "Revenue 4%" }, downloads);
+  assert.ok(extracted.includes("https://example.test/report.pdf"));
+  assert.ok(extracted.includes(saved));
+  assert.ok(!readSources({ name: "extract_document", args: { path: join(workspace, "other.pdf") } }, { text: "x" }, downloads)
+    .includes("https://example.test/report.pdf"));
+});
+
 test("a subagent's last reply is steered to submit_report, so its findings survive the reply budget", async () => {
   for (let index = 1; index <= 3; index++) writeFileSync(join(workspace, `budget${index}.txt`), "notes");
   writeProfile("budgeted", "---\ndescription: Reads\ntools: read_file\nmax_rounds: 2\n---\nKeep reading.\n");

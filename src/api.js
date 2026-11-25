@@ -9,11 +9,9 @@ import {
 import { TOOL_DEFINITIONS, providerToolDefinitions } from "./tool-definitions.js";
 import { normalizeToolMode, normalizeConfigValue, saveConfig } from "./config.js";
 import { isUsageLimitError } from "./usage-limits.js";
+import { requestSignal } from "./request-signal.js";
 
-export function requestSignal(signal, timeoutMs) {
-  const timeout = AbortSignal.timeout(timeoutMs);
-  return signal ? AbortSignal.any([signal, timeout]) : timeout;
-}
+export { requestSignal };
 
 // A long reply that keeps streaming must not be cut off by a fixed timeout.
 // The idle timer restarts on every streamed chunk; the overall cap still

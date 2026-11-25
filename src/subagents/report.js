@@ -49,18 +49,32 @@ export const SUBMIT_REPORT_DEFINITION = {
   },
 };
 
+function pathForms(ref) {
+  try { return [ref, resolveAbsPath(ref)]; } catch { return [ref]; }
+}
+
 // The sources a successful call read, in the forms a model may cite them.
-// Searches and listings do not show that a source was read.
-export function readSources(tool, result) {
+// Searches and listings do not show that a source was read. A document that
+// web_fetch saved (saved_path) is read only once it is extracted; downloads
+// (a Map kept for the run) links that file back to its URLs, so extracting
+// it makes the URLs citable too.
+export function readSources(tool, result, downloads = null) {
   if (!result || typeof result !== "object" || result.error) return [];
   const args = tool.args ?? {};
   let ref = null;
   if (tool.name === "read_file" && typeof result.content === "string") ref = args.path ?? args.filename;
-  else if (tool.name === "web_fetch" && typeof result.content === "string") return [args.url, result.final_url].filter((value) => typeof value === "string");
+  else if (tool.name === "web_fetch") {
+    const urls = [args.url, result.final_url].filter((value) => typeof value === "string");
+    if (typeof result.content === "string") return urls;
+    if (downloads && typeof result.saved_path === "string") for (const form of pathForms(result.saved_path)) downloads.set(form, urls);
+    return [];
+  }
   else if (tool.name === "extract_document") ref = args.path;
   else if (tool.name === "read_document_excerpt") ref = result.path;
   if (typeof ref !== "string" || !ref) return [];
-  try { return [ref, resolveAbsPath(ref)]; } catch { return [ref]; }
+  const forms = pathForms(ref);
+  const urls = forms.flatMap((form) => downloads?.get(form) ?? []);
+  return [...new Set([...forms, ...urls])];
 }
 
 function cited(ref, observed) {
