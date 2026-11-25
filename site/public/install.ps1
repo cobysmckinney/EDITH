@@ -26,11 +26,59 @@ function Install-Edith {
   $channel = if ($env:EDITH_CHANNEL) { $env:EDITH_CHANNEL } else { 'stable' }
   $directory = if ($env:EDITH_INSTALL_DIR) { $env:EDITH_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'Programs\EDITH' }
 
-  function Write-Step([string]$Text) { Write-Host "==> $Text" -ForegroundColor Cyan }
-  function Stop-Install([string]$Text) { throw "EDITH install: $Text" }
+  # What the installer prints: a heading, one line per finished step, closing
+  # lines. install.mjs and scripts\install-edith.ps1 print their steps in the
+  # same shape. Marks are built from code points so this file stays ASCII:
+  # irm and curl.exe do not agree on how to read anything else.
+  function Get-Marks {
+    $redirected = $null
+    try { $redirected = [Console]::IsOutputRedirected } catch { }
+    if ($Host.Name -ne 'ConsoleHost' -or $redirected) { return @{ Ok = '+'; Fail = 'x'; Rule = '-' } }
+    # Windows Terminal and editor terminals draw any symbol; the classic
+    # console window has only the ones in its font.
+    if ($env:WT_SESSION -or $env:TERM_PROGRAM -or $env:ConEmuTask) { return @{ Ok = [string][char]0x2713; Fail = [string][char]0x2717; Rule = [string][char]0x2500 } }
+    return @{ Ok = [string][char]0x221A; Fail = 'x'; Rule = [string][char]0x2500 }
+  }
+  $marks = Get-Marks
+
+  function Write-StepLine([string]$Mark, [string]$Color, [string]$Text, [string]$Detail) {
+    Write-Host "  $Mark " -ForegroundColor $Color -NoNewline
+    Write-Host $Text -NoNewline
+    if ($Detail) { Write-Host "  $Detail" -ForegroundColor DarkGray -NoNewline }
+    Write-Host ''
+  }
+
+  function Write-Heading([string]$Text, [string]$Detail) {
+    Write-Host ''
+    Write-Host '  E D I T H' -ForegroundColor White
+    Write-Host "  $($marks.Rule * 9)" -ForegroundColor DarkGray
+    Write-Host "  $Text"
+    Write-Host "  $Detail" -ForegroundColor DarkGray
+    Write-Host ''
+  }
+
+  function Write-Closing([string]$Color, [string]$Headline, [string[]]$Lines = @()) {
+    Write-Host ''
+    Write-Host "  $Headline" -ForegroundColor $Color
+    foreach ($line in $Lines) { Write-Host "  $line" }
+    Write-Host ''
+  }
+
+  # Thrown to end the install once the reason is printed; the last lines of
+  # this file catch it, so PowerShell adds no error of its own.
+  $stopped = 'EDITH install stopped'
+  # Says why (install.mjs has already, when $Text is empty) and that nothing
+  # was installed, then ends the install.
+  function Stop-Install([string]$Text, [string[]]$Reason = @()) {
+    if ($Text) { Write-StepLine $marks.Fail 'Red' $Text }
+    foreach ($line in $Reason) { Write-Host "    $line" }
+    Write-Closing 'Red' 'Nothing was installed.'
+    throw $stopped
+  }
 
   if ($channel -notin @('stable', 'beta')) { Stop-Install "EDITH_CHANNEL must be stable or beta, not '$channel'." }
   if (-not [Environment]::Is64BitOperatingSystem) { Stop-Install 'EDITH needs 64-bit Windows.' }
+  Write-Heading "Installing the $channel release" $directory
   # Windows PowerShell 5.1 may default to older TLS versions.
   try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
 
@@ -56,11 +104,10 @@ function Install-Edith {
     return $null
   }
 
-  Write-Step 'Looking for Node.js 22.13 or newer'
   $node = Find-Node
   # Node.js is never installed for you: install it yourself, then run this again.
-  if (-not $node) { Stop-Install 'Node.js 22.13 or newer is needed. Install the LTS release from https://nodejs.org, open a new PowerShell window and run this again.' }
-  Write-Host "    Node.js $(Get-NodeVersion $node) at $node"
+  if (-not $node) { Stop-Install 'Node.js 22.13 or newer is needed.' @('Install the LTS release from https://nodejs.org, open a new PowerShell window and run this again.') }
+  Write-StepLine $marks.Ok 'Green' "Node.js $(Get-NodeVersion $node)" $node
 
   # install.mjs starts with this line; a web filter's block page does not.
   $installerMark = '// EDITH installer'
@@ -114,15 +161,11 @@ function Install-Edith {
       $reason = & $client[1] $Url $Path
       if (-not $reason -and (Test-Installer $Path)) { return }
       if (-not $reason) { $reason = "a web page$(Get-PageTitle $Path) arrived instead of the installer" }
-      $failures += "    $($client[0]): $reason"
+      $failures += "$($client[0]): $reason"
     }
-    Write-Host "Could not download $Url" -ForegroundColor Yellow
-    $failures | ForEach-Object { Write-Host $_ -ForegroundColor Yellow }
-    Write-Host "This network may be filtering the web: ask IT to allow $(([uri]$Url).Host), or try another network." -ForegroundColor Yellow
-    Stop-Install 'the installer could not be downloaded. Nothing was installed.'
+    Stop-Install "Could not download $Url" ($failures + "This network may be filtering the web: ask IT to allow $(([uri]$Url).Host), or try another network.")
   }
 
-  Write-Step "Installing EDITH ($channel) into $directory"
   $installer = Join-Path ([IO.Path]::GetTempPath()) "edith-install-$PID.mjs"
   try {
     Save-Installer "$site/install.mjs" $installer
@@ -131,23 +174,36 @@ function Install-Edith {
   } finally {
     Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue
   }
-  if ($code -ne 0 -and $code -ne 3) { Stop-Install 'the download or its verification failed (see above). Nothing was installed.' }
+  # The download or its verification failed, and install.mjs has said why.
+  if ($code -ne 0 -and $code -ne 3) { Stop-Install '' }
 
-  Write-Step 'Setting up the desktop app and shortcuts'
+  # The installed copy's setup: desktop runtime and shortcuts. It prints its
+  # steps under the ones above (EDITH_SETUP_NESTED: no heading of its own).
   $setup = Join-Path $directory 'scripts\install-edith.ps1'
-  if (-not (Test-Path -LiteralPath $setup)) { Stop-Install "$setup is missing." }
-  # A child PowerShell: the execution policy may not allow running a .ps1 directly.
-  & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $setup -Node $node
-  $setupCode = $LASTEXITCODE
-  Write-Host ''
+  $setupCode = 1
+  if (Test-Path -LiteralPath $setup) {
+    $env:EDITH_SETUP_NESTED = '1'
+    # A child PowerShell: the execution policy may not allow running a .ps1 directly.
+    try { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $setup -Node $node; $setupCode = $LASTEXITCODE }
+    finally { Remove-Item -LiteralPath Env:\EDITH_SETUP_NESTED -ErrorAction SilentlyContinue }
+  } else { Write-StepLine $marks.Fail 'Red' "$setup is missing." }
+
   if ($setupCode -eq 0) {
-    Write-Host 'EDITH is installed. Open it from the Start Menu or the Desktop shortcut.' -ForegroundColor Green
+    Write-Closing 'Green' 'EDITH is installed.' @('Open it from the Start Menu or the Desktop shortcut.')
   } elseif ($setupCode -eq 2) {
-    Write-Host 'EDITH is installed, but Windows would not start its desktop runtime (the reason is above).' -ForegroundColor Yellow
-    Write-Host "The terminal interface works now: & '$node' '$directory\src\main.js'" -ForegroundColor Yellow
+    Write-Closing 'Yellow' 'EDITH is installed, but Windows would not start its desktop runtime (the reason is above).' @(
+      "The terminal interface works now: & '$node' '$directory\src\main.js'")
   } else {
-    Stop-Install "shortcut setup failed. Run it again with: powershell -ExecutionPolicy Bypass -File '$setup'"
+    Write-Closing 'Yellow' 'EDITH is installed, but its setup did not finish (the reason is above).' @(
+      "Run it again with: powershell -ExecutionPolicy Bypass -File '$setup'")
+    throw $stopped
   }
 }
 
-Install-Edith
+# A stopped install has printed its reason. Piped into iex, exit would close
+# the window this runs in, so only a run from a file reports failure that way.
+try { Install-Edith }
+catch {
+  if ("$($_.Exception.Message)" -ne 'EDITH install stopped') { Write-Host "  EDITH install: $($_.Exception.Message)" -ForegroundColor Red }
+  if ($PSCommandPath) { exit 1 }
+}

@@ -117,6 +117,19 @@ and creates the shortcuts. Options are environment variables:
 `EDITH_BIN_DIR`. `test/site.test.js` covers signatures, tampering, unsafe
 paths, expiry, channels and the dependencies archive.
 
+All of them print as one installer: a heading, one line per finished step
+(`✓ Node.js 22.14.0  C:\Program Files\nodejs\node.exe`), then closing lines.
+On a terminal the running step is a single line that redraws, with a spinner
+and, for downloads, a progress bar (`createReporter` in `install.mjs`; the
+same shape in `scripts/install-edith.ps1`, which `install.ps1` runs with
+`EDITH_SETUP_NESTED=1` so it adds steps without a heading of its own).
+Output that is not a terminal gets the finished steps only, in ASCII, and
+`NO_COLOR` leaves the colours out of `install.mjs` and the shell scripts.
+Symbols follow the terminal: Windows Terminal and UTF-8 locales get `✓`, the
+classic Windows console gets the few its font has. The `.ps1` and `.sh` files
+themselves stay ASCII (a test checks), because `irm`, `curl.exe` and Windows
+PowerShell each assume a different encoding for anything else.
+
 ## The live demo
 
 `site/demo/` builds into `site/public/demo/`. It is the desktop renderer

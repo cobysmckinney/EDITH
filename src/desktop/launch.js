@@ -77,13 +77,15 @@ export function readRuntimeManifest(path) {
 const sizeInMegabytes = bytes => (bytes / 1_000_000).toFixed(0);
 
 // Progress for a terminal: one updating line on a TTY, a few lines otherwise.
-export function createProgressReporter(stream = process.stderr) {
+// everyPercent writes a line per percent even when not a TTY, for a program
+// that follows the output (scripts/install-edith.ps1 draws its own line).
+export function createProgressReporter(stream = process.stderr, { everyPercent = false } = {}) {
   let shown = -1;
   return {
     status: message => stream.write(`EDITH: ${message}\n`),
     progress: ({ received, total }) => {
       const percent = Math.min(100, Math.floor((received / total) * 100));
-      const step = stream.isTTY ? percent : percent - (percent % 25);
+      const step = stream.isTTY || everyPercent ? percent : percent - (percent % 25);
       if (step === shown) return;
       shown = step;
       const line = `EDITH: downloading the desktop runtime ${step}% (${sizeInMegabytes(received)} of ${sizeInMegabytes(total)} MB)`;
@@ -430,6 +432,7 @@ export function describeLaunchFailure(executable, error, { platform = process.pl
 // Returns { executable, version } or throws a described launch failure.
 export async function checkDesktopRuntime(options = {}, { run = spawnSync, describe = describeLaunchFailure } = {}) {
   const executable = await resolveElectronExecutable(options);
+  options.report?.status('starting the desktop runtime...');
   const result = run(executable, ['--version'], { encoding: 'utf8', windowsHide: true, timeout: 60_000 });
   if (result.error) throw describe(executable, result.error);
   if (result.status !== 0) throw new Error(`The desktop runtime started but exited with code ${result.status}.\nRuntime: ${executable}`);
@@ -496,9 +499,10 @@ export async function launchDesktop(entrypoint = fileURLToPath(new URL('./main.j
   }
 }
 
-// node src/desktop/launch.js --check [--runtime-dir <folder>]
+// node src/desktop/launch.js --check [--runtime-dir <folder>] [--every-percent]
 //   Unpacks and test-starts the runtime (scripts/install-edith.ps1 uses it).
 //   --runtime-dir unpacks into that folder, for example under Program Files.
+//   --every-percent reports each percent of the download on its own line.
 // node src/desktop/launch.js [entrypoint]
 //   Starts the desktop app (the smoke test passes its own entrypoint).
 async function runCli(args) {
@@ -506,7 +510,7 @@ async function runCli(args) {
   const directoryIndex = args.indexOf('--runtime-dir');
   const runtimeDirectory = directoryIndex > 0 ? args[directoryIndex + 1] : null;
   if (directoryIndex > 0 && !runtimeDirectory) throw new Error('--runtime-dir needs a folder.');
-  const report = createProgressReporter();
+  const report = createProgressReporter(process.stderr, { everyPercent: args.includes('--every-percent') });
   const { executable, version } = await checkDesktopRuntime(runtimeDirectory ? { cacheDirectory: resolve(runtimeDirectory), report } : { report });
   console.log(`Desktop runtime ${version || ''} starts: ${executable}`);
 }

@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { generateReleaseKeyPair, signRelease } from "../src/update/signing.js";
 import { RELEASE_PUBLIC_KEYS } from "../src/update/release-key.js";
 import { DEFAULT_UPDATE_URL } from "../src/update/updater.js";
-import { arrivedInstead, download, install, parseManifest, safePath, RELEASE_PUBLIC_KEYS as INSTALLER_KEYS, DEFAULT_BASE } from "../site/public/install.mjs";
+import { arrivedInstead, createReporter, download, glyphsFor, install, parseManifest, safePath, silentReporter, RELEASE_PUBLIC_KEYS as INSTALLER_KEYS, DEFAULT_BASE } from "../site/public/install.mjs";
 import { createDemoBackend, readOnlyFallback, shiftDates, titleFor } from "../site/demo/backend.js";
 import { SCENARIOS, matchScenario } from "../site/demo/scenarios.js";
 import { createStore, receiveEvents, hydrate } from "../src/desktop/renderer/chat-store.js";
@@ -47,7 +47,7 @@ function folder(t) {
 }
 
 const FILES = { "src/main.js": "// EDITH", "package.json": "{\"name\":\"EDITH\"}", "docs/a.txt": "same", "docs/b.txt": "same", "docs/empty.txt": "" };
-const quiet = { progress: () => {}, publicKeys: [keys.publicKey], npmCi: (directory) => mkdirSync(join(directory, "node_modules")) };
+const quiet = { report: silentReporter, publicKeys: [keys.publicKey], npmCi: (directory) => mkdirSync(join(directory, "node_modules")) };
 
 test("the installer trusts the same release keys and server as the app", () => {
   assert.deepEqual([...INSTALLER_KEYS], [...RELEASE_PUBLIC_KEYS]);
@@ -70,6 +70,68 @@ test("the installer installs a signed release, checks every file and leaves an u
   assert.deepEqual(readdirSync(join(target, "..")), ["EDITH"], "no staging folder is left");
   // Running it again changes nothing.
   assert.equal((await install({ directory: target, base: site.base, ...quiet })).status, "already-installed");
+});
+
+// --- What the installer prints ----------------------------------------------
+
+// A stream that records what is written to it; `columns` makes it a terminal.
+function recorder(columns) {
+  const stream = { isTTY: Boolean(columns), columns, text: "", write(chunk) { stream.text += chunk; } };
+  return stream;
+}
+
+test("the installer reports each finished step on one line, and nothing else when output is not a terminal", async (t) => {
+  const site = await server(t, release(FILES));
+  const stream = recorder();
+  const result = await install({ directory: join(folder(t), "EDITH"), base: site.base, ...quiet, report: createReporter(stream, {}) });
+  assert.equal(result.status, "installed");
+  assert.deepEqual(stream.text.split("\n"), [
+    "  + EDITH 9.9.9 (abcdef1)  signature verified",
+    "  + 5 files, 0.0 MB  every file matches its signed SHA-256",
+    "  + Dependencies  installed with npm ci",
+    "",
+  ]);
+});
+
+test("on a terminal the running step redraws on one line that fits, then gives way to the finished step", () => {
+  const stream = recorder(40);
+  const report = createReporter(stream, { WT_SESSION: "1", LANG: "en_US.UTF-8" });
+  report.start("Downloading", "412 files");
+  report.update("7.1 of 12.3 MB from a server with a very long name", 0.5);
+  report.start("Dependencies", "unpacking");
+  report.done("Dependencies", "prebuilt");
+  const frames = stream.text.split("\r\x1b[2K").filter(Boolean);
+  const plain = (text) => text.replace(/\x1b\[\d+m/g, "");
+  assert.equal(plain(frames[0]), "  ⠋ Downloading  412 files");
+  assert.equal(plain(frames.at(-1)), "  ✓ Dependencies  prebuilt\n", "the finished step replaces the running line");
+  for (const frame of frames) assert.ok(plain(frame).trimEnd().length < 40, "a wrapped line could not be redrawn in place");
+  assert.match(stream.text, /\x1b\[92m✓\x1b\[0m/, "the mark is coloured");
+  // A progress bar once a fraction is known: half of its 20 cells filled.
+  const waiting = recorder(80);
+  const second = createReporter(waiting, { WT_SESSION: "1", LANG: "en_US.UTF-8", NO_COLOR: "1" });
+  second.start("Downloading", "412 files");
+  second.update("7.1 of 12.3 MB", 0.5);
+  second.start("Downloading", "412 files");
+  second.update("7.1 of 12.3 MB", 0.5);
+  second.fail("EDITH install failed: no\nnpm said why");
+  assert.doesNotMatch(waiting.text, /\x1b\[\d+m/, "NO_COLOR leaves the colours out");
+  assert.ok(waiting.text.endsWith("  ✗ EDITH install failed: no\n    npm said why\n"));
+});
+
+test("symbols follow what the terminal can draw", () => {
+  assert.equal(glyphsFor(false, { WT_SESSION: "1" }, "win32").ok, "+");
+  assert.equal(glyphsFor(true, { WT_SESSION: "1" }, "win32").ok, "✓");
+  assert.equal(glyphsFor(true, {}, "win32").ok, "√", "the classic Windows console font has no check mark");
+  assert.equal(glyphsFor(true, { LANG: "en_US.UTF-8" }, "linux").ok, "✓");
+  assert.equal(glyphsFor(true, { LANG: "C" }, "linux").ok, "+");
+});
+
+test("the installer scripts are plain ASCII, however they are downloaded and read", () => {
+  // irm, curl.exe and Windows PowerShell (a .ps1 without a byte-order mark)
+  // each assume a different encoding for anything else.
+  for (const file of ["../site/public/install.ps1", "../site/public/install.sh", "../site/public/install.mjs", "../scripts/install-edith.ps1", "../scripts/install-edith.sh"]) {
+    assert.doesNotMatch(readFileSync(new URL(file, import.meta.url), "utf8"), /[^\x09\x0A\x0D\x20-\x7E]/, file);
+  }
 });
 
 // A node_modules archive made with this platform's own tool, as
