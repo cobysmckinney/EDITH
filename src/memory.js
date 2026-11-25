@@ -6,7 +6,7 @@ import { readdirSync, readFileSync, statSync, mkdirSync, rmSync, chmodSync, rena
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { MEMORY_DIR } from "./constants.js";
-import { tokenize, termMatches } from "./search-terms.js";
+import { tokenize, rankDocuments } from "./search-terms.js";
 
 export const MEMORY_TYPES = ["user", "preference", "project", "reference", "fact"];
 const NAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -206,33 +206,11 @@ function memoryTerms(memory) {
   return terms;
 }
 
-// Ranked word matches: each query term found in the head counts 3, in the
-// body up to 3 (one per occurrence), weighted by how rare the term is among
-// the memories searched. Returns [{ memory, score, matched }] best first;
-// matched is the number of distinct query terms found.
+// Ranked word matches (rankDocuments: head = name and description), newest
+// first on ties. Returns [{ memory, score, matched }] best first.
 export function rankMemories(query, memories) {
-  const terms = [...new Set(tokenize(query))];
-  if (!terms.length) return [];
-  const indexed = memories.map((memory) => ({ memory, ...memoryTerms(memory) }));
-  const hits = (term, { head, body }) => {
-    let inHead = false;
-    for (const word of head) if (termMatches(term, word)) { inHead = true; break; }
-    let inBody = 0;
-    for (const word of body) if (termMatches(term, word) && ++inBody >= 3) break;
-    return { inHead, inBody };
-  };
-  const scored = indexed.map((entry) => ({ entry, found: terms.map((term) => hits(term, entry)) }));
-  const frequency = terms.map((_, index) => scored.filter(({ found }) => found[index].inHead || found[index].inBody).length);
-  const idf = frequency.map((count) => Math.log(1 + (indexed.length + 1) / (count + 0.5)));
-  return scored.map(({ entry, found }) => {
-    let score = 0, matched = 0;
-    found.forEach(({ inHead, inBody }, index) => {
-      if (!inHead && !inBody) return;
-      matched++;
-      score += idf[index] * ((inHead ? 3 : 0) + inBody);
-    });
-    return { memory: entry.memory, score, matched };
-  }).filter((entry) => entry.score > 0)
+  return rankDocuments(query, memories.map((memory) => ({ item: memory, ...memoryTerms(memory) })))
+    .map(({ item, score, matched }) => ({ memory: item, score, matched }))
     .sort((a, b) => b.score - a.score || b.memory.updated.localeCompare(a.memory.updated));
 }
 

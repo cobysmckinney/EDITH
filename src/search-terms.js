@@ -21,3 +21,32 @@ export const PREFIX_MIN = 4;
 export function termMatches(term, word) {
   return word === term || (term.length >= PREFIX_MIN && word.startsWith(term));
 }
+
+// Ranks documents { item, head: Set|array of terms, body: array of terms }
+// against a query: each query term found in the head counts 3, in the body up
+// to 3 (one per occurrence), weighted by how rare the term is among the
+// documents. Returns [{ item, score, matched }] (matched: distinct query terms
+// found), best first and in input order on ties.
+export function rankDocuments(query, documents) {
+  const terms = [...new Set(tokenize(query))];
+  if (!terms.length) return [];
+  const hits = (term, { head, body }) => {
+    let inHead = false;
+    for (const word of head) if (termMatches(term, word)) { inHead = true; break; }
+    let inBody = 0;
+    for (const word of body) if (termMatches(term, word) && ++inBody >= 3) break;
+    return { inHead, inBody };
+  };
+  const scored = documents.map((document) => ({ document, found: terms.map((term) => hits(term, document)) }));
+  const frequency = terms.map((_, index) => scored.filter(({ found }) => found[index].inHead || found[index].inBody).length);
+  const idf = frequency.map((count) => Math.log(1 + (documents.length + 1) / (count + 0.5)));
+  return scored.map(({ document, found }) => {
+    let score = 0, matched = 0;
+    found.forEach(({ inHead, inBody }, index) => {
+      if (!inHead && !inBody) return;
+      matched++;
+      score += idf[index] * ((inHead ? 3 : 0) + inBody);
+    });
+    return { item: document.item, score, matched };
+  }).filter((entry) => entry.score > 0).sort((a, b) => b.score - a.score);
+}

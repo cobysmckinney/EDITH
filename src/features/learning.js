@@ -4,7 +4,7 @@
 import { createLearner } from "../learning/learner.js";
 import { searchSessions, readSessionExcerpt } from "../learning/session-index.js";
 import { listMemories, rankMemories, scopeLabel } from "../memory.js";
-import { tokenize } from "../search-terms.js";
+import { tokenize, rankDocuments } from "../search-terms.js";
 
 // Auto-recall: the few memories most relevant to the current message, with
 // their text, in the per-turn notes (never the cached request prefix).
@@ -33,10 +33,43 @@ export function recalledMemoriesNote(userText) {
   return lines.length ? `Saved memories that may bear on this message (current instructions win):\n${lines.join("\n")}` : "";
 }
 
+// Skill hints: personal skills are sent in full only when the message names
+// them, so point out the ones whose description or "When to use" section
+// matches the message, with a learned skill's track record.
+const HINT_COUNT = 3;
+
+function whenToUse(content) {
+  const section = /^## When to use\s*\n([\s\S]*?)(?=\n## |$)/m.exec(String(content ?? ""));
+  return (section ? section[1] : String(content ?? "").slice(0, 600)).slice(0, 1_500);
+}
+
+function reliability(learned) {
+  if (!learned) return "";
+  const uses = Number(learned.uses) || 0;
+  if (!uses) return " (learned, not used yet)";
+  return ` (learned; ${uses} use${uses === 1 ? "" : "s"}: ${Number(learned.successes) || 0} succeeded, ${Number(learned.failures) || 0} failed)`;
+}
+
+export function skillHintsNote(userText, skills = []) {
+  const terms = new Set(tokenize(userText));
+  if (!terms.size) return "";
+  const text = String(userText).toLowerCase();
+  const candidates = skills.filter((skill) => !skill.builtIn && skill.name && !text.includes(skill.name.toLowerCase()));
+  const documents = candidates.map((skill) => ({ item: skill,
+    head: new Set(tokenize(`${skill.name.replace(/[-_]/g, " ")} ${skill.description ?? ""}`)), body: tokenize(whenToUse(skill.content)) }));
+  const needed = Math.min(2, terms.size);
+  const likely = rankDocuments(userText, documents).filter((entry) => entry.matched >= needed).slice(0, HINT_COUNT);
+  if (!likely.length) return "";
+  return "Likely relevant personal skills (load one with use_skill if it fits the task): " +
+    likely.map(({ item }) => `${item.name}${reliability(item.learned)}`).join(", ");
+}
+
 function turnNotes(state, turn = {}) {
   const notes = { ...(state?.turnNotes?.() ?? {}) };
   const recalled = recalledMemoriesNote(turn.userText);
   if (recalled) notes["Recalled memories"] = recalled;
+  const hints = skillHintsNote(turn.userText, turn.skills);
+  if (hints) notes["Skill hints"] = hints;
   return notes;
 }
 

@@ -27,7 +27,7 @@ const { runCurator, parseCuratorReply } = await import("../src/learning/curator.
 const { searchSessions, refreshSessionIndex, tokenize, readSessionExcerpt } = await import("../src/learning/session-index.js");
 const { learningIdle, createLearner } = await import("../src/learning/learner.js");
 const { lastCurated } = await import("../src/learning/state.js");
-const { recalledMemoriesNote } = await import("../src/features/learning.js");
+const { recalledMemoriesNote, skillHintsNote } = await import("../src/features/learning.js");
 const { lineDiff } = await import("../src/learning/skill-file.js");
 const { readUserSkills, readBuiltInSkills } = await import("../src/extensions.js");
 const { saveSession } = await import("../src/sessions.js");
@@ -598,6 +598,28 @@ test("relevant memories are recalled into the turn notes, bounded, and kept out 
   const text = (message) => typeof message.content === "string" ? message.content : message.content.map((part) => part.text ?? "").join("");
   assert.match(text(request.at(-1)), /RECALLED MEMORIES[\s\S]*room 214/);
   assert.doesNotMatch(text(request[0]).split("EDITH TURN CONTEXT")[0], /room 214/);
+  await agent.quit();
+});
+
+test("personal skills matching the message are hinted in the turn notes with their track record", async () => {
+  applyProposal({ action: "create_skill", skill: skill({ when_to_use: "When print jobs are stuck in the queue or the spooler crashes." }) }, { mode: "auto", skills: [] });
+  recordSkillUse("restart-print-spooler", true);
+  recordSkillUse("restart-print-spooler", false);
+  writeFileSync(join(SKILLS_DIR, "vpn-reset.md"), "# VPN reset\n\nReset the VPN client when it will not connect.\n");
+  const skills = [...readBuiltInSkills(), ...readUserSkills()];
+  const hint = skillHintsNote("print jobs are stuck again on prn01", skills);
+  assert.equal(hint, "Likely relevant personal skills (load one with use_skill if it fits the task): restart-print-spooler (learned; 2 uses: 1 succeeded, 1 failed)");
+  assert.equal(skillHintsNote("the vpn will not connect", skills), "Likely relevant personal skills (load one with use_skill if it fits the task): vpn-reset");
+  assert.equal(skillHintsNote("plan my week", skills), "");
+  // Named skills are already sent in full: no hint for them.
+  assert.equal(skillHintsNote("use restart-print-spooler: jobs are stuck", skills), "");
+
+  const contexts = [];
+  const agent = createAgent(mockUi(), { executeLlmCall: async (messages) => { contexts.push(messages); return final("ok"); }, loadCustomTools: async () => [] });
+  await agent.start();
+  await agent.submit("print jobs are stuck again on prn01");
+  const last = contexts[0].at(-1);
+  assert.match(typeof last.content === "string" ? last.content : last.content.map((part) => part.text ?? "").join(""), /SKILL HINTS\nLikely relevant personal skills[^\n]*restart-print-spooler/);
   await agent.quit();
 });
 
