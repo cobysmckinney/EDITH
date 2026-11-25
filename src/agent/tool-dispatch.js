@@ -135,12 +135,17 @@ const updateRejection = () => ({ error: 'Not executed: task update received befo
 // own effects. The delegation itself is never an action in the task record.
 // A bot's notebook is EDITH's own validated record of the bot's lessons, not
 // a task effect: writing it must not leave a bot run Partial.
+// Non-consecutive loop detection (detectRepetition).
+const CYCLE_WINDOW = 12;
+const CYCLE_REPEATS = 5;
 const recordsEvidence = (tool) => tool.name !== "save_skill" && tool.name !== DELEGATE_TOOL_NAME && tool.name !== "bot_notebook";
 
 export function installToolDispatch(ctx) {
   const { telemetry, toolStarts, actionIds, batchLinks, batchLinkErrors, confirmSerially, checkCurrent, isCurrent } = ctx;
   const isHeadless = () => ctx.dependencies?.headless === true || ctx.ui.headless === true;
   const readOnly = (turn, tool) => isReadOnlyTool(tool.name, turn.toolset.definitions, tool.args);
+  // Approval-file warnings are shown once, not on every call.
+  const shownApprovalWarnings = new Set();
 
   // A frame is current while its request is, and until its own signal (the
   // request's, or a subagent's linked to it) aborts.
@@ -160,7 +165,11 @@ export function installToolDispatch(ctx) {
     const refused = turn.admit?.(tool);
     if (refused) return refused;
     const approvalRules = loadApprovalRules();
-    for (const warning of approvalRules.warnings) sink.activity(warning);
+    for (const warning of approvalRules.warnings) {
+      if (shownApprovalWarnings.has(warning)) continue;
+      shownApprovalWarnings.add(warning);
+      sink.activity(warning);
+    }
     const definition = toolset.definitions.find((candidate) => candidate.function?.name === tool.name);
     // PowerShell commands are parsed first: a syntax error never runs, and
     // the parsed commands add precise findings to the text classifier's.
@@ -324,10 +333,10 @@ export function installToolDispatch(ctx) {
         actionIds.set(tool, unknown ? `blocked:${unknown.id}` : action.id);
         if (action) turn.ownActions?.add(action.id);
         const link = batchLinks.get(tool);
-        if (link && action) {
-          if (action.target !== link.target) throw new Error('Batch action target drift before dispatch.');
-          ctx.taskBatch = reconcileBatchEffect(ctx.taskBatch, link.rowId, action);
-        }
+        // A target that drifted from its batch row is refused like an
+        // invalid row: nothing in this batch has been dispatched yet.
+        if (link && action && action.target !== link.target) batchLinkErrors.set(tool, true);
+        else if (link && action) ctx.taskBatch = reconcileBatchEffect(ctx.taskBatch, link.rowId, action);
       }
       toolStarts.set(tool, Date.now());
       telemetry.toolStarted(tool);
@@ -393,9 +402,9 @@ export function installToolDispatch(ctx) {
   }
 
   // Stops the turn after three consecutive identical failing calls, or three
-  // consecutive identical read-only calls that return the same result. Any
-  // different call in between (including a mutation) starts the count over;
-  // repeating a mutating call is never treated as "no progress".
+  // consecutive identical read-only calls that return the same result, or a
+  // longer cycle (cycleRepeats). Repeating a successful mutating call is never
+  // treated as "no progress".
   function detectRepetition(turn, tool, result, failed) {
     const key = toolOperationKey(tool);
     const observed = toolResultFingerprint(result);
@@ -406,6 +415,22 @@ export function installToolDispatch(ctx) {
     turn.repeat = { key, observed, failures, sameResults };
     if (failures >= 3) turn.failureStop = `Stopped after 3 identical failing ${tool.name} operations. Inspect the error and change the arguments or resolve the underlying problem before continuing.`;
     if (sameResults >= 3) turn.failureStop = `Stopped after 3 identical ${tool.name} operations returned the same result. Inspect progress before trying again.`;
+    if (!turn.failureStop && cycleRepeats(turn, tool, `${key}\u0000${observed}`, failed) >= CYCLE_REPEATS) {
+      turn.failureStop = `Stopped after the same ${tool.name} operation returned the same result ${CYCLE_REPEATS} times among the last ${CYCLE_WINDOW} calls ` +
+        "with nothing changed in between. The request is going in circles; inspect progress before trying again.";
+    }
+  }
+
+  // Non-consecutive loops (A, B, A, B, ...): occurrences of one exact call
+  // and result among recent calls. A successful mutation clears the window,
+  // since it can change what a later read returns.
+  function cycleRepeats(turn, tool, entry, failed) {
+    if (!failed && !readOnly(turn, tool)) {
+      turn.recentCalls = [];
+      return 0;
+    }
+    turn.recentCalls = [...(turn.recentCalls ?? []), entry].slice(-CYCLE_WINDOW);
+    return turn.recentCalls.filter((recent) => recent === entry).length;
   }
 
   // A read-only call that returns the same result a second time usually

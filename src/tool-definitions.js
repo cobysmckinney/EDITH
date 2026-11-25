@@ -65,9 +65,7 @@ export const SHELL_TOOL_DEFINITION = {
   function: {
     name: SHELL_TOOL_NAME,
     description:
-      "Run a shell command directly on the user's computer through EDITH, the " +
-      "specialized local file/code execution environment attached to this conversation. This is " +
-      "the only way to execute programs, run builds and tests, inspect processes, query the " +
+      "Run a shell command directly on the user's computer. This is the only way to execute programs, run builds and tests, inspect processes, query the " +
       "system, or otherwise interact with the machine beyond reading and editing files. " +
       "Use it whenever the task requires running a command instead of guessing its output. " +
       `The command runs in ${SHELL_DESCRIPTION} with the ` +
@@ -193,7 +191,7 @@ export const TOOL_DEFINITIONS = [
     type: "function",
     function: {
       name: "read_file",
-      description: "Read a text file (UTF-8, UTF-16 with BOM, or legacy ANSI, reported as encoding) with original line terminators, EOL style, and complete-file SHA-256 revision through EDITH, the specialized local file/code execution environment attached to this conversation. Use it whenever a local source file must be inspected instead of asking the user to paste the file. Long files are paged: continue with start_line from next_start_line.",
+      description: "Read a local text file (UTF-8, UTF-16 with BOM, or legacy ANSI, reported as encoding) with its original line endings and a SHA-256 revision of the complete file. Use it instead of asking the user to paste a file. Long files are paged: continue with start_line from next_start_line.",
       parameters: {
         type: "object",
         properties: {
@@ -229,7 +227,7 @@ export const TOOL_DEFINITIONS = [
     type: "function",
     function: {
       name: "list_files",
-      description: "List files and subdirectories through EDITH, the specialized local file/code execution environment attached to this conversation. Use it to discover workspace files before reading or editing them.",
+      description: "List the files and subdirectories of a local directory. Use it to find files before reading or editing them.",
       parameters: {
         type: "object",
         properties: {
@@ -247,7 +245,7 @@ export const TOOL_DEFINITIONS = [
     type: "function",
     function: {
       name: "edit_file",
-      description: "Modify a local UTF-8 file through EDITH, the specialized local file/code execution environment attached to this conversation. Use it for user-requested code/file changes. Replaces the first exact old_str match; empty old_str creates a new file only. Whole-file overwrite requires overwrite:true and the expected_revision from read_file. Pass expected_revision for stale-read protection on exact edits too; legacy exact edits without it only guard matching text. Reads return the revision of the complete file even when paged. Uniform LF/CRLF files preserve their line-ending style. Mixed-ending files require exact UTF-8 text and use new_str verbatim, including whole overwrite. Writes preserve mode, symlink targets, and UTF-8/UTF-16 encoding with any byte order mark, and refuse multiply hardlinked files and legacy ANSI files.",
+      description: "Change a local text file. old_str must match exactly once (include more surrounding text, or pass replace_all:true to change every match); empty old_str creates a new file only. Whole-file overwrite requires overwrite:true and the expected_revision from read_file. Pass expected_revision for stale-read protection on exact edits too; legacy exact edits without it only guard matching text. Reads return the revision of the complete file even when paged. Uniform LF/CRLF files preserve their line-ending style. Mixed-ending files require exact UTF-8 text and use new_str verbatim, including whole overwrite. Writes preserve mode, symlink targets, and UTF-8/UTF-16 encoding with any byte order mark, and refuse multiply hardlinked files and legacy ANSI files.",
       parameters: {
         type: "object",
         properties: {
