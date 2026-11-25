@@ -9,6 +9,7 @@ import { loadSession } from "../sessions.js";
 import { HOST_RESULT_PREFIX, isInternalUserMessage } from "../context.js";
 import { atomicWrite } from "./skill-store.js";
 import { redactText } from "./redact.js";
+import { tokenize } from "../search-terms.js";
 
 export const INDEX_DIR = join(CONFIG_DIR, "index");
 const INDEX_PATH = join(INDEX_DIR, "sessions.json");
@@ -16,20 +17,7 @@ const INDEX_VERSION = 1;
 const MAX_TERMS_PER_DOC = 4_000;
 const MAX_TOOL_TEXT = 1_500;
 const MAX_DOCS = 2_000;
-const STOP_WORDS = new Set(("the and for are but not you your with this that from have has had was were will would can could " +
-  "should what when where which who how all any into out our its it's they them then than there their about just also " +
-  "please edith host result").split(" "));
-
-export function tokenize(text) {
-  const words = String(text ?? "").normalize("NFKC").toLowerCase().split(/[^\p{L}\p{N}_]+/u);
-  const terms = [];
-  for (let word of words) {
-    if (word.length < 2 || word.length > 40 || STOP_WORDS.has(word)) continue;
-    if (word.length > 3 && word.endsWith("s") && !word.endsWith("ss")) word = word.slice(0, -1);
-    terms.push(word);
-  }
-  return terms;
-}
+export { tokenize };
 
 const textOf = (content) => typeof content === "string" ? content
   : Array.isArray(content) ? content.filter((part) => part?.type === "text").map((part) => String(part.text ?? "")).join("\n") : "";

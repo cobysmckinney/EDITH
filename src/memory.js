@@ -6,6 +6,7 @@ import { readdirSync, readFileSync, statSync, mkdirSync, rmSync, chmodSync, rena
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { MEMORY_DIR } from "./constants.js";
+import { tokenize, termMatches } from "./search-terms.js";
 
 export const MEMORY_TYPES = ["user", "preference", "project", "reference", "fact"];
 const NAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -175,8 +176,8 @@ export function deleteMemory(name) {
   return memory;
 }
 
-// Simple term scoring: name and description matches count more than body
-// matches. Small stores do not need an embedding index.
+// Whether a memory belongs to the given project/application context (an
+// unscoped memory belongs everywhere). Small stores need no embedding index.
 function inScope(memory, context = {}) {
   return memory.status === 'active' && (!memory.project || memory.project === context.project) &&
     (!memory.application || memory.application === context.application);
@@ -191,18 +192,56 @@ const hasScope = (context) => Boolean(context.project || context.application);
 
 // A query without a project or application searches every scope (results
 // carry their scope); with one, only that scope and unscoped memories.
+// Word terms of a memory's head (name, description) and body, cached by
+// name and version so repeated searches do not re-tokenize every file.
+const termCache = new Map();
+function memoryTerms(memory) {
+  const key = `${memory.name}\u0000${memory.updated}\u0000${memory.description}\u0000${memory.content.length}`;
+  let terms = termCache.get(key);
+  if (!terms) {
+    if (termCache.size > 2 * MAX_MEMORIES) termCache.clear();
+    terms = { head: new Set(tokenize(`${memory.name.replace(/-/g, " ")} ${memory.description}`)), body: tokenize(memory.content) };
+    termCache.set(key, terms);
+  }
+  return terms;
+}
+
+// Ranked word matches: each query term found in the head counts 3, in the
+// body up to 3 (one per occurrence), weighted by how rare the term is among
+// the memories searched. Returns [{ memory, score, matched }] best first;
+// matched is the number of distinct query terms found.
+export function rankMemories(query, memories) {
+  const terms = [...new Set(tokenize(query))];
+  if (!terms.length) return [];
+  const indexed = memories.map((memory) => ({ memory, ...memoryTerms(memory) }));
+  const hits = (term, { head, body }) => {
+    let inHead = false;
+    for (const word of head) if (termMatches(term, word)) { inHead = true; break; }
+    let inBody = 0;
+    for (const word of body) if (termMatches(term, word) && ++inBody >= 3) break;
+    return { inHead, inBody };
+  };
+  const scored = indexed.map((entry) => ({ entry, found: terms.map((term) => hits(term, entry)) }));
+  const frequency = terms.map((_, index) => scored.filter(({ found }) => found[index].inHead || found[index].inBody).length);
+  const idf = frequency.map((count) => Math.log(1 + (indexed.length + 1) / (count + 0.5)));
+  return scored.map(({ entry, found }) => {
+    let score = 0, matched = 0;
+    found.forEach(({ inHead, inBody }, index) => {
+      if (!inHead && !inBody) return;
+      matched++;
+      score += idf[index] * ((inHead ? 3 : 0) + inBody);
+    });
+    return { memory: entry.memory, score, matched };
+  }).filter((entry) => entry.score > 0)
+    .sort((a, b) => b.score - a.score || b.memory.updated.localeCompare(a.memory.updated));
+}
+
 export function searchMemories(query, limit = 8, context = {}) {
-  const terms = String(query ?? "").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((term) => term.length > 1);
-  const everyScope = terms.length && !hasScope(context);
+  const hasTerms = tokenize(query).length > 0;
+  const everyScope = hasTerms && !hasScope(context);
   const memories = listMemories().filter(memory => everyScope ? memory.status === 'active' : inScope(memory, context));
-  if (!terms.length) return memories.slice(0, limit);
-  return memories.map((memory) => {
-    const head = `${memory.name} ${memory.description}`.toLowerCase();
-    const body = memory.content.toLowerCase();
-    const score = terms.reduce((total, term) => total + (head.includes(term) ? 3 : 0) + (body.includes(term) ? 1 : 0), 0);
-    return { memory, score };
-  }).filter((entry) => entry.score > 0).sort((a, b) => b.score - a.score || b.memory.updated.localeCompare(a.memory.updated))
-    .slice(0, limit).map((entry) => entry.memory);
+  if (!hasTerms) return memories.slice(0, limit);
+  return rankMemories(query, memories).slice(0, limit).map((entry) => entry.memory);
 }
 
 // One line per scope outside the context: how many memories it holds and

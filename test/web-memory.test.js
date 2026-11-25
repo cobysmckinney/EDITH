@@ -125,6 +125,19 @@ test("scoped memories are counted in the index and found by an unscoped query", 
   for (const name of ["outlook-signature", "outlook-folders", "general-tea"]) memoryDeleteTool({ name });
 });
 
+test("memory search matches whole words and prefixes, ignores common words and ranks the head first", () => {
+  memorySaveTool({ name: "start-menu-layout", description: "Start menu layout", type: "preference", content: "Pinned apps go to the left." });
+  memorySaveTool({ name: "art-supplies", description: "Art supply shop", type: "reference", content: "Order paints from the shop." });
+  memorySaveTool({ name: "spooler-notes", description: "Printer notes", type: "fact", content: "Restarting the spooler clears stuck jobs on prn01." });
+  const names = (query) => memorySearchTool({ query }).memories.map((m) => m.name);
+  assert.deepEqual(names("art"), ["art-supplies"], "art no longer matches start");
+  assert.deepEqual(names("restart spooler"), ["spooler-notes"], "restart finds restarting");
+  assert.deepEqual(names("printer"), ["spooler-notes"]);
+  assert.deepEqual(names("shop paints"), ["art-supplies"]);
+  assert.deepEqual(names("to the paints"), ["art-supplies"], "two-letter common words do not match");
+  for (const name of ["start-menu-layout", "art-supplies", "spooler-notes"]) memoryDeleteTool({ name });
+});
+
 test("legacy Markdown remains visible and private or unverified metadata is refused", () => {
   const path = join(home, ".edith", "memory", "legacy-note.md");
   writeFileSync(path, "---\nname: legacy-note\ndescription: Legacy text\ntype: fact\nupdated: 2025-01-01\n---\n\nKeep this note.\n");
