@@ -50,9 +50,13 @@ export function installLearningHook(ctx) {
     const corrections = [];
     if (current.lastUpdate?.text) corrections.push(current.lastUpdate.text);
     if (looksLikeCorrection(turn.userText)) corrections.push(turn.userText);
-    const usedSkills = [...new Set([...ctx.activeSkills,
-      ...turn.toolLog.filter((call) => call.name === "use_skill" && !call.failed).map((call) => String(call.args?.name ?? ""))])]
-      .map((name) => ctx.userSkills.find((skill) => skill.name.toLowerCase() === name.toLowerCase())?.name).filter(Boolean);
+    // Skills loaded with use_skill, plus personal skills the request sent in
+    // full because the task named or triggered them (src/protocol.js).
+    const find = (name) => ctx.userSkills.find((skill) => skill.name.toLowerCase() === String(name).toLowerCase());
+    const selected = [...(turn.selectedSkills ?? [])].filter((name) => find(name) && !find(name).builtIn);
+    const usedSkills = [...new Set([...ctx.activeSkills, ...selected,
+      ...turn.toolLog.filter((call) => call.name === "use_skill" && !call.failed).map((call) => String(call.args?.name ?? ""))]
+      .map((name) => find(name)?.name).filter(Boolean))];
     return { userText: turn.userText, toolLog: turn.toolLog, corrections, usedSkills,
       finalText: finalReply(turn.history, turn.historyStart ?? 0) };
   }

@@ -346,6 +346,9 @@ export function buildRequestMessages(
     message.role === "assistant" && typeof message.content === "string" && /\bedith:\s*computer\(/i.test(message.content));
   const routed = skillsForConversation(skills, requests, { computerUsed, activeNames: turnState.activeSkills ?? [] });
   const workflows = routed.filter((skill) => skill.selected);
+  // Lets the caller record which skills were sent in full (keyword trigger,
+  // name or an earlier use_skill), e.g. for skill usage statistics.
+  turnState.onSelectedSkills?.(workflows.map((skill) => skill.name));
   const context = buildRuntimeContext(mode, guidance, enabled, skillIndex(skills), toolDefinitions, extraCategories, turnState.toolGroups ?? []);
   const turnContext = buildTurnContext({
     now: turnState.now, currentMessage: history[currentUserIndex] ?? null, plan: turnState.plan ?? [],

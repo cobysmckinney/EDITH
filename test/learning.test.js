@@ -511,6 +511,21 @@ test("using a skill records its stats, and a fixed failure asks the reflection t
   await agent.quit();
 });
 
+test("a personal skill selected by name without use_skill still counts as used", async () => {
+  applyProposal({ action: "create_skill", skill: skill() }, { mode: "auto", skills: [] });
+  const script = [toolCall("ok_tool"), final()];
+  let step = 0;
+  const api = async (messages) => (isReflection(messages) ? final("{\"action\":\"none\"}") : script[step++]);
+  const agent = createAgent(mockUi(), { executeLlmCall: api, loadCustomTools: async () => [custom("ok_tool", () => ({ content: "ok" }))] });
+  await agent.start();
+  await agent.submit("follow restart-print-spooler on prn01");
+  await learningIdle();
+  const meta = readSkillFile("restart-print-spooler").meta;
+  assert.equal(meta.uses, 1);
+  assert.equal(meta.successes, 1);
+  await agent.quit();
+});
+
 test("the memory nudge appears in the turn context only after N turns without memory_save", async () => {
   config("LEARNING_NUDGE_EVERY=2\nLEARNING=suggest\n");
   const contexts = [];
