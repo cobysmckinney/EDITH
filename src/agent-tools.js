@@ -5,6 +5,7 @@ import { statSync, readFileSync } from "node:fs";
 import { inspectImage, MAX_IMAGE_BYTES } from "./image-format.js";
 import { resolveAbsPath, isPrivateConfigFile } from "./paths.js";
 import { delegateTaskDefinition } from "./subagents/profiles.js";
+import { MAX_NOTE_TEXT, updateTaskNotes } from "./task-notes.js";
 
 export const PLAN_STATUSES = ["pending", "in_progress", "done", "blocked"];
 const MAX_PLAN_ITEMS = 30;
@@ -64,6 +65,26 @@ export const AGENT_TOOL_DEFINITIONS = [
       },
     },
   },
+  {
+    type: "function",
+    function: {
+      name: "task_notes",
+      description: "Keep notes for this chat: facts you found, decisions and their sources (URL, file path, message). " +
+        "Notes are shown in EDITH TURN CONTEXT on every step and survive compaction of older turns, so record findings you will " +
+        "need later instead of relying on earlier tool results. add appends one note; remove deletes one by its number; clear empties the list.",
+      parameters: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["add", "remove", "clear"] },
+          text: { type: "string", description: `For add: one finding, at most ${MAX_NOTE_TEXT} characters.` },
+          source: { type: "string", description: "For add: where it came from (URL, file path, message), if any." },
+          number: { type: "integer", minimum: 1, description: "For remove: the note's number as listed." },
+        },
+        required: ["action"],
+        additionalProperties: false,
+      },
+    },
+  },
   // Built-in subagents only; each agent replaces it with its loaded profiles.
   delegateTaskDefinition(),
 ];
@@ -118,8 +139,15 @@ export function imageMessageForFile(path, caption) {
 // Handlers bound to one agent's state accessors.
 // delegate_task is dispatched by the engine itself (src/agent/subagents.js),
 // since a subagent runs inside the calling frame.
-export function createAgentToolHandlers({ setPlan, findSkill, activateSkill, queueImage }) {
+export function createAgentToolHandlers({ setPlan, findSkill, activateSkill, queueImage, getNotes = () => [], setNotes = () => {} }) {
   return {
+    task_notes(args = {}) {
+      try {
+        const notes = updateTaskNotes(getNotes(), args);
+        setNotes(notes);
+        return { action: `note_${args.action === "add" ? "added" : args.action === "remove" ? "removed" : "cleared"}`, notes: notes.length };
+      } catch (error) { return { error: error.message }; }
+    },
     update_plan(args = {}) {
       try {
         const plan = normalizePlan(args.items);

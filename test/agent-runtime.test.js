@@ -127,7 +127,7 @@ for (const mode of ['native', 'bridge']) for (const scenario of ['deny', 'cancel
   assert.equal(existsSync(output) && scenario !== 'destination-drift', false);
   assert.equal(state.taskBatch.rows[0].effect?.state, 'not_executed');
   assert.equal(state.taskEvidence.actions[0].state, 'not_executed');
-  const { accountBatch } = await import('../src/batch-accounting.js');
+  const { accountBatch } = await import('../src/features/batch-accounting.js');
   assert.equal(accountBatch(state.taskBatch).applied, 0);
   assert.equal(accountBatch(state.taskBatch).verified, 0);
 });
@@ -222,7 +222,7 @@ for (const mode of ['native', 'bridge']) test(`${mode} links only exact CSV outp
   assert.deepEqual(state.taskBatch.rows.map(row => row.decision), ['propose', 'propose']);
   assert.deepEqual(state.taskBatch.rows.map(row => row.effect?.state === 'verified'), [true, false]);
   assert.equal(state.taskEvidence.actions.find(x => x.target === canonicalPath(b)).state, 'failed');
-  const { accountBatch } = await import('../src/batch-accounting.js');
+  const { accountBatch } = await import('../src/features/batch-accounting.js');
   assert.deepEqual(accountBatch(state.taskBatch), { collected: 2, interpreted: 2, proposed: 2,
     applied: 1, verified: 1, deferred: 0, untouched: 0 });
   assert.equal(readFileSync(a, 'utf8'), 'one');
@@ -599,9 +599,28 @@ test("compaction counts serialized prompt and tools, preserves groups, previous 
   assert.deepEqual(plan.history.slice(1), history.slice(4));
   assert(plan.history[0].content.includes("preserve file mode"));
   assert(plan.history[0].content.includes("Unfinished: check Windows permissions"));
-  assert(summarizeHistory(plan.history).includes(plan.history[0].content));
+  // A re-summary folds the earlier record in once, without nesting its header.
+  const resummary = summarizeHistory(plan.history);
+  assert(resummary.includes("Unfinished: check Windows permissions"));
+  assert.equal(resummary.split("EDITH CONVERSATION SUMMARY").length, 2);
   assert.throws(() => fitRequestHistory(history, build, [{ definition: "x".repeat(5000) }], 4000, 1), /Static prompt/);
   assert.throws(() => fitRequestHistory([{ role: "user", content: "x".repeat(5000) }], build, null, 1000, 1), /single active turn/);
+});
+
+test("repeated compaction of a long chat stays bounded", () => {
+  let history = [];
+  let longest = 0;
+  for (let round = 0; round < 40; round++) {
+    const summary = history.length ? [{ role: "user", content: summarizeHistory(history) }] : [];
+    history = [...summary,
+      { role: "user", content: `request ${round} `.repeat(400) },
+      { role: "assistant", content: `finding ${round} `.repeat(600) }];
+    longest = Math.max(longest, summarizeHistory(history).length);
+  }
+  const final = summarizeHistory(history);
+  assert(longest < 40_000, `record grew to ${longest} characters`);
+  assert(final.includes("finding 39"));
+  assert(final.includes("omitted"));
 });
 
 test("tool result bounding is valid JSON, preserves revisions/status/metadata and explicitly omits impossible metadata", () => {

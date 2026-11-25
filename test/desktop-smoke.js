@@ -457,19 +457,24 @@ try {
   await js("document.getElementById('nav-skills').click()");
   await until("document.querySelectorAll('main[aria-label=Skills] .row').length >= 6");
   await shot('skills');
-  await js("document.getElementById('nav-scripts').click()");
-  await until("document.querySelector('main[aria-label=Scripts] .row-title')?.textContent.includes('Get-Smoke')");
-  assert.equal(await js("[...document.querySelectorAll('main[aria-label=Scripts] .script-badge')].map(badge => badge.textContent).join('|')"), 'Admin|Risky: Recursive delete');
-  await js("document.querySelector('main[aria-label=Scripts] .row-head').click()");
-  await until("document.querySelector('main[aria-label=Scripts] .script-code code')?.textContent.includes('<b>hi</b>')");
-  assert.equal(await js("!!document.querySelector('main[aria-label=Scripts] .script-code b')"), false);
-  await js("[...document.querySelectorAll('main[aria-label=Scripts] button')].find(button => button.textContent.startsWith('Changes from')).click()");
-  await until("document.querySelector('main[aria-label=Scripts] .diff-add')?.textContent.includes('v2')");
-  await shot('scripts');
-  await js("[...document.querySelectorAll('main[aria-label=Scripts] button')].find(button => button.textContent === 'Ask EDITH to run').click()");
-  await until("document.getElementById('input')?.value.includes('Get-Smoke with script_run')");
-  await js("(() => { const input = document.getElementById('input'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, ''); input.dispatchEvent(new Event('input', { bubbles: true })); })()");
-  await until("document.getElementById('input').value === ''");
+  // The Scripts page belongs to the Windows admin pack: shown only on Windows.
+  if (process.platform === 'win32') {
+    await js("document.getElementById('nav-scripts').click()");
+    await until("document.querySelector('main[aria-label=Scripts] .row-title')?.textContent.includes('Get-Smoke')");
+    assert.equal(await js("[...document.querySelectorAll('main[aria-label=Scripts] .script-badge')].map(badge => badge.textContent).join('|')"), 'Admin|Risky: Recursive delete');
+    await js("document.querySelector('main[aria-label=Scripts] .row-head').click()");
+    await until("document.querySelector('main[aria-label=Scripts] .script-code code')?.textContent.includes('<b>hi</b>')");
+    assert.equal(await js("!!document.querySelector('main[aria-label=Scripts] .script-code b')"), false);
+    await js("[...document.querySelectorAll('main[aria-label=Scripts] button')].find(button => button.textContent.startsWith('Changes from')).click()");
+    await until("document.querySelector('main[aria-label=Scripts] .diff-add')?.textContent.includes('v2')");
+    await shot('scripts');
+    await js("[...document.querySelectorAll('main[aria-label=Scripts] button')].find(button => button.textContent === 'Ask EDITH to run').click()");
+    await until("document.getElementById('input')?.value.includes('Get-Smoke with script_run')");
+    await js("(() => { const input = document.getElementById('input'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, ''); input.dispatchEvent(new Event('input', { bubbles: true })); })()");
+    await until("document.getElementById('input').value === ''");
+  } else {
+    assert.equal(await js("!!document.getElementById('nav-scripts')"), false);
+  }
   // Usage: totals, a bar per day or hour with a hover/focus breakdown, models.
   await js("document.getElementById('nav-usage').click()");
   await until("!!document.querySelector('main[aria-label=Usage] .usage-tile')");

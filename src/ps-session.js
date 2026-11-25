@@ -22,6 +22,7 @@
 //   says that session state was lost.
 // - One command at a time: calls are queued per session.
 import { spawn } from "node:child_process";
+import { killProcessTree as killTree } from "./process-tree.js";
 import { createServer } from "node:net";
 import { randomBytes } from "node:crypto";
 import { StringDecoder } from "node:string_decoder";
@@ -357,14 +358,9 @@ async function settlesWithin(promise, ms) {
   try { return await Promise.race([promise.then(() => true), expired]); } finally { clearTimeout(timer); }
 }
 
+// The session host is Windows-only, so its tree is always walked by taskkill.
 export function killProcessTree(pid, spawnProcess = spawn) {
-  return new Promise((resolve) => {
-    try {
-      const killer = spawnProcess("taskkill", ["/PID", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
-      killer.on("error", () => resolve(false));
-      killer.on("close", (code) => resolve(code === 0));
-    } catch { resolve(false); }
-  });
+  return killTree(pid, { spawnProcess, platform: "win32" });
 }
 
 // Resolves with the authenticated pipe connection: the first line a client

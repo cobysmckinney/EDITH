@@ -80,10 +80,10 @@ test("every group names real tools, and core tools stay in the default set", () 
   }
   const visible = toolsets.visibleToolDefinitions(TOOL_DEFINITIONS, []).map((tool) => tool.function.name);
   for (const core of ["read_file", "edit_file", "run_shell", "web_search", "memory_search", "update_plan", "use_skill", "save_skill",
-    "delegate_task", "view_image", "read_clipboard", "notify", "computer", "schedule_task", "session_search", "shell_session", "load_tools"]) {
+    "delegate_task", "view_image", "read_clipboard", "notify", "computer", "session_search", "shell_session", "load_tools"]) {
     assert.ok(visible.includes(core), core);
   }
-  for (const grouped of ["health_check_run", "change_plan", "event_log_query", "script_run", "check_script", "batch_begin"]) {
+  for (const grouped of ["schedule_task", "list_scheduled_tasks", "health_check_run", "change_plan", "event_log_query", "script_run", "check_script", "batch_begin"]) {
     assert.ok(!visible.includes(grouped), grouped);
   }
   assert.deepEqual(toolsets.normalizeToolGroups(["health", "nope", "health", 3]), ["health"]);

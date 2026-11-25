@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve as resolvePath } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { createOutputSpool } from "./output-files.js";
+import { stopChildTree } from "./process-tree.js";
 import {
   DEFAULT_SHELL_TIMEOUT_MS,
   MAX_SHELL_TIMEOUT_MS,
@@ -257,25 +258,12 @@ export function liveShellOutput(onOutput) {
   };
 }
 
-function killProcessTree(child, onForce, spawnProcess, platform) {
+// POSIX children run in their own process group, so cancellation can
+// terminate commands launched by bash as well as bash itself.
+function killShellTree(child, onForce, spawnProcess, platform) {
   if (child.pid === undefined) return null;
   const killRoot = () => { try { child.kill("SIGKILL"); } catch {} };
-  if (platform === "win32") {
-    // Do not kill the parent before taskkill walks its descendants: doing so
-    // can orphan the children before /T discovers them.
-    try {
-      const killer = spawnProcess("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
-        windowsHide: true, stdio: SUPPRESS_OUTPUT,
-      });
-      killer.on("error", killRoot);
-      killer.on("close", (code) => { if (code !== 0) killRoot(); });
-    } catch { killRoot(); }
-  } else {
-    // POSIX children run in their own process group, so cancellation can
-    // terminate commands launched by bash as well as bash itself.
-    try { process.kill(-child.pid, "SIGKILL"); }
-    catch { killRoot(); }
-  }
+  stopChildTree(child, { spawnProcess, platform });
   // Bounded wait, not a claim that descendants were proven dead.
   const forceTimer = setTimeout(() => { killRoot(); onForce(); }, 5_000);
   forceTimer.unref?.();
@@ -338,7 +326,7 @@ export function runShellTool(args = {}, context = {}, dependencies = {}) {
       cancelled = true;
       clearTimeout(timer);
       clearTimeout(forceTimer);
-      forceTimer = killProcessTree(child, () => finish(null, "SIGKILL"), spawnProcess, platform);
+      forceTimer = killShellTree(child, () => finish(null, "SIGKILL"), spawnProcess, platform);
     }
 
     if (signal) {
@@ -382,7 +370,7 @@ export function runShellTool(args = {}, context = {}, dependencies = {}) {
 
     timer = setTimeout(() => {
       timedOut = true;
-      forceTimer = killProcessTree(child, () => finish(null, "SIGKILL"), spawnProcess, platform);
+      forceTimer = killShellTree(child, () => finish(null, "SIGKILL"), spawnProcess, platform);
     }, timeoutMs);
 
     const flushStdout = collectStream(child.stdout, (text) => { output.append("stdout", text); live("stdout", text); });

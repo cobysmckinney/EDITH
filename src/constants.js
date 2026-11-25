@@ -12,11 +12,14 @@ export const LEGACY_NOTES_PATH = join(CONFIG_DIR, "notes.md");
 export const SKILLS_DIR = join(CONFIG_DIR, "skills");
 export const TOOLS_DIR = join(CONFIG_DIR, "tools");
 export const SUBAGENTS_DIR = join(CONFIG_DIR, "subagents");
+// The Windows admin pack's script library (src/scripts.js).
+export const SCRIPTS_DIR = join(CONFIG_DIR, "scripts");
 export const SCRATCH_DIR = join(CONFIG_DIR, "scratch");
 export const LOG_DIR = join(CONFIG_DIR, "logs");
 export const DEBUG_DIR = join(CONFIG_DIR, "debug");
 export const MEMORY_DIR = join(CONFIG_DIR, "memory");
 export const ATTACHMENTS_DIR = join(CONFIG_DIR, "attachments");
+export const DOWNLOADS_DIR = join(CONFIG_DIR, "downloads");
 export const SCHEDULE_PATH = join(CONFIG_DIR, "schedule.json");
 export const SCHEDULE_RUNS_DIR = join(CONFIG_DIR, "schedule-runs");
 export const BOTS_DIR = join(CONFIG_DIR, "bots");

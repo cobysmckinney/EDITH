@@ -194,6 +194,7 @@ function environmentContext() {
 
 export default {
   name: "remote-hosts",
+  platforms: ["win32"],
   group: {
     id: "hosts",
     title: "Remote hosts and host facts",

@@ -23,13 +23,13 @@ import {
 import { basename, dirname, extname, join } from "node:path";
 import { createHash, randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
-import { CONFIG_DIR } from "./constants.js";
+import { SCRIPTS_DIR } from "./constants.js";
 import { checkScript, parsePowerShell, formatParseErrors, MAX_SCRIPT_CHARS } from "./script-check.js";
 import { classifyCommand, classifyParsedCommands } from "./command-safety.js";
 import { describeProtection, resolveAbsPath } from "./paths.js";
 import { runShellTool } from "./shell.js";
 
-export const SCRIPTS_DIR = join(CONFIG_DIR, "scripts");
+export { SCRIPTS_DIR };
 export const SCRIPTS_ARCHIVE_DIR = join(SCRIPTS_DIR, ".archive");
 export const SCRIPT_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 export const SCRIPT_ORIGINS = ["user", "edith", "learned"];

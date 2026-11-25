@@ -1,7 +1,9 @@
 name: Release
 
 # Builds the vendored source bundle: committed source plus the pinned Electron
-# runtime. There is no packaged installer; EDITH runs from source with Node.js
+# archive (downloaded from the release server and verified against
+# src/desktop/electron-runtime.json). There is no packaged installer; EDITH
+# runs from source with Node.js
 # (scripts/install-edith.sh creates a shortcut for that).
 on:
   workflow_dispatch:

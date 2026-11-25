@@ -67,7 +67,7 @@ function deferred() { let resolve; const promise = new Promise((r) => { resolve 
 
 // Persistence tests use only isolated files; provider/TUI/tool adapters below are mocks.
 test('batch ledger round-trips atomically with task evidence and rejects mismatched or corrupt progress', async () => {
-  const { createBatch, interpretBatch, resumeBatch, accountBatch } = await import('../src/batch-accounting.js');
+  const { createBatch, interpretBatch, resumeBatch, accountBatch } = await import('../src/features/batch-accounting.js');
   const input = { taskId: 'task-1', methodVersion: 'triage-v1', parameters: { scope: 'inbox' },
     source: [{ id: 'a', content: 'one' }, { id: 'b', content: 'two' }] };
   const ledger = interpretBatch(createBatch(input), ['b'], { results: [{ id: 'b', decision: 'defer' }] });

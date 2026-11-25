@@ -9,8 +9,11 @@ import {
 } from "./constants.js";
 import { isInternalUserMessage } from "./context.js";
 import { validTaskEvidence } from './task-evidence.js';
-import { validateBatch } from './batch-accounting.js';
+// Per-task feature state (the batch ledger's taskBatch). Only used inside
+// functions: features/index.js reaches this module back through learning/.
+import { validateFeatureSessionFields } from './features/index.js';
 import { processAlive, PROCESS_STARTED_AT } from './process-owner.js';
+import { normalizeTaskNotes } from './task-notes.js';
 
 export const MAX_RECOVERY_FILES = 10;
 const SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$/;
@@ -156,22 +159,22 @@ function validTaskWorkspace(value, evidence) {
   return { taskId: value.taskId, plan: validPlan(value.plan), methods };
 }
 
-export function serializeSession({ messages, summary = "", model = "", toolMode = "bridge", workspace = process.cwd(), conversationId = "", plan = [], activeSkills = [], taskEvidence = null, taskUpdate = null, taskWorkspace = null, taskBatch = null, toolGroups = [], approvalMode = null, title }) {
+export function serializeSession({ messages, summary = "", model = "", toolMode = "bridge", workspace = process.cwd(), conversationId = "", plan = [], activeSkills = [], taskEvidence = null, taskUpdate = null, taskWorkspace = null, toolGroups = [], approvalMode = null, taskNotes = [], title, ...rest }) {
   if (typeof summary !== "string" || typeof model !== "string" || typeof workspace !== "string" ||
       typeof conversationId !== "string" || (conversationId && !SESSION_ID_PATTERN.test(conversationId)) ||
       !["bridge", "native"].includes(toolMode)) throw new Error("Invalid session metadata or tool mode.");
   const safeMessages = validateSessionMessages(messages);
   const evidence = validTaskEvidence(taskEvidence);
   const bound = validTaskWorkspace(taskWorkspace, evidence);
-  const batch = taskBatch == null ? null : validateBatch(taskBatch);
-  if (batch && batch.taskId !== evidence?.taskId) throw new Error('Batch task ID does not match task evidence.');
+  const featureFields = validateFeatureSessionFields(rest, evidence?.taskId);
   return {
     version: 1, savedAt: new Date().toISOString(),
     title: typeof title === "string" && title.trim() ? title.trim().slice(0, SESSION_TITLE_CHARS) : sessionTitle(safeMessages),
     model, workspace, toolMode, summary, conversationId, plan: bound?.plan ?? (evidence ? [] : validPlan(plan)),
     activeSkills: bound ? bound.methods.map(method => method.name) : (evidence ? [] : validSkillNames(activeSkills)),
-    taskEvidence: evidence, taskUpdate: validTaskUpdate(taskUpdate, evidence), taskWorkspace: bound, taskBatch: batch,
-    toolGroups: validToolGroupIds(toolGroups), ...(["ask", "auto", "plan"].includes(approvalMode) ? { approvalMode } : {}), messages: safeMessages,
+    taskEvidence: evidence, taskUpdate: validTaskUpdate(taskUpdate, evidence), taskWorkspace: bound, ...featureFields,
+    toolGroups: validToolGroupIds(toolGroups), ...(["ask", "auto", "plan"].includes(approvalMode) ? { approvalMode } : {}),
+    taskNotes: normalizeTaskNotes(taskNotes), messages: safeMessages,
   };
 }
 

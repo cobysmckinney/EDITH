@@ -47,7 +47,7 @@ const TOOL_LABELS = {
   make_directory: "Creating folder", read_clipboard: "Reading clipboard",
   write_clipboard: "Updating clipboard", notify: "Sending notification",
   web_search: "Searching the web", web_fetch: "Reading page", memory_save: "Remembering",
-  memory_search: "Checking memory", memory_delete: "Forgetting", update_plan: "Updating plan",
+  memory_search: "Checking memory", memory_delete: "Forgetting", update_plan: "Updating plan", task_notes: "Taking notes",
   use_skill: "Loading workflow", view_image: "Viewing image", delegate_task: "Delegating",
   schedule_task: "Scheduling", list_scheduled_tasks: "Checking schedule", cancel_scheduled_task: "Cancelling schedule",
   script_save: "Saving script", script_list: "Checking script library", script_show: "Reading saved script",
@@ -68,7 +68,8 @@ const COMPUTER_LABELS = {
   type_text: "Entering text", set_value: "Setting field", press_key: "Pressing key",
   hotkey: "Pressing shortcut", scroll: "Scrolling", verify_state: "Verifying state",
   browser_navigate: "Navigating browser", browser_click: "Clicking browser",
-  browser_type: "Entering browser text", launch_app: "Opening app",
+  browser_type: "Entering browser text", browser_scroll: "Scrolling page",
+  browser_upload: "Attaching files", browser_wait_for: "Waiting for page", launch_app: "Opening app",
   bring_to_front: "Focusing window", zoom: "Inspecting region",
 };
 
