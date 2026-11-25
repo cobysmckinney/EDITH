@@ -240,15 +240,31 @@ export function uploadArgs(localPath, remoteUrl) {
   return ["--fail", "--silent", "--show-error", "--ssl-reqd", "--ftp-create-dirs", "-K", "-", "-T", localPath, remoteUrl];
 }
 
+// The server drops about one data transfer in a hundred (curl error 18,
+// reply 426); sending the same file again replaces it whole.
+const UPLOAD_ATTEMPTS = 3;
+
+function uploadFile(localPath, remoteUrl, credentials) {
+  let failure = "";
+  for (let attempt = 1; attempt <= UPLOAD_ATTEMPTS; attempt += 1) {
+    const result = spawnSync("curl", uploadArgs(localPath, remoteUrl),
+      { input: credentials, encoding: "utf8", stdio: ["pipe", "inherit", "pipe"] });
+    if (!result.error && result.status === 0) return;
+    failure = (result.error?.message || result.stderr || "").trim();
+    if (attempt < UPLOAD_ATTEMPTS) console.log(`  attempt ${attempt} failed (${failure}); retrying...`);
+  }
+  throw new Error(failure);
+}
+
 function upload(url, files) {
   const user = process.env.EDITH_FTP_USER, password = process.env.EDITH_FTP_PASSWORD;
   if (!user || !password) throw new Error("Set EDITH_FTP_USER and EDITH_FTP_PASSWORD for the upload account.");
   const base = url.endsWith("/") ? url : `${url}/`;
+  const credentials = `user = "${curlQuoted(user)}:${curlQuoted(password)}"\n`;
   for (const [index, file] of files.entries()) {
     console.log(`Uploading ${file} (${index + 1}/${files.length})...`);
-    const result = spawnSync("curl", uploadArgs(join(outputDirectory, ...file.split("/")), `${base}${file}`),
-      { input: `user = "${curlQuoted(user)}:${curlQuoted(password)}"\n`, encoding: "utf8", stdio: ["pipe", "inherit", "pipe"] });
-    if (result.error || result.status !== 0) throw new Error(`Upload of ${file} failed: ${(result.error?.message || result.stderr || "").trim()}`);
+    try { uploadFile(join(outputDirectory, ...file.split("/")), `${base}${file}`, credentials); }
+    catch (error) { throw new Error(`Upload of ${file} failed: ${error.message}`); }
   }
 }
 

@@ -1,0 +1,144 @@
+name: Publish
+
+# Publishes signed releases to https://agent.ascii.computer/content/
+# (scripts/release-ftp.js) and records each one as a GitHub release.
+#   stable: push a tag v<version> (it must match package.json's version and
+#           be on master).
+#   beta:   cut nightly from master at midnight Pacific, when master has
+#           changed since the last release. A pushed nightly-* tag, or running
+#           this workflow by hand, publishes beta too.
+# Secrets live in the "release" environment: EDITH_RELEASE_KEY_PEM (the
+# Ed25519 private key), EDITH_FTP_PASSWORD; variable EDITH_FTP_USER.
+# Releases are built on Windows, so the dependencies archive in the manifest
+# is win32-x64, as with releases built on the desktop.
+on:
+  push:
+    tags: ['v*', 'nightly-*']
+  schedule:
+    - cron: '0 0 * * *'
+      timezone: America/Los_Angeles
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One upload at a time: both channels write the same content tree.
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  cut-nightly:
+    name: Cut nightly
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.cut.outputs.tag }}
+      sha: ${{ steps.cut.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+      - id: cut
+        name: Pick the commit and tag
+        run: |
+          released=$(git tag --points-at HEAD --list 'v*' 'nightly-*')
+          if [ -n "$released" ]; then
+            echo "master ($(git rev-parse --short HEAD)) is already released as: $released"
+            exit 0
+          fi
+          tag="nightly-$(TZ=America/Los_Angeles date +%Y%m%d)"
+          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then tag="$tag-$(git rev-parse --short HEAD)"; fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "Cutting $tag from $(git rev-parse --short HEAD)"
+
+  publish:
+    name: Publish ${{ startsWith(github.ref_name, 'v') && github.event_name == 'push' && 'stable' || 'beta' }}
+    needs: cut-nightly
+    if: >-
+      !cancelled() && (
+        (github.event_name == 'push' && needs.cut-nightly.result == 'skipped') ||
+        (needs.cut-nightly.result == 'success' && needs.cut-nightly.outputs.tag != ''))
+    runs-on: windows-latest
+    timeout-minutes: 60
+    environment: release
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      TAG: ${{ github.event_name == 'push' && github.ref_name || needs.cut-nightly.outputs.tag }}
+      SHA: ${{ github.event_name == 'push' && github.sha || needs.cut-nightly.outputs.sha }}
+      CHANNEL: ${{ github.event_name == 'push' && startsWith(github.ref_name, 'v') && 'stable' || 'beta' }}
+      CONTENT_URL: https://agent.ascii.computer/content/
+      UPLOAD_URL: ftp://agent.ascii.computer:2121/content/
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SHA }}
+          # Release notes read the commits since the channel's last release.
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Check the tag
+        run: |
+          git merge-base --is-ancestor "$SHA" origin/master || { echo "::error::$TAG ($SHA) is not on master."; exit 1; }
+          if [ "$CHANNEL" = stable ]; then
+            version=$(node -p "require('./package.json').version")
+            [ "$TAG" = "v$version" ] || { echo "::error::Tag $TAG does not match package.json version $version (expected v$version)."; exit 1; }
+          fi
+          echo "Publishing $TAG ($(git rev-parse --short HEAD)) to $CHANNEL"
+
+      - run: npm ci
+      - run: npm test
+
+      - name: Restore the dependencies archive
+        uses: actions/cache@v4
+        with:
+          path: release/cache/modules
+          key: release-modules-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Write the signing key
+        shell: pwsh
+        env:
+          EDITH_RELEASE_KEY_PEM: ${{ secrets.EDITH_RELEASE_KEY_PEM }}
+        run: |
+          if (-not $env:EDITH_RELEASE_KEY_PEM) { throw "The release environment has no EDITH_RELEASE_KEY_PEM secret." }
+          [IO.File]::WriteAllText("$env:RUNNER_TEMP\edith-release-key.pem", $env:EDITH_RELEASE_KEY_PEM)
+
+      - name: Build, sign and upload
+        env:
+          EDITH_RELEASE_KEY: ${{ runner.temp }}\edith-release-key.pem
+          EDITH_FTP_USER: ${{ vars.EDITH_FTP_USER }}
+          EDITH_FTP_PASSWORD: ${{ secrets.EDITH_FTP_PASSWORD }}
+        run: npm run release:ftp -- --channel "$CHANNEL" --upload "$UPLOAD_URL"
+
+      - name: Remove the signing key
+        if: always()
+        shell: pwsh
+        run: Remove-Item -Force -ErrorAction SilentlyContinue "$env:RUNNER_TEMP\edith-release-key.pem"
+
+      - name: Check the published manifest
+        run: |
+          published=$(curl -fsS "${CONTENT_URL}channels/$CHANNEL.json" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log(JSON.parse(s).commit))")
+          expected=$(git rev-parse --short=12 HEAD)
+          [ "$published" = "$expected" ] || { echo "::error::channels/$CHANNEL.json names $published, expected $expected."; exit 1; }
+          echo "${CONTENT_URL}channels/$CHANNEL.json now names $published"
+
+      - name: Record the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then echo "Release $TAG already exists."; exit 0; fi
+          version=$(node -p "require('./package.json').version")
+          if [ "$CHANNEL" = stable ]; then
+            gh release create "$TAG" --verify-tag --title "EDITH $version" --generate-notes --latest
+          else
+            gh release create "$TAG" --target "$SHA" --title "EDITH $version nightly $(git log -1 --format=%cs HEAD) ($(git rev-parse --short HEAD))" --generate-notes --prerelease
+          fi
