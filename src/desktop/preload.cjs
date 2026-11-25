@@ -139,6 +139,12 @@ contextBridge.exposeInMainWorld('edith', Object.freeze({
     check: () => invoke('update-check'),
     install: () => invoke('update-install'),
   }),
+  // The feature tour: which release's tour was seen; markSeen() records the
+  // installed release (main picks the version, the renderer cannot).
+  tour: Object.freeze({
+    status: () => invoke('tour-status'),
+    markSeen: () => invoke('tour-seen'),
+  }),
   usageReport: period => (['24h', '7d', '30d', '90d'].includes(period) ? invoke('usage-report', period) : Promise.reject(new Error('Invalid period.'))),
   memories: () => invoke('memories'),
   saveMemory: fields => invoke('memory-save', fields),

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Icon } from './Icons.jsx';
+import { fullTour, latestNews } from './tour-steps.js';
 
 const api = window.edith;
 const POLL_MS = 500;
@@ -25,9 +26,18 @@ function LastUpdate({ last }) {
     : <p className="form-error" role="alert">The last update did not install: {last.error}</p>;
 }
 
+// Replays the feature tour, or what the newest release added.
+function TourButtons({ version, onStart }) {
+  const news = latestNews(version);
+  return <div className="tour-row">
+    <button type="button" className="outline-button small-button tour-replay" onClick={() => onStart(fullTour())}>Take the tour</button>
+    {news && <button type="button" className="outline-button small-button tour-news" onClick={() => onStart(news)}>{news.steps[0].title}</button>}
+  </div>;
+}
+
 // Settings, Updates: the installed release, a check against the release
 // server, and installing a newer release (EDITH restarts).
-export function UpdatesSettings({ onError }) {
+export function UpdatesSettings({ onError, onStartTour }) {
   const [view, setView] = useState(null);
   const refresh = useCallback(() => api.updates.status().then(setView, onError), [onError]);
   useEffect(() => { refresh(); }, [refresh]);
@@ -65,5 +75,6 @@ export function UpdatesSettings({ onError }) {
     </div>}
     {view.phase === 'error' && <p className="form-error" role="alert">{view.error}</p>}
     <LastUpdate last={view.last} />
+    {onStartTour && <TourButtons version={current.version} onStart={onStartTour} />}
   </section>;
 }

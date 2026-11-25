@@ -79,7 +79,7 @@ function Storage({ onError }) {
   </Section>;
 }
 
-export function SettingsPanel({ initial, onSave, onEditGuidance, providers, onProvidersChanged, onUseModel, saving, error, onError }) {
+export function SettingsPanel({ initial, onSave, onEditGuidance, providers, onProvidersChanged, onUseModel, onStartTour, saving, error, onError }) {
   const [values, setValues] = useState(null);
   const [saved, setSaved] = useState(false);
   useEffect(() => { if (initial) setValues({ ...initial, searchKey: '' }); }, [initial]);
@@ -168,7 +168,7 @@ export function SettingsPanel({ initial, onSave, onEditGuidance, providers, onPr
         </form>
         <Permissions onError={onError} />
         <Storage onError={onError} />
-        <UpdatesSettings onError={onError} />
+        <UpdatesSettings onError={onError} onStartTour={onStartTour} />
       </div>
     </div>}
   </main>;

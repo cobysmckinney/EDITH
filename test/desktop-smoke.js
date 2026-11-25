@@ -149,6 +149,28 @@ try {
     await until("!!document.getElementById('conversation') && !document.querySelector('.setup-banner')");
   }
   await until(idle);
+  // First launch (after setup, if any): the feature tour opens once the chat
+  // is ready. It points at real controls, keeps focus, and finishing it
+  // records the installed release so it is not offered again.
+  await until("!!document.querySelector('.tour-card[role=dialog]')");
+  await until("document.querySelector('.tour-card')?.style.opacity !== '0'");
+  assert.equal(await js("document.querySelector('.tour-card').dataset.step"), 'welcome');
+  assert.equal(await js("document.activeElement?.classList.contains('tour-next')"), true, 'the tour has focus');
+  await shot('tour-welcome');
+  await js("document.querySelector('.tour-next').click()");
+  await until("document.querySelector('.tour-card')?.dataset.step === 'composer' && !!document.querySelector('.tour-spotlight')");
+  await shot('tour-composer');
+  for (let i = 0; i < 40 && await js("!!document.querySelector('.tour-card')"); i++) {
+    if (await js("document.querySelector('.tour-card').dataset.step === 'schedule'")) {
+      await until("!!document.querySelector('.tour-spotlight')");
+      await shot('tour-sidebar');
+    }
+    await js("document.querySelector('.tour-next').click()");
+    await new Promise(resolve => setTimeout(resolve, 30));
+  }
+  assert.equal(await js("!!document.querySelector('.tour-layer')"), false, 'Done closes the tour');
+  await until("window.edith.tour.status().then(view => view.seenVersion === view.version)");
+  await until("document.activeElement?.id === 'input'");
   await js("document.getElementById('new-chat').click()");
   assert.equal(await js('typeof window.require'), 'undefined');
   assert.equal(await js('typeof window.process'), 'undefined');
@@ -328,6 +350,18 @@ try {
   await until("!!document.querySelector('#settings-updates .update-available, #settings-updates .tag-sage, #settings-updates .form-error')", 1600);
   assert.equal(await js("!!document.querySelector('#settings-updates .primary-button')"), false);
   await shot('settings-updates');
+  // The tour can be taken again from Settings; Escape skips it.
+  await js("document.querySelector('#settings-updates .tour-replay').click()");
+  await until("document.querySelector('.tour-card')?.dataset.step === 'welcome' && !!document.getElementById('conversation')");
+  await js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
+  await until("!document.querySelector('.tour-layer')");
+  await js("document.getElementById('settings').click()");
+  await until("!!document.querySelector('#settings-updates .tour-news')");
+  await js("document.querySelector('#settings-updates .tour-news').click()");
+  await until("document.querySelector('.tour-card')?.dataset.step === 'news' && document.querySelectorAll('.tour-list li').length > 0");
+  await shot('tour-news');
+  await js("document.querySelector('.tour-skip').click()");
+  await until("!document.querySelector('.tour-layer')");
   await js("document.querySelector('.chat-item .chat-open').click()");
   await until("!!document.getElementById('conversation')");
   const chatsBefore = await js("document.querySelectorAll('.chat-item').length");

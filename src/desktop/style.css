@@ -672,3 +672,26 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
 .learning-mode { margin-bottom: 12px; }
 .archived-skills { margin: 8px 0 16px; color: var(--muted); font-size: 13px; }
 .archived-skills summary { cursor: pointer; margin-bottom: 8px; }
+
+/* Feature tour: a spotlight over the live interface and a card beside it. */
+.tour-layer { position: fixed; inset: 0; z-index: 40; }
+.tour-scrim { position: absolute; inset: 0; background: var(--scrim); }
+.tour-spotlight { position: absolute; border-radius: 6px; outline: 2px solid var(--bronze); outline-offset: 0; box-shadow: 0 0 0 200vmax var(--scrim); pointer-events: none; transition: top .2s ease, left .2s ease, width .2s ease, height .2s ease; }
+.tour-card { position: absolute; width: min(340px, calc(100vw - 24px)); padding: 18px 18px 14px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--raised); color: var(--ink); box-shadow: 0 25px 80px var(--shadow); transition: top .2s ease, left .2s ease; }
+.tour-count { color: var(--bronze); font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+.tour-card h2 { margin-top: 6px; font-family: var(--display); font-size: 21px; font-weight: 400; }
+.tour-card #tour-body { margin-top: 8px; color: var(--muted); font-size: 13px; }
+.tour-list { margin: 10px 0 0; padding-left: 18px; color: var(--ink); font-size: 13px; }
+.tour-list li + li { margin-top: 2px; }
+.tour-dots { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 14px; }
+.tour-dots span { width: 6px; height: 6px; border-radius: 50%; background: var(--line-strong); }
+.tour-dots .done { background: var(--faint); }
+.tour-dots .current { background: var(--bronze); }
+.tour-actions { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+.tour-spacer { flex: 1; }
+.tour-skip { margin-left: -10px; }
+.tour-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+@media (forced-colors: active) {
+  .tour-card { border: 1px solid CanvasText; }
+  .tour-spotlight { outline-color: Highlight; }
+}

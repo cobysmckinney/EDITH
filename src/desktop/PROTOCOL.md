@@ -85,6 +85,20 @@ runs a script: "Ask EDITH to run" only prefills the composer with a
 `openFolder('scripts')` opens the library folder. `overview()` also reports
 `scripts` (the number of saved scripts).
 
+### Feature tour (`window.edith.tour`)
+
+| Method | Resolves to | Notes |
+| --- | --- | --- |
+| `status()` | `{ version, seenVersion }` | The installed release and the release whose tour was last finished or skipped (`null` if none), from `~/.edith/desktop-tour.json`. |
+| `markSeen()` | `{ version, seenVersion }` | Records the installed release as seen. Takes no arguments: the main process picks the version. |
+
+The renderer decides what to show (`renderer/tour-steps.js`): the full tour
+when `seenVersion` is null, "What's new" when the installed release added
+steps since `seenVersion`, otherwise nothing. It starts once per launch,
+after setup, when the shown chat is ready and no question is waiting.
+Settings, Updates replays the tour or the newest release's "What's new".
+To announce a feature, add a step whose `since` is the release version.
+
 ### Settings while chats work
 
 Model, provider, endpoint, key and tool mode are process-wide. `saveSettings`,

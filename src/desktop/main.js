@@ -21,6 +21,7 @@ import { providersView, saveProvider, deleteProvider, activateProvider, findProv
 import { routingView } from '../load-balancer.js';
 import { createChatManager, createChatListStore } from './chats.js';
 import { createUpdateController, updateDownloads } from './updates.js';
+import { createTourStore } from './tour.js';
 import { trustSystemCertificates } from '../system-ca.js';
 
 // Company root certificates from the Windows store, for HTTPS on work networks
@@ -386,6 +387,10 @@ function installUpdateHandlers() {
   handle('update-status', () => updates.view());
   handle('update-check', () => updates.checkNow());
   handle('update-install', () => updates.install());
+  // The feature tour: which release's tour was seen; marking records the installed one.
+  const tour = createTourStore(join(CONFIG_DIR, 'desktop-tour.json'), updates.view().current.version);
+  handle('tour-status', () => tour.view());
+  handle('tour-seen', () => tour.markSeen());
 }
 
 // Memory, schedule, skills, permissions, folders and diagnostics: shared

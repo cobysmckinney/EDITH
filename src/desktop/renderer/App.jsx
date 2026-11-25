@@ -10,6 +10,8 @@ import { HistoryPage } from './HistoryPage.jsx';
 import { UsagePage } from './UsagePage.jsx';
 import { ActivityDrawer } from './ActivityDrawer.jsx';
 import { WorkspacePrompt } from './Dialogs.jsx';
+import { Tour } from './Tour.jsx';
+import { startupTour } from './tour-steps.js';
 import { useLoader } from './ui.jsx';
 import { createStore, receiveEvents, hydrate, selectChat, localError, setReasoning, chatsNeedingSnapshot, markLearnedUndone } from './chat-store.js';
 
@@ -78,6 +80,18 @@ function useSnapshots(store, dispatch) {
   }, [ids]);
 }
 
+// Offers the feature tour once per launch, when the shown chat is ready and
+// nothing waits on the user (first-run setup finishes first): the full tour
+// the first time, what is new after an update that added steps.
+function useStartupTour(ready, startTour) {
+  const checked = useRef(false);
+  useEffect(() => {
+    if (!ready || checked.current) return;
+    checked.current = true;
+    api.tour.status().then(view => { const tour = startupTour(view); if (tour) startTour(tour); }).catch(() => { /* no tour this launch */ });
+  }, [ready]);
+}
+
 export function App() {
   const [store, dispatch] = useReducer(reducer, undefined, createStore);
   const [page, setPage] = useState('chat');
@@ -90,6 +104,7 @@ export function App() {
   const [composeRequest, setComposeRequest] = useState(null);
   const [attachRequest, setAttachRequest] = useState(null);
   const [toast, setToast] = useState('');
+  const [tour, setTour] = useState(null);
   const drafts = useRef(new Map());
   const scrolls = useRef(new Map());
   const storeRef = useRef(store);
@@ -255,6 +270,16 @@ export function App() {
       } catch (error) { report(error); }
     },
   }), []);
+  // The tour runs over the chat page; finishing or skipping it records the
+  // installed release as seen, so it is not offered again until an update.
+  const startTour = useCallback(next => { setPage('chat'); setTour(next); }, []);
+  const tourArea = useCallback(area => {
+    if (area === 'sidebar') setCollapsed(false);
+    else if (area === 'chat') closeSidebarIfNarrow();
+  }, []);
+  const closeTour = useCallback(() => { setTour(null); api.tour.markSeen().catch(() => { /* offered again next launch */ }); }, []);
+  useStartupTour(page === 'chat' && Boolean(summary?.ready) && !chat?.prompt && !store.setupRequired, startTour);
+
   const compose = text => { setComposeRequest({ text, nonce: Date.now() }); setPage('chat'); };
   const counts = useMemo(() => (overview ? { memories: overview.memories, jobs: overview.jobs, skills: overview.skills, scripts: overview.scripts } : null), [overview]);
   const toggleSidebar = useCallback(() => setCollapsed(value => !value), []);
@@ -287,10 +312,11 @@ export function App() {
       {page === 'history' && <HistoryPage sessions={store.sessions} openSessionIds={openSessionIds} onResume={id => resume(id)} onDelete={deleteSaved} />}
       {page === 'settings' && <SettingsPanel initial={settings} onSave={saveSettings} onError={report}
         onEditGuidance={() => { if (selectedId) { setPage('chat'); actions.submit(selectedId, '/agents edit').catch(report); } }}
-        providers={providers} onProvidersChanged={setProviders} onUseModel={switchModel} saving={savingSettings} error={settingsError} />}
+        providers={providers} onProvidersChanged={setProviders} onUseModel={switchModel} onStartTour={startTour} saving={savingSettings} error={settingsError} />}
     </div>
     <ActivityDrawer open={store.drawerOpen} chatId={selectedId} onClose={() => dispatch({ type: 'drawer', open: false })} entries={activity}
       reasoning={Boolean(chat?.reasoning)} onReasoningChange={visible => dispatch({ type: 'reasoning', chatId: selectedId, visible })} refresh={refresh} onError={report} />
     {workspacePromptId && <WorkspacePrompt onCancel={() => setWorkspacePromptId(null)} onResumeHere={() => resume(workspacePromptId, true)} />}
+    {tour && page === 'chat' && <Tour tour={tour} onArea={tourArea} onClose={closeTour} />}
   </div>;
 }
