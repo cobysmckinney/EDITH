@@ -5,13 +5,13 @@
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, win32 } from "node:path";
 
 // curl.exe from System32 on Windows (never one from PATH or the working
 // folder), else curl on PATH; null when Windows has none.
 export function findCurl({ env = process.env, platform = process.platform, exists = existsSync } = {}) {
   if (platform !== "win32") return "curl";
-  const path = join(env.SystemRoot || env.windir || "C:\\Windows", "System32", "curl.exe");
+  const path = win32.join(env.SystemRoot || env.windir || "C:\\Windows", "System32", "curl.exe");
   return exists(path) ? path : null;
 }
 

@@ -69,9 +69,12 @@ const toolNames = (request) => (request.options.tools ?? []).map((tool) => tool.
 const promptText = (request) => JSON.stringify(request.messages);
 const toolResults = (agent) => agent.conversation.filter((message) => message.role === "tool" || /^EDITH HOST RESULT/.test(message.content ?? ""))
   .map((message) => message.content);
-const healthTools = toolsets.toolGroup("health").tools;
+// These tests use the health group (Windows admin pack) as their example.
+const healthGroup = toolsets.toolGroup("health");
+const healthTools = healthGroup?.tools ?? [];
+const needsHealthGroup = { skip: !healthGroup && "the health group is in the Windows admin pack" };
 
-test("every group names real tools, and core tools stay in the default set", () => {
+test("every group names real tools, and core tools stay in the default set", needsHealthGroup, () => {
   const names = new Set(TOOL_DEFINITIONS.map((tool) => tool.function.name));
   for (const group of toolsets.TOOL_GROUPS) {
     assert.match(group.id, /^[a-z][a-z0-9-]*$/);
@@ -89,7 +92,7 @@ test("every group names real tools, and core tools stay in the default set", () 
   assert.deepEqual(toolsets.normalizeToolGroups(["health", "nope", "health", 3]), ["health"]);
 });
 
-test("the default static prompt is much smaller than with every tool", () => {
+test("the default static prompt is much smaller than with every tool", needsHealthGroup, () => {
   const history = [{ role: "user", content: "hi" }];
   const skills = readBuiltInSkills();
   const size = (groups) => {
@@ -104,7 +107,7 @@ test("the default static prompt is much smaller than with every tool", () => {
 });
 
 for (const mode of ["native", "bridge"]) {
-  test(`${mode}: default requests carry the catalog, and load_tools adds the group from the next round`, async () => {
+  test(`${mode}: default requests carry the catalog, and load_tools adds the group from the next round`, needsHealthGroup, async () => {
     config(mode);
     const flow = scripted(call(mode, "load_tools", { groups: ["health"] }), final("loaded"), final("second turn"));
     const { agent } = await agentWith(flow.api);
@@ -133,7 +136,7 @@ for (const mode of ["native", "bridge"]) {
     agent.quit();
   });
 
-  test(`${mode}: calling a grouped tool directly validates it, loads its group, and runs it`, async () => {
+  test(`${mode}: calling a grouped tool directly validates it, loads its group, and runs it`, needsHealthGroup, async () => {
     config(mode);
     const flow = scripted(call(mode, "health_check_list", {}), final("listed"));
     const { agent, ui } = await agentWith(flow.api);
@@ -148,7 +151,7 @@ for (const mode of ["native", "bridge"]) {
     agent.quit();
   });
 
-  test(`${mode}: a direct call with invalid arguments is rejected against the real schema and loads nothing`, async () => {
+  test(`${mode}: a direct call with invalid arguments is rejected against the real schema and loads nothing`, needsHealthGroup, async () => {
     config(mode);
     const flow = scripted(call(mode, "change_log", { limit: "many" }), final("fixed"));
     const { agent } = await agentWith(flow.api);
@@ -165,7 +168,7 @@ for (const mode of ["native", "bridge"]) {
   });
 }
 
-test("loaded groups persist through save and resume, and /new resets them", async () => {
+test("loaded groups persist through save and resume, and /new resets them", needsHealthGroup, async () => {
   const flow = scripted(call("native", "load_tools", { groups: ["changes", "eventlog"] }), final("loaded"), final("resumed"), final("fresh"));
   const { agent, ui } = await agentWith(flow.api);
   await agent.submit("Prepare to change a service");
@@ -197,7 +200,7 @@ test("loaded groups persist through save and resume, and /new resets them", asyn
   agent.quit();
 });
 
-test("a scheduled-run style agent (headless, computer excluded) can load groups too", async () => {
+test("a scheduled-run style agent (headless, computer excluded) can load groups too", needsHealthGroup, async () => {
   const flow = scripted(call("native", "load_tools", { groups: ["health"] }), final("done"));
   const agent = createAgent(mockUi(), { executeLlmCall: flow.api, loadCustomTools: async () => [], headless: true,
     excludeTools: ["computer", "read_clipboard", "write_clipboard"] });
@@ -208,7 +211,7 @@ test("a scheduled-run style agent (headless, computer excluded) can load groups 
   agent.quit();
 });
 
-test("unknown saved group ids are dropped on resume", async () => {
+test("unknown saved group ids are dropped on resume", needsHealthGroup, async () => {
   const { saveSession } = await import("../src/sessions.js");
   const saved = saveSession({ messages: [{ role: "user", content: "Old work" }, { role: "assistant", content: "ok" }], toolGroups: ["health", "retired-group", "BAD id"] });
   const { agent } = await agentWith(scripted(final()).api);

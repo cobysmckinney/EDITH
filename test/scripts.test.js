@@ -62,7 +62,7 @@ test("paths live in the temp home", () => {
   assert.ok(scripts.SCRIPTS_DIR.startsWith(home));
 });
 
-test("tool definitions are valid, registered, and only list/show are read-only", () => {
+test("tool definitions are valid, registered, and only list/show are read-only", { skip: !windows && "the Windows admin pack is loaded only on Windows" }, () => {
   const names = feature.definitions.map((definition) => definition.function.name);
   assert.deepEqual(names, ["script_save", "script_list", "script_show", "script_run", "script_test", "script_generate_tests", "script_delete", "script_export"]);
   for (const definition of feature.definitions) validateToolSchema(definition.function.parameters);

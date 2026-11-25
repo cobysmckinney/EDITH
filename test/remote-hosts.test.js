@@ -512,7 +512,7 @@ test("unattended runs refuse non-read-only remote commands and allow read-only o
   assert.match(handled.error, /unattended/);
 });
 
-test("feature assessment hook is wired for run_remote only", async () => {
+test("feature assessment hook is wired for run_remote only", { skip: !windows && "the Windows admin pack is loaded only on Windows" }, async () => {
   assert.equal(await features.assessFeatureTool({ name: "run_shell", args: { command: "x" } }), null);
   const result = await features.assessFeatureTool({ name: "run_remote", args: { hosts: ["nope"], command: "Get-Date" } }, { parse });
   assert.match(result.blocked.error, /unknown host nope/);
@@ -673,7 +673,7 @@ test("host_facts gathers this machine for real and records notes", { skip: !wind
 // ---------------------------------------------------------------------------
 // Environment index in the model context
 
-test("environment index is bounded and injected into the model context", () => {
+test("environment index is bounded and injected into the model context", { skip: !windows && "the Windows admin pack is loaded only on Windows" }, () => {
   const many = Array.from({ length: 300 }, (_, index) => winHost(`server${String(index).padStart(3, "0")}`, { tags: ["fleet", "iis"], production: index % 2 === 0, read_only: index % 3 === 0 }));
   const text = hosts.environmentIndexText({ hosts: many, now: NOW, root: join(root, "no-facts") });
   assert.ok(text.length <= hosts.MAX_ENVIRONMENT_INDEX_CHARS + 80, String(text.length));

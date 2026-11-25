@@ -339,7 +339,7 @@ test("scheduled health compares with the previous run and notifies only on chang
   assert.ok(always.notify);
 });
 
-test("a health job runs in the scheduler without any model client", async () => {
+test("a health job runs in the scheduler without any model client", { skip: !windows && "the Windows admin pack is loaded only on Windows" }, async () => {
   const job = schedule.addJob({ name: "Health smoke", schedule: "every 1h", prompt: "Health checks (uptime_reboot)", kind: "health",
     health: health.normalizeHealthJobOptions({ checks: ["uptime_reboot"], notify: "always" }), workspace: root });
   assert.equal(schedule.findJob(job.id).kind, "health");
@@ -379,7 +379,7 @@ test("the job child process runs a health job end to end with no model configure
   assert.equal(existsSync(join(CONFIG_DIR, "sessions")) ? readdirSync(join(CONFIG_DIR, "sessions")).length : 0, 0);
 });
 
-test("finished health jobs keep a bounded last result for the Schedule page", async () => {
+test("finished health jobs keep a bounded last result for the Schedule page", { skip: !windows && "the Windows admin pack is loaded only on Windows" }, async () => {
   const job = schedule.addJob({ name: "Loop health", schedule: "every 1h", prompt: "Health checks", kind: "health",
     health: health.normalizeHealthJobOptions({ checks: ["uptime_reboot"] }), workspace: root });
   schedule.updateJobs((jobs) => jobs.map((entry) => entry.id === job.id ? { ...entry, next_run_at: new Date(Date.now() - 1000).toISOString() } : { ...entry, enabled: false }));

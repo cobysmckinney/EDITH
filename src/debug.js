@@ -125,6 +125,9 @@ function safeFramePath(path) {
   if (path.startsWith("file://")) {
     try { plain = fileURLToPath(path); } catch { return "<external>"; }
   }
+  // A path this platform does not treat as absolute (a Windows path on Linux)
+  // cannot be placed relative to the EDITH root, so none of it is kept.
+  if (!isAbsolute(plain)) return "<external>";
   const inside = relative(root, plain);
   return inside && !inside.startsWith("..") && !isAbsolute(inside) ? inside.replaceAll("\\", "/") : "<external>";
 }
