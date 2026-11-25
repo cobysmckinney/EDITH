@@ -31,7 +31,7 @@ export function createStore() {
     selectedChatId: null, // the chat this window shows
     serverActiveId: null, // the main process's activeChatId, last seen
     maxWorking: 0, working: 0, awaitingApproval: 0,
-    sessions: [], setupRequired: false, scheduleVersion: 0, runsFinished: 0,
+    sessions: [], setupRequired: false, scheduleVersion: 0, runsFinished: 0, updateStatus: null,
     globalActivity: [], drawerOpen: false, activitySerial: 0,
   };
 }
@@ -261,6 +261,7 @@ export function receiveEvent(store, event, now = Date.now()) {
     case 'sessions': return Array.isArray(event.sessions) ? { ...store, sessions: event.sessions } : store;
     case 'setup-required': return { ...store, setupRequired: true };
     case 'schedule-changed': return { ...store, scheduleVersion: store.scheduleVersion + 1 };
+    case 'update-status': return event.view && typeof event.view === 'object' ? { ...store, updateStatus: event.view } : store;
     case 'activity': return addGlobalActivity(store, event.text, now);
     default: return store;
   }

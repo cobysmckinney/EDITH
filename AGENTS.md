@@ -45,9 +45,14 @@
   starts) only create shortcuts that run `node src/main.js desktop`.
 - Releases are distributed from https://ftp.ascii.computer/pub/edith/ (also
   plain anonymous FTP on port 2121). Never install anything from it without verifying the
-  Ed25519 signature on latest.json against src/update/release-key.js and the
-  zip's SHA-256 from that signed manifest. The private release key never
+  Ed25519 signature on the manifest (channels/<channel>.json, or latest.json
+  for the legacy zip) against src/update/release-key.js and every downloaded
+  file's SHA-256 from that signed manifest. The private release key never
   enters the repository.
+- Updates install side by side under <install>/versions (src/update/versions.js);
+  never modify files a running EDITH uses. Chats still working when the window
+  closes finish in that process (src/desktop/background.js) and reopen in the
+  next window.
 - One agent engine: src/agent/turn-loop.js runs a frame (history, toolset,
   signal, UI sink, policy) and src/agent/tool-dispatch.js dispatches its calls.
   The chat's turn is the root frame; subagents (delegate_task,

@@ -1,83 +1,249 @@
-// Builds a signed release for the update server from the last commit:
-//   release/ftp/edith/EDITH-<version>-<commit>.zip
-//   release/ftp/edith/latest.json      what the newest release is
-//   release/ftp/edith/latest.json.sig  Ed25519 signature of latest.json
-// Copy the three files to /pub/edith on the server (zip first, latest.json
-// last), or pass --upload <ftp-url> to send them with curl.
+// Builds a signed release of the last commit for the update server, in
+// release/ftp/edith/:
+//   objects/<sha256>                 every tracked file, named by its content
+//   modules/<fingerprint>-<os-arch>.zip  node_modules for the lockfile, built
+//                                    here with npm ci (installs then need no npm)
+//   channels/<channel>.json(.sig)    the signed channel manifest (format 2)
+// A stable release also writes the format-1 files that copies before the
+// channel updater read: EDITH-<version>-<commit>.zip and latest.json(.sig).
 //
-// Usage: node scripts/release-ftp.js [--upload ftp://host:2121/pub/edith/]
+// Usage: node scripts/release-ftp.js [--channel stable|beta] [--upload ftp://host:2121/edith/]
 //   EDITH_RELEASE_KEY     private key file (default ~/.edith-release/edith-release-key.pem)
 //   EDITH_FTP_USER / EDITH_FTP_PASSWORD   the upload account (sent to curl on stdin)
+//   EDITH_UPDATE_URL      where the published release is read back from (notes,
+//                         files already on the server); default the public server
+// Uploads send only files the server does not have yet, and the manifests last,
+// so a client never sees a manifest whose files are missing.
 import { spawnSync } from "node:child_process";
-import { readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, copyFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { assertCommittedTree, committedElectronManifest, git, releaseStamp, sha256File, writeArchive } from "./bundle.js";
 import { signRelease, verifyRelease } from "../src/update/signing.js";
-import { parseManifest, MANIFEST_FORMAT } from "../src/update/release.js";
+import { CHANNEL_FORMAT, MANIFEST_FORMAT, MAX_NOTES_CHARS, parseChannelManifest, parseManifest } from "../src/update/release.js";
+import { lockFingerprint, updateBaseUrl } from "../src/update/updater.js";
+import { downloadBuffer } from "../src/update/transport.js";
+import { CHANNELS } from "../src/update/versions.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const outputDirectory = join(root, "release", "ftp", "edith");
+const modulesCache = join(root, "release", "cache", "modules");
 const keyPath = process.env.EDITH_RELEASE_KEY || join(homedir(), ".edith-release", "edith-release-key.pem");
+// A manifest older than this is refused by clients; publishing renews it.
+const MANIFEST_LIFETIME_MS = 180 * 24 * 60 * 60 * 1000;
+const LEGACY_NOTES_CHARS = 2000;
+
+function argument(name) {
+  const index = process.argv.indexOf(name);
+  return index > 0 ? process.argv[index + 1] ?? "" : null;
+}
 
 function readPrivateKey() {
   try { return readFileSync(keyPath, "utf8"); }
   catch { throw new Error(`No release key at ${keyPath}. Create one with: node scripts/release-key.js`); }
 }
 
-async function buildRelease() {
-  assertCommittedTree();
-  // Release zips carry no Electron; installs download the archive this
-  // committed manifest names (src/desktop/launch.js), so it must be there.
-  committedElectronManifest();
-  const stamp = releaseStamp();
-  const file = `EDITH-${stamp.version}-${stamp.commit}.zip`;
-  const archive = join(outputDirectory, file);
-  rmSync(outputDirectory, { recursive: true, force: true });
-  writeArchive(archive, stamp);
-  const manifest = { format: MANIFEST_FORMAT, name: "EDITH", ...stamp, file, size: statSync(archive).size,
-    sha256: await sha256File(archive), notes: git("log", "-1", "--format=%s", "HEAD").slice(0, 2000) };
-  const bytes = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`);
-  parseManifest(bytes);
-  const signature = signRelease(bytes, readPrivateKey());
-  // A key the app does not trust would publish a release nobody can install.
-  if (!verifyRelease(bytes, signature)) {
-    throw new Error(`The key at ${keyPath} does not match the public key in src/update/release-key.js.`);
-  }
-  writeFileSync(join(outputDirectory, "latest.json"), bytes);
-  writeFileSync(join(outputDirectory, "latest.json.sig"), `${signature}\n`);
-  return { manifest, files: [file, "latest.json.sig", "latest.json"] };
+// [{ path, content }] for every tracked file at HEAD, with the same
+// line-ending filters git archive (the format-1 zip) applies.
+export function trackedFiles() {
+  // "<mode> <type> <object>\t<path>"; regular files only (no links or submodules).
+  const paths = git("ls-tree", "-r", "-z", "HEAD").split("\0").filter(Boolean)
+    .map((line) => ({ mode: line.slice(0, 6), path: line.slice(line.indexOf("\t") + 1) })).filter((entry) => entry.mode.startsWith("100")).map((entry) => entry.path);
+  // git archive applies the filters (.cmd files keep their CRLF endings);
+  // cat-file --batch would not for <rev>:<path> input.
+  const result = spawnSync("git", ["archive", "--format=tar", "HEAD"], { cwd: root, maxBuffer: 2_000_000_000 });
+  if (result.status !== 0) throw new Error(`git archive failed: ${result.stderr}`);
+  const contents = readTar(result.stdout);
+  return paths.map((path) => {
+    if (!contents.has(path)) throw new Error(`git archive did not contain ${path}.`);
+    return { path, content: contents.get(path) };
+  });
 }
 
-// The zip goes first and latest.json last, so a client never sees a
-// manifest for a zip that is not there yet.
+// Regular files of a tar stream (ustar with pax headers, as git archive
+// writes it), as a Map of path to Buffer.
+export function readTar(tar) {
+  const files = new Map();
+  const text = (start, length) => tar.subarray(start, start + length).toString("utf8").replace(/\0.*$/s, "");
+  let longPath = null;
+  for (let offset = 0; offset + 512 <= tar.length;) {
+    if (tar.subarray(offset, offset + 512).every((byte) => byte === 0)) break;
+    const size = parseInt(text(offset + 124, 12).trim() || "0", 8);
+    const type = String.fromCharCode(tar[offset + 156] || 48);
+    const body = tar.subarray(offset + 512, offset + 512 + size);
+    if (type === "x") {
+      longPath = /(?:^|\n)\d+ path=([^\n]*)\n/.exec(body.toString("utf8"))?.[1] ?? null;
+    } else if (type !== "g") {
+      const prefix = text(offset + 345, 155);
+      const path = longPath ?? (prefix ? `${prefix}/${text(offset, 100)}` : text(offset, 100));
+      if (type === "0") files.set(path, Buffer.from(body));
+      longPath = null;
+    }
+    offset += 512 + Math.ceil(size / 512) * 512;
+  }
+  return files;
+}
+
+const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+
+// Release notes: every commit subject since the channel's previous release,
+// else the last commit's.
+export function releaseNotes(previousCommit, limit = MAX_NOTES_CHARS) {
+  let subjects = [];
+  if (previousCommit && spawnSync("git", ["merge-base", "--is-ancestor", previousCommit, "HEAD"], { cwd: root }).status === 0) {
+    subjects = git("log", "--no-merges", "--format=%s", `${previousCommit}..HEAD`).split("\n").filter(Boolean);
+  }
+  if (!subjects.length) subjects = [git("log", "-1", "--format=%s", "HEAD")];
+  const lines = [];
+  for (const [index, subject] of subjects.entries()) {
+    const line = `- ${subject}`;
+    const rest = subjects.length - index;
+    if ([...lines, line].join("\n").length > limit - 40) { lines.push(`- …and ${rest} more`); break; }
+    lines.push(line);
+  }
+  return subjects.length === 1 ? subjects[0].slice(0, limit) : lines.join("\n");
+}
+
+// The channel's manifest as currently published, or null.
+async function publishedManifest(channel) {
+  const base = updateBaseUrl();
+  try {
+    const bytes = await downloadBuffer(`${base}channels/${channel}.json`, { maxBytes: 4_000_000 });
+    const signature = await downloadBuffer(`${base}channels/${channel}.json.sig`, { maxBytes: 512 });
+    return verifyRelease(bytes, signature.toString("utf8")) ? parseChannelManifest(bytes, channel) : null;
+  } catch { return null; }
+}
+
+function runNpm(directory) {
+  const npm = join(dirname(process.execPath), "node_modules", "npm", "bin", "npm-cli.js");
+  const command = existsSync(npm) ? [process.execPath, [npm]] : [process.platform === "win32" ? "npm.cmd" : "npm", []];
+  const result = spawnSync(command[0], [...command[1], "ci", "--omit=dev", "--no-audit", "--no-fund"], { cwd: directory, stdio: "inherit", shell: !existsSync(npm) && process.platform === "win32" });
+  if (result.status !== 0) throw new Error("npm ci for the dependencies archive failed.");
+}
+
+function zipDirectory(parent, name, archive) {
+  const tar = join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe");
+  const result = process.platform === "win32"
+    ? spawnSync(tar, ["-a", "-c", "-f", archive, "-C", parent, name], { encoding: "utf8" })
+    : spawnSync("zip", ["-qr", archive, name], { cwd: parent, encoding: "utf8" });
+  if (result.status !== 0) throw new Error(`Could not zip ${name}: ${result.stderr || result.error?.message}`);
+}
+
+// node_modules for HEAD's lockfile on this platform, cached by fingerprint.
+function buildModules(files) {
+  const lock = files.find((file) => file.path === "package-lock.json");
+  const manifest = files.find((file) => file.path === "package.json");
+  const work = mkdtempSync(join(tmpdir(), "edith-modules-"));
+  try {
+    writeFileSync(join(work, "package-lock.json"), lock.content);
+    writeFileSync(join(work, "package.json"), manifest.content);
+    const fingerprint = lockFingerprint(join(work, "package-lock.json"));
+    const platform = `${process.platform}-${process.arch}`;
+    const name = `${fingerprint}-${platform}.zip`;
+    const cached = join(modulesCache, name);
+    if (!existsSync(cached)) {
+      console.log(`Building dependencies for ${platform} (npm ci)...`);
+      runNpm(work);
+      mkdirSync(modulesCache, { recursive: true });
+      zipDirectory(work, "node_modules", `${cached}.part`);
+      rmSync(cached, { force: true });
+      copyFileSync(`${cached}.part`, cached);
+      rmSync(`${cached}.part`, { force: true });
+    }
+    return { fingerprint, platform, name, path: cached };
+  } finally { rmSync(work, { recursive: true, force: true }); }
+}
+
+function writeSigned(path, value, privateKey) {
+  const bytes = Buffer.from(`${JSON.stringify(value, null, 2)}\n`);
+  const signature = signRelease(bytes, privateKey);
+  // A key the app does not trust would publish a release nobody can install.
+  if (!verifyRelease(bytes, signature)) throw new Error(`The key at ${keyPath} does not match the public key in src/update/release-key.js.`);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, bytes);
+  writeFileSync(`${path}.sig`, `${signature}\n`);
+  return bytes;
+}
+
+async function buildRelease(channel) {
+  assertCommittedTree();
+  // Release files carry no Electron; installs download the archive this
+  // committed manifest names (src/desktop/launch.js), so it must be there.
+  committedElectronManifest();
+  const privateKey = readPrivateKey();
+  const stamp = releaseStamp();
+  rmSync(outputDirectory, { recursive: true, force: true });
+  const files = trackedFiles();
+  for (const file of files) {
+    const path = join(outputDirectory, "objects", sha256(file.content));
+    if (!existsSync(path)) { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, file.content); }
+  }
+  const modules = buildModules(files);
+  mkdirSync(join(outputDirectory, "modules"), { recursive: true });
+  copyFileSync(modules.path, join(outputDirectory, "modules", modules.name));
+  const previous = Object.fromEntries(await Promise.all(CHANNELS.map(async (name) => [name, await publishedManifest(name)])));
+  const releasedAt = stamp.releasedAt;
+  const manifest = {
+    format: CHANNEL_FORMAT, name: "EDITH", channel, ...stamp,
+    expires: new Date(Math.max(Date.now(), Date.parse(releasedAt)) + MANIFEST_LIFETIME_MS).toISOString(),
+    notes: releaseNotes(previous[channel]?.commit),
+    files: files.map((file) => [file.path, sha256(file.content), file.content.length]),
+    modules: { fingerprint: modules.fingerprint, builds: { [modules.platform]: {
+      file: `modules/${modules.name}`, size: statSync(modules.path).size, sha256: await sha256File(modules.path) } } },
+  };
+  const bytes = writeSigned(join(outputDirectory, "channels", `${channel}.json`), manifest, privateKey);
+  parseChannelManifest(bytes, channel);
+  // Already on the server: anything a published channel manifest lists.
+  const published = new Set(Object.values(previous).filter(Boolean).flatMap((item) => [
+    ...item.files.map((file) => `objects/${file.sha256}`), ...Object.values(item.modules?.builds ?? {}).map((build) => build.file)]));
+  const uploads = [...new Set([...files.map((file) => `objects/${sha256(file.content)}`), `modules/${modules.name}`])].filter((path) => !published.has(path));
+  const manifests = [`channels/${channel}.json.sig`, `channels/${channel}.json`];
+  if (channel === "stable") {
+    const file = `EDITH-${stamp.version}-${stamp.commit}.zip`;
+    writeArchive(join(outputDirectory, file), stamp);
+    const legacy = { format: MANIFEST_FORMAT, name: "EDITH", ...stamp, file, size: statSync(join(outputDirectory, file)).size,
+      sha256: await sha256File(join(outputDirectory, file)), notes: releaseNotes(previous.stable?.commit, LEGACY_NOTES_CHARS) };
+    parseManifest(writeSigned(join(outputDirectory, "latest.json"), legacy, privateKey));
+    uploads.push(file);
+    manifests.push("latest.json.sig", "latest.json");
+  }
+  return { manifest, uploads: [...uploads, ...manifests] };
+}
+
 function upload(url, files) {
   const user = process.env.EDITH_FTP_USER, password = process.env.EDITH_FTP_PASSWORD;
   if (!user || !password) throw new Error("Set EDITH_FTP_USER and EDITH_FTP_PASSWORD for the upload account.");
   const base = url.endsWith("/") ? url : `${url}/`;
-  for (const file of files) {
-    console.log(`Uploading ${file}...`);
-    const result = spawnSync("curl", ["--fail", "--silent", "--show-error", "--ftp-create-dirs", "-K", "-", "-T", join(outputDirectory, file), `${base}${file}`],
+  for (const [index, file] of files.entries()) {
+    console.log(`Uploading ${file} (${index + 1}/${files.length})...`);
+    const result = spawnSync("curl", ["--fail", "--silent", "--show-error", "--ftp-create-dirs", "-K", "-", "-T", join(outputDirectory, ...file.split("/")), `${base}${file}`],
       { input: `user = "${user.replaceAll('"', '\\"')}:${password.replaceAll('"', '\\"')}"\n`, encoding: "utf8", stdio: ["pipe", "inherit", "pipe"] });
     if (result.error || result.status !== 0) throw new Error(`Upload of ${file} failed: ${(result.error?.message || result.stderr || "").trim()}`);
   }
 }
 
 async function main() {
-  const { manifest, files } = await buildRelease();
-  console.log(`Release ${manifest.version} (${manifest.commit}), ${(manifest.size / 1_000_000).toFixed(1)} MB, signed.`);
-  console.log(`Files in ${outputDirectory}: ${files.join(", ")}`);
-  const uploadIndex = process.argv.indexOf("--upload");
-  if (uploadIndex > 0) {
-    upload(process.argv[uploadIndex + 1] ?? "", files);
-    console.log("Uploaded. Installed copies see it under Settings, Updates.");
+  const channel = argument("--channel") ?? "stable";
+  if (!CHANNELS.includes(channel)) throw new Error("--channel must be stable or beta.");
+  const { manifest, uploads } = await buildRelease(channel);
+  const size = manifest.files.reduce((sum, [, , bytes]) => sum + bytes, 0);
+  console.log(`Release ${manifest.version} (${manifest.commit}) on ${channel}: ${manifest.files.length} files, ${(size / 1_000_000).toFixed(1)} MB, signed.`);
+  console.log(`New on the server: ${uploads.length} files (manifests last). Files in ${outputDirectory}.`);
+  const target = argument("--upload");
+  if (target !== null) {
+    upload(target, uploads);
+    console.log(`Uploaded. Installed copies on ${channel} download it within a few hours, or at once from Settings, Updates.`);
   } else {
-    console.log("Copy them to /pub/edith on the update server: the zip first, latest.json last.");
+    console.log("Copy these to /pub/edith on the update server in this order (manifests last):");
+    for (const file of uploads) console.log(`  ${file}`);
   }
 }
 
-main().catch((error) => {
-  console.error(`Release failed: ${error.message}`);
-  process.exitCode = 1;
-});
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((error) => {
+    console.error(`Release failed: ${error.message}`);
+    process.exitCode = 1;
+  });
+}

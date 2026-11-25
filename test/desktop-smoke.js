@@ -379,13 +379,13 @@ try {
   await until("window.edith.subagents.view().then(view => view.profiles.every(profile => profile.enabled))");
   // Updates: the installed release shows; this source checkout updates with git.
   await js("document.getElementById('settings-tab-system').click()");
-  await until("!!document.querySelector('#settings-updates') && document.querySelector('#settings-updates p')?.textContent.includes('Installed: EDITH')");
+  await until("!!document.querySelector('#settings-updates') && document.querySelector('#settings-updates p')?.textContent.includes('Running: EDITH')");
   await js("document.getElementById('settings-updates').scrollIntoView()");
   assert.equal(await js("window.edith.updates.status().then(view => JSON.stringify(view).includes('sha256'))"), false);
   // Checking ends in an offer, "Up to date" or an error (offline, or no
   // release published yet); this checkout never offers to install.
-  await js("[...document.querySelectorAll('#settings-updates button')].find(button => button.textContent.includes('Check for updates')).click()");
-  await until("!!document.querySelector('#settings-updates .update-available, #settings-updates .tag-sage, #settings-updates .form-error')", 1600);
+  await js("[...document.querySelectorAll('#settings-updates button')].find(button => button.textContent.includes('Check now')).click()");
+  await until("!!document.querySelector('#settings-updates .update-available, #settings-updates .update-blocked, #settings-updates .tag-sage, #settings-updates .form-error')", 1600);
   assert.equal(await js("!!document.querySelector('#settings-updates .primary-button')"), false);
   await shot('settings-updates');
   // The tour can be taken again from Settings; Escape skips it.

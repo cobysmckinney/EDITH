@@ -1,48 +1,40 @@
-// Updates from the release server (HTTPS, or FTP): check (signed manifest), stage (download,
-// verify, unpack, install changed dependencies) and hand over to
-// scripts/apply-update.js, which replaces the files once EDITH has quit.
-// Nothing in the install folder changes until the staged release is complete.
-import { spawn, spawnSync } from "node:child_process";
+// Updates from the release server (HTTPS, or FTP): check a channel's signed
+// manifest, stage the release side by side under <install>/versions (only
+// changed files are downloaded; the rest are copied from releases already on
+// disk), prepare its dependencies and desktop runtime, then make it the
+// channel's release. The launcher (src/main.js) starts it on the next launch;
+// running copies are never modified. See src/update/versions.js.
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, copyFileSync, createReadStream, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { CONFIG_DIR, PACKAGE_ROOT } from "../constants.js";
+import { closeSync, copyFileSync, createReadStream, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync,
+  renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
+import { CONFIG_DIR } from "../constants.js";
+import { recordDiagnostic } from "../diagnostics.js";
 import { downloadBuffer, retrieve as transportRetrieve } from "./transport.js";
 import { verifyRelease, MAX_SIGNATURE_CHARS } from "./signing.js";
-import { currentRelease, isNewer, parseManifest, sameCommit, MAX_MANIFEST_BYTES } from "./release.js";
+import { currentRelease, isExpired, isNewer, parseChannelManifest, parseManifest, sameCommit, MAX_CHANNEL_MANIFEST_BYTES, MAX_MANIFEST_BYTES } from "./release.js";
+import { channelCommit, COMPLETE_MARKER, isCompleteVersion, readActive, runningCommits, validCommit, versionPath, versionsDir, writeActive } from "./versions.js";
 
 // HTTPS (Caddy) serves the same tree as the FTP server; ftp:// addresses
 // still work through EDITH_UPDATE_URL.
 export const DEFAULT_UPDATE_URL = "https://ftp.ascii.computer/pub/edith/";
 export const UPDATES_DIR = join(CONFIG_DIR, "updates");
 export const LAST_UPDATE_PATH = join(UPDATES_DIR, "last-update.json");
+const DOWNLOAD_CONCURRENCY = 6;
+const EMPTY_SHA256 = createHash("sha256").digest("hex");
 
 export function updateBaseUrl(env = process.env) {
   const url = env.EDITH_UPDATE_URL?.trim() || DEFAULT_UPDATE_URL;
   return url.endsWith("/") ? url : `${url}/`;
 }
 
-// Why this copy cannot install updates itself, or null.
-export function installBlocker(current, env = process.env) {
-  if (current.checkout) return "This copy is a git checkout. Update it with git pull instead.";
+// Why this copy cannot install updates itself, or null. install: the
+// install folder's own release (currentRelease of the install root).
+export function installBlocker(install, env = process.env) {
+  if (install.checkout) return "This copy is a git checkout. Update it with git pull instead.";
   if (!env.EDITH_NODE) return "Start EDITH from its shortcut (node src/main.js desktop) to install updates.";
   return null;
-}
-
-// { current, latest, available, blocker }. Throws if the manifest is not
-// signed by a trusted release key.
-export async function checkForUpdate({ root = PACKAGE_ROOT, baseUrl = updateBaseUrl(), download = downloadBuffer, publicKeys, env = process.env, signal } = {}) {
-  const current = currentRelease(root);
-  const bytes = await download(`${baseUrl}latest.json`, { maxBytes: MAX_MANIFEST_BYTES, signal }).catch((error) => {
-    if (error.notFound) throw new Error(`No EDITH release has been published at ${baseUrl} yet.`);
-    throw error;
-  });
-  const signature = await download(`${baseUrl}latest.json.sig`, { maxBytes: MAX_SIGNATURE_CHARS, signal });
-  if (!verifyRelease(bytes, signature.toString("utf8"), publicKeys)) {
-    throw new Error("The release on the update server is not signed by the EDITH release key, so it was not used. Ask whoever publishes EDITH to republish it.");
-  }
-  const latest = parseManifest(bytes);
-  return { current, latest, available: isNewer(latest, current), blocker: installBlocker(current, env) };
 }
 
 export function hashFile(path) {
@@ -54,7 +46,7 @@ export function hashFile(path) {
   });
 }
 
-// Streams the zip through `retrieve`, hashing as it arrives.
+// Streams the file through `retrieve`, hashing as it arrives.
 async function streamToFile(url, partial, manifest, { retrieve, onProgress, signal }) {
   const hash = createHash("sha256");
   const output = openSync(partial, "w", 0o600);
@@ -70,10 +62,10 @@ async function streamToFile(url, partial, manifest, { retrieve, onProgress, sign
   return { size: received, sha256: hash.digest("hex") };
 }
 
-// Downloads the release zip, checking its size and SHA-256 against the
-// signed manifest before it is kept. downloadFile(url, path, options), when
-// given (curl.exe on Windows), writes the file itself; it is hashed after.
-// mismatch: the error message when the file fails that check.
+// Downloads manifest.file (relative to baseUrl) to path, checking its size
+// and SHA-256 against the signed manifest before it is kept.
+// downloadFile(url, path, options), when given (curl.exe on Windows), writes
+// the file itself; it is hashed after. mismatch: the error for a bad file.
 export async function downloadRelease(manifest, path, { baseUrl = updateBaseUrl(), retrieve = transportRetrieve, downloadFile = null,
   onProgress = () => {}, signal, mismatch = "The downloaded release did not match its signed checksum, so it was discarded. Try again." } = {}) {
   const partial = `${path}.part`;
@@ -98,17 +90,35 @@ export async function downloadRelease(manifest, path, { baseUrl = updateBaseUrl(
   renameSync(partial, path);
 }
 
-export function extractZip(archive, destination, run = spawnSync) {
-  const result = process.platform === "win32"
-    ? run("powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
-      "$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath $env:EDITH_ZIP -DestinationPath $env:EDITH_DEST -Force"],
-    { encoding: "utf8", windowsHide: true, timeout: 600_000, env: { ...process.env, EDITH_ZIP: archive, EDITH_DEST: destination } })
-    : run("unzip", ["-q", "-o", archive, "-d", destination], { encoding: "utf8", timeout: 600_000 });
-  if (result.error || result.status !== 0) throw new Error(`Could not unpack the release: ${(result.error?.message || result.stderr || `exit ${result.status}`).trim()}`);
+// Unpacks a zip with Windows' own tar.exe (much faster than Expand-Archive),
+// falling back to Expand-Archive; unzip elsewhere.
+export function extractZip(archive, destination, { run = spawnSync, env = process.env, platform = process.platform, exists = existsSync } = {}) {
+  mkdirSync(destination, { recursive: true });
+  const options = { encoding: "utf8", windowsHide: true, timeout: 600_000, maxBuffer: 4_000_000 };
+  const failure = (result) => (result.error?.message || result.stderr || `exit ${result.status}`).trim();
+  if (platform !== "win32") {
+    const result = run("unzip", ["-q", "-o", archive, "-d", destination], options);
+    if (result.error || result.status !== 0) throw new Error(`Could not unpack ${basename(archive)}: ${failure(result)}`);
+    return "unzip";
+  }
+  const tar = join(env.SystemRoot || env.windir || "C:\\Windows", "System32", "tar.exe");
+  let tarFailure = "tar.exe is not available";
+  if (exists(tar)) {
+    const result = run(tar, ["-xf", archive, "-C", destination], options);
+    if (!result.error && result.status === 0) return "tar";
+    tarFailure = `tar.exe: ${failure(result)}`;
+    rmSync(destination, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    mkdirSync(destination, { recursive: true });
+  }
+  const result = run("powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+    "$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath $env:EDITH_ZIP -DestinationPath $env:EDITH_DEST -Force"],
+  { ...options, env: { ...env, EDITH_ZIP: archive, EDITH_DEST: destination } });
+  if (result.error || result.status !== 0) throw new Error(`Could not unpack ${basename(archive)} (${tarFailure}; Expand-Archive: ${failure(result)}).`);
+  return "Expand-Archive";
 }
 
 // The lockfile's dependencies, without EDITH's own version, so a version
-// bump alone does not reinstall dependencies.
+// bump alone does not change which node_modules a release uses.
 export function lockFingerprint(path) {
   if (!existsSync(path)) return null;
   const text = readFileSync(path, "utf8");
@@ -120,56 +130,320 @@ export function lockFingerprint(path) {
   } catch { return createHash("sha256").update(text).digest("hex"); }
 }
 
-// npm ci in the staged copy, so the running app's dependencies are untouched
-// until the swap. Needs registry access, like the first install.
-export function installDependencies(directory, node, run = spawnSync) {
-  const npm = join(dirname(node), "node_modules", "npm", "bin", "npm-cli.js");
-  if (!existsSync(npm)) throw new Error("The release changes dependencies, but npm was not found next to Node.js.");
+// npm ci in directory (package.json and package-lock.json only). Needs
+// registry access; used only when no prebuilt node_modules fits.
+export function installModules(directory, node, run = spawnSync) {
+  const npm = node && join(dirname(node), "node_modules", "npm", "bin", "npm-cli.js");
+  if (!npm || !existsSync(npm)) throw new Error("The release changes dependencies, but npm was not found next to Node.js.");
   const result = run(node, [npm, "ci", "--omit=dev", "--no-audit", "--no-fund"], { cwd: directory, encoding: "utf8", windowsHide: true, timeout: 900_000 });
   if (result.error || result.status !== 0) {
     throw new Error(`The release changes dependencies and npm ci failed, so nothing was installed: ${(result.error?.message || result.stderr || "").trim().split("\n").slice(-3).join(" ")}`);
   }
 }
 
-// Returns { source, replaceModules } for apply-update.js.
-export async function stageRelease(manifest, { root = PACKAGE_ROOT, updatesDir = UPDATES_DIR, env = process.env, extract = extractZip,
-  install = installDependencies, onProgress = () => {}, ...options } = {}) {
-  const directory = join(updatesDir, manifest.commit);
-  rmSync(directory, { recursive: true, force: true });
-  mkdirSync(directory, { recursive: true });
-  const archive = join(directory, manifest.file);
-  await downloadRelease(manifest, archive, { ...options, onProgress });
-  onProgress({ phase: "unpacking" });
-  extract(archive, join(directory, "contents"));
-  rmSync(archive, { force: true });
-  const source = join(directory, "contents", "EDITH");
-  const stamped = (() => { try { return JSON.parse(readFileSync(join(source, "release.json"), "utf8")); } catch { return null; } })();
-  if (!existsSync(join(source, "src", "main.js")) || !sameCommit(stamped?.commit, manifest.commit)) {
-    throw new Error("The downloaded release does not contain the expected EDITH files.");
+// --- Checking ---------------------------------------------------------------
+
+async function downloadSigned(url, { download, maxBytes, publicKeys, signal }) {
+  const bytes = await download(url, { maxBytes, signal });
+  const signature = await download(`${url}.sig`, { maxBytes: MAX_SIGNATURE_CHARS, signal });
+  if (!verifyRelease(bytes, signature.toString("utf8"), publicKeys)) {
+    throw new Error("The release on the update server is not signed by the EDITH release key, so it was not used. Ask whoever publishes EDITH to republish it.");
   }
-  const replaceModules = lockFingerprint(join(source, "package-lock.json")) !== lockFingerprint(join(root, "package-lock.json"));
-  if (replaceModules) {
-    onProgress({ phase: "installing dependencies" });
-    install(source, env.EDITH_NODE);
-  }
-  return { source, replaceModules };
+  return bytes;
 }
 
-// Writes the plan, copies the updater out of the install folder and starts
-// it detached. The caller then quits EDITH; the updater waits for pids.
-export function launchApply({ source, replaceModules, current, latest }, { root = PACKAGE_ROOT, updatesDir = UPDATES_DIR, env = process.env,
-  pids = [process.pid, process.ppid], start = spawn } = {}) {
-  const script = join(updatesDir, "apply-update.mjs");
-  copyFileSync(join(root, "scripts", "apply-update.js"), script);
-  const plan = {
-    source, target: root, pids, node: env.EDITH_NODE, replaceModules,
-    backupDir: join(updatesDir, "backup"), resultPath: join(updatesDir, "last-update.json"),
-    from: current.commit, to: latest.commit,
+// One channel's newest release, or null if the channel has none. Stable
+// falls back to latest.json (format 1, a full zip) on servers without
+// channel manifests.
+export async function channelManifest(channel, { baseUrl = updateBaseUrl(), download = downloadBuffer, publicKeys, signal, now = Date.now() } = {}) {
+  try {
+    const bytes = await downloadSigned(`${baseUrl}channels/${channel}.json`, { download, maxBytes: MAX_CHANNEL_MANIFEST_BYTES, publicKeys, signal });
+    const manifest = parseChannelManifest(bytes, channel);
+    if (isExpired(manifest, now)) {
+      throw new Error(`The ${channel} release information on the update server expired on ${manifest.expires.slice(0, 10)}, so it was not used. Ask whoever publishes EDITH to republish it.`);
+    }
+    return manifest;
+  } catch (error) {
+    if (!error.notFound) throw error;
+  }
+  if (channel !== "stable") return null;
+  try {
+    const bytes = await downloadSigned(`${baseUrl}latest.json`, { download, maxBytes: MAX_MANIFEST_BYTES, publicKeys, signal });
+    return { ...parseManifest(bytes), channel: "stable" };
+  } catch (error) {
+    if (error.notFound) throw new Error(`No EDITH release has been published at ${baseUrl} yet.`);
+    throw error;
+  }
+}
+
+const releasedAt = (manifest) => Date.parse(manifest?.releasedAt ?? "") || 0;
+
+// The release a channel should run: stable's newest, or for beta whichever
+// of beta and stable is newer (a promoted release reaches beta users too).
+export async function latestForChannel(channel, options = {}) {
+  const stable = await channelManifest("stable", options);
+  if (channel !== "beta") return stable;
+  const beta = await channelManifest("beta", options);
+  return beta && releasedAt(beta) > releasedAt(stable) ? beta : stable;
+}
+
+// The folder a channel runs from: its complete release, else the install
+// folder's own copy.
+export function channelRoot(root, channel, active = readActive(root)) {
+  const commit = channelCommit(active, channel);
+  const directory = commit ? versionPath(root, commit) : null;
+  return directory && isCompleteVersion(directory) ? directory : resolve(root);
+}
+
+// { latest, installed, available } for a channel of the install at root.
+export async function checkChannel(root, channel, options = {}) {
+  const latest = await latestForChannel(channel, options);
+  const installed = currentRelease(channelRoot(root, channel));
+  return { latest, installed, available: isNewer(latest, installed) };
+}
+
+// --- Staging ----------------------------------------------------------------
+
+const modulesRoot = (root) => join(versionsDir(root), "modules");
+
+function isLink(path) {
+  try { return lstatSync(path).isSymbolicLink(); } catch { return false; }
+}
+
+// Removes a staged or old release. Its node_modules is a link to a shared
+// set, which is unlinked first so the shared files are never followed.
+export function removeTree(directory) {
+  const modules = join(directory, "node_modules");
+  if (isLink(modules)) unlinkSync(modules);
+  rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+}
+
+function linkDirectory(target, path) {
+  if (isLink(path)) unlinkSync(path);
+  symlinkSync(target, path, process.platform === "win32" ? "junction" : "dir");
+}
+
+// Copies a file from a release already on disk when one has the same path
+// and content; the copy is verified, not the source.
+async function copyFromLocal(file, trees, destination) {
+  for (const tree of trees) {
+    const source = join(tree, ...file.path.split("/"));
+    try { if (!statSync(source).isFile() || statSync(source).size !== file.size) continue; } catch { continue; }
+    copyFileSync(source, destination);
+    if ((await hashFile(destination)).sha256 === file.sha256) return true;
+    rmSync(destination, { force: true });
+  }
+  return false;
+}
+
+async function inParallel(items, limit, work) {
+  let next = 0;
+  const worker = async () => { while (next < items.length) await work(items[next++]); };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+}
+
+// Writes every listed file into staging: from a release on disk when it is
+// unchanged, else from objects/<sha256> on the server. Returns counts.
+async function gatherFiles(manifest, staging, { trees, baseUrl, retrieve, downloadFile, onProgress, signal }) {
+  const missing = [];
+  let copied = 0;
+  for (const file of manifest.files) {
+    signal?.throwIfAborted();
+    const destination = join(staging, ...file.path.split("/"));
+    mkdirSync(dirname(destination), { recursive: true });
+    if (file.size === 0 && file.sha256 === EMPTY_SHA256) { writeFileSync(destination, ""); continue; }
+    if (await copyFromLocal(file, trees, destination)) copied++;
+    else missing.push({ ...file, destination });
+  }
+  // One download per distinct content; duplicates are copied from it.
+  const bySha = new Map();
+  for (const file of missing) bySha.set(file.sha256, [...(bySha.get(file.sha256) ?? []), file]);
+  const unique = [...bySha.values()];
+  const total = unique.reduce((sum, [file]) => sum + file.size, 0);
+  const progress = new Map();
+  const report = () => onProgress({ phase: "downloading", received: [...progress.values()].reduce((sum, value) => sum + value, 0), total });
+  report();
+  await inParallel(unique, DOWNLOAD_CONCURRENCY, async ([first, ...duplicates]) => {
+    await downloadRelease({ file: `objects/${first.sha256}`, size: first.size, sha256: first.sha256 }, first.destination, {
+      baseUrl, retrieve, downloadFile, signal, onProgress: ({ received }) => { progress.set(first.sha256, received); report(); },
+      mismatch: `A downloaded file (${first.path}) did not match its signed checksum, so the update was stopped. Try again.`,
+    });
+    progress.set(first.sha256, first.size);
+    report();
+    for (const duplicate of duplicates) copyFileSync(first.destination, duplicate.destination);
+  });
+  return { copied, downloaded: unique.length, bytes: total };
+}
+
+// A format-1 release: the whole zip, unpacked into staging.
+async function unpackLegacyRelease(manifest, staging, { root, baseUrl, retrieve, downloadFile, onProgress, signal, extract }) {
+  const archive = join(versionsDir(root), `.staging-${manifest.commit}.zip`);
+  const unpacked = join(versionsDir(root), `.staging-${manifest.commit}-zip`);
+  removeTree(unpacked);
+  try {
+    await downloadRelease(manifest, archive, { baseUrl, retrieve, downloadFile, onProgress, signal });
+    onProgress({ phase: "unpacking" });
+    extract(archive, unpacked);
+    const source = join(unpacked, "EDITH");
+    const stamped = (() => { try { return JSON.parse(readFileSync(join(source, "release.json"), "utf8")); } catch { return null; } })();
+    if (!existsSync(join(source, "src", "main.js")) || !sameCommit(stamped?.commit, manifest.commit)) {
+      throw new Error("The downloaded release does not contain the expected EDITH files.");
+    }
+    removeTree(staging);
+    renameSync(source, staging);
+    return { copied: 0, downloaded: 1, bytes: manifest.size };
+  } finally {
+    rmSync(archive, { force: true });
+    removeTree(unpacked);
+  }
+}
+
+// node_modules for the staged release: a shared set for its lockfile,
+// reused when another release has it, else unpacked from the release's
+// prebuilt archive, else installed with npm ci. Returns where it came from.
+async function prepareModules(manifest, staging, { root, baseUrl, retrieve, downloadFile, onProgress, signal, extract, install, node, platformKey }) {
+  const fingerprint = lockFingerprint(join(staging, "package-lock.json"));
+  if (!fingerprint) return "none";
+  const shared = join(modulesRoot(root), fingerprint);
+  let source = "shared";
+  if (!existsSync(join(shared, COMPLETE_MARKER))) {
+    const rootModules = join(root, "node_modules");
+    if (lockFingerprint(join(root, "package-lock.json")) === fingerprint && existsSync(rootModules) && !isLink(rootModules)) {
+      linkDirectory(rootModules, join(staging, "node_modules"));
+      return "install_folder";
+    }
+    const building = join(modulesRoot(root), `.staging-${fingerprint}`);
+    removeTree(building);
+    mkdirSync(building, { recursive: true });
+    try {
+      const build = manifest.modules?.fingerprint === fingerprint ? manifest.modules.builds?.[platformKey] : null;
+      if (build) {
+        const archive = join(modulesRoot(root), `.staging-${fingerprint}.zip`);
+        try {
+          await downloadRelease(build, archive, { baseUrl, retrieve, downloadFile, signal,
+            onProgress: (progress) => onProgress({ ...progress, phase: "downloading dependencies" }),
+            mismatch: "The downloaded dependencies did not match their signed checksum, so the update was stopped. Try again." });
+          onProgress({ phase: "unpacking dependencies" });
+          extract(archive, building);
+        } finally { rmSync(archive, { force: true }); }
+        if (!existsSync(join(building, "node_modules"))) throw new Error("The downloaded dependencies archive has no node_modules folder.");
+        source = "prebuilt";
+      } else {
+        onProgress({ phase: "installing dependencies" });
+        copyFileSync(join(staging, "package.json"), join(building, "package.json"));
+        copyFileSync(join(staging, "package-lock.json"), join(building, "package-lock.json"));
+        install(building, node);
+        source = "npm";
+      }
+      writeFileSync(join(building, COMPLETE_MARKER), `${fingerprint}\n`);
+      removeTree(shared);
+      renameSync(building, shared);
+    } catch (error) {
+      removeTree(building);
+      throw error;
+    }
+  }
+  linkDirectory(join(shared, "node_modules"), join(staging, "node_modules"));
+  return source;
+}
+
+// Stages a release into versions/<commit>. Returns { directory, reused }.
+// options: root (install folder), trees (folders to copy unchanged files
+// from), baseUrl, retrieve, downloadFile, onProgress, signal, env, extract,
+// install, platformKey, prepareRuntime(manifestPath, { onProgress, signal }),
+// record (diagnostics).
+export async function stageVersion(manifest, { root, trees = [], baseUrl = updateBaseUrl(), retrieve = transportRetrieve, downloadFile = null,
+  onProgress = () => {}, signal, env = process.env, extract = extractZip, install = installModules,
+  platformKey = `${process.platform}-${process.arch}`, prepareRuntime = null, record = recordDiagnostic } = {}) {
+  const commit = validCommit(manifest.commit);
+  if (!commit) throw new Error("The release manifest has an invalid commit.");
+  const directory = versionPath(root, commit);
+  if (isCompleteVersion(directory)) return { directory, reused: true };
+  const staging = join(versionsDir(root), `.staging-${commit}`);
+  removeTree(staging);
+  mkdirSync(staging, { recursive: true });
+  const timed = async (phase, work) => {
+    const started = Date.now();
+    const result = await work();
+    record("update_stage", { phase, duration_ms: Date.now() - started, ...(result && typeof result === "object" ? result : {}) });
+    return result;
   };
-  const planPath = join(updatesDir, "apply-plan.json");
-  writeFileSync(planPath, JSON.stringify(plan, null, 2));
-  start(env.EDITH_NODE, [script, planPath], { detached: true, stdio: "ignore", windowsHide: true }).unref?.();
-  return plan;
+  const common = { root, baseUrl, retrieve, downloadFile, onProgress, signal, extract };
+  try {
+    const localTrees = [...new Set([...trees, root, ...completeVersions(root)].map((tree) => resolve(tree)))];
+    await timed("files", async () => {
+      const counts = manifest.format === 1 ? await unpackLegacyRelease(manifest, staging, common)
+        : await gatherFiles(manifest, staging, { ...common, trees: localTrees });
+      return { count: counts.downloaded, items: counts.copied, bytes: counts.bytes };
+    });
+    const modules = await timed("dependencies", async () => ({ source: await prepareModules(manifest, staging, { ...common, install, node: env.EDITH_NODE, platformKey }) }));
+    if (prepareRuntime && existsSync(join(staging, "src", "desktop", "electron-runtime.json"))) {
+      await timed("runtime", async () => {
+        await prepareRuntime(join(staging, "src", "desktop", "electron-runtime.json"), {
+          signal, onProgress: (progress) => onProgress({ ...progress, phase: "downloading runtime" }) });
+      });
+    }
+    writeFileSync(join(staging, "release.json"), `${JSON.stringify({ version: manifest.version, commit: manifest.commit, releasedAt: manifest.releasedAt, channel: manifest.channel }, null, 2)}\n`);
+    writeFileSync(join(staging, COMPLETE_MARKER), `${JSON.stringify({ commit, staged: new Date().toISOString(), modules: modules.source })}\n`);
+    removeTree(directory);
+    renameSync(staging, directory);
+    return { directory, reused: false };
+  } catch (error) {
+    removeTree(staging);
+    throw error;
+  }
+}
+
+export function completeVersions(root) {
+  let names = [];
+  try { names = readdirSync(versionsDir(root)); } catch { return []; }
+  return names.filter(validCommit).map((name) => versionPath(root, name)).filter(isCompleteVersion);
+}
+
+// Makes a staged release the channel's release. A stable release that a
+// beta user receives (it was newer than beta) also becomes stable's.
+export function activateVersion(root, channel, manifest, { resultPath = LAST_UPDATE_PATH } = {}) {
+  const active = readActive(root);
+  active[channel] = manifest.commit;
+  if (manifest.channel === "stable") active.stable = manifest.commit;
+  const written = writeActive(root, active);
+  try {
+    mkdirSync(dirname(resultPath), { recursive: true });
+    writeFileSync(resultPath, JSON.stringify({ ok: true, to: manifest.commit, version: manifest.version, channel, at: new Date().toISOString() }, null, 2));
+  } catch { /* the record is informational */ }
+  return written;
+}
+
+export function selectChannel(root, channel) {
+  return writeActive(root, { ...readActive(root), channel });
+}
+
+// Removes releases no channel uses and no live process runs, and node_modules
+// sets no remaining release links to. keep: more commits to keep. Returns the
+// folders of the releases that remain. Call it while holding lockStaging.
+export function pruneVersions(root, { keep = [], isAlive } = {}) {
+  const active = readActive(root);
+  const kept = new Set([active.stable, active.beta, ...runningCommits(root, isAlive ? { isAlive } : {}), ...keep].filter(Boolean));
+  let names = [];
+  try { names = readdirSync(versionsDir(root)); } catch { return []; }
+  for (const name of names) {
+    if ((validCommit(name) && !kept.has(name)) || name.startsWith(".staging-")) {
+      try { removeTree(versionPath(root, name)); } catch { /* in use: next time */ }
+    }
+  }
+  const remaining = completeVersions(root);
+  const usedModules = new Set();
+  for (const directory of remaining) {
+    try { usedModules.add(basename(dirname(realpathSync(join(directory, "node_modules"))))); } catch { /* none */ }
+  }
+  let sets = [];
+  try { sets = readdirSync(modulesRoot(root)); } catch { /* none */ }
+  for (const name of sets) {
+    if (!usedModules.has(name)) {
+      try { removeTree(join(modulesRoot(root), name)); } catch { /* in use: next time */ }
+    }
+  }
+  return remaining;
 }
 
 export function lastUpdateResult(path = LAST_UPDATE_PATH) {

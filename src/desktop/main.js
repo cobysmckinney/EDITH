@@ -1,6 +1,8 @@
 import { app, BrowserWindow, ipcMain, dialog, Menu, shell, powerMonitor, powerSaveBlocker, net } from 'electron';
 import { fileURLToPath } from 'node:url';
+import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createAgent } from '../agent.js';
 import { collectDebugPack, saveDebugPack, setDebugStateProvider } from '../debug.js';
@@ -13,7 +15,11 @@ import * as subagents from './subagents-data.js';
 import { storeAttachmentFromPath, storeAttachmentFromBytes, MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES } from '../attachments.js';
 import { listSessions, loadSession, groupSessionsByConversation } from '../sessions.js';
 import { saveConfig, readSavedConfig, guidanceSharingEnabled } from '../config.js';
-import { CONFIG_DIR } from '../constants.js';
+import { CONFIG_DIR, PACKAGE_ROOT } from '../constants.js';
+import { recordDiagnostic } from '../diagnostics.js';
+import { installRoot } from '../update/versions.js';
+import { createBackgroundRegistry } from './background.js';
+import { prepareElectronRuntime, pruneElectronRuntimes } from './launch.js';
 import { fetchAvailableModels } from '../api.js';
 import { desktopSettingsSnapshot, desktopSettingsChanges } from './settings.js';
 import { sameFile } from '../paths.js';
@@ -33,7 +39,10 @@ import { installPowerAwareness } from '../desktop-power.js';
 import { disposeScriptCheck } from '../script-check.js';
 
 const page = new URL('./dist/index.html', import.meta.url).href;
-let window, chats, closing = false;
+// inBackground: the window closed while chats were working; they finish
+// here, then EDITH exits. stopEverything: a quit that must not leave work
+// running (Ctrl+C, the launcher, Force quit).
+let window, chats, updates, closing = false, inBackground = false, stopEverything = false, relaunchRequested = false;
 function handle(name, handler) {
   ipcMain.handle(`edith:${name}`, (event, ...args) => {
     if (event.sender !== window?.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== page) {
@@ -67,7 +76,13 @@ app.on('child-process-gone', (_event, details) => {
 });
 // Signals (and the launcher's quit request) take the normal quit path, so
 // before-quit stops the scheduler and the close handler quits every chat.
-const quitGracefully = () => app.quit();
+// Work continuing in the background is stopped too.
+const quitGracefully = () => {
+  stopEverything = true;
+  if (!inBackground) { app.quit(); return; }
+  const exit = () => app.exit(0);
+  chats.quitAll({ timeoutMs: 5000 }).then(exit, exit);
+};
 process.on('SIGINT', quitGracefully);
 process.on('SIGTERM', quitGracefully);
 process.on('message', message => { if (message?.type === 'edith:quit') quitGracefully(); });
@@ -95,6 +110,7 @@ function createChats() {
   const manager = createChatManager({
     createAgent, send: sendEvent,
     store: createChatListStore(join(CONFIG_DIR, 'desktop-chats.json')),
+    background: createBackgroundRegistry(),
     maxWorking: configuredMaxWorking,
     resetComputer: resetCuaSession, shutdownComputer: shutdownCua,
     onExitRequest: () => { if (!closing && window && !window.isDestroyed()) window.close(); },
@@ -381,16 +397,36 @@ function installSettingsHandlers() {
   });
 }
 
-// Settings, Updates: check the release server and install a newer release.
-// Installing waits for every chat to be idle, then quits; the updater starts
-// EDITH again.
+// Starts the active release in a new window, then closes this one: chats
+// still working finish here in the background (see the close handler).
+function restartIntoUpdate() {
+  relaunchRequested = true;
+  if (window && !window.isDestroyed()) window.close();
+}
+
+// After this window's chats were saved and released: the new window may
+// start (it takes the single-instance lock and reads the saved chat list).
+function startNewWindow() {
+  if (!relaunchRequested || !process.env.EDITH_NODE) return;
+  relaunchRequested = false;
+  app.releaseSingleInstanceLock();
+  spawn(process.env.EDITH_NODE, [join(installRoot(PACKAGE_ROOT), 'src', 'main.js'), 'desktop'],
+    { detached: true, stdio: 'ignore', windowsHide: true, cwd: homedir() }).unref();
+}
+
+// Settings, Updates: background checks and downloads, the release channel,
+// and restarting into a downloaded release.
 function installUpdateHandlers() {
   // curl.exe on Windows; without it, Chromium's network stack (certificates, proxy).
-  const updates = createUpdateController({ quit: quitGracefully, assertIdle: () => chats.assertNoneWorking(),
-    downloads: updateDownloads({ transport: { fetchImpl: (url, init) => net.fetch(String(url), init), followsRedirects: true } }) });
+  const downloads = updateDownloads({ transport: { fetchImpl: (url, init) => net.fetch(String(url), init), followsRedirects: true } });
+  updates = createUpdateController({ restart: restartIntoUpdate, downloads,
+    onChange: view => sendEvent({ type: 'update-status', view }),
+    prepareRuntime: (manifestPath, options) => prepareElectronRuntime(manifestPath, { ...options, downloads }),
+    pruneRuntimes: manifestPaths => pruneElectronRuntimes(manifestPaths) });
   handle('update-status', () => updates.view());
   handle('update-check', () => updates.checkNow());
-  handle('update-install', () => updates.install());
+  handle('update-channel', channel => updates.setChannel(channel));
+  handle('update-restart', () => updates.restart());
   // The feature tour: which release's tour was seen; marking records the installed one.
   const tour = createTourStore(join(CONFIG_DIR, 'desktop-tour.json'), updates.view().current.version);
   handle('tour-status', () => tour.view());
@@ -527,21 +563,40 @@ app.whenReady().then(async () => {
   handle('force-quit', () => {
     scheduler.stop();
     closing = true;
+    stopEverything = true;
     const exit = () => app.exit(0);
     chats.quitAll({ timeoutMs: 1500 }).then(exit, exit);
     return true;
   });
+  // Closing the window while chats work keeps them going without a window
+  // (also when restarting into an update); EDITH exits once they finish.
+  // Opening EDITH again shows them as finishing in the background.
+  const continueInBackground = () => {
+    inBackground = true;
+    scheduler.stop();
+    // Another window may now start and take over the scheduler and updates.
+    app.releaseSingleInstanceLock();
+    const count = chats.drain({ onDone: () => app.quit() });
+    recordDiagnostic('desktop_background', { count });
+    startNewWindow();
+    window.destroy();
+  };
   window.on('close', event => {
     if (closing) return;
     event.preventDefault();
     closing = true;
+    updates.dispose();
+    if (!stopEverything && chats.anyWorking()) { continueInBackground(); return; }
     const finish = () => { if (!window.isDestroyed()) window.destroy(); };
+    scheduler.stop();
     chats.quitAll({ timeoutMs: 15_000 }).then(finish, finish);
+    startNewWindow();
   });
-  app.on('window-all-closed', () => app.quit());
+  app.on('window-all-closed', () => { if (!inBackground) app.quit(); });
   window.once('ready-to-show', () => window.show());
   await window.loadURL(page);
   setCuaExcludedPids([window.webContents.getOSProcessId()]);
+  updates.start();
 
 }).catch(error => {
   dialog.showErrorBox('EDITH could not start', error.message);

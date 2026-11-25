@@ -3,16 +3,17 @@ import assert from "node:assert/strict";
 import net from "node:net";
 import http from "node:http";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { ftpDownloadBuffer, passivePort } from "../src/update/ftp.js";
 import { downloadBuffer } from "../src/update/transport.js";
 import { generateReleaseKeyPair, signRelease, verifyRelease } from "../src/update/signing.js";
 import { RELEASE_PUBLIC_KEYS } from "../src/update/release-key.js";
-import { currentRelease, isNewer, parseManifest, sameCommit } from "../src/update/release.js";
-import { checkForUpdate, downloadRelease, installBlocker, launchApply, lockFingerprint, stageRelease } from "../src/update/updater.js";
-import { applyUpdate } from "../scripts/apply-update.js";
+import { currentRelease, isNewer, parseChannelManifest, parseManifest, safeReleasePath, sameCommit } from "../src/update/release.js";
+import { activateVersion, channelManifest, checkChannel, downloadRelease, installBlocker, lockFingerprint, pruneVersions, removeTree, selectChannel, stageVersion } from "../src/update/updater.js";
+import { activeVersionEntry, channelCommit, installRoot, lockStaging, readActive, registerRunningVersion, runningCommits, versionPath } from "../src/update/versions.js";
 import { createUpdateController } from "../src/desktop/updates.js";
 
 // A small anonymous FTP server: files maps paths to Buffers.
@@ -126,49 +127,94 @@ test("only releases signed by a trusted key verify, and manifests are validated"
   assert.equal(isNewer({ commit: "aaaaaaa1", releasedAt: "2026-11-25T00:00:00Z" }, { commit: "aaaaaaa", releasedAt: "2026-11-24T00:00:00Z" }), false);
 });
 
-function installedCopy(root, { commit = "0123456789ab", releasedAt = "2026-11-24T00:00:00Z", lock = "lock-v1" } = {}) {
+const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const lockText = (dependency = "1.0.0") => JSON.stringify({ name: "EDITH", version: "4.2.1", lockfileVersion: 3,
+  packages: { "": { name: "EDITH", version: "4.2.1" }, "node_modules/x": { version: dependency } } });
+
+// An installed copy (the install folder): release.json, sources, node_modules.
+function installedCopy(root, { commit = "0123456789ab", releasedAt = "2026-11-24T00:00:00Z", lock = lockText(), files = {} } = {}) {
   mkdirSync(join(root, "src"), { recursive: true });
-  mkdirSync(join(root, "scripts"), { recursive: true });
+  mkdirSync(join(root, "node_modules", "x"), { recursive: true });
+  writeFileSync(join(root, "node_modules", "x", "index.js"), "// dependency");
   writeFileSync(join(root, "package.json"), JSON.stringify({ version: "4.2.1" }));
   writeFileSync(join(root, "release.json"), JSON.stringify({ version: "4.2.1", commit, releasedAt }));
   writeFileSync(join(root, "package-lock.json"), lock);
-  writeFileSync(join(root, "src", "main.js"), "// old");
-  writeFileSync(join(root, "scripts", "apply-update.js"), readFileSync(new URL("../scripts/apply-update.js", import.meta.url)));
+  writeFileSync(join(root, "src", "main.js"), "// old main");
+  for (const [path, text] of Object.entries(files)) { mkdirSync(join(root, path, ".."), { recursive: true }); writeFileSync(join(root, path), text); }
 }
 
-test("checking the server finds a newer signed release and refuses an unsigned one", async (t) => {
+// A signed format-2 channel manifest for files { path: content }.
+function channelRelease(files, { channel = "stable", commit = "abcdef123456", releasedAt = "2026-11-25T10:00:00Z", expires = "2027-05-01T00:00:00Z", modules = null, ...rest } = {}) {
+  const manifest = { format: 2, name: "EDITH", channel, version: "5.2.0", commit, releasedAt, expires, notes: "- Faster updates",
+    files: Object.entries(files).map(([path, content]) => [path, sha(Buffer.from(content)), Buffer.byteLength(content)]), modules, ...rest };
+  const bytes = Buffer.from(JSON.stringify(manifest));
+  return { bytes, signature: signRelease(bytes, keys.privateKey), objects: Object.fromEntries(Object.values(files).map((content) => [`objects/${sha(Buffer.from(content))}`, Buffer.from(content)])) };
+}
+
+// Serves files { "relative/path": Buffer } under /pub/edith/ and records requests.
+async function releaseServer(t, files) {
+  const requests = [];
+  const server = http.createServer((request, response) => {
+    const path = decodeURIComponent(request.url).replace(/^\/pub\/edith\//, "");
+    requests.push(path);
+    if (files[path]) return response.end(files[path]);
+    response.writeHead(404); response.end();
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => server.close());
+  return { baseUrl: `http://127.0.0.1:${server.address().port}/pub/edith/`, requests, files };
+}
+
+const published = (release, channel = "stable") => ({ [`channels/${channel}.json`]: release.bytes, [`channels/${channel}.json.sig`]: Buffer.from(release.signature), ...release.objects });
+
+test("channel manifests list every file safely and expire", () => {
+  const release = channelRelease({ "src/main.js": "// new", "README": "docs" });
+  const parsed = parseChannelManifest(release.bytes, "stable");
+  assert.equal(parsed.files.length, 2);
+  assert.equal(parsed.size, 10);
+  assert.throws(() => parseChannelManifest(release.bytes, "beta"), /invalid values/, "a stable manifest is not accepted as beta");
+  for (const bad of ["../evil.js", "/etc/passwd", "src\\main.js", "node_modules/x/index.js", "src/CON", "src/aux.txt", ".git/config", "release.json", "src/trailing.", "src//x", "a/./b"]) {
+    assert.equal(safeReleasePath(bad), false, bad);
+  }
+  for (const good of ["src/main.js", ".gitattributes", "src/desktop/renderer/fonts/x.woff2", "test/fixtures/a b.pdf"]) assert.equal(safeReleasePath(good), true, good);
+  const duplicate = channelRelease({ "src/main.js": "a" }, { files: [["src/main.js", sha(Buffer.from("a")), 1], ["SRC/Main.js", sha(Buffer.from("a")), 1]] });
+  assert.throws(() => parseChannelManifest(duplicate.bytes, "stable"), /twice/);
+  const noMain = channelRelease({ "README": "docs" });
+  assert.throws(() => parseChannelManifest(noMain.bytes, "stable"), /does not contain EDITH/);
+  const badModules = channelRelease({ "src/main.js": "a" }, { modules: { fingerprint: "a".repeat(64), builds: { "win32-x64": { file: "../x.zip", size: 1, sha256: "b".repeat(64) } } } });
+  assert.throws(() => parseChannelManifest(badModules.bytes, "stable"), /invalid values/);
+});
+
+test("checking a channel verifies its manifest, picks the newer of beta and stable, and falls back to latest.json", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "edith-update-check-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   installedCopy(root);
+  const stable = channelRelease({ "src/main.js": "// stable" });
+  const beta = channelRelease({ "src/main.js": "// beta" }, { channel: "beta", commit: "beefbeef1234", releasedAt: "2026-11-26T10:00:00Z" });
+  const server = await releaseServer(t, { ...published(stable), ...published(beta, "beta") });
+  const options = { baseUrl: server.baseUrl, publicKeys: [keys.publicKey] };
+  const onStable = await checkChannel(root, "stable", options);
+  assert.equal(onStable.available, true);
+  assert.equal(onStable.latest.commit, "abcdef123456");
+  assert.equal(onStable.installed.commit, "0123456789ab");
+  assert.equal((await checkChannel(root, "beta", options)).latest.commit, "beefbeef1234", "beta is newer than stable");
+  server.files["channels/beta.json"] = channelRelease({ "src/main.js": "// old beta" }, { channel: "beta", commit: "beefbeef1234", releasedAt: "2026-11-20T10:00:00Z" }).bytes;
+  server.files["channels/beta.json.sig"] = Buffer.from(signRelease(server.files["channels/beta.json"], keys.privateKey));
+  assert.equal((await checkChannel(root, "beta", options)).latest.commit, "abcdef123456", "a newer stable reaches beta users too");
+  await assert.rejects(checkChannel(root, "stable", { ...options, publicKeys: RELEASE_PUBLIC_KEYS }), /not signed by the EDITH release key/);
+  await assert.rejects(channelManifest("stable", { ...options, now: Date.parse("2027-06-01T00:00:00Z") }), /expired on 2027-05-01/);
+  // A server with only the format-1 files still updates stable.
   const zip = Buffer.from("zip bytes");
   const { bytes, signature } = release(zip);
-  const server = await fakeFtp({ "/pub/edith/latest.json": bytes, "/pub/edith/latest.json.sig": Buffer.from(signature) });
-  t.after(() => server.close());
-  const env = { EDITH_NODE: process.execPath };
-  const result = await checkForUpdate({ root, baseUrl: `${server.url}/pub/edith/`, publicKeys: [keys.publicKey], env });
-  assert.equal(result.available, true);
-  assert.equal(result.latest.version, "4.3.0");
-  assert.equal(result.current.commit, "0123456789ab");
-  assert.equal(result.blocker, null);
-  await assert.rejects(checkForUpdate({ root, baseUrl: `${server.url}/pub/edith/`, publicKeys: RELEASE_PUBLIC_KEYS, env }), /not signed by the EDITH release key/);
-  await assert.rejects(checkForUpdate({ root, baseUrl: `${server.url}/pub/empty/`, publicKeys: [keys.publicKey], env }), /No EDITH release has been published/);
-  // The same release over HTTP, then downloaded and verified in full.
-  const web = http.createServer((request, response) => {
-    const files = { "/pub/edith/latest.json": bytes, "/pub/edith/latest.json.sig": Buffer.from(signature), [`/pub/edith/${result.latest.file}`]: zip };
-    if (files[request.url]) return response.end(files[request.url]);
-    response.writeHead(404); response.end();
-  });
-  await new Promise((resolve) => web.listen(0, "127.0.0.1", resolve));
-  t.after(() => web.close());
-  const baseUrl = `http://127.0.0.1:${web.address().port}/pub/edith/`;
-  const overHttp = await checkForUpdate({ root, baseUrl, publicKeys: [keys.publicKey], env });
-  assert.equal(overHttp.available, true);
-  await downloadRelease(overHttp.latest, join(root, "release.zip"), { baseUrl });
-  assert.deepEqual(readFileSync(join(root, "release.zip")), zip);
-  await assert.rejects(checkForUpdate({ root, baseUrl: baseUrl.replace("edith", "none"), publicKeys: [keys.publicKey], env }), /No EDITH release has been published/);
-  assert.match(installBlocker({ checkout: true }, env), /git checkout/);
+  const legacy = await releaseServer(t, { "latest.json": bytes, "latest.json.sig": Buffer.from(signature) });
+  const fallback = await channelManifest("stable", { baseUrl: legacy.baseUrl, publicKeys: [keys.publicKey] });
+  assert.equal(fallback.format, 1);
+  assert.equal(fallback.channel, "stable");
+  assert.equal(await channelManifest("beta", { baseUrl: legacy.baseUrl, publicKeys: [keys.publicKey] }), null);
+  const empty = await releaseServer(t, {});
+  await assert.rejects(channelManifest("stable", { baseUrl: empty.baseUrl, publicKeys: [keys.publicKey] }), /No EDITH release has been published/);
+  assert.match(installBlocker({ checkout: true }, { EDITH_NODE: "node" }), /git checkout/);
   assert.match(installBlocker({ checkout: false }, {}), /shortcut/);
-  assert.equal(currentRelease(root).checkout, false);
 });
 
 test("a download that does not match the signed checksum is discarded", async (t) => {
@@ -180,104 +226,220 @@ test("a download that does not match the signed checksum is discarded", async (t
   assert.equal(existsSync(join(directory, "r.zip")) || existsSync(join(directory, "r.zip.part")), false);
 });
 
-// A staged release as the zip would unpack it.
-function fakeExtract({ lock = "lock-v1", commit = stamp.commit } = {}) {
-  return (_archive, destination) => {
-    const root = join(destination, "EDITH");
-    mkdirSync(join(root, "src"), { recursive: true });
-    writeFileSync(join(root, "src", "main.js"), "// new");
-    writeFileSync(join(root, "src", "added.js"), "// added");
-    writeFileSync(join(root, "package-lock.json"), lock);
-    writeFileSync(join(root, "release.json"), JSON.stringify({ ...stamp, commit }));
-  };
-}
-
-test("staging downloads, verifies and unpacks; dependencies are installed only when the lockfile changed", async (t) => {
+test("staging downloads only changed files, reuses dependencies and prepares the runtime", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "edith-update-stage-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  installedCopy(join(root, "app"));
+  installedCopy(root, { files: { "src/same.js": "// unchanged", "src/old-only.js": "// removed in the release" } });
+  const files = { "src/main.js": "// new main", "src/same.js": "// unchanged", "src/added.js": "// added", "src/empty.txt": "",
+    "src/copy.js": "// added", "package-lock.json": lockText(), "package.json": JSON.stringify({ version: "5.2.0" }),
+    "src/desktop/electron-runtime.json": "{}" };
+  const staged = channelRelease(files);
+  const server = await releaseServer(t, published(staged));
+  const runtimes = [], progress = [];
+  const options = { root, baseUrl: server.baseUrl, env: { EDITH_NODE: process.execPath }, record: () => {},
+    onProgress: (value) => progress.push(value.phase), prepareRuntime: async (path) => { runtimes.push(path); } };
+  const manifest = parseChannelManifest(staged.bytes, "stable");
+  const result = await stageVersion(manifest, options);
+  const directory = versionPath(root, "abcdef123456");
+  assert.equal(result.directory, directory);
+  assert.equal(readFileSync(join(directory, "src", "main.js"), "utf8"), "// new main");
+  assert.equal(readFileSync(join(directory, "src", "copy.js"), "utf8"), "// added");
+  assert.equal(existsSync(join(directory, "src", "old-only.js")), false, "files the release removed are gone");
+  assert.equal(currentRelease(directory).commit, "abcdef123456");
+  const objects = server.requests.filter((path) => path.startsWith("objects/"));
+  assert.deepEqual(objects.sort(), [sha(Buffer.from("// new main")), sha(Buffer.from("// added")), sha(Buffer.from(JSON.stringify({ version: "5.2.0" }))), sha(Buffer.from("{}"))]
+    .map((hash) => `objects/${hash}`).sort(), "unchanged files are copied, duplicates downloaded once, empty files written");
+  assert.equal(realpathSync(join(directory, "node_modules")), realpathSync(join(root, "node_modules")), "the same lockfile reuses the install's dependencies");
+  assert.deepEqual(runtimes, [join(root, "versions", ".staging-abcdef123456", "src", "desktop", "electron-runtime.json")]);
+  assert.ok(progress.includes("downloading"));
+  assert.equal((await stageVersion(manifest, options)).reused, true, "a release already on disk is not staged again");
+
+  // New dependencies come from the release's prebuilt archive, shared by fingerprint.
+  const newLock = lockText("2.0.0");
+  writeFileSync(join(root, "probe.json"), newLock);
+  const fingerprint = lockFingerprint(join(root, "probe.json"));
+  const archive = Buffer.from("modules zip");
+  const withModules = channelRelease({ ...files, "package-lock.json": newLock }, { commit: "c0ffee123456",
+    modules: { fingerprint, builds: { "test-x64": { file: `modules/${fingerprint}-test-x64.zip`, size: archive.length, sha256: sha(archive) } } } });
+  Object.assign(server.files, published(withModules), { [`modules/${fingerprint}-test-x64.zip`]: archive });
+  const extract = (_archive, destination) => { mkdirSync(join(destination, "node_modules", "x"), { recursive: true }); writeFileSync(join(destination, "node_modules", "x", "index.js"), "// v2"); };
+  const second = await stageVersion(parseChannelManifest(withModules.bytes, "stable"), { ...options, extract, platformKey: "test-x64" });
+  assert.equal(readFileSync(join(second.directory, "node_modules", "x", "index.js"), "utf8"), "// v2");
+  assert.equal(realpathSync(join(second.directory, "node_modules")), realpathSync(join(root, "versions", "modules", fingerprint, "node_modules")));
+  // Without an archive for this platform, npm ci installs them.
+  const installs = [];
+  const third = channelRelease({ ...files, "package-lock.json": lockText("3.0.0") }, { commit: "decade123456" });
+  Object.assign(server.files, published(third));
+  const install = (folder) => { installs.push(folder); mkdirSync(join(folder, "node_modules"), { recursive: true }); };
+  await stageVersion(parseChannelManifest(third.bytes, "stable"), { ...options, install });
+  assert.equal(installs.length, 1);
+
+  // A tampered file stops the update and leaves nothing half-staged.
+  const tampered = channelRelease({ ...files, "src/main.js": "// tampered main" }, { commit: "bad0bad01234" });
+  Object.assign(server.files, published(tampered), { [`objects/${sha(Buffer.from("// tampered main"))}`]: Buffer.from("// evil") });
+  await assert.rejects(stageVersion(parseChannelManifest(tampered.bytes, "stable"), options), /did not match its signed checksum/);
+  assert.equal(existsSync(versionPath(root, "bad0bad01234")), false);
+  assert.equal(existsSync(join(root, "versions", ".staging-bad0bad01234")), false);
+});
+
+test("a format-1 release stages from its zip", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "edith-update-legacy-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  installedCopy(root);
   const zip = Buffer.from("zip bytes");
   const { manifest } = release(zip);
-  const retrieve = async (_url, onChunk) => { onChunk(zip); };
-  const installs = [];
-  const options = { root: join(root, "app"), updatesDir: join(root, "updates"), env: { EDITH_NODE: process.execPath }, baseUrl: "ftp://x/", retrieve,
-    install: (directory) => installs.push(directory) };
-  const same = await stageRelease(manifest, { ...options, extract: fakeExtract() });
-  assert.equal(same.replaceModules, false);
-  assert.equal(installs.length, 0);
-  assert.ok(existsSync(join(same.source, "src", "added.js")));
-  const changed = await stageRelease(manifest, { ...options, extract: fakeExtract({ lock: "lock-v2" }) });
-  assert.equal(changed.replaceModules, true);
-  assert.deepEqual(installs, [changed.source]);
-  await assert.rejects(stageRelease(manifest, { ...options, extract: fakeExtract({ commit: "ffffffffffff" }) }), /expected EDITH files/);
+  const extract = (_archive, destination) => {
+    const copy = join(destination, "EDITH");
+    mkdirSync(join(copy, "src"), { recursive: true });
+    writeFileSync(join(copy, "src", "main.js"), "// from zip");
+    writeFileSync(join(copy, "package-lock.json"), lockText());
+    writeFileSync(join(copy, "release.json"), JSON.stringify(stamp));
+  };
+  const result = await stageVersion({ ...manifest, channel: "stable" }, { root, baseUrl: "ftp://x/", retrieve: async (_url, onChunk) => { onChunk(zip); }, extract, record: () => {} });
+  assert.equal(readFileSync(join(result.directory, "src", "main.js"), "utf8"), "// from zip");
+  assert.ok(existsSync(join(result.directory, ".complete")));
 });
 
-test("applying replaces files and dependencies, records the result and restarts; a failure restores everything", async (t) => {
-  const root = mkdtempSync(join(tmpdir(), "edith-update-apply-"));
+test("channels keep their own release, the launcher picks the active one, and unused releases are pruned", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "edith-update-versions-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  const target = join(root, "app");
-  installedCopy(target);
-  mkdirSync(join(target, "node_modules", "old-dep"), { recursive: true });
-  fakeExtract({ lock: "lock-v2" })(null, root);
-  const staged = join(root, "EDITH");
-  mkdirSync(join(staged, "node_modules", "new-dep"), { recursive: true });
-  const starts = [];
-  const start = (command, args) => { starts.push([command, ...args]); return { unref() {} }; };
-  const plan = { source: staged, target, pids: [123456], node: process.execPath, replaceModules: true,
-    backupDir: join(root, "backup"), resultPath: join(root, "result.json"), from: "0123456789ab", to: stamp.commit };
-  let checks = 0;
-  const result = await applyUpdate(plan, { start, running: () => checks++ < 2 });
-  assert.equal(result.ok, true, result.error);
-  assert.equal(readFileSync(join(target, "src", "main.js"), "utf8"), "// new");
-  assert.ok(existsSync(join(target, "src", "added.js")));
-  assert.ok(existsSync(join(target, "node_modules", "new-dep")) && !existsSync(join(target, "node_modules", "old-dep")));
-  assert.equal(JSON.parse(readFileSync(plan.resultPath, "utf8")).ok, true);
-  assert.deepEqual(starts[0].slice(1), [join(target, "src", "main.js"), "desktop"]);
+  installedCopy(root);
+  const fakeVersion = (commit) => {
+    const directory = versionPath(root, commit);
+    mkdirSync(join(directory, "src"), { recursive: true });
+    writeFileSync(join(directory, "src", "main.js"), "");
+    writeFileSync(join(directory, ".complete"), "");
+    return directory;
+  };
+  assert.equal(activeVersionEntry(root), null, "no update yet: the install folder runs itself");
+  const stableDir = fakeVersion("aaaaaaaaaaaa");
+  const betaDir = fakeVersion("bbbbbbbbbbbb");
+  const resultPath = join(root, "last.json");
+  activateVersion(root, "stable", { commit: "aaaaaaaaaaaa", channel: "stable", version: "5.2.0" }, { resultPath });
+  assert.equal(activeVersionEntry(root), join(stableDir, "src", "main.js"));
+  selectChannel(root, "beta");
+  assert.equal(channelCommit(readActive(root)), "aaaaaaaaaaaa", "beta without its own release runs stable's");
+  activateVersion(root, "beta", { commit: "bbbbbbbbbbbb", channel: "beta", version: "5.3.0-beta.1" }, { resultPath });
+  assert.equal(activeVersionEntry(root), join(betaDir, "src", "main.js"));
+  selectChannel(root, "stable");
+  assert.equal(activeVersionEntry(root), join(stableDir, "src", "main.js"), "back to stable without downloading");
+  assert.equal(installRoot(stableDir), resolve(root));
+  assert.equal(installRoot(root), resolve(root));
 
-  // A failure part-way (a file where the copy needs a folder) is rolled back.
-  installedCopy(target);
-  writeFileSync(join(target, "src", "main.js"), "// old");
-  const broken = join(root, "broken");
-  mkdirSync(join(broken, "src"), { recursive: true });
-  writeFileSync(join(broken, "src", "main.js"), "// new");
-  writeFileSync(join(broken, "release.json"), "{}");
-  mkdirSync(join(broken, "package.json", "oops"), { recursive: true });
-  writeFileSync(join(broken, "package.json", "oops", "x"), "x");
-  const failed = await applyUpdate({ ...plan, source: broken, replaceModules: false }, { start, running: () => false });
-  assert.equal(failed.ok, false);
-  assert.match(failed.error, /previous version was restored/);
-  assert.equal(readFileSync(join(target, "src", "main.js"), "utf8"), "// old");
-  assert.equal(starts.length, 2, "the previous version starts again after a failure");
+  // A release a live process runs is kept; one nothing uses is removed,
+  // without following its link into shared dependencies.
+  const oldDir = fakeVersion("cccccccccccc");
+  const usedDir = fakeVersion("dddddddddddd");
+  const linked = join(root, "versions", "modules", "f".repeat(64), "node_modules");
+  mkdirSync(linked, { recursive: true });
+  writeFileSync(join(linked, "keep.js"), "");
+  symlinkSync(linked, join(usedDir, "node_modules"), process.platform === "win32" ? "junction" : "dir");
+  mkdirSync(join(root, "versions", "running"), { recursive: true });
+  writeFileSync(join(root, "versions", "running", "424242.json"), JSON.stringify({ pid: 424242, commit: "dddddddddddd" }));
+  writeFileSync(join(root, "versions", "running", "434343.json"), JSON.stringify({ pid: 434343, commit: "cccccccccccc" }));
+  const isAlive = (pid) => pid === 424242;
+  assert.deepEqual([...runningCommits(root, { isAlive })], ["dddddddddddd"]);
+  const remaining = pruneVersions(root, { isAlive });
+  assert.equal(existsSync(oldDir), false);
+  assert.ok(existsSync(usedDir) && existsSync(stableDir) && existsSync(betaDir));
+  assert.equal(remaining.length, 3);
+  assert.ok(existsSync(join(linked, "keep.js")), "a set a kept release links to stays");
+  removeTree(usedDir);
+  assert.ok(existsSync(join(linked, "keep.js")), "removing a release never follows its node_modules link");
+  pruneVersions(root, { isAlive: () => false });
+  assert.equal(existsSync(join(root, "versions", "modules", "f".repeat(64))), false, "an unused set is removed");
+
+  assert.equal(typeof lockStaging(root), "function");
+  writeFileSync(join(root, "versions", ".staging.lock"), "999999");
+  assert.equal(lockStaging(root, { isAlive: () => true }), null, "another live process is staging");
+  assert.equal(typeof lockStaging(root, { isAlive: () => false }), "function", "a stale lock is taken over");
+  registerRunningVersion(root, "not a commit");
+  assert.equal(existsSync(join(root, "versions", "running", `${process.pid}.json`)), false);
 });
 
-test("the Updates controller checks, stages, hands over and quits; installing needs idle chats", async (t) => {
+test("the launcher starts the active release, and the install folder's copy when it cannot load", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "edith launcher "));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, "src", "update"), { recursive: true });
+  cpSync(new URL("../src/main.js", import.meta.url), join(root, "src", "main.js"));
+  cpSync(new URL("../src/update/versions.js", import.meta.url), join(root, "src", "update", "versions.js"));
+  writeFileSync(join(root, "package.json"), JSON.stringify({ type: "module" }));
+  writeFileSync(join(root, "src", "cli.js"), "export function runCli(argv) { console.log(`install folder ${argv[2]}`); }\n");
+  const run = () => spawnSync(process.execPath, [join(root, "src", "main.js"), "desktop"], { encoding: "utf8" });
+  assert.equal(run().stdout.trim(), "install folder desktop");
+  const releaseDir = join(root, "versions", "abcdef123456");
+  mkdirSync(join(releaseDir, "src"), { recursive: true });
+  writeFileSync(join(releaseDir, "package.json"), JSON.stringify({ type: "module" }));
+  writeFileSync(join(releaseDir, "src", "main.js"), "export function run(argv) { console.log(`release ${argv[2]}`); }\n");
+  writeFileSync(join(releaseDir, ".complete"), "");
+  writeFileSync(join(root, "versions", "active.json"), JSON.stringify({ channel: "stable", stable: "abcdef123456", beta: null }));
+  assert.equal(run().stdout.trim(), "release desktop");
+  writeFileSync(join(releaseDir, "src", "main.js"), "export function run( {\n");
+  const broken = run();
+  assert.equal(broken.stdout.trim(), "install folder desktop");
+  assert.match(broken.stderr, /could not load/);
+});
+
+test("the Updates controller checks, downloads in the background, switches channels and restarts", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "edith-update-controller-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   installedCopy(root);
-  const { manifest } = release(Buffer.from("zip"));
-  let quits = 0, idle = false;
-  const applied = [];
+  const releases = { stable: { commit: "aaaaaaaaaaaa", channel: "stable", version: "5.2.0", releasedAt: "2026-11-25T00:00:00Z", notes: "n", files: [] },
+    beta: { commit: "bbbbbbbbbbbb", channel: "beta", version: "5.3.0-beta.1", releasedAt: "2026-11-26T00:00:00Z", notes: "b", files: [] } };
+  const staged = [], phases = [];
+  let restarts = 0;
   const controller = createUpdateController({
-    root, env: { EDITH_NODE: process.execPath },
-    quit: () => { quits++; },
-    assertIdle: () => { if (!idle) throw new Error("Finish or stop the tasks in every chat first."); },
-    check: async () => ({ latest: manifest, available: true, blocker: null }),
-    stage: async (_manifest, { onProgress }) => { onProgress({ phase: "unpacking" }); return { source: "staged", replaceModules: false }; },
-    apply: (staged) => applied.push(staged),
+    packageRoot: root, root, env: { EDITH_NODE: process.execPath },
+    restart: () => { restarts++; },
+    onChange: (view) => phases.push(view.phase),
+    check: async (_root, channel) => ({ latest: releases[channel], installed: currentRelease(root), available: true }),
+    stage: async (manifest, { onProgress }) => {
+      staged.push(manifest.commit);
+      onProgress({ phase: "downloading", received: 1, total: 2 });
+      const directory = versionPath(root, manifest.commit);
+      mkdirSync(join(directory, "src"), { recursive: true });
+      writeFileSync(join(directory, "src", "main.js"), "");
+      writeFileSync(join(directory, "release.json"), JSON.stringify({ version: manifest.version, commit: manifest.commit, releasedAt: manifest.releasedAt }));
+      writeFileSync(join(directory, ".complete"), "");
+      return { directory };
+    },
   });
-  assert.equal(controller.view().current.commit, "0123456789ab");
-  await assert.rejects(controller.install(), /Check for updates first/);
-  const checked = await controller.checkNow();
-  assert.equal(checked.available, true);
-  assert.equal(checked.latest.version, "4.3.0");
-  assert.equal(JSON.stringify(checked).includes("sha256"), false, "the view carries no transfer details");
-  await assert.rejects(controller.install(), /Finish or stop/);
-  idle = true;
-  const installing = await controller.install();
-  assert.equal(installing.phase, "restarting");
-  assert.equal(applied[0].source, "staged");
-  await new Promise((resolve) => setTimeout(resolve, 350));
-  assert.equal(quits, 1);
+  const settle = () => new Promise((done) => setTimeout(done, 30));
+  assert.equal(controller.view().ready, null);
+  assert.throws(() => controller.restart(), /No update is ready/);
+  await controller.checkNow();
+  await settle();
+  const ready = controller.view();
+  assert.equal(ready.ready.commit, "aaaaaaaaaaaa", "a newer release downloads by itself and is ready");
+  assert.equal(ready.phase, "idle");
+  assert.ok(phases.includes("downloading"));
+  assert.equal(JSON.stringify(ready).includes("sha256"), false, "the view carries no transfer details");
+  await controller.setChannel("beta");
+  await settle();
+  assert.equal(controller.view().ready.commit, "bbbbbbbbbbbb");
+  assert.equal(controller.view().channel, "beta");
+  await controller.setChannel("stable");
+  await settle();
+  assert.equal(controller.view().ready.commit, "aaaaaaaaaaaa");
+  assert.deepEqual(staged, ["aaaaaaaaaaaa", "bbbbbbbbbbbb", "aaaaaaaaaaaa"]);
+  assert.ok(existsSync(versionPath(root, "bbbbbbbbbbbb")), "beta stays on disk after switching back");
+  controller.restart();
+  assert.equal(restarts, 1);
+  await assert.rejects(controller.setChannel("nightly"), /stable or beta/);
+
+  // A git checkout neither checks on its own nor switches channels.
+  const checkout = mkdtempSync(join(tmpdir(), "edith-update-checkout-"));
+  t.after(() => rmSync(checkout, { recursive: true, force: true }));
+  installedCopy(checkout);
+  rmSync(join(checkout, "release.json"));
+  mkdirSync(join(checkout, ".git"));
+  const dev = createUpdateController({ packageRoot: checkout, root: checkout, env: { EDITH_NODE: process.execPath }, firstCheckMs: 1, check: async () => { throw new Error("checked"); } });
+  dev.start();
+  await settle();
+  assert.equal(dev.view().phase, "idle");
+  assert.match(dev.view().blocker, /git checkout/);
+  await assert.rejects(dev.setChannel("beta"), /git checkout/);
+  dev.dispose();
 });
 
 test("a version bump alone does not count as changed dependencies", (t) => {
@@ -291,19 +453,3 @@ test("a version bump alone does not count as changed dependencies", (t) => {
   assert.equal(lockFingerprint(join(root, "missing.json")), null);
 });
 
-test("launching the updater copies it out of the install folder and passes a plan", (t) => {
-  const root = mkdtempSync(join(tmpdir(), "edith-update-launch-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  installedCopy(join(root, "app"));
-  mkdirSync(join(root, "updates"));
-  const started = [];
-  const plan = launchApply({ source: "staged", replaceModules: false, current: { commit: "a" }, latest: { commit: "b" } },
-    { root: join(root, "app"), updatesDir: join(root, "updates"), env: { EDITH_NODE: "node.exe" }, pids: [1, 2],
-      start: (command, args, options) => { started.push({ command, args, options }); return { unref() {} }; } });
-  assert.equal(started[0].command, "node.exe");
-  assert.equal(started[0].args[0], join(root, "updates", "apply-update.mjs"));
-  assert.equal(started[0].options.detached, true);
-  assert.ok(existsSync(join(root, "updates", "apply-update.mjs")));
-  assert.deepEqual(JSON.parse(readFileSync(started[0].args[1], "utf8")).pids, [1, 2]);
-  assert.equal(plan.target, join(root, "app"));
-});
