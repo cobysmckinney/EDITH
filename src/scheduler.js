@@ -345,13 +345,16 @@ function helperCoverage(messages = []) {
     if (message.role === 'user' && message.content.startsWith('EDITH HOST RESULT\n') &&
         message.content.includes('Requested operation: delegate_task\n')) text = message.content.split('\nResult: ').at(-1);
     if (!text) continue;
-    try { const value = JSON.parse(text); results.push(value?.action === 'delegate_findings' ? value : { status: 'partial', gaps: ['Helper did not return findings.'], artifacts: [] }); }
-    catch { results.push({ status: 'partial', gaps: ['Helper result could not be parsed.'], artifacts: [] }); }
+    // agent_report: subagents (5.0); delegate_findings: helpers in older sessions.
+    try { const value = JSON.parse(text); results.push(['agent_report', 'delegate_findings'].includes(value?.action) ? value : { status: 'partial', gaps: ['Subagent did not return a report.'], artifacts: [] }); }
+    catch { results.push({ status: 'partial', gaps: ['Subagent result could not be parsed.'], artifacts: [] }); }
   }
   if (!results.length) return null;
+  const count = (value, field) => (Array.isArray(value[field]) ? value[field].length : 0);
   return { partial: results.some(value => value.status !== 'complete'),
-    gaps: results.reduce((n, value) => n + (Array.isArray(value.gaps) ? value.gaps.length : 0), 0),
-    artifacts: results.reduce((n, value) => n + (Array.isArray(value.artifacts) ? value.artifacts.length : 0), 0) };
+    gaps: results.reduce((n, value) => n + count(value, 'gaps'), 0),
+    artifacts: results.reduce((n, value) => n + count(value, 'artifacts') + count(value, 'findings'), 0),
+    changes: results.reduce((n, value) => n + count(value, 'changes'), 0) };
 }
 
 function writeRunRecord(job, record) {
@@ -363,7 +366,7 @@ function writeRunRecord(job, record) {
     `- Started: ${record.started}`, `- Finished: ${record.finished}`, `- Outcome: ${record.outcome}`,
     `- Session: ${record.sessionId ?? "not saved"}`, `- Workspace: ${process.cwd()}`,
     `- Evidence: ${record.evidence ?? 'unavailable'}`,
-    ...(record.coverage ? [`- Helper coverage: ${record.coverage.partial ? 'partial' : 'complete'}; gaps ${record.coverage.gaps}; artifacts ${record.coverage.artifacts} (private session refs; tool results only)`] : []), "",
+    ...(record.coverage ? [`- Subagent coverage: ${record.coverage.partial ? 'partial' : 'complete'}; gaps ${record.coverage.gaps}; sources ${record.coverage.artifacts}; changes ${record.coverage.changes} (private session refs; tool results only)`] : []), "",
     "## Report", "", record.reply || "(no reply)",
     ...(record.errors.length ? ["", "## Errors", "", ...record.errors.map((error) => `- ${error}`)] : []), "",
   ].join("\n"), { mode: 0o600 });

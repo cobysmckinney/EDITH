@@ -39,6 +39,20 @@ export function settleRunningSteps(entries, turnId) {
     ? { ...entry, status: 'stopped', summary: entry.summary || 'stopped' } : entry);
 }
 
+// A subagent's steps by their parent step's id (the delegate_task row they
+// nest under). Returns the same empty map when no step has a parent.
+const NO_CHILDREN = new Map();
+export function childSteps(entries) {
+  if (!entries.some((entry) => entry.parent)) return NO_CHILDREN;
+  const children = new Map();
+  for (const entry of entries) {
+    if (entry.role !== 'STEP' || !entry.parent) continue;
+    if (!children.has(entry.parent)) children.set(entry.parent, []);
+    children.get(entry.parent).push(entry);
+  }
+  return children;
+}
+
 // Keeps at most `limit` entries, dropping the oldest.
 export function appendCapped(entries, entry, limit = 200) {
   return [...entries.slice(-(limit - 1)), entry];

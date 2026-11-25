@@ -333,18 +333,25 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout } 
       run = null;
     },
 
-    toolStarted(tool) {
+    // nested: { agent } for a subagent's call. Its lines are indented under
+    // the delegation, which keeps the status line.
+    toolStarted(tool, nested) {
+      if (nested) return;
       phase = describeTool(tool);
       renderStatus(phase);
     },
 
-    toolFinished(tool, result) {
+    toolFinished(tool, result, nested) {
       if (run) run.steps++;
       const failed = isToolFailure(result);
+      const label = nested ? `${nested.agent} › ${describeTool(tool)}` : describeTool(tool);
+      const indent = nested ? "      " : "  ";
       if (failed) {
         if (run) run.errors++;
-        ui.message("ERROR", `${describeTool(tool)}\n${result.error || `Exit ${result.exit_code}: ${result.stderr || "command failed"}`}`);
-      } else if (activityVisible) out(color.dim(`  ✓ ${describeTool(tool)}`));
+        ui.message("ERROR", `${label}\n${result.error || `Exit ${result.exit_code}: ${result.stderr || "command failed"}`}`);
+      } else if (result?.action === "agent_report") {
+        out(color.dim(`${indent}${result.status === "complete" ? "✓" : "•"} ${label} · ${result.status}`));
+      } else if (activityVisible) out(color.dim(`${indent}✓ ${label}`));
       for (const warning of result?.warnings || []) out(color.yellow(`  ${compactLine(warning, 200)}`));
     },
 

@@ -7,9 +7,9 @@ import { join, dirname, basename, parse, relative, resolve as _resolve, isAbsolu
 import { randomUUID } from "node:crypto";
 import {
   CONFIG_DIR, CONFIG_PATH, SESSION_DIR, AGENTS_PATH, AGENTS_FILENAME, LEGACY_NOTES_PATH,
-  SKILLS_DIR, TOOLS_DIR, MAX_GUIDANCE_CHARS, MAX_SKILLS_CHARS,
+  SKILLS_DIR, TOOLS_DIR, SUBAGENTS_DIR, MAX_GUIDANCE_CHARS, MAX_SKILLS_CHARS,
   DEFAULT_MAX_CONTEXT_CHARS, MIN_CONTEXT_CHARS, MAX_CONTEXT_CHARS_LIMIT,
-  DEFAULT_KEEP_RECENT_MESSAGES, REASONING_EFFORTS,
+  DEFAULT_KEEP_RECENT_MESSAGES, DEFAULT_OLD_RESULT_CHARS, MAX_TOOL_RESULT_CHARS, REASONING_EFFORTS,
   MIN_TEMPERATURE, MAX_TEMPERATURE, MIN_TOP_P, MAX_TOP_P,
   MIN_REQUEST_TIMEOUT_MS, MAX_REQUEST_TIMEOUT_MS, MAX_MAX_TOKENS,
   DEFAULT_REQUEST_RETRIES, MAX_REQUEST_RETRIES, CHAT_TIMEOUT_MS,
@@ -22,6 +22,7 @@ export function ensureExtensionDirs() {
     mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
     mkdirSync(SKILLS_DIR, { recursive: true, mode: 0o700 });
     mkdirSync(TOOLS_DIR, { recursive: true, mode: 0o700 });
+    mkdirSync(SUBAGENTS_DIR, { recursive: true, mode: 0o700 });
     mkdirSync(SESSION_DIR, { recursive: true, mode: 0o700 });
   } catch {}
 }
@@ -279,6 +280,7 @@ const MAX_REQUEST_DEADLINE_MS = 24 * 60 * 60 * 1000;
 export const DEFAULT_TUNABLES = {
   maxContextChars: DEFAULT_MAX_CONTEXT_CHARS,
   keepRecentMessages: DEFAULT_KEEP_RECENT_MESSAGES,
+  oldResultChars: DEFAULT_OLD_RESULT_CHARS,
   requestRetries: DEFAULT_REQUEST_RETRIES,
   requestTimeoutMs: CHAT_TIMEOUT_MS,
   requestDeadlineMs: DEFAULT_REQUEST_DEADLINE_MS,
@@ -319,6 +321,11 @@ export function readTunables(config = readSavedConfig()) {
     }),
     keepRecentMessages: parseOptionalNumber("KEEP_RECENT_MESSAGES", config.KEEP_RECENT_MESSAGES, {
       min: 1, max: 100, integer: true, fallback: DEFAULT_KEEP_RECENT_MESSAGES, warnings,
+    }),
+    // Tool results from earlier turns are sent shortened to this many
+    // characters (0 sends them in full). The saved history keeps them whole.
+    oldResultChars: parseOptionalNumber("OLD_RESULT_CHARS", config.OLD_RESULT_CHARS, {
+      min: 0, max: MAX_TOOL_RESULT_CHARS, integer: true, fallback: DEFAULT_OLD_RESULT_CHARS, warnings,
     }),
     requestRetries: parseOptionalNumber("REQUEST_RETRIES", config.REQUEST_RETRIES, {
       min: 0, max: MAX_REQUEST_RETRIES, integer: true, fallback: DEFAULT_REQUEST_RETRIES, warnings,

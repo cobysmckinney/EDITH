@@ -62,6 +62,29 @@ export const COMMANDS = [
     "tool) until it understands the task, then writes\n" +
     "~/.edith/skills/<name>.md. Keep answering normally; there is no separate\n" +
     "stop step." },
+  { name: "/mode", description: "Ask, auto or plan: how this chat approves changes", usage: "[ask|auto|plan]", help:
+    "ask: every change waits for your approval. auto: changes run without asking.\n" +
+    "plan: read-only. EDITH investigates and presents a plan; approve it and the chat\n" +
+    "switches to auto and carries the plan out. In every mode, risky commands and\n" +
+    "Administrator actions still ask. Works while a task runs. Without a choice the\n" +
+    "chat follows CONFIRM_TOOLS (ask when set, else auto). Saved with the conversation.",
+  picker: [
+    { command: "/mode ask", description: "Approve every change" },
+    { command: "/mode auto", description: "Run changes without asking" },
+    { command: "/mode plan", description: "Read-only: plan first, then run it on approval" },
+  ] },
+  { name: "/subagents", description: "Browse the subagents EDITH can delegate to", helpUsage: "/subagents [list|show <name>|path]", help:
+    "EDITH hands self-contained work to subagents with delegate_task. Each works in\n" +
+    "its own context with its own tools and budget and returns a checked report.\n" +
+    "Built in: researcher and verifier (read-only) and worker (can make changes;\n" +
+    "every change goes through your usual approvals). Several run at once.\n" +
+    "Add your own as ~/.edith/subagents/<name>.md: front matter (description, tools:\n" +
+    "read-only | all | names, access: read-only | act, model, max_rounds,\n" +
+    "max_tool_calls) followed by the subagent's instructions.",
+  picker: [
+    { command: "/subagents list", description: "List subagents" },
+    { command: "/subagents show", description: "Read a subagent's role and tools", usage: "<name>" },
+  ] },
   { name: "/save-workflow", help:
     "Preview a generalized file-update candidate only when the current task has\n" +
     "host-verified read-back receipts. Rerun a synthetic changed-input fixture;\n" +
@@ -149,6 +172,8 @@ EXTENSIBILITY (~/.edith)
 
 ~/.edith/skills/  Store .md/.txt skill files (e.g. refactor.md) to add reusable domain knowledge.
 ~/.edith/tools/   Store .js/.mjs tool modules exporting default { name, description, parameters, execute }.
+~/.edith/subagents/  Store <name>.md subagents: front matter (description, tools, access, model,
+                   max_rounds, max_tool_calls) and instructions. See /subagents.
 
 CONFIG TUNING
 

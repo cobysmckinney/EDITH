@@ -1347,7 +1347,8 @@ test('compaction preserves the exact applied correction rather than relying on a
 test("agent compacts completed turns before the next provider request and preserves task state", async () => {
   const { readBuiltInSkills } = await import("../src/extensions.js");
   const compactBudget = JSON.stringify({ messages: buildRequestMessages([{ role: "user", content: "Continue verification" }], "native", "", false, readBuiltInSkills()), tools: TOOL_DEFINITIONS }).length + 12000;
-  config("MAX_CONTEXT_CHARS=120000\nKEEP_RECENT_MESSAGES=1\nCOMPACTION=deterministic\n");
+  // Full earlier results, so this exercises compaction, not OLD_RESULT_CHARS.
+  config("MAX_CONTEXT_CHARS=120000\nKEEP_RECENT_MESSAGES=1\nCOMPACTION=deterministic\nOLD_RESULT_CHARS=0\n");
   let count = 0;
   const { agent, ui } = await agentWith(async (messages, _text, _signal, options) => {
     count++;
@@ -1358,7 +1359,7 @@ test("agent compacts completed turns before the next provider request and preser
     return final();
   }, [custom("large_read", () => ({ content: "x".repeat(55000), revision: "revision" }), "read-only")]);
   await agent.submit("Preserve permissions while investigating");
-  config(`MAX_CONTEXT_CHARS=${compactBudget}\nKEEP_RECENT_MESSAGES=1\nCOMPACTION=deterministic\n`);
+  config(`MAX_CONTEXT_CHARS=${compactBudget}\nKEEP_RECENT_MESSAGES=1\nCOMPACTION=deterministic\nOLD_RESULT_CHARS=0\n`);
   await agent.submit("Continue verification");
   assert.equal(count, 3);
   assert(agent.conversation[0].content.startsWith("EDITH CONVERSATION SUMMARY"));

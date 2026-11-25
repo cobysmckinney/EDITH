@@ -61,7 +61,7 @@ export function installCommandHandlers(ctx) {
         (dependencies.saveRecovery ?? saveRecovery)({ messages: restored, model: ctx.currentModel(), toolMode: saved.toolMode,
           conversationId: saved.conversationId, plan: saved.plan, activeSkills: saved.activeSkills,
           taskEvidence: saved.taskEvidence, taskUpdate: saved.taskUpdate, taskWorkspace: saved.taskWorkspace, taskBatch: saved.taskBatch,
-          toolGroups: saved.toolGroups }, nextRecoveryId, recoveryOwner);
+          toolGroups: saved.toolGroups, approvalMode: saved.approvalMode }, nextRecoveryId, recoveryOwner);
       }
       await ctx.computerSession.reset();
       ctx.releaseCheckpoint();
@@ -77,7 +77,7 @@ export function installCommandHandlers(ctx) {
         (mismatch ? ` Saved workspace was ${saved.workspace || "unknown"}; user explicitly chose current workspace ${process.cwd()}. Old paths/results may not apply.` : "");
       ui.reset();
       ui.enterConversation();
-      ui.setMeta({ guidanceEnabled: ctx.guidanceEnabled, toolMode: ctx.toolMode, model: ctx.currentModel() });
+      ctx.publishMeta();
       for (const message of ctx.conversation) {
         ui.message(message.role === "user" ? "HISTORY" : message.role === "tool" ? "TOOL HISTORY" : "EDITH", message.content || (message.tool_calls ? "[Historical native tool requests; not executed]" : ""));
       }
@@ -329,7 +329,7 @@ export function installCommandHandlers(ctx) {
     if (calls.length !== 1 || calls[0].name !== "list_files" || calls[0].args.path !== ".") {
       return display("Tool check", "The endpoint did not return the requested list_files('.') call. Nothing executed.\n\n" + (reply.text ? `Reply:\n${reply.text.slice(0, 1200)}\n\n` : "") + "This cannot distinguish a gateway that dropped the tool definition from a model that declined it.");
     }
-    const result = await ctx.dispatchTool(calls[0], current, { confirmTools: false });
+    const result = await ctx.dispatchTool(calls[0], ctx.createRootTurn(current, { tunables: { ...tunables, confirmTools: false } }));
     checkCurrent(current);
     if (result.error) {
       throw new Error(`Tool invocation received, but the local listing failed: ${result.error}`);

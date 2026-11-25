@@ -48,5 +48,10 @@
   Ed25519 signature on latest.json against src/update/release-key.js and the
   zip's SHA-256 from that signed manifest. The private release key never
   enters the repository.
+- One agent engine: src/agent/turn-loop.js runs a frame (history, toolset,
+  signal, UI sink, policy) and src/agent/tool-dispatch.js dispatches its calls.
+  The chat's turn is the root frame; subagents (delegate_task,
+  src/agent/subagents.js, profiles in src/subagents/) are child frames of the
+  same engine. Add behavior as frame policy; never a second agent loop.
 - Built-in tools live in src/ (computer tool + Cua service in src/computer/);
   user extensions live in ~/.edith/skills and ~/.edith/tools

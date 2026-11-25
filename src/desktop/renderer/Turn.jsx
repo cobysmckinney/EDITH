@@ -4,7 +4,7 @@ import { Icon } from './Icons.jsx';
 import { Author } from './Message.jsx';
 import { Markdown } from './Markdown.jsx';
 import { copyText } from './clipboard.js';
-import { formatElapsed, formatStepDuration, splitTurn, thinkingDuration } from './turns.js';
+import { childSteps, formatElapsed, formatStepDuration, splitTurn, thinkingDuration } from './turns.js';
 import { foldSummary, liveLabel, outcomeView, outputPreview, stepParts } from './chat-store.js';
 
 // One reply of EDITH. While it runs, a compact work block shows reasoning,
@@ -53,13 +53,16 @@ function StepOutput({ text }) {
   </div>;
 }
 
-export const StepRow = memo(function StepRow({ entry }) {
+// nested: a subagent's own steps, listed under its row. They show while it
+// works and fold with the row's details once it has finished.
+export const StepRow = memo(function StepRow({ entry, nested = [] }) {
   const [open, setOpen] = useState(false);
   const { action, target } = stepParts(entry.label);
   const running = entry.status === 'running';
   const expandable = !running;
   const detailId = `${entry.id}-detail`;
-  return <li className={`step step-${entry.status}`}>
+  const agent = nested.length > 0 || String(entry.label ?? '').startsWith('Subagent ');
+  return <li className={`step step-${entry.status}${agent ? ' step-agent' : ''}`}>
     <button type="button" className="step-head" aria-expanded={expandable ? open : undefined} aria-controls={expandable ? detailId : undefined}
       disabled={!expandable} onClick={() => setOpen(value => !value)}>
       <span className="step-icon" role="img" aria-label={STEP_STATES[entry.status] ?? entry.status}>
@@ -78,6 +81,9 @@ export const StepRow = memo(function StepRow({ entry }) {
       </dl>
       {entry.detail ? <StepOutput text={entry.detail} /> : null}
     </div>}
+    {nested.length > 0 && (running || open) && <ol className="step-children" aria-label={`${action} steps`}>
+      {nested.map(child => <StepRow key={child.id} entry={child} />)}
+    </ol>}
   </li>;
 });
 
@@ -96,20 +102,22 @@ function ThinkingRow({ entry, duration, active, showReasoning }) {
   </li>;
 }
 
-function WorkItem({ entries, index, endAt, active, showReasoning }) {
+function WorkItem({ entries, index, endAt, active, showReasoning, nested }) {
   const entry = entries[index];
   if (entry.role === 'THINKING') {
     return <ThinkingRow entry={entry} duration={thinkingDuration(entries, index, endAt)} active={active && index === entries.length - 1}
       showReasoning={showReasoning} />;
   }
-  if (entry.role === 'STEP') return <StepRow entry={entry} />;
+  if (entry.role === 'STEP') return <StepRow entry={entry} nested={nested} />;
   return <li className="work-line interim"><Markdown text={entry.text} /></li>;
 }
 
+// A subagent's steps render inside its row, not at the top level.
 function WorkList({ entries, count, endAt, active, showReasoning }) {
+  const children = childSteps(entries);
   return <ol className="work-list">
-    {entries.slice(0, count).map((entry, index) => <WorkItem key={entry.id} entries={entries} index={index} endAt={endAt}
-      active={active} showReasoning={showReasoning} />)}
+    {entries.slice(0, count).map((entry, index) => entry.parent ? null : <WorkItem key={entry.id} entries={entries} index={index} endAt={endAt}
+      active={active} showReasoning={showReasoning} nested={children.get(entry.id)} />)}
   </ol>;
 }
 

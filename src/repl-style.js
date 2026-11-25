@@ -74,6 +74,7 @@ export function describeTool(tool) {
   const args = tool.args ?? {};
   const label = tool.name === "computer"
     ? COMPUTER_LABELS[args.operation] || `Computer: ${args.operation || "working"}`
+    : tool.name === "delegate_task" ? `Subagent ${typeof args.agent === "string" ? args.agent.slice(0, 40) : "researcher"}`
     : TOOL_LABELS[tool.name] || tool.name;
   // Avoid echoing typed text, clipboard contents, or entire shell commands.
   const target = args.path || args.filename || args.pattern || args.title || args.process ||

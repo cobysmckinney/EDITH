@@ -13,6 +13,7 @@ export function installLifecycle(ctx) {
 
   function quit() {
     if (quitPromise) return quitPromise;
+    ctx.cancelPendingResume?.();
     ctx.releaseCheckpoint();
     ctx.closed = true;
     ctx.operation?.controller.abort(new DOMException("EDITH is closing.", "AbortError"));
@@ -24,6 +25,7 @@ export function installLifecycle(ctx) {
   }
 
   async function newConversation() {
+    ctx.cancelPendingResume?.();
     ctx.skillAuthoringName = "";
     ctx.releaseCheckpoint();
     ctx.recoveryId = `recovery-${makeSessionId()}`;
@@ -39,7 +41,7 @@ export function installLifecycle(ctx) {
     ctx.requestNumber = 0;
     old?.controller.abort(new DOMException("Conversation reset via /new.", "AbortError"));
     ui.reset();
-    ui.setMeta({ guidanceEnabled: ctx.guidanceEnabled, toolMode: ctx.toolMode, model: ctx.currentModel() });
+    ctx.publishMeta();
     ui.setState("Ready");
     ui.focusInput();
     // A new conversation starts from a clean shell session too.
@@ -59,6 +61,9 @@ export function installLifecycle(ctx) {
       ui.cancelModal();
       ui.setState("Stopping", true);
       ui.activity(`Request #${ctx.operation.id}: cancellation requested via ${source}`);
+    } else if (ctx.cancelPendingResume?.()) {
+      // Idle, with a paused task waiting: /stop cancels its continuation.
+      ui.message("SYSTEM", "The paused task will not continue automatically. Send a message when you want to go on.");
     } else if (quitWhenIdle) {
       quit();
     }
@@ -98,7 +103,7 @@ export function installLifecycle(ctx) {
     ctx.refreshGuidance();
     ctx.ready = true;
 
-    ui.setMeta({ guidanceEnabled: ctx.guidanceEnabled, toolMode: ctx.toolMode, skillCount: ctx.userSkills.length, model: ctx.currentModel() });
+    ctx.publishMeta({ skillCount: ctx.userSkills.length });
     reportStartup(limitProblem);
     ui.setState("Ready");
     ui.showSplash();

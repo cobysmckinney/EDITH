@@ -3,7 +3,8 @@
 // Every model and tool-mode change goes through selectModel and setToolMode,
 // so the saved provider list stays in step.
 import { CONFIG_PATH, DEFAULT_MAX_TOOL_ROUNDS, HARD_MAX_TOOL_ROUNDS } from "../constants.js";
-import { TOOL_DEFINITIONS } from "../tool-definitions.js";
+import { TOOL_DEFINITIONS, isReadOnlyTool } from "../tool-definitions.js";
+import { readSubagentProfiles, delegateTaskDefinition } from "../subagents/profiles.js";
 import {
   readSavedConfig, saveConfig, readAgentsContext, readWorkspaceGuidance, saveGuidance,
   normalizeConfigValue, normalizeToolMode, guidanceSharingEnabled, ensureExtensionDirs,
@@ -43,14 +44,17 @@ export function installSettings(ctx) {
     if (ctx.closed) return;
     ctx.userSkills = skills;
     ctx.userTools = tools;
+    refreshSubagents();
     // Scheduled runs without computer permission never see those tools.
     const excluded = new Set(dependencies.excludeTools ?? []);
+    // delegate_task lists this agent's subagents, built in and personal.
+    const delegate = delegateTaskDefinition(ctx.subagentProfiles);
     ctx.combinedToolDefinitions = [
-      ...TOOL_DEFINITIONS,
+      ...TOOL_DEFINITIONS.map((definition) => definition.function.name === delegate.function.name ? delegate : definition),
       ...ctx.userTools.filter((t) => !t.error).map((t) => t.definition),
     ].filter((definition) => !excluded.has(definition.function.name));
     ctx.combinedToolRegistry = leaseComputerTools(ctx, { ...TOOL_REGISTRY, ...bindFeatureHandlers(ctx.featureStates, ctx.agentId, { ui, headless: () => dependencies?.headless === true || ui.headless === true }), ...agentToolHandlers, ...ctx.batchHandlers,
-      load_tools: (args) => ctx.loadToolsHandler(args) });
+      load_tools: (args) => ctx.loadToolsHandler(args), propose_plan: (args, context) => ctx.proposePlan(args, context) });
     for (const tool of ctx.userTools) {
       if (!tool.error) {
         ctx.combinedToolRegistry[tool.name] = tool.execute;
@@ -58,12 +62,22 @@ export function installSettings(ctx) {
     }
   }
 
+  // Personal subagents in ~/.edith/subagents. A file's problems are reported
+  // once, not on every turn.
+  function refreshSubagents() {
+    const { profiles, warnings } = readSubagentProfiles({ isReadOnlyTool: (name) => isReadOnlyTool(name, TOOL_DEFINITIONS) });
+    ctx.subagentProfiles = profiles;
+    const notice = warnings.join("\n");
+    if (notice && notice !== ctx.subagentWarnings) for (const warning of warnings) ui.activity(warning);
+    ctx.subagentWarnings = notice;
+  }
+
   function refreshGuidance() {
     const guidance = readAgentsContext();
     ctx.guidanceText = guidance.text;
     for (const warning of guidance.warnings) ui.activity(`Guidance warning: ${warning}`);
     ctx.guidanceEnabled = guidanceSharingEnabled();
-    ui.setMeta({ guidanceEnabled: ctx.guidanceEnabled, toolMode: ctx.toolMode, model: currentModel() });
+    ctx.publishMeta();
   }
 
   // Re-read each request so editing ~/.edith/config takes effect without a restart.
@@ -94,7 +108,7 @@ export function installSettings(ctx) {
   }
 
   function publishMeta() {
-    ui.setMeta({ guidanceEnabled: ctx.guidanceEnabled, toolMode: ctx.toolMode, model: currentModel() });
+    ctx.publishMeta();
   }
 
   // The saved provider a chat chose, or null when it was deleted since.
@@ -215,5 +229,5 @@ export function installSettings(ctx) {
     settingsChanged();
   }
 
-  Object.assign(ctx, { refreshExtensions, refreshGuidance, refreshLimits, updateConfigValue, editAgents, setToolMode, selectModel, useProvider, useChatModel, currentModel, syncSettings });
+  Object.assign(ctx, { refreshExtensions, refreshSubagents, refreshGuidance, refreshLimits, updateConfigValue, editAgents, setToolMode, selectModel, useProvider, useChatModel, currentModel, syncSettings });
 }

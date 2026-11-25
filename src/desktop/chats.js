@@ -510,6 +510,16 @@ export function createChatManager(options) {
     return true;
   }
 
+  // The chat's approval mode: ask, auto or plan (src/agent/modes.js). Allowed
+  // while the chat works, so a running task can switch to auto.
+  function setMode(chatId, mode) {
+    const chat = get(chatId);
+    if (!["ask", "auto", "plan"].includes(mode)) throw new Error("Invalid mode.");
+    const problem = chat.agent.setApprovalMode(mode);
+    if (problem) throw new Error(problem);
+    return chat.agent.approvalMode;
+  }
+
   // Ends the chat's elevated (Administrator) session, if it has one.
   async function closeAdmin(chatId) {
     const chat = get(chatId);
@@ -641,7 +651,7 @@ export function createChatManager(options) {
     get activeChatId() { return activeChatId; },
     get configured() { return configured; },
     get(chatId) { return get(chatId); },
-    list, start, create, snapshot, whenStarted, activate, markSeen, rename, submit, settle, clearSettled, setModel, command, updateTask, cancel, answer, answerCredential, close, closeAdmin,
+    list, start, create, snapshot, whenStarted, activate, markSeen, rename, submit, settle, clearSettled, setModel, command, updateTask, cancel, answer, answerCredential, close, closeAdmin, setMode,
     openSession, chatWithSession, anyWorking, assertNoneWorking, settingsChat, afterSettingsChange, quitAll, debugState, emitStatus,
     workingCount,
   };

@@ -221,6 +221,15 @@ CONFIGURATION
            range 20000..4000000. Recent-message target: default 8, range 1..100.
            These are not token counts. See CONTEXT AND RECOVERY below.
 
+       OLD_RESULT_CHARS
+           Tool results from earlier turns (pages, documents, command output)
+           are sent to the model shortened to this many characters, keeping
+           their beginning and end: default 3000, 0 sends them in full. The
+           current turn's results and the saved history are never shortened;
+           the model repeats a call when it needs an earlier result in full.
+           Every model round re-sends the conversation, so this is the main
+           saving on long tasks and on providers with a daily token quota.
+
        CONTEXT_TOKENS
            Optional context window in tokens (4000..2000000). When set, it
            replaces MAX_CONTEXT_CHARS, converted with the characters-per-token
@@ -297,7 +306,7 @@ DEBUG PACKS AND LOGS
        and one file per day: request start and finish (duration, rounds, tool
        calls, outcome), each model reply (duration, size, token counts), each
        tool call (name, operation, duration, result size, failure category),
-       approvals, compactions, helpers, scheduled runs and incidents. It
+       approvals, compactions, subagents, scheduled runs and incidents. It
        follows the same exclusions as debug packs. Files older than 30 days,
        or beyond 50 MB in total, are removed. Test runs do not write logs
        unless EDITH_LOG=1; EDITH_LOG=0 turns logging off.
@@ -415,7 +424,7 @@ PRODUCT DIRECTION
        semantic index, and there are no built-in service integrations (such as
        MCP); custom tools and the computer tool cover those today.
 
-WEB, MEMORY, PLANS AND HELPERS
+WEB, MEMORY AND PLANS
        web_search and web_fetch read the public web directly: search results
        come from SEARCH_PROVIDER, and pages are converted to Markdown-like
        text (paged for long pages; PDFs and other binaries are left to
@@ -435,18 +444,77 @@ WEB, MEMORY, PLANS AND HELPERS
        desktop composer, printed in the terminal, repeated to the model each
        step, and saved with the session.
 
-       delegate_task hands a bounded read-only research task to a helper.
-       It returns structured findings with exact successful read references,
-       gaps and partial/complete coverage; a citation proves only that the
-       tool returned material, not that the claim is true. Helpers share a
-       request-round read budget and can run concurrently; they cannot write
-       or independently verify a parent's task postcondition.
-
        use_skill loads a workflow from the skill index for the current task;
        view_image shows the model a PNG or JPEG file.
 
        The current local date, time and timezone accompany every request,
        and each user message carries the time it was sent.
+
+SUBAGENTS
+       delegate_task hands a self-contained task to a subagent. A subagent is
+       a second run of EDITH's engine inside the conversation's request: it
+       has its own context (only the task and context EDITH writes for it),
+       its own tools and budget, and it runs the same model loop, approvals,
+       task evidence and protocol checks as EDITH itself. Only its report
+       enters the conversation, so bulky reading and long tool sequences do
+       not crowd it. Several delegate_task calls in one reply run at the same
+       time (at most four).
+
+       Built-in subagents:
+
+       researcher
+           Read-only: web search and pages, local files and documents, saved
+           memory. Every finding must cite a source it actually read; a
+           finding without one is dropped and reported as a gap.
+
+       verifier
+           Read-only, including observing the desktop. Independently checks
+           claims or expected results and reports what it observed.
+
+       worker
+           Can make changes with EDITH's tools (files, shell, browser and
+           desktop). Every change is approved exactly as EDITH's own would
+           be; the approval names the subagent that asked.
+
+       A subagent finishes with submit_report: status (complete, partial or
+       blocked), a summary, findings with sources, and gaps. EDITH's host
+       checks the report before the conversation sees it: cited sources must
+       be ones this subagent read, conflicting findings are flagged, and the
+       list of changes comes from the host's own task evidence, never from
+       the model. A report that ends without submit_report, past its budget,
+       or after a failure is marked partial, stopped or failed.
+
+       What the host enforces for every subagent:
+           - its toolset: never delegate_task, update_plan, use_skill,
+             memory writes, schedules, saved hosts, scripts, skills, the
+             elevated shell or the batch ledger; run_shell runs one-off
+             processes and never touches the chat's persistent session;
+           - read-only access: a change is refused before anyone is asked;
+           - its budget of replies and tool calls;
+           - the desktop: one subagent at a time per request may use the
+             computer and clipboard tools;
+           - cancellation: /stop stops every subagent; /update stops them
+             before their next step so EDITH can re-plan;
+           - evidence: its changes are task actions like EDITH's own, so an
+             unknown outcome still blocks a matching retry.
+
+       Personal subagents are Markdown files in ~/.edith/subagents/<name>.md
+       (lowercase name, at most 24 files):
+
+           ---
+           description: Drafts replies to customer emails
+           tools: read_file, web_fetch      (read-only | all | tool names)
+           access: read-only                (read-only | act; optional)
+           model: gpt-5-mini                (optional)
+           max_rounds: 12                   (optional, up to 60)
+           max_tool_calls: 40               (optional, up to 200)
+           ---
+           Instructions for the subagent.
+
+       Without access, a tool list that contains a tool able to change
+       something makes the subagent able to act. A model is used only when a
+       saved, enabled provider serves it; otherwise the chat's model runs the
+       subagent. Built-in names are reserved. /subagents lists them all.
 
 MODEL PROVIDERS
        Several OpenAI-compatible endpoints can be saved, each with its own
@@ -497,6 +565,55 @@ LEGACY CONNECTION DATA
        You may remove that file manually if you no longer need it. Removing
        local data does not revoke server-side consent; manage that separately
        in your Microsoft account or organization.
+
+APPROVAL MODES
+       Each chat has an approval mode, switched with /mode or the Ask, Auto
+       and Plan buttons under the desktop composer (also while a task runs):
+
+       ask
+           Every call that can change something waits for your approval.
+
+       auto
+           Changes run without asking.
+
+       plan
+           Read-only. The host refuses anything that would change state
+           (including subagents that can make changes) before anyone is
+           asked. EDITH investigates, then presents a plan with
+           propose_plan. Approve it and the chat switches to auto and EDITH
+           carries the plan out in the same turn; "Keep planning" leaves it
+           in plan mode for your feedback.
+
+       In every mode, commands EDITH flags as risky, Administrator actions,
+       forced remote approvals and tools that always ask still ask, and
+       explicit deny rules still win. A chat without a chosen mode follows
+       CONFIRM_TOOLS (ask when set, else auto). The mode is saved with the
+       conversation and restored by /resume; /new keeps the chat's mode.
+
+USAGE LIMITS AND PAUSED TASKS
+       A provider's usage limit (a daily credit or token quota, out of
+       credit, HTTP 402) is told apart from a short rate limit. The provider
+       is switched off until it resets: the time it gives ("Quota resets in
+       1h 38m", a reset time, a retry-after header), or else the start of
+       the next day. The request moves to the next saved provider that
+       serves the model at once; moving off exhausted providers does not use
+       up REQUEST_RETRIES.
+
+       When every provider for the model is out and one resets within 12
+       hours, the task pauses instead of failing: the reply shows Paused and
+       when EDITH will continue, and a minute after the reset it continues
+       the same task by itself (as /continue, so recorded actions and unknown
+       outcomes carry over and nothing that ran is replayed). Sending a
+       message, any command, /stop or /new cancels the automatic
+       continuation; at most three per task. Unattended scheduled runs never
+       pause.
+
+       Each model round re-sends the conversation, so long tasks spend most
+       of their tokens on material they already read. OLD_RESULT_CHARS
+       (default 3000) sends earlier tasks' tool results shortened; the
+       current task's results and the saved history stay whole. Delegating
+       bulky reading to a researcher subagent keeps it out of the
+       conversation altogether.
 
 SCHEDULED TASKS
        Ask EDITH to schedule something ("every weekday at 8, summarize my
@@ -604,6 +721,13 @@ COMMANDS
        /tools [bridge|native|test|status]
            Inspect tool mode status, switch transport protocol, or execute a
            read-only verification test.
+
+       /mode [ask|auto|plan]
+           Show or change this chat's approval mode. See APPROVAL MODES.
+
+       /subagents [list|show <name>|path]
+           List the subagents delegate_task can use (built in and personal),
+           or read one's role, tools, access and budget. See SUBAGENTS.
 
        /skills [list|show <name>|run <name> <task>|path]
            Inspect built-in skills plus user skills in ~/.edith/skills/.
@@ -820,7 +944,7 @@ TOOL EXECUTION PROTOCOLS
        web_search / web_fetch, memory_save / memory_search / memory_delete,
        update_plan, use_skill, view_image, delegate_task, schedule_task /
        list_scheduled_tasks / cancel_scheduled_task
-           See WEB, MEMORY, PLANS AND HELPERS and SCHEDULED TASKS.
+           See WEB, MEMORY AND PLANS, SUBAGENTS and SCHEDULED TASKS.
 
        Modes:
 
@@ -962,6 +1086,9 @@ FILES
 
        ~/.edith/tools/
            Custom JavaScript/ESM tools dynamically loaded at runtime.
+
+       ~/.edith/subagents/
+           Personal subagents (Markdown with front matter). See SUBAGENTS.
 
        ~/.edith/sessions/
            Private plaintext manual saves and bounded recovery checkpoints.

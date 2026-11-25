@@ -1,0 +1,448 @@
+// Subagents (delegate_task): child frames of the engine. These drive a real
+// agent with a scripted model and check what the host enforces: toolsets,
+// read-only access, budgets, approvals labelled with the subagent, the
+// host's record of changes, source-checked findings, parallel runs and
+// cancellation.
+import test, { after, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const fixture = mkdtempSync(join(tmpdir(), "edith-subagents-"));
+const originalCwd = process.cwd();
+const originalEnv = { ...process.env };
+const home = join(fixture, "home");
+const workspace = join(fixture, "workspace");
+mkdirSync(home); mkdirSync(workspace);
+process.env.HOME = home; process.env.USERPROFILE = home;
+process.chdir(workspace);
+for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
+const { CONFIG_PATH, CONFIG_DIR, SUBAGENTS_DIR } = await import("../src/constants.js");
+const { createAgent } = await import("../src/agent.js");
+const { finishReply } = await import("../src/api.js");
+const { TOOL_DEFINITIONS } = await import("../src/tool-definitions.js");
+const { groupToolBatches, MAX_PARALLEL_AGENTS } = await import("../src/agent/tool-dispatch.js");
+const { parseSubagentFile, readSubagentProfiles, delegateTaskDefinition, BUILT_IN_SUBAGENTS } = await import("../src/subagents/profiles.js");
+const { buildReport, readSources } = await import("../src/subagents/report.js");
+const { resolveSubagentModel, subagentDefinitions } = await import("../src/agent/subagents.js");
+mkdirSync(CONFIG_DIR, { recursive: true });
+mkdirSync(SUBAGENTS_DIR, { recursive: true });
+const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n";
+beforeEach(() => {
+  writeFileSync(CONFIG_PATH, baseConfig);
+  rmSync(SUBAGENTS_DIR, { recursive: true, force: true });
+  mkdirSync(SUBAGENTS_DIR, { recursive: true });
+});
+after(() => {
+  process.chdir(originalCwd);
+  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
+  Object.assign(process.env, originalEnv);
+  rmSync(fixture, { recursive: true, force: true });
+});
+
+function mockUi({ approve = true } = {}) {
+  const events = [];
+  const ui = { events, viewMode: "splash" };
+  for (const name of ["setMeta", "setState", "focusInput", "activity", "follow", "append", "cancelModal", "notice", "close", "showSplash"]) ui[name] = (...args) => { events.push([name, ...args]); };
+  ui.message = (...args) => { events.push(["message", ...args]); return {}; };
+  ui.enterConversation = () => { ui.viewMode = "conversation"; };
+  ui.reset = () => { ui.viewMode = "splash"; events.push(["reset"]); };
+  ui.toolStarted = (tool, nested) => events.push(["toolStarted", tool.name, nested?.agent ?? null, nested?.parent?.name ?? null]);
+  ui.toolFinished = (tool, result, nested) => events.push(["toolFinished", tool.name, nested?.agent ?? null, result]);
+  ui.confirmTool = async (tool, options) => { events.push(["approval", tool.name, tool.agent ?? null, options.agent ?? null]); return approve; };
+  return ui;
+}
+let callId = 0;
+function callsWith(...specs) {
+  return finishReply({ role: "assistant", content: null, tool_calls: specs.map(([name, args = {}]) => ({ id: `id-${++callId}`, type: "function", function: { name, arguments: JSON.stringify(args) } })) }, "tool_calls");
+}
+const final = (text = "done") => finishReply({ role: "assistant", content: text }, "stop");
+const report = (fields) => callsWith(["submit_report", { status: "complete", summary: "Done.", ...fields }]);
+async function agentWith(api, ui = mockUi()) {
+  const agent = createAgent(ui, { executeLlmCall: api, loadCustomTools: async () => [] });
+  await agent.start();
+  return { agent, ui };
+}
+const toolResults = (agent) => agent.conversation.filter((message) => message.role === "tool").map((message) => JSON.parse(message.content));
+const reports = (agent) => toolResults(agent).filter((result) => result.action === "agent_report");
+
+// Routes each model request: a subagent's requests carry its briefing.
+function subagentOf(messages) {
+  const text = JSON.stringify(messages);
+  const name = /EDITH SUBAGENT: ([a-z0-9_-]+)/.exec(text)?.[1] ?? null;
+  const task = /\\nTASK\\n(.*?)\\n/.exec(text)?.[1] ?? null;
+  const rounds = messages.filter((message) => message.role === "assistant").length;
+  return name ? { name, task, rounds, text } : null;
+}
+// root(messages) answers the conversation; child(sub, messages) a subagent.
+function router({ root, child }) {
+  const sent = [];
+  const api = async (messages, _onText, signal, options) => {
+    const sub = subagentOf(messages);
+    sent.push({ messages, options, sub, signal });
+    return sub ? child(sub, messages, signal, options) : root(messages, signal, options);
+  };
+  return { api, sent };
+}
+// The conversation delegates once (calls), then answers after the results.
+const delegating = (...calls) => (messages) => messages.some((message) => message.role === "tool") ? final("All done.") : callsWith(...calls);
+
+function writeProfile(name, text) {
+  writeFileSync(join(SUBAGENTS_DIR, `${name}.md`), text);
+}
+
+// --------------------------------------------------------------- reports --
+
+test("a researcher's findings may cite only sources it read; unsupported findings are dropped", async () => {
+  writeFileSync(join(workspace, "a.txt"), "Launch: March 4");
+  const { api } = router({
+    root: delegating(["delegate_task", { agent: "researcher", task: "Find the launch date" }]),
+    child: (sub) => sub.rounds === 0 ? callsWith(["read_file", { path: "a.txt" }]) : report({ findings: [
+      { key: "launch", value: "March 4", refs: ["a.txt"] },
+      { key: "price", value: "$5", refs: ["b.txt"] },
+      { key: "team", value: "Unknown" },
+    ] }),
+  });
+  const { agent } = await agentWith(api);
+  await agent.submit("When is the launch?");
+  const [result] = reports(agent);
+  assert.equal(result.status, "partial");
+  assert.deepEqual(result.findings, [{ key: "launch", value: "March 4", refs: ["a.txt"] }]);
+  assert.match(result.gaps.join(" "), /price.*not read|price.*no source/i);
+  assert.match(result.gaps.join(" "), /team.*no source/i);
+  assert.equal(result.source_verification, "tool_result_only");
+  agent.quit();
+});
+
+test("a subagent that answers in prose is asked once for a report, then its prose is kept as unchecked", async () => {
+  const { api, sent } = router({
+    root: delegating(["delegate_task", { task: "Summarize" }]),
+    child: () => final("It is March 4."),
+  });
+  const { agent } = await agentWith(api);
+  await agent.submit("Summarize it");
+  const childRequests = sent.filter((entry) => entry.sub);
+  assert.equal(childRequests.length, 2);
+  assert.match(childRequests[1].sub.text, /Finish by calling submit_report/);
+  const [result] = reports(agent);
+  assert.equal(result.status, "partial");
+  assert.equal(result.summary, "It is March 4.");
+  assert.match(result.gaps.join(" "), /without a structured report/);
+  agent.quit();
+});
+
+test("submit_report must be alone in its reply; other calls in that reply are not run", async () => {
+  writeFileSync(join(workspace, "x.txt"), "x");
+  let rounds = 0;
+  const { api } = router({
+    root: delegating(["delegate_task", { task: "Read x" }]),
+    child: () => (++rounds === 1 ? callsWith(["read_file", { path: "x.txt" }], ["submit_report", { status: "complete", summary: "early" }]) : report({ summary: "after" })),
+  });
+  const { agent } = await agentWith(api);
+  await agent.submit("Go");
+  const [result] = reports(agent);
+  assert.equal(result.summary, "after");
+  assert.equal(result.tool_calls, 0);
+  agent.quit();
+});
+
+test("report checks: redirects, failed reads, conflicts and unsettled changes keep a report partial", () => {
+  const profile = { name: "researcher", requireSources: true };
+  const fetch = { name: "web_fetch", args: { url: "https://start.example/" } };
+  const observed = new Set(readSources(fetch, { content: "x", final_url: "https://final.example/" }));
+  assert.ok(observed.has("https://final.example/") && observed.has("https://start.example/"));
+  assert.deepEqual(readSources({ name: "read_file", args: { path: "a" } }, { error: "missing" }), []);
+  assert.deepEqual(readSources({ name: "web_search", args: { query: "q" } }, { results: [] }), []);
+  const conflict = buildReport({ submission: { status: "complete", summary: "s", findings: [
+    { key: "k", value: "1", refs: ["https://final.example/"] }, { key: "k", value: "2", refs: ["https://final.example/"] }] } },
+  { profile, observed, changes: [], stats: {} });
+  assert.equal(conflict.status, "partial");
+  assert.match(conflict.gaps.join(" "), /Conflicting/);
+  const unsettled = buildReport({ submission: { status: "complete", summary: "s" } },
+    { profile: { name: "worker" }, observed: new Set(), changes: [{ id: "a1", tool: "edit_file", state: "outcome_unknown" }], stats: {} });
+  assert.equal(unsettled.status, "partial");
+  const clean = buildReport({ submission: { status: "complete", summary: "s" } },
+    { profile: { name: "worker" }, observed: new Set(), changes: [{ id: "a1", tool: "edit_file", state: "verified" }], stats: {} });
+  assert.equal(clean.status, "complete");
+  const failed = buildReport({ failed: "boom" }, { profile, observed, changes: [], stats: {} });
+  assert.equal(failed.status, "failed");
+});
+
+// ------------------------------------------------------ access and budget --
+
+test("a worker's change is approved like EDITH's own, labelled with the worker, and recorded by the host", async () => {
+  writeFileSync(CONFIG_PATH, `${baseConfig}CONFIRM_TOOLS=1\n`);
+  const { api } = router({
+    root: delegating(["delegate_task", { agent: "worker", task: "Create the out folder" }]),
+    child: (sub) => sub.rounds === 0 ? callsWith(["make_directory", { path: "out" }]) : report({ summary: "Created out." }),
+  });
+  const { agent, ui } = await agentWith(api);
+  await agent.submit("Make a folder");
+  assert.ok(existsSync(join(workspace, "out")));
+  assert.deepEqual(ui.events.filter((event) => event[0] === "approval"), [["approval", "make_directory", "worker", "worker"]]);
+  const [result] = reports(agent);
+  assert.equal(result.agent, "worker");
+  assert.equal(result.changes.length, 1);
+  assert.equal(result.changes[0].tool, "make_directory");
+  assert.ok(["submitted", "verified"].includes(result.changes[0].state));
+  // The subagent's steps nest under its delegation in the UI.
+  assert.ok(ui.events.some((event) => event[0] === "toolStarted" && event[1] === "make_directory" && event[2] === "worker" && event[3] === "delegate_task"));
+  agent.quit();
+});
+
+test("while a worker's change runs, recovery already records it and the delegation as outcome unknown", async () => {
+  const saves = [];
+  let seenAtDispatch = null;
+  const slowWrite = { name: "slow_write", execute: async () => { seenAtDispatch = saves.at(-1); return { ok: true }; },
+    definition: { type: "function", function: { name: "slow_write", description: "Fixture write", parameters: { type: "object", properties: {}, additionalProperties: false } } } };
+  const { api } = router({
+    root: delegating(["delegate_task", { agent: "worker", task: "Write it" }]),
+    child: (sub) => sub.rounds === 0 ? callsWith(["slow_write", {}]) : report({ summary: "Written." }),
+  });
+  const agent = createAgent(mockUi(), { executeLlmCall: api, loadCustomTools: async () => [slowWrite],
+    saveRecovery: (state) => saves.push(JSON.parse(JSON.stringify(state))) });
+  await agent.start();
+  await agent.submit("Write");
+  assert.ok(seenAtDispatch, "a checkpoint was saved before the worker's change ran");
+  const inFlight = seenAtDispatch.taskEvidence.actions.find((action) => action.name === "slow_write");
+  assert.equal(inFlight?.state, "outcome_unknown");
+  const delegation = seenAtDispatch.messages.find((message) => message.role === "tool");
+  assert.match(delegation.content, /outcome unknown/);
+  assert.equal(reports(agent)[0].changes[0].tool, "slow_write");
+  agent.quit();
+});
+
+test("a denied change stops that line of work and the report is not complete", async () => {
+  writeFileSync(CONFIG_PATH, `${baseConfig}CONFIRM_TOOLS=1\n`);
+  const { api, sent } = router({
+    root: delegating(["delegate_task", { agent: "worker", task: "Create the denied folder" }]),
+    child: (sub) => sub.rounds === 0 ? callsWith(["make_directory", { path: "denied" }]) : report({ status: "blocked", summary: "Approval denied." }),
+  });
+  const { agent } = await agentWith(api, mockUi({ approve: false }));
+  await agent.submit("Make a folder");
+  assert.ok(!existsSync(join(workspace, "denied")));
+  const childResult = sent.filter((entry) => entry.sub).at(-1).messages.find((message) => message.role === "tool");
+  assert.match(childResult.content, /User denied/);
+  const [result] = reports(agent);
+  assert.equal(result.status, "blocked");
+  agent.quit();
+});
+
+test("a read-only subagent's change is refused before anyone is asked", async () => {
+  writeFileSync(CONFIG_PATH, `${baseConfig}CONFIRM_TOOLS=1\n`);
+  writeProfile("auditor", "---\ndescription: Audits folders\ntools: read_file, make_directory\naccess: read-only\n---\nCheck the folder.\n");
+  const { api, sent } = router({
+    root: delegating(["delegate_task", { agent: "auditor", task: "Create audit folder" }]),
+    child: (sub) => sub.rounds === 0 ? callsWith(["make_directory", { path: "audit" }]) : report({ status: "blocked", summary: "Read-only." }),
+  });
+  const { agent, ui } = await agentWith(api);
+  await agent.submit("Audit");
+  assert.ok(!existsSync(join(workspace, "audit")));
+  assert.ok(!ui.events.some((event) => event[0] === "approval"));
+  const childResult = sent.filter((entry) => entry.sub).at(-1).messages.find((message) => message.role === "tool");
+  assert.match(childResult.content, /read-only/);
+  // A read-only delegation is itself a read-only call.
+  assert.equal(reports(agent)[0].agent, "auditor");
+  agent.quit();
+});
+
+test("a subagent's tool-call budget is enforced by the host", async () => {
+  writeFileSync(join(workspace, "one.txt"), "1");
+  writeFileSync(join(workspace, "two.txt"), "2");
+  writeProfile("tiny", "---\ndescription: Reads one file\ntools: read_file\nmax_tool_calls: 1\n---\nRead the file.\n");
+  const { api, sent } = router({
+    root: delegating(["delegate_task", { agent: "tiny", task: "Read twice" }]),
+    child: (sub) => sub.rounds === 0 ? callsWith(["read_file", { path: "one.txt" }], ["read_file", { path: "two.txt" }]) : report({ status: "partial", summary: "Budget." }),
+  });
+  const { agent } = await agentWith(api);
+  await agent.submit("Read");
+  const results = sent.filter((entry) => entry.sub).at(-1).messages.filter((message) => message.role === "tool").map((message) => JSON.parse(message.content));
+  assert.ok(!results[0].error, results[0].error);
+  assert.match(results[1].error, /budget of 1 tool calls/);
+  assert.equal(reports(agent)[0].tool_calls, 1);
+  agent.quit();
+});
+
+test("a subagent that keeps working past its reply budget is stopped with a partial record", async () => {
+  for (let index = 1; index <= 4; index++) writeFileSync(join(workspace, `loop${index}.txt`), "loop");
+  writeProfile("looper", "---\ndescription: Loops\ntools: read_file\nmax_rounds: 2\n---\nKeep reading.\n");
+  let offset = 0;
+  const { api } = router({
+    root: delegating(["delegate_task", { agent: "looper", task: "Loop" }]),
+    child: () => callsWith(["read_file", { path: `loop${++offset}.txt` }]),
+  });
+  const { agent } = await agentWith(api);
+  await agent.submit("Loop");
+  const [result] = reports(agent);
+  assert.equal(result.status, "stopped");
+  assert.match(result.gaps.join(" "), /used all 2 of its replies/);
+  agent.quit();
+});
+
+test("subagents never get delegation, conversation tools or EDITH's own configuration tools", () => {
+  const worker = BUILT_IN_SUBAGENTS.find((profile) => profile.name === "worker");
+  const names = subagentDefinitions(worker, TOOL_DEFINITIONS).definitions.map((definition) => definition.function.name);
+  for (const excluded of ["delegate_task", "update_plan", "use_skill", "memory_save", "save_skill", "schedule_task", "run_shell_elevated", "shell_session", "host_credential_set"]) {
+    assert.ok(!names.includes(excluded), excluded);
+  }
+  for (const kept of ["run_shell", "edit_file", "computer", "web_fetch", "submit_report", "load_tools"]) assert.ok(names.includes(kept), kept);
+  const verifier = BUILT_IN_SUBAGENTS.find((profile) => profile.name === "verifier");
+  const verifierNames = subagentDefinitions(verifier, TOOL_DEFINITIONS).definitions.map((definition) => definition.function.name);
+  assert.ok(verifierNames.includes("computer") && verifierNames.includes("read_file"));
+  assert.ok(!verifierNames.includes("edit_file") && !verifierNames.includes("run_shell"));
+});
+
+// ------------------------------------------------- parallel and cancelling --
+
+test("several delegations in one reply run at the same time, and their reports come back in order", async () => {
+  const arrived = new Set();
+  let releaseBoth;
+  const both = new Promise((resolve) => { releaseBoth = resolve; });
+  const { api } = router({
+    root: delegating(["delegate_task", { task: "alpha" }], ["delegate_task", { task: "beta" }]),
+    child: async (sub) => {
+      arrived.add(sub.task);
+      if (arrived.size === 2) releaseBoth();
+      const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error("subagents ran one after another")), 3000));
+      await Promise.race([both, timeout]);
+      return report({ summary: `${sub.task} done` });
+    },
+  });
+  const { agent } = await agentWith(api);
+  await agent.submit("Do both");
+  assert.deepEqual(reports(agent).map((result) => [result.summary, result.status]), [["alpha done", "complete"], ["beta done", "complete"]]);
+  agent.quit();
+});
+
+test("delegations batch side by side, at most MAX_PARALLEL_AGENTS at a time, without reordering other calls", () => {
+  const delegate = (agent) => ({ name: "delegate_task", args: { agent, task: "t" } });
+  const shell = { name: "run_shell", args: { command: "x" } };
+  const read = { name: "read_file", args: { path: "a" } };
+  const indexes = (batches) => batches.map((batch) => batch.map((item) => item.index));
+  assert.deepEqual(indexes(groupToolBatches([delegate("worker"), delegate("worker"), shell, delegate("researcher"), read], TOOL_DEFINITIONS)),
+    [[0, 1], [2], [3, 4]]);
+  const many = Array.from({ length: MAX_PARALLEL_AGENTS + 1 }, () => delegate("researcher"));
+  assert.deepEqual(groupToolBatches(many, TOOL_DEFINITIONS).map((batch) => batch.length), [MAX_PARALLEL_AGENTS, 1]);
+});
+
+test("stopping the request stops its subagents; no report enters the conversation", async () => {
+  let started;
+  const childStarted = new Promise((resolve) => { started = resolve; });
+  let childSignal;
+  const { api } = router({
+    root: delegating(["delegate_task", { task: "slow" }]),
+    child: (_sub, _messages, signal) => {
+      childSignal = signal;
+      started();
+      return new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+    },
+  });
+  const { agent } = await agentWith(api);
+  const pending = agent.submit("Slow work");
+  await childStarted;
+  agent.cancel();
+  await pending;
+  assert.equal(childSignal.aborted, true);
+  assert.equal(reports(agent).length, 0);
+  const [result] = toolResults(agent);
+  assert.match(result.error, /Cancel/i);
+  agent.quit();
+});
+
+// ----------------------------------------------------------- profiles --
+
+test("personal subagent files are parsed strictly and clashing or broken ones are skipped", () => {
+  const isReadOnlyTool = (name) => ["read_file", "web_fetch"].includes(name);
+  const parsed = parseSubagentFile("drafter", "---\ndescription: Drafts replies\ntools: read_file, edit_file\nmax_rounds: 5\n---\nDraft carefully.\n", { isReadOnlyTool });
+  assert.equal(parsed.readOnly, false, "a listed tool that changes things makes the profile able to act");
+  assert.equal(parsed.maxRounds, 5);
+  assert.deepEqual(parsed.tools, ["read_file", "edit_file"]);
+  assert.equal(parseSubagentFile("reader", "---\ndescription: Reads\ntools: read_file, web_fetch\n---\nRead.\n", { isReadOnlyTool }).readOnly, true);
+  assert.throws(() => parseSubagentFile("x", "no front matter"), /front matter/);
+  assert.throws(() => parseSubagentFile("x", "---\ntools: all\n---\nBody\n"), /description/);
+  assert.throws(() => parseSubagentFile("x", "---\ndescription: d\ncolor: red\n---\nBody\n"), /Unknown front matter field/);
+  assert.throws(() => parseSubagentFile("x", "---\ndescription: d\nmax_rounds: 999\n---\nBody\n"), /max_rounds/);
+  assert.throws(() => parseSubagentFile("Bad Name", "---\ndescription: d\n---\nBody\n"), /File name/);
+
+  const directory = join(fixture, "profiles");
+  mkdirSync(directory, { recursive: true });
+  writeFileSync(join(directory, "worker.md"), "---\ndescription: Mine\n---\nBody\n");
+  writeFileSync(join(directory, "broken.md"), "---\ndescription: d\nbogus\n---\nBody\n");
+  writeFileSync(join(directory, "helper.md"), "---\ndescription: Helps\n---\nHelp.\n");
+  const { profiles, warnings } = readSubagentProfiles({ directory, isReadOnlyTool });
+  assert.deepEqual(profiles.map((profile) => profile.name), ["researcher", "verifier", "worker", "helper"]);
+  assert.equal(profiles.find((profile) => profile.name === "worker").builtIn, true);
+  assert.equal(warnings.length, 2);
+  const definition = delegateTaskDefinition(profiles);
+  assert.deepEqual(definition.function.parameters.properties.agent.enum, ["researcher", "verifier", "worker", "helper"]);
+  assert.equal(definition.effect({ agent: "helper" }), "read-only");
+  assert.equal(definition.effect({}), "read-only", "the default subagent is the researcher");
+  assert.match(definition.function.description, /helper \(read-only\): Helps/);
+});
+
+test("a personal subagent appears in delegate_task and is reloaded with extensions", async () => {
+  writeProfile("summarizer", "---\ndescription: Summarizes long documents\ntools: read_file\n---\nSummarize.\n");
+  const { api, sent } = router({ root: () => final("ok"), child: () => report({}) });
+  const { agent } = await agentWith(api);
+  await agent.submit("Hello");
+  const delegate = sent[0].options.tools.find((tool) => tool.function.name === "delegate_task");
+  assert.ok(delegate.function.parameters.properties.agent.enum.includes("summarizer"));
+  assert.match(delegate.function.description, /summarizer \(read-only\): Summarizes long documents/);
+  agent.quit();
+});
+
+test("a subagent's own model is used only when a saved, enabled provider serves it", () => {
+  const providers = { providers: [
+    { id: "p-off", name: "Off", kind: "api", toolMode: "native", models: ["fast-model"], disabledUntil: new Date(Date.now() + 60_000).toISOString() },
+    { id: "p-on", name: "On", kind: "api", toolMode: "native", models: ["vendor/fast-model"] },
+  ] };
+  assert.deepEqual(resolveSubagentModel("fast-model", () => providers), { selection: { providerId: "p-on", model: "vendor/fast-model" }, mode: "native", modelName: "vendor/fast-model" });
+  assert.match(resolveSubagentModel("other", () => providers).warning, /not served/);
+  assert.equal(resolveSubagentModel(null, () => providers), null);
+});
+
+// ---------------------------------------------------------------- desktop --
+
+test("desktop events nest a subagent's steps under its delegation without touching the status line", async () => {
+  const { createDesktopUI } = await import("../src/desktop/ui.js");
+  const events = [];
+  const ui = createDesktopUI((event) => events.push(event));
+  const delegation = { name: "delegate_task", args: { agent: "worker", task: "Tidy the folder" } };
+  const inner = { name: "read_file", args: { path: "a.txt" } };
+  ui.toolStarted(delegation);
+  const states = events.filter((event) => event.type === "state").length;
+  ui.toolStarted(inner, { parent: delegation, agent: "worker" });
+  ui.toolFinished(inner, { content: "x" }, { parent: delegation, agent: "worker" });
+  ui.toolFinished(delegation, { action: "agent_report", status: "stopped", summary: "Ran out of replies.\nMore" });
+  const starts = events.filter((event) => event.type === "step-start");
+  assert.equal(starts[0].label, "Subagent worker · Tidy the folder");
+  assert.equal(starts[1].parent, starts[0].id);
+  assert.equal(starts[1].agent, "worker");
+  assert.equal(events.filter((event) => event.type === "state").length, states, "a nested step leaves the status line alone");
+  const finish = events.filter((event) => event.type === "step-finish").at(-1);
+  assert.equal(finish.ok, false);
+  assert.equal(finish.summary, "stopped · Ran out of replies.");
+});
+
+test("the renderer counts a subagent's steps in its own row and shows who asked for approval", async () => {
+  const { childSteps } = await import("../src/desktop/renderer/turns.js");
+  const { foldSummary, liveLabel, approvalView, applyChatEvent, createChat } = await import("../src/desktop/renderer/chat-store.js");
+  let chat = createChat("chat-000000000001");
+  chat = applyChatEvent(chat, { type: "run-start", seq: 1 }, 1000);
+  for (const [seq, event] of [
+    [2, { type: "step-start", id: 10, label: "Subagent researcher · alpha" }],
+    [3, { type: "step-start", id: 11, label: "Subagent researcher · beta" }],
+    [4, { type: "step-start", id: 12, label: "Reading · a.txt", parent: 10, agent: "researcher" }],
+  ]) chat = applyChatEvent(chat, { ...event, seq }, 1000 + seq);
+  const steps = chat.entries.filter((entry) => entry.role === "STEP");
+  assert.equal(steps[2].parent, "step-10");
+  assert.deepEqual(childSteps(steps).get("step-10").map((entry) => entry.id), ["step-12"]);
+  assert.equal(liveLabel(steps, "Tool: delegate_task"), "2 subagents working");
+  chat = applyChatEvent(chat, { type: "step-finish", seq: 5, id: 12, ok: true, summary: "1 line" }, 1100);
+  const finished = chat.entries.filter((entry) => entry.role === "STEP");
+  assert.match(foldSummary(finished, { startedAt: 1000, finishedAt: 2000 }).text, /^2 steps/);
+  const view = approvalView({ kind: "confirm", tool: "edit_file", agent: "worker", label: "Requested by the worker subagent\nedit_file\nnotes.md" });
+  assert.equal(view.agent, "worker");
+  assert.doesNotMatch(view.details, /Requested by/);
+});

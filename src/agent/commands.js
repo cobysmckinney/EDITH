@@ -2,7 +2,8 @@
 // and picker text come from command-catalog.js; this file maps each name to
 // its handler and checks at startup that the two lists agree.
 import { existsSync, readFileSync } from "node:fs";
-import { README_PATH, SKILLS_DIR, SKILL_NAME_PATTERN, CONFIG_PATH } from "../constants.js";
+import { README_PATH, SKILLS_DIR, SKILL_NAME_PATTERN, CONFIG_PATH, SUBAGENTS_DIR } from "../constants.js";
+import { findProfile, profileLine } from "../subagents/profiles.js";
 import { readTunables } from "../config.js";
 import { readBuiltInSkills, readUserSkills } from "../extensions.js";
 import { createTaskEvidence } from "../task-evidence.js";
@@ -70,6 +71,37 @@ export function installCommands(ctx) {
       return ui.notice("Workflow candidate — Review required", `${tested?.content ?? candidate.content}\n\n${tested ? 'fixture-tested: synthetic changed-input file write/read-back passed; not field-verified.' : 'proposed: changed-input fixture did not pass; not field-verified.'} Not installed. Review and adapt for real inputs; to save later, explicitly /author-skill and approve save_skill.`);
     }
     return display("Workflow candidate", "No eligible host-verified file workflow to propose, or a matching skill already exists. Nothing installed.");
+  }
+
+  // The chat's approval mode (src/agent/modes.js). Allowed while working.
+  function modeCommand(argument) {
+    if (!argument) return display("Mode", `Approval mode: ${ctx.currentMode()}. Use /mode ask, /mode auto or /mode plan.`);
+    const problem = ctx.setApprovalMode(argument);
+    if (problem) return display("Mode", problem);
+    const notes = { ask: "Every change waits for your approval.", auto: "Changes run without asking; risky commands and Administrator actions still ask.",
+      plan: "Read-only: EDITH investigates and presents a plan. Approving it switches to auto and runs it." };
+    return display("Mode", `Approval mode: ${ctx.currentMode()}. ${notes[ctx.currentMode()]}`);
+  }
+
+  // The subagents delegate_task can use, as of the last extension reload.
+  function subagentsCommand(argument) {
+    const [action = "list", ...rest] = argument.split(/\s+/).filter(Boolean);
+    if (!ctx.operation) ctx.refreshSubagents();
+    const profiles = ctx.subagentProfiles;
+    if (action === "path") return display("Subagents", `Personal subagents: ${SUBAGENTS_DIR}`);
+    if (action === "show") {
+      const profile = findProfile(profiles, rest.join(" "));
+      if (!rest.length || !profile) return display("Subagents", `Usage: /subagents show <name>. Subagents: ${profiles.map((entry) => entry.name).join(", ")}`);
+      const tools = Array.isArray(profile.tools) ? profile.tools.join(", ") : profile.tools;
+      return display(`Subagent: ${profile.name}`, `${profile.description}\n\n` +
+        `Access: ${profile.readOnly ? "read-only (changes are refused)" : "can make changes (each one is approved as usual)"}\n` +
+        `Tools: ${tools}\nBudget: ${profile.maxRounds} replies, ${profile.maxToolCalls} tool calls\n` +
+        `${profile.model ? `Model: ${profile.model}\n` : ""}${profile.builtIn ? "Built in" : `File: ${profile.path}`}\n\n${profile.instructions}`);
+    }
+    if (action !== "list") return display("Subagents", "Usage: /subagents [list|show <name>|path]");
+    const warnings = ctx.subagentWarnings ? `\n\nSkipped files:\n${ctx.subagentWarnings}` : "";
+    return display("Subagents", `${profiles.map((profile) => `${profileLine(profile)}${profile.builtIn ? "" : " [personal]"}`).join("\n")}\n\n` +
+      `/subagents show <name>   Read a subagent's role and tools\nPersonal subagents: ${SUBAGENTS_DIR}${warnings}`);
   }
 
   function scopeDropCommand(argument) {
@@ -244,6 +276,8 @@ export function installCommands(ctx) {
     "/models": modelsCommand,
     "/skills": skillsCommand,
     "/author-skill": startAuthorSkill,
+    "/mode": modeCommand,
+    "/subagents": subagentsCommand,
     "/save-workflow": saveWorkflowCommand,
     "/agents": agentsCommandReportingErrors,
     "/tools": toolsCommand,
@@ -290,6 +324,9 @@ export function installCommands(ctx) {
 
     const { isCommand, command, argument } = parseInput(input);
     const handler = isCommand ? commandTable.get(command) : null;
+    // The user acting replaces a paused task's automatic continuation
+    // (/stop reports it itself).
+    if (!(isCommand && command === "/stop") && ctx.cancelPendingResume?.()) ui.activity("Automatic continuation cancelled.");
     if (handler?.beforeReady) return handler(argument, { raw, offered, command });
     if (!ctx.ready) return;
     if (!isCommand) return submitText(input, raw, offered);

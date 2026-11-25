@@ -11,6 +11,7 @@ export const AGENTS_PATH = join(process.cwd(), AGENTS_FILENAME);
 export const LEGACY_NOTES_PATH = join(CONFIG_DIR, "notes.md");
 export const SKILLS_DIR = join(CONFIG_DIR, "skills");
 export const TOOLS_DIR = join(CONFIG_DIR, "tools");
+export const SUBAGENTS_DIR = join(CONFIG_DIR, "subagents");
 export const SCRATCH_DIR = join(CONFIG_DIR, "scratch");
 export const LOG_DIR = join(CONFIG_DIR, "logs");
 export const DEBUG_DIR = join(CONFIG_DIR, "debug");
@@ -57,6 +58,8 @@ export const DEFAULT_MAX_CONTEXT_CHARS = 400_000;
 export const MIN_CONTEXT_CHARS = 20_000;
 export const MAX_CONTEXT_CHARS_LIMIT = 4_000_000;
 export const DEFAULT_KEEP_RECENT_MESSAGES = 8;
+// Earlier turns' tool results are sent shortened to this many characters.
+export const DEFAULT_OLD_RESULT_CHARS = 3_000;
 export const MAX_TOOL_RESULT_CHARS = 60_000;
 
 // Request tuning defaults. Values are optional: EDITH only sends the fields the

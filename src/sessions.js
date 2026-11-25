@@ -156,7 +156,7 @@ function validTaskWorkspace(value, evidence) {
   return { taskId: value.taskId, plan: validPlan(value.plan), methods };
 }
 
-export function serializeSession({ messages, summary = "", model = "", toolMode = "bridge", workspace = process.cwd(), conversationId = "", plan = [], activeSkills = [], taskEvidence = null, taskUpdate = null, taskWorkspace = null, taskBatch = null, toolGroups = [], title }) {
+export function serializeSession({ messages, summary = "", model = "", toolMode = "bridge", workspace = process.cwd(), conversationId = "", plan = [], activeSkills = [], taskEvidence = null, taskUpdate = null, taskWorkspace = null, taskBatch = null, toolGroups = [], approvalMode = null, title }) {
   if (typeof summary !== "string" || typeof model !== "string" || typeof workspace !== "string" ||
       typeof conversationId !== "string" || (conversationId && !SESSION_ID_PATTERN.test(conversationId)) ||
       !["bridge", "native"].includes(toolMode)) throw new Error("Invalid session metadata or tool mode.");
@@ -171,7 +171,7 @@ export function serializeSession({ messages, summary = "", model = "", toolMode 
     model, workspace, toolMode, summary, conversationId, plan: bound?.plan ?? (evidence ? [] : validPlan(plan)),
     activeSkills: bound ? bound.methods.map(method => method.name) : (evidence ? [] : validSkillNames(activeSkills)),
     taskEvidence: evidence, taskUpdate: validTaskUpdate(taskUpdate, evidence), taskWorkspace: bound, taskBatch: batch,
-    toolGroups: validToolGroupIds(toolGroups), messages: safeMessages,
+    toolGroups: validToolGroupIds(toolGroups), ...(["ask", "auto", "plan"].includes(approvalMode) ? { approvalMode } : {}), messages: safeMessages,
   };
 }
 

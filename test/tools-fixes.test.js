@@ -547,7 +547,14 @@ test("built-in tool effects come only from READ_ONLY_TOOLS", () => {
   assert.equal(getToolEffect("view_image"), "read-only");
   assert.equal(getToolEffect("run_shell"), "mutating");
   assert.equal(getToolEffect("batch_read"), "read-only");
-  for (const definition of TOOL_DEFINITIONS) assert.ok(["read-only", "mutating"].includes(definition.effect));
+  // delegate_task's effect follows the chosen subagent's access.
+  assert.equal(getToolEffect("delegate_task", TOOL_DEFINITIONS, { agent: "researcher" }), "read-only");
+  assert.equal(getToolEffect("delegate_task", TOOL_DEFINITIONS, { agent: "worker" }), "mutating");
+  assert.equal(getToolEffect("delegate_task", TOOL_DEFINITIONS, { agent: "nobody" }), "mutating");
+  for (const definition of TOOL_DEFINITIONS) {
+    if (definition.function.name === "delegate_task") assert.equal(typeof definition.effect, "function");
+    else assert.ok(["read-only", "mutating"].includes(definition.effect));
+  }
 });
 
 test("validateSchemaValue checks a schema once and still rejects bad schemas", () => {

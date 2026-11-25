@@ -80,6 +80,8 @@ const chats = Object.freeze({
   cancel: chatId => callChat('chats:cancel', chatId),
   // Ends that chat's elevated (Administrator) session.
   closeAdmin: chatId => callChat('chats:close-admin', chatId),
+  // The chat's approval mode: 'ask', 'auto' or 'plan'.
+  setMode: (chatId, mode) => (['ask', 'auto', 'plan'].includes(mode) ? callChat('chats:set-mode', chatId, mode) : Promise.reject(new Error('Invalid mode.'))),
   answer: (chatId, requestId, value) => callChat('chats:answer', chatId, requestId, value),
   // Secure credential prompt: { username, password } (strings) or null to
   // cancel. Resolves true/false only; nothing is echoed back.

@@ -1,40 +1,51 @@
-// One user turn: the model-round loop, request building and compaction,
-// protocol-error recovery, task updates applied mid-turn, and the final
-// reply's warnings. Tool calls in each reply go to tool-dispatch.js.
+// The engine's model-round loop, and the conversation's own turn.
+//
+// runRounds(frame) drives one run of the model: build the request (compact
+// when needed), stream the reply, parse its tool calls, recover from protocol
+// errors, and hand the calls to tool-dispatch.js. It knows nothing about
+// whose run it is. A frame (the `turn` object) brings:
+//   history, mode, signal, tunables     the run's own conversation and limits
+//   toolset                             definitions, registry, loaded groups
+//   sink                                where its steps and status are shown
+//   views                               how streamed text and reasoning show
+//   requestContext() / compact()        how its requests are built and fit
+//   policy                              what happens at the run's decision points
+//   checkpointTools(), taskEvidence     recovery and effects (shared with the root)
+// The user's turn is the root frame (createRootTurn below). A subagent is a
+// child frame running this same loop inside a delegate_task call
+// (src/agent/subagents.js), so every rule here applies to both.
 import { randomUUID } from "node:crypto";
 import { CONFIG_PATH } from "../constants.js";
 import { readTunables } from "../config.js";
-import { compactHistory, measureRequest, renderTranscript, SUMMARY_INSTRUCTIONS, PROTOCOL_ERROR_PREFIX, CLIENT_NOTE_PREFIX } from "../context.js";
+import { compactHistory, shortenEarlierResults, measureRequest, renderTranscript, SUMMARY_INSTRUCTIONS, PROTOCOL_ERROR_PREFIX, CLIENT_NOTE_PREFIX } from "../context.js";
 import { buildRequestMessages, prepareToolCalls, looksLikeDetachedToolRefusal, BridgeProtocolError, toolResultMessage, mergeConsecutiveUserMessages, stripStoredReasoning } from "../protocol.js";
 import { createResponseView, createThinkingView } from "../ui-helpers.js";
 import { memoryIndexText } from "../memory.js";
 import { featureContextCategories } from "../features/index.js";
 import { createTaskEvidence, taskOutcome, isVerifiable } from "../task-evidence.js";
-import { runDelegateTask } from "../delegate.js";
 import { describeAttachments, attachmentRecord, imagePartsFor } from "../attachments.js";
-import { yieldToEventLoop } from "./tool-dispatch.js";
+import { yieldToEventLoop, toolLocation, summarizeToolResult } from "./tool-dispatch.js";
 import { featureTurnNotes } from "../features/index.js";
 
 const MAX_PROTOCOL_RETRIES = 3;
 
-export function installTurnLoop(ctx) {
-  const { ui, callApi, runtimeSessions, activeSkills, telemetry, usage, publishUsage, checkCurrent, isCurrent } = ctx;
+// Per-run state every frame starts with.
+export function frameState() {
+  return {
+    repeat: null,
+    pendingImages: [],
+    failureStop: "",
+    protocolRetries: 0,
+    ranTools: false,
+    clarifiedAccess: false,
+    verificationFollowUp: false,
+    observedSinceMutation: false,
+  };
+}
 
-  // delegate_task: a read-only helper with its own context. Its tool calls
-  // show in Activity; only its report enters the conversation.
-  async function runDelegate(args, context) {
-    const tunables = ctx.operation?.tunables ?? readTunables().tunables;
-    const label = String(args.task ?? "").replace(/\s+/g, " ").slice(0, 80);
-    ui.activity(`Helper started: ${label}`);
-    // Each helper gets its own budget, capped by the parent's remaining rounds.
-    const result = await runDelegateTask(args, { ...context, maxRounds: ctx.operation?.helperRounds }, {
-      callApi, mode: ctx.toolMode, tunables, registry: ctx.combinedToolRegistry, definitions: ctx.combinedToolDefinitions, runtimeSession: runtimeSessions,
-      onActivity: (text) => ui.activity(`Helper (${label.slice(0, 40)}): ${text}`),
-      onUsage: (reported) => { if (usage.record(reported, { prices: tunables.prices, model: ctx.currentModel() })) publishUsage(); },
-    });
-    ui.activity(`Helper finished: ${label}${result.error ? ` (${result.error})` : ` after ${result.rounds} rounds, ${result.tool_calls} tool calls`}`);
-    return result;
-  }
+export function installTurnLoop(ctx) {
+  const { ui, callApi, runtimeSessions, activeSkills, telemetry, usage, publishUsage, isCurrent } = ctx;
+  const checkTurn = (turn) => ctx.checkTurn(turn);
 
   function readRequestTunables() {
     const { tunables, warnings } = readTunables();
@@ -48,7 +59,8 @@ export function installTurnLoop(ctx) {
     return tunables;
   }
 
-  function apiOptions(current, tunables) {
+  // sink: where retry and routing notes go (a subagent's own sink, or the UI).
+  function apiOptions(current, tunables, sink = ui) {
     const active = () => isCurrent(current) && !current.controller.signal.aborted;
     return {
       mode: ctx.toolMode,
@@ -58,13 +70,61 @@ export function installTurnLoop(ctx) {
       runtimeSession: runtimeSessions,
       // A balanced request keeps its model rounds on one provider.
       affinity: current,
-      onUsage: (usage) => { if (active()) ui.activity(`Usage: ${JSON.stringify(usage)}`); },
+      onUsage: (usage) => { if (active()) sink.activity(`Usage: ${JSON.stringify(usage)}`); },
       onRetry: ({ attempt, maxRetries, delay, reason }) => {
-        if (active()) ui.activity(attempt ? `Retry ${attempt}/${maxRetries} in ${delay}ms: ${reason}` : `Waiting ${Math.ceil(delay / 1000)}s: ${reason}`);
+        if (active()) sink.activity(attempt ? `Retry ${attempt}/${maxRetries} in ${delay}ms: ${reason}` : `Waiting ${Math.ceil(delay / 1000)}s: ${reason}`);
       },
       // Routing notes from the balancer (a slow provider, a second one asked).
-      onNotice: (text) => { if (active()) ui.activity(text); },
+      onNotice: (text) => { if (active()) sink.activity(text); },
     };
+  }
+
+  // ------------------------------------------------------------ root frame --
+
+  // The conversation's sink: the chat UI itself.
+  function rootSink(signal) {
+    return {
+      activity: (text) => ui.activity(text),
+      setState: (text, busy) => ui.setState(text, busy),
+      message: (role, text) => ui.message(role, text),
+      toolStarted: (tool) => ui.toolStarted?.(tool),
+      toolFinished(tool, result) {
+        if (ui.toolFinished) return ui.toolFinished(tool, result);
+        if (signal.aborted) return undefined;
+        const location = toolLocation(tool.args);
+        return ui.message("TOOL", `${tool.name}${location ? `: ${location}` : ""}\n${summarizeToolResult(result)}`);
+      },
+    };
+  }
+
+  // The root frame for a request. Also used on its own by /tools test, which
+  // dispatches one call outside a turn (overrides: { tunables }).
+  function createRootTurn(current, overrides = {}) {
+    const tunables = overrides.tunables ?? current.tunables;
+    const mode = ctx.toolMode;
+    const signal = current.controller.signal;
+    const turn = {
+      ...frameState(),
+      current,
+      depth: 0,
+      agent: null,
+      history: ctx.conversation,
+      mode,
+      signal,
+      tunables,
+      toolset: ctx.rootToolset(),
+      sink: rootSink(signal),
+      taskEvidence: ctx.activeTaskEvidence,
+      maxRounds: () => ctx.maxToolRounds,
+      checkpointTools: (history, tools, resultStart, nextIndex) => ctx.checkpointTools(turn.tunables, history, tools, resultStart, nextIndex, mode),
+      views: { response: () => createResponseView(ui, mode === "bridge"), thinking: () => createThinkingView(ui) },
+      requestContext: () => rootRequestContext(turn),
+      compact: (buildMessages, measuredTools) => compactRootHistory(turn, buildMessages, measuredTools),
+      policy: rootPolicy,
+      // Plan mode refuses changes before anyone is asked (src/agent/modes.js).
+      admit: (tool) => ctx.admitInMode?.(tool, turn) ?? null,
+    };
+    return turn;
   }
 
   async function runTurn(text, current, attachments = [], linkedTaskId = null) {
@@ -80,29 +140,16 @@ export function installTurnLoop(ctx) {
     }
     if (linkedTaskId && !ctx.taskWorkspace) ctx.taskWorkspace = { taskId: linkedTaskId, plan: [], methods: [] };
     if (!linkedTaskId) ctx.latestTaskUpdate = null;
-    const turn = {
-      current,
-      history: ctx.conversation,
-      mode: ctx.toolMode,
-      signal: current.controller.signal,
-      tunables: readRequestTunables(),
-      repeat: null,
-      pendingImages: [],
+    current.tunables = readRequestTunables();
+    const turn = Object.assign(createRootTurn(current), {
       currentImages: imagePartsFor(attachments),
-      taskEvidence: ctx.activeTaskEvidence,
-      failureStop: "",
-      protocolRetries: 0,
-      ranTools: false,
-      clarifiedAccess: false,
-      verificationFollowUp: false,
-      observedSinceMutation: false,
       // For the learning loop (src/agent/learning-hook.js): what was asked
-      // and which tools ran, kept in memory for this request only.
+      // and which tools ran, kept in memory for this request only. Subagent
+      // calls are recorded here too: they are part of what the task did.
       userText: text,
       toolLog: [],
       historyStart: ctx.conversation.length,
-    };
-    current.tunables = turn.tunables;
+    });
     current.turn = turn;
 
     if (ui.viewMode === "splash") {
@@ -111,6 +158,11 @@ export function installTurnLoop(ctx) {
 
     turn.history.push({ role: "user", content: text + describeAttachments(attachments), sent_at: new Date().toISOString(),
       ...(attachments.length ? { attachments: attachments.map(attachmentRecord) } : {}) });
+    // Where "earlier turns" end for this request: the task's first message,
+    // so a continued (or automatically resumed) task keeps its own results
+    // whole and only older tasks' results are shortened.
+    if (!linkedTaskId || !turn.history.includes(ctx.taskStartMessage)) ctx.taskStartMessage = turn.history.at(-1);
+    turn.startMessage = ctx.taskStartMessage;
     ui.message("YOU", attachments.length ? `${text}\n\n${attachments.map((attachment) => `📎 ${attachment.name}`).join("\n")}` : text);
     ui.follow();
     // A received correction restored from a checkpoint is user direction, not
@@ -131,43 +183,70 @@ export function installTurnLoop(ctx) {
 
   // Extensions and guidance do not change within a turn; they are read once
   // per turn rather than once per model round. Provider tool definitions can
-  // (load_tools), so buildTurnRequest takes them from ctx.requestTools().
+  // (load_tools), so buildTurnRequest asks the toolset on every request.
   async function refreshTurnContext(turn) {
     await ctx.refreshExtensions(turn.current);
-    checkCurrent(turn.current);
+    ctx.checkCurrent(turn.current);
     ctx.refreshGuidance();
   }
 
+  // The conversation's decision points: task updates, the bridge access
+  // clarification, the verification follow-up and the final reply's warnings.
+  const rootPolicy = {
+    // A task update arrived: the reply is discarded and the round repeats
+    // with the update in history.
+    interrupt(turn, round, stage) {
+      if (!applyPendingUpdate(turn.current, turn)) return false;
+      if (stage === "reply" && round === ctx.maxToolRounds) throw updateBudgetError();
+      return true;
+    },
+    afterTools(turn, round) {
+      if (applyPendingUpdate(turn.current, turn) && round === ctx.maxToolRounds) throw updateBudgetError();
+    },
+    onFinal(turn, reply, round) {
+      if (clarifyLocalAccess(turn, reply, round)) return { continue: true };
+      if (needsVerificationFollowUp(turn, round)) {
+        turn.verificationFollowUp = true;
+        turn.history.push({ role: 'user', content: `${CLIENT_NOTE_PREFIX}\nHost evidence has an unverified submitted action. You have one bounded follow-up within this request's remaining tool rounds. Use read-only operations to check an exact target and expected result where possible; do not submit, repeat, or modify anything. If verification is unavailable, report the gap honestly.` });
+        return { continue: true };
+      }
+      reportFinalReply(turn, reply);
+      return { done: true };
+    },
+    roundLimitError: () => toolRoundLimitError(),
+  };
+
+  // ---------------------------------------------------------- the loop --
+
   async function runRounds(turn) {
-    const { current } = turn;
-    for (let round = 0; round <= ctx.maxToolRounds; round++) {
-      checkCurrent(current);
-      const view = createResponseView(ui, turn.mode === "bridge");
-      const thinking = createThinkingView(ui);
+    const { current, policy, sink } = turn;
+    for (let round = 0; round <= turn.maxRounds(); round++) {
+      checkTurn(turn);
+      const view = turn.views.response();
+      const thinking = turn.views.thinking();
       let committed = false;
       let reply;
 
       try {
-        ui.setState("Waiting for response", true);
+        sink.setState("Waiting for response", true);
         const { messages, providerTools, textChars } = await buildTurnRequest(turn);
         const requestedAt = Date.now();
         reply = await requestReply(turn, messages, providerTools, view, thinking);
-        if (usage.record(reply.usage, { prices: turn.tunables.prices, requestChars: textChars, model: ctx.currentModel() })) publishUsage();
+        recordReplyUsage(turn, reply, textChars);
+        turn.onReply?.(reply);
         turn.pendingImages = [];
 
-        checkCurrent(current);
-        if (applyPendingUpdate(current, turn)) {
+        checkTurn(turn);
+        if (policy.interrupt?.(turn, round, "reply")) {
           view.discard();
-          if (round === ctx.maxToolRounds) throw new Error('Task update applied, but the tool-round budget is exhausted. Continue with /continue before further action.');
           continue;
         }
-        const tools = prepareToolCalls(reply, turn.mode, ctx.combinedToolDefinitions, { collectInvalid: turn.mode === "native" });
+        const tools = prepareToolCalls(reply, turn.mode, turn.toolset.definitions, { collectInvalid: turn.mode === "native" });
         telemetry.replyReceived({ round, durationMs: Date.now() - requestedAt, chars: reply.text.length, toolCalls: tools.length, usage: reply.usage });
-        if (tools.length && round === ctx.maxToolRounds) throw toolRoundLimitError();
-        current.helperRounds = ctx.maxToolRounds - round;
+        if (tools.length && round === turn.maxRounds()) throw policy.roundLimitError(turn);
         if (tools.length) await yieldToEventLoop();
-        checkCurrent(current);
-        if (applyPendingUpdate(current, turn)) {
+        checkTurn(turn);
+        if (policy.interrupt?.(turn, round, "calls")) {
           view.discard();
           continue;
         }
@@ -181,30 +260,28 @@ export function installTurnLoop(ctx) {
         turn.protocolRetries = 0;
 
         if (!tools.length) {
-          if (clarifyLocalAccess(turn, reply, round)) continue;
-          if (needsVerificationFollowUp(turn, round)) {
-            turn.verificationFollowUp = true;
-            turn.history.push({ role: 'user', content: `${CLIENT_NOTE_PREFIX}\nHost evidence has an unverified submitted action. You have one bounded follow-up within this request's remaining tool rounds. Use read-only operations to check an exact target and expected result where possible; do not submit, repeat, or modify anything. If verification is unavailable, report the gap honestly.` });
-            continue;
-          }
-          reportFinalReply(turn, reply);
-          return;
+          const next = await policy.onFinal(turn, reply, round);
+          if (next?.continue) continue;
+          return next?.value;
         }
+        // A frame may take some calls itself (a subagent's submit_report).
+        const handled = policy.onCalls?.(turn, tools, round);
+        if (handled?.done) return handled.value;
+        if (handled?.continue) continue;
         turn.ranTools = true;
         if (thinking.started) {
-          ui.activity("Reasoning trace received (/thinking shows reasoning)");
+          sink.activity("Reasoning trace received (/thinking shows reasoning)");
         }
         await ctx.runToolCalls(turn, tools);
-        if (applyPendingUpdate(current, turn) && round === ctx.maxToolRounds) {
-          throw new Error('Task update applied, but the tool-round budget is exhausted. Continue with /continue before further action.');
-        }
+        policy.afterTools?.(turn, round);
         if (turn.failureStop) throw new Error(turn.failureStop);
-        checkCurrent(current);
-      } catch (err) {
+        checkTurn(turn);
+      } catch (caught) {
+        let err = caught;
         if (err instanceof BridgeProtocolError && turn.mode === "bridge" && isCurrent(current) && !committed && reply) {
           if (retryAfterProtocolError(turn, err, reply, round)) continue;
-          err = round >= ctx.maxToolRounds
-            ? toolRoundLimitError()
+          err = round >= turn.maxRounds()
+            ? policy.roundLimitError(turn)
             : new Error(
                 `${err.message}\nStopped after ${MAX_PROTOCOL_RETRIES} consecutive malformed host requests. ` +
                 "Send another message to continue.",
@@ -216,6 +293,14 @@ export function installTurnLoop(ctx) {
         throw err;
       }
     }
+    return undefined;
+  }
+
+  function recordReplyUsage(turn, reply, textChars) {
+    // A subagent on its own model must not calibrate the chat model's
+    // characters-per-token ratio.
+    const model = turn.modelName ?? ctx.currentModel();
+    if (usage.record(reply.usage, { prices: turn.tunables.prices, requestChars: turn.modelName ? null : textChars, model })) publishUsage();
   }
 
   // One read-only follow-up round when every unresolved action was submitted
@@ -240,11 +325,11 @@ export function installTurnLoop(ctx) {
     }
     turn.protocolRetries++;
     const problem = tools.find((tool) => tool.invalid).invalid;
-    if (round >= ctx.maxToolRounds) throw toolRoundLimitError();
+    if (round >= turn.maxRounds()) throw turn.policy.roundLimitError(turn);
     if (turn.protocolRetries > MAX_PROTOCOL_RETRIES) {
       throw new Error(`${problem}\nStopped after ${MAX_PROTOCOL_RETRIES} consecutive malformed tool calls. Send another message to continue.`);
     }
-    ui.activity(`Malformed tool call, asking for a correction (${turn.protocolRetries}/${MAX_PROTOCOL_RETRIES}): ${problem}`);
+    turn.sink.activity(`Malformed tool call, asking for a correction (${turn.protocolRetries}/${MAX_PROTOCOL_RETRIES}): ${problem}`);
   }
 
   function applyPendingUpdate(current, turn) {
@@ -267,6 +352,10 @@ export function installTurnLoop(ctx) {
     return true;
   }
 
+  function updateBudgetError() {
+    return new Error('Task update applied, but the tool-round budget is exhausted. Continue with /continue before further action.');
+  }
+
   function toolRoundLimitError() {
     return new Error(
       `Stopped after ${ctx.maxToolRounds} tool rounds (MAX_TOOL_ROUNDS in ${CONFIG_PATH}). ` +
@@ -274,13 +363,15 @@ export function installTurnLoop(ctx) {
     );
   }
 
-  // Compacts history to the request budget and builds the outgoing messages,
-  // measuring each request once. Images count as a fixed allowance, never as
-  // their base64 length. A pending screenshot is added only when it fits;
-  // history is never compacted to make room for one.
-  async function buildTurnRequest(turn) {
-    const { current, history, mode, tunables } = turn;
-    const categories = { "Tool approval": tunables.confirmTools ? "required" : "autonomous (no host confirmation)",
+  // ------------------------------------------------------------ requests --
+
+  // The conversation's request inputs: the client context categories, the
+  // turn state, and a builder that protects an applied task correction.
+  function rootRequestContext(turn) {
+    const { mode, tunables } = turn;
+    const confirm = ctx.confirmTools?.(tunables) ?? tunables.confirmTools;
+    const categories = { "Tool approval": confirm ? "required" : "autonomous (no host confirmation)",
+      "Approval mode": ctx.modeNote?.(tunables) ?? "",
       ...(ctx.resumeNotice ? { "Resumed history": ctx.resumeNotice } : {}),
       ...(ctx.latestTaskUpdate?.taskId === ctx.activeTaskEvidence?.taskId && ctx.latestTaskUpdate.status === 'applied'
         ? { 'Task correction (continuation note)': `An update was applied. Current correction: ${ctx.latestTaskUpdate.text.slice(0, 500)}${ctx.latestTaskUpdate.text.length > 500 ? ' [note abbreviated; consult saved task history before acting]' : ''}. Do not replay earlier proposed actions.` }
@@ -290,8 +381,8 @@ export function installTurnLoop(ctx) {
     Object.assign(categories, turn.notes);
     Object.assign(categories, featureContextCategories());
     const turnState = { now: new Date(), plan: ctx.plan, activeSkills: [...activeSkills], currentImages: turn.currentImages,
-      toolGroups: ctx.getActiveToolGroups() };
-    const buildMessages = (items) => {
+      toolGroups: turn.toolset.activeGroups() };
+    const build = (items) => {
       // Correction metadata is host-owned. A compacted summary may omit or
       // paraphrase it; reserve the exact text in the budget and reattach only
       // when its user message is no longer in the request history.
@@ -299,19 +390,36 @@ export function installTurnLoop(ctx) {
         ? ctx.latestTaskUpdate.text : null;
       const protectedItems = correction && !items.some(item => item.role === 'user' && item.content === correction)
         ? [...items, { role: 'user', content: correction }] : items;
-      return buildRequestMessages(protectedItems, mode, ctx.guidanceText, ctx.guidanceEnabled, ctx.userSkills, ctx.combinedToolDefinitions, categories, tunables.promptCaching, turnState);
+      // Earlier tasks' tool results go shortened (OLD_RESULT_CHARS).
+      const lean = shortenEarlierResults(protectedItems, protectedItems.indexOf(turn.startMessage), tunables.oldResultChars);
+      return buildRequestMessages(lean, mode, ctx.guidanceText, ctx.guidanceEnabled, ctx.userSkills, turn.toolset.definitions, categories, tunables.promptCaching, turnState);
     };
+    return { build };
+  }
+
+  async function compactRootHistory(turn, buildMessages, measuredTools) {
+    const { history, tunables } = turn;
+    const summarize = tunables.compaction === "model" ? (dropped) => summarizeForCompaction(turn, dropped) : null;
+    const compaction = await compactHistory(history, buildMessages, measuredTools, tunables.maxContextChars, tunables.keepRecentMessages, summarize);
+    checkTurn(turn);
+    if (compaction) applyCompaction(history, compaction);
+  }
+
+  // Compacts history to the request budget and builds the outgoing messages,
+  // measuring each request once. Images count as a fixed allowance, never as
+  // their base64 length. A pending screenshot is added only when it fits;
+  // history is never compacted to make room for one.
+  async function buildTurnRequest(turn) {
+    const { history, mode, tunables } = turn;
+    const { build } = turn.requestContext();
     // Loaded tool groups can change between rounds, so this is per request.
-    const providerTools = ctx.requestTools().provider;
+    const providerTools = turn.toolset.requestTools().provider;
     const measuredTools = mode === "native" ? providerTools : null;
-    let messages = buildMessages(history);
+    let messages = build(history);
     let measured = measureRequest(messages, measuredTools);
     if (measured.chars > tunables.maxContextChars) {
-      const summarize = tunables.compaction === "model" ? (dropped) => summarizeForCompaction(turn, dropped) : null;
-      const compaction = await compactHistory(history, buildMessages, measuredTools, tunables.maxContextChars, tunables.keepRecentMessages, summarize);
-      checkCurrent(current);
-      if (compaction) applyCompaction(history, compaction);
-      messages = buildMessages(history);
+      await turn.compact(build, measuredTools);
+      messages = build(history);
       measured = measureRequest(messages, measuredTools);
     }
     let images = measured.images;
@@ -324,7 +432,7 @@ export function installTurnLoop(ctx) {
         messages = mode === "bridge" ? mergeConsecutiveUserMessages(withImages) : withImages;
         images += turn.pendingImages.length;
       } else {
-        ui.activity("Screenshot omitted because the complete request exceeded MAX_CONTEXT_CHARS; text results remain available.");
+        turn.sink.activity("Screenshot omitted because the complete request exceeded MAX_CONTEXT_CHARS; text results remain available.");
       }
     }
     // Images cost tokens unrelated to their characters, so only text-only
@@ -346,21 +454,21 @@ export function installTurnLoop(ctx) {
     ui.setState("Summarizing earlier conversation", true);
     const reply = await callApi([{ role: "user", content: SUMMARY_INSTRUCTIONS + renderTranscript(dropped) }], () => {}, turn.signal,
       { ...apiOptions(turn.current, turn.tunables), mode: "bridge", tools: [] });
-    checkCurrent(turn.current);
+    ctx.checkCurrent(turn.current);
     if (usage.record(reply.usage, { prices: turn.tunables.prices, model: ctx.currentModel() })) publishUsage();
     ui.setState("Waiting for response", true);
     return reply.text;
   }
 
-  // Streams one model reply into the response and reasoning views. Deltas that
-  // arrive after the request was replaced or cancelled are ignored.
+  // Streams one model reply into the frame's response and reasoning views.
+  // Deltas that arrive after the request was replaced or cancelled are ignored.
   function requestReply(turn, messages, providerTools, view, thinking) {
-    const { current, signal } = turn;
+    const { current, signal, sink } = turn;
     let receivedText = false;
     const accept = (state) => {
       if (!isCurrent(current) || signal.aborted) return false;
       if (!receivedText) {
-        ui.setState(state, true);
+        sink.setState(state, true);
         receivedText = true;
       }
       return true;
@@ -368,7 +476,11 @@ export function installTurnLoop(ctx) {
     return callApi(messages, (delta) => {
       if (accept("Streaming")) view.write(delta);
     }, signal, {
-      ...apiOptions(current, turn.tunables),
+      ...apiOptions(current, turn.tunables, sink),
+      // A subagent keeps its rounds on one provider of its own, and may run
+      // on its own model (src/agent/subagents.js).
+      ...(turn.affinity ? { affinity: turn.affinity } : {}),
+      ...(turn.apiOverrides ?? {}),
       mode: turn.mode,
       tools: providerTools,
       onReasoning: (delta) => {
@@ -376,7 +488,7 @@ export function installTurnLoop(ctx) {
       },
     }).then((reply) => {
       // Balanced requests name the provider that answered.
-      if (reply?.provider && isCurrent(current)) ui.activity(`Answered by ${reply.provider}`);
+      if (reply?.provider && isCurrent(current)) sink.activity(`Answered by ${reply.provider}`);
       return reply;
     });
   }
@@ -404,10 +516,10 @@ export function installTurnLoop(ctx) {
   }
 
   // A bridge-mode model sometimes declines because it runs in the cloud,
-  // before any operation has run. Once per turn, EDITH explains that it
+  // before any operation has run. Once per run, EDITH explains that it
   // performs the operations itself and lets the model answer again.
   function clarifyLocalAccess(turn, reply, round) {
-    if (turn.mode !== "bridge" || turn.clarifiedAccess || turn.ranTools || round >= ctx.maxToolRounds) return false;
+    if (turn.mode !== "bridge" || turn.clarifiedAccess || turn.ranTools || round >= turn.maxRounds()) return false;
     if (!looksLikeDetachedToolRefusal(reply.text)) return false;
     turn.clarifiedAccess = true;
     turn.history.push({
@@ -419,7 +531,7 @@ export function installTurnLoop(ctx) {
         "returns each result as an EDITH HOST RESULT. Continue the user's request that way. " +
         "If the request needs nothing from the user's computer, answer it directly.",
     });
-    ui.activity("The model said it has no local access; EDITH explained that it runs host operations and asked again.");
+    turn.sink.activity("The model said it has no local access; EDITH explained that it runs host operations and asked again.");
     return true;
   }
 
@@ -427,7 +539,7 @@ export function installTurnLoop(ctx) {
   // Returns false once the retry budget or the tool-round limit is used up.
   function retryAfterProtocolError(turn, err, reply, round) {
     turn.protocolRetries++;
-    if (turn.protocolRetries > MAX_PROTOCOL_RETRIES || round >= ctx.maxToolRounds) return false;
+    if (turn.protocolRetries > MAX_PROTOCOL_RETRIES || round >= turn.maxRounds()) return false;
     // Not discarded: the malformed reply and a corrective note are saved to
     // history, so any prose already shown for it is accurate, not incomplete.
     turn.history.push(reply.message);
@@ -439,9 +551,9 @@ export function installTurnLoop(ctx) {
         "Nothing executed. Resend corrected host requests: one edith: NAME({JSON}) " +
         "line per operation, using only listed operations, with no other text.",
     });
-    ui.activity(`Bridge protocol error, retrying (${turn.protocolRetries}/${MAX_PROTOCOL_RETRIES}): ${err.message}`);
+    turn.sink.activity(`Bridge protocol error, retrying (${turn.protocolRetries}/${MAX_PROTOCOL_RETRIES}): ${err.message}`);
     return true;
   }
 
-  Object.assign(ctx, { readRequestTunables, apiOptions, runDelegate, runTurn, refreshTurnContext, runRounds, needsVerificationFollowUp, answerInvalidNativeCalls, applyPendingUpdate, toolRoundLimitError, buildTurnRequest, applyCompaction, summarizeForCompaction, requestReply, reportFinalReply, clarifyLocalAccess, retryAfterProtocolError });
+  Object.assign(ctx, { readRequestTunables, apiOptions, createRootTurn, runTurn, refreshTurnContext, runRounds, needsVerificationFollowUp, answerInvalidNativeCalls, applyPendingUpdate, toolRoundLimitError, buildTurnRequest, applyCompaction, summarizeForCompaction, requestReply, reportFinalReply, clarifyLocalAccess, retryAfterProtocolError });
 }

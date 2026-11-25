@@ -381,3 +381,25 @@ export async function compactHistory(history, buildMessages, tools, budget, keep
   if (size > budget) return { ...deterministic, mode: "deterministic" };
   return { history: replacement, dropCount: deterministic.dropCount, shortened: deterministic.shortened, charsBefore: deterministic.charsBefore, charsAfter: size, mode: "model" };
 }
+
+// Tool results before `boundary` (earlier turns), shortened for one request
+// to `limit` characters, keeping their beginning and end. The history itself
+// is unchanged, and the boundary is fixed for a turn, so every round of the
+// turn sends the same prefix (prompt caches still hit). Returns `items`
+// itself when nothing needed shortening.
+export function shortenEarlierResults(items, boundary, limit) {
+  if (!limit || boundary <= 0) return items;
+  const keep = Math.max(500, limit);
+  let changed = false;
+  const shortened = items.map((message, index) => {
+    if (index >= boundary || typeof message?.content !== "string" || message.content.length <= keep) return message;
+    const isResult = message.role === "tool" || (message.role === "user" && message.content.startsWith(HOST_RESULT_PREFIX));
+    if (!isResult) return message;
+    changed = true;
+    const head = Math.floor(keep * 0.7);
+    const omitted = message.content.length - keep;
+    return { ...message, content: `${message.content.slice(0, head)}\n[EDITH: ${omitted} characters of this earlier result are omitted to save tokens. ` +
+      `Repeat the call if you need them.]\n${message.content.slice(message.content.length - (keep - head))}` };
+  });
+  return changed ? shortened : items;
+}

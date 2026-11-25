@@ -33,20 +33,25 @@ export const READ_ONLY_TOOLS = new Set([
   "update_plan",
   "use_skill",
   "view_image",
-  "delegate_task",
   "list_scheduled_tasks",
   LOAD_TOOLS_NAME,
   ...FEATURE_READ_ONLY_TOOLS,
 ]);
 
 // Host-only metadata. Unknown/custom tools are potentially mutating unless
-// their trusted extension explicitly declares effect: "read-only".
+// their trusted extension explicitly declares effect: "read-only". A host
+// definition may compute its effect from the call's arguments (delegate_task:
+// the chosen subagent's access); anything but "read-only" is mutating.
 export function getToolEffect(name, definitions = TOOL_DEFINITIONS, args) {
   if (name === "computer" && args?.operation) {
     try { return computerOperationEffect(args.operation); } catch { return "mutating"; }
   }
   const definition = definitions.find((tool) => tool.function?.name === name);
-  return definition?.effect === "read-only" ? "read-only" : "mutating";
+  let effect = definition?.effect;
+  if (typeof effect === "function") {
+    try { effect = effect(args ?? {}); } catch { effect = "mutating"; }
+  }
+  return effect === "read-only" ? "read-only" : "mutating";
 }
 
 export function isReadOnlyTool(name, definitions = TOOL_DEFINITIONS, args) {
@@ -438,5 +443,7 @@ export const TOOL_DEFINITIONS = [
   ...FEATURE_TOOL_DEFINITIONS,
 ].map((definition) => ({
   ...definition,
-  effect: READ_ONLY_TOOLS.has(definition.function.name) ? "read-only" : "mutating",
+  // delegate_task computes its effect from the chosen subagent's access.
+  effect: typeof definition.effect === "function" ? definition.effect
+    : READ_ONLY_TOOLS.has(definition.function.name) ? "read-only" : "mutating",
 }));

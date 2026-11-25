@@ -20,7 +20,21 @@ function AttachmentChips({ attachments, onRemove }) {
 // onDraft; switching chats keeps each chat's draft.
 // draft: { text, nonce } replaces the text whenever nonce changes.
 // attachRequest: opens the file picker whenever it changes.
-export function Composer({ chatId, busy, waiting, commands, saved, onDraft, onSubmit, onUpdate, onStop, onError, draft, attachRequest, inputRef }) {
+// How the chat approves changes; switchable while a task runs.
+const MODES = [
+  { id: 'ask', label: 'Ask', title: 'Every change waits for your approval' },
+  { id: 'auto', label: 'Auto', title: 'Changes run without asking (risky commands and Administrator actions still ask)' },
+  { id: 'plan', label: 'Plan', title: 'Read-only: EDITH presents a plan first; approving it switches to Auto and runs it' },
+];
+function ModeSwitch({ mode, onMode }) {
+  if (!mode) return null;
+  return <div className="mode-switch" role="radiogroup" aria-label="Approval mode">
+    {MODES.map(item => <button key={item.id} type="button" role="radio" aria-checked={mode === item.id} title={item.title}
+      className={'mode-option mode-' + item.id + (mode === item.id ? ' selected' : '')} onClick={() => mode !== item.id && onMode(item.id)}>{item.label}</button>)}
+  </div>;
+}
+
+export function Composer({ chatId, busy, waiting, commands, saved, onDraft, onSubmit, onUpdate, onStop, onError, draft, attachRequest, inputRef, mode, onMode }) {
   const [text, setText] = useState(saved?.text ?? '');
   const [attachments, setAttachments] = useState(saved?.attachments ?? []);
   const [selected, setSelected] = useState(0);
@@ -112,5 +126,6 @@ export function Composer({ chatId, busy, waiting, commands, saved, onDraft, onSu
       <button id="send" className="send-button" type="submit" aria-label="Send message" hidden={busy} disabled={!text.trim() && !attachments.length}><Icon name="arrow" /></button>
       <button id="update-task" className="send-button update-button" type="submit" aria-label="Update running task" hidden={!busy} disabled={!text.trim() || attachments.length > 0}>Update</button>
     </div>
+    <ModeSwitch mode={mode} onMode={onMode} />
   </form>;
 }

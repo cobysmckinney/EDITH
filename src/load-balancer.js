@@ -14,7 +14,7 @@
 import { executeLlmCall } from "./api.js";
 import { readProviders, balanceRoutes, disableProvider, isProviderDisabled, providerToolMode } from "./providers.js";
 import { normalizeToolMode } from "./config.js";
-import { nextDayStart, untilLabel } from "./usage-limits.js";
+import { nextDayStart, untilLabel, usageLimitResetAt } from "./usage-limits.js";
 import { recordDiagnostic } from "./diagnostics.js";
 
 export const MAX_COOLDOWN_MS = 10 * 60_000;
@@ -196,19 +196,22 @@ export function routingView(selection, { env = process.env, read = readProviders
     providers: plan.routes.map(({ id, name, model }) => ({ id, name, model })) };
 }
 
-// A usage limit switches the provider off until the next day.
-export function recordUsageLimit(id, { now = new Date(), disable = disableProvider } = {}) {
+// A usage limit switches the provider off until it resets: resetAt when the
+// provider said when (usageLimitResetAt), otherwise the start of the next day.
+export function recordUsageLimit(id, { now = new Date(), resetAt = null, disable = disableProvider } = {}) {
   if (!id) return null;
-  const until = nextDayStart(now);
+  const until = resetAt instanceof Date && resetAt > now ? resetAt : nextDayStart(now);
   try { disable(id, until, "Usage limit reached"); } catch { return null; }
   recordDiagnostic("provider_usage_limit", { ok: true });
   return until;
 }
 
+// resumeAt: when the model can be asked again (the provider is back), so a
+// task can pause and continue then (src/agent/quota-pause.js).
 function blockedError(provider, model) {
   return Object.assign(new Error(`${provider.name} reached its usage limit and is off until ${untilLabel(provider.disabledUntil)}. ` +
     `No other saved provider serves ${model || "this model"}. Choose another provider or model in the model picker, or re-enable ` +
-    `${provider.name} in Settings, Model providers.`), { usageLimit: true });
+    `${provider.name} in Settings, Model providers.`), { usageLimit: true, resumeAt: new Date(provider.disabledUntil) });
 }
 
 // executeLlmCall with the current routes attached. The agent uses this as its
@@ -221,10 +224,11 @@ export async function balancedLlmCall(messages, onText, signal, options = {}, { 
     : requestPlan(env, read, selection);
   if (plan.blocked) throw blockedError(plan.blocked, plan.model);
   const limited = [];
-  const onUsageLimit = (target) => {
+  const onUsageLimit = (target, error) => {
     const id = target?.id ?? plan.activeId;
     const name = target?.name ?? plan.state?.providers.find((provider) => provider.id === id)?.name ?? "The provider";
-    limited.push({ name, until: record(id) });
+    const resetAt = usageLimitResetAt(error);
+    limited.push({ name, until: record(id, { resetAt }) ?? resetAt });
   };
   const routed = plan.routes.length ? { routes: plan.routes, balancer: rest.balancer ?? providerBalancer } : {};
   const endpoint = plan.endpoint ? { endpoint: plan.endpoint, mode: rest.mode ?? plan.endpoint.toolMode } : {};
@@ -233,7 +237,12 @@ export async function balancedLlmCall(messages, onText, signal, options = {}, { 
   } catch (error) {
     const last = limited.at(-1);
     if (!error.usageLimit || !last) throw error;
-    throw Object.assign(new Error(`${last.name} reached its usage limit${last.until ? `, so EDITH switched it off until ${untilLabel(last.until)}` : ""}. ` +
-      "Choose another provider in the model picker, or re-enable it in Settings, Model providers, if the limit was raised."), { cause: error, usageLimit: true });
+    // Every provider asked is out: the model is usable again when the first
+    // of them resets.
+    const resets = limited.map((entry) => entry.until).filter((until) => until instanceof Date && Number.isFinite(until.getTime()));
+    const resumeAt = resets.length ? new Date(Math.min(...resets.map((until) => until.getTime()))) : null;
+    const others = limited.length > 1 ? ` (as did ${limited.length - 1} other provider${limited.length === 2 ? "" : "s"} for this model)` : "";
+    throw Object.assign(new Error(`${last.name} reached its usage limit${others}${last.until ? `, so EDITH switched it off until ${untilLabel(last.until)}` : ""}. ` +
+      "Choose another provider in the model picker, or re-enable it in Settings, Model providers, if the limit was raised."), { cause: error, usageLimit: true, resumeAt });
   }
 }

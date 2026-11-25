@@ -276,6 +276,9 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .step-summary { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--faint); }
 .step-summary::before { content: '— '; }
 .step-duration { flex: 0 0 auto; margin-left: auto; color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; }
+.step-children { list-style: none; margin: 0 0 4px 7px; padding: 0 0 0 16px; border-left: 2px solid var(--line); display: flex; flex-direction: column; gap: 1px; }
+.step-agent > .step-head .step-action { color: var(--bronze); }
+.step-agent.step-running > .step-children { border-left-color: var(--bronze); }
 .step-detail { margin: 2px 0 8px 25px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--well); }
 .step-facts { display: grid; grid-template-columns: max-content 1fr; gap: 3px 14px; margin: 0; font-size: 12.5px; }
 .step-facts dt { color: var(--faint); }
@@ -319,6 +322,7 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 /* Commands that run as Administrator (run_shell_elevated). */
 .approval-elevated { border-color: var(--pomegranate); border-left-color: var(--pomegranate); }
 .approval-elevated .prompt-icon { background: var(--pomegranate); color: var(--marble-ink); }
+.agent-badge { margin: 4px 0 2px; color: var(--bronze); font-size: 12.5px; font-weight: 600; }
 .admin-badge { display: inline-block; margin: 4px 0 2px; padding: 2px 8px; border-radius: 3px; background: var(--pomegranate); color: var(--marble-ink); font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
 .admin-pill { flex-shrink: 0; height: 20px; display: inline-flex; align-items: center; gap: 4px; padding: 0 2px 0 8px; border-radius: 10px; font-size: 11px; font-weight: 600; background: var(--pomegranate-deep); color: var(--pomegranate); }
 .admin-close { width: 18px; height: 18px; border: 0; border-radius: 9px; background: transparent; color: inherit; font-size: 14px; line-height: 1; cursor: pointer; }
@@ -376,6 +380,12 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 #composer.dragging { border-color: var(--patina); border-style: dashed; }
 #composer.composer-busy { border-color: var(--bronze-deep); }
 .composer-row { display: flex; align-items: flex-end; gap: 6px; }
+.mode-switch { display: inline-flex; gap: 2px; margin: 6px 0 0 36px; padding: 2px; border: 1px solid var(--line); border-radius: 13px; }
+.mode-option { min-height: 22px; padding: 1px 10px; border-radius: 11px; color: var(--muted); font-size: 12px; }
+.mode-option:hover { color: var(--ink); background: var(--hover); }
+.mode-option.selected { color: var(--ink); background: var(--hover); font-weight: 600; }
+.mode-option.mode-plan.selected { color: var(--bronze); }
+.plan-body { max-height: 420px; overflow: auto; margin: 4px 0 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--well); }
 #input { flex: 1; min-width: 0; min-height: 40px; max-height: 200px; padding: 9px 2px; border: 0; background: transparent; resize: none; outline: 0; line-height: 1.5; }
 #input:focus-visible { outline: 0; }
 .attach-button { height: 40px; width: 34px; }

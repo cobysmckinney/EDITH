@@ -117,3 +117,47 @@ test("hitting the limit switches the provider off until the next day and explain
   assert.equal(until.getDate(), 25);
   assert.equal(recordUsageLimit(null), null);
 });
+
+test("credit-pool limits are usage limits, and the reset time the provider gives is read", async () => {
+  const { usageLimitResetAt } = await import("../src/usage-limits.js");
+  const now = new Date(2026, 10, 24, 12, 0);
+  const credits = http(429, "API Error: 429 Daily credit limit exceeded: 5000000/5000000 credits used. Quota resets in 1h 38m. Need a higher limit? Request an increase at https://example.invalid/user-ui");
+  assert.equal(isUsageLimitError(credits), true);
+  assert.equal(usageLimitResetAt(credits, now).getTime() - now.getTime(), 98 * 60_000);
+  assert.equal(isUsageLimitError(http(429, "Credits exhausted for this billing period")), true);
+  assert.equal(isUsageLimitError(http(429, "Your daily token quota is used up")), true);
+  assert.equal(isUsageLimitError(http(429, "Rate limit exceeded")), false, "a bare rate limit is still retried");
+  assert.equal(usageLimitResetAt(http(429, "Quota exceeded. Try again in 2 hours and 5 minutes."), now).getTime() - now.getTime(), 125 * 60_000);
+  assert.equal(usageLimitResetAt(http(429, "Limit reached; resets at 2026-11-24T20:00:00Z"), new Date("2026-11-24T18:00:00Z")).toISOString(), "2026-11-24T20:00:00.000Z");
+  assert.equal(usageLimitResetAt(http(429, "quota", { headers: new Headers({ "retry-after": "7200" }) }), now).getTime() - now.getTime(), 7_200_000);
+  assert.equal(usageLimitResetAt(http(429, "You exceeded your current quota"), now), null, "no hint, no guess");
+  assert.equal(usageLimitResetAt(http(429, "Quota resets in 5s"), now).getTime() - now.getTime(), 60_000, "at least a minute");
+});
+
+test("a provider is switched off only until its reset, and the error says when the model is usable again", async () => {
+  const disabled = [];
+  const now = new Date(2026, 10, 24, 12, 0);
+  const resetAt = new Date(2026, 10, 24, 13, 38);
+  recordUsageLimit("a", { now, resetAt, disable: (id, date) => disabled.push([id, date.getHours(), date.getMinutes()]) });
+  assert.deepEqual(disabled, [["a", 13, 38]]);
+  globalThis.fetch = async () => Response.json({ error: { message: "Daily credit limit exceeded. Quota resets in 1h 38m." } }, { status: 429 });
+  const recorded = [];
+  await assert.rejects(balancedLlmCall([], () => {}, undefined, { mode: "bridge", retries: 2, timeoutMs: 1000 },
+    { read: () => stateWith({ otherServes: false }), record: (id, { resetAt: at }) => { recorded.push(id); return at; } }),
+    (error) => error.usageLimit === true && Math.abs(error.resumeAt.getTime() - (Date.now() + 98 * 60_000)) < 5_000);
+  assert.deepEqual(recorded, ["a"]);
+  const blocked = stateWith({ activeOff: true, otherServes: false });
+  await assert.rejects(balancedLlmCall([], () => {}, undefined, { mode: "bridge" }, { read: () => blocked }),
+    (error) => error.resumeAt.toISOString() === blocked.providers[0].disabledUntil);
+});
+
+test("moving off exhausted providers does not use up the retry budget", async () => {
+  const many = ["a", "b", "c", "d", "e"].map((id) => ({ id, name: id.toUpperCase(), apiUrl: `https://${id}.invalid/v1`, apiKey: `${id}-key`, model: "m1" }));
+  const hosts = [];
+  const credits = () => Response.json({ error: { message: "Daily credit limit exceeded: 5000000/5000000 credits used." } }, { status: 429 });
+  globalThis.fetch = async (url) => { hosts.push(new URL(url).host); return hosts.length < 5 ? credits() : reply("From E"); };
+  const result = await executeLlmCall([], () => {}, undefined, { mode: "bridge", retries: 0, timeoutMs: 1000, routes: many, balancer: createBalancer() });
+  assert.equal(result.text, "From E");
+  assert.equal(hosts.length, 5);
+  assert.equal(new Set(hosts).size, 5, "each exhausted provider is asked once");
+});

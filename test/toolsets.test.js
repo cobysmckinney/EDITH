@@ -22,7 +22,7 @@ const { finishReply } = await import("../src/api.js");
 const { TOOL_DEFINITIONS, providerToolDefinitions } = await import("../src/tool-definitions.js");
 const { buildRequestMessages } = await import("../src/protocol.js");
 const { readBuiltInSkills } = await import("../src/extensions.js");
-const { runDelegateTask, HELPER_TOOLS } = await import("../src/delegate.js");
+const { BUILT_IN_SUBAGENTS } = await import("../src/subagents/profiles.js");
 const toolsets = await import("../src/toolsets.js");
 const { listSessions, loadSession } = await import("../src/sessions.js");
 mkdirSync(CONFIG_DIR);
@@ -217,18 +217,24 @@ test("unknown saved group ids are dropped on resume", async () => {
   agent.quit();
 });
 
-for (const mode of ["native", "bridge"]) test(`${mode}: helpers keep their read-only core tools, without groups or load_tools`, async () => {
+for (const mode of ["native", "bridge"]) test(`${mode}: a researcher subagent keeps its own read-only tools, without groups or load_tools`, async () => {
+  config(mode);
   const seen = [];
-  const callApi = async (messages, _onText, _signal, options) => {
-    seen.push({ messages, options });
-    return final(JSON.stringify({ status: "complete", findings: [], gaps: [], artifacts: [] }));
+  const isChild = (messages) => JSON.stringify(messages).includes("EDITH SUBAGENT: researcher");
+  const api = async (messages, _onText, _signal, options) => {
+    if (isChild(messages)) {
+      seen.push({ messages, options });
+      return call(mode, "submit_report", { status: "complete", summary: "Nothing to add." });
+    }
+    return JSON.stringify(messages).includes("agent_report") ? final("ok") : call(mode, "delegate_task", { agent: "researcher", task: "Look something up" });
   };
-  const result = await runDelegateTask({ task: "Look something up" }, {}, {
-    callApi, mode, tunables: { maxContextChars: 200_000, requestTimeoutMs: 1000, requestRetries: 0 }, registry: {},
-    definitions: TOOL_DEFINITIONS,
-  });
-  assert.ok(!result.error, result.error);
-  assert.ok(seen.length >= 1);
-  if (mode === "native") assert.deepEqual(toolNames(seen[0]).sort(), [...HELPER_TOOLS].sort());
-  assert.doesNotMatch(promptText(seen[0]), /TOOL GROUPS|load_tools|health_check_run/);
+  const { agent } = await agentWith(api);
+  await agent.submit("Look this up");
+  assert.equal(seen.length, 1);
+  if (mode === "native") {
+    assert.deepEqual(toolNames(seen[0]).sort(), [...BUILT_IN_SUBAGENTS.find((profile) => profile.name === "researcher").tools, "submit_report"].sort());
+  }
+  assert.doesNotMatch(promptText(seen[0]), /TOOL GROUPS|load_tools|health_check_run|update_plan\(|- Plans:/);
+  assert.match(toolResults(agent).join("\n"), /agent_report/);
+  agent.quit();
 });

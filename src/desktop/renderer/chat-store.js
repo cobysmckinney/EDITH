@@ -104,8 +104,12 @@ export function markLearnedUndone(store, chatId, entryId) {
   return { ...store, chats: { ...store.chats, [chatId]: replaceEntry(chat, index, { ...entry, learned: { ...entry.learned, undone: true, undoable: false } }) } };
 }
 
+// A subagent's step names its parent step (the delegate_task call) and the
+// subagent; it renders nested under that step.
 function startStep(chat, event, now) {
-  const step = { id: `step-${event.id}`, role: 'STEP', label: String(event.label ?? 'Tool'), status: 'running', at: now, turnId: chat.currentTurn };
+  const step = { id: `step-${event.id}`, role: 'STEP', label: String(event.label ?? 'Tool'), status: 'running', at: now, turnId: chat.currentTurn,
+    ...(Number.isSafeInteger(event.parent) ? { parent: `step-${event.parent}` } : {}),
+    ...(typeof event.agent === 'string' ? { agent: event.agent.slice(0, 40) } : {}) };
   return withGroups(chat, [...chat.entries, step]);
 }
 
@@ -343,7 +347,7 @@ export function turnDuration(turn, entries) {
 
 const OUTCOME_TONES = {
   Finished: 'done', Verified: 'done', Partial: 'warning', 'Needs attention': 'error', 'Needs verification': 'warning',
-  Stopped: 'stopped', Failed: 'error', Interrupted: 'error',
+  Stopped: 'stopped', Failed: 'error', Interrupted: 'error', Paused: 'warning',
 };
 
 export function outcomeView(outcome) {
@@ -354,7 +358,8 @@ export function outcomeView(outcome) {
 // The one line a finished turn folds into: "6 steps · 41s · 1 failed".
 export function foldSummary(entries, turn) {
   const { work } = splitTurn(entries);
-  const steps = work.filter((entry) => entry.role === 'STEP');
+  // A subagent's steps are counted in its own row, not the turn's.
+  const steps = work.filter((entry) => entry.role === 'STEP' && !entry.parent);
   const failed = steps.filter((step) => step.status === 'failed').length;
   const stopped = steps.filter((step) => step.status === 'stopped').length;
   const parts = [];
@@ -374,7 +379,9 @@ export function liveLabel(entries, phase) {
   const value = String(phase ?? '').trim();
   if (value === 'Ready') return null;
   if (value === 'Streaming') return entries.at(-1)?.role === 'THINKING' ? 'Thinking' : 'Writing';
-  const running = entries.filter((entry) => entry.role === 'STEP' && entry.status === 'running');
+  const running = entries.filter((entry) => entry.role === 'STEP' && entry.status === 'running' && !entry.parent);
+  const agents = running.filter((entry) => String(entry.label ?? '').startsWith('Subagent ')).length;
+  if (agents > 1 && agents === running.length) return `${agents} subagents working`;
   if (running.length > 1) return `Running ${running.length} steps`;
   return value || 'Working';
 }
@@ -405,6 +412,7 @@ const RISK_LINE = /^⚠ Risky command: /;
 const text = (value, limit) => (typeof value === 'string' ? value.slice(0, limit) : '');
 
 const TARGET_LINE = /^(Targets \(\d+ hosts?\): |Always asks: )/;
+const AGENT_LINE = /^Requested by the .{1,40} subagent$/;
 
 // run_remote target hosts for the approval card: { count, hosts, reasons,
 // production } or null.
@@ -433,9 +441,13 @@ export function approvalView(prompt) {
   let details = text(prompt?.label, 100_000);
   if (risky) details = details.split('\n').filter((line) => !RISK_LINE.test(line)).join('\n').replace(/^\n+/, '');
   if (targets) details = details.split('\n').filter((line) => !TARGET_LINE.test(line)).join('\n').replace(/^\n+/, '');
+  // The card shows the requesting subagent as a badge.
+  const agent = text(prompt?.agent, 40);
+  if (agent) details = details.split('\n').filter((line) => !AGENT_LINE.test(line)).join('\n').replace(/^\n+/, '');
   const careful = risky || Boolean(targets?.reasons.length);
   return {
     tool: text(prompt?.tool, 120), description: text(prompt?.description, 300), details, risky, findings, elevated, targets,
+    agent,
     allowAlways: prompt?.allowAlways === true && !elevated, defaultAction: careful || elevated ? 'deny' : 'approve',
     title: risky ? (elevated ? 'Risky action as Administrator: approve?' : 'Risky action: approve?')
       : text(prompt?.title, 200) || (elevated ? 'Run as Administrator?' : 'Allow this action?'),

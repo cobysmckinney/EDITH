@@ -5,7 +5,11 @@
 //   settings.js         extensions, AGENTS.md guidance, model/tool-mode changes
 //   tool-groups.js      on-demand tool groups loaded in this conversation
 //   tool-dispatch.js    approval, dispatch and outcome recording for tool calls
-//   turn-loop.js        model rounds, request building, compaction, task updates
+//   turn-loop.js        the engine's model-round loop over a frame, and the
+//                       conversation's own (root) turn
+//   subagents.js        delegate_task: child frames of the same engine
+//   quota-pause.js      pause a task on a usage limit; continue it at the reset
+//   modes.js            approval modes (ask, auto, plan) and propose_plan
 //   command-handlers.js the longer slash-command handlers
 //   request.js          one request's lifecycle (deadline, errors, checkpoint)
 //   commands.js         the slash-command table and submit()
@@ -24,6 +28,9 @@ import { installSettings, normalizeMaxToolRounds } from "./agent/settings.js";
 import { installToolGroups } from "./agent/tool-groups.js";
 import { installToolDispatch, toolLocation, groupToolBatches, summarizeToolResult } from "./agent/tool-dispatch.js";
 import { installTurnLoop } from "./agent/turn-loop.js";
+import { installSubagents } from "./agent/subagents.js";
+import { installQuotaPause } from "./agent/quota-pause.js";
+import { installModes } from "./agent/modes.js";
 import { installCommandHandlers } from "./agent/command-handlers.js";
 import { installRequests } from "./agent/request.js";
 import { installCommands } from "./agent/commands.js";
@@ -71,6 +78,9 @@ export function createAgent(ui, dependencies = {}) {
   installToolDispatch(ctx);
   installLearningHook(ctx);
   installTurnLoop(ctx);
+  installSubagents(ctx);
+  installQuotaPause(ctx);
+  installModes(ctx);
   installCommandHandlers(ctx);
   installRequests(ctx);
   installCommands(ctx);
@@ -91,6 +101,9 @@ export function createAgent(ui, dependencies = {}) {
     newConversation: ctx.newConversation,
     get conversation() { return ctx.conversation; },
     get toolMode() { return ctx.toolMode; },
+    // ask | auto | plan for this chat; setApprovalMode returns "" or an error.
+    get approvalMode() { return ctx.currentMode(); },
+    setApprovalMode: (mode) => ctx.setApprovalMode(mode),
     useProvider: ctx.useProvider,
     // This chat's own provider and model (desktop), and the current choice.
     useChatModel: ctx.useChatModel,

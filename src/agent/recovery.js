@@ -17,7 +17,7 @@ export function installRecovery(ctx) {
 
   function sessionState(messages = ctx.conversation) {
     return { messages, model: ctx.currentModel(), toolMode: ctx.toolMode, conversationId: ctx.conversationId, plan: ctx.plan, activeSkills: [...activeSkills],
-      taskEvidence: ctx.activeTaskEvidence?.snapshot() ?? null, taskUpdate: ctx.latestTaskUpdate, taskWorkspace: ctx.taskWorkspace, taskBatch: ctx.taskBatch, toolGroups: ctx.getActiveToolGroups?.() ?? [] };
+      taskEvidence: ctx.activeTaskEvidence?.snapshot() ?? null, taskUpdate: ctx.latestTaskUpdate, taskWorkspace: ctx.taskWorkspace, taskBatch: ctx.taskBatch, toolGroups: ctx.getActiveToolGroups?.() ?? [], approvalMode: ctx.approvalMode };
   }
 
   function restoreTaskState(saved = {}) {
@@ -31,6 +31,8 @@ export function installRecovery(ctx) {
     ctx.latestTaskUpdate = saved.taskUpdate ?? null;
     // Loaded tool groups belong to the conversation: kept on resume, cleared on /new.
     ctx.setToolGroups?.(saved.toolGroups ?? []);
+    // A resumed conversation gets its saved mode; /new keeps the chat's mode.
+    if ("approvalMode" in saved) ctx.approvalMode = ["ask", "auto", "plan"].includes(saved.approvalMode) ? saved.approvalMode : null;
     ui.setPlan?.(ctx.plan);
   }
 

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { approvalView } from './chat-store.js';
+import { Markdown } from './Markdown.jsx';
 
 // A question from the agent, shown inline in the chat that asked it: an
 // approval for a tool call, a choice, a line of text (masked for secrets) or
@@ -86,6 +87,7 @@ function ApprovalCard({ prompt, onAnswer }) {
       <div>
         <h2 id="prompt-title">{view.title}</h2>
         {view.elevated && <p className="admin-badge">Runs as Administrator</p>}
+        {view.agent && <p className="agent-badge">Requested by the {view.agent} subagent</p>}
         <p id="prompt-description">{view.description || view.tool || 'EDITH wants to take an action.'}</p>
       </div>
       {view.tool && <code className="prompt-tool">{view.tool}</code>}
@@ -139,8 +141,29 @@ function QuestionCard({ prompt, onAnswer }) {
   </section>;
 }
 
+// A plan from plan mode. Approving it switches the chat to auto and runs it;
+// "Keep planning" leaves it in plan mode for your feedback.
+function PlanCard({ prompt, onAnswer }) {
+  const approveRef = useRef(null);
+  useEffect(() => { approveRef.current?.focus(); }, [prompt.id]);
+  return <section id="prompt" className="prompt-card approval plan-approval" data-kind="plan" role="alertdialog" aria-modal="false"
+    aria-labelledby="prompt-title" onKeyDown={useEscape(onAnswer)}>
+    <header className="prompt-head">
+      <span className="prompt-icon" aria-hidden="true">?</span>
+      <div><h2 id="prompt-title">Approve this plan?</h2>
+        <p id="prompt-description">Approving switches this chat to Auto and EDITH carries the plan out now.</p></div>
+    </header>
+    <div className="plan-body"><Markdown text={typeof prompt.planText === 'string' ? prompt.planText : ''} /></div>
+    <div className="prompt-actions">
+      <button id="cancel" type="button" className="outline-button" onClick={() => onAnswer(null)}>Keep planning</button>
+      <button id="confirm" ref={approveRef} type="button" className="primary-button" onClick={() => onAnswer('approve')}>Approve and run</button>
+    </div>
+  </section>;
+}
+
 export function PromptCard({ prompt, onAnswer, onCredential }) {
   if (prompt.kind === 'credential') return <CredentialCard key={prompt.id} prompt={prompt} onCredential={onCredential} />;
+  if (prompt.kind === 'confirm' && prompt.plan === true) return <PlanCard key={prompt.id} prompt={prompt} onAnswer={onAnswer} />;
   return prompt.kind === 'confirm'
     ? <ApprovalCard key={prompt.id} prompt={prompt} onAnswer={onAnswer} />
     : <QuestionCard key={prompt.id} prompt={prompt} onAnswer={onAnswer} />;

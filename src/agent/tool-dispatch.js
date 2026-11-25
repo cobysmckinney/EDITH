@@ -1,6 +1,12 @@
 // Tool dispatch for one model reply: batching (read-only calls together,
-// each mutating call alone), approval, recovery checkpoints around dispatch,
-// and recording each outcome (task evidence, loop detection, screenshots).
+// each mutating call alone, delegated subagents side by side), approval,
+// recovery checkpoints around dispatch, and recording each outcome (task
+// evidence, loop detection, screenshots).
+//
+// Everything here works on a frame (the `turn` object built by turn-loop.js):
+// the conversation's own turn, or a subagent's run inside it. A frame brings
+// its history, toolset, signal, UI sink and policy, so a subagent's calls go
+// through exactly the same approval, evidence and recovery rules as EDITH's.
 import { MAX_PARALLEL_TOOLS, APPROVALS_PATH } from "../constants.js";
 import { isReadOnlyTool } from "../tool-definitions.js";
 import { boundToolResult, toolOperationKey, toolResultFingerprint, awaitWithSignal, isToolFailure } from "../tool-results.js";
@@ -14,6 +20,10 @@ import { reportIncident } from "../incidents.js";
 import { featurePreflight } from "../features/index.js";
 import { assessFeatureTool } from "../features/index.js";
 
+export const DELEGATE_TOOL_NAME = "delegate_task";
+// Subagents started by one reply that run at the same time.
+export const MAX_PARALLEL_AGENTS = 4;
+
 export function toolLocation(args = {}) {
   if (args.path || args.filename) return args.path || args.filename;
   if (typeof args.command === "string") {
@@ -23,17 +33,31 @@ export function toolLocation(args = {}) {
   return "";
 }
 
-// Groups consecutive read-only calls (read_file, search_files, ...) into
-// runs of up to MAX_PARALLEL_TOOLS so the dispatch loop can await them
-// together; any mutating call stays in its own single-item batch and keeps
-// strict turn order relative to its neighbors.
+// Calls that may share a batch: read-only calls (never the computer, whose
+// observations still take the desktop) and delegated subagents. A subagent
+// that can make changes still runs beside the others: the model asked for
+// them in one reply as independent work, and every change a subagent makes
+// is approved, ordered and recorded inside its own run.
+function runsConcurrently(tool, definitions) {
+  if (tool.name === DELEGATE_TOOL_NAME) return true;
+  return tool.name !== "computer" && isReadOnlyTool(tool.name, definitions, tool.args);
+}
+
+// Groups consecutive concurrent calls into runs of up to MAX_PARALLEL_TOOLS
+// (at most MAX_PARALLEL_AGENTS of them subagents) so the dispatch loop can
+// await them together; any other call stays in its own single-item batch and
+// keeps strict turn order relative to its neighbors.
 export function groupToolBatches(tools, definitions) {
   const batches = [];
   let i = 0;
   while (i < tools.length) {
     let j = i + 1;
-    if (tools[i].name !== "computer" && isReadOnlyTool(tools[i].name, definitions, tools[i].args)) {
-      while (j < tools.length && j - i < MAX_PARALLEL_TOOLS && tools[j].name !== "computer" && isReadOnlyTool(tools[j].name, definitions, tools[j].args)) j++;
+    if (runsConcurrently(tools[i], definitions)) {
+      let agents = tools[i].name === DELEGATE_TOOL_NAME ? 1 : 0;
+      while (j < tools.length && j - i < MAX_PARALLEL_TOOLS && runsConcurrently(tools[j], definitions)) {
+        if (tools[j].name === DELEGATE_TOOL_NAME && ++agents > MAX_PARALLEL_AGENTS) break;
+        j++;
+      }
     }
     batches.push(tools.slice(i, j).map((tool, offset) => ({ tool, index: i + offset })));
     i = j;
@@ -105,18 +129,37 @@ function headlessAlwaysConfirmDenial(tool, elevated) {
   };
 }
 
-export function installToolDispatch(ctx) {
-  const { ui, telemetry, toolStarts, actionIds, batchLinks, batchLinkErrors, confirmSerially, checkCurrent, isCurrent } = ctx;
-  const isHeadless = () => ctx.dependencies?.headless === true || ui.headless === true;
+const updateRejection = () => ({ error: 'Not executed: task update received before dispatch; pending proposal rejected.', not_executed: true, blocked_by_update: true });
 
-  async function dispatchTool(tool, current, tunables, onDispatch = () => {}) {
-    checkCurrent(current);
+// Delegating is a container for the subagent's own calls, which record their
+// own effects. The delegation itself is never an action in the task record.
+const recordsEvidence = (tool) => tool.name !== "save_skill" && tool.name !== DELEGATE_TOOL_NAME;
+
+export function installToolDispatch(ctx) {
+  const { telemetry, toolStarts, actionIds, batchLinks, batchLinkErrors, confirmSerially, checkCurrent, isCurrent } = ctx;
+  const isHeadless = () => ctx.dependencies?.headless === true || ctx.ui.headless === true;
+  const readOnly = (turn, tool) => isReadOnlyTool(tool.name, turn.toolset.definitions, tool.args);
+
+  // A frame is current while its request is, and until its own signal (the
+  // request's, or a subagent's linked to it) aborts.
+  function checkTurn(turn) {
+    checkCurrent(turn.current);
+    turn.signal.throwIfAborted();
+  }
+
+  async function dispatchTool(tool, turn, onDispatch = () => {}) {
+    const { current, tunables, sink, toolset } = turn;
+    checkTurn(turn);
     const proposalRevision = current.steeringRevision;
-    const context = { signal: current.controller.signal, requestId: current.id, generation: current.generation,
+    const context = { signal: turn.signal, requestId: current.id, generation: current.generation,
       authorizedSkillName: ctx.skillAuthoringName, conversationId: ctx.conversationId };
+    // A frame's own policy (a subagent's access, budget, desktop claim) is
+    // checked before anything else, so a refused call never asks the user.
+    const refused = turn.admit?.(tool);
+    if (refused) return refused;
     const approvalRules = loadApprovalRules();
-    for (const warning of approvalRules.warnings) ui.activity(warning);
-    const definition = ctx.combinedToolDefinitions.find((candidate) => candidate.function?.name === tool.name);
+    for (const warning of approvalRules.warnings) sink.activity(warning);
+    const definition = toolset.definitions.find((candidate) => candidate.function?.name === tool.name);
     // PowerShell commands are parsed first: a syntax error never runs, and
     // the parsed commands add precise findings to the text classifier's.
     // A deny rule still wins without a parse.
@@ -124,7 +167,7 @@ export function installToolDispatch(ctx) {
     // Feature tools (script_run) can have their own preflight: validation,
     // risk findings and details for the approval text.
     const preflight = denied ? null : await (featurePreflight(tool, { signal: context.signal }) ?? preflightShell(tool, { signal: context.signal }));
-    checkCurrent(current);
+    checkTurn(turn);
     if (preflight?.blocked) {
       const errors = preflight.errors ?? [];
       recordDiagnostic(preflight.diagnostic ?? "command_syntax", { tool: tool.name, count: errors.length });
@@ -134,13 +177,13 @@ export function installToolDispatch(ctx) {
     // Feature checks (run_remote: target hosts, read-only hosts, production,
     // fan-out, unattended runs). A refusal never runs anything.
     const assessment = denied ? null : await assessFeatureTool(tool, { headless: isHeadless(), signal: context.signal });
-    checkCurrent(current);
+    checkTurn(turn);
     if (assessment?.blocked) {
       recordDiagnostic("approval", { tool: tool.name, decision: "refused", source: "policy" });
       return assessment.blocked;
     }
     const { decision, source, risk, policy } = decideApproval(tool, {
-      readOnly: isReadOnlyTool(tool.name, ctx.combinedToolDefinitions, tool.args), confirmTools: tunables.confirmTools,
+      readOnly: readOnly(turn, tool), confirmTools: ctx.confirmTools?.(tunables) ?? tunables.confirmTools,
       confirmToolsSkip: tunables.confirmToolsSkip, approval: definition?.approval, rules: approvalRules.rules,
       parsedFindings: preflight?.findings, toolFindings: assessment?.findings, policy: assessment?.policy,
       alwaysConfirm: definition?.alwaysConfirm === true,
@@ -157,42 +200,43 @@ export function installToolDispatch(ctx) {
     if (decision === "ask") {
       if (source === "always" && isHeadless()) return headlessAlwaysConfirmDenial(tool, elevated);
       if (risk && isHeadless()) return headlessRiskDenial(risk);
-      ui.setState(`Approval: ${tool.name}`, true);
-      if (typeof ui.confirmTool !== "function") throw new Error("Tool approval UI is unavailable; nothing executed.");
+      sink.setState(`Approval: ${tool.name}`, true);
+      if (typeof ctx.ui.confirmTool !== "function") throw new Error("Tool approval UI is unavailable; nothing executed.");
       // The UI receives the risk twice: as tool.risk (folded into the
       // approval text by formatToolApproval) and as options.risk.
       // elevated marks a call that runs as Administrator (badge, [ADMIN]);
       // targets (run_remote) lists the hosts and why the prompt is forced.
+      // agent names the subagent asking, so the user knows who wants it.
       // A forced, always-ask or risky remote prompt cannot become an "always allow" rule.
       const targets = assessment?.targets;
       const base = await approvalRequest(tool, definition, risk);
       const request = { ...base, ...(preflight?.details ? { details: preflight.details } : {}),
-        ...(elevated ? { elevated: true } : {}), ...(targets ? { targets } : {}) };
+        ...(elevated ? { elevated: true } : {}), ...(targets ? { targets } : {}), ...(turn.agent ? { agent: turn.agent.label } : {}) };
       const allowAlways = tool.name !== "save_skill" && definition?.approval !== "always" && source !== "always"
         && !policy && !(targets && risk) && !elevated;
       const approved = await confirmSerially(request, { ...context, allowAlways, ...(request.risk ? { risk: request.risk } : {}),
-        ...(elevated ? { elevated: true } : {}), ...(targets ? { targets } : {}) });
-      checkCurrent(current);
+        ...(elevated ? { elevated: true } : {}), ...(targets ? { targets } : {}), ...(turn.agent ? { agent: turn.agent.label } : {}) });
+      checkTurn(turn);
       if (approved === "always" && allowAlways) {
         try {
           const rule = addApprovalRule(alwaysAllowRule(tool));
-          ui.activity(`Approval rule added to ${APPROVALS_PATH}: ${describeRule(rule)}`);
-        } catch (err) { ui.message("SYSTEM", `The approval was applied once, but the rule was not saved: ${err.message}`); }
+          sink.activity(`Approval rule added to ${APPROVALS_PATH}: ${describeRule(rule)}`);
+        } catch (err) { ctx.ui.message("SYSTEM", `The approval was applied once, but the rule was not saved: ${err.message}`); }
       } else if (approved !== true) {
         return { error: "User denied this operation; nothing executed. Do not retry without new user direction.", denied: true };
       }
     }
-    checkCurrent(current);
-    if (current.steeringRevision !== proposalRevision || current.pendingUpdate) {
-      return { error: 'Not executed: task update received before dispatch; pending proposal rejected.', not_executed: true, blocked_by_update: true };
-    }
-    const handler = ctx.combinedToolRegistry[tool.name];
+    checkTurn(turn);
+    if (current.steeringRevision !== proposalRevision || current.pendingUpdate) return updateRejection();
+    // A subagent runs inside the calling frame, so delegation is the engine's
+    // own handler rather than a registry entry.
+    const handler = tool.name === DELEGATE_TOOL_NAME
+      ? (args, callContext) => ctx.runSubagent(args, callContext, turn, tool)
+      : toolset.registry[tool.name];
     if (typeof handler !== "function") throw new Error(`Tool handler for ${tool.name} is not implemented.`);
     const result = await awaitWithSignal(Promise.resolve().then(() => {
-      checkCurrent(current);
-      if (current.steeringRevision !== proposalRevision || current.pendingUpdate) {
-        return { error: 'Not executed: task update received before dispatch; pending proposal rejected.', not_executed: true, blocked_by_update: true };
-      }
+      checkTurn(turn);
+      if (current.steeringRevision !== proposalRevision || current.pendingUpdate) return updateRejection();
       if (tool.args.batch_link !== undefined) {
         try {
           const link = ctx.batchLink(tool, context, actionIds.get(tool));
@@ -211,7 +255,7 @@ export function installToolDispatch(ctx) {
   // Runs a reply's tool calls in batches (read-only calls together, each
   // mutating call alone) and records every result in history as it lands.
   async function runToolCalls(turn, tools) {
-    const { current, history, mode, signal, tunables } = turn;
+    const { current, history, mode, signal, toolset } = turn;
     // Reserve a result for every accepted native call before awaiting any
     // work. Cancellation/reset can never leave an orphaned call group.
     const resultStart = history.length;
@@ -219,12 +263,12 @@ export function installToolDispatch(ctx) {
       { error: "Not executed: request stopped before this operation ran.", not_executed: true }, mode));
     turn.failureStop = "";
     // A direct call to a tool of an unloaded group loads the group.
-    const loadedGroups = ctx.autoActivateToolGroups?.(tools) ?? new Map();
+    const loadedGroups = toolset.autoActivate(tools);
     let sequenceFailure = "";
     // Results recorded since the last checkpoint. The next batch's
     // pre-dispatch checkpoint saves them; otherwise one save after the loop.
     let unsaved = false;
-    for (const batch of groupToolBatches(tools, ctx.combinedToolDefinitions)) {
+    for (const batch of groupToolBatches(tools, toolset.definitions)) {
       if (!isCurrent(current) || signal.aborted || turn.failureStop) break;
       if (current.pendingUpdate) {
         for (const { tool, index } of batch) history[resultStart + index] = toolResultMessage(tool,
@@ -250,19 +294,19 @@ export function installToolDispatch(ctx) {
         const result = boundToolResult(results[i]);
         recordToolOutcome(turn, tool, result);
         history[resultStart + index] = toolResultMessage(tool, withGroupNote(withRepeatNote(turn, tool, result), loadedGroups.get(tool)), mode);
-        if (isToolFailure(result) && !result.blocked_by_verification && !isReadOnlyTool(tool.name, ctx.combinedToolDefinitions, tool.args)) sequenceFailure ||= tool.name;
+        if (isToolFailure(result) && !result.blocked_by_verification && !readOnly(turn, tool)) sequenceFailure ||= tool.name;
       }
       unsaved = true;
       if (last < tools.length - 1) await yieldToEventLoop();
     }
-    if (unsaved && isCurrent(current)) ctx.checkpointTools(tunables, history, tools, resultStart, tools.length, mode);
+    if (unsaved && isCurrent(current)) turn.checkpointTools(history, tools, resultStart, tools.length);
   }
 
   // Marks the batch in flight, checkpoints once, then runs every call in it.
   // Errors become results so one failing call cannot drop its neighbours'.
   async function dispatchBatch(turn, batch, tools, resultStart) {
-    const { current, history, mode, signal, tunables } = turn;
-    ui.setState(batch.length === 1 ? `Tool: ${batch[0].tool.name}` : `Tools (${batch.length})`, true);
+    const { current, history, mode, signal, sink } = turn;
+    sink.setState(batch.length === 1 ? `Tool: ${batch[0].tool.name}` : `Tools (${batch.length})`, true);
     for (const { tool, index } of batch) {
       if (tool.name === 'edit_file' && tool.args.batch_link !== undefined) {
         try {
@@ -272,10 +316,11 @@ export function installToolDispatch(ctx) {
           batchLinkErrors.set(tool, true);
         }
       }
-      if (!batchLinkErrors.has(tool) && !turn.verificationFollowUp && tool.name !== 'save_skill' && !isReadOnlyTool(tool.name, ctx.combinedToolDefinitions, tool.args)) {
+      if (!batchLinkErrors.has(tool) && !turn.verificationFollowUp && recordsEvidence(tool) && !readOnly(turn, tool)) {
         const unknown = turn.taskEvidence.unknownFor(tool.name, tool.args);
         const action = unknown ? null : turn.taskEvidence.begin(tool.name, tool.args);
         actionIds.set(tool, unknown ? `blocked:${unknown.id}` : action.id);
+        if (action) turn.ownActions?.add(action.id);
         const link = batchLinks.get(tool);
         if (link && action) {
           if (action.target !== link.target) throw new Error('Batch action target drift before dispatch.');
@@ -284,19 +329,19 @@ export function installToolDispatch(ctx) {
       }
       toolStarts.set(tool, Date.now());
       telemetry.toolStarted(tool);
-      ui.toolStarted?.(tool);
-      ui.activity(`${tool.name}\n${toolLocation(tool.args)}`);
+      sink.toolStarted(tool);
+      sink.activity(`${tool.name}\n${toolLocation(tool.args)}`);
       history[resultStart + index] = toolResultMessage(tool, { error: "Operation interrupted while awaiting completion; outcome unknown. Inspect state before retrying.", interrupted: true }, mode);
     }
     // One boundary checkpoint covers the whole batch: on a crash mid-batch
     // every call in flight is correctly reported as outcome-unknown, since
     // running them concurrently means none can be assumed to have finished.
-    const persisted = ctx.checkpointTools(tunables, history, tools, resultStart, batch[0].index, mode);
+    const persisted = turn.checkpointTools(history, tools, resultStart, batch[0].index);
     return Promise.all(batch.map(async ({ tool }) => {
       let dispatched = false;
       try {
         if (batchLinkErrors.has(tool)) return { error: 'Not executed: invalid batch row, changed source or destination; no action dispatched.', not_executed: true, blocked_by_batch: true };
-        if (turn.verificationFollowUp && !isReadOnlyTool(tool.name, ctx.combinedToolDefinitions, tool.args)) {
+        if (turn.verificationFollowUp && !readOnly(turn, tool)) {
           return { error: 'Not executed: verification follow-up permits read-only calls only.', not_executed: true, blocked_by_verification: true };
         }
         if (current.pendingUpdate) return { error: 'Not executed: task update received; proposal rejected.', not_executed: true, blocked_by_update: true };
@@ -304,10 +349,10 @@ export function installToolDispatch(ctx) {
           return { error: 'Not executed: earlier matching action has an unknown effect. Inspect its target before retrying.',
             not_executed: true, blocked_by_unknown: true };
         }
-        if (!persisted && !isReadOnlyTool(tool.name, ctx.combinedToolDefinitions, tool.args)) {
+        if (!persisted && !readOnly(turn, tool)) {
           return { error: "Not executed: pre-dispatch recovery checkpoint failed. Fix session storage or explicitly set RECOVERY_ENABLED=0 before retrying.", not_executed: true };
         }
-        return await dispatchTool(tool, current, tunables, () => { dispatched = true; });
+        return await dispatchTool(tool, turn, () => { dispatched = true; });
       } catch (err) {
         if (signal.aborted) {
           return dispatched
@@ -320,29 +365,28 @@ export function installToolDispatch(ctx) {
     }));
   }
 
-  // Reports one result, then updates the turn's loop detection, pending
+  // Reports one result, then updates the frame's loop detection, pending
   // screenshot and outstanding-verification state.
   function recordToolOutcome(turn, tool, result) {
+    const { sink } = turn;
     telemetry.toolFinished(tool, result, Date.now() - (toolStarts.get(tool) ?? Date.now()));
     // Always close the step, even after /stop, so no UI step keeps spinning;
     // a cancelled result carries its own stopped/not-executed status.
-    if (ui.toolFinished) ui.toolFinished(tool, result);
-    if (!turn.signal.aborted) {
-      const location = toolLocation(tool.args);
-      const summary = summarizeToolResult(result);
-      if (!ui.toolFinished) ui.message("TOOL", `${tool.name}${location ? `: ${location}` : ""}\n${summary}`);
-      ui.activity(summary);
-    }
+    sink.toolFinished(tool, result);
+    if (!turn.signal.aborted) sink.activity(summarizeToolResult(result));
     const failed = isToolFailure(result);
     ctx.recordToolCall?.(turn, tool, result, failed, failed ? summarizeToolResult(result) : "");
+    turn.onToolOutcome?.(tool, result, failed);
     detectRepetition(turn, tool, result, failed);
     if (tool.name === "computer") queueObservationImage(turn, tool, result);
-    if (ctx.queuedImages.length) {
+    if (!turn.agent && ctx.queuedImages.length) {
       turn.pendingImages.push(...ctx.queuedImages);
       ctx.queuedImages = [];
     }
     trackVerification(turn, tool, result);
-    if (isReadOnlyTool(tool.name, ctx.combinedToolDefinitions, tool.args)) turn.observedSinceMutation = true;
+    // A read-only subagent (researcher, verifier) counts as an observation;
+    // one that can make changes counts as a mutation, like any other call.
+    if (readOnly(turn, tool)) turn.observedSinceMutation = true;
     else if (!result.blocked_by_verification) turn.observedSinceMutation = false;
   }
 
@@ -352,11 +396,10 @@ export function installToolDispatch(ctx) {
   // repeating a mutating call is never treated as "no progress".
   function detectRepetition(turn, tool, result, failed) {
     const key = toolOperationKey(tool);
-    const readOnly = isReadOnlyTool(tool.name, ctx.combinedToolDefinitions, tool.args);
     const observed = toolResultFingerprint(result);
     const previous = turn.repeat?.key === key ? turn.repeat : null;
     const failures = failed ? (previous?.failures ?? 0) + 1 : 0;
-    const sameResults = failed || !readOnly ? 0
+    const sameResults = failed || !readOnly(turn, tool) ? 0
       : previous?.sameResults && previous.observed === observed ? previous.sameResults + 1 : 1;
     turn.repeat = { key, observed, failures, sameResults };
     if (failures >= 3) turn.failureStop = `Stopped after 3 identical failing ${tool.name} operations. Inspect the error and change the arguments or resolve the underlying problem before continuing.`;
@@ -367,7 +410,7 @@ export function installToolDispatch(ctx) {
   // means the model lost track of what it already read. The note gives it a
   // chance to move on before the third repeat stops the turn.
   function withRepeatNote(turn, tool, result) {
-    if (isToolFailure(result) || !isReadOnlyTool(tool.name, ctx.combinedToolDefinitions, tool.args)) return result;
+    if (isToolFailure(result) || !readOnly(turn, tool)) return result;
     if (turn.repeat?.key !== toolOperationKey(tool) || turn.repeat.sameResults < 2) return result;
     return { ...result, edith_note: "This exact call already returned this same result earlier in this request, and nothing has changed. " +
       "Use the earlier result instead of repeating the call; a third identical call stops the request." };
@@ -385,7 +428,7 @@ export function installToolDispatch(ctx) {
     if (image) {
       turn.pendingImages.push(image);
     } else if (result.ok && expectsObservationImage(tool.args.operation, tool.args.arguments)) {
-      ui.activity(`A Cua observation image was unavailable or exceeded the ${MAX_IMAGE_BYTES / 1_000_000} MB image limit; only structured/text results were sent to the model.`);
+      turn.sink.activity(`A Cua observation image was unavailable or exceeded the ${MAX_IMAGE_BYTES / 1_000_000} MB image limit; only structured/text results were sent to the model.`);
     }
   }
 
@@ -393,10 +436,10 @@ export function installToolDispatch(ctx) {
   // verified postcondition; graphical inspection alone proves no expected value.
   function trackVerification(turn, tool, result) {
     // A successful custom tool or shell exit only proves dispatch, never a
-    // target postcondition. Exclusive skill installation checks itself.
-    if (tool.name !== "save_skill" && !result.blocked_by_unknown && !result.blocked_by_verification && !result.blocked_by_batch) {
-      turn.taskEvidence.record(tool.name, tool.args, result,
-        isReadOnlyTool(tool.name, ctx.combinedToolDefinitions, tool.args) ? "read-only" : "mutating", actionIds.get(tool));
+    // target postcondition. Exclusive skill installation checks itself, and
+    // a delegation's effects are its subagent's own recorded calls.
+    if (recordsEvidence(tool) && !result.blocked_by_unknown && !result.blocked_by_verification && !result.blocked_by_batch) {
+      turn.taskEvidence.record(tool.name, tool.args, result, readOnly(turn, tool) ? "read-only" : "mutating", actionIds.get(tool));
       if (ctx.taskBatch) for (const row of ctx.taskBatch.rows) {
         const action = turn.taskEvidence.actions.find(item => item.id === row.effect?.actionId);
         if (action) ctx.taskBatch = reconcileBatchEffect(ctx.taskBatch, row.id, action);
@@ -404,5 +447,5 @@ export function installToolDispatch(ctx) {
     }
   }
 
-  Object.assign(ctx, { dispatchTool, runToolCalls, dispatchBatch, recordToolOutcome, detectRepetition, withRepeatNote, queueObservationImage, trackVerification });
+  Object.assign(ctx, { checkTurn, dispatchTool, runToolCalls, dispatchBatch, recordToolOutcome, detectRepetition, withRepeatNote, queueObservationImage, trackVerification });
 }

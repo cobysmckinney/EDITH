@@ -16,6 +16,7 @@ import { createUsageTracker, formatUsage } from "../usage.js";
 import { createRuntimeSessions } from "../model-runtimes/index.js";
 import { resetCuaSession, shutdownCua } from "../computer/cua.js";
 import { createFeatureStates } from "../features/index.js";
+import { BUILT_IN_SUBAGENTS } from "../subagents/profiles.js";
 
 function initialState() {
   return {
@@ -44,6 +45,8 @@ function initialState() {
     userTools: [],
     combinedToolDefinitions: [...TOOL_DEFINITIONS],
     combinedToolRegistry: { ...TOOL_REGISTRY },
+    // Subagent profiles (src/subagents/profiles.js), reloaded with extensions.
+    subagentProfiles: [...BUILT_IN_SUBAGENTS],
     // Loaded on-demand tool groups for this conversation (src/agent/tool-groups.js).
     activeToolGroups: new Set(),
     // Conversation state outside the message history: the visible plan and
@@ -84,8 +87,9 @@ function createServices(ctx, ui, dependencies) {
     dependencies,
     // Spreads requests across every saved provider of the model when
     // balancing is on; otherwise the configured endpoint, as before.
+    // A subagent on its own model passes its own selection.
     callApi: dependencies.executeLlmCall ?? ((messages, onText, signal, options = {}) =>
-      balancedLlmCall(messages, onText, signal, { ...options, selection: ctx.selection })),
+      balancedLlmCall(messages, onText, signal, { selection: ctx.selection, ...options })),
     getModels: dependencies.fetchAvailableModels ?? fetchAvailableModels,
     // Long-lived local runtime processes (Codex app-server), closed on quit.
     runtimeSessions: dependencies.runtimeSessions ?? createRuntimeSessions(),
@@ -108,7 +112,8 @@ function createServices(ctx, ui, dependencies) {
   };
 }
 
-// Host-side handlers for update_plan, use_skill, view_image and delegate_task.
+// Host-side handlers for update_plan, use_skill and view_image. delegate_task
+// is the engine's own (src/agent/subagents.js).
 function createAgentHandlers(ctx, ui) {
   return createAgentToolHandlers({
     setPlan(next) { ctx.plan = next; if (ctx.taskWorkspace?.taskId === ctx.activeTaskEvidence?.taskId) ctx.taskWorkspace.plan = next; ui.setPlan?.(ctx.plan); },
@@ -121,7 +126,6 @@ function createAgentHandlers(ctx, ui) {
       }
     },
     queueImage: (message) => { ctx.queuedImages.push(message); },
-    delegate: (args, context) => ctx.runDelegate(args, context),
   });
 }
 

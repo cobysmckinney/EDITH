@@ -6,9 +6,18 @@ import { toolResultDetail, isToolFailure } from '../tool-results.js';
 const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const firstLine = (text) => String(text ?? '').split(/\r?\n/).find((line) => line.trim())?.trim().slice(0, 200) ?? '';
 
+// A subagent's report counts as a failed step when it failed or was stopped.
+export function stepFailed(result) {
+  return isToolFailure(result) || (result?.action === 'agent_report' && ['failed', 'stopped'].includes(result.status));
+}
+
 // One line for a step row. Failures lead with the error or stderr, since that
-// is what explains them.
+// is what explains them. A subagent's row shows its status and summary.
 function stepSummary(result, failed) {
+  if (result?.action === 'agent_report') {
+    const detail = firstLine(result.summary) || firstLine(result.gaps?.[0]);
+    return detail ? `${result.status} · ${detail}` : String(result.status ?? 'done');
+  }
   if (failed) {
     if (result?.error) return firstLine(result.error);
     return `exit ${result.exit_code} · ${firstLine(result.stderr) || firstLine(result.stdout) || 'command failed'}`;
@@ -84,12 +93,15 @@ export function createDesktopUI(send, onClose = () => {}) {
     if (!closed) for (const [id, text] of batch) send({ type: 'append', id, text });
   };
   // Each tool call is a step with its own id, so concurrent calls in a batch
-  // finish on the right row.
+  // finish on the right row. A subagent's calls name their parent step (the
+  // delegate_task call) and the subagent, so the renderer can nest them.
   const steps = new WeakMap();
-  const startStep = (tool) => {
+  const startStep = (tool, nested) => {
     const step = { id: ++serial, startedAt: Date.now() };
     steps.set(tool, step);
-    emit('step-start', { id: step.id, label: describeTool(tool) });
+    const parent = nested?.parent ? steps.get(nested.parent) : null;
+    emit('step-start', { id: step.id, label: describeTool(tool), ...(parent ? { parent: parent.id } : {}),
+      ...(nested?.agent ? { agent: String(nested.agent).slice(0, 40) } : {}) });
     return step;
   };
   const emit = (type, data = {}) => { flushAppends(); if (!closed) send({ type, ...data }); };
@@ -194,7 +206,9 @@ export function createDesktopUI(send, onClose = () => {}) {
     // elevated: true (run_shell_elevated) adds `elevated: true` to the prompt
     // so the card shows "Runs as Administrator"; such prompts never offer
     // "Always allow". targets (run_remote) lists the target hosts.
-    async confirmTool(tool, { signal, allowAlways = false, risk, elevated = false, targets } = {}) {
+    // agent: the subagent asking, shown on the card.
+    // plan: a plan-mode proposal (propose_plan); the card shows the plan.
+    async confirmTool(tool, { signal, allowAlways = false, risk, elevated = false, targets, agent, plan = false } = {}) {
       if (signal?.aborted) return false;
       const cancel = () => ui.cancelModal();
       signal?.addEventListener('abort', cancel, { once: true });
@@ -205,19 +219,23 @@ export function createDesktopUI(send, onClose = () => {}) {
         const hosts = approvalTargets(targets ?? tool?.targets);
         const answer = await request('confirm', { title: admin ? 'Run as Administrator?' : 'Allow this action?', label: formatToolApproval(tool), allowAlways,
           tool: String(tool?.name ?? ''), description: describeApproval(tool), ...(findings.length ? { risk: { findings } } : {}),
-          ...(admin ? { elevated: true } : {}), ...(hosts ? { targets: hosts } : {}) });
+          ...(admin ? { elevated: true } : {}), ...(hosts ? { targets: hosts } : {}),
+          ...(typeof (agent ?? tool?.agent) === 'string' ? { agent: String(agent ?? tool.agent).slice(0, 40) } : {}),
+          ...(plan === true ? { plan: true, title: 'Approve this plan?', planText: String(tool?.approval_text ?? '').slice(0, 20_000) } : {}) });
         return answer === 'approve' ? true : answer === 'always' && allowAlways ? 'always' : false;
       } finally { signal?.removeEventListener('abort', cancel); }
     },
     // This chat's elevated (Administrator) session started or ended.
     adminSession({ active } = {}) { emit('admin-session', { active: active === true }); },
-    toolStarted(tool) {
-      startStep(tool);
-      ui.setState(describeTool(tool), true);
+    // nested: { parent, agent } for a subagent's call. It never replaces the
+    // chat's own status line.
+    toolStarted(tool, nested) {
+      startStep(tool, nested);
+      if (!nested) ui.setState(describeTool(tool), true);
     },
-    toolFinished(tool, result) {
-      const failed = isToolFailure(result);
-      const step = steps.get(tool) ?? startStep(tool);
+    toolFinished(tool, result, nested) {
+      const failed = stepFailed(result);
+      const step = steps.get(tool) ?? startStep(tool, nested);
       steps.delete(tool);
       emit('step-finish', { id: step.id, ok: !failed, summary: stepSummary(result, failed),
         detail: toolResultDetail(result), duration_ms: Date.now() - step.startedAt });

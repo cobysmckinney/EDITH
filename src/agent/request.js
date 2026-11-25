@@ -45,15 +45,17 @@ export function installRequests(ctx) {
     return err.message;
   }
 
-  async function reportFailure(current, err, request) {
+  // pausedUntil: the task will continue by itself then (quota-pause.js).
+  async function reportFailure(current, err, request, pausedUntil = null) {
     const cancelled = current.controller.signal.aborted && current.cancelSource !== null;
-    if (!cancelled) reportIncident("request_failed", { error: err, phase: request.kind });
+    if (!cancelled && !pausedUntil) reportIncident("request_failed", { error: err, phase: request.kind });
     const detail = failureDetail(current, err, cancelled);
     if (ui.viewMode === "splash") {
       await ui.notice(cancelled ? "Cancelled" : "Request error", detail);
     } else {
       ui.message(cancelled ? "CANCELLED" : "ERROR", detail + (request.userMessage ? "\nIncomplete replies are not saved or executed. Earlier completed edits are not undone." : ""));
     }
+    if (pausedUntil) ui.message("SYSTEM", ctx.pauseNotice(pausedUntil));
     ui.activity(`Request #${current.id}: ${detail}`);
   }
 
@@ -81,10 +83,13 @@ export function installRequests(ctx) {
         ui.activity(`Request #${current.id} completed in ${((Date.now() - current.startedAt) / 1000).toFixed(1)}s`);
       }
     } catch (err) {
-      outcome = controller.signal.aborted ? "Stopped" : err instanceof TaskEvidenceCapacityError && ctx.activeTaskEvidence
+      // Out of quota everywhere with a known reset: the task pauses and
+      // continues by itself then, instead of needing attention.
+      const pausedUntil = !controller.signal.aborted && isCurrent(current) ? ctx.pauseForQuota?.(err, request) ?? null : null;
+      outcome = controller.signal.aborted ? "Stopped" : pausedUntil ? "Paused" : err instanceof TaskEvidenceCapacityError && ctx.activeTaskEvidence
         ? taskOutcome(ctx.activeTaskEvidence) : "Needs attention";
       failure = err;
-      if (isCurrent(current)) await reportFailure(current, err, request);
+      if (isCurrent(current)) await reportFailure(current, err, request, pausedUntil);
     } finally {
       clearTimeout(deadlineTimer);
       telemetry.requestFinished(outcome, failure);

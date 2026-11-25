@@ -1,9 +1,10 @@
 // Tools whose state lives in the agent (the plan, active workflows, the next
-// request's image). Definitions are static so custom tools cannot reuse the
+// request's image, subagents). Definitions are static so custom tools cannot reuse the
 // names; handlers are created per agent by createAgentToolHandlers.
 import { statSync, readFileSync } from "node:fs";
 import { inspectImage, MAX_IMAGE_BYTES } from "./image-format.js";
 import { resolveAbsPath, isPrivateConfigFile } from "./paths.js";
+import { delegateTaskDefinition } from "./subagents/profiles.js";
 
 export const PLAN_STATUSES = ["pending", "in_progress", "done", "blocked"];
 const MAX_PLAN_ITEMS = 30;
@@ -63,22 +64,8 @@ export const AGENT_TOOL_DEFINITIONS = [
       },
     },
   },
-  {
-    type: "function",
-    function: {
-      name: "delegate_task",
-      description: "Hand a self-contained research or reading task to a helper agent that works in its own context with read-only tools (web_search, web_fetch, file reading and search, memory_search) and returns a concise report. Use it to keep large amounts of source material out of this conversation, and to run independent investigations in parallel: several delegate_task calls in one reply run at the same time. The helper cannot change files, use the computer or ask the user questions, so give it everything it needs.",
-      parameters: {
-        type: "object",
-        properties: {
-          task: { type: "string", description: "What to find out or read, and what the report should contain." },
-          context: { type: "string", description: "Background the helper needs: constraints, what is already known, preferred sources." },
-        },
-        required: ["task"],
-        additionalProperties: false,
-      },
-    },
-  },
+  // Built-in subagents only; each agent replaces it with its loaded profiles.
+  delegateTaskDefinition(),
 ];
 
 export function normalizePlan(items) {
@@ -129,7 +116,9 @@ export function imageMessageForFile(path, caption) {
 }
 
 // Handlers bound to one agent's state accessors.
-export function createAgentToolHandlers({ setPlan, findSkill, activateSkill, queueImage, delegate }) {
+// delegate_task is dispatched by the engine itself (src/agent/subagents.js),
+// since a subagent runs inside the calling frame.
+export function createAgentToolHandlers({ setPlan, findSkill, activateSkill, queueImage }) {
   return {
     update_plan(args = {}) {
       try {
@@ -152,9 +141,6 @@ export function createAgentToolHandlers({ setPlan, findSkill, activateSkill, que
         return { action: "image_queued", path: info.path, mime_type: info.mime, width: info.width, height: info.height,
           note: "The image is attached to your next step." };
       } catch (error) { return { path: args.path, error: error.message }; }
-    },
-    delegate_task(args = {}, context = {}) {
-      return delegate(args, context);
     },
   };
 }

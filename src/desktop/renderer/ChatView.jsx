@@ -201,7 +201,8 @@ export function ChatView({ chat, summary, providers, anyWorking, overview, setup
       <div id="status" role="status" aria-live="polite" className={activeTurn || !phaseText ? 'sr-only' : 'status-line'}>{phaseText}</div>
       <Composer key={chat.id} chatId={chat.id} busy={busy} waiting={waiting} commands={chat.commands} saved={savedDraft}
         onDraft={value => actions.saveDraft(chat.id, value)} onSubmit={submit} onUpdate={text => actions.updateTask(chat.id, text)}
-        onStop={() => actions.stop(chat.id)} onError={actions.report} draft={draft} attachRequest={attachRequest} inputRef={input} />
+        onStop={() => actions.stop(chat.id)} onError={actions.report} draft={draft} attachRequest={attachRequest} inputRef={input}
+        mode={chat.meta?.approvalMode} onMode={mode => actions.setMode(chat.id, mode)} />
     </footer>
   </section>;
 }

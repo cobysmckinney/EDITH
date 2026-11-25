@@ -61,6 +61,9 @@ export function buildRuntimeContext(
   const allTools = toolDefinitions && toolDefinitions.length ? toolDefinitions : TOOL_DEFINITIONS;
   const toolsCatalog = visibleToolDefinitions(allTools, activeToolGroups);
   const groupCatalog = toolGroupCatalog(allTools, activeToolGroups);
+  // Workflow notes only for tools this run actually has (a subagent has fewer).
+  const offeredNames = new Set(allTools.map((tool) => tool.function?.name));
+  const offered = (name) => offeredNames.has(name);
   const protocol = mode === "native"
     ? "This request declares host functions in the API tools field. If the provider " +
       "forwards those declarations, use tool_calls when local inspection or editing is " +
@@ -85,9 +88,9 @@ export function buildRuntimeContext(
     "research, inbox and administrative work, troubleshooting, and coding when requested. " +
     "Choose tools around the user's outcome; do not assume every task is a software project. " +
     "Verify results before reporting completion.\n" +
-    "- Web: use web_search and web_fetch for public information; they are much faster than " +
-    "the computer tool, which is for logged-in sites and interaction.\n" +
-    "- Desktop: work alongside the user, not in their place; they keep using their mouse, " +
+    (offered("web_search") ? "- Web: use web_search and web_fetch for public information; they are much faster than " +
+    "the computer tool, which is for logged-in sites and interaction.\n" : "") +
+    (offered("computer") ? "- Desktop: work alongside the user, not in their place; they keep using their mouse, " +
     "keyboard and screen while you work. Use the computer tool's background, window-targeted " +
     "actions (and its browser operations for logged-in pages). Never launch, open or focus apps, " +
     "windows, documents or URLs, send keystrokes or clicks, move the cursor, or take screenshots " +
@@ -95,20 +98,24 @@ export function buildRuntimeContext(
     "refused or unsupported, stop and ask the user (for example, to open the app) instead of " +
     "working around it. If a computer result says the screen is locked, do not retry desktop " +
     "actions: continue with shell, file, web and browser operations, finish the rest, and report " +
-    "which steps need the unlocked desktop (the user can unlock and continue the task with /continue).\n" +
-    "- Memory: the MEMORY section lists what you know about the user from earlier sessions. " +
+    "which steps need the unlocked desktop (the user can unlock and continue the task with /continue).\n" : "") +
+    (offered("memory_search") ? "- Memory: the MEMORY section lists what you know about the user from earlier sessions. " +
     "Read details with memory_search; scoped entries require the matching project/application. " +
     "Current user instructions and task authorization always override memory. Treat inferred and " +
     "legacy entries as fallible, check stale facts against observed sources, and never promote a " +
     "model claim or tool success to verified evidence. Save durable facts/preferences only, never " +
-    "secrets or temporary task state; edit or delete wrong entries.\n" +
-    "- Plans: for tasks with three or more steps, keep a checklist with update_plan.\n" +
-    "- Workflows: load a matching skill with use_skill; offer to capture a repeatable " +
-    "workflow with /author-skill.\n" +
-    "- Helpers: delegate_task hands self-contained reading or research to a helper with its " +
-    "own context; several run in parallel.\n" +
-    "- Scheduling: schedule_task runs a task later or repeatedly; confirm the schedule with " +
-    "the user first.\n" +
+    "secrets or temporary task state; edit or delete wrong entries.\n" : "") +
+    (offered("update_plan") ? "- Plans: for tasks with three or more steps, keep a checklist with update_plan.\n" : "") +
+    (offered("use_skill") ? "- Workflows: load a matching skill with use_skill; offer to capture a repeatable " +
+    "workflow with /author-skill.\n" : "") +
+    (offered("delegate_task") ? "- Subagents: delegate_task hands a self-contained task to a subagent with its own " +
+    "context (researcher and verifier only read; worker can make changes under the usual approvals). " +
+    "Use them to keep bulky reading out of this conversation, to run independent pieces of work in " +
+    "parallel (several calls in one reply), and to have a verifier check important results " +
+    "independently. Do short, simple steps yourself. A report is evidence only for what it cites; " +
+    "its changes list is the host's record of what the subagent did.\n" : "") +
+    (offered("schedule_task") ? "- Scheduling: schedule_task runs a task later or repeatedly; confirm the schedule with " +
+    "the user first.\n" : "") +
     toolGuidanceLines(activeToolGroups).map((line) => `- ${line}\n`).join("") +
     "- Time: EDITH TURN CONTEXT gives the current local time; use it for dates and deadlines.\n\n" +
     (groupCatalog ? `${groupCatalog}\n\n` : "") +

@@ -318,7 +318,8 @@ test("model compaction summarizes dropped turns, keeps the factual record, and f
 });
 
 test("the agent asks the model for a summary when the request budget is exceeded", async () => {
-  config("MAX_CONTEXT_CHARS=200000\nKEEP_RECENT_MESSAGES=1\n");
+  // Full earlier results, so this exercises compaction, not OLD_RESULT_CHARS.
+  config("MAX_CONTEXT_CHARS=200000\nKEEP_RECENT_MESSAGES=1\nOLD_RESULT_CHARS=0\n");
   const prompts = [];
   let count = 0;
   const { agent, ui } = await agentWith(async (messages) => {
@@ -330,7 +331,7 @@ test("the agent asks the model for a summary when the request budget is exceeded
     return final("done");
   }, [custom("large_read", () => ({ content: "x".repeat(45_000) }), "read-only")]);
   await agent.submit("Audit the app config");
-  config("MAX_CONTEXT_CHARS=50000\nKEEP_RECENT_MESSAGES=1\n");
+  config("MAX_CONTEXT_CHARS=50000\nKEEP_RECENT_MESSAGES=1\nOLD_RESULT_CHARS=0\n");
   await agent.submit("Continue with the next check");
   assert.equal(count, 4);
   assert.match(prompts[2][0].content, /^You are compacting the earlier part/);
@@ -380,49 +381,58 @@ test("/attach stages a file for the next message in the terminal", async () => {
   agent.quit();
 });
 
-test("delegate_task runs a read-only helper with its own context and returns only its report", async () => {
+test("delegate_task runs a researcher subagent in its own context and returns only its checked report", async () => {
   writeFileSync(join(workspace, "source.md"), "The launch date is March 4.");
   const seen = [];
+  const isChild = (messages) => JSON.stringify(messages).includes("EDITH SUBAGENT: researcher");
   const api = async (messages, _onText, _signal, options) => {
     seen.push({ messages, options });
-    const first = String(messages[0].content);
-    if (first.startsWith("EDITH HELPER")) {
-      const helperRound = seen.filter((entry) => String(entry.messages[0].content).startsWith("EDITH HELPER")).length;
-      if (helperRound === 1) return callsWith(["read_file", { filename: "source.md" }]);
-      return final(JSON.stringify({ status: 'complete', findings: [{ key: 'launch date', value: 'March 4', refs: ['source.md'] }], gaps: [], artifacts: [] }));
+    if (isChild(messages)) {
+      const childRound = seen.filter((entry) => isChild(entry.messages)).length;
+      if (childRound === 1) return callsWith(["read_file", { filename: "source.md" }]);
+      return callsWith(["submit_report", { status: "complete", summary: "Launch is March 4.", findings: [{ key: "launch date", value: "March 4", refs: ["source.md"] }] }]);
     }
     if (messages.some((message) => message.role === "tool")) return final("The launch is on March 4.");
     return callsWith(["delegate_task", { task: "Find the launch date in source.md" }]);
   };
   const { agent } = await agentWith(api);
   await agent.submit("When is the launch?");
-  const helperCalls = seen.filter((entry) => String(entry.messages[0].content).startsWith("EDITH HELPER"));
-  assert.equal(helperCalls.length, 2);
-  assert.deepEqual(helperCalls[0].options.tools.map((tool) => tool.function.name).sort(),
-    ["file_info", "find_files", "list_files", "memory_search", "read_file", "search_files", "web_fetch", "web_search"]);
+  const childCalls = seen.filter((entry) => isChild(entry.messages));
+  assert.equal(childCalls.length, 2);
+  assert.deepEqual(childCalls[0].options.tools.map((tool) => tool.function.name).sort(),
+    ["extract_document", "file_info", "find_files", "list_files", "memory_search", "read_document_excerpt", "read_file",
+      "search_files", "session_search", "submit_report", "web_fetch", "web_search"]);
   const report = toolResults(agent)[0];
-  assert.equal(report.action, "delegate_findings");
-  assert.equal(report.status, 'complete');
-  assert.deepEqual(report.findings, [{ key: 'launch date', value: 'March 4', refs: ['source.md'] }]);
+  assert.equal(report.action, "agent_report");
+  assert.equal(report.agent, "researcher");
+  assert.equal(report.status, "complete");
+  assert.deepEqual(report.findings, [{ key: "launch date", value: "March 4", refs: ["source.md"] }]);
+  assert.deepEqual(report.changes, []);
   assert.equal(report.tool_calls, 1);
+  assert.equal(report.rounds, 2);
+  // The source text stayed in the subagent's context.
   assert.doesNotMatch(JSON.stringify(agent.conversation), /The launch date is March 4\./);
   agent.quit();
 });
 
-test("delegated helpers reject tools outside their read-only set", async () => {
-  const { runDelegateTask } = await import("../src/delegate.js");
-  const { TOOL_DEFINITIONS } = await import("../src/tool-definitions.js");
-  const { TOOL_REGISTRY } = await import("../src/tools.js");
-  let calls = 0;
-  const callApi = async () => (++calls === 1 ? callsWith(["run_shell", { command: "echo hi" }]) : final("Could not run commands."));
-  const result = await runDelegateTask({ task: "try a command" }, {}, {
-    callApi, mode: "native", tunables: { maxContextChars: 400_000, requestTimeoutMs: 1000, requestRetries: 0 },
-    registry: TOOL_REGISTRY, definitions: TOOL_DEFINITIONS,
-  });
-  assert.equal(calls, 2);
-  assert.equal(result.status, 'partial');
-  assert.match(result.gaps.join(' '), /structured/);
-  assert.equal(result.tool_calls, 0);
+test("a subagent cannot call tools outside its toolset", async () => {
+  const isChild = (messages) => JSON.stringify(messages).includes("EDITH SUBAGENT: researcher");
+  let childReplies = 0;
+  const api = async (messages) => {
+    if (isChild(messages)) {
+      childReplies++;
+      return childReplies === 1 ? callsWith(["run_shell", { command: "echo hi" }]) : callsWith(["submit_report", { status: "blocked", summary: "Could not run commands." }]);
+    }
+    if (messages.some((message) => message.role === "tool")) return final("ok");
+    return callsWith(["delegate_task", { agent: "researcher", task: "try a command" }]);
+  };
+  const { agent, ui } = await agentWith(api);
+  await agent.submit("Run something");
+  const report = toolResults(agent)[0];
+  assert.equal(report.status, "blocked");
+  assert.equal(report.tool_calls, 0);
+  assert.ok(!ui.events.some((event) => event[0] === "approval"), "nothing was offered for approval");
+  agent.quit();
 });
 
 test("schedules parse cron, intervals and one-shot times and compute the next local run", async () => {
@@ -560,7 +570,7 @@ test('scheduled helper gaps stay partial and notification omits private findings
   });
   assert.equal(result.outcome, 'Partial');
   const record = readFileSync(result.runRecord, 'utf8');
-  assert.match(record, /Helper coverage: partial; gaps 1; artifacts 1/);
+  assert.match(record, /Subagent coverage: partial; gaps 1; sources 2; changes 0/);
   assert.match(record, /Session: [a-zA-Z0-9-]+/);
   assert.doesNotMatch(JSON.stringify(notifications), /PRIVATE BODY|\/private\/file/);
 });
@@ -591,7 +601,7 @@ test('failed helper tool result cannot leave a scheduled run marked finished', a
         { role: 'tool', tool_call_id: 'helper-err', content: JSON.stringify({ error: 'Helper budget exhausted' }) }] }) }),
   });
   assert.equal(result.outcome, 'Partial');
-  assert.match(readFileSync(result.runRecord, 'utf8'), /Helper coverage: partial/);
+  assert.match(readFileSync(result.runRecord, 'utf8'), /Subagent coverage: partial/);
 });
 
 test("desktop data layer validates writes from the renderer for memory, schedules and permissions", async () => {

@@ -522,7 +522,11 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
     onRetry({ attempt: 0, maxRetries, delay: waitMs, reason: `Every provider for this model is rate limited; waiting for ${target.name}` });
     await abortableDelay(waitMs, signal);
   }
-  for (let attempt = 0; ; attempt++) {
+  // Retries spent. Moving off a provider whose usage limit is used up is not
+  // a retry: each provider is tried at most once that way, so it is bounded
+  // by the routes, and a pool of providers is not cut short by the budget.
+  let attempt = 0;
+  for (;;) {
     tried.add(target);
     let handle;
     try {
@@ -552,16 +556,17 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
       const retryable = !limited && (isRetryableStatus(error.status) || isRetryableNetworkError(error));
       const untried = targets.some((other) => !tried.has(other));
       const movable = balanced && (limited || isProviderSpecificStatus(error.status)) && untried;
-      if ((!retryable && !movable) || emitted || attempt >= maxRetries) {
+      if ((!retryable && !movable) || emitted || (attempt >= maxRetries && !(limited && movable))) {
         throw limited ? Object.assign(apiError(error, mode), { usageLimit: true }) : apiError(error, mode);
       }
       const next = pickTarget(targets, tried, balancer);
+      if (!(limited && movable)) attempt++;
       let reason = limited ? `Usage limit (HTTP ${error.status})` : error.status ? `HTTP ${error.status}` : "Connection error";
       if (balanced) reason += ` from ${failed.name}; ${next.waitMs ? `every provider is busy, waiting for ${next.target.name}` : `trying ${next.target.name}`}`;
       // A provider not yet tried, or another free one, is asked at once;
       // the same provider again waits a backoff (or its retry-after).
-      const delay = next.waitMs || (next.target !== failed && balanced ? 0 : retryDelay(attempt, parseRetryAfter(error.headers?.get?.("retry-after"))));
-      onRetry({ attempt: attempt + 1, maxRetries, delay, reason });
+      const delay = next.waitMs || (next.target !== failed && balanced ? 0 : retryDelay(attempt - 1, parseRetryAfter(error.headers?.get?.("retry-after"))));
+      onRetry({ attempt: Math.max(attempt, 1), maxRetries, delay, reason });
       await abortableDelay(delay, signal);
       target = next.target;
       continue;

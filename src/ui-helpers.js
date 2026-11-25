@@ -177,6 +177,13 @@ const TOOL_APPROVAL_FORMATTERS = {
 };
 
 export function formatToolApproval(tool, { color = NOOP_COLOR } = {}) {
+  const text = formatToolApprovalBody(tool, color);
+  // A subagent's request says which subagent is asking.
+  if (typeof tool?.agent !== "string" || !tool.agent) return text;
+  return `${color.bold(`Requested by the ${tool.agent.slice(0, 40)} subagent`)}\n${text}`;
+}
+
+function formatToolApprovalBody(tool, color) {
   const args = tool?.args ?? {};
   if (tool?.name === "edit_file" && typeof args.path === "string" && typeof args.new_str === "string") {
     return formatEditFileApproval(tool, color);
