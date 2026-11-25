@@ -5,6 +5,7 @@
 import { TextDecoder } from "node:util";
 import { readSavedConfig } from "./config.js";
 import { detectBom } from "./binary.js";
+import { requestSignal } from "./request-signal.js";
 
 const FETCH_TIMEOUT_MS = 20_000;
 const MAX_DOWNLOAD_BYTES = 5_000_000;
@@ -130,11 +131,6 @@ async function fetchFollowing(url, signal, headers = {}) {
   throw new Error(`Stopped after ${MAX_REDIRECTS} redirects.`);
 }
 
-function requestSignal(signal) {
-  const timeout = AbortSignal.timeout(FETCH_TIMEOUT_MS);
-  return signal ? AbortSignal.any([signal, timeout]) : timeout;
-}
-
 function charsetLabel(contentType) {
   return /;\s*charset\s*=\s*["']?([\w.:-]+)/i.exec(contentType || "")?.[1] ?? "";
 }
@@ -172,7 +168,7 @@ export async function webFetchTool(args = {}, context = {}) {
   const start = Math.max(0, Math.floor(Number(args.start) || 0));
   const started = Date.now();
   try {
-    const { response, finalUrl } = await fetchFollowing(url, requestSignal(context.signal));
+    const { response, finalUrl } = await fetchFollowing(url, requestSignal(context.signal, FETCH_TIMEOUT_MS));
     const contentType = response.headers.get("content-type") || "";
     const type = contentType.split(";")[0].trim().toLowerCase();
     const { bytes, truncated: downloadTruncated } = await readLimited(response, MAX_DOWNLOAD_BYTES);
@@ -268,7 +264,7 @@ export async function webSearchTool(args = {}, context = {}) {
   const provider = searchProvider(config);
   const started = Date.now();
   try {
-    const results = (await SEARCH_BACKENDS[provider](query, count, requestSignal(context.signal), config))
+    const results = (await SEARCH_BACKENDS[provider](query, count, requestSignal(context.signal, FETCH_TIMEOUT_MS), config))
       .filter((item) => item?.url && /^https?:\/\//.test(item.url))
       .map((item) => ({ title: String(item.title ?? "").slice(0, 300), url: item.url, snippet: String(item.snippet ?? "").slice(0, 500),
         ...(item.date ? { date: String(item.date).slice(0, 40) } : {}) }));
