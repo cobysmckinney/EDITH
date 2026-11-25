@@ -48,7 +48,7 @@ export function parseMemory(text, fallbackName = "") {
     project: SCOPE_PATTERN.test(fields.project ?? '') ? fields.project : undefined,
     application: SCOPE_PATTERN.test(fields.application ?? '') ? fields.application : undefined,
     observed_at: DATE_PATTERN.test(fields.observed_at ?? '') ? fields.observed_at : undefined,
-    status: ['active', 'replaced', 'invalidated'].includes(fields.status) ? fields.status : 'active',
+    status: ['active', 'replaced'].includes(fields.status) ? fields.status : 'active',
     replaces: NAME_PATTERN.test(fields.replaces ?? '') ? fields.replaces : undefined,
     replaced_by: NAME_PATTERN.test(fields.replaced_by ?? '') ? fields.replaced_by : undefined,
     content: (match ? match[2] : text).trim(),
