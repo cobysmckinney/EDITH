@@ -69,7 +69,7 @@ const COMPUTER_LABELS = {
   hotkey: "Pressing shortcut", scroll: "Scrolling", verify_state: "Verifying state",
   browser_navigate: "Navigating browser", browser_click: "Clicking browser",
   browser_type: "Entering browser text", browser_scroll: "Scrolling page",
-  browser_upload: "Attaching files", launch_app: "Opening app",
+  browser_upload: "Attaching files", browser_wait_for: "Waiting for page", launch_app: "Opening app",
   bring_to_front: "Focusing window", zoom: "Inspecting region",
 };
 

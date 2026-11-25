@@ -78,7 +78,11 @@ viewport x and y) by delta_y/delta_x CSS pixels (positive is down/right); its
 effect is usually unverifiable, so take a new snapshot to see what came into
 view. browser_upload attaches existing local files (absolute paths) to the
 <input type=file> ref itself, without opening the file picker; read the
-field again to confirm the file names. Use window operations for browser
+field again to confirm the file names. browser_wait_for waits (read-only, at
+most 10 s, default 5 s) for exactly one of text (visible on the page),
+url_contains, or settled:true (two matching snapshots). satisfied:false with
+timed_out means not seen yet, not absent. Each check is a new snapshot, so get
+fresh refs afterwards. Use it instead of wait after navigation or a submit. Use window operations for browser
 chrome, permission prompts and native dialogs.
 
 ## Reading results

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { installCuaTestDriver, runCuaOperation, shutdownCua } from '../src/computer/cua.js';
 import { computerOperationEffect, validateComputerOperation } from '../src/computer/operations.js';
 import { getToolEffect } from '../src/tool-definitions.js';
+import { waitForBrowserCondition, snapshotHasText } from '../src/computer/browser-wait.js';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -99,3 +100,64 @@ test('a stale-ref refusal from browser_upload stays an uncertain mutating outcom
   assert.equal(result.outcome_unknown, true);
   assert.equal(computerOperationEffect('browser_upload'), 'mutating');
 }, async () => ({ isError: true, errorCode: 'browser_ref_stale', structuredJson: '{}' }))));
+
+const semantic = (outline, url = 'https://example.com/', extra = {}) => reply({ status: 'ok', mode: 'snapshot', outline, page: { url },
+  refs: [], content_refs: [], snapshot: { complete: true, total_nodes: 3 }, target_id: 'bt-1', tab_id: 'tab-1', ...extra });
+
+test('browser_wait_for polls read-only semantic snapshots of the exact tab until the text appears', async () => {
+  let polls = 0;
+  await withDriver(async calls => {
+    const result = await runCuaOperation('browser_wait_for', { ...TAB, text: 'order confirmed', timeout_ms: 3000 });
+    assert.equal(result.ok, true);
+    assert.equal(result.satisfied, true);
+    assert.equal(result.samples, 2);
+    assert.match(result.note, /refs from earlier snapshots are stale/);
+    assert.ok(calls.every(c => c.name === 'get_browser_state'), 'only read-only observation is dispatched');
+    assert.deepEqual([calls[0].args.target_id, calls[0].args.tab_id, calls[0].args.snapshot_format, calls[0].args.query],
+      ['bt-1', 'tab-1', 'semantic_v2', 'order confirmed']);
+  }, async () => semantic(++polls < 2 ? '- statictext "Loading"' : '- statictext "Order Confirmed #12"'));
+});
+
+test('browser_wait_for reports a timeout as not observed, never as absence', async () => withDriver(async () => {
+  const result = await runCuaOperation('browser_wait_for', { ...TAB, url_contains: '/done', timeout_ms: 500 });
+  assert.equal(result.ok, true);
+  assert.equal(result.satisfied, false);
+  assert.equal(result.timed_out, true);
+  assert.equal(result.diagnostic, 'incomplete_observation');
+  assert.match(result.result_notice, /does not prove/);
+}, async () => semantic('- statictext "x"', 'https://example.com/start')));
+
+test('browser_wait_for settled needs two matching samples and a refusal ends the wait', async () => {
+  let polls = 0;
+  await withDriver(async () => {
+    const settled = await runCuaOperation('browser_wait_for', { ...TAB, settled: true, timeout_ms: 5000 });
+    assert.equal(settled.satisfied, true);
+    assert.equal(settled.samples, 3, 'the first two samples differ');
+    assert.match(settled.note, /not a network-idle signal/);
+  }, async () => semantic(++polls === 1 ? '- statictext "a"' : '- statictext "b"'));
+  await withDriver(async calls => {
+    const refused = await runCuaOperation('browser_wait_for', { ...TAB, text: 'x' });
+    assert.equal(refused.ok, undefined);
+    assert.equal(refused.code, 'browser_tab_not_found');
+    assert.equal(refused.diagnostic, 'incomplete_observation');
+    assert.equal(calls.length, 1);
+  }, async () => reply({ status: 'refused', refusal: { code: 'browser_tab_not_found', message: 'tab closed' } }));
+});
+
+test('browser_wait_for is read-only and needs exactly one bounded condition', async () => withDriver(async calls => {
+  assert.equal(computerOperationEffect('browser_wait_for'), 'read-only');
+  for (const args of [{ ...TAB }, { ...TAB, text: 'a', url_contains: 'b' }, { ...TAB, settled: false }, { ...TAB, text: '' },
+    { ...TAB, text: 'a', timeout_ms: 10_001 }, { ...TAB, text: 'a', timeout_ms: 0 }, { tab_id: 'tab-1', text: 'a' }]) {
+    assert.equal((await runCuaOperation('browser_wait_for', args)).not_executed, true, JSON.stringify(args));
+  }
+  assert.equal(calls.length, 0);
+}));
+
+test('browser_wait_for stops when cancelled without claiming the condition', async () => {
+  const controller = new AbortController();
+  const result = await waitForBrowserCondition({ args: { ...TAB, text: 'never' }, signal: controller.signal,
+    sample: async () => { controller.abort(); return { data: { outline: '' } }; } });
+  assert.equal(result.satisfied, undefined);
+  assert.equal(result.diagnostic, 'incomplete_observation');
+  assert.equal(snapshotHasText({ refs: [{ name: 'Submit', value: 'Pay now' }] }, 'pay NOW'), true);
+});

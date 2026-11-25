@@ -138,7 +138,7 @@ test("the locked set covers every window-targeted desktop operation and no brows
   for (const operation of ["click", "drag", "type_text", "set_value", "press_key", "hotkey", "scroll", "get_window_state", "verify_state"]) {
     assert.ok(SCREEN_OPERATIONS.has(operation), operation);
   }
-  for (const operation of ["browser_prepare", "get_browser_state", "browser_navigate", "browser_click", "browser_type", "browser_scroll", "browser_upload",
+  for (const operation of ["browser_prepare", "get_browser_state", "browser_navigate", "browser_click", "browser_type", "browser_scroll", "browser_upload", "browser_wait_for",
     "list_windows", "list_apps", "status", "wait", "clipboard_read", "clipboard_write"]) {
     assert.ok(!SCREEN_OPERATIONS.has(operation), operation);
   }

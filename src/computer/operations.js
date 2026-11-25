@@ -4,7 +4,7 @@ import { lstatSync } from "node:fs";
 import { isAbsolute } from "node:path";
 
 const OBSERVE = new Set(["status", "capability_profile", "find_window_control", "prepare_window_fill", "read_window_table", "list_apps", "list_windows", "get_screen_size", "get_window_state",
-  "get_desktop_state", "get_browser_state", "clipboard_read", "zoom", "verify_state", "wait"]);
+  "get_desktop_state", "get_browser_state", "browser_wait_for", "clipboard_read", "zoom", "verify_state", "wait"]);
 
 // Each operation lists its accepted fields (name -> argument kind) and which
 // of them must be present.
@@ -51,6 +51,8 @@ const CATALOG = {
     delta_x: "number", delta_y: "number" }, ["target_id", "tab_id"]),
   browser_upload: operation({ target_id: "string", tab_id: "string", ref: "string", files: "files" },
     ["target_id", "tab_id", "ref", "files"]),
+  browser_wait_for: operation({ target_id: "string", tab_id: "string", text: "nonempty", url_contains: "nonempty",
+    settled: "boolean", timeout_ms: "uint" }, ["target_id", "tab_id"]),
 };
 
 const isRecord = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -188,6 +190,15 @@ function checkOperationRules(operation, args) {
   }
   if (operation === "browser_scroll") checkBrowserScroll(args);
   if (operation === "browser_upload") checkUploadFiles(args.files);
+  if (operation === "browser_wait_for") {
+    const conditions = [args.text !== undefined, args.url_contains !== undefined, args.settled !== undefined];
+    if (conditions.filter(Boolean).length !== 1 || args.settled === false) {
+      throw new Error("browser_wait_for needs exactly one condition: text, url_contains or settled:true.");
+    }
+    if (args.timeout_ms !== undefined && (args.timeout_ms < 1 || args.timeout_ms > 10_000)) {
+      throw new Error("browser_wait_for timeout_ms must be 1-10000.");
+    }
+  }
   if (operation === "get_browser_state" && !args.window && !args.target_id) {
     throw new Error("get_browser_state needs a window handle or target_id.");
   }
