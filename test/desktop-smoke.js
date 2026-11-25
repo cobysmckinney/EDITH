@@ -166,15 +166,22 @@ try {
   await js("document.querySelector('.tour-next').click()");
   await until("document.querySelector('.tour-card')?.dataset.step === 'composer' && !!document.querySelector('.tour-spotlight')");
   await shot('tour-composer');
+  let sawBots = false;
   for (let i = 0; i < 40 && await js("!!document.querySelector('.tour-card')"); i++) {
     if (await js("document.querySelector('.tour-card').dataset.step === 'schedule'")) {
       await until("!!document.querySelector('.tour-spotlight')");
       await shot('tour-sidebar');
     }
+    if (await js("document.querySelector('.tour-card').dataset.step === 'bots'")) {
+      sawBots = true;
+      await until("!!document.querySelector('.tour-spotlight')");
+      await shot('tour-bots');
+    }
     await js("document.querySelector('.tour-next').click()");
     await new Promise(resolve => setTimeout(resolve, 30));
   }
   assert.equal(await js("!!document.querySelector('.tour-layer')"), false, 'Done closes the tour');
+  assert.ok(sawBots, 'the tour points at Bots');
   await until("window.edith.tour.status().then(view => view.seenVersion === view.version)");
   await until("document.activeElement?.id === 'input'");
   await js("document.getElementById('new-chat').click()");
