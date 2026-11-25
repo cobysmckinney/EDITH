@@ -3,7 +3,8 @@
 // `npm start scheduler` daemon, whichever holds the lock. Each job runs in its
 // own child process (`node src/main.js run-job <id>`) in the job's workspace,
 // so a failing or hung job cannot take the app down with it.
-import { spawn, execFile } from "node:child_process";
+import { spawn } from "node:child_process";
+import { killProcessTree } from "./process-tree.js";
 import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync, unlinkSync, statSync } from "node:fs";
 import { join, dirname, basename } from "node:path";
 import { homedir } from "node:os";
@@ -154,16 +155,9 @@ export function installScheduledJobFence() {
   return () => process.removeListener('disconnect', onDisconnect);
 }
 
-// Kills a job process and everything it started. Windows has no process
-// groups, so taskkill walks the tree; elsewhere the child leads its own group.
-export function killProcessTree(pid) {
-  if (!Number.isSafeInteger(pid) || pid < 1) return Promise.resolve();
-  if (process.platform === "win32") {
-    return new Promise((resolve) => execFile("taskkill", ["/T", "/F", "/PID", String(pid)], { windowsHide: true }, () => resolve()));
-  }
-  try { process.kill(-pid, "SIGKILL"); } catch { try { process.kill(pid, "SIGKILL"); } catch {} }
-  return Promise.resolve();
-}
+// Kills a job process and everything it started (the child leads its own
+// group outside Windows).
+export { killProcessTree };
 
 function parseJobResult(stdout) {
   const line = stdout.split("\n").reverse().find((entry) => entry.startsWith(RESULT_MARKER));
