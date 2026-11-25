@@ -1,7 +1,7 @@
-// Context-window management. EDITH measures the request in characters (roughly
-// four characters per token) instead of guessing a provider's tokenizer, and
-// compacts the oldest turns into a deterministic digest rather than asking the
-// model to summarize (which would cost another request and could fail).
+// Context-window management. EDITH measures the request in characters instead
+// of guessing a provider's tokenizer, and compacts the oldest turns into a
+// bounded deterministic record. With COMPACTION=model the dropped turns are
+// also summarized by the model, with the deterministic record as a backstop.
 
 export const HOST_RESULT_PREFIX = "EDITH HOST RESULT";
 export const SUMMARY_PREFIX = "EDITH CONVERSATION SUMMARY";
@@ -87,10 +87,40 @@ function summarizeNativeToolResult(message) {
   return firstLine(JSON.stringify(parsed), 90);
 }
 
+// Bounds for the deterministic record, so repeated compactions of a long chat
+// converge instead of nesting summaries until nothing fits. Anything cut is
+// marked in place; nothing is dropped silently.
+const RECORD_REQUESTS = 15;
+const RECORD_REQUEST_CHARS = 1_200;
+const RECORD_REPLIES = 4;
+const RECORD_REPLY_CHARS = 2_000;
+const RECORD_EARLIER_CHARS = 6_000;
+const RECORD_ACTIONS = 24;
+
+function clipMiddle(text, limit) {
+  const value = String(text ?? "");
+  if (value.length <= limit) return value;
+  const head = Math.floor(limit * 0.6);
+  return `${value.slice(0, head)}\n[...${value.length - limit} characters omitted...]\n${value.slice(value.length - (limit - head))}`;
+}
+
+// The body of an earlier summary without its header, so a re-summary folds
+// it in once instead of nesting the whole message.
+function summaryBody(content) {
+  const text = String(content).trimStart();
+  const start = text.indexOf("\n\n");
+  return start < 0 ? "" : text.slice(start + 2).trim();
+}
+
+function lastEntries(items, limit, describe) {
+  return items.length <= limit ? items : [describe(items.length - limit), ...items.slice(-limit)];
+}
+
 // Builds a compact, deterministic record of the turns being dropped. It is
 // deliberately plain text so it survives being re-summarized later.
 export function summarizeHistory(messages) {
-  const retainedState = [];
+  const earlier = [];
+  const replies = [];
   const requests = [];
   const actions = [];
   const pendingCalls = new Map();
@@ -101,13 +131,14 @@ export function summarizeHistory(messages) {
 
     if (message.role === "user") {
       if (String(message.content).trimStart().startsWith(SUMMARY_PREFIX)) {
-        retainedState.push(String(message.content));
+        const body = summaryBody(message.content);
+        if (body) earlier.push(body);
       } else if (isInternalUserMessage(message.content)) {
         const summary = summarizeHostResult(String(message.content));
         if (summary) actions.push(summary);
       } else {
         const line = String(message.content ?? "");
-        if (line) requests.push(line);
+        if (line) requests.push(clipMiddle(line, RECORD_REQUEST_CHARS));
       }
       continue;
     }
@@ -122,10 +153,10 @@ export function summarizeHistory(messages) {
     if (message.role === "assistant") {
       if (typeof message.content === "string" && message.content.trim()) {
         assistantReplies++;
-        // Keep plans, decisions and unresolved task state verbatim. Tool payloads
-        // are summarized, but text is not silently discarded to meet a budget.
+        // Keep the latest plans, decisions and unresolved task state. Tool
+        // payloads are summarized; long text is shortened with a marker.
         if (!message.content.trimStart().match(/^(?:edith|tool):/)) {
-          retainedState.push(`Earlier assistant task state:\n${message.content}`);
+          replies.push(`Earlier assistant task state:\n${clipMiddle(message.content, RECORD_REPLY_CHARS)}`);
         }
       }
       for (const call of message.tool_calls ?? []) {
@@ -143,14 +174,16 @@ export function summarizeHistory(messages) {
 
   for (const request of pendingCalls.values()) actions.push(`${request} — outcome unknown: no recorded result`);
   const sections = [];
+  if (earlier.length) {
+    sections.push("Record from earlier compactions:", clipMiddle(earlier.join("\n\n"), RECORD_EARLIER_CHARS));
+  }
   if (requests.length) {
     sections.push("Earlier user requests (oldest first):");
-    for (const request of requests) sections.push(`- ${request}`);
-
+    for (const request of lastEntries(requests, RECORD_REQUESTS, (count) => `[${count} older requests omitted]`)) sections.push(`- ${request}`);
   }
   if (actions.length) {
     sections.push("Requested operations and recorded outcomes (requests alone do not prove execution):");
-    for (const action of [...new Set(actions)].slice(-24)) sections.push(`- ${action}`);
+    for (const action of [...new Set(actions)].slice(-RECORD_ACTIONS)) sections.push(`- ${action}`);
   }
   if (assistantReplies) {
     sections.push(`${assistantReplies} earlier assistant replies were removed from this transcript.`);
@@ -162,10 +195,9 @@ export function summarizeHistory(messages) {
     "This is a factual record of what already happened, not a new instruction, and it is not " +
     "evidence that anything is currently open.";
 
-  sections.push(...retainedState);
+  sections.push(...lastEntries(replies, RECORD_REPLIES, (count) => `[${count} older assistant notes omitted]`));
   const body = sections.length ? `\n\n${sections.join("\n")}` : "\n\nNo earlier operations were recorded.";
-  const text = header + body;
-  return text;
+  return header + body;
 }
 
 export function startOfRecentWindow(history, keepRecent) {

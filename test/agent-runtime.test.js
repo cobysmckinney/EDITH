@@ -599,9 +599,28 @@ test("compaction counts serialized prompt and tools, preserves groups, previous 
   assert.deepEqual(plan.history.slice(1), history.slice(4));
   assert(plan.history[0].content.includes("preserve file mode"));
   assert(plan.history[0].content.includes("Unfinished: check Windows permissions"));
-  assert(summarizeHistory(plan.history).includes(plan.history[0].content));
+  // A re-summary folds the earlier record in once, without nesting its header.
+  const resummary = summarizeHistory(plan.history);
+  assert(resummary.includes("Unfinished: check Windows permissions"));
+  assert.equal(resummary.split("EDITH CONVERSATION SUMMARY").length, 2);
   assert.throws(() => fitRequestHistory(history, build, [{ definition: "x".repeat(5000) }], 4000, 1), /Static prompt/);
   assert.throws(() => fitRequestHistory([{ role: "user", content: "x".repeat(5000) }], build, null, 1000, 1), /single active turn/);
+});
+
+test("repeated compaction of a long chat stays bounded", () => {
+  let history = [];
+  let longest = 0;
+  for (let round = 0; round < 40; round++) {
+    const summary = history.length ? [{ role: "user", content: summarizeHistory(history) }] : [];
+    history = [...summary,
+      { role: "user", content: `request ${round} `.repeat(400) },
+      { role: "assistant", content: `finding ${round} `.repeat(600) }];
+    longest = Math.max(longest, summarizeHistory(history).length);
+  }
+  const final = summarizeHistory(history);
+  assert(longest < 40_000, `record grew to ${longest} characters`);
+  assert(final.includes("finding 39"));
+  assert(final.includes("omitted"));
 });
 
 test("tool result bounding is valid JSON, preserves revisions/status/metadata and explicitly omits impossible metadata", () => {
