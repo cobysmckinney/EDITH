@@ -175,4 +175,7 @@ test("model text cannot invalidate a memory without exact host source and value 
   const claim = memorySaveTool({ ...prior, content: 'Value B', invalidates: prior.name, evidence: { verified: true } });
   assert.match(claim.error, /invalidation|unsupported/i);
   assert.equal(memorySearchTool({ name: prior.name }).memories[0].status, 'active');
+  // No "invalidated" state exists: a hand-written one reads as an ordinary record.
+  writeFileSync(join(home, '.edith', 'memory', 'hand-status.md'), '---\nname: hand-status\ndescription: Hand edited\ntype: fact\nupdated: 2026-01-01\nstatus: invalidated\n---\n\nText.\n');
+  assert.equal(memorySearchTool({ name: 'hand-status' }).memories[0].status, 'active');
 });
