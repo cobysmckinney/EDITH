@@ -671,3 +671,20 @@ test("the usage report covers a rolling 24 hours and 7, 30 and 90 days with per-
     assert.throws(() => usageReport("1y", { path, now }), /Choose/);
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
+
+test("the last allowed round asks for a wrap-up without tools instead of discarding the work", async () => {
+  config("MAX_TOOL_ROUNDS=2\n");
+  const sent = [];
+  const { agent, ui } = await agentWith(async (messages, _onText, _signal, options) => {
+    sent.push({ messages, options });
+    const lastRound = messages.some((message) => String(message.content ?? "").includes("last reply allowed"));
+    return lastRound ? final("Read two files; the third is still to do.") : callsWith(["probe"]);
+  }, [custom("probe", () => ({ ok: true }), "read-only")]);
+  await agent.submit("Read the three files");
+  assert.equal(sent.length, 3);
+  assert.equal(sent[2].options.toolChoice, "none");
+  assert.equal(sent[1].options.toolChoice, undefined);
+  assert.match(agent.conversation.at(-1).content, /third is still to do/);
+  assert.ok(!ui.events.some((event) => event[1] === "ERROR"));
+  agent.quit();
+});

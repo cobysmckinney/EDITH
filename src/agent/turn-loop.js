@@ -264,6 +264,13 @@ export function installTurnLoop(ctx) {
       reportFinalReply(turn, reply);
       return { done: true };
     },
+    // The last allowed reply: ask for a wrap-up instead of more tool calls,
+    // so the work so far reaches the user instead of a bare limit error.
+    onLastRound(turn) {
+      turn.history.push({ role: "user", content: `${CLIENT_NOTE_PREFIX}
+This is the last reply allowed for this request (MAX_TOOL_ROUNDS). Do not request any tools. Tell the user what was done and found, and what remains; they can send another message to continue.` });
+      return turn.mode === "native" ? { toolChoice: "none" } : {};
+    },
     roundLimitError: () => toolRoundLimitError(),
   };
 
@@ -280,6 +287,9 @@ export function installTurnLoop(ctx) {
 
       try {
         sink.setState("Waiting for response", true);
+        if (round > 0 && round === turn.maxRounds() && !turn.lastRoundOptions) {
+          turn.lastRoundOptions = policy.onLastRound?.(turn) ?? {};
+        }
         const { messages, providerTools, textChars } = await buildTurnRequest(turn);
         const requestedAt = Date.now();
         reply = await requestReply(turn, messages, providerTools, view, thinking);
@@ -294,7 +304,7 @@ export function installTurnLoop(ctx) {
         }
         const tools = prepareToolCalls(reply, turn.mode, turn.toolset.definitions, { collectInvalid: turn.mode === "native" });
         telemetry.replyReceived({ round, durationMs: Date.now() - requestedAt, chars: reply.text.length, toolCalls: tools.length, usage: reply.usage });
-        if (tools.length && round === turn.maxRounds()) throw policy.roundLimitError(turn);
+        if (tools.length && round === turn.maxRounds() && !policy.acceptsLastCalls?.(tools)) throw policy.roundLimitError(turn);
         if (tools.length) await yieldToEventLoop();
         checkTurn(turn);
         if (policy.interrupt?.(turn, round, "calls")) {
@@ -582,6 +592,7 @@ export function installTurnLoop(ctx) {
       // on its own model (src/agent/subagents.js).
       ...(turn.affinity ? { affinity: turn.affinity } : {}),
       ...(turn.apiOverrides ?? {}),
+      ...(turn.lastRoundOptions ?? {}),
       mode: turn.mode,
       tools: providerTools,
       onReasoning: (delta) => {

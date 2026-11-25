@@ -522,3 +522,22 @@ test("the renderer counts a subagent's steps in its own row and shows who asked 
   assert.equal(view.agent, "worker");
   assert.doesNotMatch(view.details, /Requested by/);
 });
+
+test("a subagent's last reply is steered to submit_report, so its findings survive the reply budget", async () => {
+  for (let index = 1; index <= 3; index++) writeFileSync(join(workspace, `budget${index}.txt`), "notes");
+  writeProfile("budgeted", "---\ndescription: Reads\ntools: read_file\nmax_rounds: 2\n---\nKeep reading.\n");
+  let offset = 0;
+  const { api, sent } = router({
+    root: delegating(["delegate_task", { agent: "budgeted", task: "Read" }]),
+    child: (sub, messages, _signal, options) => options?.toolChoice?.function?.name === "submit_report"
+      ? report({ summary: "Read two of three files." })
+      : callsWith(["read_file", { path: `budget${++offset}.txt` }]),
+  });
+  const { agent } = await agentWith(api);
+  await agent.submit("Read");
+  const [result] = reports(agent);
+  assert.equal(result.status, "complete");
+  assert.match(result.summary, /two of three/);
+  assert.ok(sent.some((entry) => entry.sub && /This is your last reply/.test(JSON.stringify(entry.messages))));
+  agent.quit();
+});

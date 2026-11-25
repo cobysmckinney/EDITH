@@ -246,6 +246,13 @@ export function installSubagents(ctx) {
         }
         return { continue: true };
       },
+      // The last reply: insist on the report so the findings so far survive.
+      onLastRound(turn) {
+        turn.askedForReport = true;
+        turn.history.push({ role: "user", content: `${CLIENT_NOTE_PREFIX}\nThis is your last reply. Call ${SUBMIT_REPORT_NAME} now with your status, summary, findings so far (with their exact sources) and gaps. Request nothing else.` });
+        return turn.mode === "native" ? { toolChoice: { type: "function", function: { name: SUBMIT_REPORT_NAME } } } : {};
+      },
+      acceptsLastCalls: (tools) => tools.length === 1 && tools[0].name === SUBMIT_REPORT_NAME,
       roundLimitError: limitError,
     };
   }
