@@ -280,6 +280,9 @@ export function App() {
     closeAdmin: chatId => { api.chats.closeAdmin(chatId).catch(report); },
     setMode: (chatId, mode) => { api.chats.setMode(chatId, mode).catch(report); },
     setForeground: allowed => { api.chats.setForeground(allowed).catch(report); },
+    // The folder the chat works in; the main process shows the folder dialog.
+    pickDirectory: chatId => { api.chats.pickDirectory(chatId).catch(report); },
+    clearDirectory: chatId => { api.chats.clearDirectory(chatId).catch(report); },
     settle: (chatId, settled) => { api.chats.settle(chatId, settled).catch(report); },
     answer: (chatId, requestId, value) => { api.chats.answer(chatId, requestId, value).catch(report); },
     answerCredential: (chatId, requestId, value) => { api.chats.answerCredential(chatId, requestId, value).catch(report); },

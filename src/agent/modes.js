@@ -72,7 +72,7 @@ export function installModes(ctx) {
   function publishMeta(extra = {}) {
     const tunables = ctx.operation?.tunables ?? readTunables().tunables;
     ui.setMeta?.({ guidanceEnabled: ctx.guidanceEnabled, toolMode: ctx.toolMode, model: ctx.currentModel(), approvalMode: currentMode(tunables),
-      foreground: cuaForegroundAllowed(), ...extra });
+      foreground: cuaForegroundAllowed(), directory: ctx.workspace.directory, ...extra });
   }
   // Foreground control is process-wide; every chat shows the change.
   const stopForeground = onCuaForegroundChange(() => { if (!ctx.closed && !ui.closed) publishMeta(); });

@@ -9,6 +9,7 @@
 // the conversation is reset (/new: a new conversation starts from a clean
 // shell), and is closed when the agent quits.
 import { PowerShellSession } from "../ps-session.js";
+import { workspaceDirectory } from "../workspace.js";
 import { runShellTool } from "../shell.js";
 
 const persistent = process.platform === "win32";
@@ -38,7 +39,7 @@ export const SHELL_SESSION_TOOL_DEFINITION = {
 
 // This chat's PowerShell session (also used by run_remote for cached PSSessions).
 export function sessionFor(state) {
-  state.session ??= new PowerShellSession({ cwd: process.cwd() });
+  state.session ??= new PowerShellSession({ cwd: workspaceDirectory() });
   return state.session;
 }
 
@@ -91,5 +92,7 @@ export default {
     : "Shell: when run_shell output is shortened, full_output_path holds all of it: page it with read_file or search_files instead of re-running.",
   createState: () => ({ session: null }),
   resetState: closeSession,
+  // The next run_shell call starts a session in the chat's new folder.
+  workspaceChanged: closeSession,
   disposeState: closeSession,
 };

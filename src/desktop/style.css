@@ -416,6 +416,18 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .status-line { padding: 0 4px 6px; color: var(--bronze); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .force-quit { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 6px 2px; color: var(--muted); font-size: 13px; }
 
+/* The chat's working folder, just above the message box. */
+.folder-bar { display: flex; align-items: center; gap: 2px; min-width: 0; padding: 0 4px 6px; }
+.folder-button { display: inline-flex; align-items: center; gap: 7px; min-width: 0; max-width: 100%; height: 26px; padding: 0 9px; border: 1px solid transparent; border-radius: 13px; color: var(--faint); font-size: 12px; }
+.folder-button:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
+.folder-button:disabled { cursor: default; }
+.folder-button svg { flex: none; }
+.folder-bar.chosen .folder-button { background: var(--panel); color: var(--muted); }
+.folder-bar.chosen .folder-button svg { color: var(--bronze); }
+.folder-name { flex: none; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-weight: 600; }
+.folder-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--faint); }
+.folder-clear { width: 24px; height: 24px; font-size: 15px; }
+
 #composer { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid transparent; border-radius: 16px; background: var(--raised); }
 #composer:focus-within { border-color: var(--bronze); }
 #composer.dragging { border-color: var(--patina); border-style: dashed; }

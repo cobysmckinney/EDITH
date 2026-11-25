@@ -327,6 +327,8 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
       taskState: guarded(chatId => { const chat = find(chatId); return { taskId: chat.play ? `demo-${chat.id}` : null, status: chat.play ? 'running' : 'idle' }; }),
       updateTask: refuse,
       attachDialog: refuse, attachFiles: refuse, attachData: refuse,
+      // The demo has no folders to pick: its chats work in the recorded workspace.
+      pickDirectory: refuse, clearDirectory: refuse,
       removeAttachment: value(() => true),
       save: refuse, resume: refuse, deleteSession: refuse,
       usage: value(() => data.chatUsage),

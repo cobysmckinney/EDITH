@@ -24,6 +24,7 @@ import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { APPROVALS_PATH } from "./constants.js";
 import { resolveAbsPath, canonicalPath, wildcardToRegExp } from "./paths.js";
+import { workspaceDirectory } from "./workspace.js";
 import { classifyCommand, defaultShell } from "./command-safety.js";
 import { preflightShellCommand } from "./script-check.js";
 
@@ -133,7 +134,7 @@ export function ruleMatches(rule, tool) {
 // parsedFindings are extra findings from the PowerShell parser (see
 // preflightShell); they are unioned with the text classifier's, never used
 // instead of them.
-export function shellCommandRisk(tool, { shell = defaultShell(), workspace = process.cwd(), parsedFindings = [] } = {}) {
+export function shellCommandRisk(tool, { shell = defaultShell(), workspace = workspaceDirectory(), parsedFindings = [] } = {}) {
   const args = tool?.args ?? {};
   if (!SHELL_COMMAND_TOOLS.has(tool?.name) || typeof args.command !== "string") return null;
   const cwd = shellCommandCwd(args, workspace);
@@ -160,7 +161,7 @@ function shellCommandCwd(args, workspace) {
 // never an automatic allow), { blocked: true, message, errors } for syntax
 // errors (nothing should run), or { findings } to pass to decideApproval as
 // parsedFindings.
-export async function preflightShell(tool, { shell = defaultShell(), workspace = process.cwd(), signal } = {}) {
+export async function preflightShell(tool, { shell = defaultShell(), workspace = workspaceDirectory(), signal } = {}) {
   const args = tool?.args ?? {};
   if (!SHELL_COMMAND_TOOLS.has(tool?.name) || shell !== "powershell" || typeof args.command !== "string" || !args.command.trim()) return null;
   let result;

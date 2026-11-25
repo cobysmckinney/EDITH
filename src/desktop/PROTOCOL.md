@@ -45,6 +45,8 @@ on `edith:<channel>` and the main process rejects requests from any other frame.
 | `cancel(chatId)` | `true` | Stop button: dismisses that chat's prompt and cancels its request only. |
 | `setForeground(allowed)` (on `edith.chats`) | boolean | Foreground Cua control for the whole app (boolean only, validated in the preload and main). Every chat's `meta.foreground` follows. Allowed while chats work. |
 | `setMode(chatId, mode)` | `mode` | The chat's approval mode: `'ask'`, `'auto'` or `'plan'` (validated in the preload and main). Allowed while the chat works. The current mode is `meta.approvalMode`. |
+| `pickDirectory(chatId)` | path or `null` | Shows a folder dialog in the main process and makes the chosen folder the chat's working folder: its relative paths, `run_shell`, approvals' workspace, the model's `Workspace` and AGENTS.md guidance use it (`src/workspace.js`). The renderer never supplies a path. Resolves the folder now in use; a cancelled dialog changes nothing. Rejects while the chat works or awaits an answer. The folder is `meta.directory`, is saved with the open-chat list and the conversation, and survives `/new`. Changing it ends the chat's shell (and Administrator) session. |
+| `clearDirectory(chatId)` | `null` | Back to the default workspace (the directory EDITH was started from). Same rules as `pickDirectory`. |
 | `closeAdmin(chatId)` | `boolean` | Ends that chat's elevated (Administrator) PowerShell session (`true` if one was running). The header's "Admin session ×" button. |
 | `answer(chatId, requestId, value)` | `boolean` | `value`: `null` (dismiss/deny), or a string. Confirm prompts take `'approve'`, `'always'` (when `allowAlways`), anything else denies. `false` if that prompt is no longer pending. |
 | `answerCredential(chatId, requestId, value)` | `boolean` | Answers a `credential` prompt only. `value`: `{ username, password }` (strings, at most 256 / 1024 characters, no other keys) or `null` (cancel). Validated in the preload, in main and in the chat UI; the password stays in the main process (stored with DPAPI) and is never echoed back in any event. `answer()` cannot answer a credential prompt, and this cannot answer any other prompt. |
@@ -186,7 +188,7 @@ batched per chat). Events without `chatId` are global.
 | type | payload |
 | --- | --- |
 | `initialize` | `{ commands }` (slash command list) |
-| `meta` | `{ meta: { guidanceEnabled, toolMode, approvalMode, skillCount? }, model }`. `approvalMode`: `ask`, `auto` or `plan`. `foreground`: whether the computer tool may take focus (process-wide). |
+| `meta` | `{ meta: { guidanceEnabled, toolMode, approvalMode, skillCount? }, model }`. `approvalMode`: `ask`, `auto` or `plan`. `foreground`: whether the computer tool may take focus (process-wide). `directory`: the folder the chat works in (a full path), or `null` for the default workspace; show it as plain text. |
 | `state` | `{ phase, busy }` live status line |
 | `run-start` / `finished` | `finished: { outcome }` e.g. `Finished`, `Stopped`, `Needs attention`, `Verified`, `Partial`, `Paused` (out of quota; the task continues by itself after the reset, see the following SYSTEM message) |
 | `message` | `{ entry: { id, role, text } }` (`YOU`, `EDITH`, `THINKING`, `ERROR`, `SYSTEM`, `HISTORY`, `RUN REPORT`, ...); render as text/safe Markdown, never raw HTML |

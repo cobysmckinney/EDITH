@@ -91,6 +91,11 @@ const chats = Object.freeze({
   setForeground: allowed => (typeof allowed === 'boolean' ? invoke('foreground:set', allowed) : Promise.reject(new Error('Invalid foreground setting.'))),
   // The chat's approval mode: 'ask', 'auto' or 'plan'.
   setMode: (chatId, mode) => (['ask', 'auto', 'plan'].includes(mode) ? callChat('chats:set-mode', chatId, mode) : Promise.reject(new Error('Invalid mode.'))),
+  // The folder the chat works in. The main process shows the folder dialog;
+  // no path is ever sent from here. Both resolve the folder now in use
+  // (null: the default workspace).
+  pickDirectory: chatId => callChat('chats:pick-directory', chatId),
+  clearDirectory: chatId => callChat('chats:clear-directory', chatId),
   answer: (chatId, requestId, value) => callChat('chats:answer', chatId, requestId, value),
   // Secure credential prompt: { username, password } (strings) or null to
   // cancel. Resolves true/false only; nothing is echoed back.

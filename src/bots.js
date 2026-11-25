@@ -16,6 +16,7 @@
 import { readFileSync, writeFileSync, renameSync, mkdirSync, rmSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
+import { workspaceDirectory } from "./workspace.js";
 import { BOTS_DIR, SCHEDULE_RUNS_DIR } from "./constants.js";
 import { readJobs, updateJobs, addJob, findJob, removeJob, parseSchedule, isOnDemand, isBotJob, nextRunAfter, runReportText } from "./schedule.js";
 import { containsSecret, redactText } from "./learning/redact.js";
@@ -56,7 +57,7 @@ function requireBot(id) {
   return bot;
 }
 
-export function createBot({ name, mission, schedule, allowComputer = false, workspace = process.cwd() }) {
+export function createBot({ name, mission, schedule, allowComputer = false, workspace = workspaceDirectory() }) {
   if (listBots().length >= MAX_BOTS) throw new Error(`At most ${MAX_BOTS} bots.`);
   return addJob({ kind: "bot", name, schedule, prompt: mission, allowComputer, workspace });
 }

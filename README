@@ -99,6 +99,15 @@ DESKTOP EXPERIENCE
            provider's full list on request, and accepts a typed model ID.
            The composer stays at the bottom. Enter sends, Shift+Enter adds a line.
            Type / for command suggestions; arrows select, Tab/Enter inserts.
+           "Work in a folder…" just above the composer chooses a folder for
+           that chat. EDITH then works there: relative paths, run_shell,
+           the model's workspace and AGENTS.md guidance all use the folder.
+           The × next to it goes back to the default workspace, the
+           directory EDITH was started from, which is also where a chat
+           without a folder works. Each chat has its own folder; it is kept
+           across restarts, /new and with the saved conversation, and it can
+           change only while the chat is idle. Changing it ends the chat's
+           shell session, so the next command starts in the new folder.
            Responses render headings, lists, emphasis and code as safe text.
            New chat and Settings are available in the sidebar. Stop cancels a task.
            While EDITH works, its reply shows the work as it happens: a
@@ -870,6 +879,8 @@ COMMANDS
            Restore idle history without sending a provider request or running
            saved tools. A different/unknown saved workspace requires --here to
            explicitly accept the CURRENT workspace; EDITH never changes cwd.
+           A conversation that worked in a folder chosen in the desktop app
+           continues in that folder (or, when it is gone, in the workspace).
            Current endpoint, key and model remain unchanged. Saved tool mode
            is restored in memory only; /tools can change it afterward.
            Stop an active request and wait before using any session command.
@@ -1043,7 +1054,8 @@ TOOL EXECUTION PROTOCOLS
        run_shell(command, cwd, timeout_ms)
            Executes Windows PowerShell on Windows and bash on Linux/macOS.
            Commands run with the current user's privileges and the EDITH
-           workspace as the default working directory.
+           workspace (or the folder chosen for the chat) as the default
+           working directory.
 
            Each invocation is a fresh, non-interactive shell process without
            user profile startup, so directory changes, variables, and
@@ -1248,6 +1260,9 @@ PROJECT GUIDANCE (AGENTS.MD)
        before each request, with the closest scope last. /agents edits only
        the current workspace file; parent guidance is not copied into it. Use
        these files for project architecture, formatting and task instructions.
+       A desktop chat that works in a chosen folder reads the guidance of that
+       folder and its ancestors instead; /agents still edits the file of the
+       directory EDITH was started from.
 
 RESPONSE RENDERING
        EDITH renders replies as plain text; markdown is not rendered. Each

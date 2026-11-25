@@ -111,5 +111,5 @@ export function installLifecycle(ctx) {
     ui.focusInput();
   }
 
-  Object.assign(ctx, { quit, newConversation, cancel, start });
+  Object.assign(ctx, { quit, newConversation, cancel, start: () => ctx.inWorkspace(start) });
 }

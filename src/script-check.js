@@ -43,6 +43,7 @@ import { readFileSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { homedir, tmpdir } from "node:os";
+import { workspaceDirectory } from "./workspace.js";
 import { classifyCommand, classifyParsedCommands } from "./command-safety.js";
 import { recordDiagnostic } from "./diagnostics.js";
 
@@ -346,7 +347,7 @@ function mergeFindings(target, findings, prefix = "") {
 // findings come from classifyParsedCommands, plus the commands of any .ps1
 // the command runs (-File x.ps1, .\x.ps1, . .\lib.ps1), one level deep for
 // each script and at most MAX_INVOKED_SCRIPTS files.
-export async function preflightShellCommand(command, { cwd = process.cwd(), workspace = cwd, signal, timeoutMs = options.gateTimeoutMs } = {}) {
+export async function preflightShellCommand(command, { cwd = workspaceDirectory(), workspace = cwd, signal, timeoutMs = options.gateTimeoutMs } = {}) {
   const parsed = await parsePowerShell(command, { timeoutMs, signal });
   if (!parsed.available) return { available: false, reason: parsed.reason };
   if (!parsed.ok) {
@@ -528,7 +529,7 @@ function readScriptInput({ path, text }) {
 //     script_blocks: { count, maxDepth }, analyzer: { available, diagnostics?: [{ rule, severity, line, message }] } }
 // ok is false when the script has syntax errors or compatibility issues for target_version.
 // When the parser is unavailable: { ok: false, available: false, reason, risks (pattern rules only), summary }.
-export async function checkScript(args = {}, { signal, cwd = process.cwd(), workspace = cwd } = {}) {
+export async function checkScript(args = {}, { signal, cwd = workspaceDirectory(), workspace = cwd } = {}) {
   const target = args.target_version === undefined || args.target_version === null || args.target_version === "" ? "5.1" : String(args.target_version);
   if (!["5.1", "7"].includes(target)) throw new Error('check_script target_version must be "5.1" or "7".');
   const { text, source } = readScriptInput(args);

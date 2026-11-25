@@ -46,6 +46,38 @@ function ForegroundSwitch({ foreground, onForeground }) {
   </button>;
 }
 
+// The last part of a folder path ("C:" for a drive root).
+export function folderName(path) {
+  const parts = String(path ?? '').split(/[\\/]+/).filter(Boolean);
+  return parts.at(-1) ?? String(path ?? '');
+}
+
+// The folder this chat works in, shown just above the message box. Without
+// one EDITH works in its default workspace. The main process shows the
+// folder dialog; this only asks for it.
+// ready: the chat has started (its meta arrived). disabled: a task is
+// running or a question is waiting, when the folder cannot change.
+export function FolderBar({ directory, ready, disabled, onPick, onClear }) {
+  if (!ready) return null;
+  const locked = disabled ? ' Finish or stop the current task to change it.' : '';
+  if (!directory) {
+    return <div className="folder-bar">
+      <button id="folder-pick" type="button" className="folder-button" onClick={onPick} disabled={disabled}
+        title={`Choose a folder for EDITH to work in. Without one it works in its default workspace.${locked}`}>
+        <Icon name="folder" size={14} /><span>Work in a folder…</span>
+      </button>
+    </div>;
+  }
+  return <div className="folder-bar chosen">
+    <button id="folder-pick" type="button" className="folder-button" onClick={onPick} disabled={disabled}
+      aria-label={`Working in ${directory}. Choose a different folder`} title={`EDITH works in ${directory}. Click to choose a different folder.${locked}`}>
+      <Icon name="folder" size={14} /><span className="folder-name">{folderName(directory)}</span><span className="folder-path">{directory}</span>
+    </button>
+    <button id="folder-clear" type="button" className="icon-button folder-clear" onClick={onClear} disabled={disabled}
+      aria-label="Stop working in this folder" title="Stop working in this folder (back to the default workspace)">×</button>
+  </div>;
+}
+
 // recipient: who the message goes to (a bot's name in the chat with that bot).
 export function Composer({ chatId, busy, waiting, commands, saved, onDraft, onSubmit, onUpdate, onStop, onError, draft, attachRequest, inputRef, mode, onMode, foreground, onForeground, recipient = BRAND }) {
   const [text, setText] = useState(saved?.text ?? '');

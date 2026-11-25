@@ -340,5 +340,6 @@ export function installCommands(ctx) {
     return handler(argument, { raw, offered, command });
   }
 
-  Object.assign(ctx, { submit });
+  // Everything a message or command starts runs in the chat's working folder.
+  Object.assign(ctx, { submit: (raw, options) => ctx.inWorkspace(() => submit(raw, options)) });
 }

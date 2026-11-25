@@ -195,6 +195,20 @@ function installChatHandlers() {
   handle('chats:close-admin', chatId => chats.closeAdmin(chatId));
   handle('chats:set-mode', (chatId, mode) => chats.setMode(chatId, mode));
   handle('foreground:set', allowed => chats.setForeground(allowed));
+  // The folder a chat works in. The path comes from a folder dialog shown
+  // here, never from the renderer. Resolves the folder now in use (null: the
+  // default workspace); a cancelled dialog changes nothing.
+  handle('chats:pick-directory', async chatId => {
+    const current = chats.get(chatId).agent.directory;
+    const { canceled, filePaths } = await dialog.showOpenDialog(window, {
+      title: 'Choose a folder for this chat', buttonLabel: 'Work in this folder',
+      defaultPath: current ?? undefined, properties: ['openDirectory', 'createDirectory'],
+    });
+    if (canceled || !filePaths[0]) return chats.get(chatId).agent.directory;
+    await chats.whenStarted(chatId);
+    return chats.setDirectory(chatId, filePaths[0]);
+  });
+  handle('chats:clear-directory', chatId => chats.setDirectory(chatId, null));
   // Secure credential prompt: { username, password } strings or null. The
   // value is validated here and in the chat UI and never sent back.
   handle('chats:answer-credential', (chatId, id, value) => {

@@ -1,6 +1,6 @@
 import React, { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
-import { Composer } from './Composer.jsx';
+import { Composer, FolderBar } from './Composer.jsx';
 import { PromptCard } from './ApprovalCard.jsx';
 import { Welcome } from './Welcome.jsx';
 import { BotBar, BotWelcome } from './BotChat.jsx';
@@ -228,6 +228,8 @@ export function ChatView({ chat, summary, bot = null, providers, anyWorking, ove
       <PlanPanel plan={chat.plan} />
       <StuckStop phase={chat.phase} busy={busy} onForceQuit={actions.forceQuit} />
       <div id="status" role="status" aria-live="polite" className={activeTurn || !phaseText ? 'sr-only' : 'status-line'}>{phaseText}</div>
+      <FolderBar directory={chat.meta?.directory} ready={Boolean(chat.meta)} disabled={busy || waiting}
+        onPick={() => actions.pickDirectory(chat.id)} onClear={() => actions.clearDirectory(chat.id)} />
       <Composer key={chat.id} chatId={chat.id} busy={busy} waiting={waiting} commands={chat.commands} saved={savedDraft}
         onDraft={value => actions.saveDraft(chat.id, value)} onSubmit={submit} onUpdate={text => actions.updateTask(chat.id, text)}
         onStop={() => actions.stop(chat.id)} onError={actions.report} draft={draft} attachRequest={attachRequest} inputRef={input}

@@ -40,6 +40,9 @@
 //                the agent's UI (read-only use: ui.headless, optional notifications)
 //   disposeState(state):       cleanup when that agent quits, optional (may be async)
 //   resetState(state):         cleanup on /new (conversation reset), optional (may be async)
+//   workspaceChanged(state):   the chat's working folder changed (src/workspace.js), optional
+//                (may be async). End anything that started in the old folder, such as a
+//                shell session; the next call then starts in the new one.
 //   onRequestFinished(event, { state, agentId }): after each request ends, optional;
 //                must return quickly (start background work, do not await it)
 //   turnNotes(state, turn):    { title: text } added to EDITH TURN CONTEXT, optional;
@@ -194,6 +197,13 @@ export async function disposeFeatureStates(states = {}) {
 export async function resetFeatureStates(states = {}) {
   await Promise.allSettled(FEATURES.map((feature) =>
     Promise.resolve().then(() => feature.resetState?.(states[feature.name]))));
+}
+
+// Tells every feature that the chat's working folder changed. Not awaited by
+// callers: a feature's cleanup must not delay or fail the change.
+export function notifyWorkspaceChanged(states = {}) {
+  return Promise.allSettled(FEATURES.map((feature) =>
+    Promise.resolve().then(() => feature.workspaceChanged?.(states[feature.name]))));
 }
 
 // A feature's failure never affects the request that just finished.

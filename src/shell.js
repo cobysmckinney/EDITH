@@ -3,6 +3,7 @@ import { existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve as resolvePath } from "node:path";
 import { StringDecoder } from "node:string_decoder";
+import { workspaceDirectory } from "./workspace.js";
 import { createOutputSpool } from "./output-files.js";
 import { stopChildTree } from "./process-tree.js";
 import {
@@ -90,7 +91,7 @@ export function validateShellCommand(value) {
 }
 
 export function resolveShellCwd(value) {
-  const fallback = process.cwd();
+  const fallback = workspaceDirectory();
   if (value === undefined || value === null || value === "") return fallback;
   if (typeof value !== "string" || !value.trim()) {
     throw new Error("run_shell cwd must be a nonempty directory path.");

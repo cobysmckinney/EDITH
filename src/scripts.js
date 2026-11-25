@@ -26,6 +26,7 @@ import { tmpdir } from "node:os";
 import { SCRIPTS_DIR } from "./constants.js";
 import { checkScript, parsePowerShell, formatParseErrors, MAX_SCRIPT_CHARS } from "./script-check.js";
 import { classifyCommand, classifyParsedCommands } from "./command-safety.js";
+import { workspaceDirectory } from "./workspace.js";
 import { describeProtection, resolveAbsPath } from "./paths.js";
 import { runShellTool } from "./shell.js";
 
@@ -624,7 +625,7 @@ function mergeRiskFindings(...lists) {
 
 // Risk findings for the script as it is on disk now (pattern rules plus the
 // parsed commands), unioned with the findings recorded when it was saved.
-export async function scriptRiskFindings(text, meta = {}, { signal, cwd = process.cwd(), workspace = cwd } = {}) {
+export async function scriptRiskFindings(text, meta = {}, { signal, cwd = workspaceDirectory(), workspace = cwd } = {}) {
   const pattern = classifyCommand(text, { shell: "powershell", cwd, workspace }).findings;
   let parsedFindings = [];
   const parsed = await parsePowerShell(text, { timeoutMs: PARSE_TIMEOUT_MS, signal });

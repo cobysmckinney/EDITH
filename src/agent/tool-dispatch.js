@@ -16,6 +16,7 @@ import { MAX_IMAGE_BYTES } from "../image-format.js";
 import { recordDiagnostic } from "../diagnostics.js";
 import { loadApprovalRules, decideApproval, addApprovalRule, alwaysAllowRule, describeRule, preflightShell, ruleMatches } from "../approvals.js";
 import { reportIncident } from "../incidents.js";
+import { workspaceDirectory } from "../workspace.js";
 import { featurePreflight, assessFeatureTool, prepareFeatureCall, bindFeatureCall, checkFeatureCall, notifyFeatureEvidence } from "../features/index.js";
 
 export const DELEGATE_TOOL_NAME = "delegate_task";
@@ -173,6 +174,9 @@ export function installToolDispatch(ctx) {
     const proposalRevision = current.steeringRevision;
     const context = { signal: turn.signal, requestId: current.id, generation: current.generation,
       authorizedSkillName: ctx.skillAuthoringName, conversationId: ctx.conversationId,
+      // Where relative paths start: the chat's folder, else the directory
+      // EDITH was started from. Custom tools read it instead of process.cwd().
+      workspace: workspaceDirectory(),
       // Live output of a long-running tool, for the user's view only: it
       // never reaches the result, history or diagnostics.
       onOutput: liveOutput(sink, tool) };
