@@ -403,7 +403,7 @@ INSTALLING AND MOVING EDITH
            never commit or share it) and prints the public key for
            src/update/release-key.js. Installed copies accept only releases
            signed by a key listed there.
-       npm run release:ftp [-- --channel stable|beta] [-- --upload ftp://<server>:2121/edith/]
+       npm run release:ftp [-- --channel stable|beta] [-- --upload ftp://agent.ascii.computer:2121/content/]
            Builds release/ftp/edith/ from the last commit:
              objects/<sha256>            every tracked file, named by content
              modules/<fp>-<os>-<arch>.zip  node_modules for the lockfile
@@ -417,8 +417,8 @@ INSTALLING AND MOVING EDITH
                                          and an expiry 180 days out
            A stable release also writes EDITH-<version>-<commit>.zip and
            latest.json(.sig), which copies older than the channel updater
-           read. --upload (EDITH_FTP_USER and EDITH_FTP_PASSWORD set; plain
-           FTP sends them unencrypted) sends only files the published
+           read. --upload (EDITH_FTP_USER and EDITH_FTP_PASSWORD set) sends,
+           over FTPS only (curl --ssl-reqd), only files the published
            manifests do not already list, manifests last. Refuses to sign
            with a key the app does not trust. Publish at least every 180
            days: installed copies refuse an expired manifest, so a server

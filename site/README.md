@@ -74,8 +74,8 @@ once with the one-line command).
    158,184,819 bytes, SHA-256 `11c395820a5aaa8ebcc0686b476d0ac98a730274ebfbdc8cf5538a7c2815cb5d`
    (`src/desktop/electron-runtime.json`). The release script does not upload it.
 2. Publish a release into it: `npm run release:ftp -- --upload <upload address of content/>`
-   (`--upload` sends files with curl, so an `ftp://` address that writes into
-   the served `content/` directory works). It writes `channels/stable.json`,
+   (`--upload ftp://agent.ascii.computer:2121/content/`, account
+   `edith-release`; curl uploads over explicit FTPS only, `--ssl-reqd`). It writes `channels/stable.json`,
    which the installers need: until a channel manifest is published,
    `install.ps1` and `install.sh` stop with "No EDITH release has been published".
 

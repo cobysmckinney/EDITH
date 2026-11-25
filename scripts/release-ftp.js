@@ -7,9 +7,10 @@
 // A stable release also writes the format-1 files that copies before the
 // channel updater read: EDITH-<version>-<commit>.zip and latest.json(.sig).
 //
-// Usage: node scripts/release-ftp.js [--channel stable|beta] [--upload ftp://host:2121/edith/]
+// Usage: node scripts/release-ftp.js [--channel stable|beta] [--upload ftp://agent.ascii.computer:2121/content/]
 //   EDITH_RELEASE_KEY     private key file (default ~/.edith-release/edith-release-key.pem)
-//   EDITH_FTP_USER / EDITH_FTP_PASSWORD   the upload account (sent to curl on stdin)
+//   EDITH_FTP_USER / EDITH_FTP_PASSWORD   the upload account (sent to curl on stdin;
+//                         uploads require TLS, explicit FTPS)
 //   EDITH_UPDATE_URL      where the published release is read back from (notes,
 //                         files already on the server); default the public server
 // Uploads send only files the server does not have yet, and the manifests last,
@@ -233,13 +234,19 @@ async function buildRelease(channel) {
 // are its escape characters.
 const curlQuoted = (value) => value.replaceAll("\\", "\\\\").replaceAll('"', '\\"');
 
+// curl arguments for one upload. --ssl-reqd: the login and the files go over
+// TLS (explicit FTPS) or not at all; the account and password come on stdin.
+export function uploadArgs(localPath, remoteUrl) {
+  return ["--fail", "--silent", "--show-error", "--ssl-reqd", "--ftp-create-dirs", "-K", "-", "-T", localPath, remoteUrl];
+}
+
 function upload(url, files) {
   const user = process.env.EDITH_FTP_USER, password = process.env.EDITH_FTP_PASSWORD;
   if (!user || !password) throw new Error("Set EDITH_FTP_USER and EDITH_FTP_PASSWORD for the upload account.");
   const base = url.endsWith("/") ? url : `${url}/`;
   for (const [index, file] of files.entries()) {
     console.log(`Uploading ${file} (${index + 1}/${files.length})...`);
-    const result = spawnSync("curl", ["--fail", "--silent", "--show-error", "--ftp-create-dirs", "-K", "-", "-T", join(outputDirectory, ...file.split("/")), `${base}${file}`],
+    const result = spawnSync("curl", uploadArgs(join(outputDirectory, ...file.split("/")), `${base}${file}`),
       { input: `user = "${curlQuoted(user)}:${curlQuoted(password)}"\n`, encoding: "utf8", stdio: ["pipe", "inherit", "pipe"] });
     if (result.error || result.status !== 0) throw new Error(`Upload of ${file} failed: ${(result.error?.message || result.stderr || "").trim()}`);
   }
