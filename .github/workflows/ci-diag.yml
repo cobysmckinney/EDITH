@@ -6,28 +6,13 @@ permissions:
 jobs:
   windows-powershell:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: npm
-      - run: npm ci
-      - name: Failing tests alone, one file at a time, cold module cache
-        shell: pwsh
-        continue-on-error: true
-        run: |
-          "===== DPAPI test alone"
-          node --test --test-concurrency=1 --test-name-pattern "DPAPI credential" test/remote-hosts.test.js 2>&1 | Select-String -Pattern "^(not ok|ok|# (pass|fail))|error:" | Select-Object -First 20
-          "===== changes.test.js alone"
-          node --test --test-concurrency=1 test/changes.test.js 2>&1 | Select-String -Pattern "^(not ok|# (pass|fail))|error:" | Select-Object -First 20
-      - name: The same two files in parallel
-        shell: pwsh
-        continue-on-error: true
-        run: |
-          node --test test/remote-hosts.test.js test/changes.test.js test/scripts.test.js test/health.test.js 2>&1 | Select-String -Pattern "^(not ok|# (pass|fail))" | Select-Object -First 20
+      - name: Probe powershell.exe in the tests' environment
+        run: node .github/ci-diag-probe.mjs
       - name: Fail on purpose so the PR watcher reports this job
         run: exit 1
