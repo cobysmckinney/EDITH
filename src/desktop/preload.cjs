@@ -152,6 +152,13 @@ contextBridge.exposeInMainWorld('edith', Object.freeze({
   schedule: () => invoke('schedule'),
   createScheduledTask: fields => invoke('schedule-create', fields),
   scheduleAction: (id, action) => invoke('schedule-action', id, action),
+  // Task bots. Ids, actions and fields are re-validated in main.
+  bots: Object.freeze({
+    view: () => invoke('bots'),
+    create: fields => invoke('bot-create', fields),
+    action: (id, action, payload = null) => (typeof id === 'string' && typeof action === 'string'
+      ? invoke('bot-action', id, action, payload) : Promise.reject(new Error('Invalid bot action.'))),
+  }),
   skills: () => invoke('skills'),
   // The learning loop (Skills page, chat notices). Names/ids are re-validated in main.
   learning: Object.freeze({

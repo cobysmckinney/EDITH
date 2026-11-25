@@ -4,6 +4,7 @@ import { ChatView } from './ChatView.jsx';
 import { SettingsPanel } from './SettingsPanel.jsx';
 import { MemoryPage } from './MemoryPage.jsx';
 import { SchedulePage } from './SchedulePage.jsx';
+import { BotsPage } from './BotsPage.jsx';
 import { SkillsPage } from './SkillsPage.jsx';
 import { ScriptsPage } from './ScriptsPage.jsx';
 import { HistoryPage } from './HistoryPage.jsx';
@@ -286,7 +287,7 @@ export function App() {
   useStartupTour(splashGone && page === 'chat' && Boolean(summary?.ready) && !chat?.prompt && !store.setupRequired, startTour);
 
   const compose = text => { setComposeRequest({ text, nonce: Date.now() }); setPage('chat'); };
-  const counts = useMemo(() => (overview ? { memories: overview.memories, jobs: overview.jobs, skills: overview.skills, scripts: overview.scripts } : null), [overview]);
+  const counts = useMemo(() => (overview ? { bots: overview.bots, memories: overview.memories, jobs: overview.jobs, skills: overview.skills, scripts: overview.scripts } : null), [overview]);
   const toggleSidebar = useCallback(() => setCollapsed(value => !value), []);
   const openSessionIds = useMemo(() => new Set(store.list.map(item => item.sessionId).filter(Boolean)), [store.list]);
   const activity = useMemo(() => {
@@ -310,6 +311,7 @@ export function App() {
         : <main className="chat chat-loading" aria-busy="true"><p className="page-note">Starting EDITH…</p></main>)}
       {page !== 'chat' && collapsed && <button type="button" className="icon-button show-sidebar" onClick={() => setCollapsed(false)} aria-label="Show sidebar">☰</button>}
       {page === 'memory' && <MemoryPage refresh={refresh} onError={report} onChanged={() => {}} />}
+      {page === 'bots' && <BotsPage refresh={refresh} onError={report} onCompose={compose} onOpenSession={id => resume(id)} />}
       {page === 'schedule' && <SchedulePage refresh={refresh} onError={report} onChanged={() => {}} onOpenSession={id => resume(id)} />}
       {page === 'skills' && <SkillsPage refresh={refresh} onError={report} onCompose={compose} />}
       {page === 'scripts' && <ScriptsPage refresh={refresh} onError={report} onCompose={compose} />}

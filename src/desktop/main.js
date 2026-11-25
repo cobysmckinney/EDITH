@@ -8,6 +8,7 @@ import { installCrashReporting, reportIncident, onIncidentSaved } from '../incid
 import { startScheduler } from '../scheduler.js';
 import * as data from './data.js';
 import * as learning from './learning-data.js';
+import * as bots from './bots-data.js';
 import * as subagents from './subagents-data.js';
 import { storeAttachmentFromPath, storeAttachmentFromBytes, MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES } from '../attachments.js';
 import { listSessions, loadSession, groupSessionsByConversation } from '../sessions.js';
@@ -432,6 +433,9 @@ function installDataHandlers() {
   handle('schedule', () => data.scheduleView());
   handle('schedule-create', fields => data.createJobFromDesktop(fields, process.cwd()));
   handle('schedule-action', (id, action) => data.jobActionFromDesktop(id, action));
+  handle('bots', () => bots.botsView());
+  handle('bot-create', fields => bots.createBotFromDesktop(fields, process.cwd()));
+  handle('bot-action', (id, action, payload) => bots.botActionFromDesktop(id, action, payload));
   handle('skills', () => data.skillsView());
   // Learning loop: suggestions, history, undo/restore, mode. See learning-data.js.
   handle('learning', () => learning.learningView());

@@ -73,7 +73,13 @@ writeFileSync(join(fixture, '.edith/memory/prefers-short-replies.md'),
 writeFileSync(join(fixture, '.edith/schedule.json'), JSON.stringify({ jobs: [{
   id: 'fixture1', name: 'Morning inbox summary', schedule: '0 8 * * 1-5', prompt: 'Summarize unread email.', workspace: fixture,
   allow_computer: false, enabled: true, created_at: '2026-09-20T10:00:00.000Z', next_run_at: '2099-01-01T08:00:00.000Z',
-  last_run_at: null, last_status: null, runs: 0 }] }));
+  last_run_at: null, last_status: null, runs: 0 }, {
+  id: 'b0b0b0b0', kind: 'bot', name: 'Supplier portal bot', schedule: null, prompt: 'Check the supplier portal for new orders.', workspace: fixture,
+  allow_computer: true, enabled: true, created_at: '2026-09-20T10:00:00.000Z', next_run_at: null,
+  last_run_at: '2026-09-21T09:00:00.000Z', last_status: 'Finished', runs: 3 }] }));
+// The bot's notebook contains markup that must show as text.
+mkdirSync(join(fixture, '.edith/bots'), { recursive: true });
+writeFileSync(join(fixture, '.edith/bots/b0b0b0b0.md'), '## Where things are\n- Orders tab, sorted newest first <b>bold?</b>\n');
 // A saved script with two versions for the Scripts page. The code contains
 // markup that must show as text.
 mkdirSync(join(fixture, '.edith/scripts/Get-Smoke/versions'), { recursive: true });
@@ -403,7 +409,19 @@ try {
   await until("document.querySelector('main[aria-label=Schedule] .row-sub')?.textContent.startsWith('Weekdays at')");
   await js("[...document.querySelectorAll('.page-actions button')].at(-1).click()");
   await until("!!document.querySelector('.editor')");
+  // Bots live on their own page, not in the schedule list.
+  assert.equal(await js("document.querySelectorAll('main[aria-label=Schedule] .row').length"), 1);
   await shot('schedule');
+  await js("document.getElementById('nav-bots').click()");
+  await until("document.querySelector('main[aria-label=Bots] .row-sub')?.textContent.startsWith('On demand · 3 runs')");
+  await js("document.querySelector('main[aria-label=Bots] .row-head').click()");
+  await until("document.querySelector('main[aria-label=Bots] .report')?.textContent.includes('Orders tab')");
+  assert.equal(await js("!!document.querySelector('main[aria-label=Bots] .report b')"), false);
+  assert.ok(await js("[...document.querySelectorAll('main[aria-label=Bots] button')].some(button => button.textContent.includes('Teach in chat'))"));
+  await js("[...document.querySelectorAll('main[aria-label=Bots] .page-actions button')].at(-1).click()");
+  await until("document.querySelector('main[aria-label=Bots] .editor select')?.value === 'manual'");
+  await shot('bots');
+  await js("[...document.querySelectorAll('main[aria-label=Bots] .editor button')].find(button => button.textContent === 'Cancel').click()");
   await js("document.getElementById('nav-skills').click()");
   await until("document.querySelectorAll('main[aria-label=Skills] .row').length >= 6");
   await shot('skills');

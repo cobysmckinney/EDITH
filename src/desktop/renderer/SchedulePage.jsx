@@ -34,9 +34,11 @@ export function describeSchedule(spec) {
   return spec;
 }
 
-function scheduleFrom(form) {
+// The schedule text for the When fields; null for "only when I run it".
+export function scheduleFrom(form) {
   const [hour, minute] = (form.time || '08:00').split(':').map(Number);
   switch (form.kind) {
+    case 'manual': return null;
     case 'weekdays': return `${minute} ${hour} * * 1-5`;
     case 'daily': return `${minute} ${hour} * * *`;
     case 'weekly': return `${minute} ${hour} * * ${form.day}`;
@@ -46,8 +48,63 @@ function scheduleFrom(form) {
   }
 }
 
+export const DEFAULT_WHEN = { kind: 'weekdays', time: '08:00', day: '1', every: '2', unit: 'h', at: '', cron: '' };
+
+// When-fields form state for an existing schedule text (null: manual).
+export function whenFromSchedule(spec) {
+  if (!spec) return { ...DEFAULT_WHEN, kind: 'manual' };
+  const pad = value => String(value).padStart(2, '0');
+  const every = /^every (\d+) ?([mhd])/i.exec(spec);
+  if (every) return { ...DEFAULT_WHEN, kind: 'interval', every: every[1], unit: every[2].toLowerCase() };
+  const cron = /^(\d{1,2}) (\d{1,2}) \* \* (\*|1-5|[0-6])$/.exec(spec);
+  if (cron) {
+    const time = `${pad(cron[2])}:${pad(cron[1])}`;
+    if (cron[3] === '*') return { ...DEFAULT_WHEN, kind: 'daily', time };
+    if (cron[3] === '1-5') return { ...DEFAULT_WHEN, kind: 'weekdays', time };
+    return { ...DEFAULT_WHEN, kind: 'weekly', time, day: cron[3] };
+  }
+  const once = /^(?:at|once) (\d{4}-\d{2}-\d{2})[T ](\d{1,2}):(\d{2})$/i.exec(spec);
+  if (once) return { ...DEFAULT_WHEN, kind: 'once', at: `${once[1]}T${pad(once[2])}:${once[3]}` };
+  return { ...DEFAULT_WHEN, kind: 'cron', cron: spec };
+}
+
+// The schedule controls shared by the Schedule and Bots editors.
+export function WhenFields({ form, change, allowManual = false }) {
+  return <>
+    <Field label="When">
+      <select value={form.kind} onChange={event => change('kind', event.target.value)}>
+        {allowManual && <option value="manual">Only when I run it</option>}
+        <option value="weekdays">Weekday mornings</option>
+        <option value="daily">Every day</option>
+        <option value="weekly">Once a week</option>
+        <option value="interval">Every few minutes or hours</option>
+        <option value="once">Once</option>
+        <option value="cron">Custom (cron)</option>
+      </select>
+    </Field>
+    {['weekdays', 'daily', 'weekly'].includes(form.kind) && <Field label="Time">
+      <input type="time" value={form.time} onChange={event => change('time', event.target.value)} required />
+    </Field>}
+    {form.kind === 'weekly' && <Field label="Day">
+      <select value={form.day} onChange={event => change('day', event.target.value)}>{DAYS.map((day, index) => <option key={day} value={index}>{day}</option>)}</select>
+    </Field>}
+    {form.kind === 'interval' && <Field label="Every">
+      <div className="model-row">
+        <input type="number" min="1" max="999" value={form.every} onChange={event => change('every', event.target.value)} />
+        <select value={form.unit} onChange={event => change('unit', event.target.value)}><option value="m">minutes</option><option value="h">hours</option><option value="d">days</option></select>
+      </div>
+    </Field>}
+    {form.kind === 'once' && <Field label="Date and time">
+      <input type="datetime-local" value={form.at} onChange={event => change('at', event.target.value)} required />
+    </Field>}
+    {form.kind === 'cron' && <Field label="Cron expression" hint="minute hour day month weekday, in local time">
+      <input value={form.cron} onChange={event => change('cron', event.target.value)} placeholder="0 8 * * 1-5" required />
+    </Field>}
+  </>;
+}
+
 function TaskEditor({ onCreate, onCancel }) {
-  const [form, setForm] = useState({ name: '', kind: 'weekdays', time: '08:00', day: '1', every: '2', unit: 'h', at: '', cron: '', prompt: '', allowComputer: false });
+  const [form, setForm] = useState({ name: '', ...DEFAULT_WHEN, prompt: '', allowComputer: false });
   const [error, setError] = useState('');
   const change = (key, value) => setForm(previous => ({ ...previous, [key]: value }));
   const schedule = scheduleFrom(form);
@@ -61,34 +118,7 @@ function TaskEditor({ onCreate, onCancel }) {
       <Field label="Name" hint="Shown in notifications and in your conversations list.">
         <input value={form.name} onChange={event => change('name', event.target.value)} maxLength={80} required autoFocus placeholder="Morning inbox summary" />
       </Field>
-      <Field label="When">
-        <select value={form.kind} onChange={event => change('kind', event.target.value)}>
-          <option value="weekdays">Weekday mornings</option>
-          <option value="daily">Every day</option>
-          <option value="weekly">Once a week</option>
-          <option value="interval">Every few minutes or hours</option>
-          <option value="once">Once</option>
-          <option value="cron">Custom (cron)</option>
-        </select>
-      </Field>
-      {['weekdays', 'daily', 'weekly'].includes(form.kind) && <Field label="Time">
-        <input type="time" value={form.time} onChange={event => change('time', event.target.value)} required />
-      </Field>}
-      {form.kind === 'weekly' && <Field label="Day">
-        <select value={form.day} onChange={event => change('day', event.target.value)}>{DAYS.map((day, index) => <option key={day} value={index}>{day}</option>)}</select>
-      </Field>}
-      {form.kind === 'interval' && <Field label="Every">
-        <div className="model-row">
-          <input type="number" min="1" max="999" value={form.every} onChange={event => change('every', event.target.value)} />
-          <select value={form.unit} onChange={event => change('unit', event.target.value)}><option value="m">minutes</option><option value="h">hours</option><option value="d">days</option></select>
-        </div>
-      </Field>}
-      {form.kind === 'once' && <Field label="Date and time">
-        <input type="datetime-local" value={form.at} onChange={event => change('at', event.target.value)} required />
-      </Field>}
-      {form.kind === 'cron' && <Field label="Cron expression" hint="minute hour day month weekday, in local time">
-        <input value={form.cron} onChange={event => change('cron', event.target.value)} placeholder="0 8 * * 1-5" required />
-      </Field>}
+      <WhenFields form={form} change={change} />
       <div className="wide"><Field label="Instructions" hint="Runs as a new conversation with nobody watching, so say exactly what to do and what to report.">
         <textarea rows={4} value={form.prompt} onChange={event => change('prompt', event.target.value)} maxLength={8000} required
           placeholder="Check my unread email and list anything that needs a reply today, with who it's from." />

@@ -56,6 +56,8 @@ const TOOL_LABELS = {
   run_remote: "Running on hosts", host_list: "Listing hosts", host_add: "Adding host", host_update: "Updating host",
   host_remove: "Removing host", host_test: "Testing host", host_credential_set: "Storing credential", host_facts: "Checking host facts",
   host_note: "Noting host fact",
+  bot_create: "Creating bot", bot_list: "Checking bots", bot_get: "Reading bot", bot_update: "Updating bot",
+  bot_run: "Starting bot", bot_notebook: "Updating bot notebook", bot_delete: "Deleting bot",
 };
 
 const COMPUTER_LABELS = {

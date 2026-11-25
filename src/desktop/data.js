@@ -4,7 +4,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { listMemories, saveMemory, deleteMemory, MEMORY_TYPES } from '../memory.js';
-import { readJobs, addJob, removeJob, setJobEnabled, updateJobs, findJob } from '../schedule.js';
+import { readJobs, addJob, removeJob, setJobEnabled, updateJobs, findJob, isBotJob } from '../schedule.js';
 import { schedulerStatus } from '../scheduler.js';
 import { readBuiltInSkills, readUserSkills } from '../extensions.js';
 import { readApprovalRules, addApprovalRule, removeApprovalRule, parseRules } from '../approvals.js';
@@ -71,7 +71,7 @@ function healthOptionsView(options) {
 // A corrupt or locked schedule file yields an empty job list plus an `error`
 // message for the renderer, rather than a rejected request.
 function readJobViews() {
-  try { return { jobs: readJobs().map(jobView) }; }
+  try { return { jobs: readJobs().filter(job => !isBotJob(job)).map(jobView) }; }
   catch (error) { return { jobs: [], error: error.message }; }
 }
 
@@ -94,7 +94,7 @@ export function createJobFromDesktop(fields, workspace) {
 }
 
 export function jobActionFromDesktop(id, action) {
-  if (!shortText(id, 40) || !findJob(id)) throw new Error('That scheduled task no longer exists.');
+  if (!shortText(id, 40) || !findJob(id) || isBotJob(findJob(id))) throw new Error('That scheduled task no longer exists.');
   if (action === 'pause') setJobEnabled(id, false);
   else if (action === 'resume') setJobEnabled(id, true);
   else if (action === 'remove') removeJob(id);
@@ -195,8 +195,9 @@ export function overviewView() {
   // page reports the error itself.
   let stored = [];
   try { stored = readJobs(); } catch {}
-  const jobs = stored.filter(job => job.enabled && job.next_run_at).sort((a, b) => a.next_run_at.localeCompare(b.next_run_at));
+  const jobs = stored.filter(job => !isBotJob(job) && job.enabled && job.next_run_at).sort((a, b) => a.next_run_at.localeCompare(b.next_run_at));
   return {
+    bots: stored.filter(isBotJob).length,
     memories: listMemories().length,
     skills: readBuiltInSkills().length + readUserSkills().length,
     scripts: listScripts().total,
