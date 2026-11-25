@@ -10,7 +10,7 @@
 import { MAX_PARALLEL_TOOLS, APPROVALS_PATH } from "../constants.js";
 import { isReadOnlyTool } from "../tool-definitions.js";
 import { boundToolResult, toolOperationKey, toolResultFingerprint, awaitWithSignal, isToolFailure } from "../tool-results.js";
-import { reconcileBatchEffect } from "../batch-accounting.js";
+import { reconcileBatchEffect } from "../features/batch-accounting.js";
 import { toolResultMessage } from "../protocol.js";
 import { imageMessageForComputerResult } from "../vision.js";
 import { MAX_IMAGE_BYTES } from "../image-format.js";

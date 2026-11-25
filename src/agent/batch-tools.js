@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { isAbsolute, dirname, parse } from "node:path";
 import { resolveAbsPath, canonicalPath } from "../paths.js";
 import { collectCsvBatch } from "../document-extraction.js";
-import { createBatch, resumeBatch, interpretBatch, accountBatch } from "../batch-accounting.js";
+import { createBatch, resumeBatch, interpretBatch, accountBatch } from "../features/batch-accounting.js";
 
 // Whether any existing component of a path is a symbolic link or junction.
 // Comparing canonical and resolved strings instead would flag every Windows

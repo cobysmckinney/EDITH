@@ -127,7 +127,7 @@ for (const mode of ['native', 'bridge']) for (const scenario of ['deny', 'cancel
   assert.equal(existsSync(output) && scenario !== 'destination-drift', false);
   assert.equal(state.taskBatch.rows[0].effect?.state, 'not_executed');
   assert.equal(state.taskEvidence.actions[0].state, 'not_executed');
-  const { accountBatch } = await import('../src/batch-accounting.js');
+  const { accountBatch } = await import('../src/features/batch-accounting.js');
   assert.equal(accountBatch(state.taskBatch).applied, 0);
   assert.equal(accountBatch(state.taskBatch).verified, 0);
 });
@@ -222,7 +222,7 @@ for (const mode of ['native', 'bridge']) test(`${mode} links only exact CSV outp
   assert.deepEqual(state.taskBatch.rows.map(row => row.decision), ['propose', 'propose']);
   assert.deepEqual(state.taskBatch.rows.map(row => row.effect?.state === 'verified'), [true, false]);
   assert.equal(state.taskEvidence.actions.find(x => x.target === canonicalPath(b)).state, 'failed');
-  const { accountBatch } = await import('../src/batch-accounting.js');
+  const { accountBatch } = await import('../src/features/batch-accounting.js');
   assert.deepEqual(accountBatch(state.taskBatch), { collected: 2, interpreted: 2, proposed: 2,
     applied: 1, verified: 1, deferred: 0, untouched: 0 });
   assert.equal(readFileSync(a, 'utf8'), 'one');

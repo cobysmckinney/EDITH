@@ -9,7 +9,7 @@ import {
 } from "./constants.js";
 import { isInternalUserMessage } from "./context.js";
 import { validTaskEvidence } from './task-evidence.js';
-import { validateBatch } from './batch-accounting.js';
+import { validateBatch } from './features/batch-accounting.js';
 import { processAlive, PROCESS_STARTED_AT } from './process-owner.js';
 
 export const MAX_RECOVERY_FILES = 10;
