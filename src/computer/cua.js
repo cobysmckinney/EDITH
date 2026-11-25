@@ -233,6 +233,7 @@ function observeCapability(operation, args, result) {
 // host-owned and set after the model's arguments, so they cannot be overridden.
 const DRIVER_TOOLS = {
   browser_scroll: { name: "browser_pointer", fixed: { action: "scroll" } },
+  browser_upload: { name: "browser_set_input_files" },
 };
 const driverToolName = (operation) => DRIVER_TOOLS[operation]?.name ?? operation;
 
@@ -310,7 +311,7 @@ export const SCREEN_OPERATIONS = Object.freeze(new Set(["get_window_state", "get
   "find_window_control", "prepare_window_fill", "read_window_table", "click", "drag", "type_text", "set_value",
   "press_key", "hotkey", "scroll", "bring_to_front", "launch_app"]));
 const BROWSER_OPERATIONS = new Set(["browser_prepare", "get_browser_state", "browser_navigate", "browser_click", "browser_type",
-  "browser_scroll"]);
+  "browser_scroll", "browser_upload"]);
 const LOCKED_IMAGE_NOTE = "The user's screen is locked: this screenshot may be blank or stale. Rely on the page refs and text.";
 let lockedRefusals = 0;
 

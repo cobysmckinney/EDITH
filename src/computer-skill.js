@@ -76,8 +76,10 @@ any new snapshot. browser_type with replace:true replaces a field, and
 text:"" with replace:true clears it. browser_scroll scrolls at a ref (or at
 viewport x and y) by delta_y/delta_x CSS pixels (positive is down/right); its
 effect is usually unverifiable, so take a new snapshot to see what came into
-view. Use window operations for browser chrome,
-permission prompts, native dialogs and file pickers.
+view. browser_upload attaches existing local files (absolute paths) to the
+<input type=file> ref itself, without opening the file picker; read the
+field again to confirm the file names. Use window operations for browser
+chrome, permission prompts and native dialogs.
 
 ## Reading results
 

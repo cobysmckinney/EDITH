@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import { installCuaTestDriver, runCuaOperation, shutdownCua } from '../src/computer/cua.js';
 import { computerOperationEffect, validateComputerOperation } from '../src/computer/operations.js';
 import { getToolEffect } from '../src/tool-definitions.js';
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const reply = (data, extras = {}) => ({ structuredJson: JSON.stringify(data), images: [], isError: false, ...extras });
 const TAB = { target_id: 'bt-1', tab_id: 'tab-1' };
@@ -63,3 +66,36 @@ test('browser_scroll is a mutating action, so it goes through tool approval like
   assert.equal(getToolEffect('computer', undefined, { operation: 'browser_scroll' }), getToolEffect('computer', undefined, { operation: 'browser_click' }));
   assert.doesNotThrow(() => validateComputerOperation('browser_scroll', { ...TAB, ref: 'p1:0', delta_y: -20_000 }));
 });
+
+function withUploadFixture(fn) {
+  const dir = mkdtempSync(join(tmpdir(), 'edith-upload-test-'));
+  const file = join(dir, 'report.pdf');
+  writeFileSync(file, 'data');
+  return Promise.resolve(fn({ dir, file })).finally(() => rmSync(dir, { recursive: true, force: true }));
+}
+
+test('browser_upload assigns existing local files to the exact ref through browser_set_input_files', () => withUploadFixture(({ file }) => withDriver(async calls => {
+  const result = await runCuaOperation('browser_upload', { ...TAB, ref: 'p1:4', files: [file] });
+  assert.equal(result.ok, true);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].name, 'browser_set_input_files');
+  assert.deepEqual(calls[0].args.files, [file]);
+  assert.equal(calls[0].args.ref, 'p1:4');
+  assert.equal(calls[0].args.target_id, 'bt-1');
+}, async () => reply({ status: 'ok' }))));
+
+test('browser_upload refuses missing, relative, folder and repeated paths before dispatch without echoing them', () => withUploadFixture(({ dir, file }) => withDriver(async calls => {
+  const missing = join(dir, 'secret-name.txt');
+  for (const files of [[missing], ['report.pdf'], [dir], [file, file], [], Array(33).fill(file)]) {
+    const result = await runCuaOperation('browser_upload', { ...TAB, ref: 'p1:4', files });
+    assert.equal(result.not_executed, true, JSON.stringify(files));
+    assert.doesNotMatch(result.error, /secret-name|edith-upload-test/);
+  }
+  assert.equal(calls.length, 0);
+})));
+
+test('a stale-ref refusal from browser_upload stays an uncertain mutating outcome', () => withUploadFixture(({ file }) => withDriver(async () => {
+  const result = await runCuaOperation('browser_upload', { ...TAB, ref: 'p1:4', files: [file] });
+  assert.equal(result.outcome_unknown, true);
+  assert.equal(computerOperationEffect('browser_upload'), 'mutating');
+}, async () => ({ isError: true, errorCode: 'browser_ref_stale', structuredJson: '{}' }))));

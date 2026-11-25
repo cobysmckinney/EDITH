@@ -1,5 +1,8 @@
 // EDITH's reviewed Cua surface. Vendor schemas are intentionally not forwarded
 // to the provider: they contain variants our host validator cannot enforce.
+import { lstatSync } from "node:fs";
+import { isAbsolute } from "node:path";
+
 const OBSERVE = new Set(["status", "capability_profile", "find_window_control", "prepare_window_fill", "read_window_table", "list_apps", "list_windows", "get_screen_size", "get_window_state",
   "get_desktop_state", "get_browser_state", "clipboard_read", "zoom", "verify_state", "wait"]);
 
@@ -46,6 +49,8 @@ const CATALOG = {
     ["target_id", "tab_id", "ref", "text"]),
   browser_scroll: operation({ target_id: "string", tab_id: "string", ref: "string", x: "number", y: "number",
     delta_x: "number", delta_y: "number" }, ["target_id", "tab_id"]),
+  browser_upload: operation({ target_id: "string", tab_id: "string", ref: "string", files: "files" },
+    ["target_id", "tab_id", "ref", "files"]),
 };
 
 const isRecord = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -93,6 +98,8 @@ const KINDS = {
   delivery: oneOf("background", "foreground"),
   keys: (value) => Array.isArray(value) && value.length >= 1 && value.length <= 6 && value.every(isKeyName),
   predicates: (value) => Array.isArray(value) && value.length >= 1 && value.length <= 8 && value.every(isValidPredicate),
+  files: (value) => Array.isArray(value) && value.length >= 1 && value.length <= 32
+    && value.every((path) => typeof path === "string" && path.length > 0 && path.length <= 4_096),
 };
 
 export const CUA_OPERATIONS = Object.freeze(Object.keys(CATALOG));
@@ -131,6 +138,20 @@ function checkBrowserScroll(args) {
   }
 }
 
+// Cua assigns files to an exact <input type=file> ref through CDP and rejects
+// symlinks and non-regular files itself; EDITH checks the same before dispatch
+// so a bad path is never sent. Messages name the file by position only:
+// local paths stay out of results and diagnostics.
+function checkUploadFiles(files) {
+  if (new Set(files).size !== files.length) throw new Error("browser_upload: files must not repeat.");
+  files.forEach((path, index) => {
+    if (!isAbsolute(path)) throw new Error(`browser_upload: file ${index + 1} must be an absolute path.`);
+    let stats;
+    try { stats = lstatSync(path); } catch { throw new Error(`browser_upload: file ${index + 1} does not exist or cannot be read.`); }
+    if (!stats.isFile()) throw new Error(`browser_upload: file ${index + 1} must be a regular file, not a folder or link.`);
+  });
+}
+
 // Constraints that span several fields or bound a value's range.
 function checkOperationRules(operation, args) {
   if (operation === "read_window_table" && ((args.page_size !== undefined && (args.page_size < 1 || args.page_size > 20))
@@ -166,6 +187,7 @@ function checkOperationRules(operation, args) {
     throw new Error("browser_navigate needs an http, https, or about URL.");
   }
   if (operation === "browser_scroll") checkBrowserScroll(args);
+  if (operation === "browser_upload") checkUploadFiles(args.files);
   if (operation === "get_browser_state" && !args.window && !args.target_id) {
     throw new Error("get_browser_state needs a window handle or target_id.");
   }
