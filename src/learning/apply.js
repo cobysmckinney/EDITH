@@ -1,7 +1,7 @@
 // Turns a validated reflection proposal into a change: dedupes against
 // existing skills, runs the safety checks, then writes the skill (auto mode)
 // or queues it for review (suggest mode).
-import { saveMemory } from "../memory.js";
+import { saveMemory, readMemory } from "../memory.js";
 import { readBuiltInSkills } from "../built-in-skills.js";
 import { checkSkillSafety, checkMemorySafety } from "./safety.js";
 import { saveLearnedSkill, readSkillFile, archiveSkill } from "./skill-store.js";
@@ -69,6 +69,15 @@ function noticeText(result) {
   return result.action === "created" ? `EDITH learned a new skill: ${result.name}` : `EDITH updated the skill ${result.name} (version ${result.version})`;
 }
 
+// A learned memory may not reuse an existing name unless it says it replaces
+// that memory. replaces naming itself rewrites in place; another name retires
+// that memory (saveMemory checks it). Returns { memory } or { rejected }.
+function memoryToSave(proposed) {
+  const { replaces, ...memory } = proposed;
+  if (readMemory(memory.name) && replaces !== memory.name) return { rejected: "memory_exists" };
+  return { memory: replaces && replaces !== memory.name ? { ...memory, replaces } : memory };
+}
+
 function writeSkill({ mode, skill }, sessionId) {
   const saved = saveLearnedSkill({ skill, sessionId, mode });
   return { status: "applied", kind: "skill", ...saved };
@@ -82,13 +91,15 @@ export function applyProposal(proposal, { mode, sessionId = "", skills = [], rea
   if (proposal.action === "save_memory") {
     const safety = checkMemorySafety(proposal.memory);
     if (!safety.ok) return { status: "rejected", kind: "memory", reasons: safety.reasons };
+    const target = memoryToSave(proposal.memory);
+    if (target.rejected) return { status: "rejected", kind: "memory", reasons: [target.rejected] };
     if (mode === "suggest") {
       const queued = queueSuggestion({ kind: "memory", memory: proposal.memory, sessionId, reason });
       const result = { status: "queued", kind: "memory", name: proposal.memory.name, suggestionId: queued.id };
       return { ...result, text: `EDITH suggests remembering: ${proposal.memory.description}. Review it on the Skills page.` };
     }
     try {
-      saveMemory({ ...proposal.memory, provenance: "inferred" });
+      saveMemory({ ...target.memory, provenance: "inferred" });
     } catch (error) { return { status: "rejected", kind: "memory", reasons: ["memory_refused"], error: error.message }; }
     const result = { status: "applied", kind: "memory", action: "saved", name: proposal.memory.name };
     return { ...result, text: noticeText(result) };

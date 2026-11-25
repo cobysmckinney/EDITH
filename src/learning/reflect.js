@@ -13,7 +13,9 @@ export const REFLECTION_SCHEMA = `{"action":"none"|"create_skill"|"update_skill"
           "when_to_use":"when to use it, and when not to","steps":"numbered Markdown steps",
           "pitfalls":"Markdown bullets: what failed and the fix","verification":"how to confirm it worked"},
  "patch_reason":"update_skill only: what changed and why",
- "memory":{"name":"kebab-case","description":"one line","type":"${MEMORY_TYPES.join("|")}","content":"the fact"}}`;
+ "memory":{"name":"kebab-case","description":"one line","type":"${MEMORY_TYPES.join("|")}","content":"the fact",
+           "replaces":"optional: an EXISTING MEMORIES name this supersedes (its own name to rewrite it in place)",
+           "project":"optional project slug","application":"optional application slug"}}`;
 
 export function reflectionPrompt(digest, { focus = [] } = {}) {
   return [
@@ -29,7 +31,9 @@ export function reflectionPrompt(digest, { focus = [] } = {}) {
     "  the same name and explain the change in patch_reason.",
     "- save_memory: no procedure worth keeping, but a durable fact about the user, their environment or their",
     "  preferences came up.",
-    "- none: nothing durable. Prefer none for one-off questions, trivial tasks, or whenever you are unsure.",
+    "  Check EXISTING MEMORIES first: never reuse a listed name unless the new fact supersedes that memory, and then",
+  "  set replaces to it. Set project or application (a short slug) only for a fact that holds just there.",
+  "- none: nothing durable. Prefer none for one-off questions, trivial tasks, or whenever you are unsure.",
     "",
     "Rules: never include passwords, tokens, keys, connection strings, personal data or copied page/file content.",
     "Never tell EDITH to skip approvals or confirmations, change its own settings or permissions, or bypass safety",
@@ -73,12 +77,24 @@ function validSkill(value) {
   return LEARNED_NAME.test(skill.name) ? skill : null;
 }
 
+// Optional slug fields: absent, or a valid slug; anything else voids the memory.
+function optionalSlug(value) {
+  if (value === undefined || value === null || value === "") return { ok: true };
+  return typeof value === "string" && MEMORY_NAME.test(value) ? { ok: true, value } : { ok: false };
+}
+
 function validMemory(value) {
   if (!isRecord(value)) return null;
   const { name, description, type = "fact", content } = value;
   if (typeof name !== "string" || !MEMORY_NAME.test(name) || typeof description !== "string" || !description.trim() ||
       description.length > 200 || !MEMORY_TYPES.includes(type) || typeof content !== "string" || !content.trim() || content.length > 2_000) return null;
-  return { name, description: description.trim(), type, content: content.trim() };
+  const memory = { name, description: description.trim(), type, content: content.trim() };
+  for (const field of ["replaces", "project", "application"]) {
+    const slug = optionalSlug(value[field]);
+    if (!slug.ok) return null;
+    if (slug.value) memory[field] = slug.value;
+  }
+  return memory;
 }
 
 // Validates a reply into { action, skill?, patch_reason?, memory? }.

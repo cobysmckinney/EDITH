@@ -69,7 +69,9 @@ export function summarizeArgs(name, args = {}) {
 const MAX_STEPS = 60;
 
 // The TASK RECORD the reflection reads. Everything is redacted and bounded.
-export function buildDigest(info, { skills = [], usedSkillContents = [] } = {}) {
+const scopeLabel = (memory) => [memory.project && `project=${memory.project}`, memory.application && `application=${memory.application}`].filter(Boolean).join(", ");
+
+export function buildDigest(info, { skills = [], usedSkillContents = [], memories = [] } = {}) {
   const calls = workCalls(info.toolLog);
   const lines = [`USER GOAL: ${flat(info.userText, 1_500)}`, `OUTCOME: ${info.outcome}`];
   if (info.corrections?.length) lines.push(`USER CORRECTIONS: ${info.corrections.map((text) => flat(text, 400)).join(" | ")}`);
@@ -88,6 +90,11 @@ export function buildDigest(info, { skills = [], usedSkillContents = [] } = {}) 
   lines.push("EXISTING SKILLS:");
   for (const skill of skills.slice(0, 80)) {
     lines.push(`- ${skill.name}${skill.builtIn ? " [built in]" : ""}: ${flat(skill.description || "", 160)}`);
+  }
+  lines.push("EXISTING MEMORIES:");
+  for (const memory of memories.slice(0, 120)) {
+    const scope = scopeLabel(memory);
+    lines.push(`- ${memory.name} (${memory.type})${scope ? ` [${scope}]` : ""}: ${flat(memory.description || "", 160)}`);
   }
   return lines.join("\n");
 }

@@ -10,6 +10,7 @@ import { reflectionPrompt, parseReflection } from "./reflect.js";
 import { applyProposal } from "./apply.js";
 import { recordSkillUse } from "./skill-store.js";
 import { runCurator } from "./curator.js";
+import { listMemories } from "../memory.js";
 
 export const REFLECTION_MAX_TOKENS = 2_000;
 const WEEK_MS = 7 * 86_400_000;
@@ -44,6 +45,11 @@ function recordUsage(info) {
   }
 }
 
+function activeMemories() {
+  try { return listMemories().filter((memory) => memory.status === "active"); }
+  catch (error) { recordDiagnostic("learning_memories_failed", { error }); return []; }
+}
+
 function focusLines(info, reason) {
   const lines = [];
   if (reason === "explicit") lines.push("The user asked EDITH to remember how to do this: prefer create_skill or update_skill.");
@@ -65,7 +71,7 @@ export function createLearner({ readConfig = readLearningConfig } = {}) {
     const started = Date.now();
     try {
       const usedSkillContents = (event.skills ?? []).filter((skill) => info.usedSkills?.includes(skill.name));
-      const digest = buildDigest(info, { skills: event.skills ?? [], usedSkillContents });
+      const digest = buildDigest(info, { skills: event.skills ?? [], usedSkillContents, memories: activeMemories() });
       const reply = await event.callModel(reflectionPrompt(digest, { focus: focusLines(info, reason) }), controller.signal, { maxTokens: REFLECTION_MAX_TOKENS });
       controller.signal.throwIfAborted();
       const proposal = parseReflection(reply?.text);

@@ -29,6 +29,7 @@ const { learningIdle } = await import("../src/learning/learner.js");
 const { lineDiff } = await import("../src/learning/skill-file.js");
 const { readUserSkills, readBuiltInSkills } = await import("../src/extensions.js");
 const { saveSession } = await import("../src/sessions.js");
+const { saveMemory, readMemory, listMemories } = await import("../src/memory.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
 const { createChat, applyChatEvent, markLearnedUndone, createStore } = await import("../src/desktop/renderer/chat-store.js");
@@ -214,6 +215,34 @@ test("a reflection that never read a skill cannot rewrite it: the update is queu
   // Approving the queued suggestion applies it after review.
   assert.equal(approveSuggestion(queued.suggestionId, readUserSkills()).version, 3);
   assert.match(readSkillFile("restart-print-spooler").body, /Blind rewrite/);
+});
+
+test("learned memories see the memory index and never overwrite a memory they do not replace", () => {
+  saveMemory({ name: "prefers-pwsh7", description: "Uses PowerShell 7", type: "preference", content: "Prefers pwsh 7 syntax.", provenance: "user-explicit" });
+  saveMemory({ name: "outlook-rules", description: "Mail rules", type: "fact", content: "Rules live in Outlook.", application: "outlook" });
+  const digest = buildDigest({ userText: "x", outcome: "Finished", toolLog: [call("run_shell")], corrections: [], usedSkills: [] }, { memories: listMemories() });
+  assert.match(digest, /EXISTING MEMORIES:\n- outlook-rules \(fact\) \[application=outlook\]: Mail rules\n- prefers-pwsh7 \(preference\): Uses PowerShell 7/);
+  assert.match(reflectionPrompt(digest), /never reuse a listed name unless/);
+
+  const collide = parseReflection(JSON.stringify({ action: "save_memory", memory: { name: "prefers-pwsh7", description: "Uses pwsh", type: "preference", content: "Something else." } }));
+  assert.deepEqual(applyProposal(collide, { mode: "auto" }).reasons, ["memory_exists"]);
+  assert.deepEqual(applyProposal(collide, { mode: "suggest" }).reasons, ["memory_exists"]);
+  assert.equal(readMemory("prefers-pwsh7").content, "Prefers pwsh 7 syntax.");
+
+  // replaces naming the memory itself rewrites it in place (subject to saveMemory's own rules).
+  const inPlace = parseReflection(JSON.stringify({ action: "save_memory", memory: { name: "outlook-rules", replaces: "outlook-rules", description: "Mail rules", type: "fact", content: "Rules live in the web app.", application: "outlook" } }));
+  assert.equal(inPlace.memory.application, "outlook");
+  assert.equal(applyProposal(inPlace, { mode: "auto" }).status, "applied");
+  assert.equal(readMemory("outlook-rules").content, "Rules live in the web app.");
+  assert.equal(readMemory("outlook-rules").replaces, undefined);
+
+  // replaces naming another memory retires it under a new name.
+  const successor = parseReflection(JSON.stringify({ action: "save_memory", memory: { name: "outlook-rules-v2", replaces: "outlook-rules", description: "Mail rules", type: "fact", content: "Rules are server side.", application: "outlook" } }));
+  assert.equal(applyProposal(successor, { mode: "auto" }).status, "applied");
+  assert.equal(readMemory("outlook-rules").status, "replaced");
+
+  // Malformed optional slugs void the memory.
+  assert.deepEqual(parseReflection(JSON.stringify({ action: "save_memory", memory: { name: "x", description: "d", type: "fact", content: "c", project: "/home/me" } })), { action: "none" });
 });
 
 // --- Safety --------------------------------------------------------------------------------
