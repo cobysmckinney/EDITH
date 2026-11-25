@@ -1,6 +1,6 @@
 // Builds a signed release of the last commit for the update server, in
 // release/ftp/edith/:
-//   objects/<sha256>                 every tracked file, named by its content
+//   objects/<sha256>                 every tracked file but the tests, named by its content
 //   modules/<fingerprint>-<os-arch>.zip  node_modules for the lockfile, built
 //                                    here with npm ci (installs then need no npm)
 //   channels/<channel>.json(.sig)    the signed channel manifest (format 2)
@@ -47,21 +47,14 @@ function readPrivateKey() {
   catch { throw new Error(`No release key at ${keyPath}. Create one with: node scripts/release-key.js`); }
 }
 
-// [{ path, content }] for every tracked file at HEAD, with the same
-// line-ending filters git archive (the format-1 zip) applies.
-export function trackedFiles() {
-  // "<mode> <type> <object>\t<path>"; regular files only (no links or submodules).
-  const paths = git("ls-tree", "-r", "-z", "HEAD").split("\0").filter(Boolean)
-    .map((line) => ({ mode: line.slice(0, 6), path: line.slice(line.indexOf("\t") + 1) })).filter((entry) => entry.mode.startsWith("100")).map((entry) => entry.path);
-  // git archive applies the filters (.cmd files keep their CRLF endings);
-  // cat-file --batch would not for <rev>:<path> input.
+// [{ path, content }] for every file of the release: the regular files git
+// archive exports from HEAD, as the format-1 zip holds them. That is every
+// tracked file except those .gitattributes marks export-ignore (test/), with
+// its line-ending filters applied (.cmd files keep their CRLF endings).
+export function releaseFiles() {
   const result = spawnSync("git", ["archive", "--format=tar", "HEAD"], { cwd: root, maxBuffer: 2_000_000_000 });
   if (result.status !== 0) throw new Error(`git archive failed: ${result.stderr}`);
-  const contents = readTar(result.stdout);
-  return paths.map((path) => {
-    if (!contents.has(path)) throw new Error(`git archive did not contain ${path}.`);
-    return { path, content: contents.get(path) };
-  });
+  return [...readTar(result.stdout)].map(([path, content]) => ({ path, content }));
 }
 
 // Regular files of a tar stream (ustar with pax headers, as git archive
@@ -193,7 +186,7 @@ async function buildRelease(channel) {
   const privateKey = readPrivateKey();
   const stamp = releaseStamp();
   rmSync(outputDirectory, { recursive: true, force: true });
-  const files = trackedFiles();
+  const files = releaseFiles();
   for (const file of files) {
     const path = join(outputDirectory, "objects", sha256(file.content));
     if (!existsSync(path)) { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, file.content); }
