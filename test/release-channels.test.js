@@ -4,7 +4,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { ensureElectronArchive } from '../scripts/bundle.js';
-import { readTar, releaseNotes } from '../scripts/release-ftp.js';
+import { readTar, releaseNotes, uploadArgs } from '../scripts/release-ftp.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -102,4 +102,11 @@ test('the channel release reads every file from git archive, long paths and CRLF
   assert.equal(files.get('run.cmd').toString(), '@echo off\r\necho hi\r\n');
   assert.deepEqual([...files.keys()].sort(), ['.gitattributes', long, 'run.cmd'].sort());
   assert.equal(typeof releaseNotes, 'function');
+});
+
+test('release uploads require TLS and never put the password on the command line', () => {
+  const args = uploadArgs('release/ftp/edith/channels/stable.json', 'ftp://agent.ascii.computer:2121/content/channels/stable.json');
+  assert.ok(args.includes('--ssl-reqd'));
+  assert.deepEqual(args.slice(args.indexOf('-K'), args.indexOf('-K') + 2), ['-K', '-'], 'the account comes from stdin');
+  assert.ok(!args.some(arg => /^(-u|--user)$/.test(arg)));
 });
