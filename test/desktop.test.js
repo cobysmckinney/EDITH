@@ -5,12 +5,13 @@ import { diagnosticEvents } from '../src/diagnostics.js';
 import { createTelemetry } from '../src/telemetry.js';
 import { createResponseView } from '../src/ui-helpers.js';
 import tool from '../src/computer.js';
-import { assembleBundledElectronArchive, resolveElectronExecutable, machineRuntimeDirectory, describeLaunchFailure, checkDesktopRuntime } from '../src/desktop/launch.js';
+import { createProgressReporter, defaultManifestPath, downloadElectronArchive, readRuntimeManifest, resolveElectronExecutable,
+  machineRuntimeDirectory, describeLaunchFailure, checkDesktopRuntime, unpackElectronArchive } from '../src/desktop/launch.js';
 import { desktopSettingsSnapshot, desktopSettingsChanges } from '../src/desktop/settings.js';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 function harness() {
   const events = [];
@@ -41,62 +42,151 @@ test('desktop settings expose key presence only and reject invalid writes', () =
   assert.throws(() => desktopSettingsChanges({ searchUrl: 'file:///x' }), /http/);
 });
 
-test('desktop launcher uses a local Electron executable without importing the download entrypoint', () => {
+test('desktop launcher uses a local Electron executable without importing the download entrypoint', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'edith-electron-path-'));
   try {
     const executable = join(directory, 'dist', 'electron.exe');
     mkdirSync(join(directory, 'dist'));
     writeFileSync(executable, 'fixture');
-    assert.equal(resolveElectronExecutable({ packageDirectory: directory, platform: 'win32', bundleDirectory: null, env: {} }), executable);
-    assert.equal(resolveElectronExecutable({ packageDirectory: directory, platform: 'win32',
+    assert.equal(await resolveElectronExecutable({ packageDirectory: directory, platform: 'win32', manifestPath: null, env: {} }), executable);
+    assert.equal(await resolveElectronExecutable({ packageDirectory: directory, platform: 'win32',
       env: { EDITH_ELECTRON_PATH: executable } }), executable);
     rmSync(executable);
-    assert.throws(() => resolveElectronExecutable({ packageDirectory: directory, platform: 'win32', bundleDirectory: null, env: {} }),
+    await assert.rejects(resolveElectronExecutable({ packageDirectory: directory, platform: 'win32', manifestPath: null, env: {} }),
       /EDITH did not attempt a download/);
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 
-test('bundled Electron parts must reconstruct to the recorded SHA-256', () => {
-  const directory = mkdtempSync(join(tmpdir(), 'edith-electron-bundle-'));
-  try {
-    const expected = Buffer.from('approved archive bytes');
-    writeFileSync(join(directory, 'part-00'), expected.subarray(0, 8));
-    writeFileSync(join(directory, 'part-01'), expected.subarray(8));
-    const manifest = { parts: ['part-00', 'part-01'], size: expected.length,
-      sha256: createHash('sha256').update(expected).digest('hex') };
-    const archive = join(directory, 'archive.zip');
-    assembleBundledElectronArchive(manifest, directory, archive);
-    writeFileSync(join(directory, 'part-01'), 'changed');
-    assert.throws(() => assembleBundledElectronArchive(manifest, directory, join(directory, 'bad.zip')),
-      /SHA-256 check/);
-  } finally { rmSync(directory, { recursive: true, force: true }); }
+test('the committed Electron manifest names an HTTPS download with its size and SHA-256', () => {
+  const manifest = readRuntimeManifest(defaultManifestPath);
+  assert.equal(manifest.version, '44.4.5');
+  assert.equal(manifest.url, `https://ftp.ascii.computer/pub/edith/electron/${manifest.archive}`);
+  assert.equal(manifest.size, 158184819);
+  assert.match(manifest.sha256, /^[a-f0-9]{64}$/);
+  assert.equal('parts' in manifest, false);
 });
 
-test('the launcher prefers a runtime an administrator unpacked under Program Files', () => {
-  const root = mkdtempSync(join(tmpdir(), 'edith-electron-machine-'));
-  try {
-    const sha256 = 'a'.repeat(64);
-    const bundle = join(root, 'bundle');
-    mkdirSync(bundle);
-    writeFileSync(join(bundle, 'manifest.json'), JSON.stringify({ platform: 'win32', arch: 'x64', version: '44.4.5',
-      archive: 'electron-v44.4.5-win32-x64.zip', sha256, size: 1, parts: ['part-00'] }));
-    const prepare = directory => {
-      const folder = join(directory, `win32-x64-v44.4.5-${sha256.slice(0, 12)}`);
-      mkdirSync(folder, { recursive: true });
-      writeFileSync(join(folder, 'electron.exe'), 'fixture');
-      writeFileSync(join(folder, 'version'), 'v44.4.5');
-      return join(folder, 'electron.exe');
-    };
-    const env = { ProgramFiles: join(root, 'Program Files'), LOCALAPPDATA: join(root, 'local') };
-    const options = { env, platform: 'win32', arch: 'x64', bundleDirectory: bundle };
-    const perUser = prepare(join(env.LOCALAPPDATA, 'edith-electron'));
-    assert.equal(resolveElectronExecutable(options), perUser, 'without a machine copy, the per-user runtime is used');
-    const machine = prepare(join(env.ProgramFiles, 'EDITH', 'electron'));
-    assert.equal(resolveElectronExecutable(options), machine);
-    assert.equal(machineRuntimeDirectory(env), join(env.ProgramFiles, 'EDITH', 'electron'));
-    assert.equal(resolveElectronExecutable({ ...options, cacheDirectory: join(env.LOCALAPPDATA, 'edith-electron') }), perUser,
-      'an explicit runtime folder is the only one used');
-  } finally { rmSync(root, { recursive: true, force: true }); }
+// A fake runtime "archive": unpacking copies its bytes into electron.exe.
+function runtimeFixture(t) {
+  const root = mkdtempSync(join(tmpdir(), 'edith-electron-runtime-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const archiveBytes = Buffer.from('electron fixture');
+  const manifest = { platform: 'win32', arch: 'x64', version: '44.4.5', archive: 'electron-v44.4.5-win32-x64.zip',
+    url: 'https://releases.example.invalid/pub/edith/electron/electron-v44.4.5-win32-x64.zip',
+    size: archiveBytes.length, sha256: createHash('sha256').update(archiveBytes).digest('hex') };
+  const manifestPath = join(root, 'electron-runtime.json');
+  writeFileSync(manifestPath, JSON.stringify(manifest));
+  const calls = { download: 0, unpack: 0 };
+  const download = async (m, path) => { calls.download++; writeFileSync(path, archiveBytes); };
+  const unpack = (archive, destination) => {
+    calls.unpack++;
+    mkdirSync(destination, { recursive: true });
+    writeFileSync(join(destination, 'electron.exe'), readFileSync(archive));
+    writeFileSync(join(destination, 'version'), 'v44.4.5');
+  };
+  const env = { ProgramFiles: join(root, 'Program Files'), LOCALAPPDATA: join(root, 'local') };
+  const options = { env, platform: 'win32', arch: 'x64', manifestPath, archiveDirectory: join(root, 'vendor'), download, unpack };
+  return { root, manifest, archiveBytes, calls, env, options };
+}
+
+test('the runtime is downloaded once, unpacked, and its electron.exe hash recorded and checked', async t => {
+  const { manifest, calls, options } = runtimeFixture(t);
+  const first = await resolveElectronExecutable(options);
+  assert.deepEqual(calls, { download: 1, unpack: 1 });
+  const recorded = readFileSync(join(dirname(first), 'electron.exe.sha256'), 'utf8').trim();
+  assert.equal(recorded, manifest.sha256, 'the fixture exe holds the archive bytes, so the hashes agree');
+  assert.equal(await resolveElectronExecutable(options), first);
+  assert.deepEqual(calls, { download: 1, unpack: 1 }, 'a verified runtime is reused');
+  // The version file still matches, but electron.exe changed: unpack again.
+  writeFileSync(first, 'tampered');
+  assert.equal(await resolveElectronExecutable(options), first);
+  assert.deepEqual(calls, { download: 2, unpack: 2 });
+  assert.equal(readFileSync(first, 'utf8'), 'electron fixture');
+  // A folder without a recorded hash is not trusted on its version alone.
+  rmSync(join(dirname(first), 'electron.exe.sha256'));
+  await resolveElectronExecutable(options);
+  assert.deepEqual(calls, { download: 3, unpack: 3 });
+});
+
+test('a verified local archive in vendor/electron is used instead of downloading', async t => {
+  const { root, archiveBytes, calls, env, options } = runtimeFixture(t);
+  mkdirSync(join(root, 'vendor'));
+  writeFileSync(join(root, 'vendor', 'electron-v44.4.5-win32-x64.zip'), archiveBytes);
+  await resolveElectronExecutable(options);
+  assert.deepEqual(calls, { download: 0, unpack: 1 });
+  writeFileSync(join(root, 'vendor', 'electron-v44.4.5-win32-x64.zip'), 'not the archive');
+  rmSync(join(env.LOCALAPPDATA, 'edith-electron'), { recursive: true });
+  await assert.rejects(resolveElectronExecutable(options), /does not match the size and SHA-256/);
+  assert.equal(calls.download, 0);
+});
+
+test('a download that fails its size or SHA-256 check is deleted and nothing is unpacked', async t => {
+  const { manifest, calls, env, options } = runtimeFixture(t);
+  const wrong = Buffer.from('a different archive');
+  const downloads = { retrieve: async (url, onChunk) => { assert.equal(url, manifest.url); onChunk(wrong); return wrong.length; } };
+  const download = (m, path, opts) => downloadElectronArchive(m, path, { ...opts, downloads });
+  await assert.rejects(resolveElectronExecutable({ ...options, download }), /did not match the size and SHA-256/);
+  assert.equal(calls.unpack, 0);
+  assert.deepEqual(readdirSync(join(env.LOCALAPPDATA, 'edith-electron')), [], 'the partial download and staging folder are removed');
+});
+
+test('the Electron download goes through the updater transport and reports progress', async t => {
+  const { root, manifest, archiveBytes } = runtimeFixture(t);
+  const seen = [];
+  const downloads = { retrieve: async (url, onChunk, opts) => {
+    assert.equal(opts.maxBytes, manifest.size);
+    onChunk(archiveBytes.subarray(0, 4)); onChunk(archiveBytes.subarray(4)); return archiveBytes.length;
+  } };
+  const path = join(root, 'download.zip');
+  await downloadElectronArchive(manifest, path, { downloads, onProgress: p => seen.push(p.received) });
+  assert.deepEqual(readFileSync(path), archiveBytes);
+  assert.deepEqual(seen, [4, archiveBytes.length]);
+  // curl.exe writes the file itself; it is hashed afterwards.
+  const viaCurl = join(root, 'curl.zip');
+  await downloadElectronArchive(manifest, viaCurl, { downloads: { downloadFile: async (url, partial) => writeFileSync(partial, archiveBytes) } });
+  assert.deepEqual(readFileSync(viaCurl), archiveBytes);
+  await assert.rejects(downloadElectronArchive(manifest, join(root, 'bad.zip'),
+    { downloads: { downloadFile: async (url, partial) => writeFileSync(partial, 'short') } }), /did not match/);
+  assert.equal(existsSync(join(root, 'bad.zip.part')), false);
+  assert.equal(existsSync(join(root, 'bad.zip')), false);
+});
+
+test('the progress reporter writes a few lines when output is not a terminal', () => {
+  const lines = [];
+  const reporter = createProgressReporter({ isTTY: false, write: text => lines.push(text) });
+  for (let received = 0; received <= 100; received += 5) reporter.progress({ received: received * 1_000_000, total: 100_000_000 });
+  assert.deepEqual(lines.map(line => line.match(/(\d+)%/)[1]), ['0', '25', '50', '75', '100']);
+});
+
+test('the runtime is unpacked with tar.exe, falling back to Expand-Archive', t => {
+  const root = mkdtempSync(join(tmpdir(), 'edith-electron-unpack-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const env = { SystemRoot: 'C:\\Windows' };
+  const tar = join('C:\\Windows', 'System32', 'tar.exe');
+  const commands = [];
+  const run = results => (command, args) => { commands.push(command); if (command === tar) assert.deepEqual(args.slice(0, 2), ['-xf', 'a.zip']); return results.shift(); };
+  assert.equal(unpackElectronArchive('a.zip', join(root, 'one'), { env, exists: () => true, run: run([{ status: 0 }]) }), 'tar');
+  assert.deepEqual(commands.splice(0), [tar]);
+  assert.equal(unpackElectronArchive('a.zip', join(root, 'two'), { env, exists: () => true, run: run([{ status: 1, stderr: 'bad' }, { status: 0 }]) }), 'Expand-Archive');
+  assert.deepEqual(commands.splice(0), [tar, 'powershell.exe']);
+  assert.equal(unpackElectronArchive('a.zip', join(root, 'three'), { env, exists: () => false, run: run([{ status: 0 }]) }), 'Expand-Archive');
+  assert.deepEqual(commands.splice(0), ['powershell.exe']);
+  assert.throws(() => unpackElectronArchive('a.zip', join(root, 'four'), { env, exists: () => true,
+    run: run([{ status: 1, stderr: 'tar says no' }, { status: 1, stderr: 'ps says no' }]) }), /tar\.exe: tar says no; Expand-Archive: ps says no/);
+});
+
+test('the launcher prefers a runtime an administrator unpacked under Program Files', async t => {
+  const { env, options } = runtimeFixture(t);
+  const perUser = await resolveElectronExecutable({ ...options, cacheDirectory: join(env.LOCALAPPDATA, 'edith-electron') });
+  assert.equal(await resolveElectronExecutable(options), perUser, 'without a machine copy, the per-user runtime is used');
+  const machine = await resolveElectronExecutable({ ...options, cacheDirectory: join(env.ProgramFiles, 'EDITH', 'electron') });
+  assert.equal(await resolveElectronExecutable(options), machine);
+  assert.equal(machineRuntimeDirectory(env), join(env.ProgramFiles, 'EDITH', 'electron'));
+  assert.equal(await resolveElectronExecutable({ ...options, cacheDirectory: join(env.LOCALAPPDATA, 'edith-electron') }), perUser,
+    'an explicit runtime folder is the only one used');
+  // A machine copy whose electron.exe no longer matches its recorded hash is skipped.
+  writeFileSync(machine, 'tampered');
+  assert.equal(await resolveElectronExecutable(options), perUser);
 });
 
 test('a refused desktop runtime is explained with the reason Windows gave and what to do', () => {
@@ -125,19 +215,19 @@ test('a refused desktop runtime is explained with the reason Windows gave and wh
   assert.match(passed.message, /Try again/);
 });
 
-test('the install-time check reports a runtime that will not start', () => {
+test('the install-time check reports a runtime that will not start', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'edith-electron-check-'));
   try {
     const executable = join(directory, 'dist', 'electron.exe');
     mkdirSync(join(directory, 'dist'));
     writeFileSync(executable, 'fixture');
-    const options = { packageDirectory: directory, platform: 'win32', bundleDirectory: null, env: {} };
-    const started = checkDesktopRuntime(options, { run: () => ({ status: 0, stdout: 'v44.4.5\n' }) });
+    const options = { packageDirectory: directory, platform: 'win32', manifestPath: null, env: {} };
+    const started = await checkDesktopRuntime(options, { run: () => ({ status: 0, stdout: 'v44.4.5\n' }) });
     assert.deepEqual(started, { executable, version: 'v44.4.5' });
     const refused = Object.assign(new Error('spawnSync UNKNOWN'), { code: 'UNKNOWN' });
-    assert.throws(() => checkDesktopRuntime(options, { run: () => ({ error: refused }), describe: (path, error) => new Error(`described ${error.code} ${path}`) }),
+    await assert.rejects(checkDesktopRuntime(options, { run: () => ({ error: refused }), describe: (path, error) => new Error(`described ${error.code} ${path}`) }),
       /described UNKNOWN .*electron\.exe/);
-    assert.throws(() => checkDesktopRuntime(options, { run: () => ({ status: 3 }) }), /exited with code 3/);
+    await assert.rejects(checkDesktopRuntime(options, { run: () => ({ status: 3 }) }), /exited with code 3/);
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 

@@ -45,7 +45,7 @@ export async function checkForUpdate({ root = PACKAGE_ROOT, baseUrl = updateBase
   return { current, latest, available: isNewer(latest, current), blocker: installBlocker(current, env) };
 }
 
-function hashFile(path) {
+export function hashFile(path) {
   return new Promise((resolve, reject) => {
     const hash = createHash("sha256");
     let size = 0;
@@ -73,8 +73,9 @@ async function streamToFile(url, partial, manifest, { retrieve, onProgress, sign
 // Downloads the release zip, checking its size and SHA-256 against the
 // signed manifest before it is kept. downloadFile(url, path, options), when
 // given (curl.exe on Windows), writes the file itself; it is hashed after.
+// mismatch: the error message when the file fails that check.
 export async function downloadRelease(manifest, path, { baseUrl = updateBaseUrl(), retrieve = transportRetrieve, downloadFile = null,
-  onProgress = () => {}, signal } = {}) {
+  onProgress = () => {}, signal, mismatch = "The downloaded release did not match its signed checksum, so it was discarded. Try again." } = {}) {
   const partial = `${path}.part`;
   const url = `${baseUrl}${manifest.file}`;
   let result;
@@ -92,7 +93,7 @@ export async function downloadRelease(manifest, path, { baseUrl = updateBaseUrl(
   }
   if (result.size !== manifest.size || result.sha256 !== manifest.sha256) {
     rmSync(partial, { force: true });
-    throw new Error("The downloaded release did not match its signed checksum, so it was discarded. Try again.");
+    throw new Error(mismatch);
   }
   renameSync(partial, path);
 }
