@@ -1,10 +1,11 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { recordDiagnostic } from '../diagnostics.js';
-import { downloadRelease, hashFile } from '../update/updater.js';
+import { downloadRelease } from '../update/updater.js';
 import { updateDownloads } from './updates.js';
 
 const require = createRequire(import.meta.url);
@@ -28,6 +29,23 @@ function resolveDefaultCacheDirectory(env = process.env, platform = process.plat
 function isFile(path) {
   try { return statSync(path).isFile(); }
   catch { return false; }
+}
+
+// { size, sha256 } of a file, read in 8 MiB blocks. electron.exe is checked
+// on every launch; a 64 KiB read stream took tens of seconds for it on a
+// busy machine, this well under one.
+export function hashFileSync(path) {
+  const hash = createHash('sha256');
+  const buffer = Buffer.allocUnsafe(8 << 20);
+  const descriptor = openSync(path, 'r');
+  let size = 0;
+  try {
+    for (let read; (read = readSync(descriptor, buffer, 0, buffer.length, null)) > 0;) {
+      hash.update(buffer.subarray(0, read));
+      size += read;
+    }
+  } finally { closeSync(descriptor); }
+  return { size, sha256: hash.digest('hex') };
 }
 
 function executableRelativePath(platform) {
@@ -93,7 +111,7 @@ export async function downloadElectronArchive(manifest, path, { downloads = upda
 async function obtainElectronArchive(manifest, downloadPath, { archiveDirectory, download, report }) {
   const local = archiveDirectory && join(archiveDirectory, manifest.archive);
   if (local && isFile(local)) {
-    const { size, sha256 } = await hashFile(local);
+    const { size, sha256 } = hashFileSync(local);
     if (size !== manifest.size || sha256 !== manifest.sha256) {
       throw new Error(`${local} does not match the size and SHA-256 in src/desktop/electron-runtime.json. Delete it to download the runtime instead.`);
     }
@@ -175,7 +193,7 @@ function runtimeFolder(directory, manifest) {
 // The unpacked runtime for this manifest in a directory, if it is complete
 // and electron.exe still has the SHA-256 recorded when it was unpacked. The
 // version file alone is not trusted.
-async function preparedExecutable(directory, manifest) {
+function preparedExecutable(directory, manifest) {
   const destination = runtimeFolder(directory, manifest);
   const executable = join(destination, 'electron.exe');
   if (!isFile(executable) || !extractedVersionMatches(destination, manifest.version)) return null;
@@ -183,7 +201,25 @@ async function preparedExecutable(directory, manifest) {
   try { recorded = readFileSync(join(destination, EXECUTABLE_HASH_FILE), 'utf8').trim(); }
   catch { return null; }
   if (!/^[a-f0-9]{64}$/.test(recorded)) return null;
-  return (await hashFile(executable)).sha256 === recorded ? executable : null;
+  return hashFileSync(executable).sha256 === recorded ? executable : null;
+}
+
+const STALE_STAGING_MS = 6 * 60 * 60 * 1000;
+
+// A launch that was killed mid-download leaves its .extract-* folder (up to
+// 158 MB). Ones older than any download could take are removed; a newer one
+// may belong to a launch still running.
+export function removeStaleStaging(cacheDirectory, now = Date.now()) {
+  let entries;
+  try { entries = readdirSync(cacheDirectory, { withFileTypes: true }); }
+  catch { return; }
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !entry.name.startsWith('.extract-')) continue;
+    const path = join(cacheDirectory, entry.name);
+    try {
+      if (now - statSync(path).mtimeMs > STALE_STAGING_MS) rmSync(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    } catch { /* in use or already gone */ }
+  }
 }
 
 // searchDirectories: already-unpacked runtimes to prefer (Program Files);
@@ -196,13 +232,14 @@ async function prepareRuntime({ manifestPath, cacheDirectory, searchDirectories 
     throw new Error(`Electron runtime version ${manifest.version} does not match EDITH's tested Electron version ${TESTED_ELECTRON_VERSION}.`);
   }
   for (const directory of [...searchDirectories, cacheDirectory]) {
-    const ready = directory && await preparedExecutable(directory, manifest);
+    const ready = directory && preparedExecutable(directory, manifest);
     if (ready) return ready;
   }
   mkdirSync(cacheDirectory, { recursive: true });
   const destination = runtimeFolder(cacheDirectory, manifest);
   const executable = join(destination, 'electron.exe');
 
+  removeStaleStaging(cacheDirectory);
   const staging = mkdtempSync(join(cacheDirectory, '.extract-'));
   try {
     const archive = await obtainElectronArchive(manifest, join(staging, manifest.archive), { archiveDirectory, download, report });
@@ -212,7 +249,7 @@ async function prepareRuntime({ manifestPath, cacheDirectory, searchDirectories 
     if (!isFile(join(extracted, 'electron.exe')) || !extractedVersionMatches(extracted, manifest.version)) {
       throw new Error('The desktop runtime archive did not contain the expected executable and version.');
     }
-    const { sha256 } = await hashFile(join(extracted, 'electron.exe'));
+    const { sha256 } = hashFileSync(join(extracted, 'electron.exe'));
     writeFileSync(join(extracted, EXECUTABLE_HASH_FILE), `${sha256}\n`);
     if (existsSync(destination)) rmSync(destination, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     renameDirectoryWithRetry(extracted, destination);

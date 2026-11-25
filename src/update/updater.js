@@ -45,11 +45,12 @@ export async function checkForUpdate({ root = PACKAGE_ROOT, baseUrl = updateBase
   return { current, latest, available: isNewer(latest, current), blocker: installBlocker(current, env) };
 }
 
-export function hashFile(path) {
+function hashFile(path) {
   return new Promise((resolve, reject) => {
     const hash = createHash("sha256");
     let size = 0;
-    createReadStream(path).on("data", (chunk) => { hash.update(chunk); size += chunk.length; })
+    // 8 MiB chunks: the default 64 KiB makes a 158 MB file take many seconds.
+    createReadStream(path, { highWaterMark: 8 << 20 }).on("data", (chunk) => { hash.update(chunk); size += chunk.length; })
       .once("error", reject).once("end", () => resolve({ size, sha256: hash.digest("hex") }));
   });
 }
