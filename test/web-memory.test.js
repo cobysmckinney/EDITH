@@ -5,13 +5,15 @@ import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, basename, dirname } from "node:path";
 import { createServer } from "node:http";
 
 const home = mkdtempSync(join(tmpdir(), "edith-web-memory-"));
 process.env.HOME = home; process.env.USERPROFILE = home;
 const { htmlToText, parseDuckDuckGoResults, webFetchTool, webSearchTool, clearWebFetchCache } = await import("../src/web.js");
 const { isPrivateAddress } = await import("../src/web-guard.js");
+const { sanitizeFilename, documentExtension, saveDocument } = await import("../src/web-downloads.js");
+const { extractDocument } = await import("../src/document-extraction.js");
 const { memorySaveTool, memorySearchTool, memoryDeleteTool, memoryIndexText, listMemories } = await import("../src/memory.js");
 test.after(() => rmSync(home, { recursive: true, force: true }));
 
@@ -58,9 +60,59 @@ test("web_fetch follows checked redirects, pages long text and marks it untruste
 test("web_fetch refuses non-web URLs and reports binary content instead of decoding it", async () => {
   assert.match((await webFetchTool({ url: "file:///etc/hosts" })).error, /http and https/);
   assert.match((await webFetchTool({ url: "https://user:pw@example.test/" }, { lookup: publicLookup })).error, /credentials/);
-  await withFetch(async () => new Response(Buffer.from("%PDF-1.7"), { headers: { "content-type": "application/pdf" } }), async () => {
-    assert.match((await webFetchTool({ url: "https://example.test/a.pdf" }, { lookup: publicLookup })).error, /run_shell/);
+  await withFetch(async () => new Response(Buffer.from([0x89, 0x50, 0x4e, 0x47]), { headers: { "content-type": "image/png" } }), async () => {
+    assert.match((await webFetchTool({ url: "https://example.test/a.png" }, { lookup: publicLookup })).error, /not text/);
   });
+});
+
+test("web_fetch saves PDF, Office and CSV documents for extract_document", async () => {
+  const downloads = join(home, ".edith", "downloads");
+  const responses = {
+    "https://example.test/Annual%20Report%3F.pdf": () => new Response(Buffer.from("%PDF-1.7 test"), { headers: { "content-type": "application/pdf" } }),
+    "https://example.test/get?id=7": () => new Response(Buffer.from("name,price\nwidget,4\n"), { headers: {
+      "content-type": "application/octet-stream", "content-disposition": "attachment; filename=\"..\\\\prices<1>.csv\"" } }),
+    "https://example.test/files/deck.pptx": () => new Response(Buffer.from("PK\x03\x04"), { headers: { "content-type": "application/zip" } }),
+    "https://example.test/huge.pdf": () => new Response(Buffer.from("%PDF"), { headers: { "content-type": "application/pdf", "content-length": "30000000" } }),
+  };
+  await withFetch(async (url) => responses[String(url)](), async () => {
+    const pdf = await webFetchTool({ url: "https://example.test/papers/../../Annual%20Report%3F.pdf" }, { lookup: publicLookup });
+    assert.equal(pdf.content_type, "application/pdf");
+    assert.equal(pdf.bytes, 13);
+    assert.match(pdf.note, /extract_document/);
+    assert.equal(dirname(pdf.saved_path), downloads);
+    assert.match(basename(pdf.saved_path), /^[0-9a-f]{12}-Annual_Report\.pdf$/);
+    assert.equal(readFileSync(pdf.saved_path, "utf8"), "%PDF-1.7 test");
+    const again = await webFetchTool({ url: "https://example.test/papers/../../Annual%20Report%3F.pdf" }, { lookup: publicLookup });
+    assert.equal(again.saved_path, pdf.saved_path);
+
+    const csv = await webFetchTool({ url: "https://example.test/get?id=7" }, { lookup: publicLookup });
+    assert.match(basename(csv.saved_path), /^[0-9a-f]{12}-prices_1\.csv$/);
+    const extracted = extractDocument({ path: csv.saved_path });
+    assert.deepEqual(extracted.header, ["name", "price"]);
+
+    assert.match(basename((await webFetchTool({ url: "https://example.test/files/deck.pptx" }, { lookup: publicLookup })).saved_path), /-deck\.pptx$/);
+    const huge = await webFetchTool({ url: "https://example.test/huge.pdf" }, { lookup: publicLookup });
+    assert.match(huge.error, /larger than 25 MB/);
+    assert.equal(huge.saved_path, undefined);
+  });
+  assert.equal(sanitizeFilename("../../etc/passwd", ".csv"), "passwd.csv");
+  assert.equal(sanitizeFilename("CON", ".pdf"), "CON.pdf");
+  assert.equal(sanitizeFilename("....", ".pdf"), "download.pdf");
+  assert.equal(documentExtension("text/html", "https://example.test/a.pdf"), "");
+});
+
+test("the downloads folder keeps only the newest files", () => {
+  const dir = mkdtempSync(join(tmpdir(), "edith-downloads-"));
+  try {
+    for (let index = 0; index < 45; index++) {
+      const path = saveDocument(Buffer.from(`file ${index}`), { url: `https://example.test/f${index}.csv`, extension: ".csv", dir });
+      const time = new Date(Date.now() - (45 - index) * 1000);
+      fs.utimesSync(path, time, time);
+    }
+    const kept = readdirSync(dir);
+    assert.equal(kept.length, 40);
+    assert.ok(kept.some((name) => name.endsWith("-f44.csv")) && !kept.some((name) => name.endsWith("-f0.csv")));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("web_fetch pages from a bounded, expiring cache instead of downloading again", async (t) => {

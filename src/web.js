@@ -7,6 +7,7 @@ import { readSavedConfig } from "./config.js";
 import { detectBom } from "./binary.js";
 import { requestSignal } from "./request-signal.js";
 import { assertPublicUrl } from "./web-guard.js";
+import { MAX_DOCUMENT_BYTES, documentExtension, saveDocument } from "./web-downloads.js";
 
 const FETCH_TIMEOUT_MS = 20_000;
 const MAX_DOWNLOAD_BYTES = 5_000_000;
@@ -203,6 +204,21 @@ function pageResult(base, page, start, maxChars, downloadTruncated) {
     ...(downloadTruncated ? { download_truncated: true } : {}), notice: UNTRUSTED_NOTE };
 }
 
+// PDF, Office and CSV responses are saved whole (never truncated, which
+// would corrupt them) for extract_document to read.
+async function documentResult(response, base, { extension, disposition, started }) {
+  const declared = Number(response.headers.get("content-length")) || 0;
+  const tooLarge = () => ({ ...base, duration_ms: Date.now() - started,
+    error: `The document is larger than ${MAX_DOCUMENT_BYTES / 1_000_000} MB, so it was not saved. Ask the user before downloading it another way.` });
+  if (declared > MAX_DOCUMENT_BYTES) { await response.body?.cancel(); return tooLarge(); }
+  const { bytes, truncated } = await readLimited(response, MAX_DOCUMENT_BYTES);
+  if (truncated) return tooLarge();
+  const savedPath = saveDocument(bytes, { url: base.final_url, disposition, extension });
+  return { ...base, duration_ms: Date.now() - started, saved_path: savedPath, bytes: bytes.length,
+    note: `Saved the ${extension.slice(1).toUpperCase()} document instead of returning text. Read it with extract_document on saved_path.`,
+    notice: UNTRUSTED_NOTE };
+}
+
 export async function webFetchTool(args = {}, context = {}) {
   let url;
   try { url = checkUrl(args.url); } catch (error) { return { error: error.message }; }
@@ -218,12 +234,18 @@ export async function webFetchTool(args = {}, context = {}) {
     const { response, finalUrl } = await fetchFollowing(url, requestSignal(context.signal, FETCH_TIMEOUT_MS), { lookup: context.lookup });
     const contentType = response.headers.get("content-type") || "";
     const type = contentType.split(";")[0].trim().toLowerCase();
+    const disposition = response.headers.get("content-disposition") || "";
+    const extension = response.ok ? documentExtension(type, finalUrl, disposition) : "";
+    if (extension) {
+      return await documentResult(response, { url: url.href, final_url: finalUrl, status: response.status, content_type: type || "unknown" },
+        { extension, disposition, started });
+    }
     const { bytes, truncated: downloadTruncated } = await readLimited(response, MAX_DOWNLOAD_BYTES);
     const base = { url: url.href, final_url: finalUrl, status: response.status, content_type: type || "unknown", duration_ms: Date.now() - started };
     if (!response.ok) {
       return { ...base, error: `HTTP ${response.status} ${response.statusText}`.trim(), content: htmlToText(decodeBody(bytes, contentType), finalUrl).text.slice(0, 1_000) };
     }
-    if (/^(image|audio|video)\//.test(type) || type === "application/pdf" || type === "application/octet-stream" || type === "application/zip") {
+    if (/^(image|audio|video)\//.test(type) || type === "application/octet-stream" || type === "application/zip") {
       return { ...base, bytes: bytes.length, error: `This is ${type} content, not text. Download it with run_shell (for example curl -L -o file URL) and inspect it with a suitable tool.` };
     }
     const raw = decodeBody(bytes, contentType);
@@ -344,7 +366,7 @@ export const WEB_TOOL_DEFINITIONS = [
     type: "function",
     function: {
       name: "web_fetch",
-      description: "Fetch a web page or text/JSON URL directly and return its readable text (headings, lists and links kept as Markdown). Much faster than the computer tool for public pages. Long pages are paged: pass start from next_start to continue (served from a 5-minute cache). Public internet addresses only; local and private-network addresses are refused. Use the computer tool instead for pages behind a login or that need interaction.",
+      description: "Fetch a web page or text/JSON URL directly and return its readable text (headings, lists and links kept as Markdown). PDF, DOCX, XLSX, PPTX and CSV/TSV files are saved instead and return saved_path for extract_document. Much faster than the computer tool for public pages. Long pages are paged: pass start from next_start to continue (served from a 5-minute cache). Public internet addresses only; local and private-network addresses are refused. Use the computer tool instead for pages behind a login or that need interaction.",
       parameters: {
         type: "object",
         properties: {

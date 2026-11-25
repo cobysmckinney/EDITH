@@ -17,6 +17,7 @@ export const LOG_DIR = join(CONFIG_DIR, "logs");
 export const DEBUG_DIR = join(CONFIG_DIR, "debug");
 export const MEMORY_DIR = join(CONFIG_DIR, "memory");
 export const ATTACHMENTS_DIR = join(CONFIG_DIR, "attachments");
+export const DOWNLOADS_DIR = join(CONFIG_DIR, "downloads");
 export const SCHEDULE_PATH = join(CONFIG_DIR, "schedule.json");
 export const SCHEDULE_RUNS_DIR = join(CONFIG_DIR, "schedule-runs");
 export const BOTS_DIR = join(CONFIG_DIR, "bots");
