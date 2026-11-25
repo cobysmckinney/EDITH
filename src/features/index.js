@@ -47,8 +47,9 @@
 //                ones) to the feature's state around dispatch. Each `ctx` is
 //                { state, featureStates, taskId, signal }; a hook that returns
 //                { refuse: result } stops the call unrun with that result
-//                (which should say not_executed), and the call is then left
-//                out of task evidence like any call refused before dispatch.
+//                (which should say not_executed). A prepare or bind refusal
+//                leaves the call out of task evidence, like any call refused
+//                before dispatch.
 //     prepare(tool, ctx) → null | { claim } | { refuse }: before the batch is
 //                checkpointed and before the call's task-evidence action
 //                begins. The claim is kept for the hooks below.
@@ -57,7 +58,9 @@
 //                nothing in the batch has been dispatched yet).
 //     beforeRun(tool, claim, { ...ctx, actionId }) → null | { refuse }: after
 //                approval, immediately before the handler runs. Called for
-//                every call; claim is undefined when prepare made none.
+//                every call; claim is undefined when prepare made none. This
+//                refusal is the call's result and is recorded in task
+//                evidence like any other not-executed result.
 //     afterEvidence(evidence, ctx): after a call's outcome was recorded in
 //                the frame's task evidence.
 //   session:     per-task state saved with sessions and recovery checkpoints,
@@ -75,6 +78,7 @@
 // Feature modules must not import tool-definitions.js or tools.js (cycle).
 // A feature handler with a built-in tool's name (shell-session's run_shell)
 // replaces the built-in handler for that agent; the definition stays built-in.
+import batchLedger from "./batch-ledger.js";
 import shellSession from "./shell-session.js";
 import scriptCheck from "./script-check.js";
 import health from "./health.js";
@@ -86,7 +90,8 @@ import elevation from "./elevation.js";
 import remoteHosts from "./remote-hosts.js";
 import bots from "./bots.js";
 
-const FEATURES = [shellSession, scriptCheck, health, eventLog, changesFeature, learning, scripts, elevation, remoteHosts, bots];
+// batchLedger first: its "batch" group keeps its place at the top of the catalog.
+const FEATURES = [batchLedger, shellSession, scriptCheck, health, eventLog, changesFeature, learning, scripts, elevation, remoteHosts, bots];
 
 export function featureList() { return FEATURES; }
 

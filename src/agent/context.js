@@ -59,7 +59,6 @@ function initialState() {
     // Files staged with /attach for the next message.
     stagedAttachments: [],
     activeTaskEvidence: null,
-    taskBatch: null,
     latestTaskUpdate: null,
   };
 }
@@ -113,8 +112,9 @@ function createServices(ctx, ui, dependencies) {
     // Per-tool-call bookkeeping, keyed by the call object.
     toolStarts: new WeakMap(),
     actionIds: new WeakMap(),
-    batchLinks: new WeakMap(),
-    batchLinkErrors: new WeakMap(),
+    // Feature dispatch hooks: claims and pre-dispatch refusals per call.
+    featureClaims: new WeakMap(),
+    featureRefusals: new WeakMap(),
     confirmSerially: createSerialConfirmation(ui),
     agentToolHandlers: createAgentHandlers(ctx, ui),
   };

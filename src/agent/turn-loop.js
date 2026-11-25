@@ -28,7 +28,7 @@ import { featureContextCategories } from "../features/index.js";
 import { createTaskEvidence, taskOutcome, isVerifiable } from "../task-evidence.js";
 import { describeAttachments, attachmentRecord, imagePartsFor } from "../attachments.js";
 import { yieldToEventLoop, toolLocation, summarizeToolResult } from "./tool-dispatch.js";
-import { featureTurnNotes } from "../features/index.js";
+import { featureTurnNotes, restoreFeatureSessionFields } from "../features/index.js";
 
 const MAX_PROTOCOL_RETRIES = 3;
 
@@ -182,7 +182,7 @@ export function installTurnLoop(ctx) {
     // New tasks retain conversation history, but never inherit prior effects.
     if (!linkedTaskId) {
       ctx.activeTaskEvidence = createTaskEvidence(randomUUID(), null, text);
-      ctx.taskBatch = null;
+      restoreFeatureSessionFields(ctx.featureStates, {}, ctx.activeTaskEvidence.taskId);
       ctx.taskWorkspace = { taskId: ctx.activeTaskEvidence.taskId, plan: [], methods: [] };
       ctx.plan = [];
       activeSkills.clear();
