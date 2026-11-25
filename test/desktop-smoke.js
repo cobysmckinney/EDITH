@@ -312,13 +312,38 @@ try {
   await js(`${chatItem(secondChat)}.querySelector('.chat-close').click()`);
   await until(`!${chatItem(secondChat)} && document.querySelector('.chat-item.selected')?.dataset.chatId === ${JSON.stringify(firstChat)}`);
 
+  // Settings: one tab at a time; changes save as they are made.
   await js("document.getElementById('settings').click()");
-  await until("!!document.getElementById('settings-form') && !!document.querySelector('#settings-providers')");
+  await js("document.getElementById('settings-tab-general').click()");
+  await until("document.querySelectorAll('#settings-panel-general .setting-toggle').length >= 4");
+  await shot('settings');
+  const recovery = await js("window.edith.getSettings().then(value => value.recoveryEnabled)");
+  const toggleRecovery = "[...document.querySelectorAll('#settings-panel-general .setting-toggle')].find(toggle => toggle.textContent.includes('Session recovery')).click()";
+  await js(toggleRecovery);
+  await until(`window.edith.getSettings().then(value => value.recoveryEnabled === ${!recovery})`);
+  await until("document.querySelector('.settings-status')?.textContent.includes('Saved')");
+  await js(toggleRecovery);
+  await until(`window.edith.getSettings().then(value => value.recoveryEnabled === ${recovery})`);
+  await js("document.getElementById('settings-tab-models').click()");
+  await until("!!document.querySelector('#settings-providers')");
   assert.equal(await js("document.querySelectorAll('.provider-row').length"), 1);
   assert.equal(await js("window.edith.getSettings().then(value => JSON.stringify(value).includes('smoke-fixture'))"), false);
   assert.equal(await js("window.edith.providers().then(value => JSON.stringify(value).includes('smoke-fixture'))"), false);
-  await shot('settings');
+  await shot('settings-models');
+  // Subagents: the built-in ones are listed; switching one off is saved and
+  // the main process keeps it off.
+  await js("document.getElementById('settings-tab-subagents').click()");
+  await until("document.querySelectorAll('.subagent-row').length >= 3");
+  await js("document.querySelector('.subagent-row:nth-child(3) .switch-only').click()");
+  await until("window.edith.subagents.view().then(view => view.profiles.filter(profile => !profile.enabled).length === 1)");
+  await until("!!document.querySelector('.subagent-row.is-off')");
+  await js("document.querySelector('.subagent-row.is-off button[aria-expanded]').click()");
+  await until("!!document.querySelector('.subagent-editor')");
+  await shot('settings-subagents');
+  await js("document.querySelector('.subagent-row.is-off .switch-only').click()");
+  await until("window.edith.subagents.view().then(view => view.profiles.every(profile => profile.enabled))");
   // Updates: the installed release shows; this source checkout updates with git.
+  await js("document.getElementById('settings-tab-system').click()");
   await until("!!document.querySelector('#settings-updates') && document.querySelector('#settings-updates p')?.textContent.includes('Installed: EDITH')");
   await js("document.getElementById('settings-updates').scrollIntoView()");
   assert.equal(await js("window.edith.updates.status().then(view => JSON.stringify(view).includes('sha256'))"), false);
@@ -373,6 +398,7 @@ try {
   await until("document.querySelectorAll('main[aria-label=Usage] .usage-bar').length === 24");
   await shot('usage-24h');
   await js("document.getElementById('settings').click()");
+  await js("document.getElementById('settings-tab-permissions').click()");
   await until("!!document.querySelector('#settings-permissions')");
   // The oldest chat (it has a conversation): chats are listed newest first.
   await js("[...document.querySelectorAll('#chat-list .chat-item .chat-open')].at(-1).click()");
@@ -403,6 +429,7 @@ try {
   await until(idle);
   await shot('usage-limit-chat');
   await js("document.getElementById('settings').click()");
+  await js("document.getElementById('settings-tab-models').click()");
   await until("[...document.querySelectorAll('.provider-row .tag-rose')].some(tag => tag.textContent.startsWith('Usage limit, off until'))");
   await shot('usage-limit-settings');
   await js("[...document.querySelectorAll('.provider-row button')].find(button => button.textContent === 'Re-enable').click()");

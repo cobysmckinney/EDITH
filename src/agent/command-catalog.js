@@ -91,7 +91,9 @@ export const COMMANDS = [
     "every change goes through your usual approvals). Several run at once.\n" +
     "Add your own as ~/.edith/subagents/<name>.md: front matter (description, tools:\n" +
     "read-only | all | names, access: read-only | act, model, max_rounds,\n" +
-    "max_tool_calls) followed by the subagent's instructions.",
+    "max_tool_calls) followed by the subagent's instructions.\n" +
+    "In the desktop app, Settings, Subagents switches delegation or single subagents\n" +
+    "off and changes their model and budget (~/.edith/subagents/settings.json).",
   picker: [
     { command: "/subagents list", description: "List subagents" },
     { command: "/subagents show", description: "Read a subagent's role and tools", usage: "<name>" },

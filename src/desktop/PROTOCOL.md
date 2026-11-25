@@ -67,6 +67,20 @@ Global (not per chat) on `window.edith`: `sessions()`, `getSettings()`,
 `removePermission(index)`, `diagnostics()`, and `learning.*` (see Learning loop).
 `removePermission(index)`, `diagnostics()`, and the script library methods below.
 
+### Subagents (`window.edith.subagents`)
+
+Settings, Subagents. Overrides live in `~/.edith/subagents/settings.json`
+(`src/subagents/settings.js`); the engine re-reads them every model round.
+
+| Method | Resolves to | Notes |
+| --- | --- | --- |
+| `view()` | `{ enabled, profiles, warnings, limits }` | Every built-in and personal subagent with its effective model and budget, its defaults, and whether it is on. |
+| `save(settings)` | `view()` result | `{ enabled, profiles: { name: { enabled, model, maxRounds, maxToolCalls } } }`. Values equal to a subagent's defaults are dropped. |
+| `create(fields)` | `view()` result | `{ name, description, access: 'read-only'\|'act', tools: 'read-only'\|'all'\|'list', toolList, instructions }`; writes `~/.edith/subagents/<name>.md`, never over an existing file. |
+| `remove(name)` | `view()` result | Personal subagents only; built-in ones can only be switched off. |
+
+`openFolder('subagents')` opens the personal subagents folder.
+
 ### Script library (`window.edith`)
 
 Saved PowerShell scripts in `~/.edith/scripts` (see `src/scripts.js`). Names

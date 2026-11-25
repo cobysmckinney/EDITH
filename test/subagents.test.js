@@ -23,7 +23,9 @@ const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
 const { TOOL_DEFINITIONS } = await import("../src/tool-definitions.js");
 const { groupToolBatches, MAX_PARALLEL_AGENTS } = await import("../src/agent/tool-dispatch.js");
-const { parseSubagentFile, readSubagentProfiles, delegateTaskDefinition, BUILT_IN_SUBAGENTS } = await import("../src/subagents/profiles.js");
+const { parseSubagentFile, readSubagentProfiles, delegateTaskDefinition, BUILT_IN_SUBAGENTS, defaultProfileName, findProfile } = await import("../src/subagents/profiles.js");
+const { normalizeSubagentSettings, readSubagentSettings, saveSubagentSettings, applySubagentSettings } = await import("../src/subagents/settings.js");
+const { subagentsView, saveSubagentsFromDesktop, createSubagentFromDesktop, deleteSubagentFromDesktop } = await import("../src/desktop/subagents-data.js");
 const { buildReport, readSources } = await import("../src/subagents/report.js");
 const { resolveSubagentModel, subagentDefinitions } = await import("../src/agent/subagents.js");
 mkdirSync(CONFIG_DIR, { recursive: true });
@@ -390,6 +392,80 @@ test("a personal subagent appears in delegate_task and is reloaded with extensio
   assert.ok(delegate.function.parameters.properties.agent.enum.includes("summarizer"));
   assert.match(delegate.function.description, /summarizer \(read-only\): Summarizes long documents/);
   agent.quit();
+});
+
+// ------------------------------------------------------------ settings --
+
+test("subagent settings are validated strictly and a broken file falls back to the defaults", () => {
+  assert.deepEqual(normalizeSubagentSettings({ profiles: { worker: { enabled: true, model: " fast ", maxRounds: 5 } } }),
+    { enabled: true, profiles: { worker: { model: "fast", maxRounds: 5 } } });
+  assert.deepEqual(normalizeSubagentSettings({ enabled: false, profiles: { verifier: { enabled: true } } }), { enabled: false, profiles: {} });
+  assert.throws(() => normalizeSubagentSettings({ profiles: { worker: { maxRounds: 0 } } }), /from 1 to 60/);
+  assert.throws(() => normalizeSubagentSettings({ profiles: { worker: { maxToolCalls: 201 } } }), /from 1 to 200/);
+  assert.throws(() => normalizeSubagentSettings({ profiles: { worker: { model: "has space" } } }), /without spaces/);
+  assert.throws(() => normalizeSubagentSettings({ profiles: { "../x": {} } }), /Invalid subagent name/);
+  assert.throws(() => normalizeSubagentSettings({ profiles: { worker: { tools: "all" } } }), /Unknown subagent setting/);
+  assert.throws(() => normalizeSubagentSettings({ extra: 1 }), /Unknown subagent setting/);
+  writeFileSync(join(SUBAGENTS_DIR, "settings.json"), "{ not json");
+  const { settings, warning } = readSubagentSettings();
+  assert.equal(settings.enabled, true);
+  assert.match(warning, /ignored/);
+});
+
+test("settings switch subagents off, change their budget and model, and can turn delegation off", () => {
+  const settings = { enabled: true, profiles: { researcher: { enabled: false }, worker: { model: "fast", maxRounds: 3, maxToolCalls: 7 } } };
+  const applied = applySubagentSettings(BUILT_IN_SUBAGENTS, settings);
+  assert.deepEqual(applied.map((profile) => profile.name), ["verifier", "worker"]);
+  const worker = applied.find((profile) => profile.name === "worker");
+  assert.deepEqual([worker.model, worker.maxRounds, worker.maxToolCalls], ["fast", 3, 7]);
+  assert.equal(BUILT_IN_SUBAGENTS.find((profile) => profile.name === "worker").maxRounds, 30, "built-in profiles are not changed");
+  // Without the researcher, delegate_task defaults to the first one offered.
+  assert.equal(defaultProfileName(applied), "verifier");
+  assert.equal(findProfile(applied, undefined).name, "verifier");
+  assert.match(delegateTaskDefinition(applied).function.parameters.properties.agent.description, /default verifier/);
+  assert.deepEqual(applySubagentSettings(BUILT_IN_SUBAGENTS, { enabled: false, profiles: {} }), []);
+});
+
+test("delegation switched off in settings removes delegate_task from the next request", async () => {
+  saveSubagentSettings({ enabled: true, profiles: { worker: { enabled: false } } });
+  const { api, sent } = router({ root: () => final("ok"), child: () => report({}) });
+  const { agent } = await agentWith(api);
+  await agent.submit("Hello");
+  const delegate = sent[0].options.tools.find((tool) => tool.function.name === "delegate_task");
+  assert.deepEqual(delegate.function.parameters.properties.agent.enum, ["researcher", "verifier"]);
+  saveSubagentSettings({ enabled: false, profiles: {} });
+  await agent.submit("Again");
+  assert.equal(sent.at(-1).options.tools.some((tool) => tool.function.name === "delegate_task"), false);
+  agent.quit();
+});
+
+test("the desktop saves only overrides that differ from defaults, and creates and deletes personal subagents", () => {
+  let view = subagentsView();
+  assert.deepEqual(view.profiles.map((profile) => profile.name), ["researcher", "verifier", "worker"]);
+  view = saveSubagentsFromDesktop({ enabled: true, profiles: {
+    researcher: { enabled: true, model: null, maxRounds: 10, maxToolCalls: 30 },
+    worker: { enabled: false, model: "fast", maxRounds: 30, maxToolCalls: 100 } } });
+  assert.deepEqual(readSubagentSettings().settings.profiles, { worker: { enabled: false, model: "fast" } });
+  assert.deepEqual(view.profiles.find((profile) => profile.name === "worker"), { name: "worker", description: BUILT_IN_SUBAGENTS[2].description,
+    builtIn: true, readOnly: false, tools: "All tools", enabled: false, model: "fast", defaultModel: "", maxRounds: 30, maxToolCalls: 100,
+    defaultMaxRounds: 30, defaultMaxToolCalls: 100 });
+  assert.throws(() => saveSubagentsFromDesktop({ enabled: "yes" }), /true or false/);
+
+  view = createSubagentFromDesktop({ name: "Drafter", description: "Drafts replies", access: "read-only", tools: "list", toolList: "web_search, read_file", instructions: "Draft." });
+  const drafter = view.profiles.find((profile) => profile.name === "drafter");
+  assert.deepEqual([drafter.builtIn, drafter.readOnly, drafter.tools], [false, true, "web_search, read_file"]);
+  assert.ok(existsSync(join(SUBAGENTS_DIR, "drafter.md")));
+  assert.throws(() => createSubagentFromDesktop({ name: "drafter", description: "x", access: "read-only", tools: "all", instructions: "x" }), /already exists/);
+  assert.throws(() => createSubagentFromDesktop({ name: "worker", description: "x", access: "act", tools: "all", instructions: "x" }), /built-in/);
+  assert.throws(() => createSubagentFromDesktop({ name: "x", description: "x", access: "act", tools: "list", toolList: "no_such_tool", instructions: "x" }), /Unknown tool/);
+  assert.throws(() => createSubagentFromDesktop({ name: "x", description: "x\ntools: all", access: "admin", tools: "all", instructions: "x" }), /Invalid subagent/);
+
+  saveSubagentsFromDesktop({ enabled: true, profiles: { drafter: { enabled: false } } });
+  assert.throws(() => deleteSubagentFromDesktop("worker"), /cannot be deleted/);
+  view = deleteSubagentFromDesktop("drafter");
+  assert.equal(view.profiles.some((profile) => profile.name === "drafter"), false);
+  assert.equal(existsSync(join(SUBAGENTS_DIR, "drafter.md")), false);
+  assert.equal(readSubagentSettings().settings.profiles.drafter, undefined);
 });
 
 test("a subagent's own model is used only when a saved, enabled provider serves it", () => {
