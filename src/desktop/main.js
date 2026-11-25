@@ -9,6 +9,7 @@ import { startScheduler } from '../scheduler.js';
 import * as data from './data.js';
 import * as learning from './learning-data.js';
 import * as bots from './bots-data.js';
+import * as subagents from './subagents-data.js';
 import { storeAttachmentFromPath, storeAttachmentFromBytes, MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES } from '../attachments.js';
 import { listSessions, loadSession, groupSessionsByConversation } from '../sessions.js';
 import { saveConfig, readSavedConfig, guidanceSharingEnabled } from '../config.js';
@@ -456,6 +457,11 @@ function installDataHandlers() {
   handle('permission-add', rule => data.addPermissionFromDesktop(rule));
   handle('permission-remove', index => data.removePermissionFromDesktop(index));
   handle('diagnostics', () => data.diagnosticsView());
+  // Subagent overrides apply from each chat's next model round.
+  handle('subagents', () => subagents.subagentsView());
+  handle('subagents-save', settings => subagents.saveSubagentsFromDesktop(settings));
+  handle('subagent-create', fields => subagents.createSubagentFromDesktop(fields));
+  handle('subagent-delete', name => subagents.deleteSubagentFromDesktop(name));
 }
 
 app.whenReady().then(async () => {

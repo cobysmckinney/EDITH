@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Icon } from './Icons.jsx';
-import { Field, ConfirmButton, Toggle, MODE_LABEL, providerOff, offUntilLabel } from './ui.jsx';
+import { Field, ConfirmButton, Toggle, SettingsGroup, MODE_LABEL, providerOff, offUntilLabel } from './ui.jsx';
 
 const api = window.edith;
 const BLANK = { kind: 'api', name: '', apiUrl: '', apiKey: '', toolMode: 'native', model: '' };
@@ -119,10 +119,9 @@ export function ProvidersSettings({ view, onChanged, onUse, onError }) {
   const remove = id => api.deleteProvider(id).then(onChanged, onError);
   const enable = id => api.enableProvider(id).then(onChanged, onError);
   const useFirstModel = provider => provider.models[0] ? onUse(provider.id, provider.models[0]) : setEditing(provider.id);
-  return <section id="settings-providers" className="settings-section" aria-labelledby="settings-providers-title">
-    <h2 id="settings-providers-title">Model providers</h2>
-    <p>The services EDITH can send your messages to. Switch between them from the model picker in the chat.</p>
-    <div className="provider-list">
+  const addButton = editing !== 'new' && <button type="button" className="outline-button small-button add-provider" onClick={() => setEditing('new')}><Icon name="plus" size={14} /> Add a provider</button>;
+  return <SettingsGroup id="settings-providers" title="Providers" action={addButton}
+    description="The services EDITH can send your messages to. Switch between them from the model picker in the chat.">
       {view.providers.map(provider => editing === provider.id
         ? <ProviderEditor key={provider.id} provider={provider} onSaved={saved} onCancel={() => setEditing(null)} />
         : <div key={provider.id} className="provider-row">
@@ -144,10 +143,7 @@ export function ProvidersSettings({ view, onChanged, onUse, onError }) {
             {provider.id !== view.active && <ConfirmButton className="text-button small-button" confirmLabel="Confirm delete" onConfirm={() => remove(provider.id)}>Delete</ConfirmButton>}
           </div>
         </div>)}
-    </div>
-    {editing === 'new'
-      ? <ProviderEditor onSaved={saved} onCancel={view.providers.length ? () => setEditing(null) : null} useAfterSave={!view.providers.length} />
-      : <button type="button" className="outline-button small-button add-provider" onClick={() => setEditing('new')}><Icon name="plus" size={14} /> Add a provider</button>}
+    {editing === 'new' && <ProviderEditor onSaved={saved} onCancel={view.providers.length ? () => setEditing(null) : null} useAfterSave={!view.providers.length} />}
     <BalancingSettings view={view} onChanged={onChanged} onError={onError} />
-  </section>;
+  </SettingsGroup>;
 }

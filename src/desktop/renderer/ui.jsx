@@ -43,6 +43,34 @@ export function Toggle({ label, description, checked, onChange, id }) {
   </label>;
 }
 
+// Settings: a titled card of rows. action sits beside the title.
+export function SettingsGroup({ id, title, description, action, children }) {
+  const titleId = `${id ?? `group-${String(title).toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}-title`;
+  return <section id={id} className="settings-group" aria-labelledby={titleId}>
+    <div className="settings-group-head">
+      <div><h3 id={titleId}>{title}</h3>{description && <p>{description}</p>}</div>
+      {action}
+    </div>
+    <div className="settings-card">{children}</div>
+  </section>;
+}
+
+// One setting: what it is on the left, its control on the right.
+export function SettingRow({ label, description, children }) {
+  return <div className="setting-row">
+    <span className="toggle-copy"><strong>{label}</strong>{description && <small>{description}</small>}</span>
+    <div className="setting-control">{children}</div>
+  </div>;
+}
+
+// A toggle without visible text, for a row that names it already.
+export function Switch({ label, checked, onChange }) {
+  return <label className="setting-toggle switch-only">
+    <input type="checkbox" checked={checked} onChange={event => onChange(event.target.checked)} aria-label={label} />
+    <span className="toggle-track" aria-hidden="true" />
+  </label>;
+}
+
 export function Field({ label, hint, children }) {
   return <label className="field"><span>{label}</span>{children}{hint && <small>{hint}</small>}</label>;
 }
