@@ -17,9 +17,7 @@ import { currentRelease, isExpired, isNewer, parseChannelManifest, parseManifest
 import { channelCommit, COMPLETE_MARKER, isCompleteVersion, readActive, runningCommits, validCommit, versionPath, versionsDir, writeActive } from "./versions.js";
 
 // The release tree on the EDITH website (channels/, objects/, modules/,
-// electron/). It used to be https://ftp.ascii.computer/pub/edith/, which
-// should redirect here (site/README.md); ftp:// addresses still work through
-// EDITH_UPDATE_URL.
+// electron/). EDITH_UPDATE_URL overrides it (https://, http:// or ftp://).
 export const DEFAULT_UPDATE_URL = "https://agent.ascii.computer/content/";
 export const UPDATES_DIR = join(CONFIG_DIR, "updates");
 export const LAST_UPDATE_PATH = join(UPDATES_DIR, "last-update.json");

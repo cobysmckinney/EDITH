@@ -396,9 +396,8 @@ INSTALLING AND MOVING EDITH
        Release zips on the update server do not include Electron; a copy
        installed from one downloads the runtime on first desktop launch.
 
-       Distribution and updates (https://agent.ascii.computer/content/; the
-       old address https://ftp.ascii.computer/pub/edith/ should redirect
-       there, see site/README.md):
+       Distribution and updates (https://agent.ascii.computer/content/, see
+       site/README.md):
        npm run release:key        once, on the computer that publishes releases
            Creates the Ed25519 release key in ~/.edith-release (back it up;
            never commit or share it) and prints the public key for

@@ -61,32 +61,23 @@ agent.ascii.computer {
 	@scripts path /install.sh /install.ps1
 	header @scripts Content-Type "text/plain; charset=utf-8"
 }
-
-# Installed copies before this change update from the old address: send them here.
-ftp.ascii.computer {
-	handle_path /pub/edith/* {
-		redir https://agent.ascii.computer/content{uri} 308
-	}
-	# ... the rest of the existing site
-}
 ```
 
-The redirect is safe: both update transports follow HTTPS-to-HTTPS redirects
-only, and every manifest and file is still checked against the release key and
-its SHA-256.
+## Setting up /content/
 
-## Moving from ftp.ascii.computer/pub/edith
+`/content/` is a new, separate release tree; the old ftp.ascii.computer/pub/edith
+address is not used or redirected (copies installed from it are reinstalled
+once with the one-line command).
 
-1. Copy the existing `/pub/edith/` tree to `/content/` (at least `electron/`,
-   `latest.json`, `latest.json.sig` and the zip it names).
-2. Deploy `site/public/` and the Caddy configuration above, including the
-   redirect.
-3. Publish the next release from a commit that includes this change, uploading
-   to the directory served as `/content/`:
-   `npm run release:ftp -- --upload ftp://<server>:2121/<path to content>/`.
-   It writes `channels/stable.json`, which the installers need: until a
-   channel manifest is published, `install.ps1` and `install.sh` stop with
-   "No EDITH release has been published".
+1. Put the pinned desktop runtime at `content/electron/electron-v44.4.5-win32-x64.zip`:
+   Electron's official archive from https://github.com/electron/electron/releases/tag/v44.4.5,
+   158,184,819 bytes, SHA-256 `11c395820a5aaa8ebcc0686b476d0ac98a730274ebfbdc8cf5538a7c2815cb5d`
+   (`src/desktop/electron-runtime.json`). The release script does not upload it.
+2. Publish a release into it: `npm run release:ftp -- --upload <upload address of content/>`
+   (`--upload` sends files with curl, so an `ftp://` address that writes into
+   the served `content/` directory works). It writes `channels/stable.json`,
+   which the installers need: until a channel manifest is published,
+   `install.ps1` and `install.sh` stop with "No EDITH release has been published".
 
 ## The installers
 
