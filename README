@@ -15,7 +15,7 @@ DESCRIPTION
        then npm start desktop to open the desktop app, or npm start for the
        terminal. The official Electron 44.4.5 Windows x64 runtime is not kept
        in git: the first desktop launch downloads it (158 MB) from
-       https://ftp.ascii.computer/pub/edith/electron/, checks its exact size
+       https://agent.ascii.computer/content/electron/, checks its exact size
        and SHA-256 against src/desktop/electron-runtime.json, and unpacks it
        locally (see vendor/electron/README.md); npm install does not download
        Electron. On other platforms, set EDITH_ELECTRON_PATH to an approved
@@ -396,8 +396,9 @@ INSTALLING AND MOVING EDITH
        Release zips on the update server do not include Electron; a copy
        installed from one downloads the runtime on first desktop launch.
 
-       Distribution and updates (https://ftp.ascii.computer/pub/edith/, the
-       same files the FTP server ftp://ftp.ascii.computer:2121 offers):
+       Distribution and updates (https://agent.ascii.computer/content/; the
+       old address https://ftp.ascii.computer/pub/edith/ should redirect
+       there, see site/README.md):
        npm run release:key        once, on the computer that publishes releases
            Creates the Ed25519 release key in ~/.edith-release (back it up;
            never commit or share it) and prints the public key for
@@ -466,9 +467,10 @@ INSTALLING AND MOVING EDITH
        Releases are signed even though HTTPS already authenticates the server:
        the signature also covers anything that could change the files on the
        server, and the FTP route has no transport security at all. New
-       computers can download the zip named in
-       https://ftp.ascii.computer/pub/edith/latest.json and run
-       scripts/install-edith.cmd; later updates come from Settings.
+       computers install with the one-line command on
+       https://agent.ascii.computer (site/public/install.ps1, install.sh):
+       it checks the signed channel manifest and every file's SHA-256
+       before installing; later updates come from Settings.
 
        "spawn UNKNOWN" when starting the desktop: Windows refused to start
        the runtime, usually because of an application-control policy

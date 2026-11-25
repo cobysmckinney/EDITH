@@ -16,9 +16,11 @@ import { verifyRelease, MAX_SIGNATURE_CHARS } from "./signing.js";
 import { currentRelease, isExpired, isNewer, parseChannelManifest, parseManifest, sameCommit, MAX_CHANNEL_MANIFEST_BYTES, MAX_MANIFEST_BYTES } from "./release.js";
 import { channelCommit, COMPLETE_MARKER, isCompleteVersion, readActive, runningCommits, validCommit, versionPath, versionsDir, writeActive } from "./versions.js";
 
-// HTTPS (Caddy) serves the same tree as the FTP server; ftp:// addresses
-// still work through EDITH_UPDATE_URL.
-export const DEFAULT_UPDATE_URL = "https://ftp.ascii.computer/pub/edith/";
+// The release tree on the EDITH website (channels/, objects/, modules/,
+// electron/). It used to be https://ftp.ascii.computer/pub/edith/, which
+// should redirect here (site/README.md); ftp:// addresses still work through
+// EDITH_UPDATE_URL.
+export const DEFAULT_UPDATE_URL = "https://agent.ascii.computer/content/";
 export const UPDATES_DIR = join(CONFIG_DIR, "updates");
 export const LAST_UPDATE_PATH = join(UPDATES_DIR, "last-update.json");
 const DOWNLOAD_CONCURRENCY = 6;

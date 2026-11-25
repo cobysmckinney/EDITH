@@ -60,7 +60,7 @@ test('desktop launcher uses a local Electron executable without importing the do
 test('the committed Electron manifest names an HTTPS download with its size and SHA-256', () => {
   const manifest = readRuntimeManifest(defaultManifestPath);
   assert.equal(manifest.version, '44.4.5');
-  assert.equal(manifest.url, `https://ftp.ascii.computer/pub/edith/electron/${manifest.archive}`);
+  assert.equal(manifest.url, `https://agent.ascii.computer/content/electron/${manifest.archive}`);
   assert.equal(manifest.size, 158184819);
   assert.match(manifest.sha256, /^[a-f0-9]{64}$/);
   assert.equal('parts' in manifest, false);

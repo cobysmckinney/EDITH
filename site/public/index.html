@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="en" class="no-js">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; frame-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>EDITH · A personal agent that shows its work</title>
+  <meta name="description" content="EDITH researches, handles admin work, works in your apps and keeps a schedule, on the model you choose. Every step visible, risky actions approved first, updates signed.">
+  <meta name="theme-color" content="#131b1f" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#f6f3ec" media="(prefers-color-scheme: light)">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://agent.ascii.computer/">
+  <meta property="og:title" content="EDITH · A personal agent that shows its work">
+  <meta property="og:description" content="Research, admin work and your apps, on the model you choose. Every step visible, risky actions approved first.">
+  <meta property="og:image" content="https://agent.ascii.computer/og.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="fonts/gfs-didot-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="styles.css">
+  <script src="site.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="nav" id="top">
+    <a class="wordmark" href="#top" aria-label="EDITH home">EDITH</a>
+    <nav aria-label="Sections">
+      <a href="#demo">Demo</a>
+      <a href="#features">Features</a>
+      <a href="#trust">Security</a>
+      <a class="nav-cta" href="#install">Install</a>
+    </nav>
+  </header>
+
+  <main id="main">
+    <section class="hero" aria-labelledby="hero-title">
+      <p class="hero-mark" aria-hidden="true"><span>E</span><span>D</span><span>I</span><span>T</span><span>H</span></p>
+      <div class="band hero-band" aria-hidden="true"></div>
+      <p class="eyebrow">Even Dead I&rsquo;m The Hero</p>
+      <h1 id="hero-title">Hand it the busywork.<br><em>Watch every step.</em></h1>
+      <p class="lead">EDITH is a personal agent for your desktop. It researches, sorts out files and admin, works in your apps and keeps a schedule, on the model you choose. You see each step as it happens, risky actions wait for your OK, and it remembers how you like things done.</p>
+
+      <div class="install-card" data-install>
+        <div class="tabs" role="tablist" aria-label="Your operating system">
+          <button type="button" role="tab" data-os="windows" aria-selected="true">Windows</button>
+          <button type="button" role="tab" data-os="macos" aria-selected="false">macOS</button>
+          <button type="button" role="tab" data-os="linux" aria-selected="false">Linux</button>
+          <span class="detected" data-detected hidden>Detected</span>
+        </div>
+        <div class="command" role="tabpanel">
+          <span class="prompt" data-prompt aria-hidden="true">PS&gt;</span>
+          <code data-command>irm https://agent.ascii.computer/install.ps1 | iex</code>
+          <button type="button" class="copy" data-copy aria-label="Copy the install command">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3" /></svg>
+            <span>Copy</span>
+          </button>
+        </div>
+        <p class="command-note" data-note>Run in PowerShell. Needs Node.js 22.13 or newer. Installs for you only; no administrator rights.</p>
+      </div>
+      <p class="hero-links"><a href="#demo">Try the live demo <span aria-hidden="true">&darr;</span></a><a href="#install">What the installer does</a></p>
+    </section>
+
+    <section class="demo reveal" id="demo" aria-labelledby="demo-title">
+      <div class="section-head">
+        <p class="kicker">Live demo</p>
+        <h2 id="demo-title">This is the real app, running in your browser.</h2>
+        <p>Not a video: EDITH&rsquo;s own interface, replaying runs recorded from the desktop app. Pick a task, approve or deny when it asks, open the steps, browse the pages. Or type your own request.</p>
+      </div>
+      <div class="chips" role="group" aria-label="Run a demo task">
+        <button type="button" data-scenario="research"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.5" /><path d="m16 16 4 4" /></svg>Research</button>
+        <button type="button" data-scenario="invoices"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7a1 1 0 0 1 1-1h4l2 2h8a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7Z" /></svg>Admin work</button>
+        <button type="button" data-scenario="cleanup"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 5 7v5c0 4 3 7 7 8 4-1 7-4 7-8V7l-7-3Z" /></svg>Approvals</button>
+        <button type="button" data-scenario="schedule"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" /><path d="M12 8v4l3 2" /></svg>Scheduling</button>
+        <button type="button" data-scenario="remember"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12v16l-6-4-6 4V4Z" /></svg>Memory</button>
+      </div>
+      <div class="window">
+        <div class="titlebar" aria-hidden="true"><span></span><span></span><span></span><strong>EDITH</strong></div>
+        <div class="frame" data-frame>
+          <iframe src="demo/" title="EDITH live demo" loading="lazy" data-demo></iframe>
+          <noscript><p class="noscript">The live demo needs JavaScript.</p></noscript>
+        </div>
+      </div>
+      <p class="demo-note">Recorded with a local model and sample files. Nothing you type leaves this page.</p>
+    </section>
+
+    <section class="features" id="features" aria-labelledby="features-title">
+      <div class="section-head reveal">
+        <p class="kicker">What it does</p>
+        <h2 id="features-title">Built to be trusted with real work.</h2>
+      </div>
+      <div class="grid">
+        <article class="card reveal">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2-5 4 10 2-5h6" /></svg>
+          <h3>Shows its work</h3>
+          <p>Every tool call appears as it runs, with its status, timing and live command output. When the reply is done, the work folds into one line you can reopen.</p>
+        </article>
+        <article class="card reveal">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 5 7v5c0 4 3 7 7 8 4-1 7-4 7-8V7l-7-3Z" /><path d="m9 12 2 2 4-4" /></svg>
+          <h3>Asks before it acts</h3>
+          <p>Deletes, installs and other risky commands stop for your approval, with the reason spelled out. Choose Ask, Auto or Plan per chat, and save rules you trust.</p>
+        </article>
+        <article class="card reveal">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12v16l-6-4-6 4V4Z" /></svg>
+          <h3>Remembers you</h3>
+          <p>Preferences, people and where things live are kept as plain memories you can read, edit or forget, and used the next time they matter.</p>
+        </article>
+        <article class="card reveal">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" /><path d="M12 8v4l3 2" /></svg>
+          <h3>Works while you&rsquo;re away</h3>
+          <p>Schedule briefings and checks in plain words, or build task bots that learn a portal once and run it on demand. Reports wait for you when you come back.</p>
+        </article>
+        <article class="card reveal">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 9h18M8 14l2 2 4-4" /></svg>
+          <h3>Uses your apps</h3>
+          <p>When there is no faster route, EDITH works in desktop apps and signed-in browser pages: one exact window at a time, checking the result after each action.</p>
+        </article>
+        <article class="card reveal">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 4 8 4-8 4-8-4 8-4Z" /><path d="m4 12 8 4 8-4M4 16l8 4 8-4" /></svg>
+          <h3>Any model you like</h3>
+          <p>Any OpenAI-compatible endpoint, hosted or on your own server, or sign in with Codex or Claude Code. Pick a model per chat and balance across providers.</p>
+        </article>
+        <article class="card reveal">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 19 1-4L16 5l3 3L9 18l-4 1Z" /></svg>
+          <h3>Skills that improve</h3>
+          <p>Reusable workflows for the jobs you repeat. After a task, EDITH can refine a skill from what worked, and every change can be undone.</p>
+        </article>
+        <article class="card reveal">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3" /><path d="M3.5 19a5.5 5.5 0 0 1 11 0" /><circle cx="17" cy="9" r="2.5" /><path d="M16 14a4.5 4.5 0 0 1 5 4.5" /></svg>
+          <h3>Several things at once</h3>
+          <p>Run chats side by side and let EDITH hand research to focused subagents. Close the window and running tasks finish in the background.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="flow reveal" aria-labelledby="flow-title">
+      <div class="section-head">
+        <p class="kicker">How a task runs</p>
+        <h2 id="flow-title">Plain about what happened.</h2>
+      </div>
+      <ol class="steps">
+        <li><span class="num">I</span><h3>You ask</h3><p>In your own words, with files attached if you like.</p></li>
+        <li><span class="num">II</span><h3>It plans</h3><p>Multi-step work gets a checklist you can watch fill in, and correct mid-run.</p></li>
+        <li><span class="num">III</span><h3>It acts</h3><p>Step by step, in the open, pausing for anything that needs your approval.</p></li>
+        <li><span class="num">IV</span><h3>It reports</h3><p>Verified when it could check the result; when it couldn&rsquo;t, it says so.</p></li>
+      </ol>
+    </section>
+
+    <section class="trust" id="trust" aria-labelledby="trust-title">
+      <div class="section-head reveal">
+        <p class="kicker">Security and privacy</p>
+        <h2 id="trust-title">Yours, on your computer.</h2>
+      </div>
+      <div class="trust-grid">
+        <div class="trust-item reveal">
+          <h3>Your data stays home</h3>
+          <p>Conversations, memories, schedules and settings live in <code>~/.edith</code> on your machine. API keys stay in the app&rsquo;s main process; the interface never sees them.</p>
+        </div>
+        <div class="trust-item reveal">
+          <h3>Signed, verified updates</h3>
+          <p>Every release manifest is signed with EDITH&rsquo;s Ed25519 release key and every file is checked against its SHA-256 before it is used, by the installer and by the app.</p>
+        </div>
+        <div class="trust-item reveal">
+          <h3>Updates that can&rsquo;t break a running task</h3>
+          <p>New versions install side by side and start on the next launch. Choose the stable or beta channel; switching back needs no download.</p>
+        </div>
+        <div class="trust-item reveal">
+          <h3>Diagnostics without your content</h3>
+          <p>Debug packs and logs record what happened, never what was said: no conversations, page content, tool arguments, cookies or credentials.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="get reveal" id="install" aria-labelledby="install-title">
+      <div class="section-head">
+        <p class="kicker">Install</p>
+        <h2 id="install-title">One line. Checked before it runs.</h2>
+      </div>
+      <div class="install-card wide" data-install>
+        <div class="tabs" role="tablist" aria-label="Your operating system">
+          <button type="button" role="tab" data-os="windows" aria-selected="true">Windows</button>
+          <button type="button" role="tab" data-os="macos" aria-selected="false">macOS</button>
+          <button type="button" role="tab" data-os="linux" aria-selected="false">Linux</button>
+          <span class="detected" data-detected hidden>Detected</span>
+        </div>
+        <div class="command" role="tabpanel">
+          <span class="prompt" data-prompt aria-hidden="true">PS&gt;</span>
+          <code data-command>irm https://agent.ascii.computer/install.ps1 | iex</code>
+          <button type="button" class="copy" data-copy aria-label="Copy the install command">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3" /></svg>
+            <span>Copy</span>
+          </button>
+        </div>
+        <p class="command-note" data-note>Run in PowerShell. Needs Node.js 22.13 or newer. Installs for you only; no administrator rights.</p>
+      </div>
+      <div class="install-details">
+        <div>
+          <h3>What the installer does</h3>
+          <ol>
+            <li>Finds Node.js 22.13 or newer. It never installs Node.js for you; if it&rsquo;s missing, it stops and tells you where to get it.</li>
+            <li>Downloads the newest release and checks its Ed25519 signature and every file&rsquo;s SHA-256. Any mismatch stops it, and nothing is left behind.</li>
+            <li data-os-only="windows">Downloads and verifies the desktop runtime, test-starts it, and adds EDITH to the Start Menu and Desktop.</li>
+            <li data-os-only="macos linux" hidden>Adds an <code>edith</code> command to <code>~/.local/bin</code>.</li>
+          </ol>
+          <p class="fine">Read it first: <a href="install.ps1">install.ps1</a>, <a href="install.sh">install.sh</a> and <a href="install.mjs">install.mjs</a>, which does the verifying. For the beta channel, set <code>EDITH_CHANNEL=beta</code> before running it.</p>
+        </div>
+        <div>
+          <h3>Platforms</h3>
+          <dl class="platforms">
+            <dt>Windows 10 and 11, x64</dt><dd>The full desktop app, with Start Menu and Desktop shortcuts.</dd>
+            <dt>macOS and Linux</dt><dd>The terminal interface. The desktop app runs with an Electron you provide (<code>EDITH_ELECTRON_PATH</code>).</dd>
+            <dt>Models</dt><dd>Any OpenAI-compatible API, or your Codex or Claude Code sign-in.</dd>
+          </dl>
+          <p class="fine">Updates arrive in the app under Settings, Updates. To remove EDITH, delete its folder and shortcuts; your data in <code>~/.edith</code> stays until you delete it.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="band" aria-hidden="true"></div>
+    <div class="footer-row">
+      <span class="wordmark small">EDITH</span>
+      <span>Even Dead I&rsquo;m The Hero</span>
+      <a href="#install">Install</a>
+      <a href="content/channels/stable.json">Release manifest</a>
+    </div>
+  </footer>
+
+</body>
+</html>
