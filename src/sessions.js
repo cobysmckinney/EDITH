@@ -11,6 +11,7 @@ import { isInternalUserMessage } from "./context.js";
 import { validTaskEvidence } from './task-evidence.js';
 import { validateBatch } from './batch-accounting.js';
 import { processAlive, PROCESS_STARTED_AT } from './process-owner.js';
+import { normalizeTaskNotes } from './task-notes.js';
 
 export const MAX_RECOVERY_FILES = 10;
 const SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$/;
@@ -156,7 +157,7 @@ function validTaskWorkspace(value, evidence) {
   return { taskId: value.taskId, plan: validPlan(value.plan), methods };
 }
 
-export function serializeSession({ messages, summary = "", model = "", toolMode = "bridge", workspace = process.cwd(), conversationId = "", plan = [], activeSkills = [], taskEvidence = null, taskUpdate = null, taskWorkspace = null, taskBatch = null, toolGroups = [], approvalMode = null, title }) {
+export function serializeSession({ messages, summary = "", model = "", toolMode = "bridge", workspace = process.cwd(), conversationId = "", plan = [], activeSkills = [], taskEvidence = null, taskUpdate = null, taskWorkspace = null, taskBatch = null, toolGroups = [], approvalMode = null, taskNotes = [], title }) {
   if (typeof summary !== "string" || typeof model !== "string" || typeof workspace !== "string" ||
       typeof conversationId !== "string" || (conversationId && !SESSION_ID_PATTERN.test(conversationId)) ||
       !["bridge", "native"].includes(toolMode)) throw new Error("Invalid session metadata or tool mode.");
@@ -171,7 +172,8 @@ export function serializeSession({ messages, summary = "", model = "", toolMode 
     model, workspace, toolMode, summary, conversationId, plan: bound?.plan ?? (evidence ? [] : validPlan(plan)),
     activeSkills: bound ? bound.methods.map(method => method.name) : (evidence ? [] : validSkillNames(activeSkills)),
     taskEvidence: evidence, taskUpdate: validTaskUpdate(taskUpdate, evidence), taskWorkspace: bound, taskBatch: batch,
-    toolGroups: validToolGroupIds(toolGroups), ...(["ask", "auto", "plan"].includes(approvalMode) ? { approvalMode } : {}), messages: safeMessages,
+    toolGroups: validToolGroupIds(toolGroups), ...(["ask", "auto", "plan"].includes(approvalMode) ? { approvalMode } : {}),
+    taskNotes: normalizeTaskNotes(taskNotes), messages: safeMessages,
   };
 }
 

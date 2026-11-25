@@ -31,6 +31,7 @@ export const READ_ONLY_TOOLS = new Set([
   "web_fetch",
   "memory_search",
   "update_plan",
+  "task_notes",
   "use_skill",
   "view_image",
   "list_scheduled_tasks",
