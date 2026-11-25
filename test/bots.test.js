@@ -199,7 +199,8 @@ test("tool handlers create, list, update, run and delete bots", () => {
 test("the BOTS context lists bots for the model", () => {
   const bot = bots.createBot({ name: "Weekly review", mission: "Review the week.", schedule: "0 17 * * 5" });
   bots.updateBot(bot.id, { enabled: false });
-  assert.match(botsFeature.context().text, new RegExp(`- ${bot.id} Weekly review \\(0 17 \\* \\* 5, paused; 0 runs\\)`));
+  // No run count: the block is part of the cached prefix of every chat.
+  assert.match(botsFeature.context().text, new RegExp(`- ${bot.id} Weekly review \\(0 17 \\* \\* 5, paused\\)\\n`));
 });
 
 test("a bot run reads its notebook and saves what it learned", async () => {

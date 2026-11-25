@@ -139,7 +139,9 @@ function botsContext() {
   let bots;
   try { bots = listBots(); } catch { return { title: "Bots", text: "" }; }
   if (!bots.length) return { title: "Bots", text: "" };
-  const lines = bots.map((bot) => `- ${bot.id} ${bot.name} (${bot.schedule ?? "manual"}${bot.enabled ? "" : ", paused"}; ${bot.runs ?? 0} runs)`);
+  // No run counts here: this block sits in the cached request prefix, which
+  // would change for every open chat each time any bot ran (bot_get has them).
+  const lines = bots.map((bot) => `- ${bot.id} ${bot.name} (${bot.schedule ?? "manual"}${bot.enabled ? "" : ", paused"})`);
   return { title: "Bots", text: `The user's task bots (details: bot_get; load_tools bots):\n${lines.join("\n")}\n` };
 }
 
