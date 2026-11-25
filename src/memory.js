@@ -214,6 +214,39 @@ export function memoryIndexText(memories = listMemories(), context = {}) {
   return lines.join("\n");
 }
 
+// The memory index as of one moment, kept for a conversation so the request
+// prefix that carries it stays the same (and prompt caches keep hitting)
+// when memories are saved mid-conversation. memoryChangesText lists what
+// changed since, for the varying end of the request.
+export function memorySnapshot(memories = listMemories(), context = {}) {
+  const scoped = memories.filter(memory => inScope(memory, context));
+  return { text: memoryIndexText(scoped), versions: new Map(scoped.map(memory => [memory.name, memory.updated])) };
+}
+
+const MAX_CHANGES_CHARS = 2_000;
+export function memoryChangesText(snapshot, memories = listMemories(), context = {}) {
+  if (!snapshot) return "";
+  const current = memories.filter(memory => inScope(memory, context));
+  const lines = [];
+  for (const memory of [...current].sort((a, b) => b.updated.localeCompare(a.updated))) {
+    const before = snapshot.versions.get(memory.name);
+    if (before === memory.updated) continue;
+    lines.push(`- ${memory.name} (${memory.type}): ${memory.description} [${before === undefined ? "new" : "updated"}]`);
+  }
+  const names = new Set(current.map(memory => memory.name));
+  for (const name of snapshot.versions.keys()) if (!names.has(name)) lines.push(`- ${name}: deleted`);
+  if (!lines.length) return "";
+  const kept = [];
+  let used = 0;
+  for (const line of lines) {
+    if (used + line.length > MAX_CHANGES_CHARS) break;
+    used += line.length + 1;
+    kept.push(line);
+  }
+  if (kept.length < lines.length) kept.push(`[${lines.length - kept.length} more changes; find them with memory_search.]`);
+  return "MEMORY CHANGES SINCE THE MEMORY LIST ABOVE WAS TAKEN (these supersede it)\n" + kept.join("\n");
+}
+
 const publicMemory = ({ name, description, type, updated, content, provenance, project, application, observed_at, status, replaces, replaced_by }) =>
   ({ name, description, type, updated, content, provenance, project, application, observed_at, status, replaces, replaced_by });
 

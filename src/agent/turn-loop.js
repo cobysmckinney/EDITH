@@ -23,7 +23,7 @@ import { requestPlan } from "../load-balancer.js";
 import { readProviders } from "../providers.js";
 import { buildRequestMessages, prepareToolCalls, looksLikeDetachedToolRefusal, BridgeProtocolError, toolResultMessage, mergeConsecutiveUserMessages, stripStoredReasoning } from "../protocol.js";
 import { createResponseView, createThinkingView } from "../ui-helpers.js";
-import { memoryIndexText } from "../memory.js";
+import { memorySnapshot, memoryChangesText } from "../memory.js";
 import { featureContextCategories } from "../features/index.js";
 import { createTaskEvidence, taskOutcome, isVerifiable } from "../task-evidence.js";
 import { describeAttachments, attachmentRecord, imagePartsFor } from "../attachments.js";
@@ -351,7 +351,10 @@ export function installTurnLoop(ctx) {
     // A subagent on its own model must not calibrate the chat model's
     // characters-per-token ratio.
     const model = turn.modelName ?? ctx.currentModel();
-    if (usage.record(reply.usage, { prices: turn.tunables.prices, requestChars: turn.modelName ? null : textChars, model })) publishUsage();
+    const recorded = usage.record(reply.usage, { prices: turn.tunables.prices, requestChars: turn.modelName ? null : textChars, model });
+    if (!recorded) return;
+    ctx.recordPromptTokens?.(turn, recorded);
+    publishUsage();
   }
 
   // One read-only follow-up round when every unresolved action was submitted
@@ -416,23 +419,43 @@ export function installTurnLoop(ctx) {
 
   // ------------------------------------------------------------ requests --
 
+  // The memory index for this conversation's request prefix, taken once and
+  // kept until the prefix changes anyway: a new or resumed conversation (a
+  // different history array) or a compaction (applyCompaction clears it).
+  // Memories saved meanwhile are listed at the end of the request instead.
+  function conversationMemory() {
+    if (ctx.memorySnapshot?.conversation !== ctx.conversation) {
+      ctx.memorySnapshot = { conversation: ctx.conversation, ...memorySnapshot() };
+    }
+    return { index: ctx.memorySnapshot.text, changes: memoryChangesText(ctx.memorySnapshot) };
+  }
+
+  // Notes that change from turn to turn go to the end of the request with the
+  // turn context, so they never alter the long, cacheable prefix.
+  function volatileNotes(turn) {
+    if (!turn.notes) turn.notes = featureTurnNotes(ctx.featureStates);
+    const notes = { ...turn.notes };
+    if (ctx.latestTaskUpdate?.taskId === ctx.activeTaskEvidence?.taskId && ctx.latestTaskUpdate.status === 'applied') {
+      notes['Task correction (continuation note)'] = `An update was applied. Current correction: ${ctx.latestTaskUpdate.text.slice(0, 500)}${ctx.latestTaskUpdate.text.length > 500 ? ' [note abbreviated; consult saved task history before acting]' : ''}. Do not replay earlier proposed actions.`;
+    }
+    return Object.entries(notes).filter(([, text]) => text && String(text).trim()).map(([name, text]) => `\n${name.toUpperCase()}\n${text}`);
+  }
+
   // The conversation's request inputs: the client context categories, the
   // turn state, and a builder that protects an applied task correction.
   function rootRequestContext(turn) {
     const { mode, tunables } = turn;
     const confirm = ctx.confirmTools?.(tunables) ?? tunables.confirmTools;
+    const memory = conversationMemory();
     const categories = { "Tool approval": confirm ? "required" : "autonomous (no host confirmation)",
       "Approval mode": ctx.modeNote?.(tunables) ?? "",
-      ...(ctx.resumeNotice ? { "Resumed history": ctx.resumeNotice } : {}),
-      ...(ctx.latestTaskUpdate?.taskId === ctx.activeTaskEvidence?.taskId && ctx.latestTaskUpdate.status === 'applied'
-        ? { 'Task correction (continuation note)': `An update was applied. Current correction: ${ctx.latestTaskUpdate.text.slice(0, 500)}${ctx.latestTaskUpdate.text.length > 500 ? ' [note abbreviated; consult saved task history before acting]' : ''}. Do not replay earlier proposed actions.` }
-        : {}) };
-    categories.Memory = "Saved memories about the user (read one with memory_search):\n" + memoryIndexText();
-    if (!turn.notes) turn.notes = featureTurnNotes(ctx.featureStates);
-    Object.assign(categories, turn.notes);
+      ...(ctx.resumeNotice ? { "Resumed history": ctx.resumeNotice } : {}) };
+    categories.Memory = "Saved memories about the user (read one with memory_search):\n" + memory.index;
     Object.assign(categories, featureContextCategories());
+    const notes = volatileNotes(turn);
+    if (memory.changes) notes.push(`\n${memory.changes}`);
     const turnState = { now: new Date(), plan: ctx.plan, activeSkills: [...activeSkills], currentImages: turn.currentImages,
-      toolGroups: turn.toolset.activeGroups() };
+      toolGroups: turn.toolset.activeGroups(), notes };
     const build = (items) => {
       // Correction metadata is host-owned. A compacted summary may omit or
       // paraphrase it; reserve the exact text in the budget and reattach only
@@ -506,6 +529,7 @@ export function installTurnLoop(ctx) {
         turn.sink.activity("Screenshot omitted because the complete request exceeded MAX_CONTEXT_CHARS; text results remain available.");
       }
     }
+    ctx.recordContextRequest?.(turn, build, measuredTools, measured.chars);
     // Images cost tokens unrelated to their characters, so only text-only
     // requests calibrate the characters-per-token ratio.
     return { messages, providerTools, textChars: images ? null : measured.chars };
@@ -513,6 +537,9 @@ export function installTurnLoop(ctx) {
 
   function applyCompaction(history, compaction) {
     history.splice(0, history.length, ...compaction.history);
+    // The prefix changed anyway: take a fresh memory index with it.
+    ctx.memorySnapshot = null;
+    if (compaction.dropCount) ctx.noteCompaction?.();
     if (compaction.summaryError) ui.activity(`Model summary failed; used the deterministic record instead: ${compaction.summaryError.message}`);
     if (compaction.shortened) ui.activity(`Shortened ${compaction.shortened} earlier tool results in the current task to fit MAX_CONTEXT_CHARS.`);
     if (compaction.dropCount) ui.activity(`Context compacted (${compaction.mode} summary): ${compaction.dropCount} messages; ${compaction.charsBefore} -> ${compaction.charsAfter} characters`);

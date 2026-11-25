@@ -135,6 +135,11 @@ export const COMMANDS = [
   { name: "/usage", description: "Show token usage and cost", help:
     "Token counts (and cost estimates when PRICE_* is set) for the last request,\n" +
     "this conversation, today and recent days. Totals are kept in ~/.edith/usage.json." },
+  { name: "/context", description: "Show how full the context window is", help:
+    "The model's context window and where it comes from, how much of the request\n" +
+    "budget the conversation uses (instructions and tools, conversation, tool\n" +
+    "results), and how often older turns were compacted. Set CONTEXT_TOKENS to\n" +
+    "the model's window when EDITH cannot detect it." },
   { name: "/debug", description: "List saved debug packs", usage: "[save]", help:
     "List debug packs saved in ~/.edith/debug, or take a snapshot now. EDITH saves\n" +
     "one automatically whenever a request, tool or the app itself fails." },

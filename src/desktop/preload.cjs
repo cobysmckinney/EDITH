@@ -103,6 +103,7 @@ const chats = Object.freeze({
   resume: (chatId, sessionId, here = false) => callChat('chats:resume', chatId, sessionId, here),
   deleteSession: (chatId, sessionId) => callChat('sessions:delete', chatId, sessionId),
   usage: chatId => callChat('chats:usage', chatId),
+  context: chatId => callChat('chats:context', chatId),
   // Every event of every chat (chat events carry chatId and seq).
   onEvent: callback => subscribe(allListeners, callback),
   // Older-renderer helpers: which chat it shows, and switching it.

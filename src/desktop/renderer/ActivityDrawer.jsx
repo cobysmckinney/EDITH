@@ -28,6 +28,28 @@ function UsageSection({ chatId, refresh }) {
   </section>;
 }
 
+// How full the next request is against the model's context window, and
+// what fills it. Numbers only; the main process never sends content here.
+function ContextSection({ chatId, refresh }) {
+  const fetchContext = useCallback(() => (chatId ? api.chats.context(chatId) : Promise.resolve(null)), [chatId]);
+  const { data } = useLoader(fetchContext, refresh);
+  if (!data) return null;
+  const { request } = data;
+  return <section className="drawer-section" aria-label="Context">
+    <h3>Context{request && <span>{request.percent}% used</span>}</h3>
+    {request && <>
+      <div className={`context-meter${request.percent >= 85 ? ' full' : ''}`} role="meter" aria-valuemin={0} aria-valuemax={100}
+        aria-valuenow={request.percent} aria-label="Context used"><span style={{ width: `${request.percent}%` }} /></div>
+      <table className="usage-table"><tbody>
+        {request.parts.map(part => <tr key={part.id}><td>{part.label}</td><td>≈{formatTokens(part.tokens)} tokens</td></tr>)}
+        {request.promptTokens ? <tr><td>Last prompt (provider count)</td><td>{formatTokens(request.promptTokens)} tokens</td></tr> : null}
+        <tr><td>Compactions</td><td>{data.compactions}</td></tr>
+      </tbody></table>
+    </>}
+    <p className="drawer-note">{data.description}</p>
+  </section>;
+}
+
 function DiagnosticsSection({ refresh, onError }) {
   const { data, reload } = useLoader(api.diagnostics, refresh);
   const snapshot = () => api.debug().then(reload).catch(onError);
@@ -54,6 +76,7 @@ export function ActivityDrawer({ open, chatId, onClose, entries, reasoning, onRe
     </div>
     {open && <div className="drawer-body">
       <UsageSection chatId={chatId} refresh={refresh} />
+      <ContextSection chatId={chatId} refresh={refresh} />
       <section className="drawer-section" aria-label="Live log">
         <h3>Log</h3>
         <div className="activity-tools">

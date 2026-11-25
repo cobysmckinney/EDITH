@@ -379,6 +379,10 @@ try {
   await until("!!document.getElementById('activity-toggle')");
   await js("document.getElementById('activity-toggle').click()");
   await until("!document.getElementById('activity').hidden && !!document.querySelector('.usage-table')");
+  // The context meter: the chat has had requests, so it shows how full it is.
+  await until("!!document.querySelector('section[aria-label=Context] .context-meter')");
+  assert.match(await js("document.querySelector('section[aria-label=Context] h3').textContent"), /^Context\d+% used$/);
+  assert.match(await js("document.querySelector('section[aria-label=Context] .drawer-note').textContent"), /Context window/);
   await shot('activity');
   await js("document.getElementById('activity-toggle').click()");
   await until("document.getElementById('activity').hidden");

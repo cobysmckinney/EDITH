@@ -190,6 +190,8 @@ function installChatHandlers() {
     return ['received', 'applied'].includes(agent.sessionSnapshot().taskUpdate?.status);
   });
   handle('chats:usage', chatId => data.usageView(chats.get(chatId).agent.usageSnapshot().session));
+  // Numbers only (src/agent/context-report.js); no conversation content.
+  handle('chats:context', chatId => chats.get(chatId).agent.contextSnapshot());
 }
 
 // Attachments are stored in the main process, staged per chat; the renderer

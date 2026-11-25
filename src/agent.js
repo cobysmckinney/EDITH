@@ -28,6 +28,7 @@ import { installSettings, normalizeMaxToolRounds } from "./agent/settings.js";
 import { installToolGroups } from "./agent/tool-groups.js";
 import { installToolDispatch, toolLocation, groupToolBatches, summarizeToolResult } from "./agent/tool-dispatch.js";
 import { installTurnLoop } from "./agent/turn-loop.js";
+import { installContextReport } from "./agent/context-report.js";
 import { installSubagents } from "./agent/subagents.js";
 import { installQuotaPause } from "./agent/quota-pause.js";
 import { installModes } from "./agent/modes.js";
@@ -78,6 +79,7 @@ export function createAgent(ui, dependencies = {}) {
   installToolDispatch(ctx);
   installLearningHook(ctx);
   installTurnLoop(ctx);
+  installContextReport(ctx);
   installSubagents(ctx);
   installQuotaPause(ctx);
   installModes(ctx);
@@ -115,6 +117,8 @@ export function createAgent(ui, dependencies = {}) {
     get conversationId() { return ctx.conversationId; },
     sessionSnapshot() { return ctx.sessionState(); },
     usageSnapshot() { return { turn: ctx.usage.turn, session: ctx.usage.session }; },
+    // The context meter (src/agent/context-report.js): numbers only.
+    contextSnapshot: () => ctx.contextReport(),
     debugState: () => debugState(ctx),
     syncSettings: ctx.syncSettings,
     persistConversation: ctx.persistConversation,

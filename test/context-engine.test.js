@@ -177,3 +177,59 @@ test("a task too large for an assumed window says which window was assumed", asy
   assert.ok(errors.some((text) => /Context window unknown for fixture; assuming 32,000 tokens/.test(text)), errors.join("\n"));
   agent.quit();
 });
+
+test("a memory saved mid-conversation leaves the request prefix unchanged and is listed at the end", async () => {
+  const { saveMemory } = await import("../src/memory.js");
+  saveMemory({ name: "home-city", description: "Lives in Portland", type: "user", content: "Portland, Oregon." });
+  const sent = [];
+  let request = 0;
+  const api = async (messages) => {
+    sent.push(messages);
+    request++;
+    if (request === 1) return calls("memory_save", { name: "likes-tea", description: "Prefers green tea", type: "preference", content: "Green tea." });
+    return final("ok");
+  };
+  const agent = createAgent(mockUi(), { executeLlmCall: api, loadCustomTools: async () => [] });
+  await agent.start();
+  await agent.submit("Remember that I like green tea");
+  await agent.submit("Thanks");
+  const text = (message) => (Array.isArray(message.content) ? message.content.map((part) => part.text ?? "").join("") : message.content);
+  const prefix = (messages) => text(messages[0]).split("[User message")[0];
+  assert.match(prefix(sent[0]), /home-city/);
+  assert.equal(prefix(sent[1]), prefix(sent[0]), "the saved memory does not change the cached prefix");
+  assert.equal(prefix(sent[2]), prefix(sent[0]), "nor on the next turn");
+  assert.doesNotMatch(prefix(sent[2]), /likes-tea/);
+  assert.match(text(sent[2].at(-1)), /MEMORY CHANGES SINCE[\s\S]*likes-tea \(preference\): Prefers green tea \[new\]/);
+  await agent.submit("/new");
+  await agent.submit("Hello again");
+  assert.match(prefix(sent.at(-1)), /likes-tea/, "a new conversation takes a fresh memory list");
+  assert.doesNotMatch(text(sent.at(-1).at(-1)), /MEMORY CHANGES/);
+  agent.quit();
+});
+
+test("the context report breaks the request down without content and /context shows it", async () => {
+  writeFileSync(join(workspace, "notes.txt"), `SECRET-NOTE ${"n".repeat(5_000)}`);
+  let request = 0;
+  const api = async () => (++request === 1 ? calls("read_file", { path: "notes.txt" })
+    : { ...final("Read it."), usage: { prompt_tokens: 9_876, completion_tokens: 10 } });
+  const ui = mockUi();
+  const agent = createAgent(ui, { executeLlmCall: api, loadCustomTools: async () => [] });
+  await agent.start();
+  assert.equal(agent.contextSnapshot().request, null, "nothing before the first request");
+  await agent.submit("Read notes.txt");
+  const report = agent.contextSnapshot();
+  assert.equal(report.source, "unknown");
+  assert.deepEqual(report.request.parts.map((part) => part.id), ["instructions", "conversation", "results"]);
+  const results = report.request.parts.find((part) => part.id === "results");
+  assert.ok(results.chars > 5_000 && results.chars < 7_000, `results ${results.chars}`);
+  assert.equal(report.request.parts.reduce((sum, part) => sum + part.chars, 0), report.request.chars);
+  assert.equal(report.request.promptTokens, 9_876);
+  assert.equal(report.compactions, 0);
+  assert.doesNotMatch(JSON.stringify(report), /SECRET-NOTE|fixture-not-a-secret/, "numbers only");
+  await agent.submit("/context");
+  const shown = ui.events.filter((event) => event[0] === "notice" || (event[0] === "message" && event[1] === "CONTEXT")).map((event) => event.slice(1).join(" ")).join("\n");
+  assert.match(shown, /Context window unknown for fixture[\s\S]*Tool results: about/);
+  await agent.submit("/new");
+  assert.equal(agent.contextSnapshot().request, null, "a new conversation starts its own meter");
+  agent.quit();
+});
