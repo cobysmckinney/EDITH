@@ -6,12 +6,16 @@ import { syncBuiltinESMExports } from "node:module";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createServer } from "node:http";
 
 const home = mkdtempSync(join(tmpdir(), "edith-web-memory-"));
 process.env.HOME = home; process.env.USERPROFILE = home;
 const { htmlToText, parseDuckDuckGoResults, webFetchTool, webSearchTool } = await import("../src/web.js");
+const { isPrivateAddress } = await import("../src/web-guard.js");
 const { memorySaveTool, memorySearchTool, memoryDeleteTool, memoryIndexText, listMemories } = await import("../src/memory.js");
 test.after(() => rmSync(home, { recursive: true, force: true }));
+
+const publicLookup = async () => [{ address: "93.184.215.14", family: 4 }];
 
 function withFetch(handler, run) {
   const original = globalThis.fetch;
@@ -38,24 +42,58 @@ test("web_fetch follows checked redirects, pages long text and marks it untruste
     if (String(url) === "https://example.test/old") return new Response(null, { status: 301, headers: { location: "/new" } });
     return new Response(body, { headers: { "content-type": "text/html; charset=utf-8" } });
   }, async () => {
-    const first = await webFetchTool({ url: "https://example.test/old", max_chars: 1000 });
+    const first = await webFetchTool({ url: "https://example.test/old", max_chars: 1000 }, { lookup: publicLookup });
     assert.equal(first.final_url, "https://example.test/new");
     assert.equal(first.truncated, true);
     assert.equal(first.content.length, 1000);
     assert.match(first.notice, /untrusted/);
-    const second = await webFetchTool({ url: "https://example.test/old", start: first.next_start, max_chars: 1000 });
+    const second = await webFetchTool({ url: "https://example.test/old", start: first.next_start, max_chars: 1000 }, { lookup: publicLookup });
     assert.ok(second.content.startsWith("word") || second.content.startsWith(" word") || second.content.length > 0);
   });
   await withFetch(async () => new Response(null, { status: 302, headers: { location: "file:///etc/passwd" } }), async () => {
-    assert.match((await webFetchTool({ url: "https://example.test/" })).error, /http and https/);
+    assert.match((await webFetchTool({ url: "https://example.test/" }, { lookup: publicLookup })).error, /http and https/);
   });
 });
 
 test("web_fetch refuses non-web URLs and reports binary content instead of decoding it", async () => {
   assert.match((await webFetchTool({ url: "file:///etc/hosts" })).error, /http and https/);
-  assert.match((await webFetchTool({ url: "https://user:pw@example.test/" })).error, /credentials/);
+  assert.match((await webFetchTool({ url: "https://user:pw@example.test/" }, { lookup: publicLookup })).error, /credentials/);
   await withFetch(async () => new Response(Buffer.from("%PDF-1.7"), { headers: { "content-type": "application/pdf" } }), async () => {
-    assert.match((await webFetchTool({ url: "https://example.test/a.pdf" })).error, /run_shell/);
+    assert.match((await webFetchTool({ url: "https://example.test/a.pdf" }, { lookup: publicLookup })).error, /run_shell/);
+  });
+});
+
+test("private, loopback and link-local addresses are classified as not public", () => {
+  for (const address of ["127.0.0.1", "10.1.2.3", "172.16.0.1", "172.31.255.255", "192.168.1.1", "169.254.169.254", "0.0.0.0",
+    "100.64.0.1", "224.0.0.1", "255.255.255.255", "::", "::1", "fc00::1", "fd12:3456::1", "fe80::1%eth0", "ff02::1",
+    "::ffff:127.0.0.1", "::ffff:7f00:1", "::ffff:169.254.169.254", "64:ff9b::a9fe:a9fe", "2002:c0a8:101::1", "not-an-ip"]) {
+    assert.equal(isPrivateAddress(address), true, address);
+  }
+  for (const address of ["93.184.215.14", "8.8.8.8", "172.32.0.1", "2606:4700::1111", "::ffff:8.8.8.8", "2002:808:808::1"]) {
+    assert.equal(isPrivateAddress(address), false, address);
+  }
+});
+
+test("web_fetch refuses local targets on the first request and on every redirect hop", async () => {
+  let hits = 0;
+  const server = createServer((request, response) => { hits++; response.end("local secret"); });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const direct = await webFetchTool({ url: `http://127.0.0.1:${server.address().port}/` });
+    assert.match(direct.error, /private or local address 127\.0\.0\.1[\s\S]*ask them/);
+    assert.match((await webFetchTool({ url: `http://[::1]:${server.address().port}/` })).error, /private or local/);
+    const resolvesLocal = await webFetchTool({ url: "http://intranet.example/" }, { lookup: async () => [{ address: "93.184.215.14", family: 4 }, { address: "10.0.0.5", family: 4 }] });
+    assert.match(resolvesLocal.error, /10\.0\.0\.5/);
+    assert.equal(hits, 0);
+  } finally { server.close(); }
+  const requested = [];
+  await withFetch(async (url) => {
+    requested.push(String(url));
+    return new Response(null, { status: 302, headers: { location: "http://169.254.169.254/latest/meta-data/" } });
+  }, async () => {
+    const result = await webFetchTool({ url: "https://example.test/hop" }, { lookup: publicLookup });
+    assert.match(result.error, /169\.254\.169\.254/);
+    assert.deepEqual(requested, ["https://example.test/hop"]);
   });
 });
 

@@ -6,6 +6,7 @@ import { TextDecoder } from "node:util";
 import { readSavedConfig } from "./config.js";
 import { detectBom } from "./binary.js";
 import { requestSignal } from "./request-signal.js";
+import { assertPublicUrl } from "./web-guard.js";
 
 const FETCH_TIMEOUT_MS = 20_000;
 const MAX_DOWNLOAD_BYTES = 5_000_000;
@@ -114,10 +115,12 @@ async function readLimited(response, limit) {
   return { bytes: Buffer.concat(chunks), truncated };
 }
 
-// Redirects are followed by hand so every hop is checked as an http(s) URL.
-async function fetchFollowing(url, signal, headers = {}) {
+// Redirects are followed by hand so every hop is checked as a public
+// http(s) URL before it is requested.
+async function fetchFollowing(url, signal, { headers = {}, lookup } = {}) {
   let current = url;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    await assertPublicUrl(current, lookup);
     const response = await fetch(current, { redirect: "manual", signal,
       headers: { "user-agent": USER_AGENT, accept: "text/html,application/xhtml+xml,application/json,text/plain;q=0.9,*/*;q=0.5", ...headers } });
     const location = response.headers.get("location");
@@ -168,7 +171,7 @@ export async function webFetchTool(args = {}, context = {}) {
   const start = Math.max(0, Math.floor(Number(args.start) || 0));
   const started = Date.now();
   try {
-    const { response, finalUrl } = await fetchFollowing(url, requestSignal(context.signal, FETCH_TIMEOUT_MS));
+    const { response, finalUrl } = await fetchFollowing(url, requestSignal(context.signal, FETCH_TIMEOUT_MS), { lookup: context.lookup });
     const contentType = response.headers.get("content-type") || "";
     const type = contentType.split(";")[0].trim().toLowerCase();
     const { bytes, truncated: downloadTruncated } = await readLimited(response, MAX_DOWNLOAD_BYTES);
@@ -188,6 +191,7 @@ export async function webFetchTool(args = {}, context = {}) {
       ...(downloadTruncated ? { download_truncated: true } : {}), notice: UNTRUSTED_NOTE };
   } catch (error) {
     if (context.signal?.aborted) throw error;
+    if (error.privateTarget) return { url: url.href, error: error.message };
     return { url: url.href, error: error.name === "TimeoutError" ? `Timed out after ${FETCH_TIMEOUT_MS / 1000}s.` : `Fetch failed: ${error.cause?.code || error.message}` };
   }
 }
@@ -297,7 +301,7 @@ export const WEB_TOOL_DEFINITIONS = [
     type: "function",
     function: {
       name: "web_fetch",
-      description: "Fetch a web page or text/JSON URL directly and return its readable text (headings, lists and links kept as Markdown). Much faster than the computer tool for public pages. Long pages are paged: pass start from next_start to continue. Use the computer tool instead for pages behind a login or that need interaction.",
+      description: "Fetch a web page or text/JSON URL directly and return its readable text (headings, lists and links kept as Markdown). Much faster than the computer tool for public pages. Long pages are paged: pass start from next_start to continue. Public internet addresses only; local and private-network addresses are refused. Use the computer tool instead for pages behind a login or that need interaction.",
       parameters: {
         type: "object",
         properties: {
