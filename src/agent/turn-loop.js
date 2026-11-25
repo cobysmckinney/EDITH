@@ -199,6 +199,7 @@ export function installTurnLoop(ctx) {
       // calls are recorded here too: they are part of what the task did.
       userText: text,
       toolLog: [],
+      selectedSkills: new Set(),
       historyStart: ctx.conversation.length,
     });
     current.turn = turn;
@@ -444,7 +445,7 @@ This is the last reply allowed for this request (MAX_TOOL_ROUNDS). Do not reques
   // Notes that change from turn to turn go to the end of the request with the
   // turn context, so they never alter the long, cacheable prefix.
   function volatileNotes(turn) {
-    if (!turn.notes) turn.notes = featureTurnNotes(ctx.featureStates);
+    if (!turn.notes) turn.notes = featureTurnNotes(ctx.featureStates, { userText: turn.userText ?? "", skills: ctx.userSkills });
     const notes = { ...turn.notes };
     if (ctx.latestTaskUpdate?.taskId === ctx.activeTaskEvidence?.taskId && ctx.latestTaskUpdate.status === 'applied') {
       notes['Task correction (continuation note)'] = `An update was applied. Current correction: ${ctx.latestTaskUpdate.text.slice(0, 500)}${ctx.latestTaskUpdate.text.length > 500 ? ' [note abbreviated; consult saved task history before acting]' : ''}. Do not replay earlier proposed actions.`;
@@ -466,7 +467,8 @@ This is the last reply allowed for this request (MAX_TOOL_ROUNDS). Do not reques
     const notes = volatileNotes(turn);
     if (memory.changes) notes.push(`\n${memory.changes}`);
     const turnState = { now: new Date(), plan: ctx.plan, taskNotes: ctx.taskNotes, activeSkills: [...activeSkills], currentImages: turn.currentImages,
-      toolGroups: turn.toolset.activeGroups(), notes };
+      toolGroups: turn.toolset.activeGroups(), notes,
+      onSelectedSkills: (names) => { for (const name of names) turn.selectedSkills?.add(name); } };
     const build = (items) => {
       // Correction metadata is host-owned. A compacted summary may omit or
       // paraphrase it; reserve the exact text in the budget and reattach only

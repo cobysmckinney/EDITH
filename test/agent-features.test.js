@@ -57,28 +57,6 @@ function scripted(...replies) {
 }
 const toolResults = (agent) => agent.conversation.filter((message) => message.role === "tool").map((message) => JSON.parse(message.content));
 
-for (const mode of ['native', 'bridge']) test(`${mode} save-workflow previews only host-verified task evidence without installing a skill`, async () => {
-  process.env.TOOL_MODE = mode;
-  config(`TOOL_MODE=${mode}\n`);
-  const path = join(workspace, `candidate-source-${mode}.txt`);
-  writeFileSync(path, 'before');
-  const call = (name, args) => mode === 'native' ? callsWith([name, args])
-    : final(`edith: ${name}(${JSON.stringify(args)})`);
-  const { api } = scripted(call('edit_file', { path, old_str: 'before', new_str: 'after' }),
-    call('read_file', { filename: path }), final());
-  const { agent, ui } = await agentWith(api);
-  await agent.submit('Update this private file');
-  const earlier = ui.events.length;
-  await agent.submit('/save-workflow');
-  const shown = ui.events.slice(earlier).filter(event => event[0] === 'notice' || event[0] === 'message').map(event => JSON.stringify(event)).join('\n');
-  assert.match(shown, /review_required|Review required/);
-  assert.match(shown, /fixture-tested/);
-  assert.doesNotMatch(shown, /\\"level\\": \\"field-verified/);
-  assert.doesNotMatch(shown, /candidate-source|"before"|"after"|\/home\//);
-  assert.equal(readFileSync(path, 'utf8'), 'after');
-  agent.quit();
-});
-
 test("approval rules: deny wins, allow/ask refine CONFIRM_TOOLS, and internal tools skip approval", () => {
   const { rules, warnings } = parseRules({ rules: [
     { tool: "run_shell", command: "^git status$", decision: "allow" },

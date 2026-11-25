@@ -6,6 +6,7 @@ import { readdirSync, readFileSync, statSync, mkdirSync, rmSync, chmodSync, rena
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { MEMORY_DIR } from "./constants.js";
+import { tokenize, rankDocuments } from "./search-terms.js";
 
 export const MEMORY_TYPES = ["user", "preference", "project", "reference", "fact"];
 const NAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -48,7 +49,7 @@ export function parseMemory(text, fallbackName = "") {
     project: SCOPE_PATTERN.test(fields.project ?? '') ? fields.project : undefined,
     application: SCOPE_PATTERN.test(fields.application ?? '') ? fields.application : undefined,
     observed_at: DATE_PATTERN.test(fields.observed_at ?? '') ? fields.observed_at : undefined,
-    status: ['active', 'replaced', 'invalidated'].includes(fields.status) ? fields.status : 'active',
+    status: ['active', 'replaced'].includes(fields.status) ? fields.status : 'active',
     replaces: NAME_PATTERN.test(fields.replaces ?? '') ? fields.replaces : undefined,
     replaced_by: NAME_PATTERN.test(fields.replaced_by ?? '') ? fields.replaced_by : undefined,
     content: (match ? match[2] : text).trim(),
@@ -175,30 +176,70 @@ export function deleteMemory(name) {
   return memory;
 }
 
-// Simple term scoring: name and description matches count more than body
-// matches. Small stores do not need an embedding index.
+// Whether a memory belongs to the given project/application context (an
+// unscoped memory belongs everywhere). Small stores need no embedding index.
 function inScope(memory, context = {}) {
   return memory.status === 'active' && (!memory.project || memory.project === context.project) &&
     (!memory.application || memory.application === context.application);
 }
 
+// "project=alpha, application=portal", or "" for an unscoped memory.
+export function scopeLabel(memory) {
+  return [memory.project && `project=${memory.project}`, memory.application && `application=${memory.application}`].filter(Boolean).join(", ");
+}
+
+const hasScope = (context) => Boolean(context.project || context.application);
+
+// A query without a project or application searches every scope (results
+// carry their scope); with one, only that scope and unscoped memories.
+// Word terms of a memory's head (name, description) and body, cached by
+// name and version so repeated searches do not re-tokenize every file.
+const termCache = new Map();
+function memoryTerms(memory) {
+  const key = `${memory.name}\u0000${memory.updated}\u0000${memory.description}\u0000${memory.content.length}`;
+  let terms = termCache.get(key);
+  if (!terms) {
+    if (termCache.size > 2 * MAX_MEMORIES) termCache.clear();
+    terms = { head: new Set(tokenize(`${memory.name.replace(/-/g, " ")} ${memory.description}`)), body: tokenize(memory.content) };
+    termCache.set(key, terms);
+  }
+  return terms;
+}
+
+// Ranked word matches (rankDocuments: head = name and description), newest
+// first on ties. Returns [{ memory, score, matched }] best first.
+export function rankMemories(query, memories) {
+  return rankDocuments(query, memories.map((memory) => ({ item: memory, ...memoryTerms(memory) })))
+    .map(({ item, score, matched }) => ({ memory: item, score, matched }))
+    .sort((a, b) => b.score - a.score || b.memory.updated.localeCompare(a.memory.updated));
+}
+
 export function searchMemories(query, limit = 8, context = {}) {
-  const terms = String(query ?? "").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((term) => term.length > 1);
-  const memories = listMemories().filter(memory => inScope(memory, context));
-  if (!terms.length) return memories.slice(0, limit);
-  return memories.map((memory) => {
-    const head = `${memory.name} ${memory.description}`.toLowerCase();
-    const body = memory.content.toLowerCase();
-    const score = terms.reduce((total, term) => total + (head.includes(term) ? 3 : 0) + (body.includes(term) ? 1 : 0), 0);
-    return { memory, score };
-  }).filter((entry) => entry.score > 0).sort((a, b) => b.score - a.score || b.memory.updated.localeCompare(a.memory.updated))
-    .slice(0, limit).map((entry) => entry.memory);
+  const hasTerms = tokenize(query).length > 0;
+  const everyScope = hasTerms && !hasScope(context);
+  const memories = listMemories().filter(memory => everyScope ? memory.status === 'active' : inScope(memory, context));
+  if (!hasTerms) return memories.slice(0, limit);
+  return rankMemories(query, memories).slice(0, limit).map((entry) => entry.memory);
+}
+
+// One line per scope outside the context: how many memories it holds and
+// how to search it, so scoped memories are discoverable without listing them.
+function scopeSummaryLines(memories, context) {
+  const counts = new Map();
+  for (const memory of memories) {
+    if (memory.status !== 'active' || inScope(memory, context)) continue;
+    const label = scopeLabel(memory);
+    counts.set(label, (counts.get(label) ?? 0) + 1);
+  }
+  return [...counts].sort((a, b) => a[0].localeCompare(b[0])).slice(0, 40).map(([label, count]) =>
+    `- ${count} ${count === 1 ? "memory" : "memories"} for ${label}; search with memory_search ${label.replace(", ", " ")}`);
 }
 
 // The index that goes into the stable context block.
 export function memoryIndexText(memories = listMemories(), context = {}) {
+  const scoped = scopeSummaryLines(memories, context);
   memories = memories.filter(memory => inScope(memory, context));
-  if (!memories.length) {
+  if (!memories.length && !scoped.length) {
     return "No saved memories yet. Save durable facts about the user with memory_save when you learn them.";
   }
   const lines = [];
@@ -211,6 +252,7 @@ export function memoryIndexText(memories = listMemories(), context = {}) {
     lines.push(line);
   }
   if (omitted) lines.push(`[${omitted} older memories not listed; find them with memory_search.]`);
+  if (scoped.length) lines.push("Scoped memories (not listed; memory_search with a query also searches them):", ...scoped);
   return lines.join("\n");
 }
 
@@ -220,7 +262,7 @@ export function memoryIndexText(memories = listMemories(), context = {}) {
 // changed since, for the varying end of the request.
 export function memorySnapshot(memories = listMemories(), context = {}) {
   const scoped = memories.filter(memory => inScope(memory, context));
-  return { text: memoryIndexText(scoped), versions: new Map(scoped.map(memory => [memory.name, memory.updated])) };
+  return { text: memoryIndexText(memories, context), versions: new Map(scoped.map(memory => [memory.name, memory.updated])) };
 }
 
 const MAX_CHANGES_CHARS = 2_000;
@@ -248,7 +290,8 @@ export function memoryChangesText(snapshot, memories = listMemories(), context =
 }
 
 const publicMemory = ({ name, description, type, updated, content, provenance, project, application, observed_at, status, replaces, replaced_by }) =>
-  ({ name, description, type, updated, content, provenance, project, application, observed_at, status, replaces, replaced_by });
+  ({ name, description, type, updated, content, provenance, project, application, observed_at, status, replaces, replaced_by,
+    ...(project || application ? { scope: scopeLabel({ project, application }) } : {}) });
 
 export function memorySaveTool(args = {}) {
   try {
@@ -307,8 +350,8 @@ export const MEMORY_TOOL_DEFINITIONS = [
           type: { type: "string", enum: MEMORY_TYPES, description: "user: who they are; preference: how they like things done; project: ongoing work; reference: where to find things; fact: anything else." },
           content: { type: "string", description: "The memory itself, with enough context to be useful months from now." },
           provenance: { type: "string", enum: ['user-explicit', 'inferred'], description: "User explicitly stated this, or an unverified inference. Never label model output verified." },
-          project: { type: "string", description: "Optional project slug; requires matching scope for discovery." },
-          application: { type: "string", description: "Optional application slug; requires matching scope for discovery." },
+          project: { type: "string", description: "Optional project slug for a fact that holds only there; the index then counts it under that scope." },
+          application: { type: "string", description: "Optional application slug for a fact that holds only there; the index then counts it under that scope." },
           observed_at: { type: "string", description: "Optional actual observation date in UTC ISO milliseconds; not a verification claim." },
           replaces: { type: "string", description: "Optional existing name to retire while keeping it inspectable/deletable." },
         },
@@ -321,15 +364,15 @@ export const MEMORY_TOOL_DEFINITIONS = [
     type: "function",
     function: {
       name: "memory_search",
-      description: "Read saved memories. Name reads an exact record including obsolete ones for correction/deletion; query finds active entries only. Supply project and application slugs when relevant. Current user instructions override memory.",
+      description: "Read saved memories. Name reads an exact record including obsolete ones for correction/deletion; query finds active entries only, across every scope unless project or application is given (results show their scope). The memory index lists each scope and how to search it. Current user instructions override memory.",
       parameters: {
         type: "object",
         properties: {
           name: { type: "string", description: "Exact memory name from the index." },
           query: { type: "string", description: "Words to search for." },
           max_results: { type: "integer", minimum: 1, description: "Default 8, at most 25." },
-          project: { type: "string", description: "Exact project slug for scoped discovery." },
-          application: { type: "string", description: "Exact application slug for scoped discovery." },
+          project: { type: "string", description: "Exact project slug: only that project's and unscoped memories." },
+          application: { type: "string", description: "Exact application slug: only that application's and unscoped memories." },
         },
         additionalProperties: false,
       },
