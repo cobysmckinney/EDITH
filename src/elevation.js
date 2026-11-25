@@ -69,6 +69,7 @@ import { spawn } from "node:child_process";
 import { PassThrough } from "node:stream";
 import { randomBytes } from "node:crypto";
 import { PowerShellSession, SESSION_HOST_SCRIPT, PIPE_PREFIX, listen, killProcessTree } from "./ps-session.js";
+import { workspaceDirectory } from "./workspace.js";
 import { runPowerShellScript } from "./powershell-run.js";
 import { isScreenLocked } from "./screen-lock.js";
 import { recordDiagnostic } from "./diagnostics.js";
@@ -403,7 +404,7 @@ function startFailureResult(err, args) {
 
 function sessionFor(state) {
   state.session ??= new PowerShellSession({
-    cwd: process.cwd(),
+    cwd: workspaceDirectory(),
     launcher: launchElevatedHost,
     onStartFailure: startFailureResult,
     label: ELEVATED_LABEL,

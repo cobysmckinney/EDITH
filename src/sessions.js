@@ -14,6 +14,7 @@ import { validTaskEvidence } from './task-evidence.js';
 import { validateFeatureSessionFields, featureSessionKeepKey } from './features/index.js';
 import { processAlive, PROCESS_STARTED_AT } from './process-owner.js';
 import { normalizeTaskNotes } from './task-notes.js';
+import { normalizeDirectory } from './workspace.js';
 
 export const MAX_RECOVERY_FILES = 10;
 const SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$/;
@@ -159,7 +160,7 @@ function validTaskWorkspace(value, evidence) {
   return { taskId: value.taskId, plan: validPlan(value.plan), methods };
 }
 
-export function serializeSession({ messages, summary = "", model = "", toolMode = "bridge", workspace = process.cwd(), conversationId = "", plan = [], activeSkills = [], taskEvidence = null, taskUpdate = null, taskWorkspace = null, toolGroups = [], approvalMode = null, taskNotes = [], title, ...rest }) {
+export function serializeSession({ messages, summary = "", model = "", toolMode = "bridge", workspace = process.cwd(), conversationId = "", plan = [], activeSkills = [], taskEvidence = null, taskUpdate = null, taskWorkspace = null, toolGroups = [], approvalMode = null, taskNotes = [], directory = null, title, ...rest }) {
   if (typeof summary !== "string" || typeof model !== "string" || typeof workspace !== "string" ||
       typeof conversationId !== "string" || (conversationId && !SESSION_ID_PATTERN.test(conversationId)) ||
       !["bridge", "native"].includes(toolMode)) throw new Error("Invalid session metadata or tool mode.");
@@ -174,6 +175,9 @@ export function serializeSession({ messages, summary = "", model = "", toolMode 
     activeSkills: bound ? bound.methods.map(method => method.name) : (evidence ? [] : validSkillNames(activeSkills)),
     taskEvidence: evidence, taskUpdate: validTaskUpdate(taskUpdate, evidence), taskWorkspace: bound, ...featureFields,
     toolGroups: validToolGroupIds(toolGroups), ...(["ask", "auto", "plan"].includes(approvalMode) ? { approvalMode } : {}),
+    // The folder the chat chose to work in (src/workspace.js); absent when it
+    // worked in `workspace`, the directory EDITH was started from.
+    ...(normalizeDirectory(directory) ? { directory: normalizeDirectory(directory) } : {}),
     taskNotes: normalizeTaskNotes(taskNotes), messages: safeMessages,
   };
 }

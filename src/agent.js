@@ -13,6 +13,7 @@
 //   request.js          one request's lifecycle (deadline, errors, checkpoint)
 //   commands.js         the slash-command table and submit()
 //   lifecycle.js        start, cancel, new conversation, quit
+//   directory.js        the chat's working folder (src/workspace.js)
 //   computer-lease.js   computer/clipboard calls and Cua authorization across agents
 //   learning-hook.js    finished-request events for the learning loop (src/learning/)
 // Command names, help and picker text live in command-catalog.js.
@@ -21,6 +22,7 @@ import { onIncidentSaved } from "./incidents.js";
 import { setDebugStateProvider } from "./debug.js";
 import { interactiveSetup } from "./agent/setup.js";
 import { createAgentContext } from "./agent/context.js";
+import { installDirectory } from "./agent/directory.js";
 import { installRecovery } from "./agent/recovery.js";
 // The CSV batch ledger is a feature module; pathHasSymlink stays exported here.
 import { pathHasSymlink } from "./features/batch-ledger.js";
@@ -72,6 +74,7 @@ function connectDiagnostics(ctx) {
 //   onSettingsChanged()     called after this agent changed global settings
 export function createAgent(ui, dependencies = {}) {
   const ctx = createAgentContext(ui, dependencies);
+  installDirectory(ctx);
   installRecovery(ctx);
   installSettings(ctx);
   installToolGroups(ctx);
@@ -109,6 +112,11 @@ export function createAgent(ui, dependencies = {}) {
     // This chat's own provider and model (desktop), and the current choice.
     useChatModel: ctx.useChatModel,
     get selection() { return ctx.selection ? { ...ctx.selection } : null; },
+    // The folder this chat works in, or null for the directory EDITH was
+    // started from. setDirectory(path | null) throws when the folder cannot
+    // be used or the chat is working (src/agent/directory.js).
+    get directory() { return ctx.workspace.directory; },
+    setDirectory: (value) => ctx.setDirectory(value),
     get busy() { return ctx.operation !== null; },
     get ready() { return ctx.ready; },
     get closed() { return ctx.closed; },
@@ -117,7 +125,7 @@ export function createAgent(ui, dependencies = {}) {
     sessionSnapshot() { return ctx.sessionState(); },
     usageSnapshot() { return { turn: ctx.usage.turn, session: ctx.usage.session }; },
     // The context meter (src/agent/context-report.js): numbers only.
-    contextSnapshot: () => ctx.contextReport(),
+    contextSnapshot: () => ctx.inWorkspace(() => ctx.contextReport()),
     debugState: () => debugState(ctx),
     syncSettings: ctx.syncSettings,
     persistConversation: ctx.persistConversation,

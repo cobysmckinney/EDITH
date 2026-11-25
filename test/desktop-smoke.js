@@ -2,7 +2,7 @@
 // configuration and a local fake provider; never touches the user's credentials.
 // --setup starts without configuration and goes through first-run setup.
 // Screenshots: set EDITH_DESKTOP_SCREENSHOT_DIR, or pass --screenshots.
-import { app, BrowserWindow, clipboard, nativeTheme } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, nativeTheme } from 'electron';
 import os from 'node:os';
 import { syncBuiltinESMExports } from 'node:module';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
@@ -205,6 +205,29 @@ try {
   assert.equal(await js("!!document.querySelector('aside#sidebar nav[aria-label=\"Open chats\"]') && !!document.querySelector('nav[aria-label=Sections]')"), true);
   assert.equal(await js("document.getElementById('status').getAttribute('aria-live')"), 'polite');
   await shot('empty');
+
+  // The chat's working folder, just above the message box. The main process
+  // shows the folder dialog (answered here); the renderer never sends a path.
+  const projectFolder = join(fixture, 'Smoke project');
+  mkdirSync(projectFolder);
+  const realOpenDialog = dialog.showOpenDialog;
+  const dialogRequests = [];
+  dialog.showOpenDialog = async (_window, options) => { dialogRequests.push(options); return { canceled: dialogRequests.length === 1, filePaths: [projectFolder] }; };
+  try {
+    await until("!!document.getElementById('folder-pick') && !document.querySelector('.folder-bar.chosen')");
+    assert.equal(await js("document.querySelector('.chat-footer .folder-bar').nextElementSibling?.id"), 'composer', 'the folder bar sits just above the composer');
+    // A cancelled dialog changes nothing.
+    assert.equal(await js("window.edith.chats.pickDirectory(window.edith.chats.shown())"), null);
+    assert.deepEqual(dialogRequests[0].properties, ['openDirectory', 'createDirectory']);
+    await js("document.getElementById('folder-pick').click()");
+    await until("!!document.querySelector('.folder-bar.chosen')");
+    assert.equal(await js("document.querySelector('.folder-name').textContent"), 'Smoke project');
+    assert.equal(await js("document.querySelector('.folder-path').textContent"), projectFolder);
+    assert.equal(await js("window.edith.chats.snapshot(window.edith.chats.shown()).then(view => view.events.findLast(event => event.type === 'meta').meta.directory)"), projectFolder);
+    await shot('folder');
+    await js("document.getElementById('folder-clear').click()");
+    await until("!document.querySelector('.folder-bar.chosen') && !!document.getElementById('folder-pick')");
+  } finally { dialog.showOpenDialog = realOpenDialog; }
 
   // Slash commands.
   await fill('#input', '/sa');

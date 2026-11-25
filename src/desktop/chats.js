@@ -11,6 +11,7 @@ import { appendTail } from "./step-progress.js";
 import { loadSession, sessionTitle } from "../sessions.js";
 import { sameFile } from "../paths.js";
 import { recordDiagnostic } from "../diagnostics.js";
+import { normalizeDirectory } from "../workspace.js";
 
 export const CHAT_ID_PATTERN = /^chat-[0-9a-f]{12}$/;
 export const SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$/;
@@ -108,7 +109,7 @@ export function createReplayBuffer(limits = REPLAY_LIMITS) {
   };
 }
 
-// Persists the open-chat list (ids, titles, session ids) so a restarted
+// Persists the open-chat list (ids, titles, session ids, working folders) so a restarted
 // EDITH shows the same chats. Conversation content stays in the sessions.
 export function createChatListStore(path) {
   return {
@@ -127,6 +128,8 @@ export function createChatListStore(path) {
           selection: validSelection(entry.selection),
           botId: typeof entry.botId === "string" && BOT_ID_PATTERN.test(entry.botId) ? entry.botId : null,
           settledAt: entry.settled === true && Number.isFinite(entry.settledAt) ? entry.settledAt : null,
+          // The folder the chat works in, or null (the default workspace).
+          directory: normalizeDirectory(entry.directory),
         }));
       const activeChatId = chats.some((entry) => entry.id === data.activeChatId) ? data.activeChatId : chats[0]?.id ?? null;
       return { activeChatId, chats };
@@ -248,6 +251,10 @@ export function createChatManager(options) {
     return view;
   }
 
+  // The chat's working folder: the one saved with the open-chat list until
+  // the chat has started, then its agent's.
+  const directoryOf = (chat) => (chat.savedDirectory !== undefined ? chat.savedDirectory : chat.agent?.directory ?? null);
+
   function persistList() {
     if (!store || quitting) return;
     try {
@@ -257,6 +264,7 @@ export function createChatManager(options) {
         settled: chat.settled, settledAt: chat.settledAt,
         selection: chat.agent?.selection ?? chat.pendingSelection ?? null,
         ...(chat.botId ? { botId: chat.botId } : {}),
+        ...(directoryOf(chat) ? { directory: directoryOf(chat) } : {}),
       })) });
     } catch { /* The list is a convenience; chats keep working without it. */ }
   }
@@ -323,7 +331,7 @@ export function createChatManager(options) {
   }
 
   function createChat({ id = newChatId(), title = NEW_CHAT_TITLE, customTitle = false, restoreSessionId = null, settled = false, settledAt = null, selection = null,
-    backgroundOwner = null, botId = null } = {}) {
+    backgroundOwner = null, botId = null, directory } = {}) {
     if (chats.size >= MAX_OPEN_CHATS) throw new Error(`At most ${MAX_OPEN_CHATS} chats can be open. Close one or clear settled chats first.`);
     if (!CHAT_ID_PATTERN.test(id) || chats.has(id)) throw new Error("Invalid chat.");
     const chat = {
@@ -331,6 +339,8 @@ export function createChatManager(options) {
       lastOutcome: null, unseen: false, submitting: false, starting: false, startError: null, startPromise: null, admin: false,
       closing: null, createdAt: now(), lastActivity: now(), replay: createReplayBuffer(replayLimits),
       staged: new Map(), agent: null, background: backgroundOwner ? { pid: backgroundOwner } : null, backgroundNote: null, botId: null,
+      // From the open-chat list (a path or null); undefined once applied.
+      savedDirectory: directory,
     };
     chat.ui = createUI((event) => forward(chat, event), () => { if (!chat.closing && !quitting) onExitRequest(); });
     chat.agent = createAgent(chat.ui, {
@@ -360,6 +370,17 @@ export function createChatManager(options) {
       if (!chat.agent.conversation.length) chat.restoreSessionId = id;
     }
     if (chat.backgroundNote) { chat.ui.message("SYSTEM", BACKGROUND_NOTES[chat.backgroundNote]); chat.backgroundNote = null; }
+    applySavedDirectory(chat);
+  }
+
+  // The open-chat list is saved on every change, so its folder is the chat's
+  // latest choice: it wins over the one its last checkpoint recorded.
+  function applySavedDirectory(chat) {
+    const saved = chat.savedDirectory;
+    chat.savedDirectory = undefined;
+    if (saved === undefined || saved === (chat.agent.directory ?? null)) return;
+    try { chat.agent.setDirectory?.(saved); }
+    catch (error) { chat.ui.message("SYSTEM", `This chat's folder is not available (${error.message}). It works in the default workspace.`); }
   }
 
   // Starts a chat's agent once. The first start may run first-time setup
@@ -429,6 +450,7 @@ export function createChatManager(options) {
         // keeps; the record's id covers a chat saved without one.
         const chat = createChat({ id: entry.id, title: entry.title, customTitle: entry.customTitle, restoreSessionId: entry.sessionId ?? handoff?.sessionId ?? null,
           settled: entry.settled, settledAt: entry.settledAt, selection: entry.selection, backgroundOwner: handoff?.alive && !handoff.done ? handoff.pid : null,
+          directory: entry.directory,
           // A bot deleted since leaves an ordinary chat with its conversation.
           botId: entry.botId && bots?.find(entry.botId) ? entry.botId : null });
         if (handoff && !chat.background) noteHandoff(chat, handoff);
@@ -621,6 +643,22 @@ export function createChatManager(options) {
     const problem = chat.agent.setApprovalMode(mode);
     if (problem) throw new Error(problem);
     return chat.agent.approvalMode;
+  }
+
+  // The folder the chat works in: an existing folder's full path, or null for
+  // the default workspace (src/agent/directory.js). The chat must be idle.
+  // Returns the folder now in use, or null.
+  function setDirectory(chatId, directory) {
+    const chat = get(chatId);
+    if (directory !== null && typeof directory !== "string") throw new Error("Invalid folder.");
+    if (chat.background) throw new Error(BACKGROUND_BUSY);
+    if (!configured || !chat.agent.ready || chat.starting) throw new Error("This chat is still starting.");
+    if (isWorking(chat) || chat.ui.prompting) throw new Error("Finish or stop the current task in this chat first.");
+    const applied = chat.agent.setDirectory(directory);
+    chat.savedDirectory = undefined;
+    recordChat(applied ? "set_directory" : "clear_directory");
+    persistList();
+    return applied;
   }
 
   // Foreground Cua control for the whole app (every chat's meta follows).
@@ -948,7 +986,7 @@ export function createChatManager(options) {
     get activeChatId() { return activeChatId; },
     get configured() { return configured; },
     get(chatId) { return get(chatId); },
-    list, start, create, snapshot, whenStarted, activate, markSeen, rename, submit, settle, clearSettled, setModel, command, updateTask, cancel, answer, answerCredential, close, closeAdmin, setMode, setForeground,
+    list, start, create, snapshot, whenStarted, activate, markSeen, rename, submit, settle, clearSettled, setModel, command, updateTask, cancel, answer, answerCredential, close, closeAdmin, setMode, setDirectory, setForeground,
     openSession, chatWithSession, openBot, closeBot, forgetMissingBots, botRunFinished, sessionBot, anyWorking, assertNoneWorking, settingsChat, afterSettingsChange, quitAll, debugState, emitStatus,
     workingCount, drain,
     get draining() { return Boolean(draining); },

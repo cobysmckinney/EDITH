@@ -28,6 +28,11 @@ function initialState() {
     // This chat's own { providerId, model } (desktop chats), or null for the
     // process-wide default (terminal, scheduled runs).
     selection: null,
+    // The folder this chat works in (src/agent/directory.js); a null
+    // directory is the directory EDITH was started from.
+    workspace: { directory: null },
+    // A one-time note for the model after the folder changed mid-conversation.
+    directoryNote: "",
     ready: false,
     closed: false,
     guidanceEnabled: true,

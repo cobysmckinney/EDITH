@@ -16,6 +16,7 @@ import {
   MAX_AGENTS_FILES, MAX_AGENTS_TOTAL_CHARS, TOOL_NAME_PATTERN,
 } from "./constants.js";
 import { sameFile } from "./paths.js";
+import { workspaceDirectory } from "./workspace.js";
 
 export function ensureExtensionDirs() {
   try {
@@ -391,7 +392,7 @@ export function readTunables(config = readSavedConfig()) {
 // honored, with the closest file applied last.
 // ---------------------------------------------------------------------------
 
-export function agentsPathChain(startDirectory = process.cwd()) {
+export function agentsPathChain(startDirectory = workspaceDirectory()) {
   const directories = [];
   let current = _resolve(startDirectory);
   const root = parse(current).root;
@@ -407,7 +408,7 @@ export function agentsPathChain(startDirectory = process.cwd()) {
   return directories.map((directory) => join(directory, AGENTS_FILENAME));
 }
 
-export function findAgentsFiles(startDirectory = process.cwd()) {
+export function findAgentsFiles(startDirectory = workspaceDirectory()) {
   return agentsPathChain(startDirectory)
     .filter((candidate) => existsSync(candidate))
     .slice(-MAX_AGENTS_FILES)
@@ -435,7 +436,7 @@ function readAgentsFileCached(path, mtimeMs) {
 // Returns the guidance text for a request: every AGENTS.md from the repository
 // root down to the workspace, labeled so the model can tell them apart, capped
 // so a huge file cannot consume the whole request budget.
-export function readAgentsContext(startDirectory = process.cwd()) {
+export function readAgentsContext(startDirectory = workspaceDirectory()) {
   const files = findAgentsFiles(startDirectory);
   const warnings = [];
   const sections = [];

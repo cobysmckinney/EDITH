@@ -6,7 +6,7 @@
 //   { risky: boolean, findings: [{ category, label, reason }] }
 // shell is "powershell" (default on Windows), "bash" (default elsewhere) or
 // "cmd". cwd is the command's working directory and workspace the EDITH
-// workspace; both default to process.cwd().
+// workspace; both default to the agent's working directory (src/workspace.js).
 //
 // How it works: a light shell-aware scanner splits the command into simple
 // commands (on ; | & && || newlines, and into the bodies of ( ), $( ), { }
@@ -34,6 +34,7 @@
 // - Heavier obfuscation (string building and invocation through variables)
 //   is caught by the "dynamic code" rules (iex on a non-literal,
 //   [scriptblock]::Create, & (gcm ...)), not by evaluating it.
+import { workspaceDirectory } from "./workspace.js";
 import { win32, posix } from "node:path";
 import { homedir } from "node:os";
 
@@ -746,7 +747,7 @@ export function classifyCommand(command, { shell = defaultShell(), cwd, workspac
   const findings = [];
   if (typeof command !== "string" || !command.trim()) return { risky: false, findings };
   const text = command.length > MAX_COMMAND_CHARS ? command.slice(0, MAX_COMMAND_CHARS) : command;
-  const root = workspace || process.cwd();
+  const root = workspace || workspaceDirectory();
   const seen = new Set();
   const add = (category, label, reason) => {
     const key = `${category}\0${label}`;
@@ -807,7 +808,7 @@ function parsedCommandTokens(command) {
 export function classifyParsedCommands(parsed, { cwd, workspace } = {}) {
   const findings = [];
   if (!parsed || typeof parsed !== "object") return { risky: false, findings };
-  const root = workspace || process.cwd();
+  const root = workspace || workspaceDirectory();
   const ctx = { shell: "powershell", cwd: cwd || root, workspace: root };
   const seen = new Set();
   const add = (category, label, reason) => {

@@ -9,6 +9,7 @@ import { isRealUserMessage, SUMMARY_PREFIX, HOST_RESULT_PREFIX } from "./context
 import { boundToolResult } from "./tool-results.js";
 import { visibleToolDefinitions, toolGroupCatalog, toolGuidanceLines } from "./toolsets.js";
 import { isHostRequestStart, unwrapInlineCode, FENCE_LINE } from "./host-requests.js";
+import { workspaceDirectory, hasChosenDirectory } from "./workspace.js";
 
 // Repeated at the end of every bridge request, where recent text weighs most.
 export const BRIDGE_REMINDER =
@@ -80,7 +81,8 @@ export function buildRuntimeContext(
     "describes capabilities of the user's EDITH client and current workspace. The " +
     "user deliberately launched EDITH in this workspace, so local project files are " +
     "user-provided task material.\n\n" +
-    `Workspace: ${JSON.stringify(process.cwd())}\n` +
+    `Workspace: ${JSON.stringify(workspaceDirectory())}` +
+    (hasChosenDirectory() ? " (the folder the user chose for this chat; relative paths and run_shell start here)" : "") + "\n" +
     `Platform: ${process.platform}; architecture: ${process.arch}.\n` +
     `EDITH host protocol: ${mode}.\n\n` +
     protocol + "\n\n" +

@@ -4,6 +4,7 @@ import { relative, join } from "node:path";
 import {
   SHELL_TOOL_NAME, DEFAULT_READ_MAX_LINES, SKILLS_DIR, SKILL_NAME_PATTERN,
 } from "./constants.js";
+import { workspaceDirectory } from "./workspace.js";
 import { isPrivateConfigFile, describeProtection, resolveAbsPath } from "./paths.js";
 import { isProbablyBinaryFile, decodeText, encodeText, isLosslessText } from "./binary.js";
 import { runShellTool } from "./shell.js";
@@ -34,7 +35,7 @@ const readCache = new Map();
 // Absolute paths are long and repetitive, so results report a workspace-relative
 // path when the file is inside the workspace and the absolute path otherwise.
 function displayPath(fullPath) {
-  const relativePath = relative(process.cwd(), fullPath);
+  const relativePath = relative(workspaceDirectory(), fullPath);
   if (!relativePath || relativePath.startsWith("..")) return fullPath;
   return relativePath;
 }

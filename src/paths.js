@@ -1,6 +1,7 @@
 import { realpathSync, statSync, readdirSync } from "node:fs";
 import { join, isAbsolute, resolve as _resolve, dirname, parse, basename, relative } from "node:path";
 import { homedir } from "node:os";
+import { workspaceDirectory } from "./workspace.js";
 import {
   CONFIG_PATH, CONFIG_DIR, LEGACY_NOTES_PATH, AGENTS_PATH, SESSION_DIR, SCRATCH_DIR,
 } from "./constants.js";
@@ -18,7 +19,7 @@ export function expandHome(value) {
 
 export function resolveAbsPath(pathStr) {
   const expanded = expandHome(String(pathStr));
-  return isAbsolute(expanded) ? expanded : _resolve(process.cwd(), expanded);
+  return isAbsolute(expanded) ? expanded : _resolve(workspaceDirectory(), expanded);
 }
 
 // realpathSync.native asks the OS for the final path, which also expands
@@ -173,14 +174,15 @@ export function describeProtection(path) {
 // or a filesystem root: a mistaken recursive delete there would be unrecoverable.
 export function describeDeletionHazard(path) {
   const target = canonicalPath(resolveAbsPath(path));
-  const forbidden = [process.cwd(), homedir()];
-  for (const candidate of forbidden) {
+  // The chat's chosen folder and the directory EDITH was started from.
+  const forbidden = [[workspaceDirectory(), "current workspace"], [process.cwd(), "current workspace"], [homedir(), "home directory"]];
+  for (const [candidate, label] of forbidden) {
     const canonical = canonicalRoot(candidate);
     if (target === canonical) {
-      return `refusing to delete ${resolveAbsPath(path)}: it is the ${candidate === process.cwd() ? "current workspace" : "home directory"}.`;
+      return `refusing to delete ${resolveAbsPath(path)}: it is the ${label}.`;
     }
     if (canonical.startsWith(target + "\\") || canonical.startsWith(target + "/")) {
-      return `refusing to delete ${resolveAbsPath(path)}: it contains the ${candidate === process.cwd() ? "current workspace" : "home directory"}.`;
+      return `refusing to delete ${resolveAbsPath(path)}: it contains the ${label}.`;
     }
   }
   const root = canonicalRoot(parse(resolveAbsPath(path)).root);

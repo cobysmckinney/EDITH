@@ -8,6 +8,7 @@
 import { readFileSync, writeFileSync, renameSync, mkdirSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
+import { workspaceDirectory } from "./workspace.js";
 import { SCHEDULE_PATH } from "./constants.js";
 
 const MAX_JOBS = 100;
@@ -184,7 +185,7 @@ export function updateJobs(change, path = SCHEDULE_PATH) {
 // holds their options (validated by health.js) and `prompt` describes them.
 // kind "bot" jobs are persistent task bots (src/bots.js): `prompt` is the
 // bot's mission, and their schedule is optional (null: runs on demand).
-export function createJob({ name, schedule, prompt, allowComputer = false, workspace = process.cwd(), kind, health }, now = Date.now()) {
+export function createJob({ name, schedule, prompt, allowComputer = false, workspace = workspaceDirectory(), kind, health }, now = Date.now()) {
   const title = typeof name === "string" ? name.replace(/\s+/g, " ").trim().slice(0, 80) : "";
   if (!title) throw new Error("name is required.");
   if (typeof prompt !== "string" || !prompt.trim() || prompt.length > MAX_PROMPT_CHARS) throw new Error(`prompt must be 1-${MAX_PROMPT_CHARS} characters.`);

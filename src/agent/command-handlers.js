@@ -63,7 +63,7 @@ export function installCommandHandlers(ctx) {
         (dependencies.saveRecovery ?? saveRecovery)({ messages: restored, model: ctx.currentModel(), toolMode: saved.toolMode,
           conversationId: saved.conversationId, plan: saved.plan, activeSkills: saved.activeSkills,
           taskEvidence: saved.taskEvidence, taskUpdate: saved.taskUpdate, taskWorkspace: saved.taskWorkspace, ...pickFeatureSessionFields(saved),
-          toolGroups: saved.toolGroups, approvalMode: saved.approvalMode, taskNotes: saved.taskNotes }, nextRecoveryId, recoveryOwner);
+          toolGroups: saved.toolGroups, approvalMode: saved.approvalMode, taskNotes: saved.taskNotes, directory: saved.directory }, nextRecoveryId, recoveryOwner);
       }
       await ctx.computerSession.reset();
       // A request that started while the desktop session was resetting would
@@ -73,6 +73,9 @@ export function installCommandHandlers(ctx) {
       ctx.generation++;
       ctx.conversation = restored;
       ctx.restoreTaskState(saved);
+      // The conversation continues in the folder it worked in (the default
+      // workspace when it had none).
+      const directoryWarning = ctx.restoreDirectory(saved.directory);
       ctx.skillAuthoringName = "";
       ctx.conversationId = saved.conversationId;
       ctx.recoveryId = nextRecoveryId;
@@ -92,6 +95,7 @@ export function installCommandHandlers(ctx) {
         ui.message(message.role === "user" ? "HISTORY" : message.role === "tool" ? "TOOL HISTORY" : "EDITH", message.content || (message.tool_calls ? "[Historical native tool requests; not executed]" : ""));
       }
       ui.message("SESSION", `Resumed ${saved.id}. No saved requests or tools were executed.\nTool mode: ${ctx.toolMode} (in memory only). Current model remains ${ctx.currentModel()}; saved model: ${saved.model || "unknown"}. Endpoint/key unchanged.\n${ctx.resumeNotice}`);
+      if (directoryWarning) ui.message("SYSTEM", directoryWarning);
       ui.setState("Ready");
       ui.focusInput();
     } catch (err) { return display("Sessions", err.message); }
