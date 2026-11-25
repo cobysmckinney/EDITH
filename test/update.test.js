@@ -363,10 +363,16 @@ test("the launcher starts the active release, and the install folder's copy when
   mkdirSync(join(root, "src", "update"), { recursive: true });
   cpSync(new URL("../src/main.js", import.meta.url), join(root, "src", "main.js"));
   cpSync(new URL("../src/update/versions.js", import.meta.url), join(root, "src", "update", "versions.js"));
+  cpSync(new URL("../src/update/cleanup.js", import.meta.url), join(root, "src", "update", "cleanup.js"));
   writeFileSync(join(root, "package.json"), JSON.stringify({ type: "module" }));
   writeFileSync(join(root, "src", "cli.js"), "export function runCli(argv) { console.log(`install folder ${argv[2]}`); }\n");
   const run = () => spawnSync(process.execPath, [join(root, "src", "main.js"), "desktop"], { encoding: "utf8" });
+  // An install a copy-over update left files in: the launcher removes them.
+  writeFileSync(join(root, "release.json"), JSON.stringify({ version: "5.2.0", commit: "abcdef123456", releasedAt: "2026-11-25T00:00:00Z" }));
+  mkdirSync(join(root, "vendor", "electron", "win32-x64"), { recursive: true });
+  writeFileSync(join(root, "vendor", "electron", "win32-x64", "part-00"), "old");
   assert.equal(run().stdout.trim(), "install folder desktop");
+  assert.equal(existsSync(join(root, "vendor")), false, "the launcher removed what an old update left behind");
   const releaseDir = join(root, "versions", "abcdef123456");
   mkdirSync(join(releaseDir, "src"), { recursive: true });
   writeFileSync(join(releaseDir, "package.json"), JSON.stringify({ type: "module" }));

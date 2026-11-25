@@ -26,6 +26,7 @@ import { CHANNEL_FORMAT, MANIFEST_FORMAT, MAX_NOTES_CHARS, parseChannelManifest,
 import { lockFingerprint, updateBaseUrl } from "../src/update/updater.js";
 import { downloadBuffer } from "../src/update/transport.js";
 import { CHANNELS } from "../src/update/versions.js";
+import { OBSOLETE_FILES } from "../src/update/cleanup.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const outputDirectory = join(root, "release", "ftp", "edith");
@@ -167,8 +168,24 @@ function writeSigned(path, value, privateKey) {
   return bytes;
 }
 
+// Releases installed by copying files over the previous ones (up to 5.1.0).
+// Copies of them still update that way, so whatever they shipped and HEAD
+// lacks must be in OBSOLETE_FILES for the launcher to remove.
+const COPY_OVER_RELEASES = ["816ebd03c455", "6bd8fdfe3479", "c477b51d5bfb", "06a631f87b4a", "a30ede784024", "63218406652a"];
+
+export function assertObsoleteFilesListed(listed = OBSOLETE_FILES, releases = COPY_OVER_RELEASES) {
+  const files = (revision) => git("ls-tree", "-r", "--name-only", revision).split("\n").filter(Boolean);
+  const head = new Set(files("HEAD"));
+  const known = new Set(listed);
+  const missing = [...new Set(releases.flatMap(files))].filter((path) => !head.has(path) && !known.has(path));
+  if (missing.length) throw new Error(`Add these files to OBSOLETE_FILES in src/update/cleanup.js; older installs would keep them: ${missing.join(", ")}`);
+  const shipped = listed.filter((path) => head.has(path));
+  if (shipped.length) throw new Error(`Remove these files from OBSOLETE_FILES in src/update/cleanup.js; this release ships them: ${shipped.join(", ")}`);
+}
+
 async function buildRelease(channel) {
   assertCommittedTree();
+  assertObsoleteFilesListed();
   // Release files carry no Electron; installs download the archive this
   // committed manifest names (src/desktop/launch.js), so it must be there.
   committedElectronManifest();
