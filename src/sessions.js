@@ -11,7 +11,7 @@ import { isInternalUserMessage } from "./context.js";
 import { validTaskEvidence } from './task-evidence.js';
 // Per-task feature state (the batch ledger's taskBatch). Only used inside
 // functions: features/index.js reaches this module back through learning/.
-import { validateFeatureSessionFields } from './features/index.js';
+import { validateFeatureSessionFields, featureSessionKeepKey } from './features/index.js';
 import { processAlive, PROCESS_STARTED_AT } from './process-owner.js';
 import { normalizeTaskNotes } from './task-notes.js';
 
@@ -325,9 +325,21 @@ function pruneAbandonedTemps() {
   }
 }
 
+// Records a feature keeps (a bot's chat conversation): the newest record per
+// key is neither counted nor pruned. Expects newest-first order.
+function withoutKeptRecords(entries) {
+  const kept = new Set();
+  return entries.filter((entry) => {
+    const key = featureSessionKeepKey(entry);
+    if (!key || kept.has(key)) return true;
+    kept.add(key);
+    return false;
+  });
+}
+
 export function pruneRecoverySessions() {
   pruneAbandonedTemps();
-  const inactive = listSessions().filter((entry) => entry.recovery && !ownerAlive(entry.owner));
+  const inactive = withoutKeptRecords(listSessions().filter((entry) => entry.recovery && !ownerAlive(entry.owner)));
   for (const entry of inactive.slice(MAX_RECOVERY_FILES)) {
     // Instances never reclaim old files, and ownership is rechecked before
     // removal so a stale listing alone is never permission to delete.

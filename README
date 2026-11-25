@@ -78,8 +78,8 @@ DESKTOP EXPERIENCE
            tools, skills and saved sessions as the terminal. First launch presents
            setup dialogs for an API provider or an existing local vendor sign-in.
            The left rail holds New chat and the sections, with live counts:
-           Chat, Bots (create task bots, run or teach them, read and edit
-           what they learned, and read their recent runs), Memory (review,
+           Chat, Bots (create task bots, chat with them, run or teach them,
+           read and edit what they learned, and read their recent runs), Memory (review,
            search, add, edit and forget memories), Schedule (create tasks with plain timing choices, run, pause,
            delete, and read each task's last report), Skills (read every
            workflow, start one, or teach a new one) and Settings (model
@@ -750,10 +750,51 @@ BOTS
        refused). The previous notebook version is kept, and Undo last change
        on the Bots page swaps back to it. You can edit the notebook directly.
 
-       Teach in chat opens a chat that runs the mission with you watching,
-       so the bot can ask questions and take corrections before it works
-       alone. Telling EDITH in any chat how a bot should work ("tell the
-       inbox bot to skip newsletters") also updates its notebook.
+       Every bot has its own chat. Click a bot in the sidebar (or Chat on
+       the Bots page) to talk to it: ask what it found on its last run,
+       tell it what to do differently, or have it do the task right there
+       while you watch. In that chat EDITH answers as the bot. Each turn
+       it is given the bot's mission, notebook, schedule and recent run
+       reports (the newest in full), and the bots tools are loaded, so
+       "skip newsletters from now on" is written to the notebook and
+       "run every weekday at 9 instead" changes the schedule. Unattended
+       runs start from the mission and notebook, not the conversation,
+       which is why the bot saves what you teach it there. When a run
+       ends while the bot's chat is open, its report appears in the chat
+       as a Run report, and the bot's sidebar row shows "New in chat".
+
+       Bots also learn from their chat without being told to. Each
+       exchange in a bot's chat is queued in ~/.edith/bots/<id>.chat.json
+       (the last 12, each side cut to 1500 characters, with anything that
+       looks like a credential redacted). Once the chat has been quiet
+       for 90 seconds, one background model request reads the queue
+       against the notebook and answers either NO CHANGE or with the
+       complete updated notebook. An update is validated like any
+       notebook write, keeps the previous version, and shows in the chat
+       as "<bot> updated its notebook: ..." with View and Undo. The
+       review is told to keep only what should change future runs
+       (corrections, preferences, what to skip, where things are) and to
+       ignore small talk and one-off requests. It never runs alongside a
+       turn of that chat, never replaces a notebook that changed while it
+       worked, skips a turn in which the bot already saved its notebook,
+       and does not run with LEARNING=off. Whatever is still queued when
+       an unattended run starts is included in that run's first message,
+       so the run follows it and records it when it rewrites the
+       notebook; the queue is cleared once the run has done so.
+
+       A bot has one chat and keeps its conversation: closing the chat
+       (the × beside Notebook and settings) and opening the bot again
+       continues where you left off, also after a restart. The newest
+       conversation of each bot is exempt from recovery pruning. A bot's
+       chat is not settled, and it is not listed among the other chats.
+       Deleting a bot closes its chat; the conversation stays in History
+       as an ordinary one.
+
+       Teach in chat opens the bot's chat with a request to run the
+       mission with you watching, so the bot can ask questions and take
+       corrections before it works alone. Telling EDITH in any other chat
+       how a bot should work ("tell the inbox bot to skip newsletters")
+       also updates its notebook.
 
        Bots run through the scheduler, exactly like scheduled tasks (same
        process isolation, approvals denied, computer use only when allowed,
@@ -1264,6 +1305,10 @@ FILES
 
        ~/.edith/bots/<id>.md, ~/.edith/bots/<id>.previous.md
            Each bot's notebook and its previous version.
+
+       ~/.edith/bots/<id>.chat.json
+           What was said in the bot's chat that its notebook has not
+           taken in yet (see BOTS). Removed once it has.
 
        ~/.edith/approvals.json
            Optional approval rules.

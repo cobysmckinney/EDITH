@@ -67,7 +67,8 @@ function describeApproval(tool) {
   catch { return String(tool?.name ?? ''); }
 }
 
-const LEARNED_KINDS = new Set(['skill', 'memory', 'merge', 'archive', 'curator']);
+// notebook: a bot's notebook, updated from its chat (name is the bot's id).
+const LEARNED_KINDS = new Set(['skill', 'memory', 'merge', 'archive', 'curator', 'notebook']);
 export function learnedNotice(notice, id) {
   const text = (value, limit) => (typeof value === 'string' ? value.replace(/[\x00-\x1f\x7f]+/g, ' ').slice(0, limit) : '');
   return {

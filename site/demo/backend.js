@@ -78,7 +78,7 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
     id: chat.id, title: chat.title, customTitle: chat.customTitle, status: chat.status, phase: chat.phase, promptKind: chat.promptKind,
     outcome: chat.outcome, unseen: chat.unseen, active: chat.id === activeChatId, createdAt: chat.createdAt, lastActivity: chat.lastActivity,
     sessionId: chat.events.some(event => event.type === 'message') ? `demo-${chat.id}` : null, ready: true, admin: false,
-    settled: chat.settled, settledAt: chat.settledAt, selection: chat.selection,
+    settled: chat.settled, settledAt: chat.settledAt, selection: chat.selection, botId: chat.botId,
   });
   const view = () => {
     const list = [...chats.values()].sort((a, b) => b.createdAt - a.createdAt).map(summary);
@@ -100,10 +100,11 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
   };
   const guarded = work => (...args) => { try { return Promise.resolve(work(...args)); } catch (error) { return Promise.reject(error); } };
 
-  function createChat({ activate = true, title = null } = {}) {
+  // botId: the chat with one of the bots (opened from the bot's row).
+  function createChat({ activate = true, title = null, botId = null } = {}) {
     const id = `chat-${(0x100000000000 + (++serial) * 7919 + Math.floor(Math.random() * 0xfffff)).toString(16).slice(-12)}`;
     const chat = { id, title, customTitle: null, status: 'idle', phase: 'Ready', promptKind: null, outcome: null, unseen: false,
-      createdAt: now() + serial, lastActivity: now(), settled: false, settledAt: null, selection: null,
+      createdAt: now() + serial, lastActivity: now(), settled: false, settledAt: null, selection: null, botId,
       events: [], seq: 0, idBase: 0, play: null };
     chats.set(id, chat);
     for (const event of startup) emit(chat, event);
@@ -265,6 +266,15 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
     return providers;
   }
 
+  // The chat with a bot: the one already open, else a new one.
+  function openBotChat(botId) {
+    const bot = (data.bots?.bots ?? []).find(item => item.id === botId);
+    if (!bot) throw new Error('That bot no longer exists.');
+    const open = [...chats.values()].find(chat => chat.botId === botId);
+    if (open) { activate(open.id); return summary(open); }
+    return summary(createChat({ title: bot.name, botId }));
+  }
+
   const refuse = () => Promise.reject(new Error(READ_ONLY));
   const value = getter => () => Promise.resolve(getter());
 
@@ -333,7 +343,7 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
     useModel: guarded(useModel),
     memories: value(() => data.memories),
     schedule: value(() => data.schedule),
-    bots: { view: value(() => data.bots), create: refuse, action: refuse },
+    bots: { view: value(() => data.bots), create: refuse, action: refuse, chat: guarded(openBotChat) },
     skills: value(() => data.skills),
     learning: { view: value(() => data.learning), history: value(() => []) },
     usageReport: guarded(period => data[`usage-${period}`] ?? data['usage-7d']),

@@ -3,6 +3,7 @@ import { Icon } from './Icons.jsx';
 import { Composer } from './Composer.jsx';
 import { PromptCard } from './ApprovalCard.jsx';
 import { Welcome } from './Welcome.jsx';
+import { BotBar, BotWelcome } from './BotChat.jsx';
 import { ModelPicker } from './ModelPicker.jsx';
 import { Message } from './Message.jsx';
 import { Turn } from './Turn.jsx';
@@ -67,7 +68,7 @@ function earlierPart(group, turn) {
   return earlierParts.get(group);
 }
 
-const Conversation = memo(function Conversation({ groups, turns, currentTurn, phase, phaseSince, reasoning, onLearnedAction }) {
+const Conversation = memo(function Conversation({ groups, turns, currentTurn, phase, phaseSince, reasoning, onLearnedAction, author }) {
   // A run that has produced nothing yet still shows its live status.
   const waitingTurn = currentTurn && turns[currentTurn] && !turns[currentTurn].finishedAt &&
     !groups.some(group => group.turnId === currentTurn) ? turns[currentTurn] : null;
@@ -75,14 +76,14 @@ const Conversation = memo(function Conversation({ groups, turns, currentTurn, ph
   groups.forEach((group, index) => { if (group.turnId) lastPart.set(group.turnId, index); });
   return <div id="messages" aria-label="Messages">
     {groups.map((group, index) => {
-      if (!group.turnId) return <Message key={group.entry.id} entry={group.entry} onLearnedAction={onLearnedAction} />;
+      if (!group.turnId) return <Message key={group.entry.id} entry={group.entry} onLearnedAction={onLearnedAction} author={author} />;
       const turn = lastPart.get(group.turnId) !== index ? earlierPart(group, turns[group.turnId])
         : turns[group.turnId] ?? { startedAt: group.entries[0].at, finishedAt: group.entries[0].at };
       const active = group.turnId === currentTurn && !turn.finishedAt;
       return <Turn key={`${group.turnId}-${group.entries[0].id}`} entries={group.entries} turn={turn}
-        phase={active ? phase : null} phaseSince={active ? phaseSince : 0} showReasoning={reasoning} />;
+        phase={active ? phase : null} phaseSince={active ? phaseSince : 0} showReasoning={reasoning} author={author} />;
     })}
-    {waitingTurn && <Turn key={`${currentTurn}-waiting`} entries={NO_ENTRIES} turn={waitingTurn} phase={phase} phaseSince={phaseSince} showReasoning={reasoning} />}
+    {waitingTurn && <Turn key={`${currentTurn}-waiting`} entries={NO_ENTRIES} turn={waitingTurn} phase={phase} phaseSince={phaseSince} showReasoning={reasoning} author={author} />}
   </div>;
 });
 
@@ -111,7 +112,8 @@ function useRouting(chatId, selection, providers) {
   return routing;
 }
 
-function ChatHeader({ title, summary, busy, usage, providers, activityOpen, sidebarCollapsed,
+// bot: the chat is the one with this bot (it never settles: it stays with the bot).
+function ChatHeader({ title, summary, bot, busy, usage, providers, activityOpen, sidebarCollapsed,
   onShowSidebar, onUseModel, onManageModels, onSave, onSettle, onToggleActivity, onStop, onCloseAdmin, onError }) {
   const status = chatStatusView(summary);
   const settled = summary?.settled === true;
@@ -119,6 +121,7 @@ function ChatHeader({ title, summary, busy, usage, providers, activityOpen, side
   return <header className="chat-header">
     {sidebarCollapsed && <button type="button" className="icon-button" onClick={onShowSidebar} aria-label="Show sidebar" title="Show sidebar"><Icon name="panel" size={17} /></button>}
     <div className="chat-heading">
+      {bot && <span className="chat-heading-bot" title="A chat with one of your bots"><Icon name="bot" size={17} /></span>}
       <h1 id="chat-title">{title}</h1>
       {status.label && <span className={`status-pill tone-${status.tone}`}>{status.label}</span>}
       {settled && <span className="status-pill tone-settled" title="This chat's work is complete. Sending a message reopens it.">Settled</span>}
@@ -131,7 +134,7 @@ function ChatHeader({ title, summary, busy, usage, providers, activityOpen, side
       <ModelPicker view={providers} selection={summary?.selection} routing={routing} busy={busy}
         onUse={(providerId, model) => onUseModel(providerId, model, summary?.id)} onError={onError} onManage={onManageModels} />
       {usage && <button type="button" className="text-button usage-button" onClick={onToggleActivity} title="Tokens used in this conversation">{usage}</button>}
-      {(settled || canSettle(summary)) && <button id="settle-chat" type="button" className="outline-button small-button settle-button"
+      {!bot && (settled || canSettle(summary)) && <button id="settle-chat" type="button" className="outline-button small-button settle-button"
         onClick={() => onSettle(!settled)} title={settled ? 'Move this chat back to Chats' : 'Mark the work complete and move on to a new chat'}>
         <Icon name={settled ? 'back' : 'check'} size={14} /> {settled ? 'Reopen' : 'Settle'}
       </button>}
@@ -143,7 +146,8 @@ function ChatHeader({ title, summary, busy, usage, providers, activityOpen, side
   </header>;
 }
 
-export function ChatView({ chat, summary, providers, anyWorking, overview, setupRequired, activityOpen, sidebarCollapsed, savedDraft, savedScroll,
+// bot: set when this is the chat with one of the user's bots (bots view entry).
+export function ChatView({ chat, summary, bot = null, providers, anyWorking, overview, setupRequired, activityOpen, sidebarCollapsed, savedDraft, savedScroll,
   composeRequest, attachRequest, actions }) {
   const conversation = useRef(null);
   const input = useRef(null);
@@ -154,7 +158,7 @@ export function ChatView({ chat, summary, providers, anyWorking, overview, setup
   const backgroundWork = summary?.background === true;
   const busy = chat.busy || backgroundWork;
   const waiting = Boolean(chat.prompt) || backgroundWork;
-  const title = chatTitle(summary);
+  const title = bot?.name || chatTitle(summary);
   const activeTurn = chat.currentTurn && chat.turns[chat.currentTurn] && !chat.turns[chat.currentTurn].finishedAt;
   // Stable per chat (ChatView is keyed by chat id), so the memoized conversation keeps its props.
   const onLearnedAction = useCallback((entry, action) => actions.learnedAction?.(chat.id, entry, action), [chat.id]);
@@ -194,10 +198,11 @@ export function ChatView({ chat, summary, providers, anyWorking, overview, setup
   const phaseText = chat.phase === 'Ready' ? '' : chat.phase;
 
   return <section className="chat" aria-labelledby="chat-title">
-    <ChatHeader title={title} summary={summary} busy={busy} usage={chat.sessionUsage} providers={providers}
+    <ChatHeader title={title} summary={summary} bot={bot} busy={busy} usage={chat.sessionUsage} providers={providers}
       activityOpen={activityOpen} sidebarCollapsed={sidebarCollapsed} onShowSidebar={actions.showSidebar} onUseModel={actions.useModel}
       onManageModels={() => actions.navigate('settings', 'models')} onSave={() => actions.save(chat.id)} onSettle={value => actions.settle(chat.id, value)} onToggleActivity={actions.toggleActivity}
       onStop={() => actions.stop(chat.id)} onCloseAdmin={() => actions.closeAdmin(chat.id)} onError={actions.report} />
+    {bot && <BotBar bot={bot} onRun={() => actions.runBot(bot.id)} onManage={() => actions.manageBot(bot.id)} onClose={() => actions.closeChat(chat.id)} />}
     <div id="conversation" ref={conversation} onScroll={onScroll} tabIndex={-1} aria-label="Conversation">
       <div className="conversation-inner">
         {summary?.background && <div className="background-banner" role="status">
@@ -208,10 +213,12 @@ export function ChatView({ chat, summary, providers, anyWorking, overview, setup
           <span>Setup is not finished. Add a model provider to start.</span>
           <button type="button" className="primary-button small-button" onClick={() => actions.navigate('settings', 'models')}>Open Settings</button>
         </div>}
-        {empty && !busy && !waiting && <Welcome overview={overview} onStart={text => setDraft({ text, nonce: Date.now() })}
-          onNavigate={actions.navigate} onAttach={() => actions.attach(chat.id)} />}
+        {empty && !busy && !waiting && (bot
+          ? <BotWelcome bot={bot} onStart={text => setDraft({ text, nonce: Date.now() })} />
+          : <Welcome overview={overview} onStart={text => setDraft({ text, nonce: Date.now() })}
+            onNavigate={actions.navigate} onAttach={() => actions.attach(chat.id)} />)}
         <Conversation groups={chat.groups} turns={chat.turns} currentTurn={chat.currentTurn} phase={chat.phase} phaseSince={chat.phaseSince} reasoning={chat.reasoning}
-          onLearnedAction={onLearnedAction} />
+          onLearnedAction={onLearnedAction} author={bot?.name} />
         {chat.prompt && <PromptCard prompt={chat.prompt} onAnswer={value => actions.answer(chat.id, chat.prompt.id, value)}
           onCredential={value => actions.answerCredential(chat.id, chat.prompt.id, value)} />}
       </div>
@@ -225,7 +232,7 @@ export function ChatView({ chat, summary, providers, anyWorking, overview, setup
         onDraft={value => actions.saveDraft(chat.id, value)} onSubmit={submit} onUpdate={text => actions.updateTask(chat.id, text)}
         onStop={() => actions.stop(chat.id)} onError={actions.report} draft={draft} attachRequest={attachRequest} inputRef={input}
         mode={chat.meta?.approvalMode} onMode={mode => actions.setMode(chat.id, mode)}
-        foreground={chat.meta?.foreground} onForeground={actions.setForeground} />
+        foreground={chat.meta?.foreground} onForeground={actions.setForeground} recipient={bot?.name} />
     </footer>
   </section>;
 }

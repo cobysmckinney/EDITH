@@ -164,7 +164,8 @@ function OutcomeBadge({ outcome }) {
 
 // Memoized: only the active turn receives the changing phase, so a finished
 // turn re-renders only when its own entries or details change.
-export const Turn = memo(function Turn({ entries, turn, phase, phaseSince, showReasoning }) {
+// author: who replies (a bot's name in the chat with that bot).
+export const Turn = memo(function Turn({ entries, turn, phase, phaseSince, showReasoning, author = BRAND }) {
   const active = !turn.finishedAt;
   const now = useNow(active);
   const [open, setOpen] = useState(false);
@@ -173,8 +174,8 @@ export const Turn = memo(function Turn({ entries, turn, phase, phaseSince, showR
 
   if (active) {
     const status = liveLabel(entries, phase);
-    return <article className="turn turn-active" aria-label={`${BRAND} reply, in progress`} aria-busy="true">
-      <Author label={BRAND} />
+    return <article className="turn turn-active" aria-label={`${author} reply, in progress`} aria-busy="true">
+      <Author label={author} />
       <div className="work work-live">
         {work.length > 0 && <WorkList entries={entries} count={work.length} endAt={endAt} active showReasoning={showReasoning} />}
         {status && status !== 'Ready' && <LiveStatus label={status} since={Math.max(phaseSince, turn.startedAt)} now={now} />}
@@ -185,11 +186,11 @@ export const Turn = memo(function Turn({ entries, turn, phase, phaseSince, showR
 
   if (!entries.length) {
     if (!outcomeView(turn.outcome)) return null;
-    return <article className="turn"><Author label={BRAND}><OutcomeBadge outcome={turn.outcome} /></Author></article>;
+    return <article className="turn"><Author label={author}><OutcomeBadge outcome={turn.outcome} /></Author></article>;
   }
   const summary = foldSummary(entries, turn);
-  return <article className={`turn turn-${outcomeView(turn.outcome)?.tone ?? 'done'}`} aria-label={`${BRAND} reply`}>
-    <Author label={BRAND}><OutcomeBadge outcome={turn.outcome} /></Author>
+  return <article className={`turn turn-${outcomeView(turn.outcome)?.tone ?? 'done'}`} aria-label={`${author} reply`}>
+    <Author label={author}><OutcomeBadge outcome={turn.outcome} /></Author>
     {work.length > 0 && <div className={`work work-folded${summary.attention ? ' work-attention' : ''}`}>
       <button type="button" className="work-summary" aria-expanded={open} onClick={() => setOpen(value => !value)}>
         <Disclosure open={open} /><span>{summary.text}</span>

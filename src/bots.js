@@ -10,12 +10,15 @@
 // (where things are, steps that worked, pitfalls, the user's corrections,
 // and where the last run left off). Every run reads it and ends by rewriting
 // it with bot_notebook. The previous version is kept for one-step undo.
+//
+// Each bot also has a chat (botChatBrief below): the user talks to the bot
+// about its work, corrects it, or has it do the task while they watch.
 import { readFileSync, writeFileSync, renameSync, mkdirSync, rmSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { BOTS_DIR, SCHEDULE_RUNS_DIR } from "./constants.js";
 import { readJobs, updateJobs, addJob, findJob, removeJob, parseSchedule, isOnDemand, isBotJob, nextRunAfter, runReportText } from "./schedule.js";
-import { containsSecret } from "./learning/redact.js";
+import { containsSecret, redactText } from "./learning/redact.js";
 
 export const MAX_NOTEBOOK_CHARS = 8_000;
 export const MAX_MISSION_CHARS = 8_000;
@@ -34,6 +37,7 @@ function checkId(id) {
   return id;
 }
 
+const pendingChatPath = (id) => join(BOTS_DIR, `${checkId(id)}.chat.json`);
 const notebookPath = (id) => join(BOTS_DIR, `${checkId(id)}.md`);
 const previousNotebookPath = (id) => join(BOTS_DIR, `${checkId(id)}.previous.md`);
 
@@ -116,6 +120,7 @@ export function deleteBot(id) {
   const removed = removeJob(id);
   rmSync(notebookPath(id), { force: true });
   rmSync(previousNotebookPath(id), { force: true });
+  rmSync(pendingChatPath(id), { force: true });
   rmSync(join(SCHEDULE_RUNS_DIR, id), { recursive: true, force: true });
   return removed;
 }
@@ -215,6 +220,80 @@ function recentRunLines(id) {
   }).join("\n");
 }
 
+// ---------------------------------------------------------------------------
+// What the chat said that the notebook has not taken in yet. Each exchange in
+// a bot's chat is queued here (~/.edith/bots/<id>.chat.json: bounded, with
+// secrets redacted) until a review folds it into the notebook
+// (src/bot-chat-review.js) or an unattended run, which is shown the queue,
+// rewrites the notebook.
+// ---------------------------------------------------------------------------
+
+export const MAX_PENDING_EXCHANGES = 12;
+const EXCHANGE_CHARS = 1_500;
+
+const exchangeText = (value) => {
+  const text = redactText(String(value ?? "").replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, " ")).trim();
+  return text.length > EXCHANGE_CHARS ? `${text.slice(0, EXCHANGE_CHARS - 1)}…` : text;
+};
+
+const validExchange = (entry) => entry && typeof entry === "object" && typeof entry.user === "string" && entry.user &&
+  typeof entry.reply === "string" && typeof entry.at === "string" && !Number.isNaN(Date.parse(entry.at));
+
+// The queued exchanges, oldest first: [{ at, user, reply }].
+export function pendingChat(id) {
+  try {
+    const stored = JSON.parse(readFileSync(pendingChatPath(id), "utf8"));
+    return Array.isArray(stored?.exchanges) ? stored.exchanges.filter(validExchange).slice(-MAX_PENDING_EXCHANGES) : [];
+  } catch { return []; }
+}
+
+function writePendingChat(id, exchanges) {
+  if (exchanges.length) atomicWrite(pendingChatPath(id), JSON.stringify({ exchanges }));
+  else rmSync(pendingChatPath(id), { force: true });
+}
+
+// Queues one exchange of the bot's chat. Returns the queue.
+export function recordChatExchange(id, { user, reply }, now = Date.now()) {
+  requireBot(id);
+  const said = exchangeText(user);
+  if (!said) return pendingChat(id);
+  const exchanges = [...pendingChat(id), { at: new Date(now).toISOString(), user: said, reply: exchangeText(reply) }].slice(-MAX_PENDING_EXCHANGES);
+  writePendingChat(id, exchanges);
+  return exchanges;
+}
+
+// Drops the exchanges up to and including `through` (an exchange's `at`);
+// later ones, queued meanwhile, stay.
+export function clearPendingChat(id, through) {
+  const limit = Date.parse(through);
+  if (Number.isNaN(limit)) return;
+  writePendingChat(id, pendingChat(id).filter((entry) => Date.parse(entry.at) > limit));
+}
+
+export function chatExchangeLines(exchanges) {
+  return exchanges.map((entry) => `[${new Date(entry.at).toLocaleString()}] USER: ${entry.user}` +
+    (entry.reply ? `\n  BOT: ${oneLine(entry.reply, EXCHANGE_CHARS)}` : "")).join("\n");
+}
+
+// An unattended run is shown the queue (botRunPrompt). Returns done(), to
+// call when the run ends: it drops what the run was shown once the run has
+// rewritten the notebook, and keeps it queued otherwise.
+export function handOffPendingChat(id) {
+  const through = pendingChat(id).at(-1)?.at ?? null;
+  const before = readNotebook(id);
+  return () => {
+    try { if (through && readNotebook(id) !== before) clearPendingChat(id, through); } catch { /* stays queued */ }
+  };
+}
+
+function pendingChatSection(id) {
+  const pending = pendingChat(id);
+  if (!pending.length) return [];
+  return ["FROM YOUR CHAT WITH THE USER (said since the notebook was last updated, oldest first)",
+    "What the user asked of you here applies to this run. Write whatever should hold for future runs into the notebook; the bot's own replies are context only.",
+    chatExchangeLines(pending), ""];
+}
+
 // The first message of an unattended bot run.
 export function botRunPrompt(bot, now = new Date()) {
   const notebook = readNotebook(bot.id);
@@ -232,6 +311,7 @@ export function botRunPrompt(bot, now = new Date()) {
     "RECENT RUNS (newest first)",
     recentRunLines(bot.id),
     "",
+    ...pendingChatSection(bot.id),
     "HOW TO WORK",
     "1. Use the notebook to skip rediscovery: where things are, steps that worked, what to skip, and where the last run left off.",
     "2. Do the mission. Check results before you report them; never report a step you did not observe succeed.",
@@ -244,9 +324,69 @@ export function botRunPrompt(bot, now = new Date()) {
   ].join("\n");
 }
 
-// The message that starts teaching a bot in a visible chat.
-export function botTeachPrompt(bot) {
-  return `Teach bot "${bot.name}" (id ${bot.id}): load the bots tools, read its mission and notebook with bot_get, ` +
-    "then carry out its mission with me watching. Ask me whenever something is unclear or a choice is mine, and " +
-    "take my corrections as lessons. When we are done, save what you learned to its notebook with bot_notebook.";
+// The message that starts teaching a bot in its own chat (the chat already
+// knows which bot it is: botChatBrief).
+export function botTeachPrompt() {
+  return "Carry out your mission now with me watching. Ask me whenever something is unclear or a choice is mine, and " +
+    "take my corrections as lessons. When we are done, save what you learned to your notebook.";
+}
+
+// ---------------------------------------------------------------------------
+// A bot's chat: the conversation the user has with one bot. The chat's agent
+// is bound to the bot (features/bots.js) and every turn carries this brief,
+// so it answers as the bot: from its mission, notebook and run reports.
+// ---------------------------------------------------------------------------
+
+const LATEST_REPORT_CHARS = 2_000;
+
+const localTime = (iso) => (iso ? new Date(iso).toLocaleString() : null);
+
+function botStateLine(bot) {
+  const parts = [bot.schedule ? `Schedule: ${bot.schedule}` : "Schedule: none (runs only when asked)"];
+  if (!bot.enabled) parts.push("paused");
+  if (bot.last_status === "running") parts.push("an unattended run is in progress right now");
+  else if (bot.enabled && bot.next_run_at) parts.push(`next run ${localTime(bot.next_run_at)}`);
+  parts.push(bot.last_run_at ? `last run ${localTime(bot.last_run_at)}${bot.last_status && bot.last_status !== "running" ? ` (${bot.last_status})` : ""}` : "never run");
+  parts.push(`${bot.runs ?? 0} unattended ${bot.runs === 1 ? "run" : "runs"} so far`);
+  parts.push(bot.allow_computer ? "computer use allowed in unattended runs" : "no computer use in unattended runs");
+  return parts.join(" · ");
+}
+
+// The newest report in full, earlier ones as one line each.
+function chatRunLines(id) {
+  const runs = recentRuns(id, RECENT_RUNS_IN_PROMPT);
+  if (!runs.length) return "(no unattended runs yet)";
+  return runs.map((run, index) => {
+    const head = `- ${run.started ? localTime(run.started) : "unknown time"} · ${run.outcome}`;
+    if (!run.report) return head;
+    return index === 0 ? `${head}\n${run.report.slice(0, LATEST_REPORT_CHARS)}` : `${head} · ${oneLine(run.report, RUN_SUMMARY_CHARS)}`;
+  }).join("\n");
+}
+
+// What a turn in the bot's chat is told (EDITH TURN CONTEXT).
+export function botChatBrief(bot) {
+  return [
+    `This conversation is the user's chat with their bot "${bot.name}" (bot id ${bot.id}). You are that bot: speak in the first person ` +
+      "about its work. Its unattended runs are your runs and its notebook is your memory of the task.",
+    botStateLine(bot),
+    "",
+    "MISSION (set by the user)",
+    bot.prompt,
+    "",
+    "NOTEBOOK (what your runs learned; every unattended run starts from it)",
+    readNotebook(bot.id) || "(empty: nothing learned yet)",
+    "",
+    "RECENT UNATTENDED RUNS (newest first, with their reports)",
+    chatRunLines(bot.id),
+    "",
+    "IN THIS CHAT",
+    "- Asked what you did or found: answer from the run reports and the notebook (bot_get has older runs). When no run covers it, say so; never invent a result.",
+    `- Your unattended runs start from the mission and the notebook, not from this conversation. When the user corrects you, states a preference or ` +
+      `teaches you something that should hold for future runs, save it before you reply: bot_notebook with id "${bot.id}" and the complete ` +
+      "updated notebook (keep what is still true). EDITH also reviews this chat into the notebook later, but saving it yourself is what makes it " +
+      "certain. Change the mission, schedule or pause state with bot_update only when the user asks for that.",
+    "- Asked to do the task now: do the mission here, with the user watching. Unlike an unattended run you may ask questions and request " +
+      "approvals. Finish by updating the notebook. Use bot_run only when the user wants an unattended run in the background.",
+    "- Anything else the user asks: help as usual with every tool you have.",
+  ].join("\n");
 }

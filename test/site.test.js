@@ -380,6 +380,21 @@ test("a demo approval follows the user's choice", async () => {
   assert.match(approved.chat.entries.findLast((entry) => entry.role === "EDITH").text, /Deleted/);
 });
 
+test("a demo bot opens one chat of its own", async () => {
+  const { api } = createDemoBackend(recording);
+  await api.ready();
+  const [bot] = (await api.bots.view()).bots;
+  const opened = await api.bots.chat(bot.id);
+  assert.equal(opened.botId, bot.id);
+  assert.equal(opened.title, bot.name);
+  assert.equal((await api.bots.chat(bot.id)).id, opened.id);
+  const view = await api.chats.list();
+  assert.equal(view.activeChatId, opened.id);
+  assert.equal(view.chats.filter((chat) => chat.botId === bot.id).length, 1);
+  assert.equal(view.chats.filter((chat) => chat.botId === null).length, 1, "the demo's first chat is an ordinary one");
+  await assert.rejects(api.bots.chat("ffffffff"), /no longer exists/);
+});
+
 test("the demo answers requests it has no recording for, and refuses what it cannot do", async () => {
   const { chat, api } = await play("What's the weather in Lisbon?");
   assert.match(chat.entries.findLast((entry) => entry.role === "EDITH").text, /replays a few recorded tasks/);

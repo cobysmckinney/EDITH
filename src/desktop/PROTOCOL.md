@@ -58,6 +58,27 @@ on `edith:<channel>` and the main process rejects requests from any other frame.
 | `usage(chatId)` | usage view | That chat's session usage plus totals for the last 24 hours, 7, 30 and 90 days. |
 | `onEvent(cb)` | unsubscribe fn | Every event (chat events and global events). |
 
+### Bot chats
+
+Each bot has one chat: the conversation the user has with that bot.
+`edith.bots.chat(botId)` resolves its `ChatSummary` (with `botId` set) and makes
+it the active chat: the chat already open for the bot, else a new chat that
+restores the bot's last conversation. It rejects for an unknown bot. The chat's
+agent is bound to the bot (it answers as the bot, from its mission, notebook
+and run reports; see BOTS in the README). Everything in the table above works
+on it by `chatId`, except `settle`, which rejects (close it instead: the bot
+keeps the conversation). `openSession`/`resume` of a conversation with a bot
+open that bot's chat. The renderer shows a bot's chat on the bot's row, not in
+the chat sections; a chat whose bot was deleted has `botId: null` again.
+
+When an unattended run of a bot ends while its chat is open, the chat gets a
+`message` with role `RUN REPORT` (`**Unattended run: <outcome>**` and the
+report, at most 2,000 characters) and, when it is not the active chat, shows
+as `done` (or `error` for a run that did not finish).
+
+Also on `edith.bots`: `view()` (bots with mission, notebook and recent runs),
+`create(fields)`, `action(id, action, payload)`.
+
 Global (not per chat) on `window.edith`: `sessions()`, `getSettings()`,
 `saveSettings(values)`, `providers()`, `saveProvider(fields)`, `deleteProvider(id)`,
 `enableProvider(id)`, `setBalancing(enabled)`, `refreshProviderCatalogs()`,
@@ -144,7 +165,8 @@ batched per chat). Events without `chatId` are global.
   ChatsView = { chats: ChatSummary[], activeChatId, maxWorking, working, awaitingApproval }
   ChatSummary = { id, title, customTitle, status, phase, promptKind, outcome, unseen, active,
                   createdAt, lastActivity, sessionId, ready, admin, settled, settledAt,
-                  selection }   // selection: the chat's own { providerId, model }, or null
+                  selection,    // the chat's own { providerId, model }, or null
+                  botId }       // the bot this chat is with (see Bot chats), or null
   status: 'idle' | 'working' | 'awaiting_approval' | 'error' | 'done'
   ```
   `admin` is `true` while the chat has an elevated (Administrator) PowerShell
@@ -167,7 +189,7 @@ batched per chat). Events without `chatId` are global.
 | `meta` | `{ meta: { guidanceEnabled, toolMode, approvalMode, skillCount? }, model }`. `approvalMode`: `ask`, `auto` or `plan`. `foreground`: whether the computer tool may take focus (process-wide). |
 | `state` | `{ phase, busy }` live status line |
 | `run-start` / `finished` | `finished: { outcome }` e.g. `Finished`, `Stopped`, `Needs attention`, `Verified`, `Partial`, `Paused` (out of quota; the task continues by itself after the reset, see the following SYSTEM message) |
-| `message` | `{ entry: { id, role, text } }` (`YOU`, `EDITH`, `THINKING`, `ERROR`, `SYSTEM`, `HISTORY`, ...); render as text/safe Markdown, never raw HTML |
+| `message` | `{ entry: { id, role, text } }` (`YOU`, `EDITH`, `THINKING`, `ERROR`, `SYSTEM`, `HISTORY`, `RUN REPORT`, ...); render as text/safe Markdown, never raw HTML |
 | `append` | `{ id, text }` streamed text for a message entry |
 | `step-start` / `step-finish` | `{ id, label, parent?, agent? }` / `{ id, ok, summary, detail, duration_ms }`. A subagent's steps carry `parent` (the id of its `delegate_task` step, labelled `Subagent <name> · <task>`) and `agent` (the subagent's name): render them nested under that step. They never change the `state` line. A `delegate_task` step finishes with `summary` `<status> · <first line of its report>`; `ok` is false when the subagent failed or was stopped. |
 | `step-progress` | `{ id, text }` output a running step produced since the last event (`run_shell`, `run_shell_elevated`, `script_run`, `run_remote` over ssh; several hosts' lines start with `[host] `). At most one per step every 100 ms and at most 8,192 characters, ANSI sequences and control characters removed; the preload drops malformed ones. Append it to the step's live tail, keep the last 4,096 characters / 40 lines (`appendTail` in `step-progress.js`), render as plain text, and replace it with the result on `step-finish`. It is shown to the user only: never part of the model's history or diagnostics. A snapshot carries one combined `step-progress` per still-running step, after the other events. |
@@ -175,7 +197,7 @@ batched per chat). Events without `chatId` are global.
 | `usage` | `{ text, sessionText }` |
 | `prompt` | `{ id, kind: 'confirm'|'input'|'choice'|'editor'|'credential', title, label?, items?, secret?, initial?, allowAlways?, ... }`. Approval request fields from the agent (for example a `risk` field) are passed through unchanged. `agent` (at most 40 characters) names the subagent that asked: show it on the card ("Requested by the worker subagent"). `elevated: true` marks a command that runs as Administrator: show a prominent "Runs as Administrator" badge, default to Deny; such prompts never have `allowAlways`. `run_remote` approvals carry `targets: { count, hosts: [{ name, production, read_only }], reasons }`: show the count and hosts prominently; `reasons` (production hosts, fan-out) mean the approval can never be skipped and `allowAlways` is false. A plan-mode proposal is a `confirm` prompt with `plan: true` and `planText` (Markdown, at most 20,000 characters): render it as safe Markdown with "Approve and run" (`'approve'`) and "Keep planning" (`null`). `credential` prompts carry `{ host, address, title, label }` only; answer them with `answerCredential`. |
 | `dismiss-prompt` | `{ id }` |
-| `learned` | `{ notice: { id, kind, status, action, name, version, suggestionId, text } }` from the background learning loop, after `finished`. `kind`: `skill`, `memory`, `merge`, `archive`, `curator`; `status`: `applied` or `queued`. Show as text with View (Skills page) and, for an applied skill, Undo (`learning.undo(name, version)`). |
+| `learned` | `{ notice: { id, kind, status, action, name, version, suggestionId, text } }` from the background learning loop, after `finished`. `kind`: `skill`, `memory`, `merge`, `archive`, `curator`, or `notebook` (a bot's notebook, updated from the chat with it: `name` is the bot's id, View opens that bot on the Bots page and Undo is `bots.action(name, 'restore-notebook')`); `status`: `applied` or `queued`. Show as text with View (Skills page) and, for an applied skill, Undo (`learning.undo(name, version)`). |
 | `admin-session` | `{ active }` the chat's elevated session started (`true`) or ended (`false`); also reflected in `ChatSummary.admin` |
 | `reset` | conversation replaced (`/new`, `/resume`); clear the chat view |
 | `activity`, `clear-activity`, `activity-visible`, `reasoning-visible`, `restore-input`, `focus`, `follow` | view hints, as before |

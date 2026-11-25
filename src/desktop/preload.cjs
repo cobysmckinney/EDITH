@@ -168,6 +168,8 @@ contextBridge.exposeInMainWorld('edith', Object.freeze({
     create: fields => invoke('bot-create', fields),
     action: (id, action, payload = null) => (typeof id === 'string' && typeof action === 'string'
       ? invoke('bot-action', id, action, payload) : Promise.reject(new Error('Invalid bot action.'))),
+    // Shows the chat with a bot; resolves its ChatSummary.
+    chat: id => (typeof id === 'string' && /^[a-f0-9]{8}$/.test(id) ? invoke('bot-chat', id) : Promise.reject(new Error('Invalid bot.'))),
   }),
   skills: () => invoke('skills'),
   // The learning loop (Skills page, chat notices). Names/ids are re-validated in main.

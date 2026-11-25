@@ -55,10 +55,10 @@ async function until(condition, label = "condition") {
 
 // A manager whose model replies through `reply(messages, signal)`; every
 // event the renderer would receive is kept in `events`.
-async function managerWith(reply, { tools = [], maxWorking = 4, store = null, resetComputer = async () => {} } = {}) {
+async function managerWith(reply, { tools = [], maxWorking = 4, store = null, resetComputer = async () => {}, bots = null } = {}) {
   const events = [];
   const manager = createChatManager({
-    createAgent, send: (event) => events.push(event), store, maxWorking, resetComputer,
+    createAgent, send: (event) => events.push(event), store, maxWorking, resetComputer, bots,
     agentDependencies: { executeLlmCall: (messages, _onText, signal) => reply(messages, signal), loadCustomTools: async () => tools },
   });
   const first = manager.start();
@@ -364,6 +364,76 @@ test("settling a chat saves it, shows the most recent open chat without creating
   assert.equal(await manager.clearSettled(), 2);
   assert.ok(manager.list().chats.every((chat) => !chat.settled));
   assert.throws(() => manager.settle(manager.activeChatId, "yes"), /Invalid settle/);
+});
+
+test("each bot has one chat: bound to the bot, reported to by its runs, and reopened with its conversation", async () => {
+  const botStore = await import("../src/bots.js");
+  const { botChatDirectory } = await import("../src/desktop/bots-data.js");
+  const bot = botStore.createBot({ name: "Inbox triage", mission: "Sort my inbox." });
+  let saved = null;
+  const store = { load: () => saved && structuredClone(saved), save: (data) => { saved = structuredClone(data); } };
+  const requests = [];
+  const reply = async (messages) => { requests.push(JSON.stringify(messages)); return final("Three need a reply."); };
+  const { manager, events, first } = await managerWith(reply, { store, bots: botChatDirectory });
+  assert.throws(() => manager.openBot("../x"), /Invalid bot/);
+  assert.throws(() => manager.openBot("ffffffff"), /no longer exists/);
+
+  const opened = manager.openBot(bot.id);
+  assert.equal(opened.botId, bot.id);
+  assert.equal(opened.title, "Inbox triage");
+  assert.equal(manager.activeChatId, opened.id);
+  assert.equal(manager.openBot(bot.id).id, opened.id, "a bot has one chat");
+  assert.equal(manager.list().chats.find((chat) => chat.id === first).botId, null);
+  await manager.whenStarted(opened.id);
+  await manager.submit(opened.id, "what did you find?").done;
+  assert.match(requests.at(-1), /BOT CHAT\\nThis conversation is the user's chat with their bot \\"Inbox triage\\"/);
+  assert.throws(() => manager.settle(opened.id), /stays with its bot/);
+  assert.equal(saved.chats.find((chat) => chat.id === opened.id).botId, bot.id, "the open-chat list remembers the bot");
+
+  // An unattended run reports into the bot's chat, which then shows as unread.
+  manager.activate(first);
+  assert.equal(manager.botRunFinished(bot.id, { outcome: "Finished", report: "Two new orders." }), true);
+  const report = chatEvents(events, opened.id).filter((event) => event.type === "message").at(-1).entry;
+  assert.equal(report.role, "RUN REPORT");
+  assert.match(report.text, /^\*\*Unattended run: Finished\*\*\n\nTwo new orders\.$/);
+  assert.equal(statusOf(manager, opened.id), "done");
+  manager.botRunFinished(bot.id, { outcome: "Crashed", report: "" });
+  assert.equal(statusOf(manager, opened.id), "error");
+  assert.equal(manager.botRunFinished("ffffffff", { outcome: "Finished" }), false, "no chat is opened for a report");
+
+  // An ordinary chat is not the bot.
+  await manager.submit(first, "hello").done;
+  assert.ok(!requests.at(-1).includes("BOT CHAT"));
+
+  // Closing keeps the conversation; History and the bot's row both reopen it in the bot's chat.
+  manager.activate(opened.id);
+  const closed = await manager.closeBot(bot.id);
+  assert.equal(closed.closed, true);
+  assert.equal(closed.activeChatId, first);
+  assert.equal(await manager.closeBot(bot.id), null);
+  const reopened = await manager.openSession(closed.sessionId);
+  assert.equal(reopened.botId, bot.id);
+  assert.notEqual(reopened.id, opened.id);
+  assert.equal(manager.openBot(bot.id).id, reopened.id);
+  const restoredIn = (chats, id) => until(() => chats.get(id).agent.conversation.length > 0 && statusOf(chats, id) !== "working", "bot conversation restored");
+  await restoredIn(manager, reopened.id);
+  assert.ok(manager.get(reopened.id).agent.conversation.some((message) => message.content === "what did you find?"));
+  await manager.quitAll({ timeoutMs: 2000 });
+
+  // After a restart the chat is still the bot's; once the bot is deleted it is an ordinary chat.
+  const restarted = await managerWith(reply, { store, bots: botChatDirectory });
+  assert.equal(restarted.manager.list().chats.find((chat) => chat.id === reopened.id).botId, bot.id);
+  await restoredIn(restarted.manager, reopened.id);
+  await restarted.manager.submit(reopened.id, "and today?").done;
+  assert.match(requests.at(-1), /BOT CHAT/);
+  botStore.deleteBot(bot.id);
+  assert.equal(restarted.manager.forgetMissingBots(), 1);
+  assert.equal(restarted.manager.list().chats.find((chat) => chat.id === reopened.id).botId, null);
+  assert.equal(saved.chats.find((chat) => chat.id === reopened.id).botId, undefined);
+  assert.equal(restarted.manager.forgetMissingBots(), 0);
+  await restarted.manager.submit(reopened.id, "still there?").done;
+  assert.ok(!requests.at(-1).includes("BOT CHAT"));
+  await restarted.manager.quitAll({ timeoutMs: 2000 });
 });
 
 test("a restarted chat list restores settled chats", async () => {

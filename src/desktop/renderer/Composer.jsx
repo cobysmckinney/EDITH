@@ -46,7 +46,8 @@ function ForegroundSwitch({ foreground, onForeground }) {
   </button>;
 }
 
-export function Composer({ chatId, busy, waiting, commands, saved, onDraft, onSubmit, onUpdate, onStop, onError, draft, attachRequest, inputRef, mode, onMode, foreground, onForeground }) {
+// recipient: who the message goes to (a bot's name in the chat with that bot).
+export function Composer({ chatId, busy, waiting, commands, saved, onDraft, onSubmit, onUpdate, onStop, onError, draft, attachRequest, inputRef, mode, onMode, foreground, onForeground, recipient = BRAND }) {
   const [text, setText] = useState(saved?.text ?? '');
   const [attachments, setAttachments] = useState(saved?.attachments ?? []);
   const [selected, setSelected] = useState(0);
@@ -117,7 +118,7 @@ export function Composer({ chatId, busy, waiting, commands, saved, onDraft, onSu
       event.preventDefault(); setText('');
     }
   };
-  const placeholder = waiting ? 'Answer the question above first' : busy ? 'Correct the running task (no attachments)' : `Message ${BRAND}…  Type / for commands`;
+  const placeholder = waiting ? 'Answer the question above first' : busy ? 'Correct the running task (no attachments)' : `Message ${recipient}…  Type / for commands`;
 
   return <form id="composer" className={`composer${dragging ? ' dragging' : ''}${busy ? ' composer-busy' : ''}`} onSubmit={send} aria-label="Message composer"
     onDragOver={event => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)}
@@ -133,7 +134,7 @@ export function Composer({ chatId, busy, waiting, commands, saved, onDraft, onSu
         aria-label="Attach files" title="Attach files, or drop or paste them here" disabled={waiting || busy}><Icon name="clip" /></button>
       <textarea id="input" ref={input} rows={1} maxLength={100000} value={text}
         onChange={event => { setText(event.target.value); setSelected(0); }} onKeyDown={keyDown} onPaste={pasteFiles}
-        aria-label={busy ? 'Update running task' : `Message ${BRAND}`} aria-controls={suggestions.length ? 'suggestions' : undefined} aria-autocomplete="list"
+        aria-label={busy ? 'Update running task' : `Message ${recipient}`} aria-controls={suggestions.length ? 'suggestions' : undefined} aria-autocomplete="list"
         aria-activedescendant={suggestions.length ? `suggestion-${selected}` : undefined} placeholder={placeholder} disabled={waiting} />
       <button id="send" className="send-button" type="submit" aria-label="Send message" hidden={busy} disabled={!text.trim() && !attachments.length}><Icon name="arrow" /></button>
       <button id="update-task" className="send-button update-button" type="submit" aria-label="Update running task" hidden={!busy} disabled={!text.trim() || attachments.length > 0}>Update</button>

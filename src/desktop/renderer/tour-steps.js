@@ -27,7 +27,7 @@ export const TOUR_STEPS = [
   { id: 'chats', since: '5.0.0', area: 'sidebar', target: '#new-chat', title: 'Several chats at once',
     body: 'Start a new chat while another one works. Chats sort themselves: Needs attention (an approval, a question or a fresh result), Working, then Open. Settle a chat when its work is done to move it out of the way; its conversation stays in History.' },
   { id: 'bots', since: '5.1.0', area: 'sidebar', target: '.bots-group', title: 'Bots',
-    body: 'A bot is a task EDITH keeps doing, on a schedule or whenever you run it. Each run reads the bot\'s notebook and updates it with what it learned, so it gets better at the job. Your bots stay pinned at the top of the sidebar with what each is doing; the arrow opens them all.' },
+    body: 'A bot is a task EDITH keeps doing, on a schedule or whenever you run it. Each run reads the bot\'s notebook and updates it with what it learned, so it gets better at the job. Your bots stay pinned at the top of the sidebar with what each is doing. Click one to chat with it: ask what it found, tell it what to change, or have it do the task while you watch. The arrow opens them all.' },
   { id: 'schedule', since: BASELINE, area: 'sidebar', target: '#nav-schedule', title: 'Schedule',
     body: 'Recurring tasks, such as a weekday morning briefing, run on their own while EDITH is open.' },
   { id: 'skills', since: BASELINE, area: 'sidebar', target: '#nav-skills', title: 'Skills',

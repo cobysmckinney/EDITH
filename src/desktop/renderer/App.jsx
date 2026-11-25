@@ -180,12 +180,20 @@ export function App() {
     dispatch({ type: 'select', chatId });
     api.chats.activate(chatId).catch(report);
   }, []);
+  // The shown chat when it is empty, idle and not a bot's chat (which keeps
+  // to its bot): a new or resumed conversation may take it over.
+  const emptyOrdinaryChat = () => {
+    const { chats, list, selectedChatId } = storeRef.current;
+    const current = chats[selectedChatId];
+    const usable = current && !current.entries.length && !current.busy && !current.prompt && !list.find(item => item.id === selectedChatId)?.botId;
+    return usable ? current : null;
+  };
   const newChat = useCallback(async () => {
-    const current = storeRef.current.chats[storeRef.current.selectedChatId];
+    const current = emptyOrdinaryChat();
     setPage('chat');
     closeSidebarIfNarrow();
     // The shown chat is still empty: use it rather than open another.
-    if (current && !current.entries.length && !current.busy && !current.prompt) { document.getElementById('input')?.focus(); return; }
+    if (current) { document.getElementById('input')?.focus(); return; }
     try { const created = await api.chats.create(); dispatch({ type: 'select', chatId: created.id }); }
     catch (error) { report(error); }
   }, []);
@@ -223,10 +231,9 @@ export function App() {
   };
 
   const resume = async (sessionId, here = false) => {
-    const current = storeRef.current.chats[storeRef.current.selectedChatId];
-    const reuse = current && !current.entries.length && !current.busy && !current.prompt;
+    const current = emptyOrdinaryChat();
     try {
-      const chatId = reuse ? (await api.chats.resume(current.id, sessionId, here)).chatId : (await api.chats.openSession(sessionId, here)).id;
+      const chatId = current ? (await api.chats.resume(current.id, sessionId, here)).chatId : (await api.chats.openSession(sessionId, here)).id;
       setWorkspacePromptId(null);
       dispatch({ type: 'select', chatId });
       setPage('chat');
@@ -280,17 +287,26 @@ export function App() {
     forceQuit: () => api.forceQuit().catch(report),
     attach: chatId => setAttachRequest({ chatId, nonce: Date.now() }),
     navigate, report, useModel: switchModel,
+    // The chat with a bot: run the bot unattended, open its page, close the
+    // chat. (runBot and showBots are defined below; they are called later.)
+    runBot: botId => runBot(botId),
+    manageBot: botId => showBots(botId),
+    closeChat: chatId => close(chatId),
     toggleActivity: () => dispatch({ type: 'drawer' }),
     showSidebar: () => setCollapsed(false),
     saveDraft: (chatId, value) => drafts.current.set(chatId, value),
     saveScroll: (chatId, value) => scrolls.current.set(chatId, value),
     consumeCompose: () => setComposeRequest(null),
     // View or Undo on a "learned" notice in a chat.
+    // A bot's notebook update (kind 'notebook', name: the bot's id) opens
+    // that bot's page, and Undo puts back the notebook it replaced.
     learnedAction: async (chatId, entry, action) => {
-      if (action === 'view') { navigate('skills'); return; }
+      const notebook = entry.learned?.kind === 'notebook';
+      if (action === 'view') { if (notebook) showBots(entry.learned.name); else navigate('skills'); return; }
       if (action !== 'undo' || !entry.learned?.undoable) return;
       try {
-        await api.learning.undo(entry.learned.name, entry.learned.version);
+        if (notebook) { await api.bots.action(entry.learned.name, 'restore-notebook'); reloadBots(); }
+        else await api.learning.undo(entry.learned.name, entry.learned.version);
         dispatch({ type: 'learned-undone', chatId, entryId: entry.id });
       } catch (error) { report(error); }
     },
@@ -307,10 +323,25 @@ export function App() {
 
   const compose = text => { setComposeRequest({ text, nonce: Date.now() }); setPage('chat'); };
   const toggleSidebar = useCallback(() => setCollapsed(value => !value), []);
-  // Bots pinned in the sidebar (null until loaded); a row opens that bot on the Bots page.
+  // Bots pinned in the sidebar (null until loaded); a row opens the chat with that bot.
   const sidebarBots = useMemo(() => (botsData ? (Array.isArray(botsData.bots) ? botsData.bots : []) : null), [botsData]);
+  const shownBot = summary?.botId ? sidebarBots?.find(bot => bot.id === summary.botId) ?? null : null;
+  // The Bots page, on one bot (or the new-bot form).
   const showBots = useCallback(target => { setBotFocus({ target, nonce: Date.now() }); navigate('bots'); }, []);
-  const openBot = useCallback(botId => showBots(botId), []);
+  // Shows the chat with a bot (its last conversation, or a new one).
+  // Resolves the chat's id, or null when it could not be opened.
+  const openBot = useCallback(async botId => {
+    try {
+      const opened = await api.bots.chat(botId);
+      dispatch({ type: 'select', chatId: opened.id });
+      setPage('chat');
+      closeSidebarIfNarrow();
+      return opened.id;
+    } catch (error) { report(error); return null; }
+  }, []);
+  // Teaching happens in the bot's own chat: open it with the request drafted.
+  const teachBot = useCallback(async bot => { if (await openBot(bot.id)) compose(bot.teachPrompt); }, []);
+  const manageBot = useCallback(botId => showBots(botId), []);
   const newBot = useCallback(() => showBots('new'), []);
   const runBot = useCallback(botId => { api.bots.action(botId, 'run').then(reloadBots, report); }, []);
   // A focus request applies to one visit of the Bots page.
@@ -326,20 +357,20 @@ export function App() {
     <Sidebar list={store.list} selectedChatId={selectedId} page={page} bots={sidebarBots} featurePacks={overview?.featurePacks}
       collapsed={collapsed} onToggle={toggleSidebar} onNewChat={newChat} onSelect={select}
       onRename={rename} onClose={close} onSettle={settle} onClearSettled={clearSettled} onNavigate={navigate}
-      onOpenBot={openBot} onRunBot={runBot} onNewBot={newBot} />
+      onOpenBot={openBot} onRunBot={runBot} onManageBot={manageBot} onNewBot={newBot} />
     {!collapsed && <button type="button" className="sidebar-scrim" onClick={() => setCollapsed(true)} aria-label="Hide sidebar" tabIndex={-1} />}
     <div className="main-pane">
       {toast && <div className="toast" role="alert"><span>{toast}</span><button type="button" className="icon-button" onClick={() => setToast('')} aria-label="Dismiss">×</button></div>}
       <UpdateReadyBar view={store.updateStatus} onError={report} />
       {page === 'chat' && (chat
-        ? <ChatView key={chat.id} chat={chat} summary={summary} providers={providers} anyWorking={store.working > 0} overview={overview}
+        ? <ChatView key={chat.id} chat={chat} summary={summary} bot={shownBot} providers={providers} anyWorking={store.working > 0} overview={overview}
           setupRequired={store.setupRequired} activityOpen={store.drawerOpen} sidebarCollapsed={collapsed}
           savedDraft={drafts.current.get(chat.id)} savedScroll={scrolls.current.get(chat.id)}
           composeRequest={composeRequest} attachRequest={attachRequest?.chatId === chat.id ? attachRequest.nonce : 0} actions={actions} />
         : <main className="chat chat-loading" aria-busy="true"><p className="page-note">Starting EDITH…</p></main>)}
       {page !== 'chat' && collapsed && <button type="button" className="icon-button show-sidebar" onClick={() => setCollapsed(false)} aria-label="Show sidebar">☰</button>}
       {page === 'memory' && <MemoryPage refresh={refresh} onError={report} onChanged={() => {}} />}
-      {page === 'bots' && <BotsPage refresh={refresh} focus={botFocus} onChanged={reloadBots} onError={report} onCompose={compose} onOpenSession={id => resume(id)} />}
+      {page === 'bots' && <BotsPage refresh={refresh} focus={botFocus} onChanged={reloadBots} onError={report} onChat={openBot} onTeach={teachBot} onOpenSession={id => resume(id)} />}
       {page === 'schedule' && <SchedulePage refresh={refresh} onError={report} onChanged={() => {}} onOpenSession={id => resume(id)} />}
       {page === 'skills' && <SkillsPage refresh={refresh} onError={report} onCompose={compose} />}
       {page === 'scripts' && overview?.featurePacks?.windowsAdmin === true && <ScriptsPage refresh={refresh} onError={report} onCompose={compose} />}
