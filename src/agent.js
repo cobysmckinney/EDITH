@@ -37,7 +37,7 @@ import { installRequests } from "./agent/request.js";
 import { installCommands } from "./agent/commands.js";
 import { installLifecycle } from "./agent/lifecycle.js";
 import { installLearningHook } from "./agent/learning-hook.js";
-import { closeElevatedSession } from "./elevation.js";
+import { runFeatureAction } from "./features/index.js";
 
 export { interactiveSetup, pathHasSymlink, normalizeMaxToolRounds, toolLocation, groupToolBatches, summarizeToolResult };
 
@@ -122,7 +122,8 @@ export function createAgent(ui, dependencies = {}) {
     syncSettings: ctx.syncSettings,
     persistConversation: ctx.persistConversation,
     // Ends this chat's elevated (Administrator) session, if any.
-    closeAdminSession: () => closeElevatedSession(ctx.featureStates.elevation, "user"),
+    // (Only the Windows admin pack has one; elsewhere nothing is running.)
+    closeAdminSession: async () => (await runFeatureAction(ctx.featureStates, "closeAdminSession")) ?? { closed: false },
     start: ctx.start,
   };
 }

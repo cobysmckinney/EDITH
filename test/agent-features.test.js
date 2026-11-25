@@ -688,3 +688,27 @@ test("the last allowed round asks for a wrap-up without tools instead of discard
   assert.ok(!ui.events.some((event) => event[1] === "ERROR"));
   agent.quit();
 });
+
+test("task_notes are repeated in the turn context, survive later turns, save with the session and clear on /new", async () => {
+  const { serializeSession } = await import("../src/sessions.js");
+  const sent = [];
+  let step = 0;
+  const { agent } = await agentWith(async (messages) => {
+    sent.push(messages.map((message) => typeof message.content === "string" ? message.content : JSON.stringify(message.content)).join("\n"));
+    step++;
+    if (step === 1) return callsWith(["task_notes", { action: "add", text: "Fare is $212 on Oct 3", source: "https://example.test/fares" }]);
+    if (step === 2) return callsWith(["task_notes", { action: "add", text: "  " }]);
+    return final("ok");
+  });
+  await agent.submit("Find fares");
+  await agent.submit("And now?");
+  assert.ok(sent[1].includes("NOTES (kept with task_notes; they survive compaction)\n1. Fare is $212 on Oct 3 (source: https://example.test/fares)"));
+  assert.match(sent.at(-1), /1\. Fare is \$212 on Oct 3/, "notes carry over to the next task in the chat");
+  assert.match(sent[2], /add needs text/);
+  const saved = serializeSession({ messages: agent.conversation, taskNotes: [{ text: "kept", source: "a" }, { text: "" }] });
+  assert.deepEqual(saved.taskNotes, [{ text: "kept", source: "a" }]);
+  await agent.submit("/new");
+  await agent.submit("Fresh");
+  assert.doesNotMatch(sent.at(-1), /Fare is \$212/);
+  agent.quit();
+});

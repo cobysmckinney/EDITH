@@ -1,5 +1,6 @@
 // EDITH's reviewed Cua surface. Vendor schemas are intentionally not forwarded
 // to the provider: they contain variants our host validator cannot enforce.
+import { isRecord } from "../is-record.js";
 const OBSERVE = new Set(["status", "capability_profile", "find_window_control", "prepare_window_fill", "read_window_table", "list_apps", "list_windows", "get_screen_size", "get_window_state",
   "get_desktop_state", "get_browser_state", "clipboard_read", "zoom", "verify_state", "wait"]);
 
@@ -46,7 +47,6 @@ const CATALOG = {
     ["target_id", "tab_id", "ref", "text"]),
 };
 
-const isRecord = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const oneOf = (...options) => (value) => options.includes(value);
 const isKeyName = (key) => typeof key === "string" && key.length > 0 && key.length <= 30;
 

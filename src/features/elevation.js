@@ -77,6 +77,7 @@ export async function adminSessionTool(args = {}, context = {}) {
 
 export default {
   name: "elevation",
+  platforms: ["win32"],
   group: {
     id: "admin",
     title: "Administrator commands",
@@ -96,4 +97,6 @@ export default {
   createState: ({ agentId, ui } = {}) => createElevationState({ agentId, ui }),
   resetState: (state) => closeElevatedSession(state, "reset"),
   disposeState: (state) => disposeElevationState(state, "quit"),
+  // The desktop's "close admin session" button (agent.closeAdminSession).
+  actions: { closeAdminSession: (state) => closeElevatedSession(state, "user") },
 };

@@ -63,7 +63,7 @@ export function installCommandHandlers(ctx) {
         (dependencies.saveRecovery ?? saveRecovery)({ messages: restored, model: ctx.currentModel(), toolMode: saved.toolMode,
           conversationId: saved.conversationId, plan: saved.plan, activeSkills: saved.activeSkills,
           taskEvidence: saved.taskEvidence, taskUpdate: saved.taskUpdate, taskWorkspace: saved.taskWorkspace, ...pickFeatureSessionFields(saved),
-          toolGroups: saved.toolGroups, approvalMode: saved.approvalMode }, nextRecoveryId, recoveryOwner);
+          toolGroups: saved.toolGroups, approvalMode: saved.approvalMode, taskNotes: saved.taskNotes }, nextRecoveryId, recoveryOwner);
       }
       await ctx.computerSession.reset();
       ctx.releaseCheckpoint();

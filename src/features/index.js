@@ -2,6 +2,10 @@
 // lives in its own file and is listed in FEATURES. A feature module exports:
 //
 //   name:        unique id, e.g. "ps-session"
+//   platforms:   process.platform values the feature supports, e.g. ["win32"],
+//                optional (default: every platform). On other platforms the
+//                feature is left out entirely: no tools, group, catalog line,
+//                handlers, state or context block.
 //   definitions: tool definitions ({ type: "function", function: {...} }), optional.
 //                Host-only flags beside `function`: alwaysConfirm (every call asks the
 //                user, whatever CONFIRM_TOOLS or allow rules say; refused when unattended)
@@ -74,26 +78,69 @@
 //                (value is then undefined). Keep the value only when it
 //                belongs to taskId.
 // Handler and hook contexts carry taskId: the active task's id, or null.
+//   actions:     { actionName: (state, ...args) => result }, optional. Named
+//                operations the host calls on a chat's feature state without
+//                importing the feature (runFeatureAction), e.g. the desktop's
+//                "close admin session" button.
+//   jobKinds:    { kind: { run, keep, evidence, label } }, optional. Scheduled
+//                jobs of this kind run directly in the scheduler, with no agent
+//                or model: run(job, { writeOutput }) resolves to
+//                { outcome, reply, notify, summary, result } (result: extra
+//                fields for the run's result), keep(result) returns the
+//                bounded fields stored on the job entry, evidence is the run
+//                record's evidence line and label names the job in errors.
 //
 // Feature modules must not import tool-definitions.js or tools.js (cycle).
 // A feature handler with a built-in tool's name (shell-session's run_shell)
 // replaces the built-in handler for that agent; the definition stays built-in.
+//
+// The Windows admin pack (./windows-admin.js) is imported here only on the
+// platforms it supports.
 import batchLedger from "./batch-ledger.js";
 import shellSession from "./shell-session.js";
-import scriptCheck from "./script-check.js";
-import health from "./health.js";
-import eventLog from "./event-log.js";
-import { changesFeature } from "./changes.js";
 import learning from "./learning.js";
-import scripts from "./scripts.js";
-import elevation from "./elevation.js";
-import remoteHosts from "./remote-hosts.js";
 import bots from "./bots.js";
+import { loadWindowsAdminPack } from "./windows-admin.js";
 
-// batchLedger first: its "batch" group keeps its place at the top of the catalog.
-const FEATURES = [batchLedger, shellSession, scriptCheck, health, eventLog, changesFeature, learning, scripts, elevation, remoteHosts, bots];
+const admin = await loadWindowsAdminPack();
+
+// Order is the tool definition order in requests; keep it stable. batchLedger
+// is first: its "batch" group keeps its place at the top of the catalog.
+const ALL_FEATURES = [batchLedger, shellSession, admin.scriptCheck, admin.health, admin.windowsEvents, admin.changes, learning,
+  admin.scripts, admin.elevation, admin.remoteHosts, bots].filter(Boolean);
+
+// Whether a feature declaration supports a platform (see `platforms` above).
+export function supportsPlatform(feature, platform = process.platform) {
+  return !Array.isArray(feature?.platforms) || feature.platforms.includes(platform);
+}
+
+export function featuresForPlatform(features, platform = process.platform) {
+  return features.filter((feature) => supportsPlatform(feature, platform));
+}
+
+const FEATURES = featuresForPlatform(ALL_FEATURES);
 
 export function featureList() { return FEATURES; }
+
+// Runs a feature action (see `actions` above) on this chat's state of the
+// feature that declares it; undefined when no loaded feature does.
+export function runFeatureAction(states = {}, action, ...args) {
+  for (const feature of FEATURES) {
+    const run = feature.actions?.[action];
+    if (typeof run === "function") return run(states[feature.name], ...args);
+  }
+  return undefined;
+}
+
+// The direct (model-free) job kind a feature declares, or null.
+export function featureJobKind(kind) {
+  if (typeof kind !== "string") return null;
+  for (const feature of FEATURES) {
+    const definition = feature.jobKinds?.[kind];
+    if (definition && typeof definition.run === "function") return definition;
+  }
+  return null;
+}
 
 export const FEATURE_TOOL_DEFINITIONS = FEATURES.flatMap((feature) => feature.definitions ?? []);
 export const FEATURE_READ_ONLY_TOOLS = FEATURES.flatMap((feature) => feature.readOnly ?? []);
@@ -115,9 +162,9 @@ function addFeatureToGroup(groups, feature) {
 }
 
 // On-demand tool groups declared by features: { id, title, summary, tools, guidance }.
-function collectFeatureGroups() {
+export function collectFeatureGroups(features = FEATURES) {
   const groups = new Map();
-  for (const feature of FEATURES) if (feature.group) addFeatureToGroup(groups, feature);
+  for (const feature of features) if (feature.group) addFeatureToGroup(groups, feature);
   for (const group of groups.values()) {
     if (!group.title || !group.summary) throw new Error(`Tool group ${group.id} needs a title and summary.`);
   }

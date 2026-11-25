@@ -61,3 +61,9 @@
   through its generic hooks (dispatch, session, parameters, ...): no
   feature-specific code in src/agent/tool-dispatch.js. Add a small general
   hook to the contract when a feature needs a new one.
+- Windows IT-admin features (changes, health, Windows events, scripts,
+  elevation, remote hosts) form the Windows admin pack: feature modules with
+  `platforms: ["win32"]`, imported only by src/features/windows-admin.js and
+  only on Windows. Core code must not import their modules (src/script-check.js
+  is shared: run_shell's parse preflight uses it); reach them through feature
+  hooks (actions, jobKinds) and, in the desktop, overview featurePacks.

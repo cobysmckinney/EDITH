@@ -1,13 +1,13 @@
 // Data for the desktop Bots page, kept apart from Electron so it can be
 // tested directly. Every write validates its input here; the renderer is
 // never trusted.
+import { isRecord as record } from '../is-record.js';
 import {
   listBots, findBot, createBot, updateBot, queueBotRun, deleteBot, writeNotebook, restorePreviousNotebook,
   notebookInfo, recentRuns, botTeachPrompt, MAX_NOTEBOOK_CHARS, MAX_MISSION_CHARS,
 } from '../bots.js';
 import { scheduleView } from './data.js';
 
-const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const shortText = (value, limit) => typeof value === 'string' && value.length <= limit;
 const BOT_ID = /^[a-f0-9]{8}$/;
 

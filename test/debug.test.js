@@ -106,3 +106,16 @@ test("manual packs are listed newest first and bounded", () => {
   assert.ok(packs.length >= 4);
   assert.ok(readdirSync(join(home, ".edith", "debug")).length <= 40);
 });
+
+test("a debug pack sends this run's events once: in recent_log while the file log is written", async () => {
+  recordDiagnostic("dedupe_probe", { tool: "read_file" });
+  const pack = await collectDebugPack({ probeCua: false });
+  assert.equal(pack.events, undefined);
+  assert.ok(pack.recent_log.some((entry) => entry.event === "dedupe_probe"));
+  const previous = process.env.EDITH_LOG;
+  process.env.EDITH_LOG = "0";
+  try {
+    const offline = await collectDebugPack({ probeCua: false });
+    assert.ok(offline.events.some((entry) => entry.event === "dedupe_probe"));
+  } finally { process.env.EDITH_LOG = previous; }
+});

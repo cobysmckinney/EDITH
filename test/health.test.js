@@ -420,3 +420,18 @@ test("health tools: define validates, schedule creates a health job, list shows 
   assert.ok(SCHEDULE_PATH.startsWith(home));
   assert.deepEqual(feature.readOnly.sort(), ["health_check_list", "health_check_run"]);
 });
+
+test("a direct job whose kind no loaded feature declares fails without reaching a model", async () => {
+  // e.g. a health job copied to a platform without the Windows admin pack.
+  const notifications = [];
+  const result = await scheduler.runDirectJobHere({ id: "gone01", name: "Retired kind", kind: "retired-kind" },
+    { notify: async (message) => { notifications.push(message); } });
+  assert.equal(result.outcome, "Failed");
+  assert.equal(result.sessionId, null);
+  assert.match(result.error, /not available on this platform/);
+  assert.ok(existsSync(result.runRecord));
+  assert.match(notifications[0].message, /could not run/);
+  assert.equal(scheduler.isDirectJob({ kind: "bot" }), false);
+  assert.equal(scheduler.isDirectJob({}), false);
+  assert.equal(scheduler.isDirectJob({ kind: "health" }), true);
+});

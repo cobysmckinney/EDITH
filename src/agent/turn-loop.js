@@ -464,7 +464,7 @@ This is the last reply allowed for this request (MAX_TOOL_ROUNDS). Do not reques
     Object.assign(categories, featureContextCategories());
     const notes = volatileNotes(turn);
     if (memory.changes) notes.push(`\n${memory.changes}`);
-    const turnState = { now: new Date(), plan: ctx.plan, activeSkills: [...activeSkills], currentImages: turn.currentImages,
+    const turnState = { now: new Date(), plan: ctx.plan, taskNotes: ctx.taskNotes, activeSkills: [...activeSkills], currentImages: turn.currentImages,
       toolGroups: turn.toolset.activeGroups(), notes };
     const build = (items) => {
       // Correction metadata is host-owned. A compacted summary may omit or

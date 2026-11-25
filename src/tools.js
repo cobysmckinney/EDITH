@@ -20,7 +20,6 @@ import { readBuiltInSkills } from "./built-in-skills.js";
 import { parseSkillMetadata } from "./skill-metadata.js";
 import { webFetchTool, webSearchTool } from "./web.js";
 import { memorySaveTool, memorySearchTool, memoryDeleteTool } from "./memory.js";
-import { scheduleTaskTool, listScheduledTasksTool, cancelScheduledTaskTool } from "./schedule.js";
 import { extractDocument, readDocumentExcerpt } from "./document-extraction.js";
 
 const READ_MAX_LINES_CEILING = 20_000;
@@ -394,9 +393,6 @@ export const TOOL_REGISTRY = {
   memory_save: memorySaveTool,
   memory_search: memorySearchTool,
   memory_delete: memoryDeleteTool,
-  schedule_task: scheduleTaskTool,
-  list_scheduled_tasks: listScheduledTasksTool,
-  cancel_scheduled_task: cancelScheduledTaskTool,
 };
 
 export function saveSkillTool(args = {}, context = {}) {
