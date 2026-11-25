@@ -4,6 +4,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { ensureElectronArchive } from '../scripts/bundle.js';
+import { readTar, releaseNotes } from '../scripts/release-ftp.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -82,4 +83,23 @@ test('the vendored release downloads the Electron archive into its cache only wh
   assert.deepEqual(readFileSync(path), ARCHIVE_BYTES);
   await assert.rejects(ensureElectronArchive(electronManifest(Buffer.from('other bytes')), options), /did not match the size and SHA-256/);
   assert.equal(existsSync(path), false, 'a download that does not match is deleted');
+});
+
+test('the channel release reads every file from git archive, long paths and CRLF endings included', t => {
+  const root = mkdtempSync(join(tmpdir(), 'edith-release-tar-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const long = `${'nested-directory-name/'.repeat(6)}file-with-a-long-name.js`;
+  mkdirSync(join(root, long, '..'), { recursive: true });
+  writeFileSync(join(root, long), 'long\n');
+  writeFileSync(join(root, 'run.cmd'), '@echo off\necho hi\n');
+  writeFileSync(join(root, '.gitattributes'), '*.cmd text eol=crlf\n');
+  const git = (...args) => execFileSync('git', args, { cwd: root, stdio: 'pipe' });
+  git('init'); git('add', '.');
+  git('-c', 'user.name=Release Test', '-c', 'user.email=release@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-m', 'fixture');
+  const files = readTar(execFileSync('git', ['-c', 'core.autocrlf=false', 'archive', '--format=tar', 'HEAD'], { cwd: root, maxBuffer: 100_000_000 }));
+  assert.equal(long.length > 100, true);
+  assert.equal(files.get(long).toString(), 'long\n');
+  assert.equal(files.get('run.cmd').toString(), '@echo off\r\necho hi\r\n');
+  assert.deepEqual([...files.keys()].sort(), ['.gitattributes', long, 'run.cmd'].sort());
+  assert.equal(typeof releaseNotes, 'function');
 });

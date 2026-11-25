@@ -271,7 +271,7 @@ async function main() {
   }
   if (args.includes("--run")) {
     console.error("Debug capture active. Reproduce the problem, then /exit. No conversation content is captured.");
-    try { await (await import("./main.js")).start(); }
+    try { await (await import("./cli.js")).start(); }
     catch (error) { recordDiagnostic("debug_session_failure", { error }); }
   }
   const pack = await collectDebugPack();

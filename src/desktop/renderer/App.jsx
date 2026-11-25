@@ -94,6 +94,21 @@ function useStartupTour(ready, startTour) {
   }, [ready]);
 }
 
+// A downloaded update, ready to start. Restarting keeps working chats going
+// in the background; they open in the new window when their tasks end.
+function UpdateReadyBar({ view, onError }) {
+  const [hidden, setHidden] = useState('');
+  const [restarting, setRestarting] = useState(false);
+  const ready = view?.ready;
+  if (!ready || hidden === ready.commit) return null;
+  const restart = () => { setRestarting(true); api.updates.restart().catch(error => { setRestarting(false); onError(error); }); };
+  return <div className="update-ready-bar" role="status">
+    <span><strong>EDITH {ready.version} is ready.</strong> Restart to use it; running tasks keep going and open here when they finish.</span>
+    <button type="button" className="primary-button small-button" onClick={restart} disabled={restarting}>{restarting ? 'Restarting…' : 'Restart to update'}</button>
+    <button type="button" className="icon-button" onClick={() => setHidden(ready.commit)} aria-label="Later">×</button>
+  </div>;
+}
+
 export function App() {
   const [store, dispatch] = useReducer(reducer, undefined, createStore);
   const [page, setPage] = useState('chat');
@@ -144,6 +159,8 @@ export function App() {
     api.sessions().then(sessions => dispatch({ type: 'events', events: [{ type: 'sessions', sessions }], now: Date.now() })).catch(report);
     loadProviders();
     start().catch(report).finally(() => setLaunched(true));
+    // An update downloaded during an earlier run may already be ready.
+    api.updates.status().then(view => dispatch({ type: 'events', events: [{ type: 'update-status', view }], now: Date.now() })).catch(() => {});
   }, []);
   // The model of the shown chat changed (a /model command): refresh the picker.
   useEffect(() => { if (chat?.model) loadProviders(); }, [chat?.model]);
@@ -313,6 +330,7 @@ export function App() {
     {!collapsed && <button type="button" className="sidebar-scrim" onClick={() => setCollapsed(true)} aria-label="Hide sidebar" tabIndex={-1} />}
     <div className="main-pane">
       {toast && <div className="toast" role="alert"><span>{toast}</span><button type="button" className="icon-button" onClick={() => setToast('')} aria-label="Dismiss">×</button></div>}
+      <UpdateReadyBar view={store.updateStatus} onError={report} />
       {page === 'chat' && (chat
         ? <ChatView key={chat.id} chat={chat} summary={summary} providers={providers} anyWorking={store.working > 0} overview={overview}
           setupRequired={store.setupRequired} activityOpen={store.drawerOpen} sidebarCollapsed={collapsed}

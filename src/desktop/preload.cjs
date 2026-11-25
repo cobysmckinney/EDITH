@@ -141,11 +141,13 @@ contextBridge.exposeInMainWorld('edith', Object.freeze({
   // A link from a reply: opened in the system browser (http, https, mailto).
   openExternal: url => (typeof url === 'string' && url.length <= 2048 ? invoke('open-external', url) : Promise.reject(new Error('Invalid link.'))),
   overview: () => invoke('overview'),
-  // Settings, Updates: status, check the release server, install and restart.
+  // Settings, Updates: status, check the release server (a newer release
+  // downloads in the background), the channel, and restarting into it.
   updates: Object.freeze({
     status: () => invoke('update-status'),
     check: () => invoke('update-check'),
-    install: () => invoke('update-install'),
+    setChannel: channel => (channel === 'stable' || channel === 'beta' ? invoke('update-channel', channel) : Promise.reject(new Error('Invalid channel.'))),
+    restart: () => invoke('update-restart'),
   }),
   // The feature tour: which release's tour was seen; markSeen() records the
   // installed release (main picks the version, the renderer cannot).

@@ -403,31 +403,66 @@ INSTALLING AND MOVING EDITH
            never commit or share it) and prints the public key for
            src/update/release-key.js. Installed copies accept only releases
            signed by a key listed there.
-       npm run release:ftp [-- --upload ftp://<server>:2121/pub/edith/]
-           Builds release/ftp/edith/: EDITH-<version>-<commit>.zip,
-           latest.json (version, commit, size, SHA-256) and latest.json.sig.
-           Copy them to /pub/edith on the server, the zip first and
-           latest.json last, or pass --upload with EDITH_FTP_USER and
-           EDITH_FTP_PASSWORD set (sent by curl; plain FTP sends them
-           unencrypted). Refuses to sign with a key the app does not trust.
+       npm run release:ftp [-- --channel stable|beta] [-- --upload ftp://<server>:2121/edith/]
+           Builds release/ftp/edith/ from the last commit:
+             objects/<sha256>            every tracked file, named by content
+             modules/<fp>-<os>-<arch>.zip  node_modules for the lockfile
+                                         (npm ci --omit=dev on this computer;
+                                         cached in release/cache/modules)
+             channels/<channel>.json(.sig)  the signed channel manifest:
+                                         version, commit, release notes (every
+                                         commit since the channel's previous
+                                         release), each file's path, size and
+                                         SHA-256, the dependencies archive,
+                                         and an expiry 180 days out
+           A stable release also writes EDITH-<version>-<commit>.zip and
+           latest.json(.sig), which copies older than the channel updater
+           read. --upload (EDITH_FTP_USER and EDITH_FTP_PASSWORD set; plain
+           FTP sends them unencrypted) sends only files the published
+           manifests do not already list, manifests last. Refuses to sign
+           with a key the app does not trust. Publish at least every 180
+           days: installed copies refuse an expired manifest, so a server
+           cannot hide newer releases by serving an old one.
+       Install layout (src/update/versions.js):
+           The folder the shortcut runs is the launcher. Updates are not
+           copied over it; each release lives in versions/<commit>, with
+           versions/active.json naming the chosen channel and the stable and
+           beta releases. src/main.js starts the active release (and this
+           folder's own copy if that release cannot load). One stable and one
+           beta release are kept, so switching channel needs no download;
+           node_modules sets are shared by lockfile in versions/modules.
+           A release that a running EDITH still uses is kept until it exits;
+           others, and desktop runtimes no kept release needs, are removed.
        Settings, Updates (desktop):
-           Check for updates reads latest.json over HTTPS, verifies its
-           signature and offers the release if it is newer. On Windows the
-           files are downloaded with curl.exe from System32, which uses
-           Windows' TLS and certificate store (so networks that inspect HTTPS
-           with a company certificate work); without it, Electron's network
-           stack is used. EDITH also trusts the Windows certificate store for
-           its own HTTPS (model APIs). Update and
-           restart downloads the zip, checks its size and SHA-256 against the
-           signed manifest, expands it (Expand-Archive) in ~/.edith/updates, runs npm ci there
-           if package-lock.json changed, then quits. scripts/apply-update.js
-           backs up and replaces the files, swaps node_modules if needed,
-           restores everything on any failure and starts EDITH again. The
-           result shows under Updates. Chats, settings and memory live in
-           ~/.edith and are untouched. Files removed from a release are left
-           in place. A git checkout is updated with git, not here.
-           EDITH_UPDATE_URL overrides the server (https://, http:// or
-           ftp://); HTTPS is never redirected to plain HTTP.
+           EDITH checks the chosen channel 20 seconds after start and every
+           4 hours (Check now checks at once). Beta runs whichever of beta and
+           stable is newer. A newer release downloads in the background:
+           files unchanged since a release already on disk are copied, the
+           rest come from objects/, each checked against the signed SHA-256;
+           dependencies come from the prebuilt archive (npm ci only when none
+           fits this platform); a new desktop runtime is downloaded and
+           unpacked (tar.exe) before it is needed. The finished release
+           becomes the channel's, so the next launch runs it; "Restart to
+           update" starts it now. On Windows downloads use curl.exe from
+           System32 (Windows' TLS and certificate store, so networks that
+           inspect HTTPS with a company certificate work); without it,
+           Electron's network stack. EDITH also trusts the Windows
+           certificate store for its own HTTPS (model APIs). Chats, settings
+           and memory live in ~/.edith and are untouched. A git checkout is
+           updated with git, not here. EDITH_UPDATE_URL overrides the server
+           (https://, http:// or ftp://); HTTPS is never redirected to plain
+           HTTP. A server with only latest.json still updates stable (the
+           whole zip).
+       Closing EDITH while chats work (or restarting into an update):
+           Working chats keep going in that process without a window; idle
+           ones close at once. EDITH exits when the last one finishes. The
+           next window (an update, or EDITH opened again) shows them as
+           "Finishing in the background" and opens each conversation when its
+           task ends, ready to continue. Stop there ends the task. A task
+           that needs an approval or an answer stops instead of waiting,
+           with a note to continue it. ~/.edith/background holds chat and
+           recovery ids only. Ctrl+C in the launcher's console and Force quit
+           still stop everything.
        Releases are signed even though HTTPS already authenticates the server:
        the signature also covers anything that could change the files on the
        server, and the FTP route has no transport security at all. New

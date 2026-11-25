@@ -1,8 +1,8 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { recordDiagnostic } from '../diagnostics.js';
 import { downloadRelease } from '../update/updater.js';
@@ -225,10 +225,10 @@ export function removeStaleStaging(cacheDirectory, now = Date.now()) {
 // searchDirectories: already-unpacked runtimes to prefer (Program Files);
 // otherwise the archive is obtained (local copy or download), verified and
 // unpacked into cacheDirectory.
-async function prepareRuntime({ manifestPath, cacheDirectory, searchDirectories = [], archiveDirectory, download, unpack, report }) {
+async function prepareRuntime({ manifestPath, cacheDirectory, searchDirectories = [], archiveDirectory, download, unpack, report, anyVersion = false }) {
   const manifest = readRuntimeManifest(manifestPath);
   if (!manifest) return null;
-  if (manifest.version !== TESTED_ELECTRON_VERSION) {
+  if (!anyVersion && manifest.version !== TESTED_ELECTRON_VERSION) {
     throw new Error(`Electron runtime version ${manifest.version} does not match EDITH's tested Electron version ${TESTED_ELECTRON_VERSION}.`);
   }
   for (const directory of [...searchDirectories, cacheDirectory]) {
@@ -255,6 +255,47 @@ async function prepareRuntime({ manifestPath, cacheDirectory, searchDirectories 
     renameDirectoryWithRetry(extracted, destination);
     return executable;
   } finally { rmSync(staging, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
+}
+
+// Prepares the runtime a staged release names (its electron-runtime.json),
+// so its first launch does not wait for a download. That release checks the
+// version it was tested with when it starts; this copy may predate it.
+// Windows x64 only; returns the executable, or null elsewhere.
+export async function prepareElectronRuntime(manifestPath, { env = process.env, platform = process.platform, arch = process.arch,
+  cacheDirectory = resolveDefaultCacheDirectory(env, platform), downloads, onProgress = () => {}, signal } = {}) {
+  if (platform !== 'win32' || arch !== 'x64') return null;
+  return prepareRuntime({ manifestPath, cacheDirectory, searchDirectories: [machineRuntimeDirectory(env)], archiveDirectory: null, anyVersion: true,
+    download: (manifest, path, options) => downloadElectronArchive(manifest, path, { ...options, ...(downloads ? { downloads } : {}), signal }),
+    unpack: (archive, destination) => unpackElectronArchive(archive, destination, { env }),
+    report: { status: () => {}, progress: onProgress } });
+}
+
+// Deletes unpacked runtimes in the per-user cache that none of manifestPaths
+// (the releases kept on disk) names. A runtime in use cannot be deleted on
+// Windows and is left for next time.
+export function pruneElectronRuntimes(manifestPaths, { env = process.env, platform = process.platform,
+  cacheDirectory = resolveDefaultCacheDirectory(env, platform) } = {}) {
+  if (platform !== 'win32') return [];
+  const keep = new Set();
+  for (const path of manifestPaths) {
+    try { const manifest = readRuntimeManifest(path); if (manifest) keep.add(basename(runtimeFolder(cacheDirectory, manifest))); }
+    catch { /* an unreadable manifest keeps nothing */ }
+  }
+  // Nothing to compare against: never delete everything by mistake.
+  if (!keep.size) return [];
+  let names = [];
+  try { names = readdirSync(cacheDirectory); } catch { return []; }
+  const removed = [];
+  for (const name of names.filter(name => /^win32-x64-v\d/.test(name) && !keep.has(name))) {
+    // A running electron.exe cannot be opened for writing; check that before
+    // deleting anything, so a running runtime is never left half-removed.
+    const executable = join(cacheDirectory, name, 'electron.exe');
+    try { if (existsSync(executable)) closeSync(openSync(executable, 'r+')); }
+    catch { continue; }
+    try { rmSync(join(cacheDirectory, name), { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }); removed.push(name); }
+    catch { /* next time */ }
+  }
+  return removed;
 }
 
 // Importing the electron npm entrypoint downloads the binary when it is absent.

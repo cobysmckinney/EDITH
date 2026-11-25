@@ -1,14 +1,20 @@
-// The Settings "Updates" section in the main process: checks the release
-// server, stages a newer release, then quits so scripts/apply-update.js can
-// install it and start EDITH again. The renderer polls view() for progress.
+// The Settings "Updates" section in the main process. Checks the release
+// server shortly after start and every few hours, downloads and stages a
+// newer release in the background (src/update/updater.js) and makes it the
+// channel's release, so the next launch runs it. "Restart to update" starts
+// it now; chats still working finish in the background first.
+import { join, basename, dirname, resolve } from "node:path";
 import { PACKAGE_ROOT } from "../constants.js";
 import { currentRelease } from "../update/release.js";
-import { checkForUpdate, installBlocker, lastUpdateResult, launchApply, stageRelease, updateBaseUrl } from "../update/updater.js";
+import { activateVersion, checkChannel, installBlocker, lastUpdateResult, pruneVersions, selectChannel, stageVersion, updateBaseUrl } from "../update/updater.js";
+import { activeVersionRoot, CHANNELS, installRoot, lockStaging, readActive, validCommit } from "../update/versions.js";
 import { recordDiagnostic } from "../diagnostics.js";
 import { downloadBuffer, retrieve } from "../update/transport.js";
 import { curlDownload, curlDownloadBuffer, findCurl } from "../update/curl.js";
 
-const BUSY = new Set(["checking", "installing", "restarting"]);
+export const FIRST_CHECK_MS = 20_000;
+export const CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000;
+const BUSY = new Set(["checking", "downloading"]);
 
 // How updates are downloaded. On Windows: curl.exe from System32 (Windows'
 // own TLS and certificate store). Otherwise, or without curl.exe: fetch with
@@ -22,56 +28,125 @@ export function updateDownloads({ platform = process.platform, curl = platform =
     retrieve: (url, onChunk, options) => retrieve(url, onChunk, { ...options, ...transport }) };
 }
 
-// deps: { quit(), assertIdle(), check, stage, apply, root, env, downloads }
-export function createUpdateController({ quit, assertIdle = () => {}, check = checkForUpdate, stage = stageRelease, apply = launchApply,
-  root = PACKAGE_ROOT, env = process.env, downloads = updateDownloads() } = {}) {
-  const current = currentRelease(root);
-  let state = { phase: "idle", latest: null, available: false, blocker: installBlocker(current, env), progress: null, error: "" };
-  const set = (changes) => { state = { ...state, ...changes }; };
+const runtimeManifest = (directory) => join(directory, "src", "desktop", "electron-runtime.json");
+
+// deps: restart() (starts the active release and closes this one),
+// onChange(view) (after each state change), packageRoot (the running copy),
+// root (its install folder), env, downloads, check, stage,
+// prepareRuntime(manifestPath, options), pruneRuntimes(manifestPaths),
+// firstCheckMs, intervalMs.
+export function createUpdateController({ restart = () => {}, onChange = () => {}, packageRoot = PACKAGE_ROOT, root = installRoot(packageRoot),
+  env = process.env, downloads = updateDownloads(), check = checkChannel, stage = stageVersion, prepareRuntime = null, pruneRuntimes = () => {},
+  firstCheckMs = FIRST_CHECK_MS, intervalMs = CHECK_INTERVAL_MS } = {}) {
+  const current = currentRelease(packageRoot);
+  const blocker = installBlocker(currentRelease(root), env);
+  let state = { phase: "idle", latest: null, available: false, progress: null, error: "", checkedAt: null };
+  let controller = null, timers = [], disposed = false;
+  const set = (changes) => { state = { ...state, ...changes }; onChange(view()); };
+
+  // Ready: the launcher would now start a different release than this one.
+  function readyRelease() {
+    if (blocker) return null;
+    const directory = activeVersionRoot(root);
+    return directory === resolve(packageRoot) ? null : currentRelease(directory);
+  }
 
   function view() {
     const { latest } = state;
+    const ready = readyRelease();
     return {
-      phase: state.phase, available: state.available, blocker: state.blocker, progress: state.progress, error: state.error,
+      phase: state.phase, available: state.available, blocker, progress: state.progress, error: state.error, checkedAt: state.checkedAt,
+      channel: readActive(root).channel, channels: CHANNELS,
       current: { version: current.version, commit: current.commit, releasedAt: current.releasedAt, checkout: current.checkout },
-      latest: latest && { version: latest.version, commit: latest.commit, releasedAt: latest.releasedAt, size: latest.size, notes: latest.notes ?? "" },
+      latest: latest && { version: latest.version, commit: latest.commit, releasedAt: latest.releasedAt, channel: latest.channel, notes: latest.notes ?? "" },
+      ready: ready && { version: ready.version, commit: ready.commit, releasedAt: ready.releasedAt },
       server: updateBaseUrl(env), last: lastUpdateResult(),
     };
   }
 
+  // Keeps the channels' releases, the one running here, and the runtimes they need.
+  function prune() {
+    const running = basename(dirname(resolve(packageRoot))) === "versions" ? validCommit(basename(packageRoot)) : null;
+    const remaining = pruneVersions(root, { keep: running ? [running] : [] });
+    try { pruneRuntimes([...remaining, root, packageRoot].map(runtimeManifest)); } catch { /* next time */ }
+  }
+
+  async function download(latest, channel) {
+    const release = lockStaging(root);
+    if (!release) { set({ phase: "idle", progress: null }); return; }
+    controller = new AbortController();
+    const started = Date.now();
+    set({ phase: "downloading", error: "", progress: { phase: "downloading", received: 0, total: 0 } });
+    try {
+      await stage(latest, { root, trees: [packageRoot], baseUrl: updateBaseUrl(env), env, signal: controller.signal,
+        retrieve: downloads.retrieve, downloadFile: downloads.downloadFile ?? null, prepareRuntime,
+        onProgress: (progress) => { if (!disposed) set({ progress }); } });
+      // Kept on disk either way; only the channel still chosen is switched.
+      if (readActive(root).channel === channel) activateVersion(root, channel, latest);
+      prune();
+      recordDiagnostic("update_install", { ok: true, duration_ms: Date.now() - started, mode: channel });
+      set({ phase: "idle", available: false, progress: null });
+    } catch (error) {
+      recordDiagnostic("update_install", { ok: false, duration_ms: Date.now() - started, mode: channel, error });
+      if (!disposed) set({ phase: "error", error: error.message, progress: null });
+    } finally {
+      controller = null;
+      release();
+    }
+  }
+
+  // Checks the chosen channel and, when it has a newer release, stages it in
+  // the background. Returns the view at once; the renderer follows progress.
   async function checkNow() {
-    if (BUSY.has(state.phase)) return view();
+    if (BUSY.has(state.phase) || disposed) return view();
+    const channel = readActive(root).channel;
     set({ phase: "checking", error: "", progress: null });
     try {
-      const result = await check({ root, env, download: downloads.download });
-      set({ phase: "idle", latest: result.latest, available: result.available, blocker: result.blocker });
+      const result = await check(root, channel, { baseUrl: updateBaseUrl(env), download: downloads.download });
+      set({ phase: "idle", latest: result.latest, available: result.available, checkedAt: new Date().toISOString() });
+      recordDiagnostic("update_check", { ok: true, mode: channel });
+      if (result.available && !blocker) download(result.latest, channel);
     } catch (error) {
       set({ phase: "error", error: error.message });
-    }
-    recordDiagnostic("update_check", { ok: state.phase !== "error" });
-    return view();
-  }
-
-  async function install() {
-    if (BUSY.has(state.phase)) throw new Error("An update is already in progress.");
-    if (!state.latest || !state.available) throw new Error("Check for updates first.");
-    if (state.blocker) throw new Error(state.blocker);
-    assertIdle();
-    set({ phase: "installing", error: "", progress: { phase: "downloading", received: 0, total: state.latest.size } });
-    try {
-      const staged = await stage(state.latest, { root, env, retrieve: downloads.retrieve, downloadFile: downloads.downloadFile,
-        onProgress: (progress) => set({ progress }) });
-      assertIdle();
-      apply({ ...staged, current, latest: state.latest }, { root, env });
-      set({ phase: "restarting", progress: { phase: "restarting" } });
-      recordDiagnostic("update_install", { ok: true });
-      setTimeout(quit, 300);
-    } catch (error) {
-      set({ phase: "error", error: error.message, progress: null });
-      recordDiagnostic("update_install", { ok: false });
+      recordDiagnostic("update_check", { ok: false, mode: channel, error });
     }
     return view();
   }
 
-  return { view, checkNow, install };
+  // Stable or beta. A channel whose release is already on disk is ready at
+  // once (switching back to stable downloads nothing); otherwise it is checked.
+  async function setChannel(channel) {
+    if (!CHANNELS.includes(channel)) throw new Error("Choose stable or beta.");
+    if (blocker) throw new Error(blocker);
+    if (BUSY.has(state.phase)) throw new Error("Wait for the current update check or download to finish.");
+    selectChannel(root, channel);
+    set({ latest: null, available: false, error: "" });
+    return checkNow();
+  }
+
+  function restartNow() {
+    if (!readyRelease()) throw new Error("No update is ready to start.");
+    recordDiagnostic("update_restart", {});
+    restart();
+    return view();
+  }
+
+  function start() {
+    if (blocker || disposed) return;
+    const tick = () => { checkNow().catch(() => {}); };
+    const first = setTimeout(tick, firstCheckMs);
+    const every = setInterval(tick, intervalMs);
+    first.unref?.(); every.unref?.();
+    timers = [first, every];
+  }
+
+  // Stops checking and any download (the window closed; chats may still
+  // finish in the background, and a new window takes over updates).
+  function dispose() {
+    disposed = true;
+    for (const timer of timers) { clearTimeout(timer); clearInterval(timer); }
+    controller?.abort(new DOMException("EDITH closed.", "AbortError"));
+  }
+
+  return { view, checkNow, setChannel, restart: restartNow, start, dispose };
 }

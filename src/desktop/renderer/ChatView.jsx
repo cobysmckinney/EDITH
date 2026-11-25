@@ -150,8 +150,10 @@ export function ChatView({ chat, summary, providers, anyWorking, overview, setup
   const following = useRef(savedScroll?.following ?? true);
   const [atBottom, setAtBottom] = useState(true);
   const [draft, setDraft] = useState(composeRequest);
-  const busy = chat.busy;
-  const waiting = Boolean(chat.prompt);
+  // A chat another EDITH process is finishing: Stop works, input waits.
+  const backgroundWork = summary?.background === true;
+  const busy = chat.busy || backgroundWork;
+  const waiting = Boolean(chat.prompt) || backgroundWork;
   const title = chatTitle(summary);
   const activeTurn = chat.currentTurn && chat.turns[chat.currentTurn] && !chat.turns[chat.currentTurn].finishedAt;
   // Stable per chat (ChatView is keyed by chat id), so the memoized conversation keeps its props.
@@ -198,6 +200,10 @@ export function ChatView({ chat, summary, providers, anyWorking, overview, setup
       onStop={() => actions.stop(chat.id)} onCloseAdmin={() => actions.closeAdmin(chat.id)} onError={actions.report} />
     <div id="conversation" ref={conversation} onScroll={onScroll} tabIndex={-1} aria-label="Conversation">
       <div className="conversation-inner">
+        {summary?.background && <div className="background-banner" role="status">
+          <span className="spinner" aria-hidden="true" />
+          <span>This chat is finishing its task in the background, from before EDITH restarted or its window closed. It opens here when the task ends; Stop ends it now.</span>
+        </div>}
         {setupRequired && <div className="setup-banner" role="alert">
           <span>Setup is not finished. Add a model provider to start.</span>
           <button type="button" className="primary-button small-button" onClick={() => actions.navigate('settings', 'models')}>Open Settings</button>

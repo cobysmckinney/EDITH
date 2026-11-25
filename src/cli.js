@@ -1,0 +1,126 @@
+// The modes behind src/main.js (the launcher): the terminal interface, the
+// scheduler daemon, one scheduled job, and the desktop app.
+import { recordDiagnostic } from "./diagnostics.js";
+import { installCrashReporting, reportIncident } from "./incidents.js";
+import { trustSystemCertificates } from "./system-ca.js";
+
+// Company root certificates from the Windows store, for HTTPS on work networks.
+trustSystemCertificates();
+
+// How long the terminal waits for a clean shutdown (Cua, runtimes) before
+// exiting anyway, so a stuck backend cannot hang the terminal.
+const QUIT_DEADLINE_MS = 5_000;
+
+// Resolves true when quit finished in time, false when the deadline passed.
+// A quit failure still rejects, so it is reported like before.
+async function quitWithinDeadline(agent, deadlineMs = QUIT_DEADLINE_MS) {
+  let timer;
+  const expired = new Promise((resolve) => { timer = setTimeout(() => resolve(false), deadlineMs); });
+  try {
+    return await Promise.race([agent.quit().then(() => true), expired]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function main() {
+  if (Number(process.versions.node.split(".")[0]) < 22) {
+    throw new Error("EDITH requires Node.js 22 or newer.");
+  }
+
+  // Loaded here so `npm start desktop` does not pull in the readline UI.
+  const [{ createReplUI }, { createAgent }] = await Promise.all([
+    import("./repl.js"),
+    import("./agent.js"),
+  ]);
+  installCrashReporting();
+  const ui = createReplUI();
+  const agent = createAgent(ui);
+  const { startScheduler } = await import("./scheduler.js");
+  const scheduler = startScheduler({ onEvent: ({ type, job, result }) => ui.activity(type === "started"
+    ? `Scheduled task started: ${job.name}` : `Scheduled task ${job.name}: ${result.outcome}${result.sessionId ? ` (session ${result.sessionId})` : ""}`) });
+  const terminate = () => agent.quit();
+  process.once("SIGTERM", terminate);
+  process.once("SIGHUP", terminate);
+  try {
+    await agent.start();
+    while (!ui.closed || ui.pendingInput() > 0) {
+      let line;
+      try {
+        line = await ui.readLine();
+      } catch {
+        break;
+      }
+      if (line === null) {
+        // Ctrl+C on an empty prompt quits when idle; the agent's cancel
+        // handler already ran via the SIGINT listener.
+        if (!agent.busy) break;
+        continue;
+      }
+      if (!line.trim()) continue;
+      await agent.submit(line);
+    }
+  } finally {
+    scheduler.stop();
+    const clean = await quitWithinDeadline(agent);
+    process.removeListener("SIGTERM", terminate);
+    process.removeListener("SIGHUP", terminate);
+    process.stdin.pause();
+    if (!clean) {
+      console.error(`EDITH: shutdown did not finish within ${QUIT_DEADLINE_MS / 1000}s; exiting.`);
+      process.exit(process.exitCode ?? 0);
+    }
+  }
+}
+
+export function start() {
+  return main().catch((err) => {
+    recordDiagnostic("startup_failure", { error: err });
+    reportIncident("startup_failure", { error: err, phase: "terminal" });
+    console.error(`EDITH: ${err.message}`);
+    process.exitCode = 1;
+  });
+}
+
+// Headless scheduler: runs scheduled tasks until stopped (for a login item,
+// systemd user service or Task Scheduler entry).
+async function runSchedulerDaemon() {
+  installCrashReporting();
+  const { startScheduler, schedulerStatus } = await import("./scheduler.js");
+  const log = (text) => console.log(`${new Date().toISOString()}  ${text}`);
+  const scheduler = startScheduler({ keepAlive: true, onEvent: ({ type, job, result }) =>
+    log(type === "started" ? `started ${job.id} ${job.name}` : `finished ${job.id} ${job.name}: ${result.outcome}${result.runRecord ? ` (${result.runRecord})` : ""}`) });
+  await scheduler.tick();
+  const status = schedulerStatus();
+  log(status.self ? "EDITH scheduler running. Ctrl+C stops it." : status.blocked
+    ? `EDITH scheduler blocked: ${status.reason} Keeps checking; Ctrl+C stops it.`
+    : `Another EDITH process (pid ${status.pid}) runs scheduled tasks; this daemon takes over if that process exits.`);
+  const stop = () => { scheduler.stop(); process.exit(0); };
+  process.once("SIGINT", stop);
+  process.once("SIGTERM", stop);
+}
+
+// The mode named by argv[2] (process.argv of src/main.js, the launcher).
+export function runCli(argv = process.argv) {
+  if (argv[2] === "scheduler") {
+    runSchedulerDaemon().catch((error) => { console.error(`EDITH scheduler: ${error.message}`); process.exitCode = 1; });
+  } else if (argv[2] === "run-job") {
+    installCrashReporting();
+    import("./scheduler.js").then(({ runJobCli }) => runJobCli(argv[3])).then((result) => {
+      process.exitCode = result.outcome === "Finished" ? 0 : 1;
+    }).catch((error) => {
+      reportIncident("scheduled_job_crashed", { error, phase: "run-job" });
+      console.error(`EDITH job: ${error.message}`);
+      process.exitCode = 1;
+    }).finally(() => {
+      // The result is already reported; a leftover handle must not hold the
+      // job open until the owner's timeout. Unref'd: a clean exit is not delayed.
+      setTimeout(() => process.exit(), 10_000).unref();
+    });
+  } else if (argv[2] === "desktop") {
+    import("./desktop/launch.js").then(({ launchDesktop }) => launchDesktop()).catch(error => {
+      console.error(`EDITH: ${error.message}`);
+      process.exitCode = 1;
+    });
+  } else start();
+}

@@ -1,0 +1,140 @@
+// Side-by-side releases in the install folder (the one the shortcut runs):
+//
+//   <install>/src/main.js            the launcher; runs the active release
+//   <install>/versions/active.json   { channel, stable, beta } commits
+//   <install>/versions/<commit>/     one complete release (.complete marker)
+//   <install>/versions/modules/<fp>/ node_modules for one lockfile; each
+//                                    release links to its set
+//   <install>/versions/running/<pid>.json  releases a live process runs
+//
+// One stable and one beta release are kept, so switching channels needs no
+// download. A release that a running process still uses (for example one
+// finishing chats in the background after an update) is kept until that
+// process exits, so no running code ever has its files replaced.
+//
+// The launcher contract: src/main.js reads active.json and starts
+// versions/<commit>/src/main.js. An installed copy keeps the launcher it was
+// first installed with, so this file uses Node built-ins only and its format
+// must stay readable by older launchers.
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
+
+export const CHANNELS = Object.freeze(["stable", "beta"]);
+const COMMIT = /^[0-9a-f]{7,40}$/;
+export const COMPLETE_MARKER = ".complete";
+
+export const versionsDir = (root) => join(root, "versions");
+export const versionPath = (root, commit) => join(versionsDir(root), commit);
+export const activePath = (root) => join(versionsDir(root), "active.json");
+const runningDir = (root) => join(versionsDir(root), "running");
+
+// The install folder for code at packageRoot: a release under
+// <install>/versions/<commit> belongs to <install>; any other copy is its own.
+export function installRoot(packageRoot) {
+  const parent = dirname(resolve(packageRoot));
+  return basename(parent) === "versions" && COMMIT.test(basename(packageRoot)) ? dirname(parent) : resolve(packageRoot);
+}
+
+export function validCommit(value) {
+  return typeof value === "string" && COMMIT.test(value) ? value : null;
+}
+
+// { channel, stable, beta }: the chosen channel and each channel's release
+// (null: the install folder's own copy).
+export function readActive(root) {
+  let saved = null;
+  try { saved = JSON.parse(readFileSync(activePath(root), "utf8")); } catch { /* none yet */ }
+  return {
+    channel: CHANNELS.includes(saved?.channel) ? saved.channel : "stable",
+    stable: validCommit(saved?.stable), beta: validCommit(saved?.beta),
+  };
+}
+
+export function writeActive(root, active) {
+  const value = { channel: CHANNELS.includes(active.channel) ? active.channel : "stable",
+    stable: validCommit(active.stable), beta: validCommit(active.beta) };
+  mkdirSync(versionsDir(root), { recursive: true });
+  const temporary = `${activePath(root)}.${process.pid}.tmp`;
+  writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`);
+  renameSync(temporary, activePath(root));
+  return value;
+}
+
+export function isCompleteVersion(directory) {
+  return existsSync(join(directory, COMPLETE_MARKER)) && existsSync(join(directory, "src", "main.js"));
+}
+
+// The commit a channel runs: beta without its own release runs stable's.
+export function channelCommit(active, channel = active.channel) {
+  return channel === "beta" ? active.beta ?? active.stable : active.stable;
+}
+
+// The folder of the release the launcher starts: the chosen channel's
+// complete release, else the install folder itself.
+export function activeVersionRoot(root) {
+  const commit = channelCommit(readActive(root));
+  const directory = commit ? versionPath(root, commit) : null;
+  return directory && isCompleteVersion(directory) ? directory : resolve(root);
+}
+
+// src/main.js of the release to run instead of the copy at root, or null.
+export function activeVersionEntry(root) {
+  try {
+    const directory = activeVersionRoot(root);
+    return directory === resolve(root) ? null : join(directory, "src", "main.js");
+  } catch { return null; }
+}
+
+function alive(pid) {
+  try { process.kill(pid, 0); return true; } catch (error) { return error.code === "EPERM"; }
+}
+
+// Marks a release as in use by this process until it exits.
+export function registerRunningVersion(root, commit, pid = process.pid) {
+  if (!validCommit(commit)) return;
+  const path = join(runningDir(root), `${pid}.json`);
+  try {
+    mkdirSync(runningDir(root), { recursive: true });
+    writeFileSync(path, JSON.stringify({ pid, commit }));
+    process.once("exit", () => { try { unlinkSync(path); } catch { /* already gone */ } });
+  } catch { /* GC then keeps only the active releases; this one stays active */ }
+}
+
+// Commits that live processes run. Records of exited processes are removed.
+export function runningCommits(root, { isAlive = alive } = {}) {
+  const commits = new Set();
+  let names = [];
+  try { names = readdirSync(runningDir(root)); } catch { return commits; }
+  for (const name of names) {
+    const path = join(runningDir(root), name);
+    let record = null;
+    try { record = JSON.parse(readFileSync(path, "utf8")); } catch { /* partial write */ }
+    if (record && Number.isSafeInteger(record.pid) && isAlive(record.pid)) {
+      if (validCommit(record.commit)) commits.add(record.commit);
+    } else if (record) {
+      try { unlinkSync(path); } catch { /* raced */ }
+    }
+  }
+  return commits;
+}
+
+// A lock that one process holds while it stages into versions/. Returns a
+// release function, or null when another live process holds it.
+export function lockStaging(root, { isAlive = alive } = {}) {
+  const path = join(versionsDir(root), ".staging.lock");
+  mkdirSync(versionsDir(root), { recursive: true });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const handle = openSync(path, "wx");
+      writeSync(handle, String(process.pid));
+      closeSync(handle);
+      return () => { try { unlinkSync(path); } catch { /* gone */ } };
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      const owner = Number(readFileSync(path, "utf8"));
+      if (Number.isSafeInteger(owner) && owner > 0 && owner !== process.pid && isAlive(owner)) return null;
+      rmSync(path, { force: true });
+    }
+  }
+  return null;
+}
