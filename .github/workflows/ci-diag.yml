@@ -1,0 +1,35 @@
+name: CI diagnostics (temporary)
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  windows-powershell:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Inspect Windows PowerShell module loading
+        shell: pwsh
+        run: |
+          "pwsh PSModulePath: $env:PSModulePath"
+          "Machine PSModulePath: $([Environment]::GetEnvironmentVariable('PSModulePath','Machine'))"
+          "User PSModulePath: $([Environment]::GetEnvironmentVariable('PSModulePath','User'))"
+          $probe = @'
+          "5.1 PSModulePath: $env:PSModulePath"
+          Get-ExecutionPolicy -List | Format-Table -AutoSize | Out-String
+          try { Import-Module Microsoft.PowerShell.Utility -Force -Verbose -ErrorAction Stop 4>&1 | Select-Object -Last 3; "Utility OK" } catch { "Utility FAIL: $($_.Exception.ToString())" }
+          try { Import-Module Microsoft.PowerShell.Security -Force -Verbose -ErrorAction Stop 4>&1 | Select-Object -Last 3; "Security OK" } catch { "Security FAIL: $($_.Exception.ToString())" }
+          try { (Get-FileHash -LiteralPath "$PSHOME\powershell.exe").Hash; "Get-FileHash OK" } catch { "Get-FileHash FAIL: $($_.Exception.Message)" }
+          try { $null = ConvertTo-SecureString x -AsPlainText -Force; "ConvertTo-SecureString OK" } catch { "ConvertTo-SecureString FAIL: $($_.Exception.Message)" }
+          '@
+          $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($probe))
+          "===== inherited environment"
+          powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $encoded
+          "===== PSModulePath removed"
+          Remove-Item Env:PSModulePath
+          powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $encoded
+          "===== PSModulePath removed, HOME/USERPROFILE pointed at a temp folder (as the tests do)"
+          $env:USERPROFILE = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'fakehome') -Force).FullName
+          $env:HOME = $env:USERPROFILE
+          powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $encoded
+          exit 1  # fail on purpose so the PR watcher reports this job quickly
