@@ -630,7 +630,8 @@ USAGE LIMITS AND PAUSED TASKS
 
 SCHEDULED TASKS
        Ask EDITH to schedule something ("every weekday at 8, summarize my
-       unread email") and it uses schedule_task after confirming. Schedules
+       unread email") and it uses schedule_task (in the on-demand "bots" tool
+       group) after confirming. Schedules
        use local time: cron ("0 8 * * 1-5"), intervals ("every 2h", at
        least 5 minutes) or once ("at 2026-09-26 09:00"). Jobs are stored in
        ~/.edith/schedule.json with the workspace they were created in.
@@ -995,13 +996,13 @@ TOOL EXECUTION PROTOCOLS
            on macOS. Title/message limited to 500 characters each.
 
        web_search / web_fetch, memory_save / memory_search / memory_delete,
-       update_plan, use_skill, view_image, delegate_task, schedule_task /
-       list_scheduled_tasks / cancel_scheduled_task
-           See WEB, MEMORY AND PLANS, SUBAGENTS and SCHEDULED TASKS.
+       update_plan, use_skill, view_image, delegate_task
+           See WEB, MEMORY AND PLANS and SUBAGENTS.
 
        bot_create / bot_list / bot_get / bot_update / bot_run /
-       bot_notebook / bot_delete (tool group "bots", loaded on demand)
-           See BOTS. bot_notebook needs no approval, like memory_save.
+       bot_notebook / bot_delete, schedule_task / list_scheduled_tasks /
+       cancel_scheduled_task (tool group "bots", loaded on demand)
+           See BOTS and SCHEDULED TASKS. bot_notebook needs no approval, like memory_save.
 
        Modes:
 

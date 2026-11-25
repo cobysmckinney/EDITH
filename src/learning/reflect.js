@@ -1,5 +1,6 @@
 // The reflection prompt and the strict validation of its JSON answer.
 // Anything that is not exactly the documented shape becomes { action: "none" }.
+import { isRecord } from "../is-record.js";
 import { MEMORY_TYPES } from "../memory.js";
 import { LEARNED_NAME } from "./safety.js";
 
@@ -56,7 +57,6 @@ export function extractJson(text) {
   try { return JSON.parse(unfenced.slice(start, end + 1)); } catch { return null; }
 }
 
-const isRecord = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const NONE = Object.freeze({ action: "none" });
 
 function validSkill(value) {
