@@ -1004,6 +1004,14 @@ TOOL EXECUTION PROTOCOLS
        cancel_scheduled_task (tool group "bots", loaded on demand)
            See BOTS and SCHEDULED TASKS. bot_notebook needs no approval, like memory_save.
 
+       Windows admin pack (Windows only; tool groups loaded on demand)
+           scripts (script library, check_script), health (health checks,
+           baselines, model-free scheduled health jobs), eventlog, changes
+           (recorded, reversible system changes), admin (run_shell_elevated)
+           and hosts (inventory hosts, run_remote). On Linux and macOS the
+           pack is not loaded: its groups, tools and the desktop Scripts page
+           are absent, and a saved health job fails instead of running.
+
        Modes:
 
        Bridge Mode (Default & Recommended)

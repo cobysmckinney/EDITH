@@ -7,12 +7,16 @@ export const NAV_PAGES = [
   { id: 'bots', label: 'Bots', icon: 'bot', count: 'bots' },
   { id: 'schedule', label: 'Schedule', icon: 'clock', count: 'jobs' },
   { id: 'skills', label: 'Skills', icon: 'layers', count: 'skills' },
-  { id: 'scripts', label: 'Scripts', icon: 'code', count: 'scripts' },
+  // pack: shown only when the overview says this platform has that feature pack.
+  { id: 'scripts', label: 'Scripts', icon: 'code', count: 'scripts', pack: 'windowsAdmin' },
   { id: 'memory', label: 'Memory', icon: 'memory', count: 'memories' },
   { id: 'usage', label: 'Usage', icon: 'chart' },
   { id: 'history', label: 'History', icon: 'save' },
   { id: 'settings', label: 'Settings', icon: 'settings' },
 ];
+
+// The section pages this platform offers (featurePacks from the overview).
+export const navPagesFor = featurePacks => NAV_PAGES.filter(item => !item.pack || featurePacks?.[item.pack] === true);
 
 function StatusIcon({ view }) {
   if (view.status === 'working') return <span className="chat-icon chat-icon-working" aria-hidden="true"><span className="spinner" /></span>;
@@ -109,7 +113,7 @@ function ChatGroup({ id, label, storageKey, openByDefault, items, selectedChatId
 
 
 
-export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, counts, awaitingApproval, collapsed, onToggle,
+export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, counts, featurePacks, awaitingApproval, collapsed, onToggle,
   onNewChat, onSelect, onRename, onClose, onSettle, onClearSettled, onNavigate }) {
   const now = useMinuteClock();
   const { working, open: openChats, settled: settledChats } = sidebarSections(list);
@@ -133,7 +137,7 @@ export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, count
         action={<button type="button" className="text-button small-button settled-clear" title="Close settled chats; their conversations stay in History" onClick={onClearSettled}>Clear</button>} />
     </nav>
     <nav className="page-nav" aria-label="Sections">
-      {NAV_PAGES.map(item => <button key={item.id} type="button" id={item.id === 'settings' ? 'settings' : `nav-${item.id}`} className="nav-item"
+      {navPagesFor(featurePacks).map(item => <button key={item.id} type="button" id={item.id === 'settings' ? 'settings' : `nav-${item.id}`} className="nav-item"
         aria-current={page === item.id ? 'page' : undefined} onClick={() => onNavigate(item.id)}>
         <Icon name={item.icon} size={16} /><span>{item.label}</span>
         {item.count && counts?.[item.count] > 0 && <span className="nav-count">{counts[item.count]}</span>}
