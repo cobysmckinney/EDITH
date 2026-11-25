@@ -218,24 +218,36 @@ CONFIGURATION
            records remain until explicitly deleted; /save still works.
 
        MAX_CONTEXT_CHARS / KEEP_RECENT_MESSAGES
-           Serialized outgoing request budget: default 400000 characters,
-           range 20000..4000000. Recent-message target: default 8, range 1..100.
-           These are not token counts. See CONTEXT AND RECOVERY below.
+           Serialized outgoing request budget in characters, range
+           20000..4000000; when set, it is used as is. When unset, an API
+           endpoint's budget follows the model's context window: the window
+           its model listing reports (OpenRouter context_length, vLLM
+           max_model_len, Open WebUI's num_ctx parameter and similar),
+           128000 tokens for the vendors' own APIs (OpenAI, Anthropic,
+           Google, DeepSeek, xAI, Mistral), otherwise 32000 tokens, since
+           self-hosted servers often run a small window and silently drop the
+           start of an oversized prompt. Codex and Claude Code runtimes keep
+           400000 characters. Recent-message target: default 8, range 1..100.
+           See CONTEXT AND RECOVERY below; /context shows the budget in use.
 
        OLD_RESULT_CHARS
            Tool results from earlier turns (pages, documents, command output)
            are sent to the model shortened to this many characters, keeping
-           their beginning and end: default 3000, 0 sends them in full. The
-           current turn's results and the saved history are never shortened;
-           the model repeats a call when it needs an earlier result in full.
-           Every model round re-sends the conversation, so this is the main
-           saving on long tasks and on providers with a daily token quota.
+           their beginning and end: default 3000, 0 sends them in full. Within
+           the current task, the latest 4 to 7 rounds of results are sent
+           whole and older ones shortened to 6000 characters; the cut moves
+           every 4 rounds so prompt caches keep matching. 0 turns this off
+           too. The saved history is never shortened; the model repeats a
+           call when it needs an earlier result in full. Every model round
+           re-sends the conversation, so this is the main saving on long
+           tasks and on providers with a daily token quota.
 
        CONTEXT_TOKENS
-           Optional context window in tokens (4000..2000000). When set, it
-           replaces MAX_CONTEXT_CHARS, converted with the characters-per-token
-           ratio measured from recent replies (4 until measured), with 10%
-           headroom.
+           The model's context window in tokens (4000..2000000). Overrides
+           MAX_CONTEXT_CHARS and the detected window. Converted to characters
+           with the measured characters-per-token ratio (3.5 until measured,
+           never more than 4), keeping 15% (at most 16000 tokens, or
+           MAX_TOKENS when set) for the reply.
 
        COMPACTION
            model (default) or deterministic. When older turns must be removed,
@@ -833,6 +845,12 @@ COMMANDS
 
        /usage
            Token usage and cost estimates; see USAGE AND COST.
+
+       /context
+           The model's context window and where it comes from, how full the
+           next request is (instructions and tools, conversation, tool
+           results) and how often older turns were compacted. The desktop
+           shows the same in Activity.
 
        /debug [save]
            List saved debug packs, or save one now.
