@@ -62,6 +62,7 @@ async function eventLogQuery(args = {}, { signal } = {}) {
 
 export default {
   name: "event-log",
+  platforms: ["win32"],
   definitions,
   readOnly: ["event_log_query", "event_log_list"],
   group: {

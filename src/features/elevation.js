@@ -77,6 +77,7 @@ export async function adminSessionTool(args = {}, context = {}) {
 
 export default {
   name: "elevation",
+  platforms: ["win32"],
   group: {
     id: "admin",
     title: "Administrator commands",

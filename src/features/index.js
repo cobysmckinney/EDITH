@@ -2,6 +2,10 @@
 // lives in its own file and is listed in FEATURES. A feature module exports:
 //
 //   name:        unique id, e.g. "ps-session"
+//   platforms:   process.platform values the feature supports, e.g. ["win32"],
+//                optional (default: every platform). On other platforms the
+//                feature is left out entirely: no tools, group, catalog line,
+//                handlers, state or context block.
 //   definitions: tool definitions ({ type: "function", function: {...} }), optional.
 //                Host-only flags beside `function`: alwaysConfirm (every call asks the
 //                user, whatever CONFIRM_TOOLS or allow rules say; refused when unattended)
@@ -54,9 +58,22 @@ import elevation from "./elevation.js";
 import remoteHosts from "./remote-hosts.js";
 import bots from "./bots.js";
 
-const FEATURES = [shellSession, scriptCheck, health, eventLog, changesFeature, learning, scripts, elevation, remoteHosts, bots];
+const ALL_FEATURES = [shellSession, scriptCheck, health, eventLog, changesFeature, learning, scripts, elevation, remoteHosts, bots];
 
+// Whether a feature declaration supports a platform (see `platforms` above).
+export function supportsPlatform(feature, platform = process.platform) {
+  return !Array.isArray(feature?.platforms) || feature.platforms.includes(platform);
+}
+
+export function featuresForPlatform(features, platform = process.platform) {
+  return features.filter((feature) => supportsPlatform(feature, platform));
+}
+
+const FEATURES = featuresForPlatform(ALL_FEATURES);
+
+// Features active on this platform; allFeatures() includes the others too.
 export function featureList() { return FEATURES; }
+export function allFeatures() { return ALL_FEATURES; }
 
 export const FEATURE_TOOL_DEFINITIONS = FEATURES.flatMap((feature) => feature.definitions ?? []);
 export const FEATURE_READ_ONLY_TOOLS = FEATURES.flatMap((feature) => feature.readOnly ?? []);
@@ -78,9 +95,9 @@ function addFeatureToGroup(groups, feature) {
 }
 
 // On-demand tool groups declared by features: { id, title, summary, tools, guidance }.
-function collectFeatureGroups() {
+export function collectFeatureGroups(features = FEATURES) {
   const groups = new Map();
-  for (const feature of FEATURES) if (feature.group) addFeatureToGroup(groups, feature);
+  for (const feature of features) if (feature.group) addFeatureToGroup(groups, feature);
   for (const group of groups.values()) {
     if (!group.title || !group.summary) throw new Error(`Tool group ${group.id} needs a title and summary.`);
   }

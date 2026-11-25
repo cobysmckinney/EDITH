@@ -129,6 +129,7 @@ function healthSchedule(args = {}) {
 
 export default {
   name: "health",
+  platforms: ["win32"],
   definitions,
   readOnly: ["health_check_run", "health_check_list"],
   group: {
