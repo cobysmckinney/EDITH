@@ -26,7 +26,7 @@ const { TOOL_DEFINITIONS } = await import("../src/tool-definitions.js");
 const { toolGroupOf } = await import("../src/toolsets.js");
 const botsData = await import("../src/desktop/bots-data.js");
 const data = await import("../src/desktop/data.js");
-const { botStatus, runTone, botScheduleText } = await import("../src/desktop/renderer/bots-view.js");
+const { botStatus, runTone, botScheduleText, botSidebarView } = await import("../src/desktop/renderer/bots-view.js");
 
 after(() => {
   process.chdir(originalCwd);
@@ -289,4 +289,17 @@ test("bots view helpers", () => {
   assert.equal(botStatus({ enabled: true, lastStatus: "Finished", schedule: "every 1h", nextRunAt: "x" }), null);
   assert.equal(botScheduleText({ schedule: null }), "On demand");
   assert.equal(botScheduleText({ schedule: "every 2h" }, (spec) => spec.toUpperCase()), "EVERY 2H");
+});
+
+test("sidebar bot rows say what the bot is doing or does next", () => {
+  const when = (iso) => `at ${iso}`;
+  assert.deepEqual(botSidebarView({ enabled: true, lastStatus: "running" }, when), { tone: "working", sub: "Running" });
+  assert.deepEqual(botSidebarView({ enabled: false, nextRunAt: "x" }, when), { tone: "paused", sub: "Paused" });
+  assert.deepEqual(botSidebarView({ enabled: true, lastStatus: "Failed" }, when), { tone: "error", sub: "Failed" });
+  assert.deepEqual(botSidebarView({ enabled: true, lastStatus: "Partial" }, when), { tone: "warn", sub: "Partial" });
+  assert.deepEqual(botSidebarView({ enabled: true, schedule: null, nextRunAt: "x" }, when), { tone: "idle", sub: "Queued" });
+  assert.deepEqual(botSidebarView({ enabled: true, schedule: "every 1h", nextRunAt: "9", lastStatus: "Finished" }, when), { tone: "idle", sub: "Next at 9" });
+  assert.deepEqual(botSidebarView({ enabled: true, schedule: null, lastRunAt: "8" }, when), { tone: "idle", sub: "Last ran at 8" });
+  assert.deepEqual(botSidebarView({ enabled: true, schedule: null }, when), { tone: "idle", sub: "On demand" });
+  assert.deepEqual(botSidebarView({ enabled: true, schedule: "every 1h" }, when), { tone: "idle", sub: "Not run yet" });
 });

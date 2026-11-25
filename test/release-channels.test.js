@@ -1,19 +1,34 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { ensureElectronArchive } from '../scripts/bundle.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-function fixture(t, { missingPart = false } = {}) {
+const ARCHIVE = 'electron-v44.4.5-win32-x64.zip';
+const ARCHIVE_BYTES = Buffer.from('vendored-electron-fixture');
+
+function electronManifest(bytes = ARCHIVE_BYTES) {
+  return { version: '44.4.5', platform: 'win32', arch: 'x64', archive: ARCHIVE,
+    url: `https://releases.example.invalid/pub/edith/electron/${ARCHIVE}`,
+    size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') };
+}
+
+// The Electron archive is already in the ignored download cache, so the
+// bundle script never goes to the network.
+function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'edith-release-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(join(root, 'scripts'));
-  mkdirSync(join(root, 'vendor/electron/win32-x64'), { recursive: true });
+  mkdirSync(join(root, 'src/desktop'), { recursive: true });
+  mkdirSync(join(root, 'release/cache/electron'), { recursive: true });
   cpSync(new URL('../scripts/bundle.js', import.meta.url), join(root, 'scripts/bundle.js'));
+  writeFileSync(join(root, '.gitignore'), 'release/\n');
   writeFileSync(join(root, 'package.json'), JSON.stringify({ type: 'module', version: '1.2.3' }));
-  writeFileSync(join(root, 'vendor/electron/win32-x64/manifest.json'), JSON.stringify({ version: '44.4.5', parts: ['part-00'] }));
-  if (!missingPart) writeFileSync(join(root, 'vendor/electron/win32-x64/part-00'), 'vendored-electron-fixture');
+  writeFileSync(join(root, 'src/desktop/electron-runtime.json'), JSON.stringify(electronManifest()));
+  writeFileSync(join(root, 'release/cache/electron', ARCHIVE), ARCHIVE_BYTES);
   writeFileSync(join(root, 'source.js'), 'committed-source-fixture');
   const git = (...args) => execFileSync('git', args, { cwd: root, stdio: 'pipe' });
   git('init');
@@ -34,6 +49,9 @@ test('vendored release contains committed source and runtime, never untracked lo
   const archive = readFileSync(join(directory, name));
   assert.ok(archive.includes(Buffer.from('committed-source-fixture')));
   assert.ok(archive.includes(Buffer.from('vendored-electron-fixture')));
+  assert.ok(archive.includes(Buffer.from(`EDITH/vendor/electron/${ARCHIVE}`)), 'the archive sits where the launcher looks for a local copy');
+  assert.ok(archive.includes(Buffer.from('EDITH/src/desktop/electron-runtime.json')));
+  assert.ok(!archive.includes(Buffer.from('EDITH/release/')), 'the download cache itself is not bundled');
   assert.ok(!archive.includes(Buffer.from('untracked-secret-fixture')));
   assert.match(result.stdout, /SHA-256: [a-f0-9]{64}/);
 });
@@ -46,9 +64,22 @@ test('vendored release rejects edits that would be silently omitted', t => {
   assert.match(result.stderr, /Commit or stash/);
 });
 
-test('vendored release rejects an incomplete runtime in the commit', t => {
-  const { run } = fixture(t, { missingPart: true });
-  const result = run();
-  assert.equal(result.status, 1);
-  assert.match(result.stderr, /Electron parts missing/);
+test('the vendored release downloads the Electron archive into its cache only when it is missing or wrong', async t => {
+  const cacheDirectory = mkdtempSync(join(tmpdir(), 'edith-electron-cache-'));
+  t.after(() => rmSync(cacheDirectory, { recursive: true, force: true }));
+  const manifest = electronManifest();
+  let downloads = 0;
+  const download = async (m, path) => { downloads++; assert.equal(m.url, manifest.url); writeFileSync(path, ARCHIVE_BYTES); };
+  const options = { cacheDirectory, download, log: () => {} };
+  const path = await ensureElectronArchive(manifest, options);
+  assert.equal(path, join(cacheDirectory, ARCHIVE));
+  assert.equal(downloads, 1);
+  await ensureElectronArchive(manifest, options);
+  assert.equal(downloads, 1, 'a verified cached archive is reused');
+  writeFileSync(path, 'corrupted');
+  await ensureElectronArchive(manifest, options);
+  assert.equal(downloads, 2);
+  assert.deepEqual(readFileSync(path), ARCHIVE_BYTES);
+  await assert.rejects(ensureElectronArchive(electronManifest(Buffer.from('other bytes')), options), /did not match the size and SHA-256/);
+  assert.equal(existsSync(path), false, 'a download that does not match is deleted');
 });

@@ -22,7 +22,7 @@
 import { isReadOnlyTool } from "../tool-definitions.js";
 import { createAgentToolHandlers } from "../agent-tools.js";
 import { buildRequestMessages, toolResultMessage } from "../protocol.js";
-import { CLIENT_NOTE_PREFIX, HOST_RESULT_PREFIX, measureRequest, shortenEarlierResults, workingSetBoundary, WORKING_RESULT_CHARS } from "../context.js";
+import { CLIENT_NOTE_PREFIX, measureRequest, shrinkToolResults, shortenEarlierResults, workingSetBoundary, WORKING_RESULT_CHARS } from "../context.js";
 import { memoryIndexText } from "../memory.js";
 import { featureContextCategories } from "../features/index.js";
 import { readProviders, matchModel, providerToolMode, isProviderDisabled } from "../providers.js";
@@ -43,7 +43,7 @@ const MAX_TASK_CHARS = 20_000;
 // conversation's plan and workflows; nothing elevated; no further delegation;
 // no batch ledger (it belongs to the conversation's task).
 export const SUBAGENT_EXCLUDED_TOOLS = new Set([
-  "delegate_task", "update_plan", "use_skill", "save_skill", "propose_plan",
+  "delegate_task", "update_plan", "task_notes", "use_skill", "save_skill", "propose_plan",
   "memory_save", "memory_delete",
   "schedule_task", "cancel_scheduled_task", "health_schedule", "health_check_define", "health_baseline",
   "bot_create", "bot_update", "bot_run", "bot_notebook", "bot_delete",
@@ -122,24 +122,13 @@ function briefing(profile, { task, context }, { mode }) {
 }
 
 // A subagent's whole history is one task, so instead of summarizing turns it
-// shortens its oldest tool results until the request fits. Throws when even
-// that is not enough.
+// shortens its oldest tool results until the request fits, the same way the
+// conversation's active turn does. Throws when even that is not enough.
 function compactSubagentHistory(turn, build, measuredTools) {
-  const budget = turn.tunables.maxContextChars;
-  let size = measureRequest(build(turn.history), measuredTools).chars;
-  for (let index = 1; index < turn.history.length && size > budget; index++) {
-    const message = turn.history[index];
-    const isResult = message.role === "tool" || (message.role === "user" && String(message.content).startsWith(HOST_RESULT_PREFIX));
-    if (!isResult || typeof message.content !== "string" || message.content.length <= 600) continue;
-    const shortened = `${message.content.slice(0, 400)}\n[Earlier result shortened to fit the subagent's budget.]`;
-    turn.history[index] = { ...message, content: shortened };
-    // Measured again each time: the request already carries results outside
-    // the working set shortened, so the stored length overstates the saving.
-    size = measureRequest(build(turn.history), measuredTools).chars;
-  }
-  if (size > budget) {
-    throw Object.assign(new Error("The subagent's material exceeds its context budget (MAX_CONTEXT_CHARS)."), { subagentStop: true });
-  }
+  const fits = (items) => measureRequest(build(items), measuredTools).chars <= turn.tunables.maxContextChars;
+  const shrunk = shrinkToolResults(turn.history, 1, fits);
+  if (!shrunk) throw Object.assign(new Error("The subagent's material exceeds its context budget (MAX_CONTEXT_CHARS)."), { subagentStop: true });
+  turn.history.splice(0, turn.history.length, ...shrunk.items);
 }
 
 export function installSubagents(ctx) {
@@ -159,6 +148,7 @@ export function installSubagents(ctx) {
       setState: () => {},
       message: (role, text) => ui.activity(`${label} ${role}: ${text}`),
       toolStarted: (tool) => ui.toolStarted?.(tool, nested),
+      toolProgress: (tool, text) => ui.toolProgress?.(tool, text),
       toolFinished: (tool, result) => ui.toolFinished?.(tool, result, nested),
     };
   }
@@ -248,6 +238,13 @@ export function installSubagents(ctx) {
         }
         return { continue: true };
       },
+      // The last reply: insist on the report so the findings so far survive.
+      onLastRound(turn) {
+        turn.askedForReport = true;
+        turn.history.push({ role: "user", content: `${CLIENT_NOTE_PREFIX}\nThis is your last reply. Call ${SUBMIT_REPORT_NAME} now with your status, summary, findings so far (with their exact sources) and gaps. Request nothing else.` });
+        return turn.mode === "native" ? { toolChoice: { type: "function", function: { name: SUBMIT_REPORT_NAME } } } : {};
+      },
+      acceptsLastCalls: (tools) => tools.length === 1 && tools[0].name === SUBMIT_REPORT_NAME,
       roundLimitError: limitError,
     };
   }
@@ -301,6 +298,7 @@ export function installSubagents(ctx) {
       toolLog: parent.toolLog ?? [],
       ownActions: new Set(),
       observed: new Set(),
+      downloads: new Map(),
       stats: { rounds: 0, tool_calls: 0 },
       maxRounds: () => profile.maxRounds,
       // Before a child dispatches, the conversation's recovery record is
@@ -328,7 +326,7 @@ export function installSubagents(ctx) {
       admit: childAdmission(child),
       onReply: () => { child.stats.rounds++; },
       onToolOutcome(tool, result, failed) {
-        if (!failed) for (const ref of readSources(tool, result)) child.observed.add(ref);
+        if (!failed) for (const ref of readSources(tool, result, child.downloads)) child.observed.add(ref);
       },
     });
     return child;

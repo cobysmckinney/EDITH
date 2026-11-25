@@ -5,6 +5,9 @@
 import { TextDecoder } from "node:util";
 import { readSavedConfig } from "./config.js";
 import { detectBom } from "./binary.js";
+import { requestSignal } from "./request-signal.js";
+import { assertPublicUrl } from "./web-guard.js";
+import { MAX_DOCUMENT_BYTES, documentExtension, saveDocument } from "./web-downloads.js";
 
 const FETCH_TIMEOUT_MS = 20_000;
 const MAX_DOWNLOAD_BYTES = 5_000_000;
@@ -120,10 +123,12 @@ async function readLimited(response, limit) {
   return { bytes: Buffer.concat(chunks), truncated };
 }
 
-// Redirects are followed by hand so every hop is checked as an http(s) URL.
-async function fetchFollowing(url, signal, headers = {}) {
+// Redirects are followed by hand so every hop is checked as a public
+// http(s) URL before it is requested.
+async function fetchFollowing(url, signal, { headers = {}, lookup } = {}) {
   let current = url;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    await assertPublicUrl(current, lookup);
     const response = await fetch(current, { redirect: "manual", signal,
       headers: { "user-agent": USER_AGENT, accept: "text/html,application/xhtml+xml,application/json,text/plain;q=0.9,*/*;q=0.5", ...headers } });
     const location = response.headers.get("location");
@@ -135,11 +140,6 @@ async function fetchFollowing(url, signal, headers = {}) {
     return { response, finalUrl: current.href };
   }
   throw new Error(`Stopped after ${MAX_REDIRECTS} redirects.`);
-}
-
-function requestSignal(signal) {
-  const timeout = AbortSignal.timeout(FETCH_TIMEOUT_MS);
-  return signal ? AbortSignal.any([signal, timeout]) : timeout;
 }
 
 function charsetLabel(contentType) {
@@ -172,33 +172,98 @@ function pageSlice(text, start, maxChars) {
     note: `Returned characters ${start}-${end} of ${text.length}. Call web_fetch again with start ${end} for more.` } : { total_chars: text.length }) };
 }
 
+// Converted pages, so paging with start does not download and convert the
+// page again. Each entry is stored under the requested and the final URL;
+// both the entry count and the total characters are bounded.
+const PAGE_CACHE_TTL_MS = 5 * 60_000;
+const MAX_CACHED_PAGES = 8;
+const MAX_CACHED_CHARS = 8_000_000;
+const pageCache = new Map();
+
+export function clearWebFetchCache() {
+  pageCache.clear();
+}
+
+function forgetPage(entry) {
+  for (const key of entry.keys) if (pageCache.get(key) === entry) pageCache.delete(key);
+}
+
+function cachedPage(key, now = Date.now()) {
+  const entry = pageCache.get(key);
+  if (!entry) return null;
+  if (entry.expires <= now) { forgetPage(entry); return null; }
+  return entry;
+}
+
+function rememberPage(keys, value) {
+  if (value.page.text.length > MAX_CACHED_CHARS) return;
+  const entry = { ...value, keys: [...new Set(keys)], expires: Date.now() + PAGE_CACHE_TTL_MS };
+  for (const key of entry.keys) { const old = pageCache.get(key); if (old) forgetPage(old); }
+  for (const key of entry.keys) pageCache.set(key, entry);
+  const entries = () => [...new Set(pageCache.values())];
+  const chars = () => entries().reduce((sum, item) => sum + item.page.text.length, 0);
+  while (entries().length > MAX_CACHED_PAGES || chars() > MAX_CACHED_CHARS) forgetPage(entries()[0]);
+}
+
+function pageResult(base, page, start, maxChars, downloadTruncated) {
+  if (start > page.text.length) return { ...base, title: page.title, total_chars: page.text.length, error: `start ${start} is past the end of the page (${page.text.length} characters).` };
+  return { ...base, title: page.title, ...pageSlice(page.text, start, maxChars),
+    ...(downloadTruncated ? { download_truncated: true } : {}), notice: UNTRUSTED_NOTE };
+}
+
+// PDF, Office and CSV responses are saved whole (never truncated, which
+// would corrupt them) for extract_document to read.
+async function documentResult(response, base, { extension, disposition, started }) {
+  const declared = Number(response.headers.get("content-length")) || 0;
+  const tooLarge = () => ({ ...base, duration_ms: Date.now() - started,
+    error: `The document is larger than ${MAX_DOCUMENT_BYTES / 1_000_000} MB, so it was not saved. Ask the user before downloading it another way.` });
+  if (declared > MAX_DOCUMENT_BYTES) { await response.body?.cancel(); return tooLarge(); }
+  const { bytes, truncated } = await readLimited(response, MAX_DOCUMENT_BYTES);
+  if (truncated) return tooLarge();
+  const savedPath = saveDocument(bytes, { url: base.final_url, disposition, extension });
+  return { ...base, duration_ms: Date.now() - started, saved_path: savedPath, bytes: bytes.length,
+    note: `Saved the ${extension.slice(1).toUpperCase()} document instead of returning text. Read it with extract_document on saved_path.`,
+    notice: UNTRUSTED_NOTE };
+}
+
 export async function webFetchTool(args = {}, context = {}) {
   let url;
   try { url = checkUrl(args.url); } catch (error) { return { error: error.message }; }
   const maxChars = Math.min(Math.max(Number(args.max_chars) || DEFAULT_PAGE_CHARS, 500), MAX_PAGE_CHARS);
   const start = Math.max(0, Math.floor(Number(args.start) || 0));
   const started = Date.now();
+  const cached = cachedPage(url.href);
+  if (cached) {
+    return pageResult({ url: url.href, final_url: cached.finalUrl, status: cached.status, content_type: cached.contentType,
+      duration_ms: Date.now() - started, from_cache: true }, cached.page, start, maxChars, cached.downloadTruncated);
+  }
   try {
-    const { response, finalUrl } = await fetchFollowing(url, requestSignal(context.signal));
+    const { response, finalUrl } = await fetchFollowing(url, requestSignal(context.signal, FETCH_TIMEOUT_MS), { lookup: context.lookup });
     const contentType = response.headers.get("content-type") || "";
     const type = contentType.split(";")[0].trim().toLowerCase();
+    const disposition = response.headers.get("content-disposition") || "";
+    const extension = response.ok ? documentExtension(type, finalUrl, disposition) : "";
+    if (extension) {
+      return await documentResult(response, { url: url.href, final_url: finalUrl, status: response.status, content_type: type || "unknown" },
+        { extension, disposition, started });
+    }
     const { bytes, truncated: downloadTruncated } = await readLimited(response, MAX_DOWNLOAD_BYTES);
     const base = { url: url.href, final_url: finalUrl, status: response.status, content_type: type || "unknown", duration_ms: Date.now() - started };
     if (!response.ok) {
       return { ...base, error: `HTTP ${response.status} ${response.statusText}`.trim(), content: htmlToText(decodeBody(bytes, contentType), finalUrl).text.slice(0, 1_000) };
     }
-    if (/^(image|audio|video)\//.test(type) || type === "application/pdf" || type === "application/octet-stream" || type === "application/zip") {
+    if (/^(image|audio|video)\//.test(type) || type === "application/octet-stream" || type === "application/zip") {
       return { ...base, bytes: bytes.length, error: `This is ${type} content, not text. Download it with run_shell (for example curl -L -o file URL) and inspect it with a suitable tool.` };
     }
     const raw = decodeBody(bytes, contentType);
     const page = /html|xml/.test(type) || /^\s*<(?:!doctype|html)/i.test(raw)
       ? htmlToText(raw, finalUrl)
       : { title: "", text: raw };
-    if (start > page.text.length) return { ...base, title: page.title, total_chars: page.text.length, error: `start ${start} is past the end of the page (${page.text.length} characters).` };
-    return { ...base, title: page.title, ...pageSlice(page.text, start, maxChars),
-      ...(downloadTruncated ? { download_truncated: true } : {}), notice: UNTRUSTED_NOTE };
+    rememberPage([url.href, finalUrl], { finalUrl, status: response.status, contentType: base.content_type, page, downloadTruncated });
+    return pageResult(base, page, start, maxChars, downloadTruncated);
   } catch (error) {
     if (context.signal?.aborted) throw error;
+    if (error.privateTarget) return { url: url.href, error: error.message };
     return { url: url.href, error: error.name === "TimeoutError" ? `Timed out after ${FETCH_TIMEOUT_MS / 1000}s.` : `Fetch failed: ${error.cause?.code || error.message}` };
   }
 }
@@ -275,7 +340,7 @@ export async function webSearchTool(args = {}, context = {}) {
   const provider = searchProvider(config);
   const started = Date.now();
   try {
-    const results = (await SEARCH_BACKENDS[provider](query, count, requestSignal(context.signal), config))
+    const results = (await SEARCH_BACKENDS[provider](query, count, requestSignal(context.signal, FETCH_TIMEOUT_MS), config))
       .filter((item) => item?.url && /^https?:\/\//.test(item.url))
       .map((item) => ({ title: String(item.title ?? "").slice(0, 300), url: item.url, snippet: String(item.snippet ?? "").slice(0, 500),
         ...(item.date ? { date: String(item.date).slice(0, 40) } : {}) }));
@@ -308,7 +373,7 @@ export const WEB_TOOL_DEFINITIONS = [
     type: "function",
     function: {
       name: "web_fetch",
-      description: "Fetch a web page or text/JSON URL directly and return its readable text (headings, lists and links kept as Markdown). Much faster than the computer tool for public pages. Long pages are paged: pass start from next_start to continue. Use the computer tool instead for pages behind a login or that need interaction.",
+      description: "Fetch a web page or text/JSON URL directly and return its readable text (headings, lists and links kept as Markdown). PDF, DOCX, XLSX, PPTX and CSV/TSV files are saved instead and return saved_path for extract_document. Much faster than the computer tool for public pages. Long pages are paged: pass start from next_start to continue (served from a 5-minute cache). Public internet addresses only; local and private-network addresses are refused. Use the computer tool instead for pages behind a login or that need interaction.",
       parameters: {
         type: "object",
         properties: {

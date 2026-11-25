@@ -259,10 +259,6 @@ process.once("exit", () => { try { worker.child?.kill(); } catch {} });
 // ---------------------------------------------------------------------------
 // Parsing
 
-export function parserAvailable() {
-  return options.platform === "win32" && Date.now() >= worker.unavailableUntil;
-}
-
 export async function parsePowerShell(text, { timeoutMs = DEFAULT_TIMEOUT_MS, signal, resolveTypes = false, analyzer = false, scriptInfo = false } = {}) {
   if (options.platform !== "win32") return { available: false, reason: "PowerShell parsing is only available on Windows." };
   if (typeof text !== "string") return { available: false, reason: "No script text." };

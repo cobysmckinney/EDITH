@@ -5,6 +5,7 @@
 
 import { spawn } from "node:child_process";
 import { POWERSHELL_EXECUTABLE as POWERSHELL, powerShellArguments } from "./shell.js";
+import { stopChildTree } from "./process-tree.js";
 
 const OUTPUT_LIMIT = 16_000;
 // How long a finished script's output pipes are read before it is reported.
@@ -24,7 +25,8 @@ export function runPowerShellScript(script, timeoutMs = 10_000, signal) {
     let settled = false;
     let stopped = "";
     let graceTimer = null;
-    const stop = reason => { stopped = reason; killTree(child); };
+    // The whole tree: a script's own child processes must not outlive it.
+    const stop = reason => { stopped = reason; stopChildTree(child); };
     const timer = setTimeout(() => stop("PowerShell operation timed out."), timeoutMs);
     const onAbort = () => stop("PowerShell operation cancelled; its outcome may be unknown.");
     signal?.addEventListener("abort", onAbort, { once: true });
@@ -68,16 +70,4 @@ export function runPowerShellScript(script, timeoutMs = 10_000, signal) {
     });
     child.on("close", ended);
   });
-}
-
-// Stops PowerShell and the programs it started. On Windows child.kill() ends
-// only powershell.exe, leaving a native child (ping, reg) running.
-function killTree(child) {
-  const killRoot = () => { try { child.kill(); } catch {} };
-  if (process.platform !== "win32" || child.pid === undefined) return killRoot();
-  try {
-    const killer = spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
-    killer.on("error", killRoot);
-    killer.on("close", (code) => { if (code !== 0) killRoot(); });
-  } catch { killRoot(); }
 }

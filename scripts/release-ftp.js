@@ -13,7 +13,7 @@ import { readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { assertCommittedTree, assertElectronCommitted, git, releaseStamp, sha256File, writeArchive } from "./bundle.js";
+import { assertCommittedTree, committedElectronManifest, git, releaseStamp, sha256File, writeArchive } from "./bundle.js";
 import { signRelease, verifyRelease } from "../src/update/signing.js";
 import { parseManifest, MANIFEST_FORMAT } from "../src/update/release.js";
 
@@ -28,7 +28,9 @@ function readPrivateKey() {
 
 async function buildRelease() {
   assertCommittedTree();
-  assertElectronCommitted();
+  // Release zips carry no Electron; installs download the archive this
+  // committed manifest names (src/desktop/launch.js), so it must be there.
+  committedElectronManifest();
   const stamp = releaseStamp();
   const file = `EDITH-${stamp.version}-${stamp.commit}.zip`;
   const archive = join(outputDirectory, file);

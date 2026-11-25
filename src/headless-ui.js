@@ -42,7 +42,7 @@ export function createHeadlessUI({ onActivity = () => {} } = {}) {
     reset() { viewMode = "splash"; },
     close() { closed = true; },
   };
-  for (const name of ["setMeta", "setState", "setPlan", "setUsage", "toolStarted", "toolFinished", "follow", "focusInput",
+  for (const name of ["setMeta", "setState", "setPlan", "setUsage", "toolStarted", "toolProgress", "toolFinished", "follow", "focusInput",
     "restoreInput", "cancelModal", "clearActivity", "hideActivity", "toggleActivity", "toggleCollapsed", "showStatus"]) {
     ui[name] = () => {};
   }

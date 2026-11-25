@@ -7,6 +7,7 @@ import { collectDebugPack, saveDebugPack, setDebugStateProvider } from '../debug
 import { installCrashReporting, reportIncident, onIncidentSaved } from '../incidents.js';
 import { startScheduler } from '../scheduler.js';
 import * as data from './data.js';
+import { windowsAdminAvailable } from '../features/windows-admin.js';
 import * as learning from './learning-data.js';
 import * as bots from './bots-data.js';
 import * as subagents from './subagents-data.js';
@@ -41,6 +42,13 @@ function handle(name, handler) {
     }
     return handler(...args);
   });
+}
+
+// The Scripts page's data module, imported only where the Windows admin
+// pack (and its script library) is available.
+function scriptsData() {
+  if (!windowsAdminAvailable()) return Promise.reject(new Error('The script library is not available on this platform.'));
+  return import('./scripts-data.js');
 }
 
 // Sends to the renderer only while the window and its contents are alive.
@@ -432,7 +440,7 @@ function installDataHandlers() {
     await shell.openExternal(parsed.href);
     return true;
   });
-  handle('overview', () => data.overviewView());
+  handle('overview', async () => ({ ...data.overviewView(), ...(windowsAdminAvailable() ? (await scriptsData()).scriptsOverview() : {}) }));
   handle('usage-report', period => data.usageReportView(period));
   handle('memories', () => data.memoriesView());
   handle('memory-save', fields => data.saveMemoryFromDesktop(fields));
@@ -453,17 +461,19 @@ function installDataHandlers() {
   handle('learning-archive', name => learning.archiveFromDesktop(name));
   handle('learning-unarchive', name => learning.unarchiveFromDesktop(name));
   handle('learning-suggestion', (id, decision) => learning.suggestionFromDesktop(id, decision));
-  handle('scripts', () => data.scriptsView());
-  handle('script', (name, version) => data.scriptView(name, version));
-  handle('script-delete', name => data.deleteScriptFromDesktop(name));
+  // Script library (Windows admin pack): loaded on first use, refused elsewhere.
+  handle('scripts', async () => (await scriptsData()).scriptsView());
+  handle('script', async (name, version) => (await scriptsData()).scriptView(name, version));
+  handle('script-delete', async name => (await scriptsData()).deleteScriptFromDesktop(name));
   // The export path comes from a save dialog shown here, never from the renderer.
   handle('script-export', async name => {
-    const detail = data.scriptView(name);
+    const scripts = await scriptsData();
+    const detail = scripts.scriptView(name);
     const { canceled, filePath } = await dialog.showSaveDialog(window, {
       title: `Export ${detail.name}`, defaultPath: `${detail.name}.ps1`,
       filters: [{ name: 'PowerShell script', extensions: ['ps1'] }],
     });
-    return canceled || !filePath ? null : data.exportScriptFromDesktop(name, filePath);
+    return canceled || !filePath ? null : scripts.exportScriptFromDesktop(name, filePath);
   });
   handle('permissions', () => data.permissionsView());
   handle('permission-add', rule => data.addPermissionFromDesktop(rule));

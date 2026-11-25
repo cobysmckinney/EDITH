@@ -1,0 +1,9 @@
+{
+  "version": "44.4.5",
+  "platform": "win32",
+  "arch": "x64",
+  "archive": "electron-v44.4.5-win32-x64.zip",
+  "url": "https://ftp.ascii.computer/pub/edith/electron/electron-v44.4.5-win32-x64.zip",
+  "size": 158184819,
+  "sha256": "11c395820a5aaa8ebcc0686b476d0ac98a730274ebfbdc8cf5538a7c2815cb5d"
+}

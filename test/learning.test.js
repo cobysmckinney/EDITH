@@ -24,11 +24,14 @@ const { checkSkillSafety } = await import("../src/learning/safety.js");
 const { readSkillFile, undoSkillChange, skillHistory, recordSkillUse, restoreSkillVersion, HISTORY_DIR, ARCHIVE_DIR } = await import("../src/learning/skill-store.js");
 const { listSuggestions, readLearningConfig } = await import("../src/learning/state.js");
 const { runCurator, parseCuratorReply } = await import("../src/learning/curator.js");
-const { searchSessions, refreshSessionIndex, tokenize } = await import("../src/learning/session-index.js");
-const { learningIdle } = await import("../src/learning/learner.js");
+const { searchSessions, refreshSessionIndex, tokenize, readSessionExcerpt } = await import("../src/learning/session-index.js");
+const { learningIdle, createLearner } = await import("../src/learning/learner.js");
+const { lastCurated } = await import("../src/learning/state.js");
+const { recalledMemoriesNote, skillHintsNote } = await import("../src/features/learning.js");
 const { lineDiff } = await import("../src/learning/skill-file.js");
 const { readUserSkills, readBuiltInSkills } = await import("../src/extensions.js");
 const { saveSession } = await import("../src/sessions.js");
+const { saveMemory, readMemory, listMemories } = await import("../src/memory.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
 const { createChat, applyChatEvent, markLearnedUndone, createStore } = await import("../src/desktop/renderer/chat-store.js");
@@ -191,6 +194,88 @@ test("update_skill patches a hand-written personal skill and keeps the original 
   assert.equal(readFileSync(join(SKILLS_DIR, "vpn-reset.md"), "utf8"), "# VPN reset\n\nReset the VPN client.\n\n1. Restart the service.\n");
 });
 
+test("a reflection that never read a skill cannot rewrite it: the update is queued for review", () => {
+  applyProposal({ action: "create_skill", skill: skill() }, { mode: "auto", skills: [] });
+  const handWritten = "# VPN reset\n\nReset the VPN client.\n\n1. Restart the service.\n";
+  writeFileSync(join(SKILLS_DIR, "vpn-reset.md"), handWritten);
+  const near = skill({ name: "restart-spooler-service", description: "Restart the print spooler and clear stuck print jobs.", pitfalls: "- Blind rewrite." });
+  const queued = applyProposal({ action: "create_skill", skill: near }, { mode: "auto", skills: readUserSkills(), seenSkills: [] });
+  assert.equal(queued.status, "queued");
+  assert.equal(queued.mode, "update");
+  assert.equal(queued.name, "restart-print-spooler");
+  assert.match(queued.text, /suggests an update to the skill restart-print-spooler\. Review it on the Skills page/);
+  assert.equal(readSkillFile("restart-print-spooler").meta.version, 1);
+  assert.doesNotMatch(readSkillFile("restart-print-spooler").body, /Blind rewrite/);
+  // A hand-written skill under the exact same name is not overwritten either.
+  const hand = applyProposal({ action: "create_skill", skill: skill({ name: "vpn-reset", description: "Reset the VPN client." }) }, { mode: "auto", skills: readUserSkills(), seenSkills: ["restart-print-spooler"] });
+  assert.equal(hand.status, "queued");
+  assert.equal(readFileSync(join(SKILLS_DIR, "vpn-reset.md"), "utf8"), handWritten);
+  // When the reflection read the skill it may update it directly.
+  const seen = applyProposal({ action: "update_skill", skill: skill({ pitfalls: "- Seen fix." }) }, { mode: "auto", skills: readUserSkills(), seenSkills: ["restart-print-spooler"] });
+  assert.equal(seen.status, "applied");
+  assert.equal(seen.version, 2);
+  // Approving the queued suggestion applies it after review.
+  assert.equal(approveSuggestion(queued.suggestionId, readUserSkills()).version, 3);
+  assert.match(readSkillFile("restart-print-spooler").body, /Blind rewrite/);
+});
+
+test("learned memories see the memory index and never overwrite a memory they do not replace", () => {
+  saveMemory({ name: "prefers-pwsh7", description: "Uses PowerShell 7", type: "preference", content: "Prefers pwsh 7 syntax.", provenance: "user-explicit" });
+  saveMemory({ name: "outlook-rules", description: "Mail rules", type: "fact", content: "Rules live in Outlook.", application: "outlook" });
+  const digest = buildDigest({ userText: "x", outcome: "Finished", toolLog: [call("run_shell")], corrections: [], usedSkills: [] }, { memories: listMemories() });
+  assert.match(digest, /EXISTING MEMORIES:\n- outlook-rules \(fact\) \[application=outlook\]: Mail rules\n- prefers-pwsh7 \(preference\): Uses PowerShell 7/);
+  assert.match(reflectionPrompt(digest), /never reuse a listed name unless/);
+
+  const collide = parseReflection(JSON.stringify({ action: "save_memory", memory: { name: "prefers-pwsh7", description: "Uses pwsh", type: "preference", content: "Something else." } }));
+  assert.deepEqual(applyProposal(collide, { mode: "auto" }).reasons, ["memory_exists"]);
+  assert.deepEqual(applyProposal(collide, { mode: "suggest" }).reasons, ["memory_exists"]);
+  assert.equal(readMemory("prefers-pwsh7").content, "Prefers pwsh 7 syntax.");
+
+  // replaces naming the memory itself rewrites it in place (subject to saveMemory's own rules).
+  const inPlace = parseReflection(JSON.stringify({ action: "save_memory", memory: { name: "outlook-rules", replaces: "outlook-rules", description: "Mail rules", type: "fact", content: "Rules live in the web app.", application: "outlook" } }));
+  assert.equal(inPlace.memory.application, "outlook");
+  assert.equal(applyProposal(inPlace, { mode: "auto" }).status, "applied");
+  assert.equal(readMemory("outlook-rules").content, "Rules live in the web app.");
+  assert.equal(readMemory("outlook-rules").replaces, undefined);
+
+  // replaces naming another memory retires it under a new name.
+  const successor = parseReflection(JSON.stringify({ action: "save_memory", memory: { name: "outlook-rules-v2", replaces: "outlook-rules", description: "Mail rules", type: "fact", content: "Rules are server side.", application: "outlook" } }));
+  assert.equal(applyProposal(successor, { mode: "auto" }).status, "applied");
+  assert.equal(readMemory("outlook-rules").status, "replaced");
+
+  // Malformed optional slugs void the memory.
+  assert.deepEqual(parseReflection(JSON.stringify({ action: "save_memory", memory: { name: "x", description: "d", type: "fact", content: "c", project: "/home/me" } })), { action: "none" });
+});
+
+test("curator passes take a daily slot first, curateNow counts against the limit, and cancel aborts it", async () => {
+  const learnerConfig = (extra = {}) => () => ({ mode: "auto", dailyLimit: 1, scheduled: false, minToolCalls: 5, nudgeEvery: 0, curateWeekly: true, ...extra });
+  // The reflection uses the only slot: the weekly pass must not be marked done.
+  const learner = createLearner({ readConfig: learnerConfig() });
+  let calls = 0;
+  learner.onRequestFinished({ kind: "turn", outcome: "Finished", info: { userText: "fix it", toolLog: Array.from({ length: 5 }, () => call("run_shell")), corrections: [], usedSkills: [] },
+    skills: [], callModel: async () => { calls++; return final("{\"action\":\"none\"}"); } });
+  await learningIdle();
+  assert.equal(calls, 1);
+  assert.equal(lastCurated(), 0, "the week's curation is still pending");
+  // curateNow shares the limit.
+  await assert.rejects(learner.curateNow({ skills: [], callModel: async () => assert.fail("over the limit") }), /learning limit/);
+
+  applyProposal({ action: "create_skill", skill: skill() }, { mode: "auto", skills: [] });
+  applyProposal({ action: "create_skill", skill: skill({ name: "map-network-drive", description: "Map a network drive with net use." }) }, { mode: "auto", skills: [] });
+  const fresh = createLearner({ readConfig: learnerConfig({ dailyLimit: 5 }) });
+  const request = new AbortController();
+  let started;
+  const reached = new Promise((resolve) => { started = resolve; });
+  const pending = fresh.curateNow({ skills: readUserSkills(), signal: request.signal, callModel: (_prompt, signal) => new Promise((_resolve, reject) => {
+    started();
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+  }) });
+  await reached;
+  fresh.cancel();
+  await assert.rejects(pending, /cancelled/);
+  assert.equal(request.signal.aborted, false);
+});
+
 // --- Safety --------------------------------------------------------------------------------
 
 test("unsafe skills are rejected: secrets, approval bypass, EDITH settings, built-in names, oversize", () => {
@@ -292,6 +377,58 @@ test("session_search builds an index, updates it incrementally and ranks by rele
   assert.equal(refreshSessionIndex().changed, 1);
   assert.deepEqual(searchSessions("zebra").results, []);
   assert.throws(() => searchSessions(""), /query/);
+});
+
+test("session_search marks sessions with unfinished task actions and reindexes a large history in bounded steps", () => {
+  const observedAt = new Date().toISOString();
+  const action = (id, state) => ({ id: `migrate:${id}`, name: "run_shell", target: null, state, expectedRevision: null, observedAt });
+  const unfinished = saveSession({ messages: [{ role: "user", content: "Migrate the mailbox archive" }, { role: "assistant", content: "Started the mailbox migration." }],
+    taskEvidence: { version: 1, taskId: "migrate", actions: [action(1, "submitted"), action(2, "outcome_unknown"), action(3, "failed")],
+      excludedActionIds: ["migrate:1"], observations: [] } }).id;
+  const done = saveSession({ messages: [{ role: "user", content: "Check the mailbox quota" }, { role: "assistant", content: "Mailbox quota is fine." }] }).id;
+  const found = searchSessions("mailbox");
+  assert.equal(found.results.find((result) => result.session_id === unfinished).unresolved, 2);
+  assert.equal(found.results.find((result) => result.session_id === done).unresolved, undefined);
+  assert.match(found.note, /may be unfinished/);
+
+  for (let index = 0; index < 5; index++) save(`Old printer chat ${index}`, "Printer notes.");
+  rmSync(join(CONFIG_DIR, "index"), { recursive: true, force: true });
+  const step = refreshSessionIndex({ maxReindex: 3 });
+  assert.equal(step.changed, 3);
+  assert.equal(step.pending, 4);
+  assert.equal(refreshSessionIndex({ maxReindex: 3 }).pending, 1);
+  assert.equal(refreshSessionIndex({ maxReindex: 3 }).pending, 0);
+  assert.equal(refreshSessionIndex().changed, 0);
+});
+const save = (text, reply) => saveSession({ messages: [{ role: "user", content: text }, { role: "assistant", content: reply }] }).id;
+
+test("session_read opens a saved session: redacted, bounded, tool results shortened, pageable", () => {
+  const messages = [{ role: "user", content: "Set up the VPN for Ana" }];
+  for (let step = 0; step < 40; step++) {
+    messages.push({ role: "assistant", content: `Step ${step}: checking the adapter. ${"detail ".repeat(step === 30 ? 1 : 300)}`,
+      tool_calls: [{ id: `c${step}`, type: "function", function: { name: "run_shell", arguments: "{}" } }] });
+    messages.push({ role: "tool", tool_call_id: `c${step}`, content: `${step === 30 ? "firewall rule added " : ""}${"output ".repeat(200)}` });
+  }
+  messages.push({ role: "assistant", content: "Done. The token was sk-abcdefghijklmnopqrstuvwxyz123456." });
+  const id = saveSession({ messages }).id;
+  const first = readSessionExcerpt(id);
+  assert.equal(first.offset, 0);
+  assert.equal(first.messages[0].text, "Set up the VPN for Ana");
+  assert.ok(JSON.stringify(first.messages).length < 14_000);
+  assert.ok(first.next_offset > 0);
+  const tool = first.messages.find((message) => message.role === "tool");
+  assert.ok(tool.text.length < 340);
+  assert.match(tool.text, /\[\d+ characters\]$/);
+  const page = readSessionExcerpt(id, { offset: first.next_offset });
+  assert.equal(page.messages[0].index, first.next_offset);
+  const near = readSessionExcerpt(id, { query: "firewall" });
+  assert.ok(near.messages.slice(0, 3).some((message) => /firewall rule added/.test(message.text)));
+  const end = readSessionExcerpt(id, { offset: near.total_messages - 1 });
+  assert.equal(end.next_offset, undefined);
+  assert.doesNotMatch(JSON.stringify(end), /sk-abcdefghijklmnopqrstuvwxyz123456/);
+  assert.match(readSessionExcerpt(id, { query: "zebra" }).note, /No message matches/);
+  assert.throws(() => readSessionExcerpt("../etc/passwd"), /No readable saved session/);
+  assert.throws(() => readSessionExcerpt(id, { offset: -1 }), /offset/);
 });
 
 // --- The agent: one background reflection ------------------------------------------------------
@@ -424,6 +561,65 @@ test("using a skill records its stats, and a fixed failure asks the reflection t
   assert.notEqual(file.meta.last_used, "");
   assert.match(file.body, /Clear the folder only after the service stops/);
   assert.equal(ui.events.find((event) => event[0] === "learned")[1].text, "EDITH updated the skill restart-print-spooler (version 2)");
+  await agent.quit();
+});
+
+test("a personal skill selected by name without use_skill still counts as used", async () => {
+  applyProposal({ action: "create_skill", skill: skill() }, { mode: "auto", skills: [] });
+  const script = [toolCall("ok_tool"), final()];
+  let step = 0;
+  const api = async (messages) => (isReflection(messages) ? final("{\"action\":\"none\"}") : script[step++]);
+  const agent = createAgent(mockUi(), { executeLlmCall: api, loadCustomTools: async () => [custom("ok_tool", () => ({ content: "ok" }))] });
+  await agent.start();
+  await agent.submit("follow restart-print-spooler on prn01");
+  await learningIdle();
+  const meta = readSkillFile("restart-print-spooler").meta;
+  assert.equal(meta.uses, 1);
+  assert.equal(meta.successes, 1);
+  await agent.quit();
+});
+
+test("relevant memories are recalled into the turn notes, bounded, and kept out of the cached prefix", async () => {
+  saveMemory({ name: "printer-location", description: "Where the office printer is", type: "fact", content: "The prn01 printer is in room 214, next to the kitchen." });
+  saveMemory({ name: "coffee-order", description: "Coffee order", type: "preference", content: "Oat flat white." });
+  saveMemory({ name: "long-note", description: "Printer maintenance history", type: "fact", content: "printer service ".repeat(200) });
+  assert.equal(recalledMemoriesNote("thanks"), "");
+  const note = recalledMemoriesNote("which room is the printer prn01 in?");
+  assert.match(note, /^Saved memories that may bear on this message/);
+  assert.match(note, /- printer-location: The prn01 printer is in room 214/);
+  assert.doesNotMatch(note, /coffee/);
+  assert.ok(note.length <= 1_700);
+  const contexts = [];
+  const api = async (messages) => { contexts.push(messages); return final("ok"); };
+  const agent = createAgent(mockUi(), { executeLlmCall: api, loadCustomTools: async () => [] });
+  await agent.start();
+  await agent.submit("which room is the printer prn01 in?");
+  const request = contexts.find((messages) => !isReflection(messages));
+  const text = (message) => typeof message.content === "string" ? message.content : message.content.map((part) => part.text ?? "").join("");
+  assert.match(text(request.at(-1)), /RECALLED MEMORIES[\s\S]*room 214/);
+  assert.doesNotMatch(text(request[0]).split("EDITH TURN CONTEXT")[0], /room 214/);
+  await agent.quit();
+});
+
+test("personal skills matching the message are hinted in the turn notes with their track record", async () => {
+  applyProposal({ action: "create_skill", skill: skill({ when_to_use: "When print jobs are stuck in the queue or the spooler crashes." }) }, { mode: "auto", skills: [] });
+  recordSkillUse("restart-print-spooler", true);
+  recordSkillUse("restart-print-spooler", false);
+  writeFileSync(join(SKILLS_DIR, "vpn-reset.md"), "# VPN reset\n\nReset the VPN client when it will not connect.\n");
+  const skills = [...readBuiltInSkills(), ...readUserSkills()];
+  const hint = skillHintsNote("print jobs are stuck again on prn01", skills);
+  assert.equal(hint, "Likely relevant personal skills (load one with use_skill if it fits the task): restart-print-spooler (learned; 2 uses: 1 succeeded, 1 failed)");
+  assert.equal(skillHintsNote("the vpn will not connect", skills), "Likely relevant personal skills (load one with use_skill if it fits the task): vpn-reset");
+  assert.equal(skillHintsNote("plan my week", skills), "");
+  // Named skills are already sent in full: no hint for them.
+  assert.equal(skillHintsNote("use restart-print-spooler: jobs are stuck", skills), "");
+
+  const contexts = [];
+  const agent = createAgent(mockUi(), { executeLlmCall: async (messages) => { contexts.push(messages); return final("ok"); }, loadCustomTools: async () => [] });
+  await agent.start();
+  await agent.submit("print jobs are stuck again on prn01");
+  const last = contexts[0].at(-1);
+  assert.match(typeof last.content === "string" ? last.content : last.content.map((part) => part.text ?? "").join(""), /SKILL HINTS\nLikely relevant personal skills[^\n]*restart-print-spooler/);
   await agent.quit();
 });
 

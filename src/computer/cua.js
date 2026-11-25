@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { validateComputerOperation, computerOperationEffect, CUA_OPERATIONS } from "./operations.js";
 import { uniqueWindowControl, prepareWindowFill } from "./control-lookup.js";
 import { pageWindowTable } from "./table-read.js";
+import { waitForBrowserCondition } from "./browser-wait.js";
 import { inspectImage, MAX_IMAGE_BYTES } from "../image-format.js";
 import { recordDiagnostic } from "../diagnostics.js";
 import { isScreenLocked } from "../screen-lock.js";
@@ -239,6 +240,14 @@ function observeCapability(operation, args, result) {
   profiles.set(args.window, profile);
 }
 
+// EDITH operations served by a differently named Cua tool. `fixed` fields are
+// host-owned and set after the model's arguments, so they cannot be overridden.
+const DRIVER_TOOLS = {
+  browser_scroll: { name: "browser_pointer", fixed: { action: "scroll" } },
+  browser_upload: { name: "browser_set_input_files" },
+};
+const driverToolName = (operation) => DRIVER_TOOLS[operation]?.name ?? operation;
+
 // The SDK's generic JSON adapter requires uint64 window IDs as JSON numbers.
 // Insert only host-owned bigint IDs after JSON encoding, never model text.
 function wireArguments(operation, args) {
@@ -261,6 +270,7 @@ function wireArguments(operation, args) {
     wire.allow_launch = false;
   }
   if (operation === "clipboard_read") wire.include_text = true;
+  Object.assign(wire, DRIVER_TOOLS[operation]?.fixed);
   const encoded = JSON.stringify(wire);
   if (!args.window) return encoded;
   return encoded.replaceAll('"__EDITH_WINDOW_ID__"', targetFor(args.window).windowId.toString());
@@ -284,6 +294,21 @@ function cuaErrorResult(operation, response, bounded, image) {
   if (computerOperationEffect(operation) === "mutating") result.outcome_unknown = true;
   if (image) result.image = image;
   return result;
+}
+
+// One read-only browser_wait_for sample. A Cua refusal arrives either as an
+// error response or as a status other than "ok"; both end the wait.
+async function sampleBrowserState(cua, request, options) {
+  const response = await cua.callTool("get_browser_state", JSON.stringify({ ...request, session }), options);
+  const data = responseData(response);
+  const bounded = boundResult(data);
+  if (response.isError) return { failure: cuaErrorResult("browser_wait_for", response, bounded) };
+  if (!data || typeof data !== "object" || (data.status !== undefined && data.status !== "ok")) {
+    const code = data?.refusal?.code;
+    return { failure: { error: cuaErrorMessage(bounded), code, source: "cua", operation: "browser_wait_for",
+      diagnostic: diagnosticForError(code, "browser_wait_for") } };
+  }
+  return { data };
 }
 
 function cuaSuccessResult(operation, args, response, bounded, image) {
@@ -311,7 +336,8 @@ function cuaSuccessResult(operation, args, response, bounded, image) {
 export const SCREEN_OPERATIONS = Object.freeze(new Set(["get_window_state", "get_desktop_state", "zoom", "verify_state",
   "find_window_control", "prepare_window_fill", "read_window_table", "click", "drag", "type_text", "set_value",
   "press_key", "hotkey", "scroll", "bring_to_front", "launch_app"]));
-const BROWSER_OPERATIONS = new Set(["browser_prepare", "get_browser_state", "browser_navigate", "browser_click", "browser_type"]);
+const BROWSER_OPERATIONS = new Set(["browser_prepare", "get_browser_state", "browser_navigate", "browser_click", "browser_type",
+  "browser_scroll", "browser_upload", "browser_wait_for"]);
 const LOCKED_IMAGE_NOTE = "The user's screen is locked: this screenshot may be blank or stale. Rely on the page refs and text.";
 let lockedRefusals = 0;
 
@@ -407,9 +433,13 @@ async function execute(operation, args, signal) {
       }
       return { source: "cua", operation, target: args.window, ...found };
     }
+    if (operation === "browser_wait_for") {
+      dispatched = true;
+      return await waitForBrowserCondition({ args, signal: actionSignal, sample: (request) => sampleBrowserState(cua, request, options) });
+    }
     const wireArgs = wireArguments(operation, args);
     dispatched = true;
-    const response = await cua.callTool(operation, wireArgs, options);
+    const response = await cua.callTool(driverToolName(operation), wireArgs, options);
     if (actionSignal.aborted && computerOperationEffect(operation) === "mutating") {
       quarantined = true;
       return { error: "Cua action was interrupted; its outcome is unknown. Restart EDITH before another computer action.", outcome_unknown: true };

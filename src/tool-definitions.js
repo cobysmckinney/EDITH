@@ -9,8 +9,7 @@ import { NOTIFY_TOOL_DEFINITION } from "./notify.js";
 import { WEB_TOOL_DEFINITIONS } from "./web.js";
 import { MEMORY_TOOL_DEFINITIONS } from "./memory.js";
 import { AGENT_TOOL_DEFINITIONS } from "./agent-tools.js";
-import { SCHEDULE_TOOL_DEFINITIONS } from "./schedule.js";
-import { FEATURE_TOOL_DEFINITIONS, FEATURE_READ_ONLY_TOOLS } from "./features/index.js";
+import { FEATURE_TOOL_DEFINITIONS, FEATURE_READ_ONLY_TOOLS, withFeatureParameters } from "./features/index.js";
 import { LOAD_TOOLS_DEFINITION, LOAD_TOOLS_NAME } from "./toolsets.js";
 
 // A tool batch only runs concurrently when every call is read-only. Anything
@@ -21,7 +20,6 @@ export const READ_ONLY_TOOLS = new Set([
   "read_file",
   "extract_document",
   "read_document_excerpt",
-  "batch_begin", "batch_interpret", "batch_report", "batch_read",
   "list_files",
   "search_files",
   "find_files",
@@ -31,9 +29,9 @@ export const READ_ONLY_TOOLS = new Set([
   "web_fetch",
   "memory_search",
   "update_plan",
+  "task_notes",
   "use_skill",
   "view_image",
-  "list_scheduled_tasks",
   LOAD_TOOLS_NAME,
   ...FEATURE_READ_ONLY_TOOLS,
 ]);
@@ -67,9 +65,7 @@ export const SHELL_TOOL_DEFINITION = {
   function: {
     name: SHELL_TOOL_NAME,
     description:
-      "Run a shell command directly on the user's computer through EDITH, the " +
-      "specialized local file/code execution environment attached to this conversation. This is " +
-      "the only way to execute programs, run builds and tests, inspect processes, query the " +
+      "Run a shell command directly on the user's computer. This is the only way to execute programs, run builds and tests, inspect processes, query the " +
       "system, or otherwise interact with the machine beyond reading and editing files. " +
       "Use it whenever the task requires running a command instead of guessing its output. " +
       `The command runs in ${SHELL_DESCRIPTION} with the ` +
@@ -126,32 +122,7 @@ export const SHELL_TOOL_DEFINITION = {
   },
 };
 
-const batchFields = {
-  path: { type: 'string', description: 'Exact local CSV source file; reread on every call.' },
-  id_column: { type: 'string', description: 'Unique CSV header containing stable row IDs.' },
-  method_version: { type: 'string', description: 'Stable bounded method identifier, e.g. classify-v1.' },
-  parameters: { type: 'string', description: 'JSON object of bounded string-valued method parameters (up to 20 keys); no secrets.' },
-};
-const batchRevision = { revision: { type: 'string', description: 'Host input revision returned by batch_begin.' } };
-export const TOOL_DEFINITIONS = [
-  ...[
-    { name: 'batch_begin', description: 'Start or revalidate one read-only CSV interpretation ledger for the active task; no external action.',
-      properties: batchFields, required: Object.keys(batchFields) },
-    { name: 'batch_report', description: 'Re-read the exact CSV and report host-derived counts and next IDs. Reject changed source/method/parameters.',
-      properties: { ...batchFields, ...batchRevision }, required: [...Object.keys(batchFields), 'revision'] },
-    { name: 'batch_read', description: 'Read up to 20 saved interpretation states from 1-based start after checking the exact source/revision/method/parameters. No external effects.',
-      properties: { ...batchFields, ...batchRevision, start: { type: 'integer', minimum: 1, maximum: 101 } },
-      required: [...Object.keys(batchFields), 'revision', 'start'] },
-    { name: 'batch_interpret', description: 'Interpret exactly the next max_items untouched CSV IDs; one defer or propose with a short label per ID. No application or verification is performed.',
-      properties: { ...batchFields, ...batchRevision,
-        max_items: { type: 'integer', minimum: 1, maximum: 20 },
-        results: { type: 'array', minItems: 1, maxItems: 20, items: { type: 'object', properties: {
-          id: { type: 'string' }, decision: { type: 'string', enum: ['defer', 'propose'] }, label: { type: 'string' },
-        }, required: ['id', 'decision'], additionalProperties: false } } },
-      required: [...Object.keys(batchFields), 'revision', 'max_items', 'results'] },
-  ].map(({ name, description, properties, required }) => ({ type: 'function', function: {
-    name, description, parameters: { type: 'object', properties, required, additionalProperties: false },
-  } })),
+export const TOOL_DEFINITIONS = withFeatureParameters([
   {
     type: "function",
     function: {
@@ -195,7 +166,7 @@ export const TOOL_DEFINITIONS = [
     type: "function",
     function: {
       name: "read_file",
-      description: "Read a text file (UTF-8, UTF-16 with BOM, or legacy ANSI, reported as encoding) with original line terminators, EOL style, and complete-file SHA-256 revision through EDITH, the specialized local file/code execution environment attached to this conversation. Use it whenever a local source file must be inspected instead of asking the user to paste the file. Long files are paged: continue with start_line from next_start_line.",
+      description: "Read a local text file (UTF-8, UTF-16 with BOM, or legacy ANSI, reported as encoding) with its original line endings and a SHA-256 revision of the complete file. Use it instead of asking the user to paste a file. Long files are paged: continue with start_line from next_start_line.",
       parameters: {
         type: "object",
         properties: {
@@ -231,7 +202,7 @@ export const TOOL_DEFINITIONS = [
     type: "function",
     function: {
       name: "list_files",
-      description: "List files and subdirectories through EDITH, the specialized local file/code execution environment attached to this conversation. Use it to discover workspace files before reading or editing them.",
+      description: "List the files and subdirectories of a local directory. Use it to find files before reading or editing them.",
       parameters: {
         type: "object",
         properties: {
@@ -249,12 +220,11 @@ export const TOOL_DEFINITIONS = [
     type: "function",
     function: {
       name: "edit_file",
-      description: "Modify a local UTF-8 file through EDITH, the specialized local file/code execution environment attached to this conversation. Use it for user-requested code/file changes. Replaces the first exact old_str match; empty old_str creates a new file only. Whole-file overwrite requires overwrite:true and the expected_revision from read_file. Pass expected_revision for stale-read protection on exact edits too; legacy exact edits without it only guard matching text. Reads return the revision of the complete file even when paged. Uniform LF/CRLF files preserve their line-ending style. Mixed-ending files require exact UTF-8 text and use new_str verbatim, including whole overwrite. Writes preserve mode, symlink targets, and UTF-8/UTF-16 encoding with any byte order mark, and refuse multiply hardlinked files and legacy ANSI files.",
+      description: "Change a local text file. old_str must match exactly once (include more surrounding text, or pass replace_all:true to change every match); empty old_str creates a new file only. Whole-file overwrite requires overwrite:true and the expected_revision from read_file. Pass expected_revision for stale-read protection on exact edits too; legacy exact edits without it only guard matching text. Reads return the revision of the complete file even when paged. Uniform LF/CRLF files preserve their line-ending style. Mixed-ending files require exact UTF-8 text and use new_str verbatim, including whole overwrite. Writes preserve mode, symlink targets, and UTF-8/UTF-16 encoding with any byte order mark, and refuse multiply hardlinked files and legacy ANSI files.",
       parameters: {
         type: "object",
         properties: {
           path: { type: "string", description: "Path of the file to modify." },
-          batch_link: { type: "string", description: "Optional JSON of batch_begin arguments plus revision and row_id; host revalidates the CSV output_path_column and exact destination before dispatch. Does not grant approval." },
           old_str: {
             type: "string",
             description: "Exact text to replace; empty creates only unless overwrite:true and expected_revision are supplied.",
@@ -435,13 +405,12 @@ export const TOOL_DEFINITIONS = [
   ...AGENT_TOOL_DEFINITIONS,
   // Adds on-demand tool groups (src/toolsets.js) to the conversation.
   LOAD_TOOLS_DEFINITION,
-  ...SCHEDULE_TOOL_DEFINITIONS,
   computerDefinition,
   ...CLIPBOARD_TOOL_DEFINITIONS,
   // Windows toast via powershell.exe, notify-send on Linux, osascript on macOS.
   NOTIFY_TOOL_DEFINITION,
   ...FEATURE_TOOL_DEFINITIONS,
-].map((definition) => ({
+]).map((definition) => ({
   ...definition,
   // delegate_task computes its effect from the chosen subagent's access.
   effect: typeof definition.effect === "function" ? definition.effect

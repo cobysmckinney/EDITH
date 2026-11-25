@@ -3,7 +3,8 @@
 // `npm start scheduler` daemon, whichever holds the lock. Each job runs in its
 // own child process (`node src/main.js run-job <id>`) in the job's workspace,
 // so a failing or hung job cannot take the app down with it.
-import { spawn, execFile } from "node:child_process";
+import { spawn } from "node:child_process";
+import { killProcessTree } from "./process-tree.js";
 import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync, unlinkSync, statSync } from "node:fs";
 import { join, dirname, basename } from "node:path";
 import { homedir } from "node:os";
@@ -154,16 +155,9 @@ export function installScheduledJobFence() {
   return () => process.removeListener('disconnect', onDisconnect);
 }
 
-// Kills a job process and everything it started. Windows has no process
-// groups, so taskkill walks the tree; elsewhere the child leads its own group.
-export function killProcessTree(pid) {
-  if (!Number.isSafeInteger(pid) || pid < 1) return Promise.resolve();
-  if (process.platform === "win32") {
-    return new Promise((resolve) => execFile("taskkill", ["/T", "/F", "/PID", String(pid)], { windowsHide: true }, () => resolve()));
-  }
-  try { process.kill(-pid, "SIGKILL"); } catch { try { process.kill(pid, "SIGKILL"); } catch {} }
-  return Promise.resolve();
-}
+// Kills a job process and everything it started (the child leads its own
+// group outside Windows).
+export { killProcessTree };
 
 function parseJobResult(stdout) {
   const line = stdout.split("\n").reverse().find((entry) => entry.startsWith(RESULT_MARKER));
@@ -221,20 +215,31 @@ function markStarted(job, now) {
   return claimed;
 }
 
-function markFinished(job, result) {
+// kept: bounded fields a direct job's kind keeps on the job (keptFields).
+function markFinished(job, result, kept = {}) {
   updateJobs((jobs) => jobs.map((entry) => entry.id === job.id
     ? { ...withoutChild(entry), last_status: result.outcome, runs: (entry.runs ?? 0) + 1, last_session: result.sessionId ?? null,
-      ...(entry.kind === "health" ? { last_health: healthSummary(result.health) } : {}) } : entry));
+      ...kept } : entry));
 }
 
-// The bounded, display-only part of a health job's result kept on the job.
-function healthSummary(health) {
-  if (!health || typeof health !== "object") return null;
-  const summary = {};
-  for (const status of ["ok", "warn", "fail", "error", "skipped"]) summary[status] = Number.isSafeInteger(health.summary?.[status]) ? health.summary[status] : 0;
-  return { at: typeof health.at === "string" ? health.at : null, summary, changes: Number.isSafeInteger(health.changes) ? health.changes : 0,
-    change_lines: Array.isArray(health.change_lines) ? health.change_lines.filter((line) => typeof line === "string").slice(0, 5).map((line) => line.slice(0, 200)) : [],
-    report_path: typeof health.report_path === "string" ? health.report_path : null };
+// Prompt jobs and bots run through an agent. Any other kind is a direct
+// job: a feature declares how it runs, with no agent or model (jobKinds in
+// src/features/index.js; the Windows admin pack's health checks are one).
+const AGENT_JOB_KINDS = new Set([undefined, "bot"]);
+export const isDirectJob = (job) => Boolean(job) && !AGENT_JOB_KINDS.has(job.kind);
+
+async function directJobKind(kind) {
+  const { featureJobKind } = await import("./features/index.js");
+  return featureJobKind(kind);
+}
+
+// The fields a direct job's kind keeps on the job entry from its result.
+async function keptFields(job, result) {
+  if (!isDirectJob(job)) return {};
+  try {
+    const kept = (await directJobKind(job.kind))?.keep?.(result);
+    return kept && typeof kept === "object" ? kept : {};
+  } catch { return {}; }
 }
 
 // Used when the scheduler itself failed around a job it had claimed.
@@ -256,16 +261,16 @@ export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob
   // left "running" forever by one transient write error.
   const unfinished = new Map();
 
-  function finishJob(job, result) {
-    try { markFinished(job, result); unfinished.delete(job.id); }
+  function finishJob(job, result, kept) {
+    try { markFinished(job, result, kept); unfinished.delete(job.id); }
     catch (error) {
-      unfinished.set(job.id, { job, result });
+      unfinished.set(job.id, { job, result, kept });
       recordDiagnostic("scheduled_job_finish_failed", { job: job.id, phase: "scheduler", error });
     }
   }
 
   function retryUnfinished() {
-    for (const { job, result } of [...unfinished.values()]) finishJob(job, result);
+    for (const { job, result, kept } of [...unfinished.values()]) finishJob(job, result, kept);
   }
 
   async function runDue(job) {
@@ -275,7 +280,7 @@ export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob
     let result;
     try { result = await runJob(job, { onSpawn: (pid) => recordChildProcess(job, pid) }); }
     catch (error) { result = { outcome: "Failed to start", error: error.message }; }
-    finishJob(job, result);
+    finishJob(job, result, await keptFields(job, result));
     recordDiagnostic("scheduled_job_finished", { job: job.id, outcome: String(result.outcome).replace(/\s+/g, "_").toLowerCase(), ok: ["Finished", "Verified"].includes(result.outcome) });
     if (!["Finished", "Verified", "Partial"].includes(result.outcome)) {
       reportIncident("scheduled_job_failed", { error: result.error || result.outcome, phase: "scheduler" });
@@ -393,39 +398,45 @@ async function saveRunSession(agent, job) {
   return saveSession({ ...agent.sessionSnapshot(), title }, { scheduledJob: job.id }).id;
 }
 
-// A health job runs its checks directly: no agent, no model request.
-export async function runHealthJobHere(job, { notify, runScheduledHealth } = {}) {
+// A direct job runs through its kind's feature: no agent, no model request.
+// A kind no loaded feature declares (a health job on a platform without the
+// Windows admin pack) fails with a clear error instead of reaching a model.
+export async function runDirectJobHere(job, { notify, kind } = {}) {
+  const definition = kind ?? await directJobKind(job.kind);
+  const label = typeof definition?.label === "string" ? definition.label : "Scheduled task";
   const started = new Date().toISOString();
   const errors = [];
   let outcome = "Failed";
   let reply = "";
-  let health = null;
+  let summary = null;
   let message = null;
+  let extra = {};
   try {
-    const run = runScheduledHealth ?? (await import("./health.js")).runScheduledHealth;
+    if (!definition) throw new Error(`tasks of kind ${job.kind} need a feature that is not available on this platform`);
     const { writeOutputFile } = await import("./output-files.js");
-    const result = await run(job, { writeOutput: writeOutputFile });
-    ({ outcome, health } = result);
-    reply = result.markdown;
-    message = result.notify;
+    const result = await definition.run(job, { writeOutput: writeOutputFile });
+    outcome = result.outcome;
+    reply = String(result.reply ?? "");
+    summary = typeof result.summary === "string" ? result.summary : null;
+    message = result.notify ?? null;
+    extra = result.result && typeof result.result === "object" ? result.result : {};
   } catch (error) {
     errors.push(error.message);
-    message = `Health check could not run: ${error.message}`.slice(0, 480);
+    message = `${label} could not run: ${error.message}`.slice(0, 480);
   }
   const runRecord = writeRunRecord(job, { started, finished: new Date().toISOString(), outcome, reply, errors, sessionId: null,
-    evidence: "health check job (no model; results from read-only checks)" });
-  recordDiagnostic("health_job_finished", { job: job.id, ok: outcome === "Finished", phase: "run-job" });
+    evidence: definition?.evidence ?? "direct job (no model)" });
+  recordDiagnostic(`${String(job.kind).replace(/[^a-z0-9]/gi, "_").slice(0, 24)}_job_finished`, { job: job.id, ok: outcome === "Finished", phase: "run-job" });
   if (notify && message) {
     try { await notify({ title: `EDITH · ${job.name}`.slice(0, 200), message }); } catch {}
   }
-  const counts = health ? Object.entries(health.summary).filter(([, count]) => count).map(([status, count]) => `${count} ${status}`).join(", ") : "";
-  return { outcome, sessionId: null, runRecord, reply: (health ? [counts, ...health.change_lines].join("\n") : reply).slice(0, 2_000), error: errors[0], health };
+  return { ...extra, outcome, sessionId: null, runRecord, reply: (summary ?? reply).slice(0, 2_000), error: errors[0] };
 }
 
 export async function runJobHere(jobId, { createAgent, notify } = {}) {
   const job = findJob(jobId);
   if (!job) return { outcome: "Missing", error: `No scheduled task with id ${jobId}.` };
-  if (job.kind === "health") return runHealthJobHere(job, { notify });
+  if (isDirectJob(job)) return runDirectJobHere(job, { notify });
   const { createHeadlessUI } = await import("./headless-ui.js");
   const started = new Date().toISOString();
   const ui = createHeadlessUI();
@@ -483,9 +494,9 @@ export async function runJobCli(jobId) {
   try {
     const { notifyExecute } = await import("./notify.js");
     const notify = (args) => notifyExecute(args);
-    // Health jobs never load the agent (and so never reach a model).
+    // Direct jobs (health checks) never load the agent (and so never reach a model).
     const job = findJob(jobId);
-    const result = job?.kind === "health" ? await runHealthJobHere(job, { notify })
+    const result = isDirectJob(job) ? await runDirectJobHere(job, { notify })
       : await runJobHere(jobId, { createAgent: (await import("./agent.js")).createAgent, notify });
     await new Promise((resolve) => process.stdout.write(`\n${RESULT_MARKER}${JSON.stringify(result)}\n`, () => resolve()));
     return result;

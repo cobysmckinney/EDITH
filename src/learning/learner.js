@@ -10,6 +10,7 @@ import { reflectionPrompt, parseReflection } from "./reflect.js";
 import { applyProposal } from "./apply.js";
 import { recordSkillUse } from "./skill-store.js";
 import { runCurator } from "./curator.js";
+import { listMemories } from "../memory.js";
 
 export const REFLECTION_MAX_TOKENS = 2_000;
 const WEEK_MS = 7 * 86_400_000;
@@ -44,6 +45,11 @@ function recordUsage(info) {
   }
 }
 
+function activeMemories() {
+  try { return listMemories().filter((memory) => memory.status === "active"); }
+  catch (error) { recordDiagnostic("learning_memories_failed", { error }); return []; }
+}
+
 function focusLines(info, reason) {
   const lines = [];
   if (reason === "explicit") lines.push("The user asked EDITH to remember how to do this: prefer create_skill or update_skill.");
@@ -65,14 +71,15 @@ export function createLearner({ readConfig = readLearningConfig } = {}) {
     const started = Date.now();
     try {
       const usedSkillContents = (event.skills ?? []).filter((skill) => info.usedSkills?.includes(skill.name));
-      const digest = buildDigest(info, { skills: event.skills ?? [], usedSkillContents });
+      const digest = buildDigest(info, { skills: event.skills ?? [], usedSkillContents, memories: activeMemories() });
       const reply = await event.callModel(reflectionPrompt(digest, { focus: focusLines(info, reason) }), controller.signal, { maxTokens: REFLECTION_MAX_TOKENS });
       controller.signal.throwIfAborted();
       const proposal = parseReflection(reply?.text);
       // Re-read the mode: the user may have switched learning off meanwhile.
       const mode = readConfig().mode;
       if (mode === "off") return { status: "skipped", reasons: ["off"] };
-      const result = applyProposal(proposal, { mode, sessionId: event.conversationId ?? "", skills: event.skills ?? [] });
+      const result = applyProposal(proposal, { mode, sessionId: event.conversationId ?? "", skills: event.skills ?? [],
+        seenSkills: usedSkillContents.map((skill) => skill.name) });
       recordDiagnostic("learning_reflection", { kind: reason, action: proposal.action, outcome: result.status, mode,
         tool_calls: workCalls(info.toolLog).length, duration_ms: Date.now() - started });
       if (result.status === "applied" || result.status === "queued") {
@@ -93,8 +100,10 @@ export function createLearner({ readConfig = readLearningConfig } = {}) {
 
   async function maybeCurate(event, config) {
     if (!config.curateWeekly || config.mode === "off" || Date.now() - lastCurated() < WEEK_MS) return null;
+    // The week counts as curated only once a slot is taken: over today's
+    // limit, the pass is retried on a later request instead of being lost.
+    if (!takeReflectionSlot(config.dailyLimit)) { recordDiagnostic("learning_skipped", { kind: "daily_limit" }); return null; }
     markCurated();
-    if (!takeReflectionSlot(config.dailyLimit)) return null;
     const controller = new AbortController();
     state.controller = controller;
     try {
@@ -151,11 +160,16 @@ export function createLearner({ readConfig = readLearningConfig } = {}) {
   async function curateNow(event) {
     const config = readConfig();
     if (state.running) throw new Error("A learning review is still running in this chat. Try again in a moment.");
+    if (!takeReflectionSlot(config.dailyLimit)) {
+      throw new Error(`Today's learning limit (${config.dailyLimit} reviews, LEARNING_DAILY_LIMIT) is reached. Try again tomorrow.`);
+    }
     const controller = new AbortController();
     state.controller = controller;
+    // Either the request's own stop or cancel() (the chat quitting) ends it.
+    const signal = event.signal ? AbortSignal.any([event.signal, controller.signal]) : controller.signal;
     const run = (async () => {
       try {
-        const result = await runCurator({ skills: event.skills ?? [], mode: config.mode, signal: event.signal ?? controller.signal,
+        const result = await runCurator({ skills: event.skills ?? [], mode: config.mode, signal,
           callModel: (prompt, signal) => event.callModel(prompt, signal, { maxTokens: REFLECTION_MAX_TOKENS * 2 }) });
         markCurated();
         recordDiagnostic("learning_curator", { mode: config.mode, count: result.merged.length, items: result.archived.length });

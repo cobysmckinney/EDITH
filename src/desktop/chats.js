@@ -7,6 +7,7 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync, unlinkSync } from "node:fs";
 import { dirname } from "node:path";
 import { createDesktopUI } from "./ui.js";
+import { appendTail } from "./step-progress.js";
 import { loadSession, sessionTitle } from "../sessions.js";
 import { sameFile } from "../paths.js";
 import { recordDiagnostic } from "../diagnostics.js";
@@ -59,18 +60,29 @@ function eventSize(event) {
   return 128;
 }
 
-function createReplayBuffer(limits) {
+// A running step's live output is kept apart from the event list, as one
+// bounded tail per step, so a chatty command cannot push the conversation
+// out of the replay budget. It is dropped when the step finishes.
+export function createReplayBuffer(limits = REPLAY_LIMITS) {
   let events = [], chars = 0, truncated = false;
+  const live = new Map();
   const dropOldest = () => { chars -= eventSize(events.shift()); truncated = true; };
   return {
     push(event) {
       if (TRANSIENT_EVENTS.has(event.type)) return;
+      if (event.type === "step-progress") {
+        live.set(event.id, { ...event, text: appendTail(live.get(event.id)?.text ?? "", event.text) });
+        return;
+      }
+      if (event.type === "step-finish") live.delete(event.id);
+      if (event.type === "finished") live.clear();
       if (event.type === "reset") {
         // The command list is sent once, when the chat starts. A /resume
         // right after must not lose it for a view that hydrates later.
         events = events.filter((earlier) => earlier.type === "initialize").slice(-1);
         chars = events.reduce((sum, earlier) => sum + eventSize(earlier), 0);
         truncated = false;
+        live.clear();
       }
       const last = events.at(-1);
       // Consecutive streamed text for one entry is stored as one event.
@@ -80,7 +92,7 @@ function createReplayBuffer(limits) {
       chars += eventSize(event);
       while (events.length > 1 && (events.length > limits.events || chars > limits.chars)) dropOldest();
     },
-    view: () => ({ events: events.slice(), truncated }),
+    view: () => ({ events: [...events, ...live.values()], truncated }),
   };
 }
 

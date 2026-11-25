@@ -4,23 +4,14 @@
 // then the request carries one catalog line per group instead of the tools'
 // full JSON schemas.
 //
-// Feature modules declare their group (src/features/index.js); the batch
-// ledger is the one built-in group. Must not import tool-definitions.js,
-// which imports LOAD_TOOLS_DEFINITION from here.
+// Feature modules declare the groups (src/features/index.js), the batch
+// ledger's included. Must not import tool-definitions.js, which imports
+// LOAD_TOOLS_DEFINITION from here.
 import { FEATURE_TOOL_GROUPS, FEATURE_CORE_GUIDANCE } from "./features/index.js";
 
 export const LOAD_TOOLS_NAME = "load_tools";
 
-const BUILT_IN_GROUPS = [{
-  id: "batch",
-  title: "CSV batch ledger",
-  summary: "Load to work through the rows of a CSV file one by one with an auditable interpretation ledger " +
-    "(at most 100 rows; edit_file batch_link applies results to files).",
-  tools: ["batch_begin", "batch_interpret", "batch_read", "batch_report"],
-  guidance: [],
-}];
-
-export const TOOL_GROUPS = Object.freeze([...BUILT_IN_GROUPS, ...FEATURE_TOOL_GROUPS]);
+export const TOOL_GROUPS = Object.freeze([...FEATURE_TOOL_GROUPS]);
 
 const GROUP_BY_ID = new Map(TOOL_GROUPS.map((group) => [group.id, group]));
 const GROUP_BY_TOOL = new Map(TOOL_GROUPS.flatMap((group) => group.tools.map((tool) => [tool, group.id])));

@@ -1,4 +1,5 @@
-// Feature module: Windows event log triage (core in ../windows-events.js).
+// Feature module: Windows event log triage (core in ../windows-events.js;
+// EDITH's own event log is the unrelated ../event-log.js).
 import { queryEventLog, listEventLogs, DEFAULT_MAX_EVENTS, MAX_EVENTS_CAP } from "../windows-events.js";
 import { writeOutputFile } from "../output-files.js";
 import { remoteTargets, mapLimit } from "../remote.js";
@@ -61,7 +62,8 @@ async function eventLogQuery(args = {}, { signal } = {}) {
 }
 
 export default {
-  name: "event-log",
+  name: "windows-events",
+  platforms: ["win32"],
   definitions,
   readOnly: ["event_log_query", "event_log_list"],
   group: {

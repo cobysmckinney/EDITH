@@ -57,28 +57,6 @@ function scripted(...replies) {
 }
 const toolResults = (agent) => agent.conversation.filter((message) => message.role === "tool").map((message) => JSON.parse(message.content));
 
-for (const mode of ['native', 'bridge']) test(`${mode} save-workflow previews only host-verified task evidence without installing a skill`, async () => {
-  process.env.TOOL_MODE = mode;
-  config(`TOOL_MODE=${mode}\n`);
-  const path = join(workspace, `candidate-source-${mode}.txt`);
-  writeFileSync(path, 'before');
-  const call = (name, args) => mode === 'native' ? callsWith([name, args])
-    : final(`edith: ${name}(${JSON.stringify(args)})`);
-  const { api } = scripted(call('edit_file', { path, old_str: 'before', new_str: 'after' }),
-    call('read_file', { filename: path }), final());
-  const { agent, ui } = await agentWith(api);
-  await agent.submit('Update this private file');
-  const earlier = ui.events.length;
-  await agent.submit('/save-workflow');
-  const shown = ui.events.slice(earlier).filter(event => event[0] === 'notice' || event[0] === 'message').map(event => JSON.stringify(event)).join('\n');
-  assert.match(shown, /review_required|Review required/);
-  assert.match(shown, /fixture-tested/);
-  assert.doesNotMatch(shown, /\\"level\\": \\"field-verified/);
-  assert.doesNotMatch(shown, /candidate-source|"before"|"after"|\/home\//);
-  assert.equal(readFileSync(path, 'utf8'), 'after');
-  agent.quit();
-});
-
 test("approval rules: deny wins, allow/ask refine CONFIRM_TOOLS, and internal tools skip approval", () => {
   const { rules, warnings } = parseRules({ rules: [
     { tool: "run_shell", command: "^git status$", decision: "allow" },
@@ -314,6 +292,15 @@ test("model compaction summarizes dropped turns, keeps the factual record, and f
   const fallback = await compactHistory(history, build, null, budget, 1, async () => { throw new Error("provider down"); });
   assert.equal(fallback.mode, "deterministic");
   assert.equal(fallback.summaryError.message, "provider down");
+});
+
+test("the summary prompt is sized to the request budget and keeps its instructions", async () => {
+  const { summaryPrompt, SUMMARY_INSTRUCTIONS } = await import("../src/context.js");
+  const dropped = Array.from({ length: 40 }, (_, index) => ({ role: "user", content: `request ${index} `.repeat(500) }));
+  const prompt = summaryPrompt(dropped, 32_000);
+  assert.ok(prompt.startsWith(SUMMARY_INSTRUCTIONS));
+  assert.ok(prompt.length <= 32_000 - 8_000, `prompt is ${prompt.length} characters`);
+  assert.ok(summaryPrompt(dropped, 1_000).length < 6_000, "a tiny budget still sends a small bounded transcript");
 });
 
 test("the agent asks the model for a summary when the request budget is exceeded", async () => {
@@ -661,4 +648,45 @@ test("the usage report covers a rolling 24 hours and 7, 30 and 90 days with per-
     assert.deepEqual(quarter.models.map((entry) => entry.model), ["c", "a", "b"]);
     assert.throws(() => usageReport("1y", { path, now }), /Choose/);
   } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test("the last allowed round asks for a wrap-up without tools instead of discarding the work", async () => {
+  config("MAX_TOOL_ROUNDS=2\n");
+  const sent = [];
+  const { agent, ui } = await agentWith(async (messages, _onText, _signal, options) => {
+    sent.push({ messages, options });
+    const lastRound = messages.some((message) => String(message.content ?? "").includes("last reply allowed"));
+    return lastRound ? final("Read two files; the third is still to do.") : callsWith(["probe"]);
+  }, [custom("probe", () => ({ ok: true }), "read-only")]);
+  await agent.submit("Read the three files");
+  assert.equal(sent.length, 3);
+  assert.equal(sent[2].options.toolChoice, "none");
+  assert.equal(sent[1].options.toolChoice, undefined);
+  assert.match(agent.conversation.at(-1).content, /third is still to do/);
+  assert.ok(!ui.events.some((event) => event[1] === "ERROR"));
+  agent.quit();
+});
+
+test("task_notes are repeated in the turn context, survive later turns, save with the session and clear on /new", async () => {
+  const { serializeSession } = await import("../src/sessions.js");
+  const sent = [];
+  let step = 0;
+  const { agent } = await agentWith(async (messages) => {
+    sent.push(messages.map((message) => typeof message.content === "string" ? message.content : JSON.stringify(message.content)).join("\n"));
+    step++;
+    if (step === 1) return callsWith(["task_notes", { action: "add", text: "Fare is $212 on Oct 3", source: "https://example.test/fares" }]);
+    if (step === 2) return callsWith(["task_notes", { action: "add", text: "  " }]);
+    return final("ok");
+  });
+  await agent.submit("Find fares");
+  await agent.submit("And now?");
+  assert.ok(sent[1].includes("NOTES (kept with task_notes; they survive compaction)\n1. Fare is $212 on Oct 3 (source: https://example.test/fares)"));
+  assert.match(sent.at(-1), /1\. Fare is \$212 on Oct 3/, "notes carry over to the next task in the chat");
+  assert.match(sent[2], /add needs text/);
+  const saved = serializeSession({ messages: agent.conversation, taskNotes: [{ text: "kept", source: "a" }, { text: "" }] });
+  assert.deepEqual(saved.taskNotes, [{ text: "kept", source: "a" }]);
+  await agent.submit("/new");
+  await agent.submit("Fresh");
+  assert.doesNotMatch(sent.at(-1), /Fare is \$212/);
+  agent.quit();
 });

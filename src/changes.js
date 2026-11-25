@@ -33,6 +33,7 @@ import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, 
 import { join, win32 } from "node:path";
 import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
+import { stopChildTree } from "./process-tree.js";
 import { randomUUID } from "node:crypto";
 import { CONFIG_DIR, MAX_SHELL_TIMEOUT_MS } from "./constants.js";
 import { runPowerShellScript } from "./powershell-run.js";
@@ -261,11 +262,6 @@ export function decodeCliXml(textValue) {
   return lines.join("");
 }
 
-function killTree(child) {
-  try { spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" }).on("error", () => {}); } catch {}
-  try { child.kill(); } catch {}
-}
-
 // Runs a change script in its own powershell.exe, streaming all output to
 // logPath. Resolves { exit_code, output_head, output_tail, bytes } or an
 // error with timed_out / cancelled / not_executed.
@@ -310,7 +306,7 @@ export function runScriptProcess({ script, scriptPath, logPath, timeoutMs = DEFA
       if (stderrBytes < 8 * 1024 * 1024) stderrChunks.push(chunk);
       stderrBytes += chunk.length;
     });
-    const stop = (reason) => { stopped = reason; killTree(child); };
+    const stop = (reason) => { stopped = reason; stopChildTree(child); };
     timer = setTimeout(() => stop("timed_out"), timeoutMs);
     onAbort = () => stop("cancelled");
     signal?.addEventListener("abort", onAbort, { once: true });

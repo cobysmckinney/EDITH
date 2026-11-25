@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { Markdown } from './Markdown.jsx';
 import { PageHeader, Field, Toggle, Empty, ConfirmButton, useLoader, whenLabel } from './ui.jsx';
@@ -93,10 +93,13 @@ function RunItem({ run, onOpenSession }) {
   </li>;
 }
 
-function BotRow({ bot, limits, onAction, onNotebookAction, onEdit, onTeach, onOpenSession }) {
+function BotRow({ bot, limits, focused, onAction, onNotebookAction, onEdit, onTeach, onOpenSession }) {
   const [open, setOpen] = useState(false);
+  const row = useRef(null);
+  // Opened from the sidebar: expand this bot and bring it into view.
+  useEffect(() => { if (focused) { setOpen(true); row.current?.scrollIntoView?.({ block: 'nearest' }); } }, [focused]);
   const status = botStatus(bot);
-  return <div className="row">
+  return <div className="row" ref={row} data-bot-id={bot.id}>
     <button type="button" className="row-head" aria-expanded={open} onClick={() => setOpen(value => !value)}>
       <div className="row-main">
         <div className="row-title"><span>{bot.name}</span>{status && <span className={status.className}>{status.label}</span>}
@@ -133,14 +136,16 @@ function BotRow({ bot, limits, onAction, onNotebookAction, onEdit, onTeach, onOp
   </div>;
 }
 
-export function BotsPage({ refresh, onError, onCompose, onOpenSession }) {
+export function BotsPage({ refresh, focus, onChanged, onError, onCompose, onOpenSession }) {
   const { data, error, setData } = useLoader(api.bots.view, refresh);
   const [editing, setEditing] = useState(null); // null | 'new' | bot
+  // "New bot" in the sidebar opens the editor.
+  useEffect(() => { if (focus?.target === 'new') setEditing('new'); }, [focus?.nonce]);
   const loadError = scheduleLoadError(data);
   const bots = Array.isArray(data?.bots) ? data.bots : [];
   const save = fields => (editing === 'new' ? api.bots.create(fields) : api.bots.action(editing.id, 'edit', fields))
-    .then(next => { setData(next); setEditing(null); });
-  const act = (id, action, payload) => api.bots.action(id, action, payload).then(setData, problem => { onError(problem); throw problem; });
+    .then(next => { setData(next); setEditing(null); onChanged?.(); });
+  const act = (id, action, payload) => api.bots.action(id, action, payload).then(next => { setData(next); onChanged?.(); }, problem => { onError(problem); throw problem; });
   const quietAct = (id, action, payload) => act(id, action, payload).catch(() => {});
   const notice = data ? schedulerNotice(data.scheduler) : null;
   return <main className="page" aria-label="Bots">
@@ -152,7 +157,7 @@ export function BotsPage({ refresh, onError, onCompose, onOpenSession }) {
     {loadError && <p className="load-error" role="alert">{loadError}</p>}
     {data && (bots.length
       ? <div className="rows">{bots.map(bot => <BotRow key={bot.id} bot={bot} limits={data.limits} onAction={quietAct} onNotebookAction={act}
-          onEdit={setEditing} onTeach={target => onCompose(target.teachPrompt)} onOpenSession={onOpenSession} />)}</div>
+          focused={focus?.target === bot.id ? focus.nonce : 0} onEdit={setEditing} onTeach={target => onCompose(target.teachPrompt)} onOpenSession={onOpenSession} />)}</div>
       : !loadError && <Empty title="No bots yet">Create one here, or ask in a chat: "make a bot that checks my inbox every weekday at 8 and tells me what needs a reply."</Empty>)}
     {notice && <p className={notice.tone === 'warning' ? 'page-warning' : 'page-note'} role={notice.tone === 'warning' ? 'status' : undefined}>
       {notice.text.replace(/Scheduled tasks/g, 'Bots and scheduled tasks')}</p>}
