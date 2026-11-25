@@ -73,7 +73,10 @@ existing profile and cannot launch a new browser. Then get_browser_state gives
 target and tab IDs and page refs. Use browser_navigate, browser_click and
 browser_type with those exact IDs and refs. Refresh refs after navigation or
 any new snapshot. browser_type with replace:true replaces a field, and
-text:"" with replace:true clears it. Use window operations for browser chrome,
+text:"" with replace:true clears it. browser_scroll scrolls at a ref (or at
+viewport x and y) by delta_y/delta_x CSS pixels (positive is down/right); its
+effect is usually unverifiable, so take a new snapshot to see what came into
+view. Use window operations for browser chrome,
 permission prompts, native dialogs and file pickers.
 
 ## Reading results

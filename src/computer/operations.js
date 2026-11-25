@@ -44,6 +44,8 @@ const CATALOG = {
   browser_click: operation({ target_id: "string", tab_id: "string", ref: "string" }, ["target_id", "tab_id", "ref"]),
   browser_type: operation({ target_id: "string", tab_id: "string", ref: "string", text: "string", replace: "boolean" },
     ["target_id", "tab_id", "ref", "text"]),
+  browser_scroll: operation({ target_id: "string", tab_id: "string", ref: "string", x: "number", y: "number",
+    delta_x: "number", delta_y: "number" }, ["target_id", "tab_id"]),
 };
 
 const isRecord = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -115,6 +117,20 @@ export function validateComputerExpectation(operation, args, expect) {
   validateComputerOperation('verify_state', { window: args.window, expect });
 }
 
+// Cua's browser_pointer scrolls at an exact page ref or viewport point; it
+// refuses a scroll with neither, so EDITH rejects that before dispatch.
+const MAX_SCROLL_DELTA = 20_000;
+function checkBrowserScroll(args) {
+  const hasPoint = args.x !== undefined || args.y !== undefined;
+  if (args.ref !== undefined ? hasPoint || !args.ref : args.x === undefined || args.y === undefined) {
+    throw new Error("browser_scroll needs either a ref or both x and y, not both.");
+  }
+  const deltas = [args.delta_x ?? 0, args.delta_y ?? 0];
+  if (deltas.every((delta) => delta === 0) || deltas.some((delta) => Math.abs(delta) > MAX_SCROLL_DELTA)) {
+    throw new Error("browser_scroll needs a nonzero delta_x or delta_y of at most 20000 CSS pixels.");
+  }
+}
+
 // Constraints that span several fields or bound a value's range.
 function checkOperationRules(operation, args) {
   if (operation === "read_window_table" && ((args.page_size !== undefined && (args.page_size < 1 || args.page_size > 20))
@@ -149,6 +165,7 @@ function checkOperationRules(operation, args) {
   if (operation === "browser_navigate" && !/^(https?:\/\/|about:)/i.test(args.url)) {
     throw new Error("browser_navigate needs an http, https, or about URL.");
   }
+  if (operation === "browser_scroll") checkBrowserScroll(args);
   if (operation === "get_browser_state" && !args.window && !args.target_id) {
     throw new Error("get_browser_state needs a window handle or target_id.");
   }
