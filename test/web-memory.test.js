@@ -10,7 +10,7 @@ import { join } from "node:path";
 const home = mkdtempSync(join(tmpdir(), "edith-web-memory-"));
 process.env.HOME = home; process.env.USERPROFILE = home;
 const { htmlToText, parseDuckDuckGoResults, webFetchTool, webSearchTool } = await import("../src/web.js");
-const { memorySaveTool, memorySearchTool, memoryDeleteTool, memoryIndexText, listMemories } = await import("../src/memory.js");
+const { memorySaveTool, memorySearchTool, memoryDeleteTool, memoryIndexText, listMemories, memorySnapshot } = await import("../src/memory.js");
 test.after(() => rmSync(home, { recursive: true, force: true }));
 
 function withFetch(handler, run) {
@@ -106,6 +106,23 @@ test("scoped memory persists provenance, replacement and selective discovery", (
   assert.equal(memorySaveTool({ ...data, name: "new-selector", content: "Use selector #updated", provenance: "user-explicit" }).action, "memory_updated");
   assert.equal(memorySearchTool({ name: "new-selector" }).memories[0].content, "Use selector #updated");
   assert.equal(memoryDeleteTool({ name: "project-selector" }).action, "memory_deleted");
+});
+
+test("scoped memories are counted in the index and found by an unscoped query", () => {
+  for (const name of ["outlook-signature", "outlook-folders"]) memorySaveTool({ name, description: `Outlook ${name}`, type: "fact", content: "Mailbox detail for outlook.", application: "outlook" });
+  memorySaveTool({ name: "general-tea", description: "Likes tea", type: "preference", content: "Green tea." });
+  const index = memoryIndexText();
+  assert.match(index, /- general-tea \(preference\): Likes tea/);
+  assert.match(index, /- 2 memories for application=outlook; search with memory_search application=outlook/);
+  assert.doesNotMatch(index, /outlook-signature/);
+  const found = memorySearchTool({ query: "mailbox" });
+  assert.deepEqual(found.memories.map((m) => m.name).sort(), ["outlook-folders", "outlook-signature"]);
+  assert.equal(found.memories[0].scope, "application=outlook");
+  // A given scope still restricts the search; a scope-less listing stays unscoped.
+  assert.equal(memorySearchTool({ query: "mailbox", application: "teams" }).count, 0);
+  assert.deepEqual(memorySearchTool({}).memories.map((m) => m.name).filter((name) => name.startsWith("outlook")), []);
+  assert.match(memorySnapshot().text, /2 memories for application=outlook/);
+  for (const name of ["outlook-signature", "outlook-folders", "general-tea"]) memoryDeleteTool({ name });
 });
 
 test("legacy Markdown remains visible and private or unverified metadata is refused", () => {
