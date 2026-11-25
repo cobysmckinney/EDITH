@@ -26,43 +26,74 @@ main() {
   local bin_dir=${EDITH_BIN_DIR:-$HOME/.local/bin}
   local os directory node installer code
 
-  say() { printf '\033[1;36m==>\033[0m %s\n' "$*"; }
-  fail() { printf '\033[1;31mEDITH install:\033[0m %s\n' "$*" >&2; exit 1; }
+  # What the installer prints: a heading, one line per finished step, closing
+  # lines; install.mjs prints its steps in the same shape. Colours only on a
+  # terminal (and not with NO_COLOR), symbols only where the locale is UTF-8.
+  local ok='+' bad='x' rule='---------' green='' red='' dim='' bold='' reset=''
+  if [[ -t 1 ]]; then
+    if [[ -z ${NO_COLOR:-} ]]; then green=$'\033[92m' red=$'\033[91m' dim=$'\033[90m' bold=$'\033[1m' reset=$'\033[0m'; fi
+    case ${LC_ALL:-${LC_CTYPE:-${LANG:-}}} in
+      *[Uu][Tt][Ff]-8*|*[Uu][Tt][Ff]8*)
+        # Octal UTF-8 for a check mark, a ballot x and a line: macOS ships a
+        # bash too old for \u escapes.
+        ok=$'\342\234\223' bad=$'\342\234\227' rule=$(printf '\342\224\200%.0s' 1 2 3 4 5 6 7 8 9) ;;
+    esac
+  fi
+
+  heading() { printf '\n  %sE D I T H%s\n  %s%s%s\n  %s\n  %s%s%s\n\n' "$bold" "$reset" "$dim" "$rule" "$reset" "$1" "$dim" "$2" "$reset"; }
+  step() { printf '  %s%s%s %s%s\n' "$green" "$ok" "$reset" "$1" "${2:+  $dim$2$reset}"; }
+  closing() {
+    printf '\n  %s%s%s\n' "$1" "$2" "$reset"
+    shift 2
+    local line
+    for line in "$@"; do printf '  %s\n' "$line"; done
+    printf '\n'
+  }
+  # Says why (with any further lines under it) and that nothing was installed.
+  fail() {
+    printf '  %s%s%s %s\n' "$red" "$bad" "$reset" "$1" >&2
+    shift
+    local line
+    for line in "$@"; do printf '    %s\n' "$line" >&2; done
+    closing "$red" 'Nothing was installed.' >&2
+    exit 1
+  }
 
   case $channel in stable|beta) ;; *) fail "EDITH_CHANNEL must be stable or beta, not '$channel'." ;; esac
   case $(uname -s) in
     Darwin) os=macos; directory=${EDITH_INSTALL_DIR:-$HOME/Library/Application Support/EDITH} ;;
     Linux) os=linux; directory=${EDITH_INSTALL_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/edith} ;;
-    MINGW*|MSYS*|CYGWIN*) fail 'On Windows, run this in PowerShell instead: irm https://agent.ascii.computer/install.ps1 | iex' ;;
+    MINGW*|MSYS*|CYGWIN*) fail 'On Windows, run this in PowerShell instead:' 'irm https://agent.ascii.computer/install.ps1 | iex' ;;
     *) fail "$(uname -s) is not supported. EDITH runs on Windows, macOS and Linux." ;;
   esac
+  heading "Installing the $channel release" "$directory"
 
-  say 'Looking for Node.js 22.13 or newer'
   node=$(command -v node || true)
   local version='' major=0 minor=0
   if [[ -n $node ]]; then
     version=$("$node" -p 'process.versions.node' 2>/dev/null || true)
     IFS=. read -r major minor _ <<< "${version:-0.0.0}"
   fi
+  # Node.js is never installed for you: install it yourself, then run this again.
   if [[ -z $node ]] || (( major < 22 || (major == 22 && minor < 13) )); then
-    local hint='install the LTS release from https://nodejs.org'
-    [[ $os == macos ]] && command -v brew >/dev/null 2>&1 && hint='brew install node'
-    fail "Node.js 22.13 or newer is needed${version:+ (found $version)}: $hint, then run this again."
+    local hint='Install the LTS release from https://nodejs.org'
+    [[ $os == macos ]] && command -v brew >/dev/null 2>&1 && hint='Run: brew install node'
+    fail "Node.js 22.13 or newer is needed${version:+ (found $version)}." "$hint, then run this again."
   fi
-  printf '    Node.js %s at %s\n' "$version" "$node"
+  step "Node.js $version" "$node"
   command -v curl >/dev/null 2>&1 || fail 'curl is needed.'
 
-  say "Installing EDITH ($channel) into $directory"
-  local work
-  work=$(mktemp -d "${TMPDIR:-/tmp}/edith-install.XXXXXX")
-  trap 'rm -rf "$work"' EXIT
-  installer="$work/install.mjs"
-  curl -fsSL --proto '=https' --tlsv1.2 "$site/install.mjs" -o "$installer"
+  # Not local: the trap runs when the script exits, after main has returned.
+  edith_install_work=$(mktemp -d "${TMPDIR:-/tmp}/edith-install.XXXXXX")
+  trap 'rm -rf "$edith_install_work"' EXIT
+  installer="$edith_install_work/install.mjs"
+  # curl says what went wrong (-S) above the line that names the download.
+  curl -fsSL --proto '=https' --tlsv1.2 "$site/install.mjs" -o "$installer" || fail "Could not download $site/install.mjs"
   code=0
   "$node" "$installer" --dir "$directory" --channel "$channel" || code=$?
-  [[ $code == 0 || $code == 3 ]] || fail 'the download or its verification failed (see above). Nothing was installed.'
+  # The download or its verification failed, and install.mjs has said why.
+  if [[ $code != 0 && $code != 3 ]]; then closing "$red" 'Nothing was installed.' >&2; exit 1; fi
 
-  say "Adding the edith command to $bin_dir"
   mkdir -p "$bin_dir"
   local launcher="$bin_dir/edith"
   {
@@ -72,15 +103,21 @@ main() {
   } > "$launcher.tmp"
   chmod 755 "$launcher.tmp"
   mv -f "$launcher.tmp" "$launcher"
+  step 'The edith command' "$launcher"
 
   if [[ $os == linux && -n ${EDITH_ELECTRON_PATH:-} ]]; then
-    say 'Adding EDITH to the applications menu'
-    EDITH_NODE=$node bash "$directory/scripts/install-edith.sh" --no-deps || printf 'The menu entry could not be created; `edith desktop` still works.\n'
+    # The installed copy's setup prints its own step (EDITH_SETUP_NESTED: no heading).
+    EDITH_SETUP_NESTED=1 EDITH_NODE=$node bash "$directory/scripts/install-edith.sh" --no-deps ||
+      printf '    The applications-menu entry could not be created; `edith desktop` still works.\n'
   fi
 
-  printf '\n\033[1;32mEDITH is installed.\033[0m Start it with: edith\n'
-  case ":$PATH:" in *":$bin_dir:"*) ;; *) printf 'Add %s to your PATH first, for example:\n  echo '\''export PATH="%s:$PATH"'\'' >> ~/.profile\n' "$bin_dir" "$bin_dir" ;; esac
-  printf 'The desktop app needs an Electron you provide on %s: set EDITH_ELECTRON_PATH, then run: edith desktop\n' "$os"
+  local next=('Start it with: edith')
+  case ":$PATH:" in
+    *":$bin_dir:"*) ;;
+    *) next+=("Add $bin_dir to your PATH first, for example:" "  echo 'export PATH=\"$bin_dir:\$PATH\"' >> ~/.profile") ;;
+  esac
+  next+=("The desktop app needs an Electron you provide on $os: set EDITH_ELECTRON_PATH, then run: edith desktop")
+  closing "$green" 'EDITH is installed.' "${next[@]}"
 }
 
 main "$@"

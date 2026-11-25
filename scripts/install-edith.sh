@@ -10,8 +10,56 @@
 # Linux:              an applications-menu entry (~/.local/share/applications).
 set -euo pipefail
 
-fail() { printf 'EDITH shortcut: %s\n' "$*" >&2; exit 1; }
-say() { printf '%s\n' "$*"; }
+# What this prints: a heading, one line per finished step, closing lines (the
+# shape scripts/install-edith.ps1 and the website's installers use). Colours
+# and a redrawn line only on a terminal, symbols only where the locale is UTF-8.
+ok='+' bad='x' rule='---------' frames=('|' '/' '-' '\')
+green='' red='' cyan='' dim='' bold='' reset='' live=0
+if [[ -t 1 && ${TERM:-} != dumb ]]; then
+  live=1
+  if [[ -z ${NO_COLOR:-} ]]; then green=$'\033[92m' red=$'\033[91m' cyan=$'\033[96m' dim=$'\033[90m' bold=$'\033[1m' reset=$'\033[0m'; fi
+  case ${LC_ALL:-${LC_CTYPE:-${LANG:-}}} in
+    *[Uu][Tt][Ff]-8*|*[Uu][Tt][Ff]8*)
+      # Octal UTF-8 (a check mark, a ballot x, a line, braille spinner frames):
+      # older bash has no \u escapes.
+      ok=$'\342\234\223' bad=$'\342\234\227' rule=$(printf '\342\224\200%.0s' 1 2 3 4 5 6 7 8 9)
+      frames=($'\342\240\213' $'\342\240\231' $'\342\240\271' $'\342\240\270' $'\342\240\274' $'\342\240\264' $'\342\240\246' $'\342\240\247' $'\342\240\207' $'\342\240\217') ;;
+  esac
+fi
+# install.sh sets this: it prints the heading and the closing lines itself.
+nested=${EDITH_SETUP_NESTED:-}
+
+heading() { printf '\n  %sE D I T H%s\n  %s%s%s\n  %s\n  %s%s%s\n\n' "$bold" "$reset" "$dim" "$rule" "$reset" "$1" "$dim" "$2" "$reset"; }
+step() { printf '  %s%s%s %s%s\n' "$green" "$ok" "$reset" "$1" "${2:+  $dim$2$reset}"; }
+# The reason, then any further lines under it (a failed command's own words).
+fail() {
+  printf '  %s%s%s %s\n' "$red" "$bad" "$reset" "$1" >&2
+  if [[ -n ${2:-} ]]; then printf '%s\n' "$2" | sed 's/^/    /' >&2; fi
+  exit 1
+}
+
+# Runs a command with its output captured, redrawing one line while it works
+# (on a terminal). A failure leaves the end of that output in $step_output.
+step_output=''
+run_step() {
+  local label=$1 detail=$2 log pid frame=0 started=$SECONDS status=0
+  shift 2
+  log=$(mktemp "${TMPDIR:-/tmp}/edith-setup.XXXXXX")
+  "$@" > "$log" 2>&1 &
+  pid=$!
+  if (( live )); then
+    while kill -0 "$pid" 2>/dev/null; do
+      printf '\r\033[2K  %s%s%s %s  %s%s  %ss%s' "$cyan" "${frames[frame % ${#frames[@]}]}" "$reset" "$label" "$dim" "$detail" "$((SECONDS - started))" "$reset"
+      frame=$((frame + 1))
+      sleep 0.1
+    done
+    printf '\r\033[2K'
+  fi
+  wait "$pid" || status=$?
+  step_output=$(tail -n 12 "$log")
+  rm -f -- "$log"
+  return "$status"
+}
 
 usage() {
   cat <<'EOF'
@@ -70,10 +118,12 @@ if [[ $platform == windows ]]; then
 fi
 
 if (( remove )); then
+  removed=0
   for dir in "${shortcut_dirs[@]}"; do
     target=$dir/$(shortcut_name)
-    if [[ -f $target ]]; then rm -f -- "$target"; say "Removed $target"; fi
+    if [[ -f $target ]]; then rm -f -- "$target"; step 'Removed' "$target"; removed=1; fi
   done
+  (( removed )) || printf '  %sNo EDITH shortcuts were found.%s\n' "$dim" "$reset"
   exit 0
 fi
 
@@ -92,14 +142,19 @@ node=$(find_node) || fail 'Node.js 22.13+ was not found. Install it or set EDITH
 version=$("$node" -p 'process.versions.node') || fail "Could not run $node"
 IFS=. read -r major minor _ <<< "$version"
 (( major > 22 || (major == 22 && minor >= 13) )) || fail "EDITH needs Node.js 22.13 or newer; found $version."
+if [[ -z $nested ]]; then
+  heading 'Creating shortcuts that run EDITH from this folder with Node.js' "$repo"
+  step "Node.js $version" "$node"
+fi
 
 if [[ ! -d $repo/node_modules ]] && (( install_deps )); then
-  say 'Installing JavaScript dependencies (npm ci)...'
   # Windows keeps npm beside node.exe; Linux and macOS keep it under ../lib.
   npm_cli=$(dirname -- "$node")/node_modules/npm/bin/npm-cli.js
   [[ -f $npm_cli ]] || npm_cli=$(dirname -- "$node")/../lib/node_modules/npm/bin/npm-cli.js
   [[ -f $npm_cli ]] || fail 'npm was not found next to node. Run "npm ci" in the EDITH folder, then rerun this script.'
-  (cd -- "$repo" && "$node" "$npm_cli" ci --no-audit --no-fund) || fail 'npm ci failed.'
+  npm_ci() { cd -- "$repo" && "$node" "$npm_cli" ci --no-audit --no-fund; }
+  run_step 'Dependencies' 'installing with npm ci (this can take a few minutes)' npm_ci || fail 'npm ci failed.' "$step_output"
+  step 'Dependencies' 'installed with npm ci'
 fi
 
 node_native=$(to_native "$node")
@@ -158,10 +213,13 @@ for dir in "${shortcut_dirs[@]}"; do
   mkdir -p -- "$dir"
   target=$dir/$(shortcut_name)
   if [[ $platform == windows ]]; then write_windows_shortcut "$target"; else write_linux_entry "$target"; fi
-  say "Created $target"
+  step 'Shortcut' "$target"
 done
 if [[ $platform == linux ]] && command -v update-desktop-database >/dev/null 2>&1; then
   update-desktop-database "${shortcut_dirs[@]}" 2>/dev/null || true
 fi
-say "Shortcut runs: $node_native \"$main_native\" desktop"
-say 'Remove it later with: bash scripts/install-edith.sh --remove'
+if [[ -z $nested ]]; then
+  printf '\n  %sEDITH is ready.%s\n  %s\n  %s\n\n' "$green" "$reset" \
+    "The shortcut runs: $node_native \"$main_native\" desktop" \
+    'Remove it later with: bash scripts/install-edith.sh --remove'
+fi

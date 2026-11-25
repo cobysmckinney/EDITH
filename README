@@ -349,6 +349,11 @@ INSTALLING AND MOVING EDITH
            runtime, setup prints the reason Windows gave (for example "blocked
            by group policy") and what to do, keeps the shortcuts, and exits
            with code 2.
+           Each finished step prints one line. In a console window the
+           running step is a line that redraws: what it is doing, the runtime
+           download's progress, the seconds so far. Redirected output gets
+           the finished steps only, in plain ASCII; npm's or Windows' own
+           words are shown only when a step fails.
            -AllUsers (administrator): unpacks the runtime under
            Program Files/EDITH/electron and creates shortcuts for every user.
            Use it where policy (such as AppLocker's default rules) only allows

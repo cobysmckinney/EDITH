@@ -38,6 +38,10 @@ test('installer creates a Node.js shortcut for the desktop app and removes it ag
   const created = run(['--no-deps'], dirs);
   assert.equal(created.status, 0, created.stderr);
   for (const dir of dirs) assert.ok(existsSync(join(dir, name)), `missing ${name} in ${dir}`);
+  // Redirected output: a heading, then one plain line per finished step.
+  assert.match(created.stdout, /^ {2}E D I T H\n {2}-{9}\n/m);
+  assert.equal(created.stdout.match(/^ {2}\+ Shortcut {2}\S/gm)?.length, 2);
+  assert.doesNotMatch(created.stdout, /[^\x0A\x20-\x7E]/, 'no symbols or colour codes when output is not a terminal');
 
   if (process.platform === 'win32') {
     const link = readWindowsShortcut(join(dirs[0], name));
@@ -96,9 +100,36 @@ test('the Windows installer creates and removes the Node.js shortcuts', { skip: 
   assert.ok(!link.cwd.toLowerCase().startsWith(fileURLToPath(new URL('..', import.meta.url)).toLowerCase().replace(/\$/, '')),
     'shortcut must not start inside the source tree');
 
+  // Redirected output: a heading, then one plain line per finished step.
+  assert.match(created.stdout, /^ {2}E D I T H\r?\n {2}-{9}\r?\n/m);
+  assert.match(created.stdout, /^ {2}\+ Node\.js \d+\.\d+\.\d+ {2}\S/m);
+  assert.equal(created.stdout.match(/^ {2}\+ Shortcut {2}.*EDITH\.lnk\r?$/gm)?.length, 2);
+  assert.doesNotMatch(created.stdout, /[^\x09\x0A\x0D\x20-\x7E]/, 'no symbols or colour codes when output is not a console');
+
   const removed = runPowerShell(['-Remove', '-ShortcutDirectories', dirs.join(';')]);
   assert.equal(removed.status, 0, removed.stdout + removed.stderr);
   for (const dir of dirs) assert.ok(!existsSync(join(dir, 'EDITH.lnk')));
+  assert.equal(removed.stdout.match(/^ {2}\+ Removed {2}.*EDITH\.lnk\r?$/gm)?.length, 2);
+});
+
+test('the Windows installer says why the desktop runtime did not start, and still creates the shortcuts', { skip: process.platform !== 'win32' }, (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'edith ps1 runtime '));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  // A runtime that is not there: the check fails at once, with nothing downloaded.
+  const env = { ...process.env, EDITH_ELECTRON_PATH: join(root, 'missing', 'electron.exe') };
+  const run = (extra = {}) => spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps1, '-Node', process.execPath,
+    '-NoDeps', '-ShortcutDirectories', join(root, 'desktop')], { encoding: 'utf8', env: { ...env, ...extra } });
+  const result = run();
+  assert.equal(result.status, 2, result.stdout + result.stderr);
+  assert.match(result.stdout, /^ {2}x Desktop runtime {2}could not start\r?\n {4}EDITH_ELECTRON_PATH does not point to an Electron executable/m);
+  assert.doesNotMatch(result.stdout, /starting the desktop runtime/, 'progress lines are not part of the reason');
+  assert.match(result.stdout, /The desktop runtime could not start on this computer/);
+  assert.ok(existsSync(join(root, 'desktop', 'EDITH.lnk')));
+  // Run by the website's install.ps1, which prints the heading and the closing lines itself.
+  const nested = run({ EDITH_SETUP_NESTED: '1' });
+  assert.equal(nested.status, 2, nested.stdout + nested.stderr);
+  assert.match(nested.stdout, /x Desktop runtime {2}could not start/);
+  assert.doesNotMatch(nested.stdout, /E D I T H|Node\.js|could not start on this computer/);
 });
 
 test('the Windows installer refuses an all-users install without administrator rights', { skip: process.platform !== 'win32' }, (t) => {

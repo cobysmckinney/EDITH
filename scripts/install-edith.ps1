@@ -17,6 +17,10 @@ Run it from PowerShell:
   powershell -ExecutionPolicy Bypass -File scripts\install-edith.ps1
 or double-click scripts\install-edith.cmd.
 
+Each finished step prints one line. In a console window the running step is
+a line that redraws (what it is doing, download progress, seconds so far);
+redirected output gets the finished steps only.
+
 .PARAMETER AllUsers
 Run as administrator. Unpacks the desktop runtime under
 "Program Files\EDITH\electron" (where organizations that only allow programs
@@ -49,11 +53,136 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $ShortcutNames = @('EDITH.lnk', 'EDITH.cmd')
+# The website's install.ps1 sets this: it prints the heading and the closing
+# lines itself and has already shown Node.js, so this script adds only steps.
+$Nested = [bool]$env:EDITH_SETUP_NESTED
+$BarCells = 20
+$script:SpinnerFrame = 0
 
-function Stop-Setup([string]$Message) {
-  Write-Host "EDITH setup: $Message" -ForegroundColor Red
+# --- What setup prints --------------------------------------------------------
+# The marks, spinner and bar this window can draw. They are built from code
+# points so this file stays ASCII: Windows PowerShell reads a script without a
+# byte-order mark in the ANSI code page.
+function Get-ConsoleStyle {
+  # Constrained Language Mode refuses [Console]; whether output is redirected
+  # is then unknown, and nothing is redrawn.
+  $redirected = $null
+  try { $redirected = [Console]::IsOutputRedirected } catch { }
+  $console = $Host.Name -eq 'ConsoleHost'
+  $style = @{ Live = ($console -and $redirected -eq $false); Ok = '+'; Fail = 'x'; Rule = '-'; Full = '#'; Empty = '-'; Frames = @('|', '/', '-', '\') }
+  if (-not $console -or $redirected) { return $style }
+  $style.Rule = [string][char]0x2500; $style.Full = [string][char]0x2588; $style.Empty = [string][char]0x2591
+  # Windows Terminal and editor terminals draw any symbol; the classic console
+  # window has only the ones in its font.
+  if ($env:WT_SESSION -or $env:TERM_PROGRAM -or $env:ConEmuTask) {
+    $style.Ok = [string][char]0x2713; $style.Fail = [string][char]0x2717
+    $style.Frames = @(0x280B, 0x2819, 0x2839, 0x2838, 0x283C, 0x2834, 0x2826, 0x2827, 0x2807, 0x280F | ForEach-Object { [string][char]$_ })
+  } else { $style.Ok = [string][char]0x221A }
+  return $style
+}
+
+function Get-ConsoleWidth {
+  try { return [Math]::Max(40, $Host.UI.RawUI.WindowSize.Width) - 1 } catch { return 79 }
+}
+
+function Clear-RunningLine {
+  if ($Style.Live) { Write-Host ("`r" + (' ' * (Get-ConsoleWidth)) + "`r") -NoNewline }
+}
+
+# Redraws the running step: spinner, label, an optional progress bar, detail.
+function Write-RunningLine([string]$Label, [string]$Detail, [int]$Percent = -1) {
+  if (-not $Style.Live) { return }
+  $frame = $Style.Frames[$script:SpinnerFrame % $Style.Frames.Count]
+  $script:SpinnerFrame++
+  $hasBar = $Percent -ge 0
+  $filled = if ($hasBar) { [int][Math]::Round([Math]::Min(100, $Percent) / 100 * $BarCells) } else { 0 }
+  # Never wider than the window: a wrapped line cannot be redrawn in place.
+  $room = [Math]::Max(0, (Get-ConsoleWidth) - 4 - $Label.Length - $(if ($hasBar) { $BarCells + 2 } else { 0 }))
+  $text = "  $Detail"
+  if ($text.Length -gt $room) { $text = $text.Substring(0, $room) }
+  Write-Host "`r  $frame " -ForegroundColor Cyan -NoNewline
+  Write-Host $Label -NoNewline
+  if ($hasBar) {
+    Write-Host ('  ' + ($Style.Full * $filled)) -ForegroundColor Cyan -NoNewline
+    Write-Host ($Style.Empty * ($BarCells - $filled)) -ForegroundColor DarkGray -NoNewline
+  }
+  # The padding erases what a longer earlier line left behind.
+  Write-Host ($text + (' ' * ($room - $text.Length))) -ForegroundColor DarkGray -NoNewline
+}
+
+function Write-StepLine([string]$Mark, [string]$Color, [string]$Text, [string]$Detail) {
+  Clear-RunningLine
+  Write-Host "  $Mark " -ForegroundColor $Color -NoNewline
+  Write-Host $Text -NoNewline
+  if ($Detail) { Write-Host "  $Detail" -ForegroundColor DarkGray -NoNewline }
+  Write-Host ''
+}
+
+function Write-Done([string]$Text, [string]$Detail) { Write-StepLine $Style.Ok 'Green' $Text $Detail }
+function Write-Failed([string]$Text, [string]$Detail) { Write-StepLine $Style.Fail 'Red' $Text $Detail }
+function Write-Caution([string]$Text, [string]$Detail) { Write-StepLine '!' 'Yellow' $Text $Detail }
+
+# Lines that explain the step above them (npm's or Windows' own words).
+function Write-Reason([string[]]$Lines) {
+  foreach ($line in $Lines) { if ("$line".Trim()) { Write-Host "    $line" } }
+}
+
+function Write-Heading([string]$Text, [string]$Detail) {
+  Write-Host ''
+  Write-Host '  E D I T H' -ForegroundColor White
+  Write-Host "  $($Style.Rule * 9)" -ForegroundColor DarkGray
+  Write-Host "  $Text"
+  if ($Detail) { Write-Host "  $Detail" -ForegroundColor DarkGray }
+  Write-Host ''
+}
+
+function Write-Closing([string]$Color, [string]$Headline, [string[]]$Lines) {
+  Write-Host ''
+  Write-Host "  $Headline" -ForegroundColor $Color
+  foreach ($line in $Lines) { Write-Host "  $line" }
+  Write-Host ''
+}
+
+function Stop-Setup([string]$Message, [string[]]$Reason = @()) {
+  Write-Failed $Message
+  Write-Reason $Reason
   exit 1
 }
+
+# Runs Node.js with its output captured, redrawing the step's line while it
+# works. Returns ExitCode and what it wrote (Output, Errors). -Follow shows the
+# last line Node wrote to stderr as the step's status, without the words in
+# -Omit; a percentage in that line becomes a progress bar.
+function Invoke-Node([string]$Label, [string]$Waiting, [string]$NodePath, [string[]]$Arguments, [string]$Directory, [switch]$Follow, [string]$Omit) {
+  $log = Join-Path $env:TEMP "edith-setup-$PID"
+  $quoted = ($Arguments | ForEach-Object { "`"$_`"" }) -join ' '
+  $process = Start-Process -FilePath $NodePath -ArgumentList $quoted -WorkingDirectory $Directory -NoNewWindow -PassThru `
+    -RedirectStandardOutput "$log.out" -RedirectStandardError "$log.err"
+  # Reading the handle now keeps the exit code readable after the process ends.
+  $null = $process.Handle
+  $started = Get-Date
+  while (-not $process.HasExited) {
+    $status = $Waiting; $percent = -1
+    $last = if ($Follow -and $Style.Live) { Get-Content -LiteralPath "$log.err" -Tail 1 -ErrorAction SilentlyContinue }
+    if ($last) {
+      $status = "$last" -replace '^EDITH: ', '' -replace '\.+$', ''
+      if ($Omit) { $status = $status.Replace($Omit, '') }
+      if ($status -match '(\d+)%') { $percent = [int]$Matches[1] }
+    }
+    Write-RunningLine $Label "$status  $([int]((Get-Date) - $started).TotalSeconds)s" $percent
+    Start-Sleep -Milliseconds 100
+  }
+  Clear-RunningLine
+  $result = @{
+    ExitCode = $process.ExitCode
+    Output = @(Get-Content -LiteralPath "$log.out" -ErrorAction SilentlyContinue)
+    Errors = @(Get-Content -LiteralPath "$log.err" -ErrorAction SilentlyContinue)
+  }
+  Remove-Item -LiteralPath "$log.out", "$log.err" -Force -ErrorAction SilentlyContinue
+  return $result
+}
+
+# --- Setup --------------------------------------------------------------------
 
 function Get-RepoFolder {
   $repo = Split-Path -Parent $PSScriptRoot
@@ -106,34 +235,42 @@ function Assert-NodeVersion([string]$NodePath) {
 # carry a mark that makes PowerShell refuse EDITH's own .ps1 helpers under
 # the RemoteSigned policy. These are files you chose to install.
 function Clear-CopiedFileMark([string]$Repo) {
+  Write-RunningLine 'Preparing the files' ''
   Get-ChildItem -LiteralPath $Repo -Recurse -File -ErrorAction SilentlyContinue |
     Where-Object { $_.FullName -notlike '*\node_modules\*' -and $_.FullName -notlike '*\.git\*' } |
     Unblock-File -ErrorAction SilentlyContinue
+  Clear-RunningLine
 }
 
 function Install-Dependencies([string]$Repo, [string]$NodePath) {
   if (Test-Path -LiteralPath (Join-Path $Repo 'node_modules')) { return }
-  if ($NoDeps) { Write-Warning 'node_modules is missing and -NoDeps was given; EDITH will not start until dependencies are installed.'; return }
+  if ($NoDeps) { Write-Caution 'Dependencies' 'node_modules is missing and -NoDeps was given; EDITH will not start until they are installed'; return }
   $npm = Join-Path (Split-Path -Parent $NodePath) 'node_modules\npm\bin\npm-cli.js'
   if (-not (Test-Path -LiteralPath $npm)) { Stop-Setup 'npm was not found next to node. Run "npm ci" in the EDITH folder, then rerun this script.' }
-  Write-Host 'Installing JavaScript dependencies (npm ci --omit=dev)...'
-  Push-Location -LiteralPath $Repo
-  try { & $NodePath $npm ci --omit=dev --no-audit --no-fund | Out-Host }
-  finally { Pop-Location }
-  if ($LASTEXITCODE -ne 0) {
-    Stop-Setup 'npm ci failed. This computer needs access to the npm registry (or your proxy/mirror), or copy a node_modules folder from a computer where npm ci succeeded for the same EDITH version.'
+  $result = Invoke-Node 'Dependencies' 'installing with npm ci --omit=dev (this can take a few minutes)' $NodePath @($npm, 'ci', '--omit=dev', '--no-audit', '--no-fund') $Repo
+  if ($result.ExitCode -ne 0) {
+    # npm's own last lines say why (no registry access, a proxy, a full disk).
+    Stop-Setup 'npm ci failed. This computer needs access to the npm registry (or your proxy/mirror), or copy a node_modules folder from a computer where npm ci succeeded for the same EDITH version.' `
+      (@($result.Output) + @($result.Errors) | Select-Object -Last 12)
   }
+  Write-Done 'Dependencies' 'installed with npm ci'
 }
 
 # Downloads (first run), verifies, unpacks and test-starts the runtime.
-# Returns $true when it starts.
+# Returns $true when it starts; otherwise prints the reason and returns $false.
 function Test-DesktopRuntime([string]$Repo, [string]$NodePath) {
-  $arguments = @((Join-Path $Repo 'src\desktop\launch.js'), '--check')
+  $arguments = @((Join-Path $Repo 'src\desktop\launch.js'), '--check', '--every-percent')
   if ($AllUsers) { $arguments += @('--runtime-dir', (Join-Path $env:ProgramFiles 'EDITH\electron')) }
-  Write-Host 'Checking the desktop runtime (the first run downloads and unpacks about 160 MB)...'
-  # Out-Host keeps node's output out of this function's return value.
-  & $NodePath @arguments | Out-Host
-  return ($LASTEXITCODE -eq 0)
+  $result = Invoke-Node 'Desktop runtime' 'checking (the first run downloads and unpacks about 160 MB)' $NodePath $arguments $Repo -Follow -Omit ' the desktop runtime'
+  if ($result.ExitCode -eq 0) {
+    $started = if ("$($result.Output)" -match 'Desktop runtime v?(\S+) starts') { "Electron $($Matches[1]) starts" } else { 'starts' }
+    Write-Done 'Desktop runtime' $started
+    return $true
+  }
+  Write-Failed 'Desktop runtime' 'could not start'
+  # What is left once the progress lines are gone is the reason Windows gave.
+  Write-Reason ($result.Errors | Where-Object { $_ -notmatch '^EDITH: (downloading|unpacking|starting) the desktop runtime' } | ForEach-Object { $_ -replace '^EDITH: ', '' })
+  return $false
 }
 
 # A .lnk needs the WScript.Shell COM object, which Constrained Language Mode
@@ -162,21 +299,25 @@ function New-EdithShortcut([string]$Folder, [string]$NodePath, [string]$MainJs) 
 }
 
 function Remove-EdithShortcuts {
+  $removed = 0
   foreach ($folder in Get-ShortcutFolders) {
     foreach ($name in $ShortcutNames) {
       $path = Join-Path $folder $name
-      if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force; Write-Host "Removed $path" }
+      if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force; Write-Done 'Removed' $path; $removed++ }
     }
   }
+  if (-not $removed) { Write-Host '  No EDITH shortcuts were found.' -ForegroundColor DarkGray }
 }
 
+$Style = Get-ConsoleStyle
 $repo = Get-RepoFolder
 if ($AllUsers -and -not (Test-Elevated)) { Stop-Setup '-AllUsers needs an administrator PowerShell (Run as administrator).' }
 if ($Remove) { Remove-EdithShortcuts; exit 0 }
 
+if (-not $Nested) { Write-Heading 'Setting up EDITH to run from this folder with Node.js' $repo }
 $nodePath = (Resolve-Path -LiteralPath (Find-Node)).Path
 $nodeVersion = Assert-NodeVersion $nodePath
-Write-Host "Using Node.js $nodeVersion at $nodePath"
+if (-not $Nested) { Write-Done "Node.js $nodeVersion" $nodePath }
 Clear-CopiedFileMark $repo
 Install-Dependencies $repo $nodePath
 
@@ -184,13 +325,23 @@ $runtimeReady = $true
 if (-not $SkipRuntimeCheck) { $runtimeReady = Test-DesktopRuntime $repo $nodePath }
 
 $mainJs = Join-Path $repo 'src\main.js'
-foreach ($folder in Get-ShortcutFolders) { Write-Host "Created $(New-EdithShortcut $folder $nodePath $mainJs)" }
-Write-Host "Shortcut runs: $nodePath `"$mainJs`" desktop"
-Write-Host 'Remove it later with: powershell -ExecutionPolicy Bypass -File scripts\install-edith.ps1 -Remove'
+foreach ($folder in Get-ShortcutFolders) { Write-Done 'Shortcut' (New-EdithShortcut $folder $nodePath $mainJs) }
 
 if (-not $runtimeReady) {
-  Write-Host ''
-  Write-Host 'The desktop runtime could not start on this computer (see the reason above).' -ForegroundColor Yellow
-  Write-Host 'The shortcuts are in place and will work once that is resolved. The terminal interface works now: npm start' -ForegroundColor Yellow
+  if (-not $Nested) {
+    Write-Closing 'Yellow' 'The desktop runtime could not start on this computer (the reason is above).' @(
+      'The shortcuts are in place and will work once that is resolved.',
+      'The terminal interface works now: npm start')
+  }
   exit 2
+}
+if (-not (Test-Path -LiteralPath (Join-Path $repo 'node_modules'))) {
+  if (-not $Nested) { Write-Closing 'Yellow' 'The shortcuts are in place, but EDITH will not start until its dependencies are installed.' @('Run "npm ci" in the EDITH folder.') }
+  exit 0
+}
+if (-not $Nested) {
+  Write-Closing 'Green' 'EDITH is ready.' @(
+    'Open it with the EDITH shortcut on the Desktop or in the Start Menu.',
+    "The shortcut runs: $nodePath `"$mainJs`" desktop",
+    'Remove it later with: powershell -ExecutionPolicy Bypass -File scripts\install-edith.ps1 -Remove')
 }

@@ -156,6 +156,12 @@ test('the progress reporter writes a few lines when output is not a terminal', (
   const reporter = createProgressReporter({ isTTY: false, write: text => lines.push(text) });
   for (let received = 0; received <= 100; received += 5) reporter.progress({ received: received * 1_000_000, total: 100_000_000 });
   assert.deepEqual(lines.map(line => line.match(/(\d+)%/)[1]), ['0', '25', '50', '75', '100']);
+  // Setup follows the download through these lines, so it asks for every percent.
+  const fine = [];
+  const followed = createProgressReporter({ isTTY: false, write: text => fine.push(text) }, { everyPercent: true });
+  for (let received = 0; received <= 100; received += 5) followed.progress({ received: received * 1_000_000, total: 100_000_000 });
+  assert.equal(fine.length, 21);
+  assert.ok(fine.every(line => /^EDITH: downloading the desktop runtime \d+% \(\d+ of 100 MB\)\n$/.test(line)), 'one whole line each');
 });
 
 test('the runtime is unpacked with tar.exe, falling back to Expand-Archive', t => {

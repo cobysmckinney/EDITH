@@ -15,7 +15,7 @@
 // itself from Settings, Updates. Exit codes: 0 installed, 3 already
 // installed there (nothing changed), 1 failed.
 // Node.js built-ins only: this runs before EDITH and its dependencies exist.
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash, createPublicKey, verify } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -34,6 +34,8 @@ const MAX_FILES = 20_000;
 const MAX_FILE_BYTES = 200_000_000;
 const MAX_RELEASE_BYTES = 1_000_000_000;
 const CONCURRENCY = 8;
+const MAX_OUTPUT_CHARS = 20_000;
+const NPM_ERROR_LINES = 12;
 const SHA256 = /^[0-9a-f]{64}$/;
 const COMMIT = /^[0-9a-f]{7,40}$/;
 const VERSION = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]{1,40})?$/;
@@ -44,7 +46,74 @@ const RESERVED = new Set(["release.json", ".complete", "node_modules", "versions
 export const ALREADY_INSTALLED = 3;
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
-const say = (text) => process.stdout.write(`${text}\n`);
+const megabytes = (bytes) => (bytes / 1_000_000).toFixed(1);
+
+// Marks, spinner frames and bar cells the terminal can draw. Windows consoles
+// other than Windows Terminal lack most symbols, so they get the few that the
+// classic console fonts have; output that is not a terminal gets plain ASCII.
+const GLYPHS = {
+  unicode: { ok: "\u2713", fail: "\u2717", frames: [..."\u280B\u2819\u2839\u2838\u283C\u2834\u2826\u2827\u2807\u280F"], full: "\u2588", empty: "\u2591" },
+  classic: { ok: "\u221A", fail: "x", frames: ["|", "/", "-", "\\"], full: "\u2588", empty: "\u2591" },
+  ascii: { ok: "+", fail: "x", frames: ["|", "/", "-", "\\"], full: "#", empty: "-" },
+};
+const BAR_CELLS = 20;
+
+export function glyphsFor(isTerminal, env = process.env, platform = process.platform) {
+  if (!isTerminal) return GLYPHS.ascii;
+  if (platform === "win32") return env.WT_SESSION || env.TERM_PROGRAM || env.ConEmuTask ? GLYPHS.unicode : GLYPHS.classic;
+  return /utf-?8/i.test(env.LC_ALL || env.LC_CTYPE || env.LANG || "") ? GLYPHS.unicode : GLYPHS.ascii;
+}
+
+// The installer's output: one line per finished step. On a terminal the
+// running step is a single line that redraws (spinner, progress bar);
+// anywhere else only finished steps are written. install.ps1, install.sh and
+// scripts/install-edith.ps1 print their steps in the same shape.
+export function createReporter(stream = process.stdout, env = process.env) {
+  const live = Boolean(stream.isTTY);
+  const glyphs = glyphsFor(live, env);
+  const colors = live && !env.NO_COLOR;
+  const paint = (code, text) => (colors && text ? `\x1b[${code}m${text}\x1b[0m` : text);
+  let running = null, timer = null, frame = 0;
+
+  const draw = () => {
+    const head = `  ${glyphs.frames[frame % glyphs.frames.length]} `;
+    const filled = running.fraction === null ? 0 : Math.round(Math.min(1, Math.max(0, running.fraction)) * BAR_CELLS);
+    const bar = running.fraction === null ? "" : `  ${paint(96, glyphs.full.repeat(filled))}${paint(90, glyphs.empty.repeat(BAR_CELLS - filled))}`;
+    // Never wider than the terminal: a wrapped line cannot be redrawn in place.
+    const room = (stream.columns || 80) - 1 - head.length - running.label.length - (bar ? BAR_CELLS + 2 : 0);
+    const detail = running.detail ? `  ${running.detail}`.slice(0, Math.max(0, room)) : "";
+    stream.write(`\r\x1b[2K${paint(96, head)}${running.label}${bar}${paint(90, detail)}`);
+  };
+  const stop = () => {
+    if (timer) { clearInterval(timer); timer = null; stream.write("\r\x1b[2K"); }
+    running = null;
+  };
+  const finish = (mark, text, detail) => {
+    stop();
+    const [first, ...rest] = String(text).split("\n");
+    stream.write(`  ${mark} ${first}${detail ? `  ${paint(90, detail)}` : ""}\n`);
+    for (const line of rest) stream.write(`    ${line}\n`);
+  };
+  return {
+    // Begins the running step; the next start, done or fail replaces it.
+    start(label, detail = "") {
+      stop();
+      if (!live) return;
+      running = { label, detail, fraction: null };
+      draw();
+      timer = setInterval(() => { frame++; draw(); }, 80);
+      timer.unref();
+    },
+    // What the running step is doing now; a fraction (0 to 1) adds a progress bar.
+    update(detail, fraction = null) { if (running) Object.assign(running, { detail, fraction }); },
+    done(label, detail = "") { finish(paint(92, glyphs.ok), label, detail); },
+    fail(message) { finish(paint(91, glyphs.fail), message, ""); },
+    note(text) { stop(); stream.write(`    ${paint(90, text)}\n`); },
+    stop,
+  };
+}
+
+export const silentReporter = Object.freeze({ start() {}, update() {}, done() {}, fail() {}, note() {}, stop() {} });
 
 // Work networks that inspect HTTPS re-sign it with a company root that IT
 // adds to the system store; Node only trusts its own list unless told to.
@@ -109,7 +178,7 @@ class NotFound extends Error {}
 // Downloads url into memory (at most maxBytes). fetch first; curl when fetch
 // cannot connect or is refused (some proxies, TLS setups and web filters only
 // let curl through).
-export async function download(url, maxBytes, { fetchImpl = fetch, curl = curlDownload, onReceived } = {}) {
+export async function download(url, maxBytes, { fetchImpl = fetch, curl = curlDownload, onProgress } = {}) {
   let response;
   try { response = await fetchImpl(url, { redirect: "follow", headers: { "Cache-Control": "no-cache" } }); }
   catch (error) {
@@ -132,7 +201,7 @@ export async function download(url, maxBytes, { fetchImpl = fetch, curl = curlDo
     size += chunk.length;
     if (size > maxBytes) throw new Error(`${url} is larger than expected.`);
     chunks.push(chunk);
-    onReceived?.(size);
+    onProgress?.(size);
   }
   return Buffer.concat(chunks);
 }
@@ -202,7 +271,7 @@ async function writeFiles(release, staging, base, options) {
   for (const file of release.files) bySha.set(file.sha256, [...(bySha.get(file.sha256) ?? []), file]);
   const groups = [...bySha.values()];
   const total = groups.reduce((sum, [file]) => sum + file.size, 0);
-  let received = 0, shown = -1;
+  let received = 0;
   await inParallel(groups, CONCURRENCY, async ([first, ...copies]) => {
     const bytes = first.size === 0 ? Buffer.alloc(0) : await verifiedDownload(base, `objects/${first.sha256}`, first.size, first.sha256, first.path, options);
     if (first.size === 0 && first.sha256 !== sha256(bytes)) throw new Error(`${first.path} did not match its signed checksum.`);
@@ -212,55 +281,65 @@ async function writeFiles(release, staging, base, options) {
       writeFileSync(path, bytes);
     }
     received += first.size;
-    const percent = total ? Math.floor((received / total) * 10) * 10 : 100;
-    if (percent !== shown) { shown = percent; options.progress?.(`  ${percent}%`); }
+    options.report.update(`${megabytes(received)} of ${megabytes(total)} MB`, total ? received / total : 1);
   });
 }
 
-function extractZip(archive, destination) {
+// Runs a program without blocking, so the running step keeps redrawing.
+// Resolves { status, output }: the exit code (null if it could not start or
+// was stopped) and the end of what it wrote.
+function run(command, args, options) {
+  return new Promise((done) => {
+    let output = "";
+    const keep = (chunk) => { output = `${output}${chunk}`.slice(-MAX_OUTPUT_CHARS); };
+    const child = spawn(command, args, { windowsHide: true, stdio: ["ignore", "pipe", "pipe"], ...options });
+    child.stdout.on("data", keep);
+    child.stderr.on("data", keep);
+    child.once("error", () => done({ status: null, output }));
+    child.once("close", (status) => done({ status, output }));
+  });
+}
+
+async function extractZip(archive, destination) {
   const command = process.platform === "win32"
     ? [join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe"), ["-xf", archive, "-C", destination]]
     : ["unzip", ["-q", "-o", archive, "-d", destination]];
-  const result = spawnSync(command[0], command[1], { encoding: "utf8", windowsHide: true, timeout: 600_000 });
-  return !result.error && result.status === 0;
+  return (await run(command[0], command[1], { timeout: 600_000 })).status === 0;
 }
 
-function npmCi(directory, node) {
+async function npmCi(directory, node) {
   const npm = [join(dirname(node), "node_modules", "npm", "bin", "npm-cli.js"), join(dirname(node), "..", "lib", "node_modules", "npm", "bin", "npm-cli.js")]
     .find((candidate) => existsSync(candidate));
   if (!npm) throw new Error("npm was not found next to Node.js, so the dependencies could not be installed.");
-  const result = spawnSync(node, [npm, "ci", "--omit=dev", "--no-audit", "--no-fund"], { cwd: directory, stdio: "inherit", windowsHide: true, timeout: 900_000 });
-  if (result.error || result.status !== 0) throw new Error("npm ci failed. This computer needs access to the npm registry (or your proxy or mirror).");
-}
-
-// A byte counter that calls show(percent) once for each tenth of total it
-// passes (10, 20, ... 100), and again from the start when a download restarts.
-export function tenths(total, show) {
-  let shown = 0;
-  return (received) => {
-    const percent = total ? Math.floor((received / total) * 10) * 10 : 100;
-    if (percent < shown) shown = 0;
-    if (percent > shown) { shown = percent; show(percent); }
-  };
+  const result = await run(node, [npm, "ci", "--omit=dev", "--no-audit", "--no-fund"], { cwd: directory, timeout: 900_000 });
+  if (result.status === 0) return;
+  // npm's own last lines say why (no registry access, a proxy, a full disk).
+  const reason = result.output.trim().split(/\r?\n/).slice(-NPM_ERROR_LINES).join("\n");
+  throw new Error(`npm ci failed. This computer needs access to the npm registry (or your proxy or mirror).${reason ? `\n${reason}` : ""}`);
 }
 
 // node_modules: the release's prebuilt archive for this platform, else npm ci.
 async function addDependencies(release, staging, base, options) {
-  const build = release.modules[options.platformKey ?? `${process.platform}-${process.arch}`];
+  const { report } = options;
+  const platformKey = options.platformKey ?? `${process.platform}-${process.arch}`;
+  const build = release.modules[platformKey];
   if (build) {
     const archive = join(staging, ".modules.zip");
     try {
-      // The largest download by far: silence here looks like a hang.
-      options.progress?.(`Downloading the dependencies, ${Math.round(build.size / 1_000_000)} MB...`);
-      const onReceived = tenths(build.size, (percent) => options.progress?.(`  ${percent}%`));
-      writeFileSync(archive, await verifiedDownload(base, build.file, build.size, build.sha256, "The dependencies archive", { ...options, onReceived }));
-      options.progress?.("Unpacking the dependencies...");
-      if (extractZip(archive, staging) && existsSync(join(staging, "node_modules"))) return "prebuilt";
+      report.start("Dependencies", "downloading");
+      const onProgress = (received) => report.update(`${megabytes(received)} of ${megabytes(build.size)} MB`, received / build.size);
+      writeFileSync(archive, await verifiedDownload(base, build.file, build.size, build.sha256, "The dependencies archive", { ...options, onProgress }));
+      report.start("Dependencies", "unpacking");
+      if (await extractZip(archive, staging) && existsSync(join(staging, "node_modules"))) {
+        report.done("Dependencies", `prebuilt for ${platformKey}, ${megabytes(build.size)} MB`);
+        return "prebuilt";
+      }
       rmSync(join(staging, "node_modules"), { recursive: true, force: true });
     } finally { rmSync(archive, { force: true }); }
   }
-  options.progress?.("Installing dependencies with npm ci...");
-  (options.npmCi ?? npmCi)(staging, options.node ?? process.execPath);
+  report.start("Dependencies", "installing with npm ci (this can take a few minutes)");
+  await (options.npmCi ?? npmCi)(staging, options.node ?? process.execPath);
+  report.done("Dependencies", "installed with npm ci");
   return "npm";
 }
 
@@ -269,24 +348,25 @@ function isInstalled(directory) {
 }
 
 // Installs the channel's newest release into `directory`.
-export async function install({ directory, channel = "stable", base = DEFAULT_BASE, publicKeys = RELEASE_PUBLIC_KEYS, progress = say, ...options }) {
+export async function install({ directory, channel = "stable", base = DEFAULT_BASE, publicKeys = RELEASE_PUBLIC_KEYS, report = createReporter(), ...options }) {
   if (!CHANNELS.includes(channel)) throw new Error("--channel must be stable or beta.");
   const target = resolve(directory);
   const root = base.endsWith("/") ? base : `${base}/`;
   if (isInstalled(target)) return { status: "already-installed", directory: target };
   if (existsSync(target) && readdirSync(target).length) throw new Error(`${target} already exists and is not an EDITH install. Choose another folder.`);
-  const settings = { publicKeys, progress, ...options };
-  progress(`Checking the ${channel} release on ${new URL(root).host}...`);
-  const release = await latestRelease(root, channel, settings);
-  const size = release.files.reduce((sum, file) => sum + file.size, 0);
-  progress(`EDITH ${release.version} (${release.commit.slice(0, 7)}), signature verified. Downloading ${release.files.length} files, ${(size / 1_000_000).toFixed(1)} MB...`);
-  mkdirSync(dirname(target), { recursive: true });
+  const settings = { publicKeys, report, ...options };
   const staging = `${target}.partial-${process.pid}`;
-  rmSync(staging, { recursive: true, force: true });
-  mkdirSync(staging, { recursive: true });
   try {
+    report.start(`Checking the ${channel} release`, new URL(root).host);
+    const release = await latestRelease(root, channel, settings);
+    const size = release.files.reduce((sum, file) => sum + file.size, 0);
+    report.done(`EDITH ${release.version} (${release.commit.slice(0, 7)})`, "signature verified");
+    mkdirSync(dirname(target), { recursive: true });
+    rmSync(staging, { recursive: true, force: true });
+    mkdirSync(staging, { recursive: true });
+    report.start("Downloading", `${release.files.length} files`);
     await writeFiles(release, staging, root, settings);
-    progress("Every file matches its signed SHA-256.");
+    report.done(`${release.files.length} files, ${megabytes(size)} MB`, "every file matches its signed SHA-256");
     const dependencies = await addDependencies(release, staging, root, settings);
     writeFileSync(join(staging, "release.json"), `${JSON.stringify({ version: release.version, commit: release.commit, releasedAt: release.releasedAt, channel: release.channel }, null, 2)}\n`);
     // The updater follows the chosen channel (src/update/versions.js).
@@ -296,6 +376,7 @@ export async function install({ directory, channel = "stable", base = DEFAULT_BA
     renameSync(staging, target);
     return { status: "installed", directory: target, version: release.version, commit: release.commit, dependencies };
   } catch (error) {
+    report.stop();
     rmSync(staging, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     throw error;
   }
@@ -312,18 +393,20 @@ async function main(argv = process.argv.slice(2)) {
   const base = argument(argv, "--base") ?? process.env.EDITH_UPDATE_URL ?? DEFAULT_BASE;
   if (new URL(base).protocol !== "https:" && !argument(argv, "--base")) throw new Error("The release server must use HTTPS.");
   trustSystemCertificates();
-  const result = await install({ directory, channel: argument(argv, "--channel") ?? "stable", base });
+  const report = createReporter();
+  const result = await install({ directory, channel: argument(argv, "--channel") ?? "stable", base, report });
   if (result.status === "already-installed") {
-    say(`EDITH is already installed in ${result.directory}. It updates itself from Settings, Updates; nothing was changed.`);
+    report.done("EDITH is already installed", result.directory);
+    report.note("It updates itself from Settings, Updates; nothing was changed.");
     return ALREADY_INSTALLED;
   }
-  say(`Installed EDITH ${result.version} in ${result.directory}.`);
+  report.done(`Installed EDITH ${result.version}`, result.directory);
   return 0;
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   main().then((code) => { process.exitCode = code; }, (error) => {
-    process.stderr.write(`EDITH install failed: ${error.message}\n`);
+    createReporter(process.stderr).fail(`EDITH install failed: ${error.message}`);
     process.exitCode = 1;
   });
 }
