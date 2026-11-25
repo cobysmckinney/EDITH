@@ -160,8 +160,14 @@ export function readSubagentProfiles({ directory = SUBAGENTS_DIR, isReadOnlyTool
   return { profiles, warnings };
 }
 
+// The subagent used when delegate_task names none: the researcher, or the
+// first one offered when the researcher is switched off in Settings.
+export function defaultProfileName(profiles) {
+  return profiles.some((profile) => profile.name === DEFAULT_SUBAGENT) ? DEFAULT_SUBAGENT : profiles[0]?.name ?? DEFAULT_SUBAGENT;
+}
+
 export function findProfile(profiles, name) {
-  const wanted = String(name ?? DEFAULT_SUBAGENT).trim().toLowerCase();
+  const wanted = String(name ?? defaultProfileName(profiles)).trim().toLowerCase();
   return profiles.find((profile) => profile.name === wanted) ?? null;
 }
 
@@ -175,6 +181,7 @@ export function profileLine(profile) {
 // that can make changes is dispatched like any other state-changing call.
 export function delegateTaskDefinition(profiles = BUILT_IN_SUBAGENTS) {
   const names = profiles.map((profile) => profile.name);
+  const fallback = defaultProfileName(profiles);
   return {
     type: "function",
     effect: (args) => findProfile(profiles, args?.agent)?.readOnly === true ? "read-only" : "mutating",
@@ -193,7 +200,7 @@ export function delegateTaskDefinition(profiles = BUILT_IN_SUBAGENTS) {
       parameters: {
         type: "object",
         properties: {
-          agent: { type: "string", enum: names, description: `Which subagent to use (default ${DEFAULT_SUBAGENT}).` },
+          agent: { type: "string", enum: names, description: `Which subagent to use (default ${fallback}).` },
           task: { type: "string", description: "The complete task: what to do or find out, and what the report must contain." },
           context: { type: "string", description: "Background it needs: constraints, what is already known, exact paths/URLs, preferred sources, expected results." },
         },

@@ -112,7 +112,11 @@ export function installCommands(ctx) {
     }
     if (action !== "list") return display("Subagents", "Usage: /subagents [list|show <name>|path]");
     const warnings = ctx.subagentWarnings ? `\n\nSkipped files:\n${ctx.subagentWarnings}` : "";
-    return display("Subagents", `${profiles.map((profile) => `${profileLine(profile)}${profile.builtIn ? "" : " [personal]"}`).join("\n")}\n\n` +
+    const off = (ctx.allSubagentProfiles ?? profiles).filter((profile) => !profiles.some((entry) => entry.name === profile.name));
+    const offNote = ctx.subagentSettings?.enabled === false ? "Delegation is off in Settings, Subagents.\n\n"
+      : off.length ? `Off in Settings: ${off.map((profile) => profile.name).join(", ")}\n\n` : "";
+    if (!profiles.length) return display("Subagents", `${offNote || "No subagents are on.\n\n"}Personal subagents: ${SUBAGENTS_DIR}${warnings}`);
+    return display("Subagents", `${profiles.map((profile) => `${profileLine(profile)}${profile.builtIn ? "" : " [personal]"}`).join("\n")}\n\n${offNote}` +
       `/subagents show <name>   Read a subagent's role and tools\nPersonal subagents: ${SUBAGENTS_DIR}${warnings}`);
   }
 

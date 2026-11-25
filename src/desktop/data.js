@@ -4,7 +4,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { listMemories, saveMemory, deleteMemory, MEMORY_TYPES } from '../memory.js';
-import { readJobs, addJob, removeJob, setJobEnabled, updateJobs, findJob } from '../schedule.js';
+import { readJobs, addJob, removeJob, setJobEnabled, updateJobs, findJob, isBotJob } from '../schedule.js';
 import { schedulerStatus } from '../scheduler.js';
 import { readBuiltInSkills, readUserSkills } from '../extensions.js';
 import { readApprovalRules, addApprovalRule, removeApprovalRule, parseRules } from '../approvals.js';
@@ -14,12 +14,12 @@ import { eventLogSummary } from '../event-log.js';
 import { readTunables } from '../config.js';
 import { statsFor } from './learning-data.js';
 import { listScripts, showScript, deleteScript, exportScript, SCRIPT_NAME_PATTERN, SCRIPTS_DIR } from '../scripts.js';
-import { SCHEDULE_RUNS_DIR, SKILLS_DIR, MEMORY_DIR, DEBUG_DIR, LOG_DIR, ATTACHMENTS_DIR } from '../constants.js';
+import { SCHEDULE_RUNS_DIR, SKILLS_DIR, MEMORY_DIR, DEBUG_DIR, LOG_DIR, ATTACHMENTS_DIR, SUBAGENTS_DIR } from '../constants.js';
 
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const shortText = (value, limit) => typeof value === 'string' && value.length <= limit;
 
-export const FOLDERS = { skills: SKILLS_DIR, memory: MEMORY_DIR, debug: DEBUG_DIR, logs: LOG_DIR, attachments: ATTACHMENTS_DIR, runs: SCHEDULE_RUNS_DIR, scripts: SCRIPTS_DIR };
+export const FOLDERS = { skills: SKILLS_DIR, memory: MEMORY_DIR, debug: DEBUG_DIR, logs: LOG_DIR, attachments: ATTACHMENTS_DIR, runs: SCHEDULE_RUNS_DIR, scripts: SCRIPTS_DIR, subagents: SUBAGENTS_DIR };
 
 export function memoriesView() {
   return listMemories().map(({ name, description, type, updated, content }) => ({ name, description, type, updated, content }))
@@ -71,7 +71,7 @@ function healthOptionsView(options) {
 // A corrupt or locked schedule file yields an empty job list plus an `error`
 // message for the renderer, rather than a rejected request.
 function readJobViews() {
-  try { return { jobs: readJobs().map(jobView) }; }
+  try { return { jobs: readJobs().filter(job => !isBotJob(job)).map(jobView) }; }
   catch (error) { return { jobs: [], error: error.message }; }
 }
 
@@ -94,7 +94,7 @@ export function createJobFromDesktop(fields, workspace) {
 }
 
 export function jobActionFromDesktop(id, action) {
-  if (!shortText(id, 40) || !findJob(id)) throw new Error('That scheduled task no longer exists.');
+  if (!shortText(id, 40) || !findJob(id) || isBotJob(findJob(id))) throw new Error('That scheduled task no longer exists.');
   if (action === 'pause') setJobEnabled(id, false);
   else if (action === 'resume') setJobEnabled(id, true);
   else if (action === 'remove') removeJob(id);
@@ -195,8 +195,9 @@ export function overviewView() {
   // page reports the error itself.
   let stored = [];
   try { stored = readJobs(); } catch {}
-  const jobs = stored.filter(job => job.enabled && job.next_run_at).sort((a, b) => a.next_run_at.localeCompare(b.next_run_at));
+  const jobs = stored.filter(job => !isBotJob(job) && job.enabled && job.next_run_at).sort((a, b) => a.next_run_at.localeCompare(b.next_run_at));
   return {
+    bots: stored.filter(isBotJob).length,
     memories: listMemories().length,
     skills: readBuiltInSkills().length + readUserSkills().length,
     scripts: listScripts().total,

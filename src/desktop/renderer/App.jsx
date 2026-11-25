@@ -4,12 +4,16 @@ import { ChatView } from './ChatView.jsx';
 import { SettingsPanel } from './SettingsPanel.jsx';
 import { MemoryPage } from './MemoryPage.jsx';
 import { SchedulePage } from './SchedulePage.jsx';
+import { BotsPage } from './BotsPage.jsx';
 import { SkillsPage } from './SkillsPage.jsx';
 import { ScriptsPage } from './ScriptsPage.jsx';
 import { HistoryPage } from './HistoryPage.jsx';
 import { UsagePage } from './UsagePage.jsx';
 import { ActivityDrawer } from './ActivityDrawer.jsx';
+import { Splash } from './Splash.jsx';
 import { WorkspacePrompt } from './Dialogs.jsx';
+import { Tour } from './Tour.jsx';
+import { startupTour } from './tour-steps.js';
 import { useLoader } from './ui.jsx';
 import { createStore, receiveEvents, hydrate, selectChat, localError, setReasoning, chatsNeedingSnapshot, markLearnedUndone } from './chat-store.js';
 
@@ -78,6 +82,18 @@ function useSnapshots(store, dispatch) {
   }, [ids]);
 }
 
+// Offers the feature tour once per launch, when the shown chat is ready and
+// nothing waits on the user (first-run setup finishes first): the full tour
+// the first time, what is new after an update that added steps.
+function useStartupTour(ready, startTour) {
+  const checked = useRef(false);
+  useEffect(() => {
+    if (!ready || checked.current) return;
+    checked.current = true;
+    api.tour.status().then(view => { const tour = startupTour(view); if (tour) startTour(tour); }).catch(() => { /* no tour this launch */ });
+  }, [ready]);
+}
+
 export function App() {
   const [store, dispatch] = useReducer(reducer, undefined, createStore);
   const [page, setPage] = useState('chat');
@@ -86,10 +102,14 @@ export function App() {
   const [settings, setSettings] = useState(null);
   const [settingsError, setSettingsError] = useState('');
   const [savingSettings, setSavingSettings] = useState(false);
+  const [settingsTab, setSettingsTab] = useState('general');
   const [workspacePromptId, setWorkspacePromptId] = useState(null);
   const [composeRequest, setComposeRequest] = useState(null);
   const [attachRequest, setAttachRequest] = useState(null);
   const [toast, setToast] = useState('');
+  const [tour, setTour] = useState(null);
+  const [launched, setLaunched] = useState(false);
+  const [splashGone, setSplashGone] = useState(false);
   const drafts = useRef(new Map());
   const scrolls = useRef(new Map());
   const storeRef = useRef(store);
@@ -121,7 +141,7 @@ export function App() {
   useEffect(() => {
     api.sessions().then(sessions => dispatch({ type: 'events', events: [{ type: 'sessions', sessions }], now: Date.now() })).catch(report);
     loadProviders();
-    start().catch(report);
+    start().catch(report).finally(() => setLaunched(true));
   }, []);
   // The model of the shown chat changed (a /model command): refresh the picker.
   useEffect(() => { if (chat?.model) loadProviders(); }, [chat?.model]);
@@ -165,10 +185,13 @@ export function App() {
     drafts.current.delete(chatId); scrolls.current.delete(chatId);
     api.chats.close(chatId).catch(report);
   }, []);
-  const navigate = useCallback(async target => {
+  // navigate('settings', tab) opens a Settings tab; without one, the last
+  // tab shown. Until setup is done Settings opens on Models (providers).
+  const navigate = useCallback(async (target, tab) => {
     setPage(target);
     closeSidebarIfNarrow();
     if (target !== 'settings') return;
+    if (tab || storeRef.current.setupRequired) setSettingsTab(tab ?? 'models');
     setSettingsError('');
     try { setSettings(await api.getSettings()); } catch (error) { setSettingsError(error.message); }
   }, []);
@@ -206,9 +229,7 @@ export function App() {
   const saveSettings = async values => {
     setSavingSettings(true); setSettingsError('');
     try {
-      const saved = await api.saveSettings(values);
-      setSettings(saved);
-      await finishSetup();
+      setSettings(await api.saveSettings(values));
       return true;
     } catch (error) { setSettingsError(error.message); return false; }
     finally { setSavingSettings(false); }
@@ -255,8 +276,18 @@ export function App() {
       } catch (error) { report(error); }
     },
   }), []);
+  // The tour runs over the chat page; finishing or skipping it records the
+  // installed release as seen, so it is not offered again until an update.
+  const startTour = useCallback(next => { setPage('chat'); setTour(next); }, []);
+  const tourArea = useCallback(area => {
+    if (area === 'sidebar') setCollapsed(false);
+    else if (area === 'chat') closeSidebarIfNarrow();
+  }, []);
+  const closeTour = useCallback(() => { setTour(null); api.tour.markSeen().catch(() => { /* offered again next launch */ }); }, []);
+  useStartupTour(splashGone && page === 'chat' && Boolean(summary?.ready) && !chat?.prompt && !store.setupRequired, startTour);
+
   const compose = text => { setComposeRequest({ text, nonce: Date.now() }); setPage('chat'); };
-  const counts = useMemo(() => (overview ? { memories: overview.memories, jobs: overview.jobs, skills: overview.skills, scripts: overview.scripts } : null), [overview]);
+  const counts = useMemo(() => (overview ? { bots: overview.bots, memories: overview.memories, jobs: overview.jobs, skills: overview.skills, scripts: overview.scripts } : null), [overview]);
   const toggleSidebar = useCallback(() => setCollapsed(value => !value), []);
   const openSessionIds = useMemo(() => new Set(store.list.map(item => item.sessionId).filter(Boolean)), [store.list]);
   const activity = useMemo(() => {
@@ -280,17 +311,20 @@ export function App() {
         : <main className="chat chat-loading" aria-busy="true"><p className="page-note">Starting EDITH…</p></main>)}
       {page !== 'chat' && collapsed && <button type="button" className="icon-button show-sidebar" onClick={() => setCollapsed(false)} aria-label="Show sidebar">☰</button>}
       {page === 'memory' && <MemoryPage refresh={refresh} onError={report} onChanged={() => {}} />}
+      {page === 'bots' && <BotsPage refresh={refresh} onError={report} onCompose={compose} onOpenSession={id => resume(id)} />}
       {page === 'schedule' && <SchedulePage refresh={refresh} onError={report} onChanged={() => {}} onOpenSession={id => resume(id)} />}
       {page === 'skills' && <SkillsPage refresh={refresh} onError={report} onCompose={compose} />}
       {page === 'scripts' && <ScriptsPage refresh={refresh} onError={report} onCompose={compose} />}
       {page === 'usage' && <UsagePage refresh={refresh} />}
       {page === 'history' && <HistoryPage sessions={store.sessions} openSessionIds={openSessionIds} onResume={id => resume(id)} onDelete={deleteSaved} />}
-      {page === 'settings' && <SettingsPanel initial={settings} onSave={saveSettings} onError={report}
+      {page === 'settings' && <SettingsPanel initial={settings} tab={settingsTab} onTab={setSettingsTab} onSave={saveSettings} onError={report}
         onEditGuidance={() => { if (selectedId) { setPage('chat'); actions.submit(selectedId, '/agents edit').catch(report); } }}
-        providers={providers} onProvidersChanged={setProviders} onUseModel={switchModel} saving={savingSettings} error={settingsError} />}
+        providers={providers} onProvidersChanged={setProviders} onUseModel={switchModel} onStartTour={startTour} saving={savingSettings} error={settingsError} />}
     </div>
     <ActivityDrawer open={store.drawerOpen} chatId={selectedId} onClose={() => dispatch({ type: 'drawer', open: false })} entries={activity}
       reasoning={Boolean(chat?.reasoning)} onReasoningChange={visible => dispatch({ type: 'reasoning', chatId: selectedId, visible })} refresh={refresh} onError={report} />
+    <Splash ready={launched} onGone={() => setSplashGone(true)} />
     {workspacePromptId && <WorkspacePrompt onCancel={() => setWorkspacePromptId(null)} onResumeHere={() => resume(workspacePromptId, true)} />}
+    {tour && page === 'chat' && <Tour tour={tour} onArea={tourArea} onClose={closeTour} />}
   </div>;
 }

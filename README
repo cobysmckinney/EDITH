@@ -75,8 +75,9 @@ DESKTOP EXPERIENCE
            tools, skills and saved sessions as the terminal. First launch presents
            setup dialogs for an API provider or an existing local vendor sign-in.
            The left rail holds New chat and the sections, with live counts:
-           Chat, Memory (review, search, add, edit and forget memories),
-           Schedule (create tasks with plain timing choices, run, pause,
+           Chat, Bots (create task bots, run or teach them, read and edit
+           what they learned, and read their recent runs), Memory (review,
+           search, add, edit and forget memories), Schedule (create tasks with plain timing choices, run, pause,
            delete, and read each task's last report), Skills (read every
            workflow, start one, or teach a new one) and Settings (model
            providers, behavior, web search, context and cost,
@@ -638,6 +639,37 @@ SCHEDULED TASKS
        and announced with a desktop notification. /schedule lists, pauses,
        resumes, runs or removes jobs.
 
+BOTS
+       A bot is a task EDITH keeps doing and gets better at: "make a bot
+       that checks the supplier portal every weekday at 9 and lists new
+       orders." Create one on the Bots page or in a chat (bot_create, after
+       agreeing its mission and schedule). Its schedule is optional; an
+       on-demand bot waits until it is run from the Bots page, a chat
+       (bot_run) or /schedule run <id>.
+
+       Each bot has a mission (set by you) and a notebook (written by the
+       bot): where things are, steps that worked, pitfalls, your
+       corrections, and where the last run left off. Every run starts
+       from the mission, the notebook and the last three run results, and
+       ends by rewriting the notebook with bot_notebook (at most 8000
+       characters; text that looks like a password, token or key is
+       refused). The previous notebook version is kept, and Undo last change
+       on the Bots page swaps back to it. You can edit the notebook directly.
+
+       Teach in chat opens a chat that runs the mission with you watching,
+       so the bot can ask questions and take corrections before it works
+       alone. Telling EDITH in any chat how a bot should work ("tell the
+       inbox bot to skip newsletters") also updates its notebook.
+
+       Bots run through the scheduler, exactly like scheduled tasks (same
+       process isolation, approvals denied, computer use only when allowed,
+       notifications). Runs are saved as "[Bot] <name>" sessions and logged
+       in ~/.edith/schedule-runs/<id>; the Bots page shows recent runs with
+       their reports. An unattended run cannot create, change, run or delete
+       bots, and may write only its own notebook. Subagents cannot manage
+       bots. Bots are stored in ~/.edith/schedule.json as jobs of kind "bot"
+       and do not appear on the Schedule page.
+
 APPROVAL RULES
        ~/.edith/approvals.json refines when tools need approval:
            { "rules": [
@@ -949,6 +981,10 @@ TOOL EXECUTION PROTOCOLS
        list_scheduled_tasks / cancel_scheduled_task
            See WEB, MEMORY AND PLANS, SUBAGENTS and SCHEDULED TASKS.
 
+       bot_create / bot_list / bot_get / bot_update / bot_run /
+       bot_notebook / bot_delete (tool group "bots", loaded on demand)
+           See BOTS. bot_notebook needs no approval, like memory_save.
+
        Modes:
 
        Bridge Mode (Default & Recommended)
@@ -1106,7 +1142,10 @@ FILES
            Daily token and cost totals.
 
        ~/.edith/schedule.json, ~/.edith/schedule-runs/, ~/.edith/scheduler.lock
-           Scheduled tasks, their run reports, and the runner lock.
+           Scheduled tasks and bots, their run reports, and the runner lock.
+
+       ~/.edith/bots/<id>.md, ~/.edith/bots/<id>.previous.md
+           Each bot's notebook and its previous version.
 
        ~/.edith/approvals.json
            Optional approval rules.

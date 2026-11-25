@@ -10,7 +10,7 @@ import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import { CONFIG_DIR, SCHEDULE_RUNS_DIR } from "./constants.js";
-import { readJobs, updateJobs, nextRunAfter, findJob } from "./schedule.js";
+import { readJobs, updateJobs, nextRunAfter, findJob, isBotJob } from "./schedule.js";
 import { readTunables } from "./config.js";
 import { recordDiagnostic } from "./diagnostics.js";
 import { reportIncident } from "./incidents.js";
@@ -210,8 +210,9 @@ function markStarted(job, now) {
     // Next run counts from now, so a job missed while EDITH was closed runs
     // once on catch-up rather than once per missed slot.
     const next = entry.schedule ? nextRunAfter(entry.schedule, now, now) : null;
+    // A bot with no further slot stays active and waits to be run again.
     return { ...entry, last_run_at: new Date(now).toISOString(), last_status: "running",
-      next_run_at: next ? new Date(next).toISOString() : null, enabled: next ? entry.enabled : false };
+      next_run_at: next ? new Date(next).toISOString() : null, enabled: next || isBotJob(entry) ? entry.enabled : false };
   }));
   return claimed;
 }
@@ -321,7 +322,8 @@ export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob
 // Inside the child process: run one job with a headless agent.
 // ---------------------------------------------------------------------------
 
-function runPrompt(job) {
+async function runPrompt(job) {
+  if (isBotJob(job)) return (await import("./bots.js")).botRunPrompt(job);
   return `SCHEDULED TASK "${job.name}" (id ${job.id}), started by EDITH's scheduler at ${new Date().toLocaleString()}.\n` +
     "Nobody is watching this run. Do not ask questions or wait for replies; operations that need approval are denied. " +
     "Do the task, then finish with a short report of what you found or did, leading with anything that needs the user's attention.\n\n" +
@@ -376,7 +378,7 @@ function writeRunRecord(job, record) {
 
 async function saveRunSession(agent, job) {
   const { saveSession, listSessions, deleteSession, pruneScheduledSessions } = await import("./sessions.js");
-  const title = `[Scheduled] ${job.name}`;
+  const title = `${isBotJob(job) ? "[Bot]" : "[Scheduled]"} ${job.name}`;
   // Sessions saved before scheduled runs were marked carry only the title.
   const legacy = listSessions().filter((entry) => !entry.recovery && !entry.scheduled && entry.title === title.slice(0, 60));
   for (const entry of legacy.slice(SESSIONS_KEPT_PER_JOB - 1)) {
@@ -429,10 +431,13 @@ export async function runJobHere(jobId, { createAgent, notify } = {}) {
   let coverage = null;
   const errors = [];
   let startedAgent = false;
+  // The bot being run may write its own notebook, and nothing else (features/bots.js).
+  const bots = isBotJob(job) ? await import("./bots.js") : null;
+  bots?.setActiveBotRun(job.id);
   try {
     await agent.start();
     startedAgent = true;
-    await agent.submit(runPrompt(job));
+    await agent.submit(await runPrompt(job));
     const snapshot = agent.sessionSnapshot();
     const task = snapshot.taskEvidence;
     if (task) evidence = taskReceiptReport(task);
@@ -450,7 +455,7 @@ export async function runJobHere(jobId, { createAgent, notify } = {}) {
         sessionId = await saveRunSession(agent, job);
       } catch { errors.push('Interrupted session could not be saved.'); }
     }
-    await agent.quit();
+    try { await agent.quit(); } finally { bots?.setActiveBotRun(null); }
   }
   const statedOutcome = ui.outcome ?? (errors.length ? "Needs attention" : "Finished");
   const outcome = coverage?.partial && ["Finished", "Verified"].includes(statedOutcome) ? "Partial" : statedOutcome;

@@ -140,6 +140,12 @@ contextBridge.exposeInMainWorld('edith', Object.freeze({
     check: () => invoke('update-check'),
     install: () => invoke('update-install'),
   }),
+  // The feature tour: which release's tour was seen; markSeen() records the
+  // installed release (main picks the version, the renderer cannot).
+  tour: Object.freeze({
+    status: () => invoke('tour-status'),
+    markSeen: () => invoke('tour-seen'),
+  }),
   usageReport: period => (['24h', '7d', '30d', '90d'].includes(period) ? invoke('usage-report', period) : Promise.reject(new Error('Invalid period.'))),
   memories: () => invoke('memories'),
   saveMemory: fields => invoke('memory-save', fields),
@@ -147,6 +153,13 @@ contextBridge.exposeInMainWorld('edith', Object.freeze({
   schedule: () => invoke('schedule'),
   createScheduledTask: fields => invoke('schedule-create', fields),
   scheduleAction: (id, action) => invoke('schedule-action', id, action),
+  // Task bots. Ids, actions and fields are re-validated in main.
+  bots: Object.freeze({
+    view: () => invoke('bots'),
+    create: fields => invoke('bot-create', fields),
+    action: (id, action, payload = null) => (typeof id === 'string' && typeof action === 'string'
+      ? invoke('bot-action', id, action, payload) : Promise.reject(new Error('Invalid bot action.'))),
+  }),
   skills: () => invoke('skills'),
   // The learning loop (Skills page, chat notices). Names/ids are re-validated in main.
   learning: Object.freeze({
@@ -170,6 +183,13 @@ contextBridge.exposeInMainWorld('edith', Object.freeze({
   permissions: () => invoke('permissions'),
   addPermission: rule => invoke('permission-add', rule),
   removePermission: index => invoke('permission-remove', index),
+  // Settings, Subagents. Main re-validates every field.
+  subagents: Object.freeze({
+    view: () => invoke('subagents'),
+    save: settings => invoke('subagents-save', settings),
+    create: fields => invoke('subagent-create', fields),
+    remove: name => (typeof name === 'string' ? invoke('subagent-delete', name) : Promise.reject(new Error('Invalid subagent.'))),
+  }),
   usage: () => onShown('chats:usage'),
   diagnostics: () => invoke('diagnostics'),
   sessions: () => invoke('sessions'),

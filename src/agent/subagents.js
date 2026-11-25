@@ -28,7 +28,7 @@ import { featureContextCategories } from "../features/index.js";
 import { readProviders, matchModel, providerToolMode, isProviderDisabled } from "../providers.js";
 import { recordDiagnostic } from "../diagnostics.js";
 import { LOAD_TOOLS_NAME, toolGroupOf } from "../toolsets.js";
-import { DEFAULT_SUBAGENT, findProfile } from "../subagents/profiles.js";
+import { findProfile } from "../subagents/profiles.js";
 import { SUBMIT_REPORT_DEFINITION, SUBMIT_REPORT_NAME, buildReport, changesFrom, readSources } from "../subagents/report.js";
 import { LEASED_TOOLS } from "./computer-lease.js";
 import { createToolset } from "./tool-groups.js";
@@ -46,6 +46,7 @@ export const SUBAGENT_EXCLUDED_TOOLS = new Set([
   "delegate_task", "update_plan", "use_skill", "save_skill", "propose_plan",
   "memory_save", "memory_delete",
   "schedule_task", "cancel_scheduled_task", "health_schedule", "health_check_define", "health_baseline",
+  "bot_create", "bot_update", "bot_run", "bot_notebook", "bot_delete",
   "shell_session", "run_shell_elevated", "admin_session",
   "host_add", "host_update", "host_remove", "host_credential_set", "host_note",
   "script_save", "script_delete", "script_generate_tests",
@@ -337,7 +338,7 @@ export function installSubagents(ctx) {
   async function runSubagent(args = {}, _context, parent, parentTool) {
     if (!String(args.task ?? "").trim()) return { error: "delegate_task needs a task." };
     if (parent.depth >= MAX_SUBAGENT_DEPTH) return { error: "Subagents cannot delegate further.", not_executed: true };
-    const profile = findProfile(profiles(), args.agent ?? DEFAULT_SUBAGENT);
+    const profile = findProfile(profiles(), args.agent);
     if (!profile) return { error: `No subagent named ${args.agent}. Use one listed in delegate_task.`, not_executed: true };
     const controller = new AbortController();
     const signal = AbortSignal.any([parent.signal, controller.signal]);

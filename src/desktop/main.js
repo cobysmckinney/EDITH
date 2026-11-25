@@ -8,6 +8,8 @@ import { installCrashReporting, reportIncident, onIncidentSaved } from '../incid
 import { startScheduler } from '../scheduler.js';
 import * as data from './data.js';
 import * as learning from './learning-data.js';
+import * as bots from './bots-data.js';
+import * as subagents from './subagents-data.js';
 import { storeAttachmentFromPath, storeAttachmentFromBytes, MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES } from '../attachments.js';
 import { listSessions, loadSession, groupSessionsByConversation } from '../sessions.js';
 import { saveConfig, readSavedConfig, guidanceSharingEnabled } from '../config.js';
@@ -21,6 +23,7 @@ import { providersView, saveProvider, deleteProvider, activateProvider, findProv
 import { routingView } from '../load-balancer.js';
 import { createChatManager, createChatListStore } from './chats.js';
 import { createUpdateController, updateDownloads } from './updates.js';
+import { createTourStore } from './tour.js';
 import { trustSystemCertificates } from '../system-ca.js';
 
 // Company root certificates from the Windows store, for HTTPS on work networks
@@ -388,6 +391,10 @@ function installUpdateHandlers() {
   handle('update-status', () => updates.view());
   handle('update-check', () => updates.checkNow());
   handle('update-install', () => updates.install());
+  // The feature tour: which release's tour was seen; marking records the installed one.
+  const tour = createTourStore(join(CONFIG_DIR, 'desktop-tour.json'), updates.view().current.version);
+  handle('tour-status', () => tour.view());
+  handle('tour-seen', () => tour.markSeen());
 }
 
 // Memory, schedule, skills, permissions, folders and diagnostics: shared
@@ -428,6 +435,9 @@ function installDataHandlers() {
   handle('schedule', () => data.scheduleView());
   handle('schedule-create', fields => data.createJobFromDesktop(fields, process.cwd()));
   handle('schedule-action', (id, action) => data.jobActionFromDesktop(id, action));
+  handle('bots', () => bots.botsView());
+  handle('bot-create', fields => bots.createBotFromDesktop(fields, process.cwd()));
+  handle('bot-action', (id, action, payload) => bots.botActionFromDesktop(id, action, payload));
   handle('skills', () => data.skillsView());
   // Learning loop: suggestions, history, undo/restore, mode. See learning-data.js.
   handle('learning', () => learning.learningView());
@@ -454,6 +464,11 @@ function installDataHandlers() {
   handle('permission-add', rule => data.addPermissionFromDesktop(rule));
   handle('permission-remove', index => data.removePermissionFromDesktop(index));
   handle('diagnostics', () => data.diagnosticsView());
+  // Subagent overrides apply from each chat's next model round.
+  handle('subagents', () => subagents.subagentsView());
+  handle('subagents-save', settings => subagents.saveSubagentsFromDesktop(settings));
+  handle('subagent-create', fields => subagents.createSubagentFromDesktop(fields));
+  handle('subagent-delete', name => subagents.deleteSubagentFromDesktop(name));
 }
 
 app.whenReady().then(async () => {

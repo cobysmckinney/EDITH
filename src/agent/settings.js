@@ -5,6 +5,7 @@
 import { CONFIG_PATH, DEFAULT_MAX_TOOL_ROUNDS, HARD_MAX_TOOL_ROUNDS } from "../constants.js";
 import { TOOL_DEFINITIONS, isReadOnlyTool } from "../tool-definitions.js";
 import { readSubagentProfiles, delegateTaskDefinition } from "../subagents/profiles.js";
+import { readSubagentSettings, applySubagentSettings } from "../subagents/settings.js";
 import {
   readSavedConfig, saveConfig, readAgentsContext, readWorkspaceGuidance, saveGuidance,
   normalizeConfigValue, normalizeToolMode, guidanceSharingEnabled, ensureExtensionDirs,
@@ -47,8 +48,10 @@ export function installSettings(ctx) {
     refreshSubagents();
     // Scheduled runs without computer permission never see those tools.
     const excluded = new Set(dependencies.excludeTools ?? []);
-    // delegate_task lists this agent's subagents, built in and personal.
+    // delegate_task lists this agent's subagents, built in and personal; it
+    // is left out when Settings switches delegation (or every subagent) off.
     const delegate = delegateTaskDefinition(ctx.subagentProfiles);
+    if (!ctx.subagentProfiles.length) excluded.add(delegate.function.name);
     ctx.combinedToolDefinitions = [
       ...TOOL_DEFINITIONS.map((definition) => definition.function.name === delegate.function.name ? delegate : definition),
       ...ctx.userTools.filter((t) => !t.error).map((t) => t.definition),
@@ -62,11 +65,17 @@ export function installSettings(ctx) {
     }
   }
 
-  // Personal subagents in ~/.edith/subagents. A file's problems are reported
-  // once, not on every turn.
+  // Personal subagents in ~/.edith/subagents, with the overrides from
+  // Settings applied. A file's problems are reported once, not on every turn.
+  // subagentProfiles: the ones EDITH may delegate to; allSubagentProfiles:
+  // every one defined, for /subagents.
   function refreshSubagents() {
     const { profiles, warnings } = readSubagentProfiles({ isReadOnlyTool: (name) => isReadOnlyTool(name, TOOL_DEFINITIONS) });
-    ctx.subagentProfiles = profiles;
+    const { settings, warning } = readSubagentSettings();
+    if (warning) warnings.push(warning);
+    ctx.allSubagentProfiles = profiles;
+    ctx.subagentSettings = settings;
+    ctx.subagentProfiles = applySubagentSettings(profiles, settings);
     const notice = warnings.join("\n");
     if (notice && notice !== ctx.subagentWarnings) for (const warning of warnings) ui.activity(warning);
     ctx.subagentWarnings = notice;

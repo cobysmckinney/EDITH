@@ -20,14 +20,14 @@ const STARTERS = [
 
 // A running Greek key, drawn once under the greeting like the band on a
 // stele. Each 20-unit tile is a squared spiral joined along the baseline.
-function Meander() {
+export function Meander({ id = 'meander-key' }) {
   return <svg className="meander" height="16" aria-hidden="true" focusable="false">
     <defs>
-      <pattern id="meander-key" width="20" height="20" patternUnits="userSpaceOnUse" patternTransform="scale(.8)">
+      <pattern id={id} width="20" height="20" patternUnits="userSpaceOnUse" patternTransform="scale(.8)">
         <path d="M0 19H20M19 19V1H3v14h12V5H7v6h4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="square" />
       </pattern>
     </defs>
-    <rect width="100%" height="16" fill="url(#meander-key)" />
+    <rect width="100%" height="16" fill={`url(#${id})`} />
   </svg>;
 }
 

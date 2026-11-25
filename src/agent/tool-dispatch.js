@@ -133,7 +133,9 @@ const updateRejection = () => ({ error: 'Not executed: task update received befo
 
 // Delegating is a container for the subagent's own calls, which record their
 // own effects. The delegation itself is never an action in the task record.
-const recordsEvidence = (tool) => tool.name !== "save_skill" && tool.name !== DELEGATE_TOOL_NAME;
+// A bot's notebook is EDITH's own validated record of the bot's lessons, not
+// a task effect: writing it must not leave a bot run Partial.
+const recordsEvidence = (tool) => tool.name !== "save_skill" && tool.name !== DELEGATE_TOOL_NAME && tool.name !== "bot_notebook";
 
 export function installToolDispatch(ctx) {
   const { telemetry, toolStarts, actionIds, batchLinks, batchLinkErrors, confirmSerially, checkCurrent, isCurrent } = ctx;

@@ -1,0 +1,104 @@
+// The feature tour: what each step points at and says, and which steps to
+// show. One list serves both tours. On first launch every step shows (except
+// news-only ones); after an update, the steps whose `since` is newer than the
+// release whose tour was last seen show as "What's new".
+//
+// To announce a feature in a release: add a step with `since` set to that
+// release's version (package.json). `target` is a CSS selector; a step whose
+// target is missing (or has no `target`) shows as a centred card. `area` says
+// where the target lives, so the app can open or close the sidebar for it.
+// `newsOnly` steps appear only in "What's new", not in the full tour.
+
+export const BASELINE = '1.0.0';
+
+export const TOUR_STEPS = [
+  { id: 'composer', since: BASELINE, area: 'chat', target: '#composer', title: 'Tell EDITH what you need',
+    body: 'Describe a task in plain words: research a question, sort out admin, or work in an app on your screen. Attach files with the clip or by dropping them, and type / for commands.' },
+  { id: 'conversation', since: BASELINE, area: 'chat', target: '#conversation', title: 'Watch it work',
+    body: 'Each reply shows its steps live, with a status line, then folds them into a one-line summary. Questions and approvals appear right here in the chat.' },
+  { id: 'modes', since: '5.0.0', area: 'chat', target: '.mode-switch[role="radiogroup"]', title: 'Choose how much it asks',
+    body: 'Ask waits for your approval before every change. Auto runs changes without asking. Plan looks around read-only and proposes a plan first; approving it carries the plan out. Risky commands and Administrator actions always ask.' },
+  { id: 'foreground', since: '5.0.0', area: 'chat', target: '.foreground-switch', title: 'Foreground control',
+    body: 'Off, EDITH works in apps without taking over your screen. On, it may bring apps to the front and take focus. This applies to every chat, and you can switch it while a task runs.' },
+  { id: 'model', since: BASELINE, area: 'chat', target: '.model-picker, .model-trigger', title: 'Pick a model',
+    body: 'Each chat can use its own model. Add providers and keys in Settings. When a provider reaches its usage limit, EDITH switches it off until it resets and moves to another one.' },
+  { id: 'activity', since: BASELINE, area: 'chat', target: '#activity-toggle', title: 'Activity and diagnostics',
+    body: 'The full record of what EDITH did, token usage, and a debug pack to save if something goes wrong.' },
+  { id: 'chats', since: '5.0.0', area: 'sidebar', target: '#new-chat', title: 'Several chats at once',
+    body: 'Start a new chat while another one works. Working chats sit at the top of the list. Settle a chat when its work is done to move it out of the way; its conversation stays in History.' },
+  { id: 'bots', since: '5.1.0', area: 'sidebar', target: '#nav-bots', title: 'Bots',
+    body: 'A bot is a task EDITH keeps doing, on a schedule or whenever you run it. Each run reads the bot\'s notebook and updates it with what it learned, so it gets better at the job. You can edit or undo the notebook here.' },
+  { id: 'schedule', since: BASELINE, area: 'sidebar', target: '#nav-schedule', title: 'Schedule',
+    body: 'Recurring tasks, such as a weekday morning briefing, run on their own while EDITH is open.' },
+  { id: 'skills', since: BASELINE, area: 'sidebar', target: '#nav-skills', title: 'Skills',
+    body: 'Reusable workflows. EDITH can learn new ones from multi-step tasks; review and undo them here.' },
+  { id: 'memory', since: BASELINE, area: 'sidebar', target: '#nav-memory', title: 'Memory',
+    body: 'What EDITH remembers about you and your work, carried into every session. Ask it to remember something, or edit the list here.' },
+  { id: 'history', since: BASELINE, area: 'sidebar', target: '#nav-history', title: 'History',
+    body: 'Saved conversations. Pick one up where you left off.' },
+  { id: 'subagents', since: '5.0.0', newsOnly: true, title: 'Subagents',
+    body: 'For bigger tasks EDITH can hand parts to subagents (a researcher, a verifier, a worker) that run at the same time and report back. Their steps appear nested in the reply.' },
+  { id: 'usage-pause', since: '5.0.0', newsOnly: true, title: 'Pauses on usage limits',
+    body: 'When every provider is out of quota, a task pauses and continues by itself after the limit resets, instead of failing.' },
+  { id: 'settings', since: BASELINE, area: 'sidebar', target: '#settings', title: 'Settings',
+    body: 'Providers and models, what EDITH may do without asking, and updates. You can take this tour again from Settings, Storage and updates.' },
+  { id: 'tour', since: '5.1.0', newsOnly: true, area: 'sidebar', target: '#settings', title: 'A tour of EDITH',
+    body: 'New users get a short tour on first launch, and updates show what changed, like this. Take the full tour any time from Settings, Storage and updates.' },
+];
+
+// Compares release versions numerically ("5.10.0" is after "5.9.2"). A
+// pre-release or build suffix is ignored.
+export function compareVersions(a, b) {
+  const parts = value => String(value).split(/[-+]/)[0].split('.').map(part => Number.parseInt(part, 10) || 0);
+  const left = parts(a), right = parts(b);
+  for (let index = 0; index < Math.max(left.length, right.length); index++) {
+    const difference = (left[index] ?? 0) - (right[index] ?? 0);
+    if (difference) return Math.sign(difference);
+  }
+  return 0;
+}
+
+const majorMinor = version => String(version).split(/[-+]/)[0].split('.').slice(0, 2).join('.');
+
+function welcomeStep() {
+  return { id: 'welcome', title: 'Welcome to EDITH',
+    body: 'A personal agent for research, admin and work in the apps on your screen. Here is a quick look around; it takes about a minute.' };
+}
+
+function newsIntro(version, steps) {
+  return { id: 'news', title: `What's new in EDITH ${majorMinor(version)}`, list: steps.map(step => step.title),
+    body: 'A quick look at what changed in this update.' };
+}
+
+// The whole tour, for first launch or "Take the tour".
+export function fullTour() {
+  return { kind: 'tour', steps: [welcomeStep(), ...TOUR_STEPS.filter(step => !step.newsOnly)] };
+}
+
+// Steps added after `seenVersion`, up to the installed `version`.
+export function newsSince(seenVersion, version, steps = TOUR_STEPS) {
+  return steps.filter(step => step.since !== BASELINE &&
+    compareVersions(step.since, seenVersion) > 0 && compareVersions(step.since, version) <= 0);
+}
+
+function newsTour(version, steps) {
+  return steps.length ? { kind: 'news', version, steps: [newsIntro(version, steps), ...steps] } : null;
+}
+
+// What to show at startup: the full tour when no tour was seen, what is new
+// when the installed release added steps, otherwise nothing.
+export function startupTour({ version, seenVersion } = {}) {
+  if (!version) return null;
+  if (!seenVersion) return fullTour();
+  return newsTour(version, newsSince(seenVersion, version));
+}
+
+// "What's new" on demand: the newest release (up to the installed one) that
+// added steps.
+export function latestNews(version, steps = TOUR_STEPS) {
+  const releases = [...new Set(steps.map(step => step.since))]
+    .filter(since => since !== BASELINE && compareVersions(since, version) <= 0)
+    .sort(compareVersions);
+  const newest = releases.at(-1);
+  return newest ? newsTour(newest, steps.filter(step => step.since === newest)) : null;
+}

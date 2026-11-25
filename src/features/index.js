@@ -52,8 +52,9 @@ import learning from "./learning.js";
 import scripts from "./scripts.js";
 import elevation from "./elevation.js";
 import remoteHosts from "./remote-hosts.js";
+import bots from "./bots.js";
 
-const FEATURES = [shellSession, scriptCheck, health, eventLog, changesFeature, learning, scripts, elevation, remoteHosts];
+const FEATURES = [shellSession, scriptCheck, health, eventLog, changesFeature, learning, scripts, elevation, remoteHosts, bots];
 
 export function featureList() { return FEATURES; }
 

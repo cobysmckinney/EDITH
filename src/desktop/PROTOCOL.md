@@ -67,6 +67,20 @@ Global (not per chat) on `window.edith`: `sessions()`, `getSettings()`,
 `removePermission(index)`, `diagnostics()`, and `learning.*` (see Learning loop).
 `removePermission(index)`, `diagnostics()`, and the script library methods below.
 
+### Subagents (`window.edith.subagents`)
+
+Settings, Subagents. Overrides live in `~/.edith/subagents/settings.json`
+(`src/subagents/settings.js`); the engine re-reads them every model round.
+
+| Method | Resolves to | Notes |
+| --- | --- | --- |
+| `view()` | `{ enabled, profiles, warnings, limits }` | Every built-in and personal subagent with its effective model and budget, its defaults, and whether it is on. |
+| `save(settings)` | `view()` result | `{ enabled, profiles: { name: { enabled, model, maxRounds, maxToolCalls } } }`. Values equal to a subagent's defaults are dropped. |
+| `create(fields)` | `view()` result | `{ name, description, access: 'read-only'\|'act', tools: 'read-only'\|'all'\|'list', toolList, instructions }`; writes `~/.edith/subagents/<name>.md`, never over an existing file. |
+| `remove(name)` | `view()` result | Personal subagents only; built-in ones can only be switched off. |
+
+`openFolder('subagents')` opens the personal subagents folder.
+
 ### Script library (`window.edith`)
 
 Saved PowerShell scripts in `~/.edith/scripts` (see `src/scripts.js`). Names
@@ -84,6 +98,20 @@ runs a script: "Ask EDITH to run" only prefills the composer with a
 
 `openFolder('scripts')` opens the library folder. `overview()` also reports
 `scripts` (the number of saved scripts).
+
+### Feature tour (`window.edith.tour`)
+
+| Method | Resolves to | Notes |
+| --- | --- | --- |
+| `status()` | `{ version, seenVersion }` | The installed release and the release whose tour was last finished or skipped (`null` if none), from `~/.edith/desktop-tour.json`. |
+| `markSeen()` | `{ version, seenVersion }` | Records the installed release as seen. Takes no arguments: the main process picks the version. |
+
+The renderer decides what to show (`renderer/tour-steps.js`): the full tour
+when `seenVersion` is null, "What's new" when the installed release added
+steps since `seenVersion`, otherwise nothing. It starts once per launch,
+after setup, when the shown chat is ready and no question is waiting.
+Settings, Storage and updates replays the tour or the newest release's "What's new".
+To announce a feature, add a step whose `since` is the release version.
 
 ### Settings while chats work
 

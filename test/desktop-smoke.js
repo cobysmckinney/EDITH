@@ -73,7 +73,13 @@ writeFileSync(join(fixture, '.edith/memory/prefers-short-replies.md'),
 writeFileSync(join(fixture, '.edith/schedule.json'), JSON.stringify({ jobs: [{
   id: 'fixture1', name: 'Morning inbox summary', schedule: '0 8 * * 1-5', prompt: 'Summarize unread email.', workspace: fixture,
   allow_computer: false, enabled: true, created_at: '2026-09-20T10:00:00.000Z', next_run_at: '2099-01-01T08:00:00.000Z',
-  last_run_at: null, last_status: null, runs: 0 }] }));
+  last_run_at: null, last_status: null, runs: 0 }, {
+  id: 'b0b0b0b0', kind: 'bot', name: 'Supplier portal bot', schedule: null, prompt: 'Check the supplier portal for new orders.', workspace: fixture,
+  allow_computer: true, enabled: true, created_at: '2026-09-20T10:00:00.000Z', next_run_at: null,
+  last_run_at: '2026-09-21T09:00:00.000Z', last_status: 'Finished', runs: 3 }] }));
+// The bot's notebook contains markup that must show as text.
+mkdirSync(join(fixture, '.edith/bots'), { recursive: true });
+writeFileSync(join(fixture, '.edith/bots/b0b0b0b0.md'), '## Where things are\n- Orders tab, sorted newest first <b>bold?</b>\n');
 // A saved script with two versions for the Scripts page. The code contains
 // markup that must show as text.
 mkdirSync(join(fixture, '.edith/scripts/Get-Smoke/versions'), { recursive: true });
@@ -149,6 +155,35 @@ try {
     await until("!!document.getElementById('conversation') && !document.querySelector('.setup-banner')");
   }
   await until(idle);
+  // First launch (after setup, if any): the feature tour opens once the chat
+  // is ready. It points at real controls, keeps focus, and finishing it
+  // records the installed release so it is not offered again.
+  await until("!!document.querySelector('.tour-card[role=dialog]')");
+  await until("document.querySelector('.tour-card')?.style.opacity !== '0'");
+  assert.equal(await js("document.querySelector('.tour-card').dataset.step"), 'welcome');
+  assert.equal(await js("document.activeElement?.classList.contains('tour-next')"), true, 'the tour has focus');
+  await shot('tour-welcome');
+  await js("document.querySelector('.tour-next').click()");
+  await until("document.querySelector('.tour-card')?.dataset.step === 'composer' && !!document.querySelector('.tour-spotlight')");
+  await shot('tour-composer');
+  let sawBots = false;
+  for (let i = 0; i < 40 && await js("!!document.querySelector('.tour-card')"); i++) {
+    if (await js("document.querySelector('.tour-card').dataset.step === 'schedule'")) {
+      await until("!!document.querySelector('.tour-spotlight')");
+      await shot('tour-sidebar');
+    }
+    if (await js("document.querySelector('.tour-card').dataset.step === 'bots'")) {
+      sawBots = true;
+      await until("!!document.querySelector('.tour-spotlight')");
+      await shot('tour-bots');
+    }
+    await js("document.querySelector('.tour-next').click()");
+    await new Promise(resolve => setTimeout(resolve, 30));
+  }
+  assert.equal(await js("!!document.querySelector('.tour-layer')"), false, 'Done closes the tour');
+  assert.ok(sawBots, 'the tour points at Bots');
+  await until("window.edith.tour.status().then(view => view.seenVersion === view.version)");
+  await until("document.activeElement?.id === 'input'");
   await js("document.getElementById('new-chat').click()");
   assert.equal(await js('typeof window.require'), 'undefined');
   assert.equal(await js('typeof window.process'), 'undefined');
@@ -312,13 +347,38 @@ try {
   await js(`${chatItem(secondChat)}.querySelector('.chat-close').click()`);
   await until(`!${chatItem(secondChat)} && document.querySelector('.chat-item.selected')?.dataset.chatId === ${JSON.stringify(firstChat)}`);
 
+  // Settings: one tab at a time; changes save as they are made.
   await js("document.getElementById('settings').click()");
-  await until("!!document.getElementById('settings-form') && !!document.querySelector('#settings-providers')");
+  await js("document.getElementById('settings-tab-general').click()");
+  await until("document.querySelectorAll('#settings-panel-general .setting-toggle').length >= 4");
+  await shot('settings');
+  const recovery = await js("window.edith.getSettings().then(value => value.recoveryEnabled)");
+  const toggleRecovery = "[...document.querySelectorAll('#settings-panel-general .setting-toggle')].find(toggle => toggle.textContent.includes('Session recovery')).click()";
+  await js(toggleRecovery);
+  await until(`window.edith.getSettings().then(value => value.recoveryEnabled === ${!recovery})`);
+  await until("document.querySelector('.settings-status')?.textContent.includes('Saved')");
+  await js(toggleRecovery);
+  await until(`window.edith.getSettings().then(value => value.recoveryEnabled === ${recovery})`);
+  await js("document.getElementById('settings-tab-models').click()");
+  await until("!!document.querySelector('#settings-providers')");
   assert.equal(await js("document.querySelectorAll('.provider-row').length"), 1);
   assert.equal(await js("window.edith.getSettings().then(value => JSON.stringify(value).includes('smoke-fixture'))"), false);
   assert.equal(await js("window.edith.providers().then(value => JSON.stringify(value).includes('smoke-fixture'))"), false);
-  await shot('settings');
+  await shot('settings-models');
+  // Subagents: the built-in ones are listed; switching one off is saved and
+  // the main process keeps it off.
+  await js("document.getElementById('settings-tab-subagents').click()");
+  await until("document.querySelectorAll('.subagent-row').length >= 3");
+  await js("document.querySelector('.subagent-row:nth-child(3) .switch-only').click()");
+  await until("window.edith.subagents.view().then(view => view.profiles.filter(profile => !profile.enabled).length === 1)");
+  await until("!!document.querySelector('.subagent-row.is-off')");
+  await js("document.querySelector('.subagent-row.is-off button[aria-expanded]').click()");
+  await until("!!document.querySelector('.subagent-editor')");
+  await shot('settings-subagents');
+  await js("document.querySelector('.subagent-row.is-off .switch-only').click()");
+  await until("window.edith.subagents.view().then(view => view.profiles.every(profile => profile.enabled))");
   // Updates: the installed release shows; this source checkout updates with git.
+  await js("document.getElementById('settings-tab-system').click()");
   await until("!!document.querySelector('#settings-updates') && document.querySelector('#settings-updates p')?.textContent.includes('Installed: EDITH')");
   await js("document.getElementById('settings-updates').scrollIntoView()");
   assert.equal(await js("window.edith.updates.status().then(view => JSON.stringify(view).includes('sha256'))"), false);
@@ -328,6 +388,18 @@ try {
   await until("!!document.querySelector('#settings-updates .update-available, #settings-updates .tag-sage, #settings-updates .form-error')", 1600);
   assert.equal(await js("!!document.querySelector('#settings-updates .primary-button')"), false);
   await shot('settings-updates');
+  // The tour can be taken again from Settings; Escape skips it.
+  await js("document.querySelector('#settings-updates .tour-replay').click()");
+  await until("document.querySelector('.tour-card')?.dataset.step === 'welcome' && !!document.getElementById('conversation')");
+  await js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
+  await until("!document.querySelector('.tour-layer')");
+  await js("document.getElementById('settings').click()");
+  await until("!!document.querySelector('#settings-updates .tour-news')");
+  await js("document.querySelector('#settings-updates .tour-news').click()");
+  await until("document.querySelector('.tour-card')?.dataset.step === 'news' && document.querySelectorAll('.tour-list li').length > 0");
+  await shot('tour-news');
+  await js("document.querySelector('.tour-skip').click()");
+  await until("!document.querySelector('.tour-layer')");
   await js("document.querySelector('.chat-item .chat-open').click()");
   await until("!!document.getElementById('conversation')");
   const chatsBefore = await js("document.querySelectorAll('.chat-item').length");
@@ -344,7 +416,19 @@ try {
   await until("document.querySelector('main[aria-label=Schedule] .row-sub')?.textContent.startsWith('Weekdays at')");
   await js("[...document.querySelectorAll('.page-actions button')].at(-1).click()");
   await until("!!document.querySelector('.editor')");
+  // Bots live on their own page, not in the schedule list.
+  assert.equal(await js("document.querySelectorAll('main[aria-label=Schedule] .row').length"), 1);
   await shot('schedule');
+  await js("document.getElementById('nav-bots').click()");
+  await until("document.querySelector('main[aria-label=Bots] .row-sub')?.textContent.startsWith('On demand · 3 runs')");
+  await js("document.querySelector('main[aria-label=Bots] .row-head').click()");
+  await until("document.querySelector('main[aria-label=Bots] .report')?.textContent.includes('Orders tab')");
+  assert.equal(await js("!!document.querySelector('main[aria-label=Bots] .report b')"), false);
+  assert.ok(await js("[...document.querySelectorAll('main[aria-label=Bots] button')].some(button => button.textContent.includes('Teach in chat'))"));
+  await js("[...document.querySelectorAll('main[aria-label=Bots] .page-actions button')].at(-1).click()");
+  await until("document.querySelector('main[aria-label=Bots] .editor select')?.value === 'manual'");
+  await shot('bots');
+  await js("[...document.querySelectorAll('main[aria-label=Bots] .editor button')].find(button => button.textContent === 'Cancel').click()");
   await js("document.getElementById('nav-skills').click()");
   await until("document.querySelectorAll('main[aria-label=Skills] .row').length >= 6");
   await shot('skills');
@@ -373,6 +457,7 @@ try {
   await until("document.querySelectorAll('main[aria-label=Usage] .usage-bar').length === 24");
   await shot('usage-24h');
   await js("document.getElementById('settings').click()");
+  await js("document.getElementById('settings-tab-permissions').click()");
   await until("!!document.querySelector('#settings-permissions')");
   // The oldest chat (it has a conversation): chats are listed newest first.
   await js("[...document.querySelectorAll('#chat-list .chat-item .chat-open')].at(-1).click()");
@@ -407,6 +492,7 @@ try {
   await until(idle);
   await shot('usage-limit-chat');
   await js("document.getElementById('settings').click()");
+  await js("document.getElementById('settings-tab-models').click()");
   await until("[...document.querySelectorAll('.provider-row .tag-rose')].some(tag => tag.textContent.startsWith('Usage limit, off until'))");
   await shot('usage-limit-settings');
   await js("[...document.querySelectorAll('.provider-row button')].find(button => button.textContent === 'Re-enable').click()");
