@@ -40,6 +40,8 @@ export const TOUR_STEPS = [
     body: 'For bigger tasks EDITH can hand parts to subagents (a researcher, a verifier, a worker) that run at the same time and report back. Their steps appear nested in the reply.' },
   { id: 'usage-pause', since: '5.0.0', newsOnly: true, title: 'Pauses on usage limits',
     body: 'When every provider is out of quota, a task pauses and continues by itself after the limit resets, instead of failing.' },
+  { id: 'context', since: '5.1.0', newsOnly: true, area: 'chat', target: '#activity-toggle', title: 'Fewer tokens for long work',
+    body: 'EDITH now fits each request to the model\'s context window and sends older results of a long task in shortened form. Activity shows how full the window is, or type /context.' },
   { id: 'settings', since: BASELINE, area: 'sidebar', target: '#settings', title: 'Settings',
     body: 'Providers and models, what EDITH may do without asking, and updates. You can take this tour again from Settings, Storage and updates.' },
   { id: 'tour', since: '5.1.0', newsOnly: true, area: 'sidebar', target: '#settings', title: 'A tour of EDITH',
