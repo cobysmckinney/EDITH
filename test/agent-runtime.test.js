@@ -2398,3 +2398,28 @@ test("built-in workflow commands inspect, validate, and dispatch without another
   assert.match(seen, /read-back result/);
   assert.match(seen, /do not write changes/);
 });
+
+test("a tool's live output reaches the UI as step progress, never the model or diagnostics", async () => {
+  const { diagnosticEvents } = await import("../src/diagnostics.js");
+  const ui = mockUi();
+  const progress = [];
+  ui.toolStarted = (tool) => ui.events.push(["toolStarted", tool.name]);
+  ui.toolProgress = (tool, text) => progress.push([tool.name, text]);
+  let round = 0, secondRequest = null;
+  const { agent } = await agentWith(async (messages) => {
+    if (round++ === 0) return calls("streamer");
+    secondRequest = JSON.stringify(messages);
+    return final();
+  }, [custom("streamer", async (_args, context) => {
+    assert.equal(typeof context.onOutput, "function");
+    context.onOutput("LIVE-ONLY-CHUNK-1\n");
+    context.onOutput("LIVE-ONLY-CHUNK-2\n");
+    return { ok: true, summary: "streamed" };
+  })], ui);
+  await agent.submit("stream something");
+  assert.deepEqual(progress, [["streamer", "LIVE-ONLY-CHUNK-1\n"], ["streamer", "LIVE-ONLY-CHUNK-2\n"]]);
+  assert.ok(secondRequest && secondRequest.includes("streamed"), "the tool result reached the model");
+  assert.doesNotMatch(secondRequest, /LIVE-ONLY-CHUNK/);
+  assert.doesNotMatch(JSON.stringify(agent.conversation ?? []), /LIVE-ONLY-CHUNK/);
+  assert.doesNotMatch(JSON.stringify(diagnosticEvents()), /LIVE-ONLY-CHUNK/);
+});
