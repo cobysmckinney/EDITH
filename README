@@ -433,6 +433,12 @@ INSTALLING AND MOVING EDITH
            node_modules sets are shared by lockfile in versions/modules.
            A release that a running EDITH still uses is kept until it exits;
            others, and desktop runtimes no kept release needs, are removed.
+           Copies up to 5.1.0 update by copying the new release over this
+           folder, which deletes nothing. On each start the launcher removes
+           the files those releases shipped and this one no longer has
+           (OBSOLETE_FILES in src/update/cleanup.js; only in an installed
+           copy, never a git checkout). The release script refuses to publish
+           while that list misses such a file or names one still shipped.
        Settings, Updates (desktop):
            EDITH checks the chosen channel 20 seconds after start and every
            4 hours (Check now checks at once). Beta runs whichever of beta and
