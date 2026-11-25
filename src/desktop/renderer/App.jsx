@@ -9,6 +9,7 @@ import { ScriptsPage } from './ScriptsPage.jsx';
 import { HistoryPage } from './HistoryPage.jsx';
 import { UsagePage } from './UsagePage.jsx';
 import { ActivityDrawer } from './ActivityDrawer.jsx';
+import { Splash } from './Splash.jsx';
 import { WorkspacePrompt } from './Dialogs.jsx';
 import { Tour } from './Tour.jsx';
 import { startupTour } from './tour-steps.js';
@@ -105,6 +106,8 @@ export function App() {
   const [attachRequest, setAttachRequest] = useState(null);
   const [toast, setToast] = useState('');
   const [tour, setTour] = useState(null);
+  const [launched, setLaunched] = useState(false);
+  const [splashGone, setSplashGone] = useState(false);
   const drafts = useRef(new Map());
   const scrolls = useRef(new Map());
   const storeRef = useRef(store);
@@ -136,7 +139,7 @@ export function App() {
   useEffect(() => {
     api.sessions().then(sessions => dispatch({ type: 'events', events: [{ type: 'sessions', sessions }], now: Date.now() })).catch(report);
     loadProviders();
-    start().catch(report);
+    start().catch(report).finally(() => setLaunched(true));
   }, []);
   // The model of the shown chat changed (a /model command): refresh the picker.
   useEffect(() => { if (chat?.model) loadProviders(); }, [chat?.model]);
@@ -278,7 +281,7 @@ export function App() {
     else if (area === 'chat') closeSidebarIfNarrow();
   }, []);
   const closeTour = useCallback(() => { setTour(null); api.tour.markSeen().catch(() => { /* offered again next launch */ }); }, []);
-  useStartupTour(page === 'chat' && Boolean(summary?.ready) && !chat?.prompt && !store.setupRequired, startTour);
+  useStartupTour(splashGone && page === 'chat' && Boolean(summary?.ready) && !chat?.prompt && !store.setupRequired, startTour);
 
   const compose = text => { setComposeRequest({ text, nonce: Date.now() }); setPage('chat'); };
   const counts = useMemo(() => (overview ? { memories: overview.memories, jobs: overview.jobs, skills: overview.skills, scripts: overview.scripts } : null), [overview]);
@@ -316,6 +319,7 @@ export function App() {
     </div>
     <ActivityDrawer open={store.drawerOpen} chatId={selectedId} onClose={() => dispatch({ type: 'drawer', open: false })} entries={activity}
       reasoning={Boolean(chat?.reasoning)} onReasoningChange={visible => dispatch({ type: 'reasoning', chatId: selectedId, visible })} refresh={refresh} onError={report} />
+    <Splash ready={launched} onGone={() => setSplashGone(true)} />
     {workspacePromptId && <WorkspacePrompt onCancel={() => setWorkspacePromptId(null)} onResumeHere={() => resume(workspacePromptId, true)} />}
     {tour && page === 'chat' && <Tour tour={tour} onArea={tourArea} onClose={closeTour} />}
   </div>;
