@@ -16,6 +16,12 @@ const REPLY = '## Ready\n\nA **clean** reply with [the docs](https://example.com
 // always denies it, and the folder does not exist anyway.
 const RISKY_COMMAND = 'Remove-Item -Recurse -Force .\\edith-smoke-nonexistent';
 
+// Prints a line every 700 ms so the running step shows live output; the
+// markup must stay text.
+const STREAM_COMMAND = process.platform === 'win32'
+  ? "1..6 | ForEach-Object { \"live line $_ <b>bold</b>\"; Start-Sleep -Milliseconds 700 }"
+  : "for i in 1 2 3 4 5 6; do echo \"live line $i <b>bold</b>\"; sleep 0.7; done";
+
 const sse = (response, ...chunks) => {
   response.writeHead(200, { 'Content-Type': 'text/event-stream' });
   for (const chunk of chunks.slice(0, -1)) response.write(`data: ${JSON.stringify(chunk)}\n\n`);
@@ -41,6 +47,14 @@ function fakeProvider(request, response, body) {
     sse(response,
       { choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call_risky', type: 'function', function: { name: 'run_shell', arguments: JSON.stringify({ command: RISKY_COMMAND }) } }] } }] },
       { choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] });
+    return;
+  }
+  if (messages.some(message => message.role === 'user' && JSON.stringify(message.content ?? '').includes('Stream live output'))) {
+    if (!messages.some(message => message.role === 'tool' && message.tool_call_id === 'call_stream')) {
+      sse(response,
+        { choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call_stream', type: 'function', function: { name: 'run_shell', arguments: JSON.stringify({ command: STREAM_COMMAND }) } }] } }] },
+        { choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] });
+    } else sse(response, { choices: [{ index: 0, delta: { content: 'Streaming finished.' } }] }, { choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] });
     return;
   }
   // Token counts feed the Usage page and the conversation's usage line.
@@ -343,6 +357,17 @@ try {
   await js("lastTurn().querySelector('.step-head').click()");
   await until("!!lastTurn().querySelector('.step-detail .step-facts')");
   await shot('step-details');
+
+  // A running step expands to its live output; the result replaces it.
+  await send('Stream live output');
+  await until("!!document.querySelector('.turn-active .step-running .step-head:not([disabled])')");
+  await js("document.querySelector('.turn-active .step-running .step-head').click()");
+  await until("(document.querySelector('.turn-active .step-live pre')?.textContent ?? '').includes('live line 2')", 1_200);
+  assert.match(await js("document.querySelector('.turn-active .step-running .step-live-line')?.textContent ?? ''"), /live line/);
+  assert.equal(await js("document.querySelector('.turn-active .step-live pre').innerHTML.includes('<b>')"), false, 'live output is plain text');
+  await shot('step-live-output');
+  await until(`${idle} && (${answerText}).includes('Streaming finished')`, 1_200);
+  assert.equal(await js("!!lastTurn().querySelector('.step-live')"), false, 'the result replaces the live output');
   await until(`window.edith.chats.list().then(view => view.working === 0)`);
   await js(`${chatItem(secondChat)}.querySelector('.chat-close').click()`);
   await until(`!${chatItem(secondChat)} && document.querySelector('.chat-item.selected')?.dataset.chatId === ${JSON.stringify(firstChat)}`);

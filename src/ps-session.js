@@ -30,7 +30,7 @@ import { recordDiagnostic } from "./diagnostics.js";
 import { shellLabel } from "./constants.js";
 import {
   POWERSHELL_EXECUTABLE, createShellCapture, fullOutputHeader, normalizeShellTimeout,
-  resolveShellCwd, runShellTool, validateShellCommand,
+  liveShellOutput, resolveShellCwd, runShellTool, validateShellCommand,
 } from "./shell.js";
 
 export const SESSION_STOP_GRACE_MS = 5_000;
@@ -436,8 +436,8 @@ export async function launchLocalHost({ config, cwd, spawn: spawnProcess = spawn
 const SESSION_LOST_NOTE = "Session state (variables, functions, imported modules, PSSessions, location) was lost; the next run_shell call starts a new session in the workspace.";
 
 // Never leave the model without a shell: run this call one-off.
-async function runOneOffAfterStartFailure(err, args, signal) {
-  const result = await runShellTool(args, { signal });
+async function runOneOffAfterStartFailure(err, args, signal, onOutput) {
+  const result = await runShellTool(args, { signal, onOutput });
   result.session = "one-off";
   result.note = [result.note, `The persistent PowerShell session could not start (${err.message}); this command ran in a one-off process, so state does not persist.`].filter(Boolean).join(" ");
   return result;
@@ -456,7 +456,7 @@ export class PowerShellSession {
   //   cwd, spawn, stopGraceMs, startupTimeoutMs
   //   launcher(context)   starts the host process (default launchLocalHost);
   //                       context: { config, token, pipeName, cwd, spawn, signal }
-  //   onStartFailure(err, args, signal)  the result when no host could start
+  //   onStartFailure(err, args, signal, onOutput)  the result when no host could start
   //                       (default: run this call in a one-off process)
   //   label, lostNote, diagnosticName   wording of results and diagnostics
   constructor(options = {}) {
@@ -484,7 +484,9 @@ export class PowerShellSession {
   // Startup facts the host reported ({ pid, elevated, user_sid, ... }), or null.
   get info() { return this.#host?.alive ? { ...this.#host.info } : null; }
 
-  run(args = {}, context = {}) { return this.#enqueue(() => this.#run(args, context.signal)); }
+  // context: { signal, onOutput? } where onOutput(text) receives the
+  // command's output as it arrives (display only).
+  run(args = {}, context = {}) { return this.#enqueue(() => this.#run(args, context.signal, context.onOutput)); }
 
   status() { return this.#enqueue(() => this.#status()); }
 
@@ -604,7 +606,7 @@ export class PowerShellSession {
     return this.#host;
   }
 
-  async #run(args, signal) {
+  async #run(args, signal, onOutput) {
     if (this.#disposed) return { command: args.command, error: "The PowerShell session was closed; the command was not run." };
     if (signal?.aborted) return { command: args.command, error: "Cancelled before execution; the command was not run." };
     let command, timeoutMs, cwd;
@@ -619,7 +621,7 @@ export class PowerShellSession {
     try {
       host = await this.#ensureHost(signal);
     } catch (err) {
-      return this.#options.onStartFailure(err, args, signal);
+      return this.#options.onStartFailure(err, args, signal, onOutput);
     }
     if (this.#disposed) {
       // Closed while the host was starting: end it instead of leaving it behind.
@@ -628,13 +630,14 @@ export class PowerShellSession {
     }
     if (signal?.aborted) return { command, error: "Cancelled before execution; the command was not run." };
     this.#commands++;
-    return this.#execute(host, command, timeoutMs, cwd, signal);
+    return this.#execute(host, command, timeoutMs, cwd, signal, onOutput);
   }
 
-  #execute(host, command, timeoutMs, cwd, signal) {
+  #execute(host, command, timeoutMs, cwd, signal, onOutput) {
     return new Promise((resolve) => {
       const id = randomBytes(12).toString("hex");
       const capture = createShellCapture({ kind: this.#options.captureKind ?? "run_shell" });
+      const live = liveShellOutput(onOutput);
       const startedAt = Date.now();
       let reply = null;
       let stdoutDone = false;
@@ -710,12 +713,12 @@ export class PowerShellSession {
 
       host.stdout.expect({
         id,
-        onText: (text) => capture.append("stdout", text),
+        onText: (text) => { capture.append("stdout", text); live("stdout", text); },
         onMarker: (payload) => { reply = decodePayload(payload); stdoutDone = true; checkDone(); },
       });
       host.stderr.expect({
         id,
-        onText: (text) => capture.append("stderr", text),
+        onText: (text) => { capture.append("stderr", text); live("stderr", text); },
         onMarker: () => { stderrDone = true; checkDone(); },
       });
       host.onExit = () => { if (this.#host === host) this.#host = null; finish(!stdoutDone); };

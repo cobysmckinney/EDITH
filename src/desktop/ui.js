@@ -2,6 +2,7 @@ import { recordDiagnostic } from '../diagnostics.js';
 import { formatToolApproval } from '../ui-helpers.js';
 import { COMMAND_DETAILS, describeTool } from '../repl-style.js';
 import { toolResultDetail, isToolFailure } from '../tool-results.js';
+import { createProgressThrottle, cleanProgressText } from './step-progress.js';
 
 const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const firstLine = (text) => String(text ?? '').split(/\r?\n/).find((line) => line.trim())?.trim().slice(0, 200) ?? '';
@@ -105,6 +106,12 @@ export function createDesktopUI(send, onClose = () => {}) {
     return step;
   };
   const emit = (type, data = {}) => { flushAppends(); if (!closed) send({ type, ...data }); };
+  // A running step's output, for the user only: throttled per step and
+  // bounded, never recorded in diagnostics or the model's history.
+  const progress = createProgressThrottle((id, text) => {
+    const clean = cleanProgressText(text);
+    if (clean) emit('step-progress', { id, text: clean });
+  });
   const queueAppend = (id, text) => {
     if (closed) return;
     appendBuffer.set(id, (appendBuffer.get(id) ?? '') + text);
@@ -237,9 +244,17 @@ export function createDesktopUI(send, onClose = () => {}) {
       const failed = stepFailed(result);
       const step = steps.get(tool) ?? startStep(tool, nested);
       steps.delete(tool);
+      progress.drop(step.id);
       emit('step-finish', { id: step.id, ok: !failed, summary: stepSummary(result, failed),
         detail: toolResultDetail(result), duration_ms: Date.now() - step.startedAt });
       for (const warning of result?.warnings || []) ui.activity(warning);
+    },
+    // Output a running tool produced so far: a chunk to append to its row.
+    // Ignored once the step has finished.
+    toolProgress(tool, text) {
+      const step = steps.get(tool);
+      if (!step || closed || typeof text !== 'string' || !text) return;
+      progress.push(step.id, text);
     },
     // A notice from the background learning loop: plain, bounded fields only.
     learned(notice = {}) { emit('learned', { notice: learnedNotice(notice, ++serial) }); },
@@ -255,7 +270,7 @@ export function createDesktopUI(send, onClose = () => {}) {
       if (busy) emit('run-start');
       if (pending) emit('prompt', pending.event);
     },
-    close() { if (closed) return; ui.cancelModal(); flushAppends(); closed = true; onClose(); },
+    close() { if (closed) return; ui.cancelModal(); flushAppends(); progress.clear(); closed = true; onClose(); },
   };
   return ui;
 }

@@ -245,6 +245,19 @@ export function cleanStderr(text) {
     .trim();
 }
 
+// Forwards a command's output as it arrives to context.onOutput (the user's
+// live view of the step), never into the result. Windows PowerShell's CLIXML
+// error envelope is left out; the cleaned stderr is in the final result.
+export function liveShellOutput(onOutput) {
+  if (typeof onOutput !== "function") return () => {};
+  let clixml = false;
+  return (stream, text) => {
+    if (!text) return;
+    if (stream === "stderr" && (clixml || text.startsWith("#< CLIXML") || text.includes("<Objs "))) { clixml = true; return; }
+    try { onOutput(text); } catch { /* display only */ }
+  };
+}
+
 // POSIX children run in their own process group, so cancellation can
 // terminate commands launched by bash as well as bash itself.
 function killShellTree(child, onForce, spawnProcess, platform) {
@@ -287,6 +300,7 @@ export function runShellTool(args = {}, context = {}, dependencies = {}) {
 
     const startedAt = Date.now();
     const output = createShellCapture();
+    const live = liveShellOutput(context?.onOutput);
     let settled = false;
     let timedOut = false;
     let cancelled = false;
@@ -359,8 +373,8 @@ export function runShellTool(args = {}, context = {}, dependencies = {}) {
       forceTimer = killShellTree(child, () => finish(null, "SIGKILL"), spawnProcess, platform);
     }, timeoutMs);
 
-    const flushStdout = collectStream(child.stdout, (text) => output.append("stdout", text));
-    const flushStderr = collectStream(child.stderr, (text) => output.append("stderr", text));
+    const flushStdout = collectStream(child.stdout, (text) => { output.append("stdout", text); live("stdout", text); });
+    const flushStderr = collectStream(child.stderr, (text) => { output.append("stderr", text); live("stderr", text); });
 
     child.on("error", (err) => {
       if (settled) return;

@@ -138,6 +138,7 @@ export function installTurnLoop(ctx) {
       setState: (text, busy) => ui.setState(text, busy),
       message: (role, text) => ui.message(role, text),
       toolStarted: (tool) => ui.toolStarted?.(tool),
+      toolProgress: (tool, text) => ui.toolProgress?.(tool, text),
       toolFinished(tool, result) {
         if (ui.toolFinished) return ui.toolFinished(tool, result);
         if (signal.aborted) return undefined;

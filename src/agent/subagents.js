@@ -148,6 +148,7 @@ export function installSubagents(ctx) {
       setState: () => {},
       message: (role, text) => ui.activity(`${label} ${role}: ${text}`),
       toolStarted: (tool) => ui.toolStarted?.(tool, nested),
+      toolProgress: (tool, text) => ui.toolProgress?.(tool, text),
       toolFinished: (tool, result) => ui.toolFinished?.(tool, result, nested),
     };
   }

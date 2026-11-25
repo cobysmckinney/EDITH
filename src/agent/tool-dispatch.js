@@ -138,6 +138,15 @@ const CYCLE_WINDOW = 12;
 const CYCLE_REPEATS = 5;
 const recordsEvidence = (tool) => tool.name !== "save_skill" && tool.name !== DELEGATE_TOOL_NAME && tool.name !== "bot_notebook";
 
+// A tool's onOutput(text) callback: forwards chunks to the frame's sink as
+// step progress. A display failure never affects the tool.
+export function liveOutput(sink, tool) {
+  return (text) => {
+    if (typeof text !== "string" || !text || typeof sink?.toolProgress !== "function") return;
+    try { sink.toolProgress(tool, text); } catch { /* display only */ }
+  };
+}
+
 export function installToolDispatch(ctx) {
   const { telemetry, toolStarts, actionIds, featureClaims, featureRefusals, confirmSerially, checkCurrent, isCurrent } = ctx;
   // Feature dispatch hooks (src/features/index.js) see the agent's feature
@@ -160,7 +169,10 @@ export function installToolDispatch(ctx) {
     checkTurn(turn);
     const proposalRevision = current.steeringRevision;
     const context = { signal: turn.signal, requestId: current.id, generation: current.generation,
-      authorizedSkillName: ctx.skillAuthoringName, conversationId: ctx.conversationId };
+      authorizedSkillName: ctx.skillAuthoringName, conversationId: ctx.conversationId,
+      // Live output of a long-running tool, for the user's view only: it
+      // never reaches the result, history or diagnostics.
+      onOutput: liveOutput(sink, tool) };
     // A frame's own policy (a subagent's access, budget, desktop claim) is
     // checked before anything else, so a refused call never asks the user.
     const refused = turn.admit?.(tool);

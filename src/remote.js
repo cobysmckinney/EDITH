@@ -432,7 +432,8 @@ export const SSH_EXECUTABLE = "ssh";
 
 // Runs one command over ssh. Resolves { host, exit_code, output, error?,
 // timed_out?, cancelled?, duration_ms }.
-export function runSsh(host, command, { timeoutMs = DEFAULT_REMOTE_TIMEOUT_MS, signal, spawnProcess = spawn } = {}) {
+// onOutput(text): the host's output as it arrives, for the user's view only.
+export function runSsh(host, command, { timeoutMs = DEFAULT_REMOTE_TIMEOUT_MS, signal, spawnProcess = spawn, onOutput } = {}) {
   return new Promise((resolve) => {
     const started = Date.now();
     let args;
@@ -449,8 +450,9 @@ export function runSsh(host, command, { timeoutMs = DEFAULT_REMOTE_TIMEOUT_MS, s
       if (current.length >= MAX_HOST_OUTPUT_CHARS) { truncated = true; return current; }
       return current + chunk.slice(0, MAX_HOST_OUTPUT_CHARS - current.length);
     };
-    child.stdout?.setEncoding("utf8").on("data", (chunk) => { stdout = append(stdout, chunk); });
-    child.stderr?.setEncoding("utf8").on("data", (chunk) => { stderr = append(stderr, chunk); });
+    const live = (chunk) => { try { onOutput?.(chunk); } catch { /* display only */ } };
+    child.stdout?.setEncoding("utf8").on("data", (chunk) => { stdout = append(stdout, chunk); live(chunk); });
+    child.stderr?.setEncoding("utf8").on("data", (chunk) => { stderr = append(stderr, chunk); live(chunk); });
     const stop = (reason) => { stopped ??= reason; try { child.kill(); } catch {} };
     const timer = setTimeout(() => stop("timed_out"), timeoutMs);
     const onAbort = () => stop("cancelled");
@@ -477,6 +479,22 @@ export function runSsh(host, command, { timeoutMs = DEFAULT_REMOTE_TIMEOUT_MS, s
 
 // ---------------------------------------------------------------------------
 // run_remote
+
+// Live output of one of several hosts: each line starts with `prefix`.
+export function prefixLines(onOutput, prefix) {
+  if (!prefix) return onOutput;
+  let lineStart = true;
+  return (text) => {
+    if (!text) return;
+    let out = "";
+    for (const piece of String(text).split(/(?<=\n)/)) {
+      if (lineStart) out += prefix;
+      out += piece;
+      lineStart = piece.endsWith("\n");
+    }
+    onOutput(out);
+  };
+}
 
 // Runs `task` for each item with at most `limit` running at once.
 export async function mapLimit(items, limit, task) {
@@ -550,7 +568,10 @@ function fullOutputText(rows, results, targets) {
 // `data` (internal callers only, never a tool argument) is a string passed to
 // the remote command as its first argument through Invoke-Command
 // -ArgumentList: data, never code (see runRemoteScript, runRemoteChild).
-export async function runRemote(args = {}, { signal, state, winrm, ssh = runSsh, hosts, writeOutput, data } = {}) {
+// onOutput(text): ssh hosts' output as it arrives (the user's live view),
+// each line led by "[host] " when there are several. WinRM hosts report
+// only when they finish.
+export async function runRemote(args = {}, { signal, state, winrm, ssh = runSsh, hosts, writeOutput, data, onOutput } = {}) {
   let targets, command, timeoutMs, parallel;
   try {
     targets = resolveTargets(args.hosts, hosts ?? readHosts());
@@ -567,7 +588,8 @@ export async function runRemote(args = {}, { signal, state, winrm, ssh = runSsh,
       ? Promise.resolve(winrm ? winrm({ hosts: winrmHosts, command, ...(data ? { data } : {}), timeoutMs, parallel, signal, state }) : winrmHosts.map((host) => ({ host: host.name, error: "WinRM is unavailable." })))
         .catch((error) => winrmHosts.map((host) => ({ host: host.name, error: error.message })))
       : [],
-    mapLimit(sshHosts, parallel, (host) => withHostTimeout(host, timeoutMs, signal, (hostSignal) => ssh(host, command, { timeoutMs, signal: hostSignal }))
+    mapLimit(sshHosts, parallel, (host) => withHostTimeout(host, timeoutMs, signal, (hostSignal) => ssh(host, command, { timeoutMs, signal: hostSignal,
+      ...(onOutput ? { onOutput: prefixLines(onOutput, targets.length > 1 ? `[${host.name}] ` : "") } : {}) }))
       .catch((error) => ({ host: host.name, error: error.message }))),
   ]);
   const byName = new Map([...winrmResults, ...sshResults].filter(Boolean).map((result) => [result.host, result]));

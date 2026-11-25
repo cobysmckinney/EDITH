@@ -60,7 +60,7 @@ export const ADMIN_SESSION_DEFINITION = {
 };
 
 export function runShellElevatedTool(args = {}, context = {}) {
-  return runElevated(context.state, args?.command, { signal: context.signal, timeoutMs: args?.timeout_ms, cwd: args?.cwd });
+  return runElevated(context.state, args?.command, { signal: context.signal, timeoutMs: args?.timeout_ms, cwd: args?.cwd, onOutput: context.onOutput });
 }
 
 export async function adminSessionTool(args = {}, context = {}) {

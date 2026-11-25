@@ -287,6 +287,10 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .step-output { margin-top: 10px; }
 .step-output-head { display: flex; align-items: center; justify-content: space-between; color: var(--faint); font-size: 12px; }
 .step-output pre { margin: 4px 0; max-height: 320px; overflow: auto; padding: 8px 10px; white-space: pre-wrap; overflow-wrap: anywhere; border-radius: 3px; background: var(--ground); color: var(--muted); font: 12px/1.55 var(--mono); }
+.step-live pre { margin: 4px 0 0; max-height: 240px; overflow: auto; padding: 8px 10px; white-space: pre-wrap; overflow-wrap: anywhere; border-radius: 3px; background: var(--ground); color: var(--muted); font: 12px/1.55 var(--mono); }
+.step-live-empty { margin: 4px 0 0; color: var(--faint); font-size: 12px; }
+.step-live-line { font: 12px var(--mono); }
+.step-live-line::before { content: '› '; }
 .work-line { display: flex; align-items: center; gap: 9px; min-height: 26px; color: var(--muted); }
 .work-line.thinking { flex-wrap: wrap; font-style: italic; }
 .work-line.thinking .step-head { font-style: italic; }

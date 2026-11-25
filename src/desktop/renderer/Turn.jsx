@@ -1,4 +1,4 @@
-import React, { memo, useEffect, useState } from 'react';
+import React, { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { BRAND } from './brand.js';
 import { Icon } from './Icons.jsx';
 import { Author } from './Message.jsx';
@@ -53,15 +53,40 @@ function StepOutput({ text }) {
   </div>;
 }
 
+const lastLine = (text) => String(text ?? '').split('\n').reverse().find(line => line.trim())?.trim().slice(0, 200) ?? '';
+
+// A running step's output so far (plain text, already bounded by the store),
+// kept scrolled to the newest line unless the user scrolled up to read.
+function LiveOutput({ text, id }) {
+  const box = useRef(null);
+  const pinned = useRef(true);
+  useLayoutEffect(() => {
+    const node = box.current;
+    if (node && pinned.current) node.scrollTop = node.scrollHeight;
+  }, [text]);
+  const onScroll = () => {
+    const node = box.current;
+    if (node) pinned.current = node.scrollHeight - node.scrollTop - node.clientHeight < 8;
+  };
+  return <div className="step-detail step-live" id={id}>
+    <div className="step-output-head"><span>Live output</span></div>
+    {text ? <pre ref={box} onScroll={onScroll} aria-live="off">{text}</pre>
+      : <p className="step-live-empty">No output yet.</p>}
+  </div>;
+}
+
 // nested: a subagent's own steps, listed under its row. They show while it
-// works and fold with the row's details once it has finished.
+// works and fold with the row's details once it has finished. A running
+// step expands to its live output; once it finishes, the result replaces it.
 export const StepRow = memo(function StepRow({ entry, nested = [] }) {
   const [open, setOpen] = useState(false);
   const { action, target } = stepParts(entry.label);
   const running = entry.status === 'running';
-  const expandable = !running;
   const detailId = `${entry.id}-detail`;
   const agent = nested.length > 0 || String(entry.label ?? '').startsWith('Subagent ');
+  // A running subagent shows its own steps below instead of output.
+  const expandable = !running || !agent;
+  const liveLine = running ? lastLine(entry.live) : '';
   return <li className={`step step-${entry.status}${agent ? ' step-agent' : ''}`}>
     <button type="button" className="step-head" aria-expanded={expandable ? open : undefined} aria-controls={expandable ? detailId : undefined}
       disabled={!expandable} onClick={() => setOpen(value => !value)}>
@@ -71,9 +96,11 @@ export const StepRow = memo(function StepRow({ entry, nested = [] }) {
       <span className="step-action">{action}</span>
       {target && <span className="step-target">{target}</span>}
       {entry.summary && !running && <span className="step-summary">{entry.summary}</span>}
+      {liveLine && <span className="step-summary step-live-line">{liveLine}</span>}
       <span className="step-duration">{running ? '' : Number.isFinite(entry.duration_ms) ? formatStepDuration(entry.duration_ms) : ''}</span>
     </button>
-    {open && expandable && <div className="step-detail" id={detailId}>
+    {open && running && expandable && <LiveOutput text={entry.live ?? ''} id={detailId} />}
+    {open && !running && <div className="step-detail" id={detailId}>
       <dl className="step-facts">
         <dt>Action</dt><dd>{action}</dd>
         {target && <><dt>Target</dt><dd>{target}</dd></>}
