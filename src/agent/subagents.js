@@ -299,6 +299,7 @@ export function installSubagents(ctx) {
       toolLog: parent.toolLog ?? [],
       ownActions: new Set(),
       observed: new Set(),
+      downloads: new Map(),
       stats: { rounds: 0, tool_calls: 0 },
       maxRounds: () => profile.maxRounds,
       // Before a child dispatches, the conversation's recovery record is
@@ -326,7 +327,7 @@ export function installSubagents(ctx) {
       admit: childAdmission(child),
       onReply: () => { child.stats.rounds++; },
       onToolOutcome(tool, result, failed) {
-        if (!failed) for (const ref of readSources(tool, result)) child.observed.add(ref);
+        if (!failed) for (const ref of readSources(tool, result, child.downloads)) child.observed.add(ref);
       },
     });
     return child;
