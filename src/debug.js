@@ -7,7 +7,7 @@ import { gzipSync, gunzipSync } from "node:zlib";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { diagnosticEvents, failureKind, errorFingerprint, recordDiagnostic, RUN_ID } from "./diagnostics.js";
-import { readRecentEvents, eventLogSummary } from "./event-log.js";
+import { readRecentEvents, eventLogSummary, eventLogWriting } from "./event-log.js";
 import { CONFIG_DIR, DEBUG_DIR } from "./constants.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -172,7 +172,9 @@ export function buildDebugPack({ incident = null } = {}) {
     edith_dir: edithDirectorySummary(configDir),
     agent: agentState(),
     sources: sourceHashes(),
-    events: diagnosticEvents(),
+    // This run's events are already in recent_log while the file log is
+    // written; the in-memory buffer is sent only when it is not.
+    ...(eventLogWriting() ? {} : { events: diagnosticEvents() }),
     recent_log: readRecentEvents(400),
     scope: "Metadata only. No credentials, conversations, tool arguments, page contents, screenshots, cookies, memories or browser profiles. Errors appear as a category, fingerprint and EDITH-relative stack frames.",
   };

@@ -163,9 +163,6 @@ export const COMMAND_DETAILS = COMMANDS.flatMap((entry) => [
   ...(entry.picker ?? []).map(({ command, description, usage = "" }) => ({ command, description, usage })),
 ]);
 
-// Every typed spelling of every command, for the unknown-command check.
-export const COMMAND_NAMES = new Set(COMMANDS.flatMap((entry) => [entry.name, ...(entry.aliases ?? [])]));
-
 function helpEntry(entry) {
   const heading = entry.helpUsage ?? (entry.usage ? `${entry.name} ${entry.usage}` : entry.name);
   return `${heading}\n${entry.help.split("\n").map((line) => `  ${line}`).join("\n")}`;

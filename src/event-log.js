@@ -63,6 +63,11 @@ function prepare(day) {
 }
 
 // Logging must never break the agent: one failure disables it for the process.
+// True while this process's diagnostic events also reach the file log.
+export function eventLogWriting() {
+  return !failed && eventLogEnabled();
+}
+
 export function appendEventLine(entry) {
   if (failed || !eventLogEnabled()) return;
   try {

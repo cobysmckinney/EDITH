@@ -27,3 +27,7 @@ coverage/
 
 # Agent worktrees and local tool state
 .claude/
+
+# Desktop runtime archive (downloaded and verified on first launch, or
+# placed here by the vendored bundle; see vendor/electron/README.md)
+/vendor/electron/*.zip

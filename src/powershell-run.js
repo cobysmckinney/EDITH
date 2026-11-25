@@ -5,6 +5,7 @@
 
 import { spawn } from "node:child_process";
 import { POWERSHELL_EXECUTABLE as POWERSHELL, powerShellArguments } from "./shell.js";
+import { stopChildTree } from "./process-tree.js";
 
 const OUTPUT_LIMIT = 16_000;
 
@@ -21,7 +22,8 @@ export function runPowerShellScript(script, timeoutMs = 10_000, signal) {
     const output = { stdout: "", stderr: "" };
     let settled = false;
     let stopped = "";
-    const stop = reason => { stopped = reason; try { child.kill(); } catch {} };
+    // The whole tree: a script's own child processes must not outlive it.
+    const stop = reason => { stopped = reason; stopChildTree(child); };
     const timer = setTimeout(() => stop("PowerShell operation timed out."), timeoutMs);
     const onAbort = () => stop("PowerShell operation cancelled; its outcome may be unknown.");
     signal?.addEventListener("abort", onAbort, { once: true });

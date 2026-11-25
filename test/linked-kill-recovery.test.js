@@ -36,7 +36,7 @@ for (const mode of ['native', 'bridge']) test(`${mode} kill after linked checkpo
     assert.equal(result.calls, 1, 'retry proposed but never dispatched');
     assert.deepEqual(result.state.taskEvidence.actions.map(action => action.id), [saved.taskEvidence.actions[0].id]);
     assert.equal(result.state.taskBatch.rows[0].effect.state, 'unknown');
-    const { accountBatch } = await import('../src/batch-accounting.js');
+    const { accountBatch } = await import('../src/features/batch-accounting.js');
     assert.deepEqual(accountBatch(result.state.taskBatch), { collected: 1, interpreted: 1, proposed: 1, applied: 0, verified: 0, deferred: 0, untouched: 0 });
   } finally {
     first?.child.kill('SIGKILL'); second?.child.kill('SIGKILL');

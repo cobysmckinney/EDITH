@@ -1,7 +1,7 @@
 // Feature module: recurring health checks with baselines (core in ../health.js).
 import {
   runHealthChecks, readBaseline, saveBaseline, diffResults, defineCustomCheck, healthCatalog, normalizeHealthJobOptions,
-  DEFAULT_THRESHOLDS, NOTIFY_POLICIES, BASELINE_PATH,
+  runScheduledHealth, DEFAULT_THRESHOLDS, NOTIFY_POLICIES, BASELINE_PATH,
 } from "../health.js";
 import { addJob } from "../schedule.js";
 import { remoteTargets, mapLimit } from "../remote.js";
@@ -127,8 +127,28 @@ function healthSchedule(args = {}) {
   catch (error) { return { error: error.message }; }
 }
 
+// Scheduled health jobs (kind "health") run their checks in the scheduler
+// directly: no agent, no model request (see jobKinds in ./index.js).
+async function runHealthJob(job, { writeOutput } = {}) {
+  const { outcome, markdown, notify, health } = await runScheduledHealth(job, { writeOutput });
+  const counts = Object.entries(health.summary).filter(([, count]) => count).map(([status, count]) => `${count} ${status}`).join(", ");
+  return { outcome, reply: markdown, notify, summary: [counts, ...health.change_lines].join("\n"), result: { health } };
+}
+
+// The bounded, display-only part of a health job result kept on the job
+// (the Schedule page shows it). The result comes from the job process.
+export function healthJobSummary(health) {
+  if (!health || typeof health !== "object") return null;
+  const summary = {};
+  for (const status of ["ok", "warn", "fail", "error", "skipped"]) summary[status] = Number.isSafeInteger(health.summary?.[status]) ? health.summary[status] : 0;
+  return { at: typeof health.at === "string" ? health.at : null, summary, changes: Number.isSafeInteger(health.changes) ? health.changes : 0,
+    change_lines: Array.isArray(health.change_lines) ? health.change_lines.filter((line) => typeof line === "string").slice(0, 5).map((line) => line.slice(0, 200)) : [],
+    report_path: typeof health.report_path === "string" ? health.report_path : null };
+}
+
 export default {
   name: "health",
+  platforms: ["win32"],
   definitions,
   readOnly: ["health_check_run", "health_check_list"],
   group: {
@@ -143,6 +163,14 @@ export default {
     health_check_define: healthCheckDefine,
     health_check_list: healthCheckList,
     health_schedule: healthSchedule,
+  },
+  jobKinds: {
+    health: {
+      label: "Health check",
+      evidence: "health check job (no model; results from read-only checks)",
+      run: runHealthJob,
+      keep: (result) => ({ last_health: healthJobSummary(result?.health) }),
+    },
   },
   guidance: "System health: use health_check_run for questions about this machine's health (disk, memory, updates, reboot, services, certificates, events, time, firewall, Defender, BitLocker, disks); offer health_baseline to record a known-good state and health_schedule for ongoing monitoring (runs without a model).",
 };
