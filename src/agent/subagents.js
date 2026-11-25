@@ -46,6 +46,7 @@ export const SUBAGENT_EXCLUDED_TOOLS = new Set([
   "delegate_task", "update_plan", "use_skill", "save_skill", "propose_plan",
   "memory_save", "memory_delete",
   "schedule_task", "cancel_scheduled_task", "health_schedule", "health_check_define", "health_baseline",
+  "bot_create", "bot_update", "bot_run", "bot_notebook", "bot_delete",
   "shell_session", "run_shell_elevated", "admin_session",
   "host_add", "host_update", "host_remove", "host_credential_set", "host_note",
   "script_save", "script_delete", "script_generate_tests",

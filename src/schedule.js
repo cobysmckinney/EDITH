@@ -177,21 +177,34 @@ export function updateJobs(change, path = SCHEDULE_PATH) {
 
 // kind "health" jobs run health checks directly, with no model; `health`
 // holds their options (validated by health.js) and `prompt` describes them.
+// kind "bot" jobs are persistent task bots (src/bots.js): `prompt` is the
+// bot's mission, and their schedule is optional (null: runs on demand).
 export function createJob({ name, schedule, prompt, allowComputer = false, workspace = process.cwd(), kind, health }, now = Date.now()) {
   const title = typeof name === "string" ? name.replace(/\s+/g, " ").trim().slice(0, 80) : "";
   if (!title) throw new Error("name is required.");
   if (typeof prompt !== "string" || !prompt.trim() || prompt.length > MAX_PROMPT_CHARS) throw new Error(`prompt must be 1-${MAX_PROMPT_CHARS} characters.`);
-  if (kind !== undefined && kind !== "health") throw new Error(`Unknown job kind ${kind}.`);
+  if (kind !== undefined && !JOB_KINDS.has(kind)) throw new Error(`Unknown job kind ${kind}.`);
   if (kind === "health" && (!health || typeof health !== "object" || Array.isArray(health))) throw new Error("Health jobs need health options.");
-  const parsed = parseSchedule(schedule);
-  const next = nextRunAfter(parsed, now);
-  if (!next) throw new Error("That schedule never runs in the future.");
+  const parsed = kind === "bot" && isOnDemand(schedule) ? null : parseSchedule(schedule);
+  const next = parsed ? nextRunAfter(parsed, now) : null;
+  if (parsed && !next) throw new Error("That schedule never runs in the future.");
   return {
-    id: randomUUID().slice(0, 8), name: title, ...(kind === "health" ? { kind, health } : {}), schedule: parsed.spec, prompt: prompt.trim(), workspace,
+    id: randomUUID().slice(0, 8), name: title, ...(kind === "health" ? { kind, health } : kind ? { kind } : {}),
+    schedule: parsed ? parsed.spec : null, prompt: prompt.trim(), workspace,
     allow_computer: allowComputer === true, enabled: true, created_at: new Date(now).toISOString(),
-    next_run_at: new Date(next).toISOString(), last_run_at: null, last_status: null, runs: 0,
+    next_run_at: next ? new Date(next).toISOString() : null, last_run_at: null, last_status: null, runs: 0,
   };
 }
+
+const JOB_KINDS = new Set(["health", "bot"]);
+
+// No schedule: a bot that runs only when asked.
+export function isOnDemand(schedule) {
+  if (schedule === undefined || schedule === null) return true;
+  return typeof schedule === "string" && ["", "manual", "on demand", "on-demand"].includes(schedule.trim().toLowerCase());
+}
+
+export const isBotJob = (job) => job?.kind === "bot";
 
 export function addJob(fields, path = SCHEDULE_PATH) {
   const job = createJob(fields);
@@ -217,7 +230,7 @@ export function setJobEnabled(id, enabled, path = SCHEDULE_PATH, now = Date.now(
   let found = null;
   updateJobs((jobs) => jobs.map((job) => {
     if (job.id !== id) return job;
-    const next = enabled ? nextRunAfter(job.schedule, now, job.last_run_at ? Date.parse(job.last_run_at) : null) : null;
+    const next = enabled && job.schedule ? nextRunAfter(job.schedule, now, job.last_run_at ? Date.parse(job.last_run_at) : null) : null;
     found = { ...job, enabled, next_run_at: next ? new Date(next).toISOString() : null };
     return found;
   }), path);
@@ -228,7 +241,7 @@ export function setJobEnabled(id, enabled, path = SCHEDULE_PATH, now = Date.now(
 export function describeJob(job) {
   const next = job.enabled && job.next_run_at ? new Date(job.next_run_at).toLocaleString() : job.enabled ? "not scheduled" : "paused";
   const last = job.last_run_at ? `${new Date(job.last_run_at).toLocaleString()} (${job.last_status})` : "never";
-  return `${job.id}  ${job.name}\n  ${job.schedule} · next: ${next} · last: ${last}${job.allow_computer ? " · computer allowed" : ""}\n  ${job.workspace}`;
+  return `${job.id}  ${job.name}${isBotJob(job) ? " (bot)" : ""}\n  ${job.schedule ?? "on demand"} · next: ${next} · last: ${last}${job.allow_computer ? " · computer allowed" : ""}\n  ${job.workspace}`;
 }
 
 export function scheduleTaskTool(args = {}) {
@@ -242,14 +255,18 @@ export function scheduleTaskTool(args = {}) {
 export function listScheduledTasksTool() {
   let stored;
   try { stored = readJobs(); } catch (error) { return { error: error.message }; }
-  const jobs = stored.map(({ id, name, schedule, prompt, enabled, next_run_at, last_run_at, last_status, workspace, allow_computer, kind, last_health }) =>
+  const jobs = stored.filter((job) => !isBotJob(job)).map(({ id, name, schedule, prompt, enabled, next_run_at, last_run_at, last_status, workspace, allow_computer, kind, last_health }) =>
     ({ id, name, ...(kind ? { kind } : {}), schedule, prompt: String(prompt ?? "").slice(0, 300), enabled, next_run_at, last_run_at, last_status, workspace, allow_computer,
       ...(last_health ? { last_health: { summary: last_health.summary, changes: last_health.changes } } : {}) }));
   return { count: jobs.length, jobs };
 }
 
 export function cancelScheduledTaskTool(args = {}) {
-  try { const job = removeJob(args.id); return { action: "task_cancelled", id: job.id, name: job.name }; }
+  try {
+    if (isBotJob(findJob(args.id))) return { error: `${args.id} is a bot; delete it with bot_delete.` };
+    const job = removeJob(args.id);
+    return { action: "task_cancelled", id: job.id, name: job.name };
+  }
   catch (error) { return { error: error.message }; }
 }
 

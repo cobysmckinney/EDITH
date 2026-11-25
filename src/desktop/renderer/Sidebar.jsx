@@ -4,6 +4,7 @@ import { BRAND } from './brand.js';
 import { chatStatusView, chatTitle, relativeTime, canSettle, sidebarSections } from './chat-store.js';
 
 export const NAV_PAGES = [
+  { id: 'bots', label: 'Bots', icon: 'bot', count: 'bots' },
   { id: 'schedule', label: 'Schedule', icon: 'clock', count: 'jobs' },
   { id: 'skills', label: 'Skills', icon: 'layers', count: 'skills' },
   { id: 'scripts', label: 'Scripts', icon: 'code', count: 'scripts' },
