@@ -541,3 +541,22 @@ test("a subagent's last reply is steered to submit_report, so its findings survi
   assert.ok(sent.some((entry) => entry.sub && /This is your last reply/.test(JSON.stringify(entry.messages))));
   agent.quit();
 });
+
+test("a subagent over its context budget shortens earlier results as valid tool results and still reports", async () => {
+  writeFileSync(CONFIG_PATH, `${baseConfig}MAX_CONTEXT_CHARS=60000\nOLD_RESULT_CHARS=0\n`);
+  for (let index = 1; index <= 3; index++) writeFileSync(join(workspace, `big${index}.txt`), `${index}`.repeat(25_000));
+  let reads = 0;
+  const { api, sent } = router({
+    root: delegating(["delegate_task", { agent: "researcher", task: "Read the big files" }]),
+    child: () => (++reads <= 3 ? callsWith(["read_file", { path: `big${reads}.txt` }]) : report({ summary: "Read all three." })),
+  });
+  const { agent } = await agentWith(api);
+  await agent.submit("Read the big files");
+  const [result] = reports(agent);
+  assert.equal(result.status, "complete");
+  const last = sent.filter((entry) => entry.sub).at(-1).messages;
+  const shortened = last.filter((message) => message.role === "tool" && message.content.includes("edith_truncated"));
+  assert.ok(shortened.length >= 1);
+  for (const message of shortened) assert.doesNotThrow(() => JSON.parse(message.content));
+  agent.quit();
+});

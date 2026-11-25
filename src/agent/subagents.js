@@ -22,7 +22,7 @@
 import { isReadOnlyTool } from "../tool-definitions.js";
 import { createAgentToolHandlers } from "../agent-tools.js";
 import { buildRequestMessages, toolResultMessage } from "../protocol.js";
-import { CLIENT_NOTE_PREFIX, HOST_RESULT_PREFIX, measureRequest, shortenEarlierResults, workingSetBoundary, WORKING_RESULT_CHARS } from "../context.js";
+import { CLIENT_NOTE_PREFIX, measureRequest, shrinkToolResults, shortenEarlierResults, workingSetBoundary, WORKING_RESULT_CHARS } from "../context.js";
 import { memoryIndexText } from "../memory.js";
 import { featureContextCategories } from "../features/index.js";
 import { readProviders, matchModel, providerToolMode, isProviderDisabled } from "../providers.js";
@@ -122,22 +122,13 @@ function briefing(profile, { task, context }, { mode }) {
 }
 
 // A subagent's whole history is one task, so instead of summarizing turns it
-// shortens its oldest tool results until the request fits. Throws when even
-// that is not enough.
+// shortens its oldest tool results until the request fits, the same way the
+// conversation's active turn does. Throws when even that is not enough.
 function compactSubagentHistory(turn, build, measuredTools) {
-  const budget = turn.tunables.maxContextChars;
-  let size = measureRequest(build(turn.history), measuredTools).chars;
-  for (let index = 1; index < turn.history.length && size > budget; index++) {
-    const message = turn.history[index];
-    const isResult = message.role === "tool" || (message.role === "user" && String(message.content).startsWith(HOST_RESULT_PREFIX));
-    if (!isResult || typeof message.content !== "string" || message.content.length <= 600) continue;
-    const shortened = `${message.content.slice(0, 400)}\n[Earlier result shortened to fit the subagent's budget.]`;
-    size -= message.content.length - shortened.length;
-    turn.history[index] = { ...message, content: shortened };
-  }
-  if (measureRequest(build(turn.history), measuredTools).chars > budget) {
-    throw Object.assign(new Error("The subagent's material exceeds its context budget (MAX_CONTEXT_CHARS)."), { subagentStop: true });
-  }
+  const fits = (items) => measureRequest(build(items), measuredTools).chars <= turn.tunables.maxContextChars;
+  const shrunk = shrinkToolResults(turn.history, 1, fits);
+  if (!shrunk) throw Object.assign(new Error("The subagent's material exceeds its context budget (MAX_CONTEXT_CHARS)."), { subagentStop: true });
+  turn.history.splice(0, turn.history.length, ...shrunk.items);
 }
 
 export function installSubagents(ctx) {
