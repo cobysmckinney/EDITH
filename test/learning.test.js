@@ -25,7 +25,8 @@ const { readSkillFile, undoSkillChange, skillHistory, recordSkillUse, restoreSki
 const { listSuggestions, readLearningConfig } = await import("../src/learning/state.js");
 const { runCurator, parseCuratorReply } = await import("../src/learning/curator.js");
 const { searchSessions, refreshSessionIndex, tokenize } = await import("../src/learning/session-index.js");
-const { learningIdle } = await import("../src/learning/learner.js");
+const { learningIdle, createLearner } = await import("../src/learning/learner.js");
+const { lastCurated } = await import("../src/learning/state.js");
 const { lineDiff } = await import("../src/learning/skill-file.js");
 const { readUserSkills, readBuiltInSkills } = await import("../src/extensions.js");
 const { saveSession } = await import("../src/sessions.js");
@@ -243,6 +244,35 @@ test("learned memories see the memory index and never overwrite a memory they do
 
   // Malformed optional slugs void the memory.
   assert.deepEqual(parseReflection(JSON.stringify({ action: "save_memory", memory: { name: "x", description: "d", type: "fact", content: "c", project: "/home/me" } })), { action: "none" });
+});
+
+test("curator passes take a daily slot first, curateNow counts against the limit, and cancel aborts it", async () => {
+  const learnerConfig = (extra = {}) => () => ({ mode: "auto", dailyLimit: 1, scheduled: false, minToolCalls: 5, nudgeEvery: 0, curateWeekly: true, ...extra });
+  // The reflection uses the only slot: the weekly pass must not be marked done.
+  const learner = createLearner({ readConfig: learnerConfig() });
+  let calls = 0;
+  learner.onRequestFinished({ kind: "turn", outcome: "Finished", info: { userText: "fix it", toolLog: Array.from({ length: 5 }, () => call("run_shell")), corrections: [], usedSkills: [] },
+    skills: [], callModel: async () => { calls++; return final("{\"action\":\"none\"}"); } });
+  await learningIdle();
+  assert.equal(calls, 1);
+  assert.equal(lastCurated(), 0, "the week's curation is still pending");
+  // curateNow shares the limit.
+  await assert.rejects(learner.curateNow({ skills: [], callModel: async () => assert.fail("over the limit") }), /learning limit/);
+
+  applyProposal({ action: "create_skill", skill: skill() }, { mode: "auto", skills: [] });
+  applyProposal({ action: "create_skill", skill: skill({ name: "map-network-drive", description: "Map a network drive with net use." }) }, { mode: "auto", skills: [] });
+  const fresh = createLearner({ readConfig: learnerConfig({ dailyLimit: 5 }) });
+  const request = new AbortController();
+  let started;
+  const reached = new Promise((resolve) => { started = resolve; });
+  const pending = fresh.curateNow({ skills: readUserSkills(), signal: request.signal, callModel: (_prompt, signal) => new Promise((_resolve, reject) => {
+    started();
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+  }) });
+  await reached;
+  fresh.cancel();
+  await assert.rejects(pending, /cancelled/);
+  assert.equal(request.signal.aborted, false);
 });
 
 // --- Safety --------------------------------------------------------------------------------

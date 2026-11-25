@@ -100,8 +100,10 @@ export function createLearner({ readConfig = readLearningConfig } = {}) {
 
   async function maybeCurate(event, config) {
     if (!config.curateWeekly || config.mode === "off" || Date.now() - lastCurated() < WEEK_MS) return null;
+    // The week counts as curated only once a slot is taken: over today's
+    // limit, the pass is retried on a later request instead of being lost.
+    if (!takeReflectionSlot(config.dailyLimit)) { recordDiagnostic("learning_skipped", { kind: "daily_limit" }); return null; }
     markCurated();
-    if (!takeReflectionSlot(config.dailyLimit)) return null;
     const controller = new AbortController();
     state.controller = controller;
     try {
@@ -158,11 +160,16 @@ export function createLearner({ readConfig = readLearningConfig } = {}) {
   async function curateNow(event) {
     const config = readConfig();
     if (state.running) throw new Error("A learning review is still running in this chat. Try again in a moment.");
+    if (!takeReflectionSlot(config.dailyLimit)) {
+      throw new Error(`Today's learning limit (${config.dailyLimit} reviews, LEARNING_DAILY_LIMIT) is reached. Try again tomorrow.`);
+    }
     const controller = new AbortController();
     state.controller = controller;
+    // Either the request's own stop or cancel() (the chat quitting) ends it.
+    const signal = event.signal ? AbortSignal.any([event.signal, controller.signal]) : controller.signal;
     const run = (async () => {
       try {
-        const result = await runCurator({ skills: event.skills ?? [], mode: config.mode, signal: event.signal ?? controller.signal,
+        const result = await runCurator({ skills: event.skills ?? [], mode: config.mode, signal,
           callModel: (prompt, signal) => event.callModel(prompt, signal, { maxTokens: REFLECTION_MAX_TOKENS * 2 }) });
         markCurated();
         recordDiagnostic("learning_curator", { mode: config.mode, count: result.merged.length, items: result.archived.length });
