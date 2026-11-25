@@ -114,8 +114,6 @@ export function buildRuntimeContext(
     "parallel (several calls in one reply), and to have a verifier check important results " +
     "independently. Do short, simple steps yourself. A report is evidence only for what it cites; " +
     "its changes list is the host's record of what the subagent did.\n" : "") +
-    (offered("schedule_task") ? "- Scheduling: schedule_task runs a task later or repeatedly; confirm the schedule with " +
-    "the user first.\n" : "") +
     toolGuidanceLines(activeToolGroups).map((line) => `- ${line}\n`).join("") +
     "- Time: EDITH TURN CONTEXT gives the current local time; use it for dates and deadlines.\n\n" +
     (groupCatalog ? `${groupCatalog}\n\n` : "") +
