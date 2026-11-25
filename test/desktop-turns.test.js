@@ -3,15 +3,19 @@ import assert from "node:assert/strict";
 import { groupByTurn, splitTurn, thinkingDuration, formatElapsed, formatStepDuration } from "../src/desktop/renderer/turns.js";
 import { foldSummary, liveLabel, outcomeView, sidebarSections } from "../src/desktop/renderer/chat-store.js";
 
-test("the sidebar lists Working, then Chats, then Settled, newest first", () => {
+test("the sidebar lists Needs attention, Working, Open, then Settled", () => {
   const chat = (id, createdAt, fields = {}) => ({ id, createdAt, status: "idle", settled: false, ...fields });
-  const { working, open, settled } = sidebarSections([
+  const { attention, working, open, settled } = sidebarSections([
     chat("a", 1), chat("b", 3, { status: "working" }), chat("c", 2), chat("d", 4, { status: "awaiting_approval" }),
     chat("e", 5), chat("f", 0, { settled: true, settledAt: 10 }), chat("g", 6, { settled: true, settledAt: 20 }),
+    chat("h", 7, { status: "done" }), chat("i", 8, { status: "error" }), chat("j", 9, { status: "working" }),
+    chat("k", 1, { status: "awaiting_approval" }), chat("l", 11, { status: "done", settled: true, settledAt: 5 }),
   ]);
-  assert.deepEqual(working.map((item) => item.id), ["d", "b"]);
+  // Most urgent first (approvals, problems, unseen results), newest within each.
+  assert.deepEqual(attention.map((item) => item.id), ["d", "k", "i", "h"]);
+  assert.deepEqual(working.map((item) => item.id), ["j", "b"]);
   assert.deepEqual(open.map((item) => item.id), ["e", "c", "a"]);
-  assert.deepEqual(settled.map((item) => item.id), ["g", "f"]);
+  assert.deepEqual(settled.map((item) => item.id), ["g", "f", "l"]);
 });
 
 import { validateTaskCorrection } from '../src/desktop/task-update.js';
