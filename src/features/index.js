@@ -43,22 +43,34 @@
 //   onRequestFinished(event, { state, agentId }): after each request ends, optional;
 //                must return quickly (start background work, do not await it)
 //   turnNotes(state):          { title: text } added to EDITH TURN CONTEXT, optional
+//   actions:     { actionName: (state, ...args) => result }, optional. Named
+//                operations the host calls on a chat's feature state without
+//                importing the feature (runFeatureAction), e.g. the desktop's
+//                "close admin session" button.
+//   jobKinds:    { kind: { run, keep, evidence, label } }, optional. Scheduled
+//                jobs of this kind run directly in the scheduler, with no agent
+//                or model: run(job, { writeOutput }) resolves to
+//                { outcome, reply, notify, summary, result } (result: extra
+//                fields for the run's result), keep(result) returns the
+//                bounded fields stored on the job entry, evidence is the run
+//                record's evidence line and label names the job in errors.
 //
 // Feature modules must not import tool-definitions.js or tools.js (cycle).
 // A feature handler with a built-in tool's name (shell-session's run_shell)
 // replaces the built-in handler for that agent; the definition stays built-in.
+//
+// The Windows admin pack (./windows-admin.js) is imported here only on the
+// platforms it supports.
 import shellSession from "./shell-session.js";
-import scriptCheck from "./script-check.js";
-import health from "./health.js";
-import windowsEvents from "./windows-events.js";
-import { changesFeature } from "./changes.js";
 import learning from "./learning.js";
-import scripts from "./scripts.js";
-import elevation from "./elevation.js";
-import remoteHosts from "./remote-hosts.js";
 import bots from "./bots.js";
+import { loadWindowsAdminPack } from "./windows-admin.js";
 
-const ALL_FEATURES = [shellSession, scriptCheck, health, windowsEvents, changesFeature, learning, scripts, elevation, remoteHosts, bots];
+const admin = await loadWindowsAdminPack();
+
+// Order is the tool definition order in requests; keep it stable.
+const ALL_FEATURES = [shellSession, admin.scriptCheck, admin.health, admin.windowsEvents, admin.changes, learning,
+  admin.scripts, admin.elevation, admin.remoteHosts, bots].filter(Boolean);
 
 // Whether a feature declaration supports a platform (see `platforms` above).
 export function supportsPlatform(feature, platform = process.platform) {
@@ -71,9 +83,27 @@ export function featuresForPlatform(features, platform = process.platform) {
 
 const FEATURES = featuresForPlatform(ALL_FEATURES);
 
-// Features active on this platform; allFeatures() includes the others too.
 export function featureList() { return FEATURES; }
-export function allFeatures() { return ALL_FEATURES; }
+
+// Runs a feature action (see `actions` above) on this chat's state of the
+// feature that declares it; undefined when no loaded feature does.
+export function runFeatureAction(states = {}, action, ...args) {
+  for (const feature of FEATURES) {
+    const run = feature.actions?.[action];
+    if (typeof run === "function") return run(states[feature.name], ...args);
+  }
+  return undefined;
+}
+
+// The direct (model-free) job kind a feature declares, or null.
+export function featureJobKind(kind) {
+  if (typeof kind !== "string") return null;
+  for (const feature of FEATURES) {
+    const definition = feature.jobKinds?.[kind];
+    if (definition && typeof definition.run === "function") return definition;
+  }
+  return null;
+}
 
 export const FEATURE_TOOL_DEFINITIONS = FEATURES.flatMap((feature) => feature.definitions ?? []);
 export const FEATURE_READ_ONLY_TOOLS = FEATURES.flatMap((feature) => feature.readOnly ?? []);
