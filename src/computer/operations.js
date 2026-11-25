@@ -1,8 +1,11 @@
 // EDITH's reviewed Cua surface. Vendor schemas are intentionally not forwarded
 // to the provider: they contain variants our host validator cannot enforce.
+import { lstatSync } from "node:fs";
+import { isAbsolute } from "node:path";
 import { isRecord } from "../is-record.js";
+
 const OBSERVE = new Set(["status", "capability_profile", "find_window_control", "prepare_window_fill", "read_window_table", "list_apps", "list_windows", "get_screen_size", "get_window_state",
-  "get_desktop_state", "get_browser_state", "clipboard_read", "zoom", "verify_state", "wait"]);
+  "get_desktop_state", "get_browser_state", "browser_wait_for", "clipboard_read", "zoom", "verify_state", "wait"]);
 
 // Each operation lists its accepted fields (name -> argument kind) and which
 // of them must be present.
@@ -45,6 +48,12 @@ const CATALOG = {
   browser_click: operation({ target_id: "string", tab_id: "string", ref: "string" }, ["target_id", "tab_id", "ref"]),
   browser_type: operation({ target_id: "string", tab_id: "string", ref: "string", text: "string", replace: "boolean" },
     ["target_id", "tab_id", "ref", "text"]),
+  browser_scroll: operation({ target_id: "string", tab_id: "string", ref: "string", x: "number", y: "number",
+    delta_x: "number", delta_y: "number" }, ["target_id", "tab_id"]),
+  browser_upload: operation({ target_id: "string", tab_id: "string", ref: "string", files: "files" },
+    ["target_id", "tab_id", "ref", "files"]),
+  browser_wait_for: operation({ target_id: "string", tab_id: "string", text: "nonempty", url_contains: "nonempty",
+    settled: "boolean", timeout_ms: "uint" }, ["target_id", "tab_id"]),
 };
 
 const oneOf = (...options) => (value) => options.includes(value);
@@ -91,6 +100,8 @@ const KINDS = {
   delivery: oneOf("background", "foreground"),
   keys: (value) => Array.isArray(value) && value.length >= 1 && value.length <= 6 && value.every(isKeyName),
   predicates: (value) => Array.isArray(value) && value.length >= 1 && value.length <= 8 && value.every(isValidPredicate),
+  files: (value) => Array.isArray(value) && value.length >= 1 && value.length <= 32
+    && value.every((path) => typeof path === "string" && path.length > 0 && path.length <= 4_096),
 };
 
 export const CUA_OPERATIONS = Object.freeze(Object.keys(CATALOG));
@@ -113,6 +124,34 @@ export function validateComputerExpectation(operation, args, expect) {
     throw new Error('Computer expect requires a mutating window-targeted action.');
   }
   validateComputerOperation('verify_state', { window: args.window, expect });
+}
+
+// Cua's browser_pointer scrolls at an exact page ref or viewport point; it
+// refuses a scroll with neither, so EDITH rejects that before dispatch.
+const MAX_SCROLL_DELTA = 20_000;
+function checkBrowserScroll(args) {
+  const hasPoint = args.x !== undefined || args.y !== undefined;
+  if (args.ref !== undefined ? hasPoint || !args.ref : args.x === undefined || args.y === undefined) {
+    throw new Error("browser_scroll needs either a ref or both x and y, not both.");
+  }
+  const deltas = [args.delta_x ?? 0, args.delta_y ?? 0];
+  if (deltas.every((delta) => delta === 0) || deltas.some((delta) => Math.abs(delta) > MAX_SCROLL_DELTA)) {
+    throw new Error("browser_scroll needs a nonzero delta_x or delta_y of at most 20000 CSS pixels.");
+  }
+}
+
+// Cua assigns files to an exact <input type=file> ref through CDP and rejects
+// symlinks and non-regular files itself; EDITH checks the same before dispatch
+// so a bad path is never sent. Messages name the file by position only:
+// local paths stay out of results and diagnostics.
+function checkUploadFiles(files) {
+  if (new Set(files).size !== files.length) throw new Error("browser_upload: files must not repeat.");
+  files.forEach((path, index) => {
+    if (!isAbsolute(path)) throw new Error(`browser_upload: file ${index + 1} must be an absolute path.`);
+    let stats;
+    try { stats = lstatSync(path); } catch { throw new Error(`browser_upload: file ${index + 1} does not exist or cannot be read.`); }
+    if (!stats.isFile()) throw new Error(`browser_upload: file ${index + 1} must be a regular file, not a folder or link.`);
+  });
 }
 
 // Constraints that span several fields or bound a value's range.
@@ -148,6 +187,17 @@ function checkOperationRules(operation, args) {
   }
   if (operation === "browser_navigate" && !/^(https?:\/\/|about:)/i.test(args.url)) {
     throw new Error("browser_navigate needs an http, https, or about URL.");
+  }
+  if (operation === "browser_scroll") checkBrowserScroll(args);
+  if (operation === "browser_upload") checkUploadFiles(args.files);
+  if (operation === "browser_wait_for") {
+    const conditions = [args.text !== undefined, args.url_contains !== undefined, args.settled !== undefined];
+    if (conditions.filter(Boolean).length !== 1 || args.settled === false) {
+      throw new Error("browser_wait_for needs exactly one condition: text, url_contains or settled:true.");
+    }
+    if (args.timeout_ms !== undefined && (args.timeout_ms < 1 || args.timeout_ms > 10_000)) {
+      throw new Error("browser_wait_for timeout_ms must be 1-10000.");
+    }
   }
   if (operation === "get_browser_state" && !args.window && !args.target_id) {
     throw new Error("get_browser_state needs a window handle or target_id.");

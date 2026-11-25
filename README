@@ -986,7 +986,17 @@ TOOL EXECUTION PROTOCOLS
            remains empty. Act with click, type_text, set_value, press_key or
            scroll, then inspect the same target. Browser actions require exact
            Cua target/tab IDs, but browser binding may refuse for consent or
-           lack of support. No automatic foreground fallback or atomic
+           lack of support. Browser operations: browser_prepare,
+           get_browser_state (with a window handle it also lists that
+           window's tabs), browser_navigate, browser_click, browser_type,
+           browser_scroll (at a ref or viewport point, by CSS-pixel deltas),
+           browser_upload (absolute paths of existing regular files, set on an
+           <input type=file> ref without the file picker; checked before
+           dispatch) and the read-only browser_wait_for (exactly one of text,
+           url_contains or settled:true, at most 10 s plus one in-flight check;
+           a timeout means "not observed", not absent). The pinned binding has no exact key-press,
+           select-option, back/forward/reload, tab open/close or download
+           operation, so EDITH offers none. No automatic foreground fallback or atomic
            fill-if-empty/exact-token proof is available. Successful input
            means delivery, not completion. PNG/JPEG images up to 5 MB are
            sent for one model request, subject to the context budget.
