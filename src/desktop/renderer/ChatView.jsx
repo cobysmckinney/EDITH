@@ -178,13 +178,13 @@ export function ChatView({ chat, summary, providers, anyWorking, overview, setup
   return <section className="chat" aria-labelledby="chat-title">
     <ChatHeader title={title} summary={summary} busy={busy} usage={chat.sessionUsage} providers={providers}
       activityOpen={activityOpen} sidebarCollapsed={sidebarCollapsed} onShowSidebar={actions.showSidebar} onUseModel={actions.useModel}
-      onManageModels={() => actions.navigate('settings')} onSave={() => actions.save(chat.id)} onSettle={value => actions.settle(chat.id, value)} onToggleActivity={actions.toggleActivity}
+      onManageModels={() => actions.navigate('settings', 'models')} onSave={() => actions.save(chat.id)} onSettle={value => actions.settle(chat.id, value)} onToggleActivity={actions.toggleActivity}
       onStop={() => actions.stop(chat.id)} onCloseAdmin={() => actions.closeAdmin(chat.id)} onError={actions.report} />
     <div id="conversation" ref={conversation} onScroll={onScroll} tabIndex={-1} aria-label="Conversation">
       <div className="conversation-inner">
         {setupRequired && <div className="setup-banner" role="alert">
           <span>Setup is not finished. Add a model provider to start.</span>
-          <button type="button" className="primary-button small-button" onClick={() => actions.navigate('settings')}>Open Settings</button>
+          <button type="button" className="primary-button small-button" onClick={() => actions.navigate('settings', 'models')}>Open Settings</button>
         </div>}
         {empty && !busy && !waiting && <Welcome overview={overview} onStart={text => setDraft({ text, nonce: Date.now() })}
           onNavigate={actions.navigate} onAttach={() => actions.attach(chat.id)} />}

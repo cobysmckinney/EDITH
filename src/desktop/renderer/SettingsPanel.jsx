@@ -1,175 +1,252 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
-import { PageHeader, Toggle, Field, ConfirmButton, useLoader } from './ui.jsx';
+import { PageHeader, Toggle, ConfirmButton, useLoader, SettingsGroup, SettingRow } from './ui.jsx';
 import { ProvidersSettings } from './ProvidersSettings.jsx';
 import { UpdatesSettings } from './UpdatesSettings.jsx';
+import { SubagentsSettings } from './SubagentsSettings.jsx';
 import { LEARNING_MODE_LABELS } from './learning-view.js';
 
 const api = window.edith;
-const SECRET_FIELDS = new Set(['searchKey']);
-// Endpoint, key and model belong to providers, edited in their own section.
-const DISPLAY_ONLY = new Set(['keyConfigured', 'searchKeyConfigured', 'apiUrl', 'apiKey', 'model', 'toolMode']);
 
-const SECTIONS = [
-  ['providers', 'Model providers'], ['behavior', 'Behavior'], ['web', 'Web search'], ['context', 'Context and cost'],
-  ['scheduling', 'Scheduling'], ['permissions', 'Permissions'], ['storage', 'Storage'], ['updates', 'Updates'],
+// One tab per area; only the chosen one is shown. Every change saves as it
+// is made: toggles and choices at once, typed values when the field is left.
+export const SETTINGS_TABS = [
+  ['general', 'General', 'settings'],
+  ['models', 'Models', 'layers'],
+  ['subagents', 'Subagents', 'agents'],
+  ['web', 'Web search', 'globe'],
+  ['permissions', 'Permissions', 'shield'],
+  ['system', 'Storage and updates', 'folder'],
 ];
 
-function Section({ id, title, description, children }) {
-  return <section id={`settings-${id}`} className="settings-section" aria-labelledby={`settings-${id}-title`}>
-    <h2 id={`settings-${id}-title`}>{title}</h2>
-    {description && <p>{description}</p>}
-    <div className="settings-fields">{children}</div>
-  </section>;
+function SettingsTabs({ tab, onTab }) {
+  const select = id => () => onTab(id);
+  const move = event => {
+    const index = SETTINGS_TABS.findIndex(([id]) => id === tab);
+    const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[event.key];
+    if (!step) return;
+    event.preventDefault();
+    const [next] = SETTINGS_TABS[(index + step + SETTINGS_TABS.length) % SETTINGS_TABS.length];
+    onTab(next);
+    document.getElementById(`settings-tab-${next}`)?.focus();
+  };
+  return <nav className="settings-tabs" aria-label="Settings sections">
+    <div role="tablist" aria-orientation="vertical" onKeyDown={move}>
+      {SETTINGS_TABS.map(([id, label, icon]) => <button key={id} id={`settings-tab-${id}`} type="button" role="tab"
+        aria-selected={tab === id} aria-controls={`settings-panel-${id}`} tabIndex={tab === id ? 0 : -1} onClick={select(id)}>
+        <Icon name={icon} size={15} /> {label}
+      </button>)}
+    </div>
+  </nav>;
+}
+
+// A typed value, saved when the field is left (or Enter is pressed) and
+// only if it changed. Secrets are cleared after saving.
+function TextSetting({ value, saved, onCommit, secret = false, ...input }) {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => { setDraft(value); }, [value]);
+  const commit = () => {
+    if (secret ? draft === '' : draft === saved) return;
+    onCommit(draft);
+    if (secret) setDraft('');
+  };
+  return <input {...input} type={secret ? 'password' : input.type ?? 'text'} value={draft} autoComplete="off"
+    onChange={event => setDraft(event.target.value)} onBlur={commit}
+    onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); commit(); } }} />;
+}
+
+function GeneralSettings({ values, commit, onEditGuidance }) {
+  return <>
+    <SettingsGroup title="Safety" description="Rules for individual tools are under Permissions.">
+      <Toggle label="Confirm actions" description="Ask before anything that changes files, runs commands or uses the computer."
+        checked={values.confirmTools} onChange={value => commit({ confirmTools: value })} />
+      <Toggle label="Session recovery" description="Save checkpoints so interrupted work can be resumed."
+        checked={values.recoveryEnabled} onChange={value => commit({ recoveryEnabled: value })} />
+    </SettingsGroup>
+    <SettingsGroup title="Learning and instructions">
+      {values.learningMode && <SettingRow label="Learn from my work" description="After multi-step tasks EDITH saves reusable skills. Review or undo them on the Skills page.">
+        <select value={values.learningMode} onChange={event => commit({ learningMode: event.target.value })} aria-label="Learn from my work">
+          {Object.entries(LEARNING_MODE_LABELS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+        </select>
+      </SettingRow>}
+      <Toggle label="Use AGENTS.md" description="Include this workspace's instructions with every request."
+        checked={values.agentsEnabled} onChange={value => commit({ agentsEnabled: value })} />
+      <SettingRow label="Workspace instructions" description="Opens AGENTS.md in the current chat.">
+        <button type="button" className="outline-button small-button" onClick={onEditGuidance}><Icon name="pencil" size={14} /> Edit</button>
+      </SettingRow>
+    </SettingsGroup>
+    <SettingsGroup title="Scheduled tasks">
+      <Toggle label="Run scheduled tasks while EDITH is open" description="Turn off to leave them to npm start scheduler, or to pause them all."
+        checked={values.schedulerEnabled} onChange={value => commit({ schedulerEnabled: value })} />
+    </SettingsGroup>
+  </>;
+}
+
+function ContextSettings({ values, saved, commit }) {
+  return <>
+    <SettingsGroup title="Long conversations">
+      <SettingRow label="When a conversation gets long" description="How older messages are kept within the model's limit.">
+        <select value={values.compaction} onChange={event => commit({ compaction: event.target.value })} aria-label="When a conversation gets long">
+          <option value="model">Summarize with the model</option>
+          <option value="deterministic">Keep a plain record</option>
+        </select>
+      </SettingRow>
+      <SettingRow label="Context window" description="In tokens, if you know your model's limit. Empty uses a character budget.">
+        <TextSetting inputMode="numeric" className="short-input" value={values.contextTokens} saved={saved.contextTokens}
+          onCommit={value => commit({ contextTokens: value })} placeholder="200000" aria-label="Context window" />
+      </SettingRow>
+    </SettingsGroup>
+    <SettingsGroup title="Usage and cost" description="Only used for the totals and estimates in Activity and Usage.">
+      <Toggle label="Ask for token counts" description="Needed for usage totals on most providers. Turn off if your gateway rejects stream_options."
+        checked={values.streamUsage} onChange={value => commit({ streamUsage: value })} />
+      <SettingRow label="Prices" description="Dollars per million tokens: input, cached input, output.">
+        <div className="price-grid">
+          {[['priceInput', 'Input'], ['priceCachedInput', 'Cached'], ['priceOutput', 'Output']].map(([key, label]) =>
+            <TextSetting key={key} inputMode="decimal" value={values[key]} saved={saved[key]} onCommit={value => commit({ [key]: value })}
+              placeholder={label} aria-label={`${label} price`} />)}
+        </div>
+      </SettingRow>
+    </SettingsGroup>
+  </>;
+}
+
+function WebSettings({ values, saved, commit }) {
+  const needsKey = ['brave', 'tavily'].includes(values.searchProvider);
+  return <SettingsGroup title="Web search" description="Where web_search looks things up. Pages are read directly either way.">
+    <SettingRow label="Search provider">
+      <select value={values.searchProvider} onChange={event => commit({ searchProvider: event.target.value })} aria-label="Search provider">
+        <option value="duckduckgo">DuckDuckGo (no key needed)</option>
+        <option value="brave">Brave Search API</option>
+        <option value="tavily">Tavily</option>
+        <option value="searxng">SearXNG (your instance)</option>
+      </select>
+    </SettingRow>
+    {needsKey && <SettingRow label="API key" description={values.searchKeyConfigured ? 'A key is saved. Enter a new one to replace it.' : 'Saved when you leave the field.'}>
+      <TextSetting secret value="" saved="" onCommit={value => commit({ searchKey: value })}
+        placeholder={values.searchKeyConfigured ? 'Saved' : 'Provider key'} aria-label="Search API key" />
+    </SettingRow>}
+    {values.searchProvider === 'searxng' && <SettingRow label="SearXNG address">
+      <TextSetting type="url" value={values.searchUrl} saved={saved.searchUrl} onCommit={value => commit({ searchUrl: value })}
+        placeholder="https://search.example.org" aria-label="SearXNG address" />
+    </SettingRow>}
+  </SettingsGroup>;
 }
 
 const DECISIONS = [['allow', 'Allow'], ['ask', 'Ask first'], ['deny', 'Block']];
 const decisionTag = { allow: 'tag-sage', ask: 'tag-brass', deny: 'tag-rose' };
+const BLANK_RULE = { tool: '', decision: 'allow', command: '', path: '', operation: '' };
 
-function Permissions({ onError }) {
-  const { data, setData } = useLoader(api.permissions);
-  const [rule, setRule] = useState({ tool: '', decision: 'allow', command: '', path: '', operation: '' });
+function RuleForm({ onAdded, onCancel }) {
+  const [rule, setRule] = useState(BLANK_RULE);
   const [error, setError] = useState('');
   const change = (key, value) => setRule(previous => ({ ...previous, [key]: value }));
   const add = event => {
     event.preventDefault();
     setError('');
-    api.addPermission(rule).then(next => { setData(next); setRule({ tool: '', decision: 'allow', command: '', path: '', operation: '' }); })
-      .catch(problem => setError(problem.message));
+    api.addPermission(rule).then(onAdded).catch(problem => setError(problem.message));
   };
-  const remove = index => api.removePermission(index).then(setData).catch(onError);
-  return <Section id="permissions" title="Permissions" description="Rules for specific actions. The first matching rule wins. Block applies even when EDITH works without asking; choosing Always allow in an approval adds a rule here.">
-    <div>
-      {data?.rules.length ? data.rules.map((item, index) => <div className="rule-row" key={`${index}-${JSON.stringify(item)}`}>
-        <div className="row-main">
-          <span className={`tag ${decisionTag[item.decision] ?? ''}`}>{DECISIONS.find(([id]) => id === item.decision)?.[1] ?? item.decision}</span>
-          <strong>{item.tool === '*' ? 'Any tool' : item.tool}</strong>
-          {item.command && <code>command matches {item.command}</code>}
-          {item.path && <code>path {item.path}</code>}
-          {item.operation && <code>{item.operation}</code>}
-        </div>
-        <ConfirmButton className="text-button small-button" confirmLabel="Confirm remove" onConfirm={() => remove(index)}>Remove</ConfirmButton>
-      </div>) : <p className="page-note">No rules yet. Without rules, the Confirm actions setting decides.</p>}
-      {data?.warnings.map(warning => <p key={warning} className="form-error">{warning}</p>)}
-    </div>
-    <form className="rule-form" onSubmit={add} aria-label="Add a rule">
+  return <form className="editor" onSubmit={add} aria-label="Add a rule">
+    <h2>Add a rule</h2>
+    <div className="rule-form">
       <input value={rule.tool} onChange={event => change('tool', event.target.value)} placeholder="Tool, e.g. run_shell or *" aria-label="Tool" required />
-      <input value={rule.path} onChange={event => change('path', event.target.value)} placeholder="Path, e.g. ~/Work/** (optional)" aria-label="Path pattern" />
       <select value={rule.decision} onChange={event => change('decision', event.target.value)} aria-label="Decision">
         {DECISIONS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
       </select>
-      <input value={rule.command} onChange={event => change('command', event.target.value)} placeholder="Command pattern, e.g. ^git status$ (optional)" aria-label="Command pattern" />
-      <input value={rule.operation} onChange={event => change('operation', event.target.value)} placeholder="Computer operation, e.g. click (optional)" aria-label="Computer operation" />
-      <button type="submit" className="outline-button">Add rule</button>
-      {error && <p className="form-error wide" role="alert">{error}</p>}
-    </form>
-  </Section>;
+      <input className="wide" value={rule.path} onChange={event => change('path', event.target.value)} placeholder="Path, e.g. ~/Work/** (optional)" aria-label="Path pattern" />
+      <input className="wide" value={rule.command} onChange={event => change('command', event.target.value)} placeholder="Command pattern, e.g. ^git status$ (optional)" aria-label="Command pattern" />
+      <input className="wide" value={rule.operation} onChange={event => change('operation', event.target.value)} placeholder="Computer operation, e.g. click (optional)" aria-label="Computer operation" />
+    </div>
+    {error && <p className="form-error" role="alert">{error}</p>}
+    <div className="editor-actions">
+      <button type="button" className="text-button" onClick={onCancel}>Cancel</button>
+      <button type="submit" className="primary-button">Add rule</button>
+    </div>
+  </form>;
 }
+
+function Permissions({ onError }) {
+  const { data, setData } = useLoader(api.permissions);
+  const [adding, setAdding] = useState(false);
+  const remove = index => api.removePermission(index).then(setData).catch(onError);
+  return <SettingsGroup id="settings-permissions" title="Rules"
+    description="The first matching rule wins. Block applies even when EDITH works without asking; Always allow in an approval adds a rule here."
+    action={!adding && <button type="button" className="outline-button small-button" onClick={() => setAdding(true)}><Icon name="plus" size={14} /> Add a rule</button>}>
+    {adding && <RuleForm onAdded={next => { setData(next); setAdding(false); }} onCancel={() => setAdding(false)} />}
+    {data?.rules.length ? data.rules.map((item, index) => <div className="rule-row" key={`${index}-${JSON.stringify(item)}`}>
+      <div className="row-main">
+        <span className={`tag ${decisionTag[item.decision] ?? ''}`}>{DECISIONS.find(([id]) => id === item.decision)?.[1] ?? item.decision}</span>
+        <strong>{item.tool === '*' ? 'Any tool' : item.tool}</strong>
+        {item.command && <code>command matches {item.command}</code>}
+        {item.path && <code>path {item.path}</code>}
+        {item.operation && <code>{item.operation}</code>}
+      </div>
+      <ConfirmButton className="text-button small-button" confirmLabel="Confirm remove" onConfirm={() => remove(index)}>Remove</ConfirmButton>
+    </div>) : data && !adding && <p className="settings-empty">No rules yet. Without rules, Confirm actions (General) decides.</p>}
+    {data?.warnings.map(warning => <p key={warning} className="form-error">{warning}</p>)}
+  </SettingsGroup>;
+}
+
+const FOLDERS = [['memory', 'Memory'], ['skills', 'Skills'], ['subagents', 'Subagents'], ['attachments', 'Attachments'], ['runs', 'Scheduled run reports'], ['logs', 'Event log'], ['debug', 'Debug packs']];
 
 function Storage({ onError }) {
   const { data } = useLoader(api.diagnostics);
   const open = name => api.openFolder(name).catch(onError);
   const logSize = data ? `${(data.logs.bytes / 1_048_576).toFixed(1)} MB in ${data.logs.files} ${data.logs.files === 1 ? 'file' : 'files'}` : '';
-  return <Section id="storage" title="Storage" description="Everything EDITH keeps lives in your .edith folder. The event log and debug packs hold metadata only: no conversation text, arguments or keys.">
+  return <SettingsGroup id="settings-storage" title="Storage"
+    description="Everything EDITH keeps lives in your .edith folder. The event log and debug packs hold metadata only: no conversation text, arguments or keys.">
     <div className="folder-list">
-      {[['memory', 'Memory'], ['skills', 'Skills'], ['attachments', 'Attachments'], ['runs', 'Scheduled run reports'], ['logs', 'Event log'], ['debug', 'Debug packs']]
-        .map(([name, label]) => <button key={name} type="button" className="outline-button small-button" onClick={() => open(name)}><Icon name="folder" size={14} /> {label}</button>)}
+      {FOLDERS.map(([name, label]) => <button key={name} type="button" className="outline-button small-button" onClick={() => open(name)}><Icon name="folder" size={14} /> {label}</button>)}
     </div>
-    {data && <p className="page-note">Event log: {logSize}, kept for 30 days. Debug packs: {data.packs.length} saved; EDITH adds one whenever something goes wrong.</p>}
-  </Section>;
+    {data && <p className="settings-empty">Event log: {logSize}, kept for 30 days. Debug packs: {data.packs.length} saved; EDITH adds one whenever something goes wrong.</p>}
+  </SettingsGroup>;
 }
 
-export function SettingsPanel({ initial, onSave, onEditGuidance, providers, onProvidersChanged, onUseModel, onStartTour, saving, error, onError }) {
+function SaveStatus({ saving, error, saved }) {
+  if (error) return <p className="form-error settings-status" role="alert">{error}</p>;
+  return <p className="settings-status" role="status" aria-live="polite">
+    {saving ? 'Saving…' : saved ? <><Icon name="check" size={14} /> Saved</> : ''}
+  </p>;
+}
+
+export function SettingsPanel({ initial, tab, onTab, onSave, onEditGuidance, providers, onProvidersChanged, onUseModel, onStartTour, saving, error, onError }) {
   const [values, setValues] = useState(null);
   const [saved, setSaved] = useState(false);
-  useEffect(() => { if (initial) setValues({ ...initial, searchKey: '' }); }, [initial]);
-  const change = (key, value) => { setSaved(false); setValues(previous => ({ ...previous, [key]: value })); };
-  const submit = event => {
-    event.preventDefault();
-    const changes = Object.fromEntries(Object.entries(values).filter(([key, value]) =>
-      !DISPLAY_ONLY.has(key) && (SECRET_FIELDS.has(key) ? value !== '' : value !== initial?.[key])));
-    onSave(changes).then(ok => setSaved(ok !== false));
+  const initialRef = useRef(initial);
+  initialRef.current = initial;
+  useEffect(() => { if (initial) setValues({ ...initial }); }, [initial]);
+  useEffect(() => {
+    if (!saved) return undefined;
+    const timer = setTimeout(() => setSaved(false), 2500);
+    return () => clearTimeout(timer);
+  }, [saved]);
+  // Shows the change at once; puts the saved value back if it is refused.
+  const commit = async changes => {
+    setSaved(false);
+    setValues(previous => ({ ...previous, ...changes }));
+    const ok = await onSave(changes);
+    if (ok === false) setValues(previous => ({ ...previous, ...Object.fromEntries(Object.keys(changes).map(key => [key, initialRef.current?.[key] ?? previous[key]])) }));
+    else setSaved(true);
   };
-  const jump = id => event => { event.preventDefault(); document.getElementById(`settings-${id}`)?.scrollIntoView({ block: 'start' }); };
+  const current = SETTINGS_TABS.find(([id]) => id === tab) ?? SETTINGS_TABS[0];
+  const [id, label] = current;
+  const settingsReady = Boolean(values);
 
-  return <main className="page" aria-label="Settings">
-    <PageHeader title="Settings" description="Which models and accounts EDITH uses, what it may do without asking, and where it keeps things." />
-    {!values ? <p className="page-note">Loading settings…</p> : <div className="settings-layout">
-      <nav className="settings-toc" aria-label="Settings sections">
-        {SECTIONS.map(([id, label]) => <a key={id} href={`#settings-${id}`} onClick={jump(id)}>{label}</a>)}
-      </nav>
-      <div>
-        <ProvidersSettings view={providers} onChanged={onProvidersChanged} onUse={onUseModel} onError={onError} />
-        <form id="settings-form" onSubmit={submit}>
-          <Section id="behavior" title="Behavior" description="How EDITH uses tools and keeps your work safe.">
-            <Toggle label="Confirm actions" description="Ask before anything that changes files, runs commands or uses the computer. Rules under Permissions refine this."
-              checked={values.confirmTools} onChange={value => change('confirmTools', value)} />
-            <Toggle label="Session recovery" description="Save checkpoints so interrupted work can be resumed."
-              checked={values.recoveryEnabled} onChange={value => change('recoveryEnabled', value)} />
-            <Toggle label="Use AGENTS.md" description="Include this workspace's instructions with every request."
-              checked={values.agentsEnabled} onChange={value => change('agentsEnabled', value)} />
-            {values.learningMode && <Field label="Learn from my work" hint="After multi-step tasks EDITH reviews what it did and saves reusable skills. Review and undo them on the Skills page.">
-              <select value={values.learningMode} onChange={event => change('learningMode', event.target.value)}>
-                {Object.entries(LEARNING_MODE_LABELS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-              </select>
-            </Field>}
-            <div><button type="button" className="outline-button small-button" onClick={onEditGuidance}><Icon name="pencil" size={14} /> Edit AGENTS.md</button></div>
-          </Section>
-
-          <Section id="web" title="Web search" description="Where web_search looks things up. Pages are read directly either way.">
-            <Field label="Search provider">
-              <select value={values.searchProvider} onChange={event => change('searchProvider', event.target.value)}>
-                <option value="duckduckgo">DuckDuckGo (no key needed)</option>
-                <option value="brave">Brave Search API</option>
-                <option value="tavily">Tavily</option>
-                <option value="searxng">SearXNG (your instance)</option>
-              </select>
-            </Field>
-            {['brave', 'tavily'].includes(values.searchProvider) && <Field label="Search API key">
-              <input type="password" value={values.searchKey} onChange={event => change('searchKey', event.target.value)}
-                placeholder={values.searchKeyConfigured ? 'Saved. Leave blank to keep it.' : 'Enter the provider key'} autoComplete="off" />
-            </Field>}
-            {values.searchProvider === 'searxng' && <Field label="SearXNG address">
-              <input type="url" value={values.searchUrl} onChange={event => change('searchUrl', event.target.value)} placeholder="https://search.example.org" />
-            </Field>}
-          </Section>
-
-          <Section id="context" title="Context and cost" description="How long conversations are kept within the model's limits, and how usage is counted.">
-            <Field label="When a conversation gets long">
-              <select value={values.compaction} onChange={event => change('compaction', event.target.value)}>
-                <option value="model">Summarize older messages with the model</option>
-                <option value="deterministic">Keep a plain record without asking the model</option>
-              </select>
-            </Field>
-            <Field label="Context window" hint="In tokens, if you know your model's limit. Leave empty to use a character budget.">
-              <input inputMode="numeric" value={values.contextTokens} onChange={event => change('contextTokens', event.target.value)} placeholder="200000" />
-            </Field>
-            <Toggle label="Ask for token counts" description="Needed for usage totals on most providers. Turn off if your gateway rejects stream_options."
-              checked={values.streamUsage} onChange={value => change('streamUsage', value)} />
-            <div className="field"><span>Prices, in dollars per million tokens</span>
-              <div className="price-grid">
-                <input inputMode="decimal" value={values.priceInput} onChange={event => change('priceInput', event.target.value)} placeholder="Input" aria-label="Input price" />
-                <input inputMode="decimal" value={values.priceCachedInput} onChange={event => change('priceCachedInput', event.target.value)} placeholder="Cached input" aria-label="Cached input price" />
-                <input inputMode="decimal" value={values.priceOutput} onChange={event => change('priceOutput', event.target.value)} placeholder="Output" aria-label="Output price" />
-              </div>
-              <small>Optional. Used only for the estimates in Activity.</small>
-            </div>
-          </Section>
-
-          <Section id="scheduling" title="Scheduling">
-            <Toggle label="Run scheduled tasks while EDITH is open" description="Turn off to leave them to npm start scheduler, or to pause them all."
-              checked={values.schedulerEnabled} onChange={value => change('schedulerEnabled', value)} />
-          </Section>
-
-          <div className="settings-actions">
-            {error ? <p className="form-error" role="alert">{error}</p> : saved && <p className="form-ok" role="status">Settings saved.</p>}
-            <button type="submit" className="primary-button" disabled={saving}>{saving ? 'Saving…' : 'Save settings'}</button>
-          </div>
-        </form>
-        <Permissions onError={onError} />
-        <Storage onError={onError} />
-        <UpdatesSettings onError={onError} onStartTour={onStartTour} />
+  return <main className="page settings-page" aria-label="Settings">
+    <PageHeader title="Settings"><SaveStatus saving={saving} error={error} saved={saved} /></PageHeader>
+    <div className="settings-layout">
+      <SettingsTabs tab={id} onTab={onTab} />
+      <div id={`settings-panel-${id}`} className="settings-panel" role="tabpanel" aria-labelledby={`settings-tab-${id}`}>
+        <h2 className="settings-panel-title">{label}</h2>
+        {id === 'models' && <ProvidersSettings view={providers} onChanged={onProvidersChanged} onUse={onUseModel} onError={onError} />}
+        {id === 'subagents' && <SubagentsSettings providers={providers} onError={onError} />}
+        {id === 'permissions' && <Permissions onError={onError} />}
+        {id === 'system' && <><Storage onError={onError} /><UpdatesSettings onError={onError} onStartTour={onStartTour} /></>}
+        {['general', 'models', 'web'].includes(id) && (!settingsReady ? <p className="page-note">Loading settings…</p> : <>
+          {id === 'general' && <GeneralSettings values={values} commit={commit} onEditGuidance={onEditGuidance} />}
+          {id === 'models' && <ContextSettings values={values} saved={initial} commit={commit} />}
+          {id === 'web' && <WebSettings values={values} saved={initial} commit={commit} />}
+        </>)}
       </div>
-    </div>}
+    </div>
   </main>;
 }

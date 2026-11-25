@@ -175,6 +175,13 @@ contextBridge.exposeInMainWorld('edith', Object.freeze({
   permissions: () => invoke('permissions'),
   addPermission: rule => invoke('permission-add', rule),
   removePermission: index => invoke('permission-remove', index),
+  // Settings, Subagents. Main re-validates every field.
+  subagents: Object.freeze({
+    view: () => invoke('subagents'),
+    save: settings => invoke('subagents-save', settings),
+    create: fields => invoke('subagent-create', fields),
+    remove: name => (typeof name === 'string' ? invoke('subagent-delete', name) : Promise.reject(new Error('Invalid subagent.'))),
+  }),
   usage: () => onShown('chats:usage'),
   diagnostics: () => invoke('diagnostics'),
   sessions: () => invoke('sessions'),

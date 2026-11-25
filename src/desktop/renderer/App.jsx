@@ -101,6 +101,7 @@ export function App() {
   const [settings, setSettings] = useState(null);
   const [settingsError, setSettingsError] = useState('');
   const [savingSettings, setSavingSettings] = useState(false);
+  const [settingsTab, setSettingsTab] = useState('general');
   const [workspacePromptId, setWorkspacePromptId] = useState(null);
   const [composeRequest, setComposeRequest] = useState(null);
   const [attachRequest, setAttachRequest] = useState(null);
@@ -183,10 +184,13 @@ export function App() {
     drafts.current.delete(chatId); scrolls.current.delete(chatId);
     api.chats.close(chatId).catch(report);
   }, []);
-  const navigate = useCallback(async target => {
+  // navigate('settings', tab) opens a Settings tab; without one, the last
+  // tab shown. Until setup is done Settings opens on Models (providers).
+  const navigate = useCallback(async (target, tab) => {
     setPage(target);
     closeSidebarIfNarrow();
     if (target !== 'settings') return;
+    if (tab || storeRef.current.setupRequired) setSettingsTab(tab ?? 'models');
     setSettingsError('');
     try { setSettings(await api.getSettings()); } catch (error) { setSettingsError(error.message); }
   }, []);
@@ -224,9 +228,7 @@ export function App() {
   const saveSettings = async values => {
     setSavingSettings(true); setSettingsError('');
     try {
-      const saved = await api.saveSettings(values);
-      setSettings(saved);
-      await finishSetup();
+      setSettings(await api.saveSettings(values));
       return true;
     } catch (error) { setSettingsError(error.message); return false; }
     finally { setSavingSettings(false); }
@@ -313,7 +315,7 @@ export function App() {
       {page === 'scripts' && <ScriptsPage refresh={refresh} onError={report} onCompose={compose} />}
       {page === 'usage' && <UsagePage refresh={refresh} />}
       {page === 'history' && <HistoryPage sessions={store.sessions} openSessionIds={openSessionIds} onResume={id => resume(id)} onDelete={deleteSaved} />}
-      {page === 'settings' && <SettingsPanel initial={settings} onSave={saveSettings} onError={report}
+      {page === 'settings' && <SettingsPanel initial={settings} tab={settingsTab} onTab={setSettingsTab} onSave={saveSettings} onError={report}
         onEditGuidance={() => { if (selectedId) { setPage('chat'); actions.submit(selectedId, '/agents edit').catch(report); } }}
         providers={providers} onProvidersChanged={setProviders} onUseModel={switchModel} onStartTour={startTour} saving={savingSettings} error={settingsError} />}
     </div>

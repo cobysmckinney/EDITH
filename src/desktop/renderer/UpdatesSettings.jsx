@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Icon } from './Icons.jsx';
+import { SettingsGroup } from './ui.jsx';
 import { fullTour, latestNews } from './tour-steps.js';
 
 const api = window.edith;
@@ -52,9 +53,8 @@ export function UpdatesSettings({ onError, onStartTour }) {
   const install = () => { setView({ ...view, phase: 'installing', progress: null }); api.updates.install().then(setView, error => { onError(error); refresh(); }); };
   const { current, latest } = view;
 
-  return <section id="settings-updates" className="settings-section" aria-labelledby="settings-updates-title">
-    <h2 id="settings-updates-title">Updates</h2>
-    <p>Installed: EDITH {releaseLabel(current)}{current.checkout ? ' (git checkout)' : ''}. Releases come from {view.server} and are installed only if signed by the EDITH release key.</p>
+  return <SettingsGroup id="settings-updates" title="Updates"
+    description={<>Installed: EDITH {releaseLabel(current)}{current.checkout ? ' (git checkout)' : ''}. Releases come from {view.server} and are installed only if signed by the EDITH release key.</>}>
     <div className="update-row">
       <button type="button" className="outline-button small-button" onClick={check} disabled={working}>
         {view.phase === 'checking' ? <><span className="spinner" /> Checking…</> : <><Icon name="arrow" size={14} /> Check for updates</>}
@@ -76,5 +76,5 @@ export function UpdatesSettings({ onError, onStartTour }) {
     {view.phase === 'error' && <p className="form-error" role="alert">{view.error}</p>}
     <LastUpdate last={view.last} />
     {onStartTour && <TourButtons version={current.version} onStart={onStartTour} />}
-  </section>;
+  </SettingsGroup>;
 }

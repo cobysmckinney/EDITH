@@ -39,9 +39,9 @@ export const TOUR_STEPS = [
   { id: 'usage-pause', since: '5.0.0', newsOnly: true, title: 'Pauses on usage limits',
     body: 'When every provider is out of quota, a task pauses and continues by itself after the limit resets, instead of failing.' },
   { id: 'settings', since: BASELINE, area: 'sidebar', target: '#settings', title: 'Settings',
-    body: 'Providers and models, what EDITH may do without asking, and updates. You can take this tour again from Settings, Updates.' },
+    body: 'Providers and models, what EDITH may do without asking, and updates. You can take this tour again from Settings, Storage and updates.' },
   { id: 'tour', since: '5.1.0', newsOnly: true, area: 'sidebar', target: '#settings', title: 'A tour of EDITH',
-    body: 'New users get a short tour on first launch, and updates show what changed, like this. Take the full tour any time from Settings, Updates.' },
+    body: 'New users get a short tour on first launch, and updates show what changed, like this. Take the full tour any time from Settings, Storage and updates.' },
 ];
 
 // Compares release versions numerically ("5.10.0" is after "5.9.2"). A
