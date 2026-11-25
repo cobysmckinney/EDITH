@@ -55,3 +55,9 @@
   same engine. Add behavior as frame policy; never a second agent loop.
 - Built-in tools live in src/ (computer tool + Cua service in src/computer/);
   user extensions live in ~/.edith/skills and ~/.edith/tools
+- Windows IT-admin features (changes, health, Windows events, scripts,
+  elevation, remote hosts) form the Windows admin pack: feature modules with
+  `platforms: ["win32"]`, imported only by src/features/windows-admin.js and
+  only on Windows. Core code must not import their modules (src/script-check.js
+  is shared: run_shell's parse preflight uses it); reach them through feature
+  hooks (actions, jobKinds) and, in the desktop, overview featurePacks.
