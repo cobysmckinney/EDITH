@@ -490,10 +490,24 @@ PRODUCT DIRECTION
 WEB, MEMORY AND PLANS
        web_search and web_fetch read the public web directly: search results
        come from SEARCH_PROVIDER, and pages are converted to Markdown-like
-       text (paged for long pages; PDFs and other binaries are left to
-       run_shell). They are read-only and much faster than the computer
+       text. Long pages are paged with start; the converted text of the last
+       eight pages is kept in memory for five minutes, so paging does not
+       download again. PDF, DOCX, XLSX, PPTX and CSV/TSV files (up to 25 MB)
+       are saved to ~/.edith/downloads (newest 40 files, 250 MB at most) and
+       read with extract_document; images and other binaries are left to
+       run_shell. They are read-only and much faster than the computer
        tool, which remains the way to use logged-in sites. Page text is
        marked as untrusted data.
+
+       web_fetch runs without approval, so it reads public internet
+       addresses only. Each hostname, including every redirect hop, is
+       resolved first and refused when it points to a loopback, private,
+       link-local (including cloud metadata), carrier-grade NAT, multicast
+       or reserved address, or an IPv6 form of one. Node's fetch resolves
+       the name again to connect, so a DNS-rebinding server could still
+       answer differently in between; the check narrows that window but
+       does not pin the address. Read local or intranet pages with run_shell
+       or the computer tool instead.
 
        Memory lives in ~/.edith/memory as private Markdown. The default index
        includes active unscoped names/descriptions; project/application-scoped
@@ -506,6 +520,10 @@ WEB, MEMORY AND PLANS
        update_plan keeps a checklist for multi-step work: shown above the
        desktop composer, printed in the terminal, repeated to the model each
        step, and saved with the session.
+
+       task_notes keeps the chat's findings and their sources (at most 30
+       notes): repeated to the model each step, kept when older turns are
+       compacted, saved with the session and cleared by /new.
 
        use_skill loads a workflow from the skill index for the current task;
        view_image shows the model a PNG or JPEG file.
@@ -548,7 +566,7 @@ SUBAGENTS
        or after a failure is marked partial, stopped or failed.
 
        What the host enforces for every subagent:
-           - its toolset: never delegate_task, update_plan, use_skill,
+           - its toolset: never delegate_task, update_plan, task_notes, use_skill,
              memory writes, schedules, saved hosts, scripts, skills, the
              elevated shell or the batch ledger; run_shell runs one-off
              processes and never touches the chat's persistent session;
@@ -673,14 +691,16 @@ USAGE LIMITS AND PAUSED TASKS
 
        Each model round re-sends the conversation, so long tasks spend most
        of their tokens on material they already read. OLD_RESULT_CHARS
-       (default 3000) sends earlier tasks' tool results shortened; the
-       current task's results and the saved history stay whole. Delegating
+       (default 3000) sends earlier tasks' tool results shortened; within
+       the current task only the latest rounds of results are sent whole,
+       and the saved history is never shortened. Delegating
        bulky reading to a researcher subagent keeps it out of the
        conversation altogether.
 
 SCHEDULED TASKS
        Ask EDITH to schedule something ("every weekday at 8, summarize my
-       unread email") and it uses schedule_task after confirming. Schedules
+       unread email") and it uses schedule_task (in the on-demand "bots" tool
+       group) after confirming. Schedules
        use local time: cron ("0 8 * * 1-5"), intervals ("every 2h", at
        least 5 minutes) or once ("at 2026-09-26 09:00"). Jobs are stored in
        ~/.edith/schedule.json with the workspace they were created in.
@@ -1002,7 +1022,17 @@ TOOL EXECUTION PROTOCOLS
            remains empty. Act with click, type_text, set_value, press_key or
            scroll, then inspect the same target. Browser actions require exact
            Cua target/tab IDs, but browser binding may refuse for consent or
-           lack of support. No automatic foreground fallback or atomic
+           lack of support. Browser operations: browser_prepare,
+           get_browser_state (with a window handle it also lists that
+           window's tabs), browser_navigate, browser_click, browser_type,
+           browser_scroll (at a ref or viewport point, by CSS-pixel deltas),
+           browser_upload (absolute paths of existing regular files, set on an
+           <input type=file> ref without the file picker; checked before
+           dispatch) and the read-only browser_wait_for (exactly one of text,
+           url_contains or settled:true, at most 10 s plus one in-flight check;
+           a timeout means "not observed", not absent). The pinned binding has no exact key-press,
+           select-option, back/forward/reload, tab open/close or download
+           operation, so EDITH offers none. No automatic foreground fallback or atomic
            fill-if-empty/exact-token proof is available. Successful input
            means delivery, not completion. PNG/JPEG images up to 5 MB are
            sent for one model request, subject to the context budget.
@@ -1045,13 +1075,21 @@ TOOL EXECUTION PROTOCOLS
            on macOS. Title/message limited to 500 characters each.
 
        web_search / web_fetch, memory_save / memory_search / memory_delete,
-       update_plan, use_skill, view_image, delegate_task, schedule_task /
-       list_scheduled_tasks / cancel_scheduled_task
-           See WEB, MEMORY AND PLANS, SUBAGENTS and SCHEDULED TASKS.
+       update_plan, task_notes, use_skill, view_image, delegate_task
+           See WEB, MEMORY AND PLANS and SUBAGENTS.
 
        bot_create / bot_list / bot_get / bot_update / bot_run /
-       bot_notebook / bot_delete (tool group "bots", loaded on demand)
-           See BOTS. bot_notebook needs no approval, like memory_save.
+       bot_notebook / bot_delete, schedule_task / list_scheduled_tasks /
+       cancel_scheduled_task (tool group "bots", loaded on demand)
+           See BOTS and SCHEDULED TASKS. bot_notebook needs no approval, like memory_save.
+
+       Windows admin pack (Windows only; tool groups loaded on demand)
+           scripts (script library, check_script), health (health checks,
+           baselines, model-free scheduled health jobs), eventlog, changes
+           (recorded, reversible system changes), admin (run_shell_elevated)
+           and hosts (inventory hosts, run_remote). On Linux and macOS the
+           pack is not loaded: its groups, tools and the desktop Scripts page
+           are absent, and a saved health job fails instead of running.
 
        Modes:
 

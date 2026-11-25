@@ -41,7 +41,8 @@ export function hashFile(path) {
   return new Promise((resolve, reject) => {
     const hash = createHash("sha256");
     let size = 0;
-    createReadStream(path).on("data", (chunk) => { hash.update(chunk); size += chunk.length; })
+    // 8 MiB chunks: the default 64 KiB makes a 158 MB file take many seconds.
+    createReadStream(path, { highWaterMark: 8 << 20 }).on("data", (chunk) => { hash.update(chunk); size += chunk.length; })
       .once("error", reject).once("end", () => resolve({ size, sha256: hash.digest("hex") }));
   });
 }
@@ -133,8 +134,10 @@ export function lockFingerprint(path) {
 // npm ci in directory (package.json and package-lock.json only). Needs
 // registry access; used only when no prebuilt node_modules fits.
 export function installModules(directory, node, run = spawnSync) {
-  const npm = node && join(dirname(node), "node_modules", "npm", "bin", "npm-cli.js");
-  if (!npm || !existsSync(npm)) throw new Error("The release changes dependencies, but npm was not found next to Node.js.");
+  // Windows keeps npm beside node.exe; Linux and macOS keep it under ../lib.
+  const npm = node && [join(dirname(node), "node_modules", "npm", "bin", "npm-cli.js"),
+    join(dirname(node), "..", "lib", "node_modules", "npm", "bin", "npm-cli.js")].find((candidate) => existsSync(candidate));
+  if (!npm) throw new Error("The release changes dependencies, but npm was not found next to Node.js.");
   const result = run(node, [npm, "ci", "--omit=dev", "--no-audit", "--no-fund"], { cwd: directory, encoding: "utf8", windowsHide: true, timeout: 900_000 });
   if (result.error || result.status !== 0) {
     throw new Error(`The release changes dependencies and npm ci failed, so nothing was installed: ${(result.error?.message || result.stderr || "").trim().split("\n").slice(-3).join(" ")}`);

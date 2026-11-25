@@ -1,10 +1,10 @@
 // Turns a validated reflection proposal into a change: dedupes against
 // existing skills, runs the safety checks, then writes the skill (auto mode)
 // or queues it for review (suggest mode).
-import { saveMemory } from "../memory.js";
+import { saveMemory, readMemory } from "../memory.js";
 import { readBuiltInSkills } from "../built-in-skills.js";
 import { checkSkillSafety, checkMemorySafety } from "./safety.js";
-import { saveLearnedSkill, readSkillFile, archiveSkill } from "./skill-store.js";
+import { saveLearnedSkill, readSkillFile, archiveSkill, SKILL_FILE_NAME } from "./skill-store.js";
 import { queueSuggestion, takeSuggestion } from "./state.js";
 
 const STOP_WORDS = new Set(["a", "an", "and", "the", "to", "of", "for", "in", "on", "with", "or", "use", "when", "it", "is", "by", "from", "this", "that", "your", "my"]);
@@ -37,9 +37,21 @@ export function mostSimilar(skill, skills) {
 const builtInNames = () => readBuiltInSkills().map((skill) => skill.name);
 
 // Decides create vs update for a proposal against the current skills.
-// Returns { mode: "create"|"update", skill } or { rejected: reason }.
-export function resolveTarget(proposal, skills) {
-  const personal = skills.filter((skill) => !skill.builtIn);
+// Returns { mode: "create"|"update", skill, unseen? } or { rejected: reason }.
+// seenSkills: names of the skills whose text the reflection read (null when
+// the caller is not a reflection, e.g. an approved suggestion). An update of
+// a skill the reflection never read is marked unseen: it was written blind.
+export function resolveTarget(proposal, skills, seenSkills = null) {
+  const target = resolveMode(proposal, skills);
+  if (target.rejected || target.mode !== "update" || !seenSkills) return target;
+  const seen = seenSkills.some((name) => name.toLowerCase() === target.skill.name.toLowerCase());
+  return seen ? target : { ...target, unseen: true };
+}
+
+function resolveMode(proposal, skills) {
+  // A hand-written file may have any name ("meeting notes.md"); a proposal
+  // can only update skills the store can address.
+  const personal = skills.filter((skill) => !skill.builtIn && SKILL_FILE_NAME.test(skill.name));
   const builtIns = builtInNames();
   let skill = proposal.skill;
   if (builtIns.some((name) => name.toLowerCase() === skill.name)) return { rejected: "built_in" };
@@ -59,34 +71,46 @@ function noticeText(result) {
   return result.action === "created" ? `EDITH learned a new skill: ${result.name}` : `EDITH updated the skill ${result.name} (version ${result.version})`;
 }
 
+// A learned memory may not reuse an existing name unless it says it replaces
+// that memory. replaces naming itself rewrites in place; another name retires
+// that memory (saveMemory checks it). Returns { memory } or { rejected }.
+function memoryToSave(proposed) {
+  const { replaces, ...memory } = proposed;
+  if (readMemory(memory.name) && replaces !== memory.name) return { rejected: "memory_exists" };
+  return { memory: replaces && replaces !== memory.name ? { ...memory, replaces } : memory };
+}
+
 function writeSkill({ mode, skill }, sessionId) {
   const saved = saveLearnedSkill({ skill, sessionId, mode });
   return { status: "applied", kind: "skill", ...saved };
 }
 
-// mode: "auto" applies, "suggest" queues. Returns a result with a notice
-// text, or { status: "rejected"|"skipped", reasons }.
-export function applyProposal(proposal, { mode, sessionId = "", skills = [], reason = "" }) {
+// mode: "auto" applies, "suggest" queues; an update of a skill whose text the
+// reflection never saw (see resolveTarget) is always queued for review.
+// Returns a result with a notice text, or { status: "rejected"|"skipped", reasons }.
+export function applyProposal(proposal, { mode, sessionId = "", skills = [], reason = "", seenSkills = null }) {
   if (!proposal || proposal.action === "none") return { status: "skipped", reasons: ["none"] };
   if (proposal.action === "save_memory") {
     const safety = checkMemorySafety(proposal.memory);
     if (!safety.ok) return { status: "rejected", kind: "memory", reasons: safety.reasons };
+    const target = memoryToSave(proposal.memory);
+    if (target.rejected) return { status: "rejected", kind: "memory", reasons: [target.rejected] };
     if (mode === "suggest") {
       const queued = queueSuggestion({ kind: "memory", memory: proposal.memory, sessionId, reason });
       const result = { status: "queued", kind: "memory", name: proposal.memory.name, suggestionId: queued.id };
       return { ...result, text: `EDITH suggests remembering: ${proposal.memory.description}. Review it on the Skills page.` };
     }
     try {
-      saveMemory({ ...proposal.memory, provenance: "inferred" });
+      saveMemory({ ...target.memory, provenance: "inferred" });
     } catch (error) { return { status: "rejected", kind: "memory", reasons: ["memory_refused"], error: error.message }; }
     const result = { status: "applied", kind: "memory", action: "saved", name: proposal.memory.name };
     return { ...result, text: noticeText(result) };
   }
-  const target = resolveTarget(proposal, skills);
+  const target = resolveTarget(proposal, skills, seenSkills);
   if (target.rejected) return { status: "rejected", kind: "skill", reasons: [target.rejected] };
   const safety = checkSkillSafety(target.skill, { builtInNames: builtInNames() });
   if (!safety.ok) return { status: "rejected", kind: "skill", reasons: safety.reasons };
-  if (mode === "suggest") {
+  if (mode === "suggest" || target.unseen) {
     const queued = queueSuggestion({ kind: "skill", mode: target.mode, skill: target.skill, sessionId,
       reason: proposal.patch_reason || reason });
     const result = { status: "queued", kind: "skill", mode: target.mode, name: target.skill.name, suggestionId: queued.id };

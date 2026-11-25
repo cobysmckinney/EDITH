@@ -8,6 +8,9 @@ export const REDACTED = "<redacted>";
 // placeholders, variables, prompts. Left in place so procedures stay usable.
 const PLACEHOLDER = /^["']?(?:<[^>]*>|\$[\w:{}.()-]*|%\w+%|\{\{?[\w. -]+\}?\}|\*+|x{3,}|\.{3}|\(.*|get-credential\b.*|read-host\b.*|redacted|null|none|true|false|your[_-]?\w*|example\w*|placeholder\w*)["']?$/i;
 const keepPlaceholder = (match, prefix, secret) => (PLACEHOLDER.test(secret) ? match : `${prefix}${REDACTED}`);
+// "max_tokens = 2000", "tokens: 1500": a count of tokens, not a token.
+const keepTokenCounts = (match, prefix, secret) => (/tokens["']?\s*[:=]\s*$/i.test(prefix) && /^["']?\d+["']?$/.test(secret)
+  ? match : keepPlaceholder(match, prefix, secret));
 
 // A secret value: quoted, an <angle placeholder>, or a bare word.
 const VALUE = String.raw`("[^"\n]*"|'[^'\n]*'|<[^>\n]*>|[^\s;|)"',}]+)`;
@@ -35,17 +38,21 @@ const RULES = [
   [/\b((?:authorization|proxy-authorization)\s*[:=]\s*["']?(?:bearer|basic|token)?\s*)[A-Za-z0-9._~+/=-]{8,}/gi, `$1${REDACTED}`],
   [/\b(bearer\s+)[A-Za-z0-9._~+/=-]{16,}/gi, `$1${REDACTED}`],
   // PowerShell: -Password 'x', -Token x, ConvertTo-SecureString 'x' -AsPlainText
-  [rule(String.raw`(-(?:password|passwd|pwd|token|apikey|api_key|secret|clientsecret|accesstoken|key)\s+)`), keepPlaceholder],
+  // A parameter starts at a word boundary: "the Windows-key then" and
+  // "public-key authentication" are prose, not -Key <value>.
+  [rule(String.raw`(?<!\w)(-(?:password|passwd|pwd|token|apikey|api_key|secret|clientsecret|accesstoken|key)\s+)`), keepPlaceholder],
   [rule(String.raw`(ConvertTo-SecureString\s+(?:-String\s+)?)`), keepPlaceholder],
   // CLI flags: --password=x, --token x.
   [rule(String.raw`(--(?:password|passwd|token|api-key|apikey|secret|client-secret|access-token)(?:=|\s+))`), keepPlaceholder],
   // Assignments: password = "x", $apiKey = 'x', API_KEY=x, "token": "x"
-  [rule(String.raw`((?:\$|\b)[\w.:-]*(?:password|passwd|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|credential)s?["']?\s*[:=]\s*)`), keepPlaceholder],
+  [rule(String.raw`((?:\$|\b)[\w.:-]*(?:password|passwd|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|credential)s?["']?\s*[:=]\s*)`), keepTokenCounts],
   // "the password is X", "set the password to X" prose.
   [rule(String.raw`\b(password\s+(?:is|was|to|of)\s+)`), keepPlaceholder],
   // Long opaque tokens: 32+ hex characters or 40+ base64-like characters.
   [/\b[a-f0-9]{32,}\b/gi, REDACTED],
-  [/\b[A-Za-z0-9+/_-]{40,}={0,2}(?![A-Za-z0-9+/_-])/g, (match) => (/[0-9]/.test(match) && /[A-Za-z]/.test(match) ? REDACTED : match)],
+  // A URL or file path is short words joined by "/" and "-", not a token.
+  [/\b[A-Za-z0-9+/_-]{40,}={0,2}(?![A-Za-z0-9+/_-])/g, (match) => (/[0-9]/.test(match) && /[A-Za-z]/.test(match) &&
+    match.split(/[/-]/).some((part) => part.length >= 16) ? REDACTED : match)],
 ];
 
 export function redactText(value) {

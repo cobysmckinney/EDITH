@@ -29,3 +29,18 @@ export function botStatus(bot) {
 export function botScheduleText(bot, describe = spec => spec) {
   return bot?.schedule ? describe(bot.schedule) : 'On demand';
 }
+
+const SIDEBAR_TONE = { Running: 'working', Paused: 'paused', Queued: 'idle' };
+
+// A bot's row in the sidebar: { tone, sub }. The tone is working, paused,
+// error, warn or idle; `when` formats an ISO time ("in 2 hours").
+export function botSidebarView(bot, when = iso => iso) {
+  const status = botStatus(bot);
+  if (status) {
+    const tone = SIDEBAR_TONE[status.label] ?? (status.className.includes('rose') ? 'error' : 'warn');
+    return { tone, sub: status.label };
+  }
+  if (bot?.enabled && bot.nextRunAt) return { tone: 'idle', sub: `Next ${when(bot.nextRunAt)}` };
+  if (bot?.lastRunAt) return { tone: 'idle', sub: `Last ran ${when(bot.lastRunAt)}` };
+  return { tone: 'idle', sub: bot?.schedule ? 'Not run yet' : 'On demand' };
+}

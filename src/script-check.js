@@ -259,10 +259,6 @@ process.once("exit", () => { try { worker.child?.kill(); } catch {} });
 // ---------------------------------------------------------------------------
 // Parsing
 
-export function parserAvailable() {
-  return options.platform === "win32" && Date.now() >= worker.unavailableUntil;
-}
-
 export async function parsePowerShell(text, { timeoutMs = DEFAULT_TIMEOUT_MS, signal, resolveTypes = false, analyzer = false, scriptInfo = false } = {}) {
   if (options.platform !== "win32") return { available: false, reason: "PowerShell parsing is only available on Windows." };
   if (typeof text !== "string") return { available: false, reason: "No script text." };
@@ -419,7 +415,9 @@ const lower = (value) => String(value ?? "").toLowerCase();
 const unique = (values) => [...new Set(values)].slice(0, MAX_LISTED);
 const paramNames = (command) => command.elements.flatMap((element) =>
   element.kind === "parameter" ? [lower(element.name)] : element.kind === "splat" ? (element.entries ?? []).map((entry) => lower(entry.name)) : []);
-const matchesParam = (given, full) => given.length > 0 && full.startsWith(given);
+// Exact names only: a prefix is often a complete Windows PowerShell 5.1
+// parameter (Split-Path -Leaf is not -LeafBase, Get-ChildItem -Fo is -Force).
+const matchesParam = (given, full) => given === full;
 
 function groupCommands(parsed) {
   const groups = { cmdlets: [], functions: [], external_apps: [], scripts: [], unknown: [], dynamic: [] };

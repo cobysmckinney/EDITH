@@ -108,6 +108,8 @@ function csv(text, separator, signal, deadline) {
   if (cells.length || cell || !/[\r\n]$/.test(text)) addRow(line);
   const header = rows.shift()?.cells ?? null;
   if (header && JSON.stringify(header).length > 1_000) throw new Error('CSV header exceeds the extraction output limit.');
+  // A blank line at the end of the file is not a record with one empty cell.
+  while (header && header.length > 1 && rows.length && rows.at(-1).cells.length === 1 && rows.at(-1).cells[0] === '') rows.pop();
   for (const row of rows) if (row.cells.length !== header.length) throw new Error(`Malformed CSV: inconsistent column count at row ${row.row}.`);
   return { header, items: rows };
 }

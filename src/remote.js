@@ -72,15 +72,33 @@ const READ_ONLY_SUBCOMMANDS = {
   klist: /^(tickets|tgt|sessions)?$/i,
   nltest: /^\/(dsgetdc|sc_query|dclist|domain_trusts|parentdomain|dsgetsite)/i,
   query: /^(user|session|process)$/i,
+  // /release, /renew, /flushdns and /registerdns change the network state.
+  ipconfig: /^(\/(all|displaydns|allcompartments))?$/i,
+  // -d and -s edit the ARP table.
+  arp: /^(\/[ag])?$/i,
+  // Case matters: -R and -RR purge and re-register names, -r only lists.
+  nbtstat: /^(\/[aAcnrsS])?$/,
 };
+
+// Arguments that make an otherwise read-only program change something,
+// wherever they appear.
+const MUTATING_ARGUMENTS = {
+  dcdiag: /^\/(fix|fixmachineaccount|recreatemachineaccount)$/i,
+  sort: /^\/o/i,
+};
+
+const elementText = (element) => (element.kind === "parameter" ? `-${element.name}` : String(element.value ?? "")).replace(/^-/, "/");
 
 function nativeProblem(command) {
   const name = String(command.resolved ?? command.name ?? "").toLowerCase().replace(/^.*[\\/]/, "").replace(/\.exe$/, "");
   if (!READ_ONLY_NATIVE.has(name)) return name || "an unnamed command";
+  const elements = (command.elements ?? []).filter((element) => element.kind === "argument" || element.kind === "parameter");
+  const mutating = MUTATING_ARGUMENTS[name] && elements.map(elementText).find((text) => MUTATING_ARGUMENTS[name].test(text));
+  if (mutating) return `${name} ${mutating}`;
   const rule = READ_ONLY_SUBCOMMANDS[name];
   if (!rule) return null;
-  const first = (command.elements ?? []).find((element) => element.kind === "argument" || element.kind === "parameter");
-  const text = first ? (first.kind === "parameter" ? `-${first.name}` : String(first.value ?? "")).replace(/^-/, "/") : "";
+  const first = elements[0];
+  const text = first ? elementText(first) : "";
   return rule.test(text) || (name === "klist" && !first) ? null : `${name} ${text}`.trim();
 }
 
@@ -114,15 +132,21 @@ const BASH_READ_ONLY = new Set(["cat", "ls", "df", "du", "free", "uptime", "unam
 export function bashReadOnlyProblem(command, suffix = "The command must be read-only.") {
   const text = String(command ?? "");
   if (/`|\$\(|<\(|>\(/.test(text)) return `Refused: command substitution is not allowed here. ${suffix}`;
-  if (/(^|[^0-9&>])>{1,2}(?!\s*\/dev\/null\b)|&>(?!\s*\/dev\/null\b)/.test(text)) return `Refused: the command redirects output to a file. ${suffix}`;
+  // Any descriptor's output to a file (1>file, 2>>file); /dev/null and
+  // descriptor duplication (2>&1, >&2) write no file.
+  if (/(?<![&>])>{1,2}(?!>|\s*(?:\/dev\/null\b|&\d))|&>(?!\s*\/dev\/null\b)/.test(text)) return `Refused: the command redirects output to a file. ${suffix}`;
   const blocked = [];
-  for (const raw of text.split(/\|\||&&|[;|&\n]/)) {
+  // 2>&1 and &>/dev/null are not a command separator followed by a program.
+  for (const raw of text.replace(/\d*>&\d+|&>\s*\/dev\/null\b/g, " ").split(/\|\||&&|[;|&\n]/)) {
     const words = raw.trim().split(/\s+/).filter(Boolean);
     while (words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0])) words.shift();
     if (!words.length) continue;
     const program = words[0].replace(/^.*\//, "");
     const rest = words.slice(1).join(" ");
     if (!BASH_READ_ONLY.has(program)) { blocked.push(program); continue; }
+    // env with arguments runs another program; alone it only lists variables.
+    if (program === "env" && words.length > 1) blocked.push("env running a command");
+    if (program === "sort" && /(^|\s)(-[a-zA-Z]*o|--output)/.test(rest)) blocked.push("sort --output");
     if (program === "sed" && /(^|\s)-[a-zA-Z]*i|--in-place/.test(rest)) blocked.push("sed -i");
     if (program === "awk" && /system\s*\(|print\s*>|\|\s*getline|close\s*\(/.test(rest)) blocked.push("awk with side effects");
     if (program === "find" && /(^|\s)-(delete|exec|execdir|ok|okdir|fprint\w*|fls)\b/.test(rest)) blocked.push("find with actions");
@@ -432,7 +456,8 @@ export const SSH_EXECUTABLE = "ssh";
 
 // Runs one command over ssh. Resolves { host, exit_code, output, error?,
 // timed_out?, cancelled?, duration_ms }.
-export function runSsh(host, command, { timeoutMs = DEFAULT_REMOTE_TIMEOUT_MS, signal, spawnProcess = spawn } = {}) {
+// onOutput(text): the host's output as it arrives, for the user's view only.
+export function runSsh(host, command, { timeoutMs = DEFAULT_REMOTE_TIMEOUT_MS, signal, spawnProcess = spawn, onOutput } = {}) {
   return new Promise((resolve) => {
     const started = Date.now();
     let args;
@@ -449,8 +474,9 @@ export function runSsh(host, command, { timeoutMs = DEFAULT_REMOTE_TIMEOUT_MS, s
       if (current.length >= MAX_HOST_OUTPUT_CHARS) { truncated = true; return current; }
       return current + chunk.slice(0, MAX_HOST_OUTPUT_CHARS - current.length);
     };
-    child.stdout?.setEncoding("utf8").on("data", (chunk) => { stdout = append(stdout, chunk); });
-    child.stderr?.setEncoding("utf8").on("data", (chunk) => { stderr = append(stderr, chunk); });
+    const live = (chunk) => { try { onOutput?.(chunk); } catch { /* display only */ } };
+    child.stdout?.setEncoding("utf8").on("data", (chunk) => { stdout = append(stdout, chunk); live(chunk); });
+    child.stderr?.setEncoding("utf8").on("data", (chunk) => { stderr = append(stderr, chunk); live(chunk); });
     const stop = (reason) => { stopped ??= reason; try { child.kill(); } catch {} };
     const timer = setTimeout(() => stop("timed_out"), timeoutMs);
     const onAbort = () => stop("cancelled");
@@ -477,6 +503,22 @@ export function runSsh(host, command, { timeoutMs = DEFAULT_REMOTE_TIMEOUT_MS, s
 
 // ---------------------------------------------------------------------------
 // run_remote
+
+// Live output of one of several hosts: each line starts with `prefix`.
+export function prefixLines(onOutput, prefix) {
+  if (!prefix) return onOutput;
+  let lineStart = true;
+  return (text) => {
+    if (!text) return;
+    let out = "";
+    for (const piece of String(text).split(/(?<=\n)/)) {
+      if (lineStart) out += prefix;
+      out += piece;
+      lineStart = piece.endsWith("\n");
+    }
+    onOutput(out);
+  };
+}
 
 // Runs `task` for each item with at most `limit` running at once.
 export async function mapLimit(items, limit, task) {
@@ -550,7 +592,10 @@ function fullOutputText(rows, results, targets) {
 // `data` (internal callers only, never a tool argument) is a string passed to
 // the remote command as its first argument through Invoke-Command
 // -ArgumentList: data, never code (see runRemoteScript, runRemoteChild).
-export async function runRemote(args = {}, { signal, state, winrm, ssh = runSsh, hosts, writeOutput, data } = {}) {
+// onOutput(text): ssh hosts' output as it arrives (the user's live view),
+// each line led by "[host] " when there are several. WinRM hosts report
+// only when they finish.
+export async function runRemote(args = {}, { signal, state, winrm, ssh = runSsh, hosts, writeOutput, data, onOutput } = {}) {
   let targets, command, timeoutMs, parallel;
   try {
     targets = resolveTargets(args.hosts, hosts ?? readHosts());
@@ -567,7 +612,8 @@ export async function runRemote(args = {}, { signal, state, winrm, ssh = runSsh,
       ? Promise.resolve(winrm ? winrm({ hosts: winrmHosts, command, ...(data ? { data } : {}), timeoutMs, parallel, signal, state }) : winrmHosts.map((host) => ({ host: host.name, error: "WinRM is unavailable." })))
         .catch((error) => winrmHosts.map((host) => ({ host: host.name, error: error.message })))
       : [],
-    mapLimit(sshHosts, parallel, (host) => withHostTimeout(host, timeoutMs, signal, (hostSignal) => ssh(host, command, { timeoutMs, signal: hostSignal }))
+    mapLimit(sshHosts, parallel, (host) => withHostTimeout(host, timeoutMs, signal, (hostSignal) => ssh(host, command, { timeoutMs, signal: hostSignal,
+      ...(onOutput ? { onOutput: prefixLines(onOutput, targets.length > 1 ? `[${host.name}] ` : "") } : {}) }))
       .catch((error) => ({ host: host.name, error: error.message }))),
   ]);
   const byName = new Map([...winrmResults, ...sshResults].filter(Boolean).map((result) => [result.host, result]));

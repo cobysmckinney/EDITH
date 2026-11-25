@@ -73,12 +73,15 @@ function extractPart(xml, kind, slide, slideId, items, warnings, check) {
       stack.some(([uri, name]) => uri === A && name === 'tc'))) { paragraph++; value = ''; }
     if (n === 'a:t' && (stack.some(([uri, name]) => uri === P && name === 'sp') ||
       stack.some(([uri, name]) => uri === A && name === 'tc'))) capture = true;
+    // A line break inside a paragraph (Shift+Enter) separates its words.
+    if (n === 'a:br' && value && stack.some(([uri, name]) => uri === A && name === 'p')) value += '\n';
     if (n === 'pic' || n === 'blip') warnings.add('Images omitted; inspect original slides.');
     if (tag.local === 'hlinkClick' || tag.local === 'hlinkHover') warnings.add('Hyperlink targets are not extracted; their link text is kept.');
 
     if (n === 'oleObj' || n === 'contentPart' || n === 'externalData') fail();
   }, (text) => { if (capture) { value += text; if (value.length > 8_000) fail(); } }, (tag, stack) => {
     if (tag.uri === A && tag.local === 'p') {
+      value = value.replace(/\n+$/, '');
       if (value && (stack.some(([uri, name]) => uri === P && name === 'sp') ||
         stack.some(([uri, name]) => uri === A && name === 'tc'))) {
         if (items.length >= 10_000) throw new Error('PPTX text item limit exceeded.');

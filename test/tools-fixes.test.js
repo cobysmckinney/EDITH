@@ -138,15 +138,17 @@ test("boundToolResult corrects next_start for character-paged content", () => {
   assert.equal(lastPage.next_start, lastPage.content.length);
 });
 
+const publicLookup = async () => [{ address: "93.184.215.14", family: 4 }];
+
 test("web_fetch caps a page below the result budget and pages without gaps", async () => {
   const text = Array.from({ length: 100_000 }, (_, i) => String.fromCharCode(97 + (i % 26))).join("");
   const original = globalThis.fetch;
   globalThis.fetch = async () => new Response(text, { headers: { "content-type": "text/plain" } });
   try {
-    const first = await webFetchTool({ url: "https://example.test/", max_chars: 60_000 });
+    const first = await webFetchTool({ url: "https://example.test/", max_chars: 60_000 }, { lookup: publicLookup });
     assert.equal(first.content.length, 40_000);
     assert.equal(first.next_start, 40_000);
-    const second = await webFetchTool({ url: "https://example.test/", start: first.next_start, max_chars: 60_000 });
+    const second = await webFetchTool({ url: "https://example.test/", start: first.next_start, max_chars: 60_000 }, { lookup: publicLookup });
     assert.equal(first.content + second.content, text.slice(0, 80_000));
   } finally { globalThis.fetch = original; }
 });
@@ -163,7 +165,7 @@ test("web_fetch decodes the HTTP or meta charset", async () => {
   const original = globalThis.fetch;
   globalThis.fetch = async () => new Response(html, { headers: { "content-type": "text/html" } });
   try {
-    assert.match((await webFetchTool({ url: "https://example.test/" })).content, /Café/);
+    assert.match((await webFetchTool({ url: "https://example.test/charset" }, { lookup: publicLookup })).content, /Café/);
   } finally { globalThis.fetch = original; }
 });
 

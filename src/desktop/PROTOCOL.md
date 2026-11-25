@@ -52,7 +52,7 @@ on `edith:<channel>` and the main process rejects requests from any other frame.
 | `updateTask(chatId, taskId, text)` | `boolean` | `/update` for the running task. |
 | `attachDialog(chatId)` / `attachFiles(chatId, files)` / `attachData(chatId, name, bytes)` | `[{ id, name, kind, size }]` | Staged per chat, at most 10 per message. |
 | `removeAttachment(chatId, id)` | `boolean` | |
-| `save(chatId)` | session id | `/save` in that chat (chat must be idle). |
+| `save(chatId)` | session id | `/save` in that chat (chat must be idle). Like `deleteSession`, it leaves a task paused on a usage limit waiting to continue. |
 | `resume(chatId, sessionId, here = false)` | `{ chatId }` | Resumes into that chat, replacing its conversation; if another chat already has the session open, activates that chat and returns its id instead. |
 | `deleteSession(chatId, sessionId)` | `true` | Deletes every record of the conversation, run as a command in that (idle) chat. A recovery record owned by another open chat cannot be deleted. |
 | `usage(chatId)` | usage view | That chat's session usage plus totals for the last 24 hours, 7, 30 and 90 days. |
@@ -60,12 +60,18 @@ on `edith:<channel>` and the main process rejects requests from any other frame.
 
 Global (not per chat) on `window.edith`: `sessions()`, `getSettings()`,
 `saveSettings(values)`, `providers()`, `saveProvider(fields)`, `deleteProvider(id)`,
-`providerModels(id)`, `useModel(providerId, model)`, `forceQuit()`, `debug()`,
+`enableProvider(id)`, `setBalancing(enabled)`, `refreshProviderCatalogs()`,
+`providerModels(id)`, `useModel(providerId, model, chatId)`, `usageReport(period)`,
+`openExternal(url)`, `forceQuit()`, `debug()`,
 `openDebugFolder()`, `openFolder(name)`, `overview()`, `memories()`,
 `saveMemory(fields)`, `deleteMemory(name)`, `schedule()`, `createScheduledTask(fields)`,
 `scheduleAction(id, action)`, `skills()`, `permissions()`, `addPermission(rule)`,
-`removePermission(index)`, `diagnostics()`, and `learning.*` (see Learning loop).
-`removePermission(index)`, `diagnostics()`, and the script library methods below.
+`removePermission(index)`, `diagnostics()`, `learning.*` (see Learning loop) and
+the script library methods below. `useModel` with a `chatId` changes that chat's
+own provider and model, and only that chat must be idle; without one it changes
+the process-wide default. `edith.chats.routing(chatId)` and
+`edith.chats.context(chatId)` return the providers a chat's requests use and
+its context-window numbers.
 
 ### Subagents (`window.edith.subagents`)
 
@@ -137,7 +143,8 @@ batched per chat). Events without `chatId` are global.
   ```
   ChatsView = { chats: ChatSummary[], activeChatId, maxWorking, working, awaitingApproval }
   ChatSummary = { id, title, customTitle, status, phase, promptKind, outcome, unseen, active,
-                  createdAt, lastActivity, sessionId, ready, admin, settled, settledAt }
+                  createdAt, lastActivity, sessionId, ready, admin, settled, settledAt,
+                  selection }   // selection: the chat's own { providerId, model }, or null
   status: 'idle' | 'working' | 'awaiting_approval' | 'error' | 'done'
   ```
   `admin` is `true` while the chat has an elevated (Administrator) PowerShell
@@ -163,6 +170,7 @@ batched per chat). Events without `chatId` are global.
 | `message` | `{ entry: { id, role, text } }` (`YOU`, `EDITH`, `THINKING`, `ERROR`, `SYSTEM`, `HISTORY`, ...); render as text/safe Markdown, never raw HTML |
 | `append` | `{ id, text }` streamed text for a message entry |
 | `step-start` / `step-finish` | `{ id, label, parent?, agent? }` / `{ id, ok, summary, detail, duration_ms }`. A subagent's steps carry `parent` (the id of its `delegate_task` step, labelled `Subagent <name> · <task>`) and `agent` (the subagent's name): render them nested under that step. They never change the `state` line. A `delegate_task` step finishes with `summary` `<status> · <first line of its report>`; `ok` is false when the subagent failed or was stopped. |
+| `step-progress` | `{ id, text }` output a running step produced since the last event (`run_shell`, `run_shell_elevated`, `script_run`, `run_remote` over ssh; several hosts' lines start with `[host] `). At most one per step every 100 ms and at most 8,192 characters, ANSI sequences and control characters removed; the preload drops malformed ones. Append it to the step's live tail, keep the last 4,096 characters / 40 lines (`appendTail` in `step-progress.js`), render as plain text, and replace it with the result on `step-finish`. It is shown to the user only: never part of the model's history or diagnostics. A snapshot carries one combined `step-progress` per still-running step, after the other events. |
 | `plan` | `{ plan: [{ text, status }] }` |
 | `usage` | `{ text, sessionText }` |
 | `prompt` | `{ id, kind: 'confirm'|'input'|'choice'|'editor'|'credential', title, label?, items?, secret?, initial?, allowAlways?, ... }`. Approval request fields from the agent (for example a `risk` field) are passed through unchanged. `agent` (at most 40 characters) names the subagent that asked: show it on the card ("Requested by the worker subagent"). `elevated: true` marks a command that runs as Administrator: show a prominent "Runs as Administrator" badge, default to Deny; such prompts never have `allowAlways`. `run_remote` approvals carry `targets: { count, hosts: [{ name, production, read_only }], reasons }`: show the count and hosts prominently; `reasons` (production hosts, fan-out) mean the approval can never be skipped and `allowAlways` is false. A plan-mode proposal is a `confirm` prompt with `plan: true` and `planText` (Markdown, at most 20,000 characters): render it as safe Markdown with "Approve and run" (`'approve'`) and "Keep planning" (`null`). `credential` prompts carry `{ host, address, title, label }` only; answer them with `answerCredential`. |
@@ -175,7 +183,8 @@ batched per chat). Events without `chatId` are global.
 ## Replay
 
 `Snapshot = { chatId, seq, events, truncated }`: the chat's buffered events since
-its last `reset`, oldest first (consecutive `append`s merged; one-off hints
+its last `reset`, oldest first, preceded by the chat's `initialize` event (its
+command list is sent once, at start) (consecutive `append`s merged; one-off hints
 `restore-input`, `focus`, `follow`, `activity-visible` omitted). Bounded to 5000
 events / ~3M characters; `truncated` means the oldest were dropped. To switch
 views without gaps: buffer live events for the chat, apply the snapshot, then
@@ -187,8 +196,7 @@ The top-level `window.edith.submit/stop/answer/taskState/updateTask/attach*/
 saveSession/resumeSession/deleteSession/usage/onEvent/ready` act on the chat the
 window shows (`edith.chats.shown()`), and `onEvent` there only delivers that
 chat's events plus global ones. `edith.chats.show(chatId)` switches it (sends a
-`reset` followed by the snapshot). The current renderer uses this; a sidebar UI
-should use `edith.chats.*` directly.
+`reset` followed by the snapshot). The renderer uses `edith.chats.*` directly.
 
 ## Limits and process-wide resources
 

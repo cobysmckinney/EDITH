@@ -40,7 +40,8 @@ export function installRequests(ctx) {
 
   function failureDetail(current, err, cancelled) {
     if (cancelled) return `Request cancelled via ${current.cancelSource}.`;
-    if (err.name === "TimeoutError") return "The request exceeded its timeout.";
+    // The deadline and the model's idle timeout each say what ran out.
+    if (err.name === "TimeoutError") return err.message || "The request exceeded its timeout.";
     if (err.name === "AbortError") return "The connection was interrupted.";
     return err.message;
   }

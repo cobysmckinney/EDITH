@@ -136,9 +136,14 @@ if (-not $S.exists) {
 }
 $wanted = @{}
 foreach ($e in @($S.keys)) { $wanted[[string]$e.key] = $e }
+# Keys the snapshot could not open: it never saw what was under them, so
+# nothing there can be called "added since" and removed.
+$unread = @($S.keys | Where-Object { $_.error } | ForEach-Object { [string]$_.key })
 if ($existsNow) {
   $extra = @(Read-RegTree $base $A.subkey | Where-Object { -not $wanted.ContainsKey([string]$_.key) } | Sort-Object { ([string]$_.key).Length } -Descending)
   foreach ($x in $extra) {
+    $rel = [string]$x.key
+    if (@($unread | Where-Object { $_ -eq '' -or $rel.StartsWith("$_\", [StringComparison]::OrdinalIgnoreCase) }).Count) { continue }
     $full = "$($A.subkey)\$($x.key)"
     $k = $base.OpenSubKey($full)
     if ($k) { $k.Close(); $base.DeleteSubKeyTree($full, $false); $changed++ }

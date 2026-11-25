@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createBatch, interpretBatch, accountBatch, recordBatchEffect, validateBatch, resumeBatch } from '../src/batch-accounting.js';
+import { createBatch, interpretBatch, accountBatch, recordBatchEffect, validateBatch, resumeBatch } from '../src/features/batch-accounting.js';
 
 const source = [{ id: 'a', content: 'one' }, { id: 'b', content: 'two' }, { id: 'c', content: 'three' }];
 const start = () => createBatch({ taskId: 'task-1', methodVersion: 'triage-v1', parameters: { scope: 'inbox' }, source });

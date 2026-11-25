@@ -9,6 +9,7 @@ import { collectDebugPack, saveDebugPack, setDebugStateProvider } from '../debug
 import { installCrashReporting, reportIncident, onIncidentSaved } from '../incidents.js';
 import { startScheduler } from '../scheduler.js';
 import * as data from './data.js';
+import { windowsAdminAvailable } from '../features/windows-admin.js';
 import * as learning from './learning-data.js';
 import * as bots from './bots-data.js';
 import * as subagents from './subagents-data.js';
@@ -24,7 +25,7 @@ import { fetchAvailableModels } from '../api.js';
 import { desktopSettingsSnapshot, desktopSettingsChanges } from './settings.js';
 import { sameFile } from '../paths.js';
 import { validateTaskCorrection } from './task-update.js';
-import { setCuaExcludedPids, resetCuaSession, shutdownCua } from '../computer/cua.js';
+import { setCuaExcludedPids, resetCuaSession, shutdownCua, setCuaForegroundAllowed } from '../computer/cua.js';
 import { providersView, saveProvider, deleteProvider, activateProvider, findProvider, readProviders, setProviderCatalog, setBalancing, enableProvider, providerConfigValues } from '../providers.js';
 import { routingView } from '../load-balancer.js';
 import { createChatManager, createChatListStore } from './chats.js';
@@ -50,6 +51,13 @@ function handle(name, handler) {
     }
     return handler(...args);
   });
+}
+
+// The Scripts page's data module, imported only where the Windows admin
+// pack (and its script library) is available.
+function scriptsData() {
+  if (!windowsAdminAvailable()) return Promise.reject(new Error('The script library is not available on this platform.'));
+  return import('./scripts-data.js');
 }
 
 // Sends to the renderer only while the window and its contents are alive.
@@ -112,7 +120,7 @@ function createChats() {
     store: createChatListStore(join(CONFIG_DIR, 'desktop-chats.json')),
     background: createBackgroundRegistry(),
     maxWorking: configuredMaxWorking,
-    resetComputer: resetCuaSession, shutdownComputer: shutdownCua,
+    resetComputer: resetCuaSession, shutdownComputer: shutdownCua, setForeground: setCuaForegroundAllowed,
     onExitRequest: () => { if (!closing && window && !window.isDestroyed()) window.close(); },
     onSessionsChanged: () => sendSessions(),
     onStatus: createApprovalNotifier(),
@@ -206,7 +214,10 @@ function installChatHandlers() {
     const activeId = agent.sessionSnapshot().taskEvidence?.taskId;
     const correction = validateTaskCorrection(taskId, text, activeId, agent.busy);
     await chats.updateTask(chatId, taskId, correction);
-    return ['received', 'applied'].includes(agent.sessionSnapshot().taskUpdate?.status);
+    // Accepted only when this correction is the one on record: an earlier
+    // one's status must not report a refused correction as received.
+    const update = agent.sessionSnapshot().taskUpdate;
+    return update?.text?.trim() === correction.trim() && ['received', 'applied'].includes(update.status);
   });
   handle('chats:usage', chatId => data.usageView(chats.get(chatId).agent.usageSnapshot().session));
   // Numbers only (src/agent/context-report.js); no conversation content.
@@ -251,7 +262,7 @@ function installSessionHandlers() {
   handle('sessions', sessionList);
   handle('chats:save', async chatId => {
     const before = new Set(sessionList().map(item => item.id));
-    await chats.command(chatId, '/save');
+    await chats.command(chatId, '/save', { housekeeping: true });
     const saved = sessionList().find(item => !before.has(item.id));
     sendSessions();
     if (!saved) throw new Error('The conversation was not saved. See the message in the conversation for details.');
@@ -276,7 +287,7 @@ function installSessionHandlers() {
   handle('sessions:delete', async (chatId, id) => {
     checkSessionId(id);
     const ids = sessionList().find(item => item.ids.includes(id))?.ids ?? [id];
-    await chats.command(chatId, `/sessions delete ${ids.join(' ')}`);
+    await chats.command(chatId, `/sessions delete ${ids.join(' ')}`, { housekeeping: true });
     if (sessionList().some(item => item.ids.some(existing => ids.includes(existing)))) {
       throw new Error('The conversation was not deleted. See the conversation for details.');
     }
@@ -339,11 +350,13 @@ function installSettingsHandlers() {
     // Edits to the provider in use (endpoint, key, tool mode) apply at once.
     if (saved.id === active && process.env.MODEL) {
       settingsChat().agent.useProvider({ ...saved, model: fields.model || process.env.MODEL });
-      chats.afterSettingsChange();
     }
+    // Chats on this provider re-read its tool mode, whether or not it is the
+    // default; a chat on a deleted provider falls back to the default.
+    chats.afterSettingsChange();
     return providersView();
   });
-  handle('provider-delete', id => { checkProviderId(id); deleteProvider(id); return providersView(); });
+  handle('provider-delete', id => { checkProviderId(id); deleteProvider(id); chats.afterSettingsChange(); return providersView(); });
   // A provider switched off after a usage limit, back on before the next day.
   handle('provider-enable', id => { checkProviderId(id); enableProvider(id); chats.afterSettingsChange(); return providersView(); });
   const listProviderModels = async provider =>
@@ -463,7 +476,7 @@ function installDataHandlers() {
     await shell.openExternal(parsed.href);
     return true;
   });
-  handle('overview', () => data.overviewView());
+  handle('overview', async () => ({ ...data.overviewView(), ...(windowsAdminAvailable() ? (await scriptsData()).scriptsOverview() : {}) }));
   handle('usage-report', period => data.usageReportView(period));
   handle('memories', () => data.memoriesView());
   handle('memory-save', fields => data.saveMemoryFromDesktop(fields));
@@ -484,17 +497,19 @@ function installDataHandlers() {
   handle('learning-archive', name => learning.archiveFromDesktop(name));
   handle('learning-unarchive', name => learning.unarchiveFromDesktop(name));
   handle('learning-suggestion', (id, decision) => learning.suggestionFromDesktop(id, decision));
-  handle('scripts', () => data.scriptsView());
-  handle('script', (name, version) => data.scriptView(name, version));
-  handle('script-delete', name => data.deleteScriptFromDesktop(name));
+  // Script library (Windows admin pack): loaded on first use, refused elsewhere.
+  handle('scripts', async () => (await scriptsData()).scriptsView());
+  handle('script', async (name, version) => (await scriptsData()).scriptView(name, version));
+  handle('script-delete', async name => (await scriptsData()).deleteScriptFromDesktop(name));
   // The export path comes from a save dialog shown here, never from the renderer.
   handle('script-export', async name => {
-    const detail = data.scriptView(name);
+    const scripts = await scriptsData();
+    const detail = scripts.scriptView(name);
     const { canceled, filePath } = await dialog.showSaveDialog(window, {
       title: `Export ${detail.name}`, defaultPath: `${detail.name}.ps1`,
       filters: [{ name: 'PowerShell script', extensions: ['ps1'] }],
     });
-    return canceled || !filePath ? null : data.exportScriptFromDesktop(name, filePath);
+    return canceled || !filePath ? null : scripts.exportScriptFromDesktop(name, filePath);
   });
   handle('permissions', () => data.permissionsView());
   handle('permission-add', rule => data.addPermissionFromDesktop(rule));

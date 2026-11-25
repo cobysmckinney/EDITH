@@ -5,8 +5,11 @@
 
 import { spawn } from "node:child_process";
 import { POWERSHELL_EXECUTABLE as POWERSHELL, powerShellArguments } from "./shell.js";
+import { stopChildTree } from "./process-tree.js";
 
 const OUTPUT_LIMIT = 16_000;
+// How long a finished script's output pipes are read before it is reported.
+const EXIT_GRACE_MS = 1_000;
 
 export function runPowerShellScript(script, timeoutMs = 10_000, signal) {
   return new Promise((resolve) => {
@@ -21,7 +24,9 @@ export function runPowerShellScript(script, timeoutMs = 10_000, signal) {
     const output = { stdout: "", stderr: "" };
     let settled = false;
     let stopped = "";
-    const stop = reason => { stopped = reason; try { child.kill(); } catch {} };
+    let graceTimer = null;
+    // The whole tree: a script's own child processes must not outlive it.
+    const stop = reason => { stopped = reason; stopChildTree(child); };
     const timer = setTimeout(() => stop("PowerShell operation timed out."), timeoutMs);
     const onAbort = () => stop("PowerShell operation cancelled; its outcome may be unknown.");
     signal?.addEventListener("abort", onAbort, { once: true });
@@ -30,6 +35,7 @@ export function runPowerShellScript(script, timeoutMs = 10_000, signal) {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      clearTimeout(graceTimer);
       signal?.removeEventListener("abort", onAbort);
       resolve(result);
     };
@@ -46,10 +52,22 @@ export function runPowerShellScript(script, timeoutMs = 10_000, signal) {
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", collect("stderr"));
     child.on("error", (err) => finish({ error: `Could not start ${POWERSHELL}: ${err.message}` }));
-    child.on("close", (code) => {
+    const ended = (code) => {
       if (stopped) return finish({ error: stopped, outcome_unknown: true });
       if (code !== 0) return finish({ error: output.stderr.trim() || `powershell exited with code ${code}` });
       finish({ stdout: output.stdout });
+    };
+    // "close" waits for every holder of the output pipes, so a native program
+    // the script started could keep a stopped or finished call from returning.
+    child.on("exit", (code) => {
+      if (settled) return;
+      graceTimer = setTimeout(() => {
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        ended(code);
+      }, EXIT_GRACE_MS);
+      graceTimer.unref?.();
     });
+    child.on("close", ended);
   });
 }

@@ -6,7 +6,7 @@
 // UI's secure prompt, and the answer goes straight to the DPAPI store in this
 // (main) process. Tool results carry credential_ref names only.
 import {
-  readHosts, getHost, addHost, updateHost, removeHost, resolveTargets, readFacts, saveObservedFacts, addHostNote,
+  readHosts, getHost, addHost, updateHost, removeHost, resolveTargets, readFacts, saveObservedFacts, addHostNote, removeFacts,
   factsView, environmentIndexText, isStale, isLocalHostName, HOSTS_PATH, STALE_FACT_DAYS, TRANSPORTS, HOST_OS, AUTH_MODES,
 } from "../hosts.js";
 import { storeCredential, hasCredential, removeCredential } from "../credentials.js";
@@ -111,7 +111,13 @@ function hostRemove(args = {}) {
     const host = removeHost(args.name);
     let credentialRemoved = false;
     if (host.credential_ref && !readHosts().some((other) => other.credential_ref === host.credential_ref)) credentialRemoved = removeCredential(host.credential_ref);
-    return { action: "host_removed", name: host.name, credential_removed: credentialRemoved, facts_kept: args.keep_facts !== false };
+    // Reports what is on disk: a later host with the same name would
+    // otherwise inherit this machine's facts and notes.
+    let factsKept = true;
+    if (args.keep_facts === false) {
+      try { removeFacts(host.name); factsKept = false; } catch { /* still there; reported as kept */ }
+    }
+    return { action: "host_removed", name: host.name, credential_removed: credentialRemoved, facts_kept: factsKept };
   } catch (error) { return fail(error); }
 }
 
@@ -137,12 +143,12 @@ async function hostCredentialSet(args = {}, { signal, ui, headless } = {}) {
     note: "Stored encrypted for this Windows account (DPAPI). The user name and password are not available to you; run_remote and host_test load it by name." };
 }
 
-async function runRemoteTool(args = {}, { signal, featureStates, headless } = {}) {
+async function runRemoteTool(args = {}, { signal, featureStates, headless, onOutput } = {}) {
   // Defense in depth: the dispatcher already assessed this call; refusals
   // (read-only hosts, unattended non-read-only commands) are re-checked here.
   const assessment = await assessRemoteCommand(args, { headless: headless?.() === true, signal });
   if (assessment.blocked) return assessment.blocked;
-  return runRemote(args, { signal, state: featureStates?.["shell-session"], winrm, writeOutput: writeOutputFile });
+  return runRemote(args, { signal, state: featureStates?.["shell-session"], winrm, writeOutput: writeOutputFile, onOutput });
 }
 
 // The local machine or an inventory host for facts and notes.
@@ -194,6 +200,7 @@ function environmentContext() {
 
 export default {
   name: "remote-hosts",
+  platforms: ["win32"],
   group: {
     id: "hosts",
     title: "Remote hosts and host facts",

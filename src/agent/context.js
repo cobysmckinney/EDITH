@@ -54,12 +54,13 @@ function initialState() {
     // the task's workspace (plan and loaded workflows).
     plan: [],
     taskWorkspace: null,
+    // The chat's task_notes: kept across tasks and compactions, cleared by /new.
+    taskNotes: [],
     // Images queued by tools (view_image) for the next model request.
     queuedImages: [],
     // Files staged with /attach for the next message.
     stagedAttachments: [],
     activeTaskEvidence: null,
-    taskBatch: null,
     latestTaskUpdate: null,
   };
 }
@@ -113,8 +114,9 @@ function createServices(ctx, ui, dependencies) {
     // Per-tool-call bookkeeping, keyed by the call object.
     toolStarts: new WeakMap(),
     actionIds: new WeakMap(),
-    batchLinks: new WeakMap(),
-    batchLinkErrors: new WeakMap(),
+    // Feature dispatch hooks: claims and pre-dispatch refusals per call.
+    featureClaims: new WeakMap(),
+    featureRefusals: new WeakMap(),
     confirmSerially: createSerialConfirmation(ui),
     agentToolHandlers: createAgentHandlers(ctx, ui),
   };
@@ -124,6 +126,8 @@ function createServices(ctx, ui, dependencies) {
 // is the engine's own (src/agent/subagents.js).
 function createAgentHandlers(ctx, ui) {
   return createAgentToolHandlers({
+    getNotes: () => ctx.taskNotes,
+    setNotes(next) { ctx.taskNotes = next; },
     setPlan(next) { ctx.plan = next; if (ctx.taskWorkspace?.taskId === ctx.activeTaskEvidence?.taskId) ctx.taskWorkspace.plan = next; ui.setPlan?.(ctx.plan); },
     findSkill: (name) => ctx.userSkills.find((skill) => skill.name.toLowerCase() === String(name ?? "").toLowerCase()),
     activateSkill: (name) => {

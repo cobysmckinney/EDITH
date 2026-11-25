@@ -222,12 +222,14 @@ export function findFilesTool(args = {}) {
   }
 
   const found = [];
-  let truncated = false;
+  // capped: stopped at max_results. cutShort: the walk ran out of its time or
+  // entry budget, so names may exist that were never reached.
+  let capped = false, cutShort = false;
   const collect = (fullPath, name) => {
     if (matcher.test(name)) {
       found.push(fullPath);
       if (found.length >= maxResults) {
-        truncated = true;
+        capped = true;
         return false;
       }
     }
@@ -244,7 +246,7 @@ export function findFilesTool(args = {}) {
         onDirectory: collect,
         deadline: Date.now() + SEARCH_WORK_BUDGET_MS,
       });
-      truncated = truncated || result.truncated;
+      cutShort = !capped && result.truncated === true;
     }
   } catch (err) {
     return { pattern: String(args.pattern ?? ""), path: rootPath, error: err.message };
@@ -255,9 +257,10 @@ export function findFilesTool(args = {}) {
     path: rootPath,
     count: found.length,
     files: found,
-    complete: !truncated,
-    ...(truncated ? { truncated: true, note: `Stopped at ${maxResults} results (max_results cap).` } : {}),
-    ...(found.length ? {} : { note: "No names matched. Widen the pattern or search a different directory." }),
+    complete: !capped && !cutShort,
+    ...(capped ? { truncated: true, note: `Stopped at ${maxResults} results (max_results cap).` } : {}),
+    ...(cutShort ? { truncated: true, note: "Directory walk was cut short by the search limits; names may exist that were not reached. Search a narrower directory." } : {}),
+    ...(found.length || cutShort ? {} : { note: "No names matched. Widen the pattern or search a different directory." }),
   };
 }
 

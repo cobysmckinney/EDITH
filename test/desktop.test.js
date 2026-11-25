@@ -5,7 +5,7 @@ import { diagnosticEvents } from '../src/diagnostics.js';
 import { createTelemetry } from '../src/telemetry.js';
 import { createResponseView } from '../src/ui-helpers.js';
 import tool from '../src/computer.js';
-import { createProgressReporter, defaultManifestPath, downloadElectronArchive, readRuntimeManifest, resolveElectronExecutable,
+import { createProgressReporter, defaultManifestPath, downloadElectronArchive, hashFileSync, readRuntimeManifest, removeStaleStaging, resolveElectronExecutable,
   machineRuntimeDirectory, describeLaunchFailure, checkDesktopRuntime, unpackElectronArchive } from '../src/desktop/launch.js';
 import { desktopSettingsSnapshot, desktopSettingsChanges } from '../src/desktop/settings.js';
 import { createHash } from 'node:crypto';
@@ -173,6 +173,26 @@ test('the runtime is unpacked with tar.exe, falling back to Expand-Archive', t =
   assert.deepEqual(commands.splice(0), ['powershell.exe']);
   assert.throws(() => unpackElectronArchive('a.zip', join(root, 'four'), { env, exists: () => true,
     run: run([{ status: 1, stderr: 'tar says no' }, { status: 1, stderr: 'ps says no' }]) }), /tar\.exe: tar says no; Expand-Archive: ps says no/);
+});
+
+test('staging folders left by a killed launch are removed once they are stale', t => {
+  const root = mkdtempSync(join(tmpdir(), 'edith-electron-staging-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const name of ['.extract-old', 'win32-x64-v44.4.5-abc', 'other']) mkdirSync(join(root, name));
+  writeFileSync(join(root, '.extract-old', 'electron-v44.4.5-win32-x64.zip'), 'partial');
+  removeStaleStaging(root);
+  assert.deepEqual(readdirSync(root).sort(), ['.extract-old', 'other', 'win32-x64-v44.4.5-abc'], 'a recent one may belong to a running launch');
+  removeStaleStaging(root, Date.now() + 7 * 60 * 60 * 1000);
+  assert.deepEqual(readdirSync(root).sort(), ['other', 'win32-x64-v44.4.5-abc']);
+  removeStaleStaging(join(root, 'missing'));
+});
+
+test('hashFileSync gives the size and SHA-256 of a file larger than one read block', t => {
+  const root = mkdtempSync(join(tmpdir(), 'edith-electron-hash-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const bytes = Buffer.alloc((8 << 20) + 123, 7);
+  writeFileSync(join(root, 'big'), bytes);
+  assert.deepEqual(hashFileSync(join(root, 'big')), { size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') });
 });
 
 test('the launcher prefers a runtime an administrator unpacked under Program Files', async t => {

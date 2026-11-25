@@ -25,7 +25,14 @@ let shown = null;     // the chat whose events reach the older onEvent listeners
 let switching = null; // { chatId, queue } while its snapshot is on the way
 const deliverShown = event => { for (const listener of shownListeners) listener(event); };
 
+// A running step's live output: a numeric step id and bounded plain text
+// (the main process sends at most 8,192 characters per event).
+const MAX_PROGRESS_CHARS = 8_192;
+const validProgress = data => Number.isSafeInteger(data.id) && typeof data.text === 'string'
+  && data.text.length > 0 && data.text.length <= MAX_PROGRESS_CHARS;
+
 ipcRenderer.on('edith:event', (_event, data) => {
+  if (data && typeof data === 'object' && data.type === 'step-progress' && !validProgress(data)) return;
   for (const listener of allListeners) listener(data);
   if (!data || typeof data !== 'object') return;
   if (data.chatId === undefined) return deliverShown(data);

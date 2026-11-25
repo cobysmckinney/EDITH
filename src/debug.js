@@ -7,7 +7,7 @@ import { gzipSync, gunzipSync } from "node:zlib";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { diagnosticEvents, failureKind, errorFingerprint, recordDiagnostic, RUN_ID } from "./diagnostics.js";
-import { readRecentEvents, eventLogSummary } from "./event-log.js";
+import { readRecentEvents, eventLogSummary, eventLogWriting } from "./event-log.js";
 import { CONFIG_DIR, DEBUG_DIR } from "./constants.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -30,7 +30,7 @@ const ENUM_KEYS = {
 
 export function safeConfig(text, env = {}) {
   const config = Object.fromEntries(String(text).split(/\r?\n/).flatMap((line) => {
-    const match = /^([A-Z_]+)=(.*)$/.exec(line);
+    const match = /^\s*([A-Z_]+)\s*=(.*)$/.exec(line);
     return match ? [[match[1], match[2].trim()]] : [];
   }));
   let endpoint;
@@ -108,8 +108,13 @@ function hashSources() {
 // source locations. Frames outside EDITH keep only their module kind.
 export function safeStackFrames(error) {
   const stack = typeof error?.stack === "string" ? error.stack : "";
-  return stack.split("\n").slice(1).map((line) => line.trim()).filter((line) => line.startsWith("at ")).slice(0, 25).map((line) => {
-    return line.replace(/(file:\/\/[^\s()]+?|(?:[A-Za-z]:)?[\\/][^():]+)(?=:\d+:\d+)/g, (path) => safeFramePath(path)).slice(0, 200);
+  // Frames are the indented "at" lines that end the stack. A multi-line
+  // message can contain a line starting with "at" too; it is never a frame.
+  const lines = stack.split("\n").slice(1).filter((line) => line.trim());
+  const lastMessageLine = lines.findLastIndex((line) => !/^\s+at /.test(line));
+  return lines.slice(lastMessageLine + 1).map((line) => line.trim()).slice(0, 25).map((line) => {
+    // The whole path, including folders with spaces or parentheses.
+    return line.replace(/(file:\/\/[^\s()]+?|(?:[A-Za-z]:)?[\\/][^:]+)(?=:\d+:\d+)/g, (path) => safeFramePath(path)).slice(0, 200);
   });
 }
 
@@ -172,7 +177,9 @@ export function buildDebugPack({ incident = null } = {}) {
     edith_dir: edithDirectorySummary(configDir),
     agent: agentState(),
     sources: sourceHashes(),
-    events: diagnosticEvents(),
+    // This run's events are already in recent_log while the file log is
+    // written; the in-memory buffer is sent only when it is not.
+    ...(eventLogWriting() ? {} : { events: diagnosticEvents() }),
     recent_log: readRecentEvents(400),
     scope: "Metadata only. No credentials, conversations, tool arguments, page contents, screenshots, cookies, memories or browser profiles. Errors appear as a category, fingerprint and EDITH-relative stack frames.",
   };

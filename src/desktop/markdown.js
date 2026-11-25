@@ -20,7 +20,10 @@ function link(parent, label, url) {
   parent.append(element);
 }
 
-const INLINE = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*|\[[^\]\n]+\]\((?:[^()\s]|\([^()\s]*\))+\)|https?:\/\/[^\s<>()`]*[^\s<>()`.,;:!?'"*])/g;
+// Emphasis hugs its text ("*word*"), so a lone asterisk stays an asterisk
+// ("*.js and *.ts", "2 * 3 * 4"). A bare URL may contain balanced
+// parentheses (https://en.wikipedia.org/wiki/Foo_(bar)).
+const INLINE = /(`[^`\n]+`|\*\*(?=\S)[^*\n]+(?<=\S)\*\*|\*(?=\S)[^*\n]+(?<=\S)\*|\[[^\]\n]+\]\((?:[^()\s]|\([^()\s]*\))+\)|https?:\/\/(?:[^\s<>()`]|\([^\s<>()`]*\))*(?:[^\s<>()`.,;:!?'"*]|\([^\s<>()`]*\)))/g;
 function inline(parent, text) {
   let start = 0;
   for (const match of text.matchAll(INLINE)) {
@@ -83,7 +86,8 @@ function createTable(header, separator) {
 function renderFragment(text) {
   const fragment = document.createDocumentFragment();
   let code = null, list = null, paragraph = null, table = null;
-  const lines = String(text).split('\n');
+  // CRLF text (a notebook or report written on Windows) has the same lines.
+  const lines = String(text).split(/\r?\n/);
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index];
     if (FENCE.test(line)) {
@@ -102,15 +106,21 @@ function renderFragment(text) {
       continue;
     }
     const heading = /^(#{1,6})\s+(.+)$/.exec(line);
-    const item = /^\s*(?:([-*+])|\d+\.)\s+(.+)$/.exec(line);
+    const item = /^\s*(?:([-*+])|(\d{1,9})\.)\s+(.+)$/.exec(line);
     if (heading) {
       paragraph = list = null;
       const node = document.createElement(`h${Math.min(heading[1].length + 1, 4)}`); inline(node, heading[2]); fragment.append(node);
     } else if (item) {
       paragraph = null;
       const tag = item[1] ? 'UL' : 'OL';
-      if (!list || list.tagName !== tag) { list = document.createElement(tag); fragment.append(list); }
-      const li = document.createElement('li'); inline(li, item[2]); list.append(li);
+      if (!list || list.tagName !== tag) {
+        list = document.createElement(tag);
+        // A blank line or a nested bullet ends a list, so numbered steps
+        // written apart continue from their own number, not from 1 again.
+        if (item[2] && Number(item[2]) !== 1) list.setAttribute('start', String(Number(item[2])));
+        fragment.append(list);
+      }
+      const li = document.createElement('li'); inline(li, item[3]); list.append(li);
     } else if (!line.trim()) { paragraph = list = null; }
     else {
       list = null;
@@ -179,7 +189,7 @@ export function createMarkdownView(target) {
   // Consumes complete lines not yet seen.
   const consumeLines = (text) => {
     for (let newline = text.indexOf('\n', lineStart); newline !== -1; newline = text.indexOf('\n', lineStart)) {
-      const line = text.slice(lineStart, newline), next = newline + 1;
+      const line = text.slice(lineStart, newline).replace(/\r$/, ''), next = newline + 1;
       if (openCode) {
         if (FENCE.test(line)) openCode = null;
         else openCode.append(document.createTextNode(line + '\n'));

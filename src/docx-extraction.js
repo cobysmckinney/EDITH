@@ -128,7 +128,7 @@ export function parseDocx(bytes, check) {
   } }, check);
   if (!isDocx) bad();
   const items = [], warnings = new Set();
-  let section = 1, paragraphNumber = 0, tableNumber = 0, row = 0, cell = 0, inCell = false;
+  let section = 1, paragraphNumber = 0, tableNumber = 0, tableDepth = 0, row = 0, cell = 0, inCell = false;
   let paragraph = null, depth = 0, textDepth = 0, inBody = false, root = false, bodyFound = false, skippedDepth = 0, nextSection = false;
   const stack = [];
   const add = () => {
@@ -155,9 +155,11 @@ export function parseDocx(bytes, check) {
       if (word === 'drawing' || word === 'object' || word === 'pict' || word === 'altChunk' || word === 'txbxContent') {
         warnings.add('Embedded content omitted.'); skippedDepth = depth; return;
       }
-      if (word === 'tbl' && !cell) { tableNumber++; row = 0; }
-      if (word === 'tr' && tableNumber) { row++; cell = 0; }
-      if (word === 'tc' && tableNumber) { cell++; inCell = true; }
+      // Tables are numbered in document order; a table nested in a cell
+      // belongs to that cell and does not move the row and cell counters.
+      if (word === 'tbl') { if (tableDepth === 0) { tableNumber++; row = 0; } tableDepth++; }
+      if (word === 'tr' && tableDepth === 1) { row++; cell = 0; }
+      if (word === 'tc' && tableDepth === 1) { cell++; inCell = true; }
       if (word === 'p') { paragraphNumber++; paragraph = { number: paragraphNumber, text: '' }; }
       if (word === 't' && paragraph) textDepth = depth;
       if (word === 'tab' && paragraph) paragraph.text += '\t';
@@ -174,7 +176,8 @@ export function parseDocx(bytes, check) {
       if (skippedDepth) { if (depth === skippedDepth) skippedDepth = 0; depth--; return; }
       if (word === 't' && textDepth === depth) textDepth = 0;
       if (word === 'p') { add(); if (nextSection) { section++; nextSection = false; } }
-      if (word === 'tc') inCell = false;
+      if (word === 'tc' && tableDepth === 1) inCell = false;
+      if (word === 'tbl' && tableDepth > 0) tableDepth--;
       if (word === 'sectPr') { if (paragraph) nextSection = true; else section++; }
       if (word === 'body') inBody = false;
       depth--;

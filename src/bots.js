@@ -14,7 +14,7 @@ import { readFileSync, writeFileSync, renameSync, mkdirSync, rmSync, readdirSync
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { BOTS_DIR, SCHEDULE_RUNS_DIR } from "./constants.js";
-import { readJobs, updateJobs, addJob, findJob, removeJob, parseSchedule, isOnDemand, isBotJob, nextRunAfter } from "./schedule.js";
+import { readJobs, updateJobs, addJob, findJob, removeJob, parseSchedule, isOnDemand, isBotJob, nextRunAfter, runReportText } from "./schedule.js";
 import { containsSecret } from "./learning/redact.js";
 
 export const MAX_NOTEBOOK_CHARS = 8_000;
@@ -79,11 +79,19 @@ export function updateBot(id, changes = {}, now = Date.now()) {
     if (changes.allowComputer !== undefined) next.allow_computer = changes.allowComputer === true;
     if (changes.enabled !== undefined) next.enabled = changes.enabled === true;
     if (changes.schedule !== undefined) next.schedule = isOnDemand(changes.schedule) ? null : parseSchedule(changes.schedule).spec;
-    if (changes.schedule !== undefined || changes.enabled !== undefined) {
+    // Pausing or resuming by hand replaces "pause again after this run".
+    if (changes.enabled !== undefined) delete next.pause_after_run;
+    // The edit form always sends the schedule; only a real change moves the
+    // next run (renaming an "every 1d" bot must not push it a day out).
+    const scheduleChanged = changes.schedule !== undefined && next.schedule !== job.schedule;
+    const enabledChanged = changes.enabled !== undefined && next.enabled !== job.enabled;
+    if (scheduleChanged || enabledChanged) {
       // A queued run (Run now) survives a schedule edit; otherwise the next
-      // slot follows the (new) schedule.
+      // slot follows the (new) schedule. An unchanged interval keeps counting
+      // from the last run, as resuming a scheduled task does.
       const queued = job.next_run_at && Date.parse(job.next_run_at) <= now && job.last_status !== "running";
-      const slot = next.enabled && next.schedule ? nextRunAfter(next.schedule, now) : null;
+      const lastRun = !scheduleChanged && job.last_run_at ? Date.parse(job.last_run_at) : null;
+      const slot = next.enabled && next.schedule ? nextRunAfter(next.schedule, now, lastRun) : null;
       next.next_run_at = queued && next.enabled ? job.next_run_at : slot ? new Date(slot).toISOString() : null;
     }
     updated = next;
@@ -96,7 +104,10 @@ export function updateBot(id, changes = {}, now = Date.now()) {
 export function queueBotRun(id, now = Date.now()) {
   const bot = requireBot(id);
   if (bot.last_status === "running") throw new Error(`${bot.name} is already running.`);
-  updateJobs((jobs) => jobs.map((job) => (job.id === id ? { ...job, enabled: true, next_run_at: new Date(now).toISOString() } : job)));
+  // The scheduler only starts enabled jobs. A paused bot is enabled for this
+  // one run and pauses again when it starts (markStarted in scheduler.js).
+  updateJobs((jobs) => jobs.map((job) => (job.id === id
+    ? { ...job, enabled: true, next_run_at: new Date(now).toISOString(), ...(job.enabled ? {} : { pause_after_run: true }) } : job)));
   return findBot(id);
 }
 
@@ -181,7 +192,7 @@ export function recentRuns(id, limit = 10) {
   for (const name of names) {
     try {
       const text = readFileSync(join(directory, name), "utf8");
-      const report = (text.split("\n## Report\n")[1]?.split("\n## Errors\n")[0] ?? "").trim();
+      const report = runReportText(text);
       const session = field(text, "Session");
       runs.push({ started: field(text, "Started"), finished: field(text, "Finished"), outcome: field(text, "Outcome") ?? "Unknown",
         session: session && session !== "not saved" ? session : null, report: report === "(no reply)" ? "" : report.slice(0, 2_000) });

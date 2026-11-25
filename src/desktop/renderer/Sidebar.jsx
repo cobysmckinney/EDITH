@@ -2,17 +2,23 @@ import React, { memo, useEffect, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { BRAND } from './brand.js';
 import { chatStatusView, chatTitle, relativeTime, canSettle, sidebarSections } from './chat-store.js';
+import { botSidebarView } from './bots-view.js';
+import { whenLabel } from './ui.jsx';
 
+// The other sections, as a row of icons at the foot of the sidebar. Bots
+// have their own group at the top.
 export const NAV_PAGES = [
-  { id: 'bots', label: 'Bots', icon: 'bot', count: 'bots' },
-  { id: 'schedule', label: 'Schedule', icon: 'clock', count: 'jobs' },
-  { id: 'skills', label: 'Skills', icon: 'layers', count: 'skills' },
-  { id: 'scripts', label: 'Scripts', icon: 'code', count: 'scripts' },
-  { id: 'memory', label: 'Memory', icon: 'memory', count: 'memories' },
-  { id: 'usage', label: 'Usage', icon: 'chart' },
+  { id: 'schedule', label: 'Schedule', icon: 'clock' },
+  { id: 'skills', label: 'Skills', icon: 'layers' },
+  // pack: shown only when the overview says this platform has that feature pack.
+  { id: 'scripts', label: 'Scripts', icon: 'code', pack: 'windowsAdmin' },
+  { id: 'memory', label: 'Memory', icon: 'memory' },
   { id: 'history', label: 'History', icon: 'save' },
-  { id: 'settings', label: 'Settings', icon: 'settings' },
+  { id: 'usage', label: 'Usage', icon: 'chart' },
 ];
+
+// The section pages this platform offers (featurePacks from the overview).
+export const navPagesFor = featurePacks => NAV_PAGES.filter(item => !item.pack || featurePacks?.[item.pack] === true);
 
 function StatusIcon({ view }) {
   if (view.status === 'working') return <span className="chat-icon chat-icon-working" aria-hidden="true"><span className="spinner" /></span>;
@@ -85,59 +91,107 @@ const ChatItem = memo(function ChatItem({ summary, selected, now, onSelect, onRe
   </li>;
 });
 
-// A sidebar section that folds away, remembering whether it was open.
-// Working chats (running, or waiting for an approval) sit above the open
-// chats, open by default; settled chats (work that is complete) sit below
-// them, folded by default, until cleared (their conversations stay in History).
-function ChatGroup({ id, label, storageKey, openByDefault, items, selectedChatId, page, now, onSelect, onRename, onClose, onSettle, action }) {
+// Whether a folding group is open, remembered across launches.
+function useRememberedOpen(storageKey, openByDefault) {
   const [open, setOpen] = useState(() => { try { const saved = localStorage.getItem(storageKey); return saved === null ? openByDefault : saved === '1'; } catch { return openByDefault; } });
   useEffect(() => { try { localStorage.setItem(storageKey, open ? '1' : '0'); } catch { /* storage unavailable */ } }, [open]);
-  if (!items.length) return null;
-  return <div className={`chat-group ${id}-group`}>
-    <h2 className={`sidebar-heading group-heading ${id}-heading`}>
-      <button type="button" className={`group-toggle ${id}-toggle`} aria-expanded={open} aria-controls={`${id}-list`} onClick={() => setOpen(value => !value)}>
-        <Icon name="chevron" size={12} /> {label} <span className="nav-count">{items.length}</span>
-      </button>
-      {action}
-    </h2>
-    {open && <ul id={`${id}-list`}>
-      {items.map(summary => <ChatItem key={summary.id} summary={summary} selected={page === 'chat' && summary.id === selectedChatId} now={now}
-        onSelect={onSelect} onRename={onRename} onClose={onClose} onSettle={onSettle} />)}
-    </ul>}
-  </div>;
+  return [open, setOpen];
 }
 
+// A sidebar section that folds away under its heading. `urgent` shows the
+// count as a badge (chats waiting on you) instead of a quiet number.
+function SidebarGroup({ id, label, count, urgent, storageKey, openByDefault = true, actions, children }) {
+  const [open, setOpen] = useRememberedOpen(storageKey, openByDefault);
+  return <section className={`side-group ${id}-group`} aria-label={label}>
+    <h2 className={`sidebar-heading group-heading ${id}-heading`}>
+      <button type="button" className={`group-toggle ${id}-toggle`} aria-expanded={open} aria-controls={`${id}-list`} onClick={() => setOpen(value => !value)}>
+        <Icon name="chevron" size={12} /><span>{label}</span>
+        {count > 0 && (urgent ? <span className="chat-badge" title="Chats waiting on you">{count}</span> : <span className="group-count">{count}</span>)}
+      </button>
+      {actions && <span className="group-actions">{actions}</span>}
+    </h2>
+    {open && children}
+  </section>;
+}
 
+function ChatList({ id, items, selectedChatId, page, now, onSelect, onRename, onClose, onSettle }) {
+  return <ul id={id} className="side-list">
+    {items.map(summary => <ChatItem key={summary.id} summary={summary} selected={page === 'chat' && summary.id === selectedChatId} now={now}
+      onSelect={onSelect} onRename={onRename} onClose={onClose} onSettle={onSettle} />)}
+  </ul>;
+}
 
-export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, counts, awaitingApproval, collapsed, onToggle,
-  onNewChat, onSelect, onRename, onClose, onSettle, onClearSettled, onNavigate }) {
+function BotIcon({ tone }) {
+  if (tone === 'working') return <span className="bot-icon bot-icon-working" aria-hidden="true"><span className="spinner" /></span>;
+  return <span className={`bot-icon bot-icon-${tone}`} aria-hidden="true"><Icon name="bot" size={14} /></span>;
+}
+
+const BotItem = memo(function BotItem({ bot, onOpen, onRun }) {
+  const view = botSidebarView(bot, whenLabel);
+  const running = view.tone === 'working';
+  return <li className={`bot-item bot-${view.tone}`} data-bot-id={bot.id}>
+    <button type="button" className="chat-open" onClick={() => onOpen(bot.id)} title={`${bot.name} — ${view.sub}`}>
+      <BotIcon tone={view.tone} />
+      <span className="chat-text">
+        <span className="chat-title">{bot.name}</span>
+        <span className="chat-sub">{view.sub}</span>
+      </span>
+    </button>
+    {!running && <span className="chat-actions">
+      <button type="button" className="icon-button" aria-label={`Run ${bot.name} now`} title="Run now" onClick={() => onRun(bot.id)}><Icon name="play" size={13} /></button>
+    </span>}
+  </li>;
+});
+
+// Bots stay pinned at the top: what each is doing, or when it runs next.
+function BotsGroup({ bots, onOpenBot, onRunBot, onNewBot, onNavigate }) {
+  const actions = <>
+    <button type="button" className="icon-button" aria-label="New bot" title="New bot" onClick={onNewBot}><Icon name="plus" size={14} /></button>
+    <button type="button" id="nav-bots" className="icon-button" aria-label="Open Bots" title="All bots" onClick={() => onNavigate('bots')}><Icon name="arrow" size={14} /></button>
+  </>;
+  return <SidebarGroup id="bots" label="Bots" count={bots?.length ?? 0} storageKey="edith.botsOpen" actions={actions}>
+    {bots?.length
+      ? <ul id="bots-list" className="side-list">{bots.map(bot => <BotItem key={bot.id} bot={bot} onOpen={onOpenBot} onRun={onRunBot} />)}</ul>
+      : bots && <button type="button" id="bots-list" className="side-empty" onClick={onNewBot}>Make a bot for a job EDITH should keep doing</button>}
+  </SidebarGroup>;
+}
+
+function SectionNav({ page, featurePacks, onNavigate }) {
+  const item = ({ id, label, icon }, domId = `nav-${id}`) => <button key={id} type="button" id={domId} className="nav-icon"
+    aria-current={page === id ? 'page' : undefined} aria-label={label} title={label} onClick={() => onNavigate(id)}>
+    <Icon name={icon} size={17} />
+  </button>;
+  return <nav className="page-nav" aria-label="Sections">
+    <div className="nav-icons">{navPagesFor(featurePacks).map(entry => item(entry))}</div>
+    {item({ id: 'settings', label: 'Settings', icon: 'settings' }, 'settings')}
+  </nav>;
+}
+
+export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, bots, featurePacks, collapsed, onToggle,
+  onNewChat, onSelect, onRename, onClose, onSettle, onClearSettled, onNavigate, onOpenBot, onRunBot, onNewBot }) {
   const now = useMinuteClock();
-  const { working, open: openChats, settled: settledChats } = sidebarSections(list);
-  const itemProps = { selectedChatId, page, now, onSelect, onRename, onClose, onSettle };
+  const { attention, working, open: openChats, settled } = sidebarSections(list);
+  const listProps = { selectedChatId, page, now, onSelect, onRename, onClose, onSettle };
   return <aside id="sidebar" className={`sidebar${collapsed ? ' collapsed' : ''}`} aria-label="Chats and sections">
     <div className="sidebar-top">
       <span className="brand">{BRAND}</span>
       <button type="button" className="icon-button" onClick={onToggle} aria-label="Hide sidebar" title="Hide sidebar"><Icon name="panel" size={17} /></button>
     </div>
     <button id="new-chat" type="button" className="new-chat" onClick={onNewChat}><Icon name="plus" size={16} /> New chat</button>
-    <nav className="chat-nav" aria-label="Open chats">
-      <ChatGroup id="working" label={<>Working{awaitingApproval > 0 && <span className="chat-badge" title="Chats waiting for your approval">{awaitingApproval}</span>}</>}
-        storageKey="edith.workingOpen" openByDefault items={working} {...itemProps} />
-      {/* No empty heading when every chat is working or settled. */}
-      {openChats.length > 0 && <h2 className="sidebar-heading">Chats</h2>}
-      <ul id="chat-list">
-        {openChats.map(summary => <ChatItem key={summary.id} summary={summary} selected={page === 'chat' && summary.id === selectedChatId} now={now}
-          onSelect={onSelect} onRename={onRename} onClose={onClose} onSettle={onSettle} />)}
-      </ul>
-      <ChatGroup id="settled" label="Settled" storageKey="edith.settledOpen" openByDefault={false} items={settledChats} {...itemProps}
-        action={<button type="button" className="text-button small-button settled-clear" title="Close settled chats; their conversations stay in History" onClick={onClearSettled}>Clear</button>} />
-    </nav>
-    <nav className="page-nav" aria-label="Sections">
-      {NAV_PAGES.map(item => <button key={item.id} type="button" id={item.id === 'settings' ? 'settings' : `nav-${item.id}`} className="nav-item"
-        aria-current={page === item.id ? 'page' : undefined} onClick={() => onNavigate(item.id)}>
-        <Icon name={item.icon} size={16} /><span>{item.label}</span>
-        {item.count && counts?.[item.count] > 0 && <span className="nav-count">{counts[item.count]}</span>}
-      </button>)}
-    </nav>
+    <div className="sidebar-scroll">
+      <BotsGroup bots={bots} onOpenBot={onOpenBot} onRunBot={onRunBot} onNewBot={onNewBot} onNavigate={onNavigate} />
+      <nav className="chat-nav" aria-label="Open chats">
+        {attention.length > 0 && <SidebarGroup id="attention" label="Needs attention" count={attention.length} urgent storageKey="edith.attentionOpen">
+          <ChatList id="attention-list" items={attention} {...listProps} /></SidebarGroup>}
+        {working.length > 0 && <SidebarGroup id="working" label="Working" count={working.length} storageKey="edith.workingOpen">
+          <ChatList id="working-list" items={working} {...listProps} /></SidebarGroup>}
+        {openChats.length > 0 && <SidebarGroup id="open" label="Open" count={openChats.length} storageKey="edith.openChatsOpen">
+          <ChatList id="chat-list" items={openChats} {...listProps} /></SidebarGroup>}
+        {settled.length > 0 && <SidebarGroup id="settled" label="Settled" count={settled.length} storageKey="edith.settledOpen" openByDefault={false}
+          actions={<button type="button" className="text-button small-button settled-clear" title="Close settled chats; their conversations stay in History" onClick={onClearSettled}>Clear</button>}>
+          <ChatList id="settled-list" items={settled} {...listProps} /></SidebarGroup>}
+      </nav>
+    </div>
+    <SectionNav page={page} featurePacks={featurePacks} onNavigate={onNavigate} />
   </aside>;
 });

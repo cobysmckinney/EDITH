@@ -212,6 +212,10 @@ async function buildRelease(channel) {
   return { manifest, uploads: [...uploads, ...manifests] };
 }
 
+// A value inside double quotes in a curl config file: backslash and quote
+// are its escape characters.
+const curlQuoted = (value) => value.replaceAll("\\", "\\\\").replaceAll('"', '\\"');
+
 function upload(url, files) {
   const user = process.env.EDITH_FTP_USER, password = process.env.EDITH_FTP_PASSWORD;
   if (!user || !password) throw new Error("Set EDITH_FTP_USER and EDITH_FTP_PASSWORD for the upload account.");
@@ -219,7 +223,7 @@ function upload(url, files) {
   for (const [index, file] of files.entries()) {
     console.log(`Uploading ${file} (${index + 1}/${files.length})...`);
     const result = spawnSync("curl", ["--fail", "--silent", "--show-error", "--ftp-create-dirs", "-K", "-", "-T", join(outputDirectory, ...file.split("/")), `${base}${file}`],
-      { input: `user = "${user.replaceAll('"', '\\"')}:${password.replaceAll('"', '\\"')}"\n`, encoding: "utf8", stdio: ["pipe", "inherit", "pipe"] });
+      { input: `user = "${curlQuoted(user)}:${curlQuoted(password)}"\n`, encoding: "utf8", stdio: ["pipe", "inherit", "pipe"] });
     if (result.error || result.status !== 0) throw new Error(`Upload of ${file} failed: ${(result.error?.message || result.stderr || "").trim()}`);
   }
 }

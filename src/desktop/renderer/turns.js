@@ -36,7 +36,9 @@ function sameGroup(old, group) {
 export function settleRunningSteps(entries, turnId) {
   if (!entries.some((entry) => entry.role === 'STEP' && entry.status === 'running' && entry.turnId === turnId)) return entries;
   return entries.map((entry) => entry.role === 'STEP' && entry.status === 'running' && entry.turnId === turnId
-    ? { ...entry, status: 'stopped', summary: entry.summary || 'stopped' } : entry);
+    ? { ...entry, status: 'stopped', summary: entry.summary || 'stopped',
+      // Output seen before the stop stays readable in the row's details.
+      ...(entry.live ? { detail: entry.detail || entry.live } : {}), live: undefined } : entry);
 }
 
 // A subagent's steps by their parent step's id (the delegate_task row they

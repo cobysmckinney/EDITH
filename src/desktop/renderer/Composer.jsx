@@ -121,7 +121,7 @@ export function Composer({ chatId, busy, waiting, commands, saved, onDraft, onSu
 
   return <form id="composer" className={`composer${dragging ? ' dragging' : ''}${busy ? ' composer-busy' : ''}`} onSubmit={send} aria-label="Message composer"
     onDragOver={event => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)}
-    onDrop={event => { event.preventDefault(); setDragging(false); if (!busy && event.dataTransfer.files.length) addAttachments(api.chats.attachFiles(chatId, event.dataTransfer.files)); }}>
+    onDrop={event => { event.preventDefault(); setDragging(false); if (!busy && event.dataTransfer.files.length) addAttachments(api.chats.attachFiles(chatId, Array.from(event.dataTransfer.files))); }}>
     {suggestions.length > 0 && <div id="suggestions" role="listbox" aria-label="Commands">
       {suggestions.map((item, index) => <button type="button" role="option" id={`suggestion-${index}`} aria-selected={index === selected} key={item.command} onClick={() => choose(index)}>
         <strong>{item.command}</strong><span>{item.description}</span>

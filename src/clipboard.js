@@ -9,11 +9,17 @@ const MAX_CLIPBOARD_READ_CHARS = 25_000;
 export async function readClipboardTool(_args = {}, context = {}) {
   const result = await runCuaOperation("clipboard_read", {}, context.signal);
   if (result.error) return { error: result.error, ...(result.outcome_unknown ? { outcome_unknown: true } : {}) };
-  const text = result.data?.text ?? result.data?.content?.text;
-  if (typeof text !== "string") return { error: "Cua did not return text clipboard content.", outcome_unknown: false };
-  if (text.length <= MAX_CLIPBOARD_READ_CHARS) return { text };
-  return { text: text.slice(0, MAX_CLIPBOARD_READ_CHARS), truncated: true, total_chars: text.length,
-    note: `Clipboard text has ${text.length.toLocaleString("en-US")} characters; only the first ${MAX_CLIPBOARD_READ_CHARS.toLocaleString("en-US")} are returned.` };
+  const holder = typeof result.data?.text === "string" ? result.data : result.data?.content;
+  const text = holder?.text;
+  if (typeof text !== "string") {
+    // complete: false means the result was too large to carry, not empty.
+    return { error: result.complete === false ? "The clipboard content is too large to return." : "Cua did not return text clipboard content.", outcome_unknown: false };
+  }
+  // Cua's result is already cut for long text (total_chars is the full length).
+  const total = Number.isSafeInteger(holder.total_chars) ? holder.total_chars : text.length;
+  if (total <= MAX_CLIPBOARD_READ_CHARS) return { text };
+  return { text: text.slice(0, MAX_CLIPBOARD_READ_CHARS), truncated: true, total_chars: total,
+    note: `Clipboard text has ${total.toLocaleString("en-US")} characters; only the first ${MAX_CLIPBOARD_READ_CHARS.toLocaleString("en-US")} are returned.` };
 }
 
 export async function writeClipboardTool(args = {}, context = {}) {

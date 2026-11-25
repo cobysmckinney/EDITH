@@ -4,6 +4,7 @@
 // changed and keeps the old object for whatever did not, so memoized views
 // (a finished turn, the sidebar) skip re-rendering while one turn streams.
 import { TURN_ROLES, groupByTurn, settleRunningSteps, appendCapped, splitTurn, formatElapsed } from './turns.js';
+import { appendTail, LIVE_TAIL_CHARS } from '../step-progress.js';
 
 export const ACTIVITY_LIMIT = 200;
 // Live events that arrive for a chat before its snapshot do: kept, bounded.
@@ -113,9 +114,21 @@ function startStep(chat, event, now) {
   return withGroups(chat, [...chat.entries, step]);
 }
 
+// Output of a running step so far: a bounded plain-text tail, shown while it
+// runs. Ignored for unknown or finished steps.
+function progressStep(chat, event) {
+  if (!Number.isSafeInteger(event.id) || typeof event.text !== 'string' || !event.text) return chat;
+  const index = entryIndex(chat.entries, `step-${event.id}`);
+  const step = index === -1 ? null : chat.entries[index];
+  if (!step || step.role !== 'STEP' || step.status !== 'running') return chat;
+  const live = appendTail(step.live ?? '', event.text.slice(-LIVE_TAIL_CHARS * 2));
+  return live === step.live ? chat : replaceEntry(chat, index, { ...step, live });
+}
+
+// The final result replaces the live output.
 function finishStep(chat, event, now) {
   const id = `step-${event.id}`;
-  const done = { status: event.ok ? 'done' : 'failed', summary: String(event.summary ?? ''), detail: String(event.detail ?? ''),
+  const done = { live: undefined, status: event.ok ? 'done' : 'failed', summary: String(event.summary ?? ''), detail: String(event.detail ?? ''),
     duration_ms: Number.isFinite(event.duration_ms) ? event.duration_ms : undefined };
   const index = entryIndex(chat.entries, id);
   if (index !== -1) return replaceEntry(chat, index, { ...chat.entries[index], ...done });
@@ -167,6 +180,7 @@ export function applyChatEvent(chat, event, now = Date.now(), replay = false) {
     case 'message': return addMessage(chat, event, now);
     case 'append': return appendText(chat, event.id, String(event.text ?? ''));
     case 'step-start': return startStep(chat, event, now);
+    case 'step-progress': return progressStep(chat, event);
     case 'step-finish': return finishStep(chat, event, now);
     case 'plan': return { ...chat, plan: Array.isArray(event.plan) ? event.plan : [] };
     case 'usage': return { ...setTurnUsage(chat, event.text), sessionUsage: String(event.sessionText ?? '') };
@@ -455,18 +469,24 @@ export function approvalView(prompt) {
   };
 }
 
-const isWorkingChat = (summary) => summary.status === 'working' || summary.status === 'awaiting_approval';
+// Chats that wait on the user, most urgent first: an approval or question,
+// then a problem, then a finished result not looked at yet.
+const ATTENTION_ORDER = { awaiting_approval: 0, error: 1, done: 2 };
+const needsAttention = (summary) => Object.hasOwn(ATTENTION_ORDER, summary.status);
 // Newest first.
 const byNewest = (a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0);
+const byUrgency = (a, b) => (ATTENTION_ORDER[a.status] - ATTENTION_ORDER[b.status]) || byNewest(a, b);
 
-// The sidebar's sections, each newest first: Working (running or waiting
-// for an approval), then the other open Chats, then Settled (most recently
-// settled first).
+// The sidebar's chat sections: Needs attention (waiting on the user), Working
+// (running), Open (the other open chats, newest first), then Settled (most
+// recently settled first).
 export function sidebarSections(list) {
-  const working = list.filter(summary => !summary.settled && isWorkingChat(summary)).sort(byNewest);
-  const open = list.filter(summary => !summary.settled && !isWorkingChat(summary)).sort(byNewest);
+  const unsettled = list.filter(summary => !summary.settled);
+  const attention = unsettled.filter(needsAttention).sort(byUrgency);
+  const working = unsettled.filter(summary => summary.status === 'working').sort(byNewest);
+  const open = unsettled.filter(summary => !needsAttention(summary) && summary.status !== 'working').sort(byNewest);
   const settled = list.filter(summary => summary.settled).sort((a, b) => (b.settledAt ?? 0) - (a.settledAt ?? 0));
-  return { working, open, settled };
+  return { attention, working, open, settled };
 }
 
 // A chat can be settled once it has a conversation and is not working.

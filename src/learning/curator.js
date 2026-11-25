@@ -2,7 +2,7 @@
 // proposes merges of near-duplicates; skills unused for 60 days are flagged.
 // In auto mode merges and archival are applied (history kept, nothing
 // deleted); in suggest mode they are queued for review.
-import { readSkillFile, lastActivity } from "./skill-store.js";
+import { readSkillFile, lastActivity, SKILL_FILE_NAME } from "./skill-store.js";
 import { extractJson } from "./reflect.js";
 import { applyMerge } from "./apply.js";
 import { queueSuggestion } from "./state.js";
@@ -16,7 +16,9 @@ const MAX_MERGES = 5;
 const SKILL_FIELDS = { description: 240, when_to_use: 1_500, steps: 8_000, pitfalls: 3_000, verification: 1_500 };
 
 export function learnedSkillRecords(skills) {
-  return skills.filter((skill) => !skill.builtIn).map((skill) => {
+  // A hand-written file may have any name ("meeting notes.md"); only names
+  // the skill store can address are learned skills.
+  return skills.filter((skill) => !skill.builtIn && SKILL_FILE_NAME.test(skill.name)).map((skill) => {
     const file = readSkillFile(skill.name);
     return file?.meta?.origin === "learned" ? { name: skill.name, description: file.meta.description, meta: file.meta, body: file.body, path: file.path } : null;
   }).filter(Boolean).slice(0, MAX_SKILLS);

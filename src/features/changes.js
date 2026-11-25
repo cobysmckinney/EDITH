@@ -80,6 +80,7 @@ const definitions = [
 
 export const changesFeature = {
   name: "changes",
+  platforms: ["win32"],
   definitions,
   readOnly: ["change_log"],
   group: {

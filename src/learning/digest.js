@@ -3,7 +3,7 @@
 import { redactText, redactValue } from "./redact.js";
 
 // Bookkeeping tools are not work.
-const BOOKKEEPING = new Set(["update_plan", "use_skill"]);
+const BOOKKEEPING = new Set(["update_plan", "task_notes", "use_skill"]);
 const SUCCESS_OUTCOMES = new Set(["Finished", "Verified", "Partial"]);
 const EXPLICIT = /\b(?:remember|learn|memori[sz]e|save|note)\b[^.\n]{0,40}\b(?:how\s+(?:to\s+do|you\s+did|we\s+did)\s+(?:this|that|it)|these\s+steps|this\s+(?:process|procedure|workflow|method)|(?:as|into)\s+a\s+(?:skill|workflow))\b|\bmake\s+(?:this|that|it)\s+(?:a|into\s+a)\s+(?:skill|workflow)\b/i;
 const CORRECTION = /^\s*(?:no[,.!\s]|nope\b|that'?s\s+(?:wrong|not\s+(?:it|right|what))|wrong\b|actually[,\s]|instead[,\s]|not\s+that\b|you\s+(?:missed|forgot|got\s+it\s+wrong)|try\s+again\b|that\s+(?:didn'?t|did\s+not)\s+work|it\s+(?:still\s+)?(?:doesn'?t|didn'?t|does\s+not|did\s+not)\s+work)/i;
@@ -69,7 +69,9 @@ export function summarizeArgs(name, args = {}) {
 const MAX_STEPS = 60;
 
 // The TASK RECORD the reflection reads. Everything is redacted and bounded.
-export function buildDigest(info, { skills = [], usedSkillContents = [] } = {}) {
+const scopeLabel = (memory) => [memory.project && `project=${memory.project}`, memory.application && `application=${memory.application}`].filter(Boolean).join(", ");
+
+export function buildDigest(info, { skills = [], usedSkillContents = [], memories = [] } = {}) {
   const calls = workCalls(info.toolLog);
   const lines = [`USER GOAL: ${flat(info.userText, 1_500)}`, `OUTCOME: ${info.outcome}`];
   if (info.corrections?.length) lines.push(`USER CORRECTIONS: ${info.corrections.map((text) => flat(text, 400)).join(" | ")}`);
@@ -88,6 +90,11 @@ export function buildDigest(info, { skills = [], usedSkillContents = [] } = {}) 
   lines.push("EXISTING SKILLS:");
   for (const skill of skills.slice(0, 80)) {
     lines.push(`- ${skill.name}${skill.builtIn ? " [built in]" : ""}: ${flat(skill.description || "", 160)}`);
+  }
+  lines.push("EXISTING MEMORIES:");
+  for (const memory of memories.slice(0, 120)) {
+    const scope = scopeLabel(memory);
+    lines.push(`- ${memory.name} (${memory.type})${scope ? ` [${scope}]` : ""}: ${flat(memory.description || "", 160)}`);
   }
   return lines.join("\n");
 }

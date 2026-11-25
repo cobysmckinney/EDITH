@@ -1,7 +1,6 @@
 // Public entry for the EDITH agent. createAgent wires the agent modules in
 // src/agent/ around one shared context object (src/agent/context.js):
 //   recovery.js         session snapshots and crash-recovery checkpoints
-//   batch-tools.js      batch_* tools and edit_file batch links
 //   settings.js         extensions, AGENTS.md guidance, model/tool-mode changes
 //   tool-groups.js      on-demand tool groups loaded in this conversation
 //   tool-dispatch.js    approval, dispatch and outcome recording for tool calls
@@ -23,7 +22,8 @@ import { setDebugStateProvider } from "./debug.js";
 import { interactiveSetup } from "./agent/setup.js";
 import { createAgentContext } from "./agent/context.js";
 import { installRecovery } from "./agent/recovery.js";
-import { installBatchTools, pathHasSymlink } from "./agent/batch-tools.js";
+// The CSV batch ledger is a feature module; pathHasSymlink stays exported here.
+import { pathHasSymlink } from "./features/batch-ledger.js";
 import { installSettings, normalizeMaxToolRounds } from "./agent/settings.js";
 import { installToolGroups } from "./agent/tool-groups.js";
 import { installToolDispatch, toolLocation, groupToolBatches, summarizeToolResult } from "./agent/tool-dispatch.js";
@@ -37,7 +37,7 @@ import { installRequests } from "./agent/request.js";
 import { installCommands } from "./agent/commands.js";
 import { installLifecycle } from "./agent/lifecycle.js";
 import { installLearningHook } from "./agent/learning-hook.js";
-import { closeElevatedSession } from "./elevation.js";
+import { runFeatureAction } from "./features/index.js";
 
 export { interactiveSetup, pathHasSymlink, normalizeMaxToolRounds, toolLocation, groupToolBatches, summarizeToolResult };
 
@@ -73,7 +73,6 @@ function connectDiagnostics(ctx) {
 export function createAgent(ui, dependencies = {}) {
   const ctx = createAgentContext(ui, dependencies);
   installRecovery(ctx);
-  installBatchTools(ctx);
   installSettings(ctx);
   installToolGroups(ctx);
   installToolDispatch(ctx);
@@ -123,7 +122,8 @@ export function createAgent(ui, dependencies = {}) {
     syncSettings: ctx.syncSettings,
     persistConversation: ctx.persistConversation,
     // Ends this chat's elevated (Administrator) session, if any.
-    closeAdminSession: () => closeElevatedSession(ctx.featureStates.elevation, "user"),
+    // (Only the Windows admin pack has one; elsewhere nothing is running.)
+    closeAdminSession: async () => (await runFeatureAction(ctx.featureStates, "closeAdminSession")) ?? { closed: false },
     start: ctx.start,
   };
 }

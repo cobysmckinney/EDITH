@@ -127,7 +127,7 @@ for (const mode of ['native', 'bridge']) for (const scenario of ['deny', 'cancel
   assert.equal(existsSync(output) && scenario !== 'destination-drift', false);
   assert.equal(state.taskBatch.rows[0].effect?.state, 'not_executed');
   assert.equal(state.taskEvidence.actions[0].state, 'not_executed');
-  const { accountBatch } = await import('../src/batch-accounting.js');
+  const { accountBatch } = await import('../src/features/batch-accounting.js');
   assert.equal(accountBatch(state.taskBatch).applied, 0);
   assert.equal(accountBatch(state.taskBatch).verified, 0);
 });
@@ -222,7 +222,7 @@ for (const mode of ['native', 'bridge']) test(`${mode} links only exact CSV outp
   assert.deepEqual(state.taskBatch.rows.map(row => row.decision), ['propose', 'propose']);
   assert.deepEqual(state.taskBatch.rows.map(row => row.effect?.state === 'verified'), [true, false]);
   assert.equal(state.taskEvidence.actions.find(x => x.target === canonicalPath(b)).state, 'failed');
-  const { accountBatch } = await import('../src/batch-accounting.js');
+  const { accountBatch } = await import('../src/features/batch-accounting.js');
   assert.deepEqual(accountBatch(state.taskBatch), { collected: 2, interpreted: 2, proposed: 2,
     applied: 1, verified: 1, deferred: 0, untouched: 0 });
   assert.equal(readFileSync(a, 'utf8'), 'one');
@@ -599,9 +599,28 @@ test("compaction counts serialized prompt and tools, preserves groups, previous 
   assert.deepEqual(plan.history.slice(1), history.slice(4));
   assert(plan.history[0].content.includes("preserve file mode"));
   assert(plan.history[0].content.includes("Unfinished: check Windows permissions"));
-  assert(summarizeHistory(plan.history).includes(plan.history[0].content));
+  // A re-summary folds the earlier record in once, without nesting its header.
+  const resummary = summarizeHistory(plan.history);
+  assert(resummary.includes("Unfinished: check Windows permissions"));
+  assert.equal(resummary.split("EDITH CONVERSATION SUMMARY").length, 2);
   assert.throws(() => fitRequestHistory(history, build, [{ definition: "x".repeat(5000) }], 4000, 1), /Static prompt/);
   assert.throws(() => fitRequestHistory([{ role: "user", content: "x".repeat(5000) }], build, null, 1000, 1), /single active turn/);
+});
+
+test("repeated compaction of a long chat stays bounded", () => {
+  let history = [];
+  let longest = 0;
+  for (let round = 0; round < 40; round++) {
+    const summary = history.length ? [{ role: "user", content: summarizeHistory(history) }] : [];
+    history = [...summary,
+      { role: "user", content: `request ${round} `.repeat(400) },
+      { role: "assistant", content: `finding ${round} `.repeat(600) }];
+    longest = Math.max(longest, summarizeHistory(history).length);
+  }
+  const final = summarizeHistory(history);
+  assert(longest < 40_000, `record grew to ${longest} characters`);
+  assert(final.includes("finding 39"));
+  assert(final.includes("omitted"));
 });
 
 test("tool result bounding is valid JSON, preserves revisions/status/metadata and explicitly omits impossible metadata", () => {
@@ -2397,4 +2416,29 @@ test("built-in workflow commands inspect, validate, and dispatch without another
   assert.equal(requests, 1);
   assert.match(seen, /read-back result/);
   assert.match(seen, /do not write changes/);
+});
+
+test("a tool's live output reaches the UI as step progress, never the model or diagnostics", async () => {
+  const { diagnosticEvents } = await import("../src/diagnostics.js");
+  const ui = mockUi();
+  const progress = [];
+  ui.toolStarted = (tool) => ui.events.push(["toolStarted", tool.name]);
+  ui.toolProgress = (tool, text) => progress.push([tool.name, text]);
+  let round = 0, secondRequest = null;
+  const { agent } = await agentWith(async (messages) => {
+    if (round++ === 0) return calls("streamer");
+    secondRequest = JSON.stringify(messages);
+    return final();
+  }, [custom("streamer", async (_args, context) => {
+    assert.equal(typeof context.onOutput, "function");
+    context.onOutput("LIVE-ONLY-CHUNK-1\n");
+    context.onOutput("LIVE-ONLY-CHUNK-2\n");
+    return { ok: true, summary: "streamed" };
+  })], ui);
+  await agent.submit("stream something");
+  assert.deepEqual(progress, [["streamer", "LIVE-ONLY-CHUNK-1\n"], ["streamer", "LIVE-ONLY-CHUNK-2\n"]]);
+  assert.ok(secondRequest && secondRequest.includes("streamed"), "the tool result reached the model");
+  assert.doesNotMatch(secondRequest, /LIVE-ONLY-CHUNK/);
+  assert.doesNotMatch(JSON.stringify(agent.conversation ?? []), /LIVE-ONLY-CHUNK/);
+  assert.doesNotMatch(JSON.stringify(diagnosticEvents()), /LIVE-ONLY-CHUNK/);
 });
