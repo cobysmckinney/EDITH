@@ -440,10 +440,24 @@ PRODUCT DIRECTION
 WEB, MEMORY AND PLANS
        web_search and web_fetch read the public web directly: search results
        come from SEARCH_PROVIDER, and pages are converted to Markdown-like
-       text (paged for long pages; PDFs and other binaries are left to
-       run_shell). They are read-only and much faster than the computer
+       text. Long pages are paged with start; the converted text of the last
+       eight pages is kept in memory for five minutes, so paging does not
+       download again. PDF, DOCX, XLSX, PPTX and CSV/TSV files (up to 25 MB)
+       are saved to ~/.edith/downloads (newest 40 files, 250 MB at most) and
+       read with extract_document; images and other binaries are left to
+       run_shell. They are read-only and much faster than the computer
        tool, which remains the way to use logged-in sites. Page text is
        marked as untrusted data.
+
+       web_fetch runs without approval, so it reads public internet
+       addresses only. Each hostname, including every redirect hop, is
+       resolved first and refused when it points to a loopback, private,
+       link-local (including cloud metadata), carrier-grade NAT, multicast
+       or reserved address, or an IPv6 form of one. Node's fetch resolves
+       the name again to connect, so a DNS-rebinding server could still
+       answer differently in between; the check narrows that window but
+       does not pin the address. Read local or intranet pages with run_shell
+       or the computer tool instead.
 
        Memory lives in ~/.edith/memory as private Markdown. The default index
        includes active unscoped names/descriptions; project/application-scoped
