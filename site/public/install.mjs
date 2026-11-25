@@ -109,7 +109,7 @@ class NotFound extends Error {}
 // Downloads url into memory (at most maxBytes). fetch first; curl when fetch
 // cannot connect or is refused (some proxies, TLS setups and web filters only
 // let curl through).
-export async function download(url, maxBytes, { fetchImpl = fetch, curl = curlDownload } = {}) {
+export async function download(url, maxBytes, { fetchImpl = fetch, curl = curlDownload, onReceived } = {}) {
   let response;
   try { response = await fetchImpl(url, { redirect: "follow", headers: { "Cache-Control": "no-cache" } }); }
   catch (error) {
@@ -132,6 +132,7 @@ export async function download(url, maxBytes, { fetchImpl = fetch, curl = curlDo
     size += chunk.length;
     if (size > maxBytes) throw new Error(`${url} is larger than expected.`);
     chunks.push(chunk);
+    onReceived?.(size);
   }
   return Buffer.concat(chunks);
 }
@@ -232,13 +233,28 @@ function npmCi(directory, node) {
   if (result.error || result.status !== 0) throw new Error("npm ci failed. This computer needs access to the npm registry (or your proxy or mirror).");
 }
 
+// A byte counter that calls show(percent) once for each tenth of total it
+// passes (10, 20, ... 100), and again from the start when a download restarts.
+export function tenths(total, show) {
+  let shown = 0;
+  return (received) => {
+    const percent = total ? Math.floor((received / total) * 10) * 10 : 100;
+    if (percent < shown) shown = 0;
+    if (percent > shown) { shown = percent; show(percent); }
+  };
+}
+
 // node_modules: the release's prebuilt archive for this platform, else npm ci.
 async function addDependencies(release, staging, base, options) {
   const build = release.modules[options.platformKey ?? `${process.platform}-${process.arch}`];
   if (build) {
     const archive = join(staging, ".modules.zip");
     try {
-      writeFileSync(archive, await verifiedDownload(base, build.file, build.size, build.sha256, "The dependencies archive", options));
+      // The largest download by far: silence here looks like a hang.
+      options.progress?.(`Downloading the dependencies, ${Math.round(build.size / 1_000_000)} MB...`);
+      const onReceived = tenths(build.size, (percent) => options.progress?.(`  ${percent}%`));
+      writeFileSync(archive, await verifiedDownload(base, build.file, build.size, build.sha256, "The dependencies archive", { ...options, onReceived }));
+      options.progress?.("Unpacking the dependencies...");
       if (extractZip(archive, staging) && existsSync(join(staging, "node_modules"))) return "prebuilt";
       rmSync(join(staging, "node_modules"), { recursive: true, force: true });
     } finally { rmSync(archive, { force: true }); }
