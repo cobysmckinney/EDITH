@@ -1,6 +1,6 @@
 {
   "name": "EDITH",
-  "version": "5.0.1",
+  "version": "5.1.0",
   "description": "Even Dead I'm The Hero - General-purpose personal and workflow agent",
   "main": "src/main.js",
   "scripts": {
