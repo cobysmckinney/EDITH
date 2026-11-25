@@ -3,6 +3,42 @@
 // the background, and an occasional memory note in the turn context.
 import { createLearner } from "../learning/learner.js";
 import { searchSessions } from "../learning/session-index.js";
+import { listMemories, rankMemories, scopeLabel } from "../memory.js";
+import { tokenize } from "../search-terms.js";
+
+// Auto-recall: the few memories most relevant to the current message, with
+// their text, in the per-turn notes (never the cached request prefix).
+const RECALL_COUNT = 3;
+const RECALL_CHARS = 1_500;
+const RECALL_ITEM_CHARS = 600;
+
+export function recalledMemoriesNote(userText) {
+  const terms = new Set(tokenize(userText));
+  if (!terms.size) return "";
+  let memories;
+  try { memories = listMemories().filter((memory) => memory.status === "active"); } catch { return ""; }
+  // One matching word is enough for a one-word message; otherwise two.
+  const needed = Math.min(2, terms.size);
+  const lines = [];
+  let used = 0;
+  for (const { memory } of rankMemories(userText, memories).filter((entry) => entry.matched >= needed).slice(0, RECALL_COUNT)) {
+    const scope = scopeLabel(memory);
+    const body = memory.content.replace(/\s+/g, " ").trim();
+    const text = body.length > RECALL_ITEM_CHARS ? `${body.slice(0, RECALL_ITEM_CHARS)}… (memory_search name for the rest)` : body;
+    const line = `- ${memory.name}${scope ? ` [${scope}]` : ""}: ${text}`;
+    if (used + line.length > RECALL_CHARS) break;
+    used += line.length + 1;
+    lines.push(line);
+  }
+  return lines.length ? `Saved memories that may bear on this message (current instructions win):\n${lines.join("\n")}` : "";
+}
+
+function turnNotes(state, turn = {}) {
+  const notes = { ...(state?.turnNotes?.() ?? {}) };
+  const recalled = recalledMemoriesNote(turn.userText);
+  if (recalled) notes["Recalled memories"] = recalled;
+  return notes;
+}
 
 const definitions = [{
   type: "function",
@@ -36,5 +72,5 @@ export default {
   createState: () => createLearner(),
   disposeState: (state) => state?.close?.(),
   onRequestFinished: (event, { state }) => state?.onRequestFinished?.(event),
-  turnNotes: (state) => state?.turnNotes?.() ?? {},
+  turnNotes,
 };

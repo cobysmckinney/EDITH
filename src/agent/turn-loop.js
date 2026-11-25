@@ -434,7 +434,7 @@ export function installTurnLoop(ctx) {
   // Notes that change from turn to turn go to the end of the request with the
   // turn context, so they never alter the long, cacheable prefix.
   function volatileNotes(turn) {
-    if (!turn.notes) turn.notes = featureTurnNotes(ctx.featureStates);
+    if (!turn.notes) turn.notes = featureTurnNotes(ctx.featureStates, { userText: turn.userText ?? "", skills: ctx.userSkills });
     const notes = { ...turn.notes };
     if (ctx.latestTaskUpdate?.taskId === ctx.activeTaskEvidence?.taskId && ctx.latestTaskUpdate.status === 'applied') {
       notes['Task correction (continuation note)'] = `An update was applied. Current correction: ${ctx.latestTaskUpdate.text.slice(0, 500)}${ctx.latestTaskUpdate.text.length > 500 ? ' [note abbreviated; consult saved task history before acting]' : ''}. Do not replay earlier proposed actions.`;

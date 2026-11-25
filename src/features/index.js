@@ -38,7 +38,9 @@
 //   resetState(state):         cleanup on /new (conversation reset), optional (may be async)
 //   onRequestFinished(event, { state, agentId }): after each request ends, optional;
 //                must return quickly (start background work, do not await it)
-//   turnNotes(state):          { title: text } added to EDITH TURN CONTEXT, optional
+//   turnNotes(state, turn):    { title: text } added to EDITH TURN CONTEXT, optional;
+//                turn is { userText, skills } (the current message, the chat's skills).
+//                Turn notes go at the end of the request, never in its cached prefix.
 //
 // Feature modules must not import tool-definitions.js or tools.js (cycle).
 // A feature handler with a built-in tool's name (shell-session's run_shell)
@@ -113,10 +115,10 @@ export function notifyRequestFinished(states = {}, agentId, event) {
   }
 }
 
-export function featureTurnNotes(states = {}) {
+export function featureTurnNotes(states = {}, turn = {}) {
   const notes = {};
   for (const feature of FEATURES) {
-    try { Object.assign(notes, feature.turnNotes?.(states[feature.name]) ?? {}); } catch { /* best effort */ }
+    try { Object.assign(notes, feature.turnNotes?.(states[feature.name], turn) ?? {}); } catch { /* best effort */ }
   }
   return notes;
 }

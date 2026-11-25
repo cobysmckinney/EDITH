@@ -27,6 +27,7 @@ const { runCurator, parseCuratorReply } = await import("../src/learning/curator.
 const { searchSessions, refreshSessionIndex, tokenize } = await import("../src/learning/session-index.js");
 const { learningIdle, createLearner } = await import("../src/learning/learner.js");
 const { lastCurated } = await import("../src/learning/state.js");
+const { recalledMemoriesNote } = await import("../src/features/learning.js");
 const { lineDiff } = await import("../src/learning/skill-file.js");
 const { readUserSkills, readBuiltInSkills } = await import("../src/extensions.js");
 const { saveSession } = await import("../src/sessions.js");
@@ -523,6 +524,28 @@ test("a personal skill selected by name without use_skill still counts as used",
   const meta = readSkillFile("restart-print-spooler").meta;
   assert.equal(meta.uses, 1);
   assert.equal(meta.successes, 1);
+  await agent.quit();
+});
+
+test("relevant memories are recalled into the turn notes, bounded, and kept out of the cached prefix", async () => {
+  saveMemory({ name: "printer-location", description: "Where the office printer is", type: "fact", content: "The prn01 printer is in room 214, next to the kitchen." });
+  saveMemory({ name: "coffee-order", description: "Coffee order", type: "preference", content: "Oat flat white." });
+  saveMemory({ name: "long-note", description: "Printer maintenance history", type: "fact", content: "printer service ".repeat(200) });
+  assert.equal(recalledMemoriesNote("thanks"), "");
+  const note = recalledMemoriesNote("which room is the printer prn01 in?");
+  assert.match(note, /^Saved memories that may bear on this message/);
+  assert.match(note, /- printer-location: The prn01 printer is in room 214/);
+  assert.doesNotMatch(note, /coffee/);
+  assert.ok(note.length <= 1_700);
+  const contexts = [];
+  const api = async (messages) => { contexts.push(messages); return final("ok"); };
+  const agent = createAgent(mockUi(), { executeLlmCall: api, loadCustomTools: async () => [] });
+  await agent.start();
+  await agent.submit("which room is the printer prn01 in?");
+  const request = contexts.find((messages) => !isReflection(messages));
+  const text = (message) => typeof message.content === "string" ? message.content : message.content.map((part) => part.text ?? "").join("");
+  assert.match(text(request.at(-1)), /RECALLED MEMORIES[\s\S]*room 214/);
+  assert.doesNotMatch(text(request[0]).split("EDITH TURN CONTEXT")[0], /room 214/);
   await agent.quit();
 });
 
