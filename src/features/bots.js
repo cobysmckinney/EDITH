@@ -5,10 +5,17 @@
 //
 // Unattended runs (scheduled tasks and bots) cannot create, change, run or
 // delete bots; a bot run may read bots and write only its own notebook.
+//
+// A bot's chat: the host binds a chat's agent to one bot (the bindBotChat
+// action). Each of that chat's turns then carries the bot's brief
+// (botChatBrief), the bots tools stay loaded, and the bot's id is saved with
+// the conversation so the bot's chat can reopen it. What is said there is
+// queued and, once the chat goes quiet, reviewed into the bot's notebook.
 import {
   listBots, findBot, createBot, updateBot, queueBotRun, deleteBot, readNotebook, writeNotebook,
-  recentRuns, getActiveBotRun, MAX_NOTEBOOK_CHARS,
+  recentRuns, getActiveBotRun, botChatBrief, recordChatExchange, pendingChat, MAX_NOTEBOOK_CHARS,
 } from "../bots.js";
+import { createChatReviewer } from "../bot-chat-review.js";
 import { SCHEDULE_TOOL_DEFINITIONS, scheduleTaskTool, listScheduledTasksTool, cancelScheduledTaskTool } from "../schedule.js";
 
 const SCHEDULE_HELP = "Local time. Cron \"minute hour day month weekday\" (\"0 8 * * 1-5\" = weekdays 8:00), " +
@@ -146,8 +153,68 @@ function botsContext() {
   return { title: "Bots", text: `The user's task bots (details: bot_get; load_tools bots):\n${lines.join("\n")}\n` };
 }
 
+// --- A bot's chat -----------------------------------------------------------
+
+const BOT_ID = /^[a-f0-9]{8}$/;
+
+// The bot this chat is bound to, while that bot still exists.
+function chatBot(state) {
+  if (!state?.botId) return null;
+  try { return findBot(state.botId); } catch { return null; }
+}
+
+// Binds this chat to a bot, or unbinds it (null). Returns the bound id.
+function bindBotChat(state, id) {
+  if (id !== null && (typeof id !== "string" || !BOT_ID.test(id))) throw new Error("Invalid bot id.");
+  state.botId = id;
+  return state.botId;
+}
+
+// Called once as each turn starts: a notebook review never runs alongside
+// a turn of its own chat.
+function botChatNotes(state) {
+  state?.reviewer?.pause();
+  const bot = chatBot(state);
+  return bot ? { "Bot chat": botChatBrief(bot) } : {};
+}
+
+const savedNotebook = (info, botId) => (info.toolLog ?? []).some((call) => call.name === "bot_notebook" && !call.failed && call.args?.id === botId);
+
+// A turn of a bot's chat ended: queue what was said for the notebook review
+// (src/bot-chat-review.js), which runs once the chat has gone quiet. A turn
+// in which the bot saved its notebook itself has already been taken in.
+function chatTurnFinished(event, state) {
+  if (event.kind !== "turn" || event.headless) return;
+  const bot = chatBot(state);
+  const info = event.info ?? {};
+  if (!bot || !String(info.userText ?? "").trim()) return;
+  try {
+    if (!savedNotebook(info, bot.id)) recordChatExchange(bot.id, { user: info.userText, reply: info.finalText });
+    if (pendingChat(bot.id).length) state.reviewer.schedule(bot.id, { callModel: event.callModel, notify: event.notify, activity: event.activity });
+  } catch { /* the review is a convenience; the turn already ended */ }
+}
+
 export default {
   name: "bots",
+  createState: () => ({ botId: null, reviewer: createChatReviewer() }),
+  disposeState: (state) => state?.reviewer?.close(),
+  onRequestFinished: (event, { state }) => chatTurnFinished(event, state),
+  actions: { bindBotChat },
+  turnNotes: botChatNotes,
+  // A bot's chat talks about and changes its bot: its tools stay loaded.
+  requiredGroups: (state) => (chatBot(state) ? ["bots"] : []),
+  // The bound bot's id is saved with the conversation. The binding itself
+  // belongs to the chat (the host sets it), so nothing is restored from it.
+  session: {
+    field: "botChat",
+    // A pointer, not history: a malformed one is dropped, and the
+    // conversation still loads.
+    validate: (value) => (typeof value === "string" && BOT_ID.test(value) ? value : null),
+    save: (state) => state?.botId ?? null,
+    restore() {},
+    // The newest conversation of an existing bot's chat is never pruned.
+    keepNewest(value) { try { return Boolean(findBot(value)); } catch { return true; } },
+  },
   group: {
     id: "bots",
     title: "Task bots and scheduled tasks",

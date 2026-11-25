@@ -124,6 +124,7 @@ function createChats() {
     onExitRequest: () => { if (!closing && window && !window.isDestroyed()) window.close(); },
     onSessionsChanged: () => sendSessions(),
     onStatus: createApprovalNotifier(),
+    bots: bots.botChatDirectory,
     // New chats start on the default: the provider and model last chosen.
     defaultSelection: () => {
       try { const { active } = readProviders(); return active && process.env.MODEL ? { providerId: active, model: process.env.MODEL } : null; }
@@ -274,9 +275,12 @@ function installSessionHandlers() {
     const saved = loadSession(id);
     const open = chats.chatWithSession(id, saved);
     if (open && open !== chat) { chats.activate(open.id); return { chatId: open.id }; }
-    if (!here && (!saved.workspace || !sameFile(saved.workspace, process.cwd()))) {
+    const foreign = !saved.workspace || !sameFile(saved.workspace, process.cwd());
+    if (!here && foreign) {
       throw new Error('This session belongs to a different workspace. Choose Resume here to continue it in the current workspace.');
     }
+    // A conversation with a bot continues in that bot's chat, not this one.
+    if (!foreign && chats.sessionBot(saved)) { const botChat = await chats.openSession(id); sendSessions(); return { chatId: botChat.id }; }
     const previousConversation = chat.agent.conversation;
     await chats.command(chatId, `/resume ${id}${here ? ' --here' : ''}`);
     if (chat.agent.conversation === previousConversation) throw new Error('The session was not resumed. See the conversation for details.');
@@ -484,9 +488,16 @@ function installDataHandlers() {
   handle('schedule', () => data.scheduleView());
   handle('schedule-create', fields => data.createJobFromDesktop(fields, process.cwd()));
   handle('schedule-action', (id, action) => data.jobActionFromDesktop(id, action));
-  handle('bots', () => bots.botsView());
+  // A bot deleted from a chat (bot_delete) leaves its own chat an ordinary one.
+  handle('bots', () => { chats.forgetMissingBots(); return bots.botsView(); });
   handle('bot-create', fields => bots.createBotFromDesktop(fields, process.cwd()));
-  handle('bot-action', (id, action, payload) => bots.botActionFromDesktop(id, action, payload));
+  handle('bot-action', async (id, action, payload) => {
+    // Deleting a bot closes its chat first; the conversation stays in History.
+    if (action === 'remove' && bots.validBotId(id)) await chats.closeBot(id);
+    return bots.botActionFromDesktop(id, action, payload);
+  });
+  // Shows the chat with a bot (its last conversation, or a new one).
+  handle('bot-chat', id => { const chat = chats.openBot(id); sendSessions(); return chat; });
   handle('skills', () => data.skillsView());
   // Learning loop: suggestions, history, undo/restore, mode. See learning-data.js.
   handle('learning', () => learning.learningView());
@@ -555,6 +566,8 @@ app.whenReady().then(async () => {
     globalActivity(type === 'started' ? `Scheduled task started: ${job.name}` : `Scheduled task ${job.name}: ${result.outcome}`);
     sendEvent({ type: 'schedule-changed' });
     if (type === 'finished') sendSessions();
+    // A bot's run reports back in the chat with that bot, when it is open.
+    if (type === 'finished' && bots.validBotId(job.id) && job.kind === 'bot') chats.botRunFinished(job.id, { outcome: result.outcome, report: result.reply || result.error });
   } });
   app.on('before-quit', () => scheduler.stop());
   // Keep the PC from idle-sleeping while work runs; desktop actions pause while the screen is locked.

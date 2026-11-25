@@ -454,6 +454,26 @@ try {
   await until("document.querySelector('main[aria-label=Bots] .editor select')?.value === 'manual'");
   await shot('bots');
   await js("[...document.querySelectorAll('main[aria-label=Bots] .editor button')].find(button => button.textContent === 'Cancel').click()");
+  // A bot's row opens the chat with that bot: its bar and intro, and no row
+  // among the other chats. Closing it goes back to the chat shown before.
+  assert.ok(await js("[...document.querySelectorAll('main[aria-label=Bots] .row-actions button')].some(button => button.textContent.trim() === 'Chat')"));
+  const shownBeforeBot = (await js("window.edith.chats.list()")).activeChatId;
+  const chatRowsBeforeBot = await js("document.querySelectorAll('.chat-item').length");
+  await js("document.querySelector('.bot-item[data-bot-id=b0b0b0b0] .chat-open').click()");
+  await until("!!document.querySelector('.bot-bar') && document.getElementById('chat-title')?.textContent === 'Supplier portal bot'");
+  await until("document.querySelector('.bot-welcome .bot-mission')?.textContent.includes('supplier portal')");
+  assert.equal(await js("document.querySelectorAll('.chat-item').length"), chatRowsBeforeBot, "a bot's chat is not listed among the chats");
+  assert.equal(await js("document.querySelector('.bot-item[data-bot-id=b0b0b0b0]').classList.contains('selected')"), true);
+  assert.equal(await js("!!document.getElementById('settle-chat')"), false);
+  assert.equal((await js("window.edith.chats.list()")).chats.filter(chat => chat.botId === 'b0b0b0b0').length, 1);
+  await js("[...document.querySelectorAll('.bot-welcome .starter')].find(button => button.textContent === 'Do your task now').click()");
+  await until("document.getElementById('input').value.startsWith('Carry out your mission now')");
+  await fill('#input', '');
+  await shot('bot-chat');
+  await js("document.querySelector('.bot-bar-close').click()");
+  await until("!document.querySelector('.bot-bar')");
+  assert.equal((await js("window.edith.chats.list()")).chats.some(chat => chat.botId), false);
+  await js(`document.querySelector('.chat-item[data-chat-id="${shownBeforeBot}"] .chat-open')?.click()`);
   await js("document.getElementById('nav-skills').click()");
   await until("document.querySelectorAll('main[aria-label=Skills] .row').length >= 6");
   await shot('skills');

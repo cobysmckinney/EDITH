@@ -6,10 +6,31 @@ import {
   listBots, findBot, createBot, updateBot, queueBotRun, deleteBot, writeNotebook, restorePreviousNotebook,
   notebookInfo, recentRuns, botTeachPrompt, MAX_NOTEBOOK_CHARS, MAX_MISSION_CHARS,
 } from '../bots.js';
+import { listSessions } from '../sessions.js';
 import { scheduleView } from './data.js';
 
 const shortText = (value, limit) => typeof value === 'string' && value.length <= limit;
 const BOT_ID = /^[a-f0-9]{8}$/;
+export const validBotId = id => typeof id === 'string' && BOT_ID.test(id);
+
+// The saved conversation a bot's chat reopens: the newest session recorded
+// from that chat (features/bots.js saves the bot's id with it), or null.
+export function botChatSession(id) {
+  if (!validBotId(id)) return null;
+  try { return listSessions().find(session => session.botChat === id)?.id ?? null; }
+  catch { return null; }
+}
+
+// What the chat manager (chats.js) needs to open a bot's chat: the bot's
+// name, and the conversation its chat last had.
+export const botChatDirectory = Object.freeze({
+  find(id) {
+    if (!validBotId(id)) return null;
+    try { const bot = findBot(id); return bot ? { id: bot.id, name: bot.name } : null; }
+    catch { return null; }
+  },
+  session: botChatSession,
+});
 
 function botView(bot) {
   const notebook = notebookInfo(bot.id);
@@ -19,7 +40,7 @@ function botView(bot) {
     lastStatus: bot.last_status, lastError: typeof bot.last_error === 'string' ? bot.last_error : null,
     lastSession: bot.last_session ?? null, runs: bot.runs ?? 0, createdAt: bot.created_at ?? null,
     notebook: notebook.text, notebookUpdated: notebook.updated, notebookHasPrevious: notebook.hasPrevious,
-    recentRuns: recentRuns(bot.id, 8), teachPrompt: botTeachPrompt(bot),
+    recentRuns: recentRuns(bot.id, 8), teachPrompt: botTeachPrompt(),
   };
 }
 
@@ -46,7 +67,7 @@ export function createBotFromDesktop(fields, workspace) {
 // action: run | pause | resume | remove | edit (payload: fields) |
 // notebook (payload: text) | restore-notebook
 export function botActionFromDesktop(id, action, payload) {
-  if (typeof id !== 'string' || !BOT_ID.test(id) || !findBot(id)) throw new Error('That bot no longer exists.');
+  if (!validBotId(id) || !findBot(id)) throw new Error('That bot no longer exists.');
   if (action === 'run') queueBotRun(id);
   else if (action === 'pause') updateBot(id, { enabled: false });
   else if (action === 'resume') updateBot(id, { enabled: true });

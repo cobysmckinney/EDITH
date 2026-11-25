@@ -67,7 +67,7 @@ function Notebook({ bot, limits, onAction }) {
       : <>
         {bot.notebook
           ? <div className="report"><Markdown text={bot.notebook} /></div>
-          : <p className="row-text">Empty. The bot writes down how it did the task after its first run, or teach it in a chat.</p>}
+          : <p className="row-text">Empty. The bot writes down how it did the task after its first run, or teach it in its chat.</p>}
         <div className="row-actions">
           <button type="button" className="outline-button small-button" onClick={start}><Icon name="pencil" size={14} /> Edit notebook</button>
           {bot.notebookHasPrevious && <button type="button" className="outline-button small-button" onClick={() => onAction(bot.id, 'restore-notebook')}>
@@ -93,7 +93,7 @@ function RunItem({ run, onOpenSession }) {
   </li>;
 }
 
-function BotRow({ bot, limits, focused, onAction, onNotebookAction, onEdit, onTeach, onOpenSession }) {
+function BotRow({ bot, limits, focused, onAction, onNotebookAction, onEdit, onChat, onTeach, onOpenSession }) {
   const [open, setOpen] = useState(false);
   const row = useRef(null);
   // Opened from the sidebar: expand this bot and bring it into view.
@@ -123,9 +123,12 @@ function BotRow({ bot, limits, focused, onAction, onNotebookAction, onEdit, onTe
       </section>
       <dl className="row-facts"><dt>Workspace</dt><dd>{bot.workspace}</dd></dl>
       <div className="row-actions">
+        <button type="button" className="primary-button small-button" onClick={() => onChat(bot.id)}
+          title="Talk to this bot: ask what it found, correct it, or have it do the task while you watch"><Icon name="chat" size={14} /> Chat</button>
         <button type="button" className="outline-button small-button" onClick={() => onAction(bot.id, 'run')} disabled={bot.lastStatus === 'running'}>
           <Icon name="play" size={14} /> Run now</button>
-        <button type="button" className="outline-button small-button" onClick={() => onTeach(bot)}><Icon name="chat" size={14} /> Teach in chat</button>
+        <button type="button" className="outline-button small-button" onClick={() => onTeach(bot)}
+          title="Opens the chat with this bot, ready to do its task with you watching"><Icon name="bot" size={14} /> Teach in chat</button>
         <button type="button" className="outline-button small-button" onClick={() => onEdit(bot)}><Icon name="pencil" size={14} /> Edit</button>
         <button type="button" className="outline-button small-button" onClick={() => onAction(bot.id, bot.enabled ? 'pause' : 'resume')}>
           <Icon name={bot.enabled ? 'pause' : 'play'} size={14} /> {bot.enabled ? 'Pause' : 'Resume'}
@@ -136,7 +139,7 @@ function BotRow({ bot, limits, focused, onAction, onNotebookAction, onEdit, onTe
   </div>;
 }
 
-export function BotsPage({ refresh, focus, onChanged, onError, onCompose, onOpenSession }) {
+export function BotsPage({ refresh, focus, onChanged, onError, onChat, onTeach, onOpenSession }) {
   const { data, error, setData } = useLoader(api.bots.view, refresh);
   const [editing, setEditing] = useState(null); // null | 'new' | bot
   // "New bot" in the sidebar opens the editor.
@@ -149,7 +152,7 @@ export function BotsPage({ refresh, focus, onChanged, onError, onCompose, onOpen
   const quietAct = (id, action, payload) => act(id, action, payload).catch(() => {});
   const notice = data ? schedulerNotice(data.scheduler) : null;
   return <main className="page" aria-label="Bots">
-    <PageHeader title="Bots" description="Give EDITH a job to keep doing. Each bot learns the task in its notebook, gets better every run, and waits for the next one.">
+    <PageHeader title="Bots" description="Give EDITH a job to keep doing. Each bot learns the task in its notebook, gets better every run, and waits for the next one. Chat with a bot to ask what it found or tell it what to change.">
       <button className="primary-button" onClick={() => setEditing('new')}><Icon name="plus" size={16} /> New bot</button>
     </PageHeader>
     {editing && <BotEditor key={editing === 'new' ? 'new' : editing.id} bot={editing === 'new' ? null : editing} limits={data?.limits} onSave={save} onCancel={() => setEditing(null)} />}
@@ -157,7 +160,7 @@ export function BotsPage({ refresh, focus, onChanged, onError, onCompose, onOpen
     {loadError && <p className="load-error" role="alert">{loadError}</p>}
     {data && (bots.length
       ? <div className="rows">{bots.map(bot => <BotRow key={bot.id} bot={bot} limits={data.limits} onAction={quietAct} onNotebookAction={act}
-          focused={focus?.target === bot.id ? focus.nonce : 0} onEdit={setEditing} onTeach={target => onCompose(target.teachPrompt)} onOpenSession={onOpenSession} />)}</div>
+          focused={focus?.target === bot.id ? focus.nonce : 0} onEdit={setEditing} onChat={onChat} onTeach={onTeach} onOpenSession={onOpenSession} />)}</div>
       : !loadError && <Empty title="No bots yet">Create one here, or ask in a chat: "make a bot that checks my inbox every weekday at 8 and tells me what needs a reply."</Empty>)}
     {notice && <p className={notice.tone === 'warning' ? 'page-warning' : 'page-note'} role={notice.tone === 'warning' ? 'status' : undefined}>
       {notice.text.replace(/Scheduled tasks/g, 'Bots and scheduled tasks')}</p>}

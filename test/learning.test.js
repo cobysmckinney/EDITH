@@ -650,6 +650,12 @@ test("learned notices are sanitized, become a chat row, and can be marked undone
   assert.equal(applyChatEvent(chat, { type: "learned", notice }), chat);
   const queued = applyChatEvent(chat, { type: "learned", notice: { ...notice, id: 8, status: "queued" } });
   assert.equal(queued.entries.at(-1).learned.undoable, false);
+  // A bot's notebook, updated from its chat: kept as its own kind (name: the bot's id) and undoable.
+  const notebook = learnedNotice({ kind: "notebook", status: "applied", action: "updated", name: "b0b0b0b0", version: null, text: "Inbox triage updated its notebook: skip Acme." }, 9);
+  assert.equal(notebook.kind, "notebook");
+  const row = applyChatEvent(chat, { type: "learned", notice: notebook }).entries.at(-1);
+  assert.deepEqual([row.learned.kind, row.learned.name, row.learned.undoable], ["notebook", "b0b0b0b0", true]);
+  assert.equal(applyChatEvent(chat, { type: "learned", notice: { ...notebook, kind: "memory" } }).entries.at(-1).learned.undoable, false);
   const store = { ...createStore(), chats: { "chat-aaaaaaaaaaaa": chat } };
   const undone = markLearnedUndone(store, "chat-aaaaaaaaaaaa", entry.id);
   assert.equal(undone.chats["chat-aaaaaaaaaaaa"].entries.at(-1).learned.undone, true);

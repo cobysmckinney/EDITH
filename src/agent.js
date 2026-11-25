@@ -124,6 +124,10 @@ export function createAgent(ui, dependencies = {}) {
     // Ends this chat's elevated (Administrator) session, if any.
     // (Only the Windows admin pack has one; elsewhere nothing is running.)
     closeAdminSession: async () => (await runFeatureAction(ctx.featureStates, "closeAdminSession")) ?? { closed: false },
+    // A named feature action on this chat's feature state (`actions` in
+    // src/features/index.js), e.g. binding the chat to a bot. undefined when
+    // no loaded feature declares it.
+    featureAction: (action, ...args) => runFeatureAction(ctx.featureStates, action, ...args),
     start: ctx.start,
   };
 }

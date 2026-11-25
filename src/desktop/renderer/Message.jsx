@@ -12,7 +12,8 @@ export function Author({ label, error = false, children }) {
   </div>;
 }
 
-const ROLE_LABELS = { EDITH: BRAND, ERROR: 'Problem', SYSTEM: 'Notice', SETUP: 'Setup', STATUS: 'Status', CANCELLED: 'Stopped' };
+// RUN REPORT: a bot's unattended run reporting back in the chat with it.
+const ROLE_LABELS = { EDITH: BRAND, ERROR: 'Problem', SYSTEM: 'Notice', SETUP: 'Setup', STATUS: 'Status', CANCELLED: 'Stopped', 'RUN REPORT': 'Run report' };
 
 // "EDITH learned a new skill: X" with View and Undo. Plain text only.
 function LearnedNotice({ entry, onAction }) {
@@ -29,7 +30,8 @@ function LearnedNotice({ entry, onAction }) {
 
 // A message outside a reply: the user's own, an error, or a notice.
 // Memoized so a streamed token re-renders only the message it belongs to.
-export const Message = memo(function Message({ entry, onLearnedAction }) {
+// author: who replies in this chat when it is not EDITH itself (a bot's name).
+export const Message = memo(function Message({ entry, onLearnedAction, author }) {
   if (entry.role === 'LEARNED' && entry.learned) return <LearnedNotice entry={entry} onAction={onLearnedAction} />;
   const user = /YOU|HISTORY/.test(entry.role);
   const error = /ERROR/.test(entry.role);
@@ -39,7 +41,7 @@ export const Message = memo(function Message({ entry, onLearnedAction }) {
     </article>;
   }
   return <article className={`message message-notice${error ? ' message-error' : ''}`} role={error ? 'alert' : undefined}>
-    <Author error={error} label={ROLE_LABELS[entry.role] ?? entry.role} />
+    <Author error={error} label={(entry.role === 'EDITH' && author) || ROLE_LABELS[entry.role] || entry.role} />
     <Markdown text={entry.text} />
   </article>;
 });

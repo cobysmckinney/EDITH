@@ -79,6 +79,11 @@
 //     restore(state, value, { taskId }): on resume, recovery and a new task
 //                (value is then undefined). Keep the value only when it
 //                belongs to taskId.
+//     keepNewest(value) → boolean, optional: true keeps the newest recovery
+//                record carrying this value out of recovery pruning (a bot's
+//                chat reopens its last conversation, however old).
+//   requiredGroups(state): ids of on-demand tool groups this chat's turns
+//                need loaded (a bot's chat needs the bots tools), optional.
 // Handler and hook contexts carry taskId: the active task's id, or null.
 //   actions:     { actionName: (state, ...args) => result }, optional. Named
 //                operations the host calls on a chat's feature state without
@@ -207,6 +212,15 @@ export function featureTurnNotes(states = {}, turn = {}) {
   return notes;
 }
 
+// On-demand tool group ids the features need loaded for this chat's turns.
+export function featureRequiredGroups(states = {}) {
+  const ids = [];
+  for (const feature of FEATURES) {
+    try { ids.push(...(feature.requiredGroups?.(states[feature.name]) ?? [])); } catch { /* best effort */ }
+  }
+  return ids;
+}
+
 // Handlers bound to one agent's feature state. extras: { ui, headless, taskId }
 // where taskId() returns the active task's id (or null) at call time.
 export function bindFeatureHandlers(states, agentId, { ui = null, headless = () => false, taskId = () => null } = {}) {
@@ -297,6 +311,17 @@ export function pickFeatureSessionFields(saved = {}) {
   const fields = {};
   for (const { session } of sessionFeatures()) fields[session.field] = saved[session.field];
   return fields;
+}
+
+// A key for a saved session whose newest recovery record must be kept (see
+// `keepNewest` above), or null. saved: a session or its listed metadata.
+export function featureSessionKeepKey(saved = {}) {
+  for (const { session } of sessionFeatures()) {
+    const value = saved[session.field];
+    if (value == null || typeof session.keepNewest !== "function") continue;
+    try { if (session.keepNewest(value)) return `${session.field}:${JSON.stringify(value)}`; } catch { /* not kept */ }
+  }
+  return null;
 }
 
 // Restores (or, with no saved fields, clears) each feature's per-task state.

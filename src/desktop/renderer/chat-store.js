@@ -86,7 +86,8 @@ export function learnedEntry(notice, now) {
     text: LEARNED_TEXT(source.text, 300) || 'EDITH learned something from this task.',
     learned: { kind: LEARNED_TEXT(source.kind, 20), status: source.status === 'queued' ? 'queued' : 'applied',
       name: LEARNED_TEXT(source.name, 64), version: Number.isSafeInteger(source.version) ? source.version : null,
-      undoable: source.status !== 'queued' && source.kind === 'skill' && Boolean(source.name), undone: false } };
+      // A learned skill and a bot's notebook update (name: the bot's id) can be undone.
+      undoable: source.status !== 'queued' && ['skill', 'notebook'].includes(source.kind) && Boolean(source.name), undone: false } };
 }
 
 function addLearned(chat, event, now) {

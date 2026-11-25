@@ -449,6 +449,9 @@ export async function runJobHere(jobId, { createAgent, notify } = {}) {
   // The bot being run may write its own notebook, and nothing else (features/bots.js).
   const bots = isBotJob(job) ? await import("./bots.js") : null;
   bots?.setActiveBotRun(job.id);
+  // The run is shown what the bot's chat said since its notebook was last
+  // updated; that is settled once the run has rewritten the notebook.
+  const chatTakenIn = bots?.handOffPendingChat(job.id);
   try {
     await agent.start();
     startedAgent = true;
@@ -470,7 +473,7 @@ export async function runJobHere(jobId, { createAgent, notify } = {}) {
         sessionId = await saveRunSession(agent, job);
       } catch { errors.push('Interrupted session could not be saved.'); }
     }
-    try { await agent.quit(); } finally { bots?.setActiveBotRun(null); }
+    try { await agent.quit(); } finally { chatTakenIn?.(); bots?.setActiveBotRun(null); }
   }
   const statedOutcome = ui.outcome ?? (errors.length ? "Needs attention" : "Finished");
   const outcome = coverage?.partial && ["Finished", "Verified"].includes(statedOutcome) ? "Partial" : statedOutcome;

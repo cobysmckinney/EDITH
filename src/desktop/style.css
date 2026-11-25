@@ -164,12 +164,16 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .side-empty:hover { background: var(--hover); color: var(--muted); }
 .chat-item, .bot-item { position: relative; display: flex; align-items: center; border-radius: var(--radius); }
 .chat-item:hover, .bot-item:hover { background: var(--hover); }
-.chat-item.selected { background: var(--raised); }
-.chat-item.selected::before { content: ''; position: absolute; left: -10px; top: 10px; bottom: 10px; width: 2px; background: var(--bronze); }
+.chat-item.selected, .bot-item.selected { background: var(--raised); }
+.chat-item.selected::before, .bot-item.selected::before { content: ''; position: absolute; left: -10px; top: 10px; bottom: 10px; width: 2px; background: var(--bronze); }
 .chat-item.status-awaiting_approval { background: var(--bronze-deep); }
 .chat-item.status-awaiting_approval .chat-sub { color: var(--bronze); font-weight: 600; }
 .chat-item.status-error .chat-sub, .bot-item.bot-error .chat-sub { color: var(--pomegranate); }
 .bot-item.bot-working .chat-sub, .bot-item.bot-warn .chat-sub { color: var(--bronze); }
+/* The chat with the bot waits on the user, or has something new in it. */
+.bot-item.bot-attention { background: var(--bronze-deep); }
+.bot-item.bot-attention .chat-sub { color: var(--bronze); font-weight: 600; }
+.bot-item.bot-unread .chat-sub { color: var(--patina); font-weight: 600; }
 .chat-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 9px 6px 9px 12px; text-align: left; }
 .chat-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .chat-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--ink); }
@@ -184,7 +188,7 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .bot-icon { display: inline-grid; place-items: center; width: 16px; height: 16px; flex: 0 0 16px; color: var(--patina); }
 .bot-icon-paused { color: var(--faint); }
 .bot-icon-error { color: var(--pomegranate); }
-.bot-icon-warn { color: var(--bronze); }
+.bot-icon-warn, .bot-icon-attention { color: var(--bronze); }
 .bot-item.bot-paused .chat-title { color: var(--muted); }
 .chat-actions { display: none; gap: 0; padding-right: 2px; }
 .chat-item:hover .chat-actions, .chat-item:focus-within .chat-actions, .bot-item:hover .chat-actions, .bot-item:focus-within .chat-actions { display: inline-flex; }
@@ -210,6 +214,20 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .chat-heading { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; }
 .chat-heading h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 600; }
 .status-pill { flex-shrink: 0; height: 20px; display: inline-flex; align-items: center; padding: 0 8px; border-radius: 10px; font-size: 11px; font-weight: 600; background: var(--raised); color: var(--muted); }
+.chat-heading-bot { flex: none; display: inline-grid; place-items: center; color: var(--patina); }
+/* The chat with a bot: what the bot is and does next, under the header. */
+.bot-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 16px; padding: 0 18px 8px 32px; font-size: 12px; color: var(--faint); }
+.bot-bar-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 0; min-width: 0; }
+.bot-bar-facts > span:not(.tag) + span:not(.tag)::before { content: '·'; margin: 0 7px; color: var(--line-strong); }
+.bot-bar-facts .tag { margin-right: 9px; }
+.bot-bar-actions { display: flex; align-items: center; gap: 2px; }
+.bot-bar-close { width: 28px; height: 28px; font-size: 17px; color: var(--faint); }
+.bot-welcome .welcome-date { display: flex; align-items: center; gap: 7px; }
+.bot-welcome h1 { font-size: 44px; overflow-wrap: anywhere; }
+.bot-mission { white-space: pre-wrap; max-height: 9em; overflow: auto; }
+.bot-latest { margin: 18px 0 4px; }
+.bot-latest .report { margin-top: 4px; max-height: 320px; overflow: auto; }
+.bot-welcome .starters { margin-top: 22px; }
 .tone-working { color: var(--bronze); }
 .tone-attention { background: var(--bronze); color: var(--marble-ink); }
 .tone-error { background: var(--pomegranate-deep); color: var(--pomegranate); }
@@ -715,6 +733,8 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
   .sidebar { position: fixed; left: 0; top: 0; bottom: 0; width: min(292px, 86vw); box-shadow: 20px 0 50px var(--shadow); }
   .sidebar-scrim { display: block; position: fixed; inset: 0; z-index: 5; background: var(--scrim); }
   .chat-header { padding: 6px 8px 6px 10px; gap: 4px; }
+  .bot-bar { padding: 0 8px 6px 12px; }
+  .bot-welcome h1 { font-size: 34px; }
   .chat-heading .status-pill, .usage-button, .model-provider { display: none; }
   .model-trigger { max-width: 140px; }
   #conversation { padding: 18px 14px 12px; }

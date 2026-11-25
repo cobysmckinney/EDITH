@@ -28,7 +28,7 @@ import { featureContextCategories } from "../features/index.js";
 import { createTaskEvidence, taskOutcome, isVerifiable } from "../task-evidence.js";
 import { describeAttachments, attachmentRecord, imagePartsFor } from "../attachments.js";
 import { yieldToEventLoop, toolLocation, summarizeToolResult } from "./tool-dispatch.js";
-import { featureTurnNotes, restoreFeatureSessionFields } from "../features/index.js";
+import { featureTurnNotes, featureRequiredGroups, restoreFeatureSessionFields } from "../features/index.js";
 
 const MAX_PROTOCOL_RETRIES = 3;
 
@@ -223,6 +223,8 @@ export function installTurnLoop(ctx) {
       current.pendingUpdate = { ...ctx.latestTaskUpdate };
       applyPendingUpdate(current, turn);
     }
+    // Tool groups a feature needs for this chat (a bot's chat: the bots tools).
+    turn.toolset.activateGroups(featureRequiredGroups(ctx.featureStates));
     try {
       await refreshTurnContext(turn);
       await runRounds(turn);
