@@ -468,18 +468,24 @@ export function approvalView(prompt) {
   };
 }
 
-const isWorkingChat = (summary) => summary.status === 'working' || summary.status === 'awaiting_approval';
+// Chats that wait on the user, most urgent first: an approval or question,
+// then a problem, then a finished result not looked at yet.
+const ATTENTION_ORDER = { awaiting_approval: 0, error: 1, done: 2 };
+const needsAttention = (summary) => Object.hasOwn(ATTENTION_ORDER, summary.status);
 // Newest first.
 const byNewest = (a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0);
+const byUrgency = (a, b) => (ATTENTION_ORDER[a.status] - ATTENTION_ORDER[b.status]) || byNewest(a, b);
 
-// The sidebar's sections, each newest first: Working (running or waiting
-// for an approval), then the other open Chats, then Settled (most recently
-// settled first).
+// The sidebar's chat sections: Needs attention (waiting on the user), Working
+// (running), Open (the other open chats, newest first), then Settled (most
+// recently settled first).
 export function sidebarSections(list) {
-  const working = list.filter(summary => !summary.settled && isWorkingChat(summary)).sort(byNewest);
-  const open = list.filter(summary => !summary.settled && !isWorkingChat(summary)).sort(byNewest);
+  const unsettled = list.filter(summary => !summary.settled);
+  const attention = unsettled.filter(needsAttention).sort(byUrgency);
+  const working = unsettled.filter(summary => summary.status === 'working').sort(byNewest);
+  const open = unsettled.filter(summary => !needsAttention(summary) && summary.status !== 'working').sort(byNewest);
   const settled = list.filter(summary => summary.settled).sort((a, b) => (b.settledAt ?? 0) - (a.settledAt ?? 0));
-  return { working, open, settled };
+  return { attention, working, open, settled };
 }
 
 // A chat can be settled once it has a conversation and is not working.

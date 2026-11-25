@@ -108,6 +108,7 @@ export function App() {
   const [attachRequest, setAttachRequest] = useState(null);
   const [toast, setToast] = useState('');
   const [tour, setTour] = useState(null);
+  const [botFocus, setBotFocus] = useState(null); // { target: bot id | 'new', nonce }
   const [launched, setLaunched] = useState(false);
   const [splashGone, setSplashGone] = useState(false);
   const drafts = useRef(new Map());
@@ -122,6 +123,7 @@ export function App() {
   const summary = store.list.find(item => item.id === selectedId) ?? null;
   const refresh = store.scheduleVersion + store.runsFinished;
   const { data: overview } = useLoader(api.overview, refresh);
+  const { data: botsData, reload: reloadBots } = useLoader(api.bots.view, refresh);
 
   const report = useCallback(error => {
     const text = error?.message || String(error);
@@ -287,8 +289,15 @@ export function App() {
   useStartupTour(splashGone && page === 'chat' && Boolean(summary?.ready) && !chat?.prompt && !store.setupRequired, startTour);
 
   const compose = text => { setComposeRequest({ text, nonce: Date.now() }); setPage('chat'); };
-  const counts = useMemo(() => (overview ? { bots: overview.bots, memories: overview.memories, jobs: overview.jobs, skills: overview.skills, scripts: overview.scripts } : null), [overview]);
   const toggleSidebar = useCallback(() => setCollapsed(value => !value), []);
+  // Bots pinned in the sidebar (null until loaded); a row opens that bot on the Bots page.
+  const sidebarBots = useMemo(() => (botsData ? (Array.isArray(botsData.bots) ? botsData.bots : []) : null), [botsData]);
+  const showBots = useCallback(target => { setBotFocus({ target, nonce: Date.now() }); navigate('bots'); }, []);
+  const openBot = useCallback(botId => showBots(botId), []);
+  const newBot = useCallback(() => showBots('new'), []);
+  const runBot = useCallback(botId => { api.bots.action(botId, 'run').then(reloadBots, report); }, []);
+  // A focus request applies to one visit of the Bots page.
+  useEffect(() => { if (page !== 'bots') setBotFocus(null); }, [page]);
   const openSessionIds = useMemo(() => new Set(store.list.map(item => item.sessionId).filter(Boolean)), [store.list]);
   const activity = useMemo(() => {
     const own = (chat?.activity ?? []).filter(entry => chat?.reasoning || entry.role !== 'THINKING');
@@ -297,9 +306,10 @@ export function App() {
 
   return <div className={`app-shell${collapsed ? ' sidebar-collapsed' : ''}`}>
     <a className="skip-link" href="#input" onClick={event => { event.preventDefault(); document.getElementById('input')?.focus(); }}>Skip to message box</a>
-    <Sidebar list={store.list} selectedChatId={selectedId} page={page} counts={counts} featurePacks={overview?.featurePacks} awaitingApproval={store.awaitingApproval}
+    <Sidebar list={store.list} selectedChatId={selectedId} page={page} bots={sidebarBots} featurePacks={overview?.featurePacks}
       collapsed={collapsed} onToggle={toggleSidebar} onNewChat={newChat} onSelect={select}
-      onRename={rename} onClose={close} onSettle={settle} onClearSettled={clearSettled} onNavigate={navigate} />
+      onRename={rename} onClose={close} onSettle={settle} onClearSettled={clearSettled} onNavigate={navigate}
+      onOpenBot={openBot} onRunBot={runBot} onNewBot={newBot} />
     {!collapsed && <button type="button" className="sidebar-scrim" onClick={() => setCollapsed(true)} aria-label="Hide sidebar" tabIndex={-1} />}
     <div className="main-pane">
       {toast && <div className="toast" role="alert"><span>{toast}</span><button type="button" className="icon-button" onClick={() => setToast('')} aria-label="Dismiss">×</button></div>}
@@ -311,7 +321,7 @@ export function App() {
         : <main className="chat chat-loading" aria-busy="true"><p className="page-note">Starting EDITH…</p></main>)}
       {page !== 'chat' && collapsed && <button type="button" className="icon-button show-sidebar" onClick={() => setCollapsed(false)} aria-label="Show sidebar">☰</button>}
       {page === 'memory' && <MemoryPage refresh={refresh} onError={report} onChanged={() => {}} />}
-      {page === 'bots' && <BotsPage refresh={refresh} onError={report} onCompose={compose} onOpenSession={id => resume(id)} />}
+      {page === 'bots' && <BotsPage refresh={refresh} focus={botFocus} onChanged={reloadBots} onError={report} onCompose={compose} onOpenSession={id => resume(id)} />}
       {page === 'schedule' && <SchedulePage refresh={refresh} onError={report} onChanged={() => {}} onOpenSession={id => resume(id)} />}
       {page === 'skills' && <SkillsPage refresh={refresh} onError={report} onCompose={compose} />}
       {page === 'scripts' && overview?.featurePacks?.windowsAdmin === true && <ScriptsPage refresh={refresh} onError={report} onCompose={compose} />}
