@@ -27,7 +27,7 @@ export function createHeadlessUI({ onActivity = () => {} } = {}) {
       return entry;
     },
     append(entry, text) { entry.text += text; },
-    activity(text) { onActivity(String(text)); },
+    activity(text, level) { onActivity(String(text), level); },
     notice(title, text) { ui.message(title, text); return Promise.resolve(false); },
     async ask() { throw new Error("A scheduled run cannot ask questions."); },
     async requestCredential() { return null; },

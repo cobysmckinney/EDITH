@@ -3,6 +3,7 @@ import { formatToolApproval } from '../ui-helpers.js';
 import { COMMAND_DETAILS, describeTool } from '../repl-style.js';
 import { toolResultDetail, isToolFailure } from '../tool-results.js';
 import { createProgressThrottle, cleanProgressText } from './step-progress.js';
+import { activityFields } from './activity-event.js';
 
 const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const firstLine = (text) => String(text ?? '').split(/\r?\n/).find((line) => line.trim())?.trim().slice(0, 200) ?? '';
@@ -147,7 +148,7 @@ export function createDesktopUI(send, onClose = () => {}) {
     },
     append(entry, text) { entry.text += text; queueAppend(entry.id, String(text)); },
     flush: flushAppends,
-    activity(text) { emit('activity', { text: String(text) }); },
+    activity(text, level) { emit('activity', activityFields(text, level)); },
     clearActivity() { emit('clear-activity'); },
     hideActivity() { emit('activity-visible', { visible: false }); },
     toggleActivity() { emit('activity-visible'); },
@@ -248,7 +249,7 @@ export function createDesktopUI(send, onClose = () => {}) {
       progress.drop(step.id);
       emit('step-finish', { id: step.id, ok: !failed, summary: stepSummary(result, failed),
         detail: toolResultDetail(result), duration_ms: Date.now() - step.startedAt });
-      for (const warning of result?.warnings || []) ui.activity(warning);
+      for (const warning of result?.warnings || []) ui.activity(warning, 'warning');
     },
     // Output a running tool produced so far: a chunk to append to its row.
     // Ignored once the step has finished.
