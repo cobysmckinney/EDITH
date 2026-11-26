@@ -5,11 +5,11 @@
 //   "0 8 * * 1-5"          cron: minute hour day-of-month month day-of-week
 //   "every 30m" / "every 2h" / "every 1d"
 //   "at 2026-09-26 09:00"  once
-import { readFileSync, writeFileSync, renameSync, mkdirSync, rmSync } from "node:fs";
-import { dirname } from "node:path";
+import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { workspaceDirectory } from "./workspace.js";
 import { SCHEDULE_PATH } from "./constants.js";
+import { replaceStoreFile } from "./store-file.js";
 
 const MAX_JOBS = 100;
 const MIN_INTERVAL_MINUTES = 5;
@@ -143,35 +143,8 @@ export function readJobs(path = SCHEDULE_PATH) {
   return data.jobs.filter((job) => job && typeof job.id === "string");
 }
 
-const RENAME_ATTEMPTS = 5;
-const RENAME_RETRY_MS = 50;
-const TRANSIENT_RENAME_CODES = new Set(["EPERM", "EBUSY", "EACCES"]);
-
-function pauseSync(ms) {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-}
-
-// Windows antivirus and indexers briefly hold files open; retry the rename.
-function renameWithRetry(from, to) {
-  for (let attempt = 1; ; attempt++) {
-    try { renameSync(from, to); return; }
-    catch (error) {
-      if (attempt >= RENAME_ATTEMPTS || !TRANSIENT_RENAME_CODES.has(error.code)) throw error;
-      pauseSync(RENAME_RETRY_MS * attempt);
-    }
-  }
-}
-
 export function writeJobs(jobs, path = SCHEDULE_PATH) {
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const temporary = `${path}.${randomUUID()}.tmp`;
-  try {
-    writeFileSync(temporary, `${JSON.stringify({ jobs }, null, 2)}\n`, { mode: 0o600, flag: "wx" });
-    renameWithRetry(temporary, path);
-  } catch (error) {
-    rmSync(temporary, { force: true });
-    throw error;
-  }
+  replaceStoreFile(path, `${JSON.stringify({ jobs }, null, 2)}\n`);
 }
 
 // Read-modify-write in one step; `change` returns the new job list.

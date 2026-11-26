@@ -3,10 +3,10 @@
 // config file (MODEL_RUNTIME, API_URL, API_KEY, MODEL, TOOL_MODE), which the rest of EDITH
 // and scheduled runs read, so providers.json only adds the choices.
 // Keys stay in the main process; views sent to a UI never include them.
-import { readFileSync, writeFileSync, renameSync, mkdirSync } from "node:fs";
-import { dirname } from "node:path";
+import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { PROVIDERS_PATH } from "./constants.js";
+import { replaceStoreFile, withStoreLock } from "./store-file.js";
 import { readSavedConfig, normalizeConfigValue, normalizeToolMode } from "./config.js";
 
 import { runtimeKind } from "./model-runtimes/common.js";
@@ -95,12 +95,24 @@ export function readProviders(path = PROVIDERS_PATH, config = readSavedConfig())
 }
 
 function writeProviders(state, path = PROVIDERS_PATH) {
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const temporary = `${path}.${randomUUID()}.tmp`;
   const saved = { version: 1, providers: state.providers, active: state.active, balance: { enabled: state.balance?.enabled === true } };
-  writeFileSync(temporary, `${JSON.stringify(saved, null, 2)}\n`, { mode: 0o600, flag: "wx" });
-  renameSync(temporary, path);
+  replaceStoreFile(path, `${JSON.stringify(saved, null, 2)}\n`);
   return state;
+}
+
+// Every change reads the file and writes it back while holding the store's
+// lock, so two EDITH processes (the desktop, a terminal session, a scheduled
+// run) cannot undo each other's change. `change` gets the saved state and
+// returns the state to save, or null to leave the file as it is.
+function changeProviders(path, change) {
+  return withStoreLock(path, () => {
+    const next = change(readProviders(path));
+    return next ? writeProviders(next, path) : null;
+  });
+}
+
+function replaceProvider(state, updated) {
+  return { ...state, providers: state.providers.map((entry) => entry.id === updated.id ? updated : entry) };
 }
 
 // The name a model goes by without its vendor prefix, so "openai/gpt-5" on a
@@ -161,10 +173,8 @@ export function findProvider(id, state = readProviders()) {
   return provider;
 }
 
-// Adds a provider, or updates one by id. A blank key keeps the saved key.
-export function saveProvider(fields, path = PROVIDERS_PATH) {
-  if (!fields || typeof fields !== "object") throw new Error("Invalid provider.");
-  const state = readProviders(path);
+// The provider an edit describes: a new one, or a saved one with its changes.
+function editedProvider(fields, state) {
   const existing = fields.id ? state.providers.find((entry) => entry.id === fields.id) : null;
   if (fields.id && !existing) throw new Error("That provider is no longer saved.");
   if (!existing && state.providers.length >= MAX_PROVIDERS) throw new Error(`At most ${MAX_PROVIDERS} providers can be saved.`);
@@ -176,7 +186,7 @@ export function saveProvider(fields, path = PROVIDERS_PATH) {
       ? normalizeConfigValue('API_KEY', fields.apiKey.trim()) : existing?.apiKey ?? '';
     if (!apiKey) throw new Error("Enter an API key. For a local server that needs none, enter any placeholder.");
   }
-  const provider = {
+  return {
     id: existing?.id ?? `p-${randomUUID().slice(0, 8)}`, kind,
     name: cleanName(fields.name || (kind === 'codex' ? 'Codex' : kind === 'claude' ? 'Claude Code' : ''), apiUrl), apiUrl, apiKey,
     toolMode: kind === 'api' ? normalizeToolMode(fields.toolMode ?? existing?.toolMode ?? 'bridge') : 'bridge',
@@ -186,41 +196,54 @@ export function saveProvider(fields, path = PROVIDERS_PATH) {
     // A usage limit belongs to the account: a new endpoint or key clears it.
     ...(existing?.kind === kind && existing.apiUrl === apiUrl && existing.apiKey === apiKey ? disabledFields(existing) : {}),
   };
-  const providers = existing ? state.providers.map((entry) => entry.id === provider.id ? provider : entry) : [...state.providers, provider];
-  writeProviders({ ...state, providers, active: state.active || provider.id }, path);
+}
+
+// Adds a provider, or updates one by id. A blank key keeps the saved key.
+export function saveProvider(fields, path = PROVIDERS_PATH) {
+  if (!fields || typeof fields !== "object") throw new Error("Invalid provider.");
+  let provider;
+  changeProviders(path, (state) => {
+    provider = editedProvider(fields, state);
+    const saved = state.providers.some((entry) => entry.id === provider.id);
+    const next = saved ? replaceProvider(state, provider) : { ...state, providers: [...state.providers, provider] };
+    return { ...next, active: state.active || provider.id };
+  });
   return provider;
 }
 
 export function deleteProvider(id, path = PROVIDERS_PATH) {
-  const state = readProviders(path);
-  if (id === state.active) throw new Error("Switch to another provider before deleting this one.");
-  findProvider(id, state);
-  return writeProviders({ ...state, providers: state.providers.filter((entry) => entry.id !== id) }, path);
+  return changeProviders(path, (state) => {
+    if (id === state.active) throw new Error("Switch to another provider before deleting this one.");
+    findProvider(id, state);
+    return { ...state, providers: state.providers.filter((entry) => entry.id !== id) };
+  });
 }
 
 // Marks a provider active and moves the model to the front of its recent
 // list. Returns the provider (with its key) for the caller to apply.
 export function activateProvider(id, model, path = PROVIDERS_PATH) {
-  const state = readProviders(path);
-  const provider = findProvider(id, state);
-  const chosen = normalizeConfigValue("MODEL", String(model ?? "").trim());
-  if (!chosen) throw new Error("Choose a model.");
-  const updated = { ...provider, models: cleanModels([chosen, ...provider.models]) };
-  writeProviders({ ...state, providers: state.providers.map((entry) => entry.id === id ? updated : entry), active: id }, path);
+  let updated, chosen;
+  changeProviders(path, (state) => {
+    const provider = findProvider(id, state);
+    chosen = normalizeConfigValue("MODEL", String(model ?? "").trim());
+    if (!chosen) throw new Error("Choose a model.");
+    updated = { ...provider, models: cleanModels([chosen, ...provider.models]) };
+    return { ...replaceProvider(state, updated), active: id };
+  });
   return { ...updated, model: chosen };
 }
 
 // Keeps the active provider in step when the tool mode or model is changed
 // elsewhere (Settings, /tools, /model).
 export function updateActiveProvider(changes, path = PROVIDERS_PATH, id = null) {
-  const state = readProviders(path);
-  const target = id ?? state.active;
-  if (!target) return;
-  const provider = findProvider(target, state);
-  const updated = { ...provider,
-    ...(changes.toolMode && (provider.kind ?? "api") === "api" ? { toolMode: normalizeToolMode(changes.toolMode) } : {}),
-    ...(changes.model ? { models: cleanModels([changes.model, ...provider.models]) } : {}) };
-  writeProviders({ ...state, providers: state.providers.map((entry) => entry.id === updated.id ? updated : entry) }, path);
+  changeProviders(path, (state) => {
+    const target = id ?? state.active;
+    if (!target) return null;
+    const provider = findProvider(target, state);
+    return replaceProvider(state, { ...provider,
+      ...(changes.toolMode && (provider.kind ?? "api") === "api" ? { toolMode: normalizeToolMode(changes.toolMode) } : {}),
+      ...(changes.model ? { models: cleanModels([changes.model, ...provider.models]) } : {}) });
+  });
 }
 
 // The config values (~/.edith/config) that make a provider and model the
@@ -241,18 +264,17 @@ export function providerToolMode(provider) {
 
 // Remembers the models a provider listed, for matching when balancing.
 export function setProviderCatalog(id, models, path = PROVIDERS_PATH) {
-  const state = readProviders(path);
-  const provider = findProvider(id, state);
-  if ((provider.kind ?? "api") !== "api") return provider;
-  const updated = { ...provider, catalog: cleanCatalog(models) };
-  writeProviders({ ...state, providers: state.providers.map((entry) => entry.id === id ? updated : entry) }, path);
-  return updated;
+  return updateProvider(id, (provider) => (provider.kind ?? "api") === "api" ? { ...provider, catalog: cleanCatalog(models) } : provider, path);
 }
 
+// Saves one provider as `change` returns it; the same object leaves the file alone.
 function updateProvider(id, change, path) {
-  const state = readProviders(path);
-  const updated = change(findProvider(id, state));
-  writeProviders({ ...state, providers: state.providers.map((entry) => entry.id === id ? updated : entry) }, path);
+  let updated;
+  changeProviders(path, (state) => {
+    const provider = findProvider(id, state);
+    updated = change(provider);
+    return updated === provider ? null : replaceProvider(state, updated);
+  });
   return updated;
 }
 
@@ -266,7 +288,8 @@ export function enableProvider(id, path = PROVIDERS_PATH) {
 }
 
 export function setBalancing(enabled, path = PROVIDERS_PATH) {
-  const state = readProviders(path);
-  if (!state.providers.length) throw new Error("Add a provider first.");
-  return writeProviders({ ...state, balance: { enabled: enabled === true } }, path);
+  return changeProviders(path, (state) => {
+    if (!state.providers.length) throw new Error("Add a provider first.");
+    return { ...state, balance: { enabled: enabled === true } };
+  });
 }
