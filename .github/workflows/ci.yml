@@ -1,15 +1,24 @@
 name: CI
 
-# Runs on every pull request and on pushes to master:
-#   - the test suite on Windows (the primary platform) and Linux,
+# Runs on pull requests:
+#   - the test suite on Linux first and then on Windows (the primary platform),
 #   - the desktop smoke test on Windows: the real Electron window with an
 #     isolated home and a local fake provider (test/desktop-smoke.js),
 #   - a check that the committed builds of the renderer (src/desktop/dist)
 #     and of the website's live demo (site/public/demo) match the source.
+#
+# Kept lean on Actions minutes (Windows minutes bill at 2x on private repos):
+# - Pushes to master are not re-tested: each merge was tested on its pull
+#   request, and the nightly publish (publish.yml) runs the full suite on
+#   Windows before releasing master.
+# - Draft pull requests and changes that only touch Markdown are skipped.
+# - The Windows jobs wait for the Linux tests, so a failing change does not
+#   also spend Windows minutes.
 on:
   pull_request:
-  push:
-    branches: [master]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths-ignore:
+      - '**/*.md'
   workflow_dispatch:
 
 permissions:
@@ -17,21 +26,34 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 jobs:
-  test:
-    name: Tests (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, ubuntu-latest]
+  test-linux:
+    name: Tests (ubuntu-latest)
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           # test/update-cleanup.test.js reads the trees of past release commits.
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
+  test-windows:
+    name: Tests (windows-latest)
+    needs: test-linux
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
           fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
@@ -44,6 +66,7 @@ jobs:
 
   desktop-smoke:
     name: Desktop smoke test (Windows)
+    needs: test-linux
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -82,6 +105,7 @@ jobs:
 
   renderer-build:
     name: Renderer and site demo builds are up to date
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
