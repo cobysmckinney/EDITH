@@ -1314,7 +1314,11 @@ TOOL EXECUTION PROTOCOLS
            navigate, back, forward, reload, close_tab, tabs and downloads
            manage the tabs; dialog answers a page's alert, confirm or prompt;
            show brings a tab to your Browser panel, which EDITH uses to hand
-           you a sign-in, a CAPTCHA or a verification code. Every result
+           you a sign-in, a CAPTCHA or a verification code. A tab belongs to
+           whoever opened it, also when a page opened it: one that EDITH's
+           click opened is EDITH's to close, one that your click opened is
+           left to you. A new tab the page asked for and did not get (12 is
+           the most) is reported with the action's result. Every result
            says where the page is now. Looking (snapshot, read, screenshot,
            scroll, wait_for, tabs, downloads, show) never asks; in Ask mode
            each change asks, described by the control and page it acts on

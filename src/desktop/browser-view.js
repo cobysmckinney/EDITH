@@ -16,7 +16,8 @@ import { mkdirSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { createPageDriver, PageRefusal } from "./browser-driver.js";
-import { isWebUrl } from "../browser/operations.js";
+import { isWebUrl, browserOperationEffect } from "../browser/operations.js";
+import { pageRequestNotes } from "../browser/page-requests.js";
 import { browserUserAgent, addressToUrl, safeFileName, uniquePath } from "../browser/addresses.js";
 import { certificateChoices, certificateSite, certificateWaitNote, CERTIFICATE_REQUEST_ID, MAX_CERTIFICATE_CHOICES } from "../browser/client-certificates.js";
 import { recordDiagnostic } from "../diagnostics.js";
@@ -28,6 +29,9 @@ const MAX_SCREENSHOTS = 12;
 // Certificate requests one tab may have waiting; a later one is declined.
 const MAX_CERTIFICATE_REQUESTS = 8;
 const AGENT_ACTIVE_MS = 4_000;
+// How long after one of EDITH's actions in a tab what the page opens still
+// counts as EDITH's doing: as long as a browser lets a click open things.
+const AGENT_GESTURE_MS = 5_000;
 const TAB_ID = /^t[1-9][0-9]{0,5}$/;
 const BLANK = "about:blank";
 // Sites may copy to the clipboard and go fullscreen; nothing else (camera,
@@ -209,9 +213,22 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshotF
   // Only web pages: never file:, chrome: or another app's link scheme.
   const blockUnlessWeb = (event, url) => { if (!isWebUrl(url)) event.preventDefault(); };
 
+  // Whether what a tab's page does now follows from EDITH's action there
+  // (a click that opens a link in a new tab) and not from the user's.
+  const agentCaused = (tab) => tab.acting > 0 || Date.now() - tab.actedAt < AGENT_GESTURE_MS;
+
+  // The page of a tab asked for something it does not get (a kind from
+  // src/browser/page-requests.js). EDITH is told with its next result in that
+  // tab when its own action led to it; the user's own browsing is not reported.
+  function refusePageRequest(tab, kind) {
+    if (agentCaused(tab)) tab.refusedRequests.add(kind);
+  }
+
   // owner: who opened the tab, "user" or "agent". EDITH closes only its own.
   function adopt(viewInstance, { activate = true, owner = "user" } = {}) {
     const tab = { id: `t${nextTab++}`, view: viewInstance, host: null, owner, agentAt: 0, agentRunning: 0, crashed: false, queue: Promise.resolve(), lastStatus: 0,
+      // EDITH's actions running in the tab, and when the last one ended.
+      acting: 0, actedAt: 0, refusedRequests: new Set(),
       certificateRequests: [] };
     const contents = viewInstance.webContents;
     tab.driver = createPageDriver(contents, { isDisplayed: () => displayed(tab), saveImage: saveScreenshot, onDialogChange: () => dialogChanged(tab),
@@ -223,13 +240,18 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshotF
     tab.queue = tab.ready;
     contents.setBackgroundThrottling(false);
     contents.setWindowOpenHandler(({ url }) => {
-      if (!isWebUrl(url) || tabs.size >= MAX_TABS) return { action: "deny" };
+      const refused = !isWebUrl(url) ? "not_web" : tabs.size >= MAX_TABS ? "tab_limit" : null;
+      if (refused) { refusePageRequest(tab, refused); return { action: "deny" }; }
+      // The new tab belongs to whoever made the page open it: EDITH when its
+      // action here did, the user when their own click did. The opener's
+      // owner says nothing about that (EDITH also works in the user's tabs).
+      const owner = agentCaused(tab) ? "agent" : "user";
       // A link or popup the page opens becomes a tab, still tied to its opener
       // (sign-in popups report back to the page that opened them). Electron
       // hands a page's new window only the opener's security preferences:
       // the rest of a tab's are named again, or its dialogs would be native.
       return { action: "allow", overrideBrowserWindowOptions: { webPreferences: { ...TAB_PREFERENCES } },
-        createWindow: (options) => adopt(new WebContentsView(options), { owner: tab.owner }).view.webContents };
+        createWindow: (options) => adopt(new WebContentsView(options), { owner }).view.webContents };
     });
     contents.on("will-navigate", blockUnlessWeb);
     contents.on("will-redirect", blockUnlessWeb);
@@ -400,12 +422,27 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshotF
     setTimeout(publishSoon, AGENT_ACTIVE_MS + 50).unref?.();
   }
 
-  // One operation at a time per tab, in the order asked.
-  function inTab(tab, signal, work) {
+  // What the page asked for and did not get since the last result (a tab at
+  // the limit, ...) is told with this one.
+  function withRefusedRequests(tab, result) {
+    if (!tab.refusedRequests.size) return result;
+    const notes = pageRequestNotes(tab.refusedRequests, { maxTabs: MAX_TABS });
+    tab.refusedRequests.clear();
+    return { ...result, page_requests_refused: notes };
+  }
+
+  // One operation at a time per tab, in the order asked. acts: the operation
+  // can change the page, so what the page opens meanwhile is EDITH's doing.
+  function inTab(tab, signal, work, { acts = false } = {}) {
     const run = tab.queue.then(async () => {
       signal?.throwIfAborted();
       tab.agentRunning++;
-      try { return await work(); } finally { tab.agentRunning--; }
+      if (acts) tab.acting++;
+      try { return withRefusedRequests(tab, await work()); }
+      finally {
+        tab.agentRunning--;
+        if (acts) { tab.acting--; tab.actedAt = Date.now(); }
+      }
     });
     tab.queue = run.catch(() => {});
     return run;
@@ -430,7 +467,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshotF
       markAgent(tab);
       // The user sees what EDITH opened (unless they closed the panel).
       send({ type: "browser-show", tab: tab.id, requested: false });
-      const result = await inTab(tab, signal, () => tab.driver.navigate(args.url, signal));
+      const result = await inTab(tab, signal, () => tab.driver.navigate(args.url, signal), { acts: true });
       return { ...result, tab: tab.id, ...(tab.lastStatus >= 400 ? { http_status: tab.lastStatus } : {}), ...certificateWait(tab) };
     }
     const tab = requireTab(args.tab);
@@ -451,7 +488,8 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshotF
     markAgent(tab);
     const known = new Set(tabs.keys());
     const { tab: _tab, ...rest } = args;
-    const result = await inTab(tab, signal, () => (tabOperations[operation] ? tabOperations[operation](tab, rest, signal) : tab.driver.run(operation, rest, signal)));
+    const result = await inTab(tab, signal, () => (tabOperations[operation] ? tabOperations[operation](tab, rest, signal) : tab.driver.run(operation, rest, signal)),
+      { acts: browserOperationEffect(operation) === "mutating" });
     markAgent(tab);
     const opened = [...tabs.values()].filter((other) => !known.has(other.id)).map(describeTab);
     return {
