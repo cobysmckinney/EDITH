@@ -418,13 +418,26 @@ export function completeVersions(root) {
   return names.filter(validCommit).map((name) => versionPath(root, name)).filter(isCompleteVersion);
 }
 
+// Beta runs the newer of the two channels' releases, but the launcher (an
+// install keeps the one it was installed with) starts beta's own release
+// whenever active.json names one. So a beta release that stable has overtaken
+// stops being beta's: beta then runs stable's, and the old one is pruned.
+// Without both release dates nothing changes.
+function withoutOvertakenBeta(root, active) {
+  if (!active.beta || active.beta === active.stable) return active;
+  const betaFolder = versionPath(root, active.beta);
+  const betaTime = isCompleteVersion(betaFolder) ? releasedAt(currentRelease(betaFolder)) : 0;
+  const stableTime = releasedAt(currentRelease(channelRoot(root, "stable", active)));
+  return betaTime && stableTime > betaTime ? { ...active, beta: null } : active;
+}
+
 // Makes a staged release the channel's release. A stable release that a
 // beta user receives (it was newer than beta) also becomes stable's.
 export function activateVersion(root, channel, manifest, { resultPath = LAST_UPDATE_PATH } = {}) {
   const active = readActive(root);
   active[channel] = manifest.commit;
   if (manifest.channel === "stable") active.stable = manifest.commit;
-  const written = writeActive(root, active);
+  const written = writeActive(root, withoutOvertakenBeta(root, active));
   try {
     mkdirSync(dirname(resultPath), { recursive: true });
     writeFileSync(resultPath, JSON.stringify({ ok: true, to: manifest.commit, version: manifest.version, channel, at: new Date().toISOString() }, null, 2));
@@ -433,7 +446,7 @@ export function activateVersion(root, channel, manifest, { resultPath = LAST_UPD
 }
 
 export function selectChannel(root, channel) {
-  return writeActive(root, { ...readActive(root), channel });
+  return writeActive(root, withoutOvertakenBeta(root, { ...readActive(root), channel }));
 }
 
 // Removes releases no channel uses and no live process runs, and node_modules
