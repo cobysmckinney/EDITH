@@ -15,6 +15,10 @@ function predicateHash(expect) {
 const FILE_OBSERVATIONS = new Set(['read_file', 'file_info']);
 const FILE_MUTATIONS = new Set(['edit_file', 'delete_path', 'move_path', 'make_directory']);
 const NON_TARGET_OBSERVATIONS = new Set(['status', 'wait', 'get_screen_size', 'list_apps', 'list_windows']);
+// Read-only calls that keep EDITH's own notes and look at nothing.
+const BOOKKEEPING_TOOLS = new Set(['update_plan', 'task_notes', 'use_skill', 'load_tools']);
+// file_info on a path that is not there: a definite answer about the target.
+const confirmsAbsence = result => result.exists === false && /ENOENT/.test(String(result.error));
 function computerTarget(args = {}) {
   const inner = args.arguments ?? {};
   if (inner.target_id && inner.tab_id) return `browser:${inner.target_id}:${inner.tab_id}`;
@@ -92,12 +96,15 @@ export function validTaskEvidence(value) {
         (action.expectedPredicateHash !== undefined && (!revision(action.expectedPredicateHash) || action.name !== 'computer' ||
           !action.target?.startsWith('window:') || typeof action.operation !== 'string' || action.operation.length > 64)) ||
         (action.operationHash !== undefined && (!revision(action.operationHash) || action.target !== null)) ||
+        (action.inspectedAt !== undefined && (action.state !== 'outcome_unknown' || typeof action.inspectedAt !== 'string' ||
+          action.inspectedAt.length > 40 || Number.isNaN(Date.parse(action.inspectedAt)))) ||
         (action.artifact !== undefined && (action.state !== 'submitted' && action.state !== 'verified' ||
           !validArtifact(action.artifact, action) || action.artifact.observedAt !== action.observedAt))) return null;
     actions.push({ id: action.id, name: action.name, target: action.target, state: action.state,
       expectedRevision: action.expectedRevision, observedAt: action.observedAt,
       ...(action.expectedPredicateHash ? { expectedPredicateHash: action.expectedPredicateHash, operation: action.operation } : {}),
       ...(action.operationHash ? { operationHash: action.operationHash } : {}),
+      ...(action.inspectedAt ? { inspectedAt: action.inspectedAt } : {}),
       ...(action.artifact ? { artifact: copyArtifact(action.artifact) } : {}),
       ...(action.state === 'verified' && action.verification ? { verification: action.verification } : {}) });
   }
@@ -211,6 +218,17 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined) 
       observations.splice(firstComputer, 1);
     }
   }
+  // "Inspect, then retry": a successful look at an unknown action's target is
+  // noted on the action, and unknownFor then lets a matching call through.
+  // The receipt stays outcome_unknown: looking proves nothing about the effect.
+  // A look taken while the call is still running (begun here, result not yet
+  // recorded) says nothing about its result and is not noted.
+  const inFlight = new Set();
+  function noteInspection(inspects, observedAt) {
+    for (const action of actions) {
+      if (action.state === 'outcome_unknown' && !action.inspectedAt && !inFlight.has(action.id) && inspects(action)) action.inspectedAt = observedAt;
+    }
+  }
   return {
     taskId,
     objective: taskObjective,
@@ -233,6 +251,7 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined) 
         ...(name === 'computer' && args.expect !== undefined ? {
           operation: args.operation, expectedPredicateHash: predicateHash(args.expect) } : {}) };
       actions.push(action);
+      inFlight.add(action.id);
       return action;
     },
     record(name, args = {}, result = {}, effect = 'read-only', actionId = null) {
@@ -255,7 +274,17 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined) 
               observations.push({ target, revision: null, observedAt, kind: 'computer_state', actionId: action?.id ?? null });
             }
             trimObservations();
+            noteInspection(item => item.name === 'computer' && item.target === target, observedAt);
           }
+        }
+        if (FILE_OBSERVATIONS.has(name) && result.complete !== false && (!result.error || confirmsAbsence(result))) {
+          const target = fileTarget(args.filename ?? args.path ?? args.file_path);
+          if (target) noteInspection(item => FILE_MUTATIONS.has(item.name) && item.target === target, observedAt);
+        }
+        // An action without a target has nothing the host can match a look
+        // to, so any successful look at something counts for it.
+        if (!result.error && result.ok !== false && result.complete !== false && !BOOKKEEPING_TOOLS.has(name)) {
+          noteInspection(item => item.target === null, observedAt);
         }
         if (FILE_OBSERVATIONS.has(name) && !result.error && result.complete !== false) {
           const target = fileTarget(args.filename ?? args.path ?? args.file_path);
@@ -285,6 +314,9 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined) 
       const action = existing ?? { id: `${taskId}:${++serial}` };
       Object.assign(action, { name, target, state, expectedRevision: revision(result.revision), observedAt });
       delete action.artifact;
+      // Only an unknown action carries an inspection mark (validTaskEvidence).
+      delete action.inspectedAt;
+      inFlight.delete(action.id);
       if (target !== null) delete action.operationHash;
       else action.operationHash ??= operationHash(name, args);
       if (state === 'submitted') {
@@ -308,8 +340,9 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined) 
       const target = actionTarget(name, args);
       // Without a target, one unknown command must not block unrelated calls
       // of the same tool. Legacy records without a digest still block by name.
+      // An action whose target was inspected since (noteInspection) no longer blocks.
       const operation = target === null ? operationHash(name, args) : null;
-      return actions.find(action => action.state === 'outcome_unknown' && action.name === name && action.target === target &&
+      return actions.find(action => action.state === 'outcome_unknown' && !action.inspectedAt && action.name === name && action.target === target &&
         (target !== null || !action.operationHash || action.operationHash === operation)) ?? null;
     },
   };

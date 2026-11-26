@@ -64,6 +64,129 @@ async function until(condition, label, ms = 8_000) {
   }
 }
 
+// --- An unknown effect blocks a retry until its target was inspected (#75) --
+
+const windowCall = (operation, window, extra = {}) => ({ operation, arguments: { window, ...extra } });
+
+test("a look at the same window releases the retry gate of an unknown computer action; the receipt stays unknown", () => {
+  const ledger = createTaskEvidence("task-window");
+  const click = windowCall("click", "w_abcdefgh", { x: 1, y: 2 });
+  const typing = windowCall("type_text", "w_abcdefgh", { text: "hello" });
+  const action = ledger.begin("computer", click);
+  ledger.record("computer", click, { error: "The server did not answer.", outcome_unknown: true }, "mutating", action.id);
+  assert.equal(ledger.unknownFor("computer", typing)?.id, action.id, "another action on the window is held back too");
+  // Looking elsewhere, or a look that failed or was cut short, is no inspection.
+  ledger.record("computer", windowCall("get_window_state", "w_other123"), { ok: true }, "read-only");
+  ledger.record("computer", windowCall("get_window_state", "w_abcdefgh"), { error: "stale handle" }, "read-only");
+  ledger.record("computer", windowCall("get_window_state", "w_abcdefgh"), { ok: true, complete: false }, "read-only");
+  ledger.record("computer", { operation: "list_windows", arguments: {} }, { ok: true }, "read-only");
+  assert.equal(ledger.unknownFor("computer", typing)?.id, action.id);
+  ledger.record("computer", windowCall("get_window_state", "w_abcdefgh"), { ok: true }, "read-only");
+  assert.equal(ledger.unknownFor("computer", typing), null);
+  assert.equal(ledger.unknownFor("computer", click), null);
+  assert.equal(action.state, "outcome_unknown");
+  assert.equal(taskOutcome(ledger), "Unknown", "looking proves nothing about the effect");
+  // The release is saved with the task, so /continue and a restart keep it.
+  const saved = structuredClone(ledger.snapshot());
+  assert.notEqual(validTaskEvidence(saved), null);
+  const restored = createTaskEvidence("task-window", saved);
+  assert.equal(restored.unknownFor("computer", typing), null);
+  assert.equal(restored.actions[0].state, "outcome_unknown");
+  // A retry that is unknown again needs its own inspection.
+  const retry = restored.begin("computer", click);
+  restored.record("computer", click, { outcome_unknown: true }, "mutating", retry.id);
+  assert.equal(restored.unknownFor("computer", typing)?.id, retry.id);
+});
+
+test("reading the file, or learning that it is not there, releases a cancelled edit of that path", () => {
+  const ledger = createTaskEvidence("task-file");
+  const path = join(workspace, "report.txt");
+  const edit = { path, old_str: "", new_str: "x" };
+  const first = ledger.begin("edit_file", edit);
+  ledger.record("edit_file", edit, { error: "Cancelled while awaiting operation.", cancelled: true }, "mutating", first.id);
+  assert.equal(ledger.unknownFor("edit_file", edit)?.id, first.id);
+  ledger.record("read_file", { path: join(workspace, "other.txt") }, { content: "x", revision: "a".repeat(64) }, "read-only");
+  ledger.record("read_file", { path }, { error: "EDITH private configuration is not exposed to the model." }, "read-only");
+  ledger.record("file_info", { path }, { path, exists: false, error: "EACCES: permission denied" }, "read-only");
+  assert.equal(ledger.unknownFor("edit_file", edit)?.id, first.id);
+  ledger.record("read_file", { path }, { content: "x", revision: "a".repeat(64) }, "read-only");
+  assert.equal(ledger.unknownFor("edit_file", edit), null);
+
+  const second = ledger.begin("delete_path", { path });
+  ledger.record("delete_path", { path }, { timed_out: true, error: "timed out" }, "mutating", second.id);
+  assert.equal(ledger.unknownFor("delete_path", { path })?.id, second.id);
+  ledger.record("file_info", { path }, { path, exists: false, error: "ENOENT: no such file or directory, lstat" }, "read-only");
+  assert.equal(ledger.unknownFor("delete_path", { path }), null);
+  assert.deepEqual(ledger.actions.map((action) => action.state), ["outcome_unknown", "outcome_unknown"]);
+});
+
+test("an unknown action without a target is released by a successful look at anything, not by EDITH's own notes", () => {
+  const ledger = createTaskEvidence("task-shell");
+  const command = { command: "npm test" };
+  const action = ledger.begin("run_shell", command);
+  ledger.record("run_shell", command, { timed_out: true, error: "timed out" }, "mutating", action.id);
+  assert.equal(ledger.unknownFor("run_shell", command)?.id, action.id);
+  ledger.record("update_plan", {}, { ok: true }, "read-only");
+  ledger.record("task_notes", {}, { notes: [] }, "read-only");
+  ledger.record("read_file", { path: join(workspace, "missing.log") }, { error: "ENOENT" }, "read-only");
+  assert.equal(ledger.unknownFor("run_shell", command)?.id, action.id);
+  ledger.record("list_files", { path: workspace }, { files: [] }, "read-only");
+  assert.equal(ledger.unknownFor("run_shell", command), null);
+  assert(!JSON.stringify(ledger.snapshot()).includes("npm test"));
+});
+
+test("a look taken while the call was still in flight does not count for its result", () => {
+  const ledger = createTaskEvidence("task-flight");
+  const action = ledger.begin("submit_form", {});
+  ledger.record("read_file", { path: join(workspace, "a.txt") }, { content: "x" }, "read-only");
+  ledger.record("submit_form", {}, { outcome_unknown: true }, "mutating", action.id);
+  assert.equal(ledger.unknownFor("submit_form", {})?.id, action.id);
+  // A call that never returned (EDITH was killed): nothing is in flight after
+  // the restart, so a look taken then does count.
+  const crashed = createTaskEvidence("task-crash");
+  const pending = crashed.begin("submit_form", {});
+  crashed.record("read_file", { path: join(workspace, "a.txt") }, { content: "x" }, "read-only");
+  const restarted = createTaskEvidence("task-crash", structuredClone(crashed.snapshot()));
+  assert.equal(restarted.unknownFor("submit_form", {})?.id, pending.id);
+  restarted.record("read_file", { path: join(workspace, "a.txt") }, { content: "x" }, "read-only");
+  assert.equal(restarted.unknownFor("submit_form", {}), null);
+});
+
+test("a saved inspection mark is accepted only on an unknown action", () => {
+  const ledger = createTaskEvidence("task-mark");
+  const action = ledger.record("submit_form", {}, { ok: true }, "mutating");
+  const saved = structuredClone(ledger.snapshot());
+  assert.notEqual(validTaskEvidence(saved), null);
+  saved.actions[0].inspectedAt = new Date().toISOString();
+  assert.equal(validTaskEvidence(saved), null, `${action.state} actions carry no inspection mark`);
+  saved.actions[0].state = "outcome_unknown";
+  assert.equal(validTaskEvidence(saved).actions[0].inspectedAt, saved.actions[0].inspectedAt);
+  saved.actions[0].inspectedAt = "yesterday";
+  assert.equal(validTaskEvidence(saved), null);
+});
+
+test("inspect, then retry: the refused call is dispatched once the model has looked", async () => {
+  let executions = 0, round = 0;
+  const script = ["submit_once", "submit_once", "look", "submit_once"];
+  const ui = mockUi();
+  const agent = createAgent(ui, { executeLlmCall: async () => (round < script.length ? call(script[round++]) : final()),
+    loadCustomTools: async () => [
+      custom("submit_once", () => (++executions === 1 ? { error: "The server did not answer.", outcome_unknown: true } : { ok: true }), "mutating"),
+      custom("look", () => ({ status: "nothing was submitted" }), "read-only"),
+    ] });
+  await agent.start();
+  await agent.submit("Submit the form once");
+  const results = toolResults(agent);
+  assert.equal(results[0].outcome_unknown, true);
+  assert.equal(results[1].blocked_by_unknown, true);
+  assert.match(results[1].error, /Inspect its target before retrying/);
+  assert.equal(results[3].ok, true, JSON.stringify(results));
+  assert.equal(executions, 2, "the blind retry never ran; the retry after the look did");
+  const evidence = agent.sessionSnapshot().taskEvidence;
+  assert.deepEqual(evidence.actions.map((action) => action.state), ["outcome_unknown", "submitted"]);
+  agent.quit();
+});
+
 // --- Tools a feature keeps out of the task record (#129) --------------------
 
 test("a feature keeps a tool out of the task record with evidence: false; tool-dispatch names no feature tool", () => {

@@ -126,7 +126,10 @@ test('verified archive retains concrete receipt references across recovery witho
   assert(saved.archived[0].artifact.observedAt <= saved.archived[0].verifiedAt);
   assert.deepEqual(ledger.unresolved().map(a => a.id), [unknown.id]);
   assert.equal(validTaskEvidence({ ...saved, archived: [...saved.archived, { ...saved.archived[0], id: unknown.id }] }), null);
-  assert.equal(ledger.unknownFor('custom', {}).id, unknown.id);
+  // The receipt is kept as unknown. Its retry gate was released by the reads
+  // that followed each restore (an inspection, test/task-engine.test.js).
+  assert.equal(ledger.actions.find(action => action.id === unknown.id).state, 'outcome_unknown');
+  assert.equal(ledger.unknownFor('custom', {}), null);
   assert.equal(Number(ledger.begin('custom', {}).id.split(':').at(-1)), 162);
 });
 
