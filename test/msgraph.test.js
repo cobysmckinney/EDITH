@@ -701,13 +701,14 @@ test("device code sign-in shows the code to the user and polls until they finish
 test("the browser opener passes the address as an argument and refuses anything but https", async () => {
   const runs = [];
   const run = (file, args, options, done) => { runs.push([file, args]); done(null); };
-  assert.equal(await openInBrowser("https://login.microsoftonline.com/x?a=1&b=2", { platform: "win32", run }), true);
+  assert.equal(await openInBrowser("https://login.microsoftonline.com/x?a=1&b=2", { platform: "win32", env: { SystemRoot: "D:\\Windows" }, run }), true);
   assert.equal(await openInBrowser("https://login.microsoftonline.com/x", { platform: "linux", run }), true);
   assert.equal(await openInBrowser("https://login.microsoftonline.com/x", { platform: "darwin", run: (file, args, options, done) => done(new Error("no")) }), false);
   assert.equal(await openInBrowser("file:///C:/Windows/System32/calc.exe", { platform: "win32", run }), false);
   assert.equal(await openInBrowser("not a url", { platform: "win32", run }), false);
   assert.equal(await openInBrowser("https://example.com", { platform: "aix", run }), false);
-  assert.deepEqual(runs, [["rundll32.exe", ["url.dll,FileProtocolHandler", "https://login.microsoftonline.com/x?a=1&b=2"]], ["xdg-open", ["https://login.microsoftonline.com/x"]]]);
+  // System32's rundll32.exe by its full path, never one found by name.
+  assert.deepEqual(runs, [["D:\\Windows\\System32\\rundll32.exe", ["url.dll,FileProtocolHandler","https://login.microsoftonline.com/x?a=1&b=2"]], ["xdg-open", ["https://login.microsoftonline.com/x"]]]);
 });
 
 // ---------------------------------------------------------------------------

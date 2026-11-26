@@ -10,6 +10,7 @@ import { closeSync, copyFileSync, createReadStream, existsSync, lstatSync, mkdir
   renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { CONFIG_DIR } from "../constants.js";
+import { windowsPowerShell } from "../windows-system.js";
 import { recordDiagnostic } from "../diagnostics.js";
 import { downloadBuffer, retrieve as transportRetrieve } from "./transport.js";
 import { verifyRelease, MAX_SIGNATURE_CHARS } from "./signing.js";
@@ -111,7 +112,7 @@ export function extractZip(archive, destination, { run = spawnSync, env = proces
     rmSync(destination, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     mkdirSync(destination, { recursive: true });
   }
-  const result = run("powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+  const result = run(windowsPowerShell(env), ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
     "$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath $env:EDITH_ZIP -DestinationPath $env:EDITH_DEST -Force"],
   { ...options, env: { ...env, EDITH_ZIP: archive, EDITH_DEST: destination } });
   if (result.error || result.status !== 0) throw new Error(`Could not unpack ${basename(archive)} (${tarFailure}; Expand-Archive: ${failure(result)}).`);
