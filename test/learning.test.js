@@ -24,7 +24,7 @@ const { checkSkillSafety } = await import("../src/learning/safety.js");
 const { readSkillFile, undoSkillChange, skillHistory, recordSkillUse, restoreSkillVersion, HISTORY_DIR, ARCHIVE_DIR } = await import("../src/learning/skill-store.js");
 const { listSuggestions, readLearningConfig } = await import("../src/learning/state.js");
 const { runCurator, parseCuratorReply } = await import("../src/learning/curator.js");
-const { searchSessions, refreshSessionIndex, tokenize, readSessionExcerpt } = await import("../src/learning/session-index.js");
+const { searchSessions, refreshSessionIndex, tokenize, readSessionExcerpt, messageTexts } = await import("../src/learning/session-index.js");
 const { learningIdle, createLearner } = await import("../src/learning/learner.js");
 const { lastCurated } = await import("../src/learning/state.js");
 const { recalledMemoriesNote, skillHintsNote } = await import("../src/features/learning.js");
@@ -107,6 +107,62 @@ test("the task digest removes passwords, tokens, connection strings and API keys
   assert.equal(containsSecret("Get-ADUser -Filter * -Properties PasswordLastSet"), false);
   assert.equal(containsSecret("Password=<password>"), false);
   assert.equal(containsSecret("-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----"), true);
+});
+
+test("passwords given as positional arguments and short options are removed", () => {
+  const secret = "Sup3rS3cret!";
+  for (const [command, cleaned] of [
+    [`curl -u admin:${secret} https://intranet.example/api`, "curl -u admin:<redacted> https://intranet.example/api"],
+    [`curl.exe -s --user admin:${secret} https://intranet.example/api`, "curl.exe -s --user admin:<redacted> https://intranet.example/api"],
+    [`net use \\\\fs01\\share ${secret} /user:CORP\\admin`, "net use \\\\fs01\\share <redacted> /user:CORP\\admin"],
+    [`net use Z: \\\\fs01\\share ${secret} /user:CORP\\admin`, "net use Z: \\\\fs01\\share <redacted> /user:CORP\\admin"],
+    [`net user bob ${secret} /add`, "net user bob <redacted> /add"],
+    [`cmdkey /add:fs01 /user:CORP\\admin /pass:${secret}`, "cmdkey /add:fs01 /user:CORP\\admin /pass:<redacted>"],
+    [`psexec \\\\host -u admin -p ${secret} cmd`, "psexec \\\\host -u admin -p <redacted> cmd"],
+    [`schtasks /create /tn x /ru CORP\\svc /rp ${secret} /tr y`, "schtasks /create /tn x /ru CORP\\svc /rp <redacted> /tr y"],
+    [`mysql -u root -p${secret} mydb`, "mysql -u root -p<redacted> mydb"],
+    [`sshpass -p ${secret} ssh user@host`, "sshpass -p <redacted> ssh user@host"],
+    [`docker login -u bob -p ${secret} registry.example`, "docker login -u bob -p <redacted> registry.example"],
+    [`plink -ssh host -l bob -pw ${secret}`, "plink -ssh host -l bob -pw <redacted>"],
+    [`passphrase: ${secret}`, "passphrase: <redacted>"],
+    ["https://acct.blob.core.windows.net/c/f?sv=2022&sig=AbCdEf0123456789AbCdEf0123456789%3D&se=2026", "https://acct.blob.core.windows.net/c/f?sv=2022&sig=<redacted>&se=2026"],
+    ["Cookie: session=abc123SessionValue; theme=dark", "Cookie: <redacted>"],
+    // A stand-in names the kind of secret; this one is a real password.
+    ["Password = yourMomsMaidenName1", "Password = <redacted>"],
+  ]) assert.equal(redactText(command), cleaned, command);
+  // The same letters mean something else to other programs, and options are not passwords.
+  for (const plain of ["ssh -p 22 host", "docker run -p 8080:80 nginx", "mkdir -p a/b/c", "cp -p a b", "git push -u origin main", "rsync -u src host:dir",
+    "docker run --user 1000:1000 img", "net use Z: \\\\fs01\\share /persistent:yes", "net use \\\\fs01\\share /delete", "net user bob /delete", "net user bob *",
+    "net user /domain", "net user bob", "mysql -u root -p", "mysql -p mydb", "schtasks /query /tn x", "curl -u admin: https://x.example",
+    "The site uses a cookie: it stores your theme.", "Password = your_password", "API_KEY=YOUR_API_KEY_HERE", "token: example-token"]) {
+    assert.equal(containsSecret(plain), false, plain);
+  }
+});
+
+test("redaction takes linear time on long unbroken strings", () => {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+  let blob = "";
+  for (let index = 0; index < 300_000; index++) blob += alphabet[(index * 7 + (index >> 3)) % 64];
+  // Each of these took between 1 and 60 seconds with the unbounded prefixes.
+  for (const text of [blob, "some-kebab-word-".repeat(3_300), "ab-".repeat(66_000), "a.b:".repeat(50_000), "://a:".repeat(40_000)]) {
+    const started = performance.now();
+    redactText(text);
+    assert.ok(performance.now() - started < 1_000, `${text.slice(0, 12)}… took ${Math.round(performance.now() - started)} ms`);
+  }
+  // A keyword glued to the end of a long word is still found.
+  assert.equal(redactText(`${"a".repeat(200)}password=hunter2`), `${"a".repeat(200)}password=<redacted>`);
+  assert.equal(redactText("$env:GITHUB_TOKEN = 'abc'; my.app:apiKey = \"k\""), "$env:GITHUB_TOKEN = <redacted>; my.app:apiKey = <redacted>");
+});
+
+test("tool output in the session index is redacted before it is cut", () => {
+  const key = "0123456789abcdef".repeat(4);
+  // The 64-character key starts 31 characters before the 1,500-character cut.
+  const text = `${"x ".repeat(734)}y${key} trailing`;
+  assert.equal(text.indexOf(key), 1_469);
+  const [indexed] = messageTexts([{ role: "tool", content: text }]);
+  assert.equal(indexed.text.length <= 1_500, true);
+  assert.equal(indexed.text.includes(key.slice(0, 16)), false, "no fragment of the key is kept");
+  assert.match(indexed.text, /x <redacted> trailing$/);
 });
 
 // --- Reflection JSON validation ---------------------------------------------------------
