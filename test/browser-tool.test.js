@@ -22,7 +22,7 @@ const { setBrowserHost, browserHost } = await import("../src/browser/host.js");
 const { default: browserFeature, browserTool, BROWSER_TOOL_NAME } = await import("../src/features/browser.js");
 const { availableFeatures, featureList } = await import("../src/features/index.js");
 const { pageDialogScript, parseDialogRequest, dialogResponse, DIALOG_PATH } = await import("../src/browser/page-dialogs.js");
-const { pageAgentCall } = await import("../src/browser/page-agent.js");
+const { pageAgentCall, pageAgent } = await import("../src/browser/page-agent.js");
 const { browserUserAgent, addressToUrl, safeFileName, uniquePath } = await import("../src/browser/addresses.js");
 const { keyEvents } = await import("../src/desktop/browser-driver.js");
 const { alwaysAllowRule, ruleMatches, parseRules, decideApproval } = await import("../src/approvals.js");
@@ -220,6 +220,72 @@ test("the page script is self-contained source", () => {
   const expression = pageAgentCall("snapshot", { query: 'a "quoted" word', maxItems: 5 });
   assert.doesNotThrow(() => new Function(`return ${expression}`));
   assert.ok(expression.endsWith('{"query":"a \\"quoted\\" word","maxItems":5,"method":"snapshot"})'));
+});
+
+// A stand-in DOM, just enough for the outline. checkVisibility follows the
+// CSSOM View rule: an element without a box (display: none on it or above
+// it, or display: contents on it) is "not visible".
+function standInPage(build) {
+  const text = (value) => ({ nodeType: 3, nodeValue: value, textContent: value });
+  const element = (tag, attributes = {}, ...children) => {
+    const { style = {}, assigned, shadow, ...rest } = attributes;
+    const node = {
+      nodeType: 1, tagName: tag.toUpperCase(), style: { display: "block", visibility: "visible", cursor: "auto", ...style }, parentElement: null, shadowRoot: null,
+      hidden: false, inert: false, isConnected: true, tabIndex: -1, type: rest.type ?? "",
+      childNodes: children.map((child) => (typeof child === "string" ? text(child) : child)),
+      getAttribute: (name) => (name in rest ? String(rest[name]) : null), hasAttribute: (name) => name in rest,
+      querySelector: () => null, querySelectorAll: () => [], getRootNode: () => ({ getElementById: () => null }),
+      get textContent() { return this.childNodes.map((child) => child.textContent).join(""); },
+      checkVisibility() {
+        if (this.style.display === "contents" || this.style.visibility === "hidden") return false;
+        for (let current = this; current; current = current.parentElement) if (current.style.display === "none") return false;
+        return true;
+      },
+      assignedNodes: () => assigned ?? [],
+    };
+    for (const child of node.childNodes) if (child.nodeType === 1) child.parentElement = node;
+    for (const child of assigned ?? []) child.parentElement = node;
+    if (shadow) { node.shadowRoot = { childNodes: shadow }; for (const child of shadow) child.parentElement = node; }
+    return node;
+  };
+  const body = build(element);
+  const document = { body, title: "Stand-in", activeElement: null, scrollingElement: { scrollTop: 0, scrollHeight: 600 }, documentElement: {} };
+  const each = (node) => { node.ownerDocument = document; for (const child of [...node.childNodes, ...node.assignedNodes(), ...(node.shadowRoot?.childNodes ?? [])]) if (child.nodeType === 1) each(child); };
+  each(body);
+  return { document, location: { href: "https://example.test/" }, innerWidth: 1000, innerHeight: 600, getComputedStyle: (node) => node.style };
+}
+
+function outlineOf(build) {
+  const page = standInPage(build);
+  const saved = Object.fromEntries(Object.keys(page).map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
+  for (const [name, value] of Object.entries(page)) Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+  delete globalThis.__edithPageAgent;
+  try { return pageAgent({ method: "snapshot" }); }
+  finally {
+    delete globalThis.__edithPageAgent;
+    for (const [name, descriptor] of Object.entries(saved)) { if (descriptor) Object.defineProperty(globalThis, name, descriptor); else delete globalThis[name]; }
+  }
+}
+
+test("the outline reads through elements that have no box of their own", () => {
+  // SvelteKit's default template: <body><div style="display: contents">…
+  const wrapped = outlineOf((el) => el("body", {},
+    el("div", { style: { display: "contents" } }, el("h1", {}, "Pricing"), el("a", { href: "/plans" }, "See plans"), el("button", {}, "Buy"))));
+  assert.equal(wrapped.content, 'heading "Pricing"\n[e1] link "See plans"\n[e2] button "Buy"');
+  // A shadow-DOM component: what a <slot> shows are the nodes assigned to it.
+  const slotted = outlineOf((el) => {
+    const card = el("my-card", { shadow: [] });
+    const title = el("h2", {}, "Order 42");
+    const open = el("a", { href: "/orders/42" }, "Open");
+    card.shadowRoot.childNodes.push(el("div", {}, el("slot", { style: { display: "contents" }, assigned: [title, open] }), el("button", {}, "Archive")));
+    return el("body", {}, card);
+  });
+  assert.equal(slotted.content, 'heading "Order 42"\n[e1] link "Open"\n[e2] button "Archive"');
+  // What is really hidden stays out, also below a boxless wrapper.
+  const hidden = outlineOf((el) => el("body", {},
+    el("div", { style: { display: "contents" } }, el("p", { style: { display: "none" } }, "Secret"), el("p", { style: { visibility: "hidden" } }, "Ghost"), el("p", {}, "Shown")),
+    el("div", { style: { display: "none" } }, el("div", { style: { display: "contents" } }, el("button", {}, "Never")))));
+  assert.equal(hidden.content, 'text "Shown"');
 });
 
 test("the browser identifies as a plain browser and saves downloads under free names", () => {
