@@ -187,6 +187,29 @@ test("inspect, then retry: the refused call is dispatched once the model has loo
   agent.quit();
 });
 
+// --- Compaction of the task record (#123) ----------------------------------
+
+test("compaction leaves no screen observation pointing at an archived action", () => {
+  const ledger = createTaskEvidence("task-archive");
+  const expect = [{ window: { exists: true } }];
+  const click = { ...windowCall("click", "w_abcdefgh", { x: 1, y: 1 }), expect };
+  const action = ledger.begin("computer", click);
+  ledger.record("computer", click, { ok: true }, "mutating", action.id);
+  ledger.record("computer", windowCall("verify_state", "w_abcdefgh", { expect }), { ok: true, verified: true }, "read-only");
+  assert.equal(action.state, "verified");
+  // The same window is looked at again: a plain screen state naming the action.
+  ledger.record("computer", windowCall("get_window_state", "w_abcdefgh"), { ok: true }, "read-only");
+  assert.equal(ledger.observations.at(-1).actionId, action.id);
+  assert.notEqual(validTaskEvidence(structuredClone(ledger.snapshot())), null);
+  for (let index = 0; index < 91; index++) ledger.record("fixture_step", { index }, { ok: true }, "mutating");
+  const saved = structuredClone(ledger.snapshot());
+  assert.deepEqual(saved.archived.map((item) => item.id), [action.id], "the verified action was archived");
+  assert.deepEqual(saved.observations.filter((item) => item.kind === "computer_state").map((item) => item.actionId), [null]);
+  assert.notEqual(validTaskEvidence(saved), null, "the saved record still validates");
+  assert.doesNotThrow(() => sessions.serializeSession({ messages: [{ role: "user", content: "go" }], toolMode: "native",
+    taskEvidence: saved, taskWorkspace: { taskId: saved.taskId, plan: [], methods: [] } }));
+});
+
 // --- Tools a feature keeps out of the task record (#129) --------------------
 
 test("a feature keeps a tool out of the task record with evidence: false; tool-dispatch names no feature tool", () => {

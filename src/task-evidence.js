@@ -204,6 +204,13 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined) 
     archived.sort((a, b) => Number(a.id.slice(taskId.length + 1)) - Number(b.id.slice(taskId.length + 1)));
     const referenced = new Set(actions.filter(action => action.state === 'verified').map(action => action.verification?.observation?.observedAt));
     for (let i = observations.length - 1; i >= 0; i--) if (observations[i].kind !== 'computer_state' && !referenced.has(observations[i].observedAt)) observations.splice(i, 1);
+    // A plain screen state outlives the action it followed: once that action
+    // is archived the reference names nothing in `actions`, and a saved record
+    // with a dangling reference is refused whole (validTaskEvidence).
+    const retained = new Set(actions.map(action => action.id));
+    for (const observation of observations) {
+      if (observation.kind === 'computer_state' && observation.actionId !== null && !retained.has(observation.actionId)) observation.actionId = null;
+    }
   }
   function reserve() {
     if (actions.length >= 100) compact();
