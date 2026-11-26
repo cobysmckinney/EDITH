@@ -1,6 +1,6 @@
 // The longer slash-command handlers: sessions, schedule, usage, debug packs,
-// AGENTS.md, Settings, /tools status and test, /models, /author-skill and
-// /attach. The command table in commands.js routes to them.
+// AGENTS.md, Settings, /tools status and test, /models, /author-skill, /learn
+// and /attach. The command table in commands.js routes to them.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { sameFile, workspaceAgentsPath } from "../paths.js";
@@ -84,6 +84,7 @@ export function installCommandHandlers(ctx) {
       // workspace when it had none).
       const directoryWarning = ctx.restoreDirectory(saved.directory);
       ctx.skillAuthoringName = "";
+      ctx.skillLearning = null;
       ctx.conversationId = saved.conversationId;
       ctx.recoveryId = nextRecoveryId;
       // The conversation is, so far, what that session holds. A scheduled
@@ -436,6 +437,29 @@ export function installCommandHandlers(ctx) {
     await ctx.runTurn(seedMessage, current);
   }
 
+  // What the running /learn task learns from, or "". The authority to save
+  // skills belongs to that task: /continue (and an automatic continuation)
+  // keeps it, any other message starts a new task and ends it.
+  function learningSource() {
+    const learning = ctx.skillLearning;
+    return learning && learning.taskId === ctx.activeTaskEvidence?.taskId ? learning.source : "";
+  }
+
+  // /learn <source>: an ordinary turn whose message is what the user typed.
+  // The standards for reading the source and writing its skills travel in
+  // EDITH TURN CONTEXT while the task runs (src/learning/from-source.js).
+  async function learnCommand(source, current, attachments = []) {
+    ctx.skillAuthoringName = "";
+    ctx.skillLearning = null;
+    const previousTaskId = ctx.activeTaskEvidence?.taskId;
+    const turn = ctx.runTurn(`/learn ${source}`, current, attachments);
+    // runTurn starts the new task before its first await. Only that task
+    // learns: if none started, nothing is authorized.
+    const taskId = ctx.activeTaskEvidence?.taskId;
+    if (taskId && taskId !== previousTaskId) ctx.skillLearning = { source, taskId };
+    await turn;
+  }
+
   function attachCommand(argument) {
     if (!argument) {
       return display("Attach", ctx.stagedAttachments.length
@@ -454,5 +478,5 @@ export function installCommandHandlers(ctx) {
     } catch (err) { return display("Attach", err.message); }
   }
 
-  Object.assign(ctx, { sessionCommand, schedulerRunnerText, scheduleListText, scheduleCommand, usageCommand, debugCommand, agentsCommand, settingsCommand, toolsStatusText, listModels, testTools, authorSkillCommand, attachCommand });
+  Object.assign(ctx, { sessionCommand, schedulerRunnerText, scheduleListText, scheduleCommand, usageCommand, debugCommand, agentsCommand, settingsCommand, toolsStatusText, listModels, testTools, authorSkillCommand, learningSource, learnCommand, attachCommand });
 }

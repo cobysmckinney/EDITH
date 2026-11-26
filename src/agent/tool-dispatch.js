@@ -106,13 +106,17 @@ function headlessRiskDenial(risk) {
   };
 }
 
-// A definition may describe its own approval: approvalDetail(args) returns
-// { approval_text, risk? } (for example the change record behind an id).
-async function approvalRequest(tool, definition, risk) {
+// A definition may describe its own approval: approvalDetail(args, context)
+// returns { approval_text, risk? } (for example the change record behind an
+// id), or nothing to keep the tool's usual approval text. context is the
+// call's dispatch context.
+async function approvalRequest(tool, definition, risk, context) {
   const request = risk ? { ...tool, risk } : tool;
   if (typeof definition?.approvalDetail !== "function") return request;
   try {
-    const detail = await definition.approvalDetail(tool.args ?? {});
+    const detail = await definition.approvalDetail(tool.args ?? {}, context);
+    // No detail for this call: the tool's usual approval text.
+    if (!detail) return request;
     const findings = [...(risk?.findings ?? []), ...(detail?.risk?.findings ?? [])];
     return { ...request, approval_text: String(detail?.approval_text ?? ""), ...(findings.length ? { risk: { findings } } : {}) };
   } catch (error) {
@@ -196,6 +200,9 @@ export function installToolDispatch(ctx) {
     const proposalRevision = current.steeringRevision;
     const context = { signal: turn.signal, requestId: current.id, generation: current.generation,
       authorizedSkillName: ctx.skillAuthoringName, conversationId: ctx.conversationId,
+      // What a running /learn task learns from ("" otherwise): save_skill
+      // then takes the skills the model names.
+      learningSource: ctx.learningSource?.() ?? "",
       // Where relative paths start: the chat's folder, else the directory
       // EDITH was started from. Custom tools read it instead of process.cwd().
       workspace: workspaceDirectory(),
@@ -238,7 +245,7 @@ export function installToolDispatch(ctx) {
       readOnly: readOnly(turn, tool), confirmTools: ctx.confirmTools?.(tunables) ?? tunables.confirmTools,
       confirmToolsSkip: tunables.confirmToolsSkip, approval: definition?.approval, rules: approvalRules.rules,
       parsedFindings: preflight?.findings, toolFindings: assessment?.findings, policy: assessment?.policy,
-      alwaysConfirm: definition?.alwaysConfirm === true, location,
+      alwaysConfirm: definition?.alwaysConfirm === true, location, learning: Boolean(context.learningSource),
     });
     // A feature assessment may mark one call as running elevated (change_*
     // through the chat's elevated session): same badge and no Always allow.
@@ -264,7 +271,7 @@ export function installToolDispatch(ctx) {
       // agent names the subagent asking, so the user knows who wants it.
       // A forced, always-ask or risky remote prompt cannot become an "always allow" rule.
       const targets = assessment?.targets;
-      const base = await approvalRequest(tool, definition, risk);
+      const base = await approvalRequest(tool, definition, risk, context);
       const request = { ...base, ...(preflight?.details ? { details: preflight.details } : {}),
         ...(elevated ? { elevated: true } : {}), ...(targets ? { targets } : {}), ...(turn.agent ? { agent: turn.agent.label } : {}) };
       const allowAlways = tool.name !== "save_skill" && definition?.approval !== "always" && source !== "always"

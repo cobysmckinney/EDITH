@@ -59,18 +59,23 @@ const now = () => new Date().toISOString();
 // needs name and description.
 // Returns { action: "created"|"updated", name, version, previousVersion }.
 export function saveLearnedSkill({ skill, sessionId = "", mode = "create", text = null }) {
-  const name = checkName(skill.name);
+  return saveSkillText({ name: skill.name, description: skill.description, body: text ?? renderSkillBody(skill), sessionId, mode });
+}
+
+// The same, for a skill whose Markdown is already written (/learn). source:
+// what it was learned from; an update without one keeps the skill's source.
+export function saveSkillText({ name: requested, description, body, source = "", sessionId = "", mode = "create" }) {
+  const name = checkName(requested);
   const existing = readSkillFile(name);
   if (mode === "create" && existing) throw new Error(`A skill named ${name} already exists.`);
   if (mode === "update" && !existing) throw new Error(`No skill named ${name} to update.`);
-  const body = text ?? renderSkillBody(skill);
   const timestamp = now();
   let meta;
   if (existing) {
     const previousVersion = keepInHistory(name, existing.meta?.version ?? 1, existing.raw);
     meta = { ...(existing.meta ?? { origin: "personal", created: timestamp, uses: 0, successes: 0, failures: 0, last_used: "" }),
-      description: skill.description, updated: timestamp, version: nextVersion(name), previous: previousVersion,
-      learned_from: sessionId || existing.meta?.learned_from || "" };
+      description, updated: timestamp, version: nextVersion(name), previous: previousVersion,
+      learned_from: sessionId || existing.meta?.learned_from || "", ...(source ? { source } : {}) };
     // A hand-written .txt skill becomes Markdown; its original stays in history.
     if (!existing.path.endsWith(".md")) rmSync(existing.path, { force: true });
     atomicWrite(skillPath(name), formatLearnedSkill(meta, body));
@@ -78,8 +83,8 @@ export function saveLearnedSkill({ skill, sessionId = "", mode = "create", text 
   }
   // A name that was used before (a skill undone back to nothing) continues its
   // numbering, so the earlier skill's history is not taken over.
-  meta = { origin: "learned", description: skill.description, learned_from: sessionId, created: timestamp, updated: timestamp,
-    version: nextVersion(name), previous: 0, uses: 0, successes: 0, failures: 0, last_used: "" };
+  meta = { origin: "learned", description, learned_from: sessionId, created: timestamp, updated: timestamp,
+    version: nextVersion(name), previous: 0, uses: 0, successes: 0, failures: 0, last_used: "", ...(source ? { source } : {}) };
   atomicWrite(skillPath(name), formatLearnedSkill(meta, body));
   return { action: "created", name, version: meta.version, previousVersion: null };
 }

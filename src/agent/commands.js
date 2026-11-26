@@ -263,6 +263,29 @@ export function installCommands(ctx) {
       run: (current) => ctx.authorSkillCommand(argument, current) });
   }
 
+  // /learn <source>: read a folder, document, page or described workflow and
+  // save what it says as skills. Attached files count as the source too.
+  function startLearn(argument, { raw, offered }) {
+    const attached = ctx.stagedAttachments.length + offered.length > 0;
+    const source = argument.trim() || (attached ? "the attached files" : "");
+    if (!source) {
+      return display("Learn", "Usage: /learn <what to learn from>\n" +
+        "A folder of documents, a file, a web page, or a workflow you describe. For example:\n" +
+        "  /learn the SOPs in C:\\Company\\SOPs\n" +
+        "  /learn https://docs.example.com/returns-policy\n" +
+        "  /learn how I just filed that expense report\n" +
+        "EDITH reads the source and saves one skill per procedure in ~/.edith/skills.");
+    }
+    if (source.length > MAX_TASK_TEXT_CHARS) return display("Learn", "The /learn request exceeds the 50000-character limit; nothing was sent.");
+    if (ctx.refuseWhenBusy(raw, true)) return;
+    return ctx.startRequest({ kind: "learn", state: "Learning", taskTurn: true, checkpointAfter: true, userMessage: true,
+      run: (current) => {
+        const attachments = [...ctx.stagedAttachments, ...offered].slice(0, MAX_ATTACHMENTS);
+        ctx.stagedAttachments = [];
+        return ctx.learnCommand(source, current, attachments);
+      } });
+  }
+
   // name -> handler(argument, { raw, offered, command, quiet }). beforeReady
   // handlers also run while EDITH is still starting.
   const HANDLERS = {
@@ -281,6 +304,7 @@ export function installCommands(ctx) {
     "/models": modelsCommand,
     "/skills": skillsCommand,
     "/author-skill": startAuthorSkill,
+    "/learn": startLearn,
     "/mode": modeCommand,
     "/foreground": foregroundCommand,
     "/subagents": subagentsCommand,

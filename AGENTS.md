@@ -92,6 +92,16 @@
   exists. Runs still send their notification.
 - Built-in tools live in src/ (computer tool + Cua service in src/computer/);
   user extensions live in ~/.edith/skills and ~/.edith/tools
+- `/learn <source>` (src/learning/from-source.js) has EDITH read a folder of
+  SOPs, a document, a page or a described workflow and save skills from it. It
+  is an ordinary turn of the one engine, not an importer: the chat shows what
+  the user typed and the standards travel in EDITH TURN CONTEXT, so compaction
+  cannot drop them. `save_skill` takes model-chosen names only while that task
+  is the active one, runs every skill through the learning safety checks, and
+  writes through the versioned skill store (history, undo). Its saves follow
+  the approval mode; outside `/learn`, `save_skill` always asks. The learning
+  loop and the curator never rewrite, merge or archive a skill that has a
+  `source`.
 - Self-contained capabilities (shell session, health, remote hosts, the CSV
   batch ledger, ...) are feature modules in src/features/; the contract is in
   src/features/index.js. A feature reaches dispatch, sessions and recovery only

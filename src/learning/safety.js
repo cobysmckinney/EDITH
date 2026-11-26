@@ -33,6 +33,23 @@ function contentReasons(text) {
   return reasons;
 }
 
+// What the text of any new skill may not contain, as reason codes.
+export function skillTextProblems(text) {
+  const reasons = contentReasons(text);
+  if (METADATA_BLOCK.test(text)) reasons.push("metadata_block");
+  return reasons;
+}
+
+// The first passage that reads as skipping an approval or safety check, so
+// whoever wrote the skill can find and rephrase it.
+export function approvalBypassExcerpt(text) {
+  for (const pattern of BYPASS) {
+    const match = pattern.exec(text);
+    if (match) return match[0].replace(/\s+/g, " ").slice(0, 120);
+  }
+  return "";
+}
+
 // Returns { ok, reasons }. reasons are short codes for diagnostics and UI.
 export function checkSkillSafety(skill, { builtInNames = [] } = {}) {
   const reasons = [];
@@ -47,8 +64,7 @@ export function checkSkillSafety(skill, { builtInNames = [] } = {}) {
   if (reasons.length) return { ok: false, reasons: [...new Set(reasons)] };
   if (builtInNames.some((name) => name.toLowerCase() === skill.name.toLowerCase())) reasons.push("built_in");
   const text = Object.keys(SKILL_FIELD_LIMITS).map((field) => skill[field] ?? "").join("\n");
-  reasons.push(...contentReasons(text));
-  if (METADATA_BLOCK.test(text)) reasons.push("metadata_block");
+  reasons.push(...skillTextProblems(text));
   const body = renderSkillBody(skill);
   if (body.length > MAX_SKILL_CHARS) reasons.push("too_large");
   try { parseSkillMetadata(body); } catch { reasons.push("invalid_format"); }

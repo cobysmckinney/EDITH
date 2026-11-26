@@ -312,14 +312,17 @@ function exactAllowRule(rules, tool, scope) {
 // feature assessment (run_remote); both ask like a risky run_shell command.
 // policy ({ reasons }) always asks, whatever the rules or CONFIRM_TOOLS say;
 // only a deny rule still wins.
-export function decideApproval(tool, { readOnly, confirmTools, confirmToolsSkip = new Set(), approval, rules = [], shell, workspace, location, parsedFindings, toolFindings, policy, alwaysConfirm = false }) {
+export function decideApproval(tool, { readOnly, confirmTools, confirmToolsSkip = new Set(), approval, rules = [], shell, workspace, location, parsedFindings, toolFindings, policy, alwaysConfirm = false, learning = false }) {
   const scope = callScope(tool, { workspace, location });
   const rule = rules.find((candidate) => ruleMatches(candidate, tool, scope));
   const deny = rule?.decision === "deny" ? rule : rules.find((candidate) => candidate.decision === "deny" && ruleMatches(candidate, tool, scope));
   if (deny) return { decision: "deny", source: "rule", ...(deny === rule ? {} : { overrides: true }) };
   const asks = (source, details = {}) => ({ decision: "ask", source, ...details, ...(SHELL_COMMAND_TOOLS.has(tool.name) ? { folder: scope.folder() } : {}) });
   // save_skill always shows the workflow for confirmation before saving.
-  if (tool.name === "save_skill") return { decision: "ask", source: "builtin" };
+  // learning: a /learn task is running. The user asked for skills to be
+  // saved, so its saves follow the chat's approval mode like any other
+  // change (every earlier version of a skill stays in its history).
+  if (tool.name === "save_skill" && !learning) return { decision: "ask", source: "builtin" };
   // A definition with approval: "always" (change_apply, change_rollback) asks
   // every time, even with CONFIRM_TOOLS=0 or an allow rule; only deny wins.
   if (approval === "always") return { decision: "ask", source: "builtin" };

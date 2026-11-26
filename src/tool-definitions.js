@@ -11,6 +11,7 @@ import { MEMORY_TOOL_DEFINITIONS } from "./memory.js";
 import { AGENT_TOOL_DEFINITIONS } from "./agent-tools.js";
 import { FEATURE_TOOL_DEFINITIONS, FEATURE_READ_ONLY_TOOLS, withFeatureParameters } from "./features/index.js";
 import { LOAD_TOOLS_DEFINITION, LOAD_TOOLS_NAME } from "./toolsets.js";
+import { sourceSkillApprovalText } from "./learning/from-source.js";
 
 // A tool batch only runs concurrently when every call is read-only. Anything
 // that can change the filesystem or the machine stays serial and ordered.
@@ -149,14 +150,18 @@ export const TOOL_DEFINITIONS = withFeatureParameters([
   },
   {
     type: "function",
+    // A /learn save says whether it adds a skill or replaces one.
+    approvalDetail: (args, context) => (context?.learningSource
+      ? { approval_text: sourceSkillApprovalText(args, { source: context.learningSource }) } : null),
     function: {
       name: "save_skill",
-      description: "Save the workflow being authored with /author-skill once the user has confirmed its steps. Only that name is accepted; existing skills are never overwritten.",
+      // Sent with every request: keep it no longer than it is.
+      description: "Save a personal workflow. /author-skill: the active name only, once the user confirmed the steps; never overwrites. /learn (run by the user): each learned skill; an existing name updates it.",
       parameters: {
         type: "object",
         properties: {
-          name: { type: "string", description: "The /author-skill name." },
-          content: { type: "string", description: "The complete Markdown workflow." },
+          name: { type: "string", description: "Skill name (lowercase-dashed for /learn)." },
+          content: { type: "string", description: "The complete reusable Markdown workflow." },
         },
         required: ["name", "content"],
         additionalProperties: false,

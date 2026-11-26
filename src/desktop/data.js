@@ -137,9 +137,11 @@ export function jobActionFromDesktop(id, action) {
 export function skillsView() {
   return [...readBuiltInSkills(), ...readUserSkills()].map(skill => ({
     name: skill.name, description: skill.description || '', builtIn: Boolean(skill.builtIn), example: skill.example || '', content: skill.content,
-    // Learned (or learning-updated) skills: origin, version and usage counts.
+    // Learned (or learning-updated) skills: origin, version and usage counts,
+    // and for a /learn skill the document or page it was learned from.
     learned: skill.learned ? { origin: skill.learned.origin, version: skill.learned.version, uses: skill.learned.uses,
-      successes: skill.learned.successes, failures: skill.learned.failures, lastUsed: skill.learned.last_used, updated: skill.learned.updated } : null,
+      successes: skill.learned.successes, failures: skill.learned.failures, lastUsed: skill.learned.last_used, updated: skill.learned.updated,
+      source: skill.learned.source ?? '' } : null,
     stats: skill.learned ? null : statsFor(skill.name),
   }));
 }

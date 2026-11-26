@@ -18,6 +18,7 @@ import {
 import { NOTIFY_TOOL_NAME, notifyExecute } from "./notify.js";
 import { readBuiltInSkills } from "./built-in-skills.js";
 import { parseSkillMetadata } from "./skill-metadata.js";
+import { saveSourceSkill } from "./learning/from-source.js";
 import { webFetchTool, webSearchTool } from "./web.js";
 import { memorySaveTool, memorySearchTool, memoryDeleteTool } from "./memory.js";
 import { extractDocument, readDocumentExcerpt, isBinaryDocument } from "./document-extraction.js";
@@ -373,9 +374,12 @@ export const TOOL_REGISTRY = {
 };
 
 export function saveSkillTool(args = {}, context = {}) {
+  // During a /learn task the model names the skills and may update them.
+  if (context.learningSource) return saveSourceSkill(args, { source: context.learningSource, conversationId: context.conversationId });
   if (typeof args.name !== "string" || !SKILL_NAME_PATTERN.test(args.name) ||
       !context.authorizedSkillName || args.name !== context.authorizedSkillName) {
-    return { error: "Start /author-skill for this name before saving a workflow." };
+    return { error: "Start /author-skill for this name before saving a workflow. To learn skills from documents, a folder, " +
+      "a web page or a described workflow, the user runs /learn <source>; skills are saved only while that task runs." };
   }
   if (readBuiltInSkills().some((skill) => skill.name.toLowerCase() === args.name.toLowerCase())) {
     return { error: "This name belongs to a built-in skill. Choose a different name." };

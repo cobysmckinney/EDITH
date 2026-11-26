@@ -42,6 +42,7 @@ export function installLifecycle(ctx) {
     ctx.cancelPendingResume?.();
     ctx.cancelSideQuestion?.();
     ctx.skillAuthoringName = "";
+    ctx.skillLearning = null;
     ctx.releaseCheckpoint();
     ctx.recoveryId = `recovery-${makeSessionId()}`;
     ctx.conversationId = makeSessionId();

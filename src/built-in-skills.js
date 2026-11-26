@@ -53,11 +53,15 @@ function mentionsSkill(request, name) {
     new RegExp(`(^|[^a-z0-9])${escapeRegExp(word)}([^a-z0-9]|$)`, "i").test(request));
 }
 
-export function skillSummary(skill) {
-  const firstParagraph = skill.content.split(/\n\s*\n/).map((part) =>
+// The first paragraph of a skill's Markdown that is not a heading.
+export function firstParagraph(content) {
+  return String(content ?? "").split(/\n\s*\n/).map((part) =>
     part.replace(/^\s*#{1,6}\s+[^\n]*\n?/, "").replace(/\s+/g, " ").trim()
-  ).find((part) => part && !part.startsWith("#"));
-  return (skill.description || firstParagraph || "Personal workflow.").slice(0, 180);
+  ).find((part) => part && !part.startsWith("#")) ?? "";
+}
+
+export function skillSummary(skill) {
+  return (skill.description || firstParagraph(skill.content) || "Personal workflow.").slice(0, 180);
 }
 
 // Keep every workflow discoverable, but include full instructions only when

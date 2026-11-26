@@ -45,6 +45,12 @@ export function editErrorText(error) {
   return text.replace(/^Error invoking remote method '[^']*': (?:[A-Za-z]*Error: )?/, '');
 }
 
+// "Learned from C:\SOPs\refunds.docx" for a skill written by /learn, else ''.
+export function skillSourceText(skill) {
+  const source = typeof skill?.learned?.source === 'string' ? skill.learned.source.trim() : '';
+  return source ? `Learned from ${source}` : '';
+}
+
 const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`;
 
 // "Used 4 times · 3 worked · 1 failed · last used May 2".
