@@ -114,6 +114,10 @@ main() {
   # 3: there was nothing to do (the installed copy is up to date).
   if [[ $code != 0 && $code != 3 ]]; then closing "$red" "$nothing" >&2; exit 1; fi
 
+  # The command names the folder by its real path: the launcher of a copy
+  # installed earlier does nothing when it is reached through a symbolic link.
+  if [[ -d $directory ]]; then directory=$(cd "$directory" && pwd -P); fi
+
   mkdir -p "$bin_dir"
   local launcher="$bin_dir/edith"
   {

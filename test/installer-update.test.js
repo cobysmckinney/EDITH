@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { generateReleaseKeyPair, signRelease } from "../src/update/signing.js";
@@ -244,7 +244,7 @@ test("the installer says what it did: installed, updated, or nothing to do", () 
 // records its arguments and exits with STUB_EXIT, as install.mjs would.
 const unixOnly = { skip: !["linux", "darwin"].includes(process.platform) && "install.sh runs on macOS and Linux" };
 
-function runInstallSh(t, env = {}) {
+function runInstallSh(t, env = {}, installDirectory = (directory) => join(directory, "edith")) {
   const directory = folder(t);
   const stubs = join(directory, "stubs");
   mkdirSync(stubs);
@@ -253,7 +253,7 @@ function runInstallSh(t, env = {}) {
   mkdirSync(join(directory, "edith", "src"), { recursive: true });
   writeFileSync(join(directory, "edith", "src", "main.js"), "// installed");
   const result = spawnSync("bash", [new URL("../site/public/install.sh", import.meta.url).pathname], { cwd: directory, encoding: "utf8",
-    env: { PATH: `${stubs}:${process.env.PATH}`, HOME: directory, EDITH_INSTALL_DIR: join(directory, "edith"), EDITH_BIN_DIR: join(directory, "bin"), ...env } });
+    env: { PATH: `${stubs}:${process.env.PATH}`, HOME: directory, EDITH_INSTALL_DIR: installDirectory(directory), EDITH_BIN_DIR: join(directory, "bin"), ...env } });
   return { ...result, directory, passed: existsSync(join(directory, "arguments")) ? readFileSync(join(directory, "arguments"), "utf8").trim() : "" };
 }
 
@@ -274,6 +274,17 @@ test("install.sh run again updates: it asks for a channel only when one was give
   assert.equal(failed.status, 1);
   assert.match(failed.stderr, /Nothing was changed\./);
   assert.doesNotMatch(failed.stdout + failed.stderr, /Nothing was installed|EDITH is installed/);
+});
+
+test("install.sh writes the edith command with the install folder's real path", unixOnly, (t) => {
+  // The launcher of a copy installed earlier does nothing when it is reached through a link.
+  const result = runInstallSh(t, {}, (directory) => {
+    symlinkSync(join(directory, "edith"), join(directory, "linked"));
+    return join(directory, "linked");
+  });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const command = readFileSync(join(result.directory, "bin", "edith"), "utf8");
+  assert.ok(command.includes(` ${realpathSync(join(result.directory, "edith"))}/src/main.js "$@"`), command);
 });
 
 // install.ps1 in Windows PowerShell against a local stand-in for the site,
