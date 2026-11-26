@@ -20,7 +20,7 @@ const TARGET = {
   type: "object",
   properties: {
     type: { type: "string", enum: TARGET_TYPES },
-    path: { type: "string", description: "registry: key such as HKLM:\\SOFTWARE\\Policies\\X (whole key tree is captured); file: absolute file path; scheduled_task: full task path such as \\Folder\\TaskName." },
+    path: { type: "string", description: "registry: key such as HKLM:\\SOFTWARE\\Policies\\X (whole key tree is captured; separate keys with \\, a / is then part of the key name); file: absolute file path; scheduled_task: full task path such as \\Folder\\TaskName." },
     name: { type: "string", description: "service: service name (not display name); firewall_rule: rule Name (or a unique DisplayName); windows_feature: feature name." },
     read_command: { type: "string", description: "custom only: read-only PowerShell that prints the current state (no exit statements)." },
     requires_admin: { type: "boolean", description: "custom only: true when reading or changing it needs admin." },

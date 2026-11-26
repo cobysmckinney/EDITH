@@ -341,8 +341,11 @@ const HIVES = {
   HKCR: "HKCR", HKEY_CLASSES_ROOT: "HKCR", HKU: "HKU", HKEY_USERS: "HKU", HKCC: "HKCC", HKEY_CURRENT_CONFIG: "HKCC",
 };
 
+// "/" is legal inside a key name (...\Ciphers\RC4 128/128), so it separates
+// keys only in a path written without any backslash (HKLM:/SOFTWARE/X).
 export function normalizeRegistryPath(input) {
-  const text = String(input ?? "").trim().replace(/\//g, "\\").replace(/^Registry::/i, "").replace(/\\+$/, "");
+  const trimmed = String(input ?? "").trim();
+  const text = (trimmed.includes("\\") ? trimmed : trimmed.replace(/\//g, "\\")).replace(/^Registry::/i, "").replace(/\\+$/, "");
   const match = text.match(/^([A-Za-z_]+):?\\+(.+)$/);
   const hive = match && HIVES[match[1].toUpperCase()];
   if (!hive) throw new Error(`Registry path "${input}" must start with a hive such as HKLM:\\ or HKCU:\\ and name a key below it.`);
