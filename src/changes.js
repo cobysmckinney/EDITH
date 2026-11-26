@@ -369,8 +369,11 @@ const HIVES = {
   HKCR: "HKCR", HKEY_CLASSES_ROOT: "HKCR", HKU: "HKU", HKEY_USERS: "HKU", HKCC: "HKCC", HKEY_CURRENT_CONFIG: "HKCC",
 };
 
+// "/" is legal inside a key name (...\Ciphers\RC4 128/128), so it separates
+// keys only in a path written without any backslash (HKLM:/SOFTWARE/X).
 export function normalizeRegistryPath(input) {
-  const text = String(input ?? "").trim().replace(/\//g, "\\").replace(/^Registry::/i, "").replace(/\\+$/, "");
+  const trimmed = String(input ?? "").trim();
+  const text = (trimmed.includes("\\") ? trimmed : trimmed.replace(/\//g, "\\")).replace(/^Registry::/i, "").replace(/\\+$/, "");
   const match = text.match(/^([A-Za-z_]+):?\\+(.+)$/);
   const hive = match && HIVES[match[1].toUpperCase()];
   if (!hive) throw new Error(`Registry path "${input}" must start with a hive such as HKLM:\\ or HKCU:\\ and name a key below it.`);
@@ -712,7 +715,26 @@ function snapshotTarget(record, phase, target, { signal, runner }) {
   return runProgram(runner, snapshotProgram(target.type, args), { signal });
 }
 
-async function takeSnapshot(record, phase, { signal, runner }) {
+// A target that turned out to need administrator rights to read (a scheduled
+// task hidden from this user) makes the change one that needs them, so the
+// next change_* call offers to run as Administrator.
+function markNeedsAdmin(record, target) {
+  target.needs_admin = true;
+  record.requires_admin = true;
+}
+
+// A before snapshot taken without administrator rights may have missed what
+// only an administrator can read. While nothing has been applied, a run that
+// has those rights takes it again instead of trusting it.
+async function beforeSnapshotIsDue(record, runner, signal) {
+  const before = record.snapshots.before;
+  if (!before) return true;
+  if (record.status !== "planned" || before.elevated !== false) return false;
+  return runner.kind === "elevated" || (runner.kind === "local" && await isElevated(signal));
+}
+
+// Exported for tests, which pass their own runner.
+export async function takeSnapshot(record, phase, { signal, runner }) {
   const dir = join(recordDir(record.id), phase);
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -724,6 +746,7 @@ async function takeSnapshot(record, phase, { signal, runner }) {
     try { reply = await snapshotTarget(record, phase, target, { signal, runner }); }
     catch (error) { reply = { ok: false, error: error.message }; }
     const needsAdmin = reply.ok && reply.result?.needs_admin === true;
+    if (needsAdmin) markNeedsAdmin(record, target);
     results.push({
       index: target.index, label: target.label, ok: reply.ok === true && !needsAdmin,
       ...(reply.ok ? { summary: reply.result } : { error: reply.error }),
@@ -817,6 +840,12 @@ function textChange(field, before, after) {
   };
 }
 
+// Service and firewall snapshots record more settings than they used to. A
+// setting only one of two existing states has was not recorded in the other
+// (an older snapshot), which is not a difference.
+const notRecorded = (type, field, before, after) => (type === "service" || type === "firewall_rule")
+  && before.exists === true && after.exists === true && !(field in before && field in after);
+
 export function diffStates(type, before, after) {
   if (!before || !after) return { comparable: false, changes: [] };
   const a = flattenState(type, before), b = flattenState(type, after);
@@ -824,7 +853,7 @@ export function diffStates(type, before, after) {
   const changes = [];
   for (const field of new Set([...a.keys(), ...b.keys()])) {
     const from = a.get(field), to = b.get(field);
-    if (from === to) continue;
+    if (from === to || notRecorded(type, field, before, after)) continue;
     if (field === textField) changes.push(textChange(field, from, to));
     else changes.push({ field, before: from === undefined ? null : from, after: to === undefined ? null : to });
   }
@@ -1098,7 +1127,7 @@ export async function applyChange(args = {}, context = {}) {
     }
     const { runner, refusal } = await changingRunner(record, "change_apply", { signal, args, context });
     if (refusal) return refusal;
-    if (!record.snapshots.before) await takeSnapshot(record, "before", { signal, runner });
+    if (await beforeSnapshotIsDue(record, runner, signal)) await takeSnapshot(record, "before", { signal, runner });
     if (signal?.aborted) return { error: "Cancelled before the change was applied; nothing executed.", not_executed: true };
     const missing = beforeSnapshotGaps(record);
     if (missing.length && !record.scripts.rollback) {
@@ -1216,6 +1245,7 @@ function restoreTarget(record, target, { signal, runner }) {
     ...targetArgs(target),
     before_path: remote ? `${REMOTE_ROOT}in-before.json` : statePath(record.id, "before", target),
     before_artifact: remote ? `${REMOTE_ROOT}in-artifact-${artifactName(target)}` : join(dir, "before", artifactName(target)),
+    before_elevated: record.snapshots.before?.elevated ?? null,
   });
   writeFileSync(join(dir, "scripts", `restore-t${target.index}-${target.type}.ps1`), program, { mode: 0o600 });
   return runProgram(runner, program, { signal, ...(remote ? { files } : {}) });
