@@ -254,14 +254,29 @@ export function receiveChatEvent(chat, event, now = Date.now()) {
   return { ...next, seq: Number.isFinite(event.seq) ? event.seq : chat.seq };
 }
 
+// Whether a trimmed snapshot begins inside a run: its steps or its end come
+// before any run-start, because the run's own start was among what was dropped.
+function beginsInsideRun(events) {
+  for (const event of events) {
+    const type = String(event?.type);
+    if (type === 'run-start') return false;
+    if (type === 'finished' || type.startsWith('step-')) return true;
+  }
+  return false;
+}
+
 // Rebuilds a chat from its snapshot, then applies the live events that
 // arrived while the snapshot was on its way and are newer than it.
 export function hydrateChat(chat, snapshot, now = Date.now()) {
   let next = { ...createChat(chat.id), reasoning: chat.reasoning };
+  const events = Array.isArray(snapshot?.events) ? snapshot.events : [];
   if (snapshot?.truncated) {
     next = withGroups(next, [{ id: 'truncated', role: 'SYSTEM', text: 'Earlier messages of this chat are not shown.', at: now }]);
+    // What is left of that run is still one turn: its steps belong to it
+    // and its end settles them.
+    if (beginsInsideRun(events)) next = startTurn(next, { seq: 'trimmed' }, now, true);
   }
-  for (const event of Array.isArray(snapshot?.events) ? snapshot.events : []) {
+  for (const event of events) {
     next = applyChatEvent(next, event, now, true);
   }
   const seq = Number.isFinite(snapshot?.seq) ? snapshot.seq : 0;
