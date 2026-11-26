@@ -47,7 +47,9 @@ export function learningView() {
   const config = readLearningConfig();
   return {
     mode: config.mode, dailyLimit: config.dailyLimit,
-    suggestions: listSuggestions().map(suggestionView),
+    // Suggested memories are reviewed on the Memory page, the rest on Skills.
+    suggestions: listSuggestions().filter(item => item.kind !== 'memory').map(suggestionView),
+    memorySuggestions: listSuggestions().filter(item => item.kind === 'memory').map(suggestionView),
     // One row per archived copy. name is the copy's id ("<skill>" or "<skill>.<number>"): what unarchive takes.
     archived: listArchivedSkills().map(({ id, description }) => ({ name: id, description })),
   };
