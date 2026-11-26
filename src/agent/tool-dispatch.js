@@ -130,6 +130,20 @@ function headlessAlwaysConfirmDenial(tool, elevated) {
   };
 }
 
+// Every other call that would ask (CONFIRM_TOOLS, an "ask" rule, a tool that
+// always shows what it will do first): nobody was asked, so nobody denied it.
+function headlessApprovalDenial(tool, source) {
+  const settable = source === "default" || source === "rule";
+  const why = source === "default" ? "tool approval is on (CONFIRM_TOOLS)"
+    : source === "rule" ? `an approval rule in ${APPROVALS_PATH} says to ask first` : "it asks before every call";
+  return {
+    error: `Not executed: ${tool.name} needs the user's approval (${why}), and this unattended run has no one to approve it. `
+      + "Nobody was asked. Do not retry or work around it. Tell the user so they can run it in an interactive EDITH chat"
+      + `${settable ? `, or allow it for unattended runs with an allow rule in ${APPROVALS_PATH}` : ""}.`,
+    denied: true, not_executed: true,
+  };
+}
+
 const updateRejection = () => ({ error: 'Not executed: task update received before dispatch; pending proposal rejected.', not_executed: true, blocked_by_update: true });
 
 // Delegating is a container for the subagent's own calls, which record their
@@ -233,6 +247,7 @@ export function installToolDispatch(ctx) {
     if (decision === "ask") {
       if (source === "always" && isHeadless()) return headlessAlwaysConfirmDenial(tool, elevated);
       if (risk && isHeadless()) return headlessRiskDenial(risk);
+      if (isHeadless()) return headlessApprovalDenial(tool, source);
       sink.setState(`Approval: ${tool.name}`, true);
       if (typeof ctx.ui.confirmTool !== "function") throw new Error("Tool approval UI is unavailable; nothing executed.");
       // The UI receives the risk twice: as tool.risk (folded into the

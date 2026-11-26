@@ -321,6 +321,47 @@ test("a follow-up is accepted for a task that continued by itself after a usage-
   await manager.close(chatId).catch(() => {});
 });
 
+// --- Unattended runs: nobody was asked, so nobody denied (#127) -------------
+
+async function unattendedEdit({ interactive = false } = {}) {
+  const path = join(workspace, `unattended-${++callSerial}.txt`);
+  const ui = interactive ? mockUi({ confirmTool: async () => { ui.asked = (ui.asked ?? 0) + 1; return false; } }) : createHeadlessUI();
+  if (!interactive) { const answer = ui.confirmTool; ui.confirmTool = async (...args) => { ui.asked = (ui.asked ?? 0) + 1; return answer(...args); }; }
+  let round = 0;
+  const agent = createAgent(ui, { executeLlmCall: async () => (round++ === 0 ? call("edit_file", { path, old_str: "", new_str: "x" }) : final()),
+    loadCustomTools: async () => [], ...(interactive ? {} : { headless: true }) });
+  await agent.start();
+  await agent.submit("Write the file");
+  const [result] = toolResults(agent);
+  const state = agent.sessionSnapshot().taskEvidence.actions[0].state;
+  agent.quit();
+  return { result, asked: ui.asked ?? 0, state };
+}
+
+test("an unattended run with CONFIRM_TOOLS on is told that nobody could approve, not that the user denied", async () => {
+  config("CONFIRM_TOOLS=1\n");
+  const { result, asked, state } = await unattendedEdit();
+  assert.equal(asked, 0, "the absent user is never asked");
+  assert.equal(result.denied, true);
+  assert.equal(result.not_executed, true);
+  assert.match(result.error, /edit_file needs the user's approval \(tool approval is on \(CONFIRM_TOOLS\)\)/);
+  assert.match(result.error, /unattended run has no one to approve it\. Nobody was asked\./);
+  assert.match(result.error, /allow rule in /);
+  assert.doesNotMatch(result.error, /User denied/);
+  assert.equal(state, "not_executed");
+});
+
+test("an unattended run names an ask rule as the reason, and an interactive denial is still the user's", async () => {
+  writeFileSync(APPROVALS_PATH, JSON.stringify({ rules: [{ tool: "edit_file", decision: "ask" }] }));
+  const unattended = await unattendedEdit();
+  assert.equal(unattended.asked, 0);
+  assert.match(unattended.result.error, /an approval rule in .*approvals\.json says to ask first/);
+  assert.doesNotMatch(unattended.result.error, /User denied/);
+  const interactive = await unattendedEdit({ interactive: true });
+  assert.equal(interactive.asked, 1);
+  assert.match(interactive.result.error, /^User denied this operation/);
+});
+
 // --- Tools a feature keeps out of the task record (#129) --------------------
 
 test("a feature keeps a tool out of the task record with evidence: false; tool-dispatch names no feature tool", () => {
