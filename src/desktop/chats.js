@@ -37,8 +37,9 @@ const BACKGROUND_NOTES = {
 // Replay buffer per chat: enough to rebuild the view after a switch or a
 // renderer reload, bounded so a long-running chat cannot grow without limit.
 export const REPLAY_LIMITS = Object.freeze({ events: 5000, chars: 3_000_000 });
-// One-off view nudges that must not repeat when a chat is shown again.
-const TRANSIENT_EVENTS = new Set(["restore-input", "focus", "follow", "activity-visible"]);
+// One-off view nudges that must not repeat when a chat is shown again. A side
+// answer (/btw) is not part of the conversation, so it is not replayed either.
+const TRANSIENT_EVENTS = new Set(["restore-input", "focus", "follow", "activity-visible", "side"]);
 
 export function normalizeMaxWorking(value) {
   const number = typeof value === "string" ? Number(value.trim()) : value;
@@ -419,7 +420,7 @@ export function createChatManager(options) {
     for (const selection of [saved, defaultSelection()]) {
       if (!selection) continue;
       try { chat.agent.useChatModel?.(selection); return; }
-      catch (error) { if (selection === saved) chat.ui.activity(`The saved model for this chat is unavailable (${error.message}); using the default.`); }
+      catch (error) { if (selection === saved) chat.ui.activity(`The saved model for this chat is unavailable (${error.message}); using the default.`, "warning"); }
     }
   }
 
@@ -625,11 +626,28 @@ export function createChatManager(options) {
     return run(chat, () => chat.agent.submit(text, housekeeping ? { housekeeping: true } : {}));
   }
 
-  // A correction to the chat's running task (/update), alongside the run.
+  // A follow-up for the chat's running task (/update), alongside the run.
   function updateTask(chatId, taskId, text) {
     const chat = get(chatId);
     if (!chat.submitting || !chat.agent.busy) throw new Error("No in-flight task update is available.");
     return chat.agent.submit(`/update ${taskId} ${text}`);
+  }
+
+  // A side question (/btw): answered beside the conversation, whether or not
+  // the chat is working. It changes neither the chat's status nor its task.
+  function sideQuestion(chatId, question) {
+    const chat = get(chatId);
+    if (chat.background) throw new Error(BACKGROUND_BUSY);
+    if (!configured || !chat.agent.ready || chat.starting) throw new Error("This chat is still starting.");
+    chat.agent.submit(`/btw ${question}`).catch((error) => chat.ui.message("ERROR", error.message));
+    return true;
+  }
+
+  // The side answer's panel was closed: stop that question if it still runs.
+  function dismissSide(chatId, id) {
+    const chat = get(chatId);
+    if (!Number.isSafeInteger(id)) throw new Error("Invalid side question.");
+    return chat.agent.cancelSideQuestion?.(id) === true;
   }
 
   function cancel(chatId, source = "Stop button") {
@@ -1049,7 +1067,7 @@ export function createChatManager(options) {
     get activeChatId() { return activeChatId; },
     get configured() { return configured; },
     get(chatId) { return get(chatId); },
-    list, start, create, snapshot, whenStarted, activate, markSeen, rename, submit, settle, clearSettled, setModel, command, updateTask, cancel, answer, answerCredential, close, closeAdmin, setMode, setDirectory, setForeground,
+    list, start, create, snapshot, whenStarted, activate, markSeen, rename, submit, settle, clearSettled, setModel, command, updateTask, sideQuestion, dismissSide, cancel, answer, answerCredential, close, closeAdmin, setMode, setDirectory, setForeground,
     openSession, chatWithSession, openBot, closeBot, forgetMissingBots, botRunFinished, deliverBotReports, sessionBot, anyWorking, assertNoneWorking, settingsChat, afterSettingsChange, quitAll, debugState, emitStatus,
     workingCount, drain,
     get draining() { return Boolean(draining); },

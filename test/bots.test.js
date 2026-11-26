@@ -440,7 +440,8 @@ test("a run report is written for the user, with a note that tells the model wha
 });
 
 test("a posted message joins the conversation: saved, resumed under its label and sent to the model", async () => {
-  const { postNote, postedLabel, historyEntries } = await import("../src/agent/host-posts.js");
+  const { postNote, postedLabel } = await import("../src/agent/host-posts.js");
+  const { historyEntries } = await import("../src/agent/history-view.js");
   const note = postNote("RUN REPORT", "Your run\nended.");
   assert.equal(postedLabel({ role: "user", content: note }), "RUN REPORT");
   assert.equal(postedLabel({ role: "user", content: "EDITH CLIENT NOTE\nSomething else." }), null);

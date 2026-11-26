@@ -5,6 +5,7 @@
 // (a finished turn, the sidebar) skip re-rendering while one turn streams.
 import { TURN_ROLES, groupByTurn, settleRunningSteps, appendCapped, splitTurn, formatElapsed } from './turns.js';
 import { appendTail, LIVE_TAIL_CHARS } from '../step-progress.js';
+import { activityEntry } from './activity-view.js';
 
 export const ACTIVITY_LIMIT = 200;
 // Live events that arrive for a chat before its snapshot do: kept, bounded.
@@ -20,6 +21,11 @@ export function createChat(id) {
     phase: 'Starting', phaseSince: 0, busy: false,
     prompt: null, plan: [], sessionUsage: '', commands: [], meta: null, model: '',
     activity: [], reasoning: false,
+    // A follow-up sent while the task runs, until EDITH reads it: { text }.
+    followUp: null,
+    // The side question (/btw) and its answer, shown in a panel over the
+    // message box: { id, question, text, status, error }. Not conversation.
+    side: null,
     // One-off hints for the view: { nonce, ... } changes when they repeat.
     restoreInput: null, focusRequest: 0, followRequest: 0,
   };
@@ -151,6 +157,39 @@ function finishTurn(chat, event, now) {
   return settled === chat.entries ? next : withGroups(next, settled);
 }
 
+// A queued follow-up that will not be read (the task stopped or ended first)
+// goes back to the message box, unless something else was typed there since.
+// Not when rebuilding from a snapshot: that stop happened earlier.
+function releaseFollowUp(chat, nonce, replay) {
+  if (!chat.followUp) return chat;
+  const next = { ...chat, followUp: null };
+  return replay ? next : { ...next, restoreInput: { text: chat.followUp.text, nonce, ifEmpty: true } };
+}
+
+// 'queued': waiting for EDITH to read it. 'applied': it was read and follows
+// as the user's own message. 'cancelled': the task stopped first.
+function applyFollowUp(chat, event, now, replay) {
+  if (event.status === 'queued') return { ...chat, followUp: { text: String(event.text ?? '') } };
+  if (event.status === 'applied') return chat.followUp ? { ...chat, followUp: null } : chat;
+  if (event.status === 'cancelled') return releaseFollowUp(chat, event.seq ?? now, replay);
+  return chat;
+}
+
+export const SIDE_ANSWER_LIMIT = 100_000;
+
+// A side question's answer as it streams: start, delta, done or error.
+// Events for a question other than the one shown are ignored.
+function applySide(chat, event) {
+  if (!Number.isSafeInteger(event.id)) return chat;
+  if (event.phase === 'start') return { ...chat, side: { id: event.id, question: String(event.question ?? ''), text: '', status: 'answering', error: '' } };
+  const side = chat.side;
+  if (!side || side.id !== event.id || side.status !== 'answering') return chat;
+  if (event.phase === 'delta') return { ...chat, side: { ...side, text: (side.text + String(event.text ?? '')).slice(0, SIDE_ANSWER_LIMIT) } };
+  if (event.phase === 'done') return { ...chat, side: { ...side, status: 'done' } };
+  if (event.phase === 'error') return { ...chat, side: { ...side, status: 'error', error: String(event.text ?? '') } };
+  return chat;
+}
+
 function setTurnUsage(chat, text) {
   const id = chat.currentTurn;
   if (!id || !text) return chat;
@@ -158,7 +197,8 @@ function setTurnUsage(chat, text) {
 }
 
 // A conversation was replaced (/new, /resume): keep what describes the
-// agent (commands, model), drop what described the conversation.
+// agent (commands, model), drop what described the conversation (a queued
+// follow-up and a side answer with it).
 function resetChat(chat) {
   return { ...createChat(chat.id), seq: chat.seq, hydrated: chat.hydrated, queue: chat.queue,
     commands: chat.commands, meta: chat.meta, model: chat.model, phase: chat.phase, phaseSince: chat.phaseSince,
@@ -177,7 +217,10 @@ export function applyChatEvent(chat, event, now = Date.now(), replay = false) {
       return { ...chat, phase, busy: Boolean(event.busy), phaseSince: phase === chat.phase ? chat.phaseSince : now };
     }
     case 'run-start': return startTurn(chat, event, now, replay);
-    case 'finished': return finishTurn(chat, event, now);
+    // A paused task (usage limit) continues by itself and still reads a queued follow-up.
+    case 'finished': return event.outcome === 'Paused' ? finishTurn(chat, event, now) : releaseFollowUp(finishTurn(chat, event, now), event.seq ?? now, replay);
+    case 'follow-up': return applyFollowUp(chat, event, now, replay);
+    case 'side': return applySide(chat, event);
     case 'message': return addMessage(chat, event, now);
     case 'append': return appendText(chat, event.id, String(event.text ?? ''));
     case 'step-start': return startStep(chat, event, now);
@@ -185,7 +228,7 @@ export function applyChatEvent(chat, event, now = Date.now(), replay = false) {
     case 'step-finish': return finishStep(chat, event, now);
     case 'plan': return { ...chat, plan: Array.isArray(event.plan) ? event.plan : [] };
     case 'usage': return { ...setTurnUsage(chat, event.text), sessionUsage: String(event.sessionText ?? '') };
-    case 'activity': return addActivity(chat, { id: `activity-${chat.id}-${event.seq ?? now}`, role: 'ACTIVITY', text: String(event.text ?? ''), at: now });
+    case 'activity': return addActivity(chat, activityEntry(`activity-${chat.id}-${event.seq ?? now}`, event, now));
     case 'clear-activity': return { ...chat, activity: [] };
     case 'reasoning-visible': return { ...chat, reasoning: Boolean(event.visible) };
     case 'prompt': return { ...chat, prompt: event };
@@ -247,10 +290,11 @@ function applyStatus(store, view) {
     maxWorking: view.maxWorking ?? store.maxWorking, working: view.working ?? 0, awaitingApproval: view.awaitingApproval ?? 0 };
 }
 
-function addGlobalActivity(store, text, now) {
+// event: an `activity` event's { text, level, at }.
+function addGlobalActivity(store, event, now) {
   const serial = store.activitySerial + 1;
   return { ...store, activitySerial: serial,
-    globalActivity: appendCapped(store.globalActivity, { id: `global-${serial}`, role: 'ACTIVITY', text: String(text ?? ''), at: now }, ACTIVITY_LIMIT) };
+    globalActivity: appendCapped(store.globalActivity, activityEntry(`global-${serial}`, event, now), ACTIVITY_LIMIT) };
 }
 
 function updateChat(store, chatId, update) {
@@ -277,7 +321,7 @@ export function receiveEvent(store, event, now = Date.now()) {
     case 'setup-required': return { ...store, setupRequired: true };
     case 'schedule-changed': return { ...store, scheduleVersion: store.scheduleVersion + 1 };
     case 'update-status': return event.view && typeof event.view === 'object' ? { ...store, updateStatus: event.view } : store;
-    case 'activity': return addGlobalActivity(store, event.text, now);
+    case 'activity': return addGlobalActivity(store, event, now);
     default: return store;
   }
 }
@@ -298,10 +342,16 @@ export function selectChat(store, chatId) {
 
 // A message from the renderer itself (a refused request), shown in a chat.
 export function localError(store, chatId, text, now = Date.now()) {
-  if (!chatId || !store.chats[chatId]) return addGlobalActivity(store, text, now);
+  if (!chatId || !store.chats[chatId]) return addGlobalActivity(store, { text, level: 'error' }, now);
   const serial = store.activitySerial + 1;
   return updateChat({ ...store, activitySerial: serial }, chatId, (chat) =>
     withGroups(chat, [...chat.entries, { id: `local-error-${serial}`, role: 'ERROR', text: String(text), at: now }]));
+}
+
+// The side panel was closed. id: only when it still shows that question.
+export function dismissSide(store, chatId, id) {
+  if (!store.chats[chatId]) return store;
+  return updateChat(store, chatId, (chat) => (chat.side && (id === undefined || chat.side.id === id) ? { ...chat, side: null } : chat));
 }
 
 export function setReasoning(store, chatId, visible) {

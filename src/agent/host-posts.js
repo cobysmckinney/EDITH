@@ -5,7 +5,8 @@
 // A post is two history messages, so roles keep alternating for gateways
 // whose chat templates require it: a client note that says what follows, then
 // the text as the assistant's message. It is part of the conversation from
-// then on: saved, resumed and sent to the model like any other message.
+// then on: saved, resumed (shown under its label, src/agent/history-view.js)
+// and sent to the model like any other message.
 import { CLIENT_NOTE_PREFIX } from "../context.js";
 import { readTunables } from "../config.js";
 
@@ -27,23 +28,6 @@ export function postedLabel(message) {
   if (lines[0] !== CLIENT_NOTE_PREFIX || !lines[1]?.startsWith(POST_MARK)) return null;
   const label = lines[1].slice(POST_MARK.length);
   return LABEL_PATTERN.test(label) ? label : null;
-}
-
-// How a saved conversation is shown again: [{ role, text }]. A posted message
-// appears under its label, without its note.
-export function historyEntries(messages) {
-  const entries = [];
-  for (let index = 0; index < messages.length; index++) {
-    const message = messages[index];
-    const label = postedLabel(message);
-    if (label && messages[index + 1]?.role === "assistant" && !messages[index + 1].tool_calls) {
-      entries.push({ role: label, text: messages[++index].content || "" });
-      continue;
-    }
-    entries.push({ role: message.role === "user" ? "HISTORY" : message.role === "tool" ? "TOOL HISTORY" : "EDITH",
-      text: message.content || (message.tool_calls ? "[Historical native tool requests; not executed]" : "") });
-  }
-  return entries;
 }
 
 export function installHostPosts(ctx) {

@@ -158,9 +158,11 @@ TERMINAL EXPERIENCE
        Outside the picker, Up/Down recalls input in this session;
        secret input is never kept in that history. /stop and Ctrl+C interrupt
        the active request immediately; /status, /activity and /thinking also
-       work while busy. /task and /update <task-id> <message> also work
-       while busy. An update is applied before the next proposed action or
-       final reply, but cannot undo dispatched effects. Ordinary text entered
+       work while busy. /task, /update <task-id> <message> and /btw <question>
+       also work while busy. An update is a follow-up for the running task: it
+       is queued, then applied before the next proposed action or final
+       reply, but cannot undo dispatched effects. /btw asks a side question
+       that is answered without interrupting the task. Ordinary text entered
        while busy queues for a new task; use /continue <task-id> <message>
        to link a later follow-up. Cancellation does not guarantee rollback
        or termination of an already-dispatched computer action; inspect
@@ -874,9 +876,20 @@ COMMANDS
            a new task even if they say "continue". Saved actions are not replayed.
 
        /update <task-id> <message>
-           Correct the active running task before later actions/final reply.
-           Dispatched effects cannot be undone. The busy desktop composer
-           also sends a correction (without attachments).
+           Send a follow-up to the active running task. It is queued and read
+           before later actions/final reply; dispatched effects cannot be
+           undone. In the desktop app, text typed while a task runs is sent
+           this way (without attachments): it shows as queued until EDITH
+           reads it, several unread follow-ups are combined, and one the task
+           never read (it was stopped first) goes back to the message box.
+
+       /btw <question>
+           Ask a side question while EDITH works (or between tasks). EDITH
+           answers from the conversation so far in one reply, without tools,
+           and the running task keeps going. The answer is not added to the
+           conversation or the task. The desktop app shows it in a panel that
+           slides up from the message box (Esc or × closes it, which also
+           stops a question still being answered); the terminal prints it.
 
        /scope-drop <action-id>
            Exclude an outstanding action from completion scope without erasing

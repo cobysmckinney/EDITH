@@ -1141,7 +1141,12 @@ for (const mode of ['native', 'bridge']) {
     await agent.submit(`/update ${id} Use the new destination; do not use the old one`);
     release.resolve(); await run;
     assert.equal(oldWrites, 0); assert.equal(newWrites, 1);
-    assert(ui.events.some(e => e[0] === 'message' && e[1] === 'SYSTEM' && String(e[2]).includes('applied')));
+    // The follow-up joins the conversation as the user's message; the queue
+    // and apply notices stay out of it (one short line in a UI without followUp).
+    assert(ui.events.some(e => e[0] === 'message' && e[1] === 'TASK' && String(e[2]).startsWith('Follow-up queued')));
+    assert(ui.events.some(e => e[0] === 'message' && e[1] === 'YOU' && String(e[2]).includes('Use the new destination')));
+    assert(ui.events.some(e => e[0] === 'activity' && String(e[1]).startsWith('Follow-up applied')));
+    assert(!ui.events.some(e => e[0] === 'message' && e[1] === 'SYSTEM' && String(e[2]).includes('applied')));
     assert.equal(agent.sessionSnapshot().taskEvidence.taskId, id);
     assert.equal(agent.sessionSnapshot().taskEvidence.actions.length, 1);
     assert(agent.conversation.some(m => m.role === 'user' && String(m.content).includes('Use the new destination')));

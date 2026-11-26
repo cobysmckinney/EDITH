@@ -29,7 +29,7 @@ async function pickListedModel(ui, { state, notice, url = "", key = "", timeoutM
     const models = await fetchAvailableModels(null, url, key, timeoutMs, kind);
     if (models && models.length > 0) return await ui.pickModel(models, models.length) || "";
   } catch (error) {
-    ui.activity(notice(error));
+    ui.activity(notice(error), "warning");
   }
   return "";
 }

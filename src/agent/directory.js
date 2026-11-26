@@ -30,7 +30,7 @@ export function installDirectory(ctx) {
     notifyWorkspaceChanged(ctx.featureStates);
     if (!ctx.ready) return true;
     try { inWorkspace(() => ctx.refreshGuidance()); }
-    catch (err) { ui.activity(`Guidance not refreshed: ${err.message}`); ctx.publishMeta(); }
+    catch (err) { ui.activity(`Guidance not refreshed: ${err.message}`, "warning"); ctx.publishMeta(); }
     return true;
   }
 

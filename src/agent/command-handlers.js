@@ -6,7 +6,6 @@ import { join } from "node:path";
 import { sameFile } from "../paths.js";
 import { saveSession, listSessions, loadSession, deleteSession, makeSessionId, saveRecovery, assertRecoveryAvailable } from "../sessions.js";
 import { pickFeatureSessionFields } from "../features/index.js";
-import { historyEntries } from "./host-posts.js";
 import {
   CONFIG_PATH, AGENTS_PATH, LEGACY_NOTES_PATH, SKILLS_DIR, DEFAULT_MAX_TOOL_ROUNDS, HARD_MAX_TOOL_ROUNDS,
   SHELL_TOOL_NAME, SHELL_DESCRIPTION, DEFAULT_SHELL_TIMEOUT_MS, MAX_SHELL_TIMEOUT_MS, LOG_DIR, DEBUG_DIR,
@@ -23,17 +22,21 @@ import { SHELL_HEAD_CHARS, SHELL_TAIL_CHARS } from "../shell.js";
 import { readJobs, findJob, removeJob, setJobEnabled, updateJobs, describeJob } from "../schedule.js";
 import { schedulerStatus } from "../scheduler.js";
 import { storeAttachmentFromPath, MAX_ATTACHMENTS } from "../attachments.js";
+import { historyEntries, resumeSummary } from "./history-view.js";
 
 export function installCommandHandlers(ctx) {
   const { ui, dependencies, callApi, getModels, recoveryOwner, usage, display, checkCurrent } = ctx;
 
-  async function sessionCommand(command, argument) {
+  // quiet: a host button outside this conversation asked (deleting from the
+  // desktop's History page), so success is noted in Activity, not here.
+  async function sessionCommand(command, argument, { quiet = false } = {}) {
     if (ctx.operation) return display("Sessions", "A request is active. Use /stop and wait for completion before saving, resuming or managing sessions.");
     try {
       if (command === "/save") {
         if (argument) throw new Error("Usage: /save");
         const saved = saveSession(ctx.sessionState());
-        return display("Sessions", `Saved ${saved.id}\n${saved.file}`);
+        ui.activity(`Conversation saved to ${saved.file}`);
+        return display("Sessions", `Conversation saved as ${saved.id}.`);
       }
       if (command === "/sessions") {
         const parts = argument.split(/\s+/);
@@ -42,7 +45,8 @@ export function installCommandHandlers(ctx) {
           // Check every record first so a conversation is never half deleted.
           for (const id of ids) assertRecoveryAvailable(loadSession(id), recoveryOwner);
           for (const id of ids) deleteSession(id, recoveryOwner);
-          return display("Sessions", `Deleted ${ids.join(", ")}. Future turns may create new recovery checkpoints.`);
+          const deleted = `Deleted ${ids.join(", ")}. Future turns may create new recovery checkpoints.`;
+          return quiet ? ui.activity(deleted) : display("Sessions", deleted);
         }
         if (argument) throw new Error("Usage: /sessions [delete <id> [<id> ...]]");
         const entries = listSessions();
@@ -71,6 +75,7 @@ export function installCommandHandlers(ctx) {
       // be orphaned by the swap below and leave the chat busy for good.
       if (ctx.operation) throw new Error("A request started while the session was loading. Nothing changed; use /stop, then /resume again.");
       ctx.releaseCheckpoint();
+      ctx.cancelSideQuestion?.();
       ctx.generation++;
       ctx.conversation = restored;
       ctx.restoreTaskState(saved);
@@ -84,6 +89,7 @@ export function installCommandHandlers(ctx) {
       // The totals belong to the conversation that was just replaced.
       usage.reset();
       ctx.publishUsage();
+      const previousToolMode = ctx.toolMode;
       ctx.toolMode = saved.toolMode;
       ctx.resumeNotice = "History was resumed, not executed. Saved host requests/results are historical; never replay them automatically. Unconfirmed/interrupted operations may already have had side effects. Inspect current state before retrying." +
         (mismatch ? ` Saved workspace was ${saved.workspace || "unknown"}; user explicitly chose current workspace ${process.cwd()}. Old paths/results may not apply.` : "");
@@ -92,8 +98,12 @@ export function installCommandHandlers(ctx) {
       ctx.publishMeta();
       // ui.reset() cleared the plan that restoreTaskState published.
       ui.setPlan?.(ctx.plan);
-      for (const entry of historyEntries(ctx.conversation)) ui.message(entry.role, entry.text);
-      ui.message("SESSION", `Resumed ${saved.id}. No saved requests or tools were executed.\nTool mode: ${ctx.toolMode} (in memory only). Current model remains ${ctx.currentModel()}; saved model: ${saved.model || "unknown"}. Endpoint/key unchanged.\n${ctx.resumeNotice}`);
+      // The reader sees the conversation and one short line; the caution
+      // about saved requests (ctx.resumeNotice) is for the model.
+      for (const entry of historyEntries(ctx.conversation, { bridge: ctx.toolMode === "bridge" })) ui.message(entry.role, entry.text);
+      ui.message("SESSION", resumeSummary({ savedModel: saved.model, currentModel: ctx.currentModel(), savedWorkspace: saved.workspace,
+        foreignWorkspace: mismatch, toolMode: ctx.toolMode, previousToolMode }));
+      ui.activity(`Resumed ${saved.id}: tool mode ${ctx.toolMode} (in memory only); endpoint and key unchanged.`);
       if (directoryWarning) ui.message("SYSTEM", directoryWarning);
       ui.setState("Ready");
       ui.focusInput();
