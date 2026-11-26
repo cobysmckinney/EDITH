@@ -253,10 +253,26 @@ async function copyFromLocal(file, trees, destination) {
   return false;
 }
 
-async function inParallel(items, limit, work) {
-  let next = 0;
-  const worker = async () => { while (next < items.length) await work(items[next++]); };
+// Runs work(item, signal) over items, `limit` at a time. When one fails the
+// others are cancelled, and its error is thrown only once every worker has
+// ended: nothing is still downloading into staging when the caller removes
+// it and gives up the staging lock.
+async function inParallel(items, limit, signal, work) {
+  const stop = new AbortController();
+  const either = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
+  let next = 0, failure = null;
+  const worker = async () => {
+    while (next < items.length && !either.aborted) {
+      try { await work(items[next++], either); }
+      catch (error) {
+        failure ??= { error };
+        stop.abort(error);
+      }
+    }
+  };
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  if (failure) throw failure.error;
+  signal?.throwIfAborted();
 }
 
 // Writes every listed file into staging: from a release on disk when it is
@@ -280,9 +296,9 @@ async function gatherFiles(manifest, staging, { trees, baseUrl, retrieve, downlo
   const progress = new Map();
   const report = () => onProgress({ phase: "downloading", received: [...progress.values()].reduce((sum, value) => sum + value, 0), total });
   report();
-  await inParallel(unique, DOWNLOAD_CONCURRENCY, async ([first, ...duplicates]) => {
+  await inParallel(unique, DOWNLOAD_CONCURRENCY, signal, async ([first, ...duplicates], stopSignal) => {
     await downloadRelease({ file: `objects/${first.sha256}`, size: first.size, sha256: first.sha256 }, first.destination, {
-      baseUrl, retrieve, downloadFile, signal, onProgress: ({ received }) => { progress.set(first.sha256, received); report(); },
+      baseUrl, retrieve, downloadFile, signal: stopSignal, onProgress: ({ received }) => { progress.set(first.sha256, received); report(); },
       mismatch: `A downloaded file (${first.path}) did not match its signed checksum, so the update was stopped. Try again.`,
     });
     progress.set(first.sha256, first.size);
@@ -407,7 +423,9 @@ export async function stageVersion(manifest, { root, trees = [], baseUrl = updat
     renameSync(staging, directory);
     return { directory, reused: false };
   } catch (error) {
-    removeTree(staging);
+    // The error that stopped the update is the one to report, also when the
+    // half-staged folder cannot be removed now; pruneVersions removes it later.
+    try { removeTree(staging); } catch { /* still in use */ }
     throw error;
   }
 }

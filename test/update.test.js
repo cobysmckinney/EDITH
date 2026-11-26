@@ -280,6 +280,39 @@ test("staging downloads only changed files, reuses dependencies and prepares the
   assert.equal(existsSync(join(root, "versions", ".staging-bad0bad01234")), false);
 });
 
+test("one failed download stops the others, and staging fails with its error once they have ended", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "edith-update-parallel-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  installedCopy(root);
+  const staged = channelRelease({ "src/main.js": "// new main", "src/a.js": "// a", "src/b.js": "// b", "src/c.js": "// c" }, { commit: "feedfeed1234" });
+  const wrong = `objects/${sha(Buffer.from("// new main"))}`;
+  const running = new Set();
+  let started = 0;
+  // Stands in for curl.exe: the other files are still being written when one arrives wrong.
+  const downloadFile = (url, partial, { signal }) => new Promise((done, fail) => {
+    started++;
+    if (url.endsWith(wrong)) return setTimeout(() => { writeFileSync(partial, "// evil"); done(); }, 20);
+    writeFileSync(partial, "half a file");
+    running.add(url);
+    signal.addEventListener("abort", () => setTimeout(() => { running.delete(url); fail(signal.reason); }, 20), { once: true });
+  });
+  const options = { root, baseUrl: "http://update.invalid/", downloadFile, record: () => {} };
+  await assert.rejects(stageVersion(parseChannelManifest(staged.bytes, "stable"), options), /\(src\/main\.js\) did not match its signed checksum/);
+  assert.equal(started, 4);
+  assert.equal(running.size, 0, "no download is still writing when staging has failed");
+  assert.equal(existsSync(join(root, "versions", ".staging-feedfeed1234")), false);
+
+  // Cancelling from outside stops every download the same way.
+  const cancel = new AbortController();
+  const hanging = (url, partial, { signal }) => new Promise((_done, fail) => {
+    running.add(url);
+    signal.addEventListener("abort", () => { running.delete(url); fail(signal.reason); }, { once: true });
+    if (running.size === 4) cancel.abort(new Error("closed"));
+  });
+  await assert.rejects(stageVersion(parseChannelManifest(staged.bytes, "stable"), { ...options, downloadFile: hanging, signal: cancel.signal }), /closed/);
+  assert.equal(running.size, 0);
+});
+
 test("a format-1 release stages from its zip", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "edith-update-legacy-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
