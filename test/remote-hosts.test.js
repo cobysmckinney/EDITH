@@ -8,7 +8,7 @@ import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -301,7 +301,7 @@ function global:New-PSSession {
   foreach ($c in $ComputerName) {
     if ($c -like 'down*') { Write-Error -Message ('[' + $c + '] Connecting to remote server ' + $c + ' failed: WinRM cannot complete the operation.') -TargetObject $c; continue }
     $global:FakeCreated += 1
-    [pscustomobject]@{ ComputerName = $c; State = 'Opened'; Availability = 'Available'; Fail = ($c -like 'flaky*') }
+    [pscustomobject]@{ ComputerName = $c; State = 'Opened'; Availability = 'Available'; Fail = ($c -like 'flaky*'); Account = [string]$Credential }
   }
 }
 function global:Remove-PSSession { [CmdletBinding()] param($Session) $global:FakeRemoved += 1 }
@@ -355,6 +355,75 @@ test("WinRM run: sessions are created, reused, recreated when broken; per-host t
   const timed = await run(["web01", "web02"], "if ($env:COMPUTERNAME) { Start-Sleep -Seconds 30 }; 'done'", { timeout_ms: 2_000, parallel: 1 });
   assert.ok(timed.results.every((row) => row.timed_out), JSON.stringify(timed.results));
   assert.equal(timed.summary.timed_out, 2);
+});
+
+// Puts a credential file in place the way host_credential_set does: a new
+// file replaces the old one. The content stands in for the DPAPI export.
+function writeCredentialFile(directory, ref, content) {
+  mkdirSync(directory, { recursive: true });
+  const path = credentials.credentialPath(ref, directory);
+  writeFileSync(`${path}.new.tmp`, content);
+  renameSync(`${path}.new.tmp`, path);
+  return path;
+}
+
+test("the session key follows the stored credential file, not only its name", () => {
+  const directory = join(root, "key-credentials");
+  const host = winHost("web01", { auth: "credential" });
+  const key = () => remote.winRmHostSpec(host, { credentialDir: directory }).key;
+  const none = key();
+  assert.equal(none, "web01.corp.example||0|credential|host-web01|", "nothing stored yet");
+  const path = writeCredentialFile(directory, "host-web01", "the domain admin");
+  const first = key();
+  assert.notEqual(first, none);
+  assert.equal(key(), first, "unchanged while the file is");
+  // Replaced under the same credential_ref: the key must not stay the same.
+  writeCredentialFile(directory, "host-web01", "a restricted account");
+  const second = key();
+  assert.notEqual(second, first);
+  assert.ok(!second.includes("restricted"), "the key says nothing about the content");
+  rmSync(path);
+  assert.equal(key(), none, "a removed credential is not the one a session was opened with");
+  // Hosts that connect as the current Windows identity have no file to follow.
+  assert.equal(remote.winRmHostSpec(winHost("web02"), { credentialDir: directory }).key, "web02.corp.example||0|default||");
+  assert.equal(credentials.credentialStamp("not a ref", directory), "");
+});
+
+test("a cached session is not reused after the host's stored credential is replaced or removed", { skip: !windows, timeout: 240_000 }, async () => {
+  const session = new PowerShellSession({ cwd: root, stopGraceMs: 2_000 });
+  sessions.push(session);
+  assert.equal((await session.run({ command: FAKE_REMOTING })).exit_code, 0);
+  const directory = join(root, "session-credentials");
+  // Import-Clixml reads these stand-ins as plain strings naming the account.
+  const clixml = (account) => `<Objs Version="1.1.0.0" xmlns="http://schemas.microsoft.com/powershell/2004/04"><S>${account}</S></Objs>`;
+  const path = writeCredentialFile(directory, "web-admin", clixml("CORP-domain-admin"));
+  const winrm = remote.createWinRmTransport({ sessionFor: () => session, credentialDir: directory });
+  const list = [winHost("cred01", { auth: "credential", credential_ref: "web-admin" }), winHost("cred02", { auth: "credential", credential_ref: "web-admin" }), winHost("plain01")];
+  const run = () => remote.runRemote({ hosts: ["cred01", "cred02", "plain01"], command: "Write-Output ok" }, { winrm, hosts: list, state: {} });
+  const sessionsOf = async (results) => Object.fromEntries(results.results.map((row) => [row.host, row.session]));
+  const accounts = async () => (await session.run({ command: "Write-Output ((@('cred01', 'cred02', 'plain01') | ForEach-Object { [string]$global:EdithRemoteSessions[$_].Account }) -join '|')" })).stdout.trim();
+
+  assert.deepEqual(await sessionsOf(await run()), { cred01: "created", cred02: "created", plain01: "created" });
+  assert.equal(await accounts(), "CORP-domain-admin|CORP-domain-admin|");
+  assert.deepEqual(await sessionsOf(await run()), { cred01: "reused", cred02: "reused", plain01: "reused" });
+
+  // The user replaces the domain admin with a restricted account under the
+  // same credential_ref: every host that shares it reconnects as that account.
+  writeCredentialFile(directory, "web-admin", clixml("CORP-restricted"));
+  assert.deepEqual(await sessionsOf(await run()), { cred01: "recreated", cred02: "recreated", plain01: "reused" });
+  assert.equal(await accounts(), "CORP-restricted|CORP-restricted|");
+  assert.deepEqual(await sessionsOf(await run()), { cred01: "reused", cred02: "reused", plain01: "reused" });
+
+  // A removed credential ends the session instead of leaving it usable.
+  rmSync(path);
+  const removed = await run();
+  const byName = Object.fromEntries(removed.results.map((row) => [row.host, row]));
+  assert.equal(byName.cred01.ok, false);
+  assert.match(byName.cred01.error, /stored credential could not be loaded/);
+  assert.equal(byName.cred02.ok, false);
+  assert.equal(byName.plain01.ok, true);
+  const cache = await session.run({ command: "Write-Output ([string]$global:EdithRemoteSessions.ContainsKey('cred01') + ' ' + [string]$global:EdithRemoteSessions.ContainsKey('plain01'))" });
+  assert.match(cache.stdout, /^False True/);
 });
 
 test("runRemoteChild sends files as data, runs main.ps1 with -File exit codes and brings back bounded files", { skip: !windows, timeout: 180_000 }, async () => {

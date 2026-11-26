@@ -32,6 +32,16 @@ export function hasCredential(ref, directory = CREDENTIALS_DIR) {
   try { return statSync(credentialPath(ref, directory)).isFile(); } catch { return false; }
 }
 
+// Identifies the credential file stored under `ref` as it is now, without
+// reading it: storing the credential again (a new file replaces the old one)
+// or removing it changes the stamp. "" when nothing is stored.
+export function credentialStamp(ref, directory = CREDENTIALS_DIR) {
+  try {
+    const stats = statSync(credentialPath(ref, directory), { bigint: true });
+    return `${stats.ino}.${stats.mtimeNs}.${stats.size}`;
+  } catch { return ""; }
+}
+
 // Validates the secure prompt's answer: { username, password } with plain
 // strings, no control characters in the user name. Returns a fresh object
 // with only those two fields, or throws (without echoing the values).

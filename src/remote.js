@@ -4,7 +4,7 @@
 // WinRM: one script runs in the chat's persistent PowerShell session
 // (ps-session.js). PSSessions are cached there in $global:EdithRemoteSessions
 // per host, reused by later calls, and recreated when broken or when the
-// host's connection settings changed. Commands run with Invoke-Command -AsJob
+// host's connection settings or its stored credential changed. Commands run with Invoke-Command -AsJob
 // per host, at most `parallel` at once, each with its own timeout. Stored
 // credentials are loaded inside PowerShell with Import-Clixml by path and
 // never printed. Results come back through a private JSON file.
@@ -24,7 +24,7 @@ import { readOnlyCommandProblem, parsedReadOnlyProblem } from "./powershell-read
 import { encodePowerShellCommand, validateShellCommand } from "./shell.js";
 import { MAX_SHELL_TIMEOUT_MS } from "./constants.js";
 import { isValidAddress, resolveTargets, readHosts, isLocalHostName } from "./hosts.js";
-import { credentialPath } from "./credentials.js";
+import { credentialPath, credentialStamp } from "./credentials.js";
 import { runPowerShellJson } from "./powershell-json.js";
 import { psQuote } from "./powershell-quote.js";
 import { recordDiagnostic } from "./diagnostics.js";
@@ -366,13 +366,18 @@ try {
 `;
 }
 
-// Identifies a host's connection settings; a cached PSSession is reused only
-// while these are unchanged.
-const connectionKey = (host) => [host.address, host.port ?? "", host.use_ssl ? 1 : 0, host.auth, host.credential_ref ?? ""].join("|");
+// Identifies a host's connection settings and the stored credential it
+// connects with; a cached PSSession is reused only while these are unchanged.
+// host_credential_set replaces the credential under the same credential_ref,
+// so the name alone is not enough: the stamp of the credential file is part
+// of the key, and a session opened as the old account is closed and opened
+// again as the new one (or fails, when the credential was removed).
+const connectionKey = (host, credentialDir) => [host.address, host.port ?? "", host.use_ssl ? 1 : 0, host.auth, host.credential_ref ?? "",
+  host.auth === "credential" && host.credential_ref ? credentialStamp(host.credential_ref, credentialDir) : ""].join("|");
 
 export function winRmHostSpec(host, { credentialDir } = {}) {
   return {
-    name: host.name, address: host.address, port: host.port ?? null, use_ssl: Boolean(host.use_ssl), key: connectionKey(host),
+    name: host.name, address: host.address, port: host.port ?? null, use_ssl: Boolean(host.use_ssl), key: connectionKey(host, credentialDir),
     credential_path: host.auth === "credential" && host.credential_ref ? credentialPath(host.credential_ref, credentialDir) : null,
   };
 }
