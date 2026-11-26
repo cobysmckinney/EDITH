@@ -334,7 +334,7 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
     async scroll({ ref, delta_x: deltaX, delta_y: deltaY }) {
       const result = await evaluate("scroll", { ref, deltaX, deltaY });
       await nudge();
-      return { ok: true, ...result, ...(result.moved.x || result.moved.y ? {} : { note: "Nothing scrolled: already at the end in that direction, or this area does not scroll." }) };
+      return { ok: true, ...result, ...location(), ...(result.moved.x || result.moved.y ? {} : { note: "Nothing scrolled: already at the end in that direction, or this area does not scroll." }) };
     },
 
     async upload({ ref, files }) {

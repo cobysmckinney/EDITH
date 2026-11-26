@@ -216,3 +216,16 @@ test("a click on a control with controls inside lands on the control's own text"
   const file = agent(page, "locate", { ref: "e2" });
   assert.deepEqual([file.x, file.y, file.target], [100, 40, '[e2] treeitem "main.js"']);
 });
+
+// --- Every result says where the page is (#159) ------------------------------
+
+test("scroll says where the page is, like every other operation", async () => {
+  const page = standInDocument((el) => el("body", {}, el("p", {}, "Long page")), { url: "https://example.test/list", title: "List" });
+  page.document.body.scrollHeight = 2_000; page.document.body.clientHeight = 600;
+  const tab = standInTab(page);
+  const moved = await tab.driver.run("scroll", { delta_y: 400 });
+  assert.deepEqual([moved.ok, moved.url, moved.title, moved.moved.y, moved.position.y, moved.at_top], [true, "https://example.test/list", "List", 400, 400, false]);
+  const stuck = await tab.driver.run("scroll", { delta_y: -5_000 }).then(() => tab.driver.run("scroll", { delta_y: -100 }));
+  assert.deepEqual([stuck.url, stuck.moved.y, stuck.at_top], ["https://example.test/list", 0, true]);
+  assert.match(stuck.note, /Nothing scrolled/);
+});
