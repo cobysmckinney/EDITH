@@ -126,7 +126,9 @@ export function createGraphSession({
     if (problem) throw new SignInRequired(problem, { expired: true });
   }
 
-  // { token, cloud, permissions } for one Graph request, renewed when needed.
+  // { token, cloud, permissions, account } for one Graph request, renewed when
+  // needed. `account` says who is signed in, so a path under /users/{id} can
+  // be told from the user's own data.
   async function accessToken({ force = false } = {}) {
     await sync();
     requireSignIn();
@@ -140,7 +142,20 @@ export function createGraphSession({
     // The record changed again during the second renewal. The sign-in is still
     // there, so this is not a reason to send the user through a new one.
     if (!access) throw new Error("The Microsoft 365 sign-in was being updated by another EDITH process. Nothing is wrong with it; try again.");
-    return { token: access.token, cloud: cloudNamed(record.cloud), permissions: record.permissions };
+    return { token: access.token, cloud: cloudNamed(record.cloud), permissions: record.permissions,
+      account: { username: record.account?.username ?? "", objectId: record.account?.object_id ?? "" } };
+  }
+
+  // Extra permissions asked for while an account is signed in are added to
+  // that account: same tenant, the permissions asked for before, and the
+  // account named to Microsoft so the user is not sent through the account
+  // picker. Returns null when this sign-in is a new one: another cloud or
+  // tenant, no extra permissions, or only what is already approved.
+  function addingToAccount({ cloud, tenant, permissions, grantedOnly }) {
+    const username = record?.account?.username;
+    if (!username || !permissions.length || grantedOnly || record.cloud !== cloud.name) return null;
+    if (String(tenant ?? "").trim() && normalizeTenant(tenant, cloud) !== record.tenant.toLowerCase()) return null;
+    return { tenant: record.tenant, loginHint: username, permissions: grantedPermissions(record.scope) };
   }
 
   async function browserSignIn(request, { signal, announce }) {
@@ -173,9 +188,12 @@ export function createGraphSession({
       await sync();
       const settings = defaults();
       const cloud = cloudNamed(cloudName ?? settings.cloud ?? record?.cloud);
+      const asked = normalizePermissions(permissions);
+      const adding = addingToAccount({ cloud, tenant: tenant ?? settings.tenant, permissions: asked, grantedOnly });
       const request = {
-        cloud, tenant: normalizeTenant(tenant ?? settings.tenant, cloud), clientId: normalizeClientId(clientId()),
-        scope: grantedOnly ? grantedOnlyScope(cloud) : scopeParameter(cloud, normalizePermissions([...DEFAULT_PERMISSIONS, ...permissions])),
+        cloud, tenant: adding?.tenant ?? normalizeTenant(tenant ?? settings.tenant, cloud), clientId: normalizeClientId(clientId()),
+        scope: grantedOnly ? grantedOnlyScope(cloud) : scopeParameter(cloud, normalizePermissions([...DEFAULT_PERMISSIONS, ...(adding?.permissions ?? []), ...asked])),
+        loginHint: adding?.loginHint ?? "",
       };
       const tokens = method === "device_code"
         ? await signInWithDeviceCode(request, { fetch, signal, now, announce: (code) => announce({ method: "device_code", ...code }) })
