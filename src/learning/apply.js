@@ -5,7 +5,7 @@ import { saveMemory, readMemory } from "../memory.js";
 import { readBuiltInSkills } from "../built-in-skills.js";
 import { checkSkillSafety, checkMemorySafety } from "./safety.js";
 import { saveLearnedSkill, readSkillFile, archiveSkill, SKILL_FILE_NAME } from "./skill-store.js";
-import { queueSuggestion, takeSuggestion } from "./state.js";
+import { queueSuggestion, findSuggestion, takeSuggestion } from "./state.js";
 
 const STOP_WORDS = new Set(["a", "an", "and", "the", "to", "of", "for", "in", "on", "with", "or", "use", "when", "it", "is", "by", "from", "this", "that", "your", "my"]);
 const tokens = (text) => new Set(String(text ?? "").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length > 1 && !STOP_WORDS.has(word)));
@@ -121,8 +121,16 @@ export function applyProposal(proposal, { mode, sessionId = "", skills = [], rea
 }
 
 // Approves a queued suggestion: re-checked against the skills as they are now.
+// It leaves the queue only once it is applied; refused (the result says why)
+// or failed with an error, it stays for another try or a rejection.
 export function approveSuggestion(id, skills) {
-  const suggestion = takeSuggestion(id);
+  const result = applySuggestion(findSuggestion(id), skills);
+  // The change is made: a queue that cannot be rewritten must not report it as failed.
+  if (result.status === "applied") { try { takeSuggestion(id); } catch { /* stays listed; rejecting it removes it */ } }
+  return result;
+}
+
+function applySuggestion(suggestion, skills) {
   if (suggestion.kind === "memory") {
     return applyProposal({ action: "save_memory", memory: suggestion.memory }, { mode: "auto", sessionId: suggestion.sessionId });
   }

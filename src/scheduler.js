@@ -21,6 +21,10 @@ import { processAlive, PROCESS_STARTED_AT } from "./process-owner.js";
 const LOCK_PATH = join(CONFIG_DIR, "scheduler.lock");
 const MAIN_PATH = fileURLToPath(new URL("./main.js", import.meta.url));
 const JOB_TIMEOUT_MS = 35 * 60 * 1000;
+// How long a finished run waits for work it started after its task (a
+// learning review), and the time kept back to report the run's result.
+const BACKGROUND_SETTLE_MS = 5 * 60 * 1000;
+const RESULT_MARGIN_MS = 60 * 1000;
 const RESULT_MARKER = "EDITH_JOB_RESULT ";
 const RUNS_KEPT_PER_JOB = 50;
 const SESSIONS_KEPT_PER_JOB = 5;
@@ -449,6 +453,18 @@ export async function runDirectJobHere(job, { notify, kind } = {}) {
   return { ...extra, outcome, sessionId: null, runRecord, reply: (summary ?? reply).slice(0, 2_000), error: errors[0] };
 }
 
+// With LEARNING_SCHEDULED=1 a run starts a learning review as its task ends,
+// and quitting cancels it. The run gives that work time to finish first: not
+// past BACKGROUND_SETTLE_MS, and never so long that the owner's timeout
+// would end the job before its result is reported.
+async function settleRunBackground(agent, job, startedAt) {
+  const budget = Math.min(BACKGROUND_SETTLE_MS, JOB_TIMEOUT_MS - RESULT_MARGIN_MS - (Date.now() - startedAt));
+  if (budget <= 0 || typeof agent.settleBackground !== "function") return;
+  try {
+    if (!await agent.settleBackground(budget)) recordDiagnostic("scheduled_background_unfinished", { job: job.id, phase: "run-job" });
+  } catch { /* the run's own result is unaffected */ }
+}
+
 export async function runJobHere(jobId, { createAgent, notify } = {}) {
   const job = findJob(jobId);
   if (!job) return { outcome: "Missing", error: `No scheduled task with id ${jobId}.` };
@@ -490,6 +506,7 @@ export async function runJobHere(jobId, { createAgent, notify } = {}) {
       } catch { errors.push('Interrupted session could not be saved.'); }
     }
     const checkpoint = agent.recoveryId;
+    if (startedAgent) await settleRunBackground(agent, job, Date.parse(started));
     try { await agent.quit(); } finally { chatTakenIn?.(); bots?.setActiveBotRun(null); }
     if (sessionId) await discardRunCheckpoint(checkpoint, job);
   }

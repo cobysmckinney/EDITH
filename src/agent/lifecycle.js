@@ -5,7 +5,7 @@ import { makeSessionId, pruneRecoverySessions } from "../sessions.js";
 import { CONFIG_PATH, AGENTS_PATH, SKILLS_DIR, TOOLS_DIR } from "../constants.js";
 import { loadConfig, readSavedConfig, normalizeToolMode, readTunables } from "../config.js";
 import { interactiveSetup } from "./setup.js";
-import { disposeFeatureStates, resetFeatureStates } from "../features/index.js";
+import { disposeFeatureStates, resetFeatureStates, settleFeatureStates } from "../features/index.js";
 
 export function installLifecycle(ctx) {
   const { ui, runtimeSessions, usage, publishUsage, computerSession } = ctx;
@@ -24,6 +24,17 @@ export function installLifecycle(ctx) {
     quitPromise = Promise.allSettled([computerSession.shutdown(), disposeFeatureStates(ctx.featureStates)]).then(() => undefined);
     ui.close();
     return quitPromise;
+  }
+
+  // Waits, at most timeoutMs, for the work features started after a request
+  // (the learning review) to end; resolves whether it ended in time. For
+  // unattended runs: quit() cancels that work, so a run that is about to quit
+  // gives it this long first. A chat that closes never waits.
+  async function settleBackground(timeoutMs) {
+    let timer;
+    const expired = new Promise((resolve) => { timer = setTimeout(() => resolve(false), timeoutMs); });
+    try { return await Promise.race([settleFeatureStates(ctx.featureStates).then(() => true), expired]); }
+    finally { clearTimeout(timer); }
   }
 
   async function newConversation() {
@@ -116,5 +127,5 @@ export function installLifecycle(ctx) {
     ui.focusInput();
   }
 
-  Object.assign(ctx, { quit, newConversation, cancel, start: () => ctx.inWorkspace(start) });
+  Object.assign(ctx, { quit, settleBackground, newConversation, cancel, start: () => ctx.inWorkspace(start) });
 }

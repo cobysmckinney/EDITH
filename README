@@ -616,8 +616,12 @@ WEB, MEMORY AND PLANS
        entries require exact scope in memory_search. Provenance and observation
        dates are declarations, not host verification. Replacement links can
        hide obsolete entries, but automatic contradiction invalidation is not
-       supported. Use memory_search for details, memory_save to edit and
-       memory_delete to remove. Text resembling credentials is refused.
+       supported. An entry stays hidden while the one that replaced it exists,
+       however long the chain. Deleting the current end of a chain makes the
+       entry it replaced current again, and memory_delete says so; deleting an
+       entry from the middle keeps the older ones hidden. Use memory_search
+       for details, memory_save to edit and memory_delete to remove. Text
+       resembling credentials is refused.
 
        update_plan keeps a checklist for multi-step work: shown above the
        desktop composer, printed in the terminal, repeated to the model each
@@ -1196,7 +1200,8 @@ COMMANDS
                                            undo; suggest queues for review on the
                                            Skills page
                LEARNING_DAILY_LIMIT=20     reflections per day
-               LEARNING_SCHEDULED=0        also reflect on scheduled runs
+               LEARNING_SCHEDULED=0        also reflect on scheduled runs (a run
+                                           waits up to 5 minutes for its review)
                LEARNING_MIN_TOOL_CALLS=5   tool calls that make a task "complex"
                LEARNING_NUDGE_EVERY=8      turns without memory_save before a memory note
                LEARNING_CURATE_WEEKLY=0    run the curator weekly in the background

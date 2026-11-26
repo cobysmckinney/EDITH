@@ -75,6 +75,9 @@ export function suggestionFromDesktop(id, decision) {
   if (decision !== 'approve') throw new Error('Choose approve or reject.');
   const result = approveSuggestion(id, [...readBuiltInSkills(), ...readUserSkills()]);
   recordDiagnostic('learning_suggestion', { decision, outcome: result.status });
-  if (result.status === 'rejected') throw new Error(`EDITH could not apply it (${(result.reasons ?? []).join(', ')}).`);
+  // Not applied: the suggestion is kept, so say what stands in the way.
+  if (result.status !== 'applied') {
+    throw new Error(`EDITH could not apply it (${(result.reasons ?? []).join(', ')}). The suggestion is still listed.${result.error ? ` ${result.error}` : ''}`);
+  }
   return learningView();
 }

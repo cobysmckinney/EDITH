@@ -76,10 +76,16 @@ export function queueSuggestion(suggestion) {
   return entry;
 }
 
-export function takeSuggestion(id) {
-  const queue = listSuggestions();
-  const found = queue.find((item) => item.id === id);
+// A pending suggestion, left in the queue.
+export function findSuggestion(id) {
+  const found = listSuggestions().find((item) => item.id === id);
   if (!found) throw new Error("That suggestion is no longer pending.");
-  atomicWrite(QUEUE_PATH, JSON.stringify(queue.filter((item) => item.id !== id)));
+  return found;
+}
+
+// Removes a pending suggestion from the queue and returns it.
+export function takeSuggestion(id) {
+  const found = findSuggestion(id);
+  atomicWrite(QUEUE_PATH, JSON.stringify(listSuggestions().filter((item) => item.id !== id)));
   return found;
 }
