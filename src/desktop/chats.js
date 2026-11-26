@@ -627,9 +627,12 @@ export function createChatManager(options) {
   }
 
   // A follow-up for the chat's running task (/update), alongside the run.
+  // The agent decides whether a task is running: one that continued by
+  // itself after a usage-limit pause (src/agent/quota-pause.js) was not
+  // started through run(), so `submitting` is false while it works.
   function updateTask(chatId, taskId, text) {
     const chat = get(chatId);
-    if (!chat.submitting || !chat.agent.busy) throw new Error("No in-flight task update is available.");
+    if (!chat.agent.busy) throw new Error("No in-flight task update is available.");
     return chat.agent.submit(`/update ${taskId} ${text}`);
   }
 

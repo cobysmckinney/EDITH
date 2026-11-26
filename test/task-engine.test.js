@@ -287,6 +287,40 @@ test("a resumed conversation near the session limit is compacted before its next
   agent.quit();
 });
 
+// --- Follow-ups for a task that continued by itself (#160) ------------------
+
+test("a follow-up is accepted for a task that continued by itself after a usage-limit pause", async () => {
+  const entered = deferred(), release = deferred();
+  let requests = 0;
+  const manager = createChatManager({
+    createAgent, send: () => {},
+    agentDependencies: { loadCustomTools: async () => [], executeLlmCall: async () => {
+      if (++requests === 1) {
+        throw Object.assign(new Error("Provider A reached its usage limit."), { usageLimit: true, resumeAt: new Date(Date.now() - 59_500) });
+      }
+      if (requests === 2) { entered.resolve(); await release.promise; }
+      return final("finished");
+    } },
+  });
+  const chatId = manager.start();
+  await until(() => manager.configured && manager.get(chatId).agent.ready, "chat start");
+  await manager.submit(chatId, "Review the checklists").done;
+  const chat = manager.get(chatId);
+  assert.equal(chat.agent.busy, false);
+  assert.throws(() => manager.updateTask(chatId, "none", "too late"), /No in-flight task update/, "an idle chat still has nothing to update");
+  // The continuation is started by the agent itself, not through the manager.
+  await entered.promise;
+  assert.equal(chat.agent.busy, true);
+  assert.equal(chat.submitting, false);
+  const taskId = chat.agent.sessionSnapshot().taskEvidence.taskId;
+  await manager.updateTask(chatId, taskId, "Also check the appendix.");
+  assert.deepEqual(chat.agent.sessionSnapshot().taskUpdate, { taskId, text: "Also check the appendix.", status: "received" });
+  release.resolve();
+  await until(() => !chat.agent.busy, "continued task end");
+  assert.equal(chat.agent.sessionSnapshot().taskUpdate.status, "applied");
+  await manager.close(chatId).catch(() => {});
+});
+
 // --- Tools a feature keeps out of the task record (#129) --------------------
 
 test("a feature keeps a tool out of the task record with evidence: false; tool-dispatch names no feature tool", () => {
