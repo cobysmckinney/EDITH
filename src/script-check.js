@@ -47,6 +47,7 @@ import { workspaceDirectory } from "./workspace.js";
 import { isPrivateConfigFile, resolveAbsPath } from "./paths.js";
 import { classifyCommand, classifyParsedCommands } from "./command-safety.js";
 import { recordDiagnostic } from "./diagnostics.js";
+import { psQuote } from "./powershell-quote.js";
 
 export const MAX_SCRIPT_CHARS = 1_000_000;
 export const MAX_SCRIPT_FILE_BYTES = 1_000_000;
@@ -84,8 +85,7 @@ const worker = {
 };
 
 function loaderCommand() {
-  const path = WORKER_SCRIPT.replace(/'/g, "''");
-  const script = `& ([scriptblock]::Create([IO.File]::ReadAllText('${path}', [Text.Encoding]::UTF8)))`;
+  const script = `& ([scriptblock]::Create([IO.File]::ReadAllText(${psQuote(WORKER_SCRIPT)}, [Text.Encoding]::UTF8)))`;
   return Buffer.from(script, "utf16le").toString("base64");
 }
 

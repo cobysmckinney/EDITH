@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { CONFIG_DIR } from "./constants.js";
 import { POWERSHELL_EXECUTABLE, powerShellArguments } from "./shell.js";
 import { CREDENTIAL_REF_PATTERN } from "./hosts.js";
+import { psQuote } from "./powershell-quote.js";
 
 export const CREDENTIALS_DIR = join(CONFIG_DIR, "credentials");
 export const MAX_USERNAME_CHARS = 256;
@@ -149,5 +150,5 @@ export function removeCredential(ref, directory = CREDENTIALS_DIR) {
 export function credentialLoadScript(ref, variable = "edithCredential", directory = CREDENTIALS_DIR) {
   const path = credentialPath(ref, directory);
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(variable)) throw new Error("Invalid variable name.");
-  return `$${variable} = Import-Clixml -LiteralPath '${path.replace(/'/g, "''")}'`;
+  return `$${variable} = Import-Clixml -LiteralPath ${psQuote(path)}`;
 }
