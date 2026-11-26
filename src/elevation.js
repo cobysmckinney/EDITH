@@ -455,6 +455,15 @@ export async function runElevated(owner, script, { signal, timeoutMs, cwd, onOut
   return result;
 }
 
+// Where the next elevated command without cwd starts (the feature's
+// `location` hook): the elevated session's current location, null when that
+// is not known, undefined when no session exists yet (it starts in the
+// workspace).
+export function elevatedSessionLocation(owner) {
+  const session = resolveState(owner)?.session;
+  return session ? session.location : undefined;
+}
+
 export async function elevatedSessionStatus(owner) {
   const state = resolveState(owner);
   const session = state?.session;

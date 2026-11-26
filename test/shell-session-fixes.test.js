@@ -3,7 +3,7 @@
 // powershell.exe cases run on Windows only; the rest run everywhere.
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -308,5 +308,126 @@ test("commands without background programs never carry the background note, also
     assert.equal(result.background_output, undefined, JSON.stringify(result));
     const status = await session.status();
     assert.equal(status.running, true);
+  }
+});
+
+// ---- the approval check and the session's current location -------------------
+
+const { shellCommandRisk, decideApproval, preflightShell } = await import("../src/approvals.js");
+const { configureScriptCheck, disposeScriptCheck, scriptCheckOptions } = await import("../src/script-check.js");
+const features = await import("../src/features/index.js");
+const { runShellLocation } = await import("../src/features/shell-session.js");
+
+const OUTSIDE_DELETE = "Deletes outside the workspace";
+const riskLabels = (risk) => (risk?.findings ?? []).map((finding) => finding.label);
+
+test("a shell command without cwd is checked in the location its tool reports", () => {
+  // Drive-letter paths are absolute only on Windows.
+  const cases = [["bash", "rm report.docx", "/work/project", "/home/someone/Documents"]];
+  if (windows) cases.push(["powershell", "Remove-Item report.docx", "C:\\work\\project", "C:\\Users\\someone\\Documents"]);
+  for (const [shell, command, inside, elsewhere] of cases) {
+    const tool = { name: "run_shell", args: { command } };
+    const options = { shell, workspace: inside };
+    assert.equal(shellCommandRisk(tool, options), null, shell);
+    assert.equal(shellCommandRisk(tool, { ...options, location: inside }), null, shell);
+    assert.deepEqual(riskLabels(shellCommandRisk(tool, { ...options, location: elsewhere })), [OUTSIDE_DELETE], shell);
+    // An explicit cwd says where the command runs; the location is not used.
+    const withCwd = { name: "run_shell", args: { command, cwd: inside } };
+    assert.equal(shellCommandRisk(withCwd, { ...options, location: elsewhere }), null, shell);
+    // The decision follows: no prompt inside the workspace, a prompt elsewhere.
+    const decide = (location) => decideApproval(tool, { readOnly: false, confirmTools: false, rules: [], shell, workspace: inside, location });
+    assert.equal(decide(undefined).decision, "allow", shell);
+    assert.equal(decide(elsewhere).decision, "ask", shell);
+    assert.equal(decide(elsewhere).source, "risk", shell);
+  }
+});
+
+test("an unknown location makes relative paths count as outside the workspace", () => {
+  const shell = windows ? "powershell" : "bash";
+  const tool = { name: "run_shell", args: { command: windows ? "Remove-Item report.docx" : "rm report.docx" } };
+  assert.equal(shellCommandRisk(tool, { shell, workspace }), null);
+  assert.deepEqual(riskLabels(shellCommandRisk(tool, { shell, workspace, location: null })), [OUTSIDE_DELETE]);
+  const decision = decideApproval(tool, { readOnly: false, confirmTools: false, rules: [], shell, workspace, location: null });
+  assert.equal(decision.decision, "ask");
+});
+
+test("run_shell reports its session's location to the approval check, except for one-off runs", () => {
+  const states = features.createFeatureStates("agent-location");
+  const state = states["shell-session"];
+  const tool = (args) => ({ name: "run_shell", args });
+  // No session yet: the first call starts in the workspace.
+  assert.equal(features.featureToolLocation(states, tool({ command: "x" })), undefined);
+  state.session = { location: "D:\\elsewhere", dispose: async () => {} };
+  assert.equal(features.featureToolLocation(states, tool({ command: "x" })), windows ? "D:\\elsewhere" : undefined);
+  assert.equal(features.featureToolLocation(states, tool({ command: "x", fresh: true })), undefined);
+  assert.equal(features.featureToolLocation(states, { name: "read_file", args: { path: "x" } }), undefined);
+  state.session = { location: null, dispose: async () => {} };
+  assert.equal(features.featureToolLocation(states, tool({ command: "x" })), windows ? null : undefined);
+  assert.equal(runShellLocation({ command: "x" }, { state: { session: null } }), undefined);
+  // A feature that cannot say where the call runs is an unknown location, not the workspace.
+  state.session = { get location() { throw new Error("fixture"); }, dispose: async () => {} };
+  assert.equal(features.featureToolLocation(states, tool({ command: "x" })), windows ? null : undefined);
+  state.session = null;
+});
+
+test("the session knows where the next command starts", { skip: !windows }, async () => {
+  const elsewhere = join(fixture, "elsewhere");
+  mkdirSync(elsewhere, { recursive: true });
+  const session = newSession();
+  assert.equal(session.location, workspace, "a session that has not started yet starts in its folder");
+  await session.run({ command: "'start'" });
+  assert.equal(session.location, workspace);
+  await session.run({ command: `Set-Location -LiteralPath '${elsewhere}'` });
+  assert.equal(session.location, elsewhere);
+  // A registry key is not a folder: relative paths there do not name files.
+  await session.run({ command: "Set-Location HKCU:\\Software" });
+  assert.equal(session.location, null);
+  await session.run({ command: "'still in the registry'" });
+  assert.equal(session.location, null);
+  await session.run({ command: "'back'", cwd: elsewhere });
+  assert.equal(session.location, elsewhere);
+  // A session that ended on its own is replaced by one in the session folder.
+  process.kill(session.pid);
+  assert.ok(await waitUntil(() => !session.running));
+  assert.equal(session.location, workspace);
+  await session.run({ command: `Set-Location -LiteralPath '${elsewhere}'` });
+  await session.reset();
+  assert.equal(session.location, workspace);
+});
+
+test("after Set-Location out of the workspace a relative delete asks, and a relative script is the one inspected", { skip: !windows }, async () => {
+  const elsewhere = join(fixture, "documents");
+  mkdirSync(elsewhere, { recursive: true });
+  writeFileSync(join(elsewhere, "report.docx"), "fixture");
+  writeFileSync(join(elsewhere, "cleanup.ps1"), "$p = @{ Path = '.\\old'; Recurse = $true }\nRemove-Item @p\n");
+  const states = features.createFeatureStates("agent-set-location");
+  const handlers = features.bindFeatureHandlers(states, "agent-set-location");
+  const gateTimeoutMs = scriptCheckOptions().gateTimeoutMs;
+  configureScriptCheck({ gateTimeoutMs: 60_000 });
+  try {
+    const moved = await handlers.run_shell({ command: `Set-Location -LiteralPath '${elsewhere}'` });
+    assert.equal(moved.exit_code, 0, JSON.stringify(moved));
+
+    const remove = { name: "run_shell", args: { command: "Remove-Item report.docx" } };
+    const location = features.featureToolLocation(states, remove);
+    assert.equal(location, elsewhere);
+    const base = { readOnly: false, confirmTools: false, rules: [], shell: "powershell", workspace };
+    assert.equal(decideApproval(remove, base).decision, "allow", "what the check concluded without the session's location");
+    const decision = decideApproval(remove, { ...base, location });
+    assert.equal(decision.decision, "ask");
+    assert.deepEqual(riskLabels(decision.risk), [OUTSIDE_DELETE]);
+    // fresh: true runs in the workspace, where the same command is harmless.
+    const fresh = { name: "run_shell", args: { command: "Remove-Item report.docx", fresh: true } };
+    assert.equal(decideApproval(fresh, { ...base, location: features.featureToolLocation(states, fresh) }).decision, "allow");
+
+    const script = { name: "run_shell", args: { command: "& .\\cleanup.ps1" } };
+    const unseen = await preflightShell(script, { shell: "powershell", workspace });
+    assert.deepEqual(riskLabels(unseen), [], "no such script in the workspace");
+    const seen = await preflightShell(script, { shell: "powershell", workspace, location });
+    assert.ok(riskLabels(seen).includes("Deletes files recursively"), JSON.stringify(seen));
+  } finally {
+    configureScriptCheck({ gateTimeoutMs });
+    disposeScriptCheck();
+    await features.disposeFeatureStates(states);
   }
 });

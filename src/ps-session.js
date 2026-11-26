@@ -137,6 +137,12 @@ function Get-EdithLocation {
   try { return $edithRunspace.SessionStateProxy.Path.CurrentFileSystemLocation.ProviderPath } catch { return $null }
 }
 
+# Whether the session's current location is a folder. After Set-Location to a
+# registry key (or Cert:, Env:, ...) relative paths no longer name files.
+function Test-EdithFileSystemLocation {
+  try { return [string]$edithRunspace.SessionStateProxy.Path.CurrentLocation.Provider.Name -eq 'FileSystem' } catch { return $false }
+}
+
 # The code passed to 'exit' by the last command, or null. 'exit' in a hosted
 # pipeline asks the console host to exit later; read and clear that request.
 function Read-EdithExitRequest {
@@ -222,7 +228,7 @@ function Invoke-EdithRun($Request) {
   # break to a label that no loop has gets past the wrapper's own loop.
   else { [Console]::Error.WriteLine('The command ended before it finished (for example a break to a label that no enclosing loop has); the statements after that point did not run.') }
   $ps.Dispose()
-  return @{ exit_code = $exitCode; stopped = $stopped; cwd = (Get-EdithLocation) }
+  return @{ exit_code = $exitCode; stopped = $stopped; cwd = (Get-EdithLocation); filesystem = (Test-EdithFileSystemLocation) }
 }
 
 function Get-EdithStatus {
@@ -501,6 +507,10 @@ export class PowerShellSession {
   #starts = 0;
   #commands = 0;
   #cwd;
+  // Whether #cwd is where the next command without cwd really starts: false
+  // after a command that left no location report, or left the session in a
+  // location that is not a folder (a registry key, for example).
+  #cwdKnown = true;
   // A session process ended without EDITH ending it (killed from outside, a
   // crash) and no result has said so yet.
   #lostUnreported = false;
@@ -534,6 +544,14 @@ export class PowerShellSession {
 
   // Whether a host process is running.
   get running() { return Boolean(this.#host?.alive); }
+
+  // The folder a command without cwd starts in: the running session's current
+  // location, or the session folder when the next command starts a new
+  // session. null when a session runs but its location is not known.
+  get location() {
+    if (!this.#host?.alive) return this.#options.cwd;
+    return this.#cwdKnown ? this.#cwd : null;
+  }
 
   // Startup facts the host reported ({ pid, elevated, user_sid, ... }), or null.
   get info() { return this.#host?.alive ? { ...this.#host.info } : null; }
@@ -619,6 +637,7 @@ export class PowerShellSession {
       // when EDITH exits makes the host exit too.
       for (const handle of [...(launched.handles ?? []), host.socket]) handle?.unref?.();
       this.#cwd = host.info.cwd || this.#options.cwd;
+      this.#cwdKnown = true;
       // Nothing written before the session was ready is a command's output.
       host.stdout.takeIdleChars();
       host.stderr.takeIdleChars();
@@ -731,6 +750,7 @@ export class PowerShellSession {
         host.stdout.release();
         host.stderr.release();
         if (reply?.cwd) this.#cwd = reply.cwd;
+        this.#cwdKnown = Boolean(reply?.cwd) && reply.filesystem !== false;
         const result = {
           command,
           shell: this.#options.label,
