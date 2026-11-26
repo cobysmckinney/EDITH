@@ -434,4 +434,14 @@ queued something. Methods (global; arguments validated in the preload and again 
 | `undo(name, version?)` | `{ action, name, version }` | Restores the version that change replaced (after an earlier undo that is not always the number below), or removes a newly learned skill (its text stays in `.history`). Rejects when the skill changed since `version`. |
 | `restore(name, version)` | `{ action, name, version }` | An earlier version's text becomes a new version. Version numbers are never reused and no history file is written over. |
 | `archive(name)` / `unarchive(name)` | `{ action, name }` | Moves to or from `~/.edith/skills/.archive`; never deletes. `unarchive` takes a `name` from the view's `archived` list: the skill's name, or `<name>.<number>` for a further archived skill of the same name (it comes back as `<name>`). |
-| `decide(suggestionId, decision)` | view | `decision`: `approve` or `reject` (suggest-mode review queue). An approval that cannot be applied rejects with the reason and leaves the suggestion in the queue; it is removed once applied, or on `reject`. |
+| `decide(suggestionId, decision, text?)` | view | `decision`: `approve` or `reject` (suggest-mode review queue). With `approve`, `text` is a suggested skill as the user edited it ("Edit, then approve"): it is checked like a learned skill before the suggestion leaves the queue, so a refusal leaves it pending, and it is saved instead of the suggested text. Only suggestions with `editable: true` take it. |
+| `source(name)` | `{ name, version, text }` | A personal skill's Markdown for the editor, without the learning front matter. Rejects for built-in skills. |
+| `edit(name, text, version)` | `{ action, name, version, previousVersion }` | Saves the edited Markdown as the skill's next version (History and Undo work as for any change). `version` is the one `source` returned; the edit is refused when the skill changed since. Main refuses text a learned skill may not contain (a credential, instructions to skip approvals, changes to EDITH's settings), text over the size limit, and an `edith-skill-metadata` block added to a skill that had none. The renderer never writes skill files. |
+
+A suggestion in `view().suggestions` is `{ id, kind, createdAt, reason, name, title, preview }`, plus `mode` for a
+skill. A suggested skill (new, update or merge) also has `editable: true` and `diff`: a plain-text line diff of
+`preview` against the skill it would change (`- ` removed, `+ ` added, two spaces unchanged), empty for a new skill.
+Show `diff` and `preview` as text, never as markup: they are written by the model.
+
+In chat, the `update_skill` tool (on-demand tool group `skills`) corrects a personal skill through the same check
+and versioned save. Its approval text shows the changed lines; it is refused in unattended runs.

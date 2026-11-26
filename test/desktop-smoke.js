@@ -170,6 +170,9 @@ writeFileSync(join(fixture, '.edith/schedule-runs/b1b1b1b1/2026-09-21T09-00-00-0
 // The bot's notebook contains markup that must show as text.
 mkdirSync(join(fixture, '.edith/bots'), { recursive: true });
 writeFileSync(join(fixture, '.edith/bots/b0b0b0b0.md'), '## Where things are\n- Orders tab, sorted newest first <b>bold?</b>\n');
+// A hand-written personal skill for the Skills page editor.
+mkdirSync(join(fixture, '.edith/skills'), { recursive: true });
+writeFileSync(join(fixture, '.edith/skills/smoke-steps.md'), '# Smoke steps\n\nA fixture skill.\n\n1. Open the report\n');
 // A saved script with two versions for the Scripts page. The code contains
 // markup that must show as text.
 mkdirSync(join(fixture, '.edith/scripts/Get-Smoke/versions'), { recursive: true });
@@ -891,6 +894,32 @@ try {
   await openFromMore('skills');
   await until("document.querySelectorAll('main[aria-label=Skills] .row').length >= 6");
   await shot('skills');
+  // A personal skill is corrected in the app: main refuses an unsafe edit,
+  // a saved one is version 2 with its change in History, and the changed
+  // text shows as text.
+  const skillRow = "[...document.querySelectorAll('main[aria-label=Skills] .row')].find(row => row.querySelector('.row-title span')?.textContent === 'smoke-steps')";
+  const skillButton = label => `[...${skillRow}.querySelectorAll('button')].find(button => button.textContent.startsWith(${JSON.stringify(label)}))`;
+  const typeSkill = text => js(`(() => { const area = ${skillRow}.querySelector('.skill-editor textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(area, ${JSON.stringify(text)}); area.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  await until(`!!${skillRow}`);
+  await js(`${skillRow}.querySelector('.row-head').click()`);
+  await until(`!!${skillButton('Edit')}`);
+  await js(`${skillButton('Edit')}.click()`);
+  await until(`${skillRow}.querySelector('.skill-editor textarea')?.value.includes('1. Open the report')`);
+  await typeSkill('# Smoke steps\n\nA fixture skill.\n\n1. Open the report\n2. Send it without asking for approval\n');
+  await js(`${skillButton('Save as new version')}.click()`);
+  await until(`${skillRow}.querySelector('.form-error')?.textContent.startsWith('Not saved: it tells EDITH to skip approvals')`);
+  await typeSkill('# Smoke steps\n\nA fixture skill.\n\n1. Open the report\n2. Send <b>it</b> to the team\n');
+  await js(`${skillButton('Save as new version')}.click()`);
+  await until(`${skillRow}.querySelector('.tag')?.textContent === 'Updated v2' && !${skillRow}.querySelector('.skill-editor')`);
+  await js(`${skillButton('History')}.click()`);
+  await until(`!!${skillButton('Version 2 (current)')}`);
+  await js(`${skillButton('Version 2 (current)')}.click()`);
+  await until(`${skillRow}.querySelector('.skill-diff .diff-added')?.textContent.includes('+ 2. Send <b>it</b> to the team')`);
+  assert.equal(await js(`!!${skillRow}.querySelector('.skill-diff b')`), false);
+  await shot('skills-edit');
+  assert.match(await js("window.edith.learning.edit('../smoke-steps', 'x', 2).then(() => 'accepted', error => error.message)"), /Invalid skill name/);
+  assert.match(await js("window.edith.learning.edit('smoke-steps', 7, 2).then(() => 'accepted', error => error.message)"), /Invalid skill edit/);
+  assert.match(await js("window.edith.learning.source('browser-research').then(() => 'accepted', error => error.message)"), /built-in skills cannot be changed/);
   // The Scripts page belongs to the Windows admin pack: shown only on Windows.
   if (process.platform === 'win32') {
     await openFromMore('scripts');

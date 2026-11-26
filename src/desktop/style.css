@@ -953,6 +953,10 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
 .skill-stats { font-size: 12px; }
 .skill-history { display: grid; gap: 6px; margin-top: 10px; }
 .skill-diff { max-height: 360px; overflow: auto; margin: 6px 0 0; padding: 10px; border-radius: var(--radius); background: var(--raised); font-family: var(--mono); font-size: 12px; line-height: 1.45; white-space: pre-wrap; word-break: break-word; }
+.skill-diff .diff-added { color: var(--patina); background: var(--patina-deep); }
+.skill-diff .diff-removed { color: var(--pomegranate); background: var(--pomegranate-deep); }
+.skill-editor textarea { width: 100%; font-family: var(--mono); font-size: 12.5px; line-height: 1.5; }
+.skill-editor .page-note { margin-top: 6px; }
 .learning-mode { margin-bottom: 12px; }
 .archived-skills { margin: 8px 0 16px; color: var(--muted); font-size: 13px; }
 .archived-skills summary { cursor: pointer; margin-bottom: 8px; }

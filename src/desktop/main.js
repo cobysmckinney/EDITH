@@ -614,7 +614,9 @@ function installDataHandlers() {
   handle('learning-restore', (name, version) => learning.restoreVersionFromDesktop(name, version));
   handle('learning-archive', name => learning.archiveFromDesktop(name));
   handle('learning-unarchive', name => learning.unarchiveFromDesktop(name));
-  handle('learning-suggestion', (id, decision) => learning.suggestionFromDesktop(id, decision));
+  handle('learning-suggestion', (id, decision, text = null) => learning.suggestionFromDesktop(id, decision, text));
+  handle('learning-source', name => learning.sourceFromDesktop(name));
+  handle('learning-edit', (name, text, version) => learning.editFromDesktop(name, text, version));
   // Script library (Windows admin pack): loaded on first use, refused elsewhere.
   handle('scripts', async () => (await scriptsData()).scriptsView());
   handle('script', async (name, version) => (await scriptsData()).scriptView(name, version));
