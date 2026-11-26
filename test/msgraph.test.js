@@ -530,6 +530,56 @@ test("a sign-in made, renewed or removed by another EDITH process is picked up",
   await assert.rejects(second.session.accessToken(), (error) => error instanceof SignInRequired && !error.expired);
 });
 
+test("a renewal that overlaps another process's save renews again instead of asking for a sign-in", async () => {
+  const identity = fakeIdentity();
+  const rejected = new Set();
+  const fetch = async (url, init) => {
+    if (!rejected.has(new URLSearchParams(init.body).get("refresh_token"))) return identity.fetch(url, init);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    return json({ error: "invalid_grant", error_description: "AADSTS70000: The refresh token was already used." }, 400);
+  };
+  const { session, store, clock } = sessionWith({ identity, fetch });
+  await session.signIn({ cloud: "USGov" });
+  clock.now += 56 * 60_000;
+  identity.state.delay = 30;
+  const renewals = () => identity.requests.filter((request) => request.form.grant_type === "refresh_token");
+  const underway = () => new Promise((resolve) => setTimeout(resolve, 5));
+  // A scheduled run's process saves its rotated refresh token while this one renews.
+  const early = session.accessToken();
+  await underway();
+  store.replace({ ...store.saved, refresh_token: "refresh-other-process" });
+  const late = sendGraphRequest({ path: "/me/messages" }, { session, fetch: async () => json({ value: [] }) });
+  assert.equal((await early).token, "access-3", "the answer for the replaced record is dropped");
+  const result = await late;
+  assert.equal(result.status, 200);
+  assert.equal(result.sign_in_required, undefined);
+  assert.deepEqual(renewals().map((request) => request.form.refresh_token), ["refresh-1", "refresh-other-process"]);
+  assert.equal(session.status().signedIn, true);
+
+  // The old record's renewal failing is no verdict on the one that replaced it.
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  clock.now += 56 * 60_000;
+  rejected.add(store.saved.refresh_token);
+  const failing = session.accessToken();
+  await underway();
+  store.replace({ ...store.saved, refresh_token: "refresh-newer" });
+  const waiting = session.accessToken();
+  assert.equal((await failing).token, (await waiting).token);
+  assert.equal(renewals().at(-1).form.refresh_token, "refresh-newer");
+  assert.equal(session.status().problem, "");
+
+  // Signed out by the other process meanwhile: that is the one case with no sign-in.
+  clock.now += 56 * 60_000;
+  const before = renewals().length;
+  const pending = session.accessToken();
+  await underway();
+  store.replace(null);
+  const signedOut = sendGraphRequest({ path: "/me/messages" }, { session, fetch: async () => { throw new Error("must not be sent"); } });
+  await assert.rejects(pending, (error) => error instanceof SignInRequired && !error.expired && error.message === "Not signed in to Microsoft 365.");
+  assert.equal((await signedOut).sign_in_required, true);
+  assert.equal(renewals().length, before + 1);
+});
+
 test("sign-out forgets the account; a second sign-in while one is pending is refused", async () => {
   const { session, store } = sessionWith();
   assert.deepEqual(await session.signOut(), { signedOut: false, account: null });
