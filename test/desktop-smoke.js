@@ -5,7 +5,7 @@
 import { app, BrowserWindow, clipboard, dialog, nativeTheme, webContents } from 'electron';
 import os from 'node:os';
 import { syncBuiltinESMExports } from 'node:module';
-import { existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
 import assert from 'node:assert/strict';
@@ -33,6 +33,19 @@ const SITE_FORM = `<!doctype html><html><head><title>Smoke portal</title></head>
 <script>window.typedTrusted = null; document.getElementById('name').addEventListener('input', event => { window.typedTrusted = event.isTrusted; });</script>
 </body></html>`;
 const SITE_ORDERS = '<!doctype html><title>Orders</title><h1>Orders</h1><p>Order 1042 is open.</p>';
+// A page that asks for what would open a window of the system's: a new tab,
+// a file chooser, printing.
+const SITE_WINDOWS = `<!doctype html><html><head><title>Smoke windows</title></head><body>
+<a href="/site/first" target="_blank" style="position:absolute;left:10px;top:10px;width:160px;height:30px">Open order</a>
+<input id="file" type="file" style="position:absolute;left:10px;top:60px;width:240px;height:30px">
+<button style="position:absolute;left:10px;top:110px;width:160px;height:30px" onclick="window.print(); document.getElementById('out').textContent = 'Printed'">Print</button>
+<p id="out" style="position:absolute;top:160px"></p>
+<script>document.getElementById('file').addEventListener('change', event => { document.getElementById('out').textContent = 'Chose ' + event.target.files[0].name; });</script>
+</body></html>`;
+// The first page of a tab that a page opened says what its first script found.
+const SITE_FIRST = `<!doctype html><title>First</title><script>document.title = 'First page: print '
+  + (String(window.print).includes('[native code]') ? 'native' : 'replaced') + ', file picker ' + typeof window.showOpenFilePicker;</script>`;
+const SITE_PAGES = { '/site/orders': SITE_ORDERS, '/site/windows': SITE_WINDOWS, '/site/first': SITE_FIRST };
 
 const toolCall = (response, id, name, args) => sse(response,
   { choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id, type: 'function', function: { name, arguments: JSON.stringify(args) } }] } }] },
@@ -81,7 +94,7 @@ const sse = (response, ...chunks) => {
 function fakeProvider(request, response, body) {
   if (request.url.startsWith('/site/')) {
     response.writeHead(200, { 'Content-Type': 'text/html' });
-    response.end(request.url === '/site/orders' ? SITE_ORDERS : SITE_FORM);
+    response.end(SITE_PAGES[request.url.split('?')[0]] ?? SITE_FORM);
     return;
   }
   if (request.url.endsWith('/models')) {
@@ -406,6 +419,57 @@ try {
     for (const tab of (await browserState()).tabs) await js(`window.edith.browser.close(${JSON.stringify(tab.id)})`);
     await until("!!document.querySelector('#browser-panel .browser-empty')");
     assert.equal(window.contentView.children.length, 0);
+
+    // A page asks for a new tab, a file chooser and printing. No window of
+    // the system's opens for a page: what EDITH's own action asked for is
+    // told to EDITH, and the user's own click on a file field gets EDITH's
+    // file window. EDITH works here in a tab the user opened.
+    const { browserHost } = await import('../src/browser/host.js');
+    const edith = (operation, args = {}) => browserHost().run(operation, args, {});
+    const pause = () => new Promise(resolve => setTimeout(resolve, 25));
+    const usersTab = await js(`window.edith.browser.open(${JSON.stringify(`${site}/site/windows`)})`);
+    await until("document.querySelector('.browser-tab.selected .browser-tab-title')?.textContent === 'Smoke windows'");
+    const newTab = await edith('click', { tab: usersTab, x: 60, y: 25 });
+    assert.equal(newTab.opened_tabs?.length, 1, 'the link opened a tab');
+    assert.equal(newTab.opened_tabs[0].opened_by, 'EDITH', "a tab EDITH's click opened is EDITH's, also from a tab of the user's");
+    for (let i = 0; i < 200 && !tabContents(`${site}/site/first`)?.getTitle().startsWith('First page'); i++) await pause();
+    const firstPage = tabContents(`${site}/site/first`);
+    assert.equal(firstPage.getTitle(), 'First page: print replaced, file picker undefined', 'the first page of a tab a page opened is set up before its scripts run');
+    assert.equal(firstPage.getLastWebPreferences().disableDialogs, true, 'no native dialogs in a tab a page opened');
+    assert.equal((await edith('close_tab', { tab: newTab.opened_tabs[0].tab })).closed, newTab.opened_tabs[0].tab, 'EDITH closes the tab its click opened');
+    const windowsPage = tabContents(`${site}/site/windows`);
+    const fileField = await edith('click', { tab: usersTab, x: 60, y: 75 });
+    assert.match(String(fileField.page_requests_refused), /No file window was opened.*operation upload/);
+    const printing = await edith('click', { tab: usersTab, x: 60, y: 125 });
+    assert.match(String(printing.page_requests_refused), /does not print/);
+    assert.equal(await windowsPage.executeJavaScript("document.getElementById('out').textContent"), 'Printed', 'print() returns at once');
+    // The user's own click, in a tab EDITH did not touch.
+    const ownUrl = `${site}/site/windows?own`;
+    await js(`window.edith.browser.open(${JSON.stringify(ownUrl)})`);
+    for (let i = 0; i < 200 && !(tabContents(ownUrl) && window.contentView.children.length === 1); i++) await pause();
+    const ownPage = tabContents(ownUrl);
+    const chosenFile = join(fixture, 'chosen-report.txt');
+    writeFileSync(chosenFile, 'report');
+    const fileWindows = [];
+    const systemFileWindow = dialog.showOpenDialog;
+    dialog.showOpenDialog = async (owner, options) => { fileWindows.push([owner === window, options.properties]); return { canceled: false, filePaths: [chosenFile] }; };
+    try {
+      const chosen = () => ownPage.executeJavaScript("document.getElementById('out')?.textContent ?? ''");
+      for (let i = 0; i < 200 && await ownPage.executeJavaScript('document.readyState') !== 'complete'; i++) await pause();
+      // A click lands only once the page is drawn: click until the field has its file.
+      for (let attempt = 0; attempt < 8 && await chosen() !== 'Chose chosen-report.txt'; attempt++) {
+        ownPage.sendInputEvent({ type: 'mouseDown', x: 60, y: 75, button: 'left', clickCount: 1 });
+        ownPage.sendInputEvent({ type: 'mouseUp', x: 60, y: 75, button: 'left', clickCount: 1 });
+        for (let i = 0; i < 40 && await chosen() !== 'Chose chosen-report.txt'; i++) await pause();
+      }
+      assert.equal(await chosen(), 'Chose chosen-report.txt', 'the field gets the file the user chose');
+      assert.deepEqual(fileWindows[0], [true, ['openFile']], "the user chooses in EDITH's own file window, over the main window");
+    } finally { dialog.showOpenDialog = systemFileWindow; }
+    // The profile is recorded as this process's, and its screenshots are in a folder of its own.
+    assert.equal(JSON.parse(readFileSync(join(fixture, '.edith', 'browser.owner'), 'utf8')).pid, process.pid);
+    assert.equal(readdirSync(os.tmpdir()).filter(name => name.startsWith(`edith-browser-pages-${process.pid}-`)).length, 1);
+    for (const tab of (await browserState()).tabs) await js(`window.edith.browser.close(${JSON.stringify(tab.id)})`);
+    await until("!!document.querySelector('#browser-panel .browser-empty')");
     await js("document.getElementById('browser-close').click()");
     await until("!document.getElementById('browser-panel') && getComputedStyle(document.getElementById('sidebar')).display !== 'none'");
     await js(`window.edith.chats.setMode(${JSON.stringify(browserChat)}, 'auto')`);
