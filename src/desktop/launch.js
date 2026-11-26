@@ -578,10 +578,17 @@ export function relaunchCommand({ node, root, cwd = () => process.cwd() }) {
 //   Starts the desktop app (the smoke test passes its own entrypoint).
 async function runCli(args) {
   if (args[0] !== '--check') return launchDesktop(args[0] ? resolve(args[0]) : undefined);
-  const directoryIndex = args.indexOf('--runtime-dir');
-  const runtimeDirectory = directoryIndex > 0 ? args[directoryIndex + 1] : null;
-  if (directoryIndex > 0 && !runtimeDirectory) throw new Error('--runtime-dir needs a folder.');
-  const report = createProgressReporter(process.stderr, { everyPercent: args.includes('--every-percent') });
+  return runRuntimeCheck(args.slice(1));
+}
+
+// The check as a command, with its options ([--runtime-dir <folder>]
+// [--every-percent]): `launch.js --check` above, and the launcher's `check`
+// mode (src/cli.js), which runs it in the active release.
+export async function runRuntimeCheck(options = []) {
+  const directoryIndex = options.indexOf('--runtime-dir');
+  const runtimeDirectory = directoryIndex >= 0 ? options[directoryIndex + 1] : null;
+  if (directoryIndex >= 0 && !runtimeDirectory) throw new Error('--runtime-dir needs a folder.');
+  const report = createProgressReporter(process.stderr, { everyPercent: options.includes('--every-percent') });
   const { executable, version } = await checkDesktopRuntime(runtimeDirectory ? { cacheDirectory: resolve(runtimeDirectory), report } : { report });
   console.log(`Desktop runtime ${version || ''} starts: ${executable}`);
 }

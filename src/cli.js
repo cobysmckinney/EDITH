@@ -1,5 +1,6 @@
 // The modes behind src/main.js (the launcher): the terminal interface, the
-// scheduler daemon, one scheduled job, and the desktop app.
+// scheduler daemon, one scheduled job, the desktop app, and the commands for
+// troubleshooting (check, debug, --version, --help; src/cli-usage.js).
 import { recordDiagnostic } from "./diagnostics.js";
 import { installCrashReporting, reportIncident } from "./incidents.js";
 import { trustSystemCertificates } from "./system-ca.js";
@@ -104,27 +105,57 @@ async function runSchedulerDaemon() {
   process.once("SIGTERM", stop);
 }
 
+function failed(error) {
+  console.error(`EDITH: ${error.message}`);
+  process.exitCode = 1;
+}
+
+function runJob(argv) {
+  installCrashReporting();
+  return import("./scheduler.js").then(({ runJobCli }) => runJobCli(argv[3])).then((result) => {
+    process.exitCode = result.outcome === "Finished" ? 0 : 1;
+  }).catch((error) => {
+    reportIncident("scheduled_job_crashed", { error, phase: "run-job" });
+    console.error(`EDITH job: ${error.message}`);
+    process.exitCode = 1;
+  }).finally(() => {
+    // The result is already reported; a leftover handle must not hold the
+    // job open until the owner's timeout. Unref'd: a clean exit is not delayed.
+    setTimeout(() => process.exit(), 10_000).unref();
+  });
+}
+
+const printHelp = () => import("./cli-usage.js").then(({ USAGE }) => console.log(USAGE)).catch(failed);
+const printVersion = () => import("./cli-usage.js").then(({ versionText }) => console.log(versionText())).catch(failed);
+
+// What each first argument starts. They run in whichever release the
+// launcher (src/main.js) started, so in an updated install `check`, `debug`
+// and `--version` speak for the active release, not the install folder's copy.
+const MODES = {
+  scheduler: () => runSchedulerDaemon().catch((error) => { console.error(`EDITH scheduler: ${error.message}`); process.exitCode = 1; }),
+  "run-job": runJob,
+  desktop: () => import("./desktop/launch.js").then(({ launchDesktop }) => launchDesktop()).catch(failed),
+  // node src/main.js check [--runtime-dir <folder>] [--every-percent]
+  check: (argv) => import("./desktop/launch.js").then(({ runRuntimeCheck }) => runRuntimeCheck(argv.slice(3))).catch(failed),
+  // node src/main.js debug [--list|--latest|--read [file]|--run|--print]
+  debug: (argv) => import("./debug.js").then(({ runDebugCli, reportDebugFailure }) => runDebugCli(argv.slice(3)).catch(reportDebugFailure)).catch(failed),
+  version: printVersion, "--version": printVersion, "-v": printVersion,
+  help: printHelp, "--help": printHelp, "-h": printHelp,
+};
+
+// A first argument that names no mode: a typo must not open the terminal
+// interface (and, on a computer not set up yet, its setup questions).
+function unknownMode(mode) {
+  return import("./cli-usage.js").then(({ USAGE }) => {
+    console.error(`EDITH: unknown mode "${String(mode).replace(/[^\x20-\x7e]/g, "?").slice(0, 60)}".\n\n${USAGE}`);
+    process.exitCode = 2;
+  }).catch(failed);
+}
+
 // The mode named by argv[2] (process.argv of src/main.js, the launcher).
+// No argument opens the terminal interface.
 export function runCli(argv = process.argv) {
-  if (argv[2] === "scheduler") {
-    runSchedulerDaemon().catch((error) => { console.error(`EDITH scheduler: ${error.message}`); process.exitCode = 1; });
-  } else if (argv[2] === "run-job") {
-    installCrashReporting();
-    import("./scheduler.js").then(({ runJobCli }) => runJobCli(argv[3])).then((result) => {
-      process.exitCode = result.outcome === "Finished" ? 0 : 1;
-    }).catch((error) => {
-      reportIncident("scheduled_job_crashed", { error, phase: "run-job" });
-      console.error(`EDITH job: ${error.message}`);
-      process.exitCode = 1;
-    }).finally(() => {
-      // The result is already reported; a leftover handle must not hold the
-      // job open until the owner's timeout. Unref'd: a clean exit is not delayed.
-      setTimeout(() => process.exit(), 10_000).unref();
-    });
-  } else if (argv[2] === "desktop") {
-    import("./desktop/launch.js").then(({ launchDesktop }) => launchDesktop()).catch(error => {
-      console.error(`EDITH: ${error.message}`);
-      process.exitCode = 1;
-    });
-  } else start();
+  const mode = argv[2];
+  if (mode === undefined) return start();
+  return Object.hasOwn(MODES, mode) ? MODES[mode](argv) : unknownMode(mode);
 }
