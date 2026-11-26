@@ -295,6 +295,7 @@ export const DEFAULT_TUNABLES = {
   recoveryEnabled: true,
   promptCaching: false,
   streamUsage: false,
+  streamUsageAuto: true,
   contextTokens: null,
   compaction: "model",
   prices: { input: null, cachedInput: null, output: null },
@@ -303,9 +304,16 @@ export const DEFAULT_TUNABLES = {
 };
 
 // OpenAI documents stream_options; other gateways may reject it, so it is
-// only on by default there.
+// only on by default there. Without a saved STREAM_USAGE the default is
+// decided for the endpoint each request goes to (tunables.streamUsageAuto,
+// applied in src/api.js); this value, for the default endpoint, is what
+// Settings shows.
+export function isOpenAiEndpoint(apiUrl) {
+  try { return new URL(apiUrl).hostname === "api.openai.com"; } catch { return false; }
+}
+
 function defaultStreamUsage(config) {
-  try { return new URL(process.env.API_URL || config.API_URL).hostname === "api.openai.com"; } catch { return false; }
+  return isOpenAiEndpoint(process.env.API_URL || config.API_URL);
 }
 
 function parsePrice(key, raw, warnings) {
@@ -382,6 +390,9 @@ export function readTunables(config = readSavedConfig()) {
   // over a detected or assumed context window (src/context-window.js).
   tunables.maxContextCharsExplicit = String(config.MAX_CONTEXT_CHARS ?? "").trim() !== "" &&
     tunables.maxContextChars === Number(String(config.MAX_CONTEXT_CHARS).trim());
+  // No saved STREAM_USAGE (or an invalid one): each request decides by the
+  // endpoint it is sent to, which may not be the default endpoint.
+  tunables.streamUsageAuto = !["0", "1"].includes(String(config.STREAM_USAGE ?? "").trim());
 
   return { tunables, warnings, raw: config };
 }

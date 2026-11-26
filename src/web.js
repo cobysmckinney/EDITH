@@ -1,8 +1,10 @@
 // Direct web access: web_fetch reads a page as text, web_search queries a
 // configured search backend. Both are read-only and much cheaper than driving
-// a browser through screenshots. Pages that need a login or interaction still
-// go through the computer tool.
+// a browser through screenshots. Pages that need a login or interaction go to
+// EDITH's own browser in the desktop app and to the computer tool elsewhere
+// (src/web-routing.js); web_fetch says so when a page comes back unreadable.
 import { TextDecoder } from "node:util";
+import { interactiveWebRoute, interactiveWebHint } from "./web-routing.js";
 import { readSavedConfig } from "./config.js";
 import { detectBom } from "./binary.js";
 import { requestSignal } from "./request-signal.js";
@@ -313,10 +315,57 @@ function rememberPage(keys, value) {
   while (entries().length > MAX_CACHED_PAGES || chars() > MAX_CACHED_CHARS) forgetPage(entries()[0]);
 }
 
-function pageResult(base, page, start, maxChars, downloadTruncated) {
+function pageResult(base, page, start, maxChars, downloadTruncated, hint = "") {
   if (start > page.text.length) return { ...base, title: page.title, total_chars: page.text.length, error: `start ${start} is past the end of the page (${page.text.length} characters).` };
   return { ...base, title: page.title, ...pageSlice(page.text, start, maxChars),
-    ...(downloadTruncated ? { download_truncated: true } : {}), notice: UNTRUSTED_NOTE };
+    ...(downloadTruncated ? { download_truncated: true } : {}), ...(hint ? { hint } : {}), notice: UNTRUSTED_NOTE };
+}
+
+// Signs that the text is not what a person would see in a browser: the page
+// is drawn by scripts, says it needs JavaScript, or is a sign-in page. The
+// thresholds are estimates; a wrong hint costs one sentence in the result.
+const SCRIPT_PAGE_MIN_HTML = 20_000;
+const SCRIPT_PAGE_MAX_TEXT = 400;
+const SHORT_PAGE_TEXT = 2_000;
+const NOSCRIPT_SCAN_LIMIT = 20;
+const NEEDS_JAVASCRIPT = /\b(?:enable|enabling|turn on|activate|requires?|needs?|without)\b[^.]{0,80}\bjavascript\b|\bjavascript\b[^.]{0,80}\b(?:is|must be|to be) (?:required|disabled|enabled|turned on)\b/i;
+const SIGN_IN_HOST = /^(?:login|signin|sso|auth|accounts?)\./i;
+const SIGN_IN_PATH = /\/(?:log[-_]?in|sign[-_]?in|sso|saml2?|adfs\/ls|oauth2?\/(?:v[\d.]+\/)?authori[sz]e)(?:[/.]|$)/i;
+
+// A <noscript> notice asking for JavaScript. Looks at a bounded number of
+// elements and a bounded slice of each, so the scan is linear in the page.
+function asksForJavaScript(html) {
+  const lower = html.toLowerCase();
+  let from = 0;
+  for (let seen = 0; seen < NOSCRIPT_SCAN_LIMIT; seen++) {
+    const open = lower.indexOf("<noscript", from);
+    if (open < 0) return false;
+    const close = lower.indexOf("</noscript", open);
+    const inner = html.slice(open, Math.min(close < 0 ? html.length : close, open + 2_000));
+    if (NEEDS_JAVASCRIPT.test(inner.replace(/<[^>]{0,400}>/g, " "))) return true;
+    from = open + 9;
+  }
+  return false;
+}
+
+function looksLikeSignIn(address) {
+  try {
+    const url = new URL(address);
+    return SIGN_IN_HOST.test(url.hostname) || SIGN_IN_PATH.test(url.pathname);
+  } catch { return false; }
+}
+
+// Why a fetched page probably needs a real browser, or "" when it reads fine.
+export function unreadablePageReason({ html = "", text = "", requestedUrl = "", finalUrl = "" }) {
+  const short = text.length < SHORT_PAGE_TEXT;
+  if (looksLikeSignIn(finalUrl) && (short || !looksLikeSignIn(requestedUrl))) {
+    return "This looks like a sign-in page, not the content that was asked for.";
+  }
+  if (html.length >= SCRIPT_PAGE_MIN_HTML && text.length < SCRIPT_PAGE_MAX_TEXT) {
+    return "The page's HTML is large but almost no text came out of it, so its content is probably drawn by scripts.";
+  }
+  if (short && asksForJavaScript(html)) return "The page says it needs JavaScript.";
+  return "";
 }
 
 // PDF, Office and CSV responses are saved whole (never truncated, which
@@ -343,7 +392,7 @@ export async function webFetchTool(args = {}, context = {}) {
   const cached = cachedPage(url.href);
   if (cached) {
     return pageResult({ url: url.href, final_url: cached.finalUrl, status: cached.status, content_type: cached.contentType,
-      duration_ms: Date.now() - started, from_cache: true }, cached.page, start, maxChars, cached.downloadTruncated);
+      duration_ms: Date.now() - started, from_cache: true }, cached.page, start, maxChars, cached.downloadTruncated, cached.hint);
   }
   try {
     const { response, finalUrl } = await fetchFollowing(url, requestSignal(context.signal, FETCH_TIMEOUT_MS), { lookup: context.lookup });
@@ -358,17 +407,20 @@ export async function webFetchTool(args = {}, context = {}) {
     const { bytes, truncated: downloadTruncated } = await readLimited(response, MAX_DOWNLOAD_BYTES);
     const base = { url: url.href, final_url: finalUrl, status: response.status, content_type: type || "unknown", duration_ms: Date.now() - started };
     if (!response.ok) {
-      return { ...base, error: `HTTP ${response.status} ${response.statusText}`.trim(), content: htmlToText(decodeBody(bytes, contentType), finalUrl).text.slice(0, 1_000) };
+      const refused = response.status === 401 || response.status === 403;
+      return { ...base, error: `HTTP ${response.status} ${response.statusText}`.trim(), content: htmlToText(decodeBody(bytes, contentType), finalUrl).text.slice(0, 1_000),
+        ...(refused ? { hint: interactiveWebHint("The site refused this request, which usually means it wants a sign-in or a real browser.") } : {}) };
     }
     if (/^(image|audio|video)\//.test(type) || type === "application/octet-stream" || type === "application/zip") {
       return { ...base, bytes: bytes.length, error: `This is ${type} content, not text. Download it with run_shell (for example curl -L -o file URL) and inspect it with a suitable tool.` };
     }
     const raw = decodeBody(bytes, contentType);
-    const page = /html|xml/.test(type) || /^\s*<(?:!doctype|html)/i.test(raw)
-      ? htmlToText(raw, finalUrl)
-      : { title: "", text: raw };
-    rememberPage([url.href, finalUrl], { finalUrl, status: response.status, contentType: base.content_type, page, downloadTruncated });
-    return pageResult(base, page, start, maxChars, downloadTruncated);
+    const isHtml = /html|xml/.test(type) || /^\s*<(?:!doctype|html)/i.test(raw);
+    const page = isHtml ? htmlToText(raw, finalUrl) : { title: "", text: raw };
+    const reason = isHtml ? unreadablePageReason({ html: raw, text: page.text, requestedUrl: url.href, finalUrl }) : "";
+    const hint = reason ? interactiveWebHint(reason) : "";
+    rememberPage([url.href, finalUrl], { finalUrl, status: response.status, contentType: base.content_type, page, downloadTruncated, hint });
+    return pageResult(base, page, start, maxChars, downloadTruncated, hint);
   } catch (error) {
     if (context.signal?.aborted) throw error;
     if (error.privateTarget) return { url: url.href, error: error.message };
@@ -460,7 +512,9 @@ export async function webSearchTool(args = {}, context = {}) {
   }
 }
 
-export const WEB_TOOL_DEFINITIONS = [
+// Built when the tool list is (src/tool-definitions.js), once the features
+// have said which tool interactive pages go to in this process.
+export const webToolDefinitions = (route = interactiveWebRoute()) => [
   {
     type: "function",
     function: {
@@ -481,7 +535,7 @@ export const WEB_TOOL_DEFINITIONS = [
     type: "function",
     function: {
       name: "web_fetch",
-      description: "Fetch a web page or text/JSON URL directly and return its readable text (headings, lists and links kept as Markdown). PDF, DOCX, XLSX, PPTX and CSV/TSV files are saved instead and return saved_path for extract_document. Much faster than the computer tool for public pages. Long pages are paged: pass start from next_start to continue (served from a 5-minute cache). Public internet addresses only; local and private-network addresses are refused. Use the computer tool instead for pages behind a login or that need interaction.",
+      description: `Fetch a web page or text/JSON URL directly and return its readable text (headings, lists and links kept as Markdown). PDF, DOCX, XLSX, PPTX and CSV/TSV files are saved instead and return saved_path for extract_document. Much faster than ${route.label} for public pages. Long pages are paged: pass start from next_start to continue (served from a 5-minute cache). Public internet addresses only; local and private-network addresses are refused. Use ${route.label} instead for pages behind a login or that need interaction.`,
       parameters: {
         type: "object",
         properties: {

@@ -8,7 +8,7 @@
 // cancellation and full output files. Parameter values are written to a
 // temp JSON file and splatted; they never appear in the command text.
 import {
-  saveScript, listScripts, showScript, prepareScriptRun, loadSavedScript, scriptRiskFindings, recordScriptRun, testScript,
+  saveScript, listScripts, showScript, prepareScriptRun, loadSavedScript, loadScriptTests, scriptRiskFindings, recordScriptRun, testScript,
   generateTests, deleteScript, exportScript, writeParamsFile, buildRunCommand, SCRIPT_ORIGINS,
 } from "../scripts.js";
 import { runShellInSession } from "./shell-session.js";
@@ -61,7 +61,7 @@ const definitions = [
     }, ["name"]),
   definition("script_test",
     "Test a saved script without installing anything: runs its Pester tests (tests/<name>.Tests.ps1) when Pester is installed, "
-      + "else PSScriptAnalyzer when installed, else a parse-only check, and reports which was used. Pester tests may run the script.",
+      + "else PSScriptAnalyzer when installed, else a parse-only check, and reports which was used. Pester runs the tests file, which may run the script: the user sees the risks of both.",
     { name: NAME }, ["name"]),
   definition("script_generate_tests",
     "Write a starter Pester tests file for a saved script (parse, help and parameter checks; it does not run the script), "
@@ -135,12 +135,32 @@ async function preflightScriptRun(args = {}, { signal } = {}) {
   };
 }
 
-// script_test runs Pester, which may run the script: show its risks too.
+// What each approved script_test call was checked against: the hashes of the
+// script and of its tests file (null when it has none). Keyed like approvedScripts.
+const approvedTests = new WeakMap();
+
+// script_test runs Pester on the tests file, which is code of its own and
+// may run the script: the risks of both are shown. The tests file is never
+// saved through script_save, so nothing else ever classifies it.
 async function preflightScriptTest(args = {}, { signal } = {}) {
-  let plan;
-  try { plan = loadSavedScript(args.name); } catch (error) { return blocked(`Not executed: ${error.message}`); }
-  const findings = await scriptRiskFindings(plan.text, plan.meta, { signal });
-  return { findings, details: { kind: "script_test", name: plan.name, version: plan.meta.version, modified: plan.modified } };
+  let plan, tests;
+  try {
+    plan = loadSavedScript(args.name);
+    tests = loadScriptTests(plan.name);
+  } catch (error) { return blocked(`Not executed: ${error.message}`); }
+  const scriptFindings = await scriptRiskFindings(plan.text, plan.meta, { signal });
+  const findings = tests ? await scriptRiskFindings(tests.text, { risks: scriptFindings }, { signal }) : scriptFindings;
+  approvedTests.set(args, { script: plan.sha256, tests: tests?.sha256 ?? null });
+  return { findings, details: { kind: "script_test", name: plan.name, version: plan.meta.version, modified: plan.modified, tests_file: tests?.file ?? null } };
+}
+
+// The file that changed since a script_test call was approved, or null.
+function changedSinceApproval(args) {
+  const approved = approvedTests.get(args);
+  if (!approved) return null;
+  if (loadSavedScript(args.name).sha256 !== approved.script) return "script.ps1";
+  const tests = loadScriptTests(args.name);
+  return (tests?.sha256 ?? null) !== approved.tests ? tests?.file ?? "the tests file" : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -213,7 +233,11 @@ export async function handleRun(args = {}, context = {}) {
 }
 
 async function handleTest(args = {}, context = {}) {
-  try { return await testScript(args, { signal: context.signal }); } catch (error) { return errorResult(error, context.signal); }
+  try {
+    const changed = changedSinceApproval(args);
+    if (changed) return { error: `Not executed: ${changed} of ${args.name} changed on disk after the test was approved. Ask again to review what would run.`, not_executed: true };
+    return await testScript(args, { signal: context.signal });
+  } catch (error) { return errorResult(error, context.signal); }
 }
 
 async function handleGenerateTests(args = {}, context = {}) {

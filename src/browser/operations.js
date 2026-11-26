@@ -58,8 +58,15 @@ export function parseKey(value) {
   return { key: single && parts.length ? key.toLowerCase() : key, modifiers: parts };
 }
 
+// The longest address the tool takes as an argument. Addresses a page goes
+// to by itself are not held to it: sign-in redirects (SAML, OpenID Connect)
+// and app state in the address run longer.
+export const MAX_URL_CHARS = 4_096;
+
+// An http or https address (or the blank page), of any length. Also the
+// guard for where a page may navigate, redirect or open a tab.
 export function isWebUrl(value) {
-  if (typeof value !== "string" || value.length > 4_096) return false;
+  if (typeof value !== "string") return false;
   if (value === "about:blank") return true;
   try {
     const url = new URL(value);
@@ -69,8 +76,9 @@ export function isWebUrl(value) {
 
 const KINDS = {
   tab: (value) => typeof value === "string" && /^t[1-9][0-9]{0,5}$/.test(value),
-  ref: (value) => typeof value === "string" && /^e[1-9][0-9]{0,6}$/.test(value),
-  url: isWebUrl,
+  // Numbered for the tab's whole life, across every page it loads.
+  ref: (value) => typeof value === "string" && /^e[1-9][0-9]{0,8}$/.test(value),
+  url: (value) => isWebUrl(value) && value.length <= MAX_URL_CHARS,
   text: (value) => typeof value === "string" && value.length <= 16_000,
   query: (value) => typeof value === "string" && value.length > 0 && value.length <= 200,
   key: (value) => parseKey(value) !== null,

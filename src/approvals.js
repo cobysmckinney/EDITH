@@ -19,7 +19,7 @@
 // CONFIRM_TOOLS=0 or a matching pattern allow rule; only an exact allow rule
 // for that command skips the prompt, and a deny rule still wins.
 import { readFileSync, statSync, writeFileSync, renameSync, mkdirSync } from "node:fs";
-import { dirname, join, isAbsolute, resolve } from "node:path";
+import { dirname, join, isAbsolute, parse, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { APPROVALS_PATH } from "./constants.js";
@@ -130,14 +130,15 @@ export function ruleMatches(rule, tool) {
 
 // The command-safety findings for a run_shell call, or null when the call is
 // not a shell command or nothing risky was found. Relative and ~ cwd values
-// are resolved the way run_shell resolves them.
+// are resolved the way run_shell resolves them; location is where a call
+// without cwd starts (see shellCommandCwd).
 // parsedFindings are extra findings from the PowerShell parser (see
 // preflightShell); they are unioned with the text classifier's, never used
 // instead of them.
-export function shellCommandRisk(tool, { shell = defaultShell(), workspace = workspaceDirectory(), parsedFindings = [] } = {}) {
+export function shellCommandRisk(tool, { shell = defaultShell(), workspace = workspaceDirectory(), location, parsedFindings = [] } = {}) {
   const args = tool?.args ?? {};
   if (!SHELL_COMMAND_TOOLS.has(tool?.name) || typeof args.command !== "string") return null;
-  const cwd = shellCommandCwd(args, workspace);
+  const cwd = shellCommandCwd(args, workspace, location);
   const { findings } = classifyCommand(args.command, { shell, cwd, workspace });
   const seen = new Set(findings.map((finding) => `${finding.category}\0${finding.label}`));
   for (const finding of parsedFindings ?? []) {
@@ -148,8 +149,16 @@ export function shellCommandRisk(tool, { shell = defaultShell(), workspace = wor
 }
 
 // The run_shell working directory, resolved the way run_shell resolves it.
-function shellCommandCwd(args, workspace) {
-  let cwd = typeof args.cwd === "string" && args.cwd.trim() ? args.cwd.trim() : workspace;
+// Without a cwd argument the command starts in `location` when the tool keeps
+// a current directory of its own: on Windows run_shell shares one PowerShell
+// session per chat, and Set-Location in an earlier call carries over. null
+// means that directory is not known; relative paths are then resolved from
+// the root of the drive, so none of them counts as inside the workspace.
+function shellCommandCwd(args, workspace, location) {
+  const given = typeof args.cwd === "string" && args.cwd.trim() ? args.cwd.trim() : "";
+  if (!given && location === null) return parse(resolve(workspace)).root;
+  if (!given && typeof location === "string" && location) return location;
+  let cwd = given || workspace;
   if (cwd === "~" || cwd.startsWith("~/") || cwd.startsWith("~\\")) cwd = join(homedir(), cwd.slice(1));
   else if (!isAbsolute(cwd)) cwd = resolve(workspace, cwd);
   return cwd;
@@ -161,12 +170,12 @@ function shellCommandCwd(args, workspace) {
 // never an automatic allow), { blocked: true, message, errors } for syntax
 // errors (nothing should run), or { findings } to pass to decideApproval as
 // parsedFindings.
-export async function preflightShell(tool, { shell = defaultShell(), workspace = workspaceDirectory(), signal } = {}) {
+export async function preflightShell(tool, { shell = defaultShell(), workspace = workspaceDirectory(), location, signal } = {}) {
   const args = tool?.args ?? {};
   if (!SHELL_COMMAND_TOOLS.has(tool?.name) || shell !== "powershell" || typeof args.command !== "string" || !args.command.trim()) return null;
   let result;
   try {
-    result = await preflightShellCommand(args.command, { cwd: shellCommandCwd(args, workspace), workspace, signal });
+    result = await preflightShellCommand(args.command, { cwd: shellCommandCwd(args, workspace, location), workspace, signal });
   } catch (error) {
     if (signal?.aborted) throw error;
     return null;
@@ -199,7 +208,9 @@ function exactAllowRule(rules, tool) {
 // feature assessment (run_remote); both ask like a risky run_shell command.
 // policy ({ reasons }) always asks, whatever the rules or CONFIRM_TOOLS say;
 // only a deny rule still wins.
-export function decideApproval(tool, { readOnly, confirmTools, confirmToolsSkip = new Set(), approval, rules = [], shell, workspace, parsedFindings, toolFindings, policy, alwaysConfirm = false }) {
+// location: where a shell command without cwd starts when that is not the
+// workspace (see shellCommandCwd).
+export function decideApproval(tool, { readOnly, confirmTools, confirmToolsSkip = new Set(), approval, rules = [], shell, workspace, location, parsedFindings, toolFindings, policy, alwaysConfirm = false }) {
   const rule = rules.find((candidate) => ruleMatches(candidate, tool));
   if (rule?.decision === "deny") return { decision: "deny", source: "rule" };
   // save_skill always shows the workflow for confirmation before saving.
@@ -207,7 +218,7 @@ export function decideApproval(tool, { readOnly, confirmTools, confirmToolsSkip 
   // A definition with approval: "always" (change_apply, change_rollback) asks
   // every time, even with CONFIRM_TOOLS=0 or an allow rule; only deny wins.
   if (approval === "always") return { decision: "ask", source: "builtin" };
-  let risk = shellCommandRisk(tool, { shell, workspace, parsedFindings });
+  let risk = shellCommandRisk(tool, { shell, workspace, location, parsedFindings });
   if (!risk && !SHELL_COMMAND_TOOLS.has(tool.name)) {
     const findings = [...(parsedFindings ?? []), ...(toolFindings ?? [])];
     if (findings.length) risk = { findings };

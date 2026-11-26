@@ -3,7 +3,7 @@
 import { saveConfig } from '../config.js';
 import { readBuiltInSkills, readUserSkills } from '../extensions.js';
 import { readLearningConfig, listSuggestions, LEARNING_MODES } from '../learning/state.js';
-import { skillHistory, undoSkillChange, restoreSkillVersion, listArchivedSkills, restoreArchivedSkill, archiveSkill, skillStats, SKILL_FILE_NAME } from '../learning/skill-store.js';
+import { skillHistory, undoSkillChange, restoreSkillVersion, listArchivedSkills, restoreArchivedSkill, archiveSkill, skillStats, SKILL_FILE_NAME, ARCHIVED_SKILL_ID } from '../learning/skill-store.js';
 import { approveSuggestion, rejectSuggestion } from '../learning/apply.js';
 import { renderSkillBody } from '../learning/skill-file.js';
 import { recordDiagnostic } from '../diagnostics.js';
@@ -31,7 +31,8 @@ export function learningView() {
   return {
     mode: config.mode, dailyLimit: config.dailyLimit,
     suggestions: listSuggestions().map(suggestionView),
-    archived: listArchivedSkills().map(({ name, description }) => ({ name, description })),
+    // One row per archived copy. name is the copy's id ("<skill>" or "<skill>.<number>"): what unarchive takes.
+    archived: listArchivedSkills().map(({ id, description }) => ({ name: id, description })),
   };
 }
 
@@ -63,7 +64,10 @@ export function restoreVersionFromDesktop(name, version) {
 }
 
 export function archiveFromDesktop(name) { return archiveSkill(checkName(name)); }
-export function unarchiveFromDesktop(name) { return restoreArchivedSkill(checkName(name)); }
+export function unarchiveFromDesktop(id) {
+  if (typeof id !== 'string' || !ARCHIVED_SKILL_ID.test(id)) throw new Error('Invalid skill name.');
+  return restoreArchivedSkill(id);
+}
 
 export function suggestionFromDesktop(id, decision) {
   if (typeof id !== 'string' || !SUGGESTION_ID.test(id)) throw new Error('Invalid suggestion.');

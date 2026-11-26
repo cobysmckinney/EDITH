@@ -16,7 +16,10 @@
 // (download | iex, SendKeys, user32 P/Invoke...) are matched against a
 // flattened, lowercased copy of the whole text. Nested shells
 // (cmd /c, powershell -Command, bash -c, -EncodedCommand) are classified
-// recursively.
+// recursively, and so is a command handed to a launcher: Start-Process with
+// its -ArgumentList, cmd's start, eval, the remote command of ssh, wmic
+// process call create, and what a shell reads from standard input (a
+// here-document, a here-string, the text echoed into "| sh").
 //
 // Tradeoffs, chosen for precision:
 // - Only command positions are matched, so "rm -rf" inside a quoted
@@ -27,13 +30,23 @@
 //   flagged (EDITH's own delete tool exists and normal approvals apply).
 //   Recursive or forced deletes, and deletes outside the workspace or of
 //   drive roots, profile or system folders, are.
+// - A delete that takes its targets from the pipeline (gci x | Remove-Item,
+//   gci x | % { Remove-Item $_ }, find x | xargs rm) is judged by the file
+//   listing that feeds it, as if the listed path were its own argument. When
+//   something other than a file listing feeds it, the targets are unknown
+//   and the delete is flagged.
 // - Paths held in variables ($p, %X%) cannot be resolved and are not treated
 //   as outside the workspace; a script file run by name (-File x.ps1, ./x.sh)
 //   is not inspected here (on Windows, script-check.js parses .ps1 files a
 //   command runs and feeds them to classifyParsedCommands below).
 // - Heavier obfuscation (string building and invocation through variables)
 //   is caught by the "dynamic code" rules (iex on a non-literal,
-//   [scriptblock]::Create, & (gcm ...)), not by evaluating it.
+//   [scriptblock]::Create, & (gcm ...)), not by evaluating it. The same goes
+//   for an interpreter fed another command's output (cat x | sh) and eval of
+//   a variable: what runs is not in the command, so it is flagged.
+// - A command run on another machine through ssh is classified like a local
+//   one, except that every delete there is outside the workspace. The hosts
+//   and read-only policy of run_remote are not applied to it.
 import { workspaceDirectory } from "./workspace.js";
 import { win32, posix } from "node:path";
 import { homedir } from "node:os";
@@ -53,10 +66,11 @@ export const RISK_CATEGORIES = Object.freeze({
 
 export const TAKEOVER_LABEL = "Takes control of your screen/keyboard (launches or focuses apps / sends input)";
 const SCREEN_LABEL = "Captures your screen (screenshot/OCR)";
+const PIPED_DELETE_LABEL = "Deletes files named by the pipeline";
 const MAX_DEPTH = 4;
 const MAX_COMMAND_CHARS = 200_000;
 // A command the classifier could not read to its end is not a safe command.
-const UNREAD_LABEL = "Could not be fully checked";
+export const UNREAD_LABEL = "Could not be fully checked";
 
 export function defaultShell(platform = process.platform) {
   return platform === "win32" ? "powershell" : "bash";
@@ -70,6 +84,12 @@ const ESCAPE = { powershell: "`", bash: "\\", cmd: "^" };
 // Splits text into simple commands. Each command is { tokens: [{ value,
 // quoted }], redirects: [target] }. Bracketed bodies become commands of
 // their own; the enclosing command keeps a "(...)" placeholder token.
+// A command that receives pipeline input also has upstream: the commands
+// before it in its pipeline, first to last. A command inside the block of a
+// piped command has blockInput: the pipeline that block is run for. A bash
+// command given a here-document or here-string has inputs: [{ text, quoted }].
+// A token that holds a bracketed body also has bodies: the text between the
+// brackets, so an argument written as @('/c', 'del x') can still be read.
 //
 // Text that is data is skipped as data: the body of a bash here-document, a
 // PowerShell here-string, a $'…' string. Scanned as code, one apostrophe in
@@ -99,23 +119,41 @@ export function scanCommands(text, shell = defaultShell()) {
     const f = frame();
     if (f.started) {
       if (f.redirectNext) { f.redirects.push(f.tok); f.redirectNext = false; }
-      else f.tokens.push({ value: f.tok, quoted: f.quoted });
+      else if (f.inputNext) { f.inputs.push({ text: f.tok, quoted: f.quoted }); f.inputNext = false; }
+      else f.tokens.push(f.bodies.length ? { value: f.tok, quoted: f.quoted, bodies: f.bodies } : { value: f.tok, quoted: f.quoted });
     }
-    f.tok = ""; f.started = false; f.quoted = false;
+    f.tok = ""; f.started = false; f.quoted = false; f.bodies = [];
   };
-  const endCommand = () => {
+  // piped: the command ends at a "|" and feeds the next one. A line that ends
+  // with "|" continues on the next line (keepPipeline).
+  const endCommand = (piped = false, keepPipeline = false) => {
     endToken();
     const f = frame();
-    if (f.tokens.length || f.redirects.length) out.push({ tokens: f.tokens, redirects: f.redirects });
-    f.tokens = []; f.redirects = []; f.redirectNext = false;
+    if (f.tokens.length || f.redirects.length || f.inputs.length) {
+      const command = { tokens: f.tokens, redirects: f.redirects };
+      if (f.inputs.length) command.inputs = f.inputs;
+      if (f.pipeline.length) command.upstream = f.pipeline;
+      if (f.blockInput.length) command.blockInput = f.blockInput;
+      out.push(command);
+      f.pipeline = piped ? [...f.pipeline, command] : [];
+    } else if (!keepPipeline) f.pipeline = [];
+    f.tokens = []; f.redirects = []; f.inputs = []; f.redirectNext = false; f.inputNext = false;
   };
-  // The enclosing token stays open, so "$(...)" remains one token.
-  const open = (closer) => { frames.push(newFrame(closer)); };
+  // The enclosing token stays open, so "$(...)" remains one token. Inside the
+  // block of a piped command ("... | ForEach-Object { ... }") the pipeline is
+  // what $_ stands for.
+  const open = (closer) => {
+    const outer = frame();
+    const inner = newFrame(closer);
+    inner.blockInput = outer.pipeline.length ? outer.pipeline : outer.blockInput;
+    inner.start = i + 1;
+    frames.push(inner);
+  };
   const close = () => {
     endCommand();
-    frames.pop();
+    const body = text.slice(frames.pop().start, i);
     const f = frame();
-    f.tok += "(...)"; f.started = true;
+    f.tok += "(...)"; f.started = true; f.bodies.push(body);
   };
   while (i < text.length) {
     const c = text[i];
@@ -160,16 +198,24 @@ export function scanCommands(text, shell = defaultShell()) {
       if (j >= text.length) incomplete = true;
       f.started = true; f.quoted = true; i = j + 1; continue;
     }
+    // cmd <<< word : the word is the command's input.
+    if (shell === "bash" && c === "<" && next === "<" && text[i + 2] === "<") { endToken(); f.inputNext = true; i += 3; continue; }
     // cmd <<EOF : the lines after this one, up to EOF, are the command's input.
     if (shell === "bash" && c === "<" && next === "<" && text[i + 2] !== "<") {
       const heredoc = heredocStart(text, i + 2);
-      if (heredoc) { endToken(); heredocs.push(heredoc); i = heredoc.end; continue; }
+      if (heredoc) {
+        endToken();
+        heredoc.input = { text: "", quoted: heredoc.quoted };
+        f.inputs.push(heredoc.input);
+        heredocs.push(heredoc); i = heredoc.end; continue;
+      }
     }
     if (c === "\n" && heredocs.length) {
       endCommand();
       i++;
       for (const heredoc of heredocs.splice(0)) {
         const { body, end } = heredocBody(text, i, heredoc);
+        heredoc.input.text = body;
         if (!heredoc.quoted) scanSubstitutions(body);
         i = end;
       }
@@ -187,7 +233,14 @@ export function scanCommands(text, shell = defaultShell()) {
       i = end < 0 ? text.length : end + 2; continue;
     }
     if (c === " " || c === "\t") { endToken(); i++; continue; }
-    if (c === "\n" || c === "\r" || c === ";" || c === "|" || c === "&") { endCommand(); i++; continue; }
+    if (c === "|") {
+      const or = next === "|";
+      endCommand(!or);
+      i += or || (next === "&" && shell === "bash") ? 2 : 1;
+      continue;
+    }
+    if (c === "\n" || c === "\r") { endCommand(false, true); i++; continue; }
+    if (c === ";" || c === "&") { endCommand(); i++; continue; }
     if (c === ">" || (c === "<" && next !== "(")) {
       endToken();
       i++;
@@ -219,7 +272,8 @@ export function scanCommands(text, shell = defaultShell()) {
 }
 
 function newFrame(closer) {
-  return { closer, tokens: [], redirects: [], tok: "", started: false, quoted: false, redirectNext: false };
+  return { closer, tokens: [], redirects: [], tok: "", started: false, quoted: false, redirectNext: false, pipeline: [], blockInput: [],
+    inputs: [], inputNext: false, bodies: [], start: 0 };
 }
 
 // The delimiter after "<<": { word, quoted, dash, end }, or null. A quoted or
@@ -296,7 +350,8 @@ export function commandName(value) {
 }
 
 // Prefixes that run the rest of the line as a command.
-const PASSTHROUGH = new Set(["nohup", "time", "nice", "exec", "command", "builtin", "stdbuf", "caffeinate", "call"]);
+const PASSTHROUGH = new Set(["nohup", "time", "nice", "exec", "command", "builtin", "stdbuf", "caffeinate", "call",
+  "setsid", "busybox", "toybox", "unbuffer"]);
 const ELEVATORS = new Set(["sudo", "doas", "gsudo", "pkexec", "runas", "su"]);
 
 // Words that come before a command without being one. The scanner splits on
@@ -354,6 +409,16 @@ function stripPrefixes(tokens, shell) {
   else if (glued && shell === "powershell") list = [{ value: glued[1], quoted: false }, ...list.slice(1)];
   while (list.length && (list[0].value === "." || list[0].value === "" || /^[A-Za-z_]\w*=/.test(list[0].value) && !list[0].quoted)) list = list.slice(1);
   return stripControlWords(list, shell);
+}
+
+// A scanned command the way the rules read it: control words and assignments
+// stripped, the name normalised, the arguments lowercased.
+function readCommand(tokens, shell) {
+  const list = splitColonParameters(stripPrefixes(tokens, shell), shell);
+  if (!list.length) return null;
+  const rawArgs = list.slice(1).map((token) => token.value);
+  const args = rawArgs.map((value) => value.toLowerCase().replace(/[`^]/g, (m) => (shell === "bash" ? m : "")));
+  return { list, name: commandName(list[0].value), rawArgs, args };
 }
 
 // "-Path:C:\x" is the parameter -Path with the value C:\x. As two tokens it
@@ -440,6 +505,22 @@ export function classifyPath(value, { cwd, workspace, shell }) {
 
 const pathArgs = (args) => args.filter((arg) => arg && !/^-/.test(arg) && !/^\/[a-z?]{1,2}(?::.*)?$/.test(arg) && arg !== "(...)");
 
+// Names the shell does not resolve against the working directory: absolute
+// and home paths, variables, drive- or provider-qualified names (C:x, env:X),
+// substitutions, and the device names that discard or print output.
+const NOT_RELATIVE = /^[~$%/]|^[a-z][\w.+-]*:|\(\.\.\.\)|^(?:nul|con|prn|aux)$/;
+
+// A path the command writes to, as the shell will resolve it: a relative name
+// is joined to the working directory. A relative name that stays inside the
+// workspace is returned as written, so a workspace that itself lies under a
+// system folder (/opt/project, /srv/app) is not a system target.
+function resolvedWriteTarget(value, ctx) {
+  const lower = slashes(String(value).trim().toLowerCase());
+  if (!lower || NOT_RELATIVE.test(lower) || !ctx?.cwd || ctx.remote || classifyPath(lower, ctx) === "inside") return lower;
+  const path = ctx.shell === "bash" ? posix : win32;
+  return slashes(path.resolve(ctx.cwd, lower).toLowerCase());
+}
+
 // ---------------------------------------------------------------------------
 // Rule tables. Each segment rule names the commands it applies to (lowercase,
 // aliases included) and a test over the lowercased arguments. A test returns
@@ -520,14 +601,78 @@ const recursiveDelete = (args) => hasParam(args, ["recurse"], 1) || shortFlags(a
 const forcedDelete = (args) => hasParam(args, ["force"], 2) || shortFlags(args, "rRfvidI", "f") || args.includes("--force")
   || slashFlag(args, "/q", "/f");
 
+// Commands that list files, and commands that pass a listing on unchanged or
+// narrowed. Piped into a delete, the listed paths are what gets deleted.
+const FILE_LISTERS = new Set(["get-childitem", "gci", "ls", "dir", "get-item", "gi", "resolve-path", "rvpa", "find", "fd"]);
+const LISTING_FILTERS = new Set(["where-object", "where", "?", "sort-object", "sort", "select-object", "select", "get-unique", "gu",
+  "select-string", "sls", "grep", "egrep", "fgrep", "head", "tail", "uniq"]);
+const PIPELINE_ITEM = /\$(?:_|psitem)(?!\w)/;
+
+// The commands whose output names what a delete removes, or null when the
+// delete names its own targets. PowerShell binds pipeline input to
+// Remove-Item's path ("gci x | Remove-Item", "gci x | % { Remove-Item $_ }").
+// A unix rm ignores its input; there the names arrive through xargs.
+function deleteInputSource(args, ctx) {
+  if (ctx.xargsInput) return ctx.xargsInput;
+  if (ctx.shell !== "powershell") return null;
+  const block = ctx.blockInput ?? [];
+  if (ctx.upstream?.length) {
+    const [head, ...rest] = ctx.upstream;
+    const fromItem = block.length && head.tokens.length === 1 && PIPELINE_ITEM.test(head.tokens[0].value.toLowerCase());
+    return fromItem ? [...block, ...rest] : ctx.upstream;
+  }
+  return block.length && args.some((arg) => PIPELINE_ITEM.test(arg) || arg.includes("(...)")) ? block : null;
+}
+
+function listedPaths({ name, args }) {
+  let paths;
+  if (name === "find") {
+    const start = args.findIndex((arg) => !/^-[hlp]$/.test(arg));
+    const end = args.findIndex((arg, index) => index >= start && /^[-!(]/.test(arg));
+    paths = start < 0 ? [] : args.slice(start, end < 0 ? undefined : end);
+  } else paths = pathArgs(withoutParamValues(args));
+  return paths.length ? paths : ["."];
+}
+
+function listsRecursively({ name, args, rawArgs }, shell) {
+  if (name === "find" || name === "fd") return true;
+  if (shell === "bash") return rawArgs.some((arg) => /^-[A-Za-z]*R/.test(arg)) || args.includes("--recursive");
+  return hasParam(args, ["recurse"], 1) || slashFlag(args, "/s");
+}
+
+// What the pipeline hands a delete: { paths, recursive } when a file listing
+// feeds it (narrowed by filters or not), { unknown: true } for anything else:
+// a variable, a file of names, a command that can rewrite what it passes on.
+function pipedTargets(source, shell) {
+  const [head, ...rest] = source.map((command) => readCommand(command.tokens, shell));
+  const passesListingOn = (command) => command && LISTING_FILTERS.has(command.name) && !hasParam(command.args, ["expandproperty"], 3);
+  if (!head || !FILE_LISTERS.has(head.name) || !rest.every(passesListingOn)) return { unknown: true };
+  return { paths: listedPaths(head), recursive: listsRecursively(head, shell) };
+}
+
 function deleteTargets(args, ctx) {
-  const kinds = pathArgs(args).map((arg) => classifyPath(arg, ctx));
+  const kinds = [...pathArgs(args), ...(ctx.piped?.paths ?? [])].map((arg) => classifyPath(arg, ctx));
   if (kinds.includes("system")) return "system";
-  if (kinds.includes("outside")) return "outside";
+  // On another machine (ssh host 'rm x') nothing is inside this workspace.
+  if (kinds.includes("outside") || (ctx.remote && kinds.length)) return "outside";
   const cwdKind = classifyPath(ctx.cwd, { ...ctx, cwd: ctx.workspace });
   if (cwdKind !== "inside" && kinds.includes("inside")) return cwdKind === "system" ? "system" : "outside";
   return "";
 }
+
+// The ActiveDirectory module's cmdlets that change the directory (Remove-ADUser,
+// Add-ADGroupMember, Set-ADAccountPassword, Move-ADObject ...). Get-, Search-
+// and Test- only read. A new verb-AD* cmdlet is matched without being listed;
+// the lookahead leaves out nouns that merely begin with "Ad" (Set-AdminAuditLog,
+// New-AddressList, New-AdaptiveCard).
+const ACTIVE_DIRECTORY_CHANGE = /^(?:new|set|remove|add|enable|disable|unlock|move|rename|clear|reset|restore|sync|grant|revoke|install|uninstall)-ad(?!min|dress|dition|apt)[a-z]/;
+const DOMAIN_MEMBERSHIP_LABEL = "Joins, leaves or renames this computer in a domain";
+
+// wmic process call create "<command line>", Invoke-CimMethod Win32_Process
+// Create ...: the program is started by the WMI service, not by this shell.
+const WMI_PROCESS_LABEL = "Starts a process through WMI";
+const WMI_PROCESS_REASON = "starts a program outside this shell, where its command line is not checked and its output is not seen";
+const createsWmiProcess = (args) => ["process", "call", "create"].every((word) => args.includes(word));
 
 const gitArgs = (args) => {
   let i = 0;
@@ -545,6 +690,10 @@ const SEGMENT_RULES = [
     test: (a, ctx) => deleteTargets(a, ctx) === "system" && "the target is a drive root, user profile or system location" },
   { category: "destructive", commands: DELETE, label: "Deletes outside the workspace",
     test: (a, ctx) => deleteTargets(a, ctx) === "outside" && "the target is outside the EDITH workspace" },
+  { category: "destructive", commands: DELETE, label: "Deletes files recursively",
+    test: (_a, ctx) => ctx.piped?.recursive && "deletes every file that a recursive listing finds" },
+  { category: "destructive", commands: DELETE, label: PIPED_DELETE_LABEL,
+    test: (_a, ctx) => ctx.piped?.unknown && "the files to delete come from another command's output, so they could not be checked" },
   { category: "destructive", commands: ["find"], label: "Deletes files recursively",
     test: (a) => a.includes("-delete") && "find -delete removes every match under the search path" },
   { category: "destructive", commands: ["format", "format-volume", "clear-disk", "initialize-disk", "remove-partition", "diskpart", "mkfs", "wipefs", "fdisk", "parted", "shred", "srm", "wipe", "clear-recyclebin"],
@@ -562,13 +711,19 @@ const SEGMENT_RULES = [
     test: (a, ctx) => a.some(isSystemPath) && (ctx.name !== "icacls" || a.some((arg) => /^\/(grant|deny|setowner|reset|remove|inheritance|setintegritylevel|restore)/.test(arg)))
       && "changing permissions on system files can break the OS or weaken security" },
   { category: "destructive", commands: WRITE, label: "Modifies files in a system location",
-    test: (a, ctx) => writeTargets(a, ctx.name, ctx.shell).some((arg) => isSystemPath(arg) || DRIVE_ROOT.test(slashes(arg))) && "writes to a drive root or system folder" },
+    test: (a, ctx) => writeTargets(a, ctx.name, ctx.shell).map((arg) => resolvedWriteTarget(arg, ctx))
+      .some((target) => isSystemPath(target) || DRIVE_ROOT.test(target)) && "writes to a drive root or system folder" },
   { category: "destructive", commands: ["robocopy"], label: "Mirrors folders (deletes extra files)",
     test: (a) => slashFlag(a, "/mir", "/purge") && "/mir and /purge delete destination files missing from the source" },
   { category: "destructive", commands: ["rsync"], label: "Mirrors folders (deletes extra files)",
     test: (a) => a.some((arg) => arg.startsWith("--delete")) && "--delete removes destination files missing from the source" },
   { category: "destructive", commands: ["dd"], label: "Erases disks, volumes or data permanently",
     test: (a) => a.some((arg) => /^of=\/dev\//.test(arg) || /^of=\\\\\.\\/.test(arg)) && "writes directly to a disk device" },
+  { category: "destructive", commands: ["clear-eventlog", "remove-eventlog"], label: "Clears event logs",
+    test: () => "the records of a cleared event log cannot be recovered" },
+  { category: "destructive", commands: ["wevtutil"], label: "Clears event logs",
+    test: (a) => (["cl", "clear-log"].includes(a[0]) && "the records of a cleared event log cannot be recovered")
+      || (["sl", "set-log", "um", "uninstall-manifest"].includes(a[0]) && `wevtutil ${a[0]} can disable or remove an event log`) },
 
   // System configuration
   { category: "system_config", commands: ["reg"], label: "Changes registry settings",
@@ -624,6 +779,13 @@ const SEGMENT_RULES = [
     test: (a) => a.some((arg) => /^[/-](x|uninstall)$/.test(arg)) && "msiexec uninstalls a product" },
   { category: "system_config", commands: ["setx"], label: "Changes system environment variables",
     test: (a) => slashFlag(a, "/m") && "sets a machine-wide environment variable" },
+  { category: "system_config", commands: ["remove-computer", "add-computer", "rename-computer", "reset-computermachinepassword"],
+    label: DOMAIN_MEMBERSHIP_LABEL, test: (_a, ctx) => `${ctx.name} changes this computer's domain membership, name or machine account` },
+  { category: "system_config", commands: ["test-computersecurechannel"], label: DOMAIN_MEMBERSHIP_LABEL,
+    test: (a) => hasParam(a, ["repair"], 1) && "-Repair resets this computer's machine account password" },
+  { category: "system_config", commands: ["netdom"], label: DOMAIN_MEMBERSHIP_LABEL,
+    test: (a) => ["join", "remove", "move", "renamecomputer", "computername", "reset", "resetpwd", "add", "trust"].includes(a[0])
+      && `netdom ${a[0]} changes domain membership, computer names or trusts` },
 
   // Process and power control
   { category: "process_power", commands: ["stop-process", "spps", "taskkill", "tskill", "pkill", "killall", "xkill"], label: "Kills processes",
@@ -648,6 +810,8 @@ const SEGMENT_RULES = [
     test: (_a, ctx) => !ctx.literalFirstArg && "Invoke-Expression runs text that is not visible in the command" },
   { category: "remote_code", commands: ["powershell", "pwsh"], label: "Runs an encoded (hidden) command",
     test: (a) => a.some((arg) => ENCODED_PARAM.test(arg)) && "-EncodedCommand hides what the command does" },
+  { category: "remote_code", commands: ["wmic"], label: WMI_PROCESS_LABEL,
+    test: (a) => createsWmiProcess(a) && WMI_PROCESS_REASON },
   { category: "remote_code", commands: ["mshta", "certutil", "bitsadmin", "regsvr32", "cscript", "wscript", "installutil", "msbuild"], label: "Downloads and runs code",
     test: (a, ctx) => (ctx.name === "mshta"
       || (ctx.name === "certutil" && a.some((arg) => /^[-/](urlcache|decode|decodehex)$/.test(arg)))
@@ -670,10 +834,16 @@ const SEGMENT_RULES = [
 
   // Accounts
   { category: "accounts", commands: ["net", "net1"], label: "Changes user accounts",
-    test: (a) => ["user", "localgroup", "group", "accounts"].includes(a[0]) && (slashFlag(a, "/add", "/delete", "/del", "/active", "/passwordreq", "/expires") || (a[0] === "user" && pathArgs(a).length >= 3))
+    test: (a) => ["user", "localgroup", "group", "accounts", "computer"].includes(a[0]) && (slashFlag(a, "/add", "/delete", "/del", "/active", "/passwordreq", "/expires") || (a[0] === "user" && pathArgs(a).length >= 3))
       && `net ${a[0]} changes accounts or group membership` },
   { category: "accounts", match: (name) => /^(new|set|remove|enable|disable|rename)-local(user|group)$/.test(name) || /^(add|remove)-localgroupmember$/.test(name),
     label: "Changes user accounts", test: () => "changes local accounts or group membership" },
+  { category: "accounts", match: (name) => ACTIVE_DIRECTORY_CHANGE.test(name), label: "Changes user accounts",
+    test: (_a, ctx) => `${ctx.name} changes Active Directory accounts, groups or other directory objects` },
+  { category: "accounts", commands: ["dsrm", "dsmod", "dsadd", "dsmove"], label: "Changes user accounts",
+    test: (_a, ctx) => `${ctx.name} changes Active Directory accounts, groups or other directory objects` },
+  { category: "accounts", commands: ["ldifde", "csvde"], label: "Changes user accounts",
+    test: (a, ctx) => a.includes("-i") && `${ctx.name} -i imports changes into Active Directory` },
   { category: "accounts", commands: ["useradd", "userdel", "usermod", "adduser", "deluser", "passwd", "chpasswd", "groupadd", "groupdel", "groupmod", "gpasswd", "visudo", "sysadminctl"],
     label: "Changes user accounts", test: () => "changes accounts, passwords or group membership" },
   { category: "accounts", commands: ["dscl"], label: "Changes user accounts",
@@ -770,6 +940,8 @@ const TEXT_RULES = [
     reason: "builds and runs code at run time" },
   { category: "remote_code", label: "Runs dynamically built code",
     pattern: /[&.]\s*\(\s*(gcm|get-command|get-alias|gal)\b[^)]*[*?]/, reason: "resolves a hidden command name with wildcards" },
+  { category: "remote_code", label: WMI_PROCESS_LABEL,
+    pattern: /\bwin32_process\b[^\n]*\bcreate\b|\bcreate\b[^\n]*\bwin32_process\b/, reason: WMI_PROCESS_REASON },
   { category: "remote_code", label: "Calls native Windows APIs (P/Invoke)",
     pattern: /add-type[\s\S]*dllimport|dllimport[\s\S]*add-type/, reason: "compiles code that calls native Windows functions directly" },
   { category: "desktop_takeover", label: TAKEOVER_LABEL,
@@ -785,6 +957,8 @@ const TEXT_RULES = [
     reason: "takes a screenshot or reads the screen outside the computer tool" },
   { category: "destructive", label: "Deletes files recursively",
     pattern: /io\.directory\]::delete\s*\([^)]*,\s*\$?true|filesystem\]::deletedirectory\s*\(|deletedirectory\s*\(/, reason: "deletes a folder tree through .NET" },
+  { category: "destructive", label: "Clears event logs",
+    pattern: /\.clearlog\s*\(|\.cleareventlog\s*\(|diagnostics\.eventlog\]::delete\s*\(/, reason: "the records of a cleared event log cannot be recovered" },
   { category: "system_config", label: "Changes system environment variables",
     pattern: /environment\]::setenvironmentvariable\s*\([^)]*machine/, reason: "sets a machine-wide environment variable" },
   { category: "process_power", label: "Kills processes",
@@ -818,6 +992,9 @@ function flatten(text, shell) {
   return flat.replace(/[ \t]+/g, " ");
 }
 
+const COMMAND_PARAM = /^-(c|co|com|comm|comma|comman|command)$/;
+const FILE_PARAM = /^-(f|fi|fil|file)$/;
+const UNIX_SHELLS = ["bash", "sh", "zsh", "dash", "ksh", "fish"];
 const POWERSHELL_VALUE_PARAM = /^-(executionpolicy|ex|ep|windowstyle|w|version|v|configurationname|workingdirectory|wd|outputformat|of|inputformat|if|psconsolefile|settingsfile)$/;
 
 function nestedShellCommand(name, args, rawArgs) {
@@ -833,13 +1010,13 @@ function nestedShellCommand(name, args, rawArgs) {
       if (ENCODED_PARAM.test(args[i])) {
         return rawArgs[i + 1] ? { shell: "powershell", text: Buffer.from(rawArgs[i + 1], "base64").toString("utf16le") } : null;
       }
-      if (/^-(c|co|com|comm|comma|comman|command)$/.test(args[i])) return { shell: "powershell", text: rawArgs.slice(i + 1).join(" ") };
-      if (/^-(f|fi|fil|file)$/.test(args[i])) return null; // a script file is not inspected
+      if (COMMAND_PARAM.test(args[i])) return { shell: "powershell", text: rawArgs.slice(i + 1).join(" ") };
+      if (FILE_PARAM.test(args[i])) return null; // a script file is not inspected
       i += POWERSHELL_VALUE_PARAM.test(args[i]) ? 2 : 1;
     }
     return i < args.length ? { shell: "powershell", text: rawArgs.slice(i).join(" ") } : null;
   }
-  if (["bash", "sh", "zsh", "dash", "ksh", "fish"].includes(name)) {
+  if (UNIX_SHELLS.includes(name)) {
     const index = args.findIndex((arg) => /^-[a-z]*c[a-z]*$/.test(arg));
     return index >= 0 && rawArgs[index + 1] !== undefined ? { shell: "bash", text: rawArgs[index + 1] } : null;
   }
@@ -850,13 +1027,18 @@ function nestedShellCommand(name, args, rawArgs) {
   return null;
 }
 
+// xargs options that take their value as the next argument (as written:
+// -P takes one, -p does not).
+const XARGS_VALUE_FLAGS = new Set(["-n", "-P", "-L", "-I", "-s", "-a", "-d", "-E", "-J", "-R", "-S",
+  "--max-args", "--max-procs", "--max-lines", "--max-chars", "--arg-file", "--delimiter", "--eof", "--replace"]);
+
 // Commands that run another command given in their arguments.
 function innerCommand(name, args, tokens) {
   if (ELEVATORS.has(name) || PASSTHROUGH.has(name) || ["env", "xargs", "timeout", "watch", "nice", "ionice", "strace"].includes(name)) {
     let i = 0;
     while (i < args.length && (args[i].startsWith("-") || /^\w+=/.test(args[i]) || (name === "timeout" && /^\d/.test(args[i])))) {
       if (name === "su" && args[i] === "-c") return tokens.slice(i + 1);
-      i++;
+      i += name === "xargs" && XARGS_VALUE_FLAGS.has(tokens[i].value) ? 2 : 1;
     }
     if (name === "runas") i = args.findIndex((arg) => !arg.startsWith("/"));
     return i >= 0 && i < tokens.length ? tokens.slice(i) : null;
@@ -870,21 +1052,165 @@ function innerCommand(name, args, tokens) {
   return null;
 }
 
+// Start-Process parameters whose value is the next argument and is not part
+// of the command line that gets started.
+const START_PROCESS_VALUE_PARAMS = ["workingdirectory", "verb", "windowstyle", "credential", "redirectstandardinput",
+  "redirectstandardoutput", "redirectstandarderror"];
+
+// Start-Process <program> [-ArgumentList] <arguments>: the command line the
+// new process is started with, as text to classify. Every form of the
+// argument list reads as text: one string ('/c del x'), several ('/c',
+// 'del x') or an array (@('/c', 'del x')), whose commas are then spaces.
+function startProcessCommandLines(tokens) {
+  let program = null;
+  const words = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    const param = token.quoted ? null : /^-([a-z][\w-]*)$/i.exec(token.value)?.[1].toLowerCase();
+    if (!param) {
+      const array = token.bodies?.length === 1 && /^@?\(\.\.\.\)$/.test(token.value) ? token.bodies[0] : token.value;
+      words.push(array.replace(/^@\(([\s\S]*)\)$/, "$1"));
+    } else if ("filepath".startsWith(param)) program = tokens[++i]?.value ?? "";
+    else if (!"wait".startsWith(param) && START_PROCESS_VALUE_PARAMS.some((name) => name.startsWith(param))) i++;
+  }
+  if (program === null) program = words.shift();
+  if (!program) return [];
+  const line = [/\s/.test(program) ? `"${program}"` : program, ...words].join(" ");
+  return line.includes(",") ? [line, line.replace(/,/g, " ")] : [line];
+}
+
+// cmd: start ["title"] [/d path] [/b /min /wait ...] program [arguments]
+function cmdStartCommand(tokens) {
+  let i = tokens[0]?.quoted ? 1 : 0;
+  while (i < tokens.length && tokens[i].value.startsWith("/")) i += /^\/d$/i.test(tokens[i].value) ? 2 : 1;
+  return tokens.slice(i);
+}
+
+// ssh options whose value is the next argument ("-p 22"; "-p22" carries it).
+const SSH_VALUE_FLAGS = "BbcDEeFIiJLlmOopQRSWw";
+
+// The tokens after the host in "ssh [options] host [command ...]": what the
+// remote shell runs. null when no host is given.
+function sshRemoteCommand(tokens) {
+  let i = 0;
+  for (; i < tokens.length && /^-./.test(tokens[i].value); i++) {
+    const flags = tokens[i].value.slice(1);
+    if ([...flags].findIndex((flag) => SSH_VALUE_FLAGS.includes(flag)) === flags.length - 1) i++;
+  }
+  return i < tokens.length ? tokens.slice(i + 1) : null;
+}
+
+const CODE_INTERPRETERS = new Set(["python", "python3", "py", "node", "perl", "ruby", "php"]);
+
+// What an interpreter runs from its standard input when it is given no script
+// or command: "bash", "powershell" or "cmd" for a shell, "code" for a language
+// this classifier does not read, null when its input is data (or unused).
+function stdinLanguage(name, args) {
+  if (UNIX_SHELLS.includes(name)) {
+    if (args.some((arg) => /^-[a-z]*c[a-z]*$/.test(arg))) return null;
+    if (args.some((arg) => /^-[a-z]*s[a-z]*$/.test(arg))) return "bash";
+    let i = 0;
+    while (i < args.length && /^[-+]/.test(args[i])) i += ["-o", "+o", "--rcfile", "--init-file"].includes(args[i]) ? 2 : 1;
+    return i >= args.length ? "bash" : null;
+  }
+  if (name === "powershell" || name === "pwsh") {
+    let i = 0;
+    while (i < args.length && args[i].startsWith("-")) {
+      if (args[i] === "-") return "powershell";
+      if (ENCODED_PARAM.test(args[i])) return null;
+      if (COMMAND_PARAM.test(args[i]) || FILE_PARAM.test(args[i])) return args[i + 1] === "-" ? "powershell" : null;
+      i += POWERSHELL_VALUE_PARAM.test(args[i]) ? 2 : 1;
+    }
+    return i >= args.length ? "powershell" : null;
+  }
+  if (name === "cmd") return args.some((arg) => /^\/[ckr]/.test(arg)) ? null : "cmd";
+  // A login shell: su [-] [user], sudo -i, sudo -s.
+  if (name === "su") return args.some((arg) => arg === "-c" || arg.startsWith("--command")) ? null : "bash";
+  if (name === "sudo" || name === "doas") return args.length && args.every((arg) => /^-[a-z]*[is][a-z]*$|^--(login|shell)$/.test(arg)) ? "bash" : null;
+  if (CODE_INTERPRETERS.has(name)) {
+    const dash = args.indexOf("-");
+    const scriptGiven = (arg) => !arg.startsWith("-") || /^-[cmepnr]/.test(arg) || /^--(eval|print|run)\b/.test(arg);
+    return !args.length || (dash >= 0 && !args.slice(0, dash).some(scriptGiven)) ? "code" : null;
+  }
+  return null;
+}
+
+// Text that has a variable or a substitution where the command would be
+// ("$cmd", "$cmd --force", "$(curl ...)", scanned or as written in a
+// here-document): what runs is not written in the command.
+const OPAQUE_TEXT = /^\s*(?:(?:\$(?:[\w:]+|[@*]|\{[^}]*\})|\$?\(\.\.\.\))(?=\s|$)|\$\(|`)/;
+const PRINTERS = new Set(["echo", "printf", "write-output", "write"]);
+
+// What a command writes to its output, when that text is in the command: a
+// bare string, echo / printf / Write-Output with its arguments, cat of a
+// here-document. null when the output cannot be read from the command.
+function printedText(command, shell) {
+  if (command.tokens.length === 1 && command.tokens[0].quoted) return command.tokens[0].value;
+  const read = readCommand(command.tokens, shell);
+  if (!read) return null;
+  if (PRINTERS.has(read.name)) {
+    return read.list.slice(1).filter((token) => token.quoted || !/^-[a-z]+$/i.test(token.value)).map((token) => token.value).join(" ");
+  }
+  if (read.name === "cat" && !read.rawArgs.length && command.inputs?.length) return command.inputs.map((input) => input.text).join("\n");
+  return null;
+}
+
+// What an interpreter runs from standard input: a here-document, a
+// here-string, or the output of the command piped into it. Text that is in
+// the command is classified in the interpreter's language. Input that is not
+// (another command's output, a variable) runs unseen, and is flagged.
+function classifyStandardInput(language, name, ctx, depth, add) {
+  const stdin = ctx.stdin;
+  if (!stdin) return;
+  const texts = stdin.inputs.map((input) => input.text);
+  const printed = stdin.feeder ? printedText(stdin.feeder, stdin.shell) : "";
+  if (printed !== null) texts.push(printed);
+  if (printed === null || texts.some((text) => OPAQUE_TEXT.test(text))) {
+    add("remote_code", "Runs dynamically built code", `${name} runs what it reads from standard input, and that input is not written in the command`);
+  }
+  if (language === "code") return;
+  for (const text of texts) classifyInto(text, { ...ctx, shell: language, stdin: undefined }, depth + 1, add);
+}
+
+// A command line handed to a launcher is classified like one typed directly.
+function classifyLaunched({ list, name, rawArgs, args }, ctx, depth, add) {
+  if (START_PROCESS.includes(name)) {
+    const started = ctx.shell === "cmd" ? cmdStartCommand(list.slice(1)) : [];
+    if (started.length) classifySegment(started, ctx, depth + 1, add);
+    if (ctx.shell !== "cmd") for (const line of startProcessCommandLines(list.slice(1))) classifyInto(line, ctx, depth + 1, add);
+  }
+  if (name === "eval" && rawArgs.length) {
+    const text = rawArgs.join(" ");
+    if (OPAQUE_TEXT.test(text)) add("remote_code", "Runs dynamically built code", "eval runs text that is not visible in the command");
+    classifyInto(text, ctx, depth + 1, add);
+  }
+  if (name === "wmic" && createsWmiProcess(args)) {
+    classifyInto(rawArgs.slice(args.indexOf("create") + 1).join(" "), { ...ctx, shell: "cmd" }, depth + 1, add);
+  }
+  if (name === "ssh") {
+    const remote = sshRemoteCommand(list.slice(1));
+    const remoteCtx = { ...ctx, shell: "bash", remote: true };
+    if (remote?.length) classifyInto(remote.map((token) => token.value).join(" "), remoteCtx, depth + 1, add);
+    else if (remote) classifyStandardInput("bash", name, remoteCtx, depth, add);
+  }
+  const language = stdinLanguage(name, args);
+  if (language) classifyStandardInput(language, name, ctx, depth, add);
+}
+
 function classifySegment(tokens, ctx, depth, add) {
-  const list = splitColonParameters(stripPrefixes(tokens, ctx.shell), ctx.shell);
-  if (!list.length) return;
-  const head = list[0];
-  const name = commandName(head.value);
-  const rawArgs = list.slice(1).map((token) => token.value);
-  const args = rawArgs.map((value) => value.toLowerCase().replace(/[`^]/g, (m) => (ctx.shell === "bash" ? m : "")));
-  const ruleCtx = { ...ctx, name, raw: rawArgs, literalFirstArg: Boolean(list[1]?.quoted) && !/\(\.\.\.\)|\$/.test(list[1]?.value ?? "") };
+  const command = readCommand(tokens, ctx.shell);
+  if (!command) return;
+  const { list, name, rawArgs, args } = command;
+  const source = DELETE.includes(name) ? deleteInputSource(args, ctx) : null;
+  const ruleCtx = { ...ctx, name, raw: rawArgs, literalFirstArg: Boolean(list[1]?.quoted) && !/\(\.\.\.\)|\$/.test(list[1]?.value ?? ""),
+    piped: source && pipedTargets(source, ctx.shell) };
   for (const rule of SEGMENT_RULES) {
     if (rule.commands ? !rule.commands.includes(name) : !rule.match(name)) continue;
     const reason = rule.test(args, ruleCtx);
     if (reason) add(rule.category, rule.label, typeof reason === "string" ? reason : rule.label);
   }
   // Writes to system locations through redirection.
-  if (ctx.redirects?.some((target) => isSystemPath(target) && !DEVICE_SINK.test(target))) {
+  if (ctx.redirects?.some((target) => !DEVICE_SINK.test(target) && isSystemPath(resolvedWriteTarget(target, ctx)))) {
     add("destructive", "Modifies files in a system location", "redirects output into a system folder");
   }
   if (depth >= MAX_DEPTH) return;
@@ -894,16 +1220,23 @@ function classifySegment(tokens, ctx, depth, add) {
     classifyInto(rawArgs[0], ctx, depth + 1, add);
   }
   const inner = innerCommand(name, args, list.slice(1));
+  // What xargs runs takes its arguments from xargs's input.
+  const innerCtx = name === "xargs" ? { ...ctx, xargsInput: ctx.upstream ?? [] } : ctx;
   // sudo sh -c ..., runas "cmd /c ...": a single quoted argument is a command line.
-  if (inner?.length === 1 && inner[0].quoted && /\s/.test(inner[0].value)) classifyInto(inner[0].value, ctx, depth + 1, add);
-  else if (inner?.length) classifySegment(inner, ctx, depth + 1, add);
+  if (inner?.length === 1 && inner[0].quoted && /\s/.test(inner[0].value)) classifyInto(inner[0].value, innerCtx, depth + 1, add);
+  else if (inner?.length) classifySegment(inner, innerCtx, depth + 1, add);
+  classifyLaunched(command, ctx, depth, add);
 }
 
 function classifyInto(text, ctx, depth, add) {
   const shell = ctx.shell;
   const commands = scanCommands(text, shell);
   for (const command of commands) {
-    classifySegment(command.tokens, { ...ctx, redirects: command.redirects }, depth, add);
+    // A command with no input of its own reads what its launcher was given
+    // ("ssh host bash <<EOF", "echo ... | sudo sh").
+    const stdin = command.inputs?.length || command.upstream?.length
+      ? { inputs: command.inputs ?? [], feeder: command.upstream?.at(-1), shell } : ctx.stdin;
+    classifySegment(command.tokens, { ...ctx, redirects: command.redirects, upstream: command.upstream, blockInput: command.blockInput, stdin }, depth, add);
   }
   // Everything after an unclosed quote was read as one string, not as commands.
   if (commands.incomplete) add("remote_code", UNREAD_LABEL, "a quote or here-string is never closed, so the commands after it could not be checked");

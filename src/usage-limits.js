@@ -2,14 +2,18 @@
 // short rate limit. A usage limit will not clear by retrying in a few
 // seconds, so the provider is switched off until it resets: the time the
 // provider gives ("Quota resets in 1h 38m", a reset header), or else the
-// start of the next day.
+// start of the next day for a daily, weekly or monthly cap and an hour for
+// anything else (unstatedLimitEnd).
 
-// Provider wording for exhausted quota or credit, or a daily cap.
+// Provider wording for exhausted quota or credit, or a cap on a named long
+// period. "Limit reached" alone is not enough: gateways say it of rate and
+// concurrency limits that clear in seconds. Nor is a mention of billing (a
+// rate-limit message often links to the billing page).
 const LIMIT_TEXT = new RegExp([
-  /insufficient[_ ]quota|exceeded your (?:current )?quota|quota (?:has been )?exceeded|usage[_ ]?limit|limit (?:has been )?reached/.source,
-  /out of credits|insufficient (?:credits?|balance|funds)|credit balance|billing|per[-_ ]?day/.source,
-  // "Daily credit limit exceeded", "daily token quota", "daily request cap"
-  /daily(?: [a-z]+){0,2} (?:limit|quota|cap|allowance)/.source,
+  /insufficient[_ ]quota|exceeded your (?:current )?quota|quota (?:has been )?exceeded|usage[_ ]?limit/.source,
+  /out of credits|insufficient (?:credits?|balance|funds)|credit balance|billing[_ ](?:hard[_ ])?limit|billing[_ ]not[_ ]active|per[-_ ]?day/.source,
+  // "Daily credit limit exceeded", "daily token quota", "monthly spending limit"
+  /(?:daily|weekly|monthly)(?: [a-z]+){0,2} (?:limit|quota|cap|allowance)/.source,
   // "credit limit exceeded", "5000000/5000000 credits used", "credits exhausted"
   /credit (?:limit|quota)|credits? (?:used|exhausted|depleted|spent)|\bquota resets?\b|(?:token|credit) (?:budget|allowance) (?:exceeded|exhausted)/.source,
 ].join("|"), "i");
@@ -83,6 +87,18 @@ export function nextDayStart(now = new Date()) {
   const next = new Date(now);
   next.setHours(24, 0, 0, 0);
   return next;
+}
+
+// When to ask a provider again after a usage limit that gives no reset time.
+// A cap on a named day, week or month lasts at least until the next day.
+// Anything else (out of credit, a quota window of unknown length) may be over
+// or topped up well before then, and asking a provider that is still out
+// costs one refused request, so it is asked again in an hour.
+export const UNSTATED_LIMIT_MS = 3_600_000;
+const NAMED_LONG_PERIOD = /per[-_ ]?day|daily|weekly|monthly/i;
+export function unstatedLimitEnd(error, now = new Date()) {
+  const text = error && typeof error === "object" ? errorText(error) : "";
+  return NAMED_LONG_PERIOD.test(text) ? nextDayStart(now) : new Date(now.getTime() + UNSTATED_LIMIT_MS);
 }
 
 export function untilLabel(iso, now = new Date()) {

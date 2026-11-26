@@ -4,7 +4,7 @@
 // WinRM: one script runs in the chat's persistent PowerShell session
 // (ps-session.js). PSSessions are cached there in $global:EdithRemoteSessions
 // per host, reused by later calls, and recreated when broken or when the
-// host's connection settings changed. Commands run with Invoke-Command -AsJob
+// host's connection settings or its stored credential changed. Commands run with Invoke-Command -AsJob
 // per host, at most `parallel` at once, each with its own timeout. Stored
 // credentials are loaded inside PowerShell with Import-Clixml by path and
 // never printed. Results come back through a private JSON file.
@@ -20,11 +20,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { classifyCommand, classifyParsedCommands } from "./command-safety.js";
 import { parsePowerShell, formatParseErrors } from "./script-check.js";
-import { readOnlyCommandProblem, mutatingVerbs } from "./health.js";
+import { readOnlyCommandProblem, parsedReadOnlyProblem } from "./powershell-read-only.js";
 import { encodePowerShellCommand, validateShellCommand } from "./shell.js";
 import { MAX_SHELL_TIMEOUT_MS } from "./constants.js";
 import { isValidAddress, resolveTargets, readHosts, isLocalHostName } from "./hosts.js";
-import { credentialPath } from "./credentials.js";
+import { credentialPath, credentialStamp } from "./credentials.js";
 import { runPowerShellJson } from "./powershell-json.js";
 import { psQuote } from "./powershell-quote.js";
 import { recordDiagnostic } from "./diagnostics.js";
@@ -58,81 +58,9 @@ export function remoteShell(host) {
 }
 
 // ---------------------------------------------------------------------------
-// Read-only checks
+// Read-only checks (PowerShell: ./powershell-read-only.js)
 
-// Native programs that only report state (any arguments EDITH has seen them
-// take on servers leave the system unchanged).
-const READ_ONLY_NATIVE = new Set(["ipconfig", "hostname", "whoami", "systeminfo", "netstat", "ping", "nslookup", "tracert",
-  "pathping", "arp", "getmac", "tasklist", "driverquery", "quser", "qwinsta", "query", "klist", "nltest", "where", "findstr",
-  "more", "sort", "type", "ver", "echo", "dsregcmd", "repadmin", "dcdiag", "nbtstat"]);
-
-// Commands that are read-only only with certain first arguments.
-const READ_ONLY_SUBCOMMANDS = {
-  repadmin: /^\/(showrepl|replsummary|showutdvec|queue|showobjmeta|bridgeheads|istg|kcc)$/i,
-  dsregcmd: /^\/status$/i,
-  klist: /^(tickets|tgt|sessions)?$/i,
-  nltest: /^\/(dsgetdc|sc_query|dclist|domain_trusts|parentdomain|dsgetsite)/i,
-  query: /^(user|session|process)$/i,
-  // /release, /renew, /flushdns and /registerdns change the network state.
-  ipconfig: /^(\/(all|displaydns|allcompartments))?$/i,
-  // -d and -s edit the ARP table.
-  arp: /^(\/[ag])?$/i,
-  // Case matters: -R and -RR purge and re-register names, -r only lists.
-  nbtstat: /^(\/[aAcnrsS])?$/,
-};
-
-// Switches that only shape the output or name the server to ask, allowed
-// after a read-only subcommand.
-const READ_ONLY_MODIFIERS = {
-  repadmin: /^\/(csv|verbose|all|errorsonly|intersite)$/i,
-  nltest: /^\/(server:|force$|pdc$|gc$|kdc$|timeserv$|ds$)/i,
-  query: /^\/server:/i,
-  arp: /^\/[vn]$/i,
-};
-
-// Arguments that make an otherwise read-only program change something,
-// wherever they appear.
-const MUTATING_ARGUMENTS = {
-  dcdiag: /^\/(fix|fixmachineaccount|recreatemachineaccount)$/i,
-  sort: /^\/o/i,
-};
-
-const elementText = (element) => (element.kind === "parameter" ? `-${element.name}` : String(element.value ?? "")).replace(/^-/, "/");
-
-function nativeProblem(command) {
-  const name = String(command.resolved ?? command.name ?? "").toLowerCase().replace(/^.*[\\/]/, "").replace(/\.exe$/, "");
-  if (!READ_ONLY_NATIVE.has(name)) return name || "an unnamed command";
-  const elements = (command.elements ?? []).filter((element) => element.kind === "argument" || element.kind === "parameter");
-  const mutating = MUTATING_ARGUMENTS[name] && elements.map(elementText).find((text) => MUTATING_ARGUMENTS[name].test(text));
-  if (mutating) return `${name} ${mutating}`;
-  const rule = READ_ONLY_SUBCOMMANDS[name];
-  if (!rule) return null;
-  const texts = elements.map(elementText);
-  const first = texts[0] ?? "";
-  if (!rule.test(first) && !(name === "klist" && !texts.length)) return `${name} ${first}`.trim();
-  // Every further switch must be read-only too: after "/dsgetdc:corp",
-  // "/sc_reset:corp" still resets the secure channel.
-  const other = texts.slice(1).find((text) => text.startsWith("/") && !rule.test(text) && !READ_ONLY_MODIFIERS[name]?.test(text));
-  return other ? `${name} ${other}` : null;
-}
-
-// Mutating or unknown commands among the parser's commands, or null.
-export function parsedReadOnlyProblem(parsed, suffix) {
-  const blocked = [];
-  for (const command of parsed?.commands ?? []) {
-    const name = String(command.resolved ?? command.name ?? "");
-    if (!name) { blocked.push("a dynamically named command"); continue; }
-    if (/^[a-z]+-[a-z]/i.test(name) && !/[\\/.]/.test(name)) {
-      blocked.push(...mutatingVerbs(name));
-      continue;
-    }
-    const problem = nativeProblem(command);
-    if (problem) blocked.push(problem);
-  }
-  if ((parsed?.dynamic ?? []).length) blocked.push("dynamically built code");
-  const unique = [...new Set(blocked)];
-  return unique.length ? `Refused: ${unique.slice(0, 8).join(", ")} ${unique.length === 1 ? "is" : "are"} not known to be read-only. ${suffix}` : null;
-}
+export { parsedReadOnlyProblem };
 
 const BASH_READ_ONLY = new Set(["cat", "ls", "df", "du", "free", "uptime", "uname", "hostname", "hostnamectl", "ps", "ip", "ss", "netstat",
   "journalctl", "systemctl", "grep", "egrep", "head", "tail", "wc", "who", "w", "id", "date", "lsblk", "findmnt", "env", "printenv",
@@ -438,13 +366,18 @@ try {
 `;
 }
 
-// Identifies a host's connection settings; a cached PSSession is reused only
-// while these are unchanged.
-const connectionKey = (host) => [host.address, host.port ?? "", host.use_ssl ? 1 : 0, host.auth, host.credential_ref ?? ""].join("|");
+// Identifies a host's connection settings and the stored credential it
+// connects with; a cached PSSession is reused only while these are unchanged.
+// host_credential_set replaces the credential under the same credential_ref,
+// so the name alone is not enough: the stamp of the credential file is part
+// of the key, and a session opened as the old account is closed and opened
+// again as the new one (or fails, when the credential was removed).
+const connectionKey = (host, credentialDir) => [host.address, host.port ?? "", host.use_ssl ? 1 : 0, host.auth, host.credential_ref ?? "",
+  host.auth === "credential" && host.credential_ref ? credentialStamp(host.credential_ref, credentialDir) : ""].join("|");
 
 export function winRmHostSpec(host, { credentialDir } = {}) {
   return {
-    name: host.name, address: host.address, port: host.port ?? null, use_ssl: Boolean(host.use_ssl), key: connectionKey(host),
+    name: host.name, address: host.address, port: host.port ?? null, use_ssl: Boolean(host.use_ssl), key: connectionKey(host, credentialDir),
     credential_path: host.auth === "credential" && host.credential_ref ? credentialPath(host.credential_ref, credentialDir) : null,
   };
 }

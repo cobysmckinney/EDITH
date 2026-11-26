@@ -77,7 +77,7 @@ test('XLSX rejects unsafe packages, invalid coordinates and bombs without handle
     xlsxZip([''], { 'xl/vbaProject.bin': 'macro' }),
     xlsxZip([''], { 'xl/externalLinks/externalLink1.xml': 'link' }),
     xlsxZip([''], { '../evil': 'unsafe' }),
-    xlsxZip([''], { 'xl/huge.xml': 'x'.repeat(3_000_000) }),
+    xlsxZip([''], { 'xl/sharedStrings.xml': `<sst xmlns="${XML}">${' '.repeat(8_000_000)}</sst>` }),
     xlsxZip(['<row r="1"><c r="A2"><v>4</v></c></row>']),
     xlsxZip(['<row r="1"><c r="A1"><v>4</v></c><c r="A1"><v>5</v></c></row>']),
     xlsxZip(['<row r="1"><c r="A1"><v>not-number</v></c></row>']),

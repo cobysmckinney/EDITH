@@ -29,6 +29,14 @@
 //                in the approval text, blocked refuses the call unrun.
 //   assess:      { toolName: async (args, { headless, signal }) => assessment },
 //                optional approval-time checks (see assessFeatureTool)
+//   location:    { toolName: (args, { state }) => path | null | undefined },
+//                optional. For a tool that keeps a current directory of its
+//                own (the persistent session of run_shell): where this call's
+//                relative paths start. The approval checks of a shell command
+//                resolve its paths there instead of in the workspace.
+//                undefined: the workspace, as for every other tool. null: the
+//                tool has a current directory but it is not known; relative
+//                paths then count as outside the workspace.
 //   context():   optional { title, text } block for the model context, rebuilt
 //                every request (empty text is left out)
 //   guidance:    one line for the model's WORKFLOW FOCUS list, optional
@@ -91,8 +99,16 @@
 //     keepNewest(value) → boolean, optional: true keeps the newest recovery
 //                record carrying this value out of recovery pruning (a bot's
 //                chat reopens its last conversation, however old).
-//   requiredGroups(state): ids of on-demand tool groups this chat's turns
+//   requiredGroups(state, turn): ids of on-demand tool groups this chat's turns
 //                need loaded (a bot's chat needs the bots tools), optional.
+//                turn is { userText }: the message that starts the turn, so a
+//                feature can load its group on cues in it (the browser's
+//                tools for a website task).
+//   webRoute:    { tool, label, group }, optional. Declares the feature's tool
+//                as where websites that need a sign-in or interaction go in
+//                this process (EDITH's browser in the desktop app). The
+//                always-sent prompt, web_fetch and the built-in skills then
+//                name it instead of the computer tool (src/web-routing.js).
 // Handler and hook contexts carry taskId: the active task's id, or null.
 //   resultImage: { toolName: (args, result) => path | null }, optional. A PNG or
 //                JPEG file the call produced for the model to look at (a page
@@ -130,6 +146,7 @@ import bots from "./bots.js";
 import browser from "./browser.js";
 import msgraph from "./msgraph.js";
 import { loadWindowsAdminPack } from "./windows-admin.js";
+import { declareInteractiveWebRoute } from "../web-routing.js";
 
 const admin = await loadWindowsAdminPack();
 
@@ -156,6 +173,9 @@ export function availableFeatures(features) {
 const FEATURES = availableFeatures(featuresForPlatform(ALL_FEATURES));
 
 export function featureList() { return FEATURES; }
+
+// Core wording about interactive web pages follows the feature that owns them.
+declareInteractiveWebRoute(FEATURES.find((feature) => feature.webRoute)?.webRoute ?? null);
 
 // Runs a feature action (see `actions` above) on this chat's state of the
 // feature that declares it; undefined when no loaded feature does.
@@ -263,10 +283,10 @@ export function featureTurnNotes(states = {}, turn = {}) {
 }
 
 // On-demand tool group ids the features need loaded for this chat's turns.
-export function featureRequiredGroups(states = {}) {
+export function featureRequiredGroups(states = {}, turn = {}, features = FEATURES) {
   const ids = [];
-  for (const feature of FEATURES) {
-    try { ids.push(...(feature.requiredGroups?.(states[feature.name]) ?? [])); } catch { /* best effort */ }
+  for (const feature of features) {
+    try { ids.push(...(feature.requiredGroups?.(states[feature.name], turn) ?? [])); } catch { /* best effort */ }
   }
   return ids;
 }
@@ -387,6 +407,18 @@ export function featurePreflight(tool, context = {}) {
   }
   return null;
 }
+// Where a tool call's relative paths start (see `location` above): a path,
+// null when the tool's current directory is not known, or undefined when no
+// feature says (the workspace).
+export function featureToolLocation(states = {}, tool) {
+  for (const feature of FEATURES) {
+    const locate = feature.location?.[tool?.name];
+    if (typeof locate !== "function") continue;
+    try { return locate(tool.args ?? {}, { state: states[feature.name] }); } catch { return null; }
+  }
+  return undefined;
+}
+
 // Approval-time assessment of a feature tool call, or null. An assessment is
 //   { blocked: result }            refuse with this result; nothing runs
 //   { findings, policy, targets }  findings ask like a risky shell command,

@@ -4,6 +4,7 @@ import { runtimeKind } from "../model-runtimes/common.js";
 import { CONFIG_PATH } from "../constants.js";
 import { readSavedConfig, saveConfig, normalizeToolMode, promptConfigValue } from "../config.js";
 import { fetchAvailableModels } from "../api.js";
+import { sameEndpoint } from "../providers.js";
 
 const DEFAULT_API_URL = "https://api.openai.com/v1";
 
@@ -52,14 +53,21 @@ async function setupLocalRuntime(ui, saved, kind) {
 async function setupApiRuntime(ui, saved) {
   const config = { MODEL_RUNTIME: "api" };
 
-  const defaultUrl = process.env.API_URL?.trim() || saved.API_URL || DEFAULT_API_URL;
+  const configuredUrl = process.env.API_URL?.trim() || saved.API_URL || "";
+  const defaultUrl = configuredUrl || DEFAULT_API_URL;
   config.API_URL = await promptConfigValue(ui, "API_URL", `API base URL (without /chat/completions) [default: ${defaultUrl}]`, {
     askOptions: { title: "EDITH Setup (1/3)", initial: defaultUrl }, fallback: defaultUrl,
   });
   process.env.API_URL = config.API_URL;
 
-  const environmentKey = process.env.API_KEY?.trim() || "";
-  config.API_KEY = environmentKey || saved.API_KEY || await promptConfigValue(ui, "API_KEY", "API key (masked here; saved in plaintext on disk)", {
+  // A key that is already configured was entered for the configured address.
+  // It is used again only for that address; another one asks for its key.
+  const keyKept = !configuredUrl || sameEndpoint(configuredUrl, config.API_URL);
+  if (!keyKept && (process.env.API_KEY?.trim() || saved.API_KEY)) {
+    ui.message("SETUP", "This address differs from the configured one, so it needs its own API key. The configured key is not sent to it.");
+  }
+  const environmentKey = keyKept ? process.env.API_KEY?.trim() || "" : "";
+  config.API_KEY = environmentKey || (keyKept && saved.API_KEY) || await promptConfigValue(ui, "API_KEY", "API key (masked here; saved in plaintext on disk)", {
     secret: true, askOptions: { title: "EDITH Setup (2/3)" }, emptyMessage: "API key cannot be empty.",
   });
   process.env.API_KEY = config.API_KEY;
