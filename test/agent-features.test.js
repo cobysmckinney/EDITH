@@ -211,6 +211,22 @@ test("view_image attaches a local PNG to the next request only", async () => {
   agent.quit();
 });
 
+test("an image sent with a reply that had to be corrected is sent again with the correction round", async () => {
+  const png = Buffer.from("89504e470d0a1a0a0000000d4948445200000001000000010806000000", "hex");
+  writeFileSync(join(workspace, "chart2.png"), Buffer.concat([png, Buffer.alloc(16)]));
+  const malformed = finishReply({ role: "assistant", content: null,
+    tool_calls: [{ id: "cut-off", type: "function", function: { name: "view_image", arguments: '{"path": ' } }] }, "tool_calls");
+  const flow = scripted(callsWith(["view_image", { path: "chart2.png" }]), malformed, final("It is a chart."), final("ok"));
+  const { agent } = await agentWith(flow.api);
+  await agent.submit("What is in chart2.png?");
+  const images = (request) => (JSON.stringify(request.messages).match(/"image_url":/g) ?? []).length;
+  assert.equal(images(flow.sent[1]), 1, "the image goes with the first request after it was queued");
+  assert.equal(images(flow.sent[2]), 1, "and again with the round that repeats that request");
+  await agent.submit("thanks");
+  assert.equal(images(flow.sent[3]), 0, "once answered, it is not sent again");
+  agent.quit();
+});
+
 test("memory index is part of the stable context", async () => {
   const { saveMemory } = await import("../src/memory.js");
   saveMemory({ name: "home-city", description: "Lives in Portland", type: "user", content: "Portland, Oregon." });

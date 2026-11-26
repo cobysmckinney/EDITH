@@ -383,6 +383,55 @@ test("session commands guard active requests and reset prevents stale recovery w
   agent.quit();
 });
 
+test("a malformed native call does not poison the conversation: later calls still checkpoint and run", async () => {
+  const { storableAssistantMessage } = await import("../src/protocol.js");
+  const callWith = (args) => ({ role: "assistant", content: null, tool_calls: [{ id: "x", type: "function", function: { name: "fixture_tool", arguments: args } }] });
+  for (const unstorable of ['{"oops": ', "", "  ", "null", "[]", '"text"', undefined]) {
+    assert.equal(storableAssistantMessage(callWith(unstorable)).tool_calls[0].function.arguments, "{}", String(unstorable));
+  }
+  const kept = callWith('{"a":1}');
+  assert.equal(storableAssistantMessage(kept), kept, "a storable message is kept as it is");
+
+  for (const malformed of ['{"oops": ', "null", "[]"]) {
+    let executions = 0; let requests = 0;
+    const broken = { role: "assistant", content: null, tool_calls: [{ id: "bad", type: "function", function: { name: "fixture_tool", arguments: malformed } }] };
+    const api = async () => {
+      requests++;
+      if (requests === 1) return finishReply(broken, "tool_calls");
+      if (requests === 3) return finishReply(callMessage("good"), "tool_calls");
+      return final(requests === 2 ? "corrected" : "done");
+    };
+    const { agent, ui } = await agentWith(api, [tool(() => { executions++; return { ok: true }; })]);
+    await agent.submit("first request");
+    // A later request in the same chat: a valid call must be checkpointed and run.
+    await agent.submit("second request");
+    assert.equal(executions, 1, `arguments ${JSON.stringify(malformed)}`);
+    assert.equal(ui.events.some((event) => event[1] === "RECOVERY ERROR"), false, JSON.stringify(ui.events.filter((event) => event[1] === "RECOVERY ERROR")));
+    // The stored call has storable arguments, and its error result says what was wrong.
+    const stored = agent.conversation.find((message) => message.tool_calls?.[0]?.id === "bad");
+    assert.equal(stored.tool_calls[0].function.arguments, "{}");
+    assert.doesNotThrow(() => sessions.validateSessionMessages(agent.conversation));
+    assert.match(agent.conversation.find((message) => message.tool_call_id === "bad").content, /not_executed/);
+    agent.quit();
+  }
+});
+
+test("a skill named after a file with spaces, dots or non-ASCII letters is stored with the task", () => {
+  const evidence = { version: 1, taskId: 'task-1', actions: [], observations: [] };
+  const method = (name) => ({ name, input: { name }, receipt: 'skill_loaded' });
+  const names = ['weekly report', 'inbox.v2', 'Prüfung'];
+  const saved = sessions.serializeSession({ ...state(), taskEvidence: evidence, taskWorkspace: { taskId: 'task-1', plan: [], methods: names.map(method) } });
+  assert.deepEqual(saved.taskWorkspace.methods.map((entry) => entry.name), names);
+  assert.deepEqual(saved.activeSkills, names);
+  // A name that cannot be stored is left out instead of failing every checkpoint of the task.
+  const mixed = sessions.serializeSession({ ...state(), taskEvidence: evidence,
+    taskWorkspace: { taskId: 'task-1', plan: [], methods: [method('x'.repeat(65)), method('a/b'), method('line\nbreak'), method('kept')] } });
+  assert.deepEqual(mixed.taskWorkspace.methods.map((entry) => entry.name), ['kept']);
+  // A forged receipt is still refused.
+  assert.throws(() => sessions.serializeSession({ ...state(), taskEvidence: evidence,
+    taskWorkspace: { taskId: 'task-1', plan: [], methods: [{ ...method('weekly report'), receipt: 'verified' }] } }), /task method/i);
+});
+
 test("checkpoint failure fails closed for mutation but permits read-only and pure chat", async () => {
   for (const effect of ["mutating", "read-only"]) {
     let executions = 0; let requests = 0;

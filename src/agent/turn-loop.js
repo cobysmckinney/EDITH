@@ -21,7 +21,7 @@ import { compactHistory, shortenEarlierResults, workingSetBoundary, WORKING_RESU
 import { resolveContextBudget, describeContextBudget } from "../context-window.js";
 import { requestPlan } from "../load-balancer.js";
 import { readProviders } from "../providers.js";
-import { buildRequestMessages, prepareToolCalls, looksLikeDetachedToolRefusal, BridgeProtocolError, toolResultMessage, mergeConsecutiveUserMessages, stripStoredReasoning } from "../protocol.js";
+import { buildRequestMessages, prepareToolCalls, looksLikeDetachedToolRefusal, BridgeProtocolError, toolResultMessage, mergeConsecutiveUserMessages, stripStoredReasoning, storableAssistantMessage } from "../protocol.js";
 import { createResponseView, createThinkingView } from "../ui-helpers.js";
 import { memorySnapshot, memoryChangesText } from "../memory.js";
 import { featureContextCategories } from "../features/index.js";
@@ -300,7 +300,6 @@ This is the last reply allowed for this request (MAX_TOOL_ROUNDS). Do not reques
         reply = await requestReply(turn, messages, providerTools, view, thinking);
         recordReplyUsage(turn, reply, textChars);
         turn.onReply?.(reply);
-        turn.pendingImages = [];
 
         checkTurn(turn);
         if (policy.interrupt?.(turn, round, "reply")) {
@@ -317,13 +316,17 @@ This is the last reply allowed for this request (MAX_TOOL_ROUNDS). Do not reques
           continue;
         }
         view.finish(reply.text, tools.length > 0);
-        turn.history.push(reply.message);
+        turn.history.push(storableAssistantMessage(reply.message));
         committed = true;
         if (tools.some((tool) => tool.invalid)) {
           answerInvalidNativeCalls(turn, tools, round);
           continue;
         }
         turn.protocolRetries = 0;
+        // The images sent with this request have now been answered. A reply
+        // that was discarded or sent back for correction above leaves them
+        // pending, so the repeated round still carries them.
+        turn.pendingImages = [];
 
         if (!tools.length) {
           const next = await policy.onFinal(turn, reply, round);
