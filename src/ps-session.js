@@ -335,12 +335,14 @@ function decodePayload(text) {
 
 // Splits one output stream of the host into per-request text. Text that
 // arrives while no request is waiting (late output from background
-// processes) is dropped. The last marker-length characters are held back so
-// a marker split across chunks is still recognised.
+// processes) is dropped and counted: the next result says that it arrived.
+// The last marker-length characters are held back so a marker split across
+// chunks is still recognised.
 export function createMarkerReader(stream) {
   const decoder = new StringDecoder("utf8");
   let carry = "";
   let target = null;
+  let idleChars = 0;
 
   function feed(text) {
     let rest = carry + text;
@@ -362,12 +364,18 @@ export function createMarkerReader(stream) {
       current.onMarker(rest.slice(at + marker.length, end));
       rest = rest.slice(end + 1);
     }
+    // No request is waiting for this text. An end marker that arrives after
+    // its request was given up on is the host's own, not a program's output.
+    if (!rest.includes(END_MARKER)) idleChars += rest.length;
   }
 
   stream?.on("data", (chunk) => feed(decoder.write(chunk)));
   stream?.on("error", () => {});
   return {
     expect(next) { target = next; carry = ""; },
+    // How many characters arrived while no request was waiting, since the
+    // last call.
+    takeIdleChars() { const count = idleChars; idleChars = 0; return count; },
     // Stops routing text; held-back text goes to the current target.
     release() {
       const current = target;
@@ -462,6 +470,19 @@ export async function launchLocalHost({ config, cwd, spawn: spawnProcess = spawn
 
 // For the first result of a session that replaced one EDITH did not end.
 const SESSION_REPLACED_NOTE = "The PowerShell session process had ended since the previous command (EDITH did not end it), so this command ran in a new session started in the workspace: variables, functions, imported modules, PSSessions and the location from earlier commands are gone.";
+// Everything the session host starts shares its stdout and stderr, so EDITH
+// cannot tell a background program's lines from the running command's. Two
+// things it can see: the command that starts a program in the session's
+// console (Start-Process -NoNewWindow; aliases start and saps, and the
+// parameter shortened down to -NoN), and output that arrived between two
+// commands. Each adds a note to the result, where the model reads it.
+const STARTS_IN_SESSION_CONSOLE = /(?:^|[\s;|&({])(?:start-process|saps|start)(?=\s)[^\n;|]*?\s-non[a-z]*\b/i;
+const SHARED_OUTPUT_NOTE = "Start-Process -NoNewWindow starts a program that writes to this session's output. If it is still running, what it writes from now on shows up in the stdout or stderr of later commands; to keep that apart, start it with -RedirectStandardOutput and -RedirectStandardError files.";
+
+function backgroundOutputNote(chars) {
+  return `A program that an earlier command left running in the background (for example with Start-Process -NoNewWindow) still writes to this session's output: ${chars.toLocaleString("en-US")} characters arrived between the previous command and this one and were not kept. Anything it wrote while this command ran is mixed into this command's stdout or stderr. To keep such output apart, start the program with -RedirectStandardOutput and -RedirectStandardError files.`;
+}
+
 const SESSION_LOST_NOTE = "Session state (variables, functions, imported modules, PSSessions, location) was lost; the next run_shell call starts a new session in the workspace.";
 
 // Never leave the model without a shell: run this call one-off.
@@ -598,6 +619,9 @@ export class PowerShellSession {
       // when EDITH exits makes the host exit too.
       for (const handle of [...(launched.handles ?? []), host.socket]) handle?.unref?.();
       this.#cwd = host.info.cwd || this.#options.cwd;
+      // Nothing written before the session was ready is a command's output.
+      host.stdout.takeIdleChars();
+      host.stderr.takeIdleChars();
       recordDiagnostic(`${diagnostic}_started`, { duration_ms: Date.now() - host.startedAt });
       return host;
     } catch (err) {
@@ -692,6 +716,9 @@ export class PowerShellSession {
       // This command runs in a session that replaced one which ended on its own.
       const replaced = this.#lostUnreported;
       this.#lostUnreported = false;
+      // Output that arrived since the previous command ended: a background
+      // program of an earlier command is writing to the session's streams.
+      const idleChars = host.stdout.takeIdleChars() + host.stderr.takeIdleChars();
 
       const finish = (lost = false) => {
         if (settled) return;
@@ -733,6 +760,11 @@ export class PowerShellSession {
         } else if (reply.error) {
           result.error = String(reply.error);
         }
+        if (idleChars) {
+          result.background_output = true;
+          notes.push(backgroundOutputNote(idleChars));
+        }
+        if (reply && !stopReason && STARTS_IN_SESSION_CONSOLE.test(command)) notes.push(SHARED_OUTPUT_NOTE);
         if (replaced) {
           result.session_reset = true;
           notes.push(this.#options.replacedNote);

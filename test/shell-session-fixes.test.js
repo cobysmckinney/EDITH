@@ -233,3 +233,80 @@ test("a session ended by reset is not reported as lost", { skip: !windows }, asy
   const afterReset = await session.run({ command: "'fresh'" });
   assert.equal(afterReset.session_reset, undefined);
 });
+
+// ---- output of a program an earlier command left running ---------------------
+
+test("the marker reader counts text that arrives while no request is waiting", async () => {
+  const { PassThrough } = await import("node:stream");
+  const { createMarkerReader } = await import("../src/ps-session.js");
+  const stream = new PassThrough();
+  const reader = createMarkerReader(stream);
+  assert.equal(reader.takeIdleChars(), 0);
+  let text = "";
+  reader.expect({ id: "abc", onText: (chunk) => { text += chunk; }, onMarker: () => {} });
+  stream.write("mine\n\u0001EDITH-END:abc:PAYLOAD\nlate");
+  stream.write(" output");
+  assert.equal(text, "mine");
+  assert.equal(reader.takeIdleChars(), "late output".length);
+  assert.equal(reader.takeIdleChars(), 0);
+  // An end marker that arrives after its request was released is the host's own text.
+  reader.expect({ id: "def", onText: () => {}, onMarker: () => {} });
+  reader.release();
+  stream.write("\n\u0001EDITH-END:def:\n");
+  assert.equal(reader.takeIdleChars(), 0);
+});
+
+test("output that a background program wrote between two commands is reported with the next result", { skip: !windows }, async () => {
+  const session = newSession();
+  const first = await session.run({ command: "Start-Process -NoNewWindow ping -ArgumentList '-n 3 127.0.0.1' | Out-Null; 'finished'" });
+  assert.equal(first.exit_code, 0, JSON.stringify(first));
+  assert.equal(first.background_output, undefined);
+  // The command that starts the program is told where its output will go.
+  assert.match(first.note, /Start-Process -NoNewWindow starts a program that writes to this session's output/);
+  // ping writes a line every second; let some of it arrive while the session is idle.
+  await new Promise((resolve) => setTimeout(resolve, 1_500));
+  const second = await session.run({ command: "Start-Sleep -Milliseconds 2500; 'second'" });
+  assert.equal(second.exit_code, 0, JSON.stringify(second));
+  assert.equal(second.background_output, true, JSON.stringify(second));
+  assert.match(second.note, /left running in the background .* characters arrived between the previous command and this one/);
+  assert.match(second.stdout, /second/);
+  assert.doesNotMatch(second.note, /Start-Process -NoNewWindow starts a program/);
+  // Nothing is writing any more: ordinary results again.
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  const third = await session.run({ command: "'third'" });
+  assert.equal(third.background_output, undefined, JSON.stringify(third));
+  assert.equal(third.note, undefined);
+  assert.equal(third.stdout.trim(), "third");
+});
+
+test("the shared-output note follows Start-Process in its short forms and nothing else", { skip: !windows }, async () => {
+  const session = newSession();
+  const noted = (result) => /starts a program that writes to this session's output/.test(result.note ?? "");
+  for (const command of [
+    "Start-Process -NoNewWindow -Wait cmd -ArgumentList '/c exit 0'",
+    "'x' | Out-Null; saps cmd -ArgumentList '/c exit 0' -NoNewWindow -Wait",
+    "start cmd '/c exit 0' -NoN -Wait",
+  ]) {
+    const result = await session.run({ command });
+    assert.equal(result.exit_code, 0, JSON.stringify(result));
+    assert.ok(noted(result), command);
+  }
+  for (const command of [
+    "Start-Process cmd -ArgumentList '/c exit 0' -WindowStyle Hidden -Wait",
+    "'Start-Process' | Out-Null; 'restart -NoNewWindow later' | Out-Null",
+  ]) {
+    const result = await session.run({ command });
+    assert.equal(result.exit_code, 0, JSON.stringify(result));
+    assert.ok(!noted(result), command);
+  }
+});
+
+test("commands without background programs never carry the background note, also around status", { skip: !windows }, async () => {
+  const session = newSession();
+  for (let round = 0; round < 5; round++) {
+    const result = await session.run({ command: `[Console]::Error.WriteLine('e${round}'); 'o${round}'` });
+    assert.equal(result.background_output, undefined, JSON.stringify(result));
+    const status = await session.status();
+    assert.equal(status.running, true);
+  }
+});
