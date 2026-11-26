@@ -1,6 +1,7 @@
 // Learned skills on disk: ~/.edith/skills/<name>.md (the active version),
 // ~/.edith/skills/.history/<name>/<version>.md (every earlier version) and
-// ~/.edith/skills/.archive/<name>.md (retired by the curator or the user).
+// ~/.edith/skills/.archive/<name>.md (retired by the curator or the user;
+// <name>.<number>.md when that name was archived before).
 // Nothing here deletes a skill's content: undo and archive move files.
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -172,31 +173,47 @@ export function skillHistory(name) {
   return entries.map((item, index) => ({ ...item, diff: lineDiff(textBefore(entries, index), item.text) }));
 }
 
-// Moves a skill out of the active list. Never deletes it.
+// An archived copy is addressed by its file name without ".md": the skill's
+// name, or "<name>.<number>" when a skill of that name was already archived
+// (numbers from 2; copies made by earlier versions carry a timestamp there).
+export const ARCHIVED_SKILL_ID = /^([A-Za-z0-9][A-Za-z0-9_-]{0,63})(?:\.(\d{1,16}))?$/;
+const archivePath = (id) => join(ARCHIVE_DIR, `${id}.md`);
+
+function freeArchiveId(name) {
+  if (!existsSync(archivePath(name))) return name;
+  for (let copy = 2; ; copy++) if (!existsSync(archivePath(`${name}.${copy}`))) return `${name}.${copy}`;
+}
+
+// Moves a skill out of the active list. Never deletes it, and never replaces
+// a skill archived earlier under the same name.
 export function archiveSkill(name) {
   const current = readSkillFile(name);
   if (!current) throw new Error(`No skill named ${name}.`);
   mkdirSync(ARCHIVE_DIR, { recursive: true, mode: 0o700 });
-  let target = join(ARCHIVE_DIR, `${name}.md`);
-  if (existsSync(target)) target = join(ARCHIVE_DIR, `${name}.${Date.now()}.md`);
-  renameSync(current.path, target);
-  return { action: "archived", name };
+  const archivedAs = freeArchiveId(name);
+  renameSync(current.path, archivePath(archivedAs));
+  return { action: "archived", name, archivedAs };
 }
 
+// Every archived copy: id addresses it (see ARCHIVED_SKILL_ID), name is the
+// skill it restores to.
 export function listArchivedSkills() {
   try {
-    return readdirSync(ARCHIVE_DIR).filter((file) => /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}\.md$/.test(file)).map((file) => {
-      const parsed = parseLearnedSkill(readFileSync(join(ARCHIVE_DIR, file), "utf8"));
-      return { name: file.slice(0, -3), description: parsed.meta?.description ?? "", meta: parsed.meta };
+    return readdirSync(ARCHIVE_DIR).filter((file) => file.endsWith(".md") && ARCHIVED_SKILL_ID.test(file.slice(0, -3))).map((file) => {
+      const id = file.slice(0, -3);
+      const parsed = parseLearnedSkill(readFileSync(archivePath(id), "utf8"));
+      return { id, name: ARCHIVED_SKILL_ID.exec(id)[1], description: parsed.meta?.description ?? "", meta: parsed.meta };
     });
   } catch { return []; }
 }
 
-export function restoreArchivedSkill(name) {
-  const source = join(ARCHIVE_DIR, `${checkName(name)}.md`);
-  if (!existsSync(source)) throw new Error(`${name} is not archived.`);
+// Brings an archived copy back under its skill name.
+export function restoreArchivedSkill(id) {
+  const name = typeof id === "string" ? ARCHIVED_SKILL_ID.exec(id)?.[1] : null;
+  if (!name) throw new Error("Invalid skill name.");
+  if (!existsSync(archivePath(id))) throw new Error(`${id} is not archived.`);
   if (activeFile(name)) throw new Error(`A skill named ${name} is active; rename or archive it first.`);
-  renameSync(source, skillPath(name));
+  renameSync(archivePath(id), skillPath(name));
   return { action: "unarchived", name };
 }
 

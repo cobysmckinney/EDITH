@@ -145,3 +145,51 @@ test("restoring a version records what it replaced and never writes over history
   assert.deepEqual(readdirSync(join(HISTORY_DIR, "demo")).sort(), ["1.md", "2.md", "3.md"]);
   assert.match(historyText("demo", 2), /1\. second/);
 });
+
+// --- #42: more than one archived skill with the same name -----------------------------------
+
+test("a second archived skill with the same name is listed and can be restored", () => {
+  create("1. the first demo");
+  archiveSkill("demo");
+  create("1. the second demo");
+  const second = archiveSkill("demo");
+  assert.equal(second.name, "demo");
+  assert.equal(second.archivedAs, "demo.2");
+
+  const listed = listArchivedSkills();
+  assert.deepEqual(listed.map((item) => item.id).sort(), ["demo", "demo.2"]);
+  assert(listed.every((item) => item.name === "demo" && item.description === "A demonstration procedure."));
+  // The Skills page lists both and restores either by the name it was given.
+  assert.deepEqual(learningView().archived.map((item) => item.name).sort(), ["demo", "demo.2"]);
+
+  assert.deepEqual(unarchiveFromDesktop("demo.2"), { action: "unarchived", name: "demo" });
+  assert.match(readSkillFile("demo").body, /the second demo/);
+  assert.throws(() => restoreArchivedSkill("demo"), /is active/);
+  assert.equal(existsSync(join(ARCHIVE_DIR, "demo.md")), true, "the other copy stays archived");
+
+  // Archiving again takes the free number instead of replacing a copy.
+  assert.equal(archiveSkill("demo").archivedAs, "demo.2");
+  create("1. the third demo");
+  assert.equal(archiveSkill("demo").archivedAs, "demo.3");
+  assert.equal(restoreArchivedSkill("demo").name, "demo");
+  assert.match(readSkillFile("demo").body, /the first demo/);
+});
+
+test("copies archived under the old timestamp names are listed and restorable", () => {
+  mkdirSync(ARCHIVE_DIR, { recursive: true });
+  writeFileSync(join(ARCHIVE_DIR, "demo.md"), "# Demo\n\nThe first.\n");
+  writeFileSync(join(ARCHIVE_DIR, "demo.1767225600000.md"), "# Demo\n\nThe second.\n");
+  writeFileSync(join(ARCHIVE_DIR, "not a skill.md"), "ignored");
+  writeFileSync(join(ARCHIVE_DIR, "demo.draft.md"), "ignored");
+  assert.deepEqual(listArchivedSkills().map((item) => item.id).sort(), ["demo", "demo.1767225600000"]);
+  assert.equal(restoreArchivedSkill("demo.1767225600000").name, "demo");
+  assert.equal(readFileSync(join(SKILLS_DIR, "demo.md"), "utf8"), "# Demo\n\nThe second.\n");
+});
+
+test("archive names that are not a skill name with an optional copy number are refused", () => {
+  for (const id of ["../demo", "demo.", "demo.x", "demo.1.2", ".demo", "demo.md", "", 7]) {
+    assert.throws(() => restoreArchivedSkill(id), /Invalid skill name/);
+    assert.throws(() => unarchiveFromDesktop(id), /Invalid skill name/);
+  }
+  assert.throws(() => restoreArchivedSkill("demo.2"), /is not archived/);
+});
