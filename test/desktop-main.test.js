@@ -422,3 +422,46 @@ test("steps that never finish cannot make the kept state grow without limit (#34
   assert.ok(kept.length <= 8 + 2 + 64, `kept ${kept.length} events`);
   assert.equal(kept.at(-1).id, 500);
 });
+
+// --- Attaching several files (#32) ---------------------------------------------
+
+const { ATTACHMENTS_DIR } = await import("../src/constants.js");
+const { stageAttachmentsFromPaths, stageAttachmentFromBytes, MAX_ATTACHMENTS } = await import("../src/attachments.js");
+const storedCopies = () => (existsSync(ATTACHMENTS_DIR) ? readdirSync(ATTACHMENTS_DIR, { recursive: true }).filter((name) => /\.txt$/.test(String(name))).length : 0);
+function sourceFiles(count, label) {
+  return Array.from({ length: count }, (_, index) => {
+    const path = join(fixture, `${label}-${index}.txt`);
+    writeFileSync(path, `contents of ${label} ${index}`);
+    return path;
+  });
+}
+
+test("files attached together are staged together or not at all (#32)", () => {
+  const staged = new Map();
+  const [kept] = stageAttachmentsFromPaths(staged, sourceFiles(1, "kept"));
+  assert.deepEqual([...staged.keys()], [kept.id]);
+  const copies = storedCopies();
+
+  // Ten files dropped at once, the last of which cannot be attached (a folder).
+  const folder = join(fixture, "a-folder");
+  mkdirSync(folder);
+  assert.throws(() => stageAttachmentsFromPaths(staged, [...sourceFiles(4, "partial"), folder]), /is not a file/);
+  assert.deepEqual([...staged.keys()], [kept.id], "nothing from the failed call takes up a slot");
+  assert.equal(storedCopies(), copies, "and its copies are removed");
+
+  // More files than there is room for: refused before anything is copied.
+  assert.throws(() => stageAttachmentsFromPaths(staged, sourceFiles(MAX_ATTACHMENTS, "many")), /At most 10 attachments per message/);
+  assert.equal(storedCopies(), copies);
+  assert.equal(staged.size, 1);
+
+  // What fits is staged, in order, and the chat is full after it.
+  const added = stageAttachmentsFromPaths(staged, sourceFiles(MAX_ATTACHMENTS - 1, "fits"));
+  assert.deepEqual([...staged.keys()], [kept.id, ...added.map((attachment) => attachment.id)]);
+  assert.deepEqual(added.map((attachment) => attachment.name), Array.from({ length: MAX_ATTACHMENTS - 1 }, (_, index) => `fits-${index}.txt`));
+  const full = storedCopies();
+  assert.throws(() => stageAttachmentFromBytes(staged, "pasted.txt", Buffer.from("pasted")), /At most 10 attachments per message/);
+  assert.equal(storedCopies(), full, "a pasted file that does not fit is not stored either");
+  staged.delete(kept.id);
+  assert.equal(stageAttachmentFromBytes(staged, "pasted.txt", Buffer.from("pasted")).name, "pasted.txt");
+  assert.equal(staged.size, MAX_ATTACHMENTS);
+});
