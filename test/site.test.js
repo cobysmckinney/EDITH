@@ -68,8 +68,7 @@ test("the installer installs a signed release, checks every file and leaves an u
   assert.deepEqual(JSON.parse(readFileSync(join(target, "versions", "active.json"), "utf8")), { channel: "stable", stable: null, beta: null });
   assert.equal(site.requests.filter((path) => path === `objects/${sha(Buffer.from("same"))}`).length, 1, "duplicate content downloads once");
   assert.deepEqual(readdirSync(join(target, "..")), ["EDITH"], "no staging folder is left");
-  // Running it again changes nothing.
-  assert.equal((await install({ directory: target, base: site.base, ...quiet })).status, "already-installed");
+  // Running it again updates the copy: test/installer-update.test.js.
 });
 
 // --- What the installer prints ----------------------------------------------

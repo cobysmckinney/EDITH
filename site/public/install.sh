@@ -7,6 +7,10 @@
 #                               or ${XDG_DATA_HOME:-~/.local/share}/edith (Linux)
 #   EDITH_BIN_DIR=<folder>      where the `edith` command goes (default ~/.local/bin)
 #
+# Run it again to update: a newer release is downloaded beside the installed
+# one and starts the next time EDITH does. Without EDITH_CHANNEL an installed
+# copy keeps the channel it follows.
+#
 # It needs Node.js 22.13 or newer, then downloads install.mjs from this site
 # and runs it: it checks the release's Ed25519 signature and every file's
 # SHA-256 before anything is installed (read it at
@@ -25,6 +29,8 @@ main() {
   local channel=${EDITH_CHANNEL:-stable}
   local bin_dir=${EDITH_BIN_DIR:-$HOME/.local/bin}
   local os directory node installer code
+  # What a failure leaves: nothing installed, or an installed copy as it was.
+  local existing='' nothing='Nothing was installed.'
 
   # What the installer prints: a heading, one line per finished step, closing
   # lines; install.mjs prints its steps in the same shape. Colours only on a
@@ -55,7 +61,7 @@ main() {
     shift
     local line
     for line in "$@"; do printf '    %s\n' "$line" >&2; done
-    closing "$red" 'Nothing was installed.' >&2
+    closing "$red" "$nothing" >&2
     exit 1
   }
 
@@ -70,7 +76,12 @@ main() {
   # are absolute: a relative EDITH_INSTALL_DIR or EDITH_BIN_DIR means "from here".
   case $directory in /*) ;; *) directory=$PWD/${directory#./} ;; esac
   case $bin_dir in /*) ;; *) bin_dir=$PWD/${bin_dir#./} ;; esac
-  heading "Installing the $channel release" "$directory"
+  if [[ -f $directory/src/main.js ]]; then
+    existing=1 nothing='Nothing was changed.'
+    heading 'Updating EDITH' "$directory"
+  else
+    heading "Installing the $channel release" "$directory"
+  fi
 
   node=$(command -v node || true)
   local version='' major=0 minor=0
@@ -93,10 +104,15 @@ main() {
   installer="$edith_install_work/install.mjs"
   # curl says what went wrong (-S) above the line that names the download.
   curl -fsSL --proto '=https' --tlsv1.2 "$site/install.mjs" -o "$installer" || fail "Could not download $site/install.mjs"
+  # The channel is passed only when it was asked for: an installed copy
+  # otherwise keeps the one it follows.
+  local arguments=(--dir "$directory")
+  if [[ -n ${EDITH_CHANNEL:-} ]]; then arguments+=(--channel "$channel"); fi
   code=0
-  "$node" "$installer" --dir "$directory" --channel "$channel" || code=$?
+  "$node" "$installer" "${arguments[@]}" || code=$?
   # The download or its verification failed, and install.mjs has said why.
-  if [[ $code != 0 && $code != 3 ]]; then closing "$red" 'Nothing was installed.' >&2; exit 1; fi
+  # 3: there was nothing to do (the installed copy is up to date).
+  if [[ $code != 0 && $code != 3 ]]; then closing "$red" "$nothing" >&2; exit 1; fi
 
   mkdir -p "$bin_dir"
   local launcher="$bin_dir/edith"
@@ -121,7 +137,10 @@ main() {
     *) next+=("Add $bin_dir to your PATH first, for example:" "  echo 'export PATH=\"$bin_dir:\$PATH\"' >> ~/.profile") ;;
   esac
   next+=("The desktop app needs an Electron you provide on $os: set EDITH_ELECTRON_PATH, then run: edith desktop")
-  closing "$green" 'EDITH is installed.' "${next[@]}"
+  local outcome='EDITH is installed.'
+  if [[ -n $existing && $code == 0 ]]; then outcome='EDITH is updated.'; fi
+  if [[ -n $existing && $code == 3 ]]; then outcome='EDITH is installed. Nothing needed to change.'; fi
+  closing "$green" "$outcome" "${next[@]}"
 }
 
 main "$@"

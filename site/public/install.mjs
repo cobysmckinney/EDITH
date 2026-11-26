@@ -11,14 +11,19 @@
 //      platform (checked the same way), else npm ci;
 //   4. moves the finished copy into --dir in one step. Nothing is left
 //      behind when any check fails.
-// The result is an installed copy (release.json, no .git) that updates
-// itself from Settings, Updates. Exit codes: 0 installed, 3 already
-// installed there (nothing changed), 1 failed.
+// The result is an installed copy (release.json, no .git). The desktop app
+// updates it from Settings, Updates. Running this again on it updates it
+// too, which is how a copy used from the terminal (macOS, Linux) gets new
+// releases: the newer release goes beside the installed one, in
+// versions/<commit>, and EDITH starts it the next time it is started.
+// Without --channel an installed copy keeps the channel it follows.
+// Exit codes: 0 installed or updated, 3 nothing to do (already up to date,
+// or a git checkout), 1 failed.
 // Node.js built-ins only: this runs before EDITH and its dependencies exist.
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, createPublicKey, verify } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import tls from "node:tls";
 import { fileURLToPath } from "node:url";
 
@@ -43,7 +48,7 @@ const SEGMENT = /^[A-Za-z0-9._@+-][A-Za-z0-9._@+ -]{0,127}$/;
 const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$/i;
 const MODULES_FILE = /^modules\/[A-Za-z0-9._-]{1,160}\.zip$/;
 const RESERVED = new Set(["release.json", ".complete", "node_modules", "versions"]);
-export const ALREADY_INSTALLED = 3;
+export const NOTHING_TO_DO = 3;
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const megabytes = (bytes) => (bytes / 1_000_000).toFixed(1);
@@ -347,12 +352,239 @@ function isInstalled(directory) {
   return existsSync(join(directory, "src", "main.js")) && existsSync(join(directory, "package.json"));
 }
 
-// Installs the channel's newest release into `directory`.
-export async function install({ directory, channel = "stable", base = DEFAULT_BASE, publicKeys = RELEASE_PUBLIC_KEYS, report = createReporter(), ...options }) {
-  if (!CHANNELS.includes(channel)) throw new Error("--channel must be stable or beta.");
+// --- Updating an installed copy ---------------------------------------------
+// An installed copy is never written over: a running EDITH may be using its
+// files. A newer release is staged beside it in versions/<commit> and made
+// the channel's release, and the launcher (src/main.js) starts it next time.
+// This is the layout of src/update/versions.js and what Settings, Updates
+// does in the desktop app, kept here because the terminal has no Settings
+// and this file runs without EDITH. test/installer-update.test.js runs the
+// app's own updater over what this leaves.
+
+const versionsDir = (target) => join(target, "versions");
+const versionDir = (target, commit) => join(versionsDir(target), commit);
+const modulesDir = (target) => join(versionsDir(target), "modules");
+const readJson = (path) => { try { return JSON.parse(readFileSync(path, "utf8")); } catch { return null; } };
+const validCommit = (value) => (typeof value === "string" && COMMIT.test(value) ? value : null);
+// Short hashes differ in length: one being a prefix of the other is the same commit.
+const sameCommit = (a, b) => Boolean(a && b) && (a.startsWith(b) || b.startsWith(a));
+const isComplete = (directory) => existsSync(join(directory, ".complete")) && existsSync(join(directory, "src", "main.js"));
+const isLink = (path) => { try { return lstatSync(path).isSymbolicLink(); } catch { return false; } };
+
+// { channel, stable, beta }: the chosen channel and each channel's release
+// (null: the install folder's own copy).
+function readActive(target) {
+  const saved = readJson(join(versionsDir(target), "active.json"));
+  return { channel: CHANNELS.includes(saved?.channel) ? saved.channel : "stable", stable: validCommit(saved?.stable), beta: validCommit(saved?.beta) };
+}
+
+function writeActive(target, active) {
+  mkdirSync(versionsDir(target), { recursive: true });
+  const temporary = join(versionsDir(target), `active.json.${process.pid}.tmp`);
+  writeFileSync(temporary, `${JSON.stringify({ channel: active.channel, stable: active.stable, beta: active.beta }, null, 2)}\n`);
+  renameSync(temporary, join(versionsDir(target), "active.json"));
+}
+
+// The folder a channel runs from: its complete release (beta without one of
+// its own runs stable's), else the install folder's own copy.
+function channelFolder(target, active, channel) {
+  const commit = channel === "beta" ? active.beta ?? active.stable : active.stable;
+  return commit && isComplete(versionDir(target, commit)) ? versionDir(target, commit) : target;
+}
+
+// Newer: released later, and a different commit.
+function isNewer(release, current) {
+  if (!validCommit(current?.commit) || Number.isNaN(Date.parse(current?.releasedAt))) return true;
+  return !sameCommit(release.commit, current.commit) && Date.parse(release.releasedAt) > Date.parse(current.releasedAt);
+}
+
+function alive(pid) {
+  try { process.kill(pid, 0); return true; } catch (error) { return error.code === "EPERM"; }
+}
+
+// The lock a process holds while it stages into versions/ (the app's updater
+// takes the same one). Returns the function that releases it.
+function lockStaging(target) {
+  const path = join(versionsDir(target), ".staging.lock");
+  mkdirSync(versionsDir(target), { recursive: true });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      writeFileSync(path, String(process.pid), { flag: "wx" });
+      return () => rmSync(path, { force: true });
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      let owner = 0;
+      try { owner = Number(readFileSync(path, "utf8")); } catch { /* released meanwhile */ }
+      if (Number.isSafeInteger(owner) && owner > 0 && owner !== process.pid && alive(owner)) break;
+      rmSync(path, { force: true });
+    }
+  }
+  throw new Error("EDITH is downloading an update into this folder right now. Run this again when it has finished.");
+}
+
+// Removes a staged or old release. Its node_modules is a link to a shared
+// set, which is unlinked first so the shared files are never followed.
+function removeTree(directory) {
+  const modules = join(directory, "node_modules");
+  if (isLink(modules)) unlinkSync(modules);
+  rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+}
+
+// The lockfile's dependencies without EDITH's own version, so a version bump
+// alone does not change which node_modules a release uses.
+export function lockFingerprint(path) {
+  let text;
+  try { text = readFileSync(path, "utf8"); } catch { return null; }
+  try {
+    const lock = JSON.parse(text);
+    delete lock.version;
+    if (lock.packages?.[""]) delete lock.packages[""].version;
+    return sha256(JSON.stringify(lock));
+  } catch { return sha256(text); }
+}
+
+// node_modules for the staged release, as a link: the set for its lockfile
+// in versions/modules/<fingerprint> (releases with the same dependencies
+// share it), the install folder's own when its lockfile is the same, else a
+// new set from the release's prebuilt archive or npm ci.
+async function linkDependencies(release, staging, target, base, options) {
+  const fingerprint = lockFingerprint(join(staging, "package-lock.json"));
+  if (!fingerprint) return "none";
+  const link = (source) => symlinkSync(source, join(staging, "node_modules"), process.platform === "win32" ? "junction" : "dir");
+  const shared = join(modulesDir(target), fingerprint);
+  let source = "shared";
+  if (!existsSync(join(shared, ".complete"))) {
+    const own = join(target, "node_modules");
+    if (lockFingerprint(join(target, "package-lock.json")) === fingerprint && existsSync(own) && !isLink(own)) {
+      link(own);
+      options.report.done("Dependencies", "unchanged");
+      return "install_folder";
+    }
+    const building = join(modulesDir(target), `.staging-${fingerprint}`);
+    removeTree(building);
+    mkdirSync(building, { recursive: true });
+    try {
+      for (const name of ["package.json", "package-lock.json"]) copyFileSync(join(staging, name), join(building, name));
+      source = await addDependencies(release, building, base, options);
+      writeFileSync(join(building, ".complete"), `${fingerprint}\n`);
+      removeTree(shared);
+      renameSync(building, shared);
+    } catch (error) {
+      removeTree(building);
+      throw error;
+    }
+  } else options.report.done("Dependencies", "unchanged");
+  link(join(shared, "node_modules"));
+  return source;
+}
+
+// Downloads the release into versions/<commit>, complete with dependencies.
+// A release already there (the other channel's) is kept as it is.
+async function stageRelease(release, target, base, options) {
+  const { report } = options;
+  const directory = versionDir(target, release.commit);
+  if (isComplete(directory)) return "on disk";
+  const staging = join(versionsDir(target), `.staging-${release.commit}`);
+  removeTree(staging);
+  mkdirSync(staging, { recursive: true });
+  try {
+    const size = release.files.reduce((sum, file) => sum + file.size, 0);
+    report.start("Downloading", `${release.files.length} files`);
+    await writeFiles(release, staging, base, options);
+    report.done(`${release.files.length} files, ${megabytes(size)} MB`, "every file matches its signed SHA-256");
+    const dependencies = await linkDependencies(release, staging, target, base, options);
+    writeFileSync(join(staging, "release.json"), `${JSON.stringify(releaseStamp(release), null, 2)}\n`);
+    writeFileSync(join(staging, ".complete"), `${JSON.stringify({ commit: release.commit, staged: new Date().toISOString(), modules: dependencies })}\n`);
+    removeTree(directory);
+    renameSync(staging, directory);
+    return dependencies;
+  } catch (error) {
+    removeTree(staging);
+    throw error;
+  }
+}
+
+// Commits that live processes run (versions/running/<pid>.json, written by
+// the launcher). Records of processes that have exited are removed.
+function runningCommits(target) {
+  const directory = join(versionsDir(target), "running");
+  const commits = new Set();
+  let names = [];
+  try { names = readdirSync(directory); } catch { return commits; }
+  for (const name of names) {
+    const record = readJson(join(directory, name));
+    if (record && Number.isSafeInteger(record.pid) && alive(record.pid)) {
+      if (validCommit(record.commit)) commits.add(record.commit);
+    } else if (record) rmSync(join(directory, name), { force: true });
+  }
+  return commits;
+}
+
+// Removes releases that no channel uses and no running EDITH runs, and the
+// node_modules sets no remaining release links to. Called holding the lock.
+function pruneVersions(target, active) {
+  const kept = new Set([active.stable, active.beta, ...runningCommits(target)].filter(Boolean));
+  const list = (directory) => { try { return readdirSync(directory); } catch { return []; } };
+  for (const name of list(versionsDir(target))) {
+    if ((validCommit(name) && !kept.has(name)) || name.startsWith(".staging-")) {
+      try { removeTree(versionDir(target, name)); } catch { /* in use: next time */ }
+    }
+  }
+  const used = new Set();
+  for (const name of list(versionsDir(target)).filter((entry) => validCommit(entry) && isComplete(versionDir(target, entry)))) {
+    try { used.add(basename(dirname(realpathSync(join(versionDir(target, name), "node_modules"))))); } catch { /* none */ }
+  }
+  for (const name of list(modulesDir(target))) {
+    if (!used.has(name)) {
+      try { removeTree(join(modulesDir(target), name)); } catch { /* in use: next time */ }
+    }
+  }
+}
+
+const releaseStamp = (release) => ({ version: release.version, commit: release.commit, releasedAt: release.releasedAt, channel: release.channel });
+
+// Brings the installed copy at target up to date. channel: the one asked
+// for, which the copy then follows; null keeps the copy's own.
+async function updateInstalled(target, channel, base, options) {
+  const { report } = options;
+  // A developer's tree is updated with git, never from here.
+  if (existsSync(join(target, ".git"))) return { status: "checkout", directory: target };
+  // Copies from before 5.2 have a launcher that never looks in versions/.
+  if (!existsSync(join(target, "src", "update", "versions.js"))) return { status: "too-old", directory: target };
+  const followed = channel ?? readActive(target).channel;
+  let unlock = () => {};
+  try {
+    report.start(`Checking the ${followed} release`, new URL(base).host);
+    const release = await latestRelease(base, followed, options);
+    unlock = lockStaging(target);
+    const active = readActive(target);
+    const current = readJson(join(channelFolder(target, active, followed), "release.json"));
+    if (!isNewer(release, current)) {
+      if (active.channel !== followed) writeActive(target, { ...active, channel: followed });
+      return { status: "up-to-date", directory: target, channel: followed, version: current.version ?? release.version, commit: current.commit };
+    }
+    report.done(`EDITH ${release.version} (${release.commit.slice(0, 7)})`, "signature verified");
+    const dependencies = await stageRelease(release, target, base, options);
+    // A stable release that a beta copy receives (it was newer than beta) is stable's too.
+    const next = { ...active, channel: followed, [followed]: release.commit, ...(release.channel === "stable" ? { stable: release.commit } : {}) };
+    writeActive(target, next);
+    pruneVersions(target, next);
+    return { status: "updated", directory: target, channel: followed, version: release.version, commit: release.commit, from: current?.version ?? null, dependencies };
+  } catch (error) {
+    report.stop();
+    throw error;
+  } finally { unlock(); }
+}
+
+// Installs the channel's newest release into `directory`, or brings the
+// installed copy there up to date. channel: stable when a new copy is
+// installed without one; an installed copy keeps its own unless one is given.
+export async function install({ directory, channel = null, base = DEFAULT_BASE, publicKeys = RELEASE_PUBLIC_KEYS, report = createReporter(), ...options }) {
+  if (channel !== null && !CHANNELS.includes(channel)) throw new Error("--channel must be stable or beta.");
   const target = resolve(directory);
   const root = base.endsWith("/") ? base : `${base}/`;
-  if (isInstalled(target)) return { status: "already-installed", directory: target };
+  if (isInstalled(target)) return updateInstalled(target, channel, root, { publicKeys, report, ...options });
+  channel ??= "stable";
   if (existsSync(target) && readdirSync(target).length) throw new Error(`${target} already exists and is not an EDITH install. Choose another folder.`);
   const settings = { publicKeys, report, ...options };
   const staging = `${target}.partial-${process.pid}`;
@@ -368,7 +600,7 @@ export async function install({ directory, channel = "stable", base = DEFAULT_BA
     await writeFiles(release, staging, root, settings);
     report.done(`${release.files.length} files, ${megabytes(size)} MB`, "every file matches its signed SHA-256");
     const dependencies = await addDependencies(release, staging, root, settings);
-    writeFileSync(join(staging, "release.json"), `${JSON.stringify({ version: release.version, commit: release.commit, releasedAt: release.releasedAt, channel: release.channel }, null, 2)}\n`);
+    writeFileSync(join(staging, "release.json"), `${JSON.stringify(releaseStamp(release), null, 2)}\n`);
     // The updater follows the chosen channel (src/update/versions.js).
     mkdirSync(join(staging, "versions"), { recursive: true });
     writeFileSync(join(staging, "versions", "active.json"), `${JSON.stringify({ channel, stable: null, beta: null }, null, 2)}\n`);
@@ -380,6 +612,31 @@ export async function install({ directory, channel = "stable", base = DEFAULT_BA
     rmSync(staging, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     throw error;
   }
+}
+
+// Says what install() did and returns the exit code.
+export function reportResult(result, report) {
+  if (result.status === "checkout") {
+    report.done("This EDITH is a git checkout", result.directory);
+    report.note("Update it with git pull; nothing was changed.");
+    return NOTHING_TO_DO;
+  }
+  if (result.status === "too-old") {
+    report.done("This EDITH is too old to be updated from here", result.directory);
+    report.note("Update it from Settings, Updates in the desktop app, or delete the folder and install again; nothing was changed.");
+    return NOTHING_TO_DO;
+  }
+  if (result.status === "up-to-date") {
+    report.done(`EDITH ${result.version} is up to date`, `${result.channel} channel, ${result.directory}`);
+    return NOTHING_TO_DO;
+  }
+  if (result.status === "updated") {
+    report.done(`Updated EDITH${result.from ? ` ${result.from}` : ""} to ${result.version}`, result.directory);
+    report.note("An EDITH that is running keeps its release until it is closed; the new one starts the next time EDITH does.");
+    return 0;
+  }
+  report.done(`Installed EDITH ${result.version}`, result.directory);
+  return 0;
 }
 
 function argument(argv, name) {
@@ -394,14 +651,7 @@ async function main(argv = process.argv.slice(2)) {
   if (new URL(base).protocol !== "https:" && !argument(argv, "--base")) throw new Error("The release server must use HTTPS.");
   trustSystemCertificates();
   const report = createReporter();
-  const result = await install({ directory, channel: argument(argv, "--channel") ?? "stable", base, report });
-  if (result.status === "already-installed") {
-    report.done("EDITH is already installed", result.directory);
-    report.note("It updates itself from Settings, Updates; nothing was changed.");
-    return ALREADY_INSTALLED;
-  }
-  report.done(`Installed EDITH ${result.version}`, result.directory);
-  return 0;
+  return reportResult(await install({ directory, channel: argument(argv, "--channel"), base, report }), report);
 }
 
 // Node.js gives this file its real path but leaves argv[1] as typed, so the

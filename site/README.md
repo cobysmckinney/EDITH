@@ -117,6 +117,24 @@ and creates the shortcuts. Options are environment variables:
 `EDITH_BIN_DIR`. `test/site.test.js` covers signatures, tampering, unsafe
 paths, expiry, channels and the dependencies archive.
 
+Run again where EDITH is installed, the same command updates that copy. The
+desktop app updates itself from Settings, Updates, but a copy used from the
+terminal (macOS, Linux) has no other way to get a new release. `install.mjs`
+never writes over the installed files, which a running EDITH may be using: it
+stages the newer release in `versions/<commit>` with its dependencies (the
+set for its lockfile in `versions/modules`, shared with other releases), names
+it in `versions/active.json`, and removes releases that no channel and no
+running EDITH uses. The launcher starts it the next time EDITH starts. This
+is the layout of `src/update/versions.js` and what the app's updater does,
+repeated in `install.mjs` because that file runs without EDITH;
+`test/installer-update.test.js` runs the app's launcher and updater over the
+result so the two cannot drift apart unnoticed. It takes the updater's
+staging lock, downloads every file of the release (it does not copy unchanged
+ones from disk as the app does), keeps the copy's channel unless
+`EDITH_CHANNEL` is set, and leaves a git checkout alone. `install.mjs` exits
+with 0 when it installed or updated, 3 when there was nothing to do, 1 when it
+failed.
+
 All of them print as one installer: a heading, one line per finished step
 (`✓ Node.js 22.14.0  C:\Program Files\nodejs\node.exe`), then closing lines.
 On a terminal the running step is a single line that redraws, with a spinner
