@@ -126,8 +126,13 @@ function validPlan(plan) {
   return plan.slice(0, 30).filter((item) => record(item) && typeof item.text === "string" && item.text.trim() && PLAN_STATUSES.has(item.status))
     .map((item) => ({ text: item.text.slice(0, 200), status: item.status }));
 }
+// A personal skill is named after its file, and nothing stops a file from
+// being called "weekly report.md", "inbox.v2.md" or "Prüfung.md". Any such
+// name can be stored: up to 64 characters, no control characters and no path
+// separators.
+const storableSkillName = (name) => typeof name === "string" && name.trim() !== "" && name.length <= 64 && !/[\x00-\x1f\x7f\\/]/.test(name);
 function validSkillNames(names) {
-  return Array.isArray(names) ? names.filter((name) => typeof name === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(name)).slice(0, 20) : [];
+  return Array.isArray(names) ? names.filter(storableSkillName).slice(0, 20) : [];
 }
 
 // Loaded on-demand tool group ids (src/toolsets.js); unknown ids are dropped on restore.
@@ -150,9 +155,12 @@ function validTaskWorkspace(value, evidence) {
   if (value == null) return null;
   if (!record(value) || !evidence || value.taskId !== evidence.taskId || !Array.isArray(value.methods) || value.methods.length > 20 ||
       Object.keys(value).some(key => !['taskId', 'plan', 'methods'].includes(key))) throw new Error('Invalid task workspace metadata.');
-  const methods = value.methods.map(method => {
+  // A method whose name cannot be stored (a file name over 64 characters) is
+  // left out, like an unstorable active skill. It must not fail the
+  // checkpoint: that refuses every change for the rest of the task.
+  const methods = value.methods.filter(method => !record(method) || typeof method.name !== 'string' || storableSkillName(method.name)).map(method => {
     if (!record(method) || !record(method.input) ||
-        !validSkillNames([method.name]).length || method.input.name !== method.name ||
+        !storableSkillName(method.name) || method.input.name !== method.name ||
         method.receipt !== 'skill_loaded' || Object.keys(method.input).some(key => key !== 'name') ||
         Object.keys(method).some(key => !['name', 'input', 'receipt'].includes(key))) throw new Error('Invalid task method metadata.');
     return { name: method.name, input: { name: method.name }, receipt: method.receipt };

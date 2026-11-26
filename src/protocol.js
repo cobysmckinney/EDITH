@@ -625,6 +625,29 @@ export function prepareToolCalls(reply, mode, toolDefinitions = TOOL_DEFINITIONS
   });
 }
 
+function isJsonObjectText(text) {
+  try {
+    const value = JSON.parse(text);
+    return value !== null && typeof value === "object" && !Array.isArray(value);
+  } catch { return false; }
+}
+
+// The assistant message as it is kept in history. A native call whose
+// arguments are not a JSON object (cut off, empty, null, a list) cannot be
+// stored: the session validator rejects the whole conversation, and with it
+// every later checkpoint and save. Such arguments are kept as "{}"; the
+// error result that answers the call says what was wrong with them.
+export function storableAssistantMessage(message) {
+  if (!Array.isArray(message?.tool_calls)) return message;
+  let changed = false;
+  const calls = message.tool_calls.map((call) => {
+    if (!call?.function || isJsonObjectText(call.function.arguments)) return call;
+    changed = true;
+    return { ...call, function: { ...call.function, arguments: "{}" } };
+  });
+  return changed ? { ...message, tool_calls: calls } : message;
+}
+
 // Reasoning is sent back only within the current request's tool loop (see
 // mapHistoryMessage), so finished turns need not keep it in history,
 // sessions or recovery files.
