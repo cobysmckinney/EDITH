@@ -24,8 +24,17 @@ process.chdir(workspace);
 const {
   runShellTool, buildPowerShellScript, powerShellArguments, fitsWindowsCommandLine, WINDOWS_COMMAND_LINE_CHARS,
 } = await import("../src/shell.js");
+const { PowerShellSession, buildSessionScript } = await import("../src/ps-session.js");
 
-after(() => {
+const sessions = [];
+function newSession(options = {}) {
+  const session = new PowerShellSession({ cwd: workspace, stopGraceMs: 2_000, ...options });
+  sessions.push(session);
+  return session;
+}
+
+after(async () => {
+  await Promise.allSettled(sessions.map((session) => session.dispose()));
   process.chdir(oldCwd);
   if (oldHome === undefined) delete process.env.HOME; else process.env.HOME = oldHome;
   if (oldProfile === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = oldProfile;
@@ -38,7 +47,7 @@ test("the one-off wrapper carries the command as a literal that its quotes canno
   const script = buildPowerShellScript("'a'; \u2019b\u2019");
   assert.ok(script.includes("$edithText = '''a''; \u2019\u2019b\u2019\u2019'"), script);
   assert.match(script, /\[ScriptBlock\]::Create\(\$edithText/);
-  assert.match(script, /\n {2}\. \$edithBlock\n/);
+  assert.match(script, /\. \$edithBlock;/);
 });
 
 test("a one-off run accepts a command that starts with using or param", { skip: !windows }, async () => {
@@ -96,4 +105,49 @@ test("the longest one-off command that passes the length check really starts", {
   const tooLong = await runShellTool({ command: literalOfLength(size + 1) });
   assert.equal(tooLong.not_executed, true);
   assert.match(tooLong.error, /too long/);
+});
+
+// ---- break or continue outside a loop ----------------------------------------
+
+test("both wrappers run the command inside a one-pass loop", () => {
+  assert.match(buildPowerShellScript("x"), /do \{ \. \$edithBlock; \$edithDone = \$true \} while \(\$false\)/);
+  assert.match(buildSessionScript("x", null), /do \{ \. \$__edith_block; \$global:__edith_done = \$true \} while \(\$false\)/);
+});
+
+test("break or continue outside a loop is reported the same way by the session and a one-off run", { skip: !windows }, async () => {
+  const session = newSession();
+  assert.equal((await session.run({ command: "$kept = 'kept'" })).exit_code, 0);
+  for (const keyword of ["break", "continue"]) {
+    const command = `1..3 | ForEach-Object { if ($_ -eq 2) { ${keyword} }; $_ }; 'after'`;
+    for (const result of [await session.run({ command }), await runShellTool({ command })]) {
+      assert.equal(result.exit_code, 1, JSON.stringify(result));
+      assert.equal(result.stdout.trim(), "1");
+      assert.match(result.stderr, /stopped early: break or continue ran outside a loop/);
+      assert.equal(result.error, undefined);
+    }
+  }
+  // The session survives and keeps its state.
+  const later = await session.run({ command: "$kept" });
+  assert.equal(later.exit_code, 0, JSON.stringify(later));
+  assert.equal(later.stdout.trim(), "kept");
+  assert.equal(later.stderr, "");
+});
+
+test("break and continue inside a loop of the command are untouched", { skip: !windows }, async () => {
+  const session = newSession();
+  const command = "foreach ($i in 1..4) { if ($i -eq 2) { continue }; if ($i -eq 4) { break }; $i }; 'after'";
+  for (const result of [await session.run({ command }), await runShellTool({ command })]) {
+    assert.equal(result.exit_code, 0, JSON.stringify(result));
+    assert.deepEqual(result.stdout.trim().split(/\r?\n/), ["1", "3", "after"]);
+    assert.equal(result.stderr, "");
+  }
+});
+
+test("a break that gets past the wrapper's loop still gets a message in the session", { skip: !windows }, async () => {
+  const session = newSession();
+  const result = await session.run({ command: "'before'; break nowhere; 'after'" });
+  assert.equal(result.exit_code, 1, JSON.stringify(result));
+  assert.equal(result.stdout.trim(), "before");
+  assert.match(result.stderr, /ended before it finished/);
+  assert.equal((await session.run({ command: "'alive'" })).stdout.trim(), "alive");
 });

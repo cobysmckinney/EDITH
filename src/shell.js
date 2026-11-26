@@ -137,6 +137,14 @@ export function resolveShellCwd(value) {
   return resolved;
 }
 
+// In PowerShell a break or continue with no loop around it does not raise an
+// error: it silently ends everything that is running, the wrapper's own
+// exit-code statements included. Both wrappers (this file's and the persistent
+// session's) run the command inside a one-pass loop that catches it, and then
+// say so with this text on stderr and exit code 1.
+export const STOPPED_EARLY_MESSAGE = "The command stopped early: break or continue ran outside a loop, which in PowerShell ends " +
+  "the whole command, so the statements after it did not run. Inside ForEach-Object use return to go on to the next item.";
+
 // Escalate cmdlet errors without treating native stderr as failure. Preserve
 // native exit codes, including failures followed by a successful cmdlet.
 //
@@ -154,11 +162,13 @@ export function buildPowerShellScript(command) {
     "$ErrorActionPreference = 'Stop'",
     "$LASTEXITCODE = 0",
     "$edithOk = $true",
+    "$edithDone = $false",
     "try {",
     `  $edithText = ${psQuote(command)}`,
     "  try { $edithBlock = [ScriptBlock]::Create($edithText + [Environment]::NewLine + [Environment]::NewLine + '$edithOk = $?') }",
     "  catch { $edithParse = $_.Exception; while ($null -ne $edithParse.InnerException) { $edithParse = $edithParse.InnerException }; throw $edithParse }",
-    "  . $edithBlock",
+    "  do { . $edithBlock; $edithDone = $true } while ($false)",
+    `  if (-not $edithDone) { [Console]::Error.WriteLine(${psQuote(STOPPED_EARLY_MESSAGE)}); exit 1 }`,
     "  if ($LASTEXITCODE) { exit $LASTEXITCODE }",
     "  if (-not $edithOk) { exit 1 }",
     "  exit 0",

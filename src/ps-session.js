@@ -31,7 +31,7 @@ import { recordDiagnostic } from "./diagnostics.js";
 import { shellLabel } from "./constants.js";
 import { shellEnvironment } from "./shell-environment.js";
 import {
-  POWERSHELL_EXECUTABLE, createShellCapture, fullOutputHeader, normalizeShellTimeout,
+  POWERSHELL_EXECUTABLE, STOPPED_EARLY_MESSAGE, createShellCapture, fullOutputHeader, normalizeShellTimeout,
   liveShellOutput, resolveShellCwd, runShellTool, validateShellCommand,
 } from "./shell.js";
 
@@ -195,6 +195,9 @@ function Invoke-EdithRun($Request) {
   }
   elseif ($null -ne $requested) { $exitCode = $requested }
   elseif ($null -ne $wrapperCode) { $exitCode = [int]$wrapperCode }
+  # The wrapper did not reach its end though nothing failed or stopped it: a
+  # break to a label that no loop has gets past the wrapper's own loop.
+  else { [Console]::Error.WriteLine('The command ended before it finished (for example a break to a label that no enclosing loop has); the statements after that point did not run.') }
   $ps.Dispose()
   return @{ exit_code = $exitCode; stopped = $stopped; cwd = (Get-EdithLocation) }
 }
@@ -271,7 +274,9 @@ const HOST_LOADER = "iex ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64S
 // count lines and characters within the command, as in a console, instead of
 // within this wrapper. Its success ($?) is taken by a statement appended after
 // the command's last line. A terminating error is emitted as its ErrorRecord;
-// the host's error formatter (SESSION_ERROR_FILTER) renders it.
+// the host's error formatter (SESSION_ERROR_FILTER) renders it. The one-pass
+// loop around the command catches a break or continue that has no loop of its
+// own (see STOPPED_EARLY_MESSAGE in shell.js).
 export function buildSessionScript(command, cwd) {
   const encoded = Buffer.from(String(command), "utf8").toString("base64");
   return [
@@ -285,13 +290,15 @@ export function buildSessionScript(command, cwd) {
     `  $__edith_text = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encoded}'))`,
     "  try { $__edith_block = [ScriptBlock]::Create($__edith_text + [Environment]::NewLine + [Environment]::NewLine + '$__edith_ok = $?') }",
     "  catch { $__edith_parse = $_.Exception; while ($null -ne $__edith_parse.InnerException) { $__edith_parse = $__edith_parse.InnerException }; throw $__edith_parse }",
-    "  . $__edith_block",
-    "  if ($LASTEXITCODE) { $global:__edith_exit = $LASTEXITCODE } elseif (-not $global:__edith_ok) { $global:__edith_exit = 1 } else { $global:__edith_exit = 0 }",
+    "  $global:__edith_done = $false",
+    "  do { . $__edith_block; $global:__edith_done = $true } while ($false)",
+    `  if (-not $global:__edith_done) { $global:__edith_exit = 1; [Console]::Error.WriteLine(${psQuote(STOPPED_EARLY_MESSAGE)}) }`,
+    "  elseif ($LASTEXITCODE) { $global:__edith_exit = $LASTEXITCODE } elseif (-not $global:__edith_ok) { $global:__edith_exit = 1 } else { $global:__edith_exit = 0 }",
     "} catch {",
     "  $global:__edith_exit = 1",
     "  [Console]::Error.Write(($_ | Out-String -Width 4096))",
     "}",
-    "Remove-Variable -Name __edith_ok, __edith_text, __edith_block, __edith_parse -Scope Global -ErrorAction Ignore",
+    "Remove-Variable -Name __edith_ok, __edith_done, __edith_text, __edith_block, __edith_parse -Scope Global -ErrorAction Ignore",
   ].join("\n");
 }
 
