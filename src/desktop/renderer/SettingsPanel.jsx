@@ -154,7 +154,7 @@ function RuleForm({ onAdded, onCancel }) {
       </select>
       <input className="wide" value={rule.path} onChange={event => change('path', event.target.value)} placeholder="Path, e.g. ~/Work/** (optional)" aria-label="Path pattern" />
       <input className="wide" value={rule.command} onChange={event => change('command', event.target.value)} placeholder="Command pattern, e.g. ^git status$ (optional)" aria-label="Command pattern" />
-      <input className="wide" value={rule.operation} onChange={event => change('operation', event.target.value)} placeholder="Computer operation, e.g. click (optional)" aria-label="Computer operation" />
+      <input className="wide" value={rule.operation} onChange={event => change('operation', event.target.value)} placeholder="Computer or browser operation, e.g. click (optional)" aria-label="Computer or browser operation" />
     </div>
     {error && <p className="form-error" role="alert">{error}</p>}
     <div className="editor-actions">

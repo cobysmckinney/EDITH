@@ -1,0 +1,484 @@
+// The script EDITH's browser runs inside a page, in an isolated world (the
+// page's own scripts cannot see or change it). It turns the page into a
+// compact outline whose controls carry refs ("e12"), and resolves a ref back
+// to its element for an action. Refs live as long as the document: after a
+// navigation every ref is gone and a new snapshot is needed.
+//
+// pageAgent must stay self-contained: it is sent to the page as source text
+// (PAGE_AGENT_SOURCE) and called as pageAgent({ method, ...arguments }).
+/* eslint-disable no-undef */
+export function pageAgent(request) {
+  const NAME_CHARS = 120;
+  const TEXT_CHARS = 300;
+  const MAX_VISITED = 40_000;
+  const POINTER_CHECK_LIMIT = 8_000;
+  const state = globalThis.__edithPageAgent ??= { next: 1, byRef: new Map(), byElement: new WeakMap() };
+
+  const SKIPPED = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "HEAD", "META", "LINK", "TITLE", "BASE", "PARAM", "SOURCE", "TRACK", "COLGROUP", "COL"]);
+  const BLOCKS = new Set(["P", "DIV", "LI", "UL", "OL", "DL", "DT", "DD", "TR", "TABLE", "THEAD", "TBODY", "TFOOT", "SECTION", "ARTICLE", "HEADER", "FOOTER",
+    "NAV", "MAIN", "ASIDE", "FORM", "FIELDSET", "BLOCKQUOTE", "PRE", "DETAILS", "FIGURE", "FIGCAPTION", "ADDRESS", "HR", "BR", "H1", "H2", "H3", "H4", "H5", "H6",
+    "CAPTION", "LEGEND", "DIALOG", "MENU", "HGROUP", "SEARCH"]);
+  const INTERACTIVE_ROLES = new Set(["button", "link", "checkbox", "radio", "switch", "tab", "menuitem", "menuitemcheckbox", "menuitemradio", "option",
+    "combobox", "textbox", "searchbox", "slider", "spinbutton", "treeitem"]);
+  const INPUT_ROLES = { button: "button", submit: "button", reset: "button", image: "button", checkbox: "checkbox", radio: "radio", range: "slider",
+    number: "spinbutton", search: "searchbox", file: "file input" };
+  const NATIVE_CONTROLS = "a[href],button,input,select,textarea,summary,[role],[contenteditable='true'],[contenteditable=''],[tabindex]";
+
+  const clean = (text) => String(text ?? "").replace(/\s+/g, " ").trim();
+  const clip = (text, limit) => (text.length > limit ? `${text.slice(0, limit - 1)}…` : text);
+  const quote = (text) => JSON.stringify(text);
+
+  function refFor(element) {
+    let ref = state.byElement.get(element);
+    if (!ref) {
+      ref = `e${state.next++}`;
+      state.byElement.set(element, ref);
+      state.byRef.set(ref, new WeakRef(element));
+      if (state.byRef.size > 20_000) for (const [key, weak] of state.byRef) if (!weak.deref()?.isConnected) state.byRef.delete(key);
+    }
+    return ref;
+  }
+
+  function resolve(ref) {
+    const element = state.byRef.get(ref)?.deref();
+    if (!element || !element.isConnected) {
+      throw new Error(`Ref ${ref} is not on this page any more (the page changed or navigated). Take a new snapshot and use its refs.`);
+    }
+    return element;
+  }
+
+  function isHidden(element) {
+    if (element.hidden || element.getAttribute("aria-hidden") === "true" || element.inert) return true;
+    if (typeof element.checkVisibility === "function") return !element.checkVisibility({ checkVisibilityCSS: true });
+    const style = getComputedStyle(element);
+    return style.display === "none" || style.visibility === "hidden";
+  }
+
+  function labelledBy(element) {
+    const ids = (element.getAttribute("aria-labelledby") ?? "").split(/\s+/).filter(Boolean);
+    const root = element.getRootNode();
+    return clean(ids.map((id) => root.getElementById?.(id)?.textContent ?? "").join(" "));
+  }
+
+  function accessibleName(element) {
+    const tag = element.tagName;
+    const explicit = clean(element.getAttribute("aria-label")) || labelledBy(element);
+    if (explicit) return explicit;
+    if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") {
+      const label = clean([...(element.labels ?? [])].map((item) => item.textContent).join(" "));
+      if (label) return label;
+      if (tag === "INPUT" && ["button", "submit", "reset"].includes(element.type) && element.value) return clean(element.value);
+      return clean(element.getAttribute("placeholder")) || clean(element.getAttribute("title")) || clean(element.getAttribute("name"));
+    }
+    if (tag === "IMG") return clean(element.getAttribute("alt")) || clean(element.getAttribute("title"));
+    const text = clean(element.textContent);
+    if (text) return text;
+    const image = element.querySelector?.("img[alt],svg[aria-label],[aria-label]");
+    return clean(image?.getAttribute("alt") || image?.getAttribute("aria-label")) || clean(element.getAttribute("title"));
+  }
+
+  function roleOf(element) {
+    const role = clean(element.getAttribute("role")).split(" ")[0];
+    if (role) return role;
+    const tag = element.tagName;
+    if (tag === "A") return "link";
+    if (tag === "BUTTON" || tag === "SUMMARY") return "button";
+    if (tag === "SELECT") return element.multiple ? "listbox" : "combobox";
+    if (tag === "TEXTAREA") return "textbox";
+    if (tag === "INPUT") return INPUT_ROLES[element.type] ?? "textbox";
+    if (element.isContentEditable) return "textbox";
+    return "clickable";
+  }
+
+  // Native controls, ARIA widgets and anything focusable or with a handler.
+  function isControl(element) {
+    const tag = element.tagName;
+    if (tag === "A") return element.hasAttribute("href");
+    if (tag === "INPUT") return element.type !== "hidden";
+    if (tag === "BUTTON" || tag === "SELECT" || tag === "TEXTAREA" || tag === "SUMMARY") return true;
+    if (INTERACTIVE_ROLES.has(clean(element.getAttribute("role")).split(" ")[0])) return true;
+    const editable = element.getAttribute("contenteditable");
+    if (editable === "" || editable === "true" || editable === "plaintext-only") return true;
+    if (element.hasAttribute("onclick")) return true;
+    return element.hasAttribute("tabindex") && element.tabIndex >= 0 && tag !== "IFRAME" && !element.querySelector(NATIVE_CONTROLS);
+  }
+
+  // A plain element the page made clickable (cursor: pointer), with no real
+  // control inside it. Only the outermost such element counts.
+  function isPointerTarget(element) {
+    if (getComputedStyle(element).cursor !== "pointer") return false;
+    const parent = element.parentElement;
+    if (parent && getComputedStyle(parent).cursor === "pointer") return false;
+    return !element.querySelector(NATIVE_CONTROLS);
+  }
+
+  function valueOf(element) {
+    const tag = element.tagName;
+    if (tag === "INPUT") {
+      if (["checkbox", "radio", "button", "submit", "reset", "image", "file"].includes(element.type)) return null;
+      if (element.type === "password") return element.value ? "(hidden)" : "";
+      return element.value;
+    }
+    if (tag === "TEXTAREA") return element.value;
+    if (tag === "SELECT") return clean([...element.selectedOptions].map((option) => option.label || option.textContent).join(", "));
+    if (element.isContentEditable) return clean(element.innerText);
+    const ariaValue = element.getAttribute("aria-valuetext") ?? element.getAttribute("aria-valuenow");
+    return ariaValue === null ? null : ariaValue;
+  }
+
+  function describe(element) {
+    const role = roleOf(element);
+    const parts = [`[${refFor(element)}]`, role];
+    const name = clip(accessibleName(element), NAME_CHARS);
+    if (name) parts.push(quote(name));
+    const value = valueOf(element);
+    if (value !== null && value !== undefined) parts.push(`value=${quote(clip(clean(value), NAME_CHARS))}`);
+    if (element.tagName === "INPUT" && (element.type === "checkbox" || element.type === "radio")) parts.push(element.checked ? "checked" : "unchecked");
+    const ariaChecked = element.getAttribute("aria-checked");
+    if (ariaChecked === "true" || ariaChecked === "false" || ariaChecked === "mixed") parts.push(ariaChecked === "true" ? "checked" : ariaChecked === "mixed" ? "mixed" : "unchecked");
+    const expanded = element.getAttribute("aria-expanded");
+    if (expanded === "true" || expanded === "false") parts.push(expanded === "true" ? "expanded" : "collapsed");
+    if (element.getAttribute("aria-selected") === "true" || element.getAttribute("aria-current") === "page") parts.push("selected");
+    if (element.disabled || element.getAttribute("aria-disabled") === "true") parts.push("disabled");
+    if (element.required || element.getAttribute("aria-required") === "true") parts.push("required");
+    if (element.tagName === "SELECT") {
+      const options = [...element.options].slice(0, 12).map((option) => clip(clean(option.label || option.textContent), 40));
+      parts.push(`options=${quote(options.join(" | ") + (element.options.length > 12 ? ` | … ${element.options.length - 12} more` : ""))}`);
+    }
+    if (element === element.ownerDocument.activeElement) parts.push("focused");
+    return parts.join(" ");
+  }
+
+  function frameDocument(frame) {
+    try { return frame.contentDocument?.body ? frame.contentDocument : null; } catch { return null; }
+  }
+
+  // The page as outline lines, in document order.
+  function outline() {
+    const lines = [];
+    let buffer = "";
+    let visited = 0;
+    let truncated = false;
+    const flush = () => {
+      const text = clean(buffer).replace(/^(\| )+|( \|)+$/g, "");
+      buffer = "";
+      if (text) lines.push(`text ${quote(clip(text, TEXT_CHARS))}`);
+    };
+    const emit = (line) => { flush(); lines.push(line); };
+
+    function walkChildren(parent) {
+      for (const child of parent.childNodes) {
+        if (truncated) return;
+        if (child.nodeType === 3) buffer += child.nodeValue;
+        else if (child.nodeType === 1) walk(child);
+      }
+    }
+
+    function walk(element) {
+      if (++visited > MAX_VISITED) { truncated = true; return; }
+      // SVG elements report lowercase tag names.
+      const tag = element.tagName.toUpperCase();
+      if (SKIPPED.has(tag) || isHidden(element)) return;
+      if (tag === "IFRAME" || tag === "FRAME") {
+        const title = clip(clean(element.getAttribute("title") || element.getAttribute("name")), NAME_CHARS);
+        const inner = frameDocument(element);
+        emit(`frame${title ? ` ${quote(title)}` : ""}${inner ? "" : " (content not readable here: use screenshot and click by x, y)"}`);
+        if (inner) { walkChildren(inner.body); flush(); emit("end of frame"); }
+        return;
+      }
+      if (tag === "SLOT") { for (const node of element.assignedNodes({ flatten: true })) { if (node.nodeType === 3) buffer += node.nodeValue; else if (node.nodeType === 1) walk(node); } return; }
+      // A label's text is already the name of its control.
+      if (tag === "LABEL" && element.control) {
+        flush();
+        for (const control of element.querySelectorAll("input,select,textarea,button")) walk(control);
+        return;
+      }
+      if (isControl(element) || (visited <= POINTER_CHECK_LIMIT && tag !== "BODY" && tag !== "HTML" && tag !== "LABEL" && isPointerTarget(element))) {
+        emit(describe(element));
+        return;
+      }
+      if (/^H[1-6]$/.test(tag) || element.getAttribute("role") === "heading") {
+        // A heading that wraps a link keeps the link, so it can be clicked.
+        if (element.querySelector("a[href],button")) { flush(); walkChildren(element); flush(); return; }
+        const text = clip(clean(element.textContent), TEXT_CHARS);
+        if (text) emit(`heading ${quote(text)}`);
+        return;
+      }
+      if (tag === "IMG" || (tag === "SVG" && element.getAttribute("role") === "img")) {
+        const alt = clip(accessibleName(element), NAME_CHARS);
+        if (alt) emit(`image ${quote(alt)}`);
+        return;
+      }
+      if (tag === "SVG" || tag === "CANVAS" || tag === "VIDEO" || tag === "AUDIO" || tag === "OBJECT" || tag === "EMBED") return;
+      const block = BLOCKS.has(tag);
+      if (block) flush();
+      if (element.shadowRoot) walkChildren(element.shadowRoot);
+      else walkChildren(element);
+      if (tag === "TD" || tag === "TH") buffer += " | ";
+      if (block) flush();
+    }
+
+    if (document.body) walk(document.body);
+    flush();
+    return { lines, truncated };
+  }
+
+  function pageInfo() {
+    const scroller = document.scrollingElement ?? document.documentElement;
+    return {
+      url: location.href, title: clip(clean(document.title), 200),
+      viewport: { width: innerWidth, height: innerHeight },
+      scroll: { y: Math.round(scroller.scrollTop), max_y: Math.max(0, Math.round(scroller.scrollHeight - innerHeight)) },
+    };
+  }
+
+  function snapshot({ query, offset = 0, maxItems = 150 }) {
+    const { lines, truncated } = outline();
+    const needle = query ? query.toLowerCase() : "";
+    const matching = needle ? lines.filter((line) => line.toLowerCase().includes(needle)) : lines;
+    const page = matching.slice(offset, offset + maxItems);
+    const end = offset + page.length;
+    return {
+      ...pageInfo(), items: page.length, total_items: matching.length, offset,
+      ...(end < matching.length ? { next_offset: end } : {}),
+      ...(truncated ? { page_truncated: true } : {}),
+      ...(needle ? { query, page_items: lines.length } : {}),
+      content: page.join("\n"),
+    };
+  }
+
+  function read({ ref, offset = 0, maxChars = 12_000 }) {
+    const element = ref ? resolve(ref) : document.body;
+    const tag = element?.tagName;
+    const raw = !element ? "" : tag === "INPUT" || tag === "TEXTAREA" ? (element.type === "password" ? "" : element.value) : element.innerText ?? element.textContent ?? "";
+    const text = String(raw).replace(/\r/g, "").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+    const page = text.slice(offset, offset + maxChars);
+    const end = offset + page.length;
+    return { ...pageInfo(), total_chars: text.length, offset, ...(end < text.length ? { next_offset: end } : {}), text: page };
+  }
+
+  // The element's position in the top page's viewport, through any
+  // same-origin frames it sits in.
+  function viewportRect(element) {
+    const rect = element.getClientRects()[0] ?? element.getBoundingClientRect();
+    let { left, top } = rect;
+    const { width, height } = rect;
+    let view = element.ownerDocument.defaultView;
+    while (view && view !== window && view.frameElement) {
+      const frame = view.frameElement;
+      const frameRect = frame.getBoundingClientRect();
+      left += frameRect.left + frame.clientLeft;
+      top += frameRect.top + frame.clientTop;
+      view = frame.ownerDocument.defaultView;
+    }
+    return { left, top, width, height };
+  }
+
+  // The innermost element at a point of the top page, through open shadow
+  // roots and same-origin frames.
+  function deepestAt(x, y) {
+    let root = document;
+    let element = root.elementFromPoint(x, y);
+    let offsetX = 0, offsetY = 0;
+    for (let depth = 0; element && depth < 20; depth++) {
+      if (element.shadowRoot) {
+        const inner = element.shadowRoot.elementFromPoint(x - offsetX, y - offsetY);
+        if (!inner || inner === element) break;
+        element = inner;
+        continue;
+      }
+      const inner = (element.tagName === "IFRAME" || element.tagName === "FRAME") ? frameDocument(element) : null;
+      if (!inner) break;
+      const frameRect = element.getBoundingClientRect();
+      offsetX += frameRect.left + element.clientLeft;
+      offsetY += frameRect.top + element.clientTop;
+      const within = inner.elementFromPoint(x - offsetX, y - offsetY);
+      if (!within) break;
+      element = within;
+    }
+    return element;
+  }
+
+  // What sits on top of a click target: a control by its ref, anything else
+  // (a banner, a dialog, an overlay) by its text.
+  function describeCover(hit) {
+    if (!hit) return "another element";
+    const control = hit.closest?.(NATIVE_CONTROLS);
+    if (control && isControl(control)) return describe(control);
+    const panel = hit.closest?.("[role=dialog],dialog,[aria-modal=true]") ?? hit;
+    const text = clip(clean(panel.textContent), NAME_CHARS);
+    return text ? `an overlay with the text ${quote(text)}` : "an overlay without text";
+  }
+
+  const composedContains = (outer, inner) => {
+    for (let node = inner; node; node = node.parentNode ?? node.host ?? node.defaultView?.frameElement) if (node === outer) return true;
+    return false;
+  };
+
+  // Where to click a ref: scrolled into view, inside the viewport, and not
+  // covered by something else.
+  function locate({ ref }) {
+    const element = resolve(ref);
+    if (element.disabled || element.getAttribute("aria-disabled") === "true") {
+      return { refused: `${describe(element)} is disabled.` };
+    }
+    element.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+    const rect = viewportRect(element);
+    if (rect.width <= 0 || rect.height <= 0) return { refused: `${describe(element)} has no visible area to click. Take a new snapshot.` };
+    const x = Math.min(Math.max(rect.left + rect.width / 2, 1), innerWidth - 1);
+    const y = Math.min(Math.max(rect.top + rect.height / 2, 1), innerHeight - 1);
+    const hit = deepestAt(x, y);
+    const labels = [...(element.labels ?? [])];
+    const reaches = hit && (composedContains(element, hit) || composedContains(hit, element) || labels.some((label) => composedContains(label, hit)));
+    if (!reaches) {
+      return { refused: `${describe(element)} is covered by ${describeCover(hit)}. Deal with what covers it first (close or accept it), or take a screenshot and click by x, y.` };
+    }
+    return { x: Math.round(x), y: Math.round(y), target: describe(element) };
+  }
+
+  function selectAll(element) {
+    if (element.tagName === "INPUT" || element.tagName === "TEXTAREA") {
+      try { element.select(); } catch { /* types without a selection (number, email) are cleared below */ }
+      return;
+    }
+    const selection = element.ownerDocument.getSelection();
+    selection.removeAllRanges();
+    const range = element.ownerDocument.createRange();
+    range.selectNodeContents(element);
+    selection.addRange(range);
+  }
+
+  // Focuses a text field for typing. With replace, its current text is selected
+  // so the typed text takes its place.
+  function focusField({ ref, replace }) {
+    const element = resolve(ref);
+    const tag = element.tagName;
+    const typeable = tag === "TEXTAREA" || element.isContentEditable ||
+      (tag === "INPUT" && !["checkbox", "radio", "button", "submit", "reset", "image", "file", "range", "color", "hidden"].includes(element.type));
+    if (!typeable) return { refused: `${describe(element)} is not a text field. Click it instead, or use select for a dropdown.` };
+    if (element.disabled || element.readOnly || element.getAttribute("aria-disabled") === "true") return { refused: `${describe(element)} is read-only or disabled.` };
+    element.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+    element.focus();
+    const active = element.ownerDocument.activeElement;
+    if (active !== element && !element.contains(active)) return { refused: `${describe(element)} did not take focus. Click it first.` };
+    const current = tag === "INPUT" || tag === "TEXTAREA" ? element.value : element.innerText;
+    if (replace) selectAll(element);
+    else if (tag === "INPUT" || tag === "TEXTAREA") { try { element.setSelectionRange(current.length, current.length); } catch { /* no caret for this type */ } }
+    return { target: describe(element), had_text: current.length > 0, password: element.type === "password" };
+  }
+
+  function focusRef({ ref }) {
+    const element = resolve(ref);
+    element.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+    element.focus();
+    return { target: describe(element) };
+  }
+
+  // What a field holds now, for the result of type. Never a password.
+  function fieldValue({ ref }) {
+    const element = resolve(ref);
+    if (element.type === "password") return { password: true, length: element.value.length };
+    const tag = element.tagName;
+    const value = tag === "INPUT" || tag === "TEXTAREA" ? element.value : element.innerText ?? "";
+    return { value: clip(String(value), 400), length: String(value).length };
+  }
+
+  function chooseOptions({ ref, options }) {
+    const element = resolve(ref);
+    if (element.tagName !== "SELECT") {
+      return { refused: `${describe(element)} is not a native dropdown. Click it to open its list, take a snapshot, then click the option.` };
+    }
+    if (element.disabled) return { refused: `${describe(element)} is disabled.` };
+    if (options.length > 1 && !element.multiple) return { refused: `${describe(element)} takes one option.` };
+    const available = [...element.options];
+    const label = (option) => clean(option.label || option.textContent);
+    const chosen = [];
+    for (const wanted of options) {
+      const text = clean(wanted);
+      const match = available.find((option) => option.value === wanted) ?? available.find((option) => label(option) === text)
+        ?? available.find((option) => label(option).toLowerCase() === text.toLowerCase());
+      if (!match) return { refused: `No option ${quote(clip(text, 80))} in ${describe(element)}.` };
+      if (match.disabled) return { refused: `Option ${quote(label(match))} is disabled.` };
+      chosen.push(match);
+    }
+    for (const option of available) option.selected = chosen.includes(option);
+    element.dispatchEvent(new Event("input", { bubbles: true }));
+    element.dispatchEvent(new Event("change", { bubbles: true }));
+    return { target: describe(element), selected: [...element.selectedOptions].map(label) };
+  }
+
+  function scrollableAncestor(element) {
+    for (let node = element; node && node.nodeType === 1; node = node.parentElement) {
+      const style = getComputedStyle(node);
+      const vertical = /(auto|scroll|overlay)/.test(style.overflowY) && node.scrollHeight > node.clientHeight + 1;
+      const horizontal = /(auto|scroll|overlay)/.test(style.overflowX) && node.scrollWidth > node.clientWidth + 1;
+      if (vertical || horizontal) return node;
+    }
+    return document.scrollingElement ?? document.documentElement;
+  }
+
+  function scroll({ ref, deltaX = 0, deltaY = 0 }) {
+    const page = document.scrollingElement ?? document.documentElement;
+    const position = (node) => ({ x: Math.round(node.scrollLeft), y: Math.round(node.scrollTop) });
+    const moveBy = (node) => {
+      const before = position(node);
+      node.scrollBy({ left: deltaX, top: deltaY, behavior: "instant" });
+      const after = position(node);
+      return { node, moved: { x: after.x - before.x, y: after.y - before.y }, after };
+    };
+    let result = moveBy(ref ? scrollableAncestor(resolve(ref)) : page);
+    // Many apps scroll an inner pane, not the page: try the one in the middle.
+    if (!ref && !result.moved.x && !result.moved.y) {
+      const inner = scrollableAncestor(deepestAt(innerWidth / 2, innerHeight / 2) ?? document.body);
+      if (inner !== page) result = moveBy(inner);
+    }
+    const { node, moved, after } = result;
+    return {
+      moved, position: after,
+      at_top: node.scrollTop <= 0, at_bottom: node.scrollTop + node.clientHeight >= node.scrollHeight - 1,
+      ...(node === page ? {} : { scrolled: node === document.body ? "page" : "inner pane" }),
+    };
+  }
+
+  function waitState({ text }) {
+    const body = document.body;
+    const content = body ? body.innerText ?? "" : "";
+    return {
+      url: location.href, ready: document.readyState,
+      size: `${content.length}:${document.getElementsByTagName("*").length}`,
+      ...(text ? { found: content.toLowerCase().includes(text.toLowerCase()) } : {}),
+    };
+  }
+
+  // The element itself, for file uploads (the caller asks for a handle).
+  function fileInput({ ref, count }) {
+    const element = resolve(ref);
+    if (element.tagName !== "INPUT" || element.type !== "file") throw new Error(`${describe(element)} is not a file input. Use the ref of the <input type=file> itself.`);
+    if (element.disabled) throw new Error(`${describe(element)} is disabled.`);
+    if (count > 1 && !element.multiple) throw new Error(`${describe(element)} takes one file.`);
+    return element;
+  }
+
+  // A ref's control as it is now (after an action), or null once it is gone.
+  function describeRef({ ref }) {
+    const element = state.byRef.get(ref)?.deref();
+    return element?.isConnected ? describe(element) : null;
+  }
+
+  function fileNames({ ref }) {
+    const element = resolve(ref);
+    return { files: [...(element.files ?? [])].map((file) => clip(file.name, 200)) };
+  }
+
+  const methods = { snapshot, read, locate, focusField, focusRef, fieldValue, chooseOptions, scroll, waitState, fileInput, fileNames, describeRef, pageInfo };
+  const method = methods[request?.method];
+  if (!method) throw new Error(`Unknown page method: ${request?.method}`);
+  return method(request);
+}
+
+export const PAGE_AGENT_SOURCE = pageAgent.toString();
+
+// The expression that calls a page-agent method with JSON arguments.
+export function pageAgentCall(method, args = {}) {
+  return `(${PAGE_AGENT_SOURCE})(${JSON.stringify({ ...args, method })})`;
+}

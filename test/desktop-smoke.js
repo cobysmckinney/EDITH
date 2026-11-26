@@ -2,10 +2,10 @@
 // configuration and a local fake provider; never touches the user's credentials.
 // --setup starts without configuration and goes through first-run setup.
 // Screenshots: set EDITH_DESKTOP_SCREENSHOT_DIR, or pass --screenshots.
-import { app, BrowserWindow, clipboard, dialog, nativeTheme } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, nativeTheme, webContents } from 'electron';
 import os from 'node:os';
 import { syncBuiltinESMExports } from 'node:module';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
 import assert from 'node:assert/strict';
@@ -22,6 +22,56 @@ const STREAM_COMMAND = process.platform === 'win32'
   ? "1..6 | ForEach-Object { \"live line $_ <b>bold</b>\"; Start-Sleep -Milliseconds 700 }"
   : "for i in 1 2 3 4 5 6; do echo \"live line $i <b>bold</b>\"; sleep 0.7; done";
 
+// A small site for EDITH's browser: a form whose Save shows what was entered.
+const SITE_FORM = `<!doctype html><html><head><title>Smoke portal</title></head><body>
+<h1>Supplier portal</h1><p>Three open orders.</p>
+<form onsubmit="event.preventDefault();document.getElementById('out').textContent='Saved: '+document.getElementById('name').value">
+<label for="name">Full name</label> <input id="name" value="Old name">
+<button type="submit">Save</button></form>
+<button id="del" onclick="document.getElementById('out').textContent = confirm('Delete order 1042?') ? 'Deleted' : 'Kept'">Delete order</button>
+<p id="out"></p><a href="/site/orders">Orders</a>
+<script>window.typedTrusted = null; document.getElementById('name').addEventListener('input', event => { window.typedTrusted = event.isTrusted; });</script>
+</body></html>`;
+const SITE_ORDERS = '<!doctype html><title>Orders</title><h1>Orders</h1><p>Order 1042 is open.</p>';
+
+const toolCall = (response, id, name, args) => sse(response,
+  { choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id, type: 'function', function: { name, arguments: JSON.stringify(args) } }] } }] },
+  { choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] });
+const say = (response, text) => sse(response, { choices: [{ index: 0, delta: { content: text } }] }, { choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] });
+
+// The model's side of the browser checks: each step follows the result of
+// the one before (the tab id from open, a ref from the snapshot).
+let screenshotSeen = false;
+function browserScript(messages, response, site) {
+  const users = messages.filter(message => message.role === 'user').map(message => JSON.stringify(message.content ?? ''));
+  const results = new Map(messages.filter(message => message.role === 'tool').map(message => [message.tool_call_id, String(message.content ?? '')]));
+  const tabOf = id => /"tab":\s*"(t\d+)"/.exec(results.get(id) ?? '')?.[1];
+  const refOf = (id, label) => new RegExp(`\\[(e\\d+)\\] ${label}`).exec(results.get(id) ?? '')?.[1];
+  if (users.some(text => text.includes('Use the browser while it is closed'))) {
+    if (!results.has('call_bh_open')) return toolCall(response, 'call_bh_open', 'browser', { operation: 'open', url: `${site}/site/orders` });
+    if (!results.has('call_bh_read')) return toolCall(response, 'call_bh_read', 'browser', { operation: 'read', tab: tabOf('call_bh_open') });
+    const seen = /Order 1042 is open/.test(results.get('call_bh_read')) ? 'Order 1042 is open' : 'nothing';
+    return say(response, `Read in the closed browser: ${seen}.`);
+  }
+  if (!users.some(text => text.includes('Use the browser'))) return false;
+  if (!results.has('call_bv_bad')) return toolCall(response, 'call_bv_bad', 'browser', { operation: 'click', tab: 't1' });
+  if (!results.has('call_bv_open')) return toolCall(response, 'call_bv_open', 'browser', { operation: 'open', url: `${site}/site/form` });
+  const tab = tabOf('call_bv_open');
+  if (!results.has('call_bv_snap')) return toolCall(response, 'call_bv_snap', 'browser', { operation: 'snapshot', tab });
+  if (!results.has('call_bv_type')) return toolCall(response, 'call_bv_type', 'browser', { operation: 'type', tab, ref: refOf('call_bv_snap', 'textbox'), text: 'Ada Lovelace', replace: true });
+  if (!results.has('call_bv_click')) return toolCall(response, 'call_bv_click', 'browser', { operation: 'click', tab, ref: refOf('call_bv_snap', 'button') });
+  if (!results.has('call_bv_shot')) return toolCall(response, 'call_bv_shot', 'browser', { operation: 'screenshot', tab });
+  const hasImage = messages.some(message => Array.isArray(message.content) && message.content.some(part => part.type === 'image_url'));
+  if (!results.has('call_bv_read')) {
+    // The screenshot arrives as an image with the request right after it.
+    screenshotSeen = hasImage;
+    return toolCall(response, 'call_bv_read', 'browser', { operation: 'read', tab });
+  }
+  const saved = /Saved: Ada Lovelace/.test(results.get('call_bv_read')) ? 'Saved: Ada Lovelace' : 'nothing saved';
+  // The image is sent once: it is not in the conversation afterwards.
+  return say(response, `Browser result: ${saved}, ${screenshotSeen ? 'with' : 'without'} a screenshot${hasImage ? ' kept in the conversation' : ''}.`);
+}
+
 const sse = (response, ...chunks) => {
   response.writeHead(200, { 'Content-Type': 'text/event-stream' });
   for (const chunk of chunks.slice(0, -1)) response.write(`data: ${JSON.stringify(chunk)}\n\n`);
@@ -29,6 +79,11 @@ const sse = (response, ...chunks) => {
 };
 
 function fakeProvider(request, response, body) {
+  if (request.url.startsWith('/site/')) {
+    response.writeHead(200, { 'Content-Type': 'text/html' });
+    response.end(request.url === '/site/orders' ? SITE_ORDERS : SITE_FORM);
+    return;
+  }
   if (request.url.endsWith('/models')) {
     response.writeHead(200, { 'Content-Type': 'application/json' });
     response.end(JSON.stringify({ data: [{ id: 'fixture' }] }));
@@ -38,6 +93,7 @@ function fakeProvider(request, response, body) {
   const lastUser = messages.findLast(message => message.role === 'user')?.content;
   const lastText = typeof lastUser === 'string' ? lastUser : JSON.stringify(lastUser ?? '');
   const answeredTool = messages.some(message => message.role === 'tool' && message.tool_call_id === 'call_risky');
+  if (browserScript(messages, response, `http://${request.headers.host}`) !== false) return;
   if (lastText.includes('Wait for cancellation') && !answeredTool) {
     response.writeHead(200, { 'Content-Type': 'text/event-stream' });
     response.write(': waiting\n\n');
@@ -116,7 +172,7 @@ writeFileSync(join(fixture, '.edith/scripts/Get-Smoke/meta.json'), JSON.stringif
   versions: [{ version: 1, at: '2026-09-20T10:00:00.000Z' }, { version: 2, at: '2026-09-21T10:00:00.000Z' }] }));
 // These are fixture settings, never inherited live credentials.
 for (const key of ['API_URL', 'API_KEY', 'MODEL', 'CONFIRM_TOOLS', 'MODEL_RUNTIME']) delete process.env[key];
-const timeout = setTimeout(() => { console.error('Desktop smoke test timed out'); app.exit(1); }, 90000);
+const timeout = setTimeout(() => { console.error('Desktop smoke test timed out'); app.exit(1); }, 120000);
 let result = 1;
 try {
   await import('../src/desktop/main.js');
@@ -156,6 +212,146 @@ try {
   await js("window.lastTurn = () => [...document.querySelectorAll('#messages .turn')].at(-1) ?? document.createElement('div'); true");
   const answerText = "lastTurn().querySelector('.answer')?.textContent ?? ''";
   const idle = "document.getElementById('stop')?.hidden === true && document.getElementById('status')?.textContent === ''";
+
+  // EDITH's browser: the panel beside the chat, the user's own browsing in
+  // it, and the browser tool working in the same tabs, shown or not.
+  async function checkBrowser() {
+    const site = endpoint.replace(/\/v1$/, '');
+    const browserState = () => js('window.edith.browser.state()');
+    const tabContents = url => webContents.getAllWebContents().find(contents => !contents.isDestroyed() && contents.getURL() === url);
+    // Approves whatever EDITH asks until the run ends; returns what it asked.
+    const approveUntilIdle = async () => {
+      const asked = [];
+      for (let i = 0; i < 1200; i++) {
+        if (await js("!!document.getElementById('confirm')")) {
+          asked.push(await js("document.getElementById('prompt').textContent"));
+          await js("document.getElementById('confirm').click()");
+          await until("!document.getElementById('confirm')");
+        } else if (await js(idle)) return asked;
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      throw new Error('The browser run did not finish.');
+    };
+    assert.equal(window.contentView.children.length, 0, 'no page is shown before the panel opens');
+    assert.deepEqual(await browserState(), { tabs: [], activeTabId: null, downloads: [] });
+    assert.match(await js("window.edith.browser.navigate('tab-1', 'x').then(() => 'accepted', error => error.message)"), /Invalid tab/);
+    assert.match(await js("window.edith.browser.setBounds({ x: 0, y: 0, width: 999999, height: 600 }).then(() => 'accepted', error => error.message)"), /Invalid browser bounds/);
+    assert.match(await js("window.edith.browser.setBounds({ x: 0, y: 0, width: 5000, height: 600 }).then(() => 'accepted', error => error.message)"), /Invalid browser bounds/);
+
+    // The panel opens beside the chat; the sidebar makes room for it.
+    await js("document.getElementById('browser-toggle').click()");
+    await until("!!document.querySelector('#browser-panel .browser-empty') && document.querySelector('.app-shell').classList.contains('browser-open')");
+    await until("!document.getElementById('sidebar') || getComputedStyle(document.getElementById('sidebar')).display === 'none'");
+    assert.equal(await js("document.querySelector('.app-shell').classList.contains('browser-solo')"), false, 'chat and browser sit side by side');
+    assert.equal(await js('document.documentElement.scrollWidth <= innerWidth'), true);
+    await shot('browser-empty');
+
+    // The user opens a page from the address bar: it shows over the stage.
+    await fill('#browser-address', `${site}/site/form`);
+    await js("document.querySelector('.browser-address').requestSubmit()");
+    await until("document.querySelector('.browser-tab.selected .browser-tab-title')?.textContent === 'Smoke portal'");
+    await until("!!document.getElementById('browser-stage')");
+    for (let i = 0; i < 80 && window.contentView.children.length !== 1; i++) await new Promise(resolve => setTimeout(resolve, 25));
+    assert.equal(window.contentView.children.length, 1, 'the shown tab is a view in the window');
+    const stage = await js("(() => { const rect = document.getElementById('browser-stage').getBoundingClientRect(); return { x: Math.round(rect.left), y: Math.round(rect.top), width: Math.floor(rect.width), height: Math.floor(rect.height) }; })()");
+    assert.deepEqual(window.contentView.children[0].getBounds(), stage, 'the page covers exactly the stage');
+    const page = tabContents(`${site}/site/form`);
+    assert.ok(page, 'the tab loaded the page');
+    // A page in the browser gets no bridge, no Node, and a plain browser identity.
+    assert.equal(await page.executeJavaScript('typeof window.edith + typeof window.require + typeof window.process'), 'undefinedundefinedundefined');
+    assert.doesNotMatch(await page.executeJavaScript('navigator.userAgent'), /Electron|EDITH/i);
+    assert.equal(await js("document.getElementById('browser-address').value"), `${site}/site/form`);
+    // Its profile is EDITH's own folder, and the user's typing reaches the page.
+    assert.equal(existsSync(join(fixture, '.edith', 'browser')), true, 'the browser profile lives in ~/.edith/browser');
+    await page.executeJavaScript("document.getElementById('name').focus(); document.getElementById('name').value = ''");
+    page.focus();
+    page.sendInputEvent({ type: 'char', keyCode: 'Z' });
+    for (let i = 0; i < 80 && await page.executeJavaScript("document.getElementById('name').value") !== 'Z'; i++) await new Promise(resolve => setTimeout(resolve, 25));
+    assert.equal(await page.executeJavaScript("document.getElementById('name').value"), 'Z', 'typing in the shown page works');
+    await page.executeJavaScript("document.getElementById('name').value = 'Old name'");
+    await shot('browser-panel');
+
+    // A page's own dialog is answered in the panel, not in a native window,
+    // and the page waits for the answer.
+    page.executeJavaScript("document.getElementById('del').click()").catch(() => {});
+    await until("document.querySelector('.browser-dialog .browser-dialog-message')?.textContent === 'Delete order 1042?'");
+    assert.equal(await js("document.querySelector('.browser-tab.selected .browser-tab-alert')?.textContent"), '!');
+    assert.equal((await browserState()).tabs[0].dialog.type, 'confirm');
+    await until("document.activeElement?.closest('.browser-dialog') !== null && document.activeElement?.textContent === 'OK'");
+    await shot('browser-dialog');
+    await js("document.querySelector('.browser-dialog button[type=submit]').click()");
+    await until("!document.querySelector('.browser-dialog')");
+    for (let i = 0; i < 80 && await page.executeJavaScript("document.getElementById('out').textContent") !== 'Deleted'; i++) await new Promise(resolve => setTimeout(resolve, 25));
+    assert.equal(await page.executeJavaScript("document.getElementById('out').textContent"), 'Deleted', 'OK answers the confirm');
+
+    // Something drawn over the stage (the activity drawer) hides the page.
+    window.setSize(1000, 800);
+    await js("document.getElementById('activity-toggle').click()");
+    await until("!document.getElementById('activity').hidden");
+    for (let i = 0; i < 80 && window.contentView.children.length !== 0; i++) await new Promise(resolve => setTimeout(resolve, 25));
+    assert.equal(window.contentView.children.length, 0, 'the page hides under the drawer');
+    assert.match(await js("document.querySelector('.browser-stage-note').textContent"), /hidden while something is open/);
+    await js("document.querySelector('#activity .icon-button').click()");
+    await until("document.getElementById('activity').hidden");
+    window.setSize(1100, 800);
+    for (let i = 0; i < 80 && window.contentView.children.length !== 1; i++) await new Promise(resolve => setTimeout(resolve, 25));
+    assert.equal(window.contentView.children.length, 1, 'the page comes back');
+
+    // EDITH works in the browser. A malformed call is refused unasked; every
+    // change is approved by what it does, not by a bare ref.
+    const browserChat = await selectedChat();
+    await js(`window.edith.chats.setMode(${JSON.stringify(browserChat)}, 'ask')`);
+    await js("document.getElementById('input').focus()");
+    await send('Use the browser');
+    const asked = await approveUntilIdle();
+    await until(`(${answerText}).includes('Browser result')`);
+    assert.match(await js(answerText), /Browser result: Saved: Ada Lovelace, with a screenshot\./);
+    // Ask mode: three changes (open, type, click); looking never asks.
+    assert.equal(asked.length, 3, 'only the changes ask');
+    assert.equal(asked.some(text => /click needs either a ref/.test(text)), false, 'a malformed call never asks');
+    assert.ok(asked[0].includes(`Open ${site}/site/form in a new tab`), 'opening a page says which page');
+    assert.ok(/Type "Ada Lovelace" into \[e\d+\] textbox "Full name"/.test(asked[1]) && asked[1].includes('Smoke portal'), 'typing says where');
+    assert.ok(/Click \[e\d+\] button "Save"/.test(asked[2]), 'a click names its control');
+    const agentPage = webContents.getAllWebContents().filter(contents => !contents.isDestroyed() && contents.getURL() === `${site}/site/form`).find(contents => contents !== page);
+    assert.ok(agentPage, 'EDITH opened its own tab');
+    assert.equal(await agentPage.executeJavaScript("document.getElementById('out').textContent"), 'Saved: Ada Lovelace');
+    assert.equal(await agentPage.executeJavaScript('window.typedTrusted'), true, 'typing arrives as real input');
+    assert.equal(await page.executeJavaScript("document.getElementById('name').value"), 'Old name', "the user's own tab is untouched");
+    assert.equal(await page.executeJavaScript("document.getElementById('out').textContent"), 'Deleted');
+    assert.equal((await browserState()).tabs.length, 2);
+    assert.equal(await js("document.querySelector('.browser-tab.selected .browser-tab-title').textContent"), 'Smoke portal');
+    await js("lastTurn().querySelector('.work-summary').click()");
+    await until("lastTurn().querySelectorAll('.step-head').length >= 6");
+    const steps = await js("[...lastTurn().querySelectorAll('.step')].map(step => step.textContent).join(' | ')");
+    for (const label of ['Opening page', 'Reading page', 'Typing on page', 'Clicking on page', 'Looking at page']) assert.ok(steps.includes(label), `step ${label}`);
+    await shot('browser-run');
+
+    // Closing the panel keeps the tabs; EDITH still works in them, and the
+    // panel stays closed because the user closed it.
+    await js("document.getElementById('browser-close').click()");
+    await until("!document.getElementById('browser-panel') && getComputedStyle(document.getElementById('sidebar')).display !== 'none'");
+    for (let i = 0; i < 80 && window.contentView.children.length !== 0; i++) await new Promise(resolve => setTimeout(resolve, 25));
+    assert.equal(window.contentView.children.length, 0, 'no page is shown with the panel closed');
+    await js("document.getElementById('input').focus()");
+    await send('Use the browser while it is closed');
+    await approveUntilIdle();
+    await until(`(${answerText}).includes('Read in the closed browser')`);
+    assert.match(await js(answerText), /Read in the closed browser: Order 1042 is open\./);
+    assert.equal(await js("!!document.getElementById('browser-panel')"), false, 'the panel stays closed');
+    assert.equal(await js("document.activeElement?.id"), 'input', "EDITH's browsing never takes the keyboard from the chat");
+    assert.equal(window.contentView.children.length, 0);
+    assert.equal((await browserState()).tabs.length, 3);
+
+    // Opening the panel again shows the tabs; closing them empties it.
+    await js("document.getElementById('nav-browser').click()");
+    await until("document.querySelectorAll('.browser-tab').length === 3");
+    for (const tab of (await browserState()).tabs) await js(`window.edith.browser.close(${JSON.stringify(tab.id)})`);
+    await until("!!document.querySelector('#browser-panel .browser-empty')");
+    assert.equal(window.contentView.children.length, 0);
+    await js("document.getElementById('browser-close').click()");
+    await until("!document.getElementById('browser-panel') && getComputedStyle(document.getElementById('sidebar')).display !== 'none'");
+    await js(`window.edith.chats.setMode(${JSON.stringify(browserChat)}, 'auto')`);
+  }
 
   if (setupMode) {
     // First run: the runtime choice appears inline in the chat. Dismissing it
@@ -633,6 +829,7 @@ try {
   await until("![...document.querySelectorAll('.provider-row .tag-rose')].some(tag => tag.textContent.startsWith('Usage limit'))");
   await js(`${chatItem(settledChat)}.querySelector('.chat-open').click()`);
   await until("!!document.getElementById('conversation')");
+  await checkBrowser();
   window.setSize(520, 650);
   await new Promise(resolve => setTimeout(resolve, 150));
   assert.equal(await js('document.documentElement.scrollWidth <= innerWidth'), true);
@@ -646,7 +843,7 @@ try {
   await js("document.querySelector('.chat-header .icon-button').click()");
   await until("getComputedStyle(document.querySelector('#sidebar')).display !== 'none'");
   assert.deepEqual(errors, []);
-  console.log(`Desktop smoke passed${setupMode ? ' (first-run setup)' : ''}: streaming, cancellation, concurrent chats, inline risky approval, isolated IPC, safe Markdown (tables, links, copy), sessions, settings, providers, model picker, commands, responsive layout.`);
+  console.log(`Desktop smoke passed${setupMode ? ' (first-run setup)' : ''}: streaming, cancellation, concurrent chats, inline risky approval, isolated IPC, safe Markdown (tables, links, copy), sessions, settings, providers, model picker, commands, the embedded browser, responsive layout.`);
   result = 0;
 } catch (error) { console.error(error); }
 finally {

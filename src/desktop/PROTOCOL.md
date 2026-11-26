@@ -109,6 +109,46 @@ the process-wide default. `edith.chats.routing(chatId)` and
 `edith.chats.context(chatId)` return the providers a chat's requests use and
 its context-window numbers.
 
+### Browser (`window.edith.browser`)
+
+EDITH's own browser (`src/desktop/browser-view.js`). Its tabs are native views
+owned by the main process; the renderer draws the panel around the shown tab
+and tells main where the page area is. A page in the browser has no preload
+and cannot call any of this.
+
+| Method | Resolves to | Notes |
+| --- | --- | --- |
+| `state()` | `BrowserView` | Same payload as the `browser-state` event. |
+| `open(address = '')` | tab id | A new tab, shown. Empty: a blank tab. `address` is a web address or text to search for (at most 4,096 characters). At most 12 tabs. |
+| `navigate(tabId, address)` | the URL opened | Only `http`, `https` and `about:blank` are ever loaded; anything else becomes a search. |
+| `back(tabId)` / `forward(tabId)` / `reload(tabId)` / `stop(tabId)` / `close(tabId)` / `activate(tabId)` | `true` | `activate` makes the tab the shown one. |
+| `setBounds(bounds)` | `true` | `{ x, y, width, height }` (whole pixels inside the window's content, at least 50 x 50): where the shown tab's page is drawn. `null` hides it; the tab keeps running out of sight. The page is a native layer above the app's own content, so send `null` while anything is drawn over the page area. |
+| `focus()` | `true` | Gives the keyboard to the shown page. |
+| `answerDialog(tabId, accept, text = null)` | boolean | Answers the tab's waiting page dialog: OK (`true`) or Cancel, with a prompt's text (at most 2,000 characters). `false` when none is waiting. |
+| `clearData()` | `true` | Clears the browser's cookies, site data and cache, then reloads the tabs. |
+| `showDownload(downloadId)` | `true` | Shows a finished download in its folder. The renderer never sees or sends a path. |
+
+```
+BrowserView = { tabs: Tab[], activeTabId, downloads: [{ id, name, state, received, total }] }
+Tab = { id, title, url, loading, canGoBack, canGoForward,
+        agent,      // EDITH acted in this tab moments ago
+        crashed,
+        dialog }    // { type: 'alert'|'confirm'|'prompt', message, default_text? } waiting for an answer, or null
+```
+
+Tab ids match `/^t[1-9][0-9]{0,5}$/`, download ids `/^d[1-9][0-9]{0,8}$/`;
+both are checked in the preload and again in main. Titles, addresses and
+dialog messages come from web pages: render them as plain text.
+
+Global events: `browser-state` `{ view }` whenever tabs, loading, titles,
+dialogs or downloads change; `browser-show` `{ tab, requested }` when EDITH
+opened a page (`requested: false`; open the panel unless the user closed it)
+or asks the user to look at a tab (`requested: true`; always open it);
+`browser-focus-address` when Ctrl+L was pressed in a page.
+
+The agent's side of the browser is the `browser` tool (`src/features/browser.js`),
+whose steps arrive as ordinary `step-start`/`step-finish` events.
+
 ### Subagents (`window.edith.subagents`)
 
 Settings, Subagents. Overrides live in `~/.edith/subagents/settings.json`

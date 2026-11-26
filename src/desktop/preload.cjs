@@ -17,6 +17,42 @@ const callChat = (channel, chatId, ...args) => {
   try { return invoke(channel, checkChat(chatId), ...args); }
   catch (error) { return Promise.reject(error); }
 };
+// EDITH's browser (the Browser panel). Tab ids, addresses and bounds are
+// checked here and again in main; a page in the browser has no bridge at all.
+const TAB_ID = /^t[1-9][0-9]{0,5}$/;
+const callTab = (channel, tabId, ...args) => (typeof tabId === 'string' && TAB_ID.test(tabId)
+  ? invoke(channel, tabId, ...args) : Promise.reject(new Error('Invalid tab.')));
+const validAddress = text => typeof text === 'string' && text.length <= 4096;
+const BOUNDS_KEYS = ['x', 'y', 'width', 'height'];
+const validBounds = bounds => bounds === null || (bounds && typeof bounds === 'object'
+  && BOUNDS_KEYS.every(key => Number.isSafeInteger(bounds[key]) && bounds[key] >= 0 && bounds[key] <= 20000));
+const browser = Object.freeze({
+  // { tabs: [{ id, title, url, loading, canGoBack, canGoForward, agent, crashed }], activeTabId, downloads }
+  state: () => invoke('browser:state'),
+  // A new tab; an empty address opens a blank one. Resolves the tab id.
+  open: (address = '') => (validAddress(address) ? invoke('browser:open', address) : Promise.reject(new Error('Invalid address.'))),
+  // A web address, or text to search for.
+  navigate: (tabId, address) => (validAddress(address) ? callTab('browser:navigate', tabId, address) : Promise.reject(new Error('Invalid address.'))),
+  back: tabId => callTab('browser:back', tabId),
+  forward: tabId => callTab('browser:forward', tabId),
+  reload: tabId => callTab('browser:reload', tabId),
+  stop: tabId => callTab('browser:stop', tabId),
+  close: tabId => callTab('browser:close', tabId),
+  activate: tabId => callTab('browser:activate', tabId),
+  // Where the panel shows the active tab, in window coordinates; null hides it.
+  setBounds: bounds => (validBounds(bounds)
+    ? invoke('browser:bounds', bounds === null ? null : { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height })
+    : Promise.reject(new Error('Invalid browser bounds.'))),
+  focus: () => invoke('browser:focus'),
+  // Answers a page's alert, confirm or prompt: OK (true) or Cancel, with a
+  // prompt's text. Resolves false when that dialog is no longer waiting.
+  answerDialog: (tabId, accept, text = null) => (typeof accept === 'boolean' && (text === null || (typeof text === 'string' && text.length <= 2000))
+    ? callTab('browser:dialog', tabId, accept, text) : Promise.reject(new Error('Invalid dialog answer.'))),
+  // Signs out of every site: clears the browser's cookies, site data and cache.
+  clearData: () => invoke('browser:clear-data'),
+  showDownload: id => (typeof id === 'string' && /^d[1-9][0-9]{0,8}$/.test(id) ? invoke('browser:show-download', id) : Promise.reject(new Error('Invalid download.'))),
+});
+
 // Dropped files: only their paths cross into the main process.
 const filePaths = files => Array.from(files, file => webUtils.getPathForFile(file)).filter(Boolean);
 
@@ -131,6 +167,7 @@ const chats = Object.freeze({
 
 contextBridge.exposeInMainWorld('edith', Object.freeze({
   chats,
+  browser,
   ready: async () => {
     const { activeChatId } = await invoke('ready');
     await show(activeChatId, false);

@@ -17,7 +17,8 @@ import { recordDiagnostic } from "../diagnostics.js";
 import { loadApprovalRules, decideApproval, addApprovalRule, alwaysAllowRule, describeRule, preflightShell, ruleMatches } from "../approvals.js";
 import { reportIncident } from "../incidents.js";
 import { workspaceDirectory } from "../workspace.js";
-import { featurePreflight, assessFeatureTool, prepareFeatureCall, bindFeatureCall, checkFeatureCall, notifyFeatureEvidence } from "../features/index.js";
+import { featurePreflight, assessFeatureTool, prepareFeatureCall, bindFeatureCall, checkFeatureCall, notifyFeatureEvidence, featureResultImage } from "../features/index.js";
+import { imageMessageForFile } from "../agent-tools.js";
 
 export const DELEGATE_TOOL_NAME = "delegate_task";
 // Subagents started by one reply that run at the same time.
@@ -400,6 +401,7 @@ export function installToolDispatch(ctx) {
     turn.onToolOutcome?.(tool, result, failed);
     detectRepetition(turn, tool, result, failed);
     if (tool.name === "computer") queueObservationImage(turn, tool, result);
+    else queueFeatureImage(turn, tool, result);
     if (!turn.agent && ctx.queuedImages.length) {
       turn.pendingImages.push(...ctx.queuedImages);
       ctx.queuedImages = [];
@@ -467,6 +469,15 @@ export function installToolDispatch(ctx) {
     } else if (result.ok && expectsObservationImage(tool.args.operation, tool.args.arguments)) {
       turn.sink.activity(`A Cua observation image was unavailable or exceeded the ${MAX_IMAGE_BYTES / 1_000_000} MB image limit; only structured/text results were sent to the model.`, "warning");
     }
+  }
+
+  // A feature tool's image (a page screenshot), sent like a Cua screenshot:
+  // with the next model request only.
+  function queueFeatureImage(turn, tool, result) {
+    const path = featureResultImage(tool, result);
+    if (!path) return;
+    try { turn.pendingImages.push(imageMessageForFile(path, `Image from the preceding ${tool.name} result. Inspect it for the current task.`)); }
+    catch { turn.sink.activity(`The image from ${tool.name} could not be read; only its text result was sent to the model.`); }
   }
 
   // Host receipts and target-bound observations remain distinct from a

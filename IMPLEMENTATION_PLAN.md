@@ -46,6 +46,7 @@ unavailable.
 | Interrupted bulk CSV work | Every source ID accounted for; confirmed writes not repeated |
 | Correction mid-task, desktop and CLI | The update governs every later action; already-dispatched actions are reported, not undone |
 | Upgrade from an install that had Graph | No Graph tool, UI or network traffic; providers and history still work |
+| EDITH's browser on real signed-in sites (added 5.3) | Sign in once in the Browser panel; EDITH completes a multi-step task there with the panel open and closed; sign-in survives a restart; sites that refuse embedded browsers are reported, not worked around |
 
 Fix what breaks. Add a regression test for each fix.
 

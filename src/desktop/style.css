@@ -831,6 +831,51 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
   .editor-grid, .rule-form { grid-template-columns: 1fr; }
   .chat-actions { display: inline-flex; }
 }
+/* EDITH's browser: a panel beside the chat (or in its place when the window
+   is narrow). The page itself is a native view laid over .browser-stage. */
+.browser-panel { flex: 1.25 1 0; min-width: 0; display: flex; flex-direction: column; background: var(--rail); border-left: 1px solid var(--line); }
+.browser-open .main-pane { flex: 1 1 0; }
+.browser-solo .main-pane { display: none; }
+.browser-solo .browser-panel { border-left: 0; }
+.browser-open:not(.browser-solo) .usage-button, .browser-open:not(.browser-solo) .model-provider { display: none; }
+.browser-open:not(.browser-solo) .chat-header { padding-left: 18px; gap: 6px; }
+.browser-open:not(.browser-solo) .model-trigger { max-width: 150px; }
+.nav-icon[aria-pressed=true], #browser-toggle[aria-pressed=true] { background: var(--raised); color: var(--ink); }
+.browser-head { flex: none; display: flex; align-items: flex-end; gap: 6px; min-height: 44px; padding: 8px 8px 0 10px; }
+.browser-tabs { flex: 1; min-width: 0; display: flex; align-items: center; gap: 2px; overflow: hidden; }
+.browser-tab { flex: 0 1 190px; min-width: 56px; display: flex; align-items: center; height: 34px; border-radius: var(--radius) var(--radius) 0 0; color: var(--faint); }
+.browser-tab.selected { background: var(--ground); color: var(--ink); }
+.browser-tab:hover:not(.selected) { background: var(--hover); color: var(--muted); }
+.browser-tab-open { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 7px; padding: 0 2px 0 10px; font-size: 12px; text-align: left; }
+.browser-tab-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.browser-tab-close { width: 24px; height: 24px; margin-right: 3px; font-size: 15px; color: var(--faint); }
+.browser-head-actions { flex: none; display: flex; align-items: center; gap: 2px; padding-bottom: 2px; }
+.browser-agent-dot { flex: 0 0 8px; width: 8px; height: 8px; border-radius: 50%; background: var(--bronze); }
+.browser-toolbar { flex: none; display: flex; align-items: center; gap: 4px; padding: 6px 8px; background: var(--ground); }
+.browser-address { flex: 1; min-width: 0; position: relative; display: flex; align-items: center; }
+.browser-address input { min-height: 32px; padding: 5px 12px; border-radius: 16px; border-color: var(--line); background: var(--panel); font-size: 13px; }
+.browser-security { position: absolute; left: 11px; display: inline-flex; color: var(--faint); pointer-events: none; }
+.browser-security.secure { color: var(--patina); }
+.browser-security + input { padding-left: 30px; }
+.browser-more { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 10px 14px; background: var(--ground); border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+.browser-more p { flex: 1 1 260px; }
+.browser-agent-bar { flex: none; display: flex; align-items: center; gap: 8px; padding: 5px 14px; background: var(--bronze-deep); color: var(--bronze); font-size: 12px; }
+.browser-tab-alert { flex: 0 0 14px; width: 14px; height: 14px; display: inline-grid; place-items: center; border-radius: 50%; background: var(--bronze); color: var(--marble-ink); font-size: 10px; font-weight: 700; }
+.browser-dialog { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; background: var(--panel); border-top: 1px solid var(--line); border-bottom: 1px solid var(--bronze); }
+.browser-dialog-origin { font-size: 12px; color: var(--faint); }
+.browser-dialog-message { max-height: 9em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.browser-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.browser-stage { flex: 1; min-height: 0; display: grid; place-items: center; background: var(--well); }
+.browser-stage-note { padding: 16px; color: var(--faint); font-size: 12px; text-align: center; }
+.browser-empty { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 24px; background: var(--ground); color: var(--faint); text-align: center; }
+.browser-empty h2 { font-family: var(--display); font-size: 26px; font-weight: 400; color: var(--marble); }
+.browser-empty p { max-width: 34em; color: var(--muted); }
+.browser-downloads { flex: none; display: flex; align-items: center; gap: 8px; padding: 4px 8px 4px 14px; background: var(--ground); border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+.browser-download-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (forced-colors: active) {
+  .browser-panel { border-left: 1px solid CanvasText; }
+  .browser-tab.selected { border: 1px solid CanvasText; border-bottom: 0; }
+}
 /* Launch splash: the wordmark rises letter by letter out of the dark, the
    Greek key is drawn beneath it, the full name surfaces, then it all fades
    into the app. */

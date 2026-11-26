@@ -33,6 +33,8 @@ import { activityFields } from './activity-event.js';
 import { createUpdateController, updateDownloads } from './updates.js';
 import { createTourStore } from './tour.js';
 import { trustSystemCertificates } from '../system-ca.js';
+import { createBrowserManager } from './browser-view.js';
+import { setBrowserHost } from '../browser/host.js';
 
 // Company root certificates from the Windows store, for HTTPS on work networks
 // (model APIs and updates), as a browser would trust them.
@@ -44,7 +46,7 @@ const page = new URL('./dist/index.html', import.meta.url).href;
 // inBackground: the window closed while chats were working; they finish
 // here, then EDITH exits. stopEverything: a quit that must not leave work
 // running (Ctrl+C, the launcher, Force quit).
-let window, chats, updates, closing = false, inBackground = false, stopEverything = false, relaunchRequested = false;
+let window, chats, updates, browser, closing = false, inBackground = false, stopEverything = false, relaunchRequested = false;
 function handle(name, handler) {
   ipcMain.handle(`edith:${name}`, (event, ...args) => {
     if (event.sender !== window?.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== page) {
@@ -478,6 +480,50 @@ function installUpdateHandlers() {
   handle('tour-seen', () => tour.markSeen());
 }
 
+// EDITH's own browser: the Browser panel (the user's side) and the browser
+// tool's host (the agent's side). Its pages never reach these handlers: only
+// the main window's own page passes `handle`.
+function installBrowserHandlers() {
+  browser = createBrowserManager({ profilePath: join(CONFIG_DIR, 'browser'), send: sendEvent });
+  browser.attachWindow(window);
+  setBrowserHost({ run: browser.run, describe: browser.describe });
+  app.on('before-quit', () => { setBrowserHost(null); browser.dispose(); });
+  const tab = id => {
+    if (typeof id !== 'string' || !/^t[1-9][0-9]{0,5}$/.test(id)) throw new Error('Invalid tab.');
+    return id;
+  };
+  const address = text => {
+    if (typeof text !== 'string' || text.length > 4096) throw new Error('Invalid address.');
+    return text;
+  };
+  // The panel's area must lie inside the window's own content.
+  const bounds = value => {
+    if (value === null) return null;
+    const keys = ['x', 'y', 'width', 'height'];
+    if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length !== keys.length ||
+        keys.some(key => !Number.isSafeInteger(value[key]) || value[key] < 0)) throw new Error('Invalid browser bounds.');
+    const [contentWidth, contentHeight] = window.getContentSize();
+    if (value.x + value.width > contentWidth || value.y + value.height > contentHeight) throw new Error('Invalid browser bounds.');
+    return value;
+  };
+  handle('browser:state', () => browser.user.state());
+  handle('browser:open', (text = '') => browser.user.open(address(text)));
+  handle('browser:navigate', (id, text) => browser.user.navigate(tab(id), address(text)));
+  for (const action of ['back', 'forward', 'reload', 'stop', 'close', 'activate']) handle(`browser:${action}`, id => browser.user[action](tab(id)));
+  handle('browser:bounds', value => browser.user.setBounds(bounds(value)));
+  handle('browser:focus', () => browser.user.focus());
+  // The user's answer to a page's alert, confirm or prompt.
+  handle('browser:dialog', (id, accept, text = null) => {
+    if (typeof accept !== 'boolean' || (text !== null && (typeof text !== 'string' || text.length > 2000))) throw new Error('Invalid dialog answer.');
+    return browser.user.answerDialog(tab(id), accept, text ?? undefined);
+  });
+  handle('browser:clear-data', () => browser.user.clearData());
+  handle('browser:show-download', id => {
+    if (typeof id !== 'string' || !/^d[1-9][0-9]{0,8}$/.test(id)) throw new Error('Invalid download.');
+    return browser.user.showDownload(id);
+  });
+}
+
 // Memory, schedule, skills, permissions, folders and diagnostics: shared
 // by every chat.
 function installDataHandlers() {
@@ -624,6 +670,7 @@ app.whenReady().then(async () => {
   installSettingsHandlers();
   installUpdateHandlers();
   installDataHandlers();
+  installBrowserHandlers();
   // Offered when a stop does not finish: release the scheduler lock and every
   // chat's checkpoint (agent.quit does that first, synchronously), then exit
   // without waiting on the stuck work.
@@ -654,7 +701,8 @@ app.whenReady().then(async () => {
     closing = true;
     updates.dispose();
     if (!stopEverything && chats.anyWorking()) { continueInBackground(); return; }
-    const finish = () => { if (!window.isDestroyed()) window.destroy(); };
+    // The browser's hidden window goes first, so closing this one ends EDITH.
+    const finish = () => { browser.dispose(); if (!window.isDestroyed()) window.destroy(); };
     scheduler.stop();
     chats.quitAll({ timeoutMs: 15_000 }).then(finish, finish);
     startNewWindow();
