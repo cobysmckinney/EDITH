@@ -31,7 +31,9 @@ export function saveMemoryFromDesktop(fields) {
     throw new Error('Invalid memory.');
   }
   if (!MEMORY_TYPES.includes(fields.type)) throw new Error('Choose a memory type.');
-  saveMemory({ name: fields.name.trim(), description: fields.description, type: fields.type, content: fields.content });
+  // What the user types or corrects on the Memory page is their own statement:
+  // it may edit a memory they stated, and a later inference cannot overwrite it.
+  saveMemory({ name: fields.name.trim(), description: fields.description, type: fields.type, content: fields.content, provenance: 'user-explicit' });
   return memoriesView();
 }
 
