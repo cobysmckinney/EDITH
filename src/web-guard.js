@@ -10,8 +10,13 @@
 // residual gap. The check runs immediately before every hop to keep it small.
 import { isIP } from "node:net";
 import { lookup as dnsLookup } from "node:dns/promises";
+import { interactiveWebRoute } from "./web-routing.js";
 
-export const PRIVATE_TARGET_NOTE = "web_fetch only reads public internet addresses. If the user wants this local or private address read, ask them, or use run_shell or the computer tool with their approval.";
+// Names the tool this process uses for pages web_fetch does not read: EDITH's
+// own browser in the desktop app, the computer tool elsewhere.
+export function privateTargetNote() {
+  return `web_fetch only reads public internet addresses. If the user wants this local or private address read, ask them, or use run_shell or ${interactiveWebRoute().label} with their approval.`;
+}
 
 // [first address, prefix length] in dotted form.
 const PRIVATE_IPV4 = [
@@ -80,7 +85,7 @@ async function systemLookup(hostname) {
 // them is not public. `lookup(hostname)` resolves to [{ address, family }].
 export async function assertPublicUrl(url, lookup = systemLookup) {
   const hostname = url.hostname.replace(/^\[|\]$/g, "");
-  if (!hostname) throw new Error(`Refused: ${url.href} has no host. ${PRIVATE_TARGET_NOTE}`);
+  if (!hostname) throw new Error(`Refused: ${url.href} has no host. ${privateTargetNote()}`);
   let addresses;
   if (isIP(hostname)) addresses = [{ address: hostname, family: isIP(hostname) }];
   else {
@@ -88,6 +93,6 @@ export async function assertPublicUrl(url, lookup = systemLookup) {
   }
   if (!addresses?.length) throw new Error(`Could not resolve ${hostname}.`);
   const blocked = addresses.find(({ address }) => isPrivateAddress(address));
-  if (blocked) throw Object.assign(new Error(`Refused: ${hostname} resolves to the private or local address ${blocked.address}. ${PRIVATE_TARGET_NOTE}`), { privateTarget: true });
+  if (blocked) throw Object.assign(new Error(`Refused: ${hostname} resolves to the private or local address ${blocked.address}. ${privateTargetNote()}`), { privateTarget: true });
   return addresses;
 }

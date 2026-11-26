@@ -8,6 +8,7 @@
 // and registers as the browser host (src/browser/host.js). The terminal and
 // scheduled runs have no embedded browser, so the feature is left out there.
 import { browserHost } from "../browser/host.js";
+import { mentionsWebWork } from "../web-routing.js";
 import {
   BROWSER_OPERATIONS, browserOperationEffect, browserOperationGuide, validateBrowserCall, KEY_NAMES,
   MAX_READ_CHARS, MAX_SNAPSHOT_ITEMS, MAX_WAIT_MS,
@@ -97,6 +98,11 @@ export default {
       catch (error) { return { blocked: true, message: `${error.message} Nothing was done.`, errors: [], diagnostic: "browser_call_invalid" }; }
     },
   },
+  // Websites that need a sign-in or interaction go here, not to the user's
+  // browser through the computer tool; a message about website work has the
+  // tools loaded from its first request.
+  webRoute: { tool: BROWSER_TOOL_NAME, label: "the browser tool (EDITH's own browser)", group: "browser" },
+  requiredGroups: (_state, turn) => (mentionsWebWork(turn?.userText) ? ["browser"] : []),
   // A screenshot is shown to the model with its next request.
   resultImage: { [BROWSER_TOOL_NAME]: (args, result) => (args.operation === "screenshot" && result?.ok ? result.image?.path ?? null : null) },
   group: {

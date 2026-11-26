@@ -1,6 +1,6 @@
 # Inbox triage
 
-Turn a mailbox or chat backlog into a short list of decisions: what needs the user, what to reply, what to file. This workflow owns prioritization and reply policy. For a Microsoft 365 mailbox, use the graph tools (load_tools graph; graph_sign_in if graph_status says the user is not signed in): they read, search, draft and file mail directly, and every send asks the user. Otherwise reach the mailbox through the computer tool (web or desktop mail client) or an installed tool from ~/.edith/tools. With the computer tool, work in the background on a mail window the user already has open; if none is open, ask the user to open it rather than launching it from the shell.
+Turn a mailbox or chat backlog into a short list of decisions: what needs the user, what to reply, what to file. This workflow owns prioritization and reply policy. For a Microsoft 365 mailbox, use the graph tools (load_tools graph; graph_sign_in if graph_status says the user is not signed in): they read, search, draft and file mail directly, and every send asks the user. Otherwise, for web mail use browser (EDITH's own browser, when its tool group is listed): open the mailbox there, and if the site asks for a sign-in, show the tab and ask the user to sign in. Use the computer tool only for a desktop mail client or when there is no browser tool; with it, work in the background on a mail window the user already has open, and if none is open, ask the user to open it rather than launching it from the shell. An installed tool from ~/.edith/tools beats both.
 
 ## When to use
 
