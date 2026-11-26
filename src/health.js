@@ -18,7 +18,10 @@ import { randomUUID } from "node:crypto";
 import { CONFIG_DIR } from "./constants.js";
 import { runPowerShellJson } from "./powershell-json.js";
 import { fetchEvents, groupEvents } from "./windows-events.js";
-import { classifyCommand, describeRisk } from "./command-safety.js";
+import { readOnlyCommandProblem, powerShellReadOnlyProblem } from "./powershell-read-only.js";
+
+// Kept here for its earlier importers.
+export { readOnlyCommandProblem, mutatingVerbs } from "./powershell-read-only.js";
 
 export const HEALTH_DIR = join(CONFIG_DIR, "health");
 export const BASELINE_PATH = join(HEALTH_DIR, "baseline.json");
@@ -373,41 +376,24 @@ async function runEventErrors({ thresholds, signal, run, remote }) {
 // Custom checks
 // ---------------------------------------------------------------------------
 
-const READ_ONLY_VERBS = new Set(["write-output", "write-host", "write-verbose", "write-warning", "write-debug", "write-information", "write-progress",
-  "out-string", "out-null", "set-location", "push-location", "pop-location", "set-strictmode", "import-module", "set-variable", "new-object",
-  "new-timespan", "start-sleep", "format-table", "format-list", "format-wide", "format-custom", "format-hex"]);
-const MUTATING_VERB = /\b(Set|New|Remove|Stop|Start|Restart|Clear|Disable|Enable|Install|Uninstall|Add|Rename|Move|Copy|Update|Register|Unregister|Suspend|Resume|Reset|Format|Initialize|Mount|Dismount|Repair|Publish|Unpublish|Grant|Revoke|Block|Unblock|Lock|Unlock|Save|Export|Import|Send|Write|Out|Invoke|Push|Pop|Restore|Resize|Checkpoint|Backup|Expand|Compress|Tee|Optimize|Undo|Redo|Merge|Edit|Sync|Protect|Unprotect|Approve|Deny|Submit|Complete|Deploy|Limit|Switch|Connect|Disconnect)-[A-Za-z]+/gi;
-const MUTATING_METHOD = /::(Write|Append|Delete|Move|Copy|Create|Replace|Encrypt|Decrypt)\w*\s*\(|\.(Delete|Kill|Terminate|Put|Stop|Start|SetValue|InvokeMethod|Remove|Create\w*)\s*\(/i;
-// A ">" inside a word (an XML tag in a string, "->") is not a redirection,
-// unless a path follows it ($env:COMPUTERNAME>C:\out.txt).
-const FILE_REDIRECT = /(?:^|[^\w-])\d?>>?(?!\s*(?:&\d|\$null\b))|>>?\s*(?:[a-z]:[\\/]|\\\\|\.{1,2}[\\/]|~[\\/]|\$env:|\$home\b)/i;
+const CUSTOM_SUFFIX = "Health checks must be read-only.";
 
-// Returns null when the command is acceptable as a read-only check, or the
-// reason it is refused. The safety classifier's risky flag always refuses.
+// The test of a custom check's command as text: null, or the reason it is
+// refused. The safety classifier's risky flag always refuses. On its own this
+// misses aliases and native programs; customCheckProblem is the whole test.
 export function customCommandProblem(command) {
   if (typeof command !== "string" || !command.trim()) return "command is required.";
   if (command.length > MAX_COMMAND_CHARS) return `command must be at most ${MAX_COMMAND_CHARS} characters.`;
-  return readOnlyCommandProblem(command, "Health checks must be read-only.");
+  return readOnlyCommandProblem(command, CUSTOM_SUFFIX);
 }
 
-// The conservative read-only test shared with run_remote (read-only hosts,
-// unattended runs): the safety classifier, state-changing verbs, .NET write
-// methods and file redirection. Returns null or the reason, ending in suffix.
-export function readOnlyCommandProblem(command, suffix = "The command must be read-only.") {
-  const risk = classifyCommand(command, { shell: "powershell" });
-  if (risk.risky) return `Refused: the safety classifier flagged this command (${describeRisk(risk.findings).join("; ")}). ${suffix}`;
-  const verbs = mutatingVerbs(command);
-  if (verbs.length) return `Refused: ${verbs.join(", ")} can change the system. ${suffix}`;
-  if (MUTATING_METHOD.test(command)) return `Refused: the command calls a .NET method that can change files or processes. ${suffix}`;
-  if (FILE_REDIRECT.test(command)) return `Refused: the command redirects output to a file. ${suffix}`;
-  return null;
-}
-
-// Verb-Noun command names in text (or a parsed command name) whose verb can
-// change state, lowercased and de-duplicated.
-export function mutatingVerbs(text) {
-  return [...new Set([...String(text ?? "").matchAll(MUTATING_VERB)].map((match) => match[0].toLowerCase())
-    .filter((verb) => !READ_ONLY_VERBS.has(verb)))];
+// Returns null when the command is acceptable as a read-only check, or the
+// reason it is refused: the text test, then the commands PowerShell's own
+// parser finds in it (aliases resolved, native programs checked), exactly as
+// run_remote tests a command for a read-only host. A command that cannot be
+// parsed is refused. `parse` replaces parsePowerShell (tests).
+export async function customCheckProblem(command, { parse, signal } = {}) {
+  return customCommandProblem(command) ?? powerShellReadOnlyProblem(command, { suffix: CUSTOM_SUFFIX, ...(parse ? { parse } : {}), signal });
 }
 
 const OPS = ["eq", "ne", "gt", "gte", "lt", "lte", "contains", "exists", "not_exists"];
@@ -506,10 +492,10 @@ export function readCustomChecks(path = CUSTOM_CHECKS_PATH) {
   return asArray(data?.checks).filter((check) => check && CUSTOM_NAME_PATTERN.test(check.name) && typeof check.command === "string");
 }
 
-export function defineCustomCheck({ name, command, expect, description } = {}, path = CUSTOM_CHECKS_PATH) {
+export async function defineCustomCheck({ name, command, expect, description } = {}, path = CUSTOM_CHECKS_PATH, { parse, signal } = {}) {
   if (typeof name !== "string" || !CUSTOM_NAME_PATTERN.test(name)) throw new Error("name must be lowercase letters, digits, - or _ (1-48 characters).");
   if (BUILTIN_NAMES.has(name)) throw new Error(`${name} is a built-in check; pick another name.`);
-  const problem = customCommandProblem(command);
+  const problem = await customCheckProblem(command, { parse, signal });
   if (problem) throw new Error(problem);
   const normalized = normalizeExpect(expect);
   if (description !== undefined && (typeof description !== "string" || description.length > 200)) throw new Error("description must be up to 200 characters.");
@@ -533,8 +519,9 @@ if ($null -eq $text) { $text = '' }
 Write-EdithResult @{ exit_code = $code; output = $text.Substring(0, [Math]::Min($text.Length, 100000)) }
 `;
 
-async function runCustomCheck(check, { signal, run, remote }) {
-  const problem = customCommandProblem(check.command);
+async function runCustomCheck(check, { signal, run, remote, parse }) {
+  // checks.json can be edited by hand, so the command is tested again here.
+  const problem = await customCheckProblem(check.command, { parse, signal });
   if (problem) return { name: check.name, custom: true, status: "error", message: problem, metrics: {} };
   let expect;
   try { expect = normalizeExpect(check.expect); } catch (error) { return { name: check.name, custom: true, status: "error", message: error.message, metrics: {} }; }
@@ -612,8 +599,9 @@ export function summarize(results) {
 }
 
 // Runs checks: built-ins share one PowerShell process; the event check and
-// custom checks run in their own. `run` replaces runPowerShellScript (tests).
-export async function runHealthChecks({ checks, thresholds: overrides, signal, run, customChecks, platform = process.platform, remote } = {}) {
+// custom checks run in their own. `run` replaces runPowerShellScript and
+// `parse` parsePowerShell (tests).
+export async function runHealthChecks({ checks, thresholds: overrides, signal, run, customChecks, platform = process.platform, remote, parse } = {}) {
   const thresholds = resolveThresholds(overrides);
   const selected = selectChecks(checks, customChecks);
   const at = new Date().toISOString();
@@ -631,7 +619,7 @@ export async function runHealthChecks({ checks, thresholds: overrides, signal, r
   const ran = Promise.all(runners.map((check) => check.run({ thresholds, signal, run, remote }).catch((error) => ({ error: error.message }))));
   const [batchResult, runResults] = await Promise.all([batch, ran]);
   const custom = [];
-  for (const check of selected.custom) custom.push(await runCustomCheck(check, { signal, run, remote }));
+  for (const check of selected.custom) custom.push(await runCustomCheck(check, { signal, run, remote, parse }));
   const isAdmin = typeof batchResult.value?.is_admin === "boolean" ? batchResult.value.is_admin : null;
   const batchError = batchResult.error ?? batchResult.value?.__error;
   const now = Date.now();

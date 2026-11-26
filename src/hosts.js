@@ -133,6 +133,18 @@ export function addHost(input, path = HOSTS_PATH) {
   return host;
 }
 
+// The record `changes` would make of `host` (null resets a field), validated.
+// Nothing is written: host_update's approval check looks at this first.
+export function applyHostChanges(host, changes = {}) {
+  const merged = { ...host, ...changes };
+  for (const [key, value] of Object.entries(changes)) if (value === null) delete merged[key];
+  // Switching transport resets fields that only applied to the old one.
+  if (changes.transport && changes.transport !== host.transport) {
+    for (const key of ["auth", "use_ssl", "credential_ref", "user", "os"]) if (!(key in changes)) delete merged[key];
+  }
+  return normalizeHost(merged);
+}
+
 // Applies `changes` (any host field except name) to an existing host.
 export function updateHost(name, changes = {}, path = HOSTS_PATH) {
   if (!changes || typeof changes !== "object" || Array.isArray(changes)) fail("changes must be an object.");
@@ -140,13 +152,7 @@ export function updateHost(name, changes = {}, path = HOSTS_PATH) {
   const hosts = readHosts(path);
   const index = hosts.findIndex((host) => host.name === String(name ?? "").trim().toLowerCase());
   if (index < 0) fail(`No host named ${name}. Use host_list to see the inventory.`);
-  const merged = { ...hosts[index], ...changes };
-  for (const [key, value] of Object.entries(changes)) if (value === null) delete merged[key];
-  // Switching transport resets fields that only applied to the old one.
-  if (changes.transport && changes.transport !== hosts[index].transport) {
-    for (const key of ["auth", "use_ssl", "credential_ref", "user", "os"]) if (!(key in changes)) delete merged[key];
-  }
-  const host = normalizeHost(merged);
+  const host = applyHostChanges(hosts[index], changes);
   hosts[index] = host;
   writeHosts(hosts, path);
   return host;
