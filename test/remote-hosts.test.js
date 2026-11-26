@@ -497,6 +497,80 @@ test("fan-out above the threshold always asks", async () => {
   assert.equal(few.policy, null);
 });
 
+test("host_update and host_add always ask before protection is dropped, and are refused unattended", async () => {
+  const list = [winHost("dc01", { read_only: true, production: true, auth: "credential" }), winHost("web01", { production: true }), winHost("test01")];
+  const update = (args, extra = {}) => feature.assess.host_update(args, { hosts: list, ...extra });
+  // run_remote was refused on read-only dc01; the model must not be able to
+  // clear the flags on its own and repeat the command.
+  const lowered = update({ name: "dc01", read_only: false, production: false });
+  assert.deepEqual(lowered.policy.reasons, ["removes the read-only protection of dc01", "removes the production protection of dc01"]);
+  assert.deepEqual(lowered.targets, { count: 1, hosts: [{ name: "dc01", transport: "winrm", production: true, read_only: true }], reasons: lowered.policy.reasons });
+  const tool = { name: "host_update", args: { name: "dc01", read_only: false, production: false } };
+  const allowAll = parseRules({ rules: [{ tool: "host_update", decision: "allow" }] }).rules;
+  for (const options of [{ confirmTools: false }, { confirmTools: true, rules: allowAll }, { confirmTools: false, confirmToolsSkip: new Set(["host_update"]) }]) {
+    const decision = decideApproval(tool, { readOnly: false, ...options, policy: lowered.policy, toolFindings: lowered.findings });
+    assert.deepEqual([decision.decision, decision.source], ["ask", "policy"], JSON.stringify(options));
+  }
+  assert.equal(decideApproval(tool, { readOnly: false, confirmTools: false, rules: parseRules({ rules: [{ tool: "host_update", decision: "deny" }] }).rules, policy: lowered.policy }).decision, "deny");
+  assert.match(formatToolApproval({ ...tool, targets: lowered.targets }), /Always asks: removes the read-only protection of dc01/);
+  const unattended = update({ name: "dc01", read_only: false }, { headless: true });
+  assert.equal(unattended.blocked.not_executed, true);
+  assert.match(unattended.blocked.error, /host_update removes the read-only protection of dc01\..*unattended run has no one to ask/);
+
+  // Pointing a name at another machine, or at another account, asks too:
+  // test01 with dc01's address would reach dc01 without its protection.
+  for (const [args, fields] of [
+    [{ name: "test01", address: "dc01.corp.example" }, "address"], [{ name: "test01", port: 5999 }, "port"], [{ name: "test01", use_ssl: true }, "use_ssl"],
+    [{ name: "test01", auth: "credential", credential_ref: "host-dc01" }, "auth, credential_ref"], [{ name: "dc01", credential_ref: "other-admin" }, "credential_ref"],
+    [{ name: "dc01", auth: "default", clear: ["credential_ref"] }, "auth, credential_ref"], [{ name: "test01", transport: "ssh", user: "root" }, "transport, use_ssl, auth, user"],
+  ]) assert.deepEqual(update(args).policy.reasons, [`changes where EDITH connects for ${args.name}, or as which account (${fields})`], JSON.stringify(args));
+
+  // Adding protection, and changes that move nothing, run as before.
+  for (const args of [{ name: "test01", read_only: true }, { name: "test01", production: true, tags: ["lab"] }, { name: "dc01", notes: "PDC emulator" },
+    { name: "dc01", read_only: true, production: true }, { name: "web01", address: "WEB01.corp.example." }, { name: "test01", clear: ["notes", "port"] }]) {
+    assert.equal(update(args), null, JSON.stringify(args));
+  }
+  // An invalid call is reported by the handler, which changes nothing.
+  assert.equal(update({ name: "nope", read_only: false }), null);
+  assert.equal(update({ name: "dc01", address: "bad address" }), null);
+
+  // host_add: the same address under a new name, with less protection.
+  const add = (args, extra = {}) => feature.assess.host_add(args, { hosts: list, credentialStored: () => false, ...extra });
+  assert.deepEqual(add({ name: "dc01b", address: "DC01.corp.example" }).policy.reasons, ["dc01b has the address of dc01 without its read-only and production protection"]);
+  assert.deepEqual(add({ name: "dc01b", address: "dc01.corp.example", read_only: true }).policy.reasons, ["dc01b has the address of dc01 without its production protection"]);
+  assert.equal(add({ name: "dc01b", address: "dc01.corp.example", read_only: true, production: true }), null);
+  // An IP address may be the same machine: EDITH cannot tell, so it asks.
+  assert.deepEqual(add({ name: "new01", address: "10.0.0.5" }).policy.reasons,
+    ["10.0.0.5 may be another address of a protected host (dc01, web01), and new01 would not have that protection"]);
+  assert.equal(add({ name: "new01", address: "10.0.0.5", read_only: true, production: true }), null);
+  assert.equal(add({ name: "new01", address: "10.0.0.5" }, { hosts: [winHost("test01")] }), null, "no protected host to get around");
+  // A stored credential is not sent to a new address unasked.
+  assert.deepEqual(add({ name: "new02", address: "10.0.0.6", auth: "credential", credential_ref: "host-dc01" }, { hosts: [winHost("dc01", { auth: "credential" })] }).policy.reasons,
+    ["uses the stored credential host-dc01 for a new address"]);
+  assert.deepEqual(add({ name: "new03", address: "10.0.0.7", auth: "credential" }, { hosts: [], credentialStored: (ref) => ref === "host-new03" }).policy.reasons,
+    ["uses the stored credential host-new03 for a new address"]);
+  assert.equal(add({ name: "new03", address: "10.0.0.7", auth: "credential" }, { hosts: [] }), null);
+  assert.match(add({ name: "dc01b", address: "dc01.corp.example" }, { headless: true }).blocked.error, /host_add dc01b has the address of dc01.*unattended run has no one to ask/);
+  assert.equal(add({ name: "bad name", address: "x" }), null);
+
+  // The handlers refuse again in an unattended run, and change nothing.
+  hosts.addHost({ name: "guard01", address: "guard01.corp.example", read_only: true, production: true });
+  const refused = feature.handlers.host_update({ name: "guard01", read_only: false }, { headless: () => true });
+  assert.equal(refused.not_executed, true);
+  assert.match(refused.error, /removes the read-only protection of guard01/);
+  assert.equal(feature.handlers.host_add({ name: "guard01b", address: "guard01.corp.example" }, { headless: () => true }).not_executed, true);
+  assert.equal(hosts.getHost("guard01").read_only, true);
+  assert.equal(hosts.getHost("guard01b"), null);
+  assert.equal(feature.handlers.host_update({ name: "guard01", notes: "kept" }, { headless: () => true }).action, "host_updated");
+  // The dispatcher asks the feature about both tools (Windows: the admin pack is loaded).
+  if (windows) {
+    assert.deepEqual((await features.assessFeatureTool({ name: "host_update", args: { name: "guard01", production: false } })).policy.reasons, ["removes the production protection of guard01"]);
+    assert.match((await features.assessFeatureTool({ name: "host_add", args: { name: "guard01b", address: "guard01.corp.example" } })).policy.reasons[0], /address of guard01/);
+    assert.equal(await features.assessFeatureTool({ name: "host_update", args: { name: "guard01", notes: "x" } }), null);
+  }
+  hosts.removeHost("guard01");
+});
+
 test("unattended runs refuse non-read-only remote commands and allow read-only ones", { timeout: 60_000 }, async () => {
   const list = [winHost("web01", { production: true }), sshHost("lin01")];
   const mutating = await remote.assessRemoteCommand({ hosts: ["web01"], command: "Restart-Service W3SVC" }, { hosts: list, headless: true, parse });
