@@ -4,9 +4,12 @@
 //     { "tool": "edit_file", "path": "~/Work/**", "decision": "allow" },
 //     { "tool": "computer", "operation": "click", "decision": "ask" },
 //     { "tool": "delete_path", "decision": "deny" } ] }
-// The first matching rule wins. deny applies even when CONFIRM_TOOLS=0;
-// allow and ask refine CONFIRM_TOOLS=1. Without a matching rule, the
+// A deny rule that matches blocks the call wherever it stands in the list,
+// also with CONFIRM_TOOLS=0. Among allow and ask rules the first match wins;
+// they refine CONFIRM_TOOLS=1. Without a matching rule, the
 // CONFIRM_TOOLS/CONFIRM_TOOLS_SKIP behavior is unchanged.
+// Every deny and ask rule is read. Allow rules are read up to MAX_ALLOW_RULES;
+// later ones are ignored with a warning, and no rule is added past that.
 // A command allow rule never auto-allows a command that chains, pipes,
 // substitutes or redirects (; | & ` $( ( < > or a line break): a pattern
 // written for "git status" must not also approve "git status; Remove-Item x".
@@ -47,7 +50,11 @@ const DECISIONS = ["allow", "ask", "deny"];
 const SHELL_COMMAND_TOOLS = new Set(["run_shell", "run_shell_elevated"]);
 const PATH_FIELDS = ["path", "filename", "source", "destination", "cwd"];
 const RULE_FIELDS = new Set(["tool", "decision", "command", "path", "operation", "cwd", "scripts", "note"]);
-const MAX_RULES = 500;
+// Allow rules read from the file. Deny and ask rules are not limited: leaving
+// one out could only let more through.
+export const MAX_ALLOW_RULES = 500;
+// Rule problems listed one by one; the rest are counted.
+const MAX_RULE_WARNINGS = 20;
 
 let cache = { mtimeMs: -1, rules: [], warnings: [] };
 
@@ -113,11 +120,13 @@ function compileRuleScripts(rule) {
 
 export function parseRules(value) {
   const warnings = [];
+  const problems = [];
   const list = Array.isArray(value?.rules) ? value.rules : [];
   if (!Array.isArray(value?.rules)) warnings.push("approvals.json must contain {\"rules\": [...]}.");
   const rules = [];
-  list.slice(0, MAX_RULES).forEach((rule, index) => {
-    const problem = (text) => warnings.push(`approvals.json rule ${index + 1} ignored: ${text}`);
+  let allowRules = 0;
+  list.forEach((rule, index) => {
+    const problem = (text) => problems.push(`approvals.json rule ${index + 1} ignored: ${text}`);
     if (!rule || typeof rule !== "object" || Array.isArray(rule)) return problem("not an object.");
     const unknown = Object.keys(rule).filter((key) => !RULE_FIELDS.has(key));
     if (unknown.length) return problem(`unknown field ${unknown.join(", ")}.`);
@@ -134,8 +143,15 @@ export function parseRules(value) {
       if (rule.scripts !== undefined) compiled.scripts = compileRuleScripts(rule);
     } catch (error) { return problem(error.message); }
     if (rule.operation !== undefined) compiled.operation = String(rule.operation);
+    if (rule.decision === "allow" && ++allowRules > MAX_ALLOW_RULES) return;
     rules.push(compiled);
   });
+  warnings.push(...problems.slice(0, MAX_RULE_WARNINGS));
+  if (problems.length > MAX_RULE_WARNINGS) warnings.push(`approvals.json: ${problems.length - MAX_RULE_WARNINGS} more rules ignored for problems like these.`);
+  if (allowRules > MAX_ALLOW_RULES) {
+    warnings.push(`approvals.json has ${allowRules} allow rules; only the first ${MAX_ALLOW_RULES} are read, so the last ${allowRules - MAX_ALLOW_RULES} are ignored `
+      + "and what they allowed asks again. Block and ask rules are all read. Remove allow rules you no longer need in Settings, Permissions.");
+  }
   return { rules, warnings };
 }
 
@@ -202,6 +218,12 @@ export function ruleMatches(rule, tool, scope = callScope(tool)) {
   return scopeMatches(rule, tool, scope);
 }
 
+// True when a deny rule blocks this call wherever it runs, so nothing about
+// the call needs working out first. A deny rule tied to a folder is left to
+// decideApproval, which knows where the call runs.
+export function deniedEverywhere(rules, tool) {
+  return rules.some((rule) => rule.decision === "deny" && rule.cwd === undefined && ruleMatches(rule, tool));
+}
 
 // The command-safety findings for a run_shell call, or null when the call is
 // not a shell command or nothing risky was found. Relative and ~ cwd values
@@ -267,7 +289,8 @@ function exactAllowRule(rules, tool, scope) {
 // CONFIRM_TOOLS says and even when a broad allow rule matches; only an exact
 // allow rule for that very command, folder and script content skips the
 // prompt. Such decisions carry risk: { findings: [{ category, label, reason }] }.
-// An ask decision for a shell command carries folder: the
+// A deny decision made although an earlier allow or ask rule matches carries
+// overrides: true. An ask decision for a shell command carries folder: the
 // canonical folder it runs in (null when unknown), for alwaysAllowRule.
 // location: where a shell command without cwd starts when that is not the
 // workspace (see callScope).
@@ -283,7 +306,8 @@ function exactAllowRule(rules, tool, scope) {
 export function decideApproval(tool, { readOnly, confirmTools, confirmToolsSkip = new Set(), approval, rules = [], shell, workspace, location, parsedFindings, toolFindings, policy, alwaysConfirm = false }) {
   const scope = callScope(tool, { workspace, location });
   const rule = rules.find((candidate) => ruleMatches(candidate, tool, scope));
-  if (rule?.decision === "deny") return { decision: "deny", source: "rule" };
+  const deny = rule?.decision === "deny" ? rule : rules.find((candidate) => candidate.decision === "deny" && ruleMatches(candidate, tool, scope));
+  if (deny) return { decision: "deny", source: "rule", ...(deny === rule ? {} : { overrides: true }) };
   const asks = (source, details = {}) => ({ decision: "ask", source, ...details, ...(SHELL_COMMAND_TOOLS.has(tool.name) ? { folder: scope.folder() } : {}) });
   // save_skill always shows the workflow for confirmation before saving.
   if (tool.name === "save_skill") return { decision: "ask", source: "builtin" };
@@ -351,7 +375,13 @@ export function addApprovalRule(rule, path = APPROVALS_PATH) {
   let current = { rules: [] };
   try { current = JSON.parse(readFileSync(path, "utf8")); } catch (error) { if (error.code !== "ENOENT") throw new Error(`approvals.json is not valid JSON; not changed: ${error.message}`); }
   if (!Array.isArray(current.rules)) throw new Error("approvals.json has no rules array; not changed.");
-  const rules = [rule, ...current.rules.filter((existing) => !replacedBy(existing, rule))];
+  const kept = current.rules.filter((existing) => !replacedBy(existing, rule));
+  // The new rule goes first; one allow rule more than are read would push the
+  // last one out of effect.
+  if (rule.decision === "allow" && kept.filter((existing) => existing?.decision === "allow").length >= MAX_ALLOW_RULES) {
+    throw new Error(`approvals.json already has ${MAX_ALLOW_RULES} allow rules, the most that are read. Remove ones you no longer need in Settings, Permissions.`);
+  }
+  const rules = [rule, ...kept];
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const temporary = `${path}.${randomUUID()}.tmp`;
   writeFileSync(temporary, `${JSON.stringify({ ...current, rules }, null, 2)}\n`, { mode: 0o600, flag: "wx" });

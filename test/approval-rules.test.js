@@ -1,6 +1,7 @@
 // Saved approval rules (src/approvals.js): what an "always allow" rule for a
-// shell command is tied to (folder, script content), and how a file written
-// before rules recorded that is read.
+// shell command is tied to (folder, script content), how a file written
+// before rules recorded that is read, block rules that apply wherever they
+// stand, and the limit on allow rules.
 import test, { after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -23,7 +24,7 @@ const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
 const { canonicalPath } = await import("../src/paths.js");
 const {
-  decideApproval, parseRules, alwaysAllowRule, addApprovalRule, loadApprovalRules, describeRule,
+  decideApproval, parseRules, alwaysAllowRule, addApprovalRule, loadApprovalRules, readApprovalRules, deniedEverywhere, describeRule, MAX_ALLOW_RULES,
 } = await import("../src/approvals.js");
 const { commandScripts, MISSING_SCRIPT, MAX_PINNED_SCRIPTS } = await import("../src/command-scripts.js");
 
@@ -120,6 +121,9 @@ test("a rule can be tied to a folder by hand, and a block rule tied to one appli
   assert.equal(decide(shell("git status"), rules).decision, "allow");
   assert.equal(decide(shell("git status", elsewhere), rules).decision, "deny");
   assert.equal(decide(shell("git status", home), rules).decision, "ask");
+  // Such a rule depends on where the call runs, so it is not decided before that is known.
+  assert.equal(deniedEverywhere(rules, shell("git status", elsewhere)), false);
+  assert.equal(deniedEverywhere(compile({ tool: "run_shell", command: "^git", decision: "deny" }), shell("git status")), true);
   // It says nothing about tools that have no folder they run in.
   assert.equal(decide({ name: "edit_file", args: { path: "a.md" } }, compile({ tool: "*", cwd: workspace, decision: "allow" })).decision, "ask");
 });
@@ -315,6 +319,79 @@ test("an approvals.json in the old shape: exact command rules no longer skip a r
   assert.equal(JSON.parse(readFileSync(path, "utf8")).rules.at(-1).note, "kept");
 });
 
+// --- block rules and the limit on allow rules ---------------------------------
+
+test("a block rule applies wherever it stands in the list", () => {
+  const rules = compile(
+    { tool: "edit_file", decision: "allow" },
+    { tool: "run_shell", command: "^git", decision: "ask" },
+    { tool: "edit_file", path: `${canonical(workspace)}/secrets/**`, decision: "deny" },
+    { tool: "run_shell", command: "push", decision: "deny" },
+  );
+  const secret = decide({ name: "edit_file", args: { path: "secrets/key.txt" } }, rules);
+  assert.deepEqual(secret, { decision: "deny", source: "rule", overrides: true });
+  assert.equal(decide({ name: "edit_file", args: { path: "notes.md" } }, rules).decision, "allow");
+  assert.equal(decide(shell("git push"), rules).decision, "deny");
+  assert.equal(decide(shell("git status"), rules).decision, "ask");
+  assert.equal(deniedEverywhere(rules, { name: "edit_file", args: { path: "secrets/key.txt" } }), true);
+  // Nothing is overridden when the block rule is the first match anyway.
+  assert.deepEqual(decide(shell("docker push x"), rules), { decision: "deny", source: "rule" });
+  // Among allow and ask rules the first match still wins.
+  const ordered = compile({ tool: "run_shell", command: "^git status$", decision: "allow" }, { tool: "run_shell", command: "^git", decision: "ask" });
+  assert.equal(decide(shell("git status"), ordered).decision, "allow");
+  assert.equal(decide(shell("git log"), ordered).decision, "ask");
+});
+
+const allowRule = (index) => ({ tool: "run_shell", command: `^echo ${index}$`, decision: "allow" });
+
+test("allow rules past the limit are ignored with a warning; block and ask rules are read wherever they are", () => {
+  const list = [
+    ...Array.from({ length: MAX_ALLOW_RULES + 5 }, (_, index) => allowRule(index)),
+    { tool: "delete_path", decision: "deny" },
+    { tool: "computer", operation: "click", decision: "ask" },
+  ];
+  const { rules, warnings } = parseRules({ rules: list });
+  assert.equal(rules.length, MAX_ALLOW_RULES + 2);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], new RegExp(`has ${MAX_ALLOW_RULES + 5} allow rules; only the first ${MAX_ALLOW_RULES} are read, so the last 5 are ignored`));
+  assert.match(warnings[0], /Block and ask rules are all read/);
+  assert.equal(decide({ name: "delete_path", args: { path: "x" } }, rules, { confirmTools: false }).decision, "deny");
+  assert.equal(decide({ name: "computer", args: { operation: "click" } }, rules, { confirmTools: false }).decision, "ask");
+  assert.equal(decide(shell(`echo ${MAX_ALLOW_RULES - 1}`), rules).decision, "allow");
+  assert.equal(decide(shell(`echo ${MAX_ALLOW_RULES}`), rules).decision, "ask", "an ignored allow rule asks");
+  // The Permissions page gets the same warning.
+  const path = join(fixture, "many.json");
+  writeFileSync(path, JSON.stringify({ rules: list }));
+  assert.match(readApprovalRules(path).warnings[0], /only the first 500 are read/);
+  // A file at the limit, or below it, says nothing.
+  assert.deepEqual(parseRules({ rules: list.slice(5) }).warnings, []);
+});
+
+test("no allow rule is added past the limit, so adding one never pushes another out of effect", () => {
+  const path = join(fixture, "full.json");
+  const full = [{ tool: "delete_path", decision: "deny" }, ...Array.from({ length: MAX_ALLOW_RULES }, (_, index) => allowRule(index))];
+  writeFileSync(path, JSON.stringify({ rules: full }));
+  const before = readFileSync(path, "utf8");
+  assert.throws(() => addApprovalRule(alwaysAllowRule(shell("npm test")), path), /already has 500 allow rules, the most that are read/);
+  assert.equal(readFileSync(path, "utf8"), before);
+  // Saving a rule the file already holds, or one that replaces its earlier self, adds nothing.
+  addApprovalRule(allowRule(7), path);
+  // Block and ask rules are always read, so they can still be added.
+  addApprovalRule({ tool: "run_shell", command: "format", decision: "deny" }, path);
+  addApprovalRule({ tool: "computer", operation: "click", decision: "ask" }, path);
+  const { rules, warnings } = loadApprovalRules(path);
+  assert.deepEqual(warnings, []);
+  assert.equal(rules.length, MAX_ALLOW_RULES + 3);
+});
+
+test("a file full of broken rules lists the first problems and counts the rest", () => {
+  const { rules, warnings } = parseRules({ rules: Array.from({ length: 30 }, () => ({ tool: "x", decision: "maybe" })) });
+  assert.equal(rules.length, 0);
+  assert.equal(warnings.length, 21);
+  assert.match(warnings[0], /rule 1 ignored/);
+  assert.match(warnings[20], /10 more rules ignored/);
+});
+
 // --- through the agent ---------------------------------------------------------
 
 function mockUi(answer) {
@@ -379,3 +456,14 @@ test("a command whose scripts cannot be recorded runs once on Always allow, and 
   assert.match(String(notice?.[2]), /applied once, but the rule was not saved: the command runs a file whose content cannot be recorded/);
 });
 
+test("a block rule placed after an allow rule stops the call, and the user is told once why", async () => {
+  const command = windows ? "Write-Output edith-blocked" : "echo edith-blocked";
+  writeFileSync(APPROVALS_PATH, JSON.stringify({ rules: [{ tool: "run_shell", decision: "allow" }, { tool: "run_shell", command: "edith-blocked", decision: "deny" }] }));
+  const { ui, result } = await runShell({ command });
+  assert.equal(result.denied, true);
+  assert.match(result.error, /Blocked by an approval rule/);
+  assert.equal(ui.approvals.length, 0);
+  const told = ui.events.filter((event) => event[0] === "activity" && /block rules apply wherever they are in the list/.test(String(event[1])));
+  assert.equal(told.length, 1);
+  assert.equal(told[0][2], "warning");
+});
