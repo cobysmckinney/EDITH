@@ -11,6 +11,7 @@ import { appendTail } from "./step-progress.js";
 import { loadSession, sessionTitle } from "../sessions.js";
 import { sameFile } from "../paths.js";
 import { recordDiagnostic } from "../diagnostics.js";
+import { HEARTBEAT_MS } from "./background.js";
 import { normalizeDirectory } from "../workspace.js";
 
 export const CHAT_ID_PATTERN = /^chat-[0-9a-f]{12}$/;
@@ -1018,7 +1019,10 @@ export function createChatManager(options) {
     publishDrain();
   }
 
+  // Also the heartbeat: every write gives the record a new `beat`, which is
+  // how a window tells this process from another one that got its PID.
   function publishDrain() {
+    draining.publishedAt = now();
     try { background?.publish([...draining.entries.values()].map(({ id, sessionId, done, reason }) => ({ id, sessionId, done, reason }))); }
     catch { /* the next window then restores the last saved list */ }
   }
@@ -1032,6 +1036,7 @@ export function createChatManager(options) {
       const chat = chats.get(entry.id);
       if (!entry.done && !entry.finishing && chat && !working(chat)) finishInBackground(chat).catch(() => {});
     }
+    if (!draining.finished && now() - draining.publishedAt >= draining.heartbeatMs) publishDrain();
     if (draining.finished || [...draining.entries.values()].some((entry) => !entry.done)) return;
     draining.finished = true;
     clearInterval(draining.timer);
@@ -1042,13 +1047,13 @@ export function createChatManager(options) {
 
   // Keeps chats with a task running without a window. onDone runs once every
   // one has finished (at once when there is none). Returns how many continue.
-  function drain({ onDone = () => {}, pollMs = 1000 } = {}) {
+  function drain({ onDone = () => {}, pollMs = 1000, heartbeatMs = HEARTBEAT_MS } = {}) {
     if (draining) return draining.entries.size;
     keepIdleConversations();
     persistList();
     quitting = true;
     clearInterval(watchTimer);
-    draining = { entries: new Map(), onDone, timer: null, finished: false };
+    draining = { entries: new Map(), onDone, timer: null, finished: false, heartbeatMs, publishedAt: 0 };
     for (const chat of chats.values()) {
       if (!chat.background && !chat.closing && hasTask(chat)) {
         draining.entries.set(chat.id, { id: chat.id, sessionId: chat.agent.recoveryId ?? null, done: false, reason: null, finishing: false });

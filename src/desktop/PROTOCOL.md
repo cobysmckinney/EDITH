@@ -386,6 +386,12 @@ A window opened while another process is finishing chats restores them with
   it needed an answer after the window closed, it was stopped, or the other
   process exited first. Those cases (other than a stop) set `outcome` to
   `Needs attention`.
+- The other process rewrites its record every 5 s while it works (its
+  heartbeat). A record that stays unchanged for a minute is taken as left by
+  a process that is gone, even when its PID still answers (the PID may now
+  belong to another program): the chat stops being `background` as if that
+  process had exited. A record from a release that wrote no heartbeat is
+  judged by its PID alone.
 
 `forceQuit()`, and Ctrl+C in the launcher's console, still stop everything.
 

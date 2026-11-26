@@ -261,3 +261,56 @@ test("a chat that only shows a picker is not background work when the window clo
   await next.manager.quitAll({ timeoutMs: 2000 });
 });
 
+
+// --- A background record whose process is gone (#165) --------------------------
+
+test("a background record that stops being refreshed is taken as dead although its PID answers (#165)", async () => {
+  const { listPath, directory } = setup();
+  const stuck = "chat-0000000000c3", old = "chat-0000000000d4";
+  createChatListStore(listPath).save({ activeChatId: stuck, chats: [stuck, old].map((id) => ({ id, title: "Report", customTitle: true, sessionId: null, settled: false, settledAt: null, selection: null })) });
+  // Two closed windows' processes were killed and Windows gave their PIDs to
+  // long-lived programs: both PIDs answer. 4001 wrote a heartbeat that no
+  // longer changes; 4003 is an older release, which wrote none.
+  mkdirSync(directory, { recursive: true });
+  const startedAt = Date.now();
+  writeFileSync(join(directory, "4001.json"), JSON.stringify({ pid: 4001, startedAt, beat: startedAt, chats: [{ id: stuck, sessionId: null, done: false }] }));
+  writeFileSync(join(directory, "4003.json"), JSON.stringify({ pid: 4003, startedAt, chats: [{ id: old, sessionId: null, done: false }] }));
+  const background = createBackgroundRegistry({ directory, pid: 4002, startedAt, alive: () => true, staleAfterMs: 150 });
+  const next = await started(listPath, { background, backgroundPollMs: 20 });
+  assert.equal(summaryOf(next.manager, stuck).background, true, "at first sight the record looks alive");
+  assert.throws(() => next.manager.close(stuck), /finishing its task in the background/);
+
+  await until(() => !summaryOf(next.manager, stuck).background, "the stale record being given up");
+  await until(() => messagesOf(next.events, stuck).some((text) => /ended without finishing/.test(text)), "the note about the lost task");
+  assert.equal(existsSync(join(directory, "4001.json")), false, "the dead process's record is removed");
+  assert.equal(summaryOf(next.manager, old).background, true, "a record without a heartbeat is judged by its PID alone, as before");
+  await until(() => summaryOf(next.manager, stuck).ready && summaryOf(next.manager, stuck).status !== "working", "the chat opening");
+  assert.equal((await next.manager.close(stuck)).closed, true, "the chat can be closed again");
+});
+
+test("a process finishing chats keeps refreshing its record, and a refreshed record stays alive (#165)", async () => {
+  const { listPath, directory } = setup();
+  const gate = deferred();
+  const startedAt = Date.now();
+  const old = await started(listPath, { reply: holdThenFinish(gate), background: createBackgroundRegistry({ directory, pid: 4011, startedAt, alive: () => true }) });
+  old.manager.submit(old.first, "long task");
+  await until(() => old.manager.get(old.first).agent.busy, "task running");
+  let done = false;
+  old.manager.drain({ onDone: () => { done = true; }, pollMs: 10, heartbeatMs: 30 });
+  const beat = () => JSON.parse(readFileSync(join(directory, "4011.json"), "utf8")).beat;
+  const first = beat();
+  assert.equal(Number.isFinite(first), true, "the record carries a heartbeat");
+  await until(() => beat() !== first, "the heartbeat being refreshed");
+
+  // The next window gives a record up after 150 ms of reads without a new
+  // heartbeat; this one is refreshed every 30 ms, so the chat stays in the
+  // background.
+  const background = createBackgroundRegistry({ directory, pid: 4012, startedAt, alive: () => true, staleAfterMs: 150 });
+  const next = await started(listPath, { reply: holdThenFinish(gate), background, backgroundPollMs: 20 });
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  assert.equal(summaryOf(next.manager, old.first).background, true);
+  gate.resolve();
+  await until(() => done, "the closed window's process finishing");
+  await until(() => !summaryOf(next.manager, old.first).background, "the finished chat opening");
+  await until(() => /long task finished/.test(conversationText(next.manager, old.first)), "its conversation");
+});
