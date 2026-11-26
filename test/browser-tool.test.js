@@ -24,7 +24,8 @@ const { availableFeatures, featureList } = await import("../src/features/index.j
 const { pageDialogScript, parseDialogRequest, dialogResponse, DIALOG_PATH } = await import("../src/browser/page-dialogs.js");
 const { pageAgentCall, pageAgent } = await import("../src/browser/page-agent.js");
 const { browserUserAgent, addressToUrl, safeFileName, uniquePath } = await import("../src/browser/addresses.js");
-const { keyEvents } = await import("../src/desktop/browser-driver.js");
+const { keyEvents, createPageDriver } = await import("../src/desktop/browser-driver.js");
+const certificates = await import("../src/browser/client-certificates.js");
 const { alwaysAllowRule, ruleMatches, parseRules, decideApproval } = await import("../src/approvals.js");
 const { describeTool } = await import("../src/repl-style.js");
 const { getToolEffect, isReadOnlyTool } = await import("../src/tool-definitions.js");
@@ -339,4 +340,94 @@ test("the panel's view of tabs, the page area and the layout", () => {
   assert.equal(panel.fitsBesideChat(1100, true), true);
   assert.equal(panel.fitsBesideChat(1400, false), true);
   assert.equal(panel.fitsBesideChat(700, false), false);
+});
+
+// A certificate (no key) for sign-in and smart card logon, valid until 2126.
+const CARD_CERTIFICATE = `-----BEGIN CERTIFICATE-----
+MIIB6TCCAZCgAwIBAgIUaPBCS3A44WJyNf2CHV4n2YTVTrgwCgYIKoZIzj0EAwIw
+MjEeMBwGA1UEAwwVRE9FLkpBTkUuUS4xMjM0NTY3ODkwMRAwDgYDVQQKDAdFeGFt
+cGxlMCAXDTI2MTEyNjA2NTM1N1oYDzIxMjYxMTAyMDY1MzU3WjAyMR4wHAYDVQQD
+DBVET0UuSkFORS5RLjEyMzQ1Njc4OTAxEDAOBgNVBAoMB0V4YW1wbGUwWTATBgcq
+hkjOPQIBBggqhkjOPQMBBwNCAAQE+yzT3+XUCoMqi1lg1Ji4wtqEJFJAdbtgcXpG
+vQVu0f4C+h0xGYpoU892V5rJo+3Tkqv+kRGYDia9acSQtWMBo4GBMH8wHQYDVR0O
+BBYEFN1WiuqQ8993gwFXpQR8lEaaDyidMB8GA1UdIwQYMBaAFN1WiuqQ8993gwFX
+pQR8lEaaDyidMA8GA1UdEwEB/wQFMAMBAf8wHwYDVR0lBBgwFgYIKwYBBQUHAwIG
+CisGAQQBgjcUAgIwCwYDVR0PBAQDAgeAMAoGCCqGSM49BAMCA0cAMEQCIBCdW74k
+Qf5druUJc64I/sECr/xzNSHT6JOvDuI6uOQRAiB/CTY65UX4/kQp7+FhtdHTCbIX
+6D5lY8ocJRHYX7Wafw==
+-----END CERTIFICATE-----
+`;
+
+test("a site's certificate request is described for the user, and only named to the model", () => {
+  const now = Date.UTC(2026, 10, 25);
+  const seconds = (year) => Date.UTC(year, 0, 1) / 1000;
+  const card = { subject: { commonName: "DOE.JANE.Q.1234567890" }, issuer: { commonName: "DOD ID CA-70" }, serialNumber: "0A1B2C", validExpiry: seconds(2028), data: CARD_CERTIFICATE };
+  assert.deepEqual(certificates.certificateChoice(card, now), {
+    name: "DOE.JANE.Q.1234567890", issuer: "DOD ID CA-70", serial: "0A1B2C", expires: "2028-01-01", expired: false, uses: ["Website sign-in", "Smart card logon"],
+  });
+  // An expired one is offered and marked; one that cannot be read names no uses.
+  const old = certificates.certificateChoice({ subjectName: "CN=Old\u0000 one", issuerName: "Some CA", validExpiry: seconds(2020), data: "not a certificate" }, now);
+  assert.deepEqual([old.name, old.issuer, old.expires, old.expired, old.uses], ["CN=Old  one", "Some CA", "2020-01-01", true, []]);
+  assert.deepEqual(certificates.certificateChoice({}, now), { name: "Unnamed certificate", issuer: "", serial: "", expires: "", expired: false, uses: [] });
+  assert.equal(certificates.certificateChoice({ subject: { commonName: "x".repeat(900) } }, now).name.length, 200);
+  // The list keeps the store's order (a choice is its place) and is bounded.
+  assert.deepEqual(certificates.certificateChoices([card, {}], now).map((choice) => choice.name), ["DOE.JANE.Q.1234567890", "Unnamed certificate"]);
+  assert.equal(certificates.certificateChoices(Array(80).fill(card), now).length, certificates.MAX_CERTIFICATE_CHOICES);
+  assert.deepEqual(certificates.certificateChoices(null), []);
+  // Electron names the site as host:port or as a URL.
+  assert.equal(certificates.certificateSite("portal.example.mil:443"), "portal.example.mil");
+  assert.equal(certificates.certificateSite("portal.example.mil:8443"), "portal.example.mil:8443");
+  assert.equal(certificates.certificateSite("https://portal.example.mil/sign-in?x=1"), "portal.example.mil");
+  assert.equal(certificates.certificateSite("[::1]:8443"), "[::1]:8443");
+  assert.equal(certificates.certificateSite("bad host<script>"), "");
+  assert.equal(certificates.certificateSite(undefined), "");
+  // What the model reads: the site and what to do; nothing from a certificate.
+  const note = certificates.certificateWaitNote("portal.example.mil");
+  assert.match(note, /^portal\.example\.mil asks for a client certificate/);
+  assert.match(note, /Only the user can choose/);
+  assert.match(certificates.certificateWaitNote(""), /^The site asks/);
+  assert.equal(certificates.CERTIFICATE_REQUEST_ID.test("c12"), true);
+  assert.equal(certificates.CERTIFICATE_REQUEST_ID.test("c0"), false);
+});
+
+test("the panel's certificate choices", () => {
+  const choice = (extra) => ({ name: "DOE.JANE.Q.1234567890", issuer: "DOD ID CA-70", serial: "0A1B", expires: "2028-01-01", expired: false, uses: [], ...extra });
+  const view = panel.browserViewOf({ tabs: [
+    { id: "t1", url: "https://portal.example.mil/", certificate: { id: "c3", site: "portal.example.mil", choices: [choice({ uses: ["Website sign-in", "Email"], issuer: "DOD EMAIL CA-70" }), choice({ uses: ["Website sign-in", "Smart card logon"] }), null] } },
+    { id: "t2", url: "about:blank", certificate: { id: "request-1", choices: [] } }, { id: "t3", url: "about:blank", certificate: { id: "c1" } },
+  ] });
+  const { certificate } = view.tabs[0];
+  assert.deepEqual([certificate.id, certificate.site, certificate.choices.length], ["c3", "portal.example.mil", 3]);
+  assert.deepEqual(certificate.choices[2], { name: "", issuer: "", serial: "", expires: "", expired: false, uses: [] });
+  assert.deepEqual([view.tabs[1].certificate, view.tabs[2].certificate], [null, null], "a malformed request is not shown");
+  assert.equal(panel.certificateDetail(certificate.choices[1]), "Issued by DOD ID CA-70 · Website sign-in, Smart card logon · Expires 2028-01-01 · Serial 0A1B");
+  assert.equal(panel.certificateDetail(choice({ issuer: "", expired: true, serial: "00112233445566778899" })), "Expired 2028-01-01 · Serial …66778899");
+  // Selected first: a sign-in certificate that is not the email one, and not an expired one.
+  assert.equal(panel.defaultCertificate(certificate.choices), 1);
+  assert.equal(panel.defaultCertificate([choice({ expired: true, uses: ["Website sign-in"] }), choice()]), 1);
+  assert.equal(panel.defaultCertificate([choice({ expired: true })]), 0);
+});
+
+// A tab whose load never finishes, as while a site waits for a certificate.
+function stalledPage() {
+  return {
+    debugger: { on() {}, isAttached: () => true, attach() {}, detach() {}, sendCommand: async () => ({}) },
+    loadURL: () => new Promise(() => {}), isDestroyed: () => false, isLoadingMainFrame: () => true,
+    getURL: () => "about:blank", getTitle: () => "",
+  };
+}
+
+test("a load held for the user's certificate is reported at once, not waited out", async () => {
+  let waiting = false;
+  const driver = createPageDriver(stalledPage(), { waitingForUser: () => waiting });
+  setTimeout(() => { waiting = true; }, 50);
+  const started = Date.now();
+  const controller = new AbortController();
+  const result = await driver.navigate("https://portal.example.mil/", controller.signal);
+  assert.ok(Date.now() - started < 5_000, "the turn is not held for the load timeout");
+  assert.deepEqual([result.ok, result.loading, result.url], [true, true, "about:blank"]);
+  // Cancelling still ends a load that nothing holds.
+  const idle = createPageDriver(stalledPage()).navigate("https://slow.example/", controller.signal);
+  controller.abort(new Error("Cancelled."));
+  await assert.rejects(idle, /Cancelled/);
 });

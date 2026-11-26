@@ -125,6 +125,7 @@ and cannot call any of this.
 | `setBounds(bounds)` | `true` | `{ x, y, width, height }` (whole pixels inside the window's content, at least 50 x 50): where the shown tab's page is drawn. `null` hides it; the tab keeps running out of sight. The page is a native layer above the app's own content, so send `null` while anything is drawn over the page area. |
 | `focus()` | `true` | Gives the keyboard to the shown page. |
 | `answerDialog(tabId, accept, text = null)` | boolean | Answers the tab's waiting page dialog: OK (`true`) or Cancel, with a prompt's text (at most 2,000 characters). `false` when none is waiting. |
+| `chooseCertificate(tabId, requestId, index = null)` | boolean | Answers a site's request for a client certificate (a smart card's, or one installed on this computer): `index` is the chosen one's place in the request's `choices`, `null` continues without a certificate. `false` when that request is no longer waiting. Only the user answers; the browser tool cannot. |
 | `clearData()` | `true` | Clears the browser's cookies, site data and cache, then reloads the tabs. |
 | `showDownload(downloadId)` | `true` | Shows a finished download in its folder. The renderer never sees or sends a path. |
 
@@ -133,15 +134,26 @@ BrowserView = { tabs: Tab[], activeTabId, downloads: [{ id, name, state, receive
 Tab = { id, title, url, loading, canGoBack, canGoForward,
         agent,      // EDITH acted in this tab moments ago
         crashed,
-        dialog }    // { type: 'alert'|'confirm'|'prompt', message, default_text? } waiting for an answer, or null
+        dialog,     // { type: 'alert'|'confirm'|'prompt', message, default_text? } waiting for an answer, or null
+        certificate } // a site waiting for the user's client certificate, or null:
+                    // { id, site, choices: [{ name, issuer, serial, expires, expired, uses: string[] }] }
 ```
 
-Tab ids match `/^t[1-9][0-9]{0,5}$/`, download ids `/^d[1-9][0-9]{0,8}$/`;
-both are checked in the preload and again in main. Titles, addresses and
-dialog messages come from web pages: render them as plain text.
+Tab ids match `/^t[1-9][0-9]{0,5}$/`, download ids `/^d[1-9][0-9]{0,8}$/`,
+certificate request ids `/^c[1-9][0-9]{0,8}$/`; all are checked in the preload
+and again in main. Titles, addresses, dialog messages and certificate names
+come from web pages or certificates: render them as plain text.
+
+A site that asks for a client certificate (`src/browser/client-certificates.js`)
+waits until the user picks one of `choices` (at most 50, from the operating
+system's certificate store, a smart card's among them) or continues without
+one. The renderer sees only these descriptions; the certificate and its key
+stay in the main process and the store. Chromium remembers the answer for
+that site until EDITH restarts. The request disappears when the tab loads
+something else, stops or closes.
 
 Global events: `browser-state` `{ view }` whenever tabs, loading, titles,
-dialogs or downloads change; `browser-show` `{ tab, requested }` when EDITH
+dialogs, certificate requests or downloads change; `browser-show` `{ tab, requested }` when EDITH
 opened a page (`requested: false`; open the panel unless the user closed it)
 or asks the user to look at a tab (`requested: true`; always open it);
 `browser-focus-address` when Ctrl+L was pressed in a page.

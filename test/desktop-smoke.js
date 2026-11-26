@@ -299,6 +299,49 @@ try {
     for (let i = 0; i < 80 && await page.executeJavaScript("document.getElementById('out').textContent") !== 'Deleted'; i++) await new Promise(resolve => setTimeout(resolve, 25));
     assert.equal(await page.executeJavaScript("document.getElementById('out').textContent"), 'Deleted', 'OK answers the confirm');
 
+    // A site asks for a client certificate (a smart card): the user chooses
+    // it in the panel. Electron's request is stood in for here; the choice
+    // is the certificate object itself, which never reaches the renderer.
+    const cardCertificates = [
+      { subject: { commonName: 'DOE.JANE.Q.1234567890' }, issuer: { commonName: 'DOD EMAIL CA-70' }, serialNumber: '0A', validExpiry: 4102444800, data: 'x' },
+      { subject: { commonName: 'DOE.JANE.Q.1234567890' }, issuer: { commonName: 'DOD ID CA-70' }, serialNumber: '0B', validExpiry: 4102444800, data: 'x' },
+    ];
+    const askForCertificate = contents => {
+      const asked = { prevented: false, answers: [] };
+      app.emit('select-client-certificate', { preventDefault() { asked.prevented = true; } }, contents, 'portal.example.mil:443', cardCertificates, (...chosen) => asked.answers.push(chosen));
+      return asked;
+    };
+    const fromApp = askForCertificate(window.webContents);
+    assert.deepEqual([fromApp.prevented, fromApp.answers.length], [false, 0], "a request that is not from the browser's tabs is left alone");
+    const fromSite = askForCertificate(page);
+    assert.equal(fromSite.prevented, true, 'no certificate is sent without asking');
+    await until("document.querySelectorAll('.browser-certificate .browser-certificate-choice').length === 2");
+    assert.match(await js("document.querySelector('.browser-certificate .browser-dialog-origin').textContent"), /^portal\.example\.mil asks for a certificate/);
+    assert.match(await js("document.querySelectorAll('.browser-certificate-detail')[1].textContent"), /Issued by DOD ID CA-70/);
+    assert.equal(await js("document.querySelector('.browser-tab.selected .browser-tab-alert')?.textContent"), '!');
+    const { id: shownTab, certificate: certificateRequest } = (await browserState()).tabs[0];
+    assert.deepEqual(Object.keys(certificateRequest.choices[0]).sort(), ['expired', 'expires', 'issuer', 'name', 'serial', 'uses'], 'the renderer gets descriptions, not certificates');
+    assert.match(await js(`window.edith.browser.chooseCertificate(${JSON.stringify(shownTab)}, 'request', 0).then(() => 'accepted', error => error.message)`), /Invalid certificate choice/);
+    assert.match(await js(`window.edith.browser.chooseCertificate(${JSON.stringify(shownTab)}, ${JSON.stringify(certificateRequest.id)}, 7).then(() => 'accepted', error => error.message)`), /not one of the choices/);
+    assert.equal(fromSite.answers.length, 0, 'a refused choice answers nothing');
+    await shot('browser-certificate');
+    await js("document.querySelectorAll('.browser-certificate input[type=radio]')[1].click()");
+    await js("document.querySelector('.browser-certificate button[type=submit]').click()");
+    await until("!document.querySelector('.browser-certificate')");
+    assert.deepEqual(fromSite.answers, [[cardCertificates[1]]], 'the site gets the certificate the user chose');
+    // Continuing without one answers with no certificate; a request left
+    // waiting when the load is stopped is forgotten, not answered.
+    const declined = askForCertificate(page);
+    await until("!!document.querySelector('.browser-certificate')");
+    await js("document.querySelector('.browser-certificate .outline-button').click()");
+    await until("!document.querySelector('.browser-certificate')");
+    assert.deepEqual(declined.answers, [[]]);
+    const abandoned = askForCertificate(page);
+    await until("!!document.querySelector('.browser-certificate')");
+    await js(`window.edith.browser.stop(${JSON.stringify(shownTab)})`);
+    await until("!document.querySelector('.browser-certificate')");
+    assert.equal(abandoned.answers.length, 0);
+
     // Something drawn over the stage (the activity drawer) hides the page.
     window.setSize(1000, 800);
     await js("document.getElementById('activity-toggle').click()");
