@@ -460,6 +460,8 @@ export async function launchLocalHost({ config, cwd, spawn: spawnProcess = spawn
   };
 }
 
+// For the first result of a session that replaced one EDITH did not end.
+const SESSION_REPLACED_NOTE = "The PowerShell session process had ended since the previous command (EDITH did not end it), so this command ran in a new session started in the workspace: variables, functions, imported modules, PSSessions and the location from earlier commands are gone.";
 const SESSION_LOST_NOTE = "Session state (variables, functions, imported modules, PSSessions, location) was lost; the next run_shell call starts a new session in the workspace.";
 
 // Never leave the model without a shell: run this call one-off.
@@ -478,6 +480,9 @@ export class PowerShellSession {
   #starts = 0;
   #commands = 0;
   #cwd;
+  // A session process ended without EDITH ending it (killed from outside, a
+  // crash) and no result has said so yet.
+  #lostUnreported = false;
 
   // options (all optional):
   //   cwd, spawn, stopGraceMs, startupTimeoutMs
@@ -485,7 +490,7 @@ export class PowerShellSession {
   //                       context: { config, token, pipeName, cwd, spawn, signal }
   //   onStartFailure(err, args, signal, onOutput)  the result when no host could start
   //                       (default: run this call in a one-off process)
-  //   label, lostNote, diagnosticName   wording of results and diagnostics
+  //   label, lostNote, replacedNote, diagnosticName   wording of results and diagnostics
   constructor(options = {}) {
     this.#options = {
       cwd: process.cwd(),
@@ -496,6 +501,7 @@ export class PowerShellSession {
       onStartFailure: runOneOffAfterStartFailure,
       label: `${shellLabel("win32")}, persistent session`,
       lostNote: SESSION_LOST_NOTE,
+      replacedNote: SESSION_REPLACED_NOTE,
       diagnosticName: "shell_session",
       ...options,
     };
@@ -553,6 +559,13 @@ export class PowerShellSession {
         launched.exited.then(() => {
           if (!host.alive) return;
           host.alive = false;
+          // Still the session's host, so not ended by reset, dispose or a
+          // kill: whatever it held is gone. A command in flight reports that
+          // itself (finish); otherwise the next result does.
+          if (this.#host === host) {
+            this.#lostUnreported = true;
+            recordDiagnostic(`${diagnostic}_exited`, { duration_ms: Date.now() - host.startedAt });
+          }
           resolve();
           host.onExit?.();
         });
@@ -614,6 +627,8 @@ export class PowerShellSession {
     const host = this.#host;
     this.#host = null;
     this.#cwd = this.#options.cwd;
+    // The caller asked for a fresh session: nothing left to report.
+    this.#lostUnreported = false;
     if (!host) return { ended: false };
     if (host.alive) {
       // Closing the pipe makes the host stop the running command's
@@ -674,6 +689,9 @@ export class PowerShellSession {
       let timer = null;
       let graceTimer = null;
       let stderrTimer = null;
+      // This command runs in a session that replaced one which ended on its own.
+      const replaced = this.#lostUnreported;
+      this.#lostUnreported = false;
 
       const finish = (lost = false) => {
         if (settled) return;
@@ -715,7 +733,13 @@ export class PowerShellSession {
         } else if (reply.error) {
           result.error = String(reply.error);
         }
+        if (replaced) {
+          result.session_reset = true;
+          notes.push(this.#options.replacedNote);
+        }
         if (lost) {
+          // Said here, so the next result need not repeat it.
+          this.#lostUnreported = false;
           result.session_reset = true;
           notes.push(this.#options.lostNote);
         }
@@ -776,7 +800,10 @@ export class PowerShellSession {
     const host = this.#host;
     if (this.#disposed) return { ...base, running: false, note: "The session was closed." };
     if (!host?.alive) {
-      return { ...base, running: false, cwd: this.#cwd, note: "No session process is running; the next run_shell call starts one in the workspace." };
+      const note = this.#lostUnreported
+        ? "The session process ended on its own (EDITH did not end it), so its state was lost; the next run_shell call starts a new one in the workspace."
+        : "No session process is running; the next run_shell call starts one in the workspace.";
+      return { ...base, running: false, cwd: this.#options.cwd, note };
     }
     const reply = await this.#query(host);
     if (!reply) return { ...base, running: host.alive, pid: host.pid, error: "The session did not answer the status request." };

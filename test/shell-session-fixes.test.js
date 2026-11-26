@@ -180,3 +180,56 @@ test("native output is UTF-8 again in the command after a child changed the code
   const later = await session.run({ command: "'ps:é'; cmd /c echo native:é" });
   assert.deepEqual(later.stdout.trim().split(/\r?\n/), ["ps:é", "native:é"]);
 });
+
+// ---- a session process that ends on its own ----------------------------------
+
+async function waitUntil(condition, ms = 10_000) {
+  const until = Date.now() + ms;
+  while (!condition() && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 50));
+  return condition();
+}
+
+test("a session process that died while idle is replaced, and the next result says state was lost", { skip: !windows }, async () => {
+  const session = newSession();
+  const before = await session.run({ command: "$marker = 'kept'; Set-Location $env:TEMP; \"marker=[$marker]\"" });
+  assert.equal(before.stdout.trim(), "marker=[kept]");
+  assert.equal(before.session_reset, undefined);
+  const firstPid = session.pid;
+  process.kill(firstPid);
+  assert.ok(await waitUntil(() => !session.running), "the killed session process was not noticed");
+
+  const status = await session.status();
+  assert.equal(status.running, false);
+  assert.equal(status.cwd, workspace);
+  assert.match(status.note, /ended on its own .* state was lost/);
+
+  const next = await session.run({ command: "\"marker=[$marker]\"" });
+  assert.equal(next.exit_code, 0, JSON.stringify(next));
+  assert.equal(next.stdout.trim(), "marker=[]");
+  assert.equal(next.session_reset, true);
+  assert.match(next.note, /had ended since the previous command/);
+  assert.equal(next.cwd, workspace);
+  assert.notEqual(session.pid, firstPid);
+
+  // Said once: later results of the new session are ordinary.
+  const later = await session.run({ command: "'later'" });
+  assert.equal(later.session_reset, undefined);
+  assert.equal(later.note, undefined);
+});
+
+test("a session ended by reset is not reported as lost", { skip: !windows }, async () => {
+  const session = newSession();
+  assert.equal((await session.run({ command: "$marker = 'kept'" })).exit_code, 0);
+  process.kill(session.pid);
+  assert.ok(await waitUntil(() => !session.running));
+  // The model asked for a fresh session before running anything else.
+  await session.reset();
+  const next = await session.run({ command: "\"marker=[$marker]\"" });
+  assert.equal(next.stdout.trim(), "marker=[]");
+  assert.equal(next.session_reset, undefined);
+  assert.equal(next.note, undefined);
+
+  await session.reset();
+  const afterReset = await session.run({ command: "'fresh'" });
+  assert.equal(afterReset.session_reset, undefined);
+});
