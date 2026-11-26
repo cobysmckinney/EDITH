@@ -14,7 +14,7 @@ import { toolResultMessage } from "../protocol.js";
 import { imageMessageForComputerResult } from "../vision.js";
 import { MAX_IMAGE_BYTES } from "../image-format.js";
 import { recordDiagnostic } from "../diagnostics.js";
-import { loadApprovalRules, decideApproval, addApprovalRule, alwaysAllowRule, describeRule, preflightShell, ruleMatches } from "../approvals.js";
+import { loadApprovalRules, decideApproval, addApprovalRule, alwaysAllowRule, describeRule, preflightShell, deniedEverywhere } from "../approvals.js";
 import { reportIncident } from "../incidents.js";
 import { workspaceDirectory } from "../workspace.js";
 import { featurePreflight, featureToolLocation, assessFeatureTool, prepareFeatureCall, bindFeatureCall, checkFeatureCall, notifyFeatureEvidence, featureResultImage } from "../features/index.js";
@@ -99,7 +99,8 @@ function headlessRiskDenial(risk) {
   return {
     error: `Not executed: this shell command was flagged as risky (${risk.findings.map((finding) => finding.label).join("; ")}) `
       + "and this unattended run has no one to approve it. Do not retry or work around it. Tell the user so they can run it "
-      + `in an interactive EDITH session, or add an exact allow rule for this command in ${APPROVALS_PATH}.`,
+      + "in an interactive EDITH session and choose Always allow there, which saves a rule for this exact command in this folder "
+      + `to ${APPROVALS_PATH}.`,
     denied: true, risk,
   };
 }
@@ -161,6 +162,11 @@ export function installToolDispatch(ctx) {
   const readOnly = (turn, tool) => isReadOnlyTool(tool.name, turn.toolset.definitions, tool.args);
   // Approval-file warnings are shown once, not on every call.
   const shownApprovalWarnings = new Set();
+  function warnOnce(sink, warning) {
+    if (shownApprovalWarnings.has(warning)) return;
+    shownApprovalWarnings.add(warning);
+    sink.activity(warning, "warning");
+  }
 
   // A frame is current while its request is, and until its own signal (the
   // request's, or a subagent's linked to it) aborts.
@@ -186,16 +192,12 @@ export function installToolDispatch(ctx) {
     const refused = turn.admit?.(tool);
     if (refused) return refused;
     const approvalRules = loadApprovalRules();
-    for (const warning of approvalRules.warnings) {
-      if (shownApprovalWarnings.has(warning)) continue;
-      shownApprovalWarnings.add(warning);
-      sink.activity(warning, "warning");
-    }
+    for (const warning of approvalRules.warnings) warnOnce(sink, warning);
     const definition = toolset.definitions.find((candidate) => candidate.function?.name === tool.name);
     // PowerShell commands are parsed first: a syntax error never runs, and
     // the parsed commands add precise findings to the text classifier's.
     // A deny rule still wins without a parse.
-    const denied = approvalRules.rules.find((rule) => ruleMatches(rule, tool))?.decision === "deny";
+    const denied = deniedEverywhere(approvalRules.rules, tool);
     // Feature tools (script_run) can have their own preflight: validation,
     // risk findings and details for the approval text.
     // A tool with a current directory of its own (a shell session after
@@ -217,7 +219,7 @@ export function installToolDispatch(ctx) {
       recordDiagnostic("approval", { tool: tool.name, decision: "refused", source: "policy" });
       return assessment.blocked;
     }
-    const { decision, source, risk, policy } = decideApproval(tool, {
+    const { decision, source, risk, policy, folder, overrides } = decideApproval(tool, {
       readOnly: readOnly(turn, tool), confirmTools: ctx.confirmTools?.(tunables) ?? tunables.confirmTools,
       confirmToolsSkip: tunables.confirmToolsSkip, approval: definition?.approval, rules: approvalRules.rules,
       parsedFindings: preflight?.findings, toolFindings: assessment?.findings, policy: assessment?.policy,
@@ -230,6 +232,8 @@ export function installToolDispatch(ctx) {
     // Categories only: the command text is a tool argument and never logged.
     if (risk) recordDiagnostic("command_risk", { tool: tool.name, decision, kind: riskCategories(risk), count: risk.findings.length });
     if (decision === "deny") {
+      // Said once: a rule earlier in the list would have let this through.
+      if (overrides) warnOnce(sink, `A block rule in ${APPROVALS_PATH} stopped ${tool.name} although an earlier rule there matches it: block rules apply wherever they are in the list.`);
       return { error: `Blocked by an approval rule in ${APPROVALS_PATH}; nothing executed. Do not retry; ask the user if this is needed.`, denied: true };
     }
     if (decision === "ask") {
@@ -254,7 +258,7 @@ export function installToolDispatch(ctx) {
       checkTurn(turn);
       if (approved === "always" && allowAlways) {
         try {
-          const rule = addApprovalRule(alwaysAllowRule(tool));
+          const rule = addApprovalRule(alwaysAllowRule(tool, { folder }));
           sink.activity(`Approval rule added to ${APPROVALS_PATH}: ${describeRule(rule)}`);
         } catch (err) { ctx.ui.message("SYSTEM", `The approval was applied once, but the rule was not saved: ${err.message}`); }
       } else if (approved !== true) {
