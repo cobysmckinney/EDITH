@@ -259,8 +259,11 @@ function successResult(response, answer, { effect, url, saveOutput, saveDownload
 
 // --- Sending ----------------------------------------------------------------
 
+// A DOMException (the timeout's error, an abort) carries a legacy numeric
+// `code`; its name is what says what happened.
 function networkReason(error) {
-  return String(error?.cause?.code ?? error?.code ?? error?.name ?? "network error").slice(0, 80);
+  const code = error?.cause?.code ?? (typeof error?.code === "string" ? error.code : undefined);
+  return String(code ?? error?.name ?? "network error").slice(0, 80);
 }
 
 // fetch rejects with a TypeError carrying a cause, or with the timeout's error.
@@ -268,9 +271,11 @@ function isNetworkFailure(error) {
   return error?.name === "TimeoutError" || error?.name === "AbortError" || (error instanceof TypeError && error.cause !== undefined);
 }
 
-function unreachable(error, effect) {
+function unreachable(error, effect, timeoutMs) {
   const reason = networkReason(error);
-  const base = `Microsoft Graph could not be reached (${reason}).`;
+  const base = error?.name === "TimeoutError"
+    ? `Microsoft Graph did not answer within ${Math.round(timeoutMs / 1000)} seconds.`
+    : `Microsoft Graph could not be reached (${reason}).`;
   if (effect === "read") return { error: base };
   if (NEVER_SENT.test(reason)) return { error: `${base} Nothing was sent.`, not_executed: true };
   return { error: `${base} The request may still have been applied. Check the target before retrying.`, outcome_unknown: true };
@@ -319,6 +324,7 @@ export async function sendGraphRequest(args = {}, {
   const send = (token) => fetch(request.url, { method: request.method, body: request.body, redirect: "manual",
     headers: { ...request.headers, Authorization: `Bearer ${token}` }, signal: requestSignal(signal, REQUEST_TIMEOUT_MS) });
   const started = Date.now();
+  let timeoutMs = REQUEST_TIMEOUT_MS;
   let response;
   try {
     response = await send(grant.token);
@@ -329,6 +335,7 @@ export async function sendGraphRequest(args = {}, {
       response = await send(grant.token);
     }
     if (request.method === "GET" && response.status >= 300 && response.status < 400 && response.headers.get("location")) {
+      timeoutMs = DOWNLOAD_TIMEOUT_MS;
       response = await followDownload(response, { fetch, signal });
     }
     const answer = await readAnswer(response);
@@ -339,7 +346,7 @@ export async function sendGraphRequest(args = {}, {
     if (signal?.aborted) throw error;
     if (error instanceof SignInRequired) return signInRequiredResult(error);
     onRequest({ method: request.method, status: 0, duration_ms: Date.now() - started, error });
-    if (isNetworkFailure(error)) return unreachable(error, effect);
+    if (isNetworkFailure(error)) return unreachable(error, effect, timeoutMs);
     // Something failed on this side after Graph answered (saving a download, say).
     return { error: error.message, ...(effect === "read" ? {} : { outcome_unknown: true, note: "The request may have been applied. Check the target before retrying." }) };
   }

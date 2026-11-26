@@ -44,11 +44,17 @@ const SENSITIVE_PLACES = new Map([
   ["mailboxsettings", "changes mailbox settings such as automatic replies"],
   ["inferenceclassification", "changes how incoming mail is sorted"],
   ["permissions", "changes who has access"],
+  ["calendarpermissions", "shares a calendar or changes who can see it"],
   ["subscriptions", "sends change notifications about your data to another address"],
 ]);
 
 const ROUTINE_AREAS = new Set(["messages", "mailfolders", "contacts", "contactfolders", "todo", "drive", "onenote"]);
 const CALENDAR_AREAS = new Set(["events", "calendar", "calendars", "calendargroups", "calendarview"]);
+// Writes below an existing event that do not change the meeting itself.
+const ROUTINE_UNDER_EVENT = new Set(["attachments", "extensions", "snoozereminder", "dismissreminder"]);
+// Stands for an item key written in parentheses: events('AAMk…').
+const ITEM_KEY = "(key)";
+const EXISTING_EVENT = "changes an existing event, which can notify its attendees";
 
 export function normalizeMethod(value = "GET") {
   const method = String(value).trim().toUpperCase();
@@ -94,22 +100,46 @@ export function parseGraphPath(value, { origin, version, relativeOnly = false } 
   return { version: chosen, pathname, search, segments };
 }
 
-// "microsoft.graph.sendMail" and "mailFolders('inbox')" name the same things
-// as "sendMail" and "mailFolders".
-function segmentName(segment) {
-  return segment.toLowerCase().replace(/^microsoft\.graph\./, "").replace(/\(.*$/, "");
+// "microsoft.graph.sendMail" and "send()" name the same things as "sendMail"
+// and "send". A key in parentheses is the item below the collection:
+// "events('AAMk…')" is the same place as "events/AAMk…".
+function segmentNames(segment) {
+  const lowered = segment.toLowerCase().replace(/^microsoft\.graph\./, "");
+  const open = lowered.indexOf("(");
+  if (open < 0) return [lowered];
+  const hasKey = lowered.slice(open + 1).replace(/\)$/, "").trim() !== "";
+  return hasKey ? [lowered.slice(0, open), ITEM_KEY] : [lowered.slice(0, open)];
 }
 
 const read = () => ({ effect: "read", reasons: [] });
 const write = () => ({ effect: "write", reasons: [] });
 const outward = (reason) => ({ effect: "outward", reasons: [reason] });
 
+// Graph binds JSON property names without regard to case, so "Attendees" is
+// the same property as "attendees".
+function bodyValues(body, name) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return [];
+  return Object.keys(body).filter((key) => key.toLowerCase() === name).map((key) => body[key]);
+}
+
 // Whether a new event invites anyone. A body EDITH cannot inspect counts as
 // inviting.
 function invitesAttendees(body) {
   if (!body || typeof body !== "object" || Array.isArray(body)) return true;
-  if (!("attendees" in body)) return false;
-  return !Array.isArray(body.attendees) || body.attendees.length > 0;
+  return bodyValues(body, "attendees").some((attendees) => !Array.isArray(attendees) || attendees.length > 0);
+}
+
+// Recoverable Items is the hidden store behind Deleted Items: mail moved
+// there leaves every visible folder and is purged after the retention period.
+function movesOutOfSight(names, body) {
+  const action = names.at(-1);
+  if (action !== "move" && action !== "copy") return false;
+  return bodyValues(body, "destinationid").some((destination) => typeof destination === "string" && /^\s*recoverableitems/i.test(destination));
+}
+
+function sensitivePlace(name) {
+  if (SENSITIVE_PLACES.has(name)) return SENSITIVE_PLACES.get(name);
+  return name.endsWith("permissions") ? SENSITIVE_PLACES.get("permissions") : undefined;
 }
 
 // In OneDrive path addressing (/me/drive/root:/Folder/File.docx:/content) the
@@ -123,17 +153,35 @@ function withoutDriveFilePath(segments) {
   return [...segments.slice(0, start + 1), ...(end < 0 ? [] : segments.slice(end + 1))];
 }
 
-function classifyCalendarWrite(names, body) {
-  const eventsAt = names.lastIndexOf("events");
-  // A calendar or calendar group itself: create or rename.
-  if (eventsAt < 0) return write();
-  const below = names.length - eventsAt - 1;
-  // A new event: an appointment for yourself, unless it invites someone. A
-  // body EDITH cannot inspect counts as inviting.
-  if (below === 0) return invitesAttendees(body) ? outward("creates a meeting and invites its attendees") : write();
-  if (below === 1) return outward("changes an existing event, which can notify its attendees");
-  // Reminders and attachments under an event.
-  return write();
+// A calendar or calendar group itself, as the names below /me: /calendar,
+// /calendars[/id], /calendarGroups[/id[/calendars[/id]]].
+function isCalendarItself(place) {
+  if (place[0] === "calendar") return place.length === 1;
+  if (place[0] === "calendars") return place.length <= 2;
+  return place[0] === "calendargroups" && (place.length <= 2 || (place[2] === "calendars" && place.length <= 4));
+}
+
+function classifyCalendarWrite(verb, names, body) {
+  const place = names.slice(1);
+  // The first "events" is the collection; everything after it is judged as
+  // lying below an event.
+  const eventsAt = place.indexOf("events");
+  if (eventsAt < 0) {
+    if (place.includes("calendarview")) return outward(EXISTING_EVENT);
+    // Create or rename a calendar or group. Anything else below one is not routine.
+    if (isCalendarItself(place) && (verb === "POST" || verb === "PATCH")) return write();
+    return outward("changes a part of your calendar that EDITH does not treat as routine");
+  }
+  const below = place.slice(eventsAt + 1);
+  // A new event: an appointment for yourself, unless it invites someone.
+  if (!below.length) {
+    if (verb !== "POST") return outward(EXISTING_EVENT);
+    return invitesAttendees(body) ? outward("creates a meeting and invites its attendees") : write();
+  }
+  // Reminders, attachments and extensions of one event. The event itself, its
+  // instances and anything else below it can notify attendees.
+  if (below.length >= 2 && below.length <= 3 && ROUTINE_UNDER_EVENT.has(below[1])) return write();
+  return outward(EXISTING_EVENT);
 }
 
 function classifyBatch(body) {
@@ -156,7 +204,7 @@ function classifyBatch(body) {
 // when the method or path is not a valid Graph request.
 export function classifyGraphRequest({ method, path, body } = {}, { nested = false } = {}) {
   const verb = normalizeMethod(method);
-  const names = withoutDriveFilePath(parseGraphPath(path, { relativeOnly: nested }).segments).map(segmentName);
+  const names = withoutDriveFilePath(parseGraphPath(path, { relativeOnly: nested }).segments).flatMap(segmentNames);
   const joined = `/${names.join("/")}`;
   if (joined === "/$batch") {
     if (nested || verb !== "POST") throw new Error("$batch is a top-level POST.");
@@ -167,10 +215,12 @@ export function classifyGraphRequest({ method, path, body } = {}, { nested = fal
   if (verb === "DELETE") return outward("deletes an item");
   for (const name of names) {
     if (OUTWARD_ACTIONS.has(name)) return outward(OUTWARD_ACTIONS.get(name));
-    if (SENSITIVE_PLACES.has(name)) return outward(SENSITIVE_PLACES.get(name));
+    const sensitive = sensitivePlace(name);
+    if (sensitive) return outward(sensitive);
   }
   if (names[0] !== "me") return outward("changes something outside your own mailbox, calendar, contacts, tasks and OneDrive");
-  if (CALENDAR_AREAS.has(names[1])) return classifyCalendarWrite(names, body);
+  if (CALENDAR_AREAS.has(names[1])) return classifyCalendarWrite(verb, names, body);
+  if (movesOutOfSight(names, body)) return outward("moves an item into Recoverable Items, where it is hidden and later purged");
   if (ROUTINE_AREAS.has(names[1])) return write();
   if (names[1] === "outlook" && names[2] === "mastercategories") return write();
   return outward("changes a part of your account that EDITH does not treat as routine");
