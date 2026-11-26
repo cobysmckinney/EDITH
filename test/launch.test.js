@@ -63,7 +63,8 @@ function runtimeFixture(t) {
   return { calls, cacheDirectory, download, options };
 }
 
-const RUNTIME_FILES = ['chrome_100_percent.pak', 'electron.exe', 'electron.exe.sha256', 'version'];
+// electron.exe.verified: the stamp that lets a later start skip hashing electron.exe.
+const RUNTIME_FILES = ['chrome_100_percent.pak', 'electron.exe', 'electron.exe.sha256', 'electron.exe.verified', 'version'];
 
 test('a launch whose download ends after another launch prepared the runtime uses that runtime untouched', async t => {
   const { calls, cacheDirectory, download, options } = runtimeFixture(t);
