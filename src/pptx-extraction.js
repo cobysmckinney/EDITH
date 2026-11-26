@@ -1,5 +1,7 @@
 // Strict read-only PPTX subset: exact slide relationships, bounded text and notes.
-import { zipParts, parseXml } from './docx-extraction.js';
+import { zipParts, parseXml, grouped } from './docx-extraction.js';
+// Going over one of these is reported by name; it does not mean the deck is damaged.
+const MAX_ITEMS = 10_000, MAX_TEXT = 8_000, MAX_SLIDES = 256;
 const P = 'http://schemas.openxmlformats.org/presentationml/2006/main';
 const A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
 const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -16,7 +18,7 @@ function walk(xml, check, open, text, close) {
     open(tag) { open?.(tag, stack); stack.push([tag.uri, tag.local]); },
     text(value) { text?.(value, stack); },
     close(tag) { close?.(tag, stack); stack.pop(); },
-  }, check);
+  }, check, 'PPTX');
 }
 const HYPERLINK = `${R}/hyperlink`;
 // Hyperlinks (web addresses, other slides, ppaction jumps) are never followed;
@@ -79,12 +81,16 @@ function extractPart(xml, kind, slide, slideId, items, warnings, check) {
     if (tag.local === 'hlinkClick' || tag.local === 'hlinkHover') warnings.add('Hyperlink targets are not extracted; their link text is kept.');
 
     if (n === 'oleObj' || n === 'contentPart' || n === 'externalData') fail();
-  }, (text) => { if (capture) { value += text; if (value.length > 8_000) fail(); } }, (tag, stack) => {
+  }, (text) => {
+    if (!capture) return;
+    value += text;
+    if (value.length > MAX_TEXT) throw new Error(`PPTX paragraph on slide ${slide} exceeds the extraction item limit of ${grouped(MAX_TEXT)} characters.`);
+  }, (tag, stack) => {
     if (tag.uri === A && tag.local === 'p') {
       value = value.replace(/\n+$/, '');
       if (value && (stack.some(([uri, name]) => uri === P && name === 'sp') ||
         stack.some(([uri, name]) => uri === A && name === 'tc'))) {
-        if (items.length >= 10_000) throw new Error('PPTX text item limit exceeded.');
+        if (items.length >= MAX_ITEMS) throw new Error(`PPTX text item limit exceeded: more than ${grouped(MAX_ITEMS)} paragraphs and table cells with text.`);
         const isCell = stack.some(([uri, name]) => uri === A && name === 'tc');
         items.push(isCell ? { slide, slide_id: slideId, kind: 'table_cell', table, row, cell, paragraph, text: value } :
           { slide, slide_id: slideId, kind, shape, paragraph, text: value });
@@ -212,7 +218,7 @@ function packageGraph(zip, names, content, check) {
   return edges;
 }
 export function parsePptx(bytes, check) {
-  const zip = zipParts(bytes, check), names = new Set(zip.names);
+  const zip = zipParts(bytes, check, 'PPTX'), names = new Set(zip.names);
   const { types, defaults } = contentTypes(zip.read('[Content_Types].xml'), names, check);
   const graph = packageGraph(zip, names, { types, defaults }, check);
   const rootRels = graph.get('');
@@ -225,7 +231,8 @@ export function parsePptx(bytes, check) {
     if (tag.uri === P && tag.local === 'sldId') {
       if (stack.at(-1)?.[1] !== 'sldIdLst') fail();
       const id = attr(tag, 'id'), rid = relId(tag);
-      if (!/^(?:[1-9]\d*)$/.test(id ?? '') || !rid || ids.has(id) || slides.length >= 256) fail();
+      if (!/^(?:[1-9]\d*)$/.test(id ?? '') || !rid || ids.has(id)) fail();
+      if (slides.length >= MAX_SLIDES) throw new Error(`PPTX slide limit exceeded: the presentation has more than ${MAX_SLIDES} slides.`);
       ids.add(id); slides.push({ id, rid });
     }
     if (tag.local === 'extLst' || tag.local === 'custShowLst') fail();
