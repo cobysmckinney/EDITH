@@ -948,7 +948,10 @@ BOTS
        against the notebook and answers either NO CHANGE or with the
        complete updated notebook. An update is validated like any
        notebook write, keeps the previous version, and shows in the chat
-       as "<bot> updated its notebook: ..." with View and Undo. The
+       as "<bot> updated its notebook: ..." with View and Undo. Undo
+       puts back the notebook that update replaced (an empty one, for a
+       bot's first lesson); once the notebook has changed again it is
+       refused, and Undo last change on the Bots page is the way. The
        review is told to keep only what should change future runs
        (corrections, preferences, what to skip, where things are) and to
        ignore small talk and one-off requests. It never runs alongside a

@@ -607,7 +607,9 @@ test("a quiet bot chat is reviewed into the notebook, with a notice that can be 
   assert.match(seen.prompts[0], /USER: Skip newsletters from Acme\./);
   assert.equal(bots.readNotebook(bot.id), "- Flag client mail.\n- Skip newsletters from Acme.");
   assert.deepEqual(bots.pendingChat(bot.id), []);
-  assert.deepEqual(seen.notices, [{ kind: "notebook", status: "applied", action: "updated", name: bot.id, version: null,
+  // The notice says which notebook it is about, so its Undo can tell when that one has been replaced.
+  assert.ok(Number.isSafeInteger(bots.notebookVersion(bot.id)) && bots.notebookVersion(bot.id) > 0);
+  assert.deepEqual(seen.notices, [{ kind: "notebook", status: "applied", action: "updated", name: bot.id, version: bots.notebookVersion(bot.id),
     text: "Inbox triage updated its notebook: Skip newsletters from Acme." }]);
   // Undo last change puts back the notebook it replaced.
   assert.equal(bots.restorePreviousNotebook(bot.id), "- Flag client mail.");

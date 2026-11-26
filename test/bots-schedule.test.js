@@ -3,7 +3,7 @@
 // what Run now, Remove and Undo do to a task or bot in an unusual state.
 import test, { after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, existsSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
@@ -26,6 +26,7 @@ const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
 const data = await import("../src/desktop/data.js");
 const sessions = await import("../src/sessions.js");
+const botsData = await import("../src/desktop/bots-data.js");
 const { default: botsFeature } = await import("../src/features/bots.js");
 
 after(() => {
@@ -423,4 +424,62 @@ test("a chat that is only read keeps its newest unanswered reports instead of gr
     // What is saved is what the conversation holds.
     assert.equal(sessions.loadSession(agent.recoveryId).messages.length, conversation.length);
   } finally { await agent.quit(); }
+});
+
+// --- Undo on a notebook notice ---------------------------------------------------------
+
+// A bot's chat in which the user said something, reviewed into the notebook
+// with `reply` as the reviewing model's answer. Resolves the notice the chat shows.
+async function reviewedChat(bot, reply) {
+  const state = botsFeature.createState();
+  botsFeature.actions.bindBotChat(state, bot.id);
+  const notices = [];
+  botsFeature.onRequestFinished({ kind: "turn", outcome: "Finished", headless: false,
+    info: { userText: "Skip newsletters from Acme.", finalText: "Understood.", toolLog: [] },
+    callModel: async () => ({ text: reply }), notify: (notice) => notices.push(notice), activity: () => {} }, { state });
+  const result = await state.reviewer.flush();
+  state.reviewer.close();
+  assert.equal(result.status, "updated");
+  return notices[0];
+}
+
+// Undo on a notice, as the renderer sends it: the bot's id and the notice's version.
+const undoNotice = (notice) => botsData.botActionFromDesktop(notice.name, "restore-notebook", notice.version);
+
+test("Undo on a notebook notice is refused once the notebook is no longer the one the notice produced", async () => {
+  const bot = bots.createBot({ name: "Inbox triage", mission: "Sort my inbox." });
+  bots.writeNotebook(bot.id, "N0: flag client mail.");
+  const notice = await reviewedChat(bot, "SUMMARY: Skip Acme newsletters.\nNOTEBOOK:\nN1: flag client mail, skip Acme newsletters.");
+  assert.equal(notice.version, bots.notebookVersion(bot.id));
+  // A later run rewrites the notebook.
+  bots.writeNotebook(bot.id, "N2: flag client mail, skip Acme newsletters, last handled 14:05.");
+  assert.notEqual(bots.notebookVersion(bot.id), notice.version);
+  assert.throws(() => undoNotice(notice), /The notebook has changed since then/);
+  assert.equal(bots.readNotebook(bot.id), "N2: flag client mail, skip Acme newsletters, last handled 14:05.", "the old change was not put back in");
+  // Undo last change on the bot's page still undoes the last change, whatever it was.
+  assert.equal(botsData.botActionFromDesktop(bot.id, "restore-notebook").bots[0].notebook, "N1: flag client mail, skip Acme newsletters.");
+  // The same text written again, at another time, is a different change: the old notice does not undo it.
+  // (The time is set here because two writes a few milliseconds apart can carry the same file time.)
+  const later = new Date(Date.now() + 60_000);
+  utimesSync(join(BOTS_DIR, `${bot.id}.md`), later, later);
+  assert.throws(() => undoNotice(notice), /The notebook has changed since then/);
+  assert.throws(() => botsData.botActionFromDesktop(bot.id, "restore-notebook", "latest"), /Invalid notebook version/);
+  assert.throws(() => botsData.botActionFromDesktop(bot.id, "restore-notebook", 1.5), /Invalid notebook version/);
+});
+
+test("Undo on a notebook notice puts back what it replaced, also when that was an empty notebook", async () => {
+  const bot = bots.createBot({ name: "Inbox triage", mission: "Sort my inbox." });
+  assert.throws(() => bots.restorePreviousNotebook(bot.id), /no earlier notebook version/);
+  // The bot's first lesson: there was no notebook before it.
+  const first = await reviewedChat(bot, "SUMMARY: Skip Acme newsletters.\nNOTEBOOK:\n- Skip Acme newsletters.");
+  assert.equal(bots.readNotebook(bot.id), "- Skip Acme newsletters.");
+  assert.equal(undoNotice(first).bots[0].notebook, "");
+  assert.equal(bots.notebookVersion(bot.id), 0);
+  // The undo can be undone from the bot's page.
+  assert.equal(bots.notebookInfo(bot.id).hasPrevious, true);
+  assert.equal(bots.restorePreviousNotebook(bot.id), "- Skip Acme newsletters.");
+  // A later lesson, undone while it is still the current notebook.
+  const second = await reviewedChat(bot, "SUMMARY: Flag client mail.\nNOTEBOOK:\n- Skip Acme newsletters.\n- Flag client mail.");
+  assert.equal(undoNotice(second).bots[0].notebook, "- Skip Acme newsletters.");
+  assert.throws(() => undoNotice(second), /The notebook has changed since then/, "an undone notice cannot be undone a second time");
 });
