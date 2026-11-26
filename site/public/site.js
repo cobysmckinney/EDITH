@@ -1,6 +1,5 @@
-// agent.ascii.computer: the install command for this computer, reveal-on-
-// scroll, and the live demo frame (sizing, and the task chips that drive it).
-document.documentElement.classList.remove('no-js');
+// agent.ascii.computer: the install command for this computer and the live
+// demo frame (sizing, and the task buttons that drive it).
 
 const COMMANDS = {
   windows: { prompt: 'PS>', command: 'irm https://agent.ascii.computer/install.ps1 | iex',
@@ -70,14 +69,6 @@ for (const button of document.querySelectorAll('[data-copy]')) {
   });
 }
 
-// Sections fade in as they arrive.
-const nav = document.querySelector('.nav');
-addEventListener('scroll', () => nav.classList.toggle('scrolled', scrollY > 8), { passive: true });
-const reveal = new IntersectionObserver(entries => {
-  for (const entry of entries) if (entry.isIntersecting) { entry.target.classList.add('in'); reveal.unobserve(entry.target); }
-}, { rootMargin: '0px 0px -8% 0px', threshold: .12 });
-for (const item of document.querySelectorAll('.reveal')) reveal.observe(item);
-
 // --- The live demo ------------------------------------------------------------
 // The app is laid out for a desktop window, so on narrower screens the frame
 // keeps a desktop-sized page and scales it down; phones get the app's own
@@ -85,11 +76,11 @@ for (const item of document.querySelectorAll('.reveal')) reveal.observe(item);
 const DESKTOP_WIDTH = 1180;
 const frame = document.querySelector('[data-frame]');
 const demo = document.querySelector('[data-demo]');
-const chips = [...document.querySelectorAll('[data-scenario]')];
+const tasks = [...document.querySelectorAll('[data-scenario]')];
 
 function sizeDemo() {
   const width = frame.clientWidth;
-  const height = width < 640 ? 620 : 760;
+  const height = width < 640 ? 620 : 720;
   const virtual = width < 640 ? width : Math.max(width, DESKTOP_WIDTH);
   const scale = width / virtual;
   demo.style.width = `${virtual}px`;
@@ -101,18 +92,26 @@ new ResizeObserver(sizeDemo).observe(frame);
 sizeDemo();
 
 const post = message => demo.contentWindow?.postMessage({ source: 'edith-site', ...message }, location.origin);
-let demoLoaded = false, demoVisible = false;
-const wake = () => { if (demoLoaded && demoVisible) post({ type: 'visible' }); };
+const markRunning = running => { for (const task of tasks) task.setAttribute('aria-pressed', String(task === running)); };
+let demoLoaded = false, demoVisible = false, demoStarted = false;
+// The demo plays its first scenario by itself the first time it is seen.
+const wake = () => {
+  if (!demoLoaded || !demoVisible) return;
+  post({ type: 'visible' });
+  if (!demoStarted) markRunning(tasks[0]);
+  demoStarted = true;
+};
 demo.addEventListener('load', () => { demoLoaded = true; wake(); });
 new IntersectionObserver(entries => { demoVisible = entries.some(entry => entry.isIntersecting); wake(); }, { threshold: .35 }).observe(frame);
 
-for (const chip of chips) {
-  chip.addEventListener('click', () => {
-    for (const other of chips) other.setAttribute('aria-pressed', String(other === chip));
-    post({ type: 'run', scenario: chip.dataset.scenario });
+for (const task of tasks) {
+  task.addEventListener('click', () => {
+    demoStarted = true;
+    markRunning(task);
+    post({ type: 'run', scenario: task.dataset.scenario });
   });
 }
 addEventListener('message', event => {
   if (event.origin !== location.origin || event.source !== demo.contentWindow || event.data?.source !== 'edith-demo') return;
-  if (event.data.type === 'busy') for (const chip of chips) chip.disabled = Boolean(event.data.busy);
+  if (event.data.type === 'busy') for (const task of tasks) task.disabled = Boolean(event.data.busy);
 });
