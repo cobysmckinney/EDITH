@@ -280,6 +280,33 @@ test("a failing verify_script marks the change verify_failed; change_verify reru
   assert.match(failed.apply.output, /deliberate failure/);
 });
 
+test("change_verify keeps the status when the verify script never ran", { skip: skipWindows }, async () => {
+  const key = newKey();
+  const id = await planned({ title: "Verify later", reason: "test", targets: [{ type: "registry", path: key }],
+    apply_script: `New-Item -Path '${key}' -Force | Out-Null; Set-ItemProperty -LiteralPath '${key}' -Name Mode -Value 2 -Type DWord`,
+    verify_script: verifyValue(key, "Mode", 2) });
+  assert.equal((await changes.applyChange({ id })).status, "applied");
+  const verifiedAt = changes.loadRecord(id).verify.at;
+
+  // Cancelled before the script started: nothing was checked.
+  const cancelled = new AbortController();
+  cancelled.abort();
+  const notRun = await changes.verifyChange({ id }, { signal: cancelled.signal });
+  assert.equal(notRun.status, "applied", JSON.stringify(notRun));
+  assert.equal(notRun.passed, null);
+  assert.match(notRun.error, /did not run to its end .* stays applied/);
+  const record = changes.loadRecord(id);
+  assert.equal(record.status, "applied");
+  assert.deepEqual([record.verify.passed, record.verify.at], [true, verifiedAt], "the last real verification is kept");
+  assert.equal(record.history.at(-1).event, "verify_not_finished");
+  assert.ok(!record.history.some((event) => event.event === "verify_failed"));
+
+  // A script that ran and failed still flips the status.
+  run(`Set-ItemProperty -LiteralPath '${key}' -Name Mode -Value 3 -Type DWord`);
+  const failed = await changes.verifyChange({ id });
+  assert.deepEqual([failed.passed, failed.status], [false, "verify_failed"]);
+});
+
 // Rewrites a stored record the way an earlier call left it.
 function editRecord(id, edit) {
   const path = join(home, ".edith", "changes", id, "change.json");

@@ -844,6 +844,9 @@ function scriptSummary(run) {
 }
 
 const passed = (run) => run.exit_code === 0 && !run.error;
+// The script ran to its own end: it reported an exit code and was not stopped
+// (cancel, timeout) or prevented from starting (unreachable host, no session).
+const finished = (run) => typeof run.exit_code === "number" && !run.timed_out && !run.cancelled && !run.not_executed;
 
 function saveOutputFile(kind, runs) {
   const body = runs.filter(([, run]) => run?.log).map(([title, run]) => {
@@ -1041,6 +1044,20 @@ export async function applyChange(args = {}, context = {}) {
 // ---------------------------------------------------------------------------
 // change_verify
 
+// A verify script that never ran, or was stopped, checked nothing: the
+// record keeps its status and its last real verification.
+function verifyNotFinished(record, run) {
+  addHistory(record, "verify_not_finished");
+  saveRecord(record);
+  recordDiagnostic("change", { action: "verify", outcome: "not_finished" });
+  const why = run.error ?? "it reported no exit code";
+  return {
+    action: "change_verified", id: record.id, host: record.host, passed: null, status: record.status, ...scriptSummary(run),
+    error: `The verify script did not run to its end (${why}), so the configuration was not checked and ${record.id} stays ${record.status}. Run change_verify again.`,
+    ...(run.not_executed ? { not_executed: true } : {}),
+  };
+}
+
 export async function verifyChange(args = {}, context = {}) {
   const { signal } = context;
   return changeOperation(args, async (record) => {
@@ -1049,6 +1066,7 @@ export async function verifyChange(args = {}, context = {}) {
     const unavailable = await ensureRunner(runner, signal);
     if (unavailable) return unavailable;
     const run = await runRecordScript(record, "verify", { signal, runner, timeoutMs: VERIFY_TIMEOUT_MS });
+    if (!finished(run)) return verifyNotFinished(record, run);
     const ok = passed(run);
     record.verify = { at: nowIso(), passed: ok, exit_code: run.exit_code ?? null, log: run.log };
     if (record.status === "applied" && !ok) record.status = "verify_failed";
