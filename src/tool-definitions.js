@@ -156,12 +156,12 @@ export const TOOL_DEFINITIONS = withFeatureParameters([
     function: {
       name: "save_skill",
       // Sent with every request: keep it no longer than it is.
-      description: "Save a personal workflow. /author-skill: the active name only, once the user confirmed the steps; never overwrites. /learn (run by the user): each learned skill; an existing name updates it.",
+      description: "Save a personal workflow. /author-skill: the active name only, once the user confirmed the steps; never overwrites. /learn: each learned skill; an existing name updates it.",
       parameters: {
         type: "object",
         properties: {
           name: { type: "string", description: "Skill name (lowercase-dashed for /learn)." },
-          content: { type: "string", description: "The complete reusable Markdown workflow." },
+          content: { type: "string", description: "The complete Markdown workflow." },
         },
         required: ["name", "content"],
         additionalProperties: false,
@@ -172,7 +172,7 @@ export const TOOL_DEFINITIONS = withFeatureParameters([
     type: "function",
     function: {
       name: "read_file",
-      description: "Read a local text file (UTF-8, UTF-16 with BOM, or legacy ANSI, reported as encoding) with its original line endings and a SHA-256 revision of the complete file. Use it instead of asking the user to paste a file. Long files are paged: pass next_start as start_line for the next page.",
+      description: "Read a local text file (UTF-8, UTF-16 with BOM, or legacy ANSI, reported as encoding) with its original line endings and a SHA-256 revision of the complete file. Use it instead of asking the user to paste a file. Long files are paged: pass next_start as start_line.",
       parameters: {
         type: "object",
         properties: {
@@ -200,7 +200,7 @@ export const TOOL_DEFINITIONS = withFeatureParameters([
     type: "function",
     function: {
       name: "list_files",
-      description: "List a local directory: each entry's name, type, size and modified time. Long listings are paged: pass next_start as start for the next page.",
+      description: "List a local directory: each entry's name, type, size and modified time. Long listings are paged: pass next_start as start.",
       parameters: {
         type: "object",
         properties: {
@@ -371,7 +371,7 @@ export const TOOL_DEFINITIONS = withFeatureParameters([
         type: "object",
         properties: {
           source: { type: "string", description: "Existing path to move." },
-          destination: { type: "string", description: "New path. The parent directory must exist." },
+          destination: { type: "string", description: "New path; its parent must exist." },
         },
         required: ["source", "destination"],
         additionalProperties: false,
@@ -387,7 +387,7 @@ export const TOOL_DEFINITIONS = withFeatureParameters([
         type: "object",
         properties: {
           source: { type: "string", description: "Existing path to copy." },
-          destination: { type: "string", description: "New path. The parent directory must exist." },
+          destination: { type: "string", description: "New path; its parent must exist." },
         },
         required: ["source", "destination"],
         additionalProperties: false,

@@ -98,9 +98,10 @@ test("providers saved by several processes at once are all kept", async () => {
 test("a ledger write retries a busy rename, and one that keeps failing breaks nothing and leaves no temporary file", () => {
   let failures = 2;
   withRename((real, ...args) => { if (failures-- > 0) throw busy("EBUSY"); return real(...args); },
-    () => usage.recordLedger(reply, 0, { path: LEDGER_PATH }));
+    () => { usage.recordLedger(reply, 0, { path: LEDGER_PATH }); usage.flushLedger(LEDGER_PATH); });
   assert.equal(usage.ledgerTotals(1, { path: LEDGER_PATH }).requests, 1);
-  withRename(() => { throw busy("EPERM"); }, () => usage.recordLedger(reply, 0, { path: LEDGER_PATH }));
+  // Replies are written in batches; flushing inside makes the write happen while rename fails.
+  withRename(() => { throw busy("EPERM"); }, () => { usage.recordLedger(reply, 0, { path: LEDGER_PATH }); usage.flushLedger(LEDGER_PATH); });
   assert.equal(usage.ledgerTotals(1, { path: LEDGER_PATH }).requests, 1);
   assert.deepEqual(leftovers(), []);
 });
