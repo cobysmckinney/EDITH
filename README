@@ -186,6 +186,13 @@ TERMINAL EXPERIENCE
        or termination of an already-dispatched computer action; inspect
        uncertain effects.
 
+       An approval, password or API key prompt is answered only by what you
+       type after it appears. Lines entered earlier stay queued for a new
+       task. A line you are still typing is queued when you press Enter, and
+       then the prompt asks. On an approval, y (or a) within 0.6 seconds of
+       its appearing is not counted and the prompt asks again; anything else
+       denies at once. Piped input is read in order.
+
        /activity reveals the last 12 diagnostic entries and enables detailed
        logging until toggled off. /thinking reveals available reasoning. A TTY
        is needed for the live status; redirected output remains plain text.
