@@ -512,6 +512,22 @@ test("an update that cannot take the staging lock says why instead of failing si
   controller.dispose();
 });
 
+test("an update check still running when the window closes starts no download", async (t) => {
+  let answer;
+  const phases = [];
+  const { root, latest, staged, controller, settle } = controllerFor(t, { onChange: (view) => phases.push(view.phase),
+    check: (folder) => new Promise((done) => { answer = () => done({ latest, installed: currentRelease(folder), available: true }); }) });
+  const checking = controller.checkNow();
+  controller.dispose();
+  answer();
+  await checking;
+  await settle();
+  assert.deepEqual(staged, [], "the closed window's check downloads nothing");
+  assert.deepEqual(phases, ["checking"], "and reports nothing more");
+  assert.equal(existsSync(join(root, "versions", ".staging.lock")), false);
+  assert.equal(readActive(root).stable, null);
+});
+
 test("a version bump alone does not count as changed dependencies", (t) => {
   const root = mkdtempSync(join(tmpdir(), "edith-update-lock-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));

@@ -80,6 +80,7 @@ export function createUpdateController({ restart = () => {}, onChange = () => {}
   }
 
   async function download(latest, channel) {
+    if (disposed) return;
     const started = Date.now();
     let release = null;
     try {
@@ -112,6 +113,9 @@ export function createUpdateController({ restart = () => {}, onChange = () => {}
     set({ phase: "checking", error: "", progress: null });
     try {
       const result = await check(root, channel, { baseUrl: updateBaseUrl(env), download: downloads.download });
+      // The window closed during the check: dispose() had no download to
+      // stop yet, so none may start now. A new window checks for itself.
+      if (disposed) return view();
       set({ phase: "idle", latest: result.latest, available: result.available, checkedAt: new Date().toISOString() });
       recordDiagnostic("update_check", { ok: true, mode: channel });
       // Not awaited: the download shows its progress and its failures in the
