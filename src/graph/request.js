@@ -43,6 +43,41 @@ function requestHeaders(headers = {}) {
   return result;
 }
 
+// The computer's time zone as an IANA name ("America/Chicago"), or "" when
+// it is not known or not safe to put in a header.
+export function localTimeZone() {
+  let zone = "";
+  try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone ?? ""; } catch { /* no zone: times stay in UTC */ }
+  return /^[A-Za-z][A-Za-z0-9_+\-/]{0,63}$/.test(zone) ? zone : "";
+}
+
+// Zones Microsoft 365 refused in this process. They are not offered again.
+const refusedTimeZones = new Set();
+
+// What every request asks of Outlook unless the caller's own Prefer names the
+// same preference: plain-text bodies, calendar times in the computer's time
+// zone instead of UTC, and item ids that stay the same when an item is moved.
+function defaultPreferences(timeZone) {
+  return [
+    ["outlook.body-content-type", 'outlook.body-content-type="text"'],
+    ...(timeZone && !refusedTimeZones.has(timeZone) ? [["outlook.timezone", `outlook.timezone="${timeZone}"`]] : []),
+    ["idtype", 'IdType="ImmutableId"'],
+  ];
+}
+
+// The preferences in a Prefer value, keyed by lower-case name:
+// 'a="x, y", return=minimal' gives [["a", 'a="x, y"'], ["return", "return=minimal"]].
+function preferences(value) {
+  return (value.match(/(?:[^,"]|"[^"]*")+/g) ?? []).map((entry) => entry.trim()).filter(Boolean)
+    .map((entry) => [entry.split("=")[0].trim().toLowerCase(), entry]);
+}
+
+// The defaults, with each preference the caller sent replacing the default of
+// the same name and the rest of theirs added.
+function preferHeader(given, timeZone) {
+  return [...new Map([...defaultPreferences(timeZone), ...preferences(given ?? "")]).values()].join(", ");
+}
+
 function queryString(query = {}) {
   if (!query || typeof query !== "object" || Array.isArray(query)) throw new Error("query must be an object such as {\"$top\": 10}.");
   return Object.entries(query).map(([name, value]) => {
@@ -98,7 +133,8 @@ function requestBody(args, method, segments, headers) {
 
 // { method, url, headers, body, file } for a tool call, against one cloud.
 // Throws with a message for the model when the call is not a valid request.
-export function buildGraphRequest(args = {}, cloud) {
+// `timeZone` is the zone calendar times are asked for in ("" leaves them in UTC).
+export function buildGraphRequest(args = {}, cloud, { timeZone = localTimeZone() } = {}) {
   const method = normalizeMethod(args.method);
   const target = parseGraphPath(args.path, { origin: cloud.graph, version: args.version });
   const url = new URL(`${cloud.graph}/${target.version}${target.pathname}`);
@@ -108,9 +144,20 @@ export function buildGraphRequest(args = {}, cloud) {
   const { body, contentType, file } = requestBody(args, method, target.segments, headers);
   if (contentType) headers["Content-Type"] = contentType;
   else delete headers["Content-Type"];
-  // Message and event bodies arrive as plain text unless the caller asks otherwise.
-  if (method === "GET" && !headers.Prefer) headers.Prefer = 'outlook.body-content-type="text"';
-  return { method, url: url.href, headers, body, file };
+  const offeredTimeZone = timeZone && !refusedTimeZones.has(timeZone) && !preferences(headers.Prefer ?? "").some(([name]) => name === "outlook.timezone") ? timeZone : "";
+  headers.Prefer = preferHeader(headers.Prefer, timeZone);
+  return { method, url: url.href, headers, body, file, offeredTimeZone };
+}
+
+// Microsoft 365 answered 400 about the time zone this computer offered by
+// default. Nothing ran, so the request can be sent again without it. A
+// request with a body may name a zone of its own, so there the answer has to
+// name the offered one.
+function refusedTimeZone(response, { json, text }, request) {
+  if (response.status !== 400 || !request.offeredTimeZone) return false;
+  const { code, message } = graphError(json, text);
+  if (!/time ?zone/i.test(`${code} ${message}`)) return false;
+  return request.body === undefined || message.includes(request.offeredTimeZone);
 }
 
 // --- Reading the answer -----------------------------------------------------
@@ -309,6 +356,7 @@ async function followDownload(response, { fetch, signal }) {
 // cancellation, which the dispatcher reports.
 export async function sendGraphRequest(args = {}, {
   session, fetch = globalThis.fetch, signal, saveOutput = writeOutputFile, saveDownload = saveDocument, onRequest = () => {},
+  timeZone = localTimeZone(),
 } = {}) {
   let effect;
   try { effect = classifyGraphRequest(args).effect; } catch (error) { return { error: error.message, not_executed: true }; }
@@ -316,7 +364,7 @@ export async function sendGraphRequest(args = {}, {
   let request;
   try {
     grant = await session.accessToken();
-    request = buildGraphRequest(args, grant.cloud);
+    request = buildGraphRequest(args, grant.cloud, { timeZone });
   } catch (error) {
     if (error instanceof SignInRequired) return signInRequiredResult(error);
     return { error: error.message, not_executed: true };
@@ -338,10 +386,18 @@ export async function sendGraphRequest(args = {}, {
       timeoutMs = DOWNLOAD_TIMEOUT_MS;
       response = await followDownload(response, { fetch, signal });
     }
-    const answer = await readAnswer(response);
+    let answer = await readAnswer(response);
+    let timeZoneNote = {};
+    if (refusedTimeZone(response, answer, request)) {
+      refusedTimeZones.add(request.offeredTimeZone);
+      timeZoneNote = { time_zone_note: `Microsoft 365 did not accept this computer's time zone (${request.offeredTimeZone}), so calendar times are in UTC. Convert them for the user.` };
+      request = buildGraphRequest(args, grant.cloud, { timeZone });
+      response = await send(grant.token);
+      answer = await readAnswer(response);
+    }
     onRequest({ method: request.method, status: response.status, duration_ms: Date.now() - started });
     if (!response.ok) return failedResult(response, answer, { effect, permissions: grant.permissions });
-    return successResult(response, answer, { effect, url: request.url, saveOutput, saveDownload });
+    return { ...successResult(response, answer, { effect, url: request.url, saveOutput, saveDownload }), ...timeZoneNote };
   } catch (error) {
     if (signal?.aborted) throw error;
     if (error instanceof SignInRequired) return signInRequiredResult(error);

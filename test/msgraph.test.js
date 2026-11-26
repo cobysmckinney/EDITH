@@ -31,7 +31,7 @@ const oauth = await import("../src/graph/oauth.js");
 const { createTokenStore, accountSummary, GRAPH_DIR } = await import("../src/graph/token-store.js");
 const { createGraphSession, SignInRequired } = await import("../src/graph/session.js");
 const { openInBrowser } = await import("../src/graph/open-browser.js");
-const { buildGraphRequest, sendGraphRequest, CONTENT_NOTE } = await import("../src/graph/request.js");
+const { buildGraphRequest, sendGraphRequest, localTimeZone, CONTENT_NOTE } = await import("../src/graph/request.js");
 const { graphApprovalDetail } = await import("../src/graph/approval.js");
 const { createGraphConnection } = await import("../src/graph/connection.js");
 const { createGraphFeature } = await import("../src/features/msgraph.js");
@@ -753,11 +753,14 @@ test("Windows: the record is encrypted with DPAPI and reads back exactly", { ski
 // ---------------------------------------------------------------------------
 // Building requests
 
+const CHICAGO = { timeZone: "America/Chicago" };
+const DEFAULT_PREFER = 'outlook.body-content-type="text", outlook.timezone="America/Chicago", IdType="ImmutableId"';
+
 test("requests are built for the signed-in cloud only", () => {
-  const built = buildGraphRequest({ path: "/me/messages?$top=5", query: { $select: "subject,from", $filter: "isRead eq false", $search: "\"q3 budget\"" } }, USGOV);
+  const built = buildGraphRequest({ path: "/me/messages?$top=5", query: { $select: "subject,from", $filter: "isRead eq false", $search: "\"q3 budget\"" } }, USGOV, CHICAGO);
   assert.equal(built.method, "GET");
   assert.equal(built.url, "https://graph.microsoft.us/v1.0/me/messages?$top=5&$select=subject%2Cfrom&$filter=isRead%20eq%20false&$search=%22q3%20budget%22");
-  assert.deepEqual(built.headers, { Prefer: 'outlook.body-content-type="text"' });
+  assert.deepEqual(built.headers, { Prefer: DEFAULT_PREFER });
   assert.equal(built.body, undefined);
   assert.equal(buildGraphRequest({ path: "beta/me/profile" }, USGOV).url, "https://graph.microsoft.us/beta/me/profile");
   assert.equal(buildGraphRequest({ path: "/me", version: "beta" }, clouds.cloudNamed("USGovDoD")).url, "https://dod-graph.microsoft.us/beta/me");
@@ -773,10 +776,10 @@ test("requests are built for the signed-in cloud only", () => {
 });
 
 test("bodies and headers", () => {
-  const post = buildGraphRequest({ method: "post", path: "/me/messages", body: { subject: "Hi" }, headers: { prefer: "IdType=\"ImmutableId\"" } }, USGOV);
+  const post = buildGraphRequest({ method: "post", path: "/me/messages", body: { subject: "Hi" }, headers: { prefer: "IdType=\"ImmutableId\"" } }, USGOV, CHICAGO);
   assert.equal(post.method, "POST");
   assert.equal(post.body, '{"subject":"Hi"}');
-  assert.deepEqual(post.headers, { Prefer: "IdType=\"ImmutableId\"", "Content-Type": "application/json" });
+  assert.deepEqual(post.headers, { Prefer: DEFAULT_PREFER, "Content-Type": "application/json" });
   const text = buildGraphRequest({ method: "PUT", path: "/me/drive/root:/n.md:/content", body_text: "# Notes", headers: { "Content-Type": "text/markdown" } }, USGOV);
   assert.deepEqual([text.body, text.headers["Content-Type"]], ["# Notes", "text/markdown"]);
   assert.equal(buildGraphRequest({ method: "PATCH", path: "/me/todo/lists/L/tasks/T", body: {}, headers: { "If-Match": "W/\"abc\"" } }, USGOV).headers["If-Match"], "W/\"abc\"");
@@ -785,6 +788,55 @@ test("bodies and headers", () => {
   assert.throws(() => buildGraphRequest({ path: "/me", body: {} }, USGOV), /GET requests carry no body/);
   assert.throws(() => buildGraphRequest({ method: "POST", path: "/me/messages", body: {}, body_text: "x" }, USGOV), /only one of/);
   assert.throws(() => buildGraphRequest({ path: "/me", query: { $top: [1] } }, USGOV), /query\.\$top/);
+});
+
+test("calendar times in the computer's zone, plain-text bodies and stable ids are asked for by default", () => {
+  const prefer = (headers, method = "GET", options = CHICAGO) => buildGraphRequest({ method, path: "/me/calendarView", ...(method === "GET" ? {} : { body: {} }), headers }, USGOV, options).headers.Prefer;
+  assert.equal(prefer(undefined), DEFAULT_PREFER);
+  // A move answers with the id the message keeps, so writes carry the defaults too.
+  assert.equal(prefer(undefined, "POST"), DEFAULT_PREFER);
+  // One preference from the model replaces that default only, whatever its case; the others stay.
+  assert.equal(prefer({ Prefer: 'outlook.body-content-type="html"' }), 'outlook.body-content-type="html", outlook.timezone="America/Chicago", IdType="ImmutableId"');
+  assert.equal(prefer({ prefer: 'Outlook.Timezone="Pacific Standard Time"' }), 'outlook.body-content-type="text", Outlook.Timezone="Pacific Standard Time", IdType="ImmutableId"');
+  // Preferences EDITH has no default for are added; a comma inside quotes does not split one.
+  assert.equal(prefer({ Prefer: 'odata.maxpagesize=50, outlook.timezone="Tokyo, Standard Time",return=minimal' }),
+    'outlook.body-content-type="text", outlook.timezone="Tokyo, Standard Time", IdType="ImmutableId", odata.maxpagesize=50, return=minimal');
+  // No known zone: times stay in UTC, the other defaults still apply.
+  assert.equal(prefer(undefined, "GET", { timeZone: "" }), 'outlook.body-content-type="text", IdType="ImmutableId"');
+  // The computer's own zone is the default, as an IANA name that is safe in a header.
+  assert.match(localTimeZone(), /^$|^[A-Za-z][A-Za-z0-9_+\-/]*$/);
+  const zone = localTimeZone();
+  assert.equal(buildGraphRequest({ path: "/me/events" }, USGOV).headers.Prefer.includes(`outlook.timezone="${zone}"`), zone !== "");
+});
+
+test("a time zone Microsoft 365 refuses is dropped and the request sent again in UTC", async () => {
+  const refusal = () => json({ error: { code: "TimeZoneNotSupportedException", message: "A valid TimeZone value must be specified. The following TimeZone value is not supported: 'Mars/Olympus_Mons'." } }, 400);
+  const graph = fakeGraph(refusal(), json({ value: [{ subject: "Standup", start: { dateTime: "2026-11-26T15:00:00.0000000", timeZone: "UTC" } }] }), json({ value: [] }));
+  const options = { session: fakeSession(), fetch: graph.fetch, timeZone: "Mars/Olympus_Mons" };
+  const result = await sendGraphRequest({ path: "/me/calendarView", query: { startDateTime: "2026-11-26T00:00:00", endDateTime: "2026-11-27T00:00:00" } }, options);
+  assert.equal(result.status, 200);
+  assert.equal(result.items[0].start.timeZone, "UTC");
+  assert.match(result.time_zone_note, /did not accept this computer's time zone \(Mars\/Olympus_Mons\).*UTC/);
+  assert.deepEqual(graph.requests.map((request) => request.headers.Prefer), [
+    'outlook.body-content-type="text", outlook.timezone="Mars/Olympus_Mons", IdType="ImmutableId"', 'outlook.body-content-type="text", IdType="ImmutableId"']);
+  // Later requests in this process do not offer it again.
+  await sendGraphRequest({ path: "/me/events" }, options);
+  assert.equal(graph.requests.at(-1).headers.Prefer, 'outlook.body-content-type="text", IdType="ImmutableId"');
+
+  // A 400 about a zone the model wrote in a body is the model's to fix: no resend, the default stays.
+  const bodyGraph = fakeGraph(json({ error: { code: "TimeZoneNotSupportedException", message: "The following TimeZone value is not supported: 'Narnia'." } }, 400), json({ value: [] }));
+  const bodyOptions = { session: fakeSession(), fetch: bodyGraph.fetch, timeZone: "America/Denver" };
+  const refused = await sendGraphRequest({ method: "POST", path: "/me/events", body: { subject: "x", start: { dateTime: "2026-11-26T09:00:00", timeZone: "Narnia" } } }, bodyOptions);
+  assert.equal(refused.status, 400);
+  assert.equal(refused.not_executed, true);
+  assert.equal(bodyGraph.requests.length, 1);
+  await sendGraphRequest({ path: "/me/events" }, bodyOptions);
+  assert.match(bodyGraph.requests.at(-1).headers.Prefer, /outlook\.timezone="America\/Denver"/);
+  // The model's own zone in Prefer is never retried for it.
+  const ownGraph = fakeGraph(refusal());
+  const own = await sendGraphRequest({ path: "/me/events", headers: { Prefer: 'outlook.timezone="Mars/Phobos"' } }, { session: fakeSession(), fetch: ownGraph.fetch, timeZone: "America/Denver" });
+  assert.equal(own.status, 400);
+  assert.equal(ownGraph.requests.length, 1);
 });
 
 test("file uploads: attachments are wrapped, EDITH's own files are never sent", () => {
