@@ -24,11 +24,12 @@ import { prepareElectronRuntime, pruneElectronRuntimes } from './launch.js';
 import { fetchAvailableModels } from '../api.js';
 import { desktopSettingsSnapshot, desktopSettingsChanges } from './settings.js';
 import { sameFile } from '../paths.js';
-import { validateTaskCorrection } from './task-update.js';
+import { validateTaskCorrection, combineFollowUps, validateSideQuestion } from './task-update.js';
 import { setCuaExcludedPids, resetCuaSession, shutdownCua, setCuaForegroundAllowed } from '../computer/cua.js';
 import { providersView, saveProvider, deleteProvider, activateProvider, findProvider, readProviders, setProviderCatalog, setBalancing, enableProvider, providerConfigValues } from '../providers.js';
 import { routingView } from '../load-balancer.js';
 import { createChatManager, createChatListStore } from './chats.js';
+import { activityFields } from './activity-event.js';
 import { createUpdateController, updateDownloads } from './updates.js';
 import { createTourStore } from './tour.js';
 import { trustSystemCertificates } from '../system-ca.js';
@@ -67,7 +68,7 @@ function sendEvent(event) {
   if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send('edith:event', event);
 }
 // Events that belong to no chat (scheduler, incidents, debug packs).
-const globalActivity = text => sendEvent({ type: 'activity', text: String(text) });
+const globalActivity = (text, level) => sendEvent({ type: 'activity', ...activityFields(text, level) });
 
 // A second EDITH desktop would run its own agent and scheduler against the
 // same ~/.edith state; it quits and the existing window comes forward.
@@ -126,7 +127,8 @@ function createChats() {
     onExitRequest: () => { if (!closing && window && !window.isDestroyed()) window.close(); },
     onSessionsChanged: () => sendSessions(),
     onStatus: createApprovalNotifier(),
-    bots: bots.botChatDirectory,
+    // A report placed in a bot's chat no longer waits: the bots view changed.
+    bots: { ...bots.botChatDirectory, reported(id, started) { bots.botChatDirectory.reported(id, started); sendEvent({ type: 'schedule-changed' }); } },
     // New chats start on the default: the provider and model last chosen.
     defaultSelection: () => {
       try { const { active } = readProviders(); return active && process.env.MODEL ? { providerId: active, model: process.env.MODEL } : null; }
@@ -136,12 +138,16 @@ function createChats() {
   // Several agents share this process: debug packs and incident notices
   // cover all chats instead of whichever agent was created last.
   setDebugStateProvider(() => manager.debugState());
-  onIncidentSaved(path => globalActivity(`Debug pack saved automatically: ${path}`));
+  onIncidentSaved(path => globalActivity(`Debug pack saved automatically: ${path}`, 'error'));
   return manager;
 }
 
-const sessionList = () => groupSessionsByConversation(listSessions()).map(({ id, ids, title, savedAt, model, messageCount, recovery, workspace }) =>
+const groupedSessions = sessions => groupSessionsByConversation(sessions).map(({ id, ids, title, savedAt, model, messageCount, recovery, workspace }) =>
   ({ id, ids, title, savedAt, model, messageCount, recovery, workspace }));
+// History. A bot's chat and the sessions of its runs are left out: they are
+// reached from the bot.
+const sessionList = () => groupedSessions(bots.withoutBotSessions(listSessions()));
+const everySession = () => groupedSessions(listSessions());
 const sendSessions = () => sendEvent({ type: 'sessions', sessions: sessionList() });
 const checkSessionId = id => {
   if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,96}$/.test(id)) throw new Error('Invalid session ID.');
@@ -228,14 +234,21 @@ function installChatHandlers() {
   });
   handle('chats:task-update', async (chatId, taskId, text) => {
     const { agent } = chats.get(chatId);
-    const activeId = agent.sessionSnapshot().taskEvidence?.taskId;
-    const correction = validateTaskCorrection(taskId, text, activeId, agent.busy);
+    const { taskEvidence, taskUpdate } = agent.sessionSnapshot();
+    const correction = combineFollowUps(taskUpdate, taskId, validateTaskCorrection(taskId, text, taskEvidence?.taskId, agent.busy));
     await chats.updateTask(chatId, taskId, correction);
     // Accepted only when this correction is the one on record: an earlier
     // one's status must not report a refused correction as received.
     const update = agent.sessionSnapshot().taskUpdate;
     return update?.text?.trim() === correction.trim() && ['received', 'applied'].includes(update.status);
   });
+  // A side question (/btw): answered in the chat's side panel ('side' events)
+  // while its task keeps running. Dismissing the panel stops the question.
+  handle('chats:side-question', async (chatId, text) => {
+    await chats.whenStarted(chatId);
+    return chats.sideQuestion(chatId, validateSideQuestion(text));
+  });
+  handle('chats:side-dismiss', (chatId, id) => chats.dismissSide(chatId, id));
   handle('chats:usage', chatId => data.usageView(chats.get(chatId).agent.usageSnapshot().session));
   // Numbers only (src/agent/context-report.js); no conversation content.
   handle('chats:context', chatId => chats.get(chatId).agent.contextSnapshot());
@@ -278,9 +291,10 @@ function installAttachmentHandlers() {
 function installSessionHandlers() {
   handle('sessions', sessionList);
   handle('chats:save', async chatId => {
-    const before = new Set(sessionList().map(item => item.id));
+    // Every session counts here: a save made in a bot's chat is not in History.
+    const before = new Set(everySession().map(item => item.id));
     await chats.command(chatId, '/save', { housekeeping: true });
-    const saved = sessionList().find(item => !before.has(item.id));
+    const saved = everySession().find(item => !before.has(item.id));
     sendSessions();
     if (!saved) throw new Error('The conversation was not saved. See the message in the conversation for details.');
     return saved.id;
@@ -548,13 +562,21 @@ function installDataHandlers() {
   handle('schedule', () => data.scheduleView());
   handle('schedule-create', fields => data.createJobFromDesktop(fields, process.cwd()));
   handle('schedule-action', (id, action) => data.jobActionFromDesktop(id, action));
-  // A bot deleted from a chat (bot_delete) leaves its own chat an ordinary one.
-  handle('bots', () => { chats.forgetMissingBots(); return bots.botsView(); });
+  // A bot deleted from a chat (bot_delete) leaves its own chat an ordinary
+  // one, with its conversation back in History. Open bot chats are given any
+  // run report they are still owed.
+  handle('bots', () => {
+    if (chats.forgetMissingBots()) sendSessions();
+    chats.deliverBotReports();
+    return bots.botsView();
+  });
   handle('bot-create', fields => bots.createBotFromDesktop(fields, process.cwd()));
   handle('bot-action', async (id, action, payload) => {
-    // Deleting a bot closes its chat first; the conversation stays in History.
+    // Deleting a bot closes its chat first; its conversations move to History.
     if (action === 'remove' && bots.validBotId(id)) await chats.closeBot(id);
-    return bots.botActionFromDesktop(id, action, payload);
+    const view = bots.botActionFromDesktop(id, action, payload);
+    if (action === 'remove') sendSessions();
+    return view;
   });
   // Shows the chat with a bot (its last conversation, or a new one).
   handle('bot-chat', id => { const chat = chats.openBot(id); sendSessions(); return chat; });
@@ -626,8 +648,11 @@ app.whenReady().then(async () => {
     globalActivity(type === 'started' ? `Scheduled task started: ${job.name}` : `Scheduled task ${job.name}: ${result.outcome}`);
     sendEvent({ type: 'schedule-changed' });
     if (type === 'finished') sendSessions();
-    // A bot's run reports back in the chat with that bot, when it is open.
-    if (type === 'finished' && bots.validBotId(job.id) && job.kind === 'bot') chats.botRunFinished(job.id, { outcome: result.outcome, report: result.reply || result.error });
+    // A bot's run reports back in the chat with that bot: now when the chat
+    // is open, otherwise when it next opens (the bot's row shows it waiting).
+    if (type === 'finished' && bots.validBotId(job.id) && job.kind === 'bot') {
+      chats.botRunFinished(job.id, { outcome: result.outcome, report: result.reply || result.error, recorded: Boolean(result.runRecord) });
+    }
   } });
   app.on('before-quit', () => scheduler.stop());
   // Keep the PC from idle-sleeping while work runs; desktop actions pause while the screen is locked.

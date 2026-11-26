@@ -54,7 +54,7 @@ export function installTurnLoop(ctx) {
     const { tunables, warnings } = readTunables();
     applyContextBudget(tunables);
     for (const warning of warnings) {
-      ui.activity(`Configuration warning: ${warning}`);
+      ui.activity(`Configuration warning: ${warning}`, "warning");
       ui.message("SYSTEM", warning);
     }
     const notice = ctx.refreshLimits();
@@ -91,7 +91,8 @@ export function installTurnLoop(ctx) {
 
   // Before a turn's first request: asks the endpoint's model listing for the
   // window (cached; a failed listing is retried later) and notes the budget
-  // in Activity whenever it changes.
+  // in Activity (as a detail: the drawer shows it under Context) whenever it
+  // changes.
   async function refreshContextBudget(turn) {
     const { tunables } = turn;
     if (ctx.contextWindows && !tunables.contextTokens && !tunables.maxContextCharsExplicit) {
@@ -105,7 +106,7 @@ export function installTurnLoop(ctx) {
     const note = describeContextBudget(tunables.contextBudget ?? applyContextBudget(tunables), ctx.currentModel());
     if (note !== ctx.contextBudgetNote) {
       ctx.contextBudgetNote = note;
-      ui.activity(note);
+      ui.activity(note, "detail");
     }
   }
 
@@ -120,9 +121,9 @@ export function installTurnLoop(ctx) {
       runtimeSession: runtimeSessions,
       // A balanced request keeps its model rounds on one provider.
       affinity: current,
-      onUsage: (usage) => { if (active()) sink.activity(`Usage: ${JSON.stringify(usage)}`); },
+      onUsage: (usage) => { if (active()) sink.activity(`Usage: ${JSON.stringify(usage)}`, "detail"); },
       onRetry: ({ attempt, maxRetries, delay, reason }) => {
-        if (active()) sink.activity(attempt ? `Retry ${attempt}/${maxRetries} in ${delay}ms: ${reason}` : `Waiting ${Math.ceil(delay / 1000)}s: ${reason}`);
+        if (active()) sink.activity(attempt ? `Retry ${attempt}/${maxRetries} in ${delay}ms: ${reason}` : `Waiting ${Math.ceil(delay / 1000)}s: ${reason}`, "warning");
       },
       // Routing notes from the balancer (a slow provider, a second one asked).
       onNotice: (text) => { if (active()) sink.activity(text); },
@@ -134,7 +135,7 @@ export function installTurnLoop(ctx) {
   // The conversation's sink: the chat UI itself.
   function rootSink(signal) {
     return {
-      activity: (text) => ui.activity(text),
+      activity: (text, level) => ui.activity(text, level),
       setState: (text, busy) => ui.setState(text, busy),
       message: (role, text) => ui.message(role, text),
       toolStarted: (tool) => ui.toolStarted?.(tool),
@@ -335,7 +336,7 @@ This is the last reply allowed for this request (MAX_TOOL_ROUNDS). Do not reques
         if (handled?.continue) continue;
         turn.ranTools = true;
         if (thinking.started) {
-          sink.activity("Reasoning trace received (/thinking shows reasoning)");
+          sink.activity("Reasoning trace received (/thinking shows reasoning)", "detail");
         }
         await ctx.runToolCalls(turn, tools);
         policy.afterTools?.(turn, round);
@@ -397,7 +398,7 @@ This is the last reply allowed for this request (MAX_TOOL_ROUNDS). Do not reques
     if (turn.protocolRetries > MAX_PROTOCOL_RETRIES) {
       throw new Error(`${problem}\nStopped after ${MAX_PROTOCOL_RETRIES} consecutive malformed tool calls. Send another message to continue.`);
     }
-    turn.sink.activity(`Malformed tool call, asking for a correction (${turn.protocolRetries}/${MAX_PROTOCOL_RETRIES}): ${problem}`);
+    turn.sink.activity(`Malformed tool call, asking for a correction (${turn.protocolRetries}/${MAX_PROTOCOL_RETRIES}): ${problem}`, "warning");
   }
 
   function applyPendingUpdate(current, turn) {
@@ -415,8 +416,11 @@ This is the last reply allowed for this request (MAX_TOOL_ROUNDS). Do not reques
     }
     update.status = 'applied';
     current.lastUpdate = update;
+    // The follow-up joins the conversation as the user's message; the rest is
+    // diagnostic detail.
+    ctx.followUp('applied', update.text);
     ui.message('YOU', update.text);
-    ui.message('SYSTEM', `Task ${update.taskId} update applied. Already-dispatched effects cannot be undone; pending proposals require a fresh model response.`);
+    ui.activity(`Follow-up applied to task ${update.taskId}. Effects already dispatched are not undone; pending proposals need a fresh reply.`);
     return true;
   }
 
@@ -546,7 +550,7 @@ This is the last reply allowed for this request (MAX_TOOL_ROUNDS). Do not reques
         messages = mode === "bridge" ? mergeConsecutiveUserMessages(withImages) : withImages;
         images += turn.pendingImages.length;
       } else {
-        turn.sink.activity("Screenshot omitted because the complete request exceeded MAX_CONTEXT_CHARS; text results remain available.");
+        turn.sink.activity("Screenshot omitted because the complete request exceeded MAX_CONTEXT_CHARS; text results remain available.", "warning");
       }
     }
     ctx.recordContextRequest?.(turn, build, measuredTools, measured.chars);
@@ -560,7 +564,7 @@ This is the last reply allowed for this request (MAX_TOOL_ROUNDS). Do not reques
     // The prefix changed anyway: take a fresh memory index with it.
     ctx.memorySnapshot = null;
     if (compaction.dropCount) ctx.noteCompaction?.();
-    if (compaction.summaryError) ui.activity(`Model summary failed; used the deterministic record instead: ${compaction.summaryError.message}`);
+    if (compaction.summaryError) ui.activity(`Model summary failed; used the deterministic record instead: ${compaction.summaryError.message}`, "warning");
     if (compaction.shortened) ui.activity(`Shortened ${compaction.shortened} earlier tool results in the current task to fit MAX_CONTEXT_CHARS.`);
     if (compaction.dropCount) ui.activity(`Context compacted (${compaction.mode} summary): ${compaction.dropCount} messages; ${compaction.charsBefore} -> ${compaction.charsAfter} characters`);
     telemetry.compacted({ kind: compaction.mode, dropped: compaction.dropCount, chars_before: compaction.charsBefore, chars_after: compaction.charsAfter });
@@ -653,7 +657,7 @@ This is the last reply allowed for this request (MAX_TOOL_ROUNDS). Do not reques
         "returns each result as an EDITH HOST RESULT. Continue the user's request that way. " +
         "If the request needs nothing from the user's computer, answer it directly.",
     });
-    turn.sink.activity("The model said it has no local access; EDITH explained that it runs host operations and asked again.");
+    turn.sink.activity("The model said it has no local access; EDITH explained that it runs host operations and asked again.", "warning");
     return true;
   }
 
@@ -673,7 +677,7 @@ This is the last reply allowed for this request (MAX_TOOL_ROUNDS). Do not reques
         "Nothing executed. Resend corrected host requests: one edith: NAME({JSON}) " +
         "line per operation, using only listed operations, with no other text.",
     });
-    turn.sink.activity(`Bridge protocol error, retrying (${turn.protocolRetries}/${MAX_PROTOCOL_RETRIES}): ${err.message}`);
+    turn.sink.activity(`Bridge protocol error, retrying (${turn.protocolRetries}/${MAX_PROTOCOL_RETRIES}): ${err.message}`, "warning");
     return true;
   }
 

@@ -6,6 +6,7 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 const CHAT_ID = /^chat-[0-9a-f]{12}$/;
 const SCRIPT_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+const MAX_SIDE_QUESTION_CHARS = 4000;
 const validScriptName = name => typeof name === 'string' && SCRIPT_NAME.test(name);
 const invoke = (channel, ...args) => ipcRenderer.invoke(`edith:${channel}`, ...args);
 const checkChat = chatId => {
@@ -143,6 +144,11 @@ const chats = Object.freeze({
   },
   taskState: chatId => callChat('chats:task-state', chatId),
   updateTask: (chatId, taskId, text) => callChat('chats:task-update', chatId, taskId, text),
+  // A side question (/btw), answered in 'side' events while the task runs;
+  // dismissSide stops the question whose panel was closed.
+  sideQuestion: (chatId, text) => (typeof text === 'string' && text.trim() && text.length <= MAX_SIDE_QUESTION_CHARS
+    ? callChat('chats:side-question', chatId, text) : Promise.reject(new Error('Type a question of at most 4,000 characters after /btw.'))),
+  dismissSide: (chatId, id) => (Number.isSafeInteger(id) ? callChat('chats:side-dismiss', chatId, id) : Promise.reject(new Error('Invalid side question.'))),
   attachDialog: chatId => callChat('chats:attach-dialog', chatId),
   attachFiles: (chatId, files) => callChat('chats:attach-paths', chatId, filePaths(files)),
   attachData: (chatId, name, bytes) => callChat('chats:attach-data', chatId, name, bytes),

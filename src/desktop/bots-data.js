@@ -4,7 +4,8 @@
 import { isRecord as record } from '../is-record.js';
 import {
   listBots, findBot, createBot, updateBot, queueBotRun, deleteBot, writeNotebook, restorePreviousNotebook,
-  notebookInfo, recentRuns, botTeachPrompt, MAX_NOTEBOOK_CHARS, MAX_MISSION_CHARS,
+  notebookInfo, recentRuns, botTeachPrompt, unreportedRuns, unreportedRunCount, markRunsReported, runReportPost,
+  MAX_NOTEBOOK_CHARS, MAX_MISSION_CHARS,
 } from '../bots.js';
 import { listSessions } from '../sessions.js';
 import { scheduleView } from './data.js';
@@ -21,8 +22,8 @@ export function botChatSession(id) {
   catch { return null; }
 }
 
-// What the chat manager (chats.js) needs to open a bot's chat: the bot's
-// name, and the conversation its chat last had.
+// What the chat manager (chats.js) needs for a bot's chat: the bot's name,
+// the conversation its chat last had, and the run reports the chat is owed.
 export const botChatDirectory = Object.freeze({
   find(id) {
     if (!validBotId(id)) return null;
@@ -30,7 +31,25 @@ export const botChatDirectory = Object.freeze({
     catch { return null; }
   },
   session: botChatSession,
+  reports: id => (validBotId(id) && findBot(id) ? unreportedRuns(id) : { runs: [], earlier: 0 }),
+  post: runReportPost,
+  reported(id, started) { if (validBotId(id) && findBot(id)) markRunsReported(id, started); },
 });
+
+// History without what belongs to a bot: the conversation of its chat and the
+// sessions of its unattended runs are reached from the bot (its chat, its run
+// history), for as long as the bot exists. sessions: listSessions() metadata.
+export function withoutBotSessions(sessions) {
+  let ids;
+  try { ids = new Set(listBots().map(bot => bot.id)); } catch { return sessions; }
+  if (!ids.size) return sessions;
+  return sessions.filter(session => !ids.has(session.botChat) && !ids.has(session.scheduled));
+}
+
+// How many run reports wait for the bot's chat (0 when that cannot be read).
+function waitingReports(id) {
+  try { return unreportedRunCount(id); } catch { return 0; }
+}
 
 function botView(bot) {
   const notebook = notebookInfo(bot.id);
@@ -41,6 +60,8 @@ function botView(bot) {
     lastSession: bot.last_session ?? null, runs: bot.runs ?? 0, createdAt: bot.created_at ?? null,
     notebook: notebook.text, notebookUpdated: notebook.updated, notebookHasPrevious: notebook.hasPrevious,
     recentRuns: recentRuns(bot.id, 8), teachPrompt: botTeachPrompt(),
+    // Run reports the bot's chat has not been given yet (it gets them when it opens).
+    unreadReports: waitingReports(bot.id),
   };
 }
 

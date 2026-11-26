@@ -146,7 +146,14 @@ writeFileSync(join(fixture, '.edith/schedule.json'), JSON.stringify({ jobs: [{
   last_run_at: null, last_status: null, runs: 0 }, {
   id: 'b0b0b0b0', kind: 'bot', name: 'Supplier portal bot', schedule: null, prompt: 'Check the supplier portal for new orders.', workspace: fixture,
   allow_computer: true, enabled: true, created_at: '2026-09-20T10:00:00.000Z', next_run_at: null,
-  last_run_at: '2026-09-21T09:00:00.000Z', last_status: 'Finished', runs: 3 }] }));
+  last_run_at: '2026-09-21T09:00:00.000Z', last_status: 'Finished', runs: 3 }, {
+  id: 'b1b1b1b1', kind: 'bot', name: 'Price watch bot', schedule: null, prompt: 'Report the widget price.', workspace: fixture,
+  allow_computer: false, enabled: true, created_at: '2026-09-20T10:00:00.000Z', next_run_at: null,
+  last_run_at: '2026-09-21T09:00:00.000Z', last_status: 'Finished', runs: 1 }] }));
+// A run of the second bot that its chat has not been given yet.
+mkdirSync(join(fixture, '.edith/schedule-runs/b1b1b1b1'), { recursive: true });
+writeFileSync(join(fixture, '.edith/schedule-runs/b1b1b1b1/2026-09-21T09-00-00-000Z.md'),
+  '# Price watch bot\n\n- Started: 2026-09-21T09:00:00.000Z\n- Finished: 2026-09-21T09:01:00.000Z\n- Outcome: Finished\n- Session: not saved\n\n## Report\n\nWidgets cost $4 today.\n');
 // The bot's notebook contains markup that must show as text.
 mkdirSync(join(fixture, '.edith/bots'), { recursive: true });
 writeFileSync(join(fixture, '.edith/bots/b0b0b0b0.md'), '## Where things are\n- Orders tab, sorted newest first <b>bold?</b>\n');
@@ -411,7 +418,8 @@ try {
   dialog.showOpenDialog = async (_window, options) => { dialogRequests.push(options); return { canceled: dialogRequests.length === 1, filePaths: [projectFolder] }; };
   try {
     await until("!!document.getElementById('folder-pick') && !document.querySelector('.folder-bar.chosen')");
-    assert.equal(await js("document.querySelector('.chat-footer .folder-bar').nextElementSibling?.id"), 'composer', 'the folder bar sits just above the composer');
+    // (The composer sits in its dock, which also anchors the side answer.)
+    assert.equal(await js("document.querySelector('.chat-footer .folder-bar').nextElementSibling?.firstElementChild?.id"), 'composer', 'the folder bar sits just above the composer');
     // A cancelled dialog changes nothing.
     assert.equal(await js("window.edith.chats.pickDirectory(window.edith.chats.shown())"), null);
     assert.deepEqual(dialogRequests[0].properties, ['openDirectory', 'createDirectory']);
@@ -481,7 +489,7 @@ try {
   await until("document.querySelectorAll('.session-row').length === 1");
   await shot('history');
   await js("document.querySelector('.session-row .session-open').click()");
-  await until("!!document.getElementById('messages') && document.getElementById('messages').textContent.includes('Hello') && document.getElementById('messages').textContent.includes('Resumed')");
+  await until("!!document.getElementById('messages') && document.getElementById('messages').textContent.includes('Hello') && document.getElementById('messages').textContent.includes('Conversation resumed')");
   await js("document.getElementById('nav-history').click()");
   await until("!!document.querySelector('.session-row .session-delete')");
   await js("document.querySelector('.session-row .session-delete').click()");
@@ -494,13 +502,31 @@ try {
   // A running task: live work block, in-flight correction, then stop.
   await fill('#input', 'Wait for cancellation'); await js("document.getElementById('composer').requestSubmit()");
   await until("!document.getElementById('stop').hidden && !!document.querySelector('.turn-active .live-status')");
-  await until("document.getElementById('input')?.getAttribute('aria-label') === 'Update running task'");
+  await until("document.getElementById('input')?.getAttribute('aria-label') === 'Follow up on the running task'");
   await fill('#input', 'Change destination while running');
   await js("document.getElementById('input').form.requestSubmit()");
-  await until("document.querySelector('#messages')?.textContent.includes('update received')");
+  await until("document.querySelector('.message-queued')?.textContent.includes('Change destination while running')");
+  await shot('queued-follow-up');
+  // A side question is answered in the panel over the message box while the
+  // task keeps running, and never joins the conversation.
+  await fill('#input', '/btw What is this task doing?');
+  await until("document.getElementById('update-task')?.textContent === 'Ask'");
+  await js("document.getElementById('input').form.requestSubmit()");
+  await until("document.querySelector('#side-panel .side-body strong')?.textContent === 'clean' && document.querySelector('#side-panel')?.getAttribute('aria-busy') === 'false'");
+  assert.equal(await js("document.querySelector('#side-panel .side-question').textContent"), 'What is this task doing?');
+  assert.equal(await js("document.querySelector('#side-panel .side-body').innerHTML.includes('<img')"), false);
+  assert.equal(await js("document.getElementById('messages').textContent.includes('What is this task doing?')"), false);
+  assert.equal(await js("document.getElementById('stop').hidden"), false);
+  await shot('side-question');
+  await js("document.getElementById('input').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))");
+  await until("!document.getElementById('side-panel')");
   await js("document.getElementById('stop').click()");
   await until(`${idle} && !document.querySelector('.turn-active')`);
   assert.match(await js("[...document.querySelectorAll('#messages .message-notice')].at(-1)?.textContent ?? ''"), /Stopped.*cancelled via Stop button/s);
+  // The follow-up the task never read is handed back to the message box.
+  assert.equal(await js("document.querySelector('.message-queued')"), null);
+  await until("document.getElementById('input').value === 'Change destination while running'");
+  await fill('#input', '');
 
   // Concurrent chats: a second chat answers while the first keeps working.
   assert.match(await js("window.edith.chats.submit('chat-zzzz', 'x').then(() => 'accepted', error => error.message)"), /Invalid chat/);
@@ -692,6 +718,26 @@ try {
   await js("document.querySelector('.bot-bar-close').click()");
   await until("!document.querySelector('.bot-bar')");
   assert.equal((await js("window.edith.chats.list()")).chats.some(chat => chat.botId), false);
+  // A run's report waits on the bot's row, is placed in the bot's chat when
+  // it opens, and is still there when the chat is opened again. History
+  // leaves the bot's conversation to the bot.
+  const hasRunReport = "[...document.querySelectorAll('#conversation .message-notice')].some(node => node.textContent.includes('Run report') && node.textContent.includes('Widgets cost $4 today.'))";
+  const priceBotSub = "document.querySelector('.bot-item[data-bot-id=b1b1b1b1] .chat-sub')?.textContent";
+  const sessionsBeforeBot = new Set((await js("window.edith.sessions()")).map(session => session.id));
+  await until(`${priceBotSub} === 'New report'`);
+  await js("document.querySelector('.bot-item[data-bot-id=b1b1b1b1] .chat-open').click()");
+  await until(`!!document.querySelector('.bot-bar') && ${hasRunReport}`);
+  assert.equal(await js("!!document.querySelector('.bot-welcome')"), false);
+  await until(`${priceBotSub} !== 'New report'`);
+  await shot('bot-report');
+  await js("document.querySelector('.bot-bar-close').click()");
+  await until("!document.querySelector('.bot-bar')");
+  assert.deepEqual((await js("window.edith.sessions()")).filter(session => !sessionsBeforeBot.has(session.id)), []);
+  await js("document.querySelector('.bot-item[data-bot-id=b1b1b1b1] .chat-open').click()");
+  await until(`!!document.querySelector('.bot-bar') && ${hasRunReport}`);
+  assert.equal(await js("[...document.querySelectorAll('#conversation .message-notice')].filter(node => node.textContent.includes('Widgets cost $4 today.')).length"), 1, 'the report is placed once');
+  await js("document.querySelector('.bot-bar-close').click()");
+  await until("!document.querySelector('.bot-bar')");
   await js(`document.querySelector('.chat-item[data-chat-id="${shownBeforeBot}"] .chat-open')?.click()`);
   await js("document.getElementById('nav-skills').click()");
   await until("document.querySelectorAll('main[aria-label=Skills] .row').length >= 6");
@@ -737,7 +783,22 @@ try {
   await until("!!document.querySelector('section[aria-label=Context] .context-meter')");
   assert.match(await js("document.querySelector('section[aria-label=Context] h3').textContent"), /^Context\d+% used$/);
   assert.match(await js("document.querySelector('section[aria-label=Context] .drawer-note').textContent"), /Context window/);
+  assert.equal(await js("document.querySelectorAll('section[aria-label=Context] .context-legend li').length"), 3);
+  // Usage leads with three numbers for this chat. The log keeps its low-level
+  // lines (startup paths, tool calls) in a fold, out of the list.
+  assert.equal(await js("document.querySelectorAll('section[aria-label=Usage] .stat-tile').length"), 3);
+  assert.equal(await js("document.querySelectorAll('#activity-log .log-detail').length"), 0);
+  assert.equal(await js("document.querySelectorAll('.log-fold .log-line:not(.log-detail)').length"), 0);
+  await js("[...document.querySelectorAll('section[aria-label=Log] .chip')].find(chip => chip.textContent.startsWith('Problems')).click()");
+  assert.equal(await js("document.querySelectorAll('#activity-log .log-line:not(.log-warning):not(.log-error)').length"), 0);
+  await js("[...document.querySelectorAll('section[aria-label=Log] .chip')].find(chip => chip.textContent === 'All').click()");
   await shot('activity');
+  await js("document.querySelector('#activity .drawer-body').scrollTo(0, 1e6)");
+  await shot('activity-log');
+  // Debug packs open from the foot of the drawer.
+  await js("document.querySelector('.drawer-foot [aria-controls=debug-packs]').click()");
+  await until("!!document.getElementById('debug-packs')");
+  await shot('activity-packs');
   await js("document.getElementById('activity-toggle').click()");
   await until("document.getElementById('activity').hidden");
   // Settling: the chat moves to the Settled group and EDITH shows the most

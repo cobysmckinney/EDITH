@@ -59,7 +59,7 @@ export function BotWelcome({ bot, onStart }) {
     <h1>{bot.name}</h1>
     <Meander id="meander-bot" />
     <p className="welcome-lead bot-mission">{bot.mission}</p>
-    <p className="page-note">Ask what it found, tell it what to do differently, or have it do the task while you watch. What you teach it here goes into its notebook, so its unattended runs follow it too.</p>
+    <p className="page-note">The report of every run arrives here. Ask what it found, tell it what to do differently, or have it do the task while you watch. What you teach it here goes into its notebook, so its unattended runs follow it too.</p>
     {run && <LatestReport run={run} />}
     <div className="starters">
       {botChatStarters(bot).map(item => <button key={item.label} type="button" className="starter" onClick={() => onStart(item.text)}>{item.label}</button>)}

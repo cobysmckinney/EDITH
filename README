@@ -173,9 +173,11 @@ TERMINAL EXPERIENCE
        Outside the picker, Up/Down recalls input in this session;
        secret input is never kept in that history. /stop and Ctrl+C interrupt
        the active request immediately; /status, /activity and /thinking also
-       work while busy. /task and /update <task-id> <message> also work
-       while busy. An update is applied before the next proposed action or
-       final reply, but cannot undo dispatched effects. Ordinary text entered
+       work while busy. /task, /update <task-id> <message> and /btw <question>
+       also work while busy. An update is a follow-up for the running task: it
+       is queued, then applied before the next proposed action or final
+       reply, but cannot undo dispatched effects. /btw asks a side question
+       that is answered without interrupting the task. Ordinary text entered
        while busy queues for a new task; use /continue <task-id> <message>
        to link a later follow-up. Cancellation does not guarantee rollback
        or termination of an already-dispatched computer action; inspect
@@ -783,9 +785,28 @@ BOTS
        "skip newsletters from now on" is written to the notebook and
        "run every weekday at 9 instead" changes the schedule. Unattended
        runs start from the mission and notebook, not the conversation,
-       which is why the bot saves what you teach it there. When a run
-       ends while the bot's chat is open, its report appears in the chat
-       as a Run report, and the bot's sidebar row shows "New in chat".
+       which is why the bot saves what you teach it there.
+
+       What a bot does unattended comes back to its chat. Every run still
+       announces itself with a notification, and its report is placed in
+       the bot's chat as a Run report: at once when the chat is open
+       (after the reply, when the bot is busy there), otherwise when the
+       chat next opens. Until then the bot's sidebar row says "New
+       report"; in an open chat you are not looking at it says "New in
+       chat". A report is part of the conversation: it is still there
+       after a restart, and when you reply to one the bot has it as its
+       own earlier message. A chat that missed many runs gets the newest
+       five and says how many it left out (a chat that was never given a
+       report gets the newest one); the others stay under Recent runs on
+       the Bots page. ~/.edith/bots/<id>.reported records the newest
+       run the chat was given. A run that crashed or timed out leaves no
+       report; the chat says so when it is open at that moment, and the
+       bot's row shows the failure either way.
+
+       History lists neither a bot's conversation nor the saved sessions
+       of its runs: they are with the bot. The chat is on the bot's row,
+       and Recent runs on the Bots page opens everything a run did as a
+       chat of its own.
 
        Bots also learn from their chat without being told to. Each
        exchange in a bot's chat is queued in ~/.edith/bots/<id>.chat.json
@@ -811,8 +832,8 @@ BOTS
        continues where you left off, also after a restart. The newest
        conversation of each bot is exempt from recovery pruning. A bot's
        chat is not settled, and it is not listed among the other chats.
-       Deleting a bot closes its chat; the conversation stays in History
-       as an ordinary one.
+       Deleting a bot closes its chat; its conversation and the saved
+       sessions of its runs then appear in History as ordinary ones.
 
        Teach in chat opens the bot's chat with a request to run the
        mission with you watching, so the bot can ask questions and take
@@ -822,9 +843,10 @@ BOTS
 
        Bots run through the scheduler, exactly like scheduled tasks (same
        process isolation, approvals denied, computer use only when allowed,
-       notifications). Runs are saved as "[Bot] <name>" sessions and logged
-       in ~/.edith/schedule-runs/<id>; the Bots page shows recent runs with
-       their reports. An unattended run cannot create, change, run or delete
+       notifications). Runs are saved as "[Bot] <name>" sessions (the
+       newest five per bot) and logged in ~/.edith/schedule-runs/<id>; the
+       bot's chat gets each report and the Bots page shows recent runs
+       with their reports. An unattended run cannot create, change, run or delete
        bots, and may write only its own notebook. Subagents cannot manage
        bots. Bots are stored in ~/.edith/schedule.json as jobs of kind "bot"
        and do not appear on the Schedule page.
@@ -869,9 +891,20 @@ COMMANDS
            a new task even if they say "continue". Saved actions are not replayed.
 
        /update <task-id> <message>
-           Correct the active running task before later actions/final reply.
-           Dispatched effects cannot be undone. The busy desktop composer
-           also sends a correction (without attachments).
+           Send a follow-up to the active running task. It is queued and read
+           before later actions/final reply; dispatched effects cannot be
+           undone. In the desktop app, text typed while a task runs is sent
+           this way (without attachments): it shows as queued until EDITH
+           reads it, several unread follow-ups are combined, and one the task
+           never read (it was stopped first) goes back to the message box.
+
+       /btw <question>
+           Ask a side question while EDITH works (or between tasks). EDITH
+           answers from the conversation so far in one reply, without tools,
+           and the running task keeps going. The answer is not added to the
+           conversation or the task. The desktop app shows it in a panel that
+           slides up from the message box (Esc or × closes it, which also
+           stops a question still being answered); the terminal prints it.
 
        /scope-drop <action-id>
            Exclude an outstanding action from completion scope without erasing
@@ -1376,6 +1409,10 @@ FILES
        ~/.edith/bots/<id>.chat.json
            What was said in the bot's chat that its notebook has not
            taken in yet (see BOTS). Removed once it has.
+
+       ~/.edith/bots/<id>.reported
+           The start time of the newest run whose report the bot's chat
+           was given. Later runs are placed in the chat when it opens.
 
        ~/.edith/approvals.json
            Optional approval rules.

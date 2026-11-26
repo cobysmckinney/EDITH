@@ -1,7 +1,7 @@
 // Small rules of EDITH's browser that need nothing from Electron: its user
 // agent, what the address bar opens, and where a download is saved.
 import { existsSync } from "node:fs";
-import { basename, extname, join } from "node:path";
+import { extname, join, win32 } from "node:path";
 import { isWebUrl } from "./operations.js";
 
 const SEARCH_URL = "https://duckduckgo.com/?q=";
@@ -27,8 +27,10 @@ export function addressToUrl(input) {
   return `${SEARCH_URL}${encodeURIComponent(text)}`;
 }
 
+// The last part of the name a site suggests, without characters a file name
+// cannot have. Both / and \ end a folder, on every platform.
 export function safeFileName(name) {
-  const cleaned = basename(String(name || "download")).replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").replace(/[. ]+$/, "").slice(0, 150);
+  const cleaned = win32.basename(String(name || "download")).replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").replace(/[. ]+$/, "").slice(0, 150);
   return cleaned || "download";
 }
 

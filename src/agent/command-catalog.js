@@ -19,8 +19,14 @@ export const COMMANDS = [
     "start a new task without inheriting earlier obligations." },
   { name: "/continue", description: "Continue the active task", usage: "<task-id> <message>", help:
     "Explicitly link a follow-up to the active task and its obligations." },
-  { name: "/update", description: "Correct a running task", usage: "<task-id> <message>", help:
-    "Correct the running task before its next action or final answer; prior effects cannot be undone." },
+  { name: "/update", description: "Send a follow-up to a running task", usage: "<task-id> <message>", help:
+    "Queue a follow-up for the running task. EDITH reads it before its next action or\n" +
+    "final answer; prior effects cannot be undone. In the desktop app, just type while\n" +
+    "a task runs." },
+  { name: "/btw", description: "Ask a side question while EDITH works", usage: "<question>", help:
+    "Ask a quick side question. EDITH answers from the conversation so far, without\n" +
+    "tools, while the running task keeps going. The answer is shown beside the\n" +
+    "conversation and is not added to it." },
   { name: "/scope-drop", description: "Remove an unresolved obligation", usage: "<action-id>", help:
     "Remove an action from completion scope, retaining its historical outcome\n" +
     "and unknown-effect retry protection." },

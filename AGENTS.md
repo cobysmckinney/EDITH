@@ -76,6 +76,11 @@
   The chat's turn is the root frame; subagents (delegate_task,
   src/agent/subagents.js, profiles in src/subagents/) are child frames of the
   same engine. Add behavior as frame policy; never a second agent loop.
+- Everything a bot does shows in the chat with that bot. The report of each
+  unattended run is placed in that chat's conversation (agent.postMessage,
+  src/agent/host-posts.js; src/bots.js records which runs it was given), and
+  History leaves out a bot's conversation and its runs' sessions while the bot
+  exists. Runs still send their notification.
 - Built-in tools live in src/ (computer tool + Cua service in src/computer/);
   user extensions live in ~/.edith/skills and ~/.edith/tools
 - Self-contained capabilities (shell session, health, remote hosts, the CSV

@@ -122,7 +122,7 @@ export function createChatReviewer({ idleMs = REVIEW_IDLE_MS, readConfig = readL
       hooks.notify?.({ kind: "notebook", status: "applied", action: "updated", name: state.botId, version: null,
         text: `${result.name} updated its notebook${result.summary ? `: ${result.summary}` : "."}` });
     } else if (result.status === "rejected") {
-      hooks.activity?.(`Bot notebook review: the proposed notebook was refused (${result.reason}); nothing was changed.`);
+      hooks.activity?.(`Bot notebook review: the proposed notebook was refused (${result.reason}); nothing was changed.`, "warning");
     }
   }
 
@@ -138,7 +138,7 @@ export function createChatReviewer({ idleMs = REVIEW_IDLE_MS, readConfig = readL
     } catch (error) {
       if (!controller.signal.aborted) {
         recordDiagnostic("bot_chat_review_failed", { error });
-        hooks.activity?.("Bot notebook review failed; nothing was changed. The chat is kept for the bot's next run.");
+        hooks.activity?.("Bot notebook review failed; nothing was changed. The chat is kept for the bot's next run.", "warning");
       }
       return null;
     } finally {

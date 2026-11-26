@@ -147,7 +147,7 @@ export function installSubagents(ctx) {
   function childSink(label, parentTool) {
     const nested = { parent: parentTool, agent: label };
     return {
-      activity: (text) => ui.activity(`${label}: ${text}`),
+      activity: (text, level) => ui.activity(`${label}: ${text}`, level),
       setState: () => {},
       message: (role, text) => ui.activity(`${label} ${role}: ${text}`),
       toolStarted: (tool) => ui.toolStarted?.(tool, nested),
@@ -283,10 +283,10 @@ export function installSubagents(ctx) {
     const label = profile.name;
     const model = resolveSubagentModel(profile.model);
     const sink = childSink(label, parentTool);
-    if (model?.warning) sink.activity(model.warning);
+    if (model?.warning) sink.activity(model.warning, "warning");
     const mode = model?.mode ?? parent.mode;
     const { definitions, groups, missing } = subagentDefinitions(profile, parent.toolset.definitions);
-    if (missing.length) sink.activity(`Tools not available to this subagent: ${missing.join(", ")}`);
+    if (missing.length) sink.activity(`Tools not available to this subagent: ${missing.join(", ")}`, "warning");
     const child = {
       ...frameState(),
       current: parent.current,
