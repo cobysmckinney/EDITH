@@ -6,6 +6,7 @@ import { validateComputerOperation, computerOperationEffect, CUA_OPERATIONS } fr
 import { uniqueWindowControl, prepareWindowFill } from "./control-lookup.js";
 import { pageWindowTable } from "./table-read.js";
 import { waitForBrowserCondition } from "./browser-wait.js";
+import { describeAction } from "./cua-results.js";
 import { inspectImage, MAX_IMAGE_BYTES } from "../image-format.js";
 import { recordDiagnostic } from "../diagnostics.js";
 import { isScreenLocked } from "../screen-lock.js";
@@ -374,11 +375,6 @@ function cuaSuccessResult(operation, args, response, bounded, image) {
     const { status, stable } = response.verification;
     result.verified = status === 0 && stable === true;
   }
-  if (response.action) {
-    result.effect = response.action.effect;
-    result.route = response.action.route;
-    result.delivery = response.action.delivery?.mode;
-  }
   return result;
 }
 
@@ -505,6 +501,7 @@ async function execute(operation, args, signal) {
     const result = response.isError
       ? cuaErrorResult(operation, response, bounded, image)
       : cuaSuccessResult(operation, args, response, bounded, image);
+    Object.assign(result, describeAction(response.action));
     if (result.ok && operation === "get_browser_state" && (bounded.data?.continuation || !bounded.data?.target_id || !bounded.data?.tab_id)) {
       result.diagnostic = "incomplete_observation";
     }
