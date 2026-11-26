@@ -1,7 +1,7 @@
 // Session state snapshots and crash-recovery checkpoints. A checkpoint saves
 // the conversation and task state atomically at tool and turn boundaries so a
 // crash never presents a possibly-run operation as not executed.
-import { saveRecovery, releaseRecovery, saveSession, sessionExists } from "../sessions.js";
+import { saveRecovery, saveRecoveryAsync, releaseRecovery, saveSession, sessionExists } from "../sessions.js";
 import { readTunables } from "../config.js";
 import { toolResultMessage } from "../protocol.js";
 import { reportIncident } from "../incidents.js";
@@ -43,22 +43,39 @@ export function installRecovery(ctx) {
     ui.setPlan?.(ctx.plan);
   }
 
+  function checkpointFailed(err) {
+    ui.message("RECOVERY ERROR", `${err.message}\nRecovery was not saved. Mutating operations require a successful pre-dispatch checkpoint while recovery is enabled.`);
+    ui.activity(`Recovery checkpoint failed: ${err.message}`, "warning");
+    reportIncident("recovery_checkpoint_failed", { error: err, phase: "checkpoint" });
+    return false;
+  }
+
   function checkpoint(tunables, messages = ctx.conversation) {
     if (!tunables.recoveryEnabled) return true;
     try {
       (dependencies.saveRecovery ?? saveRecovery)(sessionState(messages), ctx.recoveryId, recoveryOwner);
       return true;
-    } catch (err) {
-      ui.message("RECOVERY ERROR", `${err.message}\nRecovery was not saved. Mutating operations require a successful pre-dispatch checkpoint while recovery is enabled.`);
-      ui.activity(`Recovery checkpoint failed: ${err.message}`, "warning");
-      reportIncident("recovery_checkpoint_failed", { error: err, phase: "checkpoint" });
-      return false;
-    }
+    } catch (err) { return checkpointFailed(err); }
+  }
+
+  // The same checkpoint for the tool rounds of a running task, where it
+  // happens most: the state is taken now, and the write does not hold the
+  // thread (src/sessions.js saveRecoveryAsync). Resolves true once the record
+  // is on disk, false when it could not be saved. A saveRecovery supplied by
+  // the host (dependencies) is used as it is.
+  async function checkpointAsync(tunables, messages = ctx.conversation) {
+    if (!tunables.recoveryEnabled) return true;
+    try {
+      const state = sessionState(messages);
+      if (dependencies.saveRecovery) dependencies.saveRecovery(state, ctx.recoveryId, recoveryOwner);
+      else await saveRecoveryAsync(state, ctx.recoveryId, recoveryOwner);
+      return true;
+    } catch (err) { return checkpointFailed(err); }
   }
 
   // Snapshot-only uncertainty: pending operations are never presented as known
   // not-executed after a crash that might have happened during their dispatch.
-  function checkpointTools(tunables, history, tools, resultStart, nextIndex, mode) {
+  function pendingSnapshot(history, tools, resultStart, nextIndex, mode) {
     const snapshot = history.slice();
     for (let index = nextIndex; index < tools.length; index++) {
       snapshot[resultStart + index] = toolResultMessage(tools[index], {
@@ -66,7 +83,12 @@ export function installRecovery(ctx) {
         outcome_unknown: true,
       }, mode);
     }
-    return checkpoint(tunables, snapshot);
+    return snapshot;
+  }
+
+  // Resolves whether the checkpoint was saved; awaited before any dispatch.
+  function checkpointTools(tunables, history, tools, resultStart, nextIndex, mode) {
+    return checkpointAsync(tunables, pendingSnapshot(history, tools, resultStart, nextIndex, mode));
   }
 
   // With recovery off nothing is written while a chat works, so the manual
@@ -108,5 +130,5 @@ export function installRecovery(ctx) {
     return save && !readTunables().tunables.recoveryEnabled ? save.id : ctx.recoveryId;
   }
 
-  Object.assign(ctx, { persistConversation, noteConversationSaved, reopenSessionId, releaseCheckpoint, sessionState, restoreTaskState, checkpoint, checkpointTools });
+  Object.assign(ctx, { persistConversation, noteConversationSaved, reopenSessionId, releaseCheckpoint, sessionState, restoreTaskState, checkpoint, checkpointAsync, checkpointTools });
 }

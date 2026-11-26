@@ -1,7 +1,7 @@
 // Persistent, metadata-only event log in ~/.edith/logs. One JSON object per
 // line, one file per day. Entries arrive already sanitized by
 // diagnostics.js; nothing here ever sees conversation or page content.
-import { appendFileSync, mkdirSync, readdirSync, statSync, unlinkSync, chmodSync, openSync, readSync, closeSync, fstatSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, statSync, unlinkSync, chmodSync, openSync, readSync, closeSync, fstatSync } from "node:fs";
 import { join } from "node:path";
 import { LOG_DIR } from "./constants.js";
 
@@ -68,16 +68,61 @@ export function eventLogWriting() {
   return !failed && eventLogEnabled();
 }
 
+// Lines wait here briefly and are written together: one file append for the
+// handful of events a tool round records, instead of one each (an append
+// costs most of a millisecond on Windows, on the thread that runs the app).
+// They are written after FLUSH_MS, when MAX_BUFFERED_LINES wait, before the
+// log is read (debug and incident packs), and when the process exits.
+const FLUSH_MS = 200;
+const MAX_BUFFERED_LINES = 200;
+let buffered = [];
+let bufferedAt = null;
+let flushTimer = null;
+let exitHooked = false;
+
+const dayOf = (date) => date.toISOString().slice(0, 10);
+
+export function flushEventLog() {
+  clearTimeout(flushTimer);
+  flushTimer = null;
+  if (!buffered.length) return;
+  const lines = buffered, at = bufferedAt;
+  buffered = [];
+  if (failed) return;
+  try {
+    const day = dayOf(at);
+    if (day !== preparedDay || appendsSincePrune >= PRUNE_EVERY_APPENDS) prepare(day);
+    appendFileSync(eventLogPath(at), lines.join(""), { mode: 0o600 });
+    appendsSincePrune += lines.length;
+    if (appendsSincePrune >= PRUNE_EVERY_APPENDS) prepare(day);
+  } catch {
+    failed = true;
+  }
+}
+
+function scheduleFlush() {
+  if (!exitHooked) {
+    exitHooked = true;
+    // A folder removed meanwhile (a test's fixture home) is not created again.
+    process.once("exit", () => { if (existsSync(LOG_DIR)) flushEventLog(); });
+  }
+  if (flushTimer) return;
+  flushTimer = setTimeout(flushEventLog, FLUSH_MS);
+  flushTimer.unref?.();
+}
+
 export function appendEventLine(entry) {
   if (failed || !eventLogEnabled()) return;
   try {
-    const now = new Date();
-    const day = now.toISOString().slice(0, 10);
-    if (day !== preparedDay || appendsSincePrune >= PRUNE_EVERY_APPENDS) prepare(day);
     const line = JSON.stringify(entry);
     if (line.length > MAX_LINE_CHARS) return;
-    appendFileSync(eventLogPath(now), `${line}\n`, { mode: 0o600 });
-    appendsSincePrune++;
+    const now = new Date();
+    // One file per day: lines from before midnight go to their own day's file.
+    if (buffered.length && dayOf(now) !== dayOf(bufferedAt)) flushEventLog();
+    if (!buffered.length) bufferedAt = now;
+    buffered.push(`${line}\n`);
+    if (buffered.length >= MAX_BUFFERED_LINES) flushEventLog();
+    else scheduleFlush();
   } catch {
     failed = true;
   }
@@ -101,6 +146,7 @@ function tailLines(path, maxBytes) {
 // The newest `limit` events across the most recent log files. Reads only the
 // tail of each file, newest first, so a heavy day cannot exhaust memory.
 export function readRecentEvents(limit = 400) {
+  flushEventLog();
   const perFile = [];
   let count = 0;
   let budget = limit * (MAX_LINE_CHARS + 1);
@@ -119,6 +165,7 @@ export function readRecentEvents(limit = 400) {
 }
 
 export function eventLogSummary() {
+  flushEventLog();
   const files = logFiles();
   let bytes = 0;
   for (const name of files) {

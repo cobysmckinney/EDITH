@@ -460,7 +460,9 @@ test("read-only calls in one turn run concurrently as a batch; a mutating call i
   const { agent } = await agentWith(async () => (++count === 1 ? calls("ra", "rb", "mut", "rc") : final()), tools);
 
   const submitted = agent.submit("run batch");
-  for (let i = 0; i < 100 && started.length < 2; i++) await new Promise((resolve) => setImmediate(resolve));
+  // The checkpoint before dispatch is written with asynchronous I/O: it takes
+  // a little time, not a fixed number of event-loop turns.
+  for (const deadline = Date.now() + 5_000; started.length < 2 && Date.now() < deadline;) await new Promise((resolve) => setImmediate(resolve));
   // Both read-only calls started before either finished, and neither the
   // mutating call nor the read-only call after it started yet.
   assert.deepEqual(started, ["ra", "rb"]);

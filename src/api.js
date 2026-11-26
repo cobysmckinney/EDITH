@@ -1,5 +1,4 @@
 import { isRecord } from "./is-record.js";
-import OpenAI from "openai";
 import { localReply, localModels } from "./model-runtimes/index.js";
 import { runtimeKind } from "./model-runtimes/common.js";
 import {
@@ -12,6 +11,18 @@ import { isUsageLimitError } from "./usage-limits.js";
 import { requestSignal } from "./request-signal.js";
 
 export { requestSignal };
+
+// The official SDK is loaded on first use. Its several hundred modules take a
+// few hundred milliseconds to load, which the desktop app would otherwise
+// spend before it can open its window; it loads them once the window shows.
+let OpenAI = null;
+let sdkLoading = null;
+export function loadModelSdk() {
+  sdkLoading ??= import("openai").then((sdk) => { OpenAI = sdk.default; }, (error) => { sdkLoading = null; throw error; });
+  return sdkLoading;
+}
+// An error can only be one of the SDK's once the SDK has loaded.
+const isSdkError = (error, name) => OpenAI !== null && error instanceof OpenAI[name];
 
 // A long reply that keeps streaming must not be cut off by a fixed timeout.
 // The idle timer restarts on every streamed chunk; the overall cap still
@@ -319,8 +330,7 @@ function usageLimitReached(error, target, options) {
 }
 
 function isRetryableNetworkError(error) {
-  return error instanceof OpenAI.APIConnectionError &&
-    !(error instanceof OpenAI.APIConnectionTimeoutError);
+  return isSdkError(error, "APIConnectionError") && !isSdkError(error, "APIConnectionTimeoutError");
 }
 
 // Where a request goes when no endpoint is configured.
@@ -343,7 +353,7 @@ function createClient(apiUrl, apiKey, timeoutMs) {
 }
 
 function apiError(error, mode) {
-  if (!(error instanceof OpenAI.APIError)) return error;
+  if (!isSdkError(error, "APIError")) return error;
   const hint = mode === "native" && [400, 422, 501].includes(error.status)
     ? " Check that the gateway forwards tools/tool_choice and tool-role messages. For gateways that hide provider tools, select /tools bridge."
     : "";
@@ -464,6 +474,7 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
       throw !deadline.signal.aborted && isUsageLimitError(error) ? usageLimitReached(error, null, options) : error;
     } finally { deadline.dispose(); }
   }
+  await loadModelSdk();
   const maxRetries = Number.isInteger(options.retries) && options.retries >= 0
     ? options.retries
     : DEFAULT_REQUEST_RETRIES;
@@ -612,6 +623,7 @@ export async function fetchAvailableModels(signal, apiUrl = process.env.API_URL,
   if (kind !== 'api') return localModels(kind, requestSignal(signal, timeoutMs));
   const combinedSignal = requestSignal(signal, timeoutMs);
   try {
+    await loadModelSdk();
     const client = createClient(apiUrl, apiKey, timeoutMs);
     const page = await client.models.list({ signal: combinedSignal });
     if (!Array.isArray(page.data) || page.data.some(entry => typeof entry?.id !== "string" || !entry.id.trim())) {
@@ -620,7 +632,7 @@ export async function fetchAvailableModels(signal, apiUrl = process.env.API_URL,
     return [...new Set(page.data.map(entry => entry.id))].sort();
   } catch (error) {
     const reason = combinedSignal.aborted ? combinedSignal.reason : error;
-    if (reason.name === "TimeoutError" || error instanceof OpenAI.APIConnectionTimeoutError) {
+    if (reason.name === "TimeoutError" || isSdkError(error, "APIConnectionTimeoutError")) {
       throw new Error("Model listing timed out. You can still use /model <model-id>.");
     }
     if (combinedSignal.aborted) throw reason;
@@ -635,6 +647,7 @@ export async function fetchAvailableModels(signal, apiUrl = process.env.API_URL,
 // (context windows: src/context-window.js). Short timeout: this only refines
 // the request budget and must not hold up a request for long.
 export async function fetchModelListing(apiUrl, apiKey, signal, timeoutMs = 5000) {
+  await loadModelSdk();
   const client = createClient(apiUrl, apiKey, timeoutMs);
   const page = await client.models.list({ signal: requestSignal(signal, timeoutMs) });
   return Array.isArray(page.data) ? page.data : [];
