@@ -308,6 +308,23 @@ function Get-Task {
   Get-ScheduledTask -TaskPath (ConvertTo-LiteralPattern $TaskPath) -TaskName (ConvertTo-LiteralPattern $TaskName) -ErrorAction SilentlyContinue
 }
 function Export-Task { [string](Export-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName) }
+# Get-ScheduledTask leaves out the tasks this user may not read. Asked for
+# one task by name, Task Scheduler tells the two cases apart: "not found" for
+# a task or folder that does not exist, another error (access denied) for one
+# that is hidden. Returns '' when there is no such task, else why it could
+# not be read.
+function Get-TaskReadError {
+  try { $service = New-Object -ComObject Schedule.Service; $service.Connect() } catch { return '' }
+  try {
+    $folder = if ($TaskPath.Length -gt 1) { $TaskPath.TrimEnd('\') } else { '\' }
+    $null = $service.GetFolder($folder).GetTask($TaskName)
+    return 'Task Scheduler has the task, but it was not listed.'
+  } catch {
+    # 0x80070002 file not found, 0x80070003 path not found
+    if ($_.Exception.HResult -in -2147024894, -2147024893) { return '' }
+    return $_.Exception.Message
+  }
+}
 # Enables or disables the task when it is not already so; returns 1 if it changed.
 function Set-TaskEnabled([bool]$Enabled) {
   $t = Get-Task
@@ -320,6 +337,12 @@ function Set-TaskEnabled([bool]$Enabled) {
 const SNAPSHOT_TASK = String.raw`
 $t = Get-Task
 if (-not $t) {
+  $unreadable = Get-TaskReadError
+  if ($unreadable -and $Elevated) { throw "Scheduled task $($A.path) exists but could not be read: $unreadable" }
+  if ($unreadable) {
+    Save-Json ([pscustomobject]@{ type = 'scheduled_task'; available = $false; needs_admin = $true }) $A.state_path
+    return @{ needs_admin = $true }
+  }
   Save-Json ([pscustomobject]@{ type = 'scheduled_task'; exists = $false }) $A.state_path
   return @{ exists = $false }
 }
@@ -334,6 +357,11 @@ $S = Read-Json $A.before_path
 $changed = 0
 $t = Get-Task
 if (-not $S.exists) {
+  # A snapshot taken without administrator rights cannot see every task, so
+  # with them it is no proof that this task was not there before the change.
+  if ($t -and $Elevated -and $A.before_elevated -eq $false) {
+    throw "The before snapshot of $($A.path) was taken without administrator rights, which cannot see every task, so it does not prove the task did not exist. EDITH did not delete it; delete it by hand if this change created it."
+  }
   if ($t) { $t | Unregister-ScheduledTask -Confirm:$false; $changed++ }
   return @{ changed = $changed }
 }

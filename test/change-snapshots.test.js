@@ -262,3 +262,109 @@ test("rolling back a task that was only disabled enables it without registering 
   assert.deepEqual([edited.calls[0].args.Xml, edited.calls[0].args.TaskPath, edited.calls[0].args.TaskName], [enabledTask.Xml, "\\Vendor\\", "Backup"]);
   assert.deepEqual(restore([]).calls.map((call) => call.command), ["Register-ScheduledTask"], "a deleted task is registered again");
 });
+
+// ---------------------------------------------------------------------------
+// A task this user may not read is not a task that does not exist
+
+const taskReadError = (message) => `function Get-TaskReadError { ${psString(message)} }\n`;
+
+test("a task snapshot says when the task is hidden from this user instead of recording it as nonexistent", { skip: skipWindows }, () => {
+  const snapshot = (message, elevated) => runWithStandIns(snapshotOf("scheduled_task"), { path: "\\Vendor\\Backup" }, taskStandIns([]) + taskReadError(message), { elevated });
+  const hidden = snapshot("Access is denied.", false);
+  assert.deepEqual(hidden.reply, { ok: true, result: { needs_admin: true } });
+  assert.deepEqual(hidden.state, { type: "scheduled_task", available: false, needs_admin: true });
+
+  const unreadable = snapshot("Access is denied.", true);
+  assert.equal(unreadable.reply.ok, false);
+  assert.match(unreadable.reply.error, /\\Vendor\\Backup exists but could not be read: Access is denied\./);
+
+  assert.deepEqual(snapshot("", false).state, { type: "scheduled_task", exists: false }, "Task Scheduler says there is no such task");
+});
+
+// Read-only against the real Task Scheduler.
+test("a task that does not exist is still recorded as nonexistent", { skip: skipWindows }, () => {
+  for (const path of [`\\EDITH-Test-${randomBytes(4).toString("hex")}`, `\\EDITH-Test-${randomBytes(4).toString("hex")} [x]`, `\\EDITH-Test-${randomBytes(4).toString("hex")}\\Nothing`]) {
+    const snapshot = runWithStandIns(snapshotOf("scheduled_task"), { path }, "");
+    assert.deepEqual(snapshot.reply, { ok: true, result: { exists: false } }, path);
+  }
+});
+
+test("an elevated rollback does not delete a task on the word of a snapshot taken without admin rights", { skip: skipWindows }, () => {
+  const restore = (beforeElevated, elevated) => runWithStandIns(restoreOf("scheduled_task"),
+    { path: "\\Vendor\\Backup", before_elevated: beforeElevated, before_path: beforeFile({ type: "scheduled_task", exists: false }) },
+    taskStandIns([fakeTask("\\Vendor\\", "Backup")]), { elevated });
+
+  const refused = restore(false, true);
+  assert.equal(refused.reply.ok, false, JSON.stringify(refused.reply));
+  assert.match(refused.reply.error, /without administrator rights/);
+  assert.deepEqual(refused.calls, [], "nothing was unregistered");
+
+  // Same privilege on both sides: the snapshot saw what the rollback sees.
+  for (const [beforeElevated, elevated] of [[true, true], [false, false], [null, true]]) {
+    assert.deepEqual(restore(beforeElevated, elevated).calls.map((call) => call.command), ["Unregister-ScheduledTask"], `${beforeElevated} ${elevated}`);
+  }
+});
+
+test("a target that needs admin to read makes the change one that needs admin", { skip: skipWindows }, async () => {
+  const id = await planned({ title: "Disable task", reason: "test", targets: [{ type: "scheduled_task", path: "\\GoogleUpdateTaskMachineCore" }],
+    apply_script: "Disable-ScheduledTask -TaskName GoogleUpdateTaskMachineCore | Out-Null", verify_script: "exit 0" });
+  changes.setElevationProbe(() => false);
+  try {
+    const record = changes.loadRecord(id);
+    assert.deepEqual([record.requires_admin, record.targets[0].needs_admin], [false, false], "a root-folder task is assumed readable");
+    assert.equal(await changes.assessChangeTool("change_snapshot", { id, phase: "before" }, { headless: false }), null, "no elevation is offered yet");
+
+    const hiddenTask = { kind: "local", runProgram: async () => ({ stdout: '@@EDITH@@{"ok":true,"result":{"needs_admin":true}}' }) };
+    const summary = await changes.takeSnapshot(record, "before", { runner: hiddenTask });
+    assert.equal(summary.complete, false);
+    assert.equal(summary.targets[0].needs_admin, true);
+
+    const saved = changes.loadRecord(id);
+    assert.deepEqual([saved.requires_admin, saved.targets[0].needs_admin], [true, true]);
+    const offered = await changes.assessChangeTool("change_snapshot", { id, phase: "before" }, { headless: false });
+    assert.equal(offered.elevated, true, "the next snapshot offers to run as Administrator");
+    assert.equal((await changes.applyChange({ id })).needs_admin, true, "and apply is refused without it");
+  } finally { changes.setElevationProbe(null); }
+});
+
+// The arguments a generated program was given (base64 JSON in its first lines).
+const programArgs = (path) => JSON.parse(Buffer.from(readFileSync(path, "utf8").match(/FromBase64String\('([^']+)'\)/)[1], "base64").toString("utf8"));
+
+test("apply retakes a before snapshot that was taken without the admin rights the apply has", { skip: skipWindows }, async () => {
+  const key = newKey();
+  const setMode = (value) => run(`New-Item -Path '${key}' -Force | Out-Null; Set-ItemProperty -LiteralPath '${key}' -Name Mode -Value ${value} -Type DWord`);
+  const plan = (extra = {}) => planned({ title: "Raise mode", reason: "test", targets: [{ type: "registry", path: key }],
+    apply_script: `Set-ItemProperty -LiteralPath '${key}' -Name Mode -Value 9 -Type DWord`, verify_script: "exit 0", ...extra });
+  const beforeMode = (id) => readJson(recordFile(id, "before", "t0-registry.json")).keys[0].values.find((value) => value.name === "Mode").data;
+  try {
+    // Snapshot without admin rights; the system changes; the apply runs with them.
+    setMode(1);
+    const id = await plan();
+    changes.setElevationProbe(() => false);
+    assert.equal((await changes.snapshotChange({ id, phase: "before" })).elevated, false);
+    setMode(2);
+    changes.setElevationProbe(() => true);
+    assert.equal((await changes.applyChange({ id })).status, "applied");
+    assert.equal(changes.loadRecord(id).snapshots.before.elevated, true, "retaken by the elevated apply");
+    assert.equal(beforeMode(id), 2, "the before state is what the apply started from");
+    assert.equal((await changes.rollbackChange({ id })).status, "rolled_back");
+    assert.equal(programArgs(recordFile(id, "scripts", "restore-t0-registry.ps1")).before_elevated, true, "the restore is told how the snapshot was taken");
+
+    // Same rights for snapshot and apply: the snapshot the user saw is kept.
+    setMode(1);
+    const same = await plan();
+    changes.setElevationProbe(() => false);
+    await changes.snapshotChange({ id: same, phase: "before" });
+    setMode(2);
+    assert.equal((await changes.applyChange({ id: same })).status, "applied");
+    assert.equal(beforeMode(same), 1);
+
+    // A change that already ran once keeps its before snapshot whatever the rights.
+    setMode(1);
+    const failing = await plan({ apply_script: `Set-ItemProperty -LiteralPath '${key}' -Name Mode -Value 5 -Type DWord; throw 'deliberate failure'` });
+    assert.equal((await changes.applyChange({ id: failing })).status, "failed");
+    changes.setElevationProbe(() => true);
+    assert.equal((await changes.applyChange({ id: failing })).status, "failed");
+    assert.equal(beforeMode(failing), 1, "not replaced by the half-applied state");
+  } finally { changes.setElevationProbe(null); }
+});
