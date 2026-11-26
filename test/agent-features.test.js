@@ -17,6 +17,9 @@ const { CONFIG_PATH, CONFIG_DIR, APPROVALS_PATH } = await import("../src/constan
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
 const { decideApproval, parseRules, alwaysAllowRule, globToRegExp, loadApprovalRules } = await import("../src/approvals.js");
+const { canonicalPath } = await import("../src/paths.js");
+// The folder an "always allow" rule for a shell command is tied to.
+const ruleFolder = canonicalPath(workspace).replace(/\\/g, "/");
 mkdirSync(CONFIG_DIR);
 const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n";
 function config(extra = "") { writeFileSync(CONFIG_PATH, baseConfig + extra); }
@@ -78,7 +81,8 @@ test("approval rules: deny wins, allow/ask refine CONFIRM_TOOLS, and internal to
   assert.equal(decide({ name: "save_skill", args: {} }, { confirmTools: false }), "ask");
   assert.ok(globToRegExp("/a/**/b.md").test("/a/x/y/b.md"));
   assert.ok(!globToRegExp("/a/*.md").test("/a/x/b.md"));
-  assert.deepEqual(alwaysAllowRule({ name: "run_shell", args: { command: "npm test" } }), { tool: "run_shell", command: "^npm test$", decision: "allow" });
+  assert.deepEqual(alwaysAllowRule({ name: "run_shell", args: { command: "npm test" } }),
+    { tool: "run_shell", command: "^npm test$", cwd: ruleFolder, scripts: {}, decision: "allow" });
 });
 
 test("a deny rule blocks a tool even in autonomous mode, and 'always' saves a narrow allow rule", async () => {
@@ -101,7 +105,7 @@ test("a deny rule blocks a tool even in autonomous mode, and 'always' saves a na
   assert.deepEqual(ui.events.find((event) => event[0] === "approval"), ["approval", "run_shell", true]);
   assert.equal(toolResults(second)[0].exit_code, 0);
   const saved = JSON.parse(readFileSync(APPROVALS_PATH, "utf8"));
-  assert.deepEqual(saved.rules, [{ tool: "run_shell", command: "^echo edith-approval$", decision: "allow" }]);
+  assert.deepEqual(saved.rules, [{ tool: "run_shell", command: "^echo edith-approval$", cwd: ruleFolder, scripts: {}, decision: "allow" }]);
   assert.equal(loadApprovalRules().rules.length, 1);
   second.quit();
 });

@@ -99,7 +99,8 @@ function headlessRiskDenial(risk) {
   return {
     error: `Not executed: this shell command was flagged as risky (${risk.findings.map((finding) => finding.label).join("; ")}) `
       + "and this unattended run has no one to approve it. Do not retry or work around it. Tell the user so they can run it "
-      + `in an interactive EDITH session, or add an exact allow rule for this command in ${APPROVALS_PATH}.`,
+      + "in an interactive EDITH session and choose Always allow there, which saves a rule for this exact command in this folder "
+      + `to ${APPROVALS_PATH}.`,
     denied: true, risk,
   };
 }
@@ -214,7 +215,7 @@ export function installToolDispatch(ctx) {
       recordDiagnostic("approval", { tool: tool.name, decision: "refused", source: "policy" });
       return assessment.blocked;
     }
-    const { decision, source, risk, policy } = decideApproval(tool, {
+    const { decision, source, risk, policy, folder } = decideApproval(tool, {
       readOnly: readOnly(turn, tool), confirmTools: ctx.confirmTools?.(tunables) ?? tunables.confirmTools,
       confirmToolsSkip: tunables.confirmToolsSkip, approval: definition?.approval, rules: approvalRules.rules,
       parsedFindings: preflight?.findings, toolFindings: assessment?.findings, policy: assessment?.policy,
@@ -251,7 +252,7 @@ export function installToolDispatch(ctx) {
       checkTurn(turn);
       if (approved === "always" && allowAlways) {
         try {
-          const rule = addApprovalRule(alwaysAllowRule(tool));
+          const rule = addApprovalRule(alwaysAllowRule(tool, { folder }));
           sink.activity(`Approval rule added to ${APPROVALS_PATH}: ${describeRule(rule)}`);
         } catch (err) { ctx.ui.message("SYSTEM", `The approval was applied once, but the rule was not saved: ${err.message}`); }
       } else if (approved !== true) {

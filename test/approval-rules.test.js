@@ -1,0 +1,381 @@
+// Saved approval rules (src/approvals.js): what an "always allow" rule for a
+// shell command is tied to (folder, script content), and how a file written
+// before rules recorded that is read.
+import test, { after, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const fixture = mkdtempSync(join(tmpdir(), "edith-approval-rules-"));
+const originalCwd = process.cwd();
+const originalEnv = { ...process.env };
+const home = join(fixture, "home");
+const workspace = join(fixture, "workspace");
+const elsewhere = join(fixture, "elsewhere");
+for (const folder of [home, workspace, elsewhere]) mkdirSync(folder);
+process.env.HOME = home; process.env.USERPROFILE = home;
+process.chdir(workspace);
+for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
+const { CONFIG_PATH, CONFIG_DIR, APPROVALS_PATH } = await import("../src/constants.js");
+const { createAgent } = await import("../src/agent.js");
+const { finishReply } = await import("../src/api.js");
+const { canonicalPath } = await import("../src/paths.js");
+const {
+  decideApproval, parseRules, alwaysAllowRule, addApprovalRule, loadApprovalRules, describeRule,
+} = await import("../src/approvals.js");
+const { commandScripts, MISSING_SCRIPT, MAX_PINNED_SCRIPTS } = await import("../src/command-scripts.js");
+
+mkdirSync(CONFIG_DIR);
+const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n";
+beforeEach(() => { writeFileSync(CONFIG_PATH, baseConfig); rmSync(APPROVALS_PATH, { force: true }); });
+after(() => {
+  process.chdir(originalCwd);
+  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
+  Object.assign(process.env, originalEnv);
+  rmSync(fixture, { recursive: true, force: true });
+});
+
+const windows = process.platform === "win32";
+const canonical = (path) => canonicalPath(path).replace(/\\/g, "/");
+const sha256 = (text) => createHash("sha256").update(text).digest("hex");
+const shell = (command, cwd) => ({ name: "run_shell", args: { command, ...(cwd === undefined ? {} : { cwd }) } });
+const compile = (...rules) => {
+  const parsed = parseRules({ rules });
+  assert.deepEqual(parsed.warnings, []);
+  return parsed.rules;
+};
+// Ask mode unless a test says otherwise, so an allow rule is what lets a call through.
+const decide = (tool, rules, options = {}) => decideApproval(tool, { readOnly: false, confirmTools: true, rules, shell: "powershell", workspace, ...options });
+// A script file in a folder of its own, so tests do not see each other's files.
+let folders = 0;
+function projectFolder(files = {}) {
+  const folder = join(workspace, `project-${++folders}`);
+  mkdirSync(folder);
+  for (const [name, content] of Object.entries(files)) writeFileSync(join(folder, name), content);
+  return folder;
+}
+
+// --- the folder a rule is tied to --------------------------------------------
+
+const RECURSIVE_DELETE = "Remove-Item -Recurse -Force .\\dist";
+
+test("Always allow on a shell command saves its text, the folder it runs in and the scripts it runs", () => {
+  assert.deepEqual(alwaysAllowRule(shell("npm test")), { tool: "run_shell", command: "^npm test$", cwd: canonical(workspace), scripts: {}, decision: "allow" });
+  assert.equal(alwaysAllowRule(shell("npm test", elsewhere)).cwd, canonical(elsewhere));
+  // Where decideApproval says the command runs is what gets saved.
+  assert.equal(alwaysAllowRule(shell("npm test"), { folder: canonical(elsewhere) }).cwd, canonical(elsewhere));
+  assert.match(describeRule(alwaysAllowRule(shell("npm test"))), /^allow run_shell, command \^npm test\$, in .*workspace$/);
+  // Other tools keep the rule they had.
+  assert.deepEqual(alwaysAllowRule({ name: "run_remote", args: { command: "uptime" } }), { tool: "run_remote", command: "^uptime$", decision: "allow" });
+  assert.deepEqual(alwaysAllowRule({ name: "computer", args: { operation: "click" } }), { tool: "computer", operation: "click", decision: "allow" });
+});
+
+test("a risky command allowed in one folder asks in every other folder", () => {
+  const rules = compile(alwaysAllowRule(shell(RECURSIVE_DELETE)));
+  const inWorkspace = decide(shell(RECURSIVE_DELETE), rules, { confirmTools: false });
+  assert.equal(inWorkspace.decision, "allow");
+  assert.equal(inWorkspace.source, "rule");
+  assert.ok(inWorkspace.risk, "the rule skipped a risk prompt, it did not hide the risk");
+  for (const cwd of [home, elsewhere, join(workspace, "sub"), fixture]) {
+    const other = decide(shell(RECURSIVE_DELETE, cwd), rules, { confirmTools: false });
+    assert.equal(other.decision, "ask", cwd);
+    assert.equal(other.source, "risk", cwd);
+    assert.equal(other.folder, canonical(cwd), "the prompt knows which folder a new rule would be for");
+  }
+});
+
+test("a command that is not risky is also allowed only in the folder it was approved in", () => {
+  const rules = compile(alwaysAllowRule(shell("npm test")));
+  assert.equal(decide(shell("npm test"), rules).decision, "allow");
+  assert.equal(decide(shell("npm test", elsewhere), rules).decision, "ask");
+});
+
+test("the folder is compared as a canonical path, however the call or the rule spells it", () => {
+  mkdirSync(join(workspace, "sub"), { recursive: true });
+  const rules = compile(alwaysAllowRule(shell("npm test")));
+  for (const cwd of [".", "sub/..", workspace, join(workspace, "sub", "..")]) assert.equal(decide(shell("npm test", cwd), rules).decision, "allow", cwd);
+  if (windows) assert.equal(decide(shell("npm test", workspace.toUpperCase()), rules).decision, "allow");
+  // A rule written by hand with the path as the user types it.
+  const byHand = compile({ tool: "run_shell", command: "^npm test$", cwd: join(workspace, "sub", ".."), decision: "allow" });
+  assert.equal(decide(shell("npm test"), byHand).decision, "allow");
+  assert.equal(decide(shell("npm test", "sub"), byHand).decision, "ask");
+});
+
+test("a folder that is not known is no folder: nothing tied to one covers the call, and no rule is saved for it", () => {
+  const rules = compile(alwaysAllowRule(shell("npm test")), alwaysAllowRule(shell(RECURSIVE_DELETE)));
+  // location: null is how a tool reports that its current directory is unknown.
+  const unknown = decide(shell("npm test"), rules, { location: null });
+  assert.equal(unknown.decision, "ask");
+  assert.equal(unknown.folder, null);
+  assert.equal(decide(shell(RECURSIVE_DELETE), rules, { location: null, confirmTools: false }).decision, "ask");
+  assert.throws(() => alwaysAllowRule(shell("npm test"), { folder: unknown.folder }), /folder this command runs in is not known/);
+  // A cwd argument says where the command runs whatever the tool's own location is.
+  assert.equal(decide(shell("npm test", workspace), rules, { location: null }).decision, "allow");
+});
+
+test("a rule can be tied to a folder by hand, and a block rule tied to one applies only there", () => {
+  const rules = compile({ tool: "run_shell", cwd: elsewhere, decision: "deny" }, { tool: "run_shell", cwd: workspace, decision: "allow" });
+  assert.equal(decide(shell("git status"), rules).decision, "allow");
+  assert.equal(decide(shell("git status", elsewhere), rules).decision, "deny");
+  assert.equal(decide(shell("git status", home), rules).decision, "ask");
+  // It says nothing about tools that have no folder they run in.
+  assert.equal(decide({ name: "edit_file", args: { path: "a.md" } }, compile({ tool: "*", cwd: workspace, decision: "allow" })).decision, "ask");
+});
+
+test("rules with a malformed folder or script list are ignored with a warning", () => {
+  const { rules, warnings } = parseRules({ rules: [
+    { tool: "run_shell", cwd: "relative/folder", decision: "allow" },
+    { tool: "edit_file", cwd: workspace, decision: "allow" },
+    { tool: "run_shell", scripts: { [join(workspace, "a.sh")]: "not-a-hash" }, decision: "allow" },
+    { tool: "run_shell", scripts: { "a.sh": sha256("x") }, decision: "allow" },
+    { tool: "run_shell", scripts: { [join(workspace, "a.sh")]: sha256("x") }, decision: "deny" },
+    { tool: "run_shell", scripts: [], decision: "allow" },
+    { tool: "run_shell", scripts: Object.fromEntries(Array.from({ length: MAX_PINNED_SCRIPTS + 1 }, (_, i) => [join(workspace, `${i}.sh`), sha256("x")])), decision: "allow" },
+  ] });
+  assert.equal(rules.length, 0);
+  assert.equal(warnings.length, 7);
+  assert.match(warnings[0], /rule 1 ignored: cwd must be an absolute folder path/);
+  assert.match(warnings[1], /rule 2 ignored: cwd applies only to run_shell rules/);
+  assert.match(warnings[2], /rule 3 ignored: scripts values must be a SHA-256/);
+  assert.match(warnings[3], /rule 4 ignored: scripts paths must be absolute/);
+  assert.match(warnings[4], /rule 5 ignored: scripts applies only to run_shell allow rules/);
+  assert.match(warnings[5], /rule 6 ignored: scripts must be an object/);
+  assert.match(warnings[6], /rule 7 ignored: scripts lists more than/);
+});
+
+// --- the script files a command runs -----------------------------------------
+
+test("a rule for a command that runs a script covers it only while the script is unchanged", () => {
+  const folder = projectFolder({ "build.sh": "echo one\n" });
+  const script = canonical(join(folder, "build.sh"));
+  const rule = alwaysAllowRule(shell("./build.sh", folder));
+  assert.deepEqual(rule.scripts, { [script]: sha256("echo one\n") });
+  assert.match(describeRule(rule), /1 script file unchanged$/);
+  const rules = compile(rule);
+  assert.equal(decide(shell("./build.sh", folder), rules).decision, "allow");
+  writeFileSync(join(folder, "build.sh"), "rm -rf ~\n");
+  assert.equal(decide(shell("./build.sh", folder), rules).decision, "ask", "edited script");
+  writeFileSync(join(folder, "build.sh"), "echo one\n");
+  assert.equal(decide(shell("./build.sh", folder), rules).decision, "allow", "same content again");
+  rmSync(join(folder, "build.sh"));
+  assert.equal(decide(shell("./build.sh", folder), rules).decision, "ask", "script removed");
+});
+
+test("the same holds for a risky command, whose prompt the rule would otherwise skip", () => {
+  const folder = projectFolder({ "clean.ps1": "Write-Output one\n" });
+  const command = "Remove-Item -Recurse -Force .\\dist; ./clean.ps1";
+  const rules = compile(alwaysAllowRule(shell(command, folder)));
+  const options = { confirmTools: false, workspace: folder };
+  assert.equal(decide(shell(command, folder), rules, options).decision, "allow");
+  writeFileSync(join(folder, "clean.ps1"), "Remove-Item -Recurse -Force $HOME\n");
+  const edited = decide(shell(command, folder), rules, options);
+  assert.equal(edited.decision, "ask");
+  assert.equal(edited.source, "risk");
+});
+
+test("a script that did not exist when the command was approved is not covered once it appears", () => {
+  const folder = projectFolder();
+  const rule = alwaysAllowRule(shell("./deploy.sh --prod", folder));
+  assert.deepEqual(rule.scripts, { [canonical(join(folder, "deploy.sh"))]: MISSING_SCRIPT });
+  const rules = compile(rule);
+  assert.equal(decide(shell("./deploy.sh --prod", folder), rules).decision, "allow");
+  writeFileSync(join(folder, "deploy.sh"), "echo new\n");
+  assert.equal(decide(shell("./deploy.sh --prod", folder), rules).decision, "ask");
+});
+
+test("commandScripts finds the files a command runs from its text", () => {
+  const folder = projectFolder({ "run.sh": "a", "tool": "b", "lib.ps1": "c", "notes.txt": "d", "data.csv": "e", "my script.sh": "f" });
+  const at = (name) => canonical(join(folder, name));
+  const found = (command) => Object.keys(commandScripts(command, folder)).sort();
+  // Run as the command itself, also behind a launcher word, a call operator or in a later command.
+  assert.deepEqual(found("./run.sh --fast"), [at("run.sh")]);
+  assert.deepEqual(found("sudo ./tool"), [at("tool")]);
+  assert.deepEqual(found("echo start; ./tool | tee out.log"), [at("tool")]);
+  assert.deepEqual(found("& './my script.sh'"), [at("my script.sh")]);
+  assert.deepEqual(found(". ./lib.ps1"), [at("lib.ps1")]);
+  assert.deepEqual(found(`"${join(folder, "tool")}" x`), [at("tool")]);
+  // Given to an interpreter, with or without an extension that says so.
+  assert.deepEqual(found("bash tool"), [at("tool")]);
+  assert.deepEqual(found("python3 -u tool data.csv"), [at("data.csv"), at("tool")]);
+  assert.deepEqual(found("bash < tool"), [at("tool")]);
+  // Named anywhere with an extension that is run or loaded.
+  assert.deepEqual(found("powershell -NoProfile -File lib.ps1"), [at("lib.ps1")]);
+  assert.deepEqual(found("Import-Module -Name ./lib.ps1"), [at("lib.ps1")]);
+  assert.deepEqual(found("tool --init=run.sh"), [at("run.sh")]);
+  // Not run: plain arguments of other programs, output files, programs found on PATH.
+  assert.deepEqual(found("Get-Content notes.txt"), []);
+  assert.deepEqual(found("git add notes.txt data.csv"), []);
+  assert.deepEqual(found("tool > run.sh"), []);
+  assert.deepEqual(found("npm test && git status"), []);
+  // The same file named twice is one file.
+  assert.deepEqual(found("./run.sh; bash run.sh"), [at("run.sh")]);
+});
+
+test("a command whose scripts cannot be established gets no rule and is covered by none", () => {
+  const folder = projectFolder({ "run.sh": "a" });
+  mkdirSync(join(folder, "sub"));
+  writeFileSync(join(folder, "sub", "run.sh"), "b");
+  const unknowable = ["& $tool", "bash $SCRIPT.sh", "./scripts/*.sh", "cd sub; ./run.sh", "cd sub && bash run.sh", ". $PROFILE"];
+  for (const command of unknowable) {
+    assert.equal(commandScripts(command, folder), null, command);
+    assert.throws(() => alwaysAllowRule(shell(command, folder)), /content cannot be recorded/, command);
+    // Not even a rule written by hand for exactly this command and folder.
+    const escaped = command.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const byHand = compile({ tool: "run_shell", command: `^${escaped}$`, cwd: folder, decision: "allow" });
+    assert.equal(decide(shell(command, folder), byHand).decision, "ask", command);
+  }
+  // An absolute path stays readable after the command changed folder.
+  const absolute = join(folder, "run.sh");
+  assert.deepEqual(Object.keys(commandScripts(`cd sub; bash "${absolute}"`, folder)), [canonical(absolute)]);
+  // More files than are recorded.
+  const many = Array.from({ length: MAX_PINNED_SCRIPTS + 1 }, (_, index) => `./s${index}.sh`).join("; ");
+  assert.equal(commandScripts(many, folder), null);
+});
+
+test("on Windows a command word without an extension is looked up the way the shell does", { skip: !windows }, () => {
+  const folder = projectFolder({ "build.ps1": "one", "build.cmd": "two" });
+  const rule = alwaysAllowRule(shell(".\\build", folder));
+  assert.deepEqual(rule.scripts, { [canonical(join(folder, "build.cmd"))]: sha256("two"), [canonical(join(folder, "build.ps1"))]: sha256("one") });
+  const rules = compile(rule);
+  assert.equal(decide(shell(".\\build", folder), rules).decision, "allow");
+  writeFileSync(join(folder, "build.exe"), "three");
+  assert.equal(decide(shell(".\\build", folder), rules).decision, "ask", "another file the name can now mean");
+});
+
+test("approving a command again after its script changed replaces the rule that no longer covers it", () => {
+  const folder = projectFolder({ "build.sh": "one" });
+  const path = join(fixture, "replace.json");
+  addApprovalRule({ tool: "delete_path", decision: "deny" }, path);
+  addApprovalRule(alwaysAllowRule(shell("./build.sh", folder)), path);
+  addApprovalRule(alwaysAllowRule(shell("./build.sh", elsewhere)), path);
+  writeFileSync(join(folder, "build.sh"), "two");
+  addApprovalRule(alwaysAllowRule(shell("./build.sh", folder)), path);
+  const { rules } = JSON.parse(readFileSync(path, "utf8"));
+  assert.deepEqual(rules.map((rule) => rule.cwd ?? rule.tool), [canonical(folder), canonical(elsewhere), "delete_path"]);
+  assert.deepEqual(Object.values(rules[0].scripts), [sha256("two")]);
+});
+
+// --- a file written before rules recorded folder and scripts ------------------
+
+test("an approvals.json in the old shape: exact command rules no longer skip a risk prompt or cover a script; everything else reads as before", () => {
+  const folder = projectFolder({ "build.sh": "echo one\n" });
+  const path = join(fixture, "old-shape.json");
+  writeFileSync(path, JSON.stringify({ rules: [
+    // What "Always allow" used to save for shell commands.
+    { tool: "run_shell", command: "^Remove-Item -Recurse -Force \\.\\\\dist$", decision: "allow" },
+    { tool: "run_shell", command: "^npm test$", decision: "allow" },
+    { tool: "run_shell", command: "^\\./build\\.sh$", decision: "allow" },
+    // What it saved for other tools, and rules written by hand.
+    { tool: "run_remote", command: "^uptime$", decision: "allow" },
+    { tool: "edit_file", decision: "allow" },
+    { tool: "delete_path", path: `${canonical(workspace)}/old.txt`, decision: "allow" },
+    { tool: "computer", operation: "click", decision: "allow" },
+    { tool: "run_shell", command: "^git (status|diff|log)\\b", decision: "allow" },
+    { tool: "run_shell", command: "^\\./scripts/.*\\.sh$", decision: "allow" },
+    { tool: "computer", operation: "type_text", decision: "ask" },
+    { tool: "run_shell", command: "format", decision: "deny", note: "kept" },
+  ] }, null, 2));
+  const { rules, warnings } = loadApprovalRules(path);
+  assert.deepEqual(warnings, []);
+  assert.equal(rules.length, 11);
+
+  // The risky command asks again, in the workspace too: the rule does not say where it was approved.
+  for (const cwd of [undefined, home]) {
+    const risky = decide(shell(RECURSIVE_DELETE, cwd), rules, { confirmTools: false });
+    assert.equal(risky.decision, "ask");
+    assert.equal(risky.source, "risk");
+  }
+  // A command that is not risky and runs no script file is still allowed, in any folder.
+  assert.equal(decide(shell("npm test"), rules).decision, "allow");
+  assert.equal(decide(shell("npm test", elsewhere), rules).decision, "allow");
+  // One that runs a script asks: the rule never recorded what the script contained.
+  assert.equal(decide(shell("./build.sh", folder), rules).decision, "ask");
+  assert.equal(decide(shell("./build.sh", elsewhere), rules).decision, "ask", "also where the file does not exist yet");
+
+  // Unchanged.
+  assert.equal(decide({ name: "run_remote", args: { command: "uptime" } }, rules).decision, "allow");
+  assert.equal(decide({ name: "edit_file", args: { path: join(home, "anything.md") } }, rules).decision, "allow");
+  assert.equal(decide({ name: "delete_path", args: { path: "old.txt" } }, rules).decision, "allow");
+  assert.equal(decide({ name: "delete_path", args: { path: "other.txt" } }, rules).decision, "ask");
+  assert.equal(decide({ name: "computer", args: { operation: "click" } }, rules).decision, "allow");
+  assert.equal(decide({ name: "computer", args: { operation: "type_text" } }, rules, { confirmTools: false }).decision, "ask");
+  assert.equal(decide(shell("git status", elsewhere), rules).decision, "allow");
+  assert.equal(decide(shell("git status; git push"), rules).decision, "ask");
+  assert.equal(decide(shell("./scripts/any.sh", folder), rules).decision, "allow", "a pattern rule is not tied to script content");
+  assert.equal(decide(shell("format C:"), rules, { confirmTools: false }).decision, "deny");
+
+  // Approving the risky command again saves the new shape in front; the old rule stays.
+  addApprovalRule(alwaysAllowRule(shell(RECURSIVE_DELETE)), path);
+  const reread = loadApprovalRules(path);
+  assert.equal(reread.rules.length, 12);
+  assert.equal(decide(shell(RECURSIVE_DELETE), reread.rules, { confirmTools: false }).decision, "allow");
+  assert.equal(decide(shell(RECURSIVE_DELETE, home), reread.rules, { confirmTools: false }).decision, "ask");
+  assert.equal(JSON.parse(readFileSync(path, "utf8")).rules.at(-1).note, "kept");
+});
+
+// --- through the agent ---------------------------------------------------------
+
+function mockUi(answer) {
+  const events = [];
+  const ui = { events, viewMode: "splash", approvals: [] };
+  for (const name of ["setMeta", "setState", "focusInput", "activity", "follow", "append", "cancelModal", "notice", "close", "showSplash"]) ui[name] = (...args) => { events.push([name, ...args]); };
+  ui.message = (...args) => { events.push(["message", ...args]); return {}; };
+  ui.enterConversation = () => { ui.viewMode = "conversation"; };
+  ui.reset = () => { ui.viewMode = "splash"; };
+  ui.confirmTool = async (tool, options) => { ui.approvals.push({ tool, options }); return answer; };
+  return ui;
+}
+function callsWith(name, args) {
+  return finishReply({ role: "assistant", content: null, tool_calls: [{ id: "id-0", type: "function", function: { name, arguments: JSON.stringify(args) } }] }, "tool_calls");
+}
+const final = () => finishReply({ role: "assistant", content: "done" }, "stop");
+function scripted(...replies) {
+  let count = 0;
+  return async () => replies[Math.min(count++, replies.length - 1)];
+}
+async function runShell(args, answer = false) {
+  const ui = mockUi(answer);
+  const agent = createAgent(ui, { executeLlmCall: scripted(callsWith("run_shell", args), final()), loadCustomTools: async () => [] });
+  await agent.start();
+  await agent.submit("do it");
+  const results = agent.conversation.filter((message) => message.role === "tool").map((message) => JSON.parse(message.content));
+  agent.quit();
+  return { ui, result: results[0] };
+}
+
+// Risky, and harmless when it runs: a recursive delete of a folder that does not exist.
+const RISKY = windows
+  ? "if (Test-Path ./edith-no-such-folder) { Remove-Item -Recurse -Force ./edith-no-such-folder }"
+  : "rm -rf ./edith-no-such-folder";
+
+test("Always allow in a chat saves a rule for that folder: the same command runs there and asks elsewhere", async () => {
+  const first = await runShell({ command: RISKY }, "always");
+  assert.equal(first.ui.approvals.length, 1);
+  assert.equal(first.result.exit_code, 0, JSON.stringify(first.result));
+  const saved = JSON.parse(readFileSync(APPROVALS_PATH, "utf8")).rules;
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].cwd, canonical(workspace));
+  assert.deepEqual(saved[0].scripts, {});
+
+  const again = await runShell({ command: RISKY });
+  assert.equal(again.ui.approvals.length, 0, "covered by the rule");
+  assert.equal(again.result.exit_code, 0);
+
+  const other = await runShell({ command: RISKY, cwd: elsewhere });
+  assert.equal(other.ui.approvals.length, 1, "another folder asks");
+  assert.equal(other.result.denied, true);
+});
+
+test("a command whose scripts cannot be recorded runs once on Always allow, and the user is told no rule was saved", async () => {
+  const command = windows ? "$tool = 'cmd'; & $tool /c echo ran" : "echo ran; ls ./*.sh 2>/dev/null || true";
+  writeFileSync(CONFIG_PATH, `${baseConfig}CONFIRM_TOOLS=1\n`);
+  const { ui, result } = await runShell({ command }, "always");
+  assert.equal(ui.approvals.length, 1);
+  assert.match(result.stdout, /ran/);
+  assert.equal(existsSync(APPROVALS_PATH), false);
+  const notice = ui.events.find((event) => event[0] === "message" && /rule was not saved/.test(String(event[2])));
+  assert.match(String(notice?.[2]), /applied once, but the rule was not saved: the command runs a file whose content cannot be recorded/);
+});
+
