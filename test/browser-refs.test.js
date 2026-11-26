@@ -286,3 +286,19 @@ test("a tab that closes before or while its input is sent is an error that says 
   controller.abort(new Error("Cancelled."));
   await assert.rejects(pending, /Cancelled/);
 });
+
+// --- Long web addresses (#95) ------------------------------------------------
+
+test("a long web address is still a web address; only what is typed or passed in is capped", () => {
+  const long = `https://login.example.com/saml2/idp/SSO?SAMLRequest=${"A".repeat(6_000)}`;
+  // The navigation guard: a page's own navigation or redirect to it goes ahead.
+  assert.equal(isWebUrl(long), true);
+  for (const bad of [`file:///C:/${"a".repeat(6_000)}`, `javascript:${"a".repeat(6_000)}`, `ms-word:ofe|u|https://x/${"a".repeat(6_000)}`]) assert.equal(isWebUrl(bad), false, bad.slice(0, 20));
+  // The tool's own arguments stay bounded.
+  assert.equal(MAX_URL_CHARS, 4_096);
+  const fits = `https://example.com/?q=${"a".repeat(MAX_URL_CHARS - 23)}`;
+  assert.equal(fits.length, MAX_URL_CHARS);
+  assert.equal(validateBrowserCall({ operation: "open", url: fits }).args.url, fits);
+  assert.throws(() => validateBrowserCall({ operation: "open", url: `${fits}a` }), /invalid url/);
+  assert.throws(() => validateBrowserCall({ operation: "navigate", tab: "t1", url: long }), /invalid url/);
+});

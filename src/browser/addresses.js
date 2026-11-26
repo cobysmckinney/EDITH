@@ -2,7 +2,7 @@
 // agent, what the address bar opens, and where a download is saved.
 import { existsSync } from "node:fs";
 import { extname, join, win32 } from "node:path";
-import { isWebUrl } from "./operations.js";
+import { isWebUrl, MAX_URL_CHARS } from "./operations.js";
 
 const SEARCH_URL = "https://duckduckgo.com/?q=";
 const UA_PRODUCTS = new Set(["Mozilla", "AppleWebKit", "Chrome", "Safari"]);
@@ -16,7 +16,7 @@ export function browserUserAgent(userAgent) {
 // What the address bar opens: a web address as typed, or a search for the text.
 export function addressToUrl(input) {
   const text = String(input ?? "").trim();
-  if (!text || text.length > 4_096) return null;
+  if (!text || text.length > MAX_URL_CHARS) return null;
   if (isWebUrl(text)) return text;
   const looksLikeHost = /^(localhost|[\w-]+(\.[\w-]+)+)(:\d+)?([/?#].*)?$/i.test(text) && !/\s/.test(text);
   if (looksLikeHost) {
