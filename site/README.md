@@ -168,6 +168,7 @@ details of the computer it ran on.
 The host page drives the demo with `postMessage` (same origin only): `visible`
 starts the first scenario once, `run` types a scenario's request into the
 composer. The demo takes keyboard focus only after the visitor clicks or types
-in it, so it never scrolls the page or steals focus. Requests that match no
+in it (`site/demo/focus-gate.js`; the driver's own typing does not count), so
+it never scrolls the page or steals focus. Requests that match no
 recording get a short reply listing the ones that do, and anything else the
 demo cannot do is refused with a message in the app.

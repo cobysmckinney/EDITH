@@ -10,7 +10,7 @@ import { Turn, Spinner } from './Turn.jsx';
 import { Markdown } from './Markdown.jsx';
 import { SidePanel, SIDE_CLOSE_MS } from './SidePanel.jsx';
 import { BRAND } from './brand.js';
-import { chatStatusView, chatTitle, canSettle } from './chat-store.js';
+import { chatStatusView, chatTitle, canSettle, pendingRestore } from './chat-store.js';
 import { mayTakeFocus } from './focus-policy.js';
 import { findAnchor, scrollToAnchor, followsAfterScroll } from './scroll-anchor.js';
 
@@ -107,7 +107,8 @@ function QueuedFollowUp({ followUp, reader = BRAND }) {
 }
 
 // Runs `effect` when `value` changes after mount (not for the value the view
-// mounted with: those hints were for an earlier showing of the chat).
+// mounted with: those hints were for an earlier showing of the chat, except
+// a message-box refill nobody was shown, which the view takes as it mounts).
 function useChange(value, effect) {
   const first = useRef(value);
   useEffect(() => {
@@ -184,7 +185,9 @@ export function ChatView({ chat, summary, bot = null, providers, anyWorking, ove
     lastTop.current = node.scrollTop;
   };
   const [atBottom, setAtBottom] = useState(true);
-  const [draft, setDraft] = useState(composeRequest);
+  // A follow-up handed back while this chat was not on screen is still owed
+  // to its message box (a request to compose something else comes first).
+  const [draft, setDraft] = useState(() => composeRequest ?? pendingRestore(chat));
   // A chat another EDITH process is finishing: Stop works, input waits.
   const backgroundWork = summary?.background === true;
   const busy = chat.busy || backgroundWork;
@@ -216,7 +219,11 @@ export function ChatView({ chat, summary, bot = null, providers, anyWorking, ove
     let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(release); });
     return () => { cancelAnimationFrame(frame); release(); };
   }, []);
-  useEffect(() => { if (!chat.prompt) input.current?.focus(); if (composeRequest) actions.consumeCompose(); }, []);
+  useEffect(() => {
+    if (!chat.prompt) input.current?.focus();
+    if (composeRequest) actions.consumeCompose();
+    else if (chat.restoreInput) actions.inputRestored(chat.id, chat.restoreInput.nonce);
+  }, []);
   // Keep scrolling with new output only while the reader is at the bottom.
   useLayoutEffect(() => { if (following.current) pinToBottom(); }, [chat.groups, chat.prompt, chat.plan, chat.followUp]);
   // The same when the conversation or its pane changes size without new
@@ -229,7 +236,7 @@ export function ChatView({ chat, summary, bot = null, providers, anyWorking, ove
     if (node.firstElementChild) observer.observe(node.firstElementChild);
     return () => observer.disconnect();
   }, []);
-  useChange(chat.restoreInput, value => value && setDraft(value));
+  useChange(chat.restoreInput, value => { if (value) { setDraft(value); actions.inputRestored(chat.id, value.nonce); } });
   useChange(composeRequest, value => { if (value) { setDraft(value); actions.consumeCompose(); } });
   // A finished reply offers the message box focus; it is not taken from
   // another field the user is in (a chat being renamed, the address bar).

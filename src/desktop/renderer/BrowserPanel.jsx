@@ -157,7 +157,9 @@ function Downloads({ downloads, onError }) {
 }
 
 // solo: the browser has the whole pane (the chat is hidden behind it).
-export function BrowserPanel({ view, solo, canSplit, wide, focusAddress, onWide, onClose, onError }) {
+// waiting: { chatId, text } while a chat hidden that way waits on the user;
+// onShowChat(chatId) brings that chat back into view.
+export function BrowserPanel({ view, solo, canSplit, wide, focusAddress, waiting = null, onShowChat, onWide, onClose, onError }) {
   const stage = useRef(null);
   const [more, setMore] = useState(false);
   const tab = view.tabs.find(item => item.id === view.activeTabId) ?? null;
@@ -184,6 +186,10 @@ export function BrowserPanel({ view, solo, canSplit, wide, focusAddress, onWide,
     {more && <div id="browser-more" className="browser-more">
       <p>Sign-ins are kept in EDITH's own browser profile on this computer. EDITH works in these tabs with you: the model sees a page's content when EDITH reads that page, and is never given your cookies or what a password field holds.</p>
       <ConfirmButton confirmLabel="Sign out of every site?" onConfirm={() => api.browser.clearData().then(() => setMore(false), onError)}>Clear browsing data</ConfirmButton>
+    </div>}
+    {waiting && <div className="browser-waiting-bar" role="alert">
+      <span>{waiting.text}</span>
+      <button type="button" className="primary-button small-button" onClick={() => onShowChat(waiting.chatId)}>Show the chat</button>
     </div>}
     {tab?.dialog && <PageDialog key={`${tab.id}:${tab.dialog.message}`} tab={tab} onError={onError} />}
     {tab?.certificate && <CertificatePrompt key={`${tab.id}:${tab.certificate.id}`} tab={tab} onError={onError} />}
