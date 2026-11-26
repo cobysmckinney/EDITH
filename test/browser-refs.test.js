@@ -61,7 +61,8 @@ function standInDocument(build, { url = "https://example.test/", title = "Stand-
   const body = build(element, text);
   const holds = (rect, x, y) => x >= rect.left && x < rect.left + rect.width && y >= rect.top && y < rect.top + rect.height;
   page.document = {
-    body, title, activeElement: null, defaultView: view, documentElement: body, scrollingElement: body,
+    body, title, activeElement: null, defaultView: view, documentElement: body, scrollingElement: body, readyState: "complete",
+    getElementsByTagName: () => [body, ...elementsBelow(body)],
     elementFromPoint: (x, y) => [body, ...elementsBelow(body)].filter((node) => holds(node.rect, x, y)).at(-1) ?? null,
     // A range over one text node: its boxes are the text's.
     createRange: () => ({ node: null, selectNodeContents(node) { this.node = node; }, getClientRects() { return this.node.rect ? [box(this.node.rect)] : []; } }),
@@ -94,7 +95,7 @@ const outline = (build) => agent(standInDocument(build), "snapshot").content.spl
 // expression in the tab's current document; an isolated world belongs to the
 // document it was made in. onInput(method, params) sees each input event.
 function standInTab(firstPage) {
-  const listeners = [];
+  const listeners = [], detachListeners = [];
   const worlds = new Map();
   const tab = { page: firstPage, destroyed: false, loading: false, sent: [], onInput: () => {} };
   const alive = () => { if (tab.destroyed) throw new TypeError("Object has been destroyed"); };
@@ -104,8 +105,10 @@ function standInTab(firstPage) {
     tab.page = page;
     if (announce) for (const listener of listeners) listener({}, "Page.frameNavigated", { frame: { id: "main" } });
   };
+  // The DevTools connection ends, for the reason Electron gives.
+  tab.detach = (reason) => { for (const listener of detachListeners) listener({}, reason); };
   const debug = {
-    on: (name, listener) => { if (name === "message") listeners.push(listener); },
+    on: (name, listener) => { (name === "message" ? listeners : detachListeners).push(listener); },
     isAttached: () => true, attach() {}, detach() {},
     async sendCommand(method, params = {}) {
       alive();
@@ -228,4 +231,58 @@ test("scroll says where the page is, like every other operation", async () => {
   const stuck = await tab.driver.run("scroll", { delta_y: -5_000 }).then(() => tab.driver.run("scroll", { delta_y: -100 }));
   assert.deepEqual([stuck.url, stuck.moved.y, stuck.at_top], ["https://example.test/list", 0, true]);
   assert.match(stuck.note, /Nothing scrolled/);
+});
+
+// --- A tab that closes under an action (#100) --------------------------------
+
+const consentPage = () => standInDocument((el) => el("body", {}, el("button", {}, "Allow")), { url: "https://login.example/consent", title: "Allow access?" });
+
+test("an action that closes its own tab is reported as done, with the tab closed", async () => {
+  // A consent popup closes itself on the click that finishes it.
+  const tab = standInTab(consentPage());
+  await tab.driver.run("snapshot", {});
+  tab.onInput = (_method, params) => { if (params.type === "mouseReleased") setTimeout(() => { tab.destroyed = true; }, 20); };
+  const clicked = await tab.driver.run("click", { ref: "e1" });
+  assert.deepEqual([clicked.ok, clicked.clicked, clicked.tab_closed, clicked.error], [true, '[e1] button "Allow"', true, undefined]);
+  assert.match(clicked.note, /action was sent, and the tab then closed/);
+  assert.equal("url" in clicked, false, "there is no page left to name");
+
+  // A key press that submits and closes. The connection reports the page
+  // gone ("target closed") a moment before the tab says it is destroyed.
+  const keyed = standInTab(consentPage());
+  keyed.onInput = () => { setTimeout(() => keyed.detach("target closed"), 20); };
+  const key = await keyed.driver.run("press", { key: "Enter" });
+  assert.deepEqual([key.ok, key.pressed, key.tab_closed], [true, "Enter", true]);
+});
+
+test("a tab that closes before or while its input is sent is an error that says which", async () => {
+  // While: the press was sent, its release could not be.
+  const abrupt = standInTab(consentPage());
+  await abrupt.driver.run("snapshot", {});
+  abrupt.onInput = (_method, params) => { if (params.type === "mousePressed") abrupt.destroyed = true; };
+  const pressed = await abrupt.driver.run("click", { ref: "e1" });
+  assert.deepEqual([pressed.ok, pressed.tab_closed, pressed.not_executed], [undefined, true, undefined]);
+  assert.match(pressed.error, /closed while the action was being sent.*not known whether the page received it/);
+
+  // Before: nothing was sent, whatever the operation.
+  const tab = standInTab(consentPage());
+  await tab.driver.run("snapshot", {});
+  tab.destroyed = true;
+  for (const [name, args] of [["snapshot", {}], ["click", { ref: "e1" }], ["type", { ref: "e1", text: "x" }], ["scroll", { delta_y: 100 }], ["wait_for", { text: "Done" }]]) {
+    const result = await tab.driver.run(name, args);
+    assert.deepEqual([result.ok, result.tab_closed, result.not_executed], [undefined, true, true], name);
+    assert.match(result.error, /closed before anything was sent/, name);
+    assert.doesNotMatch(result.error, /destroyed/, name);
+  }
+  assert.equal(tab.sent.some((method) => method.startsWith("Input.")), false);
+  // Another connection ending (DevTools detached by hand) is not a closed tab.
+  const detached = standInTab(consentPage());
+  detached.detach("canceled_by_user");
+  assert.equal((await detached.driver.run("snapshot", {})).content, '[e1] button "Allow"');
+  // Cancelling is still cancelling, not a closed tab.
+  const controller = new AbortController();
+  const live = standInTab(consentPage());
+  const pending = live.driver.run("wait_for", { text: "Never", timeout_ms: 5_000 }, controller.signal);
+  controller.abort(new Error("Cancelled."));
+  await assert.rejects(pending, /Cancelled/);
 });

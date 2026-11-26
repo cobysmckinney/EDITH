@@ -1319,7 +1319,9 @@ TOOL EXECUTION PROTOCOLS
            manage the tabs; dialog answers a page's alert, confirm or prompt;
            show brings a tab to your Browser panel, which EDITH uses to hand
            you a sign-in, a CAPTCHA or a verification code. Every result
-           says where the page is now. Looking (snapshot, read, screenshot,
+           says where the page is now; when an action closes its own tab
+           (a sign-in window closes itself when it is done) the result says
+           so, with the tabs still open. Looking (snapshot, read, screenshot,
            scroll, wait_for, tabs, downloads, show) never asks; in Ask mode
            each change asks, described by the control and page it acts on
            rather than a bare ref. Input is delivered to the page itself, so

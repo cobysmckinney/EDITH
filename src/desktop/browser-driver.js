@@ -85,6 +85,13 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
   // the model kept from a page that is gone fails instead of naming another
   // control (src/browser/page-agent.js).
   let nextRef = 1;
+  // Whether the operation in hand has started sending the page its input
+  // (one operation runs at a time in a tab).
+  let dispatched = false;
+  // The tab is gone for good: the DevTools connection ends with "target
+  // closed" as the page goes, which can be a moment before isDestroyed().
+  let targetClosed = false;
+  const tabClosed = () => targetClosed || webContents.isDestroyed();
   // Page dialogs waiting for an answer (src/browser/page-dialogs.js), oldest
   // first; `dialog` is the one to answer next, in the tool's words.
   let heldDialogs = [];
@@ -111,7 +118,7 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
       if (heldDialogs.length) { heldDialogs = []; dialogsChanged(); }
     }
   });
-  debug.on("detach", () => { attached = null; worldContextId = null; if (heldDialogs.length) { heldDialogs = []; dialogsChanged(); } });
+  debug.on("detach", (_event, reason) => { if (reason === "target closed") targetClosed = true; attached = null; worldContextId = null; if (heldDialogs.length) { heldDialogs = []; dialogsChanged(); } });
 
   // One connection, set up once; callers arriving meanwhile wait for the same setup.
   let attached = null;
@@ -200,7 +207,7 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
   // animations and observers then wait forever). A one-pixel capture starts
   // them again.
   async function nudge() {
-    if (isDisplayed() || webContents.isDestroyed()) return;
+    if (isDisplayed() || tabClosed()) return;
     try { await withTimeout(webContents.capturePage({ x: 0, y: 0, width: 1, height: 1 }), 2_000, "nudge"); } catch { /* best effort */ }
   }
 
@@ -223,16 +230,22 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
   async function settle(signal) {
     await sleep(SETTLE_MS, signal);
     const deadline = Date.now() + SETTLE_LOAD_MS;
-    while (!dialog && !waitingForUser() && !webContents.isDestroyed() && webContents.isLoadingMainFrame() && Date.now() < deadline) await sleep(100, signal);
+    while (!dialog && !waitingForUser() && !tabClosed() && webContents.isLoadingMainFrame() && Date.now() < deadline) await sleep(100, signal);
     await nudge();
-    return !webContents.isDestroyed() && webContents.isLoadingMainFrame();
+    return !tabClosed() && webContents.isLoadingMainFrame();
   }
 
   const location = () => ({ url: webContents.getURL(), title: String(webContents.getTitle() ?? "").slice(0, 200) });
 
+  // An action can close its own tab: a sign-in or consent window closes
+  // itself on the click that finishes it. That is where the page ended up.
+  const closedTab = () => ({ tab_closed: true,
+    note: "The action was sent, and the tab then closed: the page closed it (sign-in and consent windows do when they are done) or the user did. Use operation tabs for the tabs still open." });
+
   // What an action left behind: where the page is, and any dialog it opened.
   async function afterAction(before, signal, extra = {}) {
     const loading = await settle(signal);
+    if (tabClosed()) return { ok: true, ...extra, ...closedTab() };
     const now = location();
     return {
       ok: true, ...extra, ...now,
@@ -243,6 +256,7 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
   }
 
   async function mouseClick(x, y, { button = "left", double = false } = {}, signal) {
+    dispatched = true;
     const point = { x, y, modifiers: 0 };
     await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", ...point, button: "none" });
     for (let count = 1; count <= (double ? 2 : 1); count++) {
@@ -253,6 +267,7 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
   }
 
   async function pressKey(parsed) {
+    dispatched = true;
     for (const event of keyEvents(parsed)) await cdp("Input.dispatchKeyEvent", event);
   }
 
@@ -293,7 +308,7 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
       await untilDialog(mouseClick(x, y, { button, double }, signal));
       const result = await afterAction(before, signal, { clicked: target ?? { x, y } });
       // The same control after the click (checked, expanded, ...), when it is still there.
-      if (ref !== undefined && !result.navigated && !result.dialog) {
+      if (ref !== undefined && !result.navigated && !result.dialog && !result.tab_closed) {
         try { const now = await evaluate("describeRef", { ref }); if (now && now !== target) result.now = now; } catch { /* the page moved on */ }
       }
       return result;
@@ -303,7 +318,7 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
       const before = location();
       const field = await evaluate("focusField", { ref, replace });
       if (field.refused) throw new PageRefusal(field.refused);
-      if (text) await cdp("Input.insertText", { text });
+      if (text) { dispatched = true; await cdp("Input.insertText", { text }); }
       else if (replace && field.had_text) await pressKey({ key: "Delete", modifiers: [] });
       let value = null;
       try { value = await evaluate("fieldValue", { ref }); } catch { /* the field went away as it was filled */ }
@@ -326,6 +341,7 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
 
     async select({ ref, options }, signal) {
       const before = location();
+      dispatched = true;
       const chosen = await evaluate("chooseOptions", { ref, options });
       if (chosen.refused) throw new PageRefusal(chosen.refused);
       return afterAction(before, signal, { selected: chosen.selected, in: chosen.target });
@@ -339,6 +355,7 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
 
     async upload({ ref, files }) {
       const objectId = await evaluate("fileInput", { ref, count: files.length }, { handle: true });
+      dispatched = true;
       try { await cdp("DOM.setFileInputFiles", { files, objectId }); }
       finally { cdp("Runtime.releaseObject", { objectId }).catch(() => {}); }
       const attached = await evaluate("fileNames", { ref });
@@ -368,6 +385,7 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
       if (!dialog) throw new PageRefusal("No page dialog is open.");
       const answered = { ...dialog };
       const before = location();
+      dispatched = true;
       await answerDialog(accept, text);
       return afterAction(before, signal, { answered: { type: answered.type, accepted: accept } });
     },
@@ -376,6 +394,7 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
   // Loads a URL and reports where the tab ended up. A slow page returns
   // while still loading instead of holding the turn.
   async function navigate(url, signal) {
+    dispatched = true;
     const loaded = webContents.loadURL(url).then(() => ({ status: "loaded" }), (error) => ({ status: "failed", code: error.code ?? "", message: error.message }));
     // A load held for the user's answer is reported as still loading at once.
     let over = false;
@@ -386,6 +405,7 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
       return { error: `The page could not be loaded: ${outcome.code || outcome.message}.`, ...location() };
     }
     const loading = await settle(signal);
+    if (tabClosed()) return { ok: true, ...closedTab() };
     return { ok: true, ...location(), ...(loading || outcome.status === "loading" ? { loading: true, note: "The page is still loading; use wait_for before reading it." } : {}) };
   }
 
@@ -395,6 +415,7 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
     if (direction === "back" && !history.canGoBack()) throw new PageRefusal("There is no earlier page in this tab.");
     if (direction === "forward" && !history.canGoForward()) throw new PageRefusal("There is no later page in this tab.");
     const before = location();
+    dispatched = true;
     if (direction === "back") history.goBack(); else if (direction === "forward") history.goForward(); else webContents.reload();
     return afterAction(before, signal);
   }
@@ -404,14 +425,31 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
     try { return await evaluate("describeRef", { ref }); } catch { return null; }
   }
 
+  // Carries out one operation. A tab that closes under it ends the operation
+  // with what is known: nothing was sent, or it is not known whether the
+  // page received what was being sent. (A tab that closes after its input
+  // was delivered is a result, not an error: see afterAction.)
+  async function carryOut(work, signal) {
+    dispatched = false;
+    try { return await work(); }
+    catch (error) {
+      if (signal?.aborted || !tabClosed()) throw error;
+      return dispatched
+        ? { error: "This tab closed while the action was being sent, so it is not known whether the page received it. Use operation tabs for the tabs still open.", tab_closed: true }
+        : { error: "This tab closed before anything was sent to it. Use operation tabs for the tabs still open.", not_executed: true, tab_closed: true };
+    }
+  }
+
   return {
     describeRef, answerDialog,
     // Connects to the page (once it has a document) so its dialogs are held
     // from the start, also in tabs only the user browses.
     prepare: () => attach(),
     has: (name) => Object.hasOwn(operations, name),
-    run: (name, args, signal) => operations[name](args, signal),
-    navigate, travel, location,
+    run: (name, args, signal) => carryOut(() => operations[name](args, signal), signal),
+    navigate: (url, signal) => carryOut(() => navigate(url, signal), signal),
+    travel: (direction, signal) => carryOut(() => travel(direction, signal), signal),
+    location,
     pendingDialog: () => (dialog ? { ...dialog } : null),
     dispose() { try { if (debug.isAttached()) debug.detach(); } catch { /* already gone */ } },
   };
