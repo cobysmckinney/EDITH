@@ -252,36 +252,35 @@ export const TOOL_DEFINITIONS = withFeatureParameters([
     function: {
       name: "search_files",
       description:
-        "Search file contents through EDITH for a regular expression and return matching " +
-        "lines with file paths and line numbers. This is EDITH's equivalent of grep and does " +
-        "not need any external program. Use it to find where a symbol, string, or pattern " +
-        "appears before editing. Skips .git, node_modules, and binary or oversized files.",
+        "Search file contents for a regular expression (grep without an external program) and " +
+        "return matching lines with paths and line numbers. Skips binary files, files over " +
+        "4 MB and build, dependency and tool folders (.git, node_modules, dist, bin, ...); the " +
+        "result lists what it skipped.",
       parameters: {
         type: "object",
         properties: {
           pattern: {
             type: "string",
-            description: "Regular expression to search for, for example 'function main'.",
+            description: "Regular expression, e.g. 'function main'.",
           },
           path: {
             type: "string",
-            description: "File or directory to search. Defaults to the workspace root.",
+            description: "File or directory to search. Defaults to the workspace.",
           },
           glob: {
             type: "string",
-            description:
-              "Optional filename filter such as '*.js' or '*.{md,txt}'. Matched against the " +
-              "file name only.",
+            description: "File name filter, e.g. '*.js' or '*.{md,txt}'.",
           },
           max_results: {
             type: "integer",
             minimum: 1,
-            description: "Maximum matching lines to return. Defaults to 100, capped at 200.",
+            description: "Maximum matching lines. Defaults to 100, capped at 200.",
           },
           case_sensitive: {
             type: "boolean",
             description: "Match case exactly. Defaults to false.",
           },
+          include_skipped: { type: "boolean", description: "Also search the folders skipped by default." },
         },
         required: ["pattern"],
         additionalProperties: false,
@@ -293,30 +292,31 @@ export const TOOL_DEFINITIONS = withFeatureParameters([
     function: {
       name: "find_files",
       description:
-        "Find files by name through EDITH using a wildcard pattern, like dir /s or Get-ChildItem " +
-        "-Recurse with -Filter. Use it when you know part of a filename but not its location.",
+        "Find files by name with a wildcard pattern when you know part of a name but not its " +
+        "location. Does not enter the folders search_files skips; the result lists them.",
       parameters: {
         type: "object",
         properties: {
           pattern: {
             type: "string",
             description:
-              "Wildcard (including brace alternatives) matched against the file name, for example " +
-              "'*.ps1' or 'agent*'. A bare name such as 'main.js' matches exactly.",
+              "Wildcard matched against the file name, e.g. '*.ps1', 'agent*' or " +
+              "'*.{md,txt}'. A bare name such as 'main.js' matches exactly.",
           },
           path: {
             type: "string",
-            description: "Directory to search. Defaults to the workspace root.",
+            description: "Directory to search. Defaults to the workspace.",
           },
           max_results: {
             type: "integer",
             minimum: 1,
-            description: "Maximum paths to return. Defaults to 100, capped at 500.",
+            description: "Maximum paths. Defaults to 100, capped at 500.",
           },
           include_directories: {
             type: "boolean",
-            description: "Include matching directory names as well as files. Defaults to false.",
+            description: "Also match directory names. Defaults to false.",
           },
+          include_skipped: { type: "boolean", description: "Also enter the folders skipped by default." },
         },
         required: ["pattern"],
         additionalProperties: false,

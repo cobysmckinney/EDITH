@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { Writable } from "node:stream";
-import { AGENTS_PATH } from "./constants.js";
+import { workspaceAgentsPath } from "./paths.js";
 import { terminalText, formatToolApproval, createColorizer } from "./ui-helpers.js";
 import { createTerminalScreen, restoreOnExit } from "./terminal-screen.js";
 import { createMarkdownRenderer } from "./terminal-markdown.js";
@@ -622,7 +622,7 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
       writeFileSync(tmp, text, "utf8");
       return tmp;
     } catch (err) {
-      out(`Could not stage AGENTS.md for editing: ${err.message}\nEdit ${AGENTS_PATH} directly instead.`);
+      out(`Could not stage AGENTS.md for editing: ${err.message}\nEdit ${workspaceAgentsPath()} directly instead.`);
       return null;
     }
   }
@@ -631,7 +631,7 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
   // blocking until it closes. Returns whether the editor launched successfully.
   function launchExternalEditor(tmpPath) {
     const { command, args } = editorCommand();
-    out(`Opening ${AGENTS_PATH} in ${command}. Save and close the editor, or close without saving to discard.`);
+    out(`Opening ${workspaceAgentsPath()} in ${command}. Save and close the editor, or close without saving to discard.`);
     screen?.suspend();
     try {
       const result = spawnSync(command, [...args, tmpPath], { stdio: "inherit" });

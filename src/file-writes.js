@@ -16,8 +16,10 @@ export function fileRevision(content) {
 // POSIX ownership/mode are preserved; arbitrary ACLs, xattrs and Windows
 // security descriptors are not guaranteed to survive this replacement strategy.
 // Filesystems without hard links (FAT32, exFAT, some network shares) refuse
-// linkSync; new files are then created exclusively in place instead.
-const NO_HARDLINK_CODES = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EINVAL", "EMLINK"]);
+// linkSync; new files are then created exclusively in place instead. They do
+// not agree on the error: POSIX systems report EPERM or ENOTSUP, and Windows
+// reports ERROR_INVALID_FUNCTION, which Node passes on as EISDIR. So every
+// link failure falls back, except the one that says the file already exists.
 
 function writeNewFileExclusively(target, content) {
   // "wx" fails with EEXIST rather than replacing someone else's file.
@@ -39,7 +41,11 @@ function installNewFile(temporary, target, content) {
     // fails with EEXIST, never replacing someone else's file.
     linkSync(temporary, target);
   } catch (err) {
-    if (!NO_HARDLINK_CODES.has(err.code)) throw err;
+    if (err.code === "EEXIST") throw err;
+    // Exclusive creation cannot replace a file either, so falling back on an
+    // error this code does not recognise is safe: a failure that would stop
+    // any write (the folder is gone, access is denied) fails again here. Only
+    // the all-or-nothing installation is lost.
     writeNewFileExclusively(target, content);
   }
 }
