@@ -41,7 +41,8 @@ function batchInput(args, { taskId, signal }) {
   if (!taskId) throw new Error('No active task for batch.');
   if (!args || Object.keys(args).some(key => !INPUT_KEYS.includes(key))) throw new Error('Invalid batch arguments.');
   if (typeof args.parameters !== 'string' || args.parameters.length > 12000) throw new Error('Invalid batch parameters.');
-  const parameters = JSON.parse(args.parameters);
+  let parameters;
+  try { parameters = JSON.parse(args.parameters); } catch { throw new Error('Invalid batch parameters: not valid JSON.'); }
   if (!parameters || typeof parameters !== 'object' || Array.isArray(parameters) ||
       ['source_sha256', 'source_path_sha256', 'id_column'].some(key => Object.hasOwn(parameters, key))) throw new Error('Invalid batch parameters.');
   const { source, sha } = collectCsvBatch(args, { signal });
@@ -101,6 +102,15 @@ const batchStatus = ledger => ({ batch_id: ledger.batchId, revision: ledger.inpu
   rows: ledger.rows.slice(0, 20).map(rowView),
   rows_total: ledger.rows.length, rows_has_more: ledger.rows.length > 20 });
 
+// Why a batch call was refused, in the words of the check that refused it.
+// Those messages name a limit, a column or a line number, never row content.
+// Cancellation is the dispatcher's to report.
+function refusal(error, context, outcome) {
+  if (context.signal?.aborted) throw error;
+  const reason = error instanceof Error && error.message ? error.message.replace(/[.\s]*$/, '.') : 'Invalid batch call.';
+  return { error: `${reason} ${outcome}; no state changed.` };
+}
+
 const handlers = {
   batch_begin(args, context) {
     try {
@@ -111,7 +121,7 @@ const handlers = {
       context.signal.throwIfAborted();
       state.ledger = next;
       return { action: 'batch_started', ...batchStatus(next) };
-    } catch { return { error: 'Batch source or task mismatch; no state changed. Inspect the exact source and method.' }; }
+    } catch (error) { return refusal(error, context, 'Batch not started'); }
   },
   batch_report(args, context) {
     try {
@@ -120,7 +130,7 @@ const handlers = {
       resumeBatch(ledger, batchInput(args, context));
       context.signal.throwIfAborted();
       return { action: 'batch_reported', ...batchStatus(ledger) };
-    } catch { return { error: 'Batch source, revision, method or parameters mismatch; no state changed.' }; }
+    } catch (error) { return refusal(error, context, 'Batch not reported'); }
   },
   batch_read(args, context) {
     try {
@@ -132,7 +142,7 @@ const handlers = {
       return { action: 'batch_read_state', batch_id: ledger.batchId, revision: ledger.inputRevision,
         counts: accountBatch(ledger), start: args.start, total: ledger.rows.length,
         rows: ledger.rows.slice(args.start - 1, args.start - 1 + 20).map(rowView), has_more: args.start - 1 + 20 < ledger.rows.length };
-    } catch { return { error: 'Batch source, revision, method, parameters or page mismatch; no state changed.' }; }
+    } catch (error) { return refusal(error, context, 'Batch page not read'); }
   },
   batch_interpret(args, context) {
     try {
@@ -145,7 +155,7 @@ const handlers = {
       context.signal.throwIfAborted();
       state.ledger = next;
       return { action: 'batch_interpreted', ...batchStatus(next) };
-    } catch { return { error: 'Batch interpretation invalid or source/revision/method/parameters mismatch; no state changed.' }; }
+    } catch (error) { return refusal(error, context, 'Batch interpretation invalid'); }
   },
 };
 

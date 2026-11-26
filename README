@@ -1562,7 +1562,7 @@ VALIDATION
            Node built-in tests under test/, including offline computer-use
            contract/translation/validation cases. Uses temporary fixture
            homes/workspaces and mocked provider/UI/process adapters, not live
-           credentials/providers. Windows-only cases are skipped unless opted in.
+           credentials/providers. Windows-only cases run only on Windows.
            Linux portable checks do not establish Windows/PowerShell correctness.
            Run the Windows VM checklist before release acceptance.
 

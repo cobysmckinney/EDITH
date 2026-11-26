@@ -222,6 +222,34 @@ test("bounded schema validation enforces supported types, presence, nested objec
   assert.throws(() => validateToolArguments("custom", {}, customDefinition(nested)), /complexity/);
 });
 
+test("a note's source is free text, not a path", () => {
+  for (const source of ["", "   ", "Email from Ana, 3 Nov\nSubject: fares", "https://example.test/fares"]) {
+    assert.deepEqual(validateToolArguments("task_notes", { action: "add", text: "Fare is $212", source }), { action: "add", text: "Fare is $212", source });
+  }
+  // The same name is still a path where it is one.
+  assert.throws(() => validateToolArguments("move_path", { source: "", destination: "b" }), /source needs a nonempty/);
+});
+
+test("a native call with empty arguments is a call without parameters", () => {
+  const reply = (args) => ({ message: { tool_calls: [{ id: "c1", type: "function", function: { name: "read_clipboard", arguments: args } }] } });
+  for (const empty of ["", "  ", "{}"]) {
+    const [call] = prepareToolCalls(reply(empty), "native");
+    assert.equal(call.name, "read_clipboard");
+    assert.deepEqual(call.args, {});
+  }
+  assert.throws(() => prepareToolCalls(reply("{"), "native"), /Invalid JSON arguments for read_clipboard/);
+});
+
+test("a JPEG cut off inside its frame header is not an image", async () => {
+  const { inspectImage } = await import("../src/image-format.js");
+  // FF D8, fill bytes, then SOF0 whose two-byte segment ends the buffer.
+  const truncated = Buffer.from([0xff, 0xd8, ...Array(9).fill(0xff), 0xc0, 0x00, 0x02]);
+  assert.equal(inspectImage(truncated), null);
+  const whole = Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0x10, 0x00, 0x20, 0x03, ...Array(9).fill(0), 0xff, 0xd9]);
+  assert.deepEqual(inspectImage(whole), { mime: "image/jpeg", width: 32, height: 16 });
+  for (let length = 0; length < whole.length; length++) assert.doesNotThrow(() => inspectImage(whole.subarray(0, length)), `cut at ${length}`);
+});
+
 test("builtin optional types, unknown keys and all path fields are checked clearly", () => {
   assert.throws(() => validateToolArguments("read_file", { filename: "a", max_lines: "1" }), /max_lines: expected integer/);
   assert.throws(() => validateToolArguments("read_file", { filename: "a", start_line: 0 }), /minimum/);

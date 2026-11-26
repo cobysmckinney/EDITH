@@ -475,6 +475,10 @@ export function bridgeRequestHistory(messages) {
 // same-turn corrective feedback instead of ending the turn.
 export class BridgeProtocolError extends Error {}
 
+// Arguments that share a name with a path argument but hold free text: a
+// note's source is "URL, file path, message", and may be empty or several lines.
+const FREE_TEXT_ARGUMENTS = { task_notes: ["source"] };
+
 export function validateToolArguments(name, args, toolDefinitions = TOOL_DEFINITIONS) {
   const definition = toolDefinitions.find((tool) => tool.function.name === name);
   if (!definition) throw new BridgeProtocolError(`Unknown host tool: ${name}. Nothing executed.`);
@@ -494,7 +498,7 @@ export function validateToolArguments(name, args, toolDefinitions = TOOL_DEFINIT
   // properties in arbitrary custom tool schemas.
   if (TOOL_DEFINITIONS.some((tool) => tool.function.name === name)) {
     for (const key of ["path", "filename", "source", "destination", "cwd"]) {
-      if (!Object.hasOwn(args, key)) continue;
+      if (!Object.hasOwn(args, key) || FREE_TEXT_ARGUMENTS[name]?.includes(key)) continue;
       if (typeof args[key] !== "string" || !args[key].trim() || /[\x00-\x1f\x7f]/.test(args[key])) {
         throw new BridgeProtocolError(`${name} ${key} needs a nonempty path without control characters.`);
       }
@@ -582,7 +586,9 @@ function parseNativeArguments(name, call, toolDefinitions) {
   }
   let args;
   try {
-    args = JSON.parse(call.function.arguments);
+    // Some providers send "" for a call without parameters; bridge mode
+    // reads empty parentheses the same way.
+    args = call.function.arguments.trim() === "" ? {} : JSON.parse(call.function.arguments);
   } catch {
     throw new BridgeProtocolError(`Invalid JSON arguments for ${name}. Nothing executed.`);
   }
