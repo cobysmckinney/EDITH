@@ -14,7 +14,7 @@
 import { executeLlmCall } from "./api.js";
 import { readProviders, balanceRoutes, disableProvider, isProviderDisabled, providerToolMode } from "./providers.js";
 import { normalizeToolMode } from "./config.js";
-import { nextDayStart, untilLabel, usageLimitResetAt } from "./usage-limits.js";
+import { nextDayStart, unstatedLimitEnd, untilLabel, usageLimitResetAt } from "./usage-limits.js";
 import { recordDiagnostic } from "./diagnostics.js";
 
 export const MAX_COOLDOWN_MS = 10 * 60_000;
@@ -196,8 +196,9 @@ export function routingView(selection, { env = process.env, read = readProviders
     providers: plan.routes.map(({ id, name, model }) => ({ id, name, model })) };
 }
 
-// A usage limit switches the provider off until it resets: resetAt when the
-// provider said when (usageLimitResetAt), otherwise the start of the next day.
+// A usage limit switches the provider off until resetAt: the time the
+// provider gave (usageLimitResetAt) or the default for a limit that gives
+// none (unstatedLimitEnd). Without a resetAt, the start of the next day.
 export function recordUsageLimit(id, { now = new Date(), resetAt = null, disable = disableProvider } = {}) {
   if (!id) return null;
   const until = resetAt instanceof Date && resetAt > now ? resetAt : nextDayStart(now);
@@ -227,8 +228,8 @@ export async function balancedLlmCall(messages, onText, signal, options = {}, { 
   const onUsageLimit = (target, error) => {
     const id = target?.id ?? plan.activeId;
     const name = target?.name ?? plan.state?.providers.find((provider) => provider.id === id)?.name ?? "The provider";
-    const resetAt = usageLimitResetAt(error);
-    limited.push({ name, until: record(id, { resetAt }) ?? resetAt });
+    const stated = usageLimitResetAt(error);
+    limited.push({ name, until: record(id, { resetAt: stated ?? unstatedLimitEnd(error) }) ?? stated });
   };
   const routed = plan.routes.length ? { routes: plan.routes, balancer: rest.balancer ?? providerBalancer } : {};
   const endpoint = plan.endpoint ? { endpoint: plan.endpoint, mode: rest.mode ?? plan.endpoint.toolMode } : {};

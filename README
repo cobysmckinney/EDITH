@@ -672,9 +672,11 @@ MODEL PROVIDERS
 
        Usage limits: when a provider reports that its quota, credit or daily
        cap is used up (HTTP 402, or a 429 that says so; Codex and Claude Code
-       report their plan limits), EDITH switches it off until midnight on this
-       computer and is never retried on it before then. A short per-minute
-       rate limit is only retried. While it is off, the request continues on
+       report their plan limits), EDITH switches it off until the limit
+       resets (see USAGE LIMITS AND PAUSED TASKS) and never retries on it
+       before then. A short rate limit is only retried: a per-minute one, or
+       a 429 that says no more than "limit reached" (a gateway's rate or
+       concurrency limit). While it is off, the request continues on
        another saved provider that serves the same model (balancing on or
        off); if there is none, messages fail at once with the time it comes
        back. The picker and Settings show "off until"; Re-enable turns it back
@@ -831,8 +833,11 @@ USAGE LIMITS AND PAUSED TASKS
        A provider's usage limit (a daily credit or token quota, out of
        credit, HTTP 402) is told apart from a short rate limit. The provider
        is switched off until it resets: the time it gives ("Quota resets in
-       1h 38m", a reset time, a retry-after header), or else the start of
-       the next day. The request moves to the next saved provider that
+       1h 38m", a reset time, a retry-after header). When it gives none, a
+       daily, weekly or monthly cap keeps it off until the start of the next
+       day, and anything else (out of credit, a quota that names no period)
+       for an hour, after which EDITH asks it again and switches it off again
+       if it is still out. The request moves to the next saved provider that
        serves the model at once; moving off exhausted providers does not use
        up REQUEST_RETRIES.
 
