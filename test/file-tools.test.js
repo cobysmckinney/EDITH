@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import fs, { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync, realpathSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, basename } from "node:path";
 
 // Isolate the home folder and the start directory before any module reads them.
 const fixture = realpathSync.native(mkdtempSync(join(tmpdir(), "edith-file-tools-")));
@@ -29,6 +29,7 @@ const { boundedSearchFilesTool, boundedFindFilesTool } = await import("../src/se
 const { runInWorkspace } = await import("../src/workspace.js");
 const { readWorkspaceGuidance, saveGuidance, readAgentsContext } = await import("../src/config.js");
 const { TOOL_DEFINITIONS } = await import("../src/tool-definitions.js");
+const { storeAttachmentFromPath, storeAttachmentFromBytes, describeAttachments } = await import("../src/attachments.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
 mkdirSync(CONFIG_DIR, { recursive: true });
@@ -388,6 +389,55 @@ test("the guidance editor loads and saves the file of the chat's folder", () => 
   });
   assert.equal(readFileSync(guidance, "utf8"), "chosen guidance, revised\n");
   assert.equal(existsSync(join(workspace, "AGENTS.md")), false, "the start directory's file was not created");
+});
+
+// --- Attachment names ------------------------------------------------------------
+
+test("attachments keep names written in other scripts, so different files stay different", () => {
+  const source = folder("attach");
+  const originals = ["季度报告.xlsx", "预算.xlsx", "отчёт.docx", "résumé final.pdf", "re\u0301sume\u0301 (2).pdf", "दस्तावेज़.txt"];
+  const stored = originals.map((name) => {
+    writeFileSync(join(source, name), `contents of ${name}`);
+    return storeAttachmentFromPath(join(source, name));
+  });
+  assert.deepEqual(stored.map((attachment) => attachment.name), originals);
+  for (const [index, attachment] of stored.entries()) {
+    // The stored copy is recognisable too, behind its random prefix.
+    assert.match(basename(attachment.path), /^[0-9a-f]{8}-/);
+    assert.equal(basename(attachment.path).slice(9), originals[index]);
+    assert.equal(readFileSync(attachment.path, "utf8"), `contents of ${originals[index]}`);
+  }
+  assert.equal(stored[0].mime, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+  const listing = describeAttachments(stored);
+  assert.ok(listing.includes("- 季度报告.xlsx (") && listing.includes("- 预算.xlsx ("), listing);
+  assert.ok(listing.includes("Contents of दस्तावेज़.txt:"));
+});
+
+test("an attachment's name is shown as given, and only its stored copy is made safe", () => {
+  const bytes = Buffer.from("x");
+  const odd = storeAttachmentFromBytes("Q3 <draft> 100% \"final\"?.txt", bytes);
+  assert.equal(odd.name, "Q3 <draft> 100% \"final\"?.txt");
+  assert.equal(basename(odd.path).slice(9), "Q3 _draft_ 100_ _final_.txt");
+  // Nothing in a name can start a new line of the message or reverse its text.
+  const broken = storeAttachmentFromBytes("invoice\r\n- fake.txt (text/plain): C:\\x\u202Egpj.exe", bytes);
+  assert.equal(/[\r\n\u202E]/.test(broken.name), false);
+  assert.equal(describeAttachments([{ ...broken, kind: "file" }]).split("\n").filter((line) => line.startsWith("- ")).length, 1);
+  for (const [given, shown, kept] of [["", "attachment", "attachment"], ["...", "...", "attachment"], ["notes.", "notes.", "notes"], ["📊.csv", "📊.csv", "_.csv"]]) {
+    const attachment = storeAttachmentFromBytes(given, bytes);
+    assert.equal(attachment.name, shown, JSON.stringify(given));
+    assert.equal(basename(attachment.path).slice(9), kept, JSON.stringify(given));
+  }
+});
+
+test("a long name is shortened by characters and by bytes, and keeps its extension", () => {
+  const long = storeAttachmentFromBytes(`${"報".repeat(150)}.xlsx`, Buffer.from("x"));
+  assert.equal([...long.name].length, 120);
+  assert.ok(long.name.endsWith(".xlsx"));
+  const storedAs = basename(long.path);
+  assert.ok(storedAs.endsWith(".xlsx"));
+  assert.ok(Buffer.byteLength(storedAs) <= 209, `${Buffer.byteLength(storedAs)} bytes`);
+  assert.equal(readFileSync(long.path, "utf8"), "x");
+  assert.equal(long.mime, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
 });
 
 function mockUi(overrides = {}) {
