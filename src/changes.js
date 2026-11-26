@@ -29,8 +29,8 @@
 //   folder (bounded, REMOTE_FILE_BUDGET_BYTES per target), and rollback sends
 //   them back. read_only hosts refuse apply/rollback; production hosts are
 //   shown prominently in the approval.
-import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
-import { join, win32 } from "node:path";
+import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { basename, join, win32 } from "node:path";
 import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
 import { stopChildTree } from "./process-tree.js";
@@ -62,6 +62,8 @@ const TAIL_CHARS = 6_000;
 // How long a finished script's output pipes are read before it is reported.
 const EXIT_GRACE_MS = 1_000;
 const MAX_ENCODED_COMMAND = 24_000;
+// Parts of an apply script that prevent a dry run, kept in the record.
+const MAX_STORED_BLOCKERS = 20;
 const WINDOWS_ONLY = "Safe changes (change_*) currently support Windows only.";
 
 export function changesDir() { return join(CONFIG_DIR, "changes"); }
@@ -590,8 +592,9 @@ export async function planChange(args = {}, { agentId, signal } = {}) {
   let plan;
   try { plan = validatePlan(args); } catch (error) { return { error: error.message }; }
   const scripts = Object.fromEntries(Object.entries(plan.scripts).filter(([, value]) => value));
-  const analysis = await analyzeScripts(scripts, [], signal);
+  const analysis = await analyzeScripts(scripts, ["apply"], signal);
   if (analysis.error) return { error: analysis.error };
+  const dryRun = previewAnalysis(analysis.result.apply?.commands);
   const parseErrors = Object.entries(analysis.result).flatMap(([name, item]) => (item.parse_errors ?? []).map((message) => `${name}_script ${message}`));
   if (parseErrors.length) return { error: "The scripts have PowerShell syntax errors; nothing was recorded.", parse_errors: parseErrors };
   const scriptCheck = await externalScriptCheck(scripts);
@@ -612,6 +615,8 @@ export async function planChange(args = {}, { agentId, signal } = {}) {
     timeout_seconds: plan.timeout_seconds,
     scripts: { apply: "scripts/apply.ps1", verify: "scripts/verify.ps1", rollback: plan.scripts.rollback ? "scripts/rollback.ps1" : null },
     risk: risk.map(({ category, label }) => ({ category, label })),
+    // Whether change_preview can dry-run the apply script, and what prevents it.
+    analysis: storedAnalysis(dryRun),
     ...(scriptCheck ? { script_check: scriptCheck } : {}),
     snapshots: {},
     history: [],
@@ -633,8 +638,19 @@ export async function planChange(args = {}, { agentId, signal } = {}) {
     rollback: plan.scripts.rollback ? "rollback_script provided" : "generated from the before snapshot",
     ...(risk.length ? { risk: describeRisk(risk) } : {}),
     ...(scriptCheck ? { script_check: scriptCheck } : {}),
-    next: `change_snapshot {"id":"${id}","phase":"before"}, then change_preview, then change_apply (asks for approval, verifies, keeps an after snapshot).`,
+    previewable: record.analysis.previewable,
+    ...(record.analysis.previewable ? {} : { preview_blockers: record.analysis.blocking, preview_blockers_total: record.analysis.blocking_total }),
+    next: nextAfterPlan(record),
   };
+}
+
+// The shortest safe path from a new plan: a dry run only when one can exist,
+// then change_apply, which takes the before snapshot itself.
+function nextAfterPlan(record) {
+  const apply = `change_apply {"id":"${record.id}"} (asks the user for approval, takes the before snapshot itself, verifies, keeps an after snapshot)`;
+  if (record.analysis.previewable) return `change_preview {"id":"${record.id}"} for a dry run with -WhatIf, then ${apply}.`;
+  const count = record.analysis.blocking_total;
+  return `${apply}. Skip change_preview: no dry run is possible, because ${count} part${count === 1 ? "" : "s"} of apply_script would really run under -WhatIf (preview_blockers). The approval shows them to the user.`;
 }
 
 // ---------------------------------------------------------------------------
@@ -985,16 +1001,37 @@ export function classifyPreviewCommand(command) {
   }
 }
 
+// What a dry run of an apply script would meet, from the analyzer's list of
+// its commands: the parts that would really run under -WhatIf (blocking, as
+// { line, command, reason }), the native commands among them, and the
+// commands that honor -WhatIf. change_plan stores the verdict and
+// change_preview decides on it again before it runs anything.
+function previewAnalysis(commands = []) {
+  const classified = commands.map((command) => ({ ...command, ...classifyPreviewCommand(command) }));
+  const item = (command) => ({ line: command.line, command: command.text, reason: command.reason });
+  const blocking = classified.filter((command) => command.blocking);
+  return {
+    blocking: blocking.map(item),
+    nativeCommands: [...new Set(blocking.filter((command) => command.native).map((command) => command.name))],
+    whatIfCapable: classified.filter((command) => command.whatif).map(item),
+  };
+}
+
+// The verdict kept in the record (record.analysis). Records planned before
+// change_plan analyzed the script have none until a preview is asked for.
+function storedAnalysis(dryRun) {
+  return { previewable: !dryRun.blocking.length, blocking_total: dryRun.blocking.length, blocking: dryRun.blocking.slice(0, MAX_STORED_BLOCKERS) };
+}
+
 export async function previewChange(args = {}, context = {}) {
   const { signal } = context;
   return changeOperation(args, async (record) => {
     const apply = readScript(record.id, "apply");
     const analysis = await analyzeScripts({ apply }, ["apply"], signal);
     if (analysis.error) return { error: analysis.error };
-    const commands = (analysis.result.apply?.commands ?? []).map((command) => ({ ...command, ...classifyPreviewCommand(command) }));
-    const item = (command) => ({ line: command.line, command: command.text, reason: command.reason });
-    const blocking = commands.filter((command) => command.blocking);
-    const whatIfCapable = commands.filter((command) => command.whatif).map(item);
+    const dryRun = previewAnalysis(analysis.result.apply?.commands);
+    const { blocking, nativeCommands, whatIfCapable } = dryRun;
+    record.analysis = storedAnalysis(dryRun);
     const scriptCheck = await externalScriptCheck({ apply });
     const note = "Preview is best effort: it relies on each cmdlet's own -WhatIf support. Native commands (reg.exe, sc.exe, secedit, auditpol, netsh, dism...) and .NET method calls never honor -WhatIf.";
     if (blocking.length) {
@@ -1005,8 +1042,8 @@ export async function previewChange(args = {}, context = {}) {
       return {
         action: "change_preview", id: record.id, executed: false,
         message: "Preview was not run: these parts of apply_script would really change the system even under -WhatIf. Nothing was executed. Review them against the plan, or rewrite them with cmdlets that support -WhatIf.",
-        blocking: blocking.slice(0, 50).map(item),
-        native_commands: [...new Set(blocking.filter((command) => command.native).map((command) => command.name))],
+        blocking: blocking.slice(0, 50),
+        native_commands: nativeCommands,
         whatif_capable: whatIfCapable.slice(0, 50), note,
         ...(scriptCheck ? { script_check: scriptCheck } : {}),
       };
@@ -1284,6 +1321,7 @@ function describeRecord(record) {
       rollback: record.scripts.rollback ? headLines(readScript(record.id, "rollback"), 30) : "generated from the before snapshot",
     },
     snapshots: Object.fromEntries(Object.entries(record.snapshots ?? {}).map(([phase, snap]) => [phase, { at: snap.at, complete: snap.complete }])),
+    ...(record.analysis ? { previewable: record.analysis.previewable } : {}),
     ...(record.preview ? { preview: record.preview } : {}), ...(record.apply ? { apply: record.apply } : {}),
     ...(record.verify ? { verify: record.verify } : {}), ...(record.rollback ? { rollback: record.rollback } : {}),
     ...(diff ? { diff: boundedDiff(diff) } : {}),
@@ -1477,6 +1515,69 @@ export async function scriptApprovalDetail(name, args = {}) {
   return { approval_text: lines.join("\n") };
 }
 
+const PREVIEW_LINES_SHOWN = 8;
+const STATE_FIELDS_SHOWN = 6;
+const PREVIEW_LOG_BYTES = 64 * 1024;
+
+// The start of a preview's log, read from this record's own logs folder.
+function previewLogHead(record) {
+  let fd;
+  try {
+    fd = openSync(join(recordDir(record.id), "logs", basename(String(record.preview?.log ?? ""))), "r");
+    const buffer = Buffer.alloc(PREVIEW_LOG_BYTES);
+    return buffer.toString("utf8", 0, readSync(fd, buffer, 0, buffer.length, 0));
+  } catch { return ""; }
+  finally { if (fd !== undefined) { try { closeSync(fd); } catch { /* already closed */ } } }
+}
+
+const shownLines = (lines, count) => [
+  ...lines.slice(0, count).map((line) => `    ${line}`),
+  ...(lines.length > count ? [`    ... ${lines.length - count} more`] : []),
+];
+
+// What the dry run said, for the apply approval: its "What if:" lines (its
+// first output lines when PowerShell words them differently), or the parts
+// of the script that make a dry run impossible, or that none was run.
+function previewLines(record) {
+  const { preview, analysis } = record;
+  if (preview?.executed) {
+    const output = previewLogHead(record).split(/\r?\n/).map((line) => clip(line.trim(), 160)).filter(Boolean)
+      .filter((line) => !line.startsWith("---- "));
+    const whatIf = output.filter((line) => /^what ?if:/i.test(line));
+    return [`Preview: dry run at ${preview.at}, exit code ${preview.exit_code ?? "none"}${whatIf.length ? "" : "; it reported no \"What if:\" lines"}`,
+      ...shownLines(whatIf.length ? whatIf : output, PREVIEW_LINES_SHOWN)];
+  }
+  const total = analysis?.previewable === false ? analysis.blocking_total : preview?.executed === false ? preview.blocking : 0;
+  if (!total) return [`Preview: not run${analysis?.previewable ? " (a dry run is possible: change_preview)" : ""}`];
+  const blockers = (analysis?.blocking ?? []).slice(0, PREVIEW_LINES_SHOWN).map((item) => `    line ${item.line}: ${clip(item.command, 100)} (${item.reason})`);
+  return [`Preview: cannot be previewed: ${total} part${total === 1 ? "" : "s"} of the apply script would really run under -WhatIf`,
+    ...blockers, ...(blockers.length && total > blockers.length ? [`    ... ${total - blockers.length} more`] : [])];
+}
+
+// One captured field as a line: long text (task XML, a custom target's
+// output) is its line count and first line.
+function stateValue(value) {
+  const lines = String(value ?? "").split(/\r?\n/).filter((line) => line.trim());
+  return lines.length > 1 ? `${lines.length} lines, first: ${clip(lines[0].trim(), 80)}` : clip(lines[0]?.trim() ?? "", 100);
+}
+
+// The targets as the before snapshot captured them, for the apply approval:
+// the values the change is about to replace.
+function currentStateLines(record) {
+  const before = record.snapshots.before;
+  if (!before) return [];
+  const lines = ["", `Current state (before snapshot of ${before.at}):`];
+  for (const target of record.targets) {
+    const entry = (before.targets ?? []).find((candidate) => candidate.index === target.index);
+    lines.push(`  ${target.label}:`);
+    if (!entry?.ok) { lines.push(`    not captured${entry?.error ? `: ${clip(entry.error, 120)}` : ""}`); continue; }
+    const state = flattenState(target.type, readState(record.id, "before", target));
+    const fields = [...(state.size ? state : Object.entries(entry.summary ?? {}))].map(([field, value]) => `${field}: ${stateValue(value)}`);
+    lines.push(...(fields.length ? shownLines(fields, STATE_FIELDS_SHOWN) : ["    (captured)"]));
+  }
+  return lines;
+}
+
 export async function applyApprovalDetail(args = {}) {
   const record = loadRecord(text(args.id));
   const place = await executionPlace(record);
@@ -1490,6 +1591,8 @@ export async function applyApprovalDetail(args = {}) {
     "Targets:", ...record.targets.map((target) => `  - ${target.label}${target.needs_admin ? " (admin)" : ""}`),
     before ? `Before snapshot: ${before.at}${before.complete ? "" : " (INCOMPLETE)"}` : "Before snapshot: will be taken first",
     `Rollback: ${record.scripts.rollback ? "rollback_script" : "restore from the before snapshot"}`,
+    ...previewLines(record),
+    ...currentStateLines(record),
     "", "Apply script:", indent(headLines(apply, SCRIPT_LINES_SHOWN)),
     "", "Verify script:", indent(headLines(verify, 12)),
     // The snapshots around the apply run these too.

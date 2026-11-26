@@ -426,6 +426,56 @@ test("preview refuses native commands and executes nothing", { skip: skipWindows
   assert.equal(keyExists(key), false, "nothing ran");
 });
 
+test("change_plan says whether a dry run can exist; the apply approval shows the preview and the current state", { skip: skipWindows }, async () => {
+  const withMode = () => {
+    const key = newKey();
+    run(`New-Item -Path '${key}' -Force | Out-Null; Set-ItemProperty -LiteralPath '${key}' -Name Mode -Value 1 -Type DWord`);
+    return key;
+  };
+
+  // A native command: no dry run can exist, so the path is plan, then apply.
+  const nativeKey = withMode();
+  const native = await changes.planChange({ title: "Native", reason: "test", targets: [{ type: "registry", path: nativeKey }],
+    apply_script: `reg.exe add "${nativeKey.replace("HKCU:", "HKCU")}" /v Mode /t REG_DWORD /d 2 /f | Out-Null`, verify_script: verifyValue(nativeKey, "Mode", 2) });
+  assert.equal(native.previewable, false, JSON.stringify(native));
+  assert.equal(native.preview_blockers_total, 1);
+  assert.equal(native.preview_blockers[0].line, 1);
+  assert.match(native.preview_blockers[0].reason, /native command/);
+  assert.match(native.next, /^change_apply \{"id":"CHG-\d{8}-\d{3}"\}/);
+  assert.match(native.next, /Skip change_preview/);
+  assert.doesNotMatch(native.next, /change_snapshot/);
+  assert.deepEqual(changes.loadRecord(native.id).analysis, { previewable: false, blocking_total: 1, blocking: native.preview_blockers });
+  const nativeDetail = (await changes.applyApprovalDetail({ id: native.id })).approval_text;
+  assert.match(nativeDetail, /Preview: cannot be previewed: 1 part of the apply script would really run under -WhatIf\n    line 1: reg\.exe add [^\n]*\(reg\.exe is a native command/);
+  assert.match(nativeDetail, /Before snapshot: will be taken first/);
+  assert.doesNotMatch(nativeDetail, /Current state/);
+  assert.equal((await changes.applyChange({ id: native.id })).status, "applied", "the second call applies it");
+  assert.equal((await changes.changeLog({ id: native.id })).change.previewable, false);
+
+  // A cmdlet that honors -WhatIf: the approval then shows what the dry run said and the values it would replace.
+  const key = withMode();
+  const cmdlet = await changes.planChange({ title: "Cmdlet", reason: "test", targets: [{ type: "registry", path: key }],
+    apply_script: `Set-ItemProperty -LiteralPath '${key}' -Name Mode -Value 2 -Type DWord`, verify_script: verifyValue(key, "Mode", 2) });
+  assert.equal(cmdlet.previewable, true, JSON.stringify(cmdlet));
+  assert.equal(cmdlet.preview_blockers, undefined);
+  assert.match(cmdlet.next, /^change_preview \{"id":"CHG-\d{8}-\d{3}"\} for a dry run with -WhatIf, then change_apply /);
+  assert.match((await changes.applyApprovalDetail({ id: cmdlet.id })).approval_text, /Preview: not run \(a dry run is possible: change_preview\)\n/);
+  assert.equal((await changes.previewChange({ id: cmdlet.id })).executed, true);
+  assert.equal((await changes.snapshotChange({ id: cmdlet.id, phase: "before" })).complete, true);
+  const detail = (await changes.applyApprovalDetail({ id: cmdlet.id })).approval_text;
+  assert.match(detail, /Preview: dry run at \S+, exit code 0\n    What if: Performing the operation/);
+  assert.match(detail, /Current state \(before snapshot of \S+\):\n  registry [^\n]+:\n(?:    [^\n]+\n)*    \[\(key\)\] Mode: DWord: 1\n/);
+  assert.equal(regValue(key, "Mode"), "1", "neither the preview nor the approval text changed anything");
+
+  // A record planned before change_plan analyzed the script still applies, verifies and rolls back.
+  editRecord(cmdlet.id, (record) => { delete record.analysis; delete record.preview; });
+  assert.match((await changes.applyApprovalDetail({ id: cmdlet.id })).approval_text, /Preview: not run\n/);
+  assert.equal((await changes.applyChange({ id: cmdlet.id })).status, "applied");
+  assert.equal((await changes.verifyChange({ id: cmdlet.id })).passed, true);
+  assert.equal((await changes.rollbackChange({ id: cmdlet.id })).status, "rolled_back");
+  assert.equal(regValue(key, "Mode"), "1");
+});
+
 test("preview refuses what could switch the dry run off, and method calls on unknown objects", { skip: skipWindows }, async () => {
   const key = newKey();
   const create = `New-Item -Path '${key}' -Force`;
