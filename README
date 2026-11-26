@@ -1332,6 +1332,12 @@ TOOL EXECUTION PROTOCOLS
            Camera, microphone, location and notification requests are
            refused. Dialogs raised inside another site's embedded frame are
            declined, as are dialogs on sites that forbid blocking requests.
+           A page cannot open a window of the operating system. Printing
+           from a page prints nothing, and a file field shows a file window
+           only for your own click on it in the Browser panel (EDITH's own
+           window, over the page you are looking at); when EDITH's action
+           made the page ask, no window opens, the result says so, and
+           EDITH attaches files with upload.
 
        read_clipboard / write_clipboard(text)
            Read or replace text on the clipboard through Cua.

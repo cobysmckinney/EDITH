@@ -6,6 +6,10 @@ const NOTES = {
   tab_limit: ({ maxTabs }) => `The page tried to open a new tab, but the browser already has ${maxTabs} tabs open, the most allowed, so none was opened. `
     + "Close a tab EDITH opened (close_tab) or ask the user to close some, then repeat the action.",
   not_web: () => "The page tried to open a new tab for an address that is not a web page, so none was opened: EDITH's browser opens only http and https addresses.",
+  file_chooser: () => "The page asked for a file to be chosen. No file window was opened, and no file was attached: "
+    + "use operation upload with the file field's ref and the files' paths (take a snapshot if you have no ref for it).",
+  print: () => "The page asked to print. EDITH's browser does not print: no print window was opened and nothing was printed. "
+    + "If the user needs the page on paper or as a file, tell them; a download link on the page still works.",
 };
 
 export const PAGE_REQUEST_KINDS = Object.freeze(Object.keys(NOTES));

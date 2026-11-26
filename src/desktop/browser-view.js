@@ -11,7 +11,7 @@
 // at the bounds the renderer reports. Every other tab sits in a hidden
 // holder window: a view outside any window (or in a minimized one) stops
 // rendering and answering input, a view in a hidden window does not.
-import { app, BrowserWindow, WebContentsView, session, shell } from "electron";
+import { app, BrowserWindow, WebContentsView, dialog, session, shell } from "electron";
 import { mkdirSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -32,6 +32,8 @@ const AGENT_ACTIVE_MS = 4_000;
 // How long after one of EDITH's actions in a tab what the page opens still
 // counts as EDITH's doing: as long as a browser lets a click open things.
 const AGENT_GESTURE_MS = 5_000;
+// The longest the first load of a window a page opened waits to be connected.
+const FIRST_LOAD_HOLD_MS = 3_000;
 const TAB_ID = /^t[1-9][0-9]{0,5}$/;
 const BLANK = "about:blank";
 // Sites may copy to the clipboard and go fullscreen; nothing else (camera,
@@ -55,7 +57,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshotF
   const tabs = new Map();
   const downloads = [];
   let mainWindow = null, holder = null, browserSession = null;
-  let activeTabId = null, panelBounds = null, nextTab = 1, nextDownload = 1, nextShot = 1, nextCertificateRequest = 1, disposed = false, stateTimer = null;
+  let activeTabId = null, panelBounds = null, nextTab = 1, nextDownload = 1, nextShot = 1, nextCertificateRequest = 1, disposed = false, stateTimer = null, choosingFiles = false;
 
   function profile() {
     if (browserSession) return browserSession;
@@ -65,7 +67,19 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshotF
     browserSession.setPermissionRequestHandler((_contents, permission, callback) => callback(ALLOWED_PERMISSIONS.has(permission)));
     browserSession.setPermissionCheckHandler((_contents, permission) => ALLOWED_PERMISSIONS.has(permission));
     browserSession.on("will-download", (_event, item, contents) => trackDownload(item, contents));
+    browserSession.webRequest.onBeforeRequest({ urls: ["<all_urls>"], types: ["mainFrame"] }, holdFirstLoad);
     return browserSession;
+  }
+
+  // A window a page opened starts loading its page at once. That load waits
+  // here, a moment, until the window is connected (see adopt): its first
+  // page is then set up like every other before any of its scripts run.
+  function holdFirstLoad(details, proceed) {
+    const tab = [...tabs.values()].find((item) => item.connecting && !item.view.webContents.isDestroyed() && item.view.webContents.id === details.webContentsId);
+    if (!tab) { proceed({}); return; }
+    let timer;
+    const limit = new Promise((resolve) => { timer = setTimeout(resolve, FIRST_LOAD_HOLD_MS); });
+    Promise.race([tab.connecting, limit]).then(() => { clearTimeout(timer); proceed({}); });
   }
 
   // Downloads go straight to the Downloads folder under a name no file has;
@@ -225,18 +239,28 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshotF
   }
 
   // owner: who opened the tab, "user" or "agent". EDITH closes only its own.
-  function adopt(viewInstance, { activate = true, owner = "user" } = {}) {
+  // fromPage: the view is a window a page opened, about to load its page.
+  function adopt(viewInstance, { activate = true, owner = "user", fromPage = false } = {}) {
     const tab = { id: `t${nextTab++}`, view: viewInstance, host: null, owner, agentAt: 0, agentRunning: 0, crashed: false, queue: Promise.resolve(), lastStatus: 0,
       // EDITH's actions running in the tab, and when the last one ended.
       acting: 0, actedAt: 0, refusedRequests: new Set(),
-      certificateRequests: [] };
+      // Page loads so far: what was asked of one page is not given to the next.
+      loads: 0, certificateRequests: [] };
     const contents = viewInstance.webContents;
     tab.driver = createPageDriver(contents, { isDisplayed: () => displayed(tab), saveImage: saveScreenshot, onDialogChange: () => dialogChanged(tab),
-      waitingForUser: () => tab.certificateRequests.length > 0 });
-    // The page connection needs a document to attach to: a new tab's blank
-    // page, or a popup's first one. Everything else in the tab waits for it.
-    tab.ready = new Promise((resolve) => { contents.once("dom-ready", resolve); setTimeout(resolve, 3_000).unref?.(); })
-      .then(() => tab.driver.prepare()).catch(() => {});
+      waitingForUser: () => tab.certificateRequests.length > 0, onPageRequest: (request) => pageRequested(tab, request) });
+    // The page connection needs a document to attach to. A new tab waits for
+    // its blank page. A window a page opened has one from the start and is
+    // connected as soon as it exists, while its first load waits
+    // (holdFirstLoad): its first page too then finds no dialog, print or file
+    // window of the system's. Not sooner: inside the call that creates the
+    // window, Chromium answers nothing until that first page has loaded.
+    // Everything else in the tab waits for the connection.
+    const firstDocument = () => new Promise((resolve) => { contents.once("dom-ready", resolve); setTimeout(resolve, 3_000).unref?.(); })
+      .then(() => tab.driver.prepare());
+    // Settles either way: whether the window was connected before its page.
+    tab.connecting = fromPage ? new Promise((resolve) => { setImmediate(resolve); }).then(() => tab.driver.prepare()).then(() => true, () => false) : null;
+    tab.ready = (tab.connecting ? tab.connecting.then((connected) => { tab.connecting = null; return connected ? undefined : firstDocument(); }) : firstDocument()).catch(() => {});
     tab.queue = tab.ready;
     contents.setBackgroundThrottling(false);
     contents.setWindowOpenHandler(({ url }) => {
@@ -251,7 +275,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshotF
       // hands a page's new window only the opener's security preferences:
       // the rest of a tab's are named again, or its dialogs would be native.
       return { action: "allow", overrideBrowserWindowOptions: { webPreferences: { ...TAB_PREFERENCES } },
-        createWindow: (options) => adopt(new WebContentsView(options), { owner }).view.webContents };
+        createWindow: (options) => adopt(new WebContentsView(options), { owner, fromPage: true }).view.webContents };
     });
     contents.on("will-navigate", blockUnlessWeb);
     contents.on("will-redirect", blockUnlessWeb);
@@ -259,7 +283,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshotF
     contents.on("will-prevent-unload", (event) => event.preventDefault());
     // A new page load replaces the one that was waiting for a certificate.
     contents.on("did-start-navigation", (details) => { if (details.isMainFrame && !details.isSameDocument) dropCertificateRequests(tab); });
-    contents.on("did-navigate", (_event, _url, status) => { tab.lastStatus = status; tab.crashed = false; publishSoon(); });
+    contents.on("did-navigate", (_event, _url, status) => { tab.loads++; tab.lastStatus = status; tab.crashed = false; publishSoon(); });
     for (const name of ["did-navigate-in-page", "page-title-updated", "did-start-loading", "did-stop-loading"]) contents.on(name, publishSoon);
     contents.on("render-process-gone", (_event, details) => {
       if (details.reason === "clean-exit") return;
@@ -308,6 +332,31 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshotF
     if (disposed) return;
     if (tab.driver.pendingDialog() && displayed(tab)) mainWindow.webContents.focus();
     publish();
+  }
+
+  // The page asked for what would open a window of the system's: a file
+  // chooser, or printing. No such window opens for a page. What EDITH's own
+  // action led to is told with its result; the user's own click on a file
+  // field gets EDITH's file window instead.
+  function pageRequested(tab, request) {
+    if (disposed) return;
+    if (agentCaused(tab)) { tab.refusedRequests.add(request.kind); return; }
+    if (request.kind === "file_chooser") chooseFilesForUser(tab, request);
+  }
+
+  // The user clicked a file field in the page they are looking at: they
+  // choose in a window EDITH opens over its own, one at a time. A page out
+  // of sight gets none.
+  async function chooseFilesForUser(tab, request) {
+    if (choosingFiles || !displayed(tab)) return;
+    choosingFiles = true;
+    const page = tab.loads;
+    try {
+      const chosen = await dialog.showOpenDialog(mainWindow, { properties: ["openFile", ...(request.multiple ? ["multiSelections"] : [])] });
+      const pageStillThere = !disposed && !tab.view.webContents.isDestroyed() && tab.loads === page;
+      if (!chosen.canceled && chosen.filePaths.length && pageStillThere) await request.setFiles(chosen.filePaths);
+    } catch { /* the field went away while the user chose */ }
+    finally { choosingFiles = false; }
   }
 
   function forget(tab) {

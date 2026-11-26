@@ -10,7 +10,7 @@
 // exercised with a stand-in.
 import { randomBytes } from "node:crypto";
 import { pageAgentCall } from "../browser/page-agent.js";
-import { pageDialogScript, parseDialogRequest, dialogResponse, DIALOG_URL_PATTERN } from "../browser/page-dialogs.js";
+import { pageDialogScript, frameWindowScript, parseDialogRequest, dialogResponse, DIALOG_URL_PATTERN, PRINT_REQUEST } from "../browser/page-dialogs.js";
 import { parseKey } from "../browser/operations.js";
 
 const COMMAND_TIMEOUT_MS = 10_000;
@@ -23,6 +23,9 @@ const WORLD_NAME = "edith-browser";
 // PNG screenshots above this are sent as JPEG instead.
 const MAX_PNG_BYTES = 3_500_000;
 const MODIFIER_BITS = { Alt: 1, Control: 2, Meta: 4, Shift: 8 };
+// Another site's frame inside the page runs in a process of its own and is
+// reached through a connection of its own, held until it is prepared.
+const FRAME_CONNECTIONS = { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: "iframe" }] };
 const KEY_CODES = {
   Enter: [13, "Enter", "\r"], Tab: [9, "Tab"], Escape: [27, "Escape"], Backspace: [8, "Backspace"], Delete: [46, "Delete"],
   Space: [32, "Space", " "], ArrowLeft: [37, "ArrowLeft"], ArrowUp: [38, "ArrowUp"], ArrowRight: [39, "ArrowRight"], ArrowDown: [40, "ArrowDown"],
@@ -75,8 +78,11 @@ function evaluationError(details) {
 // extension) stores a screenshot and returns its path; onDialogChange() is
 // called when a page dialog opens or closes; waitingForUser() says whether
 // the page is held until the user answers something only they can (a
-// certificate choice), so that nothing here waits for a load meanwhile.
-export function createPageDriver(webContents, { isDisplayed = () => true, saveImage, onDialogChange = () => {}, waitingForUser = () => false } = {}) {
+// certificate choice), so that nothing here waits for a load meanwhile;
+// onPageRequest(request) is called when the page asks for what would open a
+// system window: { kind: "print" }, or { kind: "file_chooser", multiple,
+// setFiles(paths) } for a file field (setFiles gives the field its files).
+export function createPageDriver(webContents, { isDisplayed = () => true, saveImage, onDialogChange = () => {}, waitingForUser = () => false, onPageRequest = () => {} } = {}) {
   const debug = webContents.debugger;
   const dialogToken = randomBytes(12).toString("hex");
   let worldContextId = null;
@@ -93,11 +99,47 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
     try { onDialogChange(); } catch { /* display only */ }
   }
 
-  debug.on("message", (_event, method, params) => {
+  const pageRequested = (request) => { try { onPageRequest(request); } catch { /* the tab decides; nothing depends on it here */ } };
+  // sessionId: the connection of another site's frame (none: the page's own).
+  const send = (method, params, sessionId) => (sessionId ? debug.sendCommand(method, params, sessionId) : debug.sendCommand(method, params));
+
+  // A file field asked for its chooser. The system's file window never
+  // opens (the connection intercepts it): the field gets its files from
+  // operation upload, or from the user through the tab's owner.
+  function fileChooserOpened({ mode, backendNodeId }, sessionId) {
+    pageRequested({ kind: "file_chooser", multiple: mode === "selectMultiple",
+      setFiles: async (files) => { await send("DOM.setFileInputFiles", { files, backendNodeId }, sessionId); } });
+  }
+
+  // Another site's frame: no system window from there either, before any of
+  // its scripts run and in the document it may already show.
+  async function prepareFrame(sessionId) {
+    const script = frameWindowScript();
+    try {
+      await send("Page.enable", {}, sessionId);
+      await send("Page.addScriptToEvaluateOnNewDocument", { source: script }, sessionId);
+      await send("Page.setInterceptFileChooserDialog", { enabled: true }, sessionId);
+      await send("Target.setAutoAttach", FRAME_CONNECTIONS, sessionId);
+    } catch { /* the frame went away */ }
+    send("Runtime.runIfWaitingForDebugger", {}, sessionId).catch(() => {});
+    send("Runtime.evaluate", { expression: script }, sessionId).catch(() => {});
+  }
+
+  debug.on("message", (_event, method, params, sessionId) => {
+    if (method === "Page.fileChooserOpened") { fileChooserOpened(params, sessionId); return; }
+    if (method === "Target.attachedToTarget") { prepareFrame(params.sessionId); return; }
+    // The rest is about the page itself; a frame's connection has no part in it.
+    if (sessionId) return;
     if (method === "Fetch.requestPaused") {
       const asked = parseDialogRequest(params.request?.url, dialogToken);
       // Anything else matching the pattern is the site's own request.
       if (!asked) { debug.sendCommand("Fetch.continueRequest", { requestId: params.requestId }).catch(() => {}); return; }
+      // Nothing is printed and no print window opens: the page goes on at once.
+      if (asked.type === PRINT_REQUEST) {
+        debug.sendCommand("Fetch.fulfillRequest", { requestId: params.requestId, ...dialogResponse(false) }).catch(() => {});
+        pageRequested({ kind: "print" });
+        return;
+      }
       heldDialogs.push({ requestId: params.requestId, ...asked });
       dialogsChanged();
     } else if (method === "Page.frameNavigated" && !params.frame?.parentId) {
@@ -132,6 +174,10 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
     await debug.sendCommand("Fetch.enable", { patterns: [{ urlPattern: DIALOG_URL_PATTERN, requestStage: "Request" }] });
     await debug.sendCommand("Page.addScriptToEvaluateOnNewDocument", { source: script });
     await debug.sendCommand("Runtime.evaluate", { expression: script }).catch(() => {});
+    // No system file window for a file field, in the page or in the frames
+    // of other sites inside it (prepareFrame).
+    await debug.sendCommand("Page.setInterceptFileChooserDialog", { enabled: true });
+    await debug.sendCommand("Target.setAutoAttach", FRAME_CONNECTIONS);
   }
 
   // Answers the oldest waiting dialog; false when none is waiting.
