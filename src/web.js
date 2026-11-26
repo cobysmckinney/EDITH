@@ -535,7 +535,7 @@ export const webToolDefinitions = (route = interactiveWebRoute()) => [
     type: "function",
     function: {
       name: "web_fetch",
-      description: `Fetch a web page or text/JSON URL directly and return its readable text (headings, lists and links kept as Markdown). PDF, DOCX, XLSX, PPTX and CSV/TSV files are saved instead and return saved_path for extract_document. Much faster than ${route.label} for public pages. Long pages are paged: pass start from next_start to continue (served from a 5-minute cache). Public internet addresses only; local and private-network addresses are refused. Use ${route.label} instead for pages behind a login or that need interaction; a result with a hint says the page needs that.`,
+      description: `Fetch a web page or text/JSON URL directly and return its readable text (headings, lists and links kept as Markdown). PDF, DOCX, XLSX, PPTX and CSV/TSV files are saved instead and return saved_path for extract_document. Much faster than ${route.label} for public pages. Long pages are paged: pass start from next_start to continue (served from a 5-minute cache). Public internet addresses only; local and private-network addresses are refused. Use ${route.label} instead for pages behind a login or that need interaction.`,
       parameters: {
         type: "object",
         properties: {
