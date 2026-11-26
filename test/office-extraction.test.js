@@ -8,7 +8,8 @@ import { join } from 'node:path';
 import { TOOL_REGISTRY } from '../src/tools.js';
 import { contentTypes, documentXml, docxZip, paragraph } from './fixtures/docx-package.js';
 import { xlsxZip } from './fixtures/xlsx-package.js';
-import { pptxZip, slide, shape } from './fixtures/pptx-package.js';
+import { pptxZip, slide, shape, P, R } from './fixtures/pptx-package.js';
+import { powerpointDeck, slideXml, textShape, transition } from './fixtures/powerpoint-package.js';
 
 const root = mkdtempSync(join(tmpdir(), 'edith-office-'));
 test.after(() => rmSync(root, { recursive: true, force: true }));
@@ -205,4 +206,114 @@ test('a part is charged when it is read: unread XML costs nothing, and a part th
   assert.equal(unread.items[0].text, 'Body');
   const bomb = docxZip({ '[Content_Types].xml': contentTypes, 'word/document.xml': documentXml(paragraph('Body') + padding(9_000_000)) });
   assert.equal(extract('lying-size.docx', declareSize(bomb, 'word/document.xml', 1_000)).error, 'Malformed or unsafe DOCX package.');
+});
+
+// --- Decks as PowerPoint saves them --------------------------------------
+const PRESENTATION_TYPE = 'application/vnd.openxmlformats-officedocument.presentationml.';
+const PACKAGE_RELS = 'http://schemas.openxmlformats.org/package/2006/relationships';
+const CONTENT_TYPES = 'http://schemas.openxmlformats.org/package/2006/content-types';
+const rels = entries => `<Relationships xmlns="${PACKAGE_RELS}">${entries.map(([id, type, target, mode]) =>
+  `<Relationship Id="${id}" Type="${type.includes(':') ? type : `${R}/${type}`}" Target="${target}"${mode ? ` TargetMode="${mode}"` : ''}/>`).join('')}</Relationships>`;
+const texts = result => result.items.map(item => [item.slide, item.kind, item.text]);
+const UNORDERED = 'Slide visual order, layout formatting, animations, hidden state and speaker attribution are not inferred.';
+
+test('a deck with the parts and extension lists PowerPoint 2013 and later write is extracted', () => {
+  const result = extract('powerpoint.pptx', powerpointDeck(), { max_items: 20 });
+  assert.equal(result.error, undefined, JSON.stringify(result));
+  assert.ok(result.handle);
+  assert.deepEqual(texts(result), [[1, 'text', 'Quarterly review'], [1, 'text', 'Revenue grew'], [1, 'note', 'Mention the forecast'],
+    [2, 'text', 'By region'], [2, 'table_cell', 'Region'], [2, 'table_cell', 'Sales']]);
+  assert.deepEqual(result.items.filter(item => item.slide === 1 && item.kind === 'text').map(item => item.shape), [1, 2]);
+  // Comments and the chart are not read, and the result says so by name.
+  assert.equal(result.complete, false);
+  assert.deepEqual(result.warnings, [
+    'Presentation layouts, masters, themes and metadata are omitted; formatting and inherited text are not extracted.',
+    'Images omitted; inspect original slides.',
+    'Presentation parts not extracted (comments, charts, diagrams, media or other unsupported content) omitted: ppt/comments/comment1.xml, ppt/charts/chart1.xml, ppt/embeddings/Microsoft_Excel_Worksheet.xlsx.',
+    'Charts and unsupported graphics omitted.',
+    UNORDERED,
+  ]);
+  assert(!JSON.stringify(result).includes('Reviewer comment'));
+});
+
+test('each thing PowerPoint adds to a deck is accepted on its own and leaves the result complete', () => {
+  const p15 = 'http://schemas.microsoft.com/office/powerpoint/2012/main', p14 = 'http://schemas.microsoft.com/office/powerpoint/2010/main';
+  const overrides = `<Override PartName="/ppt/presentation.xml" ContentType="${PRESENTATION_TYPE}presentation.main+xml"/><Override PartName="/ppt/slides/slide1.xml" ContentType="${PRESENTATION_TYPE}slide+xml"/>`;
+  const presentationRels = extra => rels([['rId1', 'slide', 'slides/slide1.xml'], ...extra]);
+  const presentation = extensions => `<p:presentation xmlns:p="${P}" xmlns:r="${R}"><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst><p:extLst>${extensions}</p:extLst></p:presentation>`;
+  const variants = {
+    'extension list in presentation.xml': { presentation: presentation(`<p:ext uri="{EFAFB233-063F-42B5-8137-9DF3F51BA10A}"><p15:sldGuideLst xmlns:p15="${p15}"/></p:ext>`) },
+    'extension lists in a slide': { slides: [slideXml(textShape(2, 'Title 1', 'Hello'))] },
+    'emf, gif, wmf and bin content types': { types: `<Types xmlns="${CONTENT_TYPES}"><Default Extension="bin" ContentType="${PRESENTATION_TYPE}printerSettings"/>` +
+      `<Default Extension="emf" ContentType="image/x-emf"/><Default Extension="gif" ContentType="image/gif"/><Default Extension="wmf" ContentType="image/x-wmf"/>${overrides}</Types>` },
+    'commentAuthors.xml': { rels: presentationRels([['rId2', 'commentAuthors', 'commentAuthors.xml']]),
+      extra: { 'ppt/commentAuthors.xml': `<p:cmAuthorLst xmlns:p="${P}"/>` } },
+    'revisionInfo.xml': { rels: presentationRels([['rId2', 'http://schemas.microsoft.com/office/2015/10/relationships/revisionInfo', 'revisionInfo.xml']]),
+      extra: { 'ppt/revisionInfo.xml': '<p1510:revInfo xmlns:p1510="http://schemas.microsoft.com/office/powerpoint/2015/10/main"/>' } },
+    'docMetadata/LabelInfo.xml': { extra: { 'docMetadata/LabelInfo.xml': '<clbl:labelList xmlns:clbl="http://schemas.microsoft.com/office/2020/mipLabelMetadata"/>',
+      '_rels/.rels': rels([['rId1', 'officeDocument', 'ppt/presentation.xml'], ['rId2', 'http://schemas.microsoft.com/office/2020/02/relationships/classificationlabels', 'docMetadata/LabelInfo.xml']]) } },
+    'a transition with a duration': { slides: [slideXml(textShape(2, 'Title 1', 'Hello'), transition)] },
+    'sections': { presentation: presentation(`<p:ext uri="{521415D9-36F7-43E2-AB2F-B90AF26B5E84}"><p14:sectionLst xmlns:p14="${p14}">` +
+      '<p14:section name="Intro" id="{0A1B2C3D-0000-4000-8000-000000000001}"><p14:sldIdLst><p14:sldId id="256"/></p14:sldIdLst></p14:section></p14:sectionLst></p:ext>') },
+  };
+  for (const [name, { slides, ...options }] of Object.entries(variants)) {
+    const result = extract(`${name.replace(/[^a-z]+/gi, '-')}.pptx`, pptxZip(slides, options));
+    assert.equal(result.error, undefined, `${name}: ${JSON.stringify(result)}`);
+    assert.deepEqual(texts(result), [[1, 'text', 'Hello']], name);
+    assert.equal(result.complete, true, `${name}: ${JSON.stringify(result.warnings)}`);
+    assert.deepEqual(result.warnings, [UNORDERED], name);
+  }
+});
+
+test('an extension this reader does not know is named, and nothing inside an extension list is read as slide text', () => {
+  const future = '<p:extLst><p:ext uri="{00000000-0000-4000-8000-000000000000}"><x:future xmlns:x="urn:example:future"><a:p><a:r><a:t>inside the extension</a:t></a:r></a:p></x:future></p:ext></p:extLst>';
+  const body = `<p:sp><p:nvSpPr><p:cNvPr id="2" name="Title 1"/><p:cNvSpPr/><p:nvPr>${future}</p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>Visible</a:t></a:r></a:p></p:txBody></p:sp>`;
+  const result = extract('unknown-extension.pptx', pptxZip([slide(body)]));
+  assert.deepEqual(texts(result), [[1, 'text', 'Visible']]);
+  assert.equal(result.items[0].paragraph, 1);
+  assert.equal(result.complete, false);
+  assert(result.warnings.includes('PowerPoint extension data omitted: future.'), JSON.stringify(result.warnings));
+});
+
+test('alternate content is read in its fallback form, and the result says a newer feature was left out', () => {
+  const mc = 'http://schemas.openxmlformats.org/markup-compatibility/2006';
+  const alternate = `<mc:AlternateContent xmlns:mc="${mc}"><mc:Choice xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" Requires="a14">${shape('equation as math')}</mc:Choice>` +
+    `<mc:Fallback>${shape('equation as fallback')}</mc:Fallback></mc:AlternateContent>`;
+  const result = extract('alternate.pptx', pptxZip([slide(shape('Before') + alternate + shape('After'))]));
+  assert.equal(result.error, undefined, JSON.stringify(result));
+  assert.deepEqual(result.items.map(item => [item.shape, item.paragraph, item.text]), [[1, 1, 'Before'], [2, 1, 'equation as fallback'], [3, 1, 'After']]);
+  assert.equal(result.complete, false);
+  assert(result.warnings.some(warning => /needs a newer PowerPoint feature .* omitted; the fallback saved for older versions is extracted\./.test(warning)), JSON.stringify(result.warnings));
+});
+
+test('a deck with an object that links out, can run or is embedded is still refused', () => {
+  const slideRels = extra => parts => {
+    parts['ppt/slides/_rels/slide2.xml.rels'] = rels([['rId1', 'slideLayout', '../slideLayouts/slideLayout1.xml'], ['rId3', 'chart', '../charts/chart1.xml'], ...extra]);
+  };
+  const replace = (name, from, to) => parts => {
+    assert(parts[name].includes(from), `${name} does not hold ${from}`);
+    parts[name] = parts[name].replace(from, to);
+  };
+  const variants = {
+    'OLE object part': parts => { parts['ppt/embeddings/oleObject1.bin'] = Buffer.from('ole'); },
+    'ActiveX part': parts => { parts['ppt/activeX/activeX1.xml'] = '<ax:ocx xmlns:ax="http://schemas.microsoft.com/office/2006/activeX"/>'; },
+    'embedded file that is not a workbook': parts => { parts['ppt/embeddings/Microsoft_Word_Document.docm'] = Buffer.from('doc'); },
+    'macro project': parts => { parts['ppt/vbaProject.bin'] = Buffer.from('macro'); },
+    'OLE relationship': slideRels([['rId9', 'oleObject', '../embeddings/Microsoft_Excel_Worksheet.xlsx']]),
+    'package relationship': slideRels([['rId9', 'package', '../embeddings/Microsoft_Excel_Worksheet.xlsx']]),
+    'control relationship': slideRels([['rId9', 'control', '../charts/chart1.xml']]),
+    'relationship to a part outside the file': slideRels([['rId9', 'comments', 'https://example.test/comments.xml', 'External']]),
+    'unknown relationship to a part that is not there': slideRels([['rId9', 'tags', '../tags/tag1.xml']]),
+    'unknown relationship to a slide': slideRels([['rId9', 'tags', 'slide1.xml']]),
+    'slide nothing refers to': parts => { parts['ppt/slides/slide9.xml'] = parts['ppt/slides/slide2.xml']; },
+    'picture that embeds a part that is not a picture': replace('ppt/slides/slide2.xml', '</p:spTree>', '<p:pic><p:blipFill><a:blip r:embed="rId3"/></p:blipFill></p:pic></p:spTree>'),
+    'picture type declared as something else': replace('[Content_Types].xml', 'image/x-emf', 'application/octet-stream'),
+    'png declared as something else': replace('[Content_Types].xml', '<Default Extension="gif" ContentType="image/gif"/>', '<Default Extension="png" ContentType="text/plain"/>'),
+  };
+  for (const [name, change] of Object.entries(variants)) {
+    const result = extract(`refused-${name.replace(/[^a-z]+/gi, '-')}.pptx`, powerpointDeck(parts => { change(parts); }));
+    assert.match(result.error ?? '', /^(Unsupported PPTX package parts or relationships; no content extracted\.|Malformed or unsafe PPTX package\.)$/, `${name}: ${JSON.stringify(result)}`);
+    assert.equal(result.handle, undefined, name);
+    assert.equal(result.complete, false, name);
+  }
 });
