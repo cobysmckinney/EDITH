@@ -1314,18 +1314,13 @@ TOOL EXECUTION PROTOCOLS
            ref is refused. A click on a control that something covers (a
            cookie banner, a dialog) is refused with what covers it. read
            returns the page text in pages; screenshot sends the page as an
-           image for one model request (the newest 12 are kept, in a
-           temporary folder of that EDITH process's own that is removed when
-           EDITH closes), and click by x, y takes a point from it. wait_for waits for text, part of the address, or the page to
+           image for one model request, and click by x, y takes a point from
+           it. wait_for waits for text, part of the address, or the page to
            settle (at most 15 s; a timeout means "not seen", not absent).
            navigate, back, forward, reload, close_tab, tabs and downloads
            manage the tabs; dialog answers a page's alert, confirm or prompt;
            show brings a tab to your Browser panel, which EDITH uses to hand
-           you a sign-in, a CAPTCHA or a verification code. A tab belongs to
-           whoever opened it, also when a page opened it: one that EDITH's
-           click opened is EDITH's to close, one that your click opened is
-           left to you. A new tab the page asked for and did not get (12 is
-           the most) is reported with the action's result. Every result
+           you a sign-in, a CAPTCHA or a verification code. Every result
            says where the page is now. Looking (snapshot, read, screenshot,
            scroll, wait_for, tabs, downloads, show) never asks; in Ask mode
            each change asks, described by the control and page it acts on
@@ -1344,7 +1339,13 @@ TOOL EXECUTION PROTOCOLS
            only for your own click on it in the Browser panel (EDITH's own
            window, over the page you are looking at); when EDITH's action
            made the page ask, no window opens, the result says so, and
-           EDITH attaches files with upload.
+           EDITH attaches files with upload. A tab belongs to whoever opened
+           it, also when a page opened it: one that EDITH's click opened is
+           EDITH's to close, one that your click opened is left to you. A
+           new tab the page asked for and did not get (12 tabs is the most)
+           is reported with the action's result. The newest 12 screenshots
+           are kept, in a temporary folder of that EDITH process's own that
+           is removed when EDITH closes.
 
        read_clipboard / write_clipboard(text)
            Read or replace text on the clipboard through Cua.
