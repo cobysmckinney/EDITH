@@ -225,6 +225,24 @@ export function removeStaleStaging(cacheDirectory, now = Date.now()) {
   }
 }
 
+// Windows does not let a running program's file be opened for writing.
+function executableInUse(executable) {
+  try { if (existsSync(executable)) closeSync(openSync(executable, 'r+')); return false; }
+  catch { return true; }
+}
+
+// Puts the unpacked runtime at destination. A folder already there is
+// replaced only when its electron.exe is not running, and is moved aside
+// whole (into `aside`, which the caller deletes) rather than deleted in
+// place, so a runtime in use is never left half-removed.
+function replaceRuntimeFolder(extracted, destination, aside) {
+  if (existsSync(destination)) {
+    if (executableInUse(join(destination, 'electron.exe'))) throw Object.assign(new Error('The runtime there is running.'), { code: 'EBUSY' });
+    renameDirectoryWithRetry(destination, aside);
+  }
+  renameDirectoryWithRetry(extracted, destination);
+}
+
 // searchDirectories: already-unpacked runtimes to prefer (Program Files);
 // otherwise the archive is obtained (local copy or download), verified and
 // unpacked into cacheDirectory.
@@ -246,6 +264,10 @@ async function prepareRuntime({ manifestPath, cacheDirectory, searchDirectories 
   const staging = mkdtempSync(join(cacheDirectory, '.extract-'));
   try {
     const archive = await obtainElectronArchive(manifest, join(staging, manifest.archive), { archiveDirectory, download, report });
+    // Another launch may have prepared this runtime while the archive was
+    // downloading, and may be running from it by now: use it as it is.
+    const preparedMeanwhile = preparedExecutable(cacheDirectory, manifest);
+    if (preparedMeanwhile) return preparedMeanwhile;
     report.status('unpacking the desktop runtime...');
     const extracted = join(staging, 'contents');
     unpack(archive, extracted);
@@ -254,8 +276,15 @@ async function prepareRuntime({ manifestPath, cacheDirectory, searchDirectories 
     }
     const { sha256 } = hashFileSync(join(extracted, 'electron.exe'));
     writeFileSync(join(extracted, EXECUTABLE_HASH_FILE), `${sha256}\n`);
-    if (existsSync(destination)) rmSync(destination, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-    renameDirectoryWithRetry(extracted, destination);
+    try { replaceRuntimeFolder(extracted, destination, join(staging, 'replaced')); }
+    catch (error) {
+      // Lost a race with another launch that put the same runtime there.
+      const preparedByAnother = preparedExecutable(cacheDirectory, manifest);
+      if (preparedByAnother) return preparedByAnother;
+      throw new Error(`Could not put the desktop runtime in place (${error.code ?? error.message}): ${destination}
+` +
+        'A running EDITH may be using that folder. Close every EDITH window and start EDITH again.', { cause: error });
+    }
     return executable;
   } finally { rmSync(staging, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
 }
@@ -290,11 +319,9 @@ export function pruneElectronRuntimes(manifestPaths, { env = process.env, platfo
   try { names = readdirSync(cacheDirectory); } catch { return []; }
   const removed = [];
   for (const name of names.filter(name => /^win32-x64-v\d/.test(name) && !keep.has(name))) {
-    // A running electron.exe cannot be opened for writing; check that before
-    // deleting anything, so a running runtime is never left half-removed.
-    const executable = join(cacheDirectory, name, 'electron.exe');
-    try { if (existsSync(executable)) closeSync(openSync(executable, 'r+')); }
-    catch { continue; }
+    // Checked before deleting anything, so a running runtime is never left
+    // half-removed.
+    if (executableInUse(join(cacheDirectory, name, 'electron.exe'))) continue;
     try { rmSync(join(cacheDirectory, name), { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }); removed.push(name); }
     catch { /* next time */ }
   }
