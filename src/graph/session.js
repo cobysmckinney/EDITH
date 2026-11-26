@@ -81,8 +81,9 @@ export function createGraphSession({
     return { signedIn: Boolean(account) && !(problem && !stale), account, problem: stale ? "" : problem, persistent: store.persistent, signingIn, renewedAt };
   }
 
-  async function renew() {
-    const current = record;
+  // One renewal against `current`. An answer for a record that was replaced
+  // meanwhile is dropped: it belongs to the old record.
+  async function renew(current) {
     let tokens;
     try {
       tokens = await refreshTokens({ cloud: cloudNamed(current.cloud), tenant: current.tenant, clientId: current.client_id,
@@ -104,18 +105,41 @@ export function createGraphSession({
     }
   }
 
+  // Renews the sign-in this process holds. When the record is replaced while
+  // the renewal is in flight (another EDITH process saved its rotated refresh
+  // token and sync() loaded it), the sign-in is still valid: renew once more
+  // against the record that replaced it.
+  async function renewCurrent() {
+    const first = record;
+    try { await renew(first); } catch (error) {
+      if (!record || record === first) throw error;
+    }
+    const replacement = record;
+    // Unchanged, signed out, or replaced by a sign-in that brought its own token.
+    if (!replacement || replacement === first || access) return;
+    await renew(replacement);
+  }
+
+  // No usable sign-in: none on this computer, or one Microsoft wants renewed by the user.
+  function requireSignIn() {
+    if (!record) throw new SignInRequired(problem || "Not signed in to Microsoft 365.");
+    if (problem) throw new SignInRequired(problem, { expired: true });
+  }
+
   // { token, cloud, permissions } for one Graph request, renewed when needed.
   async function accessToken({ force = false } = {}) {
     await sync();
-    if (!record) throw new SignInRequired(problem || "Not signed in to Microsoft 365.");
-    if (problem) throw new SignInRequired(problem, { expired: true });
+    requireSignIn();
     if (force || !access || access.expiresAt - now() <= RENEW_MARGIN_MS) {
       // One renewal serves every caller waiting for it. It is bounded by the
       // token request's own timeout, not by any one caller's cancellation.
-      renewing ??= renew().finally(() => { renewing = null; });
+      renewing ??= renewCurrent().finally(() => { renewing = null; });
       await renewing;
+      requireSignIn();
     }
-    if (!record || !access) throw new SignInRequired("The Microsoft 365 sign-in changed while this request was starting. Try again.");
+    // The record changed again during the second renewal. The sign-in is still
+    // there, so this is not a reason to send the user through a new one.
+    if (!access) throw new Error("The Microsoft 365 sign-in was being updated by another EDITH process. Nothing is wrong with it; try again.");
     return { token: access.token, cloud: cloudNamed(record.cloud), permissions: record.permissions };
   }
 
