@@ -31,9 +31,17 @@ app's default update address is `https://agent.ascii.computer/content/`
 
 Copy `site/public/` to the web root and keep `content/` beside it (it is not
 in the repository; the release script fills it). The site is static: no
-server code, no third-party requests. The page itself is about 26 KB
-compressed (HTML, CSS, script and its one font); the demo frame loads lazily
-and is about 170 KB compressed, most of it the app's own renderer.
+server code, no third-party requests. The page itself is about 70 KB
+compressed (10 KB of HTML, CSS and script, and 60 KB for its three font
+files); the demo frame loads lazily and is about 170 KB compressed, most of
+it the app's own renderer.
+
+The page is drawn like Greek painted pottery: black glaze on orange clay on a
+light system, clay on a black ground on a dark one, with square corners,
+ruled cells and bands of ornament. It does not use the desktop app's palette;
+the colours are the custom properties at the top of `styles.css`. Headings
+are GFS Didot and text is GFS Neohellenic, both self-hosted in
+`site/public/fonts` under the Open Font License.
 
 A Caddy configuration with the headers the pages expect:
 
@@ -180,8 +188,9 @@ details of the computer it ran on.
 - After renderer changes: `npm run build:site`.
 - After changes to the protocol, tools or their output: `npm run site:record`,
   then `npm run build:site`. Windows only (the scenarios use PowerShell).
-- New scenario: add it to `site/demo/scenarios.js` and a chip in
-  `site/public/index.html`, then record and build.
+- New scenario: add it to `site/demo/scenarios.js` and a task button (the
+  `.tasks` row above the demo frame) in `site/public/index.html`, then record
+  and build.
 
 The host page drives the demo with `postMessage` (same origin only): `visible`
 starts the first scenario once, `run` types a scenario's request into the
