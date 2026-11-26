@@ -286,7 +286,11 @@ test('a Codex request idling past its timeout does not fail the agent\'s other r
   const turnOf = text => sent('turn/start').find(r => r.params.input[0].text.includes(text));
   const healthy = ask('healthy subagent', 60_000);
   await until(() => turnOf('healthy subagent'));
-  await assert.rejects(ask('idle subagent', 300), error => error.name === 'TimeoutError' && /The model sent nothing for/.test(error.message));
+  // The idle timer is unref'ed and the fake process holds no handle, as a real
+  // one would; keep a test-owned timer alive during the wait.
+  const keepAlive = setTimeout(() => {}, 5000);
+  try { await assert.rejects(ask('idle subagent', 300), error => error.name === 'TimeoutError' && /The model sent nothing for/.test(error.message)); }
+  finally { clearTimeout(keepAlive); }
   assert(!mock.child.killed);
   const threadId = turnOf('healthy subagent').params.threadId;
   state.emit({ method: 'item/agentMessage/delta', params: { threadId, delta: 'done' } });
