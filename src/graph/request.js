@@ -11,6 +11,7 @@ import { OUTPUT_DIR, writeOutputFile } from "../output-files.js";
 import { MAX_DOCUMENT_BYTES, dispositionFilename, documentExtension, saveDocument } from "../web-downloads.js";
 import { classifyGraphRequest, normalizeMethod, parseGraphPath } from "./policy.js";
 import { SignInRequired } from "./session.js";
+import { lacksPermission, permissionDescription, requiredPermission } from "./permissions.js";
 
 const REQUEST_TIMEOUT_MS = 60_000;
 const DOWNLOAD_TIMEOUT_MS = 120_000;
@@ -146,7 +147,7 @@ export function buildGraphRequest(args = {}, cloud, { timeZone = localTimeZone()
   else delete headers["Content-Type"];
   const offeredTimeZone = timeZone && !refusedTimeZones.has(timeZone) && !preferences(headers.Prefer ?? "").some(([name]) => name === "outlook.timezone") ? timeZone : "";
   headers.Prefer = preferHeader(headers.Prefer, timeZone);
-  return { method, url: url.href, headers, body, file, offeredTimeZone };
+  return { method, url: url.href, headers, body, file, offeredTimeZone, segments: target.segments };
 }
 
 // Microsoft 365 answered 400 about the time zone this computer offered by
@@ -258,14 +259,42 @@ function retryAfterSeconds(response) {
   return Number.isFinite(seconds) && seconds > 0 ? Math.min(Math.ceil(seconds), 3_600) : null;
 }
 
-function failedResult(response, { json, text }, { effect, permissions }) {
+// What to make of a 403. A request whose permission was known to be missing
+// never got this far, so the table can only add what this area needs.
+function forbiddenHint(required, permissions) {
+  if (!required) {
+    return `This sign-in may lack the permission for this request. Granted: ${permissions.join(", ") || "unknown"}. ` +
+      "If one is missing, tell the user which, then call graph_sign_in with scopes naming it.";
+  }
+  const { permission } = required;
+  if (!permissions.length) {
+    return `Requests like this need ${permission} (${permissionDescription(permission) || "a Microsoft Graph permission"}). If the sign-in lacks it, tell the user, ` +
+      `then call graph_sign_in with scopes ${JSON.stringify([permission])}.`;
+  }
+  return `The sign-in already has a permission that covers requests like this (they normally need ${permission}), so this refusal is more likely about this item or the organization's rules ` +
+    `(not shared with the user, a licence, a policy) than a missing permission. Granted: ${permissions.join(", ")}.`;
+}
+
+// A request the sign-in cannot make is not sent: the result names what is
+// missing and how to ask the user for it. Only the user can grant it, on
+// Microsoft's consent page.
+function missingPermissionResult(required, grant) {
+  const { permission } = required;
+  const allows = permissionDescription(permission);
+  return {
+    error: `Not sent: the Microsoft 365 sign-in does not include ${permission}, which this request needs${allows ? ` (it lets EDITH ${allows})` : ""}. ` +
+      "Tell the user what it is for, then call graph_sign_in with sign_in_arguments: the account stays the same and the user approves the new " +
+      `permission in their browser. Then retry.${required.shared ? " A path under /users/{id} is taken as another person's or a shared mailbox; use /me for the user's own data." : ""}`,
+    missing_permission: permission, ...(allows ? { permission_allows: allows } : {}),
+    sign_in_arguments: { cloud: grant.cloud.name, scopes: [permission] }, not_executed: true,
+  };
+}
+
+function failedResult(response, { json, text }, { effect, permissions, required }) {
   const { status } = response;
   const { code, message } = graphError(json, text);
   const result = { error: `Microsoft Graph answered ${status}${code ? ` ${code}` : ""}${message ? `: ${message}` : "."}`, status };
-  if (status === 403) {
-    result.hint = `This sign-in may lack the permission for this request. Granted: ${permissions.join(", ") || "unknown"}. ` +
-      "If one is missing, tell the user which, then call graph_sign_in with scopes naming it.";
-  }
+  if (status === 403) result.hint = forbiddenHint(required, permissions);
   const wait = retryAfterSeconds(response);
   if (wait) result.retry_after_seconds = wait;
   if (effect === "read") return result;
@@ -369,6 +398,9 @@ export async function sendGraphRequest(args = {}, {
     if (error instanceof SignInRequired) return signInRequiredResult(error);
     return { error: error.message, not_executed: true };
   }
+  const permissions = Array.isArray(grant.permissions) ? grant.permissions : [];
+  const required = requiredPermission({ segments: request.segments, effect }, grant.account);
+  if (lacksPermission(permissions, required)) return missingPermissionResult(required, grant);
   const send = (token) => fetch(request.url, { method: request.method, body: request.body, redirect: "manual",
     headers: { ...request.headers, Authorization: `Bearer ${token}` }, signal: requestSignal(signal, REQUEST_TIMEOUT_MS) });
   const started = Date.now();
@@ -396,7 +428,7 @@ export async function sendGraphRequest(args = {}, {
       answer = await readAnswer(response);
     }
     onRequest({ method: request.method, status: response.status, duration_ms: Date.now() - started });
-    if (!response.ok) return failedResult(response, answer, { effect, permissions: grant.permissions });
+    if (!response.ok) return failedResult(response, answer, { effect, permissions, required });
     return { ...successResult(response, answer, { effect, url: request.url, saveOutput, saveDownload }), ...timeZoneNote };
   } catch (error) {
     if (signal?.aborted) throw error;

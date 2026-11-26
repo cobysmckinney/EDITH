@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { SettingsGroup, SettingRow, ConfirmButton, Toggle } from './ui.jsx';
 import { copyText } from './clipboard.js';
-import { CLOUD_LABELS, accountLabel, cloudLabel, connectionState, isBusy, refreshNote, storageNote, waitingText } from './connections-view.js';
+import { CLOUD_LABELS, abilitiesNote, accountLabel, cloudLabel, connectionState, isBusy, refreshNote, storageNote, waitingText } from './connections-view.js';
 
 const api = window.edith;
 const POLL_MS = 700;
@@ -66,7 +66,7 @@ function Connected({ view, onRefresh, onSignOut }) {
         </div>
         <span className="tag tag-sage">Connected</span>
       </div>
-      {account.permissions.length > 0 && <p className="settings-empty">Can use: {account.permissions.join(', ')}</p>}
+      {abilitiesNote(account) && <p className="settings-empty">{abilitiesNote(account)}</p>}
       <p className="settings-empty">{storageNote(view)}</p>
     </div>
     <div className="connection-block">

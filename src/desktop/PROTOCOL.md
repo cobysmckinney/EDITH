@@ -247,7 +247,9 @@ or refresh token is ever part of it.
 | `signOut()` | `status()` result | Removes the sign-in from this computer. |
 | `refresh()` | `status()` result | "Check now": renews the sign-in at once. |
 
-`microsoft`: `{ signedIn, account: { username, name, cloud, tenant, permissions, signedInAt } | null, problem, saved, phase, method, code, error, refreshedAt, refreshHours, refreshError, clouds, cloud }`.
+`microsoft`: `{ signedIn, account: { username, name, cloud, tenant, permissions, abilities, signedInAt } | null, problem, saved, phase, method, code, error, refreshedAt, refreshHours, refreshError, clouds, cloud }`.
+`abilities` says in plain words what each granted permission lets EDITH do
+(display only: the page never chooses permissions).
 `phase` is `idle`, `signing-in` (started here), `signing-in-chat` or
 `refreshing`. `code` is `{ userCode, verificationUri }` during a device-code
 sign-in (the address is https or empty; the page opens it with
