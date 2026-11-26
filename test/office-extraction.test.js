@@ -37,24 +37,24 @@ test('a workbook over the cell limit is cut off there and reported as partial, n
   const bytes = xlsxZip([grid(1), second], { 'xl/worksheets/sheet1.xml': worksheet('A1:J1001', grid(1001)) });
   const result = extract('thousand-and-one-rows.xlsx', bytes, { max_items: 1 });
   assert.equal(result.error, undefined, JSON.stringify(result));
-  assert.equal(result.total_items, 10_000);
+  assert.equal(result.total_items, 1_000); // one item per sheet row
   assert.equal(result.complete, false);
   const warning = result.warnings.find(text => /Cell limit reached/.test(text));
   assert.match(warning, /only the first 10,000 cells were extracted, ending at J1000 of sheet 1 \(First\)/);
   assert.match(warning, /The rest of sheet 1 \(First\), whose declared range is A1:J1001, and 1 later sheet \(Second\) omitted\./);
-  const last = TOOL_REGISTRY.read_document_excerpt({ handle: result.handle, start: 10_000 });
-  assert.deepEqual(last.items.map(item => [item.sheet, item.address, item.value]), [['First', 'J1000', '1000']]);
+  const last = TOOL_REGISTRY.read_document_excerpt({ handle: result.handle, start: 1_000 });
+  assert.deepEqual(last.items.map(item => [item.sheet, item.row, item.cells.J]), [['First', 1000, '1000']]);
   assert.equal(last.has_more, false);
   assert.equal(last.complete, false);
 });
 
 test('a workbook of exactly the cell limit is complete, and a limit reached on a sheet boundary names both sheets', () => {
   const exact = extract('exact.xlsx', xlsxZip([grid(1000)]));
-  assert.equal(exact.total_items, 10_000);
+  assert.equal(exact.total_items, 1_000);
   assert.equal(exact.complete, true, JSON.stringify(exact.warnings));
   assert(!exact.warnings.some(text => /limit/i.test(text)));
   const boundary = extract('boundary.xlsx', xlsxZip([grid(1000), '<row r="4"><c r="B4"><v>1</v></c></row>']));
-  assert.equal(boundary.total_items, 10_000);
+  assert.equal(boundary.total_items, 1_000);
   assert.equal(boundary.complete, false);
   assert(boundary.warnings.some(text => /ending at J1000 of sheet 1 \(First\)\. The rest of sheet 2 \(Second\) omitted\./.test(text)), JSON.stringify(boundary.warnings));
 });
@@ -69,7 +69,7 @@ test('a sheet too large to read is left out by name and the other sheets are ext
   const result = extract('one-big-sheet.xlsx', xlsxZip([grid(2) + padding(PART_LIMIT), small]));
   assert.equal(result.error, undefined, JSON.stringify(result));
   assert.equal(result.complete, false);
-  assert.deepEqual(result.items.map(item => [item.sheet, item.address, item.value]), [['Second', 'A1', 'Summary']]);
+  assert.deepEqual(result.items.map(item => [item.sheet, item.row, item.cells.A]), [['Second', 1, 'Summary']]);
   const warning = result.warnings.find(text => /^Sheet 1 \(First\) omitted/.test(text));
   assert.match(warning, /XLSX part xl\/worksheets\/sheet1\.xml is too large to read: 8,000,\d{3} bytes of XML, over the 8,000,000-byte limit for one part\./);
   assert(!JSON.stringify(result).includes('DOCX'));
@@ -85,7 +85,7 @@ test('sheets that would pass the total a single extraction may read are left out
   const strings = `<sst xmlns="${SHEET}">${padding(6_000_000)}</sst>`;
   const result = extract('three-big-parts.xlsx', xlsxZip([sheet(1), sheet(2)], { 'xl/sharedStrings.xml': strings }));
   assert.equal(result.error, undefined, JSON.stringify(result));
-  assert.deepEqual(result.items.map(item => item.value), ['1']);
+  assert.deepEqual(result.items.map(item => item.cells.A), ['1']);
   assert.equal(result.complete, false);
   assert(result.warnings.some(text => /^Sheet 2 \(Second\) omitted: XLSX package is too large to read: its parts hold more than the 16,000,000 bytes of XML one extraction may read\./.test(text)),
     JSON.stringify(result.warnings));
@@ -118,7 +118,7 @@ test('more shared strings than extracted cells are accepted', () => {
   const result = extract('many-strings.xlsx', xlsxZip(['<row r="1"><c r="A1" t="s"><v>10049</v></c></row>'],
     { 'xl/sharedStrings.xml': `<sst xmlns="${SHEET}">${strings}</sst>` }));
   assert.equal(result.error, undefined, JSON.stringify(result));
-  assert.equal(result.items[0].value, 's10049');
+  assert.equal(result.items[0].cells.A, 's10049');
   assert.equal(result.complete, true);
 });
 
