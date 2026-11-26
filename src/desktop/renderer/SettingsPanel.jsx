@@ -66,7 +66,7 @@ function GeneralSettings({ values, commit, onEditGuidance }) {
         checked={values.recoveryEnabled} onChange={value => commit({ recoveryEnabled: value })} />
     </SettingsGroup>
     <SettingsGroup title="Learning and instructions">
-      {values.learningMode && <SettingRow label="Learn from my work" description="After multi-step tasks EDITH saves reusable skills. Review or undo them on the Skills page.">
+      {values.learningMode && <SettingRow label="Learn from my work" description="After multi-step tasks EDITH saves reusable skills and lasting facts as memories, and a bot updates its notebook from your chats with it. Review or undo them on the Skills, Memory and Bots pages.">
         <select value={values.learningMode} onChange={event => commit({ learningMode: event.target.value })} aria-label="Learn from my work">
           {Object.entries(LEARNING_MODE_LABELS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
         </select>

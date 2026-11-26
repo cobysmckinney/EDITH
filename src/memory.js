@@ -19,6 +19,8 @@ const MEMORY_PREVIEW_CHARS = 300;
 const SECRET_PATTERN = /\bsk-[A-Za-z0-9_-]{20,}|\bAKIA[0-9A-Z]{16}\b|-----BEGIN [A-Z ]*PRIVATE KEY-----|\bgh[pousr]_[A-Za-z0-9]{30,}|\bxox[baprs]-[A-Za-z0-9-]{10,}/;
 const SCOPE_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const DATE_PATTERN = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/;
+// The id of the conversation a memory was learned in (a session id).
+const CONVERSATION_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$/;
 function scope(value) {
   if (value !== undefined && (typeof value !== 'string' || !SCOPE_PATTERN.test(value))) throw new Error('Invalid or private memory scope; use a short project/application slug.');
   return value;
@@ -52,12 +54,13 @@ export function parseMemory(text, fallbackName = "") {
     status: ['active', 'replaced'].includes(fields.status) ? fields.status : 'active',
     replaces: NAME_PATTERN.test(fields.replaces ?? '') ? fields.replaces : undefined,
     replaced_by: NAME_PATTERN.test(fields.replaced_by ?? '') ? fields.replaced_by : undefined,
+    learned_from: CONVERSATION_PATTERN.test(fields.learned_from ?? '') ? fields.learned_from : undefined,
     content: (match ? match[2] : text).trim(),
   };
 }
 
 function formatMemory(memory) {
-  const metadata = ['provenance', 'project', 'application', 'observed_at', 'status', 'replaces', 'replaced_by']
+  const metadata = ['provenance', 'project', 'application', 'observed_at', 'status', 'replaces', 'replaced_by', 'learned_from']
     .filter(key => memory[key] !== undefined).map(key => `${key}: ${memory[key]}\n`).join('');
   return `---\nname: ${memory.name}\ndescription: ${memory.description}\ntype: ${memory.type}\nupdated: ${memory.updated}\n${metadata}---\n\n${memory.content}\n`;
 }
@@ -135,7 +138,10 @@ function oneLine(value, limit) {
   return String(value ?? "").replace(/\s+/g, " ").trim().slice(0, limit);
 }
 
-export function saveMemory({ name, description, type = "fact", content, provenance, project, application, observed_at, replaces, ...unsupported }) {
+// origin.learnedFrom: the conversation the learning loop took this memory
+// from. It is the host's record, not something a model can set through
+// memory_save, and later edits keep it.
+export function saveMemory({ name, description, type = "fact", content, provenance, project, application, observed_at, replaces, ...unsupported }, { learnedFrom } = {}) {
   if (Object.keys(unsupported).length) throw new Error('Unsupported memory fields; contradiction invalidation requires host-verified source and value evidence.');
   if (typeof name !== "string" || !NAME_PATTERN.test(name)) throw new Error("name must be lowercase letters, digits and dashes (1-64), like home-address or prefers-short-replies.");
   if (!MEMORY_TYPES.includes(type)) throw new Error(`type must be one of ${MEMORY_TYPES.join(", ")}.`);
@@ -146,6 +152,7 @@ export function saveMemory({ name, description, type = "fact", content, provenan
   const existing = memories.find((memory) => memory.name === name) ?? null;
   if (provenance !== undefined && !['user-explicit', 'inferred'].includes(provenance)) throw new Error('Invalid memory provenance; verified observation cannot be declared by a model.');
   scope(project); scope(application); observedDate(observed_at);
+  if (learnedFrom !== undefined && (typeof learnedFrom !== 'string' || !CONVERSATION_PATTERN.test(learnedFrom))) throw new Error('Invalid conversation id.');
   if (existing?.observed_at && observed_at && observed_at < existing.observed_at)
     throw new Error('Older memory observation cannot overwrite a newer record.');
   if (existing?.provenance === 'user-explicit' && provenance !== 'user-explicit')
@@ -166,7 +173,7 @@ export function saveMemory({ name, description, type = "fact", content, provenan
   const memory = { name, description: oneLine(description, MAX_DESCRIPTION_CHARS), type, updated: new Date().toISOString(), content: content.trim(),
     provenance: provenance ?? existing?.provenance ?? 'inferred', project: project ?? existing?.project, application: application ?? existing?.application,
     observed_at: observed_at ?? existing?.observed_at, status: existing?.status ?? 'active', replaces: replaces ?? existing?.replaces,
-    replaced_by: existing?.replaced_by };
+    replaced_by: existing?.replaced_by, learned_from: learnedFrom ?? existing?.learned_from };
   const path = writeMemoryFile(memory, 'Memory storage failed; no replacement committed.');
   return { ...memory, path, created: !existing };
 }

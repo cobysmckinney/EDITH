@@ -140,6 +140,15 @@ if (!setupMode) {
 mkdirSync(join(fixture, '.edith/memory'), { recursive: true });
 writeFileSync(join(fixture, '.edith/memory/prefers-short-replies.md'),
   '---\nname: prefers-short-replies\ndescription: Prefers short, direct replies\ntype: preference\nupdated: 2026-09-20T10:00:00.000Z\n---\n\nKeep answers under ten lines unless asked for detail.\n');
+// Older memories with their origin: a guess, and a stated one that replaced an earlier guess.
+const memoryFixture = (name, lines, text) => writeFileSync(join(fixture, `.edith/memory/${name}.md`), `---\nname: ${name}\n${lines.join('\n')}\n---\n\n${text}\n`);
+memoryFixture('uses-helix', ['description: Edits in Helix', 'type: preference', 'updated: 2026-09-19T10:00:00.000Z', 'provenance: inferred', 'application: terminal', 'learned_from: conversation-no-longer-saved'], 'Seems to edit files in Helix.');
+memoryFixture('office-city', ['description: Office is in Berlin', 'type: fact', 'updated: 2026-09-10T10:00:00.000Z', 'provenance: inferred'], 'The office is in Berlin.');
+memoryFixture('office-city-2', ['description: Office is in Austin', 'type: fact', 'updated: 2026-09-18T10:00:00.000Z', 'provenance: user-explicit', 'replaces: office-city'], 'The office moved to Austin.');
+// A memory EDITH proposed while learning was set to "suggest".
+mkdirSync(join(fixture, '.edith/learning'), { recursive: true });
+writeFileSync(join(fixture, '.edith/learning/suggestions.json'), JSON.stringify([{ id: 's-0123456789ab', createdAt: '2026-09-20T09:00:00.000Z', kind: 'memory', sessionId: '', reason: '',
+  memory: { name: 'prefers-tea', description: 'Prefers green tea', type: 'preference', content: 'Green tea, no sugar.' } }]));
 writeFileSync(join(fixture, '.edith/schedule.json'), JSON.stringify({ jobs: [{
   id: 'fixture1', name: 'Morning inbox summary', schedule: '0 8 * * 1-5', prompt: 'Summarize unread email.', workspace: fixture,
   allow_computer: false, enabled: true, created_at: '2026-09-20T10:00:00.000Z', next_run_at: '2099-01-01T08:00:00.000Z',
@@ -764,9 +773,27 @@ try {
   assert.equal(await js("document.querySelectorAll('.page-nav .nav-icon').length"), 4, 'Browser, History, More and Settings');
   await openFromMore('memory');
   assert.equal(await js("document.getElementById('nav-more').classList.contains('active')"), true);
-  await until("document.querySelector('main[aria-label=Memory] .row-title')?.textContent.includes('Prefers short')");
-  await js("document.querySelector('main[aria-label=Memory] .row-head').click()");
+  // The suggested memory comes first; the remembered ones follow, newest first.
+  const memoryRows = "[...document.querySelectorAll('main[aria-label=Memory] > .rows > .row')]";
+  await until(`${memoryRows}[0]?.querySelector('.row-title')?.textContent.includes('Prefers short') && !!document.querySelector('section[aria-label="Suggested memories"]')`);
+  assert.equal(await js("document.querySelector('section[aria-label=\"Suggested memories\"] .row-title')?.textContent"), 'Prefers green teaSuggested');
+  // Each memory says who stated it and where it applies; a legacy file says neither.
+  assert.deepEqual(await js(`${memoryRows}.map(row => [...row.querySelectorAll('.tag')].map(tag => tag.textContent).join('|'))`),
+    ['Preference', 'Preference|EDITH inferred|App terminal', 'Fact|You told EDITH']);
+  // The memory a newer one replaced is kept apart, folded.
+  assert.equal(await js("document.querySelector('main[aria-label=Memory] details summary')?.textContent"), 'Replaced by a newer memory (1)');
+  assert.equal(await js("document.querySelector('main[aria-label=Memory] details').open"), false);
+  await js(`${memoryRows}[1].querySelector('.row-head').click()`);
+  assert.equal(await js(`${memoryRows}[1].querySelector('.row-facts')?.textContent`),
+    'SourceEDITH inferred this; it may be wrong.Applies toApp terminalLearned inA conversation that is no longer saved');
+  await js(`${memoryRows}[2].querySelector('.row-head').click()`);
+  assert.match(await js(`${memoryRows}[2].querySelector('.row-facts')?.textContent`), /ReplacesOffice is in Berlin\. Forgetting this memory makes that one current again\./);
+  await js(`${memoryRows}[0].querySelector('.row-head').click()`);
   await shot('memory');
+  // Approving the suggestion saves it as a guess and empties the Suggested section.
+  await js("[...document.querySelectorAll('section[aria-label=\"Suggested memories\"] button')].find(button => button.textContent === 'Remember this').click()");
+  await until(`!document.querySelector('section[aria-label="Suggested memories"]') && ${memoryRows}.some(row => row.textContent.includes('Prefers green tea'))`);
+  assert.equal(await js(`${memoryRows}.find(row => row.textContent.includes('Prefers green tea')).querySelector('.tag-brass')?.textContent`), 'EDITH inferred');
   await openFromMore('schedule');
   await until("document.querySelector('main[aria-label=Schedule] .row-sub')?.textContent.startsWith('Weekdays at')");
   await js("[...document.querySelectorAll('.page-actions button')].at(-1).click()");

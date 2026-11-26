@@ -160,6 +160,7 @@ export function App() {
   const [tour, setTour] = useState(null);
   const [tourReveal, setTourReveal] = useState(null); // the menu the current tour step holds open
   const [botFocus, setBotFocus] = useState(null); // { target: bot id | 'new', nonce }
+  const [memoryFocus, setMemoryFocus] = useState(null); // { name, nonce }: the Memory page, on one memory
   const [launched, setLaunched] = useState(false);
   const [splashGone, setSplashGone] = useState(false);
   const browser = useBrowserPanel();
@@ -361,13 +362,16 @@ export function App() {
     consumeCompose: () => setComposeRequest(null),
     // View or Undo on a "learned" notice in a chat.
     // A bot's notebook update (kind 'notebook', name: the bot's id) opens
-    // that bot's page, and Undo puts back the notebook it replaced.
+    // that bot's page, and Undo puts back the notebook it replaced. A saved
+    // or suggested memory opens the Memory page on it, and Undo forgets it.
     learnedAction: async (chatId, entry, action) => {
       const notebook = entry.learned?.kind === 'notebook';
-      if (action === 'view') { if (notebook) showBots(entry.learned.name); else navigate('skills'); return; }
+      const memory = entry.learned?.kind === 'memory';
+      if (action === 'view') { if (notebook) showBots(entry.learned.name); else if (memory) showMemory(entry.learned.name); else navigate('skills'); return; }
       if (action !== 'undo' || !entry.learned?.undoable) return;
       try {
         if (notebook) { await api.bots.action(entry.learned.name, 'restore-notebook'); reloadBots(); }
+        else if (memory) await api.undoMemory(entry.learned.name, entry.learned.version);
         else await api.learning.undo(entry.learned.name, entry.learned.version);
         dispatch({ type: 'learned-undone', chatId, entryId: entry.id });
       } catch (error) { report(error); }
@@ -410,6 +414,8 @@ export function App() {
   const runBot = useCallback(botId => { api.bots.action(botId, 'run').then(reloadBots, report); }, []);
   // A focus request applies to one visit of the Bots page.
   useEffect(() => { if (page !== 'bots') setBotFocus(null); }, [page]);
+  const showMemory = useCallback(name => { setMemoryFocus({ name, nonce: Date.now() }); navigate('memory'); }, []);
+  useEffect(() => { if (page !== 'memory') setMemoryFocus(null); }, [page]);
   const openSessionIds = useMemo(() => new Set(store.list.map(item => item.sessionId).filter(Boolean)), [store.list]);
   const activity = useMemo(() => {
     const own = (chat?.activity ?? []).filter(entry => chat?.reasoning || entry.role !== 'THINKING');
@@ -437,7 +443,7 @@ export function App() {
           composeRequest={composeRequest} attachRequest={attachRequest?.chatId === chat.id ? attachRequest.nonce : 0} actions={actions} />
         : <main className="chat chat-loading" aria-busy="true"><p className="page-note">Starting EDITH…</p></main>)}
       {page !== 'chat' && collapsed && <button type="button" className="icon-button show-sidebar" onClick={() => setCollapsed(false)} aria-label="Show sidebar">☰</button>}
-      {page === 'memory' && <MemoryPage refresh={refresh} onError={report} onChanged={() => {}} />}
+      {page === 'memory' && <MemoryPage refresh={refresh} focus={memoryFocus} onError={report} onChanged={() => {}} onOpenSession={id => resume(id)} />}
       {page === 'bots' && <BotsPage refresh={refresh} focus={botFocus} onChanged={reloadBots} onError={report} onChat={openBot} onTeach={teachBot} onOpenSession={id => resume(id)} />}
       {page === 'schedule' && <SchedulePage refresh={refresh} onError={report} onChanged={() => {}} onOpenSession={id => resume(id)} />}
       {page === 'skills' && <SkillsPage refresh={refresh} onError={report} onCompose={compose} />}

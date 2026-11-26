@@ -576,9 +576,12 @@ function installDataHandlers() {
   });
   handle('overview', async () => ({ ...data.overviewView(), ...(windowsAdminAvailable() ? (await scriptsData()).scriptsOverview() : {}) }));
   handle('usage-report', period => data.usageReportView(period));
-  handle('memories', () => data.memoriesView());
-  handle('memory-save', fields => data.saveMemoryFromDesktop(fields));
-  handle('memory-delete', name => data.deleteMemoryFromDesktop(name));
+  // A memory's "learned in" conversation is one History can open: not a bot's.
+  const openableSessions = () => bots.withoutBotSessions(listSessions());
+  handle('memories', () => data.memoriesView(openableSessions()));
+  handle('memory-save', fields => data.saveMemoryFromDesktop(fields, openableSessions()));
+  handle('memory-delete', name => data.deleteMemoryFromDesktop(name, openableSessions()));
+  handle('memory-undo', (name, version) => data.undoLearnedMemoryFromDesktop(name, version));
   handle('schedule', () => data.scheduleView());
   handle('schedule-create', fields => data.createJobFromDesktop(fields, process.cwd()));
   handle('schedule-action', (id, action) => data.jobActionFromDesktop(id, action));

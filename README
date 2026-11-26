@@ -563,6 +563,13 @@ WEB, MEMORY AND PLANS
        for details, memory_save to edit and memory_delete to remove. Text
        resembling credentials is refused.
 
+       The desktop Memory page marks each memory "You told EDITH" or "EDITH
+       inferred", shows the project or application it applies to, and keeps
+       replaced memories in a folded list. A memory the learning loop saved
+       records the conversation it came from (learned_from in its file),
+       which the page can open, and its chat notice has Undo. What you type
+       or edit on the page is saved as your own statement.
+
        update_plan keeps a checklist for multi-step work: shown above the
        desktop composer, printed in the terminal, repeated to the model each
        step, and saved with the session.
@@ -1114,7 +1121,7 @@ COMMANDS
            (nothing is deleted). Settings in ~/.edith/config:
                LEARNING=auto|suggest|off   auto (default) applies and notifies with
                                            undo; suggest queues for review on the
-                                           Skills page
+                                           Skills page (memories: the Memory page)
                LEARNING_DAILY_LIMIT=20     reflections per day
                LEARNING_SCHEDULED=0        also reflect on scheduled runs (a run
                                            waits up to 5 minutes for its review)

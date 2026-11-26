@@ -30,7 +30,9 @@ export function learningView() {
   const config = readLearningConfig();
   return {
     mode: config.mode, dailyLimit: config.dailyLimit,
-    suggestions: listSuggestions().map(suggestionView),
+    // Suggested memories are reviewed on the Memory page, the rest on Skills.
+    suggestions: listSuggestions().filter(item => item.kind !== 'memory').map(suggestionView),
+    memorySuggestions: listSuggestions().filter(item => item.kind === 'memory').map(suggestionView),
     archived: listArchivedSkills().map(({ name, description }) => ({ name, description })),
   };
 }

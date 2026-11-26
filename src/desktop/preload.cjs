@@ -231,6 +231,9 @@ contextBridge.exposeInMainWorld('edith', Object.freeze({
   memories: () => invoke('memories'),
   saveMemory: fields => invoke('memory-save', fields),
   deleteMemory: name => invoke('memory-delete', name),
+  // Undo on a "saved a memory" notice; version is the notice's.
+  undoMemory: (name, version) => (typeof name === 'string' && Number.isSafeInteger(version)
+    ? invoke('memory-undo', name, version) : Promise.reject(new Error('Invalid memory.'))),
   schedule: () => invoke('schedule'),
   createScheduledTask: fields => invoke('schedule-create', fields),
   scheduleAction: (id, action) => invoke('schedule-action', id, action),

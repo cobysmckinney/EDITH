@@ -6,6 +6,7 @@ import { readBuiltInSkills } from "../built-in-skills.js";
 import { checkSkillSafety, checkMemorySafety } from "./safety.js";
 import { saveLearnedSkill, readSkillFile, archiveSkill, SKILL_FILE_NAME } from "./skill-store.js";
 import { queueSuggestion, findSuggestion, takeSuggestion } from "./state.js";
+import { rememberLearnedMemory } from "./memory-undo.js";
 
 const STOP_WORDS = new Set(["a", "an", "and", "the", "to", "of", "for", "in", "on", "with", "or", "use", "when", "it", "is", "by", "from", "this", "that", "your", "my"]);
 const tokens = (text) => new Set(String(text ?? "").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length > 1 && !STOP_WORDS.has(word)));
@@ -67,7 +68,7 @@ function resolveMode(proposal, skills) {
 
 function noticeText(result) {
   if (result.status === "queued") return `EDITH suggests ${result.mode === "update" ? `an update to the skill ${result.name}` : `a new skill: ${result.name}`}. Review it on the Skills page.`;
-  if (result.kind === "memory") return `EDITH saved a memory: ${result.name}`;
+  if (result.kind === "memory") return `EDITH ${result.action === "updated" ? "updated" : "saved"} a memory: ${result.name}`;
   return result.action === "created" ? `EDITH learned a new skill: ${result.name}` : `EDITH updated the skill ${result.name} (version ${result.version})`;
 }
 
@@ -78,6 +79,11 @@ function memoryToSave(proposed) {
   const { replaces, ...memory } = proposed;
   if (readMemory(memory.name) && replaces !== memory.name) return { rejected: "memory_exists" };
   return { memory: replaces && replaces !== memory.name ? { ...memory, replaces } : memory };
+}
+
+// The memory is saved either way: without the record it is only not undoable.
+function undoStamp(saved) {
+  try { return rememberLearnedMemory(saved); } catch { return null; }
 }
 
 function writeSkill({ mode, skill }, sessionId) {
@@ -98,12 +104,17 @@ export function applyProposal(proposal, { mode, sessionId = "", skills = [], rea
     if (mode === "suggest") {
       const queued = queueSuggestion({ kind: "memory", memory: proposal.memory, sessionId, reason });
       const result = { status: "queued", kind: "memory", name: proposal.memory.name, suggestionId: queued.id };
-      return { ...result, text: `EDITH suggests remembering: ${proposal.memory.description}. Review it on the Skills page.` };
+      return { ...result, text: `EDITH suggests remembering: ${proposal.memory.description}. Review it on the Memory page.` };
     }
+    let saved;
     try {
-      saveMemory({ ...target.memory, provenance: "inferred" });
+      // A guess, with the conversation it was taken from.
+      saved = saveMemory({ ...target.memory, provenance: "inferred" }, { learnedFrom: sessionId || undefined });
     } catch (error) { return { status: "rejected", kind: "memory", reasons: ["memory_refused"], error: error.message }; }
-    const result = { status: "applied", kind: "memory", action: "saved", name: proposal.memory.name };
+    // A memory the loop created can be undone from its notice (version: the
+    // stamp undoLearnedMemory checks); one it rewrote in place cannot.
+    const result = { status: "applied", kind: "memory", action: saved.created ? "created" : "updated", name: saved.name,
+      version: saved.created ? undoStamp(saved) : null };
     return { ...result, text: noticeText(result) };
   }
   const target = resolveTarget(proposal, skills, seenSkills);

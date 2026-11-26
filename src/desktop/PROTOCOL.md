@@ -100,7 +100,7 @@ Global (not per chat) on `window.edith`: `sessions()`, `getSettings()`,
 `providerModels(id)`, `useModel(providerId, model, chatId)`, `usageReport(period)`,
 `openExternal(url)`, `forceQuit()`, `debug()`,
 `openDebugFolder()`, `openFolder(name)`, `overview()`, `memories()`,
-`saveMemory(fields)`, `deleteMemory(name)`, `schedule()`, `createScheduledTask(fields)`,
+`saveMemory(fields)`, `deleteMemory(name)`, `undoMemory(name, version)`, `schedule()`, `createScheduledTask(fields)`,
 `scheduleAction(id, action)`, `skills()`, `permissions()`, `addPermission(rule)`,
 `removePermission(index)`, `diagnostics()`, `learning.*` (see Learning loop) and
 the script library methods below. `useModel` with a `chatId` changes that chat's
@@ -108,6 +108,20 @@ own provider and model, and only that chat must be idle; without one it changes
 the process-wide default. `edith.chats.routing(chatId)` and
 `edith.chats.context(chatId)` return the providers a chat's requests use and
 its context-window numbers.
+
+`memories()`, `saveMemory` and `deleteMemory` return every memory, newest first:
+`{ name, description, type, updated, content, provenance, project, application,
+observedAt, status, replaces, replacedBy, learnedFrom }`. `provenance` is
+`user-explicit` (the user said or typed it), `inferred` (EDITH's guess) or
+`legacy` (not recorded); `saveMemory` always stores `user-explicit`. `status` is
+`active` or `replaced` (a newer memory, `replacedBy`, took its place; show these
+apart, folded). `learnedFrom` is `null` or `{ sessionId, title }`, the
+conversation the learning loop took the memory from; `sessionId` is `null` when
+it is no longer saved, otherwise `chats.resume`/`openSession` open it.
+`undoMemory(name, version)` deletes a memory the learning loop created, with the
+`version` of its `learned` notice; it rejects when the memory changed since. If
+the memory had replaced another, that one is current again. Memory text is
+model-influenced: render it as plain text.
 
 ### Browser (`window.edith.browser`)
 
@@ -321,7 +335,7 @@ batched per chat). Events without `chatId` are global.
 | `usage` | `{ text, sessionText }` |
 | `prompt` | `{ id, kind: 'confirm'|'input'|'choice'|'editor'|'credential', title, label?, items?, secret?, initial?, allowAlways?, ... }`. An approval's `risk` is rebuilt as bounded plain data, never passed through: `risk: { findings: [{ category, label, reason }] }`, present only when there are findings (at most 20 of them; 40, 200 and 500 characters per field). `agent` (at most 40 characters) names the subagent that asked: show it on the card ("Requested by the worker subagent"). `elevated: true` marks a command that runs as Administrator: show a prominent "Runs as Administrator" badge, default to Deny; such prompts never have `allowAlways`. `run_remote` approvals carry `targets: { count, hosts: [{ name, production, read_only }], reasons }`: show the count and hosts prominently; `reasons` (production hosts, fan-out) mean the approval can never be skipped and `allowAlways` is false. A plan-mode proposal is a `confirm` prompt with `plan: true` and `planText` (Markdown, at most 20,000 characters): render it as safe Markdown with "Approve and run" (`'approve'`) and "Keep planning" (`null`). `credential` prompts carry `{ host, address, title, label }` only; answer them with `answerCredential`. |
 | `dismiss-prompt` | `{ id }` |
-| `learned` | `{ notice: { id, kind, status, action, name, version, suggestionId, text } }` from the background learning loop, after `finished`. `kind`: `skill`, `memory`, `merge`, `archive`, `curator`, or `notebook` (a bot's notebook, updated from the chat with it: `name` is the bot's id, View opens that bot on the Bots page and Undo is `bots.action(name, 'restore-notebook')`); `status`: `applied` or `queued`. Show as text with View (Skills page) and, for an applied skill, Undo (`learning.undo(name, version)`). |
+| `learned` | `{ notice: { id, kind, status, action, name, version, suggestionId, text } }` from the background learning loop, after `finished`. `kind`: `skill`, `memory`, `merge`, `archive`, `curator`, or `notebook` (a bot's notebook, updated from the chat with it: `name` is the bot's id, View opens that bot on the Bots page and Undo is `bots.action(name, 'restore-notebook')`); `status`: `applied` or `queued`. Show as text with View (Skills page) and, for an applied skill, Undo (`learning.undo(name, version)`). For `memory`, View opens the Memory page on `name` (a queued one is in its Suggested section), `action` is `created` or `updated`, and a `created` one carries a `version` for Undo (`undoMemory(name, version)`); a memory the loop rewrote in place has no Undo. |
 | `admin-session` | `{ active }` the chat's elevated session started (`true`) or ended (`false`); also reflected in `ChatSummary.admin` |
 | `reset` | conversation replaced (`/new`, `/resume`); clear the chat view |
 | `activity` | `{ text, level, at }` a line of the Activity log (`activity-event.js`). `level`: `detail` (startup paths, tool calls, raw usage: folded away), `info`, `warning` or `error` (the last two are counted as problems); anything else reads as `info`. `at`: when it happened, in milliseconds since the epoch; a line without it takes its arrival time. Render `text` as plain text. |
@@ -396,7 +410,7 @@ queued something. Methods (global; arguments validated in the preload and again 
 
 | Method | Returns | Notes |
 | --- | --- | --- |
-| `view()` | `{ mode, dailyLimit, suggestions, archived }` | `mode`: `auto`, `suggest` or `off` (`LEARNING` in `~/.edith/config`). |
+| `view()` | `{ mode, dailyLimit, suggestions, memorySuggestions, archived }` | `mode`: `auto`, `suggest` or `off` (`LEARNING` in `~/.edith/config`). `suggestions` are for the Skills page; suggested memories are in `memorySuggestions` (`{ id, kind: 'memory', createdAt, reason, name, title, preview }`), reviewed on the Memory page with `decide`. |
 | `setMode(mode)` | view | |
 | `history(name)` | `[{ version, current, updated, text, diff }]` | Newest first; `diff` is plain text against the previous version. |
 | `undo(name, version?)` | `{ action, name, version }` | Restores the previous version, or removes a newly learned skill (its text stays in `.history`). Rejects when the skill changed since `version`. |
