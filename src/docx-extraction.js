@@ -5,6 +5,7 @@ import { SaxesParser } from 'saxes';
 
 const decoder = new TextDecoder('utf-8', { fatal: true });
 const WORD = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+const MATH = 'http://schemas.openxmlformats.org/officeDocument/2006/math';
 const PKG = 'http://schemas.openxmlformats.org/package/2006/content-types';
 const MAIN = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml';
 // Zip-bomb limits. They are charged when a part is read, because inflating is
@@ -147,6 +148,22 @@ function readXml(xml, callbacks, check) {
   parser.close();
   check();
 }
+const NO_TEXT_FORM = '�';
+const wordAttribute = (tag, name) => Object.values(tag.attributes).find(attribute => attribute.uri === WORD && attribute.local === name)?.value;
+// <w:sym> names one glyph of a font. A symbol font (Symbol, Wingdings) numbers
+// its glyphs in the private use area, which means nothing without that font:
+// those are shown as U+FFFD and counted in lost, so the result is reported as
+// partial. Any other code is the Unicode character itself.
+function symbolText(tag, lost) {
+  const hex = wordAttribute(tag, 'char') ?? '';
+  const code = /^[0-9a-f]{1,6}$/i.test(hex) ? parseInt(hex, 16) : -1;
+  const control = code < 0x20 || (code >= 0x7f && code < 0xa0);
+  const surrogateOrPrivate = (code >= 0xd800 && code < 0xf900) || code >= 0xf0000;
+  if (!control && !surrogateOrPrivate) return String.fromCodePoint(code);
+  lost.count++;
+  lost.fonts.add((wordAttribute(tag, 'font') ?? '').replace(/[^\w .-]/g, '').slice(0, 40) || 'an unnamed font');
+  return NO_TEXT_FORM;
+}
 export function parseDocx(bytes, check) {
   return inFormat('DOCX', () => readDocx(bytes, check));
 }
@@ -170,6 +187,11 @@ function readDocx(bytes, check) {
     }
     paragraph = null;
   };
+  const append = (text) => {
+    paragraph.text += text;
+    if (paragraph.text.length > MAX_TEXT) throw new Error(`DOCX paragraph ${paragraph.number} exceeds the extraction item limit of ${grouped(MAX_TEXT)} characters.`);
+  };
+  const lostSymbols = { count: 0, fonts: new Set() };
   parseXml(zip.read('word/document.xml'), {
     open(tag) {
       const word = tag.uri === WORD ? tag.local : '';
@@ -190,16 +212,22 @@ function readDocx(bytes, check) {
       if (word === 'tbl') { if (tableDepth === 0) { tableNumber++; row = 0; } tableDepth++; }
       if (word === 'tr' && tableDepth === 1) { row++; cell = 0; }
       if (word === 'tc' && tableDepth === 1) { cell++; inCell = true; }
+      if (tag.uri === MATH && (tag.local === 'oMath' || tag.local === 'oMathPara')) {
+        warnings.add('Equations omitted.'); skippedDepth = depth; return;
+      }
       if (word === 'p') { paragraphNumber++; paragraph = { number: paragraphNumber, text: '' }; }
       if (word === 't' && paragraph) textDepth = depth;
-      if (word === 'tab' && paragraph) paragraph.text += '\t';
-      if ((word === 'br' || word === 'cr') && paragraph) paragraph.text += '\n';
+      if ((word === 'br' || word === 'cr') && paragraph) append('\n');
+      // Characters written as elements. They count only inside a run:
+      // <w:tab> under <w:tabs> is a tab stop of the paragraph, not a tab.
+      if (!paragraph || stack.at(-2) !== 'r') return;
+      if (word === 'tab' || word === 'ptab') append('\t');
+      // An optional hyphen (softHyphen) shows only where a line breaks, so it adds nothing.
+      if (word === 'noBreakHyphen') append('‑');
+      if (word === 'sym') append(symbolText(tag, lostSymbols));
     },
     text(value) {
-      if (!skippedDepth && textDepth && paragraph) {
-        paragraph.text += value;
-        if (paragraph.text.length > MAX_TEXT) throw new Error(`DOCX paragraph ${paragraph.number} exceeds the extraction item limit of ${grouped(MAX_TEXT)} characters.`);
-      }
+      if (!skippedDepth && textDepth && paragraph) append(value);
     },
     close(tag) {
       const word = stack.pop();
@@ -214,6 +242,9 @@ function readDocx(bytes, check) {
     },
   }, check);
   if (!root || !bodyFound) bad();
+  if (lostSymbols.count) {
+    warnings.add(`Symbol-font characters omitted: ${grouped(lostSymbols.count)} character${lostSymbols.count === 1 ? '' : 's'} of ${[...lostSymbols.fonts].slice(0, 3).join(', ')}${lostSymbols.fonts.size > 3 ? ' and other fonts' : ''} have no text form and are shown as ${NO_TEXT_FORM}.`);
+  }
   if (zip.names.some(name => /^word\/(header|footer)\d*\.xml$/i.test(name))) warnings.add('Headers and footers omitted.');
   if (zip.names.some(name => /^word\/(media|embeddings)\//.test(name))) warnings.add('Embedded content omitted.');
   if (zip.names.some(name => /^word\/(footnotes|endnotes|comments)\.xml$/i.test(name))) warnings.add('Footnotes, endnotes or comments omitted.');

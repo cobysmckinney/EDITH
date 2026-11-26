@@ -140,6 +140,53 @@ test('DOCX and PPTX limits and refusals name their own format and limit', () => 
   assert.equal(extract('not-a-zip.docx', Buffer.from('not a zip, but long enough to hold a directory')).error, 'Malformed or unsafe DOCX package.');
 });
 
+const body = xml => extract(`body-${bodies++}.docx`, docxZip({ '[Content_Types].xml': contentTypes, 'word/document.xml': documentXml(xml) }));
+let bodies = 0;
+const run = xml => `<w:r>${xml}</w:r>`;
+const text = value => `<w:t xml:space="preserve">${value}</w:t>`;
+
+test('DOCX tab stops are formatting, and tab characters in a run are text', () => {
+  const stops = '<w:pPr><w:tabs><w:tab w:val="left" w:pos="2880"/><w:tab w:val="right" w:pos="9360"/></w:tabs></w:pPr>';
+  const result = body(`<w:p>${stops}${run(text('Invoice total'))}</w:p><w:p>${stops}</w:p>` +
+    `<w:p>${stops}${run(text('Item') + '<w:tab/>' + text('4.00'))}${run('<w:ptab w:relativeTo="margin" w:alignment="right" w:leader="none"/>' + text('paid'))}</w:p>`);
+  assert.deepEqual(result.items, [
+    { section: 1, paragraph: 1, text: 'Invoice total' },
+    { section: 1, paragraph: 3, text: 'Item\t4.00\tpaid' },
+  ]);
+  assert.equal(result.complete, true);
+  assert.deepEqual(result.warnings, []);
+});
+
+test('DOCX non-breaking hyphens and symbols with a Unicode code are kept as text', () => {
+  const result = body(`<w:p>${run(text('state') + '<w:noBreakHyphen/>' + text('of') + '<w:noBreakHyphen/>' + text('the art, co') + '<w:softHyphen/>' + text('operate '))}` +
+    `${run('<w:sym w:font="Segoe UI Symbol" w:char="2713"/>')}</w:p>`);
+  assert.deepEqual(result.items, [{ section: 1, paragraph: 1, text: 'state‑of‑the art, cooperate ✓' }]);
+  assert.equal(result.complete, true);
+  assert.deepEqual(result.warnings, []);
+});
+
+test('DOCX symbol-font characters are marked where they stood and the result is partial', () => {
+  const degree = '<w:sym w:font="Symbol" w:char="F0B0"/>', arrow = '<w:sym w:font="Wingdings" w:char="F0E0"/>';
+  const result = body(`<w:p>${run(text('5') + degree + text('C ') + arrow + '<w:sym w:font="Symbol"/>')}</w:p>`);
+  assert.deepEqual(result.items, [{ section: 1, paragraph: 1, text: '5�C ��' }]);
+  assert.equal(result.complete, false);
+  assert.deepEqual(result.warnings, ['Symbol-font characters omitted: 3 characters of Symbol, Wingdings have no text form and are shown as �.']);
+  assert.equal(TOOL_REGISTRY.read_document_excerpt({ handle: result.handle }).complete, false);
+});
+
+test('DOCX equations are reported as left out', () => {
+  const math = '<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:r><m:t>x=1</m:t></m:r></m:oMath>';
+  const result = body(`<w:p>${run(text('Solve '))}${math}${run(text(' now'))}</w:p>`);
+  assert.deepEqual(result.items, [{ section: 1, paragraph: 1, text: 'Solve  now' }]);
+  assert.equal(result.complete, false);
+  assert.deepEqual(result.warnings, ['Equations omitted.']);
+});
+
+test('DOCX bounds a paragraph made of breaks and tabs like one made of text', () => {
+  const result = body(`<w:p>${run('<w:br/>'.repeat(4_001) + '<w:tab/>'.repeat(4_000))}</w:p>`);
+  assert.equal(result.error, 'DOCX paragraph 1 exceeds the extraction item limit of 8,000 characters.');
+});
+
 // Rewrites the uncompressed size a ZIP records for one member, in its local
 // header and in the central directory.
 function declareSize(zip, name, size) {
