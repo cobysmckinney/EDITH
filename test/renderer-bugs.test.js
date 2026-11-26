@@ -119,7 +119,7 @@ test("link text that names the site it opens, or no site at all, is an ordinary 
 
 // --- Chat store ---------------------------------------------------------------
 
-const { createStore, receiveEvent, hydrate, inputRestored, pendingRestore } = await import("../src/desktop/renderer/chat-store.js");
+const { createStore, receiveEvent, hydrate, inputRestored, pendingRestore, awaitingUserNotice } = await import("../src/desktop/renderer/chat-store.js");
 
 const A = "chat-aaaaaaaaaaaa";
 const B = "chat-bbbbbbbbbbbb";
@@ -309,4 +309,45 @@ test("the demo takes focus only after the visitor's own click or key, not after 
   field.focus({ preventScroll: false });
   assert.equal(engaged(), true);
   assert.deepEqual(focused, [{ preventScroll: true }], "then focus works, and never scrolls the page");
+});
+
+// --- The browser with the whole pane (#105) -------------------------------------
+
+const { isBrowserSolo, panelShowingMain, fitsBesideChat, SIDEBAR_WIDTH, SIDE_BY_SIDE_MIN_WIDTH } = await import("../src/desktop/renderer/browser-panel-view.js");
+
+test("asking for a chat or a page brings the main pane back from behind the browser", () => {
+  const roomy = SIDE_BY_SIDE_MIN_WIDTH + SIDEBAR_WIDTH + 100, snug = SIDE_BY_SIDE_MIN_WIDTH + 100, tight = SIDE_BY_SIDE_MIN_WIDTH - 50;
+  // The user gave the browser the whole pane in a window with room for both.
+  assert.equal(isBrowserSolo({ open: true, wide: true }, fitsBesideChat(roomy, false)), true);
+  assert.deepEqual(panelShowingMain({ open: true, wide: true }, roomy, false), { open: true, wide: false, collapseSidebar: false });
+  // Room for chat and browser only without the sidebar: the sidebar gives way.
+  assert.equal(isBrowserSolo({ open: true, wide: false }, fitsBesideChat(snug, false)), true);
+  assert.deepEqual(panelShowingMain({ open: true, wide: false }, snug, false), { open: true, wide: false, collapseSidebar: true });
+  assert.deepEqual(panelShowingMain({ open: true, wide: true }, snug, true), { open: true, wide: false, collapseSidebar: false });
+  // No room for both at all (the 850 px window): the panel closes.
+  assert.equal(isBrowserSolo({ open: true, wide: false }, fitsBesideChat(tight, true)), true);
+  assert.deepEqual(panelShowingMain({ open: true, wide: false }, tight, true), { open: false, wide: false, collapseSidebar: false });
+  assert.deepEqual(panelShowingMain({ open: true, wide: true }, tight, false), { open: false, wide: false, collapseSidebar: false });
+  // Whatever it did, the main pane is in view afterwards.
+  for (const width of [roomy, snug, tight]) for (const collapsed of [true, false]) for (const wide of [true, false]) {
+    const next = panelShowingMain({ open: true, wide }, width, collapsed);
+    assert.equal(isBrowserSolo(next, fitsBesideChat(width, collapsed || next.collapseSidebar)), false, `${width}px, sidebar ${collapsed ? "hidden" : "shown"}, wide ${wide}`);
+  }
+  // Nothing changes when the browser is beside the chat already, or closed.
+  assert.deepEqual(panelShowingMain({ open: true, wide: false }, roomy, false), { open: true, wide: false, collapseSidebar: false });
+  assert.deepEqual(panelShowingMain({ open: false, wide: true }, tight, false), { open: false, wide: true, collapseSidebar: false });
+});
+
+test("a chat hidden behind the browser that waits on the user is named, the shown chat first", () => {
+  const list = [
+    summary(A, { title: "Quarterly report", status: "working", createdAt: 1 }),
+    summary(B, { title: "Order supplies", status: "awaiting_approval", createdAt: 2 }),
+    summary("chat-cccccccccccc", { botId: "inbox", status: "awaiting_approval", promptKind: "choice", createdAt: 3 }),
+  ];
+  assert.deepEqual(awaitingUserNotice(list, B), { chatId: B, text: "This chat is waiting for your approval." });
+  assert.deepEqual(awaitingUserNotice(list, A, [{ id: "inbox", name: "Inbox bot" }]),
+    { chatId: "chat-cccccccccccc", text: "Another chat is waiting for your answer: Inbox bot" }, "the newest of the others, by its bot's name");
+  assert.deepEqual(awaitingUserNotice(list.slice(0, 2), A), { chatId: B, text: "Another chat is waiting for your approval: Order supplies" });
+  assert.equal(awaitingUserNotice([list[0]], A), null);
+  assert.equal(awaitingUserNotice([], null), null);
 });

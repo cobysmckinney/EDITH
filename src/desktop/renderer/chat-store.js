@@ -569,6 +569,20 @@ export function sidebarSections(list) {
   return { attention, working, open, settled };
 }
 
+// A chat that waits for the user's approval or answer, said in one line for
+// a place where the chats are out of sight (the browser has the whole pane):
+// { chatId, text }, or null when none waits. The shown chat comes first, then
+// the newest. bots: the user's bots, whose chats go by the bot's name.
+export function awaitingUserNotice(list, selectedChatId, bots = null) {
+  const waiting = list.filter(summary => summary.status === 'awaiting_approval').sort(byNewest);
+  const summary = waiting.find(item => item.id === selectedChatId) ?? waiting[0];
+  if (!summary) return null;
+  const wants = summary.promptKind && summary.promptKind !== 'confirm' ? 'your answer' : 'your approval';
+  if (summary.id === selectedChatId) return { chatId: summary.id, text: `This chat is waiting for ${wants}.` };
+  const bot = summary.botId && Array.isArray(bots) ? bots.find(item => item.id === summary.botId) : null;
+  return { chatId: summary.id, text: `Another chat is waiting for ${wants}: ${bot?.name || chatTitle(summary)}` };
+}
+
 // A chat can be settled once it has a conversation and is not working.
 export function canSettle(summary) {
   return Boolean(summary?.sessionId) && summary.settled !== true && !['working', 'awaiting_approval'].includes(summary.status);
