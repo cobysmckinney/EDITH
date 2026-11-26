@@ -398,8 +398,8 @@ queued something. Methods (global; arguments validated in the preload and again 
 | --- | --- | --- |
 | `view()` | `{ mode, dailyLimit, suggestions, archived }` | `mode`: `auto`, `suggest` or `off` (`LEARNING` in `~/.edith/config`). |
 | `setMode(mode)` | view | |
-| `history(name)` | `[{ version, current, updated, text, diff }]` | Newest first; `diff` is plain text against the previous version. |
-| `undo(name, version?)` | `{ action, name, version }` | Restores the previous version, or removes a newly learned skill (its text stays in `.history`). Rejects when the skill changed since `version`. |
-| `restore(name, version)` | `{ action, name, version }` | An earlier version's text becomes a new version. |
+| `history(name)` | `[{ version, current, updated, text, diff }]` | Newest first; `diff` is plain text against the version it replaced. |
+| `undo(name, version?)` | `{ action, name, version }` | Restores the version that change replaced (after an earlier undo that is not always the number below), or removes a newly learned skill (its text stays in `.history`). Rejects when the skill changed since `version`. |
+| `restore(name, version)` | `{ action, name, version }` | An earlier version's text becomes a new version. Version numbers are never reused and no history file is written over. |
 | `archive(name)` / `unarchive(name)` | `{ action, name }` | Moves to or from `~/.edith/skills/.archive`; never deletes. |
 | `decide(suggestionId, decision)` | view | `decision`: `approve` or `reject` (suggest-mode review queue). |

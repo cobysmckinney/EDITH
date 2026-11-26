@@ -10,6 +10,7 @@
 //   created: 2026-01-01T00:00:00.000Z
 //   updated: 2026-01-01T00:00:00.000Z
 //   version: 1
+//   previous: 0
 //   uses: 0
 //   successes: 0
 //   failures: 0
@@ -17,8 +18,12 @@
 //   ---
 //   # Title
 //   ...
+//
+// previous is the version this one replaced (0: none, the skill was new).
+// Version numbers are never reused, so after an undo the version below is not
+// always the one before; files written before the field existed leave it empty.
 export const ORIGINS = ["learned", "personal"];
-const FIELDS = ["origin", "description", "learned_from", "created", "updated", "version", "uses", "successes", "failures", "last_used"];
+const FIELDS = ["origin", "description", "learned_from", "created", "updated", "version", "previous", "uses", "successes", "failures", "last_used"];
 const COUNTERS = ["version", "uses", "successes", "failures"];
 const BLOCK = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/;
 
@@ -44,6 +49,8 @@ export function parseLearnedSkill(text) {
     meta[key] = Number.isSafeInteger(number) && number >= 0 ? number : key === "version" ? 1 : 0;
   }
   if (meta.version < 1) meta.version = 1;
+  const previous = fields.previous ? Number(fields.previous) : NaN;
+  meta.previous = Number.isSafeInteger(previous) && previous >= 0 ? previous : null;
   return { meta, body: source.slice(match[0].length) };
 }
 
