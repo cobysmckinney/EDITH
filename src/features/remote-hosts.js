@@ -6,7 +6,7 @@
 // UI's secure prompt, and the answer goes straight to the DPAPI store in this
 // (main) process. Tool results carry credential_ref names only.
 import {
-  readHosts, getHost, addHost, updateHost, removeHost, resolveTargets, readFacts, saveObservedFacts, addHostNote, removeFacts,
+  readHosts, getHost, addHost, updateHost, removeHost, normalizeHost, applyHostChanges, readFacts, saveObservedFacts, addHostNote, removeFacts,
   factsView, environmentIndexText, isStale, isLocalHostName, HOSTS_PATH, STALE_FACT_DAYS, TRANSPORTS, HOST_OS, AUTH_MODES,
 } from "../hosts.js";
 import { storeCredential, hasCredential, removeCredential } from "../credentials.js";
@@ -42,9 +42,9 @@ const HOST_PARAM = { type: "string", description: "Inventory host name, tag:<tag
 const definitions = [
   definition("host_list", "List remote hosts in the inventory (~/.edith/hosts.json) with transport, tags, read_only/production flags, whether a stored credential exists, and the age of their facts. Never shows secrets.",
     { tag: { type: "string", description: "Only hosts with this tag." } }),
-  definition("host_add", "Add a remote host to the inventory. Credentials are never passed here: for auth \"credential\" call host_credential_set afterwards, which asks the user in a secure prompt.",
+  definition("host_add", "Add a remote host to the inventory. Credentials are never passed here: for auth \"credential\" call host_credential_set afterwards, which asks the user in a secure prompt. While read_only or production hosts exist, an entry without that protection asks the user first.",
     { name: { type: "string", description: "Short lowercase name, e.g. web01." }, ...HOST_FIELDS }, ["name", "address"]),
-  definition("host_update", "Change fields of an inventory host (pass only what changes). The name cannot change.",
+  definition("host_update", "Change fields of an inventory host (pass only what changes). The name cannot change. Turning read_only or production off, or changing the address, port or account, always asks the user first: do it only when they asked for it.",
     { name: { type: "string" }, ...HOST_FIELDS,
       clear: { type: "array", items: { type: "string", enum: ["port", "credential_ref", "user", "notes", "os"] }, maxItems: 5, description: "Fields to reset to their defaults." } }, ["name"]),
   definition("host_remove", "Remove a host from the inventory, and its stored credential when no other host uses it.",
@@ -91,18 +91,99 @@ function hostList(args = {}) {
   } catch (error) { return fail(error); }
 }
 
-function hostAdd(args = {}) {
+// ---------------------------------------------------------------------------
+// Inventory changes that take protection away
+//
+// read_only and production decide what run_remote, script_run and remote
+// changes may do on a host, so the model must not be able to drop them, or
+// reach the same machine around them, without the user: such a host_update
+// or host_add always asks (whatever CONFIRM_TOOLS or allow rules say) and is
+// refused in an unattended run.
+
+const PROTECTIONS = [["read_only", "read-only"], ["production", "production"]];
+// Where EDITH connects and as which account.
+const CONNECTION_FIELDS = ["address", "transport", "port", "use_ssl", "auth", "credential_ref", "user"];
+const addressKey = (address) => String(address ?? "").toLowerCase().replace(/\.$/, "");
+const connectionValue = (host, field) => (field === "address" ? addressKey(host.address) : host[field] ?? null);
+const missingProtections = (host, other) => PROTECTIONS.filter(([flag]) => other[flag] && !host[flag]).map(([, label]) => label);
+const listed = (names) => `${names.slice(0, 5).join(", ")}${names.length > 5 ? ` +${names.length - 5}` : ""}`;
+
+// The changes a host_update call asks for (clear resets fields).
+function updateChanges(args = {}) {
+  const { name: _name, clear = [], ...changes } = args;
+  for (const field of clear) changes[field] = null;
+  return changes;
+}
+
+// Why a host_update from `before` to `after` needs the user, or [].
+export function hostUpdateReasons(before, after) {
+  const reasons = missingProtections(after, before).map((label) => `removes the ${label} protection of ${before.name}`);
+  const changed = CONNECTION_FIELDS.filter((field) => connectionValue(before, field) !== connectionValue(after, field));
+  if (changed.length) reasons.push(`changes where EDITH connects for ${before.name}, or as which account (${changed.join(", ")})`);
+  return reasons;
+}
+
+// Why adding `host` to `inventory` needs the user, or []. A new name for a
+// protected machine would run commands there without its protection; an
+// address written another way (an IP for a DNS name) cannot be recognised,
+// so every less protected entry asks while protected hosts exist.
+export function hostAddReasons(host, inventory, { credentialStored = hasCredential } = {}) {
+  const reasons = [];
+  const weaker = inventory.filter((other) => missingProtections(host, other).length);
+  const twins = weaker.filter((other) => addressKey(other.address) === addressKey(host.address));
+  for (const twin of twins) reasons.push(`${host.name} has the address of ${twin.name} without its ${missingProtections(host, twin).join(" and ")} protection`);
+  if (weaker.length && !twins.length) {
+    reasons.push(`${host.address} may be another address of a protected host (${listed(weaker.map((other) => other.name))}), and ${host.name} would not have that protection`);
+  }
+  if (host.credential_ref && (inventory.some((other) => other.credential_ref === host.credential_ref) || credentialStored(host.credential_ref))) {
+    reasons.push(`uses the stored credential ${host.credential_ref} for a new address`);
+  }
+  return reasons;
+}
+
+// The assessment for an inventory change with these reasons (null: none).
+function protectionAssessment(tool, host, reasons, headless) {
+  if (!reasons.length) return null;
+  if (headless) {
+    return { blocked: { error: `Not executed: this ${tool} ${reasons.join("; ")}. That always needs the user's approval, and this unattended run has no one to ask. `
+      + "Do not work around it; tell the user so they can do it in an interactive EDITH chat.", not_executed: true } };
+  }
+  return { findings: [], policy: { reasons },
+    targets: { count: 1, hosts: [{ name: host.name, transport: host.transport, production: host.production, read_only: host.read_only }], reasons } };
+}
+
+// Approval-time checks. An invalid call gets no assessment: its handler
+// reports the problem and changes nothing. `hosts` replaces the inventory (tests).
+export function assessHostUpdate(args = {}, { headless = false, hosts } = {}) {
+  try {
+    const before = getHost(args.name, hosts ?? readHosts());
+    if (!before) return null;
+    return protectionAssessment("host_update", before, hostUpdateReasons(before, applyHostChanges(before, updateChanges(args))), headless);
+  } catch { return null; }
+}
+
+export function assessHostAdd(args = {}, { headless = false, hosts, credentialStored } = {}) {
+  try {
+    const host = normalizeHost(args);
+    return protectionAssessment("host_add", host, hostAddReasons(host, hosts ?? readHosts(), { credentialStored }), headless);
+  } catch { return null; }
+}
+
+function hostAdd(args = {}, { headless } = {}) {
+  // Defense in depth: the dispatcher already assessed this call.
+  const assessment = assessHostAdd(args, { headless: headless?.() === true });
+  if (assessment?.blocked) return assessment.blocked;
   try {
     const host = addHost(args);
     return { action: "host_added", host: hostSummary(host), ...(host.auth === "credential" ? { next: "Call host_credential_set so the user can enter the credential in the secure prompt." } : {}) };
   } catch (error) { return fail(error); }
 }
 
-function hostUpdate(args = {}) {
+function hostUpdate(args = {}, { headless } = {}) {
+  const assessment = assessHostUpdate(args, { headless: headless?.() === true });
+  if (assessment?.blocked) return assessment.blocked;
   try {
-    const { name, clear = [], ...changes } = args;
-    for (const field of clear) changes[field] = null;
-    return { action: "host_updated", host: hostSummary(updateHost(name, changes)) };
+    return { action: "host_updated", host: hostSummary(updateHost(args.name, updateChanges(args))) };
   } catch (error) { return fail(error); }
 }
 
@@ -221,7 +302,7 @@ export default {
     host_facts: hostFacts,
     host_note: hostNote,
   },
-  assess: { run_remote: (args, options) => assessRemoteCommand(args, options) },
+  assess: { run_remote: (args, options) => assessRemoteCommand(args, options), host_update: assessHostUpdate, host_add: assessHostAdd },
   context: environmentContext,
   guidance: "Remote hosts: the ENVIRONMENT section lists inventory hosts (host_list for details). Check host_facts before investigating a host and refresh it when stale instead of rediscovering the environment; record durable quirks with host_note. Use run_remote for commands on inventory hosts (not ad-hoc Invoke-Command in run_shell); health_check_run and event_log_query take host too. Never ask for passwords in chat: host_credential_set opens a secure prompt.",
 };

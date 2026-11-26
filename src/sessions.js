@@ -15,6 +15,7 @@ import { validateFeatureSessionFields, featureSessionKeepKey } from './features/
 import { processAlive, PROCESS_STARTED_AT } from './process-owner.js';
 import { normalizeTaskNotes } from './task-notes.js';
 import { normalizeDirectory } from './workspace.js';
+import { forgetIndexedSessions } from './learning/session-index-store.js';
 
 export const MAX_RECOVERY_FILES = 10;
 const SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$/;
@@ -244,15 +245,27 @@ export function saveSession(state, { scheduledJob } = {}) {
   return writeSession(makeSessionId(), payload);
 }
 
+// The search index (learning/session-index-store.js) holds every session's
+// title and word counts. They go when the session goes. Best effort: removing
+// the session has already succeeded, and the next search drops whatever is
+// still indexed of a session that no longer exists.
+function forgetIndexed(ids) {
+  try { forgetIndexedSessions(ids); } catch { /* see above */ }
+}
+
 // Keeps the newest `keep` sessions of one scheduled job (ids sort by time).
 export function pruneScheduledSessions(jobId, keep) {
   if (typeof jobId !== "string" || !JOB_ID_PATTERN.test(jobId)) throw new Error("Invalid scheduled job id.");
   // The timestamp anchor keeps job "ab" from matching job "ab-c".
   const own = new RegExp(`^${SCHEDULED_PREFIX}${jobId}-\\d{4}-\\d{2}-\\d{2}T`);
   const names = sessionFileNames().filter((name) => own.test(name)).sort();
-  for (const name of names.slice(0, Math.max(0, names.length - keep))) {
-    try { unlinkSync(join(SESSION_DIR, name)); } catch (err) { if (err.code !== "ENOENT") throw err; }
-  }
+  const removed = [];
+  try {
+    for (const name of names.slice(0, Math.max(0, names.length - keep))) {
+      try { unlinkSync(join(SESSION_DIR, name)); } catch (err) { if (err.code !== "ENOENT") throw err; }
+      removed.push(name.slice(0, -5));
+    }
+  } finally { forgetIndexed(removed); }
 }
 
 function readPayload(id) {
@@ -271,6 +284,11 @@ function readPayload(id) {
 
 export function loadSession(id) {
   return { ...readPayload(id), id, file: sessionPath(id) };
+}
+
+// Whether a session file with this id is on disk; its contents are not read.
+export function sessionExists(id) {
+  try { return existsSync(sessionPath(id)); } catch { return false; }
 }
 
 // Parsed metadata per file name, reused while the file's identity, size and
@@ -370,14 +388,17 @@ export function pruneRecoverySessions({ openChats = openChatRecords() } = {}) {
   if (openChats === null) return;
   const inactive = withoutKeptRecords(listSessions().filter((entry) => entry.recovery && !ownerAlive(entry.owner)))
     .filter((entry) => !openChats.has(entry.id));
-  for (const entry of inactive.slice(MAX_RECOVERY_FILES)) {
-    // Instances never reclaim old files, and ownership is rechecked before
-    // removal so a stale listing alone is never permission to delete.
-    try {
-      const current = loadSession(entry.id);
-      if (current.recovery && !ownerAlive(current.owner)) unlinkSync(current.file);
-    } catch (err) { if (err.code !== "ENOENT") throw err; }
-  }
+  const removed = [];
+  try {
+    for (const entry of inactive.slice(MAX_RECOVERY_FILES)) {
+      // Instances never reclaim old files, and ownership is rechecked before
+      // removal so a stale listing alone is never permission to delete.
+      try {
+        const current = loadSession(entry.id);
+        if (current.recovery && !ownerAlive(current.owner)) { unlinkSync(current.file); removed.push(entry.id); }
+      } catch (err) { if (err.code !== "ENOENT") throw err; }
+    }
+  } finally { forgetIndexed(removed); }
 }
 
 // Recovery ids this process wrote, with the owner token it wrote them under.
@@ -435,5 +456,6 @@ export function deleteSession(id, ownerToken) {
   assertRecoveryAvailable(session, ownerToken);
   ownedRecoveries.delete(id);
   unlinkSync(session.file);
+  forgetIndexed([id]);
   return session.file;
 }

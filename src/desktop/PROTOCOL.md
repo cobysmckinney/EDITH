@@ -54,7 +54,7 @@ on `edith:<channel>` and the main process rejects requests from any other frame.
 | `updateTask(chatId, taskId, text)` | `boolean` | A follow-up for the running task (`/update`): text of at most 50,000 characters, no attachments. `true` once it is queued; the chat then gets `follow-up` events (see Events). The agent keeps one unread follow-up per task, so one sent while an earlier one is still unread is combined with it (earlier text, blank line, new text) and neither is lost. |
 | `sideQuestion(chatId, text)` | `true` | A side question (`/btw`): at most 4,000 characters, validated in the preload and main. Works whether or not the chat is working and changes neither its status, its conversation nor its task. The answer arrives as `side` events. A newer question replaces one still being answered. |
 | `dismissSide(chatId, id)` | `boolean` | The side answer's panel was closed: stops question `id` if it is still being answered (`true` when it was). |
-| `attachDialog(chatId)` / `attachFiles(chatId, files)` / `attachData(chatId, name, bytes)` | `[{ id, name, kind, size }]` | Staged per chat, at most 10 per message. |
+| `attachDialog(chatId)` / `attachFiles(chatId, files)` / `attachData(chatId, name, bytes)` | `[{ id, name, kind, size }]` | Staged per chat, at most 10 per message. Files attached in one call are staged together or not at all: when one cannot be attached (too large, a folder) or they do not all fit, the call rejects and stages nothing. |
 | `removeAttachment(chatId, id)` | `boolean` | |
 | `save(chatId)` | session id | `/save` in that chat (chat must be idle). Like `deleteSession`, it leaves a task paused on a usage limit waiting to continue. |
 | `resume(chatId, sessionId, here = false)` | `{ chatId }` | Resumes into that chat, replacing its conversation; if another chat already has the session open, activates that chat and returns its id instead. |
@@ -319,7 +319,7 @@ batched per chat). Events without `chatId` are global.
 | `step-progress` | `{ id, text }` output a running step produced since the last event (`run_shell`, `run_shell_elevated`, `script_run`, `run_remote` over ssh; several hosts' lines start with `[host] `). At most one per step every 100 ms and at most 8,192 characters, ANSI sequences and control characters removed; the preload drops malformed ones. Append it to the step's live tail, keep the last 4,096 characters / 40 lines (`appendTail` in `step-progress.js`), render as plain text, and replace it with the result on `step-finish`. It is shown to the user only: never part of the model's history or diagnostics. A snapshot carries one combined `step-progress` per still-running step, after the other events. |
 | `plan` | `{ plan: [{ text, status }] }` |
 | `usage` | `{ text, sessionText }` |
-| `prompt` | `{ id, kind: 'confirm'|'input'|'choice'|'editor'|'credential', title, label?, items?, secret?, initial?, allowAlways?, ... }`. An approval's `risk` is rebuilt as bounded plain data, never passed through: `risk: { findings: [{ category, label, reason }] }`, present only when there are findings (at most 20 of them; 40, 200 and 500 characters per field). `agent` (at most 40 characters) names the subagent that asked: show it on the card ("Requested by the worker subagent"). `elevated: true` marks a command that runs as Administrator: show a prominent "Runs as Administrator" badge, default to Deny; such prompts never have `allowAlways`. `run_remote` approvals carry `targets: { count, hosts: [{ name, production, read_only }], reasons }`: show the count and hosts prominently; `reasons` (production hosts, fan-out) mean the approval can never be skipped and `allowAlways` is false. A plan-mode proposal is a `confirm` prompt with `plan: true` and `planText` (Markdown, at most 20,000 characters): render it as safe Markdown with "Approve and run" (`'approve'`) and "Keep planning" (`null`). `credential` prompts carry `{ host, address, title, label }` only; answer them with `answerCredential`. |
+| `prompt` | `{ id, kind: 'confirm'|'input'|'choice'|'editor'|'credential', title, label?, items?, secret?, initial?, allowAlways?, ... }`. An approval's `risk` is rebuilt as bounded plain data, never passed through: `risk: { findings: [{ category, label, reason }] }`, present only when there are findings (at most 20 of them; 40, 200 and 500 characters per field). `agent` (at most 40 characters) names the subagent that asked: show it on the card ("Requested by the worker subagent"). `elevated: true` marks a command that runs as Administrator: show a prominent "Runs as Administrator" badge, default to Deny; such prompts never have `allowAlways`. Approvals that concern inventory hosts (`run_remote`; `script_run` and `health_check_run` with a host; `host_update` and `host_add` when they would take protection away) carry `targets: { count, hosts: [{ name, production, read_only }], reasons }`: show the count and hosts prominently; `reasons` (production hosts, fan-out, a host losing its read-only or production protection, a changed address or account) mean the approval can never be skipped and `allowAlways` is false. A plan-mode proposal is a `confirm` prompt with `plan: true` and `planText` (Markdown, at most 20,000 characters): render it as safe Markdown with "Approve and run" (`'approve'`) and "Keep planning" (`null`). `credential` prompts carry `{ host, address, title, label }` only; answer them with `answerCredential`. |
 | `dismiss-prompt` | `{ id }` |
 | `learned` | `{ notice: { id, kind, status, action, name, version, suggestionId, text } }` from the background learning loop, after `finished`. `kind`: `skill`, `memory`, `merge`, `archive`, `curator`, or `notebook` (a bot's notebook, updated from the chat with it: `name` is the bot's id, View opens that bot on the Bots page and Undo is `bots.action(name, 'restore-notebook')`); `status`: `applied` or `queued`. Show as text with View (Skills page) and, for an applied skill, Undo (`learning.undo(name, version)`). |
 | `admin-session` | `{ active }` the chat's elevated session started (`true`) or ended (`false`); also reflected in `ChatSummary.admin` |
@@ -333,7 +333,13 @@ batched per chat). Events without `chatId` are global.
 its last `reset`, oldest first, preceded by the chat's `initialize` event (its
 command list is sent once, at start) (consecutive `append`s merged; one-off hints
 `restore-input`, `focus`, `follow`, `activity-visible` and `side` answers omitted). Bounded to 5000
-events / ~3M characters; `truncated` means the oldest were dropped. To switch
+events / ~3M characters; `truncated` means the oldest were dropped. What the
+dropped events left in effect still comes first, so a truncated snapshot
+rebuilds the same state: the latest `initialize`, `meta`, `state`, `plan`,
+`usage` and `reasoning-visible`; the `run-start` of a run whose `finished` was
+not dropped (every step in a snapshot follows its `run-start`) and the
+`step-start` of its steps still running (at most 64); a `prompt` not yet
+dismissed; and a `follow-up` still `queued`. To switch
 views without gaps: buffer live events for the chat, apply the snapshot, then
 apply buffered events with `seq > snapshot.seq` (the preload's `show()` does this).
 
@@ -358,15 +364,28 @@ chat's events plus global ones. `edith.chats.show(chatId)` switches it (sends a
 
 Closing the window (or `updates.restart()`) does not stop work.
 
-- No chat is working: every chat quits (bounded, 15 s), Cua shuts down and
-  the process exits.
-- A chat is working, or waiting on a prompt: the process keeps running
-  without a window (`src/desktop/main.js`, `chats.drain`). Idle chats quit at
-  once. A chat that is waiting for an approval or an answer is stopped
-  instead of left waiting. The process exits when the last task ends. It
+- No chat has a task running: every chat quits (bounded, 15 s), Cua shuts
+  down and the process exits. A chat that only shows a prompt outside a task
+  (a `/settings` or `/model` picker, the AGENTS.md editor, first-run setup)
+  has no task: its prompt is dismissed and it reopens as an ordinary chat.
+- A chat has a task running: the process keeps running without a window
+  (`src/desktop/main.js`, `chats.drain`). The other chats quit at once. A
+  task that is waiting for an approval or an answer is stopped instead of
+  left waiting. The process exits when the last task ends. It
   publishes which chats it is finishing in `~/.edith/background` (chat and
   recovery ids only) and releases the single-instance lock, so EDITH can be
-  opened again meanwhile.
+  opened again meanwhile. Its browser stays with it: tabs only the user used
+  are closed, tabs EDITH opened or worked in stay for the tasks still
+  running, muted.
+
+Only one process can have the browser's profile open
+(`src/browser/profile-owner.js`). While a process that is finishing chats
+holds it (it does once it has opened a tab), `browser.open()` and
+`browser.clearData()` in a window opened meanwhile reject with a message
+that says so, `browser.state()` has no tabs, and the browser tool reports
+the same with `not_executed`. The browser works again once that process has
+exited. The reverse holds for a task finishing without a window when the new
+window opened the browser first.
 
 A window opened while another process is finishing chats restores them with
 `ChatSummary.background: true`:
@@ -384,6 +403,12 @@ A window opened while another process is finishing chats restores them with
   it needed an answer after the window closed, it was stopped, or the other
   process exited first. Those cases (other than a stop) set `outcome` to
   `Needs attention`.
+- The other process rewrites its record every 5 s while it works (its
+  heartbeat). A record that stays unchanged for a minute is taken as left by
+  a process that is gone, even when its PID still answers (the PID may now
+  belong to another program): the chat stops being `background` as if that
+  process had exited. A record from a release that wrote no heartbeat is
+  judged by its PID alone.
 
 `forceQuit()`, and Ctrl+C in the launcher's console, still stop everything.
 
@@ -398,8 +423,8 @@ queued something. Methods (global; arguments validated in the preload and again 
 | --- | --- | --- |
 | `view()` | `{ mode, dailyLimit, suggestions, archived }` | `mode`: `auto`, `suggest` or `off` (`LEARNING` in `~/.edith/config`). |
 | `setMode(mode)` | view | |
-| `history(name)` | `[{ version, current, updated, text, diff }]` | Newest first; `diff` is plain text against the previous version. |
-| `undo(name, version?)` | `{ action, name, version }` | Restores the previous version, or removes a newly learned skill (its text stays in `.history`). Rejects when the skill changed since `version`. |
-| `restore(name, version)` | `{ action, name, version }` | An earlier version's text becomes a new version. |
-| `archive(name)` / `unarchive(name)` | `{ action, name }` | Moves to or from `~/.edith/skills/.archive`; never deletes. |
+| `history(name)` | `[{ version, current, updated, text, diff }]` | Newest first; `diff` is plain text against the version it replaced. |
+| `undo(name, version?)` | `{ action, name, version }` | Restores the version that change replaced (after an earlier undo that is not always the number below), or removes a newly learned skill (its text stays in `.history`). Rejects when the skill changed since `version`. |
+| `restore(name, version)` | `{ action, name, version }` | An earlier version's text becomes a new version. Version numbers are never reused and no history file is written over. |
+| `archive(name)` / `unarchive(name)` | `{ action, name }` | Moves to or from `~/.edith/skills/.archive`; never deletes. `unarchive` takes a `name` from the view's `archived` list: the skill's name, or `<name>.<number>` for a further archived skill of the same name (it comes back as `<name>`). |
 | `decide(suggestionId, decision)` | view | `decision`: `approve` or `reject` (suggest-mode review queue). An approval that cannot be applied rejects with the reason and leaves the suggestion in the queue; it is removed once applied, or on `reject`. |

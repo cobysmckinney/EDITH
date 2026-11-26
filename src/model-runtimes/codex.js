@@ -113,17 +113,32 @@ export async function codexModels(signal, dependencies) {
   } finally { client.close(); }
 }
 
+// Settles like `promise`, or rejects with the signal's reason if it aborts first.
+function orAborted(promise, signal) {
+  if (!signal) return promise;
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) { promise.catch(() => {}); return reject(signal.reason); }
+    const abort = () => reject(signal.reason);
+    signal.addEventListener('abort', abort, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+  });
+}
+
 // One app-server process per agent: starting Codex for each model request
 // costs seconds. Every request still uses a fresh ephemeral thread, so EDITH
-// history stays authoritative. Cancelling a request terminates the process,
-// as before; a failed or closed process is replaced on the next request, and
-// a process is recycled after a bounded number of threads.
+// history stays authoritative. The process is shared by every request of the
+// agent that runs at once (parallel subagents, the learning call), so a
+// cancelled or timed-out request terminates it only when no other request is
+// using it; otherwise that request alone fails and its turn is interrupted.
+// A failed or closed process is replaced on the next request, and a process
+// is recycled after a bounded number of threads.
 const MAX_THREADS_PER_PROCESS = 50;
 export function createCodexSession(dependencies = {}) {
-  let client = null, ready = null, threads = 0, active = 0, closed = false;
+  let client = null, ready = null, threads = 0, closed = false;
+  const running = new Set();
   function current() {
     if (closed) throw new Error('Codex session closed.');
-    if (!client?.usable || (threads >= MAX_THREADS_PER_PROCESS && active === 0)) {
+    if (!client?.usable || (threads >= MAX_THREADS_PER_PROCESS && running.size === 0)) {
       client?.close();
       const next = createCodexClient(null, dependencies);
       client = next; threads = 0;
@@ -136,14 +151,24 @@ export function createCodexSession(dependencies = {}) {
     async run(signal, work) {
       signal?.throwIfAborted();
       const { client: owned, ready: initialized } = current();
-      const abort = () => owned.terminate(signal.reason);
+      const request = { client: owned, stopping: false };
+      // Aborts when only this request is to stop and the process carries on.
+      const stopped = new AbortController();
+      const abort = () => {
+        request.stopping = true;
+        // Requests being stopped do not count: when all of them are
+        // cancelled together, the last one still terminates the process.
+        const shared = [...running].some(other => other.client === owned && !other.stopping);
+        if (shared) stopped.abort(signal.reason);
+        else owned.terminate(signal.reason);
+      };
       signal?.addEventListener('abort', abort, { once: true });
-      active++; threads++;
+      running.add(request); threads++;
       try {
-        await initialized;
+        await orAborted(initialized, stopped.signal);
         signal?.throwIfAborted();
-        return await work(owned);
-      } finally { active--; signal?.removeEventListener('abort', abort); }
+        return await work(owned, stopped.signal);
+      } finally { running.delete(request); signal?.removeEventListener('abort', abort); }
     },
     close() { closed = true; client?.close(); client = null; },
     get process() { return client; },
@@ -151,7 +176,7 @@ export function createCodexSession(dependencies = {}) {
 }
 
 export async function codexReply(input, options, dependencies = {}) {
-  if (dependencies.session) return dependencies.session.run(options.signal, client => threadReply(client, input, options));
+  if (dependencies.session) return dependencies.session.run(options.signal, (client, stopped) => threadReply(client, input, options, stopped));
   const client = createCodexClient(options.signal, dependencies);
   try {
     await initialize(client);
@@ -159,10 +184,23 @@ export async function codexReply(input, options, dependencies = {}) {
   } finally { client.close(); }
 }
 
-async function threadReply(client, input, { model, onText, onReasoning, tuning }) {
-  let unsubscribe;
+// Asks the process to stop one turn that other requests' process outlives,
+// so the model does not keep generating a reply nobody reads. The turn's id
+// comes with the answer to turn/start, which may still be on its way.
+function interruptTurn(client, threadId, turnStart) {
+  turnStart.then(result => {
+    const turnId = result?.turn?.id;
+    if (typeof turnId === 'string' && client.usable) return client.request('turn/interrupt', { threadId, turnId });
+  }).catch(() => {});
+}
+
+// stopped: a signal that ends this reply alone on a process that stays up
+// (see createCodexSession). Without one, the caller terminates the process.
+async function threadReply(client, input, { model, onText, onReasoning, tuning }, stopped) {
+  let unsubscribe, threadId, turnStart = null;
+  const step = promise => orAborted(promise, stopped);
   try {
-    const { config: inherited = {} } = await client.request('config/read', { includeLayers: false });
+    const { config: inherited = {} } = await step(client.request('config/read', { includeLayers: false }));
     const config = { web_search: 'disabled', project_doc_max_bytes: 0, developer_instructions: '', notify: [],
       tools: { update_plan: { enabled: false }, experimental_request_user_input: { enabled: false } },
       features: Object.fromEntries(['shell_tool', 'unified_exec', 'apply_patch_freeform', 'apps', 'connectors',
@@ -173,10 +211,10 @@ async function threadReply(client, input, { model, onText, onReasoning, tuning }
     // Map overrides are merged by Codex; disabling each inherited MCP entry is
     // necessary. Passing an empty map alone would leave those servers enabled.
     config.mcp_servers = Object.fromEntries(Object.keys(inherited.mcp_servers ?? {}).map(name => [name, { enabled: false }]));
-    const result = await client.request('thread/start', { model, modelProvider: 'openai',
+    const result = await step(client.request('thread/start', { model, modelProvider: 'openai',
       baseInstructions: input.instructions, developerInstructions: '', config,
-      sandbox: 'read-only', approvalPolicy: 'never', ephemeral: true });
-    const threadId = result?.thread?.id;
+      sandbox: 'read-only', approvalPolicy: 'never', ephemeral: true }));
+    threadId = result?.thread?.id;
     if (!threadId) throw new Error('Codex did not create a thread.');
     let text = '', size = 0, usage = null;
     const completion = new Promise((resolve, reject) => {
@@ -214,9 +252,13 @@ async function threadReply(client, input, { model, onText, onReasoning, tuning }
     });
     // Attach a rejection handler before awaiting turn/start (events can race it).
     completion.catch(() => {});
-    await client.request('turn/start', { threadId,
+    turnStart = client.request('turn/start', { threadId,
       input: [{ type: 'text', text: input.text }, ...input.images.map(url => ({ type: 'image', url }))],
       ...(tuning?.reasoningEffort ? { effort: tuning.reasoningEffort } : {}) });
-    return await completion;
-  } finally { unsubscribe?.(); }
+    await step(turnStart);
+    return await step(completion);
+  } finally {
+    unsubscribe?.();
+    if (stopped?.aborted && turnStart) interruptTurn(client, threadId, turnStart);
+  }
 }

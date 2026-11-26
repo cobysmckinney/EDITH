@@ -1,0 +1,525 @@
+// The desktop app's main process: the open-chat list, what happens to chats
+// when the window closes, and what the next window restores. No Electron:
+// real agents, mock model clients, and everything under an isolated home.
+import test, { after, afterEach, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const fixture = mkdtempSync(join(tmpdir(), "edith-desktop-main-"));
+const originalCwd = process.cwd();
+const originalEnv = { ...process.env };
+const home = join(fixture, "home");
+const workspace = join(fixture, "workspace");
+mkdirSync(home); mkdirSync(workspace);
+process.env.HOME = home; process.env.USERPROFILE = home;
+process.chdir(workspace);
+for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
+const { CONFIG_PATH, CONFIG_DIR } = await import("../src/constants.js");
+const { createAgent } = await import("../src/agent.js");
+const { finishReply } = await import("../src/api.js");
+const { createChatManager, createChatListStore } = await import("../src/desktop/chats.js");
+mkdirSync(CONFIG_DIR);
+const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n";
+const config = (extra = "") => writeFileSync(CONFIG_PATH, baseConfig + extra);
+beforeEach(() => config());
+after(() => {
+  process.chdir(originalCwd);
+  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
+  Object.assign(process.env, originalEnv);
+  rmSync(fixture, { recursive: true, force: true });
+});
+
+const final = (text) => finishReply({ role: "assistant", content: text }, "stop");
+async function until(condition, label = "condition") {
+  for (let i = 0; i < 600; i++) { if (condition()) return; await new Promise((resolve) => setTimeout(resolve, 5)); }
+  throw new Error(`Timed out waiting for ${label}`);
+}
+
+let run = 0;
+// A place for one test's open-chat list and background records.
+function setup() {
+  run++;
+  return { listPath: join(fixture, `chats-${run}.json`), directory: join(fixture, `background-${run}`) };
+}
+const readList = (path) => JSON.parse(readFileSync(path, "utf8"));
+
+// After each test every held reply is let go and every manager is quit, so a
+// failed assertion cannot leave a task (and with it the test run) waiting. A
+// manager finishing chats in the background only ends once their tasks have.
+const managers = [], gates = [];
+afterEach(async () => {
+  for (const open of gates.splice(0)) open();
+  for (const manager of managers.splice(0)) {
+    await until(() => !manager.anyWorking(), "tasks ending").catch(() => {});
+    await manager.quitAll({ timeoutMs: 500 }).catch(() => {});
+  }
+});
+
+// One EDITH process: a chat manager over the saved list at listPath. Not
+// started: the renderer's `ready` is manager.start().
+function processOver(listPath, { reply = async () => final("ok"), ...options } = {}) {
+  const events = [];
+  const manager = createChatManager({
+    createAgent, send: (event) => events.push(event), store: createChatListStore(listPath),
+    agentDependencies: { executeLlmCall: (messages, _onText, signal) => reply(messages, signal), loadCustomTools: async () => [] },
+    ...options,
+  });
+  managers.push(manager);
+  return { manager, events };
+}
+async function started(listPath, options) {
+  const { manager, events } = processOver(listPath, options);
+  const first = manager.start();
+  await until(() => manager.configured && manager.get(first).agent.ready, "first chat start");
+  return { manager, events, first };
+}
+
+test("closing the window before the renderer is ready leaves the saved chat list as it was (#102)", async () => {
+  for (const leave of ["quitAll", "drain"]) {
+    const { listPath } = setup();
+    const saved = { activeChatId: "chat-0000000000b2", chats: [
+      { id: "chat-0000000000a1", title: "Tax return", customTitle: true, sessionId: "recovery-one", settled: true, settledAt: 5, selection: null },
+      { id: "chat-0000000000b2", title: "Errands", customTitle: false, sessionId: null, settled: false, settledAt: null, selection: null },
+    ] };
+    createChatListStore(listPath).save(saved);
+    const before = readFileSync(listPath, "utf8");
+    // The window closes (or Ctrl+C arrives) while the page is still loading.
+    const { manager } = processOver(listPath);
+    assert.equal(manager.anyWorking(), false);
+    if (leave === "quitAll") await manager.quitAll({ timeoutMs: 500 });
+    else await new Promise((resolve) => manager.drain({ onDone: resolve, pollMs: 5 }));
+    assert.equal(readFileSync(listPath, "utf8"), before, `${leave} before ready must not rewrite the list`);
+    // The next start still shows both chats.
+    const next = processOver(listPath);
+    next.manager.start();
+    assert.deepEqual(next.manager.list().chats.map((chat) => [chat.id, chat.title, chat.settled]),
+      [["chat-0000000000a1", "Tax return", true], ["chat-0000000000b2", "Errands", false]]);
+    assert.equal(next.manager.activeChatId, "chat-0000000000b2");
+    await next.manager.quitAll({ timeoutMs: 500 });
+  }
+});
+
+// --- Recovery turned off (#104) ---------------------------------------------
+
+const { SESSION_DIR } = await import("../src/constants.js");
+const { createBackgroundRegistry } = await import("../src/desktop/background.js");
+const { readdirSync, existsSync } = await import("node:fs");
+const sessionFiles = () => (existsSync(SESSION_DIR) ? readdirSync(SESSION_DIR).filter((name) => name.endsWith(".json")) : []);
+const conversationText = (manager, id) => JSON.stringify(manager.get(id).agent.conversation);
+const notFound = (events) => events.filter((event) => event.type === "message" && /could not be found/.test(event.entry.text));
+const settledDown = (manager) => manager.list().chats.every((chat) => chat.ready && chat.status !== "working");
+// A reply held until the test lets it go.
+function deferred() { let resolve; const promise = new Promise((r) => { resolve = r; }); gates.push(resolve); return { promise, resolve }; }
+function abortable(promise, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason);
+    signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+    promise.then(resolve);
+  });
+}
+const userSaid = (messages, text) => messages.some((message) => message.role === "user" && typeof message.content === "string" && message.content.includes(text));
+
+test("with recovery off, quitting saves every conversation and the next start reopens them (#104)", async () => {
+  config("RECOVERY_ENABLED=0\n");
+  const { listPath } = setup();
+  const old = await started(listPath);
+  await old.manager.submit(old.first, "remember alpha").done;
+  const second = old.manager.create().id;
+  await old.manager.whenStarted(second);
+  await old.manager.submit(second, "remember beta").done;
+  old.manager.settle(old.first);
+  assert.equal(sessionFiles().some((name) => name.startsWith("recovery-")), false, "recovery is off: no checkpoint is written");
+  await old.manager.quitAll({ timeoutMs: 2000 });
+  for (const chat of readList(listPath).chats) assert.ok(existsSync(join(SESSION_DIR, `${chat.sessionId}.json`)), `the list names a saved session for ${chat.title}`);
+
+  const next = await started(listPath);
+  await until(() => settledDown(next.manager), "every chat restored");
+  assert.deepEqual(notFound(next.events), []);
+  assert.match(conversationText(next.manager, old.first), /remember alpha/);
+  assert.match(conversationText(next.manager, second), /remember beta/);
+  assert.equal(next.manager.list().chats.find((chat) => chat.id === old.first).settled, true);
+  // Nothing changed in this window: quitting does not save the same conversations again.
+  const saves = sessionFiles().length;
+  await next.manager.quitAll({ timeoutMs: 2000 });
+  assert.equal(sessionFiles().length, saves, "an unchanged conversation is not saved twice");
+
+  // A conversation that went on is saved again, and the list follows it.
+  const third = await started(listPath);
+  await until(() => settledDown(third.manager), "every chat restored again");
+  await third.manager.submit(second, "and gamma").done;
+  await third.manager.quitAll({ timeoutMs: 2000 });
+  const last = await started(listPath);
+  await until(() => settledDown(last.manager), "every chat restored a third time");
+  assert.deepEqual(notFound(last.events), []);
+  assert.match(conversationText(last.manager, second), /and gamma/);
+  await last.manager.quitAll({ timeoutMs: 2000 });
+});
+
+test("with recovery off, a chat that finished in the background opens with its conversation (#104)", async () => {
+  config("RECOVERY_ENABLED=0\n");
+  const { listPath, directory } = setup();
+  const live = new Set([2001, 2002]);
+  const registry = (pid) => createBackgroundRegistry({ directory, pid, startedAt: Date.now(), alive: (owner) => live.has(owner) });
+  const gate = deferred();
+  const reply = async (messages, signal) => {
+    if (userSaid(messages, "long task")) { await abortable(gate.promise, signal); return final("long task finished"); }
+    return final("ok");
+  };
+  const old = await started(listPath, { reply, background: registry(2001), backgroundPollMs: 20 });
+  const idle = old.manager.create().id;
+  await old.manager.whenStarted(idle);
+  await old.manager.submit(idle, "an idle conversation").done;
+  old.manager.activate(old.first);
+  old.manager.submit(old.first, "long task");
+  await until(() => old.manager.get(old.first).agent.busy, "task running");
+  let done = false;
+  assert.equal(old.manager.drain({ onDone: () => { done = true; }, pollMs: 10 }), 1);
+  gate.resolve();
+  await until(() => done, "the closed window's process finishing");
+  live.delete(2001);
+
+  const next = await started(listPath, { reply, background: registry(2002), backgroundPollMs: 20 });
+  await until(() => settledDown(next.manager), "every chat restored");
+  assert.deepEqual(notFound(next.events), []);
+  assert.match(conversationText(next.manager, old.first), /long task finished/, "the finished task's conversation");
+  assert.match(conversationText(next.manager, idle), /an idle conversation/, "the chat that was idle when the window closed");
+  await next.manager.quitAll({ timeoutMs: 2000 });
+});
+
+// --- Closing the window: what counts as work, and what the next one shows ----
+
+const summaryOf = (manager, id) => manager.list().chats.find((chat) => chat.id === id);
+const messagesOf = (events, id) => events.filter((event) => event.chatId === id && event.type === "message").map((event) => event.entry.text);
+// Two processes that share a background folder: the closed window's and the next.
+function twoProcesses() {
+  const { listPath, directory } = setup();
+  const live = new Set([3001, 3002]);
+  const registry = (pid) => createBackgroundRegistry({ directory, pid, startedAt: Date.now(), alive: (owner) => live.has(owner) });
+  return { listPath, directory, live, registry };
+}
+const holdThenFinish = (gate) => async (messages, signal) => {
+  if (userSaid(messages, "long task")) { await abortable(gate.promise, signal); return final("long task finished"); }
+  return final("ok");
+};
+
+test("after a restart the chat on screen is not marked unseen; the others that finished are (#33)", async () => {
+  const env = twoProcesses();
+  const gate = deferred();
+  const old = await started(env.listPath, { reply: holdThenFinish(gate), background: env.registry(3001), backgroundPollMs: 20 });
+  const other = old.manager.create({ activate: false }).id;
+  await old.manager.whenStarted(other);
+  for (const id of [old.first, other]) old.manager.submit(id, "long task");
+  await until(() => [old.first, other].every((id) => old.manager.get(id).agent.busy), "both tasks running");
+  assert.equal(old.manager.activeChatId, old.first);
+  let done = false;
+  assert.equal(old.manager.drain({ onDone: () => { done = true; }, pollMs: 10 }), 2);
+  gate.resolve();
+  await until(() => done, "the closed window's process finishing");
+  env.live.delete(3001);
+
+  const next = await started(env.listPath, { reply: holdThenFinish(gate), background: env.registry(3002), backgroundPollMs: 20 });
+  assert.equal(next.manager.activeChatId, old.first);
+  assert.equal(summaryOf(next.manager, old.first).unseen, false, "the window opens on this chat: it is seen");
+  assert.equal(summaryOf(next.manager, other).unseen, true, "the other finished out of sight");
+  await until(() => settledDown(next.manager), "every chat restored");
+  assert.equal(summaryOf(next.manager, old.first).status, "idle");
+  assert.equal(summaryOf(next.manager, other).status, "done");
+  await next.manager.quitAll({ timeoutMs: 2000 });
+});
+test("a chat that only shows a picker is not background work when the window closes (#161)", async () => {
+  const env = twoProcesses();
+  const gate = deferred();
+  const old = await started(env.listPath, { reply: holdThenFinish(gate), background: env.registry(3001), backgroundPollMs: 20 });
+  // /settings in an empty chat: a picker is open, no task runs.
+  old.manager.submit(old.first, "/settings");
+  await until(() => summaryOf(old.manager, old.first).status === "awaiting_approval", "the settings picker");
+  assert.equal(old.manager.anyWorking(), true, "an open prompt still holds back global settings changes");
+  assert.equal(old.manager.anyTaskRunning(), false, "but there is no task to finish without the window");
+
+  // Another chat does work, so the window's process stays to finish it.
+  const worker = old.manager.create().id;
+  await old.manager.whenStarted(worker);
+  old.manager.submit(worker, "long task");
+  await until(() => old.manager.get(worker).agent.busy, "task running");
+  assert.equal(old.manager.anyTaskRunning(), true);
+  let done = false;
+  assert.equal(old.manager.drain({ onDone: () => { done = true; }, pollMs: 10 }), 1, "only the chat with a task continues");
+  const record = JSON.parse(readFileSync(join(env.directory, "3001.json"), "utf8"));
+  assert.deepEqual(record.chats.map((chat) => chat.id), [worker]);
+  gate.resolve();
+  await until(() => done, "the closed window's process finishing");
+  env.live.delete(3001);
+
+  const next = await started(env.listPath, { reply: holdThenFinish(gate), background: env.registry(3002), backgroundPollMs: 20 });
+  await until(() => settledDown(next.manager), "every chat restored");
+  const shown = summaryOf(next.manager, old.first);
+  assert.deepEqual([shown.status, shown.outcome, shown.unseen], ["idle", null, false], "the picker's chat is an ordinary idle chat");
+  assert.deepEqual(messagesOf(next.events, old.first).filter((text) => /could not be found|needed your answer/.test(text)), []);
+  assert.match(conversationText(next.manager, worker), /long task finished/);
+  await next.manager.quitAll({ timeoutMs: 2000 });
+});
+
+
+// --- A background record whose process is gone (#165) --------------------------
+
+test("a background record that stops being refreshed is taken as dead although its PID answers (#165)", async () => {
+  const { listPath, directory } = setup();
+  const stuck = "chat-0000000000c3", old = "chat-0000000000d4";
+  createChatListStore(listPath).save({ activeChatId: stuck, chats: [stuck, old].map((id) => ({ id, title: "Report", customTitle: true, sessionId: null, settled: false, settledAt: null, selection: null })) });
+  // Two closed windows' processes were killed and Windows gave their PIDs to
+  // long-lived programs: both PIDs answer. 4001 wrote a heartbeat that no
+  // longer changes; 4003 is an older release, which wrote none.
+  mkdirSync(directory, { recursive: true });
+  const startedAt = Date.now();
+  writeFileSync(join(directory, "4001.json"), JSON.stringify({ pid: 4001, startedAt, beat: startedAt, chats: [{ id: stuck, sessionId: null, done: false }] }));
+  writeFileSync(join(directory, "4003.json"), JSON.stringify({ pid: 4003, startedAt, chats: [{ id: old, sessionId: null, done: false }] }));
+  const background = createBackgroundRegistry({ directory, pid: 4002, startedAt, alive: () => true, staleAfterMs: 150 });
+  const next = await started(listPath, { background, backgroundPollMs: 20 });
+  assert.equal(summaryOf(next.manager, stuck).background, true, "at first sight the record looks alive");
+  assert.throws(() => next.manager.close(stuck), /finishing its task in the background/);
+
+  await until(() => !summaryOf(next.manager, stuck).background, "the stale record being given up");
+  await until(() => messagesOf(next.events, stuck).some((text) => /ended without finishing/.test(text)), "the note about the lost task");
+  assert.equal(existsSync(join(directory, "4001.json")), false, "the dead process's record is removed");
+  assert.equal(summaryOf(next.manager, old).background, true, "a record without a heartbeat is judged by its PID alone, as before");
+  await until(() => summaryOf(next.manager, stuck).ready && summaryOf(next.manager, stuck).status !== "working", "the chat opening");
+  assert.equal((await next.manager.close(stuck)).closed, true, "the chat can be closed again");
+});
+
+test("a process finishing chats keeps refreshing its record, and a refreshed record stays alive (#165)", async () => {
+  const { listPath, directory } = setup();
+  const gate = deferred();
+  const startedAt = Date.now();
+  const old = await started(listPath, { reply: holdThenFinish(gate), background: createBackgroundRegistry({ directory, pid: 4011, startedAt, alive: () => true }) });
+  old.manager.submit(old.first, "long task");
+  await until(() => old.manager.get(old.first).agent.busy, "task running");
+  let done = false;
+  old.manager.drain({ onDone: () => { done = true; }, pollMs: 10, heartbeatMs: 30 });
+  const beat = () => JSON.parse(readFileSync(join(directory, "4011.json"), "utf8")).beat;
+  const first = beat();
+  assert.equal(Number.isFinite(first), true, "the record carries a heartbeat");
+  await until(() => beat() !== first, "the heartbeat being refreshed");
+
+  // The next window gives a record up after 150 ms of reads without a new
+  // heartbeat; this one is refreshed every 30 ms, so the chat stays in the
+  // background.
+  const background = createBackgroundRegistry({ directory, pid: 4012, startedAt, alive: () => true, staleAfterMs: 150 });
+  const next = await started(listPath, { reply: holdThenFinish(gate), background, backgroundPollMs: 20 });
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  assert.equal(summaryOf(next.manager, old.first).background, true);
+  gate.resolve();
+  await until(() => done, "the closed window's process finishing");
+  await until(() => !summaryOf(next.manager, old.first).background, "the finished chat opening");
+  await until(() => /long task finished/.test(conversationText(next.manager, old.first)), "its conversation");
+});
+
+// --- The replay buffer when it trims (#34) ------------------------------------
+
+const { createReplayBuffer } = await import("../src/desktop/chats.js");
+const { createChat: createViewChat, hydrateChat, receiveChatEvent } = await import("../src/desktop/renderer/chat-store.js");
+// A buffer that keeps few events, fed like a chat feeds it (seq from 1).
+function smallBuffer(events = 8) {
+  const buffer = createReplayBuffer({ events, chars: 1_000_000 });
+  let seq = 0;
+  const push = (type, fields = {}) => buffer.push({ type, ...fields, chatId: "chat-0000000000e5", seq: ++seq });
+  const say = (count, role = "EDITH") => { for (let i = 0; i < count; i++) push("message", { entry: { id: 1000 + seq, role, text: `line ${seq}` } }); };
+  // The view a reloaded renderer builds from the snapshot.
+  const view = () => hydrateChat(createViewChat("chat-0000000000e5"), { chatId: "chat-0000000000e5", seq, ...buffer.view() });
+  return { buffer, push, say, view, seq: () => seq };
+}
+const COMMANDS = [{ name: "/new", description: "Start a new conversation" }];
+const types = (buffer) => buffer.view().events.map((event) => event.type);
+
+test("a trimmed snapshot still starts with the command list and the chat's meta (#34)", () => {
+  const { buffer, push, say, view } = smallBuffer();
+  push("initialize", { commands: COMMANDS });
+  push("meta", { meta: { approvalMode: "ask", foreground: false }, model: "first-model" });
+  push("state", { phase: "Ready", busy: false });
+  say(10);
+  push("meta", { meta: { approvalMode: "auto", foreground: true }, model: "second-model" });
+  say(30);
+  const snapshot = buffer.view();
+  assert.equal(snapshot.truncated, true);
+  assert.ok(snapshot.events.length <= 8 + 6, "what is kept beside the newest events is a handful of state events");
+  assert.ok(snapshot.events.every((event, index) => index === 0 || event.seq > snapshot.events[index - 1].seq), "still in order");
+  const chat = view();
+  assert.deepEqual(chat.commands, COMMANDS, "slash commands are known, so /new typed during a task is refused, not sent as a correction");
+  assert.deepEqual(chat.meta, { approvalMode: "auto", foreground: true }, "the latest meta: the mode and Foreground switches show");
+  assert.equal(chat.model, "second-model");
+  assert.equal(chat.phase, "Ready");
+  assert.equal(chat.entries[0].id, "truncated", "the view still says earlier messages are not shown");
+});
+
+test("a snapshot trimmed in the middle of a run keeps the run, its running steps and its prompt (#34)", () => {
+  const { buffer, push, say, view } = smallBuffer();
+  push("initialize", { commands: COMMANDS });
+  push("meta", { meta: { approvalMode: "ask" }, model: "m" });
+  push("run-start");
+  push("state", { phase: "Delegating", busy: true });
+  push("plan", { plan: [{ text: "Collect the figures", status: "in_progress" }] });
+  push("step-start", { id: 1, label: "Delegate: research" });
+  push("step-start", { id: 2, label: "Read a.txt", parent: 1, agent: "research" });
+  push("step-finish", { id: 2, ok: true, summary: "3 lines", detail: "" });
+  push("follow-up", { status: "queued", text: "also check b.txt" });
+  push("prompt", { id: 77, kind: "confirm", title: "Allow this action?" });
+  push("prompt", { id: 78, kind: "confirm", title: "Allow this other action?" });
+  push("dismiss-prompt", { id: 77 });
+  say(20, "THINKING");
+  push("step-start", { id: 3, label: "Read b.txt", parent: 1, agent: "research" });
+  assert.equal(buffer.view().truncated, true);
+  assert.equal(types(buffer).includes("run-start"), true);
+
+  let chat = view();
+  assert.ok(chat.currentTurn, "the run in progress is a turn");
+  assert.deepEqual([chat.phase, chat.busy], ["Delegating", true]);
+  assert.deepEqual(chat.plan, [{ text: "Collect the figures", status: "in_progress" }]);
+  assert.equal(chat.prompt?.id, 78, "the approval still waiting, not the one already answered");
+  assert.deepEqual(chat.followUp, { text: "also check b.txt" });
+  const steps = chat.entries.filter((entry) => entry.role === "STEP");
+  assert.deepEqual(steps.map((step) => [step.id, step.label, step.status, step.parent ?? null]),
+    [["step-1", "Delegate: research", "running", null], ["step-3", "Read b.txt", "running", "step-1"]],
+    "the delegate step still running is there for its child to nest under; the finished child is not brought back");
+  assert.ok(steps.every((step) => step.turnId === chat.currentTurn), "no step falls outside a turn (#168)");
+  // The run ends after the reload: its steps settle with it.
+  const seq = chat.seq + 1;
+  chat = receiveChatEvent(chat, { type: "finished", outcome: "Stopped", chatId: chat.id, seq });
+  assert.equal(chat.currentTurn, null);
+  assert.equal(chat.entries.some((entry) => entry.status === "running"), false);
+});
+
+test("what a finished run left behind is not kept, and a reset keeps only the command list (#34)", () => {
+  const { buffer, push, say, view } = smallBuffer();
+  push("initialize", { commands: COMMANDS });
+  push("run-start");
+  push("step-start", { id: 1, label: "A step that was stopped" });
+  push("follow-up", { status: "queued", text: "never read" });
+  push("prompt", { id: 5, kind: "confirm" });
+  push("dismiss-prompt", { id: 5 });
+  push("finished", { outcome: "Stopped" });
+  push("state", { phase: "Ready", busy: false });
+  say(30);
+  assert.deepEqual(types(buffer).filter((type) => type !== "message"), ["initialize", "state"]);
+  const chat = view();
+  assert.deepEqual([chat.currentTurn, chat.prompt, chat.followUp, chat.busy], [null, null, null, false]);
+  assert.equal(chat.entries.some((entry) => entry.role === "STEP"), false);
+
+  // /new after the buffer trimmed: the command list is sent once, at start.
+  push("reset");
+  push("meta", { meta: { approvalMode: "ask" }, model: "m" });
+  assert.deepEqual(types(buffer), ["initialize", "reset", "meta"]);
+  assert.equal(buffer.view().truncated, false);
+  assert.deepEqual(view().commands, COMMANDS);
+});
+
+test("steps that never finish cannot make the kept state grow without limit (#34)", () => {
+  const { buffer, push } = smallBuffer();
+  push("initialize", { commands: COMMANDS });
+  push("run-start");
+  for (let id = 1; id <= 500; id++) push("step-start", { id, label: `Step ${id}` });
+  const kept = buffer.view().events;
+  assert.ok(kept.length <= 8 + 2 + 64, `kept ${kept.length} events`);
+  assert.equal(kept.at(-1).id, 500);
+});
+
+// --- Attaching several files (#32) ---------------------------------------------
+
+const { ATTACHMENTS_DIR } = await import("../src/constants.js");
+const { stageAttachmentsFromPaths, stageAttachmentFromBytes, MAX_ATTACHMENTS } = await import("../src/attachments.js");
+const storedCopies = () => (existsSync(ATTACHMENTS_DIR) ? readdirSync(ATTACHMENTS_DIR, { recursive: true }).filter((name) => /\.txt$/.test(String(name))).length : 0);
+function sourceFiles(count, label) {
+  return Array.from({ length: count }, (_, index) => {
+    const path = join(fixture, `${label}-${index}.txt`);
+    writeFileSync(path, `contents of ${label} ${index}`);
+    return path;
+  });
+}
+
+test("files attached together are staged together or not at all (#32)", () => {
+  const staged = new Map();
+  const [kept] = stageAttachmentsFromPaths(staged, sourceFiles(1, "kept"));
+  assert.deepEqual([...staged.keys()], [kept.id]);
+  const copies = storedCopies();
+
+  // Ten files dropped at once, the last of which cannot be attached (a folder).
+  const folder = join(fixture, "a-folder");
+  mkdirSync(folder);
+  assert.throws(() => stageAttachmentsFromPaths(staged, [...sourceFiles(4, "partial"), folder]), /is not a file/);
+  assert.deepEqual([...staged.keys()], [kept.id], "nothing from the failed call takes up a slot");
+  assert.equal(storedCopies(), copies, "and its copies are removed");
+
+  // More files than there is room for: refused before anything is copied.
+  assert.throws(() => stageAttachmentsFromPaths(staged, sourceFiles(MAX_ATTACHMENTS, "many")), /At most 10 attachments per message/);
+  assert.equal(storedCopies(), copies);
+  assert.equal(staged.size, 1);
+
+  // What fits is staged, in order, and the chat is full after it.
+  const added = stageAttachmentsFromPaths(staged, sourceFiles(MAX_ATTACHMENTS - 1, "fits"));
+  assert.deepEqual([...staged.keys()], [kept.id, ...added.map((attachment) => attachment.id)]);
+  assert.deepEqual(added.map((attachment) => attachment.name), Array.from({ length: MAX_ATTACHMENTS - 1 }, (_, index) => `fits-${index}.txt`));
+  const full = storedCopies();
+  assert.throws(() => stageAttachmentFromBytes(staged, "pasted.txt", Buffer.from("pasted")), /At most 10 attachments per message/);
+  assert.equal(storedCopies(), full, "a pasted file that does not fit is not stored either");
+  staged.delete(kept.id);
+  assert.equal(stageAttachmentFromBytes(staged, "pasted.txt", Buffer.from("pasted")).name, "pasted.txt");
+  assert.equal(staged.size, MAX_ATTACHMENTS);
+});
+
+// --- The session index after a session is removed (#190) ----------------------
+
+const sessions = await import("../src/sessions.js");
+const { searchSessions, refreshSessionIndex } = await import("../src/learning/session-index.js");
+const indexPath = join(CONFIG_DIR, "index", "sessions.json");
+const indexText = () => (existsSync(indexPath) ? readFileSync(indexPath, "utf8") : "");
+const indexedIds = () => Object.keys(JSON.parse(indexText()).docs);
+const conversation = (text, reply = "Done.") => ({ messages: [{ role: "user", content: text }, { role: "assistant", content: reply }] });
+
+test("deleting a conversation removes its title and words from the session index (#190)", () => {
+  for (const name of sessionFiles()) rmSync(join(SESSION_DIR, name));
+  const letter = sessions.saveSession(conversation("Draft my resignation letter to Contoso", "Here is a draft about leaving.")).id;
+  const plan = sessions.saveSession(conversation("Plan the quarterly offsite")).id;
+  assert.equal(searchSessions("resignation Contoso").results[0].session_id, letter);
+  assert.match(indexText(), /resignation/);
+
+  sessions.deleteSession(letter);
+  assert.doesNotMatch(indexText(), /resignation|contoso/i, "nothing of the deleted conversation stays on disk in the index");
+  assert.deepEqual(indexedIds(), [plan], "the other session's entry is untouched");
+  assert.equal(refreshSessionIndex().changed, 0, "and the index needs no repair afterwards");
+
+  // An index this version cannot read is not left behind with the title in it.
+  const secret = sessions.saveSession(conversation("Notes for the Fabrikam severance call")).id;
+  writeFileSync(indexPath, JSON.stringify({ version: 1, docs: { [secret]: { title: "Notes for the Fabrikam severance call", tf: { fabrikam: 1 } } } }));
+  sessions.deleteSession(secret);
+  assert.doesNotMatch(indexText(), /fabrikam/i);
+  // Deleting before any search ever built an index is not an error.
+  rmSync(indexPath, { force: true });
+  sessions.deleteSession(plan);
+  assert.equal(existsSync(indexPath), false);
+});
+
+test("sessions removed by pruning leave the session index too (#190)", () => {
+  for (const name of sessionFiles()) rmSync(join(SESSION_DIR, name));
+  rmSync(indexPath, { force: true });
+  // Scheduled runs: only the newest of a job are kept.
+  const runs = ["first", "second", "third"].map((word) => sessions.saveSession(conversation(`Scheduled digest ${word}unique`), { scheduledJob: "job12345" }).id);
+  // Recovery records nobody uses: only the newest MAX_RECOVERY_FILES are kept.
+  const records = Array.from({ length: sessions.MAX_RECOVERY_FILES + 2 }, (_, index) => {
+    const id = `recovery-${sessions.makeSessionId(new Date(Date.UTC(2026, 0, 1, 0, 0, index)))}`;
+    sessions.saveRecovery(conversation(`Recovered topic number${index}unique`), id, "owner-token");
+    sessions.releaseRecovery(id, "owner-token");
+    return id;
+  });
+  refreshSessionIndex();
+  const before = indexedIds();
+  assert.ok(runs.every((id) => before.includes(id)));
+
+  sessions.pruneScheduledSessions("job12345", 1);
+  sessions.pruneRecoverySessions({ openChats: new Set() });
+  const left = sessionFiles().map((name) => name.slice(0, -5)).sort();
+  assert.ok(left.length < before.length, "pruning removed sessions");
+  assert.deepEqual(indexedIds().sort(), left, "the index lists exactly the sessions still on disk");
+  assert.doesNotMatch(indexText(), /firstunique|secondunique/);
+  assert.equal(left.includes(runs[2]), true);
+  assert.equal(records.filter((id) => left.includes(id)).length, sessions.MAX_RECOVERY_FILES);
+});
