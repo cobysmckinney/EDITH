@@ -393,8 +393,9 @@ test("apply refuses a before snapshot that a cancel cut short", { skip: skipWind
   const plan = { title: "Cut short", reason: "test", targets: [{ type: "registry", path: first }, { type: "registry", path: second }],
     apply_script: `New-Item -Path '${first}' -Force | Out-Null`, verify_script: "exit 0" };
   // The cancel landed after the first target: its entry is fine, the second has none.
+  // Marked as taken elevated, so an elevated test run does not take it again.
   const cutShort = (record) => {
-    record.snapshots.before = { at: new Date().toISOString(), elevated: false, complete: false,
+    record.snapshots.before = { at: new Date().toISOString(), elevated: true, complete: false,
       targets: [{ index: 0, label: record.targets[0].label, ok: true, summary: { exists: false } }] };
   };
   const id = await planned(plan);
