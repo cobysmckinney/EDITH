@@ -260,8 +260,11 @@ export function createChatManager(options) {
   // the chat has started, then its agent's.
   const directoryOf = (chat) => (chat.savedDirectory !== undefined ? chat.savedDirectory : chat.agent?.directory ?? null);
 
+  // Nothing is written until the saved list has been read (restoreList, on
+  // the renderer's first `ready`): a window closed before that knows no
+  // chats, and saving would replace the user's list with an empty one.
   function persistList() {
-    if (!store || quitting) return;
+    if (!store || quitting || !restored) return;
     try {
       store.save({ activeChatId, chats: [...chats.values()].filter((chat) => !chat.closing).map((chat) => ({
         id: chat.id, title: titleOf(chat), customTitle: chat.customTitle,
