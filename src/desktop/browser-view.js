@@ -33,6 +33,11 @@ const BLANK = "about:blank";
 // Sites may copy to the clipboard and go fullscreen; nothing else (camera,
 // microphone, location, notifications, ...) without a way to ask the user.
 const ALLOWED_PERMISSIONS = new Set(["clipboard-sanitized-write", "fullscreen"]);
+// Every tab's page, whoever opened it. disableDialogs: no native message
+// boxes; page dialogs are held by the driver (src/browser/page-dialogs.js)
+// and answered in the panel or by EDITH.
+const TAB_PREFERENCES = Object.freeze({ sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false,
+  backgroundThrottling: false, disableDialogs: true });
 
 function validBounds(bounds) {
   if (bounds === null) return true;
@@ -220,8 +225,11 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshotF
     contents.setWindowOpenHandler(({ url }) => {
       if (!isWebUrl(url) || tabs.size >= MAX_TABS) return { action: "deny" };
       // A link or popup the page opens becomes a tab, still tied to its opener
-      // (sign-in popups report back to the page that opened them).
-      return { action: "allow", createWindow: (options) => adopt(new WebContentsView(options), { owner: tab.owner }).view.webContents };
+      // (sign-in popups report back to the page that opened them). Electron
+      // hands a page's new window only the opener's security preferences:
+      // the rest of a tab's are named again, or its dialogs would be native.
+      return { action: "allow", overrideBrowserWindowOptions: { webPreferences: { ...TAB_PREFERENCES } },
+        createWindow: (options) => adopt(new WebContentsView(options), { owner: tab.owner }).view.webContents };
     });
     contents.on("will-navigate", blockUnlessWeb);
     contents.on("will-redirect", blockUnlessWeb);
@@ -248,10 +256,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshotF
 
   function createTab({ activate = true, owner = "user" } = {}) {
     if (tabs.size >= MAX_TABS) throw new Error(`The browser has ${MAX_TABS} tabs open, the most allowed. Close one first.`);
-    // disableDialogs: no native message boxes; page dialogs are held by the
-    // driver (src/browser/page-dialogs.js) and answered in the panel or by EDITH.
-    const tab = adopt(new WebContentsView({ webPreferences: { session: profile(), sandbox: true, contextIsolation: true, nodeIntegration: false,
-      webviewTag: false, backgroundThrottling: false, disableDialogs: true } }), { activate, owner });
+    const tab = adopt(new WebContentsView({ webPreferences: { session: profile(), ...TAB_PREFERENCES } }), { activate, owner });
     tab.view.webContents.loadURL(BLANK).catch(() => {});
     return tab;
   }
