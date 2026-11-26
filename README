@@ -649,6 +649,13 @@ MODEL PROVIDERS
        appear as one provider until another is added. Every provider needs a
        key; for a local server that needs none, enter any placeholder.
 
+       Providers are kept in ~/.edith/providers.json. If that file cannot be
+       read (a hand edit that broke the JSON), EDITH says so and leaves it
+       alone until it is fixed or removed, and nothing can be saved meanwhile;
+       it is never replaced with the provider from ~/.edith/config. Entries
+       EDITH cannot read (a mistyped one, or one saved by a newer version)
+       are not shown and stay in the file.
+
        Each desktop chat has its own provider and model, chosen in that
        chat's model picker and kept across restarts. Switching needs only that
        chat to be idle; other chats keep theirs and may keep working. The

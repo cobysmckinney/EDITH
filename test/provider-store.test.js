@@ -157,3 +157,91 @@ test("replaceStoreFile writes private files and replaces the old content whole",
   if (process.platform !== "win32") assert.equal(fs.statSync(target).mode & 0o777, 0o600);
   assert.deepEqual(leftovers(), []);
 });
+
+// --- A providers.json that cannot be read (#79) ------------------------------
+
+const everyChange = [
+  () => providers.saveProvider({ name: "New", apiUrl: "https://new.example/v1", apiKey: "new-key" }),
+  () => providers.updateActiveProvider({ model: "model-b" }),
+  () => providers.activateProvider("default", "model-b"),
+  () => providers.setProviderCatalog("default", ["model-a"]),
+  () => providers.disableProvider("default", new Date(Date.now() + 60_000)),
+  () => providers.enableProvider("default"),
+  () => providers.setBalancing(true),
+  () => providers.deleteProvider("p-2"),
+];
+
+test("a providers.json that is not valid JSON is reported and left alone by every read and change", () => {
+  // A hand edit that left a stray comma.
+  const damaged = `{ "version": 1, "active": "p-2", "providers": [\n  { "id": "p-2", "name": "Two", "apiUrl": "https://two.example/v1", "apiKey": "sk-FAKE-two" },\n] }\n`;
+  writeFileSync(PROVIDERS_PATH, damaged);
+  const refused = (work) => assert.throws(work, (error) => {
+    assert.match(error.message, /providers\.json is not valid JSON; fix or remove it\. It was left unchanged\./);
+    assert.doesNotMatch(`${error.message} ${error.cause?.message ?? ""}`, /sk-FAKE|Two/, "the message quotes nothing from the file");
+    return true;
+  });
+  refused(() => providers.readProviders());
+  refused(() => providers.providersView());
+  for (const change of everyChange) refused(change);
+  assert.equal(readFileSync(PROVIDERS_PATH, "utf8"), damaged);
+  assert.deepEqual(leftovers(), []);
+});
+
+test("a providers.json with an unexpected shape is refused too, and one with a byte order mark is read", () => {
+  for (const content of ["[]", "null", `"text"`, `{ "providers": { "id": "p-2" } }`]) {
+    writeFileSync(PROVIDERS_PATH, content);
+    assert.throws(() => providers.readProviders(), /unexpected format; fix or remove it/, content);
+    assert.throws(() => providers.setBalancing(true), /unexpected format/, content);
+    assert.equal(readFileSync(PROVIDERS_PATH, "utf8"), content);
+  }
+  // Notepad saves a hand-edited file with a byte order mark.
+  writeFileSync(PROVIDERS_PATH, `\uFEFF${JSON.stringify({ version: 1, active: "p-2", providers: [{ id: "p-2", name: "Two", apiUrl: "https://two.example/v1", apiKey: "two-key" }] })}`);
+  assert.deepEqual(providers.readProviders().providers.map((entry) => entry.id), ["p-2"]);
+  providers.setBalancing(true);
+  assert.equal(providers.readProviders().balance.enabled, true);
+});
+
+test("without a providers.json the config file's provider is used, as before", () => {
+  assert.deepEqual(providers.readProviders().providers.map((entry) => entry.id), ["default"]);
+  rmSync(CONFIG_PATH);
+  assert.deepEqual(providers.readProviders(), { providers: [], active: "", balance: { enabled: false } });
+});
+
+test("entries this version cannot read, and fields it does not know, survive every write", () => {
+  const future = { id: "p-future", kind: "a-later-runtime", name: "Later", secret: "future-key" };
+  const mistyped = { id: "p-typo", name: "Typo", apiUrl: "htps:/typo.example/v1", apiKey: "typo-key" };
+  writeFileSync(PROVIDERS_PATH, JSON.stringify({ version: 1, active: "p-2", laterSetting: { kept: true },
+    providers: [future, { id: "p-2", name: "Two", apiUrl: "https://two.example/v1", apiKey: "two-key" }, mistyped, "not an entry"] }));
+  assert.deepEqual(providers.readProviders().providers.map((entry) => entry.id), ["p-2"], "only readable entries are shown");
+  providers.updateActiveProvider({ model: "model-b" });
+  const added = providers.saveProvider({ name: "Three", apiUrl: "https://three.example/v1", apiKey: "three-key" });
+  providers.setBalancing(true);
+  providers.deleteProvider(added.id);
+  const saved = JSON.parse(readFileSync(PROVIDERS_PATH, "utf8"));
+  assert.deepEqual(saved.providers.slice(1), [future, mistyped, "not an entry"]);
+  assert.deepEqual(saved.providers[0].models, ["model-b"]);
+  assert.deepEqual(saved.laterSetting, { kept: true });
+  assert.equal(saved.balance.enabled, true);
+  assert.doesNotMatch(JSON.stringify(providers.providersView()), /future-key|typo-key|two-key/, "views show neither keys nor unread entries");
+});
+
+test("a file whose entries are all unreadable shows the config file's provider and keeps the entries", () => {
+  const mistyped = { id: "Not An Id", name: "Typo", apiUrl: "https://typo.example/v1", apiKey: "typo-key" };
+  writeFileSync(PROVIDERS_PATH, JSON.stringify({ version: 1, providers: [mistyped] }));
+  assert.deepEqual(providers.readProviders().providers.map((entry) => entry.id), ["default"]);
+  providers.updateActiveProvider({ model: "model-b" });
+  const saved = JSON.parse(readFileSync(PROVIDERS_PATH, "utf8"));
+  assert.deepEqual(saved.providers.map((entry) => entry.id), ["default", "Not An Id"]);
+  assert.deepEqual(saved.providers[1], mistyped);
+});
+
+test("providers past the limit of twenty stay in the file and appear when there is room", () => {
+  const entries = Array.from({ length: 22 }, (_, index) => ({ id: `p-${index}`, name: `P${index}`, apiUrl: `https://p${index}.example/v1`, apiKey: "fixture-key" }));
+  writeFileSync(PROVIDERS_PATH, JSON.stringify({ version: 1, active: "p-0", providers: entries }));
+  assert.equal(providers.readProviders().providers.length, 20);
+  providers.deleteProvider("p-5");
+  assert.equal(JSON.parse(readFileSync(PROVIDERS_PATH, "utf8")).providers.length, 21);
+  const shown = providers.readProviders().providers.map((entry) => entry.id);
+  assert.equal(shown.length, 20);
+  assert.ok(shown.includes("p-20") && !shown.includes("p-5"));
+});

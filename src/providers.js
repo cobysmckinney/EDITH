@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import { PROVIDERS_PATH } from "./constants.js";
 import { replaceStoreFile, withStoreLock } from "./store-file.js";
 import { readSavedConfig, normalizeConfigValue, normalizeToolMode } from "./config.js";
+import { isRecord } from "./is-record.js";
 
 import { runtimeKind } from "./model-runtimes/common.js";
 
@@ -79,12 +80,38 @@ function providerFromConfig(config) {
     toolMode: config.TOOL_MODE ?? "bridge", models: config.MODEL ? [config.MODEL] : [] });
 }
 
-export function readProviders(path = PROVIDERS_PATH, config = readSavedConfig()) {
+// What providers.json holds, or null when there is no such file. A file that
+// is there but cannot be read as a provider list is an error, never "no
+// providers": read as empty, the next change replaced it with the one
+// provider from the config file, and every other provider and key was lost.
+function readStoredProviders(path) {
+  let text;
+  try { text = readFileSync(path, "utf8"); }
+  catch (error) { if (error.code === "ENOENT") return null; throw error; }
   let stored;
-  try { stored = JSON.parse(readFileSync(path, "utf8")); } catch (error) {
-    if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
+  // The parser's own message quotes the file, which holds keys: not passed on.
+  try { stored = JSON.parse(text.replace(/^\uFEFF/, "")); }
+  catch { throw new Error(`The saved providers file ${path} is not valid JSON; fix or remove it. It was left unchanged.`); }
+  if (!isRecord(stored) || (stored.providers !== undefined && !Array.isArray(stored.providers))) {
+    throw new Error(`The saved providers file ${path} has an unexpected format; fix or remove it. It was left unchanged.`);
   }
-  const providers = Array.isArray(stored?.providers) ? stored.providers.map(validProvider).filter(Boolean).slice(0, MAX_PROVIDERS) : [];
+  return stored;
+}
+
+// The file's provider entries: the ones this version shows, and the rest (an
+// entry it cannot read, such as a newer version's or a hand edit gone wrong,
+// and any past the limit), which every write puts back as they were.
+function storedEntries(stored) {
+  const shown = [], kept = [];
+  for (const entry of stored?.providers ?? []) {
+    const provider = shown.length < MAX_PROVIDERS ? validProvider(entry) : null;
+    if (provider) shown.push(provider); else kept.push(entry);
+  }
+  return { shown, kept };
+}
+
+function providerState(stored, config) {
+  const providers = storedEntries(stored).shown;
   const balance = { enabled: stored?.balance?.enabled === true };
   if (!providers.length) {
     const fallback = providerFromConfig(config);
@@ -94,8 +121,15 @@ export function readProviders(path = PROVIDERS_PATH, config = readSavedConfig())
   return { providers, active, balance };
 }
 
-function writeProviders(state, path = PROVIDERS_PATH) {
-  const saved = { version: 1, providers: state.providers, active: state.active, balance: { enabled: state.balance?.enabled === true } };
+// Throws when providers.json exists but cannot be read (see readStoredProviders).
+export function readProviders(path = PROVIDERS_PATH, config = readSavedConfig()) {
+  return providerState(readStoredProviders(path), config);
+}
+
+// stored: the file as it was read, for the parts this version does not use.
+function writeProviders(state, path, stored) {
+  const saved = { ...stored, version: 1, providers: [...state.providers, ...storedEntries(stored).kept], active: state.active,
+    balance: { enabled: state.balance?.enabled === true } };
   replaceStoreFile(path, `${JSON.stringify(saved, null, 2)}\n`);
   return state;
 }
@@ -106,8 +140,9 @@ function writeProviders(state, path = PROVIDERS_PATH) {
 // returns the state to save, or null to leave the file as it is.
 function changeProviders(path, change) {
   return withStoreLock(path, () => {
-    const next = change(readProviders(path));
-    return next ? writeProviders(next, path) : null;
+    const stored = readStoredProviders(path);
+    const next = change(providerState(stored, readSavedConfig()));
+    return next ? writeProviders(next, path, stored) : null;
   });
 }
 
