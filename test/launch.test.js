@@ -2,12 +2,14 @@
 // several launches, and restarting into an update.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { relaunchCommand, resolveElectronExecutable } from '../src/desktop/launch.js';
+import { isEntryPoint } from '../src/entry-point.js';
 
 function folder(t, prefix = 'edith-launch-test-') {
   const directory = mkdtempSync(join(tmpdir(), prefix));
@@ -122,3 +124,59 @@ test('a runtime folder that is a running program\'s working folder is never left
   writeFileSync(executable, 'changed');
   return startIdleProgram(process.execPath, dirname(executable));
 }));
+
+// --- Started through a link ----------------------------------------------------
+
+// A folder that is a link to the repository: an NTFS junction on Windows
+// (needs no privilege), a symbolic link elsewhere.
+function linkedCheckout(t) {
+  const link = join(folder(t), 'linked');
+  symlinkSync(fileURLToPath(new URL('../', import.meta.url)), link, process.platform === 'win32' ? 'junction' : 'dir');
+  t.after(() => rmSync(link, { force: true }));
+  return link;
+}
+
+function runNode(args, { home, env = {} }) {
+  return spawnSync(process.execPath, args, { encoding: 'utf8', timeout: 60_000, windowsHide: true, cwd: home,
+    env: { ...process.env, HOME: home, USERPROFILE: home, ...env } });
+}
+
+test('a module knows it is the entry point when it was started through a linked folder', t => {
+  const link = linkedCheckout(t);
+  const real = new URL('../src/main.js', import.meta.url);
+  assert.equal(isEntryPoint(real, fileURLToPath(real)), true);
+  assert.equal(isEntryPoint(real, join(link, 'src', 'main.js')), true, 'Node.js gives the module its real path and argv[1] the typed one');
+  assert.equal(isEntryPoint(real, join(link, 'src', 'cli.js')), false);
+  assert.equal(isEntryPoint(real, join(link, 'src', 'missing.js')), false);
+  assert.equal(isEntryPoint(real, undefined), false, 'imported, for example with node -e');
+});
+
+test('the launcher runs when EDITH is started through a linked folder', t => {
+  const link = linkedCheckout(t);
+  const home = folder(t);
+  // An Electron path that does not exist: the desktop mode stops with its own
+  // message before anything starts, which shows the launcher ran.
+  const result = runNode([join(link, 'src', 'main.js'), 'desktop'], { home, env: { EDITH_ELECTRON_PATH: join(home, 'no-electron') } });
+  assert.match(result.stderr, /EDITH: EDITH_ELECTRON_PATH does not point to an Electron executable/);
+  assert.equal(result.status, 1);
+});
+
+test('the desktop runtime check runs when started through a linked folder', t => {
+  const link = linkedCheckout(t);
+  const home = folder(t);
+  // This Node.js stands in for the runtime: it starts and answers --version.
+  const result = runNode([join(link, 'src', 'desktop', 'launch.js'), '--check'], { home, env: { EDITH_ELECTRON_PATH: process.execPath } });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^Desktop runtime v\d+\.\d+\.\d+ starts: /);
+});
+
+test('the installer runs when its file is reached through a linked folder, as in macOS temporary folders', t => {
+  const home = folder(t);
+  const link = join(home, 'linked');
+  symlinkSync(fileURLToPath(new URL('../site/public/', import.meta.url)), link, process.platform === 'win32' ? 'junction' : 'dir');
+  t.after(() => rmSync(link, { force: true }));
+  // Without --dir it stops with its usage line; it must not exit silently with 0.
+  const result = runNode([join(link, 'install.mjs')], { home });
+  assert.match(result.stderr, /EDITH install failed: Usage: node install\.mjs --dir/);
+  assert.equal(result.status, 1);
+});

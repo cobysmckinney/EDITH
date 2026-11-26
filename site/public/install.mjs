@@ -17,7 +17,7 @@
 // Node.js built-ins only: this runs before EDITH and its dependencies exist.
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, createPublicKey, verify } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import tls from "node:tls";
 import { fileURLToPath } from "node:url";
@@ -404,7 +404,17 @@ async function main(argv = process.argv.slice(2)) {
   return 0;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// Node.js gives this file its real path but leaves argv[1] as typed, so the
+// two are compared by real path: install.sh runs this from the temporary
+// folder, which macOS reaches through a symbolic link (/var, /tmp).
+function isEntryPoint(script = process.argv[1]) {
+  if (!script) return false;
+  const self = fileURLToPath(import.meta.url);
+  if (resolve(script) === self) return true;
+  try { return realpathSync(script) === realpathSync(self); } catch { return false; }
+}
+
+if (isEntryPoint()) {
   main().then((code) => { process.exitCode = code; }, (error) => {
     createReporter(process.stderr).fail(`EDITH install failed: ${error.message}`);
     process.exitCode = 1;
