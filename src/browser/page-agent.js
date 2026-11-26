@@ -16,6 +16,8 @@ export function pageAgent(request) {
   const TEXT_CHARS = 300;
   const MAX_VISITED = 40_000;
   const POINTER_CHECK_LIMIT = 8_000;
+  const OWN_TEXT_NODES = 3_000;
+  const OWN_POINT_TRIES = 12;
   const state = globalThis.__edithPageAgent ??= { next: Number.isSafeInteger(request?.firstRef) && request.firstRef > 0 ? request.firstRef : 1, byRef: new Map(), byElement: new WeakMap() };
 
   const SKIPPED = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "HEAD", "META", "LINK", "TITLE", "BASE", "PARAM", "SOURCE", "TRACK", "COLGROUP", "COL"]);
@@ -71,6 +73,27 @@ export function pageAgent(request) {
     return clean(ids.map((id) => root.getElementById?.(id)?.textContent ?? "").join(" "));
   }
 
+  // The text of a control that has controls inside it (a tree item with child
+  // items, a clickable row with a link), without theirs: each of those is
+  // listed under its own ref. Empty when nothing is nested or nothing is left.
+  function ownText(element) {
+    let text = "", nested = false, budget = OWN_TEXT_NODES;
+    const collect = (parent) => {
+      for (const child of parent.childNodes) {
+        if (--budget < 0) return;
+        if (child.nodeType === 3) text += child.nodeValue;
+        if (child.nodeType !== 1 || SKIPPED.has(child.tagName)) continue;
+        if (isControl(child)) { nested = true; text += " "; continue; }
+        const apart = BLOCKS.has(child.tagName) || child.tagName === "TD" || child.tagName === "TH";
+        if (apart) text += " ";
+        collect(child);
+        if (apart) text += " ";
+      }
+    };
+    collect(element);
+    return nested ? clean(text) : "";
+  }
+
   function accessibleName(element) {
     const tag = element.tagName;
     const explicit = clean(element.getAttribute("aria-label")) || labelledBy(element);
@@ -82,7 +105,7 @@ export function pageAgent(request) {
       return clean(element.getAttribute("placeholder")) || clean(element.getAttribute("title")) || clean(element.getAttribute("name"));
     }
     if (tag === "IMG") return clean(element.getAttribute("alt")) || clean(element.getAttribute("title"));
-    const text = clean(element.textContent);
+    const text = ownText(element) || clean(element.textContent);
     if (text) return text;
     const image = element.querySelector?.("img[alt],svg[aria-label],[aria-label]");
     return clean(image?.getAttribute("alt") || image?.getAttribute("aria-label")) || clean(element.getAttribute("title"));
@@ -110,7 +133,8 @@ export function pageAgent(request) {
     if (INTERACTIVE_ROLES.has(clean(element.getAttribute("role")).split(" ")[0])) return true;
     const editable = element.getAttribute("contenteditable");
     if (editable === "" || editable === "true" || editable === "plaintext-only") return true;
-    if (element.hasAttribute("onclick")) return true;
+    // A handler on the body is the page listening for clicks anywhere, not a control.
+    if (element.hasAttribute("onclick") && tag !== "BODY" && tag !== "HTML") return true;
     return element.hasAttribute("tabindex") && element.tabIndex >= 0 && tag !== "IFRAME" && !element.querySelector(NATIVE_CONTROLS);
   }
 
@@ -185,6 +209,28 @@ export function pageAgent(request) {
       }
     }
 
+    // The controls inside a control, each on its own line: a tree item's
+    // child items, the field in a combobox wrapper, the checkbox and links in
+    // a clickable row. Only controls: the text there is already in the names.
+    function walkNested(control) {
+      for (const child of (control.shadowRoot ?? control).childNodes) if (child.nodeType === 1) visitNested(child);
+    }
+
+    function visitNested(element) {
+      if (truncated) return;
+      if (++visited > MAX_VISITED) { truncated = true; return; }
+      const tag = element.tagName.toUpperCase();
+      if (SKIPPED.has(tag) || tag === "IFRAME" || tag === "FRAME") return;
+      if (tag === "SLOT") {
+        if (element.hidden || element.getAttribute("aria-hidden") === "true") return;
+        for (const node of element.assignedNodes({ flatten: true })) if (node.nodeType === 1) visitNested(node);
+        return;
+      }
+      if (isHidden(element)) return;
+      if (isControl(element)) emit(describe(element));
+      if (tag !== "SELECT") walkNested(element);
+    }
+
     function walk(element) {
       if (++visited > MAX_VISITED) { truncated = true; return; }
       // SVG elements report lowercase tag names.
@@ -213,6 +259,7 @@ export function pageAgent(request) {
       }
       if (isControl(element) || (visited <= POINTER_CHECK_LIMIT && tag !== "BODY" && tag !== "HTML" && tag !== "LABEL" && isPointerTarget(element))) {
         emit(describe(element));
+        if (tag !== "SELECT") walkNested(element);
         return;
       }
       if (/^H[1-6]$/.test(tag) || element.getAttribute("role") === "heading") {
@@ -278,10 +325,15 @@ export function pageAgent(request) {
   // The element's position in the top page's viewport, through any
   // same-origin frames it sits in.
   function viewportRect(element) {
-    const rect = element.getClientRects()[0] ?? element.getBoundingClientRect();
+    return toTopViewport(element.getClientRects()[0] ?? element.getBoundingClientRect(), element.ownerDocument);
+  }
+
+  // A box of one document (the page's or a same-origin frame's), placed in
+  // the top page's viewport.
+  function toTopViewport(rect, ownerDocument) {
     let { left, top } = rect;
     const { width, height } = rect;
-    let view = element.ownerDocument.defaultView;
+    let view = ownerDocument.defaultView;
     while (view && view !== window && view.frameElement) {
       const frame = view.frameElement;
       const frameRect = frame.getBoundingClientRect();
@@ -328,10 +380,44 @@ export function pageAgent(request) {
     return text ? `an overlay with the text ${quote(text)}` : "an overlay without text";
   }
 
+  const composedParent = (node) => node.parentNode ?? node.host ?? node.defaultView?.frameElement;
   const composedContains = (outer, inner) => {
-    for (let node = inner; node; node = node.parentNode ?? node.host ?? node.defaultView?.frameElement) if (node === outer) return true;
+    for (let node = inner; node; node = composedParent(node)) if (node === outer) return true;
     return false;
   };
+
+  // Whether a node inside a control sits in another control nested in it.
+  function insideNested(control, inner) {
+    for (let node = inner; node && node !== control; node = composedParent(node)) if (node.nodeType === 1 && isControl(node)) return true;
+    return false;
+  }
+
+  // A point on a control's own text, off the controls nested in it; null when
+  // it has no such text in reach.
+  function ownPoint(control) {
+    let tries = OWN_POINT_TRIES;
+    const range = control.ownerDocument.createRange();
+    const search = (parent) => {
+      for (const child of (parent.shadowRoot ?? parent).childNodes) {
+        if (tries <= 0) return null;
+        if (child.nodeType === 1 && !isControl(child)) { const found = search(child); if (found) return found; }
+        if (child.nodeType !== 3 || !child.nodeValue.trim()) continue;
+        tries--;
+        const holder = child.parentElement ?? control;
+        holder.scrollIntoView({ block: holder === control ? "start" : "center", inline: holder === control ? "nearest" : "center", behavior: "instant" });
+        range.selectNodeContents(child);
+        const rect = range.getClientRects()[0];
+        if (!rect || rect.width <= 0 || rect.height <= 0) continue;
+        const box = toTopViewport(rect, control.ownerDocument);
+        const x = box.left + box.width / 2, y = box.top + box.height / 2;
+        if (x < 1 || y < 1 || x > innerWidth - 1 || y > innerHeight - 1) continue;
+        const hit = deepestAt(x, y);
+        if (hit && composedContains(control, hit) && !insideNested(control, hit)) return { x, y, hit };
+      }
+      return null;
+    };
+    return search(control);
+  }
 
   // Where to click a ref: scrolled into view, inside the viewport, and not
   // covered by something else.
@@ -340,12 +426,21 @@ export function pageAgent(request) {
     if (element.disabled || element.getAttribute("aria-disabled") === "true") {
       return { refused: `${describe(element)} is disabled.` };
     }
-    element.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
-    const rect = viewportRect(element);
-    if (rect.width <= 0 || rect.height <= 0) return { refused: `${describe(element)} has no visible area to click. Take a new snapshot.` };
-    const x = Math.min(Math.max(rect.left + rect.width / 2, 1), innerWidth - 1);
-    const y = Math.min(Math.max(rect.top + rect.height / 2, 1), innerHeight - 1);
-    const hit = deepestAt(x, y);
+    const middle = () => {
+      element.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+      const rect = viewportRect(element);
+      if (rect.width <= 0 || rect.height <= 0) return null;
+      const x = Math.min(Math.max(rect.left + rect.width / 2, 1), innerWidth - 1);
+      const y = Math.min(Math.max(rect.top + rect.height / 2, 1), innerHeight - 1);
+      return { x, y, hit: deepestAt(x, y) };
+    };
+    let point = middle();
+    if (!point) return { refused: `${describe(element)} has no visible area to click. Take a new snapshot.` };
+    // The middle of a control with controls inside it can be one of those (a
+    // tree item's child item, a row's link), which has a ref of its own:
+    // click this control's own text. Without any, the middle stands.
+    if (point.hit && composedContains(element, point.hit) && insideNested(element, point.hit)) point = ownPoint(element) ?? middle() ?? point;
+    const { x, y, hit } = point;
     const labels = [...(element.labels ?? [])];
     const reaches = hit && (composedContains(element, hit) || composedContains(hit, element) || labels.some((label) => composedContains(label, hit)));
     if (!reaches) {

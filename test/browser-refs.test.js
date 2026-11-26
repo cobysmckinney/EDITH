@@ -176,3 +176,43 @@ test("the page agent numbers a new document's refs from the number it is given",
   assert.deepEqual(validateBrowserCall({ operation: "click", tab: "t1", ref: "e123456789" }).args, { tab: "t1", ref: "e123456789" });
   assert.throws(() => validateBrowserCall({ operation: "click", tab: "t1", ref: "e1234567890" }), /invalid ref/);
 });
+
+// --- Controls inside controls (#97) ------------------------------------------
+
+test("a control inside another control has its own ref", () => {
+  // The standard ARIA tree: items nested in items.
+  assert.deepEqual(outline((el) => el("body", {}, el("ul", { role: "tree" },
+    el("li", { role: "treeitem", "aria-expanded": "true" }, el("span", {}, "src"), el("ul", { role: "group" },
+      el("li", { role: "treeitem" }, "main.js"), el("li", { role: "treeitem" }, "secrets.env")))))),
+  ['[e1] treeitem "src" expanded', '[e2] treeitem "main.js"', '[e3] treeitem "secrets.env"']);
+  // A combobox wrapper: the field to type into is the input inside it.
+  assert.deepEqual(outline((el) => el("body", {}, el("div", { role: "combobox" }, el("input", { placeholder: "Search people" })))),
+    ['[e1] combobox', '[e2] textbox "Search people" value=""']);
+  // A clickable table row keeps its checkbox and its link.
+  assert.deepEqual(outline((el) => el("body", {}, el("table", {}, el("tr", { onclick: "open(7)" },
+    el("td", {}, el("input", { type: "checkbox", "aria-label": "Select invoice 7" })), el("td", {}, "Invoice 7"), el("td", {}, "Paid"), el("td", {}, el("a", { href: "/delete/7" }, "Delete")))))),
+  ['[e1] clickable "Invoice 7 Paid"', '[e2] checkbox "Select invoice 7" unchecked', '[e3] link "Delete"']);
+  // A control whose only text is a control inside it keeps that text as its name.
+  assert.deepEqual(outline((el) => el("body", {}, el("a", { href: "/buy" }, el("button", {}, "Buy")))), ['[e1] link "Buy"', '[e2] button "Buy"']);
+  // What is hidden inside a control stays out.
+  assert.deepEqual(outline((el) => el("body", {}, el("div", { role: "button" }, "Menu", el("a", { href: "/x", style: { display: "none" } }, "Hidden")))), ['[e1] button "Menu"']);
+});
+
+test("a click handler on the body does not turn the page into one control", () => {
+  assert.deepEqual(outline((el) => el("body", { onclick: "track()" }, el("h1", {}, "Orders"), el("p", {}, "Three open orders."), el("a", { href: "/orders/1" }, "Order 1"))),
+    ['heading "Orders"', 'text "Three open orders."', '[e1] link "Order 1"']);
+});
+
+test("a click on a control with controls inside lands on the control's own text", () => {
+  // The folder row is 200 x 60; its child item fills the middle of it.
+  const page = standInDocument((el, text) => el("body", { rect: { left: 0, top: 0, width: 1000, height: 600 } },
+    el("li", { role: "treeitem", rect: { left: 0, top: 0, width: 200, height: 60 } },
+      el("span", { rect: { left: 0, top: 0, width: 200, height: 20 } }, text("src", { left: 20, top: 0, width: 30, height: 20 })),
+      el("ul", { role: "group", rect: { left: 0, top: 20, width: 200, height: 40 } },
+        el("li", { role: "treeitem", rect: { left: 0, top: 20, width: 200, height: 40 } }, "main.js")))));
+  assert.deepEqual(refsIn(agent(page, "snapshot").content), ["e1", "e2"]);
+  const folder = agent(page, "locate", { ref: "e1" });
+  assert.deepEqual([folder.x, folder.y, folder.target], [35, 10, '[e1] treeitem "src"'], "not the middle of the box, where the child item is");
+  const file = agent(page, "locate", { ref: "e2" });
+  assert.deepEqual([file.x, file.y, file.target], [100, 40, '[e2] treeitem "main.js"']);
+});

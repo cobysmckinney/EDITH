@@ -1307,6 +1307,8 @@ TOOL EXECUTION PROTOCOLS
            one page: after a navigation a new snapshot is needed, and a stale
            ref is refused. Ref numbers are not reused within a tab, so a ref
            kept from an earlier page never names a control of a later one.
+           A control inside another control (an item of a tree, the field
+           of a combobox, a link in a clickable row) has its own ref.
            A click on a control that something covers (a cookie banner, a
            dialog) is refused with what covers it. read returns the page
            text in pages; screenshot sends the page as an image for one
