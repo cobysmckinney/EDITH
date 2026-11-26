@@ -137,3 +137,17 @@ test("the Publish workflow installs from the live server on both platforms befor
   assert.match(record, /contents: write/);
   assert.doesNotMatch(publish, /contents: write/, "the job that holds the signing key no longer has write access to the repository");
 });
+
+// GitHub rejects the whole workflow file ("workflow file issue", no job runs)
+// when a job-level env uses the runner context, which exists only in steps.
+test("no workflow uses the runner context in a job-level env", () => {
+  for (const name of ["ci.yml", "publish.yml"]) {
+    const lines = readFileSync(join(root, ".github", "workflows", name), "utf8").split(/\r?\n/);
+    let inJobEnv = false;
+    for (const [index, line] of lines.entries()) {
+      if (/^    env:\s*$/.test(line)) { inJobEnv = true; continue; }
+      if (inJobEnv && !/^      \S/.test(line) && line.trim()) inJobEnv = false;
+      if (inJobEnv) assert.doesNotMatch(line, /\$\{\{[^}]*\brunner\./, `${name}:${index + 1}`);
+    }
+  }
+});
