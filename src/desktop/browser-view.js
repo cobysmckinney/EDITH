@@ -453,6 +453,8 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshotF
       ...result, tab: tab.id,
       ...(tabOperations[operation] && tab.lastStatus >= 400 ? { http_status: tab.lastStatus } : {}),
       ...(opened.length ? { opened_tabs: opened } : {}),
+      // The operation's own tab closed under it: the tabs that are left.
+      ...(result.tab_closed ? { tabs: [...tabs.values()].filter((other) => !other.view.webContents.isDestroyed()).map(describeTab) } : {}),
       ...certificateWait(tab),
     };
   }
