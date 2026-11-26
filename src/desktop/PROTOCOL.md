@@ -181,6 +181,31 @@ runs a script: "Ask EDITH to run" only prefills the composer with a
 `openFolder('scripts')` opens the library folder. `overview()` also reports
 `scripts` (the number of saved scripts).
 
+### Updates (`window.edith.updates`)
+
+Settings, Updates (`src/desktop/updates.js`). Every method resolves the same
+`UpdateView`; the `update-status` event (see Events) carries it whenever it
+changes.
+
+```
+UpdateView = { phase: 'idle' | 'checking' | 'downloading' | 'error', available, blocker, progress, error, checkedAt,
+               channel, channels, current: { version, commit, releasedAt, checkout },
+               latest: { version, commit, releasedAt, channel, notes } | null,
+               ready: { version, commit, releasedAt } | null, server, last }
+```
+
+| Method | Notes |
+| --- | --- |
+| `status()` | The current view. |
+| `check()` | Checks the chosen channel now and resolves at once. A newer release is downloaded in the background (`phase: 'downloading'`, `progress`); follow `update-status`. While a check or download runs it only resolves the view. |
+| `setChannel(channel)` | `'stable'` or `'beta'`; anything else is rejected in the preload. Rejects while a check or download runs, or with `blocker`. A channel whose release is already on disk is `ready` at once. |
+| `restart()` | Rejects unless `ready` is set. Otherwise closes this window as a user would (see Closing the window) and starts the new release. |
+
+`blocker` is a sentence when this copy cannot update itself (a git checkout,
+for example): show it instead of the controls. `ready` is the release the
+launcher will start next when it differs from the one running. `error` is a
+sentence for the user; `last` is the result of the previous update attempt.
+
 ### Feature tour (`window.edith.tour`)
 
 | Method | Resolves to | Notes |
@@ -244,10 +269,13 @@ batched per chat). Events without `chatId` are global.
   ChatsView = { chats: ChatSummary[], activeChatId, maxWorking, working, awaitingApproval }
   ChatSummary = { id, title, customTitle, status, phase, promptKind, outcome, unseen, active,
                   createdAt, lastActivity, sessionId, ready, admin, settled, settledAt,
+                  background,   // true while another EDITH process finishes this chat's task
                   selection,    // the chat's own { providerId, model }, or null
                   botId }       // the bot this chat is with (see Bot chats), or null
   status: 'idle' | 'working' | 'awaiting_approval' | 'error' | 'done'
   ```
+  A `background` chat has `status: 'working'` and `phase: 'Finishing in the
+  background'` (see Closing the window).
   `admin` is `true` while the chat has an elevated (Administrator) PowerShell
   session (`run_shell_elevated`); the header shows "Admin session" with a close
   button (`closeAdmin`).
@@ -260,6 +288,8 @@ batched per chat). Events without `chatId` are global.
 - `sessions` `{ sessions }`: saved sessions changed (same as `sessions()`).
 - `schedule-changed`, `setup-required`, `activity` `{ text, level, at }` (scheduler,
   debug packs; the fields are those of the per-chat `activity` event).
+- `update-status` `{ view }`: the `UpdateView` changed (a check started or
+  ended, download progress, a release became ready). See Updates.
 
 ### Per chat (`chatId`, `seq`)
 
@@ -277,7 +307,7 @@ batched per chat). Events without `chatId` are global.
 | `step-progress` | `{ id, text }` output a running step produced since the last event (`run_shell`, `run_shell_elevated`, `script_run`, `run_remote` over ssh; several hosts' lines start with `[host] `). At most one per step every 100 ms and at most 8,192 characters, ANSI sequences and control characters removed; the preload drops malformed ones. Append it to the step's live tail, keep the last 4,096 characters / 40 lines (`appendTail` in `step-progress.js`), render as plain text, and replace it with the result on `step-finish`. It is shown to the user only: never part of the model's history or diagnostics. A snapshot carries one combined `step-progress` per still-running step, after the other events. |
 | `plan` | `{ plan: [{ text, status }] }` |
 | `usage` | `{ text, sessionText }` |
-| `prompt` | `{ id, kind: 'confirm'|'input'|'choice'|'editor'|'credential', title, label?, items?, secret?, initial?, allowAlways?, ... }`. Approval request fields from the agent (for example a `risk` field) are passed through unchanged. `agent` (at most 40 characters) names the subagent that asked: show it on the card ("Requested by the worker subagent"). `elevated: true` marks a command that runs as Administrator: show a prominent "Runs as Administrator" badge, default to Deny; such prompts never have `allowAlways`. `run_remote` approvals carry `targets: { count, hosts: [{ name, production, read_only }], reasons }`: show the count and hosts prominently; `reasons` (production hosts, fan-out) mean the approval can never be skipped and `allowAlways` is false. A plan-mode proposal is a `confirm` prompt with `plan: true` and `planText` (Markdown, at most 20,000 characters): render it as safe Markdown with "Approve and run" (`'approve'`) and "Keep planning" (`null`). `credential` prompts carry `{ host, address, title, label }` only; answer them with `answerCredential`. |
+| `prompt` | `{ id, kind: 'confirm'|'input'|'choice'|'editor'|'credential', title, label?, items?, secret?, initial?, allowAlways?, ... }`. An approval's `risk` is rebuilt as bounded plain data, never passed through: `risk: { findings: [{ category, label, reason }] }`, present only when there are findings (at most 20 of them; 40, 200 and 500 characters per field). `agent` (at most 40 characters) names the subagent that asked: show it on the card ("Requested by the worker subagent"). `elevated: true` marks a command that runs as Administrator: show a prominent "Runs as Administrator" badge, default to Deny; such prompts never have `allowAlways`. `run_remote` approvals carry `targets: { count, hosts: [{ name, production, read_only }], reasons }`: show the count and hosts prominently; `reasons` (production hosts, fan-out) mean the approval can never be skipped and `allowAlways` is false. A plan-mode proposal is a `confirm` prompt with `plan: true` and `planText` (Markdown, at most 20,000 characters): render it as safe Markdown with "Approve and run" (`'approve'`) and "Keep planning" (`null`). `credential` prompts carry `{ host, address, title, label }` only; answer them with `answerCredential`. |
 | `dismiss-prompt` | `{ id }` |
 | `learned` | `{ notice: { id, kind, status, action, name, version, suggestionId, text } }` from the background learning loop, after `finished`. `kind`: `skill`, `memory`, `merge`, `archive`, `curator`, or `notebook` (a bot's notebook, updated from the chat with it: `name` is the bot's id, View opens that bot on the Bots page and Undo is `bots.action(name, 'restore-notebook')`); `status`: `applied` or `queued`. Show as text with View (Skills page) and, for an applied skill, Undo (`learning.undo(name, version)`). |
 | `admin-session` | `{ active }` the chat's elevated session started (`true`) or ended (`false`); also reflected in `ChatSummary.admin` |
@@ -310,8 +340,40 @@ chat's events plus global ones. `edith.chats.show(chatId)` switches it (sends a
   (`src/agent/computer-lease.js`); Cua authorization prompts appear in the chat
   whose call is running.
 - `/new` or `/resume` resets the Cua session only when no other chat is working.
-- Closing the window quits every chat (bounded, 15 s), then shuts Cua down.
-- `/exit` in any chat closes the app.
+- `/exit` in any chat closes the app; `forceQuit()` stops every chat and exits.
+
+## Closing the window
+
+Closing the window (or `updates.restart()`) does not stop work.
+
+- No chat is working: every chat quits (bounded, 15 s), Cua shuts down and
+  the process exits.
+- A chat is working, or waiting on a prompt: the process keeps running
+  without a window (`src/desktop/main.js`, `chats.drain`). Idle chats quit at
+  once. A chat that is waiting for an approval or an answer is stopped
+  instead of left waiting. The process exits when the last task ends. It
+  publishes which chats it is finishing in `~/.edith/background` (chat and
+  recovery ids only) and releases the single-instance lock, so EDITH can be
+  opened again meanwhile.
+
+A window opened while another process is finishing chats restores them with
+`ChatSummary.background: true`:
+
+- `status` is `'working'` and `phase` is `'Finishing in the background'`.
+  There is no live transcript: this window has no agent for the chat yet.
+- `submit`, `command`, `sideQuestion`, `setModel`, `setDirectory`, `settle`
+  and `close` reject with "This chat is finishing its task in the
+  background. It opens here when the task ends; Stop ends it now."
+- `cancel` (Stop) asks the other process to end the task and resolves
+  `true`; the chat stays `background` until that process reports it.
+- When the task ends, `background` becomes `false`, the conversation is
+  restored from its recovery record, and the chat is `unseen` unless it is
+  the active one. A SYSTEM message says why if it did not simply finish:
+  it needed an answer after the window closed, it was stopped, or the other
+  process exited first. Those cases (other than a stop) set `outcome` to
+  `Needs attention`.
+
+`forceQuit()`, and Ctrl+C in the launcher's console, still stop everything.
 
 ## Learning loop (`window.edith.learning`)
 
