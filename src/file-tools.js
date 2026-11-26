@@ -2,7 +2,7 @@ import {
   readFileSync, readdirSync, existsSync, statSync, lstatSync,
   rmSync, rmdirSync, mkdirSync, renameSync, cpSync,
 } from "node:fs";
-import { join, basename } from "node:path";
+import { join, basename, relative } from "node:path";
 import {
   MAX_SEARCH_RESULTS, MAX_GLOB_RESULTS, DEFAULT_SEARCH_TIMEOUT_MS,
 } from "./constants.js";
@@ -35,6 +35,47 @@ function isSkipped(name, includeSkipped) {
   return SKIPPED_DIRECTORIES.has(name);
 }
 
+// A walk reads files up to the first limit so one huge log cannot use up the
+// time budget. A file named as the search path is deliberate, so it is read
+// up to read_file's limit.
+const MAX_WALKED_FILE_BYTES = 4_000_000;
+const MAX_NAMED_FILE_BYTES = 32_000_000;
+const MAX_LISTED_SKIPPED_FOLDERS = 20;
+
+const counted = (count, noun) => `${count.toLocaleString("en-US")} ${noun}${count === 1 ? "" : "s"}`;
+
+// What a search left out, for its result. "No matches" must not read as "not
+// there" when part of the tree was never looked at: the result names it,
+// says how to include it, and is not complete. Binary files are the
+// exception: a text search has nothing to find in them, so they are counted
+// without making the result incomplete.
+function describeSkipped({ folders = [], moreFolders = 0, unreadable = 0, largeFiles = 0, binaryFiles = 0 }) {
+  const skipped = {};
+  const parts = [];
+  if (folders.length) {
+    skipped.folders = folders;
+    if (moreFolders) skipped.more_folders = moreFolders;
+    parts.push(`${counted(folders.length + moreFolders, "folder")} skipped by default (include_skipped: true searches them)`);
+  }
+  if (largeFiles) {
+    skipped.large_files = largeFiles;
+    parts.push(`${counted(largeFiles, "file")} over ${MAX_WALKED_FILE_BYTES / 1_000_000} MB (pass one as path to search it)`);
+  }
+  if (unreadable) {
+    skipped.unreadable = unreadable;
+    parts.push(`${counted(unreadable, "item")} that could not be read`);
+  }
+  if (binaryFiles) {
+    skipped.binary_files = binaryFiles;
+    parts.push(`${counted(binaryFiles, "binary file")} (extract_document reads PDF and Office files)`);
+  }
+  return {
+    fields: parts.length ? { skipped } : {},
+    note: parts.length ? `Not searched: ${parts.join("; ")}.` : "",
+    incomplete: Boolean(folders.length || largeFiles || unreadable),
+  };
+}
+
 // Wildcard patterns are translated into a regular expression so no external
 // program (findstr, Get-ChildItem -Filter, ripgrep) has to be present. Names
 // match case-insensitively and support {a,b} alternatives.
@@ -58,14 +99,17 @@ function globToMatcher(glob) {
   return glob === undefined ? null : globToRegExp(glob);
 }
 
+// Returns whether the walk was cut short, and what it did not enter: `folders`
+// (paths below root that are skipped by default, the first few by name and
+// the rest as a count) and the number of folders that could not be listed.
 function walk(root, { includeDirectories = false, onFile, onDirectory, deadline, includeSkipped = false }) {
   const stack = [root];
   let visited = 0;
-  let truncated = false;
+  const outcome = { truncated: false, folders: [], moreFolders: 0, unreadable: 0 };
 
   while (stack.length) {
     if (deadline && Date.now() > deadline) {
-      truncated = true;
+      outcome.truncated = true;
       break;
     }
 
@@ -74,28 +118,31 @@ function walk(root, { includeDirectories = false, onFile, onDirectory, deadline,
     try {
       entries = readdirSync(directory, { withFileTypes: true });
     } catch {
+      outcome.unreadable++;
       continue;
     }
 
     for (const entry of entries) {
       if (++visited > 200_000) {
-        truncated = true;
+        outcome.truncated = true;
         break;
       }
 
       const fullPath = join(directory, entry.name);
 
       if (entry.isDirectory()) {
-        if (isSkipped(entry.name, includeSkipped)) continue;
-        if (includeDirectories && onDirectory?.(fullPath, entry.name) === false) return { truncated };
-        stack.push(fullPath);
+        // A skipped folder can still be found by its name; it is not entered.
+        if (includeDirectories && onDirectory?.(fullPath, entry.name) === false) return outcome;
+        if (!isSkipped(entry.name, includeSkipped)) stack.push(fullPath);
+        else if (outcome.folders.length < MAX_LISTED_SKIPPED_FOLDERS) outcome.folders.push(relative(root, fullPath));
+        else outcome.moreFolders++;
       } else if (entry.isFile()) {
-        if (onFile?.(fullPath, entry.name) === false) return { truncated };
+        if (onFile?.(fullPath, entry.name) === false) return outcome;
       }
     }
   }
 
-  return { truncated };
+  return outcome;
 }
 
 export function searchFilesTool(args = {}) {
@@ -110,11 +157,12 @@ export function searchFilesTool(args = {}) {
   let regex;
   let matcher;
   let isPrivate;
+  let rootStats;
   try {
     isPrivate = createPrivateFileChecker();
     if (isPrivate(rootPath)) return { path: rootPath, error: describeProtection(rootPath) };
     if (!existsSync(rootPath)) return { path: rootPath, error: "Search path does not exist.", complete: false };
-    const rootStats = statSync(rootPath);
+    rootStats = statSync(rootPath);
     if (!rootStats.isFile() && !rootStats.isDirectory()) return { path: rootPath, error: "Search path must be a regular file or directory.", complete: false };
     regex = compileSearchPattern(pattern, args.case_sensitive === true);
     matcher = globToMatcher(args.glob);
@@ -125,6 +173,20 @@ export function searchFilesTool(args = {}) {
   const matches = [];
   let filesScanned = 0;
   let stopReason = "";
+  const left = { largeFiles: 0, binaryFiles: 0, unreadable: 0 };
+  const namedFile = rootStats.isFile();
+  if (namedFile) {
+    // The file the model asked about: say why it cannot be searched instead
+    // of answering "no matches" about a file that was never read.
+    if (rootStats.size > MAX_NAMED_FILE_BYTES) {
+      return { pattern: String(pattern ?? ""), path: rootPath, size_bytes: rootStats.size, complete: false,
+        error: `File is larger than the ${MAX_NAMED_FILE_BYTES / 1_000_000} MB search_files limit, so it was not searched. Use run_shell for a targeted search.` };
+    }
+    if (isProbablyBinaryFile(rootPath)) {
+      return { pattern: String(pattern ?? ""), path: rootPath, complete: false,
+        error: "File looks like binary data, so it was not searched. extract_document reads PDF and Office files; use run_shell for other formats." };
+    }
+  }
 
   const inspectFile = (fullPath, name) => {
     if (matches.length >= maxResults) {
@@ -133,9 +195,13 @@ export function searchFilesTool(args = {}) {
     }
     if (matcher && !matcher.test(name)) return undefined;
     let stats;
-    try { stats = statSync(fullPath); } catch { return undefined; }
-    if (stats.size > 4_000_000 || isPrivate(fullPath, stats)) return undefined;
-    if (isProbablyBinaryFile(fullPath)) return undefined;
+    try { stats = statSync(fullPath); } catch { left.unreadable++; return undefined; }
+    // Private files are left out without a trace: they are not the model's to search.
+    if (isPrivate(fullPath, stats)) return undefined;
+    if (!namedFile) {
+      if (stats.size > MAX_WALKED_FILE_BYTES) { left.largeFiles++; return undefined; }
+      if (isProbablyBinaryFile(fullPath)) { left.binaryFiles++; return undefined; }
+    }
 
     filesScanned++;
 
@@ -143,6 +209,8 @@ export function searchFilesTool(args = {}) {
     try {
       content = decodeText(readFileSync(fullPath)).text;
     } catch {
+      filesScanned--;
+      left.unreadable++;
       return undefined;
     }
 
@@ -166,38 +234,28 @@ export function searchFilesTool(args = {}) {
     return undefined;
   };
 
-  let walkResult;
+  let walkResult = { truncated: false };
   try {
-    if (existsSync(rootPath) && statSync(rootPath).isFile()) {
-      walkResult = { truncated: false };
-      inspectFile(rootPath, basename(rootPath));
-    } else {
-      walkResult = walk(rootPath, { onFile: inspectFile, deadline });
-    }
+    if (namedFile) inspectFile(rootPath, basename(rootPath));
+    else walkResult = walk(rootPath, { onFile: inspectFile, deadline, includeSkipped: args.include_skipped === true });
   } catch (err) {
     return { pattern, path: rootPath, error: err.message };
   }
 
-  if (!matches.length) {
-    return {
-      pattern: String(pattern ?? ""),
-      path: rootPath,
-      files_scanned: filesScanned,
-      matches: [],
-      complete: !stopReason && !walkResult?.truncated,
-      note: stopReason || (walkResult?.truncated ? "Directory walk was cut short by the search limits." : "No matches found. Widen the pattern or drop the glob filter."),
-    };
-  }
+  const skipped = describeSkipped({ ...walkResult, ...left, unreadable: left.unreadable + (walkResult.unreadable ?? 0) });
+  const limit = stopReason || (walkResult.truncated ? "Directory walk was cut short by the search limits." : "");
+  const nothing = skipped.note ? "No matches in what was searched." : "No matches found. Widen the pattern or drop the glob filter.";
+  const note = [limit || (matches.length ? "" : nothing), skipped.note].filter(Boolean).join(" ");
 
   return {
     pattern: String(pattern ?? ""),
     path: rootPath,
     files_scanned: filesScanned,
-    match_count: matches.length,
+    ...(matches.length ? { match_count: matches.length } : {}),
     matches,
-    complete: !stopReason && !walkResult?.truncated,
-    ...(stopReason ? { note: stopReason } : {}),
-    ...(walkResult?.truncated && !stopReason ? { note: "Directory walk was cut short by the search limits." } : {}),
+    complete: !limit && !skipped.incomplete,
+    ...skipped.fields,
+    ...(note ? { note } : {}),
   };
 }
 
@@ -236,31 +294,39 @@ export function findFilesTool(args = {}) {
     return undefined;
   };
 
+  let walkResult = {};
   try {
     if (existsSync(rootPath) && !statSync(rootPath).isDirectory()) {
       if (matcher.test(basename(rootPath))) found.push(rootPath);
     } else {
-      const result = walk(rootPath, {
+      walkResult = walk(rootPath, {
         includeDirectories,
         onFile: collect,
         onDirectory: collect,
         deadline: Date.now() + SEARCH_WORK_BUDGET_MS,
+        includeSkipped: args.include_skipped === true,
       });
-      cutShort = !capped && result.truncated === true;
+      cutShort = !capped && walkResult.truncated === true;
     }
   } catch (err) {
     return { pattern: String(args.pattern ?? ""), path: rootPath, error: err.message };
   }
+
+  const skipped = describeSkipped(walkResult);
+  const limit = capped ? `Stopped at ${maxResults} results (max_results cap).`
+    : cutShort ? "Directory walk was cut short by the search limits; names may exist that were not reached. Search a narrower directory." : "";
+  const nothing = skipped.note ? "No names matched in what was searched." : "No names matched. Widen the pattern or search a different directory.";
+  const note = [limit || (found.length ? "" : nothing), skipped.note].filter(Boolean).join(" ");
 
   return {
     pattern: String(args.pattern ?? ""),
     path: rootPath,
     count: found.length,
     files: found,
-    complete: !capped && !cutShort,
-    ...(capped ? { truncated: true, note: `Stopped at ${maxResults} results (max_results cap).` } : {}),
-    ...(cutShort ? { truncated: true, note: "Directory walk was cut short by the search limits; names may exist that were not reached. Search a narrower directory." } : {}),
-    ...(found.length || cutShort ? {} : { note: "No names matched. Widen the pattern or search a different directory." }),
+    complete: !limit && !skipped.incomplete,
+    ...(limit ? { truncated: true } : {}),
+    ...skipped.fields,
+    ...(note ? { note } : {}),
   };
 }
 

@@ -2,7 +2,7 @@
 // /help and the agent's command table (src/agent/commands.js) all read it.
 // Pure data: no agent state, so UI modules can import it cheaply.
 import {
-  AGENTS_PATH, CONFIG_PATH, LEGACY_NOTES_PATH, DEFAULT_MAX_TOOL_ROUNDS, HARD_MAX_TOOL_ROUNDS,
+  CONFIG_PATH, LEGACY_NOTES_PATH, DEFAULT_MAX_TOOL_ROUNDS, HARD_MAX_TOOL_ROUNDS,
 } from "../constants.js";
 
 // name: what the user types. aliases: other spellings with the same handler.
@@ -202,7 +202,9 @@ REQUEST_DEADLINE_MS=N  Whole-request deadline in milliseconds (default 1800000,
 
 PROJECT GUIDANCE
 
-EDITH reads ${AGENTS_PATH} before each request when AGENTS is enabled. This is
+EDITH reads AGENTS.md from the folder a chat works in, and from the folders
+above it, before each request when AGENTS is enabled. /agents path shows the
+file /agents edits. The model cannot change these files itself. This is
 project guidance, not a replacement system prompt. The provider's own identity,
 policy, and formatting instructions remain in force. EDITH describes its local
 client operations as the user-operated local file/code environment available to that prompt.

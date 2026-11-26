@@ -3,11 +3,11 @@
 // /attach. The command table in commands.js routes to them.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { sameFile } from "../paths.js";
+import { sameFile, workspaceAgentsPath } from "../paths.js";
 import { saveSession, listSessions, loadSession, deleteSession, makeSessionId, saveRecovery, assertRecoveryAvailable } from "../sessions.js";
 import { pickFeatureSessionFields } from "../features/index.js";
 import {
-  CONFIG_PATH, AGENTS_PATH, LEGACY_NOTES_PATH, SKILLS_DIR, DEFAULT_MAX_TOOL_ROUNDS, HARD_MAX_TOOL_ROUNDS,
+  CONFIG_PATH, LEGACY_NOTES_PATH, SKILLS_DIR, DEFAULT_MAX_TOOL_ROUNDS, HARD_MAX_TOOL_ROUNDS,
   SHELL_TOOL_NAME, SHELL_DESCRIPTION, DEFAULT_SHELL_TIMEOUT_MS, MAX_SHELL_TIMEOUT_MS, LOG_DIR, DEBUG_DIR,
 } from "../constants.js";
 import { TOOL_DEFINITIONS, providerToolDefinitions } from "../tool-definitions.js";
@@ -197,12 +197,14 @@ export function installCommandHandlers(ctx) {
       ctx.refreshGuidance();
       return display("AGENTS", `AGENTS.md sharing ${command.toUpperCase()}. This applies to subsequent requests.`);
     }
-    if (command === "path") return display("AGENTS", AGENTS_PATH);
+    // The file of the folder this chat works in, which is the one it reads.
+    const agentsPath = workspaceAgentsPath();
+    if (command === "path") return display("AGENTS", agentsPath);
     ctx.refreshGuidance();
     return display(
       "AGENTS",
-      `Path: ${AGENTS_PATH}\n` +
-      `Exists: ${existsSync(AGENTS_PATH) ? "yes" : "no"}\n` +
+      `Path: ${agentsPath}\n` +
+      `Exists: ${existsSync(agentsPath) ? "yes" : "no"}\n` +
       `Included with requests: ${ctx.guidanceEnabled ? "yes" : "no"}\n` +
       `Characters: ${ctx.guidanceText.length}`,
     );
@@ -215,16 +217,17 @@ export function installCommandHandlers(ctx) {
 
     while (!ctx.closed) {
       ctx.refreshGuidance();
-      const legacyImportAvailable = existsSync(LEGACY_NOTES_PATH) && !existsSync(AGENTS_PATH);
+      const agentsPath = workspaceAgentsPath();
+      const legacyImportAvailable = existsSync(LEGACY_NOTES_PATH) && !existsSync(agentsPath);
       const items = [
         { key: "api_url", label: `API endpoint    ${process.env.API_URL}` },
         { key: "api_key", label: "API key         configured (hidden)" },
         { key: "model", label: `Model           ${process.env.MODEL}` },
         { key: "model_pick", label: "Select Model    (Browse from /models endpoint)" },
         { key: "tool_mode", label: `Tool mode       ${ctx.toolMode}` },
-        { key: "agents_edit", label: `Edit AGENTS.md   ${existsSync(AGENTS_PATH) ? "existing file" : "create file"}` },
+        { key: "agents_edit", label: `Edit AGENTS.md   ${existsSync(agentsPath) ? "existing file" : "create file"}` },
         { key: "agents_toggle", label: `Use AGENTS.md    ${ctx.guidanceEnabled ? "ON" : "OFF"}` },
-        { key: "agents_path", label: `AGENTS.md path  ${AGENTS_PATH}` },
+        { key: "agents_path", label: `AGENTS.md path  ${agentsPath}` },
       ];
       if (legacyImportAvailable) {
         items.push({ key: "legacy_import", label: "Import legacy ~/.edith/notes.md into AGENTS.md" });
@@ -285,15 +288,15 @@ export function installCommandHandlers(ctx) {
           saveConfig({ AGENTS_ENABLED: ctx.guidanceEnabled ? "0" : "1" });
           ctx.refreshGuidance();
         } else if (choice === "agents_path") {
-          await ui.notice("AGENTS.md", `Current workspace guidance file:\n\n${AGENTS_PATH}\n\nEDITH reads this file before every request when AGENTS is enabled.`);
+          await ui.notice("AGENTS.md", `Current workspace guidance file:\n\n${agentsPath}\n\nEDITH reads this file before every request when AGENTS is enabled.`);
         } else if (choice === "legacy_import") {
           const legacy = readFileSync(LEGACY_NOTES_PATH, "utf8");
-          if (existsSync(AGENTS_PATH)) {
+          if (existsSync(agentsPath)) {
             throw new Error("AGENTS.md was created before the import completed. Nothing was overwritten.");
           }
-          saveGuidance(legacy, "");
+          saveGuidance(legacy, "", agentsPath);
           ctx.refreshGuidance();
-          await ui.notice("Legacy notes imported", `Copied ${LEGACY_NOTES_PATH}\ninto\n${AGENTS_PATH}\n\nThe legacy file was left unchanged.`);
+          await ui.notice("Legacy notes imported", `Copied ${LEGACY_NOTES_PATH}\ninto\n${agentsPath}\n\nThe legacy file was left unchanged.`);
         }
       } catch (err) {
         if (err?.message !== "Cancelled.") {
