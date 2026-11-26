@@ -1214,6 +1214,14 @@ TOOL EXECUTION PROTOCOLS
            Search text, find paths, or inspect metadata. Filename matching
            supports exact names, wildcards and braces (e.g. *.{js,ts}). Private
            config/session contents are blocked by built-in content tools.
+           A missing or relative path means the chat's folder. Searches do
+           not enter build, dependency and tool folders (.git, node_modules,
+           dist, build, bin, obj, target, venv, coverage and similar);
+           search_files also leaves out binary files and files over 4 MB.
+           The result lists what was left out under "skipped" and is then
+           not "complete"; include_skipped: true enters those folders. A
+           file named as the path is searched up to 32 MB, and a file that
+           cannot be searched is an error, not "no matches".
 
        make_directory / move_path / delete_path
            Filesystem mutations. EDITH-managed paths and dangerous ancestor

@@ -28,6 +28,7 @@ const { describeProtection, namesDataStream, workspaceAgentsPath, agentsPathChai
 const { boundedSearchFilesTool, boundedFindFilesTool } = await import("../src/search-worker.js");
 const { runInWorkspace } = await import("../src/workspace.js");
 const { readWorkspaceGuidance, saveGuidance, readAgentsContext } = await import("../src/config.js");
+const { TOOL_DEFINITIONS } = await import("../src/tool-definitions.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
 mkdirSync(CONFIG_DIR, { recursive: true });
@@ -186,6 +187,123 @@ test("search_files and find_files search the chat's folder, as the other file to
   const defaults = await boundedFindFilesTool({ pattern: "in-*.txt" });
   assert.equal(defaults.path, workspace);
   assert.deepEqual(defaults.files, [join(workspace, "in-start-directory.txt")]);
+});
+
+// --- What a search skipped -------------------------------------------------------
+
+// A project with source, a script folder and a dependency folder that are
+// skipped by default, a log over the 4 MB limit, and an image.
+function project() {
+  const root = folder("project");
+  for (const [name, text] of [["src/main.js", "needle in source\n"], ["bin/cli.js", "needle in a script\n"], ["node_modules/dep/index.js", "needle in a dependency\n"]]) {
+    mkdirSync(join(root, name, ".."), { recursive: true });
+    writeFileSync(join(root, name), text);
+  }
+  writeFileSync(join(root, "server.log"), `${"x".repeat(99)}\n`.repeat(45_000) + "needle at the end of a 4.5 MB log\n");
+  writeFileSync(join(root, "logo.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 0]));
+  return root;
+}
+const names = (paths, root) => paths.map((path) => path.slice(root.length + 1).replaceAll("\\", "/")).sort();
+
+test("search_files names the folders and files it did not search and is not complete", () => {
+  const root = project();
+  const result = searchFilesTool({ path: root, pattern: "needle" });
+  assert.deepEqual(names(result.matches.map((match) => match.file), root), ["src/main.js"]);
+  assert.equal(result.complete, false);
+  assert.deepEqual([...result.skipped.folders].sort(), ["bin", "node_modules"]);
+  assert.equal(result.skipped.large_files, 1);
+  assert.equal(result.skipped.binary_files, 1);
+  assert.match(result.note, /2 folders skipped by default \(include_skipped: true searches them\)/);
+  assert.match(result.note, /1 file over 4 MB/);
+
+  // Nothing found is no longer reported as a complete "no matches".
+  const none = searchFilesTool({ path: root, pattern: "in a script" });
+  assert.deepEqual(none.matches, []);
+  assert.equal(none.complete, false);
+  assert.match(none.note, /^No matches in what was searched\. Not searched: /);
+
+  const all = searchFilesTool({ path: root, pattern: "needle", include_skipped: true });
+  assert.deepEqual(names(all.matches.map((match) => match.file), root), ["bin/cli.js", "node_modules/dep/index.js", "src/main.js"]);
+  assert.equal(all.skipped.folders, undefined);
+  assert.equal(all.complete, false, "the large log is still unread");
+
+  // Only files the glob selects count as skipped.
+  const scripts = searchFilesTool({ path: root, pattern: "needle", glob: "*.js", include_skipped: true });
+  assert.equal(scripts.complete, true);
+  assert.equal(scripts.skipped, undefined);
+  assert.equal(scripts.note, undefined);
+});
+
+test("binary files alone do not make a text search incomplete, and a clean tree reports nothing skipped", () => {
+  const root = folder("clean");
+  writeFileSync(join(root, "notes.txt"), "plain text\n");
+  const clean = searchFilesTool({ path: root, pattern: "absent" });
+  assert.deepEqual({ complete: clean.complete, skipped: clean.skipped, note: clean.note },
+    { complete: true, skipped: undefined, note: "No matches found. Widen the pattern or drop the glob filter." });
+  writeFileSync(join(root, "report.pdf"), "%PDF-1.7 absent");
+  const withBinary = searchFilesTool({ path: root, pattern: "absent" });
+  assert.equal(withBinary.complete, true);
+  assert.deepEqual(withBinary.skipped, { binary_files: 1 });
+  assert.match(withBinary.note, /1 binary file \(extract_document reads PDF and Office files\)/);
+});
+
+test("search_files reads a large file that is named as the path, and says why it cannot search a file", () => {
+  const root = project();
+  const log = searchFilesTool({ path: join(root, "server.log"), pattern: "needle" });
+  assert.equal(log.error, undefined, JSON.stringify(log).slice(0, 300));
+  assert.deepEqual(log.matches.map((match) => match.line), [45_001]);
+  assert.equal(log.complete, true);
+
+  const image = searchFilesTool({ path: join(root, "logo.png"), pattern: "needle" });
+  assert.match(image.error, /binary data, so it was not searched/);
+  assert.equal(image.complete, false);
+
+  const huge = join(root, "huge.log");
+  writeFileSync(huge, Buffer.alloc(32_000_001, "a"));
+  const tooLarge = searchFilesTool({ path: huge, pattern: "needle" });
+  assert.match(tooLarge.error, /larger than the 32 MB search_files limit/);
+  assert.equal(tooLarge.size_bytes, 32_000_001);
+  assert.equal(tooLarge.complete, false);
+});
+
+test("find_files names the folders it did not enter, and enters them on request", () => {
+  const root = project();
+  const missed = findFilesTool({ path: root, pattern: "cli.js" });
+  assert.equal(missed.count, 0);
+  assert.equal(missed.complete, false);
+  assert.deepEqual([...missed.skipped.folders].sort(), ["bin", "node_modules"]);
+  assert.match(missed.note, /^No names matched in what was searched\. Not searched: 2 folders skipped by default \(include_skipped: true searches them\)\.$/);
+
+  const found = findFilesTool({ path: root, pattern: "cli.js", include_skipped: true });
+  assert.deepEqual(names(found.files, root), ["bin/cli.js"]);
+  assert.equal(found.complete, true);
+  assert.equal(found.skipped, undefined);
+
+  // A skipped folder is still found by its own name.
+  const folders = findFilesTool({ path: root, pattern: "bin", include_directories: true });
+  assert.deepEqual(names(folders.files, root), ["bin"]);
+
+  const clean = findFilesTool({ path: join(root, "src"), pattern: "absent.js" });
+  assert.deepEqual({ complete: clean.complete, skipped: clean.skipped, note: clean.note },
+    { complete: true, skipped: undefined, note: "No names matched. Widen the pattern or search a different directory." });
+});
+
+test("a long list of skipped folders is shortened to the first few and a count", () => {
+  const root = folder("monorepo");
+  for (let index = 0; index < 25; index++) mkdirSync(join(root, `package-${index}`, "node_modules"), { recursive: true });
+  const result = findFilesTool({ path: root, pattern: "*.js" });
+  assert.equal(result.skipped.folders.length, 20);
+  assert.equal(result.skipped.more_folders, 5);
+  assert.ok(result.skipped.folders.every((path) => /^package-\d+[\\/]node_modules$/.test(path)));
+  assert.match(result.note, /25 folders skipped by default/);
+});
+
+test("the search tools advertise include_skipped", () => {
+  for (const name of ["search_files", "find_files"]) {
+    const definition = TOOL_DEFINITIONS.find((tool) => tool.function.name === name).function;
+    assert.equal(definition.parameters.properties.include_skipped.type, "boolean", name);
+    assert.match(definition.description, /result lists/, name);
+  }
 });
 
 // --- The guidance file of a chat's chosen folder -------------------------------
