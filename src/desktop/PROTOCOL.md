@@ -402,4 +402,4 @@ queued something. Methods (global; arguments validated in the preload and again 
 | `undo(name, version?)` | `{ action, name, version }` | Restores the previous version, or removes a newly learned skill (its text stays in `.history`). Rejects when the skill changed since `version`. |
 | `restore(name, version)` | `{ action, name, version }` | An earlier version's text becomes a new version. |
 | `archive(name)` / `unarchive(name)` | `{ action, name }` | Moves to or from `~/.edith/skills/.archive`; never deletes. |
-| `decide(suggestionId, decision)` | view | `decision`: `approve` or `reject` (suggest-mode review queue). |
+| `decide(suggestionId, decision)` | view | `decision`: `approve` or `reject` (suggest-mode review queue). An approval that cannot be applied rejects with the reason and leaves the suggestion in the queue; it is removed once applied, or on `reject`. |

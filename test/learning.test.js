@@ -380,6 +380,39 @@ test("suggest mode queues proposals without applying them; approve applies, reje
   assert.throws(() => approveSuggestion("s-000000000000", []), /no longer pending/);
 });
 
+test("approving a suggestion that cannot be applied keeps it in the queue", async (t) => {
+  const { suggestionFromDesktop, learningView } = await import("../src/desktop/learning-data.js");
+  const { deleteMemory } = await import("../src/memory.js");
+  const proposed = { name: "uses-pwsh7", description: "Uses PowerShell 7", type: "preference", content: "Prefers pwsh 7." };
+  const queued = applyProposal({ action: "save_memory", memory: proposed }, { mode: "suggest" });
+  // By the time the user approves, the name is taken by a memory they stated.
+  saveMemory({ ...proposed, content: "Typed by the user.", provenance: "user-explicit" });
+  assert.deepEqual(approveSuggestion(queued.suggestionId, []).reasons, ["memory_exists"]);
+  assert.throws(() => suggestionFromDesktop(queued.suggestionId, "approve"), /could not apply it \(memory_exists\)\. The suggestion is still listed/);
+  assert.deepEqual(learningView().suggestions.map((item) => item.id), [queued.suggestionId]);
+  assert.equal(readMemory("uses-pwsh7").content, "Typed by the user.");
+  // Once the obstacle is gone the same suggestion applies, and only then leaves the queue.
+  deleteMemory("uses-pwsh7");
+  assert.deepEqual(suggestionFromDesktop(queued.suggestionId, "approve").suggestions, []);
+  assert.equal(readMemory("uses-pwsh7").content, "Prefers pwsh 7.");
+
+  // A skill whose file cannot be written (a failing rename) is kept as well.
+  const fs = (await import("node:fs")).default;
+  const { syncBuiltinESMExports } = await import("node:module");
+  const pending = applyProposal({ action: "create_skill", skill: skill() }, { mode: "suggest", skills: [] });
+  const rename = fs.renameSync;
+  t.mock.method(fs, "renameSync", (from, to) => {
+    if (String(to).startsWith(SKILLS_DIR)) throw Object.assign(new Error("EPERM: operation not permitted, rename"), { code: "EPERM" });
+    return rename(from, to);
+  });
+  syncBuiltinESMExports();
+  try { assert.throws(() => approveSuggestion(pending.suggestionId, []), /EPERM/); }
+  finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
+  assert.deepEqual(listSuggestions().map((item) => item.id), [pending.suggestionId]);
+  assert.equal(approveSuggestion(pending.suggestionId, []).action, "created");
+  assert.deepEqual(listSuggestions(), []);
+});
+
 // --- Curator ------------------------------------------------------------------------------------
 
 test("the curator merges near-duplicates and archives unused skills; nothing is deleted", async () => {
