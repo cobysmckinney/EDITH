@@ -2,6 +2,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { recordDiagnostic } from '../diagnostics.js';
@@ -497,6 +498,20 @@ export async function launchDesktop(entrypoint = fileURLToPath(new URL('./main.j
     process.removeListener('SIGINT', onSigint);
     process.removeListener('SIGTERM', onSigterm);
   }
+}
+
+function existingDirectory(read) {
+  try { const path = read(); return statSync(path).isDirectory() ? path : null; }
+  catch { return null; }
+}
+
+// What "Restart to update" spawns: the install folder's launcher, in the
+// folder this EDITH was started in. That folder is the workspace, and saved
+// chats only restore into the workspace they were saved in. The home folder
+// stands in when it is gone.
+export function relaunchCommand({ node, root, cwd = () => process.cwd() }) {
+  return [node, [join(root, 'src', 'main.js'), 'desktop'],
+    { detached: true, stdio: 'ignore', windowsHide: true, cwd: existingDirectory(cwd) ?? homedir() }];
 }
 
 // node src/desktop/launch.js --check [--runtime-dir <folder>] [--every-percent]
