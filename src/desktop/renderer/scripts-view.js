@@ -50,6 +50,30 @@ export function runStatsText(script, formatWhen = iso => iso) {
   return `${runs} run${runs === 1 ? '' : 's'}${failures ? `, ${failures} failed` : ''}${lastText}`;
 }
 
+// The name field's pattern (the library's SCRIPT_NAME_PATTERN, for an input).
+export const SCRIPT_NAME_INPUT_PATTERN = '[A-Za-z0-9][A-Za-z0-9_\\-]{0,63}';
+
+// Where an import comes from and what the file is, on one line.
+export function importFileLine(preview) {
+  const lines = Number(preview?.lines) || 0;
+  return [text(preview?.path), `${lines} line${lines === 1 ? '' : 's'}`, `${Number(preview?.bytes) || 0} bytes`, text(preview?.encoding)].filter(Boolean).join(' · ');
+}
+
+// What the page says after an import (script_save's result).
+export function importedNotice(result) {
+  const name = text(result?.name);
+  if (result?.unchanged) return `${name} already holds this text (version ${result.version}); nothing changed.`;
+  return `Imported ${name} as version ${result?.version}${result?.help_generated ? '; help was added at the top, the code is as in the file' : ''}.`;
+}
+
+// What the page says after "Restore this version": before is the detail of
+// the version that was shown, after the script's detail now.
+export function restoredNotice(before, after) {
+  return after?.current_version > before?.current_version
+    ? `Version ${before.version} is current again, saved as version ${after.current_version}.`
+    : `Version ${before?.version} has the same text as the current version; nothing changed.`;
+}
+
 // How one line of a unified diff is styled.
 export function diffLineKind(line) {
   const value = text(line);

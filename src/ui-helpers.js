@@ -166,8 +166,31 @@ function formatScriptApproval(tool, color) {
   return lines.join("\n");
 }
 
+// script_save with a path: the script text is not in the call, so the
+// approval says which file is being imported, what it would do, and how it
+// starts. tool.details comes from the scripts feature preflight; a save with
+// text has none and keeps the generic text.
+function formatScriptSaveApproval(tool, color) {
+  const details = tool?.details;
+  if (details?.kind !== "script_import") return formatGenericApproval(tool, color);
+  const args = tool?.args ?? {};
+  // File content is shown as plain text: control characters never reach a terminal.
+  const plain = (value) => String(value ?? "").replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, " ");
+  const lines = [color.bold(`Import into the script library: ${args.name}`), color.dim(`  from: ${plain(details.path)}`),
+    color.dim(`  ${details.lines} line${details.lines === 1 ? "" : "s"}, ${details.bytes} bytes, ${details.encoding}`)];
+  for (const key of ["description", "tags", "overwrite", "origin"]) {
+    if (args[key] !== undefined) lines.push(color.dim(`  ${key}: ${formatArgValue(args[key])}`));
+  }
+  for (const risk of details.risks ?? []) lines.push(color.yellow(`⚠ ${risk.label}${risk.reason ? ` — ${risk.reason}` : ""}`));
+  if (details.admin) lines.push(color.yellow(`Needs administrator rights${details.admin.length ? `: ${details.admin.slice(0, 3).join("; ")}` : ""}`));
+  lines.push("", plain(details.preview));
+  if (details.more_lines > 0) lines.push(color.dim(`... (${details.more_lines} more lines)`));
+  return lines.join("\n");
+}
+
 const TOOL_APPROVAL_FORMATTERS = {
   run_shell: formatShellApproval,
+  script_save: formatScriptSaveApproval,
   script_run: formatScriptApproval,
   script_test: formatScriptApproval,
   run_shell_elevated: formatShellApproval,

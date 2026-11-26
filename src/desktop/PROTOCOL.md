@@ -210,6 +210,9 @@ runs a script: "Ask EDITH to run" only prefills the composer with a
 | `script(name, version?)` | script detail | Text (show as plain text only), parameters, requires, risks, versions, run stats, and `diff` against the previous version. `version` is a positive integer. |
 | `deleteScript(name)` | `scripts()` result | Moves the script to `~/.edith/scripts/.archive`. |
 | `exportScript(name)` | `{ path, ... }` or `null` | The main process shows a save dialog and writes the current version there; `null` when cancelled. The renderer never supplies a path. |
+| `chooseScriptImport()` | import preview or `null` | The main process shows an open dialog for a `.ps1` file and checks it like `script_save` (syntax, risks, admin). Resolves `{ token, path, file, bytes, lines, encoding, text, name, exists, description, errors, risks, admin }`; `token` is `null` when the file has syntax errors. A file EDITH may not import (its own files, not UTF-8/UTF-16 text, too large) rejects. |
+| `importScript(token, { name, description, overwrite })` | `script_save` result | Saves the chosen file under that name; `token` is a 32-hex string from the preview, valid once. A taken name without `overwrite` resolves `{ exists: true }` and keeps the token. A file changed since the preview is not saved. |
+| `restoreScript(name, version)` | script detail | Saves stored version `version` (earlier than the current one) as the next version; nothing is removed. |
 
 `openFolder('scripts')` opens the library folder. `overview()` also reports
 `scripts` (the number of saved scripts).
