@@ -7,6 +7,7 @@ import { workspaceDirectory } from "./workspace.js";
 import { createOutputSpool } from "./output-files.js";
 import { stopChildTree } from "./process-tree.js";
 import { shellEnvironment } from "./shell-environment.js";
+import { psQuote } from "./powershell-quote.js";
 import {
   DEFAULT_SHELL_TIMEOUT_MS,
   MAX_SHELL_TIMEOUT_MS,
@@ -121,15 +122,26 @@ export function resolveShellCwd(value) {
 
 // Escalate cmdlet errors without treating native stderr as failure. Preserve
 // native exit codes, including failures followed by a successful cmdlet.
+//
+// The command runs as a script block created from its own text and
+// dot-sourced, like the persistent session's wrapper (buildSessionScript in
+// ps-session.js). Pasted inside this wrapper's try block it could not start
+// with `using` or `param`, which PowerShell accepts only at the start of a
+// script, and its error positions counted the wrapper's lines. The text is a
+// single-quoted literal, not base64: the whole script is base64-encoded again
+// for the command line, whose length Windows limits.
 export function buildPowerShellScript(command) {
   return [
     "$ProgressPreference = 'SilentlyContinue'",
     "try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }",
     "$ErrorActionPreference = 'Stop'",
     "$LASTEXITCODE = 0",
+    "$edithOk = $true",
     "try {",
-    command,
-    "  $edithOk = $?",
+    `  $edithText = ${psQuote(command)}`,
+    "  try { $edithBlock = [ScriptBlock]::Create($edithText + [Environment]::NewLine + [Environment]::NewLine + '$edithOk = $?') }",
+    "  catch { $edithParse = $_.Exception; while ($null -ne $edithParse.InnerException) { $edithParse = $edithParse.InnerException }; throw $edithParse }",
+    "  . $edithBlock",
     "  if ($LASTEXITCODE) { exit $LASTEXITCODE }",
     "  if (-not $edithOk) { exit 1 }",
     "  exit 0",
