@@ -54,13 +54,16 @@ const now = () => new Date().toISOString();
 
 // Writes a new version of a skill. The current file (if any) is kept in
 // history first. mode "create" refuses to replace an existing skill.
+// text is the Markdown body when the skill was written as text (an edit in
+// the app, update_skill) instead of as the learner's fields; skill then only
+// needs name and description.
 // Returns { action: "created"|"updated", name, version, previousVersion }.
-export function saveLearnedSkill({ skill, sessionId = "", mode = "create" }) {
+export function saveLearnedSkill({ skill, sessionId = "", mode = "create", text = null }) {
   const name = checkName(skill.name);
   const existing = readSkillFile(name);
   if (mode === "create" && existing) throw new Error(`A skill named ${name} already exists.`);
   if (mode === "update" && !existing) throw new Error(`No skill named ${name} to update.`);
-  const body = renderSkillBody(skill);
+  const body = text ?? renderSkillBody(skill);
   const timestamp = now();
   let meta;
   if (existing) {

@@ -254,8 +254,14 @@ contextBridge.exposeInMainWorld('edith', Object.freeze({
     restore: (name, version) => (typeof name === 'string' && Number.isSafeInteger(version) ? invoke('learning-restore', name, version) : Promise.reject(new Error('Invalid version.'))),
     archive: name => (typeof name === 'string' ? invoke('learning-archive', name) : Promise.reject(new Error('Invalid skill.'))),
     unarchive: name => (typeof name === 'string' ? invoke('learning-unarchive', name) : Promise.reject(new Error('Invalid skill.'))),
-    decide: (id, decision) => (typeof id === 'string' && ['approve', 'reject'].includes(decision)
-      ? invoke('learning-suggestion', id, decision) : Promise.reject(new Error('Invalid suggestion.'))),
+    // text: a suggested skill as the user edited it before approving.
+    decide: (id, decision, text = null) => (typeof id === 'string' && ['approve', 'reject'].includes(decision)
+      && (text === null || (decision === 'approve' && typeof text === 'string'))
+      ? invoke('learning-suggestion', id, decision, text) : Promise.reject(new Error('Invalid suggestion.'))),
+    // A personal skill's Markdown for the editor, and saving an edit of it as a new version.
+    source: name => (typeof name === 'string' ? invoke('learning-source', name) : Promise.reject(new Error('Invalid skill.'))),
+    edit: (name, text, version) => (typeof name === 'string' && typeof text === 'string' && Number.isSafeInteger(version)
+      ? invoke('learning-edit', name, text, version) : Promise.reject(new Error('Invalid skill edit.'))),
   }),
   // Script library: list, show (with diff), delete, export (main shows the save dialog).
   scripts: () => invoke('scripts'),

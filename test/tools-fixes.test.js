@@ -557,7 +557,11 @@ test("built-in tool effects come only from READ_ONLY_TOOLS", () => {
   assert.equal(getToolEffect("graph_request", TOOL_DEFINITIONS, { path: "/me/messages" }), "read-only");
   assert.equal(getToolEffect("graph_request", TOOL_DEFINITIONS, { method: "PATCH", path: "/me/messages/A" }), "mutating");
   assert.equal(getToolEffect("graph_request", TOOL_DEFINITIONS, undefined), "mutating");
-  const computed = ["delegate_task", "graph_request"];
+  // update_skill reads a skill with name alone and changes it with content.
+  assert.equal(getToolEffect("update_skill", TOOL_DEFINITIONS, { name: "invoices" }), "read-only");
+  assert.equal(getToolEffect("update_skill", TOOL_DEFINITIONS, { name: "invoices", content: "# Invoices", version: 1 }), "mutating");
+  assert.equal(getToolEffect("update_skill", TOOL_DEFINITIONS, undefined), "read-only");
+  const computed = ["delegate_task", "graph_request", "update_skill"];
   for (const definition of TOOL_DEFINITIONS) {
     if (computed.includes(definition.function.name)) assert.equal(typeof definition.effect, "function", definition.function.name);
     else assert.ok(["read-only", "mutating"].includes(definition.effect), definition.function.name);

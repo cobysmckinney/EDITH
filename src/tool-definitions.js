@@ -150,12 +150,12 @@ export const TOOL_DEFINITIONS = withFeatureParameters([
     type: "function",
     function: {
       name: "save_skill",
-      description: "Save the personal workflow currently being authored with /author-skill after the user has confirmed its steps. Only the active skill name is accepted; existing skills are never overwritten.",
+      description: "Save the workflow being authored with /author-skill once the user has confirmed its steps. Only that name is accepted; existing skills are never overwritten.",
       parameters: {
         type: "object",
         properties: {
-          name: { type: "string", description: "The active /author-skill name." },
-          content: { type: "string", description: "The complete reusable Markdown workflow." },
+          name: { type: "string", description: "The /author-skill name." },
+          content: { type: "string", description: "The complete Markdown workflow." },
         },
         required: ["name", "content"],
         additionalProperties: false,
