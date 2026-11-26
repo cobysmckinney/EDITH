@@ -488,11 +488,16 @@ test("a scheduled run uses a headless agent without computer tools and saves a s
     return final("Widgets cost $4, down from $5.");
   };
   const notifications = [];
+  const recoveryIds = () => listSessions().filter((entry) => entry.recovery).map((entry) => entry.id).sort();
+  const recoveriesBefore = recoveryIds();
   const result = await runJobHere(job.id, {
     createAgent: (ui, deps) => createAgent(ui, { ...deps, executeLlmCall: api, loadCustomTools: async () => [] }),
     notify: async (args) => { notifications.push(args); return { ok: true }; },
   });
   assert.equal(result.outcome, "Finished");
+  // The run is kept as its scheduled session only: no recovery record is left
+  // to appear in History or to take the place of a closed conversation.
+  assert.deepEqual(recoveryIds().filter((id) => !recoveriesBefore.includes(id)), []);
   assert.ok(!seenTools.includes("computer") && !seenTools.includes("read_clipboard"));
   assert.ok(seenTools.includes("web_fetch"));
   assert.match(firstPrompt, /SCHEDULED TASK "Price check"[\s\S]*Nobody is watching/);

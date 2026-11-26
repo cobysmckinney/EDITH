@@ -26,6 +26,9 @@ export const BOTS_DIR = join(CONFIG_DIR, "bots");
 export const APPROVALS_PATH = join(CONFIG_DIR, "approvals.json");
 export const USAGE_PATH = join(CONFIG_DIR, "usage.json");
 export const PROVIDERS_PATH = join(CONFIG_DIR, "providers.json");
+// The desktop's open chats (src/desktop/chats.js). Each entry names the
+// recovery record its conversation reopens from.
+export const OPEN_CHATS_PATH = join(CONFIG_DIR, "desktop-chats.json");
 
 // The manual ships with the program, not with the workspace, so /docs works
 // from any working directory, including inside the packaged desktop app.

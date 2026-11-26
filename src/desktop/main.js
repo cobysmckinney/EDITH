@@ -16,7 +16,7 @@ import * as subagents from './subagents-data.js';
 import { storeAttachmentFromPath, storeAttachmentFromBytes, MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES } from '../attachments.js';
 import { listSessions, loadSession, groupSessionsByConversation } from '../sessions.js';
 import { saveConfig, readSavedConfig, guidanceSharingEnabled } from '../config.js';
-import { CONFIG_DIR, PACKAGE_ROOT } from '../constants.js';
+import { CONFIG_DIR, OPEN_CHATS_PATH, PACKAGE_ROOT } from '../constants.js';
 import { recordDiagnostic } from '../diagnostics.js';
 import { installRoot } from '../update/versions.js';
 import { createBackgroundRegistry } from './background.js';
@@ -122,7 +122,7 @@ function createApprovalNotifier() {
 function createChats() {
   const manager = createChatManager({
     createAgent, send: sendEvent,
-    store: createChatListStore(join(CONFIG_DIR, 'desktop-chats.json')),
+    store: createChatListStore(OPEN_CHATS_PATH),
     background: createBackgroundRegistry(),
     maxWorking: configuredMaxWorking,
     resetComputer: resetCuaSession, shutdownComputer: shutdownCua, setForeground: setCuaForegroundAllowed,

@@ -1432,7 +1432,11 @@ CONTEXT AND RECOVERY
        deleted. Liveness checks are conservative: PID reuse, permission failures
        or unknown ownership retain old records. The newest 10 safely INACTIVE
        recovery records are kept, plus live/unknown-owner records; retention may
-       exceed 10 when ownership cannot safely be established. Release/startup/
+       exceed 10 when ownership cannot safely be established. The record an
+       open desktop chat reopens from, and the newest conversation of a bot's
+       chat, are kept besides those 10 however old they are. A scheduled or
+       bot run is kept as its own scheduled session and leaves no recovery
+       record. Release/startup/
        checkpoints recheck ownership and prune older inactive records. Recognized
        temporary files from dead writers are cleaned too; live/unknown writers
        are retained. Manual saves are never auto-deleted and are capped at 60. Each file is limited to 8000000 bytes/5000 messages.

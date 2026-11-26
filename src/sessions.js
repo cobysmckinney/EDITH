@@ -5,7 +5,7 @@ import {
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import {
-  SESSION_DIR, MAX_SESSION_BYTES, MAX_SESSION_FILES, MAX_SESSION_MESSAGES, SESSION_TITLE_CHARS, MAX_TOOL_CALLS,
+  SESSION_DIR, MAX_SESSION_BYTES, MAX_SESSION_FILES, MAX_SESSION_MESSAGES, SESSION_TITLE_CHARS, MAX_TOOL_CALLS, OPEN_CHATS_PATH,
 } from "./constants.js";
 import { isInternalUserMessage } from "./context.js";
 import { validTaskEvidence } from './task-evidence.js';
@@ -341,9 +341,27 @@ function withoutKeptRecords(entries) {
   });
 }
 
-export function pruneRecoverySessions() {
+// The recovery records the desktop's open chats reopen from, read from the
+// saved chat list: that list is a chat's only link to its conversation. Any
+// EDITH process may prune (the desktop quitting, a scheduled run, the
+// terminal), so the list on disk is what all of them consult. Returns null
+// when the list exists but cannot be read; nothing is pruned then.
+function openChatRecords(path = OPEN_CHATS_PATH) {
+  let data;
+  try { data = JSON.parse(readFileSync(path, "utf8")); }
+  catch (err) { return err.code === "ENOENT" ? new Set() : null; }
+  if (!Array.isArray(data?.chats)) return null;
+  return new Set(data.chats.map((chat) => chat?.sessionId).filter((id) => typeof id === "string"));
+}
+
+// Keeps the newest MAX_RECOVERY_FILES records nobody is using. A record an
+// open chat reopens from, like a bot's chat conversation, is neither counted
+// nor removed, however old it is.
+export function pruneRecoverySessions({ openChats = openChatRecords() } = {}) {
   pruneAbandonedTemps();
-  const inactive = withoutKeptRecords(listSessions().filter((entry) => entry.recovery && !ownerAlive(entry.owner)));
+  if (openChats === null) return;
+  const inactive = withoutKeptRecords(listSessions().filter((entry) => entry.recovery && !ownerAlive(entry.owner)))
+    .filter((entry) => !openChats.has(entry.id));
   for (const entry of inactive.slice(MAX_RECOVERY_FILES)) {
     // Instances never reclaim old files, and ownership is rechecked before
     // removal so a stale listing alone is never permission to delete.
