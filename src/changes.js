@@ -970,6 +970,19 @@ async function changingRunner(record, action, { signal, args, context }) {
   return unavailable ? { refusal: unavailable } : { runner };
 }
 
+// What the before snapshot does not hold, per target: a target that failed
+// to read, and a target a cancelled snapshot never reached (it has no entry).
+function beforeSnapshotGaps(record) {
+  const before = record.snapshots.before;
+  const entries = new Map((before?.targets ?? []).map((entry) => [entry.index, entry]));
+  const gaps = record.targets.flatMap((target) => {
+    const entry = entries.get(target.index);
+    if (!entry) return [`${target.label}: not captured`];
+    return entry.ok ? [] : [`${target.label}: ${entry.error ?? "not captured"}`];
+  });
+  return gaps.length || before?.complete !== false ? gaps : ["the snapshot was cut short"];
+}
+
 export async function applyChange(args = {}, context = {}) {
   const { signal } = context;
   return changeOperation(args, async (record) => {
@@ -979,14 +992,15 @@ export async function applyChange(args = {}, context = {}) {
     const { runner, refusal } = await changingRunner(record, "change_apply", { signal, args, context });
     if (refusal) return refusal;
     if (!record.snapshots.before) await takeSnapshot(record, "before", { signal, runner });
-    const incomplete = record.snapshots.before.targets.filter((target) => !target.ok);
-    if (incomplete.length && !record.scripts.rollback) {
+    if (signal?.aborted) return { error: "Cancelled before the change was applied; nothing executed.", not_executed: true };
+    const missing = beforeSnapshotGaps(record);
+    if (missing.length && !record.scripts.rollback) {
       return {
-        error: `The before snapshot is incomplete (${incomplete.map((target) => `${target.label}: ${target.error}`).join("; ")}), so EDITH could not roll this change back. Nothing was applied.`,
+        error: `The before snapshot is incomplete (${missing.join("; ")}), so EDITH could not roll this change back. Nothing was applied.`
+          + (record.status === "planned" ? ` Take it again with change_snapshot {"id":"${record.id}","phase":"before"}.` : ""),
         not_executed: true,
       };
     }
-    if (signal?.aborted) return { error: "Cancelled before the change was applied; nothing executed.", not_executed: true };
 
     record.status = "applying";
     addHistory(record, "apply_started");

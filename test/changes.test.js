@@ -280,6 +280,39 @@ test("a failing verify_script marks the change verify_failed; change_verify reru
   assert.match(failed.apply.output, /deliberate failure/);
 });
 
+// Rewrites a stored record the way an earlier call left it.
+function editRecord(id, edit) {
+  const path = join(home, ".edith", "changes", id, "change.json");
+  const record = JSON.parse(readFileSync(path, "utf8"));
+  edit(record);
+  writeFileSync(path, JSON.stringify(record));
+}
+
+test("apply refuses a before snapshot that a cancel cut short", { skip: skipWindows }, async () => {
+  const first = newKey();
+  const second = newKey();
+  const plan = { title: "Cut short", reason: "test", targets: [{ type: "registry", path: first }, { type: "registry", path: second }],
+    apply_script: `New-Item -Path '${first}' -Force | Out-Null`, verify_script: "exit 0" };
+  // The cancel landed after the first target: its entry is fine, the second has none.
+  const cutShort = (record) => {
+    record.snapshots.before = { at: new Date().toISOString(), elevated: false, complete: false,
+      targets: [{ index: 0, label: record.targets[0].label, ok: true, summary: { exists: false } }] };
+  };
+  const id = await planned(plan);
+  editRecord(id, cutShort);
+  const refused = await changes.applyChange({ id });
+  assert.equal(refused.not_executed, true, JSON.stringify(refused));
+  assert.match(refused.error, /before snapshot is incomplete \(registry [^)]*: not captured\)/);
+  assert.match(refused.error, /change_snapshot/);
+  assert.equal(keyExists(first), false, "nothing was applied");
+  assert.equal(changes.loadRecord(id).status, "planned");
+
+  // A planned rollback_script does not depend on the snapshot.
+  const scripted = await planned({ ...plan, rollback_script: `Remove-Item -LiteralPath '${first}' -Recurse -Force` });
+  editRecord(scripted, cutShort);
+  assert.equal((await changes.applyChange({ id: scripted })).status, "applied");
+});
+
 test("preview refuses native commands and executes nothing", { skip: skipWindows }, async () => {
   const key = newKey();
   const regPath = key.replace("HKCU:", "HKCU");
