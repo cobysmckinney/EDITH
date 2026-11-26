@@ -146,6 +146,21 @@ test("splatted parameters are expanded from the hashtable literal", windowsOnly,
   assert.equal(classifyParsedCommands(off, { cwd: workspace, workspace }).risky, false);
 });
 
+test("a command line given to Start-Process is classified on the parser path too", windowsOnly, async () => {
+  const context = { cwd: workspace, workspace };
+  for (const [command, expected] of [
+    ["Start-Process cmd -NoNewWindow -Wait -ArgumentList '/c rd /s /q C:\\Users\\me\\Documents'", "Deletes files recursively"],
+    ["Start-Process cmd -NoNewWindow -ArgumentList '/c', 'rd /s /q C:\\Users\\me\\Documents'", "Deletes files recursively"],
+    ["Start-Process cmd -NoNewWindow -ArgumentList @('/c', 'rd /s /q C:\\Users\\me\\Documents')", "Deletes files recursively"],
+    ["$a = @{ FilePath = 'shutdown'; ArgumentList = '/r /t 0'; NoNewWindow = $true }; Start-Process @a", "Shuts down, restarts or logs off"],
+  ]) {
+    const found = labels(classifyParsedCommands(await parsePowerShell(command), context).findings);
+    assert.ok(found.includes(expected), `${command} => ${found.join(" | ") || "nothing"}`);
+  }
+  const harmless = await parsePowerShell("Start-Process git -ArgumentList 'status','--short' -NoNewWindow -Wait");
+  assert.deepEqual(classifyParsedCommands(harmless, context).findings, []);
+});
+
 test("dynamic invocation is reported and flagged; & $exe is reported only", windowsOnly, async () => {
   const parsed = await parsePowerShell("& (\"Remove\" + \"-Item\") x; iex $code; & $exe; iex 'Get-Date'; [scriptblock]::Create($s)");
   const kinds = parsed.dynamic.map((item) => item.kind);

@@ -397,6 +397,115 @@ test("the scanner records which commands feed a command through the pipeline", (
   assert.deepEqual(names(scanCommands("find .\nxargs rm", "bash").at(-1).upstream), []);
 });
 
+test("a command handed to a launcher is classified like the command alone", () => {
+  const recursive = "Deletes files recursively";
+  const outside = "Deletes outside the workspace";
+  const system = "Deletes a drive root, profile or system folder";
+  const power = "Shuts down, restarts or logs off";
+  const admin = "Requests administrator rights";
+  const wmi = "Starts a process through WMI";
+  for (const [command, options, expected] of [
+    // Start-Process and its argument list, however the list is written.
+    ["Start-Process cmd -NoNewWindow -Wait -ArgumentList '/c rd /s /q C:\\Users\\me\\Documents'", WIN, [recursive, outside]],
+    ["Start-Process powershell -WindowStyle Hidden -ArgumentList '-NoProfile -Command Remove-Item -Recurse -Force C:\\Users\\me\\Documents'", WIN, [recursive, outside]],
+    ["Start-Process shutdown -NoNewWindow -ArgumentList '/r /t 0'", WIN, [power]],
+    ["Start-Process -FilePath cmd -NoNewWindow -ArgumentList '/c', 'rd /s /q C:\\Users\\me\\Documents'", WIN, [recursive, outside]],
+    ["Start-Process cmd -NoNewWindow -ArgumentList @('/c', 'rd /s /q C:\\Users\\me\\Documents')", WIN, [recursive, outside]],
+    ["saps cmd '/c del /s /q build' -NoNewWindow", WIN, [recursive]],
+    ["Start-Process cmd -WindowStyle Hidden -ArgumentList '/c start notepad'", WIN, [TAKEOVER_LABEL]],
+    ["start /b cmd /c rd /s /q C:\\temp\\x", CMD, [recursive, outside]],
+    ['start "" /b powershell -Command Stop-Process -Name chrome', CMD, ["Kills processes"]],
+    // eval.
+    ["eval 'rm -rf ~/Documents'", BASH, [recursive, outside]],
+    ["eval rm -rf ~/Documents", BASH, [recursive, outside]],
+    // A shell reads its commands from standard input.
+    ["echo 'rm -rf ~/Documents' | sh", BASH, [recursive, outside]],
+    ["printf 'rm -rf ~/Documents\\n' | bash -s", BASH, [recursive, outside]],
+    ["echo 'rm -rf ~/Documents' | sudo bash", BASH, [admin, recursive, outside]],
+    ["bash <<< 'rm -rf ~/Documents'", BASH, [recursive, outside]],
+    ["bash <<'EOF'\nrm -rf ~/Documents\nEOF", BASH, [recursive, outside]],
+    ["cat <<'EOF' | sh\nrm -rf ~/Documents\nEOF", BASH, [recursive, outside]],
+    ["sudo su - <<EOF\nreboot\nEOF", BASH, [admin, power]],
+    ["'Remove-Item -Recurse -Force C:\\Users\\me\\Documents' | powershell -NoProfile -Command -", WIN, [recursive, outside]],
+    ["echo 'Stop-Computer -Force' | powershell -NoProfile", WIN, [power]],
+    ["@'\nStop-Computer -Force\n'@ | pwsh -", WIN, [power]],
+    ["'del /s /q C:\\Users\\me\\Documents' | cmd", WIN, [recursive, outside]],
+    // The remote command of ssh; a delete on another machine is never inside the workspace.
+    ["ssh prod-web 'sudo rm -rf /var/www'", BASH, [admin, recursive, system]],
+    ["ssh -p 2222 -o StrictHostKeyChecking=no deploy@prod-web rm notes.txt", BASH, [outside]],
+    ["ssh -tt prod-web sudo systemctl restart nginx", BASH, [admin, "Changes system services"]],
+    ["ssh prod-web <<'EOF'\nsudo rm -rf /var/www\nEOF", BASH, [admin, recursive, system]],
+    ["ssh prod-web bash <<'EOF'\ngit reset --hard\nEOF", BASH, ["Discards uncommitted changes"]],
+    ["ssh host 'Remove-Item -Recurse C:\\inetpub'", WIN, [recursive, outside]],
+    // WMI starts the process outside the shell: always flagged, and read when it can be.
+    ["wmic process call create 'cmd /c rd /s /q C:\\Users\\me\\Documents'", WIN, [wmi, recursive, outside]],
+    ['wmic process call create "shutdown /r /t 0"', CMD, [wmi, power]],
+    ["Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = 'cmd /c rd /s /q C:\\Users\\me\\Documents' }", WIN, [wmi]],
+    ["Invoke-WmiMethod -Class Win32_Process -Name Create -ArgumentList 'cleanup.exe /all'", WIN, [wmi]],
+    // Wrappers that run the rest of the line.
+    ["setsid rm -rf ~/Documents", BASH, [recursive, outside]],
+    ["busybox rm -rf ~/Documents", BASH, [recursive, outside]],
+    ["busybox sh -c 'git reset --hard'", BASH, ["Discards uncommitted changes"]],
+  ]) assert.deepEqual(labels(command, options), expected, command);
+  // The same launchers around commands that are not risky.
+  for (const [command, options] of [
+    ["Start-Process git -ArgumentList 'status','--short' -NoNewWindow -Wait", WIN],
+    ["Start-Process powershell -NoNewWindow -ArgumentList '-NoProfile -Command Get-Date'", WIN],
+    ["Start-Process -FilePath node -ArgumentList @('server.js', '--port', '3000') -WindowStyle Hidden -WorkingDirectory .\\app", WIN],
+    ["start /b node server.js", CMD],
+    ["eval 'echo hello'", BASH],
+    ["echo 'ls -la' | sh", BASH],
+    ["bash <<'EOF'\nnpm test\nEOF", BASH],
+    ["'Get-Date' | powershell -NoProfile -Command -", WIN],
+    ["ssh -p 2222 host 'df -h; uptime'", BASH],
+    ["ssh -N -L 8080:localhost:80 host", BASH],
+    ["tar cz . | ssh host 'tar xz -C /tmp/app'", BASH],
+    ["wmic process list brief", WIN],
+    ["Write-Output 'wmic process call create starts a program'", WIN],
+    ["Get-CimInstance Win32_Process | Select-Object Name, CreationDate", WIN],
+    ["setsid -f npm start", BASH],
+    // Input that is data for a script or a one-liner, not commands for a shell.
+    ["yes | sh install.sh", BASH],
+    ["echo y | bash -c 'read answer; echo $answer'", BASH],
+    ["cat data.csv | python3 report.py", BASH],
+    ["echo '{\"a\":1}' | python3 -m json.tool", BASH],
+    ["Get-Content data.txt | powershell -NoProfile -File process.ps1", WIN],
+    // Code in a language the classifier does not read, but written in the command (like python -c).
+    ["python3 - <<'EOF'\nprint('rm -rf /')\nEOF", BASH],
+    ["echo 'print(1)' | python3", BASH],
+  ]) assert.deepEqual(labels(command, options), [], command);
+});
+
+test("an interpreter that runs input not written in the command is flagged", () => {
+  const dynamic = "Runs dynamically built code";
+  for (const [command, options] of [
+    ["cat install.sh | sh", BASH],
+    ["git show HEAD:setup.sh | sudo bash -s", BASH],
+    ["echo \"$cmd\" | bash", BASH],
+    ["sh <<< \"$cmd\"", BASH],
+    ["bash <<EOF\n$(cat steps.txt)\nEOF", BASH],
+    ["cat build.py | python3", BASH],
+    ["cat deploy.sh | ssh prod-web", BASH],
+    ["Get-Content setup.cmd | cmd", WIN],
+    ["$script | powershell -NoProfile -", WIN],
+    ["eval \"$cmd\"", BASH],
+    ["eval \"$(ssh-agent -s)\"", BASH],
+    ["eval $cmd --force", BASH],
+  ]) assert.ok(labels(command, options).includes(dynamic), `${command} => ${labels(command, options).join(" | ") || "nothing"}`);
+});
+
+test("the scanner keeps a command's here-document, here-string and bracketed arguments", () => {
+  const heredoc = scanCommands("bash -s <<'EOF' | tee log\nrm -rf x\nEOF\nls", "bash");
+  assert.deepEqual(heredoc.map((command) => command.tokens.map((token) => token.value)), [["bash", "-s"], ["tee", "log"], ["ls"]]);
+  assert.deepEqual(heredoc[0].inputs, [{ text: "rm -rf x\n", quoted: true }]);
+  assert.equal(heredoc[1].inputs, undefined);
+  const hereString = scanCommands("sh <<< \"echo hi\"", "bash");
+  assert.deepEqual(hereString[0].tokens.map((token) => token.value), ["sh"]);
+  assert.deepEqual(hereString[0].inputs, [{ text: "echo hi", quoted: true }]);
+  const array = scanCommands("Start-Process cmd -ArgumentList @('/c', 'dir')", "powershell").at(-1);
+  assert.deepEqual(array.tokens.at(-1), { value: "@(...)", quoted: false, bodies: ["'/c', 'dir'"] });
+});
+
 test("scanner splits on separators but keeps quoted text and bracketed bodies", () => {
   const commands = scanCommands("Write-Output 'a; rm -rf /' | Out-Null; if ($x) { Remove-Item y }", "powershell");
   const names = commands.map((command) => command.tokens[0]?.value);
