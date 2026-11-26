@@ -25,6 +25,7 @@ const { startScheduler, runJobHere, spawnJobProcess, stopJobRun } = await import
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
 const data = await import("../src/desktop/data.js");
+const sessions = await import("../src/sessions.js");
 const { default: botsFeature } = await import("../src/features/bots.js");
 
 after(() => {
@@ -359,4 +360,67 @@ test("a run whose job was removed meanwhile leaves no record and sends no notifi
   // A job that is missing when its process starts was never run at all.
   assert.equal((await runScripted(bot.id, async () => final("unused"), notifications)).outcome, "Missing");
   assert.deepEqual(notifications, []);
+});
+
+// --- Posts placed in a conversation (run reports in a bot's chat) --------------------
+
+async function chatAgent(dependencies = {}) {
+  const { createHeadlessUI } = await import("../src/headless-ui.js");
+  const ui = createHeadlessUI();
+  const agent = createAgent(ui, { processHooks: false, loadCustomTools: async () => [], executeLlmCall: async () => final("Noted."), ...dependencies });
+  await agent.start();
+  return { agent, ui };
+}
+
+const report = (number) => ({ label: "RUN REPORT", note: `Your unattended run ${number} ended: Finished.`, text: `Report ${number}.` });
+const shown = (ui) => ui.transcript.filter((entry) => entry.role === "RUN REPORT").map((entry) => entry.text);
+
+test("a post that could not be saved is not placed: postMessage says so and the conversation is unchanged", async () => {
+  let failing = true;
+  const saves = [];
+  const { agent, ui } = await chatAgent({ saveRecovery: (state, ...rest) => {
+    if (failing) throw new Error("fixture: the disk is full");
+    saves.push(state.messages.length);
+    return sessions.saveRecovery(state, ...rest);
+  } });
+  try {
+    assert.equal(agent.postMessage(report(1)), false);
+    assert.deepEqual(agent.conversation, []);
+    assert.deepEqual(shown(ui), [], "a report that is not in the conversation is not shown as if it were");
+    assert.ok(ui.transcript.some((entry) => entry.role === "RECOVERY ERROR" && /the disk is full/.test(entry.text)));
+    // The caller still owes the report and tries again: once saving works, it is placed.
+    failing = false;
+    assert.equal(agent.postMessage(report(1)), true);
+    assert.deepEqual(agent.conversation.map((message) => message.role), ["user", "assistant"]);
+    assert.deepEqual(shown(ui), ["Report 1."]);
+    assert.deepEqual(saves, [2]);
+    assert.equal(sessions.loadSession(agent.recoveryId).messages[1].content, "Report 1.");
+  } finally { await agent.quit(); }
+});
+
+test("a chat that is only read keeps its newest unanswered reports instead of growing until it cannot be saved", async () => {
+  const { MAX_UNANSWERED_POSTS } = await import("../src/agent/host-posts.js");
+  const { agent } = await chatAgent();
+  try {
+    // A report the user replied to belongs to that exchange and is never dropped.
+    assert.equal(agent.postMessage(report(0)), true);
+    await agent.submit("Thanks, keep going.");
+    const conversation = agent.conversation;
+    const answered = conversation.length;
+    assert.equal(answered, 4);
+    const total = MAX_UNANSWERED_POSTS + 15;
+    for (let number = 1; number <= total; number++) assert.equal(agent.postMessage(report(number)), true);
+    assert.equal(agent.conversation, conversation, "the conversation is still the same array");
+    assert.equal(conversation.length, answered + 2 * MAX_UNANSWERED_POSTS);
+    assert.equal(conversation[1].content, "Report 0.");
+    assert.equal(conversation[2].content, "Thanks, keep going.");
+    const kept = conversation.slice(answered).filter((message) => message.role === "assistant").map((message) => message.content);
+    assert.equal(kept[0], `Report ${total - MAX_UNANSWERED_POSTS + 1}.`);
+    assert.equal(kept.at(-1), `Report ${total}.`);
+    // Each kept report still follows the note that says what it is, and roles alternate.
+    assert.deepEqual(conversation.map((message) => message.role), Array.from({ length: conversation.length }, (_, index) => (index % 2 ? "assistant" : "user")));
+    assert.match(conversation.at(-2).content, new RegExp(`MESSAGE PLACED BY EDITH, SHOWN AS: RUN REPORT\\nYour unattended run ${total} ended`));
+    // What is saved is what the conversation holds.
+    assert.equal(sessions.loadSession(agent.recoveryId).messages.length, conversation.length);
+  } finally { await agent.quit(); }
 });

@@ -920,7 +920,12 @@ BOTS
        report"; in an open chat you are not looking at it says "New in
        chat". A report is part of the conversation: it is still there
        after a restart, and when you reply to one the bot has it as its
-       own earlier message. A chat that missed many runs gets the newest
+       own earlier message. A chat you only read keeps the newest 20
+       reports nobody replied to (older ones stay under Recent runs), so
+       it does not grow until it can no longer be saved; a report you
+       replied to is kept. A report is placed only once the conversation
+       holding it has been saved; when that fails it stays owed and is
+       placed later. A chat that missed many runs gets the newest
        five and says how many it left out (a chat that was never given a
        report gets the newest one); the others stay under Recent runs on
        the Bots page. ~/.edith/bots/<id>.reported records the newest

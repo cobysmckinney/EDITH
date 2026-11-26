@@ -79,7 +79,10 @@ The report of every unattended run of a bot is placed in the bot's chat: a
 `message` with role `RUN REPORT` (`**Unattended run: <outcome>** · <when>` and
 the report, at most 2,000 characters). It is part of the chat's conversation
 (`agent.postMessage`, src/agent/host-posts.js), so a restored chat shows it
-again under the same role. An open chat gets it when the run ends (once it is
+again under the same role. `postMessage` returns false, placing and showing
+nothing, when the conversation with the report in it could not be saved; the
+report stays owed. Of the reports at the end of a conversation that nobody
+replied to, only the newest 20 stay in it. An open chat gets it when the run ends (once it is
 idle, when it is working) and, when it is not the active chat, then shows as
 `done` (or `error` for a run that did not finish). A closed chat gets what it
 missed when it opens, the newest five at most; until then `BotView.unreadReports`
