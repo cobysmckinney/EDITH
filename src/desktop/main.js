@@ -31,6 +31,8 @@ import { routingView } from '../load-balancer.js';
 import { createChatManager, createChatListStore } from './chats.js';
 import { createUpdateController, updateDownloads } from './updates.js';
 import { createTourStore } from './tour.js';
+import { createConnectionsController } from './connections.js';
+import { startFeatureBackground } from '../features/index.js';
 import { trustSystemCertificates } from '../system-ca.js';
 
 // Company root certificates from the Windows store, for HTTPS on work networks
@@ -464,6 +466,17 @@ function installUpdateHandlers() {
   handle('tour-seen', () => tour.markSeen());
 }
 
+// Settings, Connections: the Microsoft 365 sign-in. Options are checked in
+// the controller; the renderer only ever receives its plain view.
+function installConnectionHandlers() {
+  const connections = createConnectionsController();
+  handle('connections', () => connections.view());
+  handle('connection-sign-in', options => connections.signIn(options));
+  handle('connection-cancel', () => connections.cancelSignIn());
+  handle('connection-sign-out', () => connections.signOut());
+  handle('connection-refresh', () => connections.refresh());
+}
+
 // Memory, schedule, skills, permissions, folders and diagnostics: shared
 // by every chat.
 function installDataHandlers() {
@@ -598,6 +611,7 @@ app.whenReady().then(async () => {
   installSessionHandlers();
   installSettingsHandlers();
   installUpdateHandlers();
+  installConnectionHandlers();
   installDataHandlers();
   // Offered when a stop does not finish: release the scheduler lock and every
   // chat's checkpoint (agent.quit does that first, synchronously), then exit
@@ -639,6 +653,8 @@ app.whenReady().then(async () => {
   await window.loadURL(page);
   setCuaExcludedPids([window.webContents.getOSProcessId()]);
   updates.start();
+  // Periodic work of features, such as keeping the Microsoft 365 sign-in fresh.
+  app.on('before-quit', startFeatureBackground());
 
 }).catch(error => {
   dialog.showErrorBox('EDITH could not start', error.message);

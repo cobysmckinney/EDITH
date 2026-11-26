@@ -99,6 +99,13 @@
 //                fields for the run's result), keep(result) returns the
 //                bounded fields stored on the job entry, evidence is the run
 //                record's evidence line and label names the job in errors.
+//   background(): optional. Periodic work that belongs to no chat (Microsoft
+//                365 keeps its sign-in fresh). The long-lived EDITH processes
+//                (desktop, terminal, scheduler daemon) call it once after
+//                startup through startFeatureBackground; a job's child
+//                process never does. Returns a function that stops the work.
+//                It must return at once and must not keep the process alive
+//                (unref its timers).
 //
 // Feature modules must not import tool-definitions.js or tools.js (cycle).
 // A feature handler with a built-in tool's name (shell-session's run_shell)
@@ -110,14 +117,16 @@ import batchLedger from "./batch-ledger.js";
 import shellSession from "./shell-session.js";
 import learning from "./learning.js";
 import bots from "./bots.js";
+import msgraph from "./msgraph.js";
 import { loadWindowsAdminPack } from "./windows-admin.js";
 
 const admin = await loadWindowsAdminPack();
 
 // Order is the tool definition order in requests; keep it stable. batchLedger
 // is first: its "batch" group keeps its place at the top of the catalog.
+// New features go last, so the tools before them keep their place.
 const ALL_FEATURES = [batchLedger, shellSession, admin.scriptCheck, admin.health, admin.windowsEvents, admin.changes, learning,
-  admin.scripts, admin.elevation, admin.remoteHosts, bots].filter(Boolean);
+  admin.scripts, admin.elevation, admin.remoteHosts, bots, msgraph].filter(Boolean);
 
 // Whether a feature declaration supports a platform (see `platforms` above).
 export function supportsPlatform(feature, platform = process.platform) {
@@ -150,6 +159,21 @@ export function featureJobKind(kind) {
     if (definition && typeof definition.run === "function") return definition;
   }
   return null;
+}
+
+// Starts every feature's background work (see `background` above). Returns a
+// function that stops it all. One feature failing to start or stop never
+// affects another, or the process that called this.
+export function startFeatureBackground(features = FEATURES) {
+  const stops = [];
+  for (const feature of features) {
+    if (typeof feature.background !== "function") continue;
+    try {
+      const stop = feature.background();
+      if (typeof stop === "function") stops.push(stop);
+    } catch { /* best effort */ }
+  }
+  return () => { for (const stop of stops.splice(0)) { try { stop(); } catch { /* best effort */ } } };
 }
 
 export const FEATURE_TOOL_DEFINITIONS = FEATURES.flatMap((feature) => feature.definitions ?? []);

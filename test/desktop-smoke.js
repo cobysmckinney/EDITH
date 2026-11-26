@@ -425,6 +425,19 @@ try {
   await shot('settings-subagents');
   await js("document.querySelector('.subagent-row.is-off .switch-only').click()");
   await until("window.edith.subagents.view().then(view => view.profiles.every(profile => profile.enabled))");
+  // Connections: nobody is signed in under the test home. The page offers a
+  // sign-in for each cloud; a malformed request is refused before any
+  // sign-in starts, and checking or removing a sign-in that is not there
+  // changes nothing. No sign-in is started here: it would open a browser.
+  await js("document.getElementById('settings-tab-connections').click()");
+  await until("!!document.querySelector('#settings-connection-microsoft .connection-sign-in')");
+  assert.equal(await js("document.querySelectorAll('#settings-connection-microsoft select[aria-label=Cloud] option').length"), 3);
+  assert.equal(await js("window.edith.connections.status().then(view => JSON.stringify([view.microsoft.signedIn, view.microsoft.phase, view.microsoft.account]))"), '[false,"idle",null]');
+  assert.equal(await js("window.edith.connections.signIn({ cloud: 'Mars' }).then(() => 'started', error => error.message)"), 'Invalid sign-in request.');
+  assert.equal(await js("window.edith.connections.signIn({ cloud: 'Global', clientId: 'x' }).then(() => 'started', error => /Invalid sign-in request/.test(error.message))"), true);
+  assert.equal(await js("window.edith.connections.refresh().then(view => view.microsoft.signedIn)"), false);
+  assert.equal(await js("window.edith.connections.signOut().then(view => view.microsoft.phase)"), 'idle');
+  await shot('settings-connections');
   // Updates: the installed release shows; this source checkout updates with git.
   await js("document.getElementById('settings-tab-system').click()");
   await until("!!document.querySelector('#settings-updates') && document.querySelector('#settings-updates p')?.textContent.includes('Running: EDITH')");

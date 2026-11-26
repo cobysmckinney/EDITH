@@ -553,9 +553,14 @@ test("built-in tool effects come only from READ_ONLY_TOOLS", () => {
   assert.equal(getToolEffect("delegate_task", TOOL_DEFINITIONS, { agent: "researcher" }), "read-only");
   assert.equal(getToolEffect("delegate_task", TOOL_DEFINITIONS, { agent: "worker" }), "mutating");
   assert.equal(getToolEffect("delegate_task", TOOL_DEFINITIONS, { agent: "nobody" }), "mutating");
+  // graph_request's follows what the request does (src/graph/policy.js).
+  assert.equal(getToolEffect("graph_request", TOOL_DEFINITIONS, { path: "/me/messages" }), "read-only");
+  assert.equal(getToolEffect("graph_request", TOOL_DEFINITIONS, { method: "PATCH", path: "/me/messages/A" }), "mutating");
+  assert.equal(getToolEffect("graph_request", TOOL_DEFINITIONS, undefined), "mutating");
+  const computed = ["delegate_task", "graph_request"];
   for (const definition of TOOL_DEFINITIONS) {
-    if (definition.function.name === "delegate_task") assert.equal(typeof definition.effect, "function");
-    else assert.ok(["read-only", "mutating"].includes(definition.effect));
+    if (computed.includes(definition.function.name)) assert.equal(typeof definition.effect, "function", definition.function.name);
+    else assert.ok(["read-only", "mutating"].includes(definition.effect), definition.function.name);
   }
 });
 

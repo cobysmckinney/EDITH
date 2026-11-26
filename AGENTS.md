@@ -73,6 +73,23 @@
   through its generic hooks (dispatch, session, parameters, ...): no
   feature-specific code in src/agent/tool-dispatch.js. Add a small general
   hook to the contract when a feature needs a new one.
+- Microsoft 365 is the `graph` feature (src/features/msgraph.js, cores in
+  src/graph/): sign-in in the user's own browser (authorization code with PKCE
+  on a loopback redirect, or device code), then Graph REST with `fetch`. No
+  MSAL or Graph SDK. Tokens stay in the main process and the DPAPI store
+  (~/.edith/graph); they never reach tool results, the renderer or
+  diagnostics, and the access token goes only to the signed-in cloud's Graph
+  host. src/graph/policy.js decides what a request does: reads run, routine
+  writes to the user's own data follow the approval mode, and anything that
+  reaches other people or cannot be undone always asks and is refused
+  unattended. A new kind of write is "always asks" until added to that list.
+  src/graph/connection.js is the one connection of a process: the tools,
+  Settings, Connections (src/desktop/connections.js) and the 4-hourly refresh
+  (the feature's `background` hook, started by the desktop, terminal and
+  scheduler processes) all go through it. The renderer starts and ends
+  sign-ins and reads a plain view; it never chooses the client id or
+  permissions and never sees a token.
+  Never read ~/.edith/connections.json (the retired connector's tokens).
 - Windows IT-admin features (changes, health, Windows events, scripts,
   elevation, remote hosts) form the Windows admin pack: feature modules with
   `platforms: ["win32"]`, imported only by src/features/windows-admin.js and

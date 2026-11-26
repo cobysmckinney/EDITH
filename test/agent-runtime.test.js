@@ -1367,7 +1367,9 @@ test('compaction preserves the exact applied correction rather than relying on a
 
 test("agent compacts completed turns before the next provider request and preserves task state", async () => {
   const { readBuiltInSkills } = await import("../src/extensions.js");
-  const compactBudget = JSON.stringify({ messages: buildRequestMessages([{ role: "user", content: "Continue verification" }], "native", "", false, readBuiltInSkills()), tools: TOOL_DEFINITIONS }).length + 12000;
+  // Sized from what a request sends (on-demand groups unloaded), so adding a
+  // grouped tool does not widen the budget until the 55,000-character result fits.
+  const compactBudget = JSON.stringify({ messages: buildRequestMessages([{ role: "user", content: "Continue verification" }], "native", "", false, readBuiltInSkills()), tools: visibleToolDefinitions(TOOL_DEFINITIONS, []) }).length + 30000;
   // Full earlier results, so this exercises compaction, not OLD_RESULT_CHARS.
   config("MAX_CONTEXT_CHARS=120000\nKEEP_RECENT_MESSAGES=1\nCOMPACTION=deterministic\nOLD_RESULT_CHARS=0\n");
   let count = 0;

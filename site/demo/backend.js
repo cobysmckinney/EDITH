@@ -354,6 +354,9 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
       status: value(() => ({ ...data.updates, blocker: null, available: false, phase: 'idle', checkedAt: new Date(now()).toISOString() })),
       check: value(() => ({ ...data.updates, blocker: null, available: false, phase: 'idle', checkedAt: new Date(now()).toISOString() })),
     },
+    // Settings, Connections: the demo is not signed in anywhere, and signing in is refused like any other change.
+    connections: { status: value(() => ({ microsoft: { signedIn: false, account: null, problem: '', saved: true, phase: 'idle', method: null, code: null,
+      error: '', refreshedAt: null, refreshHours: 4, refreshError: '', clouds: ['Global', 'USGov', 'USGovDoD'], cloud: 'Global' } })) },
     getSettings: value(() => data.settings),
     permissions: value(() => data.permissions),
     subagents: { view: value(() => data.subagents) },
