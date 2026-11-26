@@ -38,6 +38,45 @@ test("htmlToText keeps headings, lists and absolute links and drops scripts and 
   assert.doesNotMatch(page.text, /steal|Copyright|Home|\.x\{\}/);
 });
 
+test("a page with several articles is read whole; a single article is the page's content", () => {
+  const post = (number) => `<article><h2>Post ${number}</h2><p>${`Reply ${number} text. `.repeat(40)}</p></article>`;
+  const thread = htmlToText(`<html><body><h1>Thread title</h1>${post(1)}${post(2)}${post(3)}<p>Page 1 of 4</p></body></html>`);
+  for (const part of ["# Thread title", "## Post 1", "## Post 2", "## Post 3", "Reply 3 text.", "Page 1 of 4"]) assert.ok(thread.text.includes(part), part);
+  const single = htmlToText(`<html><body><header>Site menu</header>${post(1)}<aside>Related links</aside></body></html>`);
+  assert.ok(single.text.includes("Reply 1 text."));
+  assert.doesNotMatch(single.text, /Site menu|Related links/);
+  // <main> still wins over the articles inside or beside it.
+  const marked = htmlToText(`<html><body>${post(1)}<main><p>${"Main text. ".repeat(60)}</p></main>${post(2)}</body></html>`);
+  assert.match(marked.text, /^Main text\./);
+  assert.doesNotMatch(marked.text, /Post 1|Post 2/);
+});
+
+test("HTML that never closes its tags is converted in linear time", () => {
+  // Each of these took seconds to minutes when every unclosed tag was read to the end of the page.
+  const pages = ["<a href=x>".repeat(100_000), "<button x".repeat(50_000), "<h2>".repeat(100_000), "<!-- ".repeat(100_000), "<![CDATA[ ".repeat(100_000),
+    "<title>".repeat(100_000), "<body ".repeat(100_000), "<main>".repeat(100_000), "<article>".repeat(100_000), "<script>".repeat(100_000),
+    "< ".repeat(300_000), "<p ".repeat(100_000), `${"<a href=x><h2><script>".repeat(30_000)}</a></h2></script>`];
+  for (const page of pages) {
+    const started = performance.now();
+    htmlToText(page, "https://example.test/");
+    assert.ok(performance.now() - started < 2_000, `${page.slice(0, 12)}… took ${Math.round(performance.now() - started)} ms`);
+  }
+});
+
+test("htmlToText treats unclosed and unusual markup the way it always has", () => {
+  const text = (html) => htmlToText(html, "https://example.test/").text;
+  assert.equal(text("<p>Before <a href='/x'>unclosed link</p><p>after</p>"), "Before unclosed link\n\nafter");
+  assert.equal(text("<p>one<script>var a = '<p>'; if (a < 1 && 2 > 1) {}</script>two</p>"), "onetwo");
+  assert.equal(text("<p>kept</p><script>never closed"), "kept\nnever closed");
+  assert.equal(text("<h2>Title <em>here</em></h2><H3 class=x>Next</H3>"), "## Title here\n\n### Next");
+  assert.equal(text("a <!-- hidden --> b <!-- unclosed"), "a b <!-- unclosed");
+  assert.equal(text("<p>1 <> 2</p><p>x < y</p>"), "1 <> 2\n\nx < y");
+  assert.equal(text("<ul><li class=a>One<li>Two</ul><table><tr><td>A<td colspan=2>B</table>"), "- One\n- Two\n\n| A | B");
+  assert.equal(text("<form><input name=q><p>Kept</p><button type=submit>Go</button><select><option>x</option></select></form>"), "Kept");
+  assert.equal(htmlToText("<html><head><TITLE lang=en>A &amp; B</TITLE></head><body>x</body></html>").title, "A & B");
+  assert.equal(text("<html><body class=a>inside</body> outside </body></html>"), "inside outside");
+});
+
 test("web_fetch follows checked redirects, pages long text and marks it untrusted", async () => {
   const body = `<html><body><main><h2>Doc</h2><p>${"word ".repeat(2000)}</p></main></body></html>`;
   await withFetch(async (url) => {
