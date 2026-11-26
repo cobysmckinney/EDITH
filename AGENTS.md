@@ -21,6 +21,17 @@
 - The pinned Cua SDK is the sole graphical and clipboard backend on supported
   platforms. It may use CDP for browser actions. Keep targets exact, validate
   operations before dispatch, and report uncertain outcomes honestly.
+- EDITH's own browser is embedded in the desktop app (src/desktop/browser-view.js,
+  driven by src/desktop/browser-driver.js; the `browser` tool is the feature
+  module src/features/browser.js, validated by src/browser/operations.js). Web
+  work goes there, not to the user's browser through Cua. The user watches and
+  takes over in the Browser panel. Keep its pages locked down: sandboxed, no
+  preload or IPC bridge, web URLs only, its own profile in ~/.edith/browser.
+  Never read cookies or stored site data, never return a password field's
+  value, and never let a page open a native window (dialogs are held by
+  src/browser/page-dialogs.js). Input goes through the tab's DevTools
+  connection so it never takes the keyboard from the user; every operation is
+  validated before dispatch and its result says where the page ended up.
 - `run_shell` uses Windows PowerShell on Windows and bash on Linux/macOS.
 - Electron is the desktop UI runtime. `npm start desktop` opens the app;
   `npm start` keeps the readline interface. Both share the same agent and tools.

@@ -1,0 +1,87 @@
+// What the Browser panel shows, apart from React: labels, the page area's
+// bounds, and whether the panel fits beside the chat.
+
+export const EMPTY_BROWSER_VIEW = Object.freeze({ tabs: [], activeTabId: null, downloads: [] });
+// Below this much room for chat and browser together, the browser takes the
+// whole pane instead of sitting beside the chat.
+export const SIDE_BY_SIDE_MIN_WIDTH = 900;
+export const SIDEBAR_WIDTH = 280;
+export const NARROW_WIDTH = 760;
+const MIN_STAGE = 50;
+
+// An event's browser view, or null when it is not one.
+export function browserViewOf(view) {
+  if (!view || typeof view !== 'object' || !Array.isArray(view.tabs)) return null;
+  const tabs = view.tabs.filter(tab => tab && typeof tab.id === 'string').map(tab => ({
+    id: tab.id, title: String(tab.title ?? ''), url: String(tab.url ?? ''), loading: tab.loading === true,
+    canGoBack: tab.canGoBack === true, canGoForward: tab.canGoForward === true, agent: tab.agent === true, crashed: tab.crashed === true,
+    dialog: dialogOf(tab.dialog),
+  }));
+  const downloads = (Array.isArray(view.downloads) ? view.downloads : []).filter(item => item && typeof item.id === 'string').map(item => ({
+    id: item.id, name: String(item.name ?? ''), state: String(item.state ?? ''), received: Number(item.received) || 0, total: Number(item.total) || 0,
+  }));
+  const activeTabId = tabs.some(tab => tab.id === view.activeTabId) ? view.activeTabId : tabs[0]?.id ?? null;
+  return { tabs, activeTabId, downloads };
+}
+
+// A page dialog waiting for an answer, or null.
+function dialogOf(dialog) {
+  if (!dialog || !['alert', 'confirm', 'prompt'].includes(dialog.type)) return null;
+  return { type: dialog.type, message: String(dialog.message ?? ''), defaultText: String(dialog.default_text ?? '') };
+}
+
+export function hostOf(url) {
+  try { return new URL(url).host; } catch { return ''; }
+}
+
+// A tab's name on the tab strip.
+export function tabLabel(tab) {
+  if (tab.crashed) return 'Page crashed';
+  if (!tab.url || tab.url === 'about:blank') return 'New tab';
+  return tab.title.trim() || hostOf(tab.url) || 'New tab';
+}
+
+// What the address bar holds for a tab: nothing for a blank one.
+export function addressOf(tab) {
+  return !tab || tab.url === 'about:blank' ? '' : tab.url;
+}
+
+// Whether the address is a secure page, for the lock in the address bar.
+export function securityOf(url) {
+  if (url.startsWith('https://')) return 'secure';
+  if (url.startsWith('http://')) return 'insecure';
+  return 'none';
+}
+
+// Whole-pixel bounds of the page area, or null when there is no room.
+export function stageBounds(rect) {
+  if (!rect) return null;
+  const bounds = { x: Math.round(rect.left), y: Math.round(rect.top), width: Math.floor(rect.width), height: Math.floor(rect.height) };
+  if (bounds.x < 0 || bounds.y < 0 || bounds.width < MIN_STAGE || bounds.height < MIN_STAGE) return null;
+  return bounds;
+}
+
+// Points of the page area to probe for something drawn over it (a drawer, a
+// dialog, the tour): the native page would otherwise cover them.
+export function probePoints(bounds) {
+  const points = [];
+  for (const fx of [0.08, 0.5, 0.92]) for (const fy of [0.08, 0.5, 0.92]) {
+    points.push({ x: bounds.x + Math.floor(bounds.width * fx), y: bounds.y + Math.floor(bounds.height * fy) });
+  }
+  return points;
+}
+
+// Whether chat and browser fit side by side in a window this wide.
+export function fitsBesideChat(windowWidth, sidebarCollapsed) {
+  const sidebar = sidebarCollapsed || windowWidth <= NARROW_WIDTH ? 0 : SIDEBAR_WIDTH;
+  return windowWidth - sidebar >= SIDE_BY_SIDE_MIN_WIDTH;
+}
+
+export function downloadLabel(download) {
+  if (download.state === 'completed') return `${download.name} saved to Downloads`;
+  if (download.state === 'progressing') {
+    const percent = download.total > 0 ? ` ${Math.min(99, Math.floor((download.received / download.total) * 100))}%` : '';
+    return `Downloading ${download.name}${percent}`;
+  }
+  return `${download.name}: download ${download.state === 'cancelled' ? 'cancelled' : 'failed'}`;
+}

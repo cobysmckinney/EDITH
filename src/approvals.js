@@ -225,11 +225,12 @@ export function decideApproval(tool, { readOnly, confirmTools, confirmToolsSkip 
 }
 
 // The narrowest useful rule for "always allow": one exact shell command, one
-// computer operation, one path for deletes and moves, else the whole tool.
+// operation of a tool that has them (computer, browser), one path for deletes
+// and moves, else the whole tool.
 export function alwaysAllowRule(tool) {
   const args = tool.args ?? {};
   if (["run_shell", "run_remote"].includes(tool.name) && typeof args.command === "string") return { tool: tool.name, command: `^${escapeRegExp(args.command)}$`, decision: "allow" };
-  if (tool.name === "computer" && args.operation) return { tool: tool.name, operation: args.operation, decision: "allow" };
+  if (typeof args.operation === "string" && args.operation) return { tool: tool.name, operation: args.operation, decision: "allow" };
   if (["delete_path", "move_path"].includes(tool.name)) {
     const paths = toolPaths(args);
     if (paths.length === 1) return { tool: tool.name, path: paths[0].replace(/[*?]/g, "?"), decision: "allow" };

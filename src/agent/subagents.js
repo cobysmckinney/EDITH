@@ -64,7 +64,10 @@ export function subagentDefinitions(profile, rootDefinitions) {
   let missing = [];
   if (profile.tools === "all") chosen = available;
   else if (profile.tools === "read-only") {
-    chosen = available.filter((definition) => nameOf(definition) === "computer" || isReadOnlyTool(nameOf(definition), rootDefinitions));
+    // A tool whose effect depends on the call (the browser: looking or
+    // acting) is included; the host refuses its changing calls one by one.
+    chosen = available.filter((definition) => nameOf(definition) === "computer" || typeof definition.effect === "function"
+      || isReadOnlyTool(nameOf(definition), rootDefinitions));
   } else {
     const wanted = new Set(profile.tools);
     chosen = available.filter((definition) => wanted.has(nameOf(definition)));

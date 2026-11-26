@@ -1,0 +1,173 @@
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Icon } from './Icons.jsx';
+import { ConfirmButton } from './ui.jsx';
+import { tabLabel, addressOf, securityOf, stageBounds, probePoints, downloadLabel, hostOf } from './browser-panel-view.js';
+
+const api = window.edith;
+const PROBE_MS = 250;
+
+// Keeps the native page over the stage element: reports the stage's bounds to
+// the main process whenever they change, and hides the page while anything
+// is drawn over the stage (the page is a native view above all of the app's
+// own content). Returns whether the page is currently hidden for that reason.
+function useStage(stage, active) {
+  const [covered, setCovered] = useState(false);
+  useLayoutEffect(() => {
+    const node = stage.current;
+    if (!node || !active) return undefined;
+    let last = 'unset';
+    const report = () => {
+      const bounds = stageBounds(node.getBoundingClientRect());
+      const over = Boolean(bounds) && probePoints(bounds).some(point => {
+        const top = document.elementFromPoint(point.x, point.y);
+        return top && top !== node && !node.contains(top);
+      });
+      setCovered(over);
+      const next = over ? null : bounds;
+      const key = JSON.stringify(next);
+      if (key === last) return;
+      last = key;
+      api.browser.setBounds(next).catch(() => { last = 'unset'; });
+    };
+    const observer = new ResizeObserver(report);
+    observer.observe(node);
+    window.addEventListener('resize', report);
+    const timer = setInterval(report, PROBE_MS);
+    report();
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', report);
+      clearInterval(timer);
+      api.browser.setBounds(null).catch(() => {});
+    };
+  }, [active]);
+  return covered;
+}
+
+function TabStrip({ view, onError }) {
+  return <div className="browser-tabs" role="tablist" aria-label="Browser tabs">
+    {view.tabs.map(tab => {
+      const label = tabLabel(tab);
+      const selected = tab.id === view.activeTabId;
+      return <div key={tab.id} className={`browser-tab${selected ? ' selected' : ''}`} data-tab-id={tab.id}>
+        <button type="button" role="tab" aria-selected={selected} className="browser-tab-open" title={tab.agent ? `${label} — EDITH is working here` : label}
+          onClick={() => api.browser.activate(tab.id).catch(onError)}>
+          {tab.dialog ? <span className="browser-tab-alert" title="This page is waiting for an answer">!</span>
+            : tab.loading ? <span className="spinner" aria-hidden="true" /> : tab.agent ? <span className="browser-agent-dot" aria-hidden="true" /> : null}
+          <span className="browser-tab-title">{label}</span>
+        </button>
+        <button type="button" className="icon-button browser-tab-close" aria-label={`Close ${label}`} title="Close tab"
+          onClick={() => api.browser.close(tab.id).catch(onError)}>×</button>
+      </div>;
+    })}
+    <button type="button" id="browser-new-tab" className="icon-button" aria-label="New tab" title="New tab"
+      onClick={() => api.browser.open('').catch(onError)}><Icon name="plus" size={15} /></button>
+  </div>;
+}
+
+// The address bar follows the shown tab, except while it is being edited.
+function AddressBar({ tab, focusRequest, onError }) {
+  const [text, setText] = useState(addressOf(tab));
+  const [editing, setEditing] = useState(false);
+  const field = useRef(null);
+  const url = tab?.url ?? '';
+  useEffect(() => { if (!editing) setText(addressOf(tab)); }, [url, tab?.id, editing]);
+  useEffect(() => { if (focusRequest) { field.current?.focus(); field.current?.select(); } }, [focusRequest]);
+  // A blank tab starts in the address bar.
+  useEffect(() => { if (tab && !addressOf(tab) && !tab.loading) field.current?.focus(); }, [tab?.id]);
+  const go = event => {
+    event.preventDefault();
+    const address = text.trim();
+    if (!address) return;
+    field.current?.blur();
+    (tab ? api.browser.navigate(tab.id, address) : api.browser.open(address)).catch(onError);
+  };
+  const security = securityOf(url);
+  return <form className="browser-address" onSubmit={go} role="search">
+    {security !== 'none' && <span className={`browser-security ${security}`} title={security === 'secure' ? 'Secure connection (HTTPS)' : 'Not secure: this page is not encrypted'}>
+      <Icon name={security === 'secure' ? 'lock' : 'globe'} size={13} /><span className="sr-only">{security === 'secure' ? 'Secure connection' : 'Not secure'}</span>
+    </span>}
+    <input ref={field} id="browser-address" type="text" inputMode="url" spellCheck={false} autoComplete="off" maxLength={4096}
+      aria-label="Web address or search" placeholder="Search or enter an address" value={text}
+      onChange={event => setText(event.target.value)}
+      onFocus={event => { setEditing(true); event.target.select(); }}
+      onBlur={() => setEditing(false)}
+      onKeyDown={event => { if (event.key === 'Escape') { setText(addressOf(tab)); event.currentTarget.blur(); } }} />
+  </form>;
+}
+
+// A page's alert, confirm or prompt, answered here instead of in a native
+// window. The page waits until it is answered (by the user, or by EDITH).
+function PageDialog({ tab, onError }) {
+  const { dialog } = tab;
+  const [text, setText] = useState(dialog.defaultText);
+  const primary = useRef(null);
+  const field = useRef(null);
+  useEffect(() => { (dialog.type === 'prompt' ? field : primary).current?.focus(); }, [tab.id, dialog.message]);
+  const answer = accept => api.browser.answerDialog(tab.id, accept, dialog.type === 'prompt' && accept ? text : null).catch(onError);
+  return <form className="browser-dialog" role="alertdialog" aria-label="The page asks" onSubmit={event => { event.preventDefault(); answer(true); }}
+    onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); answer(dialog.type === 'alert'); } }}>
+    <p className="browser-dialog-origin">{hostOf(tab.url) || 'This page'} says</p>
+    <p className="browser-dialog-message">{dialog.message || '(no message)'}</p>
+    {dialog.type === 'prompt' && <input ref={field} type="text" aria-label="Your answer" maxLength={2000} value={text} onChange={event => setText(event.target.value)} />}
+    <div className="browser-dialog-actions">
+      {dialog.type !== 'alert' && <button type="button" className="outline-button small-button" onClick={() => answer(false)}>Cancel</button>}
+      <button ref={primary} type="submit" className="primary-button small-button">OK</button>
+    </div>
+  </form>;
+}
+
+function Downloads({ downloads, onError }) {
+  const [hidden, setHidden] = useState('');
+  const latest = downloads[0];
+  if (!latest || hidden === latest.id) return null;
+  return <div className="browser-downloads" role="status">
+    <span className="browser-download-name">{downloadLabel(latest)}</span>
+    {latest.state === 'completed' && <button type="button" className="text-button small-button" onClick={() => api.browser.showDownload(latest.id).catch(onError)}>Show in folder</button>}
+    <button type="button" className="icon-button" aria-label="Dismiss" onClick={() => setHidden(latest.id)}>×</button>
+  </div>;
+}
+
+// solo: the browser has the whole pane (the chat is hidden behind it).
+export function BrowserPanel({ view, solo, canSplit, wide, focusAddress, onWide, onClose, onError }) {
+  const stage = useRef(null);
+  const [more, setMore] = useState(false);
+  const tab = view.tabs.find(item => item.id === view.activeTabId) ?? null;
+  const covered = useStage(stage, Boolean(tab));
+  const act = name => () => { if (tab) api.browser[name](tab.id).catch(onError); };
+  return <section id="browser-panel" className="browser-panel" aria-label="EDITH's browser">
+    <header className="browser-head">
+      <TabStrip view={view} onError={onError} />
+      <div className="browser-head-actions">
+        {canSplit && <button type="button" className="icon-button" onClick={onWide} aria-pressed={wide}
+          aria-label={wide ? 'Show the chat beside the browser' : 'Give the browser the whole pane'} title={wide ? 'Show the chat beside the browser' : 'Hide the chat'}><Icon name="panel" size={16} /></button>}
+        <button type="button" id="browser-close" className="icon-button" onClick={onClose} aria-label={solo ? 'Back to the chat' : 'Close the browser panel'}
+          title={solo ? 'Back to the chat (tabs stay open)' : 'Close the panel (tabs stay open)'}>×</button>
+      </div>
+    </header>
+    <div className="browser-toolbar">
+      <button type="button" className="icon-button" onClick={act('back')} disabled={!tab?.canGoBack} aria-label="Back" title="Back"><Icon name="back" size={16} /></button>
+      <button type="button" className="icon-button browser-forward" onClick={act('forward')} disabled={!tab?.canGoForward} aria-label="Forward" title="Forward"><Icon name="arrow" size={16} /></button>
+      <button type="button" className="icon-button" onClick={act(tab?.loading ? 'stop' : 'reload')} disabled={!tab} aria-label={tab?.loading ? 'Stop loading' : 'Reload'} title={tab?.loading ? 'Stop loading' : 'Reload'}>
+        <Icon name={tab?.loading ? 'stop' : 'reload'} size={16} /></button>
+      <AddressBar tab={tab} focusRequest={focusAddress} onError={onError} />
+      <button type="button" className="icon-button" onClick={() => setMore(value => !value)} aria-expanded={more} aria-controls="browser-more" aria-label="Browser options" title="Browser options"><Icon name="settings" size={15} /></button>
+    </div>
+    {more && <div id="browser-more" className="browser-more">
+      <p>Sign-ins are kept in EDITH's own browser profile on this computer. EDITH works in these tabs with you: the model sees a page's content when EDITH reads that page, and is never given your cookies or what a password field holds.</p>
+      <ConfirmButton confirmLabel="Sign out of every site?" onConfirm={() => api.browser.clearData().then(() => setMore(false), onError)}>Clear browsing data</ConfirmButton>
+    </div>}
+    {tab?.dialog && <PageDialog key={`${tab.id}:${tab.dialog.message}`} tab={tab} onError={onError} />}
+    {tab?.agent && <div className="browser-agent-bar" role="status"><span className="browser-agent-dot" aria-hidden="true" />EDITH is working in this tab. You can still click and type.</div>}
+    {tab
+      ? <div ref={stage} id="browser-stage" className="browser-stage">
+        <p className="browser-stage-note">{covered ? 'The page is hidden while something is open over it.' : tab.crashed ? 'This page stopped working. Reload it to continue.' : ''}</p>
+      </div>
+      : <div className="browser-empty">
+        <Icon name="globe" size={30} />
+        <h2>EDITH's browser</h2>
+        <p>Open a site and sign in once; EDITH can then work there for you, and you can watch or take over at any time. Enter an address above, or ask EDITH to open a page.</p>
+      </div>}
+    <Downloads downloads={view.downloads} onError={onError} />
+  </section>;
+}

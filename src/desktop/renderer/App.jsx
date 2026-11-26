@@ -10,6 +10,8 @@ import { ScriptsPage } from './ScriptsPage.jsx';
 import { HistoryPage } from './HistoryPage.jsx';
 import { UsagePage } from './UsagePage.jsx';
 import { ActivityDrawer } from './ActivityDrawer.jsx';
+import { BrowserPanel } from './BrowserPanel.jsx';
+import { EMPTY_BROWSER_VIEW, browserViewOf, fitsBesideChat } from './browser-panel-view.js';
 import { Splash } from './Splash.jsx';
 import { WorkspacePrompt } from './Dialogs.jsx';
 import { Tour } from './Tour.jsx';
@@ -20,6 +22,11 @@ import { createStore, receiveEvents, hydrate, selectChat, localError, setReasoni
 const api = window.edith;
 const SIDEBAR_KEY = 'edith.sidebarCollapsed';
 const NARROW = '(max-width: 760px)';
+const BROWSER_OPEN_KEY = 'edith.browserOpen';
+// '0' once the user closes the panel: EDITH opening a page then no longer opens it.
+const BROWSER_FOLLOW_KEY = 'edith.browserFollow';
+const readFlag = (key, fallback) => { try { const saved = localStorage.getItem(key); return saved === null ? fallback : saved === '1'; } catch { return fallback; } };
+const writeFlag = (key, value) => { try { localStorage.setItem(key, value ? '1' : '0'); } catch { /* storage unavailable */ } };
 const TOAST_MS = 6000;
 
 function reducer(store, action) {
@@ -82,6 +89,32 @@ function useSnapshots(store, dispatch) {
   }, [ids]);
 }
 
+// EDITH's browser: its tabs (kept current by events from the main process)
+// and whether the panel is open. The panel opens when EDITH opens a page,
+// until the user closes it; EDITH asking for the user (show) always opens it.
+function useBrowserPanel() {
+  const [view, setView] = useState(EMPTY_BROWSER_VIEW);
+  const [open, setOpen] = useState(() => readFlag(BROWSER_OPEN_KEY, false));
+  const [wide, setWide] = useState(false);
+  const [focusAddress, setFocusAddress] = useState(0);
+  const [windowWidth, setWindowWidth] = useState(() => window.innerWidth);
+  useEffect(() => {
+    api.browser.state().then(state => setView(browserViewOf(state) ?? EMPTY_BROWSER_VIEW)).catch(() => { /* the panel stays empty */ });
+    const unsubscribe = api.chats.onEvent(event => {
+      if (event?.type === 'browser-state') { const next = browserViewOf(event.view); if (next) setView(next); }
+      else if (event?.type === 'browser-show') { if (event.requested === true || readFlag(BROWSER_FOLLOW_KEY, true)) setOpen(true); }
+      else if (event?.type === 'browser-focus-address') setFocusAddress(value => value + 1);
+    });
+    const onResize = () => setWindowWidth(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    return () => { unsubscribe(); window.removeEventListener('resize', onResize); };
+  }, []);
+  useEffect(() => { writeFlag(BROWSER_OPEN_KEY, open); }, [open]);
+  const toggle = useCallback(() => setOpen(value => { writeFlag(BROWSER_FOLLOW_KEY, !value); return !value; }), []);
+  const close = useCallback(() => { writeFlag(BROWSER_FOLLOW_KEY, false); setOpen(false); }, []);
+  return { view, open, wide, focusAddress, windowWidth, toggle, close, toggleWide: useCallback(() => setWide(value => !value), []) };
+}
+
 // Offers the feature tour once per launch, when the shown chat is ready and
 // nothing waits on the user (first-run setup finishes first): the full tour
 // the first time, what is new after an update that added steps.
@@ -126,6 +159,19 @@ export function App() {
   const [botFocus, setBotFocus] = useState(null); // { target: bot id | 'new', nonce }
   const [launched, setLaunched] = useState(false);
   const [splashGone, setSplashGone] = useState(false);
+  const browser = useBrowserPanel();
+  // The sidebar makes room when the browser opens beside the chat in a
+  // window too narrow for all three, and comes back when the panel closes.
+  const sidebarHiddenForBrowser = useRef(false);
+  useEffect(() => {
+    if (browser.open && !collapsed && !fitsBesideChat(window.innerWidth, false) && fitsBesideChat(window.innerWidth, true)) {
+      sidebarHiddenForBrowser.current = true;
+      setCollapsed(true);
+    } else if (!browser.open && sidebarHiddenForBrowser.current) {
+      sidebarHiddenForBrowser.current = false;
+      setCollapsed(false);
+    }
+  }, [browser.open]);
   const drafts = useRef(new Map());
   const scrolls = useRef(new Map());
   const storeRef = useRef(store);
@@ -296,6 +342,7 @@ export function App() {
     manageBot: botId => showBots(botId),
     closeChat: chatId => close(chatId),
     toggleActivity: () => dispatch({ type: 'drawer' }),
+    toggleBrowser: () => browser.toggle(),
     showSidebar: () => setCollapsed(false),
     saveDraft: (chatId, value) => drafts.current.set(chatId, value),
     saveScroll: (chatId, value) => scrolls.current.set(chatId, value),
@@ -355,10 +402,13 @@ export function App() {
     return [...store.globalActivity, ...own].sort((a, b) => a.at - b.at);
   }, [chat?.activity, chat?.reasoning, store.globalActivity]);
 
-  return <div className={`app-shell${collapsed ? ' sidebar-collapsed' : ''}`}>
+  // Beside the chat when there is room; otherwise the browser has the pane.
+  const browserFits = fitsBesideChat(browser.windowWidth, collapsed);
+  const browserSolo = browser.open && (browser.wide || !browserFits);
+  return <div className={`app-shell${collapsed ? ' sidebar-collapsed' : ''}${browser.open ? ' browser-open' : ''}${browserSolo ? ' browser-solo' : ''}`}>
     <a className="skip-link" href="#input" onClick={event => { event.preventDefault(); document.getElementById('input')?.focus(); }}>Skip to message box</a>
     <Sidebar list={store.list} selectedChatId={selectedId} page={page} bots={sidebarBots} featurePacks={overview?.featurePacks}
-      collapsed={collapsed} onToggle={toggleSidebar} onNewChat={newChat} onSelect={select}
+      collapsed={collapsed} onToggle={toggleSidebar} onNewChat={newChat} onSelect={select} browserOpen={browser.open} onToggleBrowser={browser.toggle}
       onRename={rename} onClose={close} onSettle={settle} onClearSettled={clearSettled} onNavigate={navigate}
       onOpenBot={openBot} onRunBot={runBot} onManageBot={manageBot} onNewBot={newBot} />
     {!collapsed && <button type="button" className="sidebar-scrim" onClick={() => setCollapsed(true)} aria-label="Hide sidebar" tabIndex={-1} />}
@@ -367,7 +417,7 @@ export function App() {
       <UpdateReadyBar view={store.updateStatus} onError={report} />
       {page === 'chat' && (chat
         ? <ChatView key={chat.id} chat={chat} summary={summary} bot={shownBot} providers={providers} anyWorking={store.working > 0} overview={overview}
-          setupRequired={store.setupRequired} activityOpen={store.drawerOpen} sidebarCollapsed={collapsed}
+          setupRequired={store.setupRequired} activityOpen={store.drawerOpen} browserOpen={browser.open} sidebarCollapsed={collapsed}
           savedDraft={drafts.current.get(chat.id)} savedScroll={scrolls.current.get(chat.id)}
           composeRequest={composeRequest} attachRequest={attachRequest?.chatId === chat.id ? attachRequest.nonce : 0} actions={actions} />
         : <main className="chat chat-loading" aria-busy="true"><p className="page-note">Starting EDITH…</p></main>)}
@@ -383,6 +433,8 @@ export function App() {
         onEditGuidance={() => { if (selectedId) { setPage('chat'); actions.submit(selectedId, '/agents edit').catch(report); } }}
         providers={providers} onProvidersChanged={setProviders} onUseModel={switchModel} onStartTour={startTour} saving={savingSettings} error={settingsError} />}
     </div>
+    {browser.open && <BrowserPanel view={browser.view} solo={browserSolo} canSplit={browserFits} wide={browser.wide} focusAddress={browser.focusAddress}
+      onWide={browser.toggleWide} onClose={browser.close} onError={report} />}
     <ActivityDrawer open={store.drawerOpen} chatId={selectedId} onClose={() => dispatch({ type: 'drawer', open: false })} entries={activity}
       reasoning={Boolean(chat?.reasoning)} onReasoningChange={visible => dispatch({ type: 'reasoning', chatId: selectedId, visible })} refresh={refresh} onError={report} />
     <Splash ready={launched} onGone={() => setSplashGone(true)} />

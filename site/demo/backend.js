@@ -357,6 +357,8 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
     getSettings: value(() => data.settings),
     permissions: value(() => data.permissions),
     subagents: { view: value(() => data.subagents) },
+    // EDITH's browser is part of the desktop app: the demo's panel stays empty.
+    browser: { state: value(() => ({ tabs: [], activeTabId: null, downloads: [] })), setBounds: value(() => true), focus: value(() => true) },
     openExternal: guarded(url => { openLink?.(url); return true; }),
     forceQuit: value(() => true),
   };

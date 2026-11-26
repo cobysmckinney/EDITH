@@ -1,0 +1,18 @@
+// The embedded browser's backend, as the agent sees it. EDITH's own browser
+// lives in the desktop app (src/desktop/browser-view.js), which registers
+// itself here at startup; the terminal and scheduled runs have none, and the
+// browser tool then says so instead of failing.
+//
+// A host is { run(operation, args, { signal, agentId }) => result } and may
+// have describe(operation, args) => text: the call in words for an approval
+// prompt (the control behind a ref, the page it is on).
+let host = null;
+
+export function setBrowserHost(next) {
+  if (next !== null && typeof next?.run !== "function") throw new Error("A browser host needs a run function.");
+  host = next;
+}
+
+export function browserHost() {
+  return host;
+}

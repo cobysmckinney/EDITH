@@ -1,0 +1,162 @@
+// The operations of EDITH's embedded browser (the `browser` tool), with the
+// validation every call passes before anything is dispatched. Independent of
+// Electron: the desktop's driver (src/desktop/browser-driver.js) carries
+// them out.
+import { lstatSync } from "node:fs";
+import { isAbsolute } from "node:path";
+import { isRecord } from "../is-record.js";
+
+// Operations that only look (scrolling moves the view, nothing more; show
+// brings a tab to the user's panel). Everything else can change a page or
+// the tabs.
+const OBSERVE = new Set(["status", "tabs", "snapshot", "read", "screenshot", "scroll", "wait_for", "downloads", "show"]);
+
+const operation = (fields, required = []) => ({ fields, required });
+const CATALOG = {
+  status: operation({}),
+  tabs: operation({}),
+  open: operation({ url: "url" }, ["url"]),
+  navigate: operation({ tab: "tab", url: "url" }, ["tab", "url"]),
+  back: operation({ tab: "tab" }, ["tab"]),
+  forward: operation({ tab: "tab" }, ["tab"]),
+  reload: operation({ tab: "tab" }, ["tab"]),
+  close_tab: operation({ tab: "tab" }, ["tab"]),
+  show: operation({ tab: "tab" }, ["tab"]),
+  snapshot: operation({ tab: "tab", query: "query", offset: "uint", max_items: "uint" }, ["tab"]),
+  read: operation({ tab: "tab", ref: "ref", offset: "uint", max_chars: "uint" }, ["tab"]),
+  screenshot: operation({ tab: "tab" }, ["tab"]),
+  click: operation({ tab: "tab", ref: "ref", x: "coordinate", y: "coordinate", button: "button", double: "boolean" }, ["tab"]),
+  type: operation({ tab: "tab", ref: "ref", text: "text", replace: "boolean", submit: "boolean" }, ["tab", "ref", "text"]),
+  press: operation({ tab: "tab", key: "key", ref: "ref" }, ["tab", "key"]),
+  select: operation({ tab: "tab", ref: "ref", options: "options" }, ["tab", "ref", "options"]),
+  scroll: operation({ tab: "tab", ref: "ref", delta_x: "delta", delta_y: "delta" }, ["tab"]),
+  upload: operation({ tab: "tab", ref: "ref", files: "files" }, ["tab", "ref", "files"]),
+  wait_for: operation({ tab: "tab", text: "query", url_contains: "query", settled: "boolean", timeout_ms: "uint" }, ["tab"]),
+  dialog: operation({ tab: "tab", accept: "boolean", text: "text" }, ["tab", "accept"]),
+  downloads: operation({}),
+};
+
+export const MAX_SCROLL_DELTA = 20_000;
+export const MAX_WAIT_MS = 15_000;
+export const MAX_SNAPSHOT_ITEMS = 400;
+export const MAX_READ_CHARS = 40_000;
+
+// Key names accepted by press: one key, optionally with modifiers
+// ("Enter", "Control+A", "Shift+Tab"). The driver maps them to key codes.
+export const KEY_NAMES = Object.freeze(["Enter", "Tab", "Escape", "Backspace", "Delete", "Space", "ArrowUp", "ArrowDown", "ArrowLeft",
+  "ArrowRight", "Home", "End", "PageUp", "PageDown", "Insert", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12"]);
+const MODIFIERS = new Set(["Control", "Shift", "Alt", "Meta"]);
+
+// { key, modifiers } for a press key, or null when it is not one this tool sends.
+export function parseKey(value) {
+  if (typeof value !== "string" || !value || value.length > 40) return null;
+  const parts = value.split("+");
+  const key = parts.pop();
+  if (parts.some((part) => !MODIFIERS.has(part)) || new Set(parts).size !== parts.length) return null;
+  const single = /^[A-Za-z0-9]$/.test(key);
+  if (!single && !KEY_NAMES.includes(key)) return null;
+  return { key: single && parts.length ? key.toLowerCase() : key, modifiers: parts };
+}
+
+export function isWebUrl(value) {
+  if (typeof value !== "string" || value.length > 4_096) return false;
+  if (value === "about:blank") return true;
+  try {
+    const url = new URL(value);
+    return (url.protocol === "http:" || url.protocol === "https:") && Boolean(url.hostname);
+  } catch { return false; }
+}
+
+const KINDS = {
+  tab: (value) => typeof value === "string" && /^t[1-9][0-9]{0,5}$/.test(value),
+  ref: (value) => typeof value === "string" && /^e[1-9][0-9]{0,6}$/.test(value),
+  url: isWebUrl,
+  text: (value) => typeof value === "string" && value.length <= 16_000,
+  query: (value) => typeof value === "string" && value.length > 0 && value.length <= 200,
+  key: (value) => parseKey(value) !== null,
+  uint: (value) => Number.isSafeInteger(value) && value >= 0,
+  coordinate: (value) => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 100_000,
+  delta: (value) => typeof value === "number" && Number.isFinite(value) && Math.abs(value) <= MAX_SCROLL_DELTA,
+  boolean: (value) => typeof value === "boolean",
+  button: (value) => ["left", "right", "middle"].includes(value),
+  options: (value) => Array.isArray(value) && value.length >= 1 && value.length <= 50
+    && value.every((option) => typeof option === "string" && option.length <= 500),
+  files: (value) => Array.isArray(value) && value.length >= 1 && value.length <= 32
+    && value.every((path) => typeof path === "string" && path.length > 0 && path.length <= 4_096),
+};
+
+export const BROWSER_OPERATIONS = Object.freeze(Object.keys(CATALOG));
+export const BROWSER_OBSERVING_OPERATIONS = OBSERVE;
+
+export function browserOperationEffect(name) {
+  return OBSERVE.has(name) ? "read-only" : "mutating";
+}
+
+// Local paths stay out of messages: a file is named by its position only.
+function checkUploadFiles(files) {
+  if (new Set(files).size !== files.length) throw new Error("upload: files must not repeat.");
+  files.forEach((path, index) => {
+    if (!isAbsolute(path)) throw new Error(`upload: file ${index + 1} must be an absolute path.`);
+    let stats;
+    try { stats = lstatSync(path); } catch { throw new Error(`upload: file ${index + 1} does not exist or cannot be read.`); }
+    if (!stats.isFile()) throw new Error(`upload: file ${index + 1} must be a regular file, not a folder or link.`);
+  });
+}
+
+// Constraints that span several fields or bound a value's range.
+function checkOperationRules(name, args) {
+  if (name === "click") {
+    const hasPoint = args.x !== undefined || args.y !== undefined;
+    if (args.ref !== undefined ? hasPoint : args.x === undefined || args.y === undefined) {
+      throw new Error("click needs either a ref from a snapshot, or both x and y from a screenshot, not both.");
+    }
+  }
+  if (name === "scroll") {
+    const deltas = [args.delta_x ?? 0, args.delta_y ?? 0];
+    if (deltas.every((delta) => delta === 0)) throw new Error("scroll needs a nonzero delta_y or delta_x in CSS pixels (positive is down or right).");
+  }
+  if (name === "snapshot" && args.max_items !== undefined && (args.max_items < 1 || args.max_items > MAX_SNAPSHOT_ITEMS)) {
+    throw new Error(`snapshot max_items must be 1-${MAX_SNAPSHOT_ITEMS}.`);
+  }
+  if (name === "read" && args.max_chars !== undefined && (args.max_chars < 1 || args.max_chars > MAX_READ_CHARS)) {
+    throw new Error(`read max_chars must be 1-${MAX_READ_CHARS}.`);
+  }
+  if (name === "wait_for") {
+    const conditions = [args.text !== undefined, args.url_contains !== undefined, args.settled !== undefined];
+    if (conditions.filter(Boolean).length !== 1 || args.settled === false) {
+      throw new Error("wait_for needs exactly one condition: text, url_contains or settled:true.");
+    }
+    if (args.timeout_ms !== undefined && (args.timeout_ms < 1 || args.timeout_ms > MAX_WAIT_MS)) {
+      throw new Error(`wait_for timeout_ms must be 1-${MAX_WAIT_MS}.`);
+    }
+  }
+  if (name === "dialog" && args.text !== undefined && args.text.length > 2_000) throw new Error("dialog text is limited to 2,000 characters.");
+  if (name === "upload") checkUploadFiles(args.files);
+}
+
+// The arguments of one call, checked. `call` is the tool's flat argument
+// object ({ operation, tab, ref, ... }); returns { operation, args }.
+export function validateBrowserCall(call) {
+  if (!isRecord(call) || Object.getPrototypeOf(call) !== Object.prototype) throw new Error("Browser arguments must be a JSON object.");
+  const { operation: name, ...args } = call;
+  if (typeof name !== "string" || !Object.hasOwn(CATALOG, name)) {
+    throw new Error(`Unsupported browser operation: ${typeof name === "string" ? name.slice(0, 40) : "(none)"}. Use one of: ${BROWSER_OPERATIONS.join(", ")}.`);
+  }
+  const { fields, required } = CATALOG[name];
+  for (const [field, value] of Object.entries(args)) {
+    const kind = fields[field];
+    if (!kind) throw new Error(`${name}: unknown argument ${field.slice(0, 40)}.`);
+    if (!KINDS[kind](value)) throw new Error(`${name}: invalid ${field}.`);
+  }
+  for (const field of required) {
+    if (!Object.hasOwn(args, field)) throw new Error(`${name}: missing ${field}.`);
+  }
+  checkOperationRules(name, args);
+  return { operation: name, args };
+}
+
+// One line per operation for the tool description: name(fields).
+export function browserOperationGuide() {
+  return Object.entries(CATALOG).map(([name, { fields, required }]) =>
+    `${name}(${Object.keys(fields).map((field) => (required.includes(field) ? field : `${field}?`)).join(", ")})`).join("; ");
+}
