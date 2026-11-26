@@ -72,6 +72,23 @@ test("private configuration cannot be read, searched directly/recursively, or in
   assert.ok(deletePathTool({ path: hardlink }).error);
 });
 
+test("saved provider keys are private, in providers.json and in the temporary files it is written through", () => {
+  const secret = "sk-FAKE-provider-one-1111";
+  const temporaries = [`${constants.PROVIDERS_PATH}.0b0f6f3e-5d0e-4b1c-9d55-6a1f0c2d3e4f.tmp`, join(constants.CONFIG_DIR, ".config-4242-0b0f6f3e-5d0e-4b1c-9d55-6a1f0c2d3e4f.tmp")];
+  for (const path of [constants.PROVIDERS_PATH, ...temporaries]) {
+    writeFileSync(path, JSON.stringify({ providers: [{ id: "one", apiKey: secret }] }));
+    assert.match(readFileTool({ filename: path }).error, /private/, path);
+    assert.match(searchFilesTool({ path, pattern: "apiKey" }).error, /private/, path);
+    assert.equal(fileInfoTool({ path }).characters, undefined, path);
+  }
+  assert.deepEqual(searchFilesTool({ path: constants.CONFIG_DIR, pattern: "sk-FAKE" }).matches, []);
+  assert.match(readFileTool({ filename: "~/.edith/providers.json" }).error, /private/);
+  // An ordinary temporary file elsewhere is still an ordinary file.
+  const ordinary = file("notes.txt.0b0f6f3e-5d0e-4b1c-9d55-6a1f0c2d3e4f.tmp", "plain\n");
+  assert.equal(readFileTool({ filename: ordinary }).error, undefined);
+  for (const path of [constants.PROVIDERS_PATH, ...temporaries]) rmSync(path);
+});
+
 test("protected descendants and dangerous parent deletes/moves are refused", () => {
   assert.ok(describeDestructivePath(parse(workspace).root));
   for (const directory of [constants.TOOLS_DIR, constants.SKILLS_DIR, constants.SESSION_DIR, constants.SCRATCH_DIR]) {

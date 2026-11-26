@@ -296,6 +296,28 @@ test("check_script validates its input", async () => {
   await assert.rejects(checkScript({ path: join(fixture, "missing.ps1") }), /not found/);
 });
 
+test("check_script refuses EDITH's private files and resolves relative paths in the chat's folder", async () => {
+  const { PROVIDERS_PATH } = await import("../src/constants.js");
+  const { runInWorkspace } = await import("../src/workspace.js");
+  mkdirSync(CONFIG_DIR, { recursive: true });
+  const hadConfig = existsSync(CONFIG_PATH);
+  if (!hadConfig) writeFileSync(CONFIG_PATH, "API_KEY=sk-FAKE-0123456789abcdefSECRET\nMODEL=some-model\n");
+  writeFileSync(PROVIDERS_PATH, JSON.stringify({ providers: [{ apiKey: "sk-FAKE-provider" }] }));
+  try {
+    for (const path of [CONFIG_PATH, "~/.edith/config", PROVIDERS_PATH]) {
+      await assert.rejects(checkScript({ path }), /private configuration is not exposed/, path);
+    }
+  } finally {
+    if (!hadConfig) rmSync(CONFIG_PATH);
+    rmSync(PROVIDERS_PATH);
+  }
+  // A chat with its own folder: the name is looked up there, not where EDITH was started.
+  const chatFolder = join(fixture, "chat-folder");
+  mkdirSync(chatFolder);
+  await assert.rejects(runInWorkspace({ directory: chatFolder }, () => checkScript({ path: "deploy.ps1" })),
+    (error) => error.message.includes(join(chatFolder, "deploy.ps1")));
+});
+
 test("check_script on a clean script", windowsOnly, async () => {
   const path = join(workspace, "clean.ps1");
   writeFileSync(path, "param([string]$Root = '.')\nGet-ChildItem -Path $Root -File |\n  Where-Object { $_.Length -gt 1kb } |\n  Select-Object Name, Length\n");

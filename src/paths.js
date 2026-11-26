@@ -3,7 +3,7 @@ import { join, isAbsolute, resolve as _resolve, dirname, parse, basename, relati
 import { homedir } from "node:os";
 import { workspaceDirectory } from "./workspace.js";
 import {
-  CONFIG_PATH, CONFIG_DIR, LEGACY_NOTES_PATH, AGENTS_PATH, SESSION_DIR, SCRATCH_DIR,
+  CONFIG_PATH, CONFIG_DIR, LEGACY_NOTES_PATH, AGENTS_PATH, SESSION_DIR, SCRATCH_DIR, PROVIDERS_PATH,
 } from "./constants.js";
 
 // Path resolution and safety checks live here so the file tools and the
@@ -73,10 +73,20 @@ export function sameFile(pathA, pathB) {
   return a !== null && a === fileIdentity(statOrNull(pathB));
 }
 
-// connections.json is the retired connector's token file; graph/ holds the
-// Microsoft 365 sign-in (src/graph/token-store.js).
-const privateFiles = () => [CONFIG_PATH, LEGACY_NOTES_PATH, join(CONFIG_DIR, "connections.json"),
+// providers.json holds every saved provider's API key. connections.json is
+// the retired connector's token file; graph/ holds the Microsoft 365 sign-in
+// (src/graph/token-store.js).
+const privateFiles = () => [CONFIG_PATH, PROVIDERS_PATH, LEGACY_NOTES_PATH, join(CONFIG_DIR, "connections.json"),
   join(CONFIG_DIR, "graph", "token.bin"), join(CONFIG_DIR, "graph", "account.json")];
+
+// A private file is written through a temporary file beside it, which holds
+// the same content until it is renamed: "providers.json.<id>.tmp" and
+// ".config-<pid>-<id>.tmp". Returns the file such a temporary belongs to.
+function temporaryOwner(path) {
+  const name = basename(path);
+  const owner = /^(.+)\.[0-9a-f-]{8,}\.tmp$/i.exec(name)?.[1] ?? /^\.(.+)-\d+-[0-9a-f-]{8,}\.tmp$/i.exec(name)?.[1];
+  return owner ? join(dirname(path), owner) : null;
+}
 
 // Identities of saved session files, or null when they cannot be listed
 // safely (privacy cannot be established).
@@ -109,7 +119,7 @@ export function createPrivateFileChecker() {
   let sessionIdentities;
   return function isPrivate(path, knownStats) {
     const target = canonicalPath(resolveAbsPath(path));
-    if (privateCanonicals.includes(target) || containsPath(sessionRoot, target)) return true;
+    if (privateCanonicals.includes(target) || privateCanonicals.includes(temporaryOwner(target)) || containsPath(sessionRoot, target)) return true;
     const stats = knownStats ?? statOrNull(path);
     if (!stats) return false;
     const multiplyLinked = stats.isFile() && stats.nlink > 1;

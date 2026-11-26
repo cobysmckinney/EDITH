@@ -6,6 +6,7 @@
 import { spawn } from "node:child_process";
 import { POWERSHELL_EXECUTABLE as POWERSHELL, powerShellArguments } from "./shell.js";
 import { stopChildTree } from "./process-tree.js";
+import { shellEnvironment } from "./shell-environment.js";
 
 const OUTPUT_LIMIT = 16_000;
 // How long a finished script's output pipes are read before it is reported.
@@ -16,7 +17,7 @@ export function runPowerShellScript(script, timeoutMs = 10_000, signal) {
     if (signal?.aborted) return resolve({ error: "PowerShell operation cancelled.", not_executed: true });
     let child;
     try {
-      child = spawn(POWERSHELL, powerShellArguments(script), { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+      child = spawn(POWERSHELL, powerShellArguments(script), { env: shellEnvironment(), windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
     } catch (err) {
       return resolve({ error: `Could not start ${POWERSHELL}: ${err.message}` });
     }
