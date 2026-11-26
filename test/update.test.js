@@ -479,6 +479,39 @@ test("the Updates controller checks, downloads in the background, switches chann
   dev.dispose();
 });
 
+// A controller whose check finds `latest` newer; stage and the rest come from `overrides`.
+function controllerFor(t, overrides = {}) {
+  const root = mkdtempSync(join(tmpdir(), "edith-update-controller-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  installedCopy(root);
+  const latest = { commit: "aaaaaaaaaaaa", channel: "stable", version: "5.2.0", releasedAt: "2026-11-25T00:00:00Z", notes: "n", files: [] };
+  const staged = [];
+  const controller = createUpdateController({ packageRoot: root, root, env: { EDITH_NODE: process.execPath },
+    check: async () => ({ latest, installed: currentRelease(root), available: true }),
+    stage: async (manifest, { signal }) => { staged.push({ commit: manifest.commit, signal }); throw new Error("the download was not expected to start"); },
+    ...overrides });
+  return { root, latest, staged, controller, settle: () => new Promise((done) => setTimeout(done, 30)) };
+}
+
+test("an update that cannot take the staging lock says why instead of failing silently", async (t) => {
+  const { root, staged, controller, settle } = controllerFor(t);
+  // The install folder cannot hold versions/ (for example it is not writable).
+  writeFileSync(join(root, "versions"), "not a folder");
+  const rejections = [];
+  const onRejection = (reason) => rejections.push(reason);
+  process.on("unhandledRejection", onRejection);
+  t.after(() => process.off("unhandledRejection", onRejection));
+  await controller.checkNow();
+  await settle();
+  const view = controller.view();
+  assert.equal(view.phase, "error");
+  assert.match(view.error, /^The update could not be downloaded: .*versions/);
+  assert.equal(view.progress, null);
+  assert.deepEqual(staged, [], "nothing was downloaded");
+  assert.deepEqual(rejections, []);
+  controller.dispose();
+});
+
 test("a version bump alone does not count as changed dependencies", (t) => {
   const root = mkdtempSync(join(tmpdir(), "edith-update-lock-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));

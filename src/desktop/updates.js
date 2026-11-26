@@ -71,13 +71,22 @@ export function createUpdateController({ restart = () => {}, onChange = () => {}
     try { pruneRuntimes([...remaining, root, packageRoot].map(runtimeManifest)); } catch { /* next time */ }
   }
 
+  // The staging lock, or null while another process stages. Why it cannot be
+  // taken (an install folder this user cannot write to, for example) is said
+  // in a sentence for Settings.
+  function takeStagingLock() {
+    try { return lockStaging(root); }
+    catch (error) { throw new Error(`The update could not be downloaded: ${error.message}`, { cause: error }); }
+  }
+
   async function download(latest, channel) {
-    const release = lockStaging(root);
-    if (!release) { set({ phase: "idle", progress: null }); return; }
-    controller = new AbortController();
     const started = Date.now();
-    set({ phase: "downloading", error: "", progress: { phase: "downloading", received: 0, total: 0 } });
+    let release = null;
     try {
+      release = takeStagingLock();
+      if (!release) { set({ phase: "idle", progress: null }); return; }
+      controller = new AbortController();
+      set({ phase: "downloading", error: "", progress: { phase: "downloading", received: 0, total: 0 } });
       await stage(latest, { root, trees: [packageRoot], baseUrl: updateBaseUrl(env), env, signal: controller.signal,
         retrieve: downloads.retrieve, downloadFile: downloads.downloadFile ?? null, prepareRuntime,
         onProgress: (progress) => { if (!disposed) set({ progress }); } });
@@ -91,7 +100,7 @@ export function createUpdateController({ restart = () => {}, onChange = () => {}
       if (!disposed) set({ phase: "error", error: error.message, progress: null });
     } finally {
       controller = null;
-      release();
+      release?.();
     }
   }
 
@@ -105,7 +114,9 @@ export function createUpdateController({ restart = () => {}, onChange = () => {}
       const result = await check(root, channel, { baseUrl: updateBaseUrl(env), download: downloads.download });
       set({ phase: "idle", latest: result.latest, available: result.available, checkedAt: new Date().toISOString() });
       recordDiagnostic("update_check", { ok: true, mode: channel });
-      if (result.available && !blocker) download(result.latest, channel);
+      // Not awaited: the download shows its progress and its failures in the
+      // view. The catch is for a failure while showing them.
+      if (result.available && !blocker) download(result.latest, channel).catch((error) => recordDiagnostic("update_install", { ok: false, mode: channel, error }));
     } catch (error) {
       set({ phase: "error", error: error.message });
       recordDiagnostic("update_check", { ok: false, mode: channel, error });
