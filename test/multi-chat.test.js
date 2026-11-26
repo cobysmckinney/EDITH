@@ -15,7 +15,7 @@ mkdirSync(home); mkdirSync(workspace);
 process.env.HOME = home; process.env.USERPROFILE = home;
 process.chdir(workspace);
 for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
-const { CONFIG_PATH, CONFIG_DIR, SESSION_DIR } = await import("../src/constants.js");
+const { CONFIG_PATH, CONFIG_DIR, SESSION_DIR, SCHEDULE_RUNS_DIR } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
 const { createChatManager, normalizeMaxWorking, CHAT_ID_PATTERN } = await import("../src/desktop/chats.js");
@@ -71,6 +71,13 @@ async function newChat(manager) {
   return id;
 }
 const statusOf = (manager, id) => manager.list().chats.find((chat) => chat.id === id)?.status;
+// A bot's run record, as the scheduler writes it.
+function writeBotRun(botId, started, outcome, report) {
+  const directory = join(SCHEDULE_RUNS_DIR, botId);
+  mkdirSync(directory, { recursive: true });
+  writeFileSync(join(directory, `${started.replace(/[:.]/g, "-")}.md`),
+    `# Bot\n\n- Started: ${started}\n- Finished: ${started}\n- Outcome: ${outcome}\n- Session: not saved\n\n## Report\n\n${report}\n`);
+}
 const chatEvents = (events, id) => events.filter((event) => event.chatId === id);
 
 test("two chats run at once with independent conversations, events and recovery records", async () => {
@@ -391,15 +398,26 @@ test("each bot has one chat: bound to the bot, reported to by its runs, and reop
   assert.equal(saved.chats.find((chat) => chat.id === opened.id).botId, bot.id, "the open-chat list remembers the bot");
 
   // An unattended run reports into the bot's chat, which then shows as unread.
+  // The report is part of the conversation, so it is still there later.
+  const reports = () => chatEvents(events, opened.id).filter((event) => event.type === "message" && event.entry.role === "RUN REPORT").map((event) => event.entry.text);
   manager.activate(first);
+  writeBotRun(bot.id, "2026-03-02T08:00:00.000Z", "Finished", "Two new orders.");
   assert.equal(manager.botRunFinished(bot.id, { outcome: "Finished", report: "Two new orders." }), true);
-  const report = chatEvents(events, opened.id).filter((event) => event.type === "message").at(-1).entry;
-  assert.equal(report.role, "RUN REPORT");
-  assert.match(report.text, /^\*\*Unattended run: Finished\*\*\n\nTwo new orders\.$/);
+  assert.equal(reports().length, 1);
+  assert.match(reports()[0], /^\*\*Unattended run: Finished\*\* · .*\n\nTwo new orders\.$/);
   assert.equal(statusOf(manager, opened.id), "done");
-  manager.botRunFinished(bot.id, { outcome: "Crashed", report: "" });
+  assert.equal(manager.get(opened.id).agent.conversation.at(-1).content, reports()[0]);
+  assert.equal(botStore.unreportedRunCount(bot.id), 0, "the chat has been given the report");
+  assert.equal(manager.deliverBotReports(), 0, "a report is placed once");
+  // A run that crashed left no record: the open chat still says so.
+  manager.botRunFinished(bot.id, { outcome: "Crashed", report: "", recorded: false });
+  assert.equal(reports().at(-1), "**Unattended run: Crashed**\n\nThe run left no report.");
   assert.equal(statusOf(manager, opened.id), "error");
   assert.equal(manager.botRunFinished("ffffffff", { outcome: "Finished" }), false, "no chat is opened for a report");
+  // The user asks about a report: the model has it as its own earlier message.
+  manager.activate(opened.id);
+  await manager.submit(opened.id, "which orders?").done;
+  assert.match(requests.at(-1), /Unattended run: Finished[^"]*Two new orders\./);
 
   // An ordinary chat is not the bot.
   await manager.submit(first, "hello").done;
@@ -411,13 +429,25 @@ test("each bot has one chat: bound to the bot, reported to by its runs, and reop
   assert.equal(closed.closed, true);
   assert.equal(closed.activeChatId, first);
   assert.equal(await manager.closeBot(bot.id), null);
+  // A run that ends while the chat is closed waits for it: the report is there when the chat opens.
+  writeBotRun(bot.id, "2026-03-03T08:00:00.000Z", "Finished", "One more order.");
+  assert.equal(manager.botRunFinished(bot.id, { outcome: "Finished", report: "One more order." }), false);
+  assert.equal(botStore.unreportedRunCount(bot.id), 1);
   const reopened = await manager.openSession(closed.sessionId);
   assert.equal(reopened.botId, bot.id);
   assert.notEqual(reopened.id, opened.id);
   assert.equal(manager.openBot(bot.id).id, reopened.id);
   const restoredIn = (chats, id) => until(() => chats.get(id).agent.conversation.length > 0 && statusOf(chats, id) !== "working", "bot conversation restored");
   await restoredIn(manager, reopened.id);
-  assert.ok(manager.get(reopened.id).agent.conversation.some((message) => message.content === "what did you find?"));
+  await until(() => botStore.unreportedRunCount(bot.id) === 0, "the waiting report placed in the reopened chat");
+  const restored = manager.get(reopened.id).agent.conversation;
+  assert.ok(restored.some((message) => message.content === "what did you find?"));
+  assert.ok(restored.some((message) => /Two new orders\./.test(message.content)), "earlier reports stay in the conversation");
+  assert.match(restored.at(-1).content, /^\*\*Unattended run: Finished\*\* · .*\n\nOne more order\.$/);
+  // The restored view shows the earlier report as a run report, not as a note and a reply.
+  const shown = chatEvents(events, reopened.id).filter((event) => event.type === "message").map((event) => event.entry);
+  assert.equal(shown.filter((entry) => entry.role === "RUN REPORT").length, 3);
+  assert.ok(!shown.some((entry) => /MESSAGE PLACED BY EDITH/.test(entry.text)));
   await manager.quitAll({ timeoutMs: 2000 });
 
   // After a restart the chat is still the bot's; once the bot is deleted it is an ordinary chat.
@@ -434,6 +464,34 @@ test("each bot has one chat: bound to the bot, reported to by its runs, and reop
   await restarted.manager.submit(reopened.id, "still there?").done;
   assert.ok(!requests.at(-1).includes("BOT CHAT"));
   await restarted.manager.quitAll({ timeoutMs: 2000 });
+});
+
+test("a run report that arrives while the bot's chat works is placed after the reply", async () => {
+  const botStore = await import("../src/bots.js");
+  const { botChatDirectory } = await import("../src/desktop/bots-data.js");
+  const bot = botStore.createBot({ name: "Price watch", mission: "Watch the price." });
+  const gate = deferred();
+  const reply = async (messages, signal) => {
+    if (userSaid(messages, "do the task")) { await abortable(gate.promise, signal); return final("Done: it is $4."); }
+    return final("ok");
+  };
+  const { manager, events } = await managerWith(reply, { bots: botChatDirectory });
+  const opened = manager.openBot(bot.id);
+  await manager.whenStarted(opened.id);
+  const messages = () => chatEvents(events, opened.id).filter((event) => event.type === "message").map((event) => event.entry);
+  const turn = manager.submit(opened.id, "do the task").done;
+  await until(() => statusOf(manager, opened.id) === "working", "the bot's chat working");
+  writeBotRun(bot.id, "2026-03-05T08:00:00.000Z", "Partial", "The site was slow.");
+  assert.equal(manager.botRunFinished(bot.id, { outcome: "Partial", report: "The site was slow." }), true);
+  assert.ok(!messages().some((entry) => entry.role === "RUN REPORT"), "nothing is placed in a conversation that is mid-turn");
+  assert.equal(botStore.unreportedRunCount(bot.id), 1);
+  gate.resolve();
+  await turn;
+  assert.equal(messages().at(-1).role, "RUN REPORT");
+  assert.deepEqual(manager.get(opened.id).agent.conversation.slice(-3).map((message) => message.role), ["assistant", "user", "assistant"]);
+  assert.match(manager.get(opened.id).agent.conversation.at(-1).content, /Unattended run: Partial.*\n\nThe site was slow\./);
+  assert.equal(botStore.unreportedRunCount(bot.id), 0);
+  await manager.quitAll({ timeoutMs: 2000 });
 });
 
 test("a restarted chat list restores settled chats", async () => {

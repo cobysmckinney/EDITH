@@ -75,13 +75,24 @@ keeps the conversation). `openSession`/`resume` of a conversation with a bot
 open that bot's chat. The renderer shows a bot's chat on the bot's row, not in
 the chat sections; a chat whose bot was deleted has `botId: null` again.
 
-When an unattended run of a bot ends while its chat is open, the chat gets a
-`message` with role `RUN REPORT` (`**Unattended run: <outcome>**` and the
-report, at most 2,000 characters) and, when it is not the active chat, shows
-as `done` (or `error` for a run that did not finish).
+The report of every unattended run of a bot is placed in the bot's chat: a
+`message` with role `RUN REPORT` (`**Unattended run: <outcome>** · <when>` and
+the report, at most 2,000 characters). It is part of the chat's conversation
+(`agent.postMessage`, src/agent/host-posts.js), so a restored chat shows it
+again under the same role. An open chat gets it when the run ends (once it is
+idle, when it is working) and, when it is not the active chat, then shows as
+`done` (or `error` for a run that did not finish). A closed chat gets what it
+missed when it opens, the newest five at most; until then `BotView.unreadReports`
+counts the waiting reports and the bot's row shows them. A run that left no run
+record (crashed, timed out) is reported only to a chat that is open then.
 
-Also on `edith.bots`: `view()` (bots with mission, notebook and recent runs),
-`create(fields)`, `action(id, action, payload)`.
+`sessions()` and the `sessions` event leave out a bot's conversation and the
+sessions of its runs while the bot exists; `openSession`/`resume` still open
+them by id (the Bots page's recent runs do).
+
+Also on `edith.bots`: `view()` (bots with mission, notebook, recent runs and
+`unreadReports`), `create(fields)`, `action(id, action, payload)`. Loading the
+view gives every open, idle bot chat the reports it is still owed.
 
 Global (not per chat) on `window.edith`: `sessions()`, `getSettings()`,
 `saveSettings(values)`, `providers()`, `saveProvider(fields)`, `deleteProvider(id)`,

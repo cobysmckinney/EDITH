@@ -24,7 +24,7 @@ export const STATUSES = Object.freeze(["idle", "working", "awaiting_approval", "
 const NEEDS_ATTENTION = "Needs attention";
 const NEW_CHAT_TITLE = "New chat";
 const RUN_REPORT_ROLE = "RUN REPORT";
-const RUN_REPORT_CHARS = 2_000;
+const MAX_UNRECORDED_RUNS = 3;
 const GOOD_RUN_OUTCOMES = new Set(["Finished", "Verified"]);
 const BOT_CHAT_SETTLE = "A bot's chat stays with its bot. Close it instead; the bot keeps the conversation.";
 export const BACKGROUND_PHASE = "Finishing in the background";
@@ -173,8 +173,12 @@ async function waitUntil(condition, ms, interval = 25) {
 //   background                     src/desktop/background.js registry: chats
 //                                  that keep working after the window closes
 //   backgroundPollMs               how often background records are read
-//   bots                           { find(id) -> { id, name } | null, session(id) -> session id | null }:
-//                                  the user's bots and each bot chat's last conversation (src/bots.js)
+//   bots                           the user's bots (src/bots.js, src/desktop/bots-data.js):
+//                                  find(id) -> { id, name } | null
+//                                  session(id) -> the session id of the bot chat's last conversation | null
+//                                  reports(id) -> { runs, earlier }: run reports the bot's chat is owed
+//                                  post(run) -> { note, text }: a report as it is placed in the chat
+//                                  reported(id, started): the chat was given that run's report
 export function createChatManager(options) {
   const {
     createAgent, send, createUI = createDesktopUI, store = null, agentDependencies = {},
@@ -340,6 +344,9 @@ export function createChatManager(options) {
       lastOutcome: null, unseen: false, submitting: false, starting: false, startError: null, startPromise: null, admin: false,
       closing: null, createdAt: now(), lastActivity: now(), replay: createReplayBuffer(replayLimits),
       staged: new Map(), agent: null, background: backgroundOwner ? { pid: backgroundOwner } : null, backgroundNote: null, botId: null,
+      // A bot's chat: runs that ended without a run record and are still to
+      // be reported here, and the runs already reported in this chat.
+      unrecordedRuns: [], reportedRuns: new Set(),
       // From the open-chat list (a path or null); undefined once applied.
       savedDirectory: directory,
     };
@@ -401,7 +408,7 @@ export function createChatManager(options) {
       chat.startPromise = null;
       chat.startError = error.message;
       throw error;
-    }).finally(() => { chat.starting = false; emitStatus(); });
+    }).finally(() => { chat.starting = false; deliverRunReports(chat); emitStatus(); });
     return chat.startPromise;
   }
 
@@ -599,6 +606,8 @@ export function createChatManager(options) {
     finally {
       chat.submitting = false;
       chat.lastActivity = now();
+      // Run reports that arrived while the chat worked.
+      deliverRunReports(chat);
       persistList();
       emitStatus();
       onSessionsChanged();
@@ -811,6 +820,7 @@ export function createChatManager(options) {
     chat.title = String(bot.name).slice(0, MAX_TITLE_CHARS);
     activeChatId = chat.id;
     chat.unseen = false;
+    deliverRunReports(chat);
     persistList();
     emitStatus();
     return summary(chat);
@@ -830,20 +840,73 @@ export function createChatManager(options) {
     return orphaned.length;
   }
 
-  // An unattended run of a bot ended: its report appears in the bot's open
-  // chat. The model reads reports from the bot's brief, not from this message.
-  function botRunFinished(botId, { outcome, report } = {}) {
-    const chat = botChat(botId);
-    if (!chat || chat.background || chat.starting || !chat.agent.ready) return false;
-    const label = String(outcome ?? "Finished").replace(/\s+/g, " ").trim().slice(0, 40) || "Finished";
-    const body = String(report ?? "").trim().slice(0, RUN_REPORT_CHARS);
-    chat.ui.message(RUN_REPORT_ROLE, `**Unattended run: ${label}**\n\n${body || "The run left no report."}`);
-    if (!isWorking(chat) && !chat.ui.prompting) {
-      chat.lastOutcome = GOOD_RUN_OUTCOMES.has(label) ? null : NEEDS_ATTENTION;
-      chat.unseen = chat.id !== activeChatId;
+  // --- Run reports ------------------------------------------------------------
+  // The report of every unattended run of a bot is placed in the chat with
+  // that bot, as part of its conversation (agent.postMessage), so it is still
+  // there after the chat closes or EDITH restarts. src/bots.js records which
+  // runs the chat was given; a run that ends while the chat is closed is
+  // reported when the chat next opens.
+
+  const idleBotChat = (chat) => Boolean(chat?.botId) && !quitting && !chat.closing && !chat.background && !chat.starting &&
+    // A conversation that could not be restored yet is not replaced by a report.
+    !chat.restoreSessionId && Boolean(chat.agent?.ready) && !isWorking(chat) && !chat.ui.prompting;
+
+  function postRunReport(chat, run) {
+    try { return chat.agent.postMessage?.({ label: RUN_REPORT_ROLE, ...bots.post(run) }) === true; }
+    catch { return false; }
+  }
+
+  // Places the reports the bot's chat is owed, oldest first: the runs it was
+  // not given yet, then runs that ended without a run record. Does nothing
+  // while the chat is busy or starting; every later call tries again.
+  // Returns how many reports were placed.
+  function deliverRunReports(chat) {
+    if (!idleBotChat(chat) || typeof bots?.post !== "function") return 0;
+    let owed = null;
+    try { owed = bots.reports?.(chat.botId) ?? null; } catch { /* the next call tries again */ }
+    const recorded = (owed?.runs ?? []).filter((run) => !chat.reportedRuns.has(run.started));
+    const runs = [...recorded, ...chat.unrecordedRuns];
+    if (!runs.length) return 0;
+    if (recorded.length && owed.earlier > 0) {
+      chat.ui.message("SYSTEM", `${owed.earlier} earlier ${owed.earlier === 1 ? "run is" : "runs are"} not shown here. Their reports are under Notebook and settings.`);
     }
+    let placed = 0, outcome = null;
+    for (const run of runs) {
+      if (!postRunReport(chat, run)) break;
+      placed++;
+      outcome = String(run.outcome ?? "");
+      if (!run.started) { chat.unrecordedRuns.shift(); continue; }
+      // Remembered here as well: a failed write must not repeat the report.
+      chat.reportedRuns.add(run.started);
+      try { bots.reported?.(chat.botId, run.started); } catch { /* reportedRuns covers this chat */ }
+    }
+    if (!placed) return 0;
+    chat.lastOutcome = GOOD_RUN_OUTCOMES.has(outcome) ? null : NEEDS_ATTENTION;
+    chat.unseen = chat.id !== activeChatId;
     chat.lastActivity = now();
+    persistList();
     emitStatus();
+    return placed;
+  }
+
+  // Every open bot chat that is idle is given the reports it is owed (a run
+  // another EDITH process finished raises no event here).
+  function deliverBotReports() {
+    let placed = 0;
+    for (const chat of [...chats.values()]) placed += deliverRunReports(chat);
+    return placed;
+  }
+
+  // An unattended run of a bot ended. recorded: it left a run record; a run
+  // that crashed or timed out leaves none, so its outcome is kept for the
+  // open chat. Returns whether the bot's chat is open: its report is placed
+  // there now, or as soon as the chat is idle. With the chat closed, the
+  // report waits for the chat to open.
+  function botRunFinished(botId, { outcome, report, recorded = true } = {}) {
+    const chat = botChat(botId);
+    if (!chat) return false;
+    if (!recorded) chat.unrecordedRuns = [...chat.unrecordedRuns, { outcome, report }].slice(-MAX_UNRECORDED_RUNS);
+    deliverRunReports(chat);
     return true;
   }
 
@@ -1005,7 +1068,7 @@ export function createChatManager(options) {
     get configured() { return configured; },
     get(chatId) { return get(chatId); },
     list, start, create, snapshot, whenStarted, activate, markSeen, rename, submit, settle, clearSettled, setModel, command, updateTask, sideQuestion, dismissSide, cancel, answer, answerCredential, close, closeAdmin, setMode, setDirectory, setForeground,
-    openSession, chatWithSession, openBot, closeBot, forgetMissingBots, botRunFinished, sessionBot, anyWorking, assertNoneWorking, settingsChat, afterSettingsChange, quitAll, debugState, emitStatus,
+    openSession, chatWithSession, openBot, closeBot, forgetMissingBots, botRunFinished, deliverBotReports, sessionBot, anyWorking, assertNoneWorking, settingsChat, afterSettingsChange, quitAll, debugState, emitStatus,
     workingCount, drain,
     get draining() { return Boolean(draining); },
   };

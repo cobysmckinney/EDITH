@@ -1,6 +1,7 @@
 // Public entry for the EDITH agent. createAgent wires the agent modules in
 // src/agent/ around one shared context object (src/agent/context.js):
 //   recovery.js         session snapshots and crash-recovery checkpoints
+//   host-posts.js       messages the host places in an idle conversation
 //   settings.js         extensions, AGENTS.md guidance, model/tool-mode changes
 //   tool-groups.js      on-demand tool groups loaded in this conversation
 //   tool-dispatch.js    approval, dispatch and outcome recording for tool calls
@@ -26,6 +27,7 @@ import { interactiveSetup } from "./agent/setup.js";
 import { createAgentContext } from "./agent/context.js";
 import { installDirectory } from "./agent/directory.js";
 import { installRecovery } from "./agent/recovery.js";
+import { installHostPosts } from "./agent/host-posts.js";
 // The CSV batch ledger is a feature module; pathHasSymlink stays exported here.
 import { pathHasSymlink } from "./features/batch-ledger.js";
 import { installSettings, normalizeMaxToolRounds } from "./agent/settings.js";
@@ -79,6 +81,7 @@ export function createAgent(ui, dependencies = {}) {
   const ctx = createAgentContext(ui, dependencies);
   installDirectory(ctx);
   installRecovery(ctx);
+  installHostPosts(ctx);
   installSettings(ctx);
   installToolGroups(ctx);
   installToolDispatch(ctx);
@@ -133,6 +136,9 @@ export function createAgent(ui, dependencies = {}) {
     debugState: () => debugState(ctx),
     syncSettings: ctx.syncSettings,
     persistConversation: ctx.persistConversation,
+    // Places a message in the idle conversation for the user to read
+    // ({ label, note, text }, src/agent/host-posts.js). false while busy.
+    postMessage: (post) => ctx.postMessage(post),
     // Stops the /btw side question in flight (its panel was closed). With an
     // id, only that question. Returns whether one was stopped.
     cancelSideQuestion: (id) => ctx.cancelSideQuestion(id),

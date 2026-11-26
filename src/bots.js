@@ -12,7 +12,8 @@
 // it with bot_notebook. The previous version is kept for one-step undo.
 //
 // Each bot also has a chat (botChatBrief below): the user talks to the bot
-// about its work, corrects it, or has it do the task while they watch.
+// about its work, corrects it, or has it do the task while they watch. The
+// report of every unattended run is placed in that chat (unreportedRuns).
 import { readFileSync, writeFileSync, renameSync, mkdirSync, rmSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -41,6 +42,7 @@ function checkId(id) {
 const pendingChatPath = (id) => join(BOTS_DIR, `${checkId(id)}.chat.json`);
 const notebookPath = (id) => join(BOTS_DIR, `${checkId(id)}.md`);
 const previousNotebookPath = (id) => join(BOTS_DIR, `${checkId(id)}.previous.md`);
+const reportedPath = (id) => join(BOTS_DIR, `${checkId(id)}.reported`);
 
 export function listBots() {
   return readJobs().filter(isBotJob);
@@ -122,6 +124,7 @@ export function deleteBot(id) {
   rmSync(notebookPath(id), { force: true });
   rmSync(previousNotebookPath(id), { force: true });
   rmSync(pendingChatPath(id), { force: true });
+  rmSync(reportedPath(id), { force: true });
   rmSync(join(SCHEDULE_RUNS_DIR, id), { recursive: true, force: true });
   return removed;
 }
@@ -188,23 +191,28 @@ function field(text, label) {
   return new RegExp(`^- ${label}: (.*)$`, "m").exec(text)?.[1]?.trim() ?? null;
 }
 
-// The newest run records (written by scheduler.js), newest first.
-export function recentRuns(id, limit = 10) {
-  const directory = join(SCHEDULE_RUNS_DIR, checkId(id));
-  let names;
-  try { names = readdirSync(directory).filter((name) => name.endsWith(".md")).sort().reverse().slice(0, limit); }
+const runsDirectory = (id) => join(SCHEDULE_RUNS_DIR, checkId(id));
+
+// Run record file names (written by scheduler.js), newest first.
+function runRecordNames(id) {
+  try { return readdirSync(runsDirectory(id)).filter((name) => name.endsWith(".md")).sort().reverse(); }
   catch { return []; }
-  const runs = [];
-  for (const name of names) {
-    try {
-      const text = readFileSync(join(directory, name), "utf8");
-      const report = runReportText(text);
-      const session = field(text, "Session");
-      runs.push({ started: field(text, "Started"), finished: field(text, "Finished"), outcome: field(text, "Outcome") ?? "Unknown",
-        session: session && session !== "not saved" ? session : null, report: report === "(no reply)" ? "" : report.slice(0, 2_000) });
-    } catch { /* an unreadable record is skipped */ }
-  }
-  return runs;
+}
+
+// One run record, or null when it cannot be read.
+function readRun(id, name) {
+  try {
+    const text = readFileSync(join(runsDirectory(id), name), "utf8");
+    const report = runReportText(text);
+    const session = field(text, "Session");
+    return { started: field(text, "Started"), finished: field(text, "Finished"), outcome: field(text, "Outcome") ?? "Unknown",
+      session: session && session !== "not saved" ? session : null, report: report === "(no reply)" ? "" : report.slice(0, 2_000) };
+  } catch { return null; }
+}
+
+// The newest runs, newest first. An unreadable record is skipped.
+export function recentRuns(id, limit = 10) {
+  return runRecordNames(id).slice(0, limit).map((name) => readRun(id, name)).filter(Boolean);
 }
 
 const oneLine = (text, limit) => {
@@ -219,6 +227,72 @@ function recentRunLines(id) {
     const when = run.started ? new Date(run.started).toLocaleString() : "unknown time";
     return `- ${when} · ${run.outcome}${run.report ? ` · ${oneLine(run.report, RUN_SUMMARY_CHARS)}` : ""}`;
   }).join("\n");
+}
+
+// ---------------------------------------------------------------------------
+// Run reports in the bot's chat. The report of every unattended run is placed
+// in the chat with the bot, whenever that chat is next open and idle
+// (src/desktop/chats.js). ~/.edith/bots/<id>.reported holds the start time of
+// the newest run the chat has been given; later runs are still owed to it.
+// ---------------------------------------------------------------------------
+
+export const MAX_REPORTS_AT_ONCE = 5;
+const RUN_REPORT_CHARS = 2_000;
+// A run record is named after the time its run started (scheduler.js), so
+// the names sort by time and identify the run.
+const RUN_STARTED = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+const RUN_RECORD_NAME = /^(\d{4}-\d{2}-\d{2}T\d{2})-(\d{2})-(\d{2})-(\d{3})Z\.md$/;
+const runRecordName = (started) => `${started.replace(/[:.]/g, "-")}.md`;
+const runStarted = (name) => name.replace(RUN_RECORD_NAME, "$1:$2:$3.$4Z");
+
+function reportedThrough(id) {
+  const value = readText(reportedPath(id)).trim();
+  return RUN_STARTED.test(value) ? value : null;
+}
+
+// The records of the runs the chat is owed, newest first. A bot whose chat
+// was never given a report is owed its newest run only, not its whole past.
+function unreportedNames(id) {
+  const through = reportedThrough(id);
+  const names = runRecordNames(id).filter((name) => RUN_RECORD_NAME.test(name));
+  return through ? names.filter((name) => name > runRecordName(through)) : names.slice(0, 1);
+}
+
+// How many runs have a report the bot's chat has not been given.
+export function unreportedRunCount(id) {
+  return unreportedNames(id).length;
+}
+
+// The reports the chat is owed: { runs, earlier }. runs: the newest ones,
+// oldest first, at most MAX_REPORTS_AT_ONCE; earlier: how many older ones are
+// left out (they stay in the bot's run history).
+export function unreportedRuns(id) {
+  const names = unreportedNames(id);
+  const runs = names.slice(0, MAX_REPORTS_AT_ONCE).reverse()
+    .map((name) => ({ ...(readRun(id, name) ?? { outcome: "Unknown", report: "" }), started: runStarted(name) }));
+  return { runs, earlier: Math.max(0, names.length - MAX_REPORTS_AT_ONCE) };
+}
+
+// The chat was given the report of the run that started at `started`, and
+// with it every earlier one.
+export function markRunsReported(id, started) {
+  if (typeof started !== "string" || !RUN_STARTED.test(started)) throw new Error("Invalid run.");
+  const through = reportedThrough(id);
+  if (!through || started > through) atomicWrite(reportedPath(id), `${started}\n`);
+}
+
+// A run's report as it is placed in the bot's chat: { note, text }. text is
+// the message the user reads; note tells the model what that message is.
+// run: { started?, outcome, report }.
+export function runReportPost(run = {}) {
+  const outcome = String(run.outcome ?? "Finished").replace(/\s+/g, " ").trim().slice(0, 40) || "Finished";
+  const when = RUN_STARTED.test(run.started ?? "") ? new Date(run.started).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "";
+  const body = String(run.report ?? "").trim().slice(0, RUN_REPORT_CHARS);
+  return {
+    note: `Your unattended run${when ? ` that started ${when}` : ""} ended: ${outcome}. EDITH placed the report it left in this chat, ` +
+      "as your next message, for the user to read. Nothing was asked; do not reply to this note.",
+    text: `**Unattended run: ${outcome}**${when ? ` · ${when}` : ""}\n\n${body || "The run left no report."}`,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -381,6 +455,7 @@ export function botChatBrief(bot) {
     chatRunLines(bot.id),
     "",
     "IN THIS CHAT",
+    "- EDITH places the report of each unattended run in this chat as a message of yours headed \"Unattended run\". The user may reply to one; it is your own report.",
     "- Asked what you did or found: answer from the run reports and the notebook (bot_get has older runs). When no run covers it, say so; never invent a result.",
     `- Your unattended runs start from the mission and the notebook, not from this conversation. When the user corrects you, states a preference or ` +
       `teaches you something that should hold for future runs, save it before you reply: bot_notebook with id "${bot.id}" and the complete ` +

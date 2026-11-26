@@ -90,7 +90,14 @@ writeFileSync(join(fixture, '.edith/schedule.json'), JSON.stringify({ jobs: [{
   last_run_at: null, last_status: null, runs: 0 }, {
   id: 'b0b0b0b0', kind: 'bot', name: 'Supplier portal bot', schedule: null, prompt: 'Check the supplier portal for new orders.', workspace: fixture,
   allow_computer: true, enabled: true, created_at: '2026-09-20T10:00:00.000Z', next_run_at: null,
-  last_run_at: '2026-09-21T09:00:00.000Z', last_status: 'Finished', runs: 3 }] }));
+  last_run_at: '2026-09-21T09:00:00.000Z', last_status: 'Finished', runs: 3 }, {
+  id: 'b1b1b1b1', kind: 'bot', name: 'Price watch bot', schedule: null, prompt: 'Report the widget price.', workspace: fixture,
+  allow_computer: false, enabled: true, created_at: '2026-09-20T10:00:00.000Z', next_run_at: null,
+  last_run_at: '2026-09-21T09:00:00.000Z', last_status: 'Finished', runs: 1 }] }));
+// A run of the second bot that its chat has not been given yet.
+mkdirSync(join(fixture, '.edith/schedule-runs/b1b1b1b1'), { recursive: true });
+writeFileSync(join(fixture, '.edith/schedule-runs/b1b1b1b1/2026-09-21T09-00-00-000Z.md'),
+  '# Price watch bot\n\n- Started: 2026-09-21T09:00:00.000Z\n- Finished: 2026-09-21T09:01:00.000Z\n- Outcome: Finished\n- Session: not saved\n\n## Report\n\nWidgets cost $4 today.\n');
 // The bot's notebook contains markup that must show as text.
 mkdirSync(join(fixture, '.edith/bots'), { recursive: true });
 writeFileSync(join(fixture, '.edith/bots/b0b0b0b0.md'), '## Where things are\n- Orders tab, sorted newest first <b>bold?</b>\n');
@@ -515,6 +522,26 @@ try {
   await js("document.querySelector('.bot-bar-close').click()");
   await until("!document.querySelector('.bot-bar')");
   assert.equal((await js("window.edith.chats.list()")).chats.some(chat => chat.botId), false);
+  // A run's report waits on the bot's row, is placed in the bot's chat when
+  // it opens, and is still there when the chat is opened again. History
+  // leaves the bot's conversation to the bot.
+  const hasRunReport = "[...document.querySelectorAll('#conversation .message-notice')].some(node => node.textContent.includes('Run report') && node.textContent.includes('Widgets cost $4 today.'))";
+  const priceBotSub = "document.querySelector('.bot-item[data-bot-id=b1b1b1b1] .chat-sub')?.textContent";
+  const sessionsBeforeBot = new Set((await js("window.edith.sessions()")).map(session => session.id));
+  await until(`${priceBotSub} === 'New report'`);
+  await js("document.querySelector('.bot-item[data-bot-id=b1b1b1b1] .chat-open').click()");
+  await until(`!!document.querySelector('.bot-bar') && ${hasRunReport}`);
+  assert.equal(await js("!!document.querySelector('.bot-welcome')"), false);
+  await until(`${priceBotSub} !== 'New report'`);
+  await shot('bot-report');
+  await js("document.querySelector('.bot-bar-close').click()");
+  await until("!document.querySelector('.bot-bar')");
+  assert.deepEqual((await js("window.edith.sessions()")).filter(session => !sessionsBeforeBot.has(session.id)), []);
+  await js("document.querySelector('.bot-item[data-bot-id=b1b1b1b1] .chat-open').click()");
+  await until(`!!document.querySelector('.bot-bar') && ${hasRunReport}`);
+  assert.equal(await js("[...document.querySelectorAll('#conversation .message-notice')].filter(node => node.textContent.includes('Widgets cost $4 today.')).length"), 1, 'the report is placed once');
+  await js("document.querySelector('.bot-bar-close').click()");
+  await until("!document.querySelector('.bot-bar')");
   await js(`document.querySelector('.chat-item[data-chat-id="${shownBeforeBot}"] .chat-open')?.click()`);
   await js("document.getElementById('nav-skills').click()");
   await until("document.querySelectorAll('main[aria-label=Skills] .row').length >= 6");

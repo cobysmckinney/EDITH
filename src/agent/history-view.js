@@ -3,6 +3,7 @@
 // what they said, what EDITH answered, and one short line about the resume.
 import { isRealUserMessage, SUMMARY_PREFIX } from "../context.js";
 import { createResponseView } from "../ui-helpers.js";
+import { postedLabel } from "./host-posts.js";
 
 const SUMMARY_NOTE = "Earlier messages in this conversation were summarized to save space.";
 
@@ -22,14 +23,23 @@ export function replyProse(content, bridge) {
 const isSummary = (message) => message.role === "user" && typeof message.content === "string" &&
   message.content.trimStart().startsWith(SUMMARY_PREFIX);
 
+// The message a host post placed after `note` (src/agent/host-posts.js), or null.
+const postedAfter = (note, next) => (postedLabel(note) && next?.role === "assistant" && !next.tool_calls ? next : null);
+
 // The entries to show for a restored history, oldest first: { role, text }.
 // HISTORY is the user's own message and EDITH a reply; TOOL HISTORY (results,
-// client notes, the compaction summary) is diagnostic detail.
+// client notes, the compaction summary) is diagnostic detail. A message the
+// host placed appears under its label, without its note.
 export function historyEntries(conversation, { bridge = false } = {}) {
   const entries = [];
-  for (const message of conversation) {
+  for (let index = 0; index < conversation.length; index++) {
+    const message = conversation[index];
     const content = typeof message.content === "string" ? message.content : "";
-    if (isSummary(message)) {
+    const posted = postedAfter(message, conversation[index + 1]);
+    if (posted) {
+      entries.push({ role: postedLabel(message), text: posted.content || "" });
+      index++;
+    } else if (isSummary(message)) {
       entries.push({ role: "SYSTEM", text: SUMMARY_NOTE }, { role: "TOOL HISTORY", text: content });
     } else if (isRealUserMessage(message)) {
       if (content.trim()) entries.push({ role: "HISTORY", text: content });
