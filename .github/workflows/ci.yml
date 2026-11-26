@@ -1,14 +1,23 @@
 name: CI
 
-# Runs the test suite on every pull request and on pushes to master, on
-# Windows (the primary platform) and Linux. Also checks that the committed
-# renderer build in src/desktop/dist matches the React source.
+# Runs the test suite on pull requests, on Linux first and then on Windows
+# (the primary platform). Also checks that the committed renderer build in
+# src/desktop/dist matches the React source.
 # The desktop smoke test (npm run test:desktop) needs Electron and a display,
 # so it stays a local check.
+#
+# Kept lean on Actions minutes (Windows minutes bill at 2x on private repos):
+# - Pushes to master are not re-tested: each merge was tested on its pull
+#   request, and the nightly publish (publish.yml) runs the full suite on
+#   Windows before releasing master.
+# - Draft pull requests and changes that only touch Markdown are skipped.
+# - The Windows job waits for the Linux tests, so a failing change does not
+#   also spend Windows minutes.
 on:
   pull_request:
-  push:
-    branches: [master]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths-ignore:
+      - '**/*.md'
   workflow_dispatch:
 
 permissions:
@@ -16,21 +25,34 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 jobs:
-  test:
-    name: Tests (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, ubuntu-latest]
+  test-linux:
+    name: Tests (ubuntu-latest)
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           # test/update-cleanup.test.js reads the trees of past release commits.
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
+  test-windows:
+    name: Tests (windows-latest)
+    needs: test-linux
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
           fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
@@ -43,6 +65,7 @@ jobs:
 
   renderer-build:
     name: Renderer build is up to date
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
