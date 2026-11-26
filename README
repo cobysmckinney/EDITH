@@ -962,8 +962,15 @@ SCHEDULED TASKS
        computer and clipboard tools are unavailable unless the job allows
        them. The run is saved as a session titled "[Scheduled] <name>" (the
        newest 5 per job are kept), logged in ~/.edith/schedule-runs/<id>,
-       and announced with a desktop notification. /schedule lists, pauses,
-       resumes, runs or removes jobs.
+       and announced with a desktop notification. A run that ends without
+       reporting (timed out, crashed, failed to start, or interrupted when
+       its scheduler stopped) is logged and announced by the scheduler
+       instead, with its outcome and what to check. /schedule lists, pauses,
+       resumes, runs or removes jobs. Run now on a paused task (on the
+       Schedule page, or /schedule run) runs it that once and leaves it
+       paused; only Resume puts it back on its schedule. Removing a task
+       while it runs stops that run: its process is ended, and it leaves
+       no run record or notification.
 
 BOTS
        A bot is a task EDITH keeps doing and gets better at: "make a bot
@@ -1001,13 +1008,20 @@ BOTS
        report"; in an open chat you are not looking at it says "New in
        chat". A report is part of the conversation: it is still there
        after a restart, and when you reply to one the bot has it as its
-       own earlier message. A chat that missed many runs gets the newest
+       own earlier message. A chat you only read keeps the newest 20
+       reports nobody replied to (older ones stay under Recent runs), so
+       it does not grow until it can no longer be saved; a report you
+       replied to is kept. A report is placed only once the conversation
+       holding it has been saved; when that fails it stays owed and is
+       placed later. A chat that missed many runs gets the newest
        five and says how many it left out (a chat that was never given a
        report gets the newest one); the others stay under Recent runs on
        the Bots page. ~/.edith/bots/<id>.reported records the newest
-       run the chat was given. A run that crashed or timed out leaves no
-       report; the chat says so when it is open at that moment, and the
-       bot's row shows the failure either way.
+       run the chat was given. A run that could not report (it was stopped
+       at the 35-minute limit, its process crashed or could not start, or
+       the scheduler stopped while it ran) is recorded by the scheduler
+       instead, with a line saying what happened: it reaches the chat and
+       sends its notification like any other run.
 
        History lists neither a bot's conversation nor the saved sessions
        of its runs: they are with the bot. The chat is on the bot's row,
@@ -1022,7 +1036,10 @@ BOTS
        against the notebook and answers either NO CHANGE or with the
        complete updated notebook. An update is validated like any
        notebook write, keeps the previous version, and shows in the chat
-       as "<bot> updated its notebook: ..." with View and Undo. The
+       as "<bot> updated its notebook: ..." with View and Undo. Undo
+       puts back the notebook that update replaced (an empty one, for a
+       bot's first lesson); once the notebook has changed again it is
+       refused, and Undo last change on the Bots page is the way. The
        review is told to keep only what should change future runs
        (corrections, preferences, what to skip, where things are) and to
        ignore small talk and one-off requests. It never runs alongside a
@@ -1039,7 +1056,9 @@ BOTS
        conversation of each bot is exempt from recovery pruning. A bot's
        chat is not settled, and it is not listed among the other chats.
        Deleting a bot closes its chat; its conversation and the saved
-       sessions of its runs then appear in History as ordinary ones.
+       sessions of its runs then appear in History as ordinary ones. A
+       run the bot has in progress is stopped with it and leaves no run
+       record or notification.
 
        Teach in chat opens the bot's chat with a request to run the
        mission with you watching, so the bot can ask questions and take

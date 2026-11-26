@@ -10,7 +10,7 @@
 // never overwrites a notebook that changed while it ran, and is skipped when
 // learning is off (LEARNING=off). Whatever stays queued is shown to the bot's
 // next unattended run instead (botRunPrompt).
-import { findBot, readNotebook, writeNotebook, pendingChat, clearPendingChat, chatExchangeLines, MAX_NOTEBOOK_CHARS } from "./bots.js";
+import { findBot, readNotebook, writeNotebook, notebookVersion, pendingChat, clearPendingChat, chatExchangeLines, MAX_NOTEBOOK_CHARS } from "./bots.js";
 import { readLearningConfig } from "./learning/state.js";
 import { recordDiagnostic } from "./diagnostics.js";
 
@@ -77,7 +77,8 @@ export function parseReview(text) {
 // Resolves { status, ... }:
 //   none        nothing is queued
 //   unchanged   the chat held nothing new; the queue is cleared
-//   updated     the notebook was rewritten ({ summary, name }); queue cleared
+//   updated     the notebook was rewritten ({ summary, name, version: the
+//               notebookVersion it now has }); queue cleared
 //   unreadable  the reply was not in the asked form; the queue stays
 //   conflict    the notebook changed while the model worked; the queue stays
 //   rejected    the proposed notebook is not valid ({ reason }); the queue is
@@ -99,7 +100,7 @@ export async function reviewBotChat(id, { callModel, signal }) {
   try { written = writeNotebook(id, proposal.notebook); }
   catch (error) { clearPendingChat(id, through); return { status: "rejected", reason: error.message }; }
   clearPendingChat(id, through);
-  return written.changed ? { status: "updated", summary: proposal.summary, name: bot.name } : { status: "unchanged" };
+  return written.changed ? { status: "updated", summary: proposal.summary, name: bot.name, version: notebookVersion(id) } : { status: "unchanged" };
 }
 
 // Every review in this process, so tests and shutdown can wait for them.
@@ -119,7 +120,9 @@ export function createChatReviewer({ idleMs = REVIEW_IDLE_MS, readConfig = readL
   function report(result, hooks) {
     recordDiagnostic("bot_chat_review", { outcome: result.status });
     if (result.status === "updated") {
-      hooks.notify?.({ kind: "notebook", status: "applied", action: "updated", name: state.botId, version: null,
+      // version: which notebook this notice is about. Its Undo is refused
+      // once the notebook is no longer that one (restorePreviousNotebook).
+      hooks.notify?.({ kind: "notebook", status: "applied", action: "updated", name: state.botId, version: result.version ?? null,
         text: `${result.name} updated its notebook${result.summary ? `: ${result.summary}` : "."}` });
     } else if (result.status === "rejected") {
       hooks.activity?.(`Bot notebook review: the proposed notebook was refused (${result.reason}); nothing was changed.`, "warning");

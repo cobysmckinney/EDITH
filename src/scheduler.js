@@ -11,7 +11,7 @@ import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import { CONFIG_DIR, SCHEDULE_RUNS_DIR } from "./constants.js";
-import { readJobs, updateJobs, nextRunAfter, findJob, isBotJob } from "./schedule.js";
+import { readJobs, updateJobs, nextRunAfter, findJob, removeJob, isBotJob, reportLengthLine } from "./schedule.js";
 import { readTunables } from "./config.js";
 import { recordDiagnostic } from "./diagnostics.js";
 import { reportIncident } from "./incidents.js";
@@ -31,6 +31,9 @@ const SESSIONS_KEPT_PER_JOB = 5;
 const DEFAULT_OWNER = randomUUID();
 const RECLAIM_MARKER_MAX_AGE_MS = 86_400_000;
 export const INTERRUPTED_STATUS = "Interrupted";
+// A run whose job was removed while it ran. It is not a status a job can
+// have: the job is gone.
+export const REMOVED_OUTCOME = "Removed";
 const INTERRUPTED_NOTE = "EDITH's scheduler stopped while this task was running. It was not retried; check its effects before running it again.";
 
 function readLock(path) {
@@ -54,11 +57,21 @@ function liveOrphanChild(jobs) {
 
 const withoutChild = ({ child_pid, child_started, ...job }) => job;
 
+// Jobs marked interrupted here whose run has not been recorded and announced
+// yet. Reclaiming a lock is synchronous; the scheduler that reclaimed it
+// reports them on the same check (reportInterruptedRuns).
+const interruptedRuns = [];
+
 // The claimed slot was already consumed (next_run_at advanced) when the job
 // started, so marking it interrupted never replays it.
 function markInterruptedJobs() {
-  updateJobs((jobs) => jobs.map((job) => job.last_status === "running"
-    ? { ...withoutChild(job), last_status: INTERRUPTED_STATUS, last_error: INTERRUPTED_NOTE } : job));
+  const interrupted = [];
+  updateJobs((jobs) => jobs.map((job) => {
+    if (job.last_status !== "running") return job;
+    interrupted.push(job);
+    return { ...withoutChild(job), last_status: INTERRUPTED_STATUS, last_error: INTERRUPTED_NOTE };
+  }));
+  interruptedRuns.push(...interrupted);
 }
 
 function reclaimMarkerPath(path, lock) {
@@ -194,6 +207,38 @@ export function spawnJobProcess(job, { onSpawn = () => {}, timeoutMs = JOB_TIMEO
   });
 }
 
+// Whether the job is still stored. An unreadable store is not taken as
+// "removed": the run is then finished and reported as usual.
+function jobExists(id) {
+  try { return Boolean(findJob(id)); } catch { return true; }
+}
+
+// Stops the run a job has in progress. Only a live scheduler's entry is
+// acted on: it recorded the run's process when it started the run and clears
+// the entry when that process ends. After a scheduler died, the recorded id
+// may belong to another program by now, and the run has been stopped by its
+// own fence (installScheduledJobFence), so nothing is killed then.
+// Returns whether a process was told to stop.
+export function stopJobRun(job, { kill = killProcessTree } = {}) {
+  if (job?.last_status !== "running" || !Number.isSafeInteger(job.child_pid)) return false;
+  if (!schedulerStatus().running || !processAlive(job.child_pid, job.child_started)) return false;
+  Promise.resolve(kill(job.child_pid)).then((stopped) => {
+    // The tree kill failed (taskkill missing or refused): stop the run itself.
+    if (!stopped) { try { process.kill(job.child_pid, "SIGKILL"); } catch { /* already gone */ } }
+  }).catch(() => {});
+  return true;
+}
+
+// Removes a job and stops its run when one is in progress, so a task or bot
+// the user deleted does not go on working. The job leaves the store first:
+// the scheduler and the run both check it before they record or announce
+// anything (runDue, runJobHere).
+export function removeScheduledJob(id) {
+  const job = removeJob(id);
+  stopJobRun(job);
+  return job;
+}
+
 function recordChildProcess(job, pid) {
   updateJobs((jobs) => jobs.map((entry) => entry.id === job.id && entry.last_status === "running"
     ? { ...entry, child_pid: pid, child_started: Date.now() } : entry));
@@ -256,8 +301,68 @@ export function dueJobs(now = Date.now()) {
   return readJobs().filter((job) => job.enabled && job.next_run_at && Date.parse(job.next_run_at) <= now);
 }
 
-// The in-process loop. onEvent receives { type: "started"|"finished", job, result }.
-export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob = spawnJobProcess, keepAlive = false } = {}) {
+// ---------------------------------------------------------------------------
+// Runs that ended without reporting. A run writes its own record and sends
+// its own notification as it finishes (runJobHere). One that timed out,
+// crashed, could not start or was cut off with its scheduler never gets that
+// far, so the scheduler records and announces it instead. The record is what
+// puts a bot's run in the chat with that bot (src/bots.js).
+// ---------------------------------------------------------------------------
+
+const runRecordName = (started) => `${started.replace(/[:.]/g, "-")}.md`;
+
+// The record the run that started at `started` (ISO time) left itself, or
+// null. A job has one run at a time and each record is named after the time
+// its run began, so a record from then on is that run's.
+function ownRunRecord(job, started) {
+  const directory = join(SCHEDULE_RUNS_DIR, job.id);
+  try {
+    const name = readdirSync(directory).filter((entry) => entry.endsWith(".md") && entry >= runRecordName(started)).sort().at(-1);
+    return name ? join(directory, name) : null;
+  } catch { return null; }
+}
+
+// What the scheduler says in place of the report the run never gave.
+function silentRunNote(outcome, error) {
+  const check = "Check what it changed before running it again.";
+  if (outcome === "Timed out") {
+    return `EDITH stopped this run after ${Math.round(JOB_TIMEOUT_MS / 60_000)} minutes, the limit for an unattended run, before it reported. ${check}`;
+  }
+  if (outcome === "Crashed") return `The run's process ended unexpectedly before it reported. ${check}`;
+  if (outcome === "Failed to start") return `The run could not be started${error ? `: ${error}` : "."}`;
+  if (outcome === INTERRUPTED_STATUS) return INTERRUPTED_NOTE;
+  return `The run ended (${outcome}) without leaving a report.`;
+}
+
+// Records and announces a run that did neither. run: { started (ISO time),
+// outcome, error? }. Resolves the path of the run's record: the one written
+// here, the run's own when it got that far after all (it then also sent its
+// notification), or null when none could be written.
+async function reportSilentRun(job, run, notify) {
+  const own = ownRunRecord(job, run.started);
+  if (own) return own;
+  const note = silentRunNote(run.outcome, run.error);
+  let path = null;
+  try {
+    path = writeRunRecord(job, { started: run.started, finished: new Date().toISOString(), outcome: run.outcome, reply: note,
+      errors: run.error ? [String(run.error)] : [], sessionId: null, workspace: job.workspace });
+  } catch (error) { recordDiagnostic("scheduled_run_record_failed", { job: job.id, phase: "scheduler", error }); }
+  if (notify) {
+    try { await notify({ title: `EDITH · ${job.name}`.slice(0, 200), message: `${run.outcome}. ${note}`.slice(0, 480) }); } catch {}
+  }
+  return path;
+}
+
+// The desktop notification of a run, for startScheduler's `notify`.
+export async function sendRunNotification(args) {
+  return (await import("./notify.js")).notifyExecute(args);
+}
+
+// The in-process loop. onEvent receives { type: "started"|"finished", job, result };
+// a "finished" event has removed: true when the job was removed while it ran.
+// notify({ title, message }) announces a run that could not announce itself
+// (sendRunNotification in the apps; without it such a run is only recorded).
+export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob = spawnJobProcess, keepAlive = false, notify = null } = {}) {
   let running = false;
   let stopped = false;
   const owner = randomUUID();
@@ -278,13 +383,25 @@ export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob
   }
 
   async function runDue(job) {
-    if (!markStarted(job, Date.now())) return;
+    const started = Date.now();
+    if (!markStarted(job, started)) return;
     recordDiagnostic("scheduled_job_started", { job: job.id });
     onEvent({ type: "started", job });
     let result;
     try { result = await runJob(job, { onSpawn: (pid) => recordChildProcess(job, pid) }); }
     catch (error) { result = { outcome: "Failed to start", error: error.message }; }
+    // The job was removed while it ran, and its process stopped with it
+    // (removeScheduledJob): nothing is left to finish, record or announce.
+    if (!jobExists(job.id)) {
+      recordDiagnostic("scheduled_job_removed_while_running", { job: job.id, phase: "scheduler" });
+      onEvent({ type: "finished", job, removed: true, result: { outcome: REMOVED_OUTCOME } });
+      return;
+    }
     finishJob(job, result, await keptFields(job, result));
+    if (!result.runRecord) {
+      const runRecord = await reportSilentRun(job, { started: new Date(started).toISOString(), outcome: result.outcome, error: result.error }, notify);
+      if (runRecord) result = { ...result, runRecord };
+    }
     recordDiagnostic("scheduled_job_finished", { job: job.id, outcome: String(result.outcome).replace(/\s+/g, "_").toLowerCase(), ok: ["Finished", "Verified"].includes(result.outcome) });
     if (!["Finished", "Verified", "Partial"].includes(result.outcome)) {
       reportIncident("scheduled_job_failed", { error: result.error || result.outcome, phase: "scheduler" });
@@ -292,11 +409,24 @@ export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob
     onEvent({ type: "finished", job, result });
   }
 
+  // The runs a dead scheduler left behind (markInterruptedJobs): each is
+  // recorded and announced once, by the scheduler that took over.
+  async function reportInterruptedRuns() {
+    while (interruptedRuns.length) {
+      const job = interruptedRuns.shift();
+      const began = Date.parse(job.last_run_at);
+      const started = new Date(Number.isNaN(began) ? Date.now() : began).toISOString();
+      const runRecord = await reportSilentRun(job, { started, outcome: INTERRUPTED_STATUS }, notify);
+      onEvent({ type: "finished", job, result: { outcome: INTERRUPTED_STATUS, error: INTERRUPTED_NOTE, ...(runRecord ? { runRecord } : {}) } });
+    }
+  }
+
   async function tick() {
     if (running || stopped) return;
     if (!readTunables().tunables.schedulerEnabled || !acquireSchedulerLock(LOCK_PATH, owner)) return;
     running = true;
     try {
+      await reportInterruptedRuns();
       retryUnfinished();
       for (const job of dueJobs()) {
         if (stopped) break;
@@ -376,13 +506,16 @@ function writeRunRecord(job, record) {
   const directory = join(SCHEDULE_RUNS_DIR, job.id);
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const path = join(directory, `${record.started.replace(/[:.]/g, "-")}.md`);
+  const reply = record.reply || "(no reply)";
   writeFileSync(path, [
     `# ${job.name}`, "",
     `- Started: ${record.started}`, `- Finished: ${record.finished}`, `- Outcome: ${record.outcome}`,
-    `- Session: ${record.sessionId ?? "not saved"}`, `- Workspace: ${process.cwd()}`,
+    `- Session: ${record.sessionId ?? "not saved"}`, `- Workspace: ${record.workspace ?? process.cwd()}`,
     `- Evidence: ${record.evidence ?? 'unavailable'}`,
-    ...(record.coverage ? [`- Subagent coverage: ${record.coverage.partial ? 'partial' : 'complete'}; gaps ${record.coverage.gaps}; sources ${record.coverage.artifacts}; changes ${record.coverage.changes} (private session refs; tool results only)`] : []), "",
-    "## Report", "", record.reply || "(no reply)",
+    ...(record.coverage ? [`- Subagent coverage: ${record.coverage.partial ? 'partial' : 'complete'}; gaps ${record.coverage.gaps}; sources ${record.coverage.artifacts}; changes ${record.coverage.changes} (private session refs; tool results only)`] : []),
+    // Read back by runReportText (schedule.js) to find where the reply ends.
+    reportLengthLine(reply), "",
+    "## Report", "", reply,
     ...(record.errors.length ? ["", "## Errors", "", ...record.errors.map((error) => `- ${error}`)] : []), "",
   ].join("\n"), { mode: 0o600 });
   pruneOldRuns(directory);
@@ -465,6 +598,14 @@ async function settleRunBackground(agent, job, startedAt) {
   } catch { /* the run's own result is unaffected */ }
 }
 
+// What a run returns when its job was removed while it ran. It leaves no run
+// record (the job's records went with the job) and sends no notification
+// (it would announce something the user deleted). A conversation it already
+// saved stays, like the other saved runs of a removed task.
+function removedRunResult(sessionId) {
+  return { outcome: REMOVED_OUTCOME, sessionId, error: "The task was removed while it was running." };
+}
+
 export async function runJobHere(jobId, { createAgent, notify } = {}) {
   const job = findJob(jobId);
   if (!job) return { outcome: "Missing", error: `No scheduled task with id ${jobId}.` };
@@ -510,6 +651,7 @@ export async function runJobHere(jobId, { createAgent, notify } = {}) {
     try { await agent.quit(); } finally { chatTakenIn?.(); bots?.setActiveBotRun(null); }
     if (sessionId) await discardRunCheckpoint(checkpoint, job);
   }
+  if (!jobExists(job.id)) return removedRunResult(sessionId);
   const statedOutcome = ui.outcome ?? (errors.length ? "Needs attention" : "Finished");
   const outcome = coverage?.partial && ["Finished", "Verified"].includes(statedOutcome) ? "Partial" : statedOutcome;
   const reply = ui.finalReply ?? "";
@@ -530,8 +672,7 @@ export async function runJobHere(jobId, { createAgent, notify } = {}) {
 export async function runJobCli(jobId) {
   const disarm = process.env.EDITH_SCHEDULED_CHILD === '1' ? installScheduledJobFence() : null;
   try {
-    const { notifyExecute } = await import("./notify.js");
-    const notify = (args) => notifyExecute(args);
+    const notify = sendRunNotification;
     // Direct jobs (health checks) never load the agent (and so never reach a model).
     const job = findJob(jobId);
     const result = isDirectJob(job) ? await runDirectJobHere(job, { notify })

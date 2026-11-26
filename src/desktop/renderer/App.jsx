@@ -393,13 +393,14 @@ export function App() {
     inputRestored: (chatId, nonce) => dispatch({ type: 'input-restored', chatId, nonce }),
     // View or Undo on a "learned" notice in a chat.
     // A bot's notebook update (kind 'notebook', name: the bot's id) opens
-    // that bot's page, and Undo puts back the notebook it replaced.
+    // that bot's page, and Undo puts back the notebook it replaced (refused
+    // once the notebook is no longer the one this notice produced).
     learnedAction: async (chatId, entry, action) => {
       const notebook = entry.learned?.kind === 'notebook';
       if (action === 'view') { if (notebook) showBots(entry.learned.name); else navigate('skills'); return; }
       if (action !== 'undo' || !entry.learned?.undoable) return;
       try {
-        if (notebook) { await api.bots.action(entry.learned.name, 'restore-notebook'); reloadBots(); }
+        if (notebook) { await api.bots.action(entry.learned.name, 'restore-notebook', entry.learned.version); reloadBots(); }
         else await api.learning.undo(entry.learned.name, entry.learned.version);
         dispatch({ type: 'learned-undone', chatId, entryId: entry.id });
       } catch (error) { report(error); }

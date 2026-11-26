@@ -37,8 +37,8 @@ async function main() {
   installCrashReporting();
   const ui = createReplUI();
   const agent = createAgent(ui);
-  const { startScheduler } = await import("./scheduler.js");
-  const scheduler = startScheduler({ onEvent: ({ type, job, result }) => ui.activity(type === "started"
+  const { startScheduler, sendRunNotification } = await import("./scheduler.js");
+  const scheduler = startScheduler({ notify: sendRunNotification, onEvent: ({ type, job, result }) => ui.activity(type === "started"
     ? `Scheduled task started: ${job.name}` : `Scheduled task ${job.name}: ${result.outcome}${result.sessionId ? ` (session ${result.sessionId})` : ""}`) });
   // Periodic work of features, such as keeping the Microsoft 365 sign-in fresh.
   const stopBackground = (await import("./features/index.js")).startFeatureBackground();
@@ -90,9 +90,9 @@ export function start() {
 // systemd user service or Task Scheduler entry).
 async function runSchedulerDaemon() {
   installCrashReporting();
-  const { startScheduler, schedulerStatus } = await import("./scheduler.js");
+  const { startScheduler, schedulerStatus, sendRunNotification } = await import("./scheduler.js");
   const log = (text) => console.log(`${new Date().toISOString()}  ${text}`);
-  const scheduler = startScheduler({ keepAlive: true, onEvent: ({ type, job, result }) =>
+  const scheduler = startScheduler({ keepAlive: true, notify: sendRunNotification, onEvent: ({ type, job, result }) =>
     log(type === "started" ? `started ${job.id} ${job.name}` : `finished ${job.id} ${job.name}: ${result.outcome}${result.runRecord ? ` (${result.runRecord})` : ""}`) });
   await scheduler.tick();
   const status = schedulerStatus();

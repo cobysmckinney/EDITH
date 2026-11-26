@@ -17,6 +17,7 @@ import {
 } from "../bots.js";
 import { createChatReviewer } from "../bot-chat-review.js";
 import { SCHEDULE_TOOL_DEFINITIONS, scheduleTaskTool, listScheduledTasksTool, cancelScheduledTaskTool } from "../schedule.js";
+import { removeScheduledJob } from "../scheduler.js";
 
 const SCHEDULE_HELP = "Local time. Cron \"minute hour day month weekday\" (\"0 8 * * 1-5\" = weekdays 8:00), " +
   "\"every 30m\"/\"every 2h\"/\"every 1d\", \"at 2026-09-26 09:00\" for once, or \"manual\" to run only when asked.";
@@ -226,7 +227,9 @@ export default {
   // One-off scheduled tasks share the bots' schedule store and tool group.
   definitions: [...definitions, ...SCHEDULE_TOOL_DEFINITIONS],
   readOnly: ["bot_list", "bot_get", "list_scheduled_tasks"],
-  handlers: { ...handlers, schedule_task: scheduleTaskTool, list_scheduled_tasks: listScheduledTasksTool, cancel_scheduled_task: cancelScheduledTaskTool },
+  handlers: { ...handlers, schedule_task: scheduleTaskTool, list_scheduled_tasks: listScheduledTasksTool,
+    // Cancelling a task also stops its run in progress.
+    cancel_scheduled_task: (args) => cancelScheduledTaskTool(args, removeScheduledJob) },
   assess: Object.fromEntries(MANAGING_TOOLS.map((name) => [name, (args, options) => assessUnattended(name, args, options)])),
   context: botsContext,
   guidance: "Bots: when the user wants a task done repeatedly or kept up over time, offer a bot (bot_create) instead of a " +

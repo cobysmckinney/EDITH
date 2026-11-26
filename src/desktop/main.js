@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { createAgent } from '../agent.js';
 import { collectDebugPack, saveDebugPack, setDebugStateProvider } from '../debug.js';
 import { installCrashReporting, reportIncident, onIncidentSaved } from '../incidents.js';
-import { startScheduler } from '../scheduler.js';
+import { startScheduler, sendRunNotification } from '../scheduler.js';
 import * as data from './data.js';
 import { windowsAdminAvailable } from '../features/windows-admin.js';
 import * as learning from './learning-data.js';
@@ -669,13 +669,14 @@ app.whenReady().then(async () => {
   window.webContents.session.setPermissionCheckHandler(() => false);
   window.on('focus', () => window.flashFrame(false));
   chats = createChats();
-  const scheduler = startScheduler({ onEvent: ({ type, job, result }) => {
+  const scheduler = startScheduler({ notify: sendRunNotification, onEvent: ({ type, job, result, removed }) => {
     globalActivity(type === 'started' ? `Scheduled task started: ${job.name}` : `Scheduled task ${job.name}: ${result.outcome}`);
     sendEvent({ type: 'schedule-changed' });
     if (type === 'finished') sendSessions();
     // A bot's run reports back in the chat with that bot: now when the chat
     // is open, otherwise when it next opens (the bot's row shows it waiting).
-    if (type === 'finished' && bots.validBotId(job.id) && job.kind === 'bot') {
+    // A bot deleted while it ran has no chat left to report to.
+    if (type === 'finished' && !removed && bots.validBotId(job.id) && job.kind === 'bot') {
       chats.botRunFinished(job.id, { outcome: result.outcome, report: result.reply || result.error, recorded: Boolean(result.runRecord) });
     }
   } });
