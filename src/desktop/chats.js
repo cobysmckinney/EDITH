@@ -482,6 +482,9 @@ export function createChatManager(options) {
     watchBackground();
     activeChatId = chats.has(saved?.activeChatId) ? saved.activeChatId : chats.keys().next().value ?? null;
     if (!activeChatId) activeChatId = createChat().id;
+    // The handoffs above were noted before the active chat was known. The
+    // window opens on that chat, so what it finished is not unseen.
+    chats.get(activeChatId).unseen = false;
   }
 
   // Renderer start (and restart after a reload or finished setup). Returns

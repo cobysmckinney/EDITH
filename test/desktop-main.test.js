@@ -173,3 +173,44 @@ test("with recovery off, a chat that finished in the background opens with its c
   assert.match(conversationText(next.manager, idle), /an idle conversation/, "the chat that was idle when the window closed");
   await next.manager.quitAll({ timeoutMs: 2000 });
 });
+
+// --- Closing the window: what counts as work, and what the next one shows ----
+
+const summaryOf = (manager, id) => manager.list().chats.find((chat) => chat.id === id);
+const messagesOf = (events, id) => events.filter((event) => event.chatId === id && event.type === "message").map((event) => event.entry.text);
+// Two processes that share a background folder: the closed window's and the next.
+function twoProcesses() {
+  const { listPath, directory } = setup();
+  const live = new Set([3001, 3002]);
+  const registry = (pid) => createBackgroundRegistry({ directory, pid, startedAt: Date.now(), alive: (owner) => live.has(owner) });
+  return { listPath, directory, live, registry };
+}
+const holdThenFinish = (gate) => async (messages, signal) => {
+  if (userSaid(messages, "long task")) { await abortable(gate.promise, signal); return final("long task finished"); }
+  return final("ok");
+};
+
+test("after a restart the chat on screen is not marked unseen; the others that finished are (#33)", async () => {
+  const env = twoProcesses();
+  const gate = deferred();
+  const old = await started(env.listPath, { reply: holdThenFinish(gate), background: env.registry(3001), backgroundPollMs: 20 });
+  const other = old.manager.create({ activate: false }).id;
+  await old.manager.whenStarted(other);
+  for (const id of [old.first, other]) old.manager.submit(id, "long task");
+  await until(() => [old.first, other].every((id) => old.manager.get(id).agent.busy), "both tasks running");
+  assert.equal(old.manager.activeChatId, old.first);
+  let done = false;
+  assert.equal(old.manager.drain({ onDone: () => { done = true; }, pollMs: 10 }), 2);
+  gate.resolve();
+  await until(() => done, "the closed window's process finishing");
+  env.live.delete(3001);
+
+  const next = await started(env.listPath, { reply: holdThenFinish(gate), background: env.registry(3002), backgroundPollMs: 20 });
+  assert.equal(next.manager.activeChatId, old.first);
+  assert.equal(summaryOf(next.manager, old.first).unseen, false, "the window opens on this chat: it is seen");
+  assert.equal(summaryOf(next.manager, other).unseen, true, "the other finished out of sight");
+  await until(() => settledDown(next.manager), "every chat restored");
+  assert.equal(summaryOf(next.manager, old.first).status, "idle");
+  assert.equal(summaryOf(next.manager, other).status, "done");
+  await next.manager.quitAll({ timeoutMs: 2000 });
+});
