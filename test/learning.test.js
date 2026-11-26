@@ -545,8 +545,8 @@ const isReflection = (messages) => typeof messages[0]?.content === "string" && m
 function scriptedAgent({ rounds = 5, reflect, dependencies = {} } = {}) {
   const sent = [];
   let step = 0;
-  const api = async (messages, _onText, _signal, options) => {
-    if (isReflection(messages)) { sent.push({ reflection: true, messages, options }); return reflect(messages, options); }
+  const api = async (messages, _onText, signal, options) => {
+    if (isReflection(messages)) { sent.push({ reflection: true, messages, options }); return reflect(messages, options, signal); }
     sent.push({ reflection: false });
     if (++step <= rounds) return toolCall("check_spooler", { command: `Get-Service Spooler -ComputerName prn0${step}` });
     step = 0; // every request: `rounds` tool calls, then a final reply
@@ -620,6 +620,53 @@ test("scheduled (headless) runs and the daily limit skip reflection", async () =
   assert.equal(limited.sent.filter((entry) => entry.reflection).length, 0);
   await limited.agent.quit();
   assert.deepEqual(readLearningConfig({ LEARNING: "SUGGEST", LEARNING_DAILY_LIMIT: "x" }), { mode: "suggest", dailyLimit: 20, scheduled: false, minToolCalls: 5, nudgeEvery: 8, curateWeekly: false });
+});
+
+// A reflection reply that arrives after `delayMs`, or rejects when its request is aborted.
+function slowReflection(delayMs, calls) {
+  return (_messages, options, signal) => new Promise((resolve, reject) => {
+    calls.push("started");
+    const timer = setTimeout(() => { calls.push("answered"); resolve(final(JSON.stringify({ action: "create_skill", skill: skill() }))); }, delayMs);
+    signal.addEventListener("abort", () => { clearTimeout(timer); calls.push("aborted"); reject(signal.reason); });
+  });
+}
+
+test("with LEARNING_SCHEDULED=1 a scheduled run lets its reflection finish before it quits", async () => {
+  config("LEARNING_SCHEDULED=1\n");
+  const { addJob } = await import("../src/schedule.js");
+  const { runJobHere } = await import("../src/scheduler.js");
+  const job = addJob({ name: "Spooler check", schedule: "every 6h", prompt: "Check the print spooler on every print server" });
+  const calls = [];
+  const reflect = slowReflection(150, calls);
+  let step = 0;
+  const api = async (messages, _onText, signal, options) => {
+    if (isReflection(messages)) return reflect(messages, options, signal);
+    return ++step <= 5 ? toolCall("check_spooler", { command: `Get-Service Spooler -ComputerName prn0${step}` }) : final("All spoolers are running.");
+  };
+  const result = await runJobHere(job.id, { createAgent: (ui, dependencies) => createAgent(ui,
+    { ...dependencies, executeLlmCall: api, loadCustomTools: async () => [custom("check_spooler", () => ({ content: "Running" }))] }) });
+  assert.equal(result.reply, "All spoolers are running.");
+  assert.deepEqual(calls, ["started", "answered"], "the reflection was not aborted by the run quitting");
+  assert.equal(readSkillFile("restart-print-spooler").meta.origin, "learned");
+  assert.equal(JSON.parse(readFileSync(join(CONFIG_DIR, "learning", "state.json"), "utf8")).reflections, 1);
+});
+
+test("waiting for background work is bounded, and a chat that quits still cancels its reflection", async () => {
+  const calls = [];
+  const { agent } = scriptedAgent({ reflect: slowReflection(60_000, calls) });
+  await agent.start();
+  await agent.submit("The print spooler on prn01 is stuck, fix it");
+  assert.equal(await agent.settleBackground(50), false, "still running when the bound is reached");
+  await agent.quit();
+  await learningIdle();
+  assert.deepEqual(calls, ["started", "aborted"]);
+  assert.equal(existsSync(join(SKILLS_DIR, "restart-print-spooler.md")), false);
+  // Nothing in flight: settled at once.
+  const idle = scriptedAgent({ rounds: 1, reflect: async () => assert.fail("a one-step task is not reviewed") });
+  await idle.agent.start();
+  await idle.agent.submit("what time is it");
+  assert.equal(await idle.agent.settleBackground(50), true);
+  await idle.agent.quit();
 });
 
 test("using a skill records its stats, and a fixed failure asks the reflection to patch it", async () => {

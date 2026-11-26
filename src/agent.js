@@ -109,6 +109,10 @@ export function createAgent(ui, dependencies = {}) {
     submit: ctx.submit,
     cancel: ctx.cancel,
     quit: ctx.quit,
+    // Unattended runs, before quit(): waits up to timeoutMs for background
+    // work that quitting would cancel (the learning review). Resolves whether
+    // it finished in time.
+    settleBackground: (timeoutMs) => ctx.settleBackground(timeoutMs),
     newConversation: ctx.newConversation,
     get conversation() { return ctx.conversation; },
     get toolMode() { return ctx.toolMode; },

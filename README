@@ -1116,7 +1116,8 @@ COMMANDS
                                            undo; suggest queues for review on the
                                            Skills page
                LEARNING_DAILY_LIMIT=20     reflections per day
-               LEARNING_SCHEDULED=0        also reflect on scheduled runs
+               LEARNING_SCHEDULED=0        also reflect on scheduled runs (a run
+                                           waits up to 5 minutes for its review)
                LEARNING_MIN_TOOL_CALLS=5   tool calls that make a task "complex"
                LEARNING_NUDGE_EVERY=8      turns without memory_save before a memory note
                LEARNING_CURATE_WEEKLY=0    run the curator weekly in the background

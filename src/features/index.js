@@ -51,6 +51,10 @@
 //                shell session; the next call then starts in the new one.
 //   onRequestFinished(event, { state, agentId }): after each request ends, optional;
 //                must return quickly (start background work, do not await it)
+//   settle(state):             resolves when the background work this state started has
+//                ended, optional (may be async). An unattended run awaits it, for a
+//                bounded time, before its agent quits (settleFeatureStates); a chat
+//                that closes does not wait, and disposeState cancels the work.
 //   turnNotes(state, turn):    { title: text } added to EDITH TURN CONTEXT, optional;
 //                turn is { userText, skills } (the current message, the chat's skills).
 //                Turn notes go at the end of the request, never in its cached prefix.
@@ -232,6 +236,12 @@ export function createFeatureStates(agentId, { ui } = {}) {
 export async function disposeFeatureStates(states = {}) {
   await Promise.allSettled(FEATURES.map((feature) =>
     Promise.resolve().then(() => feature.disposeState?.(states[feature.name]))));
+}
+
+// Resolves once every feature's background work for these states has ended.
+export async function settleFeatureStates(states = {}) {
+  await Promise.allSettled(FEATURES.map((feature) =>
+    Promise.resolve().then(() => feature.settle?.(states[feature.name]))));
 }
 
 export async function resetFeatureStates(states = {}) {
