@@ -144,6 +144,8 @@ export function safePath(path) {
     !/[. ]$/.test(segment) && !WINDOWS_RESERVED.test(segment) && segment.toLowerCase() !== "node_modules");
 }
 
+class Expired extends Error {}
+
 // The signed channel manifest, checked field by field. Throws on anything unexpected.
 export function parseManifest(bytes, channel, now = Date.now()) {
   let manifest;
@@ -152,7 +154,7 @@ export function parseManifest(bytes, channel, now = Date.now()) {
     VERSION.test(manifest.version ?? "") && COMMIT.test(manifest.commit ?? "") && !Number.isNaN(Date.parse(manifest.releasedAt)) &&
     !Number.isNaN(Date.parse(manifest.expires)) && Array.isArray(manifest.files) && manifest.files.length > 0 && manifest.files.length <= MAX_FILES;
   if (!valid) throw new Error("The release manifest is missing fields or has invalid values.");
-  if (Date.parse(manifest.expires) <= now) throw new Error(`The ${channel} release information expired on ${manifest.expires.slice(0, 10)}; ask whoever publishes EDITH to republish it.`);
+  if (Date.parse(manifest.expires) <= now) throw new Expired(`The ${channel} release information expired on ${manifest.expires.slice(0, 10)}; ask whoever publishes EDITH to republish it.`);
   const seen = new Set();
   let total = 0;
   const files = manifest.files.map((entry) => {
@@ -225,16 +227,25 @@ async function signedManifest(base, channel, options) {
 }
 
 // The release to install: stable's newest, or for beta whichever of beta and
-// stable is newer (as the updater does).
+// stable is newer (as the updater does). Beta reads two manifests, so one
+// that is missing or has expired leaves the other; an expired manifest is
+// never installed.
 export async function latestRelease(base, channel, options = {}) {
-  const stable = await signedManifest(base, "stable", options).catch((error) => {
-    if (error instanceof NotFound && channel === "beta") return null;
-    if (error instanceof NotFound) throw new Error(`No EDITH release has been published at ${base} yet.`);
-    throw error;
+  const unpublished = () => new Error(`No EDITH release has been published at ${base} yet.`);
+  const expired = {};
+  const usable = (name) => signedManifest(base, name, options).catch((error) => {
+    if (error instanceof NotFound) return null;
+    if (!(error instanceof Expired) || channel !== "beta") throw error;
+    expired[name] = error;
+    return null;
   });
-  if (channel !== "beta") return stable;
-  const beta = await signedManifest(base, "beta", options).catch((error) => { if (error instanceof NotFound) return null; throw error; });
-  if (!beta && !stable) throw new Error(`No EDITH release has been published at ${base} yet.`);
+  const stable = await usable("stable");
+  if (channel !== "beta") {
+    if (!stable) throw unpublished();
+    return stable;
+  }
+  const beta = await usable("beta");
+  if (!beta && !stable) throw expired.beta ?? expired.stable ?? unpublished();
   return beta && (!stable || Date.parse(beta.releasedAt) > Date.parse(stable.releasedAt)) ? beta : stable;
 }
 

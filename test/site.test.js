@@ -209,6 +209,23 @@ test("beta installs whichever of beta and stable is newer", async (t) => {
   }
 });
 
+test("a beta install uses the other channel when one channel's release information has expired", async (t) => {
+  const past = new Date(Date.now() - DAY).toISOString();
+  const stable = release(FILES, { commit: "1111111" });
+  const beta = release(FILES, { channel: "beta", commit: "2222222", releasedAt: "2026-11-22T10:00:00.000Z" });
+  const expiredStable = release(FILES, { commit: "1111111", expires: past });
+  // Dated after stable: an expired manifest still never wins.
+  const expiredBeta = release(FILES, { channel: "beta", commit: "2222222", releasedAt: "2026-11-22T10:00:00.000Z", expires: past });
+  const installed = async (files, channel = "beta") => install({ directory: join(folder(t), "EDITH"), channel, base: (await server(t, files)).base, ...quiet });
+  assert.equal((await installed({ ...stable, ...expiredBeta })).commit, "1111111", "nothing went to beta for a while: stable installs");
+  assert.equal((await installed({ ...expiredStable, ...beta })).commit, "2222222", "only betas for a while: the beta installs");
+  await assert.rejects(installed({ ...expiredStable, ...expiredBeta }), /beta release information expired/);
+  await assert.rejects(installed(expiredBeta), /beta release information expired/);
+  await assert.rejects(installed({ ...expiredStable, ...beta }, "stable"), /stable release information expired/, "a stable install has no other channel");
+  const forged = { ...beta, "channels/beta.json.sig": stable["channels/stable.json.sig"] };
+  await assert.rejects(installed({ ...stable, ...forged }), /not signed by the EDITH release key/, "only expiry and absence are tolerated");
+});
+
 test("installer manifest checks match the app's path rules", () => {
   for (const path of ["src/main.js", "docs/a b.txt", "scripts/install-edith.ps1"]) assert.ok(safePath(path), path);
   for (const path of ["../x", "a/../b", "/abs", "C:/x", "node_modules/x", "release.json", ".git/config", "con.txt", "a/b. ", "versions/x"]) assert.ok(!safePath(path), path);
