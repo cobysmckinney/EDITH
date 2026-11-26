@@ -11,7 +11,7 @@ import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import { CONFIG_DIR, SCHEDULE_RUNS_DIR } from "./constants.js";
-import { readJobs, updateJobs, nextRunAfter, findJob, isBotJob } from "./schedule.js";
+import { readJobs, updateJobs, nextRunAfter, findJob, isBotJob, reportLengthLine } from "./schedule.js";
 import { readTunables } from "./config.js";
 import { recordDiagnostic } from "./diagnostics.js";
 import { reportIncident } from "./incidents.js";
@@ -372,13 +372,16 @@ function writeRunRecord(job, record) {
   const directory = join(SCHEDULE_RUNS_DIR, job.id);
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const path = join(directory, `${record.started.replace(/[:.]/g, "-")}.md`);
+  const reply = record.reply || "(no reply)";
   writeFileSync(path, [
     `# ${job.name}`, "",
     `- Started: ${record.started}`, `- Finished: ${record.finished}`, `- Outcome: ${record.outcome}`,
     `- Session: ${record.sessionId ?? "not saved"}`, `- Workspace: ${process.cwd()}`,
     `- Evidence: ${record.evidence ?? 'unavailable'}`,
-    ...(record.coverage ? [`- Subagent coverage: ${record.coverage.partial ? 'partial' : 'complete'}; gaps ${record.coverage.gaps}; sources ${record.coverage.artifacts}; changes ${record.coverage.changes} (private session refs; tool results only)`] : []), "",
-    "## Report", "", record.reply || "(no reply)",
+    ...(record.coverage ? [`- Subagent coverage: ${record.coverage.partial ? 'partial' : 'complete'}; gaps ${record.coverage.gaps}; sources ${record.coverage.artifacts}; changes ${record.coverage.changes} (private session refs; tool results only)`] : []),
+    // Read back by runReportText (schedule.js) to find where the reply ends.
+    reportLengthLine(reply), "",
+    "## Report", "", reply,
     ...(record.errors.length ? ["", "## Errors", "", ...record.errors.map((error) => `- ${error}`)] : []), "",
   ].join("\n"), { mode: 0o600 });
   pruneOldRuns(directory);
