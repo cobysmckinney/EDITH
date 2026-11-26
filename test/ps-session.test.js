@@ -83,6 +83,29 @@ test("session script keeps the one-off exit-code rules and quotes cwd literally"
   assert.match(script, /\$ErrorActionPreference = 'Stop'/);
 });
 
+test("every quote character PowerShell recognises is doubled, so a folder name cannot end the string", async () => {
+  const { psQuote } = await import("../src/powershell-quote.js");
+  assert.equal(psQuote("C:\\John\u2019s Files"), "'C:\\John\u2019\u2019s Files'");
+  assert.equal(psQuote("a'b\u2018c\u2019d\u201ae\u201bf"), "'a''b\u2018\u2018c\u2019\u2019d\u201a\u201ae\u201b\u201bf'");
+  const hostile = "C:\\x\\a\u2019;Write-Output INJECTED;\u2018b";
+  const line = buildSessionScript("Write-Output hi", hostile).split("\n").find((entry) => entry.startsWith("Set-Location"));
+  assert.equal(line, `Set-Location -LiteralPath 'C:\\x\\a\u2019\u2019;Write-Output INJECTED;\u2018\u2018b'`);
+});
+
+test("a folder named with a typographic quote works as cwd and runs nothing from its name", { skip: !windows }, async () => {
+  const plain = join(workspace, "John\u2019s Files");
+  const hostile = join(workspace, "a\u2019;Write-Output INJECTED-BY-FOLDER-NAME;\u2018b");
+  mkdirSync(plain, { recursive: true });
+  mkdirSync(hostile, { recursive: true });
+  const session = newSession();
+  for (const cwd of [plain, hostile]) {
+    const result = await session.run({ command: "Write-Output hello", cwd });
+    assert.equal(result.exit_code, 0, JSON.stringify(result));
+    assert.equal(result.stdout.trim(), "hello");
+    assert.equal(result.cwd, cwd);
+  }
+});
+
 test("output spool keeps small output in memory and streams large output to one labeled file", () => {
   const root = join(fixture, "spool");
   const small = createOutputSpool({ root, threshold: 100 });

@@ -44,6 +44,7 @@ import { fileURLToPath } from "node:url";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { workspaceDirectory } from "./workspace.js";
+import { psQuote } from "./powershell-quote.js";
 import { classifyCommand, classifyParsedCommands } from "./command-safety.js";
 import { recordDiagnostic } from "./diagnostics.js";
 
@@ -83,8 +84,7 @@ const worker = {
 };
 
 function loaderCommand() {
-  const path = WORKER_SCRIPT.replace(/'/g, "''");
-  const script = `& ([scriptblock]::Create([IO.File]::ReadAllText('${path}', [Text.Encoding]::UTF8)))`;
+  const script = `& ([scriptblock]::Create([IO.File]::ReadAllText(${psQuote(WORKER_SCRIPT)}, [Text.Encoding]::UTF8)))`;
   return Buffer.from(script, "utf16le").toString("base64");
 }
 

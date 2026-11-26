@@ -11,6 +11,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runPowerShellScript } from "./powershell-run.js";
+import { psQuote } from "./powershell-quote.js";
 
 const toBase64 = (text) => Buffer.from(String(text), "utf8").toString("base64");
 const decode = (base64) => `[System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${base64}'))`;
@@ -80,7 +81,7 @@ export function remotePowerShellBody(body, { params = {}, files = [], connect })
     connect,
     `$__remoteScript = [scriptblock]::Create(${decode(toBase64(remote))})`,
     `$__remoteParams = ${decode(toBase64(JSON.stringify(params)))}`,
-    `$__reply = Invoke-Command @__connect -ScriptBlock $__remoteScript -ArgumentList $__remoteParams, ([string[]]@(${files.map((name) => `'${String(name).replace(/'/g, "''")}'`).join(", ")}))`,
+    `$__reply = Invoke-Command @__connect -ScriptBlock $__remoteScript -ArgumentList $__remoteParams, ([string[]]@(${files.map(psQuote).join(", ")}))`,
     "$__connect = $null",
     "$__reply = @($__reply) | Select-Object -Last 1",
     "if ($null -eq $__reply) { throw 'The remote computer returned no result.' }",

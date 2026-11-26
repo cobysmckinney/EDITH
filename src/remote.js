@@ -26,6 +26,7 @@ import { MAX_SHELL_TIMEOUT_MS } from "./constants.js";
 import { isValidAddress, resolveTargets, readHosts, isLocalHostName } from "./hosts.js";
 import { credentialPath } from "./credentials.js";
 import { runPowerShellJson } from "./powershell-json.js";
+import { psQuote } from "./powershell-quote.js";
 import { recordDiagnostic } from "./diagnostics.js";
 import { sessionFor } from "./features/shell-session.js";
 
@@ -781,7 +782,7 @@ export function connectScript(host, { credentialDir } = {}) {
   if (host.port) lines.push(`$__connect.Port = ${Number(host.port)}`);
   if (host.use_ssl) lines.push("$__connect.UseSSL = $true");
   if (host.auth === "credential" && host.credential_ref) {
-    lines.push(`$__connect.Credential = Import-Clixml -LiteralPath '${credentialPath(host.credential_ref, credentialDir).replace(/'/g, "''")}'`);
+    lines.push(`$__connect.Credential = Import-Clixml -LiteralPath ${psQuote(credentialPath(host.credential_ref, credentialDir))}`);
   }
   return lines.join("\n");
 }

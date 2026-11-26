@@ -28,6 +28,7 @@ import { randomBytes } from "node:crypto";
 import { StringDecoder } from "node:string_decoder";
 import { recordDiagnostic } from "./diagnostics.js";
 import { shellLabel } from "./constants.js";
+import { psQuote } from "./powershell-quote.js";
 import {
   POWERSHELL_EXECUTABLE, createShellCapture, fullOutputHeader, normalizeShellTimeout,
   liveShellOutput, resolveShellCwd, runShellTool, validateShellCommand,
@@ -259,10 +260,6 @@ while ($true) {
 // as live text instead of CLIXML buffered until the process exits.
 const HOST_LOADER = "iex ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:EDITH_PS_BOOT)))";
 
-function quotePowerShellLiteral(text) {
-  return `'${String(text).replace(/'/g, "''")}'`;
-}
-
 // Same exit-code rules as buildPowerShellScript in shell.js, but in the
 // session's global scope and without exiting: native exit code if set, else 1
 // when the last statement failed or a terminating error occurred, else 0.
@@ -282,7 +279,7 @@ export function buildSessionScript(command, cwd) {
     "$global:LASTEXITCODE = 0",
     "$global:__edith_ok = $true",
     "try {",
-    ...(cwd ? [`Set-Location -LiteralPath ${quotePowerShellLiteral(cwd)}`] : []),
+    ...(cwd ? [`Set-Location -LiteralPath ${psQuote(cwd)}`] : []),
     "try { [Environment]::CurrentDirectory = $ExecutionContext.SessionState.Path.CurrentFileSystemLocation.ProviderPath } catch { }",
     `  $__edith_text = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encoded}'))`,
     "  try { $__edith_block = [ScriptBlock]::Create($__edith_text + [Environment]::NewLine + [Environment]::NewLine + '$__edith_ok = $?') }",

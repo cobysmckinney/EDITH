@@ -70,6 +70,7 @@ import { PassThrough } from "node:stream";
 import { randomBytes } from "node:crypto";
 import { PowerShellSession, SESSION_HOST_SCRIPT, PIPE_PREFIX, listen, killProcessTree } from "./ps-session.js";
 import { workspaceDirectory } from "./workspace.js";
+import { psQuote } from "./powershell-quote.js";
 import { runPowerShellScript } from "./powershell-run.js";
 import { isScreenLocked } from "./screen-lock.js";
 import { recordDiagnostic } from "./diagnostics.js";
@@ -116,7 +117,7 @@ const count = (outcome, extra = {}) => {
 
 // ---- launch ----------------------------------------------------------------
 
-const quotePs = (text) => `'${String(text).replace(/'/g, "''")}'`;
+const quotePs = psQuote;
 
 // The helper's loader: runs elevated, connects to the control pipe, checks the
 // pipe server is EDITH, authenticates and runs the host script it receives.

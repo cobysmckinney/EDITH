@@ -29,6 +29,7 @@ import { classifyCommand, classifyParsedCommands } from "./command-safety.js";
 import { workspaceDirectory } from "./workspace.js";
 import { describeProtection, resolveAbsPath } from "./paths.js";
 import { runShellTool } from "./shell.js";
+import { psQuote } from "./powershell-quote.js";
 
 export { SCRIPTS_DIR };
 export const SCRIPTS_ARCHIVE_DIR = join(SCRIPTS_DIR, ".archive");
@@ -164,7 +165,7 @@ function helpLine(text) {
 
 function exampleValue(parameter) {
   if (/^switch/i.test(parameter.type ?? "")) return null;
-  if (parameter.validate_set?.length) return `'${String(parameter.validate_set[0]).replace(/'/g, "''")}'`;
+  if (parameter.validate_set?.length) return psQuote(parameter.validate_set[0]);
   if (/int|long|double|decimal|single|byte/i.test(parameter.type ?? "")) return "1";
   return "'<value>'";
 }
@@ -548,12 +549,9 @@ export function bindScriptParameters(declared = [], given = {}) {
 // ---------------------------------------------------------------------------
 // Running
 
-// A PowerShell single-quoted literal. PowerShell also treats the typographic
-// single quotes as quote characters, so they are doubled too. Only paths EDITH
-// chose are quoted this way; parameter values never enter the command text.
-export function psQuote(text) {
-  return `'${String(text).replace(/['‘’‚‛]/g, "$&$&")}'`;
-}
+// Only paths EDITH chose are quoted (psQuote); parameter values never enter
+// the command text.
+export { psQuote };
 
 // The command that runs a saved script with parameters read from a JSON file.
 export function buildRunCommand(scriptPath, paramsPath) {
