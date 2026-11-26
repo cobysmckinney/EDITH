@@ -75,13 +75,58 @@ function eventSize(event) {
   return 128;
 }
 
+// What the events trimmed from a replay buffer left in effect, so a trimmed
+// snapshot still starts from the chat's real state: the latest of each state
+// event (the command list and meta are sent once, at start), the start of a
+// run whose end was not trimmed, its steps still running, a prompt still
+// open and a follow-up still queued. Bounded: one event per kind and at most
+// MAX_CARRIED_STEPS running steps.
+const STATE_EVENTS = new Set(["initialize", "meta", "state", "plan", "usage", "reasoning-visible"]);
+const MAX_CARRIED_STEPS = 64;
+function createCarriedState() {
+  const kept = new Map();
+  const stepKeys = () => [...kept.keys()].filter((key) => key.startsWith("step:"));
+  const forget = (keys) => { for (const key of keys) kept.delete(key); };
+  return {
+    // An event left the buffer: it may replace or end what is kept.
+    trimmed(event) {
+      switch (event.type) {
+        case "run-start": case "prompt": kept.set(event.type, event); break;
+        case "dismiss-prompt": if (kept.get("prompt")?.id === event.id) kept.delete("prompt"); break;
+        case "follow-up": if (event.status === "queued") kept.set(event.type, event); else kept.delete(event.type); break;
+        case "step-start":
+          kept.set(`step:${event.id}`, event);
+          forget(stepKeys().slice(0, -MAX_CARRIED_STEPS));
+          break;
+        case "step-finish": kept.delete(`step:${event.id}`); break;
+        case "finished":
+          // The run is over: its start and steps are history. A paused task
+          // continues by itself and still reads its queued follow-up.
+          forget(["run-start", ...stepKeys(), ...(event.outcome === "Paused" ? [] : ["follow-up"])]);
+          break;
+        default: if (STATE_EVENTS.has(event.type)) kept.set(event.type, event);
+      }
+    },
+    // The conversation was replaced: only the command list still applies.
+    reset() { forget([...kept.keys()].filter((key) => key !== "initialize")); },
+    // Oldest first; every one is older than the events still in the buffer.
+    events: () => [...kept.values()].sort((a, b) => a.seq - b.seq),
+  };
+}
+
 // A running step's live output is kept apart from the event list, as one
 // bounded tail per step, so a chatty command cannot push the conversation
 // out of the replay budget. It is dropped when the step finishes.
 export function createReplayBuffer(limits = REPLAY_LIMITS) {
   let events = [], chars = 0, truncated = false;
   const live = new Map();
-  const dropOldest = () => { chars -= eventSize(events.shift()); truncated = true; };
+  const carried = createCarriedState();
+  const dropOldest = () => {
+    const event = events.shift();
+    chars -= eventSize(event);
+    carried.trimmed(event);
+    truncated = true;
+  };
   return {
     push(event) {
       if (TRANSIENT_EVENTS.has(event.type)) return;
@@ -95,6 +140,7 @@ export function createReplayBuffer(limits = REPLAY_LIMITS) {
         // The command list is sent once, when the chat starts. A /resume
         // right after must not lose it for a view that hydrates later.
         events = events.filter((earlier) => earlier.type === "initialize").slice(-1);
+        carried.reset();
         chars = events.reduce((sum, earlier) => sum + eventSize(earlier), 0);
         truncated = false;
         live.clear();
@@ -107,7 +153,7 @@ export function createReplayBuffer(limits = REPLAY_LIMITS) {
       chars += eventSize(event);
       while (events.length > 1 && (events.length > limits.events || chars > limits.chars)) dropOldest();
     },
-    view: () => ({ events: [...events, ...live.values()], truncated }),
+    view: () => ({ events: [...carried.events(), ...events, ...live.values()], truncated }),
   };
 }
 

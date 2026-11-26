@@ -314,3 +314,111 @@ test("a process finishing chats keeps refreshing its record, and a refreshed rec
   await until(() => !summaryOf(next.manager, old.first).background, "the finished chat opening");
   await until(() => /long task finished/.test(conversationText(next.manager, old.first)), "its conversation");
 });
+
+// --- The replay buffer when it trims (#34) ------------------------------------
+
+const { createReplayBuffer } = await import("../src/desktop/chats.js");
+const { createChat: createViewChat, hydrateChat, receiveChatEvent } = await import("../src/desktop/renderer/chat-store.js");
+// A buffer that keeps few events, fed like a chat feeds it (seq from 1).
+function smallBuffer(events = 8) {
+  const buffer = createReplayBuffer({ events, chars: 1_000_000 });
+  let seq = 0;
+  const push = (type, fields = {}) => buffer.push({ type, ...fields, chatId: "chat-0000000000e5", seq: ++seq });
+  const say = (count, role = "EDITH") => { for (let i = 0; i < count; i++) push("message", { entry: { id: 1000 + seq, role, text: `line ${seq}` } }); };
+  // The view a reloaded renderer builds from the snapshot.
+  const view = () => hydrateChat(createViewChat("chat-0000000000e5"), { chatId: "chat-0000000000e5", seq, ...buffer.view() });
+  return { buffer, push, say, view, seq: () => seq };
+}
+const COMMANDS = [{ name: "/new", description: "Start a new conversation" }];
+const types = (buffer) => buffer.view().events.map((event) => event.type);
+
+test("a trimmed snapshot still starts with the command list and the chat's meta (#34)", () => {
+  const { buffer, push, say, view } = smallBuffer();
+  push("initialize", { commands: COMMANDS });
+  push("meta", { meta: { approvalMode: "ask", foreground: false }, model: "first-model" });
+  push("state", { phase: "Ready", busy: false });
+  say(10);
+  push("meta", { meta: { approvalMode: "auto", foreground: true }, model: "second-model" });
+  say(30);
+  const snapshot = buffer.view();
+  assert.equal(snapshot.truncated, true);
+  assert.ok(snapshot.events.length <= 8 + 6, "what is kept beside the newest events is a handful of state events");
+  assert.ok(snapshot.events.every((event, index) => index === 0 || event.seq > snapshot.events[index - 1].seq), "still in order");
+  const chat = view();
+  assert.deepEqual(chat.commands, COMMANDS, "slash commands are known, so /new typed during a task is refused, not sent as a correction");
+  assert.deepEqual(chat.meta, { approvalMode: "auto", foreground: true }, "the latest meta: the mode and Foreground switches show");
+  assert.equal(chat.model, "second-model");
+  assert.equal(chat.phase, "Ready");
+  assert.equal(chat.entries[0].id, "truncated", "the view still says earlier messages are not shown");
+});
+
+test("a snapshot trimmed in the middle of a run keeps the run, its running steps and its prompt (#34)", () => {
+  const { buffer, push, say, view } = smallBuffer();
+  push("initialize", { commands: COMMANDS });
+  push("meta", { meta: { approvalMode: "ask" }, model: "m" });
+  push("run-start");
+  push("state", { phase: "Delegating", busy: true });
+  push("plan", { plan: [{ text: "Collect the figures", status: "in_progress" }] });
+  push("step-start", { id: 1, label: "Delegate: research" });
+  push("step-start", { id: 2, label: "Read a.txt", parent: 1, agent: "research" });
+  push("step-finish", { id: 2, ok: true, summary: "3 lines", detail: "" });
+  push("follow-up", { status: "queued", text: "also check b.txt" });
+  push("prompt", { id: 77, kind: "confirm", title: "Allow this action?" });
+  push("prompt", { id: 78, kind: "confirm", title: "Allow this other action?" });
+  push("dismiss-prompt", { id: 77 });
+  say(20, "THINKING");
+  push("step-start", { id: 3, label: "Read b.txt", parent: 1, agent: "research" });
+  assert.equal(buffer.view().truncated, true);
+  assert.equal(types(buffer).includes("run-start"), true);
+
+  let chat = view();
+  assert.ok(chat.currentTurn, "the run in progress is a turn");
+  assert.deepEqual([chat.phase, chat.busy], ["Delegating", true]);
+  assert.deepEqual(chat.plan, [{ text: "Collect the figures", status: "in_progress" }]);
+  assert.equal(chat.prompt?.id, 78, "the approval still waiting, not the one already answered");
+  assert.deepEqual(chat.followUp, { text: "also check b.txt" });
+  const steps = chat.entries.filter((entry) => entry.role === "STEP");
+  assert.deepEqual(steps.map((step) => [step.id, step.label, step.status, step.parent ?? null]),
+    [["step-1", "Delegate: research", "running", null], ["step-3", "Read b.txt", "running", "step-1"]],
+    "the delegate step still running is there for its child to nest under; the finished child is not brought back");
+  assert.ok(steps.every((step) => step.turnId === chat.currentTurn), "no step falls outside a turn (#168)");
+  // The run ends after the reload: its steps settle with it.
+  const seq = chat.seq + 1;
+  chat = receiveChatEvent(chat, { type: "finished", outcome: "Stopped", chatId: chat.id, seq });
+  assert.equal(chat.currentTurn, null);
+  assert.equal(chat.entries.some((entry) => entry.status === "running"), false);
+});
+
+test("what a finished run left behind is not kept, and a reset keeps only the command list (#34)", () => {
+  const { buffer, push, say, view } = smallBuffer();
+  push("initialize", { commands: COMMANDS });
+  push("run-start");
+  push("step-start", { id: 1, label: "A step that was stopped" });
+  push("follow-up", { status: "queued", text: "never read" });
+  push("prompt", { id: 5, kind: "confirm" });
+  push("dismiss-prompt", { id: 5 });
+  push("finished", { outcome: "Stopped" });
+  push("state", { phase: "Ready", busy: false });
+  say(30);
+  assert.deepEqual(types(buffer).filter((type) => type !== "message"), ["initialize", "state"]);
+  const chat = view();
+  assert.deepEqual([chat.currentTurn, chat.prompt, chat.followUp, chat.busy], [null, null, null, false]);
+  assert.equal(chat.entries.some((entry) => entry.role === "STEP"), false);
+
+  // /new after the buffer trimmed: the command list is sent once, at start.
+  push("reset");
+  push("meta", { meta: { approvalMode: "ask" }, model: "m" });
+  assert.deepEqual(types(buffer), ["initialize", "reset", "meta"]);
+  assert.equal(buffer.view().truncated, false);
+  assert.deepEqual(view().commands, COMMANDS);
+});
+
+test("steps that never finish cannot make the kept state grow without limit (#34)", () => {
+  const { buffer, push } = smallBuffer();
+  push("initialize", { commands: COMMANDS });
+  push("run-start");
+  for (let id = 1; id <= 500; id++) push("step-start", { id, label: `Step ${id}` });
+  const kept = buffer.view().events;
+  assert.ok(kept.length <= 8 + 2 + 64, `kept ${kept.length} events`);
+  assert.equal(kept.at(-1).id, 500);
+});

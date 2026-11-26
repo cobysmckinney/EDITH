@@ -333,7 +333,13 @@ batched per chat). Events without `chatId` are global.
 its last `reset`, oldest first, preceded by the chat's `initialize` event (its
 command list is sent once, at start) (consecutive `append`s merged; one-off hints
 `restore-input`, `focus`, `follow`, `activity-visible` and `side` answers omitted). Bounded to 5000
-events / ~3M characters; `truncated` means the oldest were dropped. To switch
+events / ~3M characters; `truncated` means the oldest were dropped. What the
+dropped events left in effect still comes first, so a truncated snapshot
+rebuilds the same state: the latest `initialize`, `meta`, `state`, `plan`,
+`usage` and `reasoning-visible`; the `run-start` of a run whose `finished` was
+not dropped (every step in a snapshot follows its `run-start`) and the
+`step-start` of its steps still running (at most 64); a `prompt` not yet
+dismissed; and a `follow-up` still `queued`. To switch
 views without gaps: buffer live events for the chat, apply the snapshot, then
 apply buffered events with `seq > snapshot.seq` (the preload's `show()` does this).
 
