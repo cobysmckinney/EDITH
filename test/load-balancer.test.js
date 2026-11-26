@@ -2,7 +2,7 @@ import test, { beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { executeLlmCall } from "../src/api.js";
 import { balanceRoutes, matchModel } from "../src/providers.js";
-import { createBalancer, balancedLlmCall, exhaustedFor, parseDuration, routingView, MIN_HEDGE_MS, MAX_HEDGE_MS } from "../src/load-balancer.js";
+import { createBalancer, balancedLlmCall, exhaustedFor, parseDuration, routingView, MIN_HEDGE_MS, MAX_HEDGE_MS, MAX_COOLDOWN_MS } from "../src/load-balancer.js";
 
 const provider = (id, fields = {}) => ({ id, kind: "api", name: id.toUpperCase(), apiUrl: `https://${id}.invalid/v1`, apiKey: `${id}-key`,
   toolMode: "native", models: [], catalog: [], ...fields });
@@ -131,6 +131,73 @@ test("a provider-specific failure moves on, but a malformed request and the retr
   assert.equal(calls, 1, "failover uses the one retry budget");
 });
 
+test("a request a provider rejects as malformed does not rest that provider for other requests", async () => {
+  const balancer = createBalancer();
+  const hosts = [];
+  const send = (extra = {}) => executeLlmCall([], () => {}, undefined, { mode: "bridge", retries: 0, timeoutMs: 1000, routes, balancer, ...extra });
+  globalThis.fetch = async (url) => { hosts.push(new URL(url).host); return Response.json({ error: { message: "Request too large" } }, { status: hosts.length === 1 ? 400 : 422 }); };
+  await assert.rejects(send(), /400/);
+  await assert.rejects(send(), /422/);
+  assert.deepEqual(hosts, ["a.invalid", "b.invalid"]);
+  assert.equal(balancer.isAvailable(routes[0]) && balancer.isAvailable(routes[1]), true, "neither provider rests");
+  assert.equal(balancer.snapshot().a.strikes + balancer.snapshot().b.strikes, 0, "nor counts against it");
+  const waits = [];
+  globalThis.fetch = async () => sse("ok");
+  assert.equal((await send({ onRetry: (retry) => waits.push(retry) })).text, "ok");
+  assert.deepEqual(waits, [], "another chat's request is sent at once");
+});
+
+test("a provider resting for its key or model is not waited for: it is asked at once, and its rest ends when it answers", async () => {
+  const balancer = createBalancer();
+  const only = [routes[1]];
+  const waits = [];
+  const send = () => executeLlmCall([], () => {}, undefined, { mode: "bridge", retries: 0, timeoutMs: 1000, routes: only, balancer, onRetry: (retry) => waits.push(retry) });
+  globalThis.fetch = async () => Response.json({ error: { message: "Invalid API key" } }, { status: 401 });
+  await assert.rejects(send(), /401/);
+  assert.equal(balancer.restCause(only[0]), "provider");
+  const started = Date.now();
+  await assert.rejects(send(), /401/, "still wrong: its own error, at once");
+  globalThis.fetch = async () => sse("fixed");
+  assert.equal((await send()).text, "fixed");
+  assert.deepEqual(waits, [], "no request waited for the rest to end");
+  assert.ok(Date.now() - started < 5_000);
+  assert.equal(balancer.isAvailable(only[0]), true, "the rest ended with the answer");
+});
+
+test("a provider saved with a new key or endpoint, or switched back on, starts without its old rest", () => {
+  const balancer = createBalancer({ now: () => 0 });
+  balancer.failed(routes[0], { kind: "provider" });
+  assert.equal(balancer.availableIn(routes[0]), MAX_COOLDOWN_MS);
+  assert.equal(balancer.availableIn({ ...routes[0], model: "m2" }), MAX_COOLDOWN_MS, "another model of the same provider changes nothing");
+  assert.equal(balancer.isAvailable({ ...routes[0], apiKey: "new-key" }), true);
+  assert.equal(balancer.snapshot().a.strikes, 0);
+  assert.equal(JSON.stringify(balancer.snapshot()).includes("key"), false, "the snapshot holds no key");
+  balancer.failed(routes[1], { kind: "provider" });
+  balancer.clear("b");
+  assert.equal(balancer.isAvailable(routes[1]), true);
+});
+
+test("a provider switched off for a usage limit and re-enabled is not left resting", async () => {
+  const state = { active: "a", balance: { enabled: true },
+    providers: [provider("a", { toolMode: "bridge" }), provider("b", { toolMode: "bridge", catalog: ["m1"] })] };
+  const env = { MODEL: "m1", TOOL_MODE: "bridge", MODEL_RUNTIME: "api" };
+  const balancer = createBalancer();
+  const [routeA] = balanceRoutes(state, { model: "m1", toolMode: "bridge" });
+  const send = () => balancedLlmCall([], () => {}, undefined, { mode: "bridge", retries: 0, timeoutMs: 1000, balancer, affinity: {} },
+    { env, read: () => state, record: (id, { resetAt }) => { state.providers.find((entry) => entry.id === id).disabledUntil = resetAt.toISOString(); return resetAt; } });
+  globalThis.fetch = async (url) => (new URL(url).host === "a.invalid"
+    ? Response.json({ error: { message: "You exceeded your current quota", code: "insufficient_quota" } }, { status: 429 }) : sse("From B"));
+  // A is asked first or second (the balancer's turn-taking); either way it ends up switched off.
+  while (!state.providers[0].disabledUntil) assert.equal((await send()).text, "From B");
+  assert.equal(balancer.restCause(routeA), "provider");
+  assert.equal((await send()).text, "From B", "while A is off, B serves");
+  assert.equal(balancer.restCause(routeA), "provider", "and A keeps resting");
+  delete state.providers[0].disabledUntil; // Re-enabled in Settings.
+  globalThis.fetch = async () => sse("ok");
+  await send();
+  assert.equal(balancer.isAvailable(routeA), true);
+});
+
 // A provider whose response headers arrive after `ms`.
 const delayed = (ms, text, signal) => new Promise((resolve, reject) => {
   const timer = setTimeout(() => resolve(sse(text)), ms);
@@ -173,8 +240,25 @@ test("with every provider rate limited, the request waits only until the first o
   assert.equal(reply.provider, "A");
   assert.deepEqual(hosts, ["a.invalid"]);
   assert.ok(retries[0].delay <= 40 && retries[0].delay > 0);
-  assert.match(retries[0].reason, /Every provider for this model is rate limited; waiting for A/);
+  assert.match(retries[0].reason, /Every provider for this model is resting; waiting for A \(rate limited\)/);
   assert.equal(timed.availableIn(routes[1]) > 0, true, "B keeps resting");
+});
+
+test("the wait names its cause, and is for a provider that waiting can free, not one with a wrong key", async () => {
+  const retries = [];
+  const base = Date.now();
+  const timed = createBalancer({ now: () => Date.now() - base });
+  // B's rest is the shorter one, but waiting does not fix a key.
+  timed.failed(routes[1], { retryAfterMs: 20, kind: "provider" });
+  timed.failed(routes[0], { retryAfterMs: 60, kind: "server" });
+  const hosts = [];
+  globalThis.fetch = async (url) => { hosts.push(new URL(url).host); return sse("ok"); };
+  const reply = await executeLlmCall([], () => {}, undefined, { mode: "bridge", retries: 0, timeoutMs: 1000, routes, balancer: timed,
+    onRetry: (retry) => retries.push(retry) });
+  assert.equal(reply.provider, "A");
+  assert.equal(hosts[0], "a.invalid");
+  assert.ok(retries[0].delay > 20 && retries[0].delay <= 60);
+  assert.match(retries[0].reason, /Every provider for this model is resting; waiting for A \(server error\)/);
 });
 
 test("each chat's own provider is used for its requests, with that provider's key, model and tool mode", async () => {

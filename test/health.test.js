@@ -24,6 +24,9 @@ const restoreEnv = () => {
 restoreEnv();
 
 const windows = process.platform === "win32";
+// Where PowerShell's parser is missing, a stand-in that finds nothing wrong:
+// a custom check that cannot be parsed is refused (test/admin-hosts-health.test.js).
+const parse = windows ? undefined : async () => ({ available: true, ok: true, commands: [], dynamic: [] });
 const T = health.DEFAULT_THRESHOLDS;
 const GB = 1024 ** 3;
 const NOW = Date.parse("2026-11-24T12:00:00Z");
@@ -213,7 +216,7 @@ test("baseline save merges partial runs", () => {
   assert.equal(baseline.created_at, "2026-11-02T00:00:00Z");
 });
 
-test("custom checks refuse risky or state-changing commands", () => {
+test("custom checks refuse risky or state-changing commands", async () => {
   const refused = [
     "Remove-Item C:\\Windows\\Temp -Recurse -Force",
     "Stop-Service Spooler",
@@ -236,13 +239,13 @@ test("custom checks refuse risky or state-changing commands", () => {
   ];
   for (const command of accepted) assert.equal(health.customCommandProblem(command), null, command);
   const path = join(root, "checks.json");
-  assert.throws(() => health.defineCustomCheck({ name: "bad", command: "Stop-Service Spooler" }, path), /Refused/);
-  assert.throws(() => health.defineCustomCheck({ name: "disk_space", command: "Write-Output ok" }, path), /built-in/);
+  await assert.rejects(health.defineCustomCheck({ name: "bad", command: "Stop-Service Spooler" }, path, { parse }), /Refused/);
+  await assert.rejects(health.defineCustomCheck({ name: "disk_space", command: "Write-Output ok" }, path, { parse }), /built-in/);
   assert.equal(existsSync(path), false);
-  const { check } = health.defineCustomCheck({ name: "spooler", command: "(Get-Service Spooler).Status", expect: { match: "Running" } }, path);
+  const { check } = await health.defineCustomCheck({ name: "spooler", command: "(Get-Service Spooler).Status", expect: { match: "Running" } }, path, { parse });
   assert.deepEqual(check.expect, { match: "Running" });
   assert.equal(health.readCustomChecks(path).length, 1);
-  assert.equal(health.defineCustomCheck({ name: "spooler", command: "Write-Output ok" }, path).replaced, true);
+  assert.equal((await health.defineCustomCheck({ name: "spooler", command: "Write-Output ok" }, path, { parse })).replaced, true);
   assert.equal(health.readCustomChecks(path).length, 1);
 });
 
@@ -270,14 +273,14 @@ test("custom expectations: exit code, regex and JSON path operators", () => {
 test("a custom check runs through PowerShell and is evaluated", { skip: !windows, timeout: 60_000 }, async () => {
   const customChecks = [
     { name: "echo-json", command: "@{ answer = 42 } | ConvertTo-Json", expect: { json_path: "answer", op: "eq", value: "42" } },
-    { name: "exit-three", command: "cmd /c exit 3", expect: { exit_code: 0 } },
+    { name: "exit-one", command: "where.exe edith-no-such-program", expect: { exit_code: 0 } },
     { name: "edited-risky", command: "Stop-Service Spooler", expect: { exit_code: 0 } },
   ];
-  const run = await health.runHealthChecks({ checks: ["echo-json", "exit-three", "edited-risky"], customChecks });
+  const run = await health.runHealthChecks({ checks: ["echo-json", "exit-one", "edited-risky"], customChecks });
   const byName = Object.fromEntries(run.results.map((result) => [result.name, result]));
   assert.equal(byName["echo-json"].status, "ok", byName["echo-json"].message);
-  assert.equal(byName["exit-three"].status, "fail");
-  assert.match(byName["exit-three"].message, /exit code 3/);
+  assert.equal(byName["exit-one"].status, "fail");
+  assert.match(byName["exit-one"].message, /exit code 1/);
   // A risky command edited into checks.json by hand is refused at run time.
   assert.equal(byName["edited-risky"].status, "error");
   assert.match(byName["edited-risky"].message, /Refused/);
@@ -406,13 +409,19 @@ test("finished health jobs keep a bounded last result for the Schedule page", { 
   assert.equal(view.healthSummaryText({ kind: "health" }), "");
 });
 
-test("health tools: define validates, schedule creates a health job, list shows the catalog", () => {
-  const refused = feature.handlers.health_check_define({ name: "danger", command: "Remove-Item C:\\ -Recurse -Force" });
+test("health tools: define validates, schedule creates a health job, list shows the catalog", { timeout: 60_000 }, async () => {
+  const refused = await feature.handlers.health_check_define({ name: "danger", command: "Remove-Item C:\\ -Recurse -Force" });
   assert.match(refused.error, /Refused/);
-  const defined = feature.handlers.health_check_define({ name: "echo", command: "Write-Output ok", expect: { match: "ok" }, schedule: "every 2h" });
-  assert.equal(defined.action, "check_defined");
-  assert.ok(defined.scheduled.id);
-  assert.equal(schedule.findJob(defined.scheduled.id).health.checks[0], "echo");
+  if (windows) {
+    const defined = await feature.handlers.health_check_define({ name: "echo", command: "Write-Output ok", expect: { match: "ok" }, schedule: "every 2h" });
+    assert.equal(defined.action, "check_defined");
+    assert.ok(defined.scheduled.id);
+    assert.equal(schedule.findJob(defined.scheduled.id).health.checks[0], "echo");
+  } else {
+    // No PowerShell parser here: the tool refuses a command it cannot parse.
+    assert.match((await feature.handlers.health_check_define({ name: "echo", command: "Write-Output ok" })).error, /could not parse/);
+    await health.defineCustomCheck({ name: "echo", command: "Write-Output ok", expect: { match: "ok" } }, undefined, { parse });
+  }
   const scheduled = feature.handlers.health_schedule({ schedule: "0 7 * * *", notify: "failures" });
   assert.equal(scheduled.action, "health_scheduled");
   const stored = schedule.findJob(scheduled.id);

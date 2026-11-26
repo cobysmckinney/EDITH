@@ -7,6 +7,7 @@ import { workspaceDirectory } from "./workspace.js";
 import { createOutputSpool } from "./output-files.js";
 import { stopChildTree } from "./process-tree.js";
 import { shellEnvironment } from "./shell-environment.js";
+import { psQuote } from "./powershell-quote.js";
 import {
   DEFAULT_SHELL_TIMEOUT_MS,
   MAX_SHELL_TIMEOUT_MS,
@@ -66,6 +67,23 @@ export function encodePowerShellCommand(command) {
   return Buffer.from(command, "utf16le").toString("base64");
 }
 
+// Windows accepts a process command line of at most 32,767 characters, the
+// terminating null included. The encoded script is about 2.7 times as long as
+// the command, so a command of roughly 11,500 characters still fits.
+export const WINDOWS_COMMAND_LINE_CHARS = 32_766;
+
+// Whether Windows can start `executable` with these arguments (none of them
+// needs quoting: flags and base64).
+export function fitsWindowsCommandLine(executable, args) {
+  return [executable, ...args].join(" ").length <= WINDOWS_COMMAND_LINE_CHARS;
+}
+
+function commandTooLongError(command) {
+  return `This command is too long to run as a one-off PowerShell process (${command.length.toLocaleString("en-US")} characters): ` +
+    "it does not fit on the Windows command line. Nothing was run. Save the script to a .ps1 file and run that file, " +
+    "or split it into smaller commands.";
+}
+
 export function normalizeShellTimeout(value) {
   if (value === undefined || value === null || value === "") {
     return DEFAULT_SHELL_TIMEOUT_MS;
@@ -119,17 +137,38 @@ export function resolveShellCwd(value) {
   return resolved;
 }
 
+// In PowerShell a break or continue with no loop around it does not raise an
+// error: it silently ends everything that is running, the wrapper's own
+// exit-code statements included. Both wrappers (this file's and the persistent
+// session's) run the command inside a one-pass loop that catches it, and then
+// say so with this text on stderr and exit code 1.
+export const STOPPED_EARLY_MESSAGE = "The command stopped early: break or continue ran outside a loop, which in PowerShell ends " +
+  "the whole command, so the statements after it did not run. Inside ForEach-Object use return to go on to the next item.";
+
 // Escalate cmdlet errors without treating native stderr as failure. Preserve
 // native exit codes, including failures followed by a successful cmdlet.
+//
+// The command runs as a script block created from its own text and
+// dot-sourced, like the persistent session's wrapper (buildSessionScript in
+// ps-session.js). Pasted inside this wrapper's try block it could not start
+// with `using` or `param`, which PowerShell accepts only at the start of a
+// script, and its error positions counted the wrapper's lines. The text is a
+// single-quoted literal, not base64: the whole script is base64-encoded again
+// for the command line, whose length Windows limits.
 export function buildPowerShellScript(command) {
   return [
     "$ProgressPreference = 'SilentlyContinue'",
     "try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }",
     "$ErrorActionPreference = 'Stop'",
     "$LASTEXITCODE = 0",
+    "$edithOk = $true",
+    "$edithDone = $false",
     "try {",
-    command,
-    "  $edithOk = $?",
+    `  $edithText = ${psQuote(command)}`,
+    "  try { $edithBlock = [ScriptBlock]::Create($edithText + [Environment]::NewLine + [Environment]::NewLine + '$edithOk = $?') }",
+    "  catch { $edithParse = $_.Exception; while ($null -ne $edithParse.InnerException) { $edithParse = $edithParse.InnerException }; throw $edithParse }",
+    "  do { . $edithBlock; $edithDone = $true } while ($false)",
+    `  if (-not $edithDone) { [Console]::Error.WriteLine(${psQuote(STOPPED_EARLY_MESSAGE)}); exit 1 }`,
     "  if ($LASTEXITCODE) { exit $LASTEXITCODE }",
     "  if (-not $edithOk) { exit 1 }",
     "  exit 0",
@@ -327,6 +366,12 @@ export function runShellTool(args = {}, context = {}, dependencies = {}) {
     } catch (err) {
       return resolve({ command: args.command, error: err.message });
     }
+    const shellArguments = platform === "win32"
+      ? powerShellArguments(buildPowerShellScript(command))
+      : ["--noprofile", "--norc", "-c", command];
+    if (platform === "win32" && !fitsWindowsCommandLine(shell.executable, shellArguments)) {
+      return resolve({ command, error: commandTooLongError(command), not_executed: true });
+    }
 
     const startedAt = Date.now();
     const output = createShellCapture();
@@ -338,19 +383,27 @@ export function runShellTool(args = {}, context = {}, dependencies = {}) {
     let forceTimer = null;
     let graceTimer = null;
 
-    const child = spawnProcess(
-      shell.executable,
-      platform === "win32"
-        ? powerShellArguments(buildPowerShellScript(command))
-        : ["--noprofile", "--norc", "-c", command],
-      {
+    // spawn throws when the system refuses the call outright (an argument
+    // list it cannot pass, for example); that is a result, not a rejection.
+    let child;
+    try {
+      child = spawnProcess(shell.executable, shellArguments, {
         cwd,
         env: shellEnvironment(),
         windowsHide: true,
         detached: platform !== "win32",
         stdio: [SUPPRESS_OUTPUT, "pipe", "pipe"],
-      }
-    );
+      });
+    } catch (err) {
+      output.discard();
+      return resolve({
+        command,
+        shell: shell.label,
+        cwd,
+        error: `Could not start ${shell.executable}: ${err.message}`,
+        not_executed: true,
+      });
+    }
 
     function onAbort() {
       if (settled || cancelled) return;

@@ -31,7 +31,7 @@ import { recordDiagnostic } from "./diagnostics.js";
 import { shellLabel } from "./constants.js";
 import { shellEnvironment } from "./shell-environment.js";
 import {
-  POWERSHELL_EXECUTABLE, createShellCapture, fullOutputHeader, normalizeShellTimeout,
+  POWERSHELL_EXECUTABLE, STOPPED_EARLY_MESSAGE, createShellCapture, fullOutputHeader, normalizeShellTimeout,
   liveShellOutput, resolveShellCwd, runShellTool, validateShellCommand,
 } from "./shell.js";
 
@@ -51,10 +51,20 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $edithUtf8 = New-Object System.Text.UTF8Encoding $false
 try { [Console]::OutputEncoding = $edithUtf8 } catch { }
+$edithStdout = [Console]::OpenStandardOutput()
+$edithStderr = [Console]::OpenStandardError()
 $edithConfig = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:EDITH_PS_CONFIG)) | ConvertFrom-Json
 Remove-Item -LiteralPath Env:EDITH_PS_CONFIG, Env:EDITH_PS_BOOT -ErrorAction SilentlyContinue
 $edithMark = [string][char]10 + [char]1 + 'EDITH-END:'
 $edithFlags = [Reflection.BindingFlags]'Instance,NonPublic,Public'
+# The console host creates its stdout writer the first time it writes, with
+# the console encoding of that moment, and keeps it. Create it now, as UTF-8:
+# had the first command with output changed [Console]::OutputEncoding first,
+# all later PowerShell output of the session would arrive in that encoding.
+try {
+  $edithConsoleHost = $Host.GetType().GetProperty('ExternalHost', $edithFlags).GetValue($Host)
+  [void]$edithConsoleHost.GetType().GetProperty('OutputSerializer', $edithFlags).GetValue($edithConsoleHost)
+} catch { }
 
 # Renders error records like the console host (message, position, category,
 # error id), but never shows EDITH's wrapper script: a position inside the
@@ -95,13 +105,22 @@ function New-EdithSessionState {
   return $iss
 }
 
+function Write-EdithBytes($Stream, [string]$Text) {
+  $bytes = $edithUtf8.GetBytes($Text)
+  $Stream.Write($bytes, 0, $bytes.Length)
+  $Stream.Flush()
+}
+
+# The end markers go out as UTF-8 bytes on the process's own stdout and
+# stderr, not through [Console]::Out: a command can change
+# [Console]::OutputEncoding, and a marker written as UTF-16 is one EDITH never
+# finds (the call then waits for its timeout and the session is ended).
 function Send-EdithReply([string]$Id, $Payload) {
   $json = ConvertTo-Json -InputObject $Payload -Compress -Depth 5
   $data = [Convert]::ToBase64String($edithUtf8.GetBytes($json))
-  [Console]::Error.Write($edithMark + $Id + ':' + [char]10)
-  [Console]::Error.Flush()
-  [Console]::Out.Write($edithMark + $Id + ':' + $data + [char]10)
-  [Console]::Out.Flush()
+  try { [Console]::Error.Flush(); [Console]::Out.Flush() } catch { }
+  Write-EdithBytes $edithStderr ($edithMark + $Id + ':' + [char]10)
+  Write-EdithBytes $edithStdout ($edithMark + $Id + ':' + $data + [char]10)
 }
 
 function ConvertFrom-EdithLine([string]$Line) {
@@ -116,6 +135,12 @@ function Receive-EdithLine {
 
 function Get-EdithLocation {
   try { return $edithRunspace.SessionStateProxy.Path.CurrentFileSystemLocation.ProviderPath } catch { return $null }
+}
+
+# Whether the session's current location is a folder. After Set-Location to a
+# registry key (or Cert:, Env:, ...) relative paths no longer name files.
+function Test-EdithFileSystemLocation {
+  try { return [string]$edithRunspace.SessionStateProxy.Path.CurrentLocation.Provider.Name -eq 'FileSystem' } catch { return $false }
 }
 
 # The code passed to 'exit' by the last command, or null. 'exit' in a hosted
@@ -156,6 +181,10 @@ function Stop-EdithChildren([datetime]$Since) {
 }
 
 function Invoke-EdithRun($Request) {
+  # An earlier command may have changed the console's output code page (chcp
+  # in a child, or [Console]::OutputEncoding). Native programs write in that
+  # code page, so every command starts from UTF-8 again, as a one-off run does.
+  try { [Console]::OutputEncoding = $edithUtf8 } catch { }
   $ps = [powershell]::Create()
   $ps.Runspace = $edithRunspace
   [void]$ps.AddScript([string]$Request.script, $false)
@@ -195,8 +224,11 @@ function Invoke-EdithRun($Request) {
   }
   elseif ($null -ne $requested) { $exitCode = $requested }
   elseif ($null -ne $wrapperCode) { $exitCode = [int]$wrapperCode }
+  # The wrapper did not reach its end though nothing failed or stopped it: a
+  # break to a label that no loop has gets past the wrapper's own loop.
+  else { [Console]::Error.WriteLine('The command ended before it finished (for example a break to a label that no enclosing loop has); the statements after that point did not run.') }
   $ps.Dispose()
-  return @{ exit_code = $exitCode; stopped = $stopped; cwd = (Get-EdithLocation) }
+  return @{ exit_code = $exitCode; stopped = $stopped; cwd = (Get-EdithLocation); filesystem = (Test-EdithFileSystemLocation) }
 }
 
 function Get-EdithStatus {
@@ -271,7 +303,9 @@ const HOST_LOADER = "iex ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64S
 // count lines and characters within the command, as in a console, instead of
 // within this wrapper. Its success ($?) is taken by a statement appended after
 // the command's last line. A terminating error is emitted as its ErrorRecord;
-// the host's error formatter (SESSION_ERROR_FILTER) renders it.
+// the host's error formatter (SESSION_ERROR_FILTER) renders it. The one-pass
+// loop around the command catches a break or continue that has no loop of its
+// own (see STOPPED_EARLY_MESSAGE in shell.js).
 export function buildSessionScript(command, cwd) {
   const encoded = Buffer.from(String(command), "utf8").toString("base64");
   return [
@@ -285,13 +319,15 @@ export function buildSessionScript(command, cwd) {
     `  $__edith_text = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encoded}'))`,
     "  try { $__edith_block = [ScriptBlock]::Create($__edith_text + [Environment]::NewLine + [Environment]::NewLine + '$__edith_ok = $?') }",
     "  catch { $__edith_parse = $_.Exception; while ($null -ne $__edith_parse.InnerException) { $__edith_parse = $__edith_parse.InnerException }; throw $__edith_parse }",
-    "  . $__edith_block",
-    "  if ($LASTEXITCODE) { $global:__edith_exit = $LASTEXITCODE } elseif (-not $global:__edith_ok) { $global:__edith_exit = 1 } else { $global:__edith_exit = 0 }",
+    "  $global:__edith_done = $false",
+    "  do { . $__edith_block; $global:__edith_done = $true } while ($false)",
+    `  if (-not $global:__edith_done) { $global:__edith_exit = 1; [Console]::Error.WriteLine(${psQuote(STOPPED_EARLY_MESSAGE)}) }`,
+    "  elseif ($LASTEXITCODE) { $global:__edith_exit = $LASTEXITCODE } elseif (-not $global:__edith_ok) { $global:__edith_exit = 1 } else { $global:__edith_exit = 0 }",
     "} catch {",
     "  $global:__edith_exit = 1",
     "  [Console]::Error.Write(($_ | Out-String -Width 4096))",
     "}",
-    "Remove-Variable -Name __edith_ok, __edith_text, __edith_block, __edith_parse -Scope Global -ErrorAction Ignore",
+    "Remove-Variable -Name __edith_ok, __edith_done, __edith_text, __edith_block, __edith_parse -Scope Global -ErrorAction Ignore",
   ].join("\n");
 }
 
@@ -305,12 +341,14 @@ function decodePayload(text) {
 
 // Splits one output stream of the host into per-request text. Text that
 // arrives while no request is waiting (late output from background
-// processes) is dropped. The last marker-length characters are held back so
-// a marker split across chunks is still recognised.
+// processes) is dropped and counted: the next result says that it arrived.
+// The last marker-length characters are held back so a marker split across
+// chunks is still recognised.
 export function createMarkerReader(stream) {
   const decoder = new StringDecoder("utf8");
   let carry = "";
   let target = null;
+  let idleChars = 0;
 
   function feed(text) {
     let rest = carry + text;
@@ -332,12 +370,18 @@ export function createMarkerReader(stream) {
       current.onMarker(rest.slice(at + marker.length, end));
       rest = rest.slice(end + 1);
     }
+    // No request is waiting for this text. An end marker that arrives after
+    // its request was given up on is the host's own, not a program's output.
+    if (!rest.includes(END_MARKER)) idleChars += rest.length;
   }
 
   stream?.on("data", (chunk) => feed(decoder.write(chunk)));
   stream?.on("error", () => {});
   return {
     expect(next) { target = next; carry = ""; },
+    // How many characters arrived while no request was waiting, since the
+    // last call.
+    takeIdleChars() { const count = idleChars; idleChars = 0; return count; },
     // Stops routing text; held-back text goes to the current target.
     release() {
       const current = target;
@@ -430,6 +474,21 @@ export async function launchLocalHost({ config, cwd, spawn: spawnProcess = spawn
   };
 }
 
+// For the first result of a session that replaced one EDITH did not end.
+const SESSION_REPLACED_NOTE = "The PowerShell session process had ended since the previous command (EDITH did not end it), so this command ran in a new session started in the workspace: variables, functions, imported modules, PSSessions and the location from earlier commands are gone.";
+// Everything the session host starts shares its stdout and stderr, so EDITH
+// cannot tell a background program's lines from the running command's. Two
+// things it can see: the command that starts a program in the session's
+// console (Start-Process -NoNewWindow; aliases start and saps, and the
+// parameter shortened down to -NoN), and output that arrived between two
+// commands. Each adds a note to the result, where the model reads it.
+const STARTS_IN_SESSION_CONSOLE = /(?:^|[\s;|&({])(?:start-process|saps|start)(?=\s)[^\n;|]*?\s-non[a-z]*\b/i;
+const SHARED_OUTPUT_NOTE = "Start-Process -NoNewWindow starts a program that writes to this session's output. If it is still running, what it writes from now on shows up in the stdout or stderr of later commands; to keep that apart, start it with -RedirectStandardOutput and -RedirectStandardError files.";
+
+function backgroundOutputNote(chars) {
+  return `A program that an earlier command left running in the background (for example with Start-Process -NoNewWindow) still writes to this session's output: ${chars.toLocaleString("en-US")} characters arrived between the previous command and this one and were not kept. Anything it wrote while this command ran is mixed into this command's stdout or stderr. To keep such output apart, start the program with -RedirectStandardOutput and -RedirectStandardError files.`;
+}
+
 const SESSION_LOST_NOTE = "Session state (variables, functions, imported modules, PSSessions, location) was lost; the next run_shell call starts a new session in the workspace.";
 
 // Never leave the model without a shell: run this call one-off.
@@ -448,6 +507,13 @@ export class PowerShellSession {
   #starts = 0;
   #commands = 0;
   #cwd;
+  // Whether #cwd is where the next command without cwd really starts: false
+  // after a command that left no location report, or left the session in a
+  // location that is not a folder (a registry key, for example).
+  #cwdKnown = true;
+  // A session process ended without EDITH ending it (killed from outside, a
+  // crash) and no result has said so yet.
+  #lostUnreported = false;
 
   // options (all optional):
   //   cwd, spawn, stopGraceMs, startupTimeoutMs
@@ -455,7 +521,7 @@ export class PowerShellSession {
   //                       context: { config, token, pipeName, cwd, spawn, signal }
   //   onStartFailure(err, args, signal, onOutput)  the result when no host could start
   //                       (default: run this call in a one-off process)
-  //   label, lostNote, diagnosticName   wording of results and diagnostics
+  //   label, lostNote, replacedNote, diagnosticName   wording of results and diagnostics
   constructor(options = {}) {
     this.#options = {
       cwd: process.cwd(),
@@ -466,6 +532,7 @@ export class PowerShellSession {
       onStartFailure: runOneOffAfterStartFailure,
       label: `${shellLabel("win32")}, persistent session`,
       lostNote: SESSION_LOST_NOTE,
+      replacedNote: SESSION_REPLACED_NOTE,
       diagnosticName: "shell_session",
       ...options,
     };
@@ -477,6 +544,14 @@ export class PowerShellSession {
 
   // Whether a host process is running.
   get running() { return Boolean(this.#host?.alive); }
+
+  // The folder a command without cwd starts in: the running session's current
+  // location, or the session folder when the next command starts a new
+  // session. null when a session runs but its location is not known.
+  get location() {
+    if (!this.#host?.alive) return this.#options.cwd;
+    return this.#cwdKnown ? this.#cwd : null;
+  }
 
   // Startup facts the host reported ({ pid, elevated, user_sid, ... }), or null.
   get info() { return this.#host?.alive ? { ...this.#host.info } : null; }
@@ -523,6 +598,13 @@ export class PowerShellSession {
         launched.exited.then(() => {
           if (!host.alive) return;
           host.alive = false;
+          // Still the session's host, so not ended by reset, dispose or a
+          // kill: whatever it held is gone. A command in flight reports that
+          // itself (finish); otherwise the next result does.
+          if (this.#host === host) {
+            this.#lostUnreported = true;
+            recordDiagnostic(`${diagnostic}_exited`, { duration_ms: Date.now() - host.startedAt });
+          }
           resolve();
           host.onExit?.();
         });
@@ -555,6 +637,10 @@ export class PowerShellSession {
       // when EDITH exits makes the host exit too.
       for (const handle of [...(launched.handles ?? []), host.socket]) handle?.unref?.();
       this.#cwd = host.info.cwd || this.#options.cwd;
+      this.#cwdKnown = true;
+      // Nothing written before the session was ready is a command's output.
+      host.stdout.takeIdleChars();
+      host.stderr.takeIdleChars();
       recordDiagnostic(`${diagnostic}_started`, { duration_ms: Date.now() - host.startedAt });
       return host;
     } catch (err) {
@@ -584,6 +670,8 @@ export class PowerShellSession {
     const host = this.#host;
     this.#host = null;
     this.#cwd = this.#options.cwd;
+    // The caller asked for a fresh session: nothing left to report.
+    this.#lostUnreported = false;
     if (!host) return { ended: false };
     if (host.alive) {
       // Closing the pipe makes the host stop the running command's
@@ -644,6 +732,12 @@ export class PowerShellSession {
       let timer = null;
       let graceTimer = null;
       let stderrTimer = null;
+      // This command runs in a session that replaced one which ended on its own.
+      const replaced = this.#lostUnreported;
+      this.#lostUnreported = false;
+      // Output that arrived since the previous command ended: a background
+      // program of an earlier command is writing to the session's streams.
+      const idleChars = host.stdout.takeIdleChars() + host.stderr.takeIdleChars();
 
       const finish = (lost = false) => {
         if (settled) return;
@@ -656,6 +750,7 @@ export class PowerShellSession {
         host.stdout.release();
         host.stderr.release();
         if (reply?.cwd) this.#cwd = reply.cwd;
+        this.#cwdKnown = Boolean(reply?.cwd) && reply.filesystem !== false;
         const result = {
           command,
           shell: this.#options.label,
@@ -685,7 +780,18 @@ export class PowerShellSession {
         } else if (reply.error) {
           result.error = String(reply.error);
         }
+        if (idleChars) {
+          result.background_output = true;
+          notes.push(backgroundOutputNote(idleChars));
+        }
+        if (reply && !stopReason && STARTS_IN_SESSION_CONSOLE.test(command)) notes.push(SHARED_OUTPUT_NOTE);
+        if (replaced) {
+          result.session_reset = true;
+          notes.push(this.#options.replacedNote);
+        }
         if (lost) {
+          // Said here, so the next result need not repeat it.
+          this.#lostUnreported = false;
           result.session_reset = true;
           notes.push(this.#options.lostNote);
         }
@@ -746,7 +852,10 @@ export class PowerShellSession {
     const host = this.#host;
     if (this.#disposed) return { ...base, running: false, note: "The session was closed." };
     if (!host?.alive) {
-      return { ...base, running: false, cwd: this.#cwd, note: "No session process is running; the next run_shell call starts one in the workspace." };
+      const note = this.#lostUnreported
+        ? "The session process ended on its own (EDITH did not end it), so its state was lost; the next run_shell call starts a new one in the workspace."
+        : "No session process is running; the next run_shell call starts one in the workspace.";
+      return { ...base, running: false, cwd: this.#options.cwd, note };
     }
     const reply = await this.#query(host);
     if (!reply) return { ...base, running: host.alive, pid: host.pid, error: "The session did not answer the status request." };

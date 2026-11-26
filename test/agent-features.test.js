@@ -346,6 +346,83 @@ test("the agent asks the model for a summary when the request budget is exceeded
   agent.quit();
 });
 
+test("EDITH's own output bound is sent to API endpoints only, never to a local sign-in runtime", async () => {
+  const { cappedTuning, acceptsMaxTokens } = await import("../src/agent/output-cap.js");
+  const read = () => ({ active: "a", balance: { enabled: false }, providers: [
+    { id: "a", kind: "api", name: "A", apiUrl: "https://a.invalid/v1", apiKey: "a-key", toolMode: "bridge", models: ["m1"], catalog: [] },
+    { id: "c", kind: "codex", name: "Codex", apiUrl: "", apiKey: "", toolMode: "bridge", models: ["gpt"], catalog: [] },
+  ] });
+  const api = { env: { MODEL_RUNTIME: "api", MODEL: "m1" }, read };
+  assert.equal(cappedTuning({ maxTokens: null }, 1500, null, api).maxTokens, 1500);
+  assert.equal(cappedTuning({ maxTokens: 800 }, 1500, null, api).maxTokens, 800, "the user's lower MAX_TOKENS stays");
+  assert.equal(cappedTuning({ maxTokens: 4000 }, 1500, null, api).maxTokens, 1500);
+  const tunables = { maxTokens: null, temperature: null };
+  for (const runtime of ["codex", "claude"]) {
+    assert.equal(cappedTuning(tunables, 1500, null, { env: { MODEL_RUNTIME: runtime }, read }), tunables, `${runtime}: sent unchanged`);
+  }
+  assert.equal(cappedTuning(tunables, 1500, { providerId: "c", model: "gpt" }, api), tunables, "a chat on its own Codex provider");
+  assert.equal(acceptsMaxTokens({ providerId: "a", model: "m1" }, { env: { MODEL_RUNTIME: "codex" }, read }), true, "a chat on its own API provider");
+  assert.equal(acceptsMaxTokens(null, { env: { MODEL_RUNTIME: "claude" }, read: () => { throw new Error("unreadable"); } }), false);
+});
+
+// A stand-in for the Codex app-server process (no Codex is installed or
+// signed in): it answers every turn at once and records the prompts.
+async function answeringCodex(answer) {
+  const { EventEmitter } = await import("node:events");
+  const { PassThrough, Writable } = await import("node:stream");
+  const prompts = [];
+  return { prompts, resolveCommand: () => ({ file: "codex-fixture", args: ["app-server"] }), spawnProcess() {
+    const child = new EventEmitter();
+    child.stdout = new PassThrough(); child.stderr = new PassThrough(); child.exitCode = null;
+    child.kill = () => { child.exitCode = 0; child.emit("exit", 0); };
+    const send = (message) => child.stdout.write(JSON.stringify(message) + "\n");
+    let threads = 0;
+    child.stdin = new Writable({ write(chunk, _encoding, callback) {
+      const message = JSON.parse(String(chunk));
+      queueMicrotask(() => {
+        if (message.id == null) return;
+        if (message.method === "account/read") return send({ id: message.id, result: { account: { type: "chatgpt" } } });
+        if (message.method === "config/read") return send({ id: message.id, result: { config: {} } });
+        if (message.method === "thread/start") return send({ id: message.id, result: { thread: { id: `thread-${++threads}` } } });
+        send({ id: message.id, result: message.method === "turn/start" ? { turn: { id: `turn-${threads}` } } : {} });
+        if (message.method !== "turn/start") return;
+        const { threadId, input } = message.params;
+        prompts.push(input[0].text);
+        send({ method: "item/agentMessage/delta", params: { threadId, delta: answer(input[0].text) } });
+        send({ method: "turn/completed", params: { threadId, turn: { status: "completed" } } });
+      });
+      callback();
+    } });
+    return child;
+  } };
+}
+
+test("on a Codex sign-in, compaction gets its model summary instead of failing on a max-token override", async () => {
+  const { createRuntimeSessions } = await import("../src/model-runtimes/index.js");
+  const codex = await answeringCodex((prompt) => (prompt.includes("You are compacting the earlier part")
+    ? "Goals: keep the log. Findings: SUMMARY-FROM-CODEX." : "Noted."));
+  const runtime = "MODEL_RUNTIME=codex\nMODEL=fixture\nTOOL_MODE=bridge\nKEEP_RECENT_MESSAGES=1\nOLD_RESULT_CHARS=0\n";
+  process.env.MODEL_RUNTIME = "codex"; process.env.TOOL_MODE = "bridge";
+  writeFileSync(CONFIG_PATH, `${runtime}MAX_CONTEXT_CHARS=200000\n`);
+  const ui = mockUi();
+  // The real model client: requests go through executeLlmCall to the runtime.
+  const agent = createAgent(ui, { runtimeSessions: createRuntimeSessions({ codex }), loadCustomTools: async () => [] });
+  try {
+    await agent.start();
+    await agent.submit(`Keep this log in mind:\n${"a line of the log\n".repeat(2_500)}`);
+    writeFileSync(CONFIG_PATH, `${runtime}MAX_CONTEXT_CHARS=50000\n`);
+    await agent.submit("Continue with the next check");
+    const activity = ui.events.filter((event) => event[0] === "activity").map((event) => String(event[1]));
+    assert.deepEqual(activity.filter((text) => /Model summary failed/.test(text)), []);
+    assert.ok(activity.some((text) => text.startsWith("Context compacted (model summary)")), activity.join("\n"));
+    assert.equal(codex.prompts.filter((text) => text.includes("You are compacting the earlier part")).length, 1);
+    assert.match(agent.conversation[0].content, /SUMMARY-FROM-CODEX/);
+  } finally {
+    agent.quit();
+    delete process.env.MODEL_RUNTIME;
+  }
+});
+
 test("attachments are copied privately, text is inlined, and images go with the current request only", async () => {
   const { storeAttachmentFromPath, storeAttachmentFromBytes } = await import("../src/attachments.js");
   writeFileSync(join(workspace, "rows.csv"), "name,amount\nAda,12\n");

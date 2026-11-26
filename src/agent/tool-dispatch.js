@@ -17,7 +17,7 @@ import { recordDiagnostic } from "../diagnostics.js";
 import { loadApprovalRules, decideApproval, addApprovalRule, alwaysAllowRule, describeRule, preflightShell, deniedEverywhere } from "../approvals.js";
 import { reportIncident } from "../incidents.js";
 import { workspaceDirectory } from "../workspace.js";
-import { featurePreflight, assessFeatureTool, prepareFeatureCall, bindFeatureCall, checkFeatureCall, notifyFeatureEvidence, featureResultImage } from "../features/index.js";
+import { featurePreflight, featureToolLocation, assessFeatureTool, prepareFeatureCall, bindFeatureCall, checkFeatureCall, notifyFeatureEvidence, featureResultImage } from "../features/index.js";
 import { imageMessageForFile } from "../agent-tools.js";
 
 export const DELEGATE_TOOL_NAME = "delegate_task";
@@ -200,7 +200,10 @@ export function installToolDispatch(ctx) {
     const denied = deniedEverywhere(approvalRules.rules, tool);
     // Feature tools (script_run) can have their own preflight: validation,
     // risk findings and details for the approval text.
-    const preflight = denied ? null : await (featurePreflight(tool, { signal: context.signal }) ?? preflightShell(tool, { signal: context.signal }));
+    // A tool with a current directory of its own (a shell session after
+    // Set-Location) says where this call's relative paths start.
+    const location = featureToolLocation(ctx.featureStates, tool);
+    const preflight = denied ? null : await (featurePreflight(tool, { signal: context.signal }) ?? preflightShell(tool, { signal: context.signal, location }));
     checkTurn(turn);
     if (preflight?.blocked) {
       const errors = preflight.errors ?? [];
@@ -220,7 +223,7 @@ export function installToolDispatch(ctx) {
       readOnly: readOnly(turn, tool), confirmTools: ctx.confirmTools?.(tunables) ?? tunables.confirmTools,
       confirmToolsSkip: tunables.confirmToolsSkip, approval: definition?.approval, rules: approvalRules.rules,
       parsedFindings: preflight?.findings, toolFindings: assessment?.findings, policy: assessment?.policy,
-      alwaysConfirm: definition?.alwaysConfirm === true,
+      alwaysConfirm: definition?.alwaysConfirm === true, location,
     });
     // A feature assessment may mark one call as running elevated (change_*
     // through the chat's elevated session): same badge and no Always allow.

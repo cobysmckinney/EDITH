@@ -1,0 +1,306 @@
+// EDITH's browser opens no window for a page, and keeps what it writes and
+// holds to itself: what a page asked for and did not get, screenshots, the
+// profile. The tabs themselves are checked in Electron (test/desktop-smoke.js).
+import test, { after } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { claimProfile, refreshProfileClaim, releaseProfile, profileOwnerPath, PROFILE_REFRESH_MS, PROFILE_HELD_BY_BACKGROUND, PROFILE_HELD_BY_WINDOW } from "../src/browser/profile-owner.js";
+import { tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
+import { createScreenshotStore, pruneStaleScreenshots } from "../src/browser/screenshots.js";
+import { pageRequestNotes, PAGE_REQUEST_KINDS } from "../src/browser/page-requests.js";
+import { pageDialogScript, frameWindowScript, parseDialogRequest, DIALOG_PATH, PRINT_REQUEST } from "../src/browser/page-dialogs.js";
+import { createPageDriver } from "../src/desktop/browser-driver.js";
+
+const TOKEN = "ab12cd34ef56ab12cd34ef56";
+const PICKERS = ["showOpenFilePicker", "showSaveFilePicker", "showDirectoryPicker"];
+
+// A page's window, just enough for the injected scripts. Requests the page
+// script makes are recorded; each is answered "declined".
+function standInWindow() {
+  const requests = [];
+  class Request {
+    open(_method, url) { this.url = url; }
+    send() { requests.push(this.url); this.status = 200; this.responseText = JSON.stringify({ accept: false }); }
+  }
+  const window = { print: () => "native", open: () => null };
+  for (const name of PICKERS) window[name] = () => "native";
+  return { window, requests, run: (script) => new Function("window", "XMLHttpRequest", script)(window, Request) };
+}
+
+// A tab's webContents for the driver: commands are recorded and answered
+// with nothing; `emit` delivers a DevTools event.
+function standInTab() {
+  const sent = [];
+  let onMessage = () => {};
+  const webContents = {
+    debugger: {
+      on(name, handler) { if (name === "message") onMessage = handler; },
+      isAttached: () => true, attach() {}, detach() {},
+      sendCommand: async (method, params, sessionId) => { sent.push({ method, params, ...(sessionId ? { sessionId } : {}) }); return {}; },
+    },
+    isDestroyed: () => false, isLoadingMainFrame: () => false, getURL: () => "https://shop.example/", getTitle: () => "Shop",
+  };
+  return { webContents, sent, emit: (method, params, sessionId) => onMessage({}, method, params, sessionId) };
+}
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+const fixture = mkdtempSync(join(tmpdir(), "edith-native-windows-"));
+after(() => rmSync(fixture, { recursive: true, force: true }));
+const emptyFolder = (name) => { const path = join(fixture, name); mkdirSync(path); return path; };
+
+test("what a page asked for and did not get is told once each, in words", () => {
+  assert.deepEqual(pageRequestNotes([]), []);
+  const [limit] = pageRequestNotes(new Set(["tab_limit"]), { maxTabs: 12 });
+  assert.match(limit, /already has 12 tabs open, the most allowed, so none was opened/);
+  assert.match(limit, /close_tab/);
+  const [address] = pageRequestNotes(["not_web", "not_web"]);
+  assert.match(address, /not a web page, so none was opened/);
+  // An unknown kind says nothing; the order does not depend on arrival.
+  assert.deepEqual(pageRequestNotes(["something_else"]), []);
+  assert.deepEqual(pageRequestNotes(["not_web", "tab_limit"], { maxTabs: 12 }), pageRequestNotes(["tab_limit", "not_web"], { maxTabs: 12 }));
+  for (const kind of PAGE_REQUEST_KINDS) assert.equal(pageRequestNotes([kind], { maxTabs: 12 }).length, 1, kind);
+  // A file chooser and printing say what to do instead.
+  assert.match(pageRequestNotes(["file_chooser"])[0], /No file window was opened.*operation upload/);
+  assert.match(pageRequestNotes(["print"])[0], /does not print.*nothing was printed/);
+});
+
+test("a page's print prints nothing and says that it was asked", () => {
+  const page = standInWindow();
+  page.run(pageDialogScript(TOKEN));
+  assert.equal(page.window.print(), undefined);
+  assert.equal(page.requests.length, 1);
+  assert.ok(page.requests[0].startsWith(`${DIALOG_PATH}${TOKEN}?d=`));
+  assert.deepEqual(parseDialogRequest(`https://shop.example${page.requests[0]}`, TOKEN), { type: PRINT_REQUEST });
+  // Another tab's token: not this tab's request.
+  assert.equal(parseDialogRequest(`https://shop.example${page.requests[0]}`, "ffffffffffffffffffffffff"), null);
+});
+
+test("a page finds no file picker of the system's, in its own window or another site's frame", () => {
+  for (const script of [pageDialogScript(TOKEN), frameWindowScript()]) {
+    const page = standInWindow();
+    page.run(script);
+    for (const name of PICKERS) assert.equal(name in page.window, false, name);
+    assert.notEqual(page.window.print(), "native");
+  }
+  // A frame of another site only loses them: it asks nothing of the tab.
+  const frame = standInWindow();
+  frame.run(frameWindowScript());
+  frame.window.print();
+  assert.equal(frame.requests.length, 0);
+});
+
+test("a window the page opens and fills in itself prints nothing either", () => {
+  const page = standInWindow();
+  const written = { print: () => "native" };
+  const otherSite = Object.defineProperty({}, "print", { set() { throw new Error("SecurityError"); } });
+  const results = [written, otherSite, null];
+  const calls = [];
+  page.window.open = function (...parameters) { calls.push([this === page.window, ...parameters]); return results.shift(); };
+  page.run(pageDialogScript(TOKEN));
+  assert.equal(page.window.open("", "_blank"), written);
+  assert.deepEqual(calls, [[true, "", "_blank"]], "the page's own call goes through unchanged");
+  assert.equal(written.print(), undefined);
+  assert.equal(page.requests.length, 1, "its print is reported like the page's own");
+  // Another site's window cannot be touched, and a refused one is null: both come back as they are.
+  assert.equal(page.window.open("https://other.example/"), otherSite);
+  assert.equal(page.window.open("https://blocked.example/"), null);
+});
+
+test("the tab's connection intercepts file choosers and reaches other sites' frames", async () => {
+  const tab = standInTab();
+  const asked = [];
+  const driver = createPageDriver(tab.webContents, { onPageRequest: (request) => asked.push(request) });
+  await driver.prepare();
+  assert.deepEqual(tab.sent.find((command) => command.method === "Page.setInterceptFileChooserDialog").params, { enabled: true });
+  const frames = tab.sent.find((command) => command.method === "Target.setAutoAttach").params;
+  assert.deepEqual([frames.autoAttach, frames.waitForDebuggerOnStart, frames.flatten, frames.filter], [true, true, true, [{ type: "iframe" }]]);
+
+  // A file field asked for its chooser: the tab is told, and can give the field its files.
+  tab.emit("Page.fileChooserOpened", { mode: "selectMultiple", backendNodeId: 41 });
+  assert.deepEqual([asked[0].kind, asked[0].multiple], ["file_chooser", true]);
+  await asked[0].setFiles(["/reports/june.pdf"]);
+  assert.deepEqual(tab.sent.at(-1), { method: "DOM.setFileInputFiles", params: { files: ["/reports/june.pdf"], backendNodeId: 41 } });
+
+  // Another site's frame: set up over its own connection before it runs, then let go.
+  tab.sent.length = 0;
+  tab.emit("Target.attachedToTarget", { sessionId: "frame-1", targetInfo: { type: "iframe" } });
+  await settle();
+  assert.ok(tab.sent.length >= 5 && tab.sent.every((command) => command.sessionId === "frame-1"));
+  const order = tab.sent.map((command) => command.method);
+  assert.deepEqual(order.slice(0, 4), ["Page.enable", "Page.addScriptToEvaluateOnNewDocument", "Page.setInterceptFileChooserDialog", "Target.setAutoAttach"]);
+  assert.ok(order.indexOf("Runtime.runIfWaitingForDebugger") > 3, "the frame runs only once it is set up");
+  assert.equal(tab.sent[1].params.source, frameWindowScript());
+  // Its file field is answered over the frame's connection.
+  tab.emit("Page.fileChooserOpened", { mode: "selectSingle", backendNodeId: 7 }, "frame-1");
+  assert.equal(asked[1].multiple, false);
+  await asked[1].setFiles(["/reports/june.pdf"]);
+  assert.deepEqual(tab.sent.at(-1), { method: "DOM.setFileInputFiles", params: { files: ["/reports/june.pdf"], backendNodeId: 7 }, sessionId: "frame-1" });
+  // Nothing else from a frame's connection is taken for the page's own.
+  tab.sent.length = 0;
+  tab.emit("Fetch.requestPaused", { requestId: "r9", request: { url: "https://other.example/" } }, "frame-1");
+  assert.equal(tab.sent.length, 0);
+});
+
+test("a frame that goes away while it is set up is still let go", async () => {
+  const tab = standInTab();
+  const record = tab.webContents.debugger.sendCommand;
+  tab.webContents.debugger.sendCommand = async (method, params, sessionId) => {
+    await record(method, params, sessionId);
+    if (method === "Page.addScriptToEvaluateOnNewDocument") throw new Error("Session closed.");
+    return {};
+  };
+  createPageDriver(tab.webContents);
+  tab.emit("Target.attachedToTarget", { sessionId: "frame-2", targetInfo: { type: "iframe" } });
+  await settle();
+  assert.ok(tab.sent.some((command) => command.method === "Runtime.runIfWaitingForDebugger" && command.sessionId === "frame-2"));
+});
+
+test("a print request is answered at once and is never a dialog to answer", async () => {
+  const tab = standInTab();
+  const asked = [];
+  const driver = createPageDriver(tab.webContents, { onPageRequest: (request) => asked.push(request.kind) });
+  await driver.prepare();
+  // The tab's own token, from the script the driver registered for its pages.
+  const token = /"([a-f0-9]{24})"/.exec(tab.sent.find((command) => command.method === "Page.addScriptToEvaluateOnNewDocument").params.source)[1];
+  const request = (withToken) => ({ url: `https://shop.example${DIALOG_PATH}${withToken}?d=${encodeURIComponent(JSON.stringify({ type: PRINT_REQUEST }))}` });
+  tab.sent.length = 0;
+  tab.emit("Fetch.requestPaused", { requestId: "r1", request: request(token) });
+  await settle();
+  assert.deepEqual(asked, ["print"]);
+  assert.equal(driver.pendingDialog(), null);
+  assert.deepEqual(tab.sent.map((command) => command.method), ["Fetch.fulfillRequest"]);
+  assert.equal(tab.sent[0].params.requestId, "r1");
+  assert.deepEqual(JSON.parse(Buffer.from(tab.sent[0].params.body, "base64").toString("utf8")), { accept: false });
+  // The same path with another token is the site's own request and goes on.
+  tab.emit("Fetch.requestPaused", { requestId: "r2", request: request("ffffffffffffffffffffffff") });
+  assert.equal(tab.sent.at(-1).method, "Fetch.continueRequest");
+  assert.deepEqual(asked, ["print"]);
+  // A listener that throws does not break the page's connection.
+  const broken = standInTab();
+  createPageDriver(broken.webContents, { onPageRequest: () => { throw new Error("no"); } });
+  assert.doesNotThrow(() => broken.emit("Page.fileChooserOpened", { mode: "selectSingle", backendNodeId: 1 }));
+});
+
+test("screenshots go to a folder of this process's own and leave with it", () => {
+  const directory = emptyFolder("shots");
+  const store = createScreenshotStore({ directory, keep: 3 });
+  assert.deepEqual(readdirSync(directory), [], "no folder until there is a screenshot");
+  const first = store.save(Buffer.from("one"), "png");
+  const folder = dirname(first);
+  assert.equal(dirname(folder), directory);
+  assert.match(basename(folder), new RegExp(`^edith-browser-pages-${process.pid}-[A-Za-z0-9]{6}$`), "a new folder under a name nobody could prepare");
+  assert.equal(readFileSync(first, "utf8"), "one");
+  if (process.platform !== "win32") {
+    assert.equal(statSync(folder).mode & 0o777, 0o700);
+    assert.equal(statSync(first).mode & 0o777, 0o600);
+  }
+  // Only the newest few stay.
+  const paths = [first, ...["two", "three", "four", "five"].map((text) => store.save(Buffer.from(text), "jpg"))];
+  assert.equal(new Set(paths).size, 5);
+  assert.deepEqual(paths.map((path) => existsSync(path)), [false, false, true, true, true]);
+  assert.ok(paths.every((path) => dirname(path) === folder));
+  // What a process that is gone left there is removed on request; this process's own stays.
+  const left = join(directory, "edith-browser-pages-999999999-AbC123");
+  mkdirSync(left);
+  store.prune();
+  assert.deepEqual(readdirSync(directory), [basename(folder)]);
+  // Closing the browser removes them all; a later screenshot starts a new folder.
+  store.dispose();
+  assert.deepEqual(readdirSync(directory), []);
+  store.dispose();
+  const again = store.save(Buffer.from("six"), "png");
+  assert.notEqual(dirname(again), folder);
+  // A folder cleared away under the store (a temp cleaner) is replaced.
+  rmSync(dirname(again), { recursive: true });
+  const replaced = store.save(Buffer.from("seven"), "png");
+  assert.equal(readFileSync(replaced, "utf8"), "seven");
+  store.dispose();
+  assert.deepEqual(readdirSync(directory), []);
+});
+
+test("screenshots a process left behind are removed by the next one", () => {
+  const directory = emptyFolder("stale");
+  const LIVE = 4242, GONE = 4343, SELF = 4444;
+  const alive = (pid) => pid === LIVE;
+  const folderOf = (pid, suffix = "AbC123") => { const path = join(directory, `edith-browser-pages-${pid}-${suffix}`); mkdirSync(path); writeFileSync(join(path, "page-1.png"), "x"); return path; };
+  const live = folderOf(LIVE), gone = folderOf(GONE), earlierSelf = folderOf(SELF), own = folderOf(SELF, "Own456");
+  // Not ours to remove: other names, and a file that only looks like one of the folders.
+  const others = ["edith-browser-tool-AbC123", "edith-browser-pages-4343-toolong1", "edith-browser-pages-x-AbC123"].map((name) => { mkdirSync(join(directory, name)); return join(directory, name); });
+  const lookalike = join(directory, "edith-browser-pages-4343-File12");
+  writeFileSync(lookalike, "not a folder");
+  // What earlier versions left in the shared folder: one from a process that is gone, one still in use.
+  const legacy = join(directory, "edith-browser");
+  mkdirSync(legacy);
+  for (const name of [`page-${GONE}-3.png`, `page-${SELF}-1.jpg`, `page-${LIVE}-1.png`, "notes.txt"]) writeFileSync(join(legacy, name), "x");
+
+  pruneStaleScreenshots(directory, { keep: own, pid: SELF, alive });
+  assert.deepEqual([live, gone, earlierSelf, own].map((path) => existsSync(path)), [true, false, false, true]);
+  assert.ok([...others, lookalike].every((path) => existsSync(path)));
+  assert.deepEqual(readdirSync(legacy).sort(), ["notes.txt", `page-${LIVE}-1.png`], "pictures of processes that are gone are removed; the rest stays");
+
+  // Once nothing is left in it, the shared folder goes too.
+  const emptied = emptyFolder("legacy-only");
+  mkdirSync(join(emptied, "edith-browser"));
+  writeFileSync(join(emptied, "edith-browser", `page-${GONE}-1.png`), "x");
+  pruneStaleScreenshots(emptied, { pid: SELF, alive });
+  assert.deepEqual(readdirSync(emptied), []);
+  // A missing directory is nothing to do.
+  assert.doesNotThrow(() => pruneStaleScreenshots(join(fixture, "missing"), { alive }));
+});
+
+test("a link where a screenshot folder should be is never followed", { skip: process.platform === "win32" && "creating links needs a privilege on Windows" }, () => {
+  const directory = emptyFolder("links");
+  const target = emptyFolder("elsewhere");
+  writeFileSync(join(target, "keep.txt"), "x");
+  symlinkSync(target, join(directory, "edith-browser-pages-4343-Link12"));
+  symlinkSync(target, join(directory, "edith-browser"));
+  writeFileSync(join(target, "page-4343-1.png"), "x");
+  pruneStaleScreenshots(directory, { pid: 1, alive: () => false });
+  assert.deepEqual(readdirSync(target).sort(), ["keep.txt", "page-4343-1.png"]);
+  assert.equal(readdirSync(directory).length, 2);
+});
+
+test("one EDITH process at a time holds the browser's profile", () => {
+  const profile = join(emptyFolder("profiles"), "browser");
+  const record = profileOwnerPath(profile);
+  const NOW = 1_800_000_000_000;
+  const window = { pid: 500, startedAt: NOW - 60_000 }, background = { pid: 400, startedAt: NOW - 3_600_000 };
+  const everyoneAlive = () => true;
+  const refreshedAt = (time) => utimesSync(record, time / 1000, time / 1000);
+
+  // The first to open it holds it, and keeps holding it when asked again.
+  assert.equal(claimProfile(profile, { ...background, alive: everyoneAlive, now: NOW }), true);
+  assert.deepEqual(JSON.parse(readFileSync(record, "utf8")), background);
+  assert.equal(claimProfile(profile, { ...background, alive: everyoneAlive, now: NOW }), true);
+  // A window opened meanwhile is refused while that process runs and shows life.
+  refreshedAt(NOW - 20_000);
+  assert.equal(claimProfile(profile, { ...window, alive: everyoneAlive, now: NOW }), false);
+  assert.deepEqual(JSON.parse(readFileSync(record, "utf8")), background, "the holder's record is left alone");
+  // Only the holder refreshes or removes its record.
+  assert.equal(refreshProfileClaim(profile, { ...window, now: NOW }), false);
+  releaseProfile(profile, window);
+  assert.equal(existsSync(record), true);
+  assert.equal(refreshProfileClaim(profile, { ...background, now: NOW + PROFILE_REFRESH_MS }), true);
+  assert.equal(Math.round(statSync(record).mtimeMs), NOW + PROFILE_REFRESH_MS);
+
+  // The holder exited: the next one takes over.
+  releaseProfile(profile, background);
+  assert.equal(existsSync(record), false);
+  assert.equal(claimProfile(profile, { ...window, alive: everyoneAlive, now: NOW }), true);
+  assert.deepEqual(JSON.parse(readFileSync(record, "utf8")), window);
+
+  // A holder that crashed left its record. Its process is gone...
+  assert.equal(claimProfile(profile, { ...background, alive: (pid) => pid !== window.pid, now: NOW }), true);
+  // ...or its number went to another program, which never refreshes the record.
+  refreshedAt(NOW - 10 * 60_000);
+  assert.equal(claimProfile(profile, { ...window, alive: everyoneAlive, now: NOW }), true);
+  assert.deepEqual(JSON.parse(readFileSync(record, "utf8")), window);
+  // A record nobody can read is no claim.
+  writeFileSync(record, "{");
+  assert.equal(claimProfile(profile, { ...background, alive: everyoneAlive, now: NOW }), true);
+
+  // Each side is told what holds the browser, in its own words.
+  assert.match(PROFILE_HELD_BY_BACKGROUND, /keep the browser until they finish; it is available here after that/);
+  assert.match(PROFILE_HELD_BY_WINDOW, /continues without the browser/);
+});

@@ -36,7 +36,7 @@ test('DOCX refuses hostile packages and malformed XML without a handle', () => {
     docxZip({ ...entries, '../escape': 'danger' }),
     docxZip({ ...entries, 'word/vbaProject.bin': 'macro' }),
     docxZip({ ...entries, 'word/vbaData.xml': 'macro' }),
-    docxZip({ ...entries, 'word/huge.xml': 'x'.repeat(3_000_000) }),
+    docxZip({ ...entries, 'word/document.xml': documentXml(paragraph('safe') + ' '.repeat(8_000_000)) }),
     docxZip({ ...entries, 'word/document.xml': '<w:document><w:body><w:p>' }),
     docxZip({ ...entries, 'word/document.xml': documentXml('<!DOCTYPE x [<!ENTITY x "oops">]><w:p/>') }),
     docxZip({ ...entries }, { trailing: Buffer.from('appended') }),

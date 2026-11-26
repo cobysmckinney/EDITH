@@ -12,7 +12,7 @@
 // Lifecycle: the session closes after ADMIN_IDLE_MINUTES (config, default 15)
 // without commands, on admin_session close, on /new, and when the chat quits.
 import {
-  runElevated, elevatedSessionStatus, closeElevatedSession, createElevationState, disposeElevationState,
+  runElevated, elevatedSessionStatus, elevatedSessionLocation, closeElevatedSession, createElevationState, disposeElevationState,
 } from "../elevation.js";
 
 const windows = process.platform === "win32";
@@ -87,6 +87,9 @@ export default {
   definitions: windows ? [RUN_SHELL_ELEVATED_DEFINITION, ADMIN_SESSION_DEFINITION] : [],
   readOnly: [],
   handlers: { run_shell_elevated: runShellElevatedTool, admin_session: adminSessionTool },
+  // The approval checks resolve an elevated command's relative paths in the
+  // elevated session's current location.
+  location: { run_shell_elevated: (args, { state }) => elevatedSessionLocation(state) },
   guidance: windows
     ? "Admin rights: prefer non-elevated commands. Only when a command fails with \"Access is denied\", \"requires elevation\" " +
       "or a similar admin-rights error (or the task cannot work without admin rights), first tell the user in a sentence or two " +

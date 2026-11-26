@@ -1,10 +1,11 @@
 // Feature module: recurring health checks with baselines (core in ../health.js).
 import {
   runHealthChecks, readBaseline, saveBaseline, diffResults, defineCustomCheck, healthCatalog, normalizeHealthJobOptions,
-  runScheduledHealth, DEFAULT_THRESHOLDS, NOTIFY_POLICIES, BASELINE_PATH,
+  runScheduledHealth, selectChecks, DEFAULT_THRESHOLDS, NOTIFY_POLICIES, BASELINE_PATH,
 } from "../health.js";
 import { addJob } from "../schedule.js";
-import { remoteTargets, mapLimit } from "../remote.js";
+import { remoteTargets, mapLimit, assessRemoteCommand } from "../remote.js";
+import { resolveTargets, readHosts, isLocalHostName } from "../hosts.js";
 
 const CHECKS_PARAM = { type: "array", items: { type: "string" }, maxItems: 50, description: "Check names from health_check_list. Default: all built-in and custom checks." };
 const THRESHOLDS_PARAM = {
@@ -21,12 +22,12 @@ const definitions = [
   definition("health_check_run",
     "Run read-only health checks on this Windows machine and return status (ok/warn/fail/error/skipped), metrics and a message per check: disk space, memory/page file, CPU, uptime and pending reboot, last Windows Update, stopped automatic services, expiring certificates, critical/error events, time sync, local Administrators members, firewall, Defender, BitLocker, AD replication (domain controllers only), physical disk health, plus custom checks. Checks that need administrator rights are skipped with needs_admin. By default also reports changes against the saved baseline.",
     { checks: CHECKS_PARAM, compare_baseline: { type: "boolean", description: "Compare with the baseline saved by health_baseline (default true; this machine only)." }, thresholds: THRESHOLDS_PARAM,
-      host: { type: "string", description: "Run the same read-only checks on an inventory host (WinRM) or every host with tag:<tag>; results per host. Default this machine." } }),
+      host: { type: "string", description: "Run the same read-only checks on an inventory host (WinRM) or every host with tag:<tag>; results per host. Default this machine. Custom checks follow run_remote's rules there: production hosts ask the user first." } }),
   definition("health_baseline",
     "Run health checks and save the results as the known-good baseline (~/.edith/health/baseline.json). Later runs report drift against it: new failures, recoveries, admin group membership changes, newly stopped services, certificates newly in the expiry window. With checks, only those entries are updated.",
     { checks: CHECKS_PARAM, thresholds: THRESHOLDS_PARAM }),
   definition("health_check_define",
-    "Define or replace a custom read-only health check: a PowerShell command plus an expectation. Commands the safety classifier flags, or that use state-changing cmdlets, .NET write methods or file redirection, are refused. Optionally schedule it right away.",
+    "Define or replace a custom read-only health check: a PowerShell command plus an expectation. The command is parsed: one the safety classifier flags, or that uses a cmdlet or program not known to be read-only, .NET write methods or file redirection, is refused. Optionally schedule it right away.",
     {
       name: { type: "string", description: "Lowercase name, e.g. sql-service or backup-age." },
       command: { type: "string", maxLength: 4000, description: "Read-only PowerShell, e.g. (Get-Service MSSQLSERVER).Status, or ... | ConvertTo-Json for json_path checks." },
@@ -77,7 +78,41 @@ async function healthOnHosts(targets, args, signal) {
   return { hosts: results.length, results, note: "Baseline comparison applies to this machine only." };
 }
 
-async function healthCheckRun(args = {}, { signal } = {}) {
+const refusal = (error) => ({ blocked: { error, not_executed: true } });
+
+// Approval-time check of health_check_run with `host` (null for this
+// machine). A custom check is a command someone defined, so on inventory
+// hosts it gets run_remote's policies: a read-only host and an unattended run
+// refuse one that is not read-only, and production hosts and a large fan-out
+// always ask. Built-in checks are EDITH's own fixed read-only scripts and run
+// without a prompt, like host_facts and event_log_query.
+// `hosts`, `customChecks` and `parse` replace the inventory, checks.json and
+// PowerShell's parser (tests).
+export async function assessHealthRun(args = {}, { headless = false, signal, hosts, customChecks, parse } = {}) {
+  if (args.host === undefined || args.host === null || args.host === "" || isLocalHostName(args.host)) return null;
+  let inventory, names, custom;
+  try {
+    inventory = hosts ?? readHosts();
+    // Checks only run on WinRM hosts; the others report an error per host.
+    names = resolveTargets([args.host], inventory).filter((host) => host.transport === "winrm").map((host) => host.name);
+    custom = selectChecks(args.checks, customChecks).custom;
+  } catch (error) { return refusal(`Not executed: ${error.message}`); }
+  if (!names.length || !custom.length) return null;
+  let combined = null;
+  for (const check of custom) {
+    const assessment = await assessRemoteCommand({ hosts: names, command: check.command }, { headless, signal, hosts: inventory, ...(parse ? { parse } : {}) });
+    if (assessment.blocked) {
+      return refusal(`${String(assessment.blocked.error).replace(/this command is/g, `the custom check ${check.name} is`)} Name the checks to run with checks, or correct ${check.name} with health_check_define.`);
+    }
+    combined = combined ? { ...combined, findings: [...combined.findings, ...assessment.findings] } : assessment;
+  }
+  return combined;
+}
+
+async function healthCheckRun(args = {}, { signal, headless } = {}) {
+  // Defense in depth: the dispatcher already assessed this call.
+  const assessment = await assessHealthRun(args, { headless: headless?.() === true, signal });
+  if (assessment?.blocked) return assessment.blocked;
   if (args.host !== undefined) {
     let targets;
     try { targets = remoteTargets(args.host); } catch (error) { return { error: error.message }; }
@@ -107,9 +142,9 @@ async function healthBaseline(args = {}, { signal } = {}) {
   } catch (error) { return { error: error.message }; }
 }
 
-function healthCheckDefine(args = {}) {
+async function healthCheckDefine(args = {}, { signal } = {}) {
   try {
-    const { check, replaced } = defineCustomCheck({ name: args.name, command: args.command, expect: args.expect, description: args.description });
+    const { check, replaced } = await defineCustomCheck({ name: args.name, command: args.command, expect: args.expect, description: args.description }, undefined, { signal });
     const result = { action: replaced ? "check_replaced" : "check_defined", name: check.name, expect: check.expect };
     if (args.schedule !== undefined) {
       // The check is already saved; a bad schedule must not report it as failed.
@@ -168,6 +203,7 @@ export default {
     health_check_list: healthCheckList,
     health_schedule: healthSchedule,
   },
+  assess: { health_check_run: assessHealthRun },
   jobKinds: {
     health: {
       label: "Health check",

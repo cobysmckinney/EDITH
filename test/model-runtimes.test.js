@@ -5,6 +5,8 @@ import { PassThrough, Writable } from 'node:stream';
 import { createCodexClient, createCodexSession, codexModels, codexReply } from '../src/model-runtimes/codex.js';
 import { claudeReply } from '../src/model-runtimes/claude.js';
 import { runtimeInput, runtimeEnvironment, runtimeKind } from '../src/model-runtimes/common.js';
+import { createRuntimeSessions } from '../src/model-runtimes/index.js';
+import { executeLlmCall } from '../src/api.js';
 
 const input = { instructions: 'EDITH', text: 'Hello', images: [] };
 // Hermetic: no installed Codex is needed; the command resolver is injected.
@@ -195,6 +197,107 @@ test('Codex session cancellation terminates the owned process and the next reque
   const next = streamingCodex(); const replacement = createCodexSession(next);
   assert.equal((await reply(next, replacement)).text, 'reply thread-1');
   replacement.close();
+});
+
+// A Codex whose turns stay open until the test completes them with `emit`.
+function openTurnCodex({ holdTurnStart = false } = {}) {
+  let thread = 0;
+  const state = { emit: null, heldTurnStart: null };
+  const handler = (message, send) => {
+    state.emit = send;
+    if (message.method === 'turn/interrupt') return {};
+    if (message.method !== 'turn/start') return undefined;
+    if (!holdTurnStart) return { turn: { id: `turn-of-${message.params.threadId}` } };
+    state.heldTurnStart = message.id;
+    return undefined;
+  };
+  handler.threadId = () => `thread-${++thread}`;
+  const mock = fakeCodex(handler);
+  const sent = method => mock.requests.filter(r => r.method === method);
+  const until = async condition => { while (!condition()) await new Promise(resolve => setImmediate(resolve)); };
+  return { mock, state, sent, until };
+}
+
+test('Codex session: a request that times out beside another is stopped alone; the process and the other request carry on', async () => {
+  const { mock, state, sent, until } = openTurnCodex(); const session = createCodexSession(mock);
+  const idle = new AbortController(), healthy = new AbortController();
+  const timedOut = reply(mock, session, idle.signal);
+  await until(() => sent('turn/start').length === 1);
+  const other = reply(mock, session, healthy.signal);
+  await until(() => sent('turn/start').length === 2);
+  idle.abort(new DOMException('The model sent nothing for 300 seconds.', 'TimeoutError'));
+  await assert.rejects(timedOut, error => error.name === 'TimeoutError');
+  assert(!mock.child.killed, 'the shared process is still running');
+  await until(() => sent('turn/interrupt').length === 1);
+  assert.deepEqual(sent('turn/interrupt')[0].params, { threadId: 'thread-1', turnId: 'turn-of-thread-1' }, 'only the timed-out turn is interrupted');
+  state.emit({ method: 'item/agentMessage/delta', params: { threadId: 'thread-2', delta: 'still answering' } });
+  state.emit({ method: 'turn/completed', params: { threadId: 'thread-2', turn: { status: 'completed' } } });
+  assert.equal((await other).text, 'still answering');
+  assert.equal(healthy.signal.aborted, false);
+  assert.equal(mock.spawned, 1);
+  // The only request left: cancelling it terminates the process, as before.
+  const last = new AbortController();
+  const alone = reply(mock, session, last.signal);
+  await until(() => sent('turn/start').length === 3);
+  last.abort(new Error('Cancelled test'));
+  await assert.rejects(alone, /Cancelled test/);
+  assert(mock.child.killed);
+  assert.equal(sent('turn/interrupt').length, 1);
+  session.close();
+});
+
+test('Codex session: requests cancelled together terminate the process', async () => {
+  const { mock, sent, until } = openTurnCodex(); const session = createCodexSession(mock);
+  const stop = new AbortController();
+  const both = [reply(mock, session, stop.signal), reply(mock, session, AbortSignal.any([stop.signal]))];
+  await until(() => sent('turn/start').length === 2);
+  stop.abort(new Error('Stopped by the user'));
+  for (const pending of both) await assert.rejects(pending, /Stopped by the user/);
+  assert(mock.child.killed);
+  session.close();
+});
+
+test('Codex session: a request stopped before its turn has an id interrupts the turn once it does', async () => {
+  const { mock, state, sent, until } = openTurnCodex({ holdTurnStart: true }); const session = createCodexSession(mock);
+  const idle = new AbortController();
+  const timedOut = reply(mock, session, idle.signal);
+  await until(() => sent('turn/start').length === 1);
+  const held = state.heldTurnStart;
+  const other = reply(mock, session);
+  await until(() => sent('turn/start').length === 2);
+  idle.abort(new Error('Timed out test'));
+  await assert.rejects(timedOut, /Timed out test/);
+  assert.equal(sent('turn/interrupt').length, 0);
+  state.emit({ id: held, result: { turn: { id: 'late-turn' } } });
+  await until(() => sent('turn/interrupt').length === 1);
+  assert.deepEqual(sent('turn/interrupt')[0].params, { threadId: 'thread-1', turnId: 'late-turn' });
+  assert(!mock.child.killed);
+  state.emit({ id: state.heldTurnStart, result: { turn: { id: 'second-turn' } } });
+  state.emit({ method: 'turn/completed', params: { threadId: 'thread-2', turn: { status: 'completed' } } });
+  await other;
+  session.close();
+});
+
+test('a Codex request idling past its timeout does not fail the agent\'s other requests on the shared process', async () => {
+  const { mock, state, sent, until } = openTurnCodex();
+  const runtimeSession = createRuntimeSessions({ codex: mock });
+  const ask = (text, timeoutMs) => executeLlmCall([{ role: 'user', content: text }], () => {}, undefined,
+    { mode: 'bridge', endpoint: { kind: 'codex', model: 'test' }, runtimeSession, timeoutMs });
+  const turnOf = text => sent('turn/start').find(r => r.params.input[0].text.includes(text));
+  const healthy = ask('healthy subagent', 60_000);
+  await until(() => turnOf('healthy subagent'));
+  // The idle timer is unref'ed and the fake process holds no handle, as a real
+  // one would; keep a test-owned timer alive during the wait.
+  const keepAlive = setTimeout(() => {}, 5000);
+  try { await assert.rejects(ask('idle subagent', 300), error => error.name === 'TimeoutError' && /The model sent nothing for/.test(error.message)); }
+  finally { clearTimeout(keepAlive); }
+  assert(!mock.child.killed);
+  const threadId = turnOf('healthy subagent').params.threadId;
+  state.emit({ method: 'item/agentMessage/delta', params: { threadId, delta: 'done' } });
+  state.emit({ method: 'turn/completed', params: { threadId, turn: { status: 'completed' } } });
+  assert.equal((await healthy).text, 'done');
+  assert.equal(mock.spawned, 1);
+  runtimeSession.close();
 });
 
 test('Codex session replaces a process that sent malformed output', async () => {
