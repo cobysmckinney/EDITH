@@ -518,7 +518,7 @@ test("admin changes run in the chat's elevated session only after approval; head
     assert.equal(snapshot.elevated, true);
     assert.equal(launches(), 1, "one helper (one UAC prompt) for the chat");
 
-    // The preview's -WhatIf stays in its own script scope.
+    // The preview's -WhatIf stays in its own process.
     const previewArgs = { id };
     await changes.assessChangeTool("change_preview", previewArgs, { headless: false });
     const preview = await changes.previewChange(previewArgs, context);
@@ -560,6 +560,57 @@ test("admin changes run in the chat's elevated session only after approval; head
     assert.equal(rolled.status, "rolled_back", JSON.stringify(rolled).slice(0, 3000));
     assert.equal(keyExists(key), false);
   });
+});
+
+// A script module's function reads $WhatIfPreference and $ConfirmPreference
+// from its module's scope and then the global scope, never from the calling
+// script's scope: the same lookup as the CDXML cmdlets (Set-NetFirewallRule,
+// Register-ScheduledTask, ...). This one only writes a file in the fixture.
+function installProbeModule() {
+  const root = join(fixture, "modules");
+  mkdirSync(join(root, "EdithProbe"), { recursive: true });
+  writeFileSync(join(root, "EdithProbe", "EdithProbe.psm1"), [
+    "function Set-EdithProbe {",
+    "  [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'High')] param([string]$Path)",
+    "  if ($PSCmdlet.ShouldProcess($Path, 'Write the probe file')) { [IO.File]::WriteAllText($Path, 'really ran') }",
+    "}",
+    "Export-ModuleMember -Function Set-EdithProbe", ""].join("\r\n"));
+  const previous = process.env.PSModulePath;
+  process.env.PSModulePath = `${root};${previous ?? ""}`;
+  return () => { process.env.PSModulePath = previous; };
+}
+
+test("an elevated preview is a dry run for module functions too, and elevated scripts keep their preferences to themselves", { skip: skipWindows, timeout: 240_000 }, async () => {
+  const restoreModulePath = installProbeModule();
+  try {
+    await withElevationHarness(async ({ elevation, context, agentId }) => {
+      const probe = join(fixture, `probe-${randomBytes(3).toString("hex")}.txt`);
+      const id = await planned({ title: "Module function", reason: "needs admin",
+        targets: [{ type: "custom", read_command: `Test-Path -LiteralPath '${probe}'`, requires_admin: true }],
+        apply_script: `Set-EdithProbe -Path '${probe}'`,
+        verify_script: `if (Test-Path -LiteralPath '${probe}') { exit 0 } else { exit 1 }`,
+        rollback_script: `Remove-Item -LiteralPath '${probe}' -Force` });
+
+      const previewArgs = { id };
+      await changes.assessChangeTool("change_preview", previewArgs, { headless: false });
+      const preview = await changes.previewChange(previewArgs, context);
+      assert.equal(preview.executed, true, JSON.stringify(preview));
+      assert.equal(existsSync(probe), false, "the dry run must not write the file");
+      assert.match(preview.output, /What if:.*Write the probe file/);
+      assert.equal(changes.loadRecord(id).preview.via, "elevated");
+
+      // Nothing of the script's preferences stays in the session run_shell_elevated shares.
+      const leak = await elevation.runElevated(agentId, "Write-Output \"whatif=$WhatIfPreference confirm=$ConfirmPreference\"");
+      assert.match(leak.stdout, /whatif=False confirm=High/);
+
+      // $ConfirmPreference = 'None' reaches the function too: no confirmation prompt fails the apply.
+      const applyArgs = { id };
+      await changes.assessChangeTool("change_apply", applyArgs, { headless: false });
+      const applied = await changes.applyChange(applyArgs, context);
+      assert.equal(applied.status, "applied", JSON.stringify(applied).slice(0, 3000));
+      assert.equal(readFileSync(probe, "utf8"), "really ran");
+    });
+  } finally { restoreModulePath(); }
 });
 
 test("a declined UAC prompt changes nothing and says so", { skip: skipWindows, timeout: 120_000 }, async () => {

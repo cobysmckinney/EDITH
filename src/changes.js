@@ -115,10 +115,23 @@ function sessionOutput(run) {
   return `${run?.stdout ?? ""}${errors ? `\r\n---- errors and warnings ----\r\n${errors}\r\n` : ""}`;
 }
 
+// The command that runs a change script from the chat's elevated session: a
+// child powershell.exe -File, which inherits the session's elevation. The
+// script's preferences ($WhatIfPreference, $ConfirmPreference, ...) are then
+// that process's global ones. Module functions, which is what the CDXML
+// cmdlets are (Set-NetFirewallRule, Register-ScheduledTask, ...), read
+// preferences from the global scope and never from a calling script's scope,
+// so a script run as `& file.ps1` inside the session would really apply them
+// during a preview.
+export function elevatedScriptCommand(scriptPath) {
+  return `& (Join-Path $PSHOME 'powershell.exe') -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ${psLiteral(scriptPath)}`;
+}
+
 // Programs and scripts in the chat's elevated session (one UAC prompt per
-// session). Programs run in their own scope (& { }), scripts as a .ps1 file,
-// so nothing (preferences such as $WhatIfPreference, variables, functions)
-// leaks into the session that run_shell_elevated shares.
+// session). Programs run in their own scope (& { }), scripts in their own
+// process (elevatedScriptCommand), so nothing (preferences such as
+// $WhatIfPreference, variables, functions) leaks into the session that
+// run_shell_elevated shares.
 function elevatedSessionRunner(owner) {
   return {
     kind: "elevated",
@@ -133,7 +146,7 @@ function elevatedSessionRunner(owner) {
     async runScript({ script, scriptPath, logPath, timeoutMs, signal }) {
       if (signal?.aborted) return { error: "Cancelled before the script started; nothing executed.", not_executed: true };
       writeFileSync(scriptPath, `﻿${script}`, { mode: 0o600 });
-      const run = await runElevated(owner, `& ${psLiteral(scriptPath)}`, { signal, timeoutMs: clampTimeout(timeoutMs) });
+      const run = await runElevated(owner, elevatedScriptCommand(scriptPath), { signal, timeoutMs: clampTimeout(timeoutMs) });
       if (run?.not_executed) return loggedRun(logPath, "", { error: run.error, not_executed: true });
       const status = run.timed_out ? { error: run.error, timed_out: true, exit_code: null }
         : run.cancelled ? { error: run.error, cancelled: true, exit_code: null }
