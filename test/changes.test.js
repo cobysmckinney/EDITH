@@ -540,6 +540,84 @@ test("the agent always asks before change_apply; denial executes nothing", { ski
 });
 
 // ---------------------------------------------------------------------------
+// change_plan stores model-written PowerShell without asking; the calls that
+// run it are checked like the same text in run_shell and show it. These tests
+// decide and deny only. The "risky" text names a folder that never exists.
+
+const neverCreated = join(fixture, "never-created");
+const riskyText = `Remove-Item -Recurse -Force '${neverCreated}'`;
+
+test("snapshot, preview and verify get run_shell's risk check and show the script they would run", { skip: skipWindows }, async () => {
+  const definition = (name) => TOOL_DEFINITIONS.find((candidate) => candidate.function.name === name);
+  const id = await planned({ title: "Risky scripts", reason: "test", targets: [{ type: "custom", read_command: `Get-Date\n${riskyText}` }],
+    apply_script: riskyText, verify_script: `${riskyText}\nexit 0`, rollback_script: "exit 0" });
+  const calls = [
+    ["change_snapshot", { id, phase: "before" }, /Read command of custom target 1:/],
+    ["change_preview", { id }, /Apply script \(run with \$WhatIfPreference = \$true\):/],
+    ["change_verify", { id }, /Verify script:/],
+  ];
+  for (const [name, args, title] of calls) {
+    const assessment = await changes.assessChangeTool(name, args, { headless: false });
+    assert.ok(assessment.findings.some((finding) => finding.label === "Deletes files recursively"), name);
+    // CONFIRM_TOOLS off and an allow rule for the tool: it still asks.
+    const decision = decideApproval({ name, args }, { readOnly: false, confirmTools: false, rules: [{ tool: name, decision: "allow" }],
+      toolFindings: assessment.findings, policy: assessment.policy });
+    assert.deepEqual([decision.decision, decision.source], ["ask", "risk"], name);
+    assert.ok(assessment.targets, "no always-allow for a risky script");
+
+    const unattended = await changes.assessChangeTool(name, args, { headless: true });
+    assert.match(unattended.blocked.error, new RegExp(`${name} would run for ${id} was flagged as risky \\(Deletes files recursively`));
+    assert.equal(unattended.blocked.not_executed, true);
+
+    const detail = await definition(name).approvalDetail(args);
+    assert.match(detail.approval_text, /^Host: localhost \(this machine\)/);
+    assert.match(detail.approval_text, title);
+    assert.ok(detail.approval_text.includes(riskyText), `${name} shows the text`);
+  }
+
+  // Harmless text runs as before; a risky read_command is shown and counted when change_apply asks.
+  const quiet = await planned({ title: "Quiet scripts", reason: "test", targets: [{ type: "custom", read_command: `Get-Date\n${riskyText}` }],
+    apply_script: "Write-Output 'nothing'", verify_script: "exit 0", rollback_script: "exit 0" });
+  assert.equal(await changes.assessChangeTool("change_verify", { id: quiet }, { headless: false }), null);
+  assert.equal(await changes.assessChangeTool("change_preview", { id: quiet }, { headless: true }), null);
+  assert.equal(await changes.assessChangeTool("change_apply", { id: quiet }, { headless: false }), null);
+  const applyDetail = await changes.applyApprovalDetail({ id: quiet });
+  assert.ok(applyDetail.approval_text.includes(`Read command of custom target 1:\n    Get-Date\n    ${riskyText}`));
+  assert.ok(applyDetail.risk.findings.some((finding) => finding.label === "Deletes files recursively"));
+  assert.equal(existsSync(neverCreated), false);
+});
+
+test("through the agent, a risky verify_script asks with CONFIRM_TOOLS off, shows its text, and a denial runs nothing", { skip: skipWindows }, async () => {
+  const { createAgent } = await import("../src/agent.js");
+  const { finishReply } = await import("../src/api.js");
+  const key = newKey();
+  const id = await planned({ title: "Agent verify", reason: "approval test", targets: [{ type: "registry", path: key }],
+    apply_script: `New-Item -Path '${key}' -Force | Out-Null`, verify_script: `New-Item -Path '${key}' -Force | Out-Null\n${riskyText}\nexit 0` });
+  editRecord(id, (record) => { record.status = "applied"; });
+  const approvals = [];
+  const ui = { viewMode: "conversation" };
+  for (const name of ["setMeta", "setState", "focusInput", "activity", "follow", "append", "cancelModal", "notice", "close", "showSplash", "enterConversation", "reset"]) ui[name] = () => {};
+  ui.message = () => ({});
+  ui.confirmTool = async (tool, options) => { approvals.push({ tool, options }); return false; };
+  let step = 0;
+  const api = async () => (step++ % 2 === 0
+    ? finishReply({ role: "assistant", content: null, tool_calls: [{ id: `call-${step}`, type: "function", function: { name: "change_verify", arguments: JSON.stringify({ id }) } }] }, "tool_calls")
+    : finishReply({ role: "assistant", content: "done" }, "stop"));
+  const agent = createAgent(ui, { executeLlmCall: api, loadCustomTools: async () => [] });
+  await agent.start();
+  try {
+    await agent.submit("Verify the change");
+    assert.equal(approvals.length, 1, "asked although CONFIRM_TOOLS is off");
+    assert.equal(approvals[0].options.allowAlways, false);
+    assert.ok(approvals[0].tool.approval_text.includes(riskyText));
+    assert.ok(approvals[0].tool.risk.findings.some((finding) => finding.label === "Deletes files recursively"));
+    assert.match(formatToolApproval(approvals[0].tool), /Risk: Deletes files recursively/);
+    assert.equal(keyExists(key), false, "denied: the verify script did not run");
+    assert.equal(changes.loadRecord(id).verify, undefined);
+  } finally { await agent.quit?.(); }
+});
+
+// ---------------------------------------------------------------------------
 // Changes that need admin run in the chat's elevated session. No UAC prompt
 // ever appears: configureElevationForTests starts the helper NOT elevated
 // with the real loader, pipes and protocol, and EDITH is told it is not
@@ -606,6 +684,10 @@ test("admin changes run in the chat's elevated session only after approval; head
     const snapshotAssessment = await changes.assessChangeTool("change_snapshot", snapshotArgs, { headless: false });
     assert.equal(snapshotAssessment.elevated, true);
     assert.match(snapshotAssessment.policy.reasons[0], /Administrator/);
+    // ... and that prompt shows what will run as Administrator.
+    const snapshotDetail = await changes.scriptApprovalDetail("change_snapshot", snapshotArgs);
+    assert.match(snapshotDetail.approval_text, /RUNS AS ADMINISTRATOR/);
+    assert.ok(snapshotDetail.approval_text.includes(`(Get-ItemProperty -LiteralPath '${key}' -ErrorAction SilentlyContinue).Mode`));
     const snapshot = await changes.snapshotChange(snapshotArgs, context);
     assert.equal(snapshot.complete, true, JSON.stringify(snapshot));
     assert.equal(snapshot.elevated, true);

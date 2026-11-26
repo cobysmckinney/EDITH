@@ -40,6 +40,7 @@ import { CONFIG_DIR, MAX_SHELL_TIMEOUT_MS } from "./constants.js";
 import { runPowerShellScript } from "./powershell-run.js";
 import { POWERSHELL_EXECUTABLE, powerShellArguments, encodePowerShellCommand } from "./shell.js";
 import { classifyCommand, describeRisk, isSystemPath } from "./command-safety.js";
+import { preflightShellCommand } from "./script-check.js";
 import { writeOutputFile } from "./output-files.js";
 import { recordDiagnostic } from "./diagnostics.js";
 import { snapshotProgram, restoreProgram, analyzeProgram, ELEVATION_PROGRAM } from "./changes-powershell.js";
@@ -1357,8 +1358,53 @@ function placeTargets(place, reasons = []) {
   return { count: 1, hosts: [host], ...(reasons.length ? { reasons } : {}) };
 }
 
+// The model-written PowerShell that change_snapshot, change_preview and
+// change_verify run: [{ title, text }]. change_plan stores it without asking
+// anyone, so these calls are where it is checked and shown. (change_apply
+// and change_rollback always ask and show their record themselves.)
+function scriptsRunBy(name, record) {
+  const scripts = name === "change_verify" ? [{ title: "Verify script", text: readScript(record.id, "verify") }]
+    : name === "change_preview" ? [{ title: "Apply script (run with $WhatIfPreference = $true)", text: readScript(record.id, "apply") }]
+      : name === "change_snapshot" ? customReadCommands(record) : [];
+  return scripts.filter((script) => script.text);
+}
+
+function customReadCommands(record) {
+  return record.targets.filter((target) => target.type === "custom")
+    .map((target) => ({ title: `Read command of custom target ${target.index + 1}`, text: target.read_command }));
+}
+
+function addFindings(target, findings = []) {
+  for (const finding of findings) {
+    if (!target.some((known) => known.category === finding.category && known.label === finding.label)) target.push(finding);
+  }
+  return target;
+}
+
+// Risk findings for a script that runs on this machine, found the way
+// run_shell finds them: the text classifier, plus the parsed commands when
+// PowerShell's parser is available.
+async function localScriptFindings(script, signal) {
+  const findings = addFindings([], scriptRisk(script));
+  let parsed = null;
+  try { parsed = await preflightShellCommand(script, { signal }); }
+  catch (error) { if (signal?.aborted) throw error; }
+  return parsed?.available && !parsed.blocked ? addFindings(findings, parsed.findings) : findings;
+}
+
+function unattendedScriptRefusal(name, record, findings) {
+  return {
+    error: `Not executed: the PowerShell that ${name} would run for ${record.id} was flagged as risky (${findings.map((finding) => finding.label).join("; ")}), `
+      + "and this unattended run has no one to approve it. Do not retry or work around it. Tell the user so they can run it in an interactive EDITH chat.",
+    denied: true, not_executed: true,
+  };
+}
+
 // Approval-time assessment for change_snapshot, change_preview,
 // change_verify, change_apply and change_rollback (see assessFeatureTool):
+// - local change: the scripts that snapshot, preview and verify run
+//   (scriptsRunBy) get run_shell's risk check. Findings make the call ask,
+//   whatever CONFIRM_TOOLS says, and refuse it in an unattended run.
 // - local change that needs admin while EDITH is not elevated (interactive
 //   runs only): marks this call as approved to run elevated and returns
 //   elevated: true; snapshot/preview/verify are made to ask (policy), since
@@ -1373,21 +1419,24 @@ export async function assessChangeTool(name, args = {}, { headless = false, sign
   let record;
   try { record = loadRecord(text(args.id)); } catch { return null; }
   const place = await executionPlace(record, signal);
+  const commands = scriptsRunBy(name, record).map((script) => script.text);
   if (!place.host) {
-    if (!place.elevate || headless) return null;
+    const findings = [];
+    for (const command of commands) addFindings(findings, await localScriptFindings(command, signal));
+    if (headless) return findings.length ? { blocked: unattendedScriptRefusal(name, record, findings) } : null;
+    // targets (with a risk) keeps "always allow" off the prompt: a rule for
+    // the whole tool could not answer for the next record's script.
+    if (!place.elevate) return findings.length ? { findings, targets: placeTargets(place) } : null;
     elevationApproved.add(args);
     const always = name === "change_apply" || name === "change_rollback";
     const reasons = [ELEVATION_REASON];
-    return { elevated: true, targets: placeTargets(place, reasons), ...(always ? {} : { policy: { reasons } }) };
+    return { elevated: true, ...(findings.length ? { findings } : {}), targets: placeTargets(place, reasons), ...(always ? {} : { policy: { reasons } }) };
   }
   if (place.host.missing) return { blocked: { error: `Not executed: ${record.host} is no longer in the host inventory.`, not_executed: true } };
   if ((name === "change_apply" || name === "change_rollback") && place.host.read_only) return { blocked: readOnlyHostError(record, name) };
-  const commands = name === "change_verify" ? [readScript(record.id, "verify")]
-    : name === "change_preview" ? [readScript(record.id, "apply")]
-      : name === "change_snapshot" ? record.targets.filter((target) => target.type === "custom").map((target) => target.read_command) : [];
   const findings = [];
   const reasons = [];
-  for (const command of commands.filter(Boolean)) {
+  for (const command of commands) {
     const assessment = await assessRemoteCommand({ hosts: [record.host], command }, { headless, signal });
     if (assessment.blocked) return { blocked: { ...assessment.blocked, error: String(assessment.blocked.error).replace("this command is", `this ${name} script is`) } };
     findings.push(...(assessment.findings ?? []));
@@ -1398,10 +1447,42 @@ export async function assessChangeTool(name, args = {}, { headless = false, sign
   return { findings, ...(unique.length ? { policy: { reasons: unique } } : {}), targets: placeTargets(place, unique) };
 }
 
+const SCRIPT_LINES_SHOWN = 40;
+
+// "Title:" and the script text, indented, for an approval.
+function scriptLines(scripts, count = SCRIPT_LINES_SHOWN) {
+  return scripts.flatMap((script) => ["", `${script.title}:`, indent(headLines(script.text, count))]);
+}
+
+const CALL_PURPOSE = {
+  change_snapshot: (args) => `Snapshot (${text(args.phase) || "?"}): reads the state of every target into the change record.`,
+  change_preview: () => "Preview: a dry run of the apply script. EDITH first refuses it if a part would really run under -WhatIf.",
+  change_verify: () => "Verify: runs the verify script and records whether the desired state holds.",
+};
+
+// The approval text of change_snapshot, change_preview and change_verify:
+// where the call runs and the model-written PowerShell it runs, so a prompt
+// (asked for a risk finding, for Administrator, for a production host, or in
+// Ask mode) shows what is approved. The findings come from assessChangeTool.
+export async function scriptApprovalDetail(name, args = {}) {
+  const record = loadRecord(text(args.id));
+  const place = await executionPlace(record);
+  const scripts = scriptsRunBy(name, record);
+  const lines = [
+    hostLine(record, place), ...placeLines(place), "",
+    `${record.id}: ${record.title}`, `Status: ${record.status}`, CALL_PURPOSE[name]?.(args) ?? name,
+    "Targets:", ...record.targets.map((target) => `  - ${target.label}${target.needs_admin ? " (admin)" : ""}`),
+    ...(scripts.length ? scriptLines(scripts) : ["", "Runs only EDITH's own read-only programs for these targets."]),
+  ];
+  return { approval_text: lines.join("\n") };
+}
+
 export async function applyApprovalDetail(args = {}) {
   const record = loadRecord(text(args.id));
   const place = await executionPlace(record);
   const apply = readScript(record.id, "apply");
+  const verify = readScript(record.id, "verify");
+  const readCommands = customReadCommands(record);
   const before = record.snapshots.before;
   const lines = [
     hostLine(record, place), ...placeLines(place), "",
@@ -1409,16 +1490,16 @@ export async function applyApprovalDetail(args = {}) {
     "Targets:", ...record.targets.map((target) => `  - ${target.label}${target.needs_admin ? " (admin)" : ""}`),
     before ? `Before snapshot: ${before.at}${before.complete ? "" : " (INCOMPLETE)"}` : "Before snapshot: will be taken first",
     `Rollback: ${record.scripts.rollback ? "rollback_script" : "restore from the before snapshot"}`,
-    "", "Apply script:", indent(headLines(apply, 40)),
-    "", "Verify script:", indent(headLines(readScript(record.id, "verify"), 12)),
+    "", "Apply script:", indent(headLines(apply, SCRIPT_LINES_SHOWN)),
+    "", "Verify script:", indent(headLines(verify, 12)),
+    // The snapshots around the apply run these too.
+    ...scriptLines(readCommands, 12),
   ];
-  const findings = [
+  const findings = addFindings([
     { category: "system_config", label: "Applies a recorded system change", reason: place.host
       ? `Runs the apply script on ${place.host.name}, then verifies it and snapshots the result for rollback.`
       : "Runs the apply script with your privileges, then verifies it and snapshots the result for rollback." },
-    ...scriptRisk(apply),
-    ...placeFindings(place),
-  ];
+  ], [...scriptRisk(apply), ...scriptRisk(verify), ...readCommands.flatMap((script) => scriptRisk(script.text)), ...placeFindings(place)]);
   return { approval_text: lines.join("\n"), risk: { findings } };
 }
 
