@@ -209,7 +209,7 @@ test("refused text sent back while its chat is off screen fills the message box 
 
 // --- The message box ------------------------------------------------------------
 
-const { pasteAction } = await import("../src/desktop/renderer/composer-input.js");
+const { pasteAction, canSend, BUSY_ATTACH_MESSAGE } = await import("../src/desktop/renderer/composer-input.js");
 
 // --- Pasting text that comes with a picture of itself (#107) --------------------
 
@@ -220,4 +220,26 @@ test("a paste that carries text is pasted as text, even with an image beside it"
   assert.equal(pasteAction({ hasFiles: true, text: "" }), "attach", "a screenshot, or files copied in the file manager");
   assert.equal(pasteAction({ hasFiles: true, text: " \n" }), "attach");
   assert.equal(pasteAction({ hasFiles: true, text: undefined }), "attach");
+});
+
+// --- Files and a running task (#106) --------------------------------------------
+
+test("files pasted while a task runs are refused with a reason, and pasted text still goes in", () => {
+  assert.equal(pasteAction({ hasFiles: true, text: "", busy: true }), "refuse");
+  assert.equal(pasteAction({ hasFiles: true, text: "", busy: false }), "attach");
+  assert.equal(pasteAction({ hasFiles: true, text: "use this layout", busy: true }), "text");
+  assert.equal(pasteAction({ hasFiles: false, text: "use this layout", busy: true }), "text");
+  assert.match(BUSY_ATTACH_MESSAGE, /while a task is running/);
+});
+
+test("a follow-up can be sent while attachments staged earlier wait for the next message", () => {
+  // The dead end: a task (re)starts with a draft that has attachments staged.
+  assert.equal(canSend({ text: "use this layout", attachments: 1, busy: true }), true, "the text goes as a follow-up");
+  assert.equal(canSend({ text: "", attachments: 1, busy: true }), false, "attachments alone are not a follow-up");
+  assert.equal(canSend({ text: "  ", attachments: 0, busy: true }), false);
+  // Without a running task nothing changes.
+  assert.equal(canSend({ text: "", attachments: 2 }), true);
+  assert.equal(canSend({ text: "hello" }), true);
+  assert.equal(canSend({ text: "" }), false);
+  assert.equal(canSend({ text: "hello", attachments: 1, waiting: true }), false, "a question above is answered first");
 });

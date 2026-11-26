@@ -1,18 +1,22 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { BRAND } from './brand.js';
-import { BUSY_COMMAND_MESSAGE, EMPTY_SIDE_QUESTION_MESSAGE, busyInputAction, commandSuggestions, pasteAction, sideQuestion } from './composer-input.js';
+import { BUSY_ATTACH_MESSAGE, BUSY_COMMAND_MESSAGE, EMPTY_SIDE_QUESTION_MESSAGE, STAGED_ATTACHMENTS_NOTE, busyInputAction, canSend, commandSuggestions, pasteAction, sideQuestion } from './composer-input.js';
 
 const api = window.edith;
 
-function AttachmentChips({ attachments, onRemove }) {
+// note: said under the chips while they cannot be sent (a task is running).
+function AttachmentChips({ attachments, note, onRemove }) {
   if (!attachments.length) return null;
-  return <ul className="attachment-chips" aria-label="Attachments">
-    {attachments.map(item => <li className="attachment-chip" key={item.id}>
-      <Icon name="clip" size={13} /><span className="attachment-name">{item.name}</span>
-      <button type="button" className="icon-button" onClick={() => onRemove(item.id)} aria-label={`Remove ${item.name}`}>×</button>
-    </li>)}
-  </ul>;
+  return <>
+    <ul className="attachment-chips" aria-label="Attachments">
+      {attachments.map(item => <li className="attachment-chip" key={item.id}>
+        <Icon name="clip" size={13} /><span className="attachment-name">{item.name}</span>
+        <button type="button" className="icon-button" onClick={() => onRemove(item.id)} aria-label={`Remove ${item.name}`}>×</button>
+      </li>)}
+    </ul>
+    {note && <p className="attachment-note">{note}</p>}
+  </>;
 }
 
 // The message box of one chat. It is keyed by chat, so its text and staged
@@ -121,8 +125,10 @@ export function Composer({ chatId, busy, waiting, commands, saved, onDraft, onSu
   const choose = index => { setText(`${suggestions[index].command} `); setSelected(0); input.current?.focus(); };
   const pasteFiles = event => {
     const files = Array.from(event.clipboardData?.files ?? []);
-    if (pasteAction({ hasFiles: files.length > 0, text: event.clipboardData?.getData('text/plain') }) === 'text') return;
+    const action = pasteAction({ hasFiles: files.length > 0, text: event.clipboardData?.getData('text/plain'), busy });
+    if (action === 'text') return;
     event.preventDefault();
+    if (action === 'refuse') { onError(new Error(BUSY_ATTACH_MESSAGE)); return; }
     for (const file of files) {
       addAttachments(file.arrayBuffer().then(buffer => api.chats.attachData(chatId, file.name || 'pasted-image.png', new Uint8Array(buffer))).then(item => [item]));
     }
@@ -138,7 +144,7 @@ export function Composer({ chatId, busy, waiting, commands, saved, onDraft, onSu
     const value = text.trim();
     const question = sideQuestion(value);
     if (question !== null && !waiting) { askAside(value, question); return; }
-    if ((!value && !attachments.length) || waiting || (busy && (!value || attachments.length))) return;
+    if (!canSend({ text: value, attachments: attachments.length, busy, waiting })) return;
     if (busy) {
       const action = busyInputAction(value, commands);
       if (action === 'stop') { setText(''); setSelected(0); onStop(); return; }
@@ -171,13 +177,18 @@ export function Composer({ chatId, busy, waiting, commands, saved, onDraft, onSu
 
   return <form id="composer" className={`composer${dragging ? ' dragging' : ''}${busy ? ' composer-busy' : ''}`} onSubmit={send} aria-label="Message composer"
     onDragOver={event => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)}
-    onDrop={event => { event.preventDefault(); setDragging(false); if (!busy && event.dataTransfer.files.length) addAttachments(api.chats.attachFiles(chatId, Array.from(event.dataTransfer.files))); }}>
+    onDrop={event => {
+      event.preventDefault(); setDragging(false);
+      if (!event.dataTransfer.files.length) return;
+      if (busy) onError(new Error(BUSY_ATTACH_MESSAGE));
+      else addAttachments(api.chats.attachFiles(chatId, Array.from(event.dataTransfer.files)));
+    }}>
     {suggestions.length > 0 && <div id="suggestions" role="listbox" aria-label="Commands">
       {suggestions.map((item, index) => <button type="button" role="option" id={`suggestion-${index}`} aria-selected={index === selected} key={item.command} onClick={() => choose(index)}>
         <strong>{item.command}</strong><span>{item.description}</span>
       </button>)}
     </div>}
-    <AttachmentChips attachments={attachments} onRemove={removeAttachment} />
+    <AttachmentChips attachments={attachments} note={busy ? STAGED_ATTACHMENTS_NOTE : ''} onRemove={removeAttachment} />
     <div className="composer-row">
       <button id="attach" type="button" className="icon-button attach-button" onClick={() => addAttachments(api.chats.attachDialog(chatId))}
         aria-label="Attach files" title="Attach files, or drop or paste them here" disabled={waiting || busy}><Icon name="clip" /></button>
@@ -186,7 +197,7 @@ export function Composer({ chatId, busy, waiting, commands, saved, onDraft, onSu
         aria-label={inputLabel} aria-controls={suggestions.length ? 'suggestions' : undefined} aria-autocomplete="list"
         aria-activedescendant={suggestions.length ? `suggestion-${selected}` : undefined} placeholder={placeholder} disabled={waiting} />
       <button id="send" className="send-button" type="submit" aria-label="Send message" hidden={busy} disabled={!text.trim() && !attachments.length}><Icon name="arrow" /></button>
-      <button id="update-task" className="send-button update-button" type="submit" hidden={!busy} disabled={!text.trim() || (!aside && attachments.length > 0)}
+      <button id="update-task" className="send-button update-button" type="submit" hidden={!busy} disabled={!text.trim()}
         aria-label={aside ? 'Ask the side question' : 'Send follow-up'}
         title={aside ? `${recipient} answers beside the conversation while the task keeps running` : `${recipient} reads your follow-up before its next step`}>{aside ? 'Ask' : 'Follow up'}</button>
     </div>

@@ -26,9 +26,24 @@ export function sideQuestion(value) {
 // copied from a spreadsheet arrive as text and as an image of them).
 //   'text'    leave it to the text box
 //   'attach'  only files: attach them
+//   'refuse'  only files, while a task runs: a follow-up cannot carry them
 // hasFiles: the clipboard carries files; text: its plain text.
-export function pasteAction({ hasFiles, text }) {
-  return hasFiles && !String(text ?? '').trim() ? 'attach' : 'text';
+export function pasteAction({ hasFiles, text, busy = false }) {
+  if (!hasFiles || String(text ?? '').trim()) return 'text';
+  return busy ? 'refuse' : 'attach';
+}
+
+export const BUSY_ATTACH_MESSAGE = 'Files cannot be added while a task is running. Attach them to your next message, after the task ends.';
+// Shown with attachments that were staged before the task started.
+export const STAGED_ATTACHMENTS_NOTE = 'Not sent with a follow-up. These stay here for your next message.';
+
+// Whether the message box has something it can send now. While a task runs
+// that is text: a follow-up carries no attachments, and the ones already
+// staged stay staged for the next message. attachments: how many are staged.
+export function canSend({ text, attachments = 0, busy = false, waiting = false }) {
+  if (waiting) return false;
+  const hasText = Boolean(String(text ?? '').trim());
+  return busy ? hasText : hasText || attachments > 0;
 }
 
 // The commands that work while a task runs.
