@@ -51,14 +51,14 @@ const definitions = [
       allow_computer: { type: "boolean" },
       enabled: { type: "boolean", description: "false pauses the bot; true resumes it." },
     }, ["id"]),
-  definition("bot_run", "Run a bot now, unattended, in the background. Its report arrives as a notification and on the Bots page.", ID, ["id"]),
+  definition("bot_run", "Run a bot now, unattended, in the background. Its report arrives as a notification and in the chat with that bot.", ID, ["id"]),
   definition("bot_notebook",
     "Replace a bot's notebook: the knowledge its future runs start from (locations, working steps, pitfalls, the user's " +
     "preferences and corrections, and where the last run left off). Send the complete new text; keep what is still true. " +
     `At most ${MAX_NOTEBOOK_CHARS} characters, never secrets. The previous version is kept for undo.`,
     { ...ID, notebook: { type: "string", description: "The complete notebook, as short Markdown headings and bullets." } },
     ["id", "notebook"], { approval: "never" }),
-  definition("bot_delete", "Delete a bot with its notebook and run records. Its saved run conversations stay in history. Confirm with the user first.", ID, ["id"]),
+  definition("bot_delete", "Delete a bot with its notebook and run records. Its chat and saved run conversations move to History. Confirm with the user first.", ID, ["id"]),
 ];
 
 const refuse = (error) => ({ blocked: { error, not_executed: true } });
@@ -123,7 +123,7 @@ const handlers = {
     requireBot(args.id);
     const bot = queueBotRun(args.id);
     return { action: "bot_queued", id: bot.id, name: bot.name,
-      note: "Starts within a minute while a scheduler is running (the desktop app or `npm start scheduler`)." };
+      note: "Starts within a minute while a scheduler is running (the desktop app or `npm start scheduler`). Its report is announced with a notification and placed in the chat with this bot." };
   }),
   bot_notebook: guarded((args) => {
     requireBot(args.id);

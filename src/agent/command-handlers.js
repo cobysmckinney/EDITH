@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { sameFile } from "../paths.js";
 import { saveSession, listSessions, loadSession, deleteSession, makeSessionId, saveRecovery, assertRecoveryAvailable } from "../sessions.js";
 import { pickFeatureSessionFields } from "../features/index.js";
+import { historyEntries } from "./host-posts.js";
 import {
   CONFIG_PATH, AGENTS_PATH, LEGACY_NOTES_PATH, SKILLS_DIR, DEFAULT_MAX_TOOL_ROUNDS, HARD_MAX_TOOL_ROUNDS,
   SHELL_TOOL_NAME, SHELL_DESCRIPTION, DEFAULT_SHELL_TIMEOUT_MS, MAX_SHELL_TIMEOUT_MS, LOG_DIR, DEBUG_DIR,
@@ -91,9 +92,7 @@ export function installCommandHandlers(ctx) {
       ctx.publishMeta();
       // ui.reset() cleared the plan that restoreTaskState published.
       ui.setPlan?.(ctx.plan);
-      for (const message of ctx.conversation) {
-        ui.message(message.role === "user" ? "HISTORY" : message.role === "tool" ? "TOOL HISTORY" : "EDITH", message.content || (message.tool_calls ? "[Historical native tool requests; not executed]" : ""));
-      }
+      for (const entry of historyEntries(ctx.conversation)) ui.message(entry.role, entry.text);
       ui.message("SESSION", `Resumed ${saved.id}. No saved requests or tools were executed.\nTool mode: ${ctx.toolMode} (in memory only). Current model remains ${ctx.currentModel()}; saved model: ${saved.model || "unknown"}. Endpoint/key unchanged.\n${ctx.resumeNotice}`);
       if (directoryWarning) ui.message("SYSTEM", directoryWarning);
       ui.setState("Ready");

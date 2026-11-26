@@ -26,7 +26,7 @@ const { TOOL_DEFINITIONS } = await import("../src/tool-definitions.js");
 const { toolGroupOf } = await import("../src/toolsets.js");
 const botsData = await import("../src/desktop/bots-data.js");
 const data = await import("../src/desktop/data.js");
-const { botStatus, runTone, botScheduleText, botSidebarView, botChatOf, chatsWithoutBots, botChatStarters, latestReport } = await import("../src/desktop/renderer/bots-view.js");
+const { botStatus, runTone, botScheduleText, botSidebarView, botChatOf, chatsWithoutBots, botChatStarters, latestReport, waitingReportsText } = await import("../src/desktop/renderer/bots-view.js");
 const sessions = await import("../src/sessions.js");
 const { reviewPrompt, parseReview, createChatReviewer, botChatReviewsIdle } = await import("../src/bot-chat-review.js");
 
@@ -388,6 +388,126 @@ test("a bound agent tells the model it is the bot and records the bot in its ses
   assert.ok(!requests.at(-1).includes("BOT CHAT"));
   assert.equal(bots.pendingChat(bot.id).length, 1);
   await agent.quit();
+});
+
+// --- Run reports in the bot's chat ------------------------------------------------
+
+test("a bot's chat is owed the report of every run it has not been given", () => {
+  const bot = bots.createBot({ name: "Orders", mission: "List new orders." });
+  assert.equal(bots.unreportedRunCount(bot.id), 0);
+  assert.deepEqual(bots.unreportedRuns(bot.id), { runs: [], earlier: 0 });
+  // A chat that was never given a report is owed the newest run only, not the bot's whole past.
+  writeRun(bot.id, "2026-03-01T08:00:00.000Z", "Finished", "One order.");
+  writeRun(bot.id, "2026-03-02T08:00:00.000Z", "Partial", "The portal was down.");
+  assert.equal(bots.unreportedRunCount(bot.id), 1);
+  assert.deepEqual(bots.unreportedRuns(bot.id).runs.map((run) => [run.started, run.outcome, run.report]),
+    [["2026-03-02T08:00:00.000Z", "Partial", "The portal was down."]]);
+  assert.equal(botsData.botsView().bots.find((item) => item.id === bot.id).unreadReports, 1);
+  bots.markRunsReported(bot.id, "2026-03-02T08:00:00.000Z");
+  assert.equal(bots.unreportedRunCount(bot.id), 0);
+  // Later runs are owed oldest first; marking an earlier run never moves the marker back.
+  writeRun(bot.id, "2026-03-03T08:00:00.000Z", "Finished", "Two orders.");
+  writeRun(bot.id, "2026-03-04T08:00:00.000Z", "Finished", "No orders.");
+  bots.markRunsReported(bot.id, "2026-03-01T08:00:00.000Z");
+  assert.deepEqual(bots.unreportedRuns(bot.id).runs.map((run) => run.report), ["Two orders.", "No orders."]);
+  assert.equal(botsData.botChatDirectory.reports(bot.id).runs.length, 2);
+  botsData.botChatDirectory.reported(bot.id, "2026-03-03T08:00:00.000Z");
+  assert.deepEqual(bots.unreportedRuns(bot.id).runs.map((run) => run.report), ["No orders."]);
+  // A long absence: the newest few are given, the rest are counted.
+  for (let day = 10; day < 10 + bots.MAX_REPORTS_AT_ONCE + 2; day++) writeRun(bot.id, `2026-03-${day}T08:00:00.000Z`, "Finished", `Day ${day}.`);
+  const owed = bots.unreportedRuns(bot.id);
+  assert.equal(owed.runs.length, bots.MAX_REPORTS_AT_ONCE);
+  assert.equal(owed.earlier, 3);
+  assert.equal(owed.runs.at(-1).report, `Day ${10 + bots.MAX_REPORTS_AT_ONCE + 1}.`);
+  assert.equal(bots.unreportedRunCount(bot.id), bots.MAX_REPORTS_AT_ONCE + 3);
+  assert.throws(() => bots.markRunsReported(bot.id, "yesterday"), /Invalid run/);
+  assert.throws(() => bots.unreportedRuns("../x"), /Invalid bot id/);
+  // Unknown bots are owed nothing, and the marker goes with the bot.
+  assert.deepEqual(botsData.botChatDirectory.reports("ffffffff"), { runs: [], earlier: 0 });
+  assert.ok(existsSync(join(BOTS_DIR, `${bot.id}.reported`)));
+  bots.deleteBot(bot.id);
+  assert.equal(existsSync(join(BOTS_DIR, `${bot.id}.reported`)), false);
+});
+
+test("a run report is written for the user, with a note that tells the model what it is", () => {
+  const post = bots.runReportPost({ started: "2026-03-02T08:00:00.000Z", outcome: "Finished", report: "  Two new orders.  " });
+  assert.match(post.text, /^\*\*Unattended run: Finished\*\* · .*2026.*\n\nTwo new orders\.$/);
+  assert.match(post.note, /^Your unattended run that started .* ended: Finished\. EDITH placed the report/);
+  const bare = bots.runReportPost({ outcome: "Crashed", report: "" });
+  assert.equal(bare.text, "**Unattended run: Crashed**\n\nThe run left no report.");
+  assert.match(bare.note, /^Your unattended run ended: Crashed\./);
+  assert.ok(bots.runReportPost({ outcome: "Finished", report: "x".repeat(5_000) }).text.length < 2_100);
+});
+
+test("a posted message joins the conversation: saved, resumed under its label and sent to the model", async () => {
+  const { postNote, postedLabel, historyEntries } = await import("../src/agent/host-posts.js");
+  const note = postNote("RUN REPORT", "Your run\nended.");
+  assert.equal(postedLabel({ role: "user", content: note }), "RUN REPORT");
+  assert.equal(postedLabel({ role: "user", content: "EDITH CLIENT NOTE\nSomething else." }), null);
+  assert.equal(postedLabel({ role: "assistant", content: note }), null);
+  assert.deepEqual(historyEntries([{ role: "user", content: "hi" }, { role: "assistant", content: "hello" },
+    { role: "user", content: note }, { role: "assistant", content: "Two orders." }]),
+  [{ role: "HISTORY", text: "hi" }, { role: "EDITH", text: "hello" }, { role: "RUN REPORT", text: "Two orders." }]);
+
+  const requests = [];
+  const events = [];
+  const { createDesktopUI } = await import("../src/desktop/ui.js");
+  const agent = createAgent(createDesktopUI((event) => events.push(event)), { processHooks: false, loadCustomTools: async () => [],
+    executeLlmCall: async (messages) => { requests.push(messages); return final("Both are from Acme."); } });
+  assert.equal(agent.postMessage({ label: "RUN REPORT", note: "n", text: "t" }), false, "not before the agent has started");
+  await agent.start();
+  assert.throws(() => agent.postMessage({ label: "run report", note: "n", text: "t" }), /Invalid post label/);
+  assert.throws(() => agent.postMessage({ label: "RUN REPORT", note: "n", text: " " }), /needs text/);
+  assert.equal(agent.postMessage({ label: "RUN REPORT", note: "Your unattended run ended: Finished.", text: "**Unattended run: Finished**\n\nTwo new orders." }), true);
+  assert.deepEqual(agent.conversation.map((message) => message.role), ["user", "assistant"]);
+  assert.equal(events.filter((event) => event.type === "message").at(-1).entry.role, "RUN REPORT");
+  // The user replies to the report: the model sees it as its own earlier message, and roles alternate.
+  await agent.submit("Who are they from?");
+  const sent = requests.at(-1);
+  assert.deepEqual(sent.map((message) => message.role), ["user", "assistant", "user"]);
+  assert.match(sent[0].content, /MESSAGE PLACED BY EDITH, SHOWN AS: RUN REPORT\nYour unattended run ended: Finished\./);
+  assert.equal(sent[1].content, "**Unattended run: Finished**\n\nTwo new orders.");
+  // The note is not something the user typed: it never names the conversation.
+  assert.equal(sessions.sessionTitle(agent.conversation), "Who are they from?");
+  // The post is in the recovery record, and a resume shows it as a run report again.
+  const saved = sessions.loadSession(agent.recoveryId);
+  assert.equal(saved.messages[1].content, "**Unattended run: Finished**\n\nTwo new orders.");
+  await agent.submit("/save");
+  const manual = sessions.listSessions().find((entry) => !entry.recovery);
+  events.length = 0;
+  await agent.submit(`/resume ${manual.id}`);
+  assert.deepEqual(events.filter((event) => event.type === "message").slice(0, 3).map((event) => event.entry.role), ["RUN REPORT", "HISTORY", "EDITH"]);
+  await agent.quit();
+});
+
+test("History leaves a bot's chat and runs to the bot, until the bot is deleted", () => {
+  const bot = bots.createBot({ name: "Kept", mission: "Stay." });
+  const gone = bots.createBot({ name: "Gone", mission: "Leave." });
+  const list = [
+    { id: "plain" }, { id: "chat", botChat: bot.id }, { id: "run", scheduled: bot.id },
+    { id: "task-run", scheduled: "abc12345" }, { id: "gone-chat", botChat: gone.id }, { id: "gone-run", scheduled: gone.id },
+  ];
+  assert.deepEqual(botsData.withoutBotSessions(list).map((entry) => entry.id), ["plain", "task-run"]);
+  bots.deleteBot(gone.id);
+  assert.deepEqual(botsData.withoutBotSessions(list).map((entry) => entry.id), ["plain", "task-run", "gone-chat", "gone-run"]);
+  bots.deleteBot(bot.id);
+  assert.equal(botsData.withoutBotSessions(list).length, list.length);
+});
+
+test("a bot's row says when a report waits for its chat", () => {
+  const when = (iso) => `at ${iso}`;
+  const bot = { enabled: true, schedule: "every 1h", nextRunAt: "9", lastStatus: "Finished", unreadReports: 1 };
+  assert.deepEqual(botSidebarView(bot, when), { tone: "unread", sub: "New report" });
+  assert.deepEqual(botSidebarView({ ...bot, unreadReports: 3 }, when), { tone: "unread", sub: "3 new reports" });
+  assert.deepEqual(botSidebarView({ ...bot, enabled: false }, when), { tone: "unread", sub: "New report" });
+  // A run in progress, and a run that went wrong, say more than "New report".
+  assert.deepEqual(botSidebarView({ ...bot, lastStatus: "running" }, when), { tone: "working", sub: "Running" });
+  assert.deepEqual(botSidebarView({ ...bot, lastStatus: "Failed" }, when), { tone: "error", sub: "Failed" });
+  // What the open chat needs comes first.
+  assert.deepEqual(botSidebarView(bot, when, { status: "working" }), { tone: "working", sub: "Working in chat" });
+  assert.equal(waitingReportsText({ unreadReports: 0 }), "");
+  assert.equal(waitingReportsText({}), "");
+  assert.equal(waitingReportsText({ unreadReports: 2 }), "2 new reports");
 });
 
 // --- Learning from the chat ----------------------------------------------------
