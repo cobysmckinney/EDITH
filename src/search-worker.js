@@ -1,11 +1,16 @@
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 import { searchFilesTool, findFilesTool } from "./file-tools.js";
 import { DEFAULT_SEARCH_TIMEOUT_MS } from "./constants.js";
+import { workspaceDirectory, hasChosenDirectory, runInWorkspace } from "./workspace.js";
 
 const WORKER_TOOLS = { search: searchFilesTool, find: findFilesTool };
 
 if (!isMainThread) {
-  parentPort.postMessage(WORKER_TOOLS[workerData.tool](workerData.args));
+  // The chat's folder travels with the caller's async context, which a new
+  // thread does not have. Without it a missing or relative path would mean
+  // the directory EDITH was started from, unlike in every other file tool.
+  const search = () => WORKER_TOOLS[workerData.tool](workerData.args);
+  parentPort.postMessage(runInWorkspace({ directory: workerData.directory }, search));
 }
 
 // A regular expression can consume unbounded CPU inside RegExp.test, and a
@@ -16,7 +21,8 @@ if (!isMainThread) {
 function runInWorker(tool, args, context, label) {
   if (context.signal?.aborted) return Promise.resolve({ error: `${label} cancelled.`, complete: false });
   return new Promise(resolve => {
-    const worker = new Worker(new URL(import.meta.url), { workerData: { tool, args } });
+    const directory = hasChosenDirectory() ? workspaceDirectory() : null;
+    const worker = new Worker(new URL(import.meta.url), { workerData: { tool, args, directory } });
     let finished = false;
     const finish = result => {
       if (finished) return;
