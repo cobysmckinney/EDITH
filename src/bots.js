@@ -19,7 +19,7 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { workspaceDirectory } from "./workspace.js";
 import { BOTS_DIR, SCHEDULE_RUNS_DIR } from "./constants.js";
-import { readJobs, updateJobs, addJob, findJob, removeJob, parseSchedule, isOnDemand, isBotJob, nextRunAfter, runReportText } from "./schedule.js";
+import { readJobs, updateJobs, addJob, findJob, removeJob, queueJobRun, parseSchedule, isOnDemand, isBotJob, nextRunAfter, runReportText } from "./schedule.js";
 import { containsSecret, redactText } from "./learning/redact.js";
 
 export const MAX_NOTEBOOK_CHARS = 8_000;
@@ -111,11 +111,8 @@ export function updateBot(id, changes = {}, now = Date.now()) {
 export function queueBotRun(id, now = Date.now()) {
   const bot = requireBot(id);
   if (bot.last_status === "running") throw new Error(`${bot.name} is already running.`);
-  // The scheduler only starts enabled jobs. A paused bot is enabled for this
-  // one run and pauses again when it starts (markStarted in scheduler.js).
-  updateJobs((jobs) => jobs.map((job) => (job.id === id
-    ? { ...job, enabled: true, next_run_at: new Date(now).toISOString(), ...(job.enabled ? {} : { pause_after_run: true }) } : job)));
-  return findBot(id);
+  // A paused bot runs this once and stays paused (queueJobRun).
+  return queueJobRun(id, undefined, now);
 }
 
 export function deleteBot(id) {

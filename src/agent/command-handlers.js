@@ -19,7 +19,8 @@ import { buildRequestMessages, prepareToolCalls, toolResultMessage } from "../pr
 import { collectDebugPack, saveDebugPack, listDebugPacks } from "../debug.js";
 import { formatUsage, usageReport, USAGE_PERIODS } from "../usage.js";
 import { SHELL_HEAD_CHARS, SHELL_TAIL_CHARS } from "../shell.js";
-import { readJobs, findJob, removeJob, setJobEnabled, updateJobs, describeJob } from "../schedule.js";
+import { readJobs, findJob, removeJob, setJobEnabled, queueJobRun, isBotJob, describeJob } from "../schedule.js";
+import { deleteBot } from "../bots.js";
 import { schedulerStatus } from "../scheduler.js";
 import { storeAttachmentFromPath, MAX_ATTACHMENTS } from "../attachments.js";
 import { historyEntries, resumeSummary } from "./history-view.js";
@@ -126,22 +127,26 @@ export function installCommandHandlers(ctx) {
     return `${listing}\n\n${runner}\n/schedule pause|resume|run|remove <id>`;
   }
 
+  // A bot is a scheduled job with a notebook, a chat queue and run records
+  // of its own: removing one removes those with it.
+  function removeScheduled(id) {
+    return isBotJob(findJob(id)) ? deleteBot(id) : removeJob(id);
+  }
+
   function scheduleCommand(argument) {
     const [action = "list", id] = argument.split(/\s+/).filter(Boolean);
     try {
       if (action === "list") return display("Schedule", scheduleListText());
       if (!id) throw new Error("Usage: /schedule [list | pause <id> | resume <id> | run <id> | remove <id>]");
-      if (action === "remove") return display("Schedule", `Removed ${removeJob(id).name}.`);
+      if (action === "remove") return display("Schedule", `Removed ${removeScheduled(id).name}.`);
       if (action === "pause") return display("Schedule", `Paused ${setJobEnabled(id, false).name}.`);
       if (action === "resume") return display("Schedule", `Resumed ${setJobEnabled(id, true).name}.`);
       if (action === "run") {
-        const job = findJob(id);
-        if (!job) throw new Error(`No scheduled task with id ${id}.`);
-        updateJobs((jobs) => jobs.map((entry) => entry.id === id ? { ...entry, enabled: true, next_run_at: new Date().toISOString() } : entry));
+        const job = queueJobRun(id);
         const status = schedulerStatus();
         const when = status.blocked ? ` once scheduling is unblocked (${status.reason ?? "scheduler lock could not be checked"})`
           : status.running ? "" : " once a scheduler is running";
-        return display("Schedule", `${job.name} is queued and starts within a minute${when}.`);
+        return display("Schedule", `${job.name} is queued and starts within a minute${when}.${job.pause_after_run ? " It is paused, so it runs this once and stays paused." : ""}`);
       }
       throw new Error("Usage: /schedule [list | pause <id> | resume <id> | run <id> | remove <id>]");
     } catch (err) { return display("Schedule", err.message); }

@@ -875,7 +875,9 @@ SCHEDULED TASKS
        them. The run is saved as a session titled "[Scheduled] <name>" (the
        newest 5 per job are kept), logged in ~/.edith/schedule-runs/<id>,
        and announced with a desktop notification. /schedule lists, pauses,
-       resumes, runs or removes jobs.
+       resumes, runs or removes jobs. Run now on a paused task (on the
+       Schedule page, or /schedule run) runs it that once and leaves it
+       paused; only Resume puts it back on its schedule.
 
 BOTS
        A bot is a task EDITH keeps doing and gets better at: "make a bot

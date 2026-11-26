@@ -253,6 +253,21 @@ const ERRORS_HEADING = "\n## Errors\n";
 // one scheduler.js adds after it; the length tells them apart.
 export const reportLengthLine = (reply) => `- Report length: ${String(reply).length}`;
 
+// Run now: queues one run, which the scheduler starts on its next check. The
+// scheduler only starts enabled jobs, so a paused job is enabled for this one
+// run and marked to pause again as it starts (markStarted in scheduler.js);
+// it does not go back on its schedule.
+export function queueJobRun(id, path = SCHEDULE_PATH, now = Date.now()) {
+  let queued = null;
+  updateJobs((jobs) => jobs.map((job) => {
+    if (job.id !== id) return job;
+    queued = { ...job, enabled: true, next_run_at: new Date(now).toISOString(), ...(job.enabled ? {} : { pause_after_run: true }) };
+    return queued;
+  }), path);
+  if (!queued) throw new Error(`No scheduled task with id ${id}.`);
+  return queued;
+}
+
 // The reply, cut out by the length its record states; null when the record
 // states none (records written before the line existed) or does not fit it.
 function reportOfStatedLength(header, body) {

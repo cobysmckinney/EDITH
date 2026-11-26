@@ -5,7 +5,7 @@ import { isRecord as record } from '../is-record.js';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { listMemories, saveMemory, deleteMemory, MEMORY_TYPES } from '../memory.js';
-import { readJobs, addJob, removeJob, setJobEnabled, updateJobs, findJob, isBotJob, runReportText } from '../schedule.js';
+import { readJobs, addJob, removeJob, setJobEnabled, queueJobRun, findJob, isBotJob, runReportText } from '../schedule.js';
 import { schedulerStatus } from '../scheduler.js';
 import { readBuiltInSkills, readUserSkills } from '../extensions.js';
 import { readApprovalRules, addApprovalRule, removeApprovalRule, parseRules } from '../approvals.js';
@@ -97,9 +97,9 @@ export function jobActionFromDesktop(id, action) {
   if (action === 'pause') setJobEnabled(id, false);
   else if (action === 'resume') setJobEnabled(id, true);
   else if (action === 'remove') removeJob(id);
-  else if (action === 'run') {
-    updateJobs(jobs => jobs.map(job => job.id === id ? { ...job, enabled: true, next_run_at: new Date().toISOString() } : job));
-  } else throw new Error('Unknown scheduled task action.');
+  // A paused task runs once and stays paused.
+  else if (action === 'run') queueJobRun(id);
+  else throw new Error('Unknown scheduled task action.');
   return scheduleView();
 }
 
