@@ -13,7 +13,7 @@ import { CONFIG_DIR } from "../constants.js";
 import { recordDiagnostic } from "../diagnostics.js";
 import { downloadBuffer, retrieve as transportRetrieve } from "./transport.js";
 import { verifyRelease, MAX_SIGNATURE_CHARS } from "./signing.js";
-import { currentRelease, isExpired, isNewer, parseChannelManifest, parseManifest, sameCommit, MAX_CHANNEL_MANIFEST_BYTES, MAX_MANIFEST_BYTES } from "./release.js";
+import { currentRelease, isExpired, isNewer, parseChannelManifest, sameCommit, MAX_CHANNEL_MANIFEST_BYTES } from "./release.js";
 import { channelCommit, COMPLETE_MARKER, isCompleteVersion, readActive, runningCommits, validCommit, versionPath, versionsDir, writeActive } from "./versions.js";
 
 // The release tree on the EDITH website (channels/, objects/, modules/,
@@ -155,38 +155,52 @@ async function downloadSigned(url, { download, maxBytes, publicKeys, signal }) {
   return bytes;
 }
 
-// One channel's newest release, or null if the channel has none. Stable
-// falls back to latest.json (format 1, a full zip) on servers without
-// channel manifests.
+// One channel's newest release, or null if the server has no manifest for
+// the channel. Throws when it has expired (error.expired), is malformed or is
+// not signed. Only channel manifests are read: they expire. The format-1
+// latest.json the server keeps for copies older than 5.1 has no expiry, so a
+// server that hid the channel manifests could keep serving an old one forever.
 export async function channelManifest(channel, { baseUrl = updateBaseUrl(), download = downloadBuffer, publicKeys, signal, now = Date.now() } = {}) {
+  let bytes;
   try {
-    const bytes = await downloadSigned(`${baseUrl}channels/${channel}.json`, { download, maxBytes: MAX_CHANNEL_MANIFEST_BYTES, publicKeys, signal });
-    const manifest = parseChannelManifest(bytes, channel);
-    if (isExpired(manifest, now)) {
-      throw new Error(`The ${channel} release information on the update server expired on ${manifest.expires.slice(0, 10)}, so it was not used. Ask whoever publishes EDITH to republish it.`);
-    }
-    return manifest;
+    bytes = await downloadSigned(`${baseUrl}channels/${channel}.json`, { download, maxBytes: MAX_CHANNEL_MANIFEST_BYTES, publicKeys, signal });
   } catch (error) {
-    if (!error.notFound) throw error;
-  }
-  if (channel !== "stable") return null;
-  try {
-    const bytes = await downloadSigned(`${baseUrl}latest.json`, { download, maxBytes: MAX_MANIFEST_BYTES, publicKeys, signal });
-    return { ...parseManifest(bytes), channel: "stable" };
-  } catch (error) {
-    if (error.notFound) throw new Error(`No EDITH release has been published at ${baseUrl} yet.`);
+    if (error.notFound) return null;
     throw error;
   }
+  const manifest = parseChannelManifest(bytes, channel);
+  if (isExpired(manifest, now)) {
+    throw Object.assign(new Error(`The ${channel} release information on the update server expired on ${manifest.expires.slice(0, 10)}, so it was not used. Ask whoever publishes EDITH to republish it.`), { expired: true });
+  }
+  return manifest;
 }
 
 const releasedAt = (manifest) => Date.parse(manifest?.releasedAt ?? "") || 0;
 
 // The release a channel should run: stable's newest, or for beta whichever
 // of beta and stable is newer (a promoted release reaches beta users too).
+// Beta reads two manifests, so one that is missing or has expired leaves the
+// other: a channel nothing was published to for a while does not stop the
+// other channel's releases. An expired manifest is never the answer itself.
 export async function latestForChannel(channel, options = {}) {
-  const stable = await channelManifest("stable", options);
-  if (channel !== "beta") return stable;
-  const beta = await channelManifest("beta", options);
+  const unpublished = () => new Error(`No EDITH release has been published at ${options.baseUrl ?? updateBaseUrl()} yet.`);
+  if (channel !== "beta") {
+    const stable = await channelManifest("stable", options);
+    if (!stable) throw unpublished();
+    return stable;
+  }
+  const expired = {};
+  const usable = async (name) => {
+    try { return await channelManifest(name, options); }
+    catch (error) {
+      if (!error.expired) throw error;
+      expired[name] = error;
+      return null;
+    }
+  };
+  const stable = await usable("stable");
+  const beta = await usable("beta");
+  if (!stable && !beta) throw expired.beta ?? expired.stable ?? unpublished();
   return beta && releasedAt(beta) > releasedAt(stable) ? beta : stable;
 }
 
@@ -239,10 +253,26 @@ async function copyFromLocal(file, trees, destination) {
   return false;
 }
 
-async function inParallel(items, limit, work) {
-  let next = 0;
-  const worker = async () => { while (next < items.length) await work(items[next++]); };
+// Runs work(item, signal) over items, `limit` at a time. When one fails the
+// others are cancelled, and its error is thrown only once every worker has
+// ended: nothing is still downloading into staging when the caller removes
+// it and gives up the staging lock.
+async function inParallel(items, limit, signal, work) {
+  const stop = new AbortController();
+  const either = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
+  let next = 0, failure = null;
+  const worker = async () => {
+    while (next < items.length && !either.aborted) {
+      try { await work(items[next++], either); }
+      catch (error) {
+        failure ??= { error };
+        stop.abort(error);
+      }
+    }
+  };
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  if (failure) throw failure.error;
+  signal?.throwIfAborted();
 }
 
 // Writes every listed file into staging: from a release on disk when it is
@@ -266,9 +296,9 @@ async function gatherFiles(manifest, staging, { trees, baseUrl, retrieve, downlo
   const progress = new Map();
   const report = () => onProgress({ phase: "downloading", received: [...progress.values()].reduce((sum, value) => sum + value, 0), total });
   report();
-  await inParallel(unique, DOWNLOAD_CONCURRENCY, async ([first, ...duplicates]) => {
+  await inParallel(unique, DOWNLOAD_CONCURRENCY, signal, async ([first, ...duplicates], stopSignal) => {
     await downloadRelease({ file: `objects/${first.sha256}`, size: first.size, sha256: first.sha256 }, first.destination, {
-      baseUrl, retrieve, downloadFile, signal, onProgress: ({ received }) => { progress.set(first.sha256, received); report(); },
+      baseUrl, retrieve, downloadFile, signal: stopSignal, onProgress: ({ received }) => { progress.set(first.sha256, received); report(); },
       mismatch: `A downloaded file (${first.path}) did not match its signed checksum, so the update was stopped. Try again.`,
     });
     progress.set(first.sha256, first.size);
@@ -278,7 +308,8 @@ async function gatherFiles(manifest, staging, { trees, baseUrl, retrieve, downlo
   return { copied, downloaded: unique.length, bytes: total };
 }
 
-// A format-1 release: the whole zip, unpacked into staging.
+// A format-1 release: the whole zip, unpacked into staging. No update check
+// returns one any more (see channelManifest).
 async function unpackLegacyRelease(manifest, staging, { root, baseUrl, retrieve, downloadFile, onProgress, signal, extract }) {
   const archive = join(versionsDir(root), `.staging-${manifest.commit}.zip`);
   const unpacked = join(versionsDir(root), `.staging-${manifest.commit}-zip`);
@@ -392,7 +423,9 @@ export async function stageVersion(manifest, { root, trees = [], baseUrl = updat
     renameSync(staging, directory);
     return { directory, reused: false };
   } catch (error) {
-    removeTree(staging);
+    // The error that stopped the update is the one to report, also when the
+    // half-staged folder cannot be removed now; pruneVersions removes it later.
+    try { removeTree(staging); } catch { /* still in use */ }
     throw error;
   }
 }
@@ -403,13 +436,26 @@ export function completeVersions(root) {
   return names.filter(validCommit).map((name) => versionPath(root, name)).filter(isCompleteVersion);
 }
 
+// Beta runs the newer of the two channels' releases, but the launcher (an
+// install keeps the one it was installed with) starts beta's own release
+// whenever active.json names one. So a beta release that stable has overtaken
+// stops being beta's: beta then runs stable's, and the old one is pruned.
+// Without both release dates nothing changes.
+function withoutOvertakenBeta(root, active) {
+  if (!active.beta || active.beta === active.stable) return active;
+  const betaFolder = versionPath(root, active.beta);
+  const betaTime = isCompleteVersion(betaFolder) ? releasedAt(currentRelease(betaFolder)) : 0;
+  const stableTime = releasedAt(currentRelease(channelRoot(root, "stable", active)));
+  return betaTime && stableTime > betaTime ? { ...active, beta: null } : active;
+}
+
 // Makes a staged release the channel's release. A stable release that a
 // beta user receives (it was newer than beta) also becomes stable's.
 export function activateVersion(root, channel, manifest, { resultPath = LAST_UPDATE_PATH } = {}) {
   const active = readActive(root);
   active[channel] = manifest.commit;
   if (manifest.channel === "stable") active.stable = manifest.commit;
-  const written = writeActive(root, active);
+  const written = writeActive(root, withoutOvertakenBeta(root, active));
   try {
     mkdirSync(dirname(resultPath), { recursive: true });
     writeFileSync(resultPath, JSON.stringify({ ok: true, to: manifest.commit, version: manifest.version, channel, at: new Date().toISOString() }, null, 2));
@@ -418,7 +464,7 @@ export function activateVersion(root, channel, manifest, { resultPath = LAST_UPD
 }
 
 export function selectChannel(root, channel) {
-  return writeActive(root, { ...readActive(root), channel });
+  return writeActive(root, withoutOvertakenBeta(root, { ...readActive(root), channel }));
 }
 
 // Removes releases no channel uses and no live process runs, and node_modules
