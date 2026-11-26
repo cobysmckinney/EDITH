@@ -435,7 +435,8 @@ if (-not $r) {
 }
 $set = @{ Enabled = [string]$S.enabled; Direction = [string]$S.direction; Action = [string]$S.action; Profile = [string]$S.profile }
 if ($r.DisplayName -ne $S.display_name) { $set.NewDisplayName = [string]$S.display_name }
-if ($S.description) { $set.Description = [string]$S.description }
+# Also when the rule had none: an empty description clears one that was added.
+if ([string]$r.Description -ne [string]$S.description) { $set.Description = [string]$S.description }
 $r | Set-NetFirewallRule @set
 $r = Find-Rule $r.Name
 $r | Get-NetFirewallPortFilter | Set-NetFirewallPortFilter -Protocol ([string]$S.protocol) @ports

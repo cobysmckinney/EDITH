@@ -240,6 +240,25 @@ test("a real firewall rule with brackets in its display name is found", { skip: 
 });
 
 // ---------------------------------------------------------------------------
+// Firewall rule rollback
+
+// The state a snapshot records for a stand-in rule.
+const ruleState = (rule) => runWithStandIns(snapshotOf("firewall_rule"), { name: rule.Name }, firewallStandIns([rule])).state;
+const restoreRule = (beforeState, rules) => runWithStandIns(restoreOf("firewall_rule"), { name: beforeState.name ?? "Rule", before_path: beforeFile(beforeState) }, firewallStandIns(rules));
+const settingsSet = (calls) => Object.assign({}, ...calls.filter((call) => call.command.startsWith("Set-")).map((call) => call.args));
+
+test("rolling back a firewall rule clears a description the change added", { skip: skipWindows }, () => {
+  const beforeState = ruleState(fakeRule("Rule"));
+  assert.equal(beforeState.description, "");
+  const restored = restoreRule(beforeState, [fakeRule("Rule", { Description: "added by the change" })]);
+  assert.equal(restored.reply.ok, true, JSON.stringify(restored.reply));
+  assert.equal(settingsSet(restored.calls).Description, "", "the description is set back to empty");
+
+  const described = ruleState(fakeRule("Rule", { Description: "original" }));
+  assert.equal(settingsSet(restoreRule(described, [fakeRule("Rule", { Description: "edited" })]).calls).Description, "original");
+});
+
+// ---------------------------------------------------------------------------
 // Scheduled task rollback
 
 test("rolling back a task that was only disabled enables it without registering it again", { skip: skipWindows }, () => {
