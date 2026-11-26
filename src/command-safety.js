@@ -27,6 +27,11 @@
 //   flagged (EDITH's own delete tool exists and normal approvals apply).
 //   Recursive or forced deletes, and deletes outside the workspace or of
 //   drive roots, profile or system folders, are.
+// - A delete that takes its targets from the pipeline (gci x | Remove-Item,
+//   gci x | % { Remove-Item $_ }, find x | xargs rm) is judged by the file
+//   listing that feeds it, as if the listed path were its own argument. When
+//   something other than a file listing feeds it, the targets are unknown
+//   and the delete is flagged.
 // - Paths held in variables ($p, %X%) cannot be resolved and are not treated
 //   as outside the workspace; a script file run by name (-File x.ps1, ./x.sh)
 //   is not inspected here (on Windows, script-check.js parses .ps1 files a
@@ -53,6 +58,7 @@ export const RISK_CATEGORIES = Object.freeze({
 
 export const TAKEOVER_LABEL = "Takes control of your screen/keyboard (launches or focuses apps / sends input)";
 const SCREEN_LABEL = "Captures your screen (screenshot/OCR)";
+const PIPED_DELETE_LABEL = "Deletes files named by the pipeline";
 const MAX_DEPTH = 4;
 const MAX_COMMAND_CHARS = 200_000;
 // A command the classifier could not read to its end is not a safe command.
@@ -70,6 +76,9 @@ const ESCAPE = { powershell: "`", bash: "\\", cmd: "^" };
 // Splits text into simple commands. Each command is { tokens: [{ value,
 // quoted }], redirects: [target] }. Bracketed bodies become commands of
 // their own; the enclosing command keeps a "(...)" placeholder token.
+// A command that receives pipeline input also has upstream: the commands
+// before it in its pipeline, first to last. A command inside the block of a
+// piped command has blockInput: the pipeline that block is run for.
 //
 // Text that is data is skipped as data: the body of a bash here-document, a
 // PowerShell here-string, a $'…' string. Scanned as code, one apostrophe in
@@ -103,14 +112,29 @@ export function scanCommands(text, shell = defaultShell()) {
     }
     f.tok = ""; f.started = false; f.quoted = false;
   };
-  const endCommand = () => {
+  // piped: the command ends at a "|" and feeds the next one. A line that ends
+  // with "|" continues on the next line (keepPipeline).
+  const endCommand = (piped = false, keepPipeline = false) => {
     endToken();
     const f = frame();
-    if (f.tokens.length || f.redirects.length) out.push({ tokens: f.tokens, redirects: f.redirects });
+    if (f.tokens.length || f.redirects.length) {
+      const command = { tokens: f.tokens, redirects: f.redirects };
+      if (f.pipeline.length) command.upstream = f.pipeline;
+      if (f.blockInput.length) command.blockInput = f.blockInput;
+      out.push(command);
+      f.pipeline = piped ? [...f.pipeline, command] : [];
+    } else if (!keepPipeline) f.pipeline = [];
     f.tokens = []; f.redirects = []; f.redirectNext = false;
   };
-  // The enclosing token stays open, so "$(...)" remains one token.
-  const open = (closer) => { frames.push(newFrame(closer)); };
+  // The enclosing token stays open, so "$(...)" remains one token. Inside the
+  // block of a piped command ("... | ForEach-Object { ... }") the pipeline is
+  // what $_ stands for.
+  const open = (closer) => {
+    const outer = frame();
+    const inner = newFrame(closer);
+    inner.blockInput = outer.pipeline.length ? outer.pipeline : outer.blockInput;
+    frames.push(inner);
+  };
   const close = () => {
     endCommand();
     frames.pop();
@@ -187,7 +211,14 @@ export function scanCommands(text, shell = defaultShell()) {
       i = end < 0 ? text.length : end + 2; continue;
     }
     if (c === " " || c === "\t") { endToken(); i++; continue; }
-    if (c === "\n" || c === "\r" || c === ";" || c === "|" || c === "&") { endCommand(); i++; continue; }
+    if (c === "|") {
+      const or = next === "|";
+      endCommand(!or);
+      i += or || (next === "&" && shell === "bash") ? 2 : 1;
+      continue;
+    }
+    if (c === "\n" || c === "\r") { endCommand(false, true); i++; continue; }
+    if (c === ";" || c === "&") { endCommand(); i++; continue; }
     if (c === ">" || (c === "<" && next !== "(")) {
       endToken();
       i++;
@@ -219,7 +250,7 @@ export function scanCommands(text, shell = defaultShell()) {
 }
 
 function newFrame(closer) {
-  return { closer, tokens: [], redirects: [], tok: "", started: false, quoted: false, redirectNext: false };
+  return { closer, tokens: [], redirects: [], tok: "", started: false, quoted: false, redirectNext: false, pipeline: [], blockInput: [] };
 }
 
 // The delimiter after "<<": { word, quoted, dash, end }, or null. A quoted or
@@ -354,6 +385,16 @@ function stripPrefixes(tokens, shell) {
   else if (glued && shell === "powershell") list = [{ value: glued[1], quoted: false }, ...list.slice(1)];
   while (list.length && (list[0].value === "." || list[0].value === "" || /^[A-Za-z_]\w*=/.test(list[0].value) && !list[0].quoted)) list = list.slice(1);
   return stripControlWords(list, shell);
+}
+
+// A scanned command the way the rules read it: control words and assignments
+// stripped, the name normalised, the arguments lowercased.
+function readCommand(tokens, shell) {
+  const list = splitColonParameters(stripPrefixes(tokens, shell), shell);
+  if (!list.length) return null;
+  const rawArgs = list.slice(1).map((token) => token.value);
+  const args = rawArgs.map((value) => value.toLowerCase().replace(/[`^]/g, (m) => (shell === "bash" ? m : "")));
+  return { list, name: commandName(list[0].value), rawArgs, args };
 }
 
 // "-Path:C:\x" is the parameter -Path with the value C:\x. As two tokens it
@@ -536,8 +577,57 @@ const recursiveDelete = (args) => hasParam(args, ["recurse"], 1) || shortFlags(a
 const forcedDelete = (args) => hasParam(args, ["force"], 2) || shortFlags(args, "rRfvidI", "f") || args.includes("--force")
   || slashFlag(args, "/q", "/f");
 
+// Commands that list files, and commands that pass a listing on unchanged or
+// narrowed. Piped into a delete, the listed paths are what gets deleted.
+const FILE_LISTERS = new Set(["get-childitem", "gci", "ls", "dir", "get-item", "gi", "resolve-path", "rvpa", "find", "fd"]);
+const LISTING_FILTERS = new Set(["where-object", "where", "?", "sort-object", "sort", "select-object", "select", "get-unique", "gu",
+  "select-string", "sls", "grep", "egrep", "fgrep", "head", "tail", "uniq"]);
+const PIPELINE_ITEM = /\$(?:_|psitem)(?!\w)/;
+
+// The commands whose output names what a delete removes, or null when the
+// delete names its own targets. PowerShell binds pipeline input to
+// Remove-Item's path ("gci x | Remove-Item", "gci x | % { Remove-Item $_ }").
+// A unix rm ignores its input; there the names arrive through xargs.
+function deleteInputSource(args, ctx) {
+  if (ctx.xargsInput) return ctx.xargsInput;
+  if (ctx.shell !== "powershell") return null;
+  const block = ctx.blockInput ?? [];
+  if (ctx.upstream?.length) {
+    const [head, ...rest] = ctx.upstream;
+    const fromItem = block.length && head.tokens.length === 1 && PIPELINE_ITEM.test(head.tokens[0].value.toLowerCase());
+    return fromItem ? [...block, ...rest] : ctx.upstream;
+  }
+  return block.length && args.some((arg) => PIPELINE_ITEM.test(arg) || arg.includes("(...)")) ? block : null;
+}
+
+function listedPaths({ name, args }) {
+  let paths;
+  if (name === "find") {
+    const start = args.findIndex((arg) => !/^-[hlp]$/.test(arg));
+    const end = args.findIndex((arg, index) => index >= start && /^[-!(]/.test(arg));
+    paths = start < 0 ? [] : args.slice(start, end < 0 ? undefined : end);
+  } else paths = pathArgs(withoutParamValues(args));
+  return paths.length ? paths : ["."];
+}
+
+function listsRecursively({ name, args, rawArgs }, shell) {
+  if (name === "find" || name === "fd") return true;
+  if (shell === "bash") return rawArgs.some((arg) => /^-[A-Za-z]*R/.test(arg)) || args.includes("--recursive");
+  return hasParam(args, ["recurse"], 1) || slashFlag(args, "/s");
+}
+
+// What the pipeline hands a delete: { paths, recursive } when a file listing
+// feeds it (narrowed by filters or not), { unknown: true } for anything else:
+// a variable, a file of names, a command that can rewrite what it passes on.
+function pipedTargets(source, shell) {
+  const [head, ...rest] = source.map((command) => readCommand(command.tokens, shell));
+  const passesListingOn = (command) => command && LISTING_FILTERS.has(command.name) && !hasParam(command.args, ["expandproperty"], 3);
+  if (!head || !FILE_LISTERS.has(head.name) || !rest.every(passesListingOn)) return { unknown: true };
+  return { paths: listedPaths(head), recursive: listsRecursively(head, shell) };
+}
+
 function deleteTargets(args, ctx) {
-  const kinds = pathArgs(args).map((arg) => classifyPath(arg, ctx));
+  const kinds = [...pathArgs(args), ...(ctx.piped?.paths ?? [])].map((arg) => classifyPath(arg, ctx));
   if (kinds.includes("system")) return "system";
   if (kinds.includes("outside")) return "outside";
   const cwdKind = classifyPath(ctx.cwd, { ...ctx, cwd: ctx.workspace });
@@ -569,6 +659,10 @@ const SEGMENT_RULES = [
     test: (a, ctx) => deleteTargets(a, ctx) === "system" && "the target is a drive root, user profile or system location" },
   { category: "destructive", commands: DELETE, label: "Deletes outside the workspace",
     test: (a, ctx) => deleteTargets(a, ctx) === "outside" && "the target is outside the EDITH workspace" },
+  { category: "destructive", commands: DELETE, label: "Deletes files recursively",
+    test: (_a, ctx) => ctx.piped?.recursive && "deletes every file that a recursive listing finds" },
+  { category: "destructive", commands: DELETE, label: PIPED_DELETE_LABEL,
+    test: (_a, ctx) => ctx.piped?.unknown && "the files to delete come from another command's output, so they could not be checked" },
   { category: "destructive", commands: ["find"], label: "Deletes files recursively",
     test: (a) => a.includes("-delete") && "find -delete removes every match under the search path" },
   { category: "destructive", commands: ["format", "format-volume", "clear-disk", "initialize-disk", "remove-partition", "diskpart", "mkfs", "wipefs", "fdisk", "parted", "shred", "srm", "wipe", "clear-recyclebin"],
@@ -895,13 +989,18 @@ function nestedShellCommand(name, args, rawArgs) {
   return null;
 }
 
+// xargs options that take their value as the next argument (as written:
+// -P takes one, -p does not).
+const XARGS_VALUE_FLAGS = new Set(["-n", "-P", "-L", "-I", "-s", "-a", "-d", "-E", "-J", "-R", "-S",
+  "--max-args", "--max-procs", "--max-lines", "--max-chars", "--arg-file", "--delimiter", "--eof", "--replace"]);
+
 // Commands that run another command given in their arguments.
 function innerCommand(name, args, tokens) {
   if (ELEVATORS.has(name) || PASSTHROUGH.has(name) || ["env", "xargs", "timeout", "watch", "nice", "ionice", "strace"].includes(name)) {
     let i = 0;
     while (i < args.length && (args[i].startsWith("-") || /^\w+=/.test(args[i]) || (name === "timeout" && /^\d/.test(args[i])))) {
       if (name === "su" && args[i] === "-c") return tokens.slice(i + 1);
-      i++;
+      i += name === "xargs" && XARGS_VALUE_FLAGS.has(tokens[i].value) ? 2 : 1;
     }
     if (name === "runas") i = args.findIndex((arg) => !arg.startsWith("/"));
     return i >= 0 && i < tokens.length ? tokens.slice(i) : null;
@@ -916,13 +1015,12 @@ function innerCommand(name, args, tokens) {
 }
 
 function classifySegment(tokens, ctx, depth, add) {
-  const list = splitColonParameters(stripPrefixes(tokens, ctx.shell), ctx.shell);
-  if (!list.length) return;
-  const head = list[0];
-  const name = commandName(head.value);
-  const rawArgs = list.slice(1).map((token) => token.value);
-  const args = rawArgs.map((value) => value.toLowerCase().replace(/[`^]/g, (m) => (ctx.shell === "bash" ? m : "")));
-  const ruleCtx = { ...ctx, name, raw: rawArgs, literalFirstArg: Boolean(list[1]?.quoted) && !/\(\.\.\.\)|\$/.test(list[1]?.value ?? "") };
+  const command = readCommand(tokens, ctx.shell);
+  if (!command) return;
+  const { list, name, rawArgs, args } = command;
+  const source = DELETE.includes(name) ? deleteInputSource(args, ctx) : null;
+  const ruleCtx = { ...ctx, name, raw: rawArgs, literalFirstArg: Boolean(list[1]?.quoted) && !/\(\.\.\.\)|\$/.test(list[1]?.value ?? ""),
+    piped: source && pipedTargets(source, ctx.shell) };
   for (const rule of SEGMENT_RULES) {
     if (rule.commands ? !rule.commands.includes(name) : !rule.match(name)) continue;
     const reason = rule.test(args, ruleCtx);
@@ -939,16 +1037,18 @@ function classifySegment(tokens, ctx, depth, add) {
     classifyInto(rawArgs[0], ctx, depth + 1, add);
   }
   const inner = innerCommand(name, args, list.slice(1));
+  // What xargs runs takes its arguments from xargs's input.
+  const innerCtx = name === "xargs" ? { ...ctx, xargsInput: ctx.upstream ?? [] } : ctx;
   // sudo sh -c ..., runas "cmd /c ...": a single quoted argument is a command line.
-  if (inner?.length === 1 && inner[0].quoted && /\s/.test(inner[0].value)) classifyInto(inner[0].value, ctx, depth + 1, add);
-  else if (inner?.length) classifySegment(inner, ctx, depth + 1, add);
+  if (inner?.length === 1 && inner[0].quoted && /\s/.test(inner[0].value)) classifyInto(inner[0].value, innerCtx, depth + 1, add);
+  else if (inner?.length) classifySegment(inner, innerCtx, depth + 1, add);
 }
 
 function classifyInto(text, ctx, depth, add) {
   const shell = ctx.shell;
   const commands = scanCommands(text, shell);
   for (const command of commands) {
-    classifySegment(command.tokens, { ...ctx, redirects: command.redirects }, depth, add);
+    classifySegment(command.tokens, { ...ctx, redirects: command.redirects, upstream: command.upstream, blockInput: command.blockInput }, depth, add);
   }
   // Everything after an unclosed quote was read as one string, not as commands.
   if (commands.incomplete) add("remote_code", UNREAD_LABEL, "a quote or here-string is never closed, so the commands after it could not be checked");

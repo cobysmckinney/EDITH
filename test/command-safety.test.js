@@ -335,6 +335,68 @@ test("a relative write target is resolved against the run_shell cwd", () => {
   ]) assert.deepEqual(labels(command, options), [], `${command} in ${options.cwd}`);
 });
 
+test("a delete fed through the pipeline is classified by what feeds it", () => {
+  const outside = "Deletes outside the workspace";
+  const system = "Deletes a drive root, profile or system folder";
+  const recursive = "Deletes files recursively";
+  const unknown = "Deletes files named by the pipeline";
+  for (const [command, options, expected] of [
+    // The listing's path is the delete's target.
+    ["Get-ChildItem C:\\Users\\me\\Documents -File | Remove-Item", WIN, [outside]],
+    ["gci -Path C:\\Users\\me\\Documents | ? { $_.Length -gt 1mb } | ri", WIN, [outside]],
+    ["Get-ChildItem C:\\Users\\me\\Documents |\n  Sort-Object Length |\n  Remove-Item", WIN, [outside]],
+    ["Get-ChildItem C:\\Users\\me\\Documents -File | ForEach-Object { Remove-Item $_.FullName }", WIN, [outside]],
+    ["Get-ChildItem C:\\Users\\me\\Documents | % { if ($_.Length -gt 1mb) { Remove-Item \"$($_.FullName)\" } }", WIN, [outside]],
+    ["Get-ChildItem C:\\Windows\\Temp | % { $_ | Remove-Item }", WIN, [system]],
+    ["Get-ChildItem *.tmp | Remove-Item", { ...WIN, cwd: "C:\\Users\\me\\Downloads" }, [outside]],
+    ["Get-ChildItem -Recurse -Filter *.tmp | Remove-Item", WIN, [recursive]],
+    ["find ~/Documents -type f | xargs rm", BASH, [outside, recursive]],
+    ["find ~/Documents -type f -print0 | xargs -0 -n 50 rm", BASH, [outside, recursive]],
+    ["find ~/Documents -type f | sudo xargs -P 4 rm", BASH, ["Requests administrator rights", outside, recursive]],
+    ["find . -name '*.pyc' | xargs rm", BASH, [recursive]],
+    ["ls /etc/*.conf | xargs -I {} rm {}", BASH, [system]],
+    ["ls -R | grep tmp | xargs rm", BASH, [recursive]],
+    // Anything but a file listing: what gets deleted cannot be read from the command.
+    ["Get-Content list.txt | Remove-Item", WIN, [unknown]],
+    ["$files | Remove-Item", WIN, [unknown]],
+    ["$files | ForEach-Object { Remove-Item $_ }", WIN, [unknown]],
+    ["Get-ChildItem . | ForEach-Object { $_.Directory } | Remove-Item", WIN, [unknown]],
+    ["Get-ChildItem . | Select-Object -ExpandProperty Directory | Remove-Item", WIN, [unknown]],
+    ["cat list.txt | xargs rm", BASH, [unknown]],
+    ["xargs rm < list.txt", BASH, [unknown]],
+  ]) assert.deepEqual(labels(command, options), expected, command);
+  for (const [command, options] of [
+    // A listing inside the workspace, like the same delete written directly.
+    ["Get-ChildItem *.tmp | Remove-Item", WIN],
+    ["Get-ChildItem . -Filter *.log | Sort-Object LastWriteTime | Select-Object -First 3 | Remove-Item", WIN],
+    ["Get-ChildItem *.bak | ForEach-Object { Remove-Item $_ }", WIN],
+    ["ls *.tmp | xargs rm", BASH],
+    // A unix rm does not read its input, and || is not a pipe.
+    ["ls ~/Documents | rm old.log", BASH],
+    ["test -f keep.txt || rm old.log", BASH],
+    // Pipelines that delete nothing.
+    ["Get-ChildItem C:\\Users\\me\\Documents | ForEach-Object { Write-Output $_.Name }", WIN],
+    ["Get-ChildItem C:\\Users\\me\\Documents | Where-Object { $_.Length -gt 1mb } | Select-Object Name", WIN],
+    ["foreach ($f in $files) { Remove-Item $f }", WIN],
+    ["find ~/Documents -type f | xargs -n 1 echo", BASH],
+    ["docker ps -aq | xargs docker rm", BASH],
+    ["git branch --merged | grep -v main | xargs git branch -d", BASH],
+    ["make 2>&1 |& tee build.log", BASH],
+  ]) assert.deepEqual(labels(command, options), [], command);
+});
+
+test("the scanner records which commands feed a command through the pipeline", () => {
+  const names = (list) => (list ?? []).map((command) => command.tokens[0].value);
+  const find = (commands, name) => commands.find((command) => command.tokens[0]?.value === name);
+  const piped = scanCommands("gci x | sort | ri; gci y || ri z", "powershell");
+  assert.deepEqual(piped.map((command) => names(command.upstream)), [[], ["gci"], ["gci", "sort"], [], []]);
+  const block = scanCommands("gci x | ? { $_.Length } | % { if ($_) { ri $_ } }; ri w", "powershell");
+  assert.deepEqual(names(find(block, "ri").blockInput), ["gci", "?"]);
+  assert.equal(block.at(-1).blockInput, undefined);
+  assert.deepEqual(names(scanCommands("find . |\n  # every match\n  xargs rm", "bash").at(-1).upstream), ["find"]);
+  assert.deepEqual(names(scanCommands("find .\nxargs rm", "bash").at(-1).upstream), []);
+});
+
 test("scanner splits on separators but keeps quoted text and bracketed bodies", () => {
   const commands = scanCommands("Write-Output 'a; rm -rf /' | Out-Null; if ($x) { Remove-Item y }", "powershell");
   const names = commands.map((command) => command.tokens[0]?.value);
