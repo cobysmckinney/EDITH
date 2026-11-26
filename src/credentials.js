@@ -10,18 +10,16 @@
 //
 // The model only ever sees the credential_ref name. Remote scripts load the
 // file by path with Import-Clixml inside PowerShell and never print it.
-import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { CONFIG_DIR } from "./constants.js";
-import { POWERSHELL_EXECUTABLE, powerShellArguments } from "./shell.js";
 import { CREDENTIAL_REF_PATTERN } from "./hosts.js";
 import { psQuote } from "./powershell-quote.js";
+import { ACL_FUNCTION, asciiJson, runWithStdin } from "./protected-store.js";
 
 export const CREDENTIALS_DIR = join(CONFIG_DIR, "credentials");
 export const MAX_USERNAME_CHARS = 256;
 export const MAX_PASSWORD_CHARS = 1024;
-const STORE_TIMEOUT_MS = 30_000;
 
 export function credentialPath(ref, directory = CREDENTIALS_DIR) {
   if (typeof ref !== "string" || !CREDENTIAL_REF_PATTERN.test(ref)) throw new Error("Invalid credential_ref.");
@@ -59,24 +57,6 @@ export function validateCredentialAnswer(value) {
   return { username: username.trim(), password };
 }
 
-// Restricts a path to the current user (inheritance removed).
-export const ACL_FUNCTION = String.raw`
-function Protect-EdithPath([string]$Path, [bool]$Directory) {
-  $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
-  if ($Directory) {
-    $acl = New-Object System.Security.AccessControl.DirectorySecurity
-    $rule = New-Object System.Security.AccessControl.FileSystemAccessRule($sid, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
-  } else {
-    $acl = New-Object System.Security.AccessControl.FileSecurity
-    $rule = New-Object System.Security.AccessControl.FileSystemAccessRule($sid, 'FullControl', 'Allow')
-  }
-  $acl.SetAccessRuleProtection($true, $false)
-  $acl.AddAccessRule($rule)
-  # Only the DACL is written (Set-Acl with a new object would also try the SACL).
-  (Get-Item -LiteralPath $Path -Force).SetAccessControl($acl)
-}
-`;
-
 // Reads { path, directory, username, password } as JSON from stdin.
 const STORE_SCRIPT = String.raw`
 $ErrorActionPreference = 'Stop'
@@ -102,33 +82,6 @@ try {
   exit 1
 }
 `;
-
-// JSON for a powershell.exe child's stdin. ASCII only: Windows PowerShell
-// decodes redirected stdin with the OEM code page, which would silently turn
-// "ä" or "€" into different characters.
-export function asciiJson(value) {
-  return JSON.stringify(value).replace(/[\u0080-￿]/g, (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`);
-}
-
-// Runs a script with `input` on stdin. Resolves { code, stdout, stderr };
-// each stream keeps its last maxOutputChars characters.
-export function runWithStdin(script, input, { timeoutMs = STORE_TIMEOUT_MS, spawnProcess = spawn, maxOutputChars = 4000 } = {}) {
-  return new Promise((resolve) => {
-    let child;
-    try {
-      child = spawnProcess(POWERSHELL_EXECUTABLE, powerShellArguments(script), { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
-    } catch (error) { resolve({ code: -1, stdout: "", stderr: error.message }); return; }
-    let stdout = "";
-    let stderr = "";
-    const timer = setTimeout(() => { try { child.kill(); } catch {} }, timeoutMs);
-    child.stdout.setEncoding("utf8").on("data", (chunk) => { stdout = (stdout + chunk).slice(-maxOutputChars); });
-    child.stderr.setEncoding("utf8").on("data", (chunk) => { stderr = (stderr + chunk).slice(-maxOutputChars); });
-    child.on("error", (error) => { clearTimeout(timer); resolve({ code: -1, stdout, stderr: error.message }); });
-    child.on("close", (code) => { clearTimeout(timer); resolve({ code, stdout, stderr }); });
-    child.stdin.on("error", () => {});
-    child.stdin.end(input, "utf8");
-  });
-}
 
 // Stores { username, password } under `ref`. Resolves { stored: true, ref }
 // or { error }. The error never contains the password or user name.
