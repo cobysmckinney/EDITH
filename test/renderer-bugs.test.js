@@ -283,3 +283,30 @@ test("Tab stays in an open dialog and comes back to it from anywhere else", () =
   assert.equal(trappedTabTarget([], behind), null);
   assert.equal(trappedTabTarget([cancel], cancel), cancel, "a single control keeps focus");
 });
+
+// --- The site demo leaves the page's focus alone (#108) -------------------------
+
+const { installFocusGate } = await import("../site/demo/focus-gate.js");
+
+test("the demo takes focus only after the visitor's own click or key, not after its autoplay's", () => {
+  const listeners = {};
+  const page = { addEventListener: (type, listener, capture) => { assert.equal(capture, true); listeners[type] = listener; } };
+  const focused = [];
+  const prototype = { focus(options) { focused.push(options); } };
+  const engaged = installFocusGate(page, prototype);
+  const field = Object.create(prototype);
+
+  field.focus();
+  assert.deepEqual(focused, [], "nothing takes focus before the visitor uses the demo");
+  // The driver submits a scenario with a keydown it creates: not the visitor's.
+  listeners.keydown({ type: "keydown", key: "Enter", isTrusted: false });
+  listeners.pointerdown({ type: "pointerdown", isTrusted: false });
+  field.focus();
+  assert.equal(engaged(), false);
+  assert.deepEqual(focused, [], "a reply after autoplay does not pull focus into the demo");
+
+  listeners.pointerdown({ type: "pointerdown", isTrusted: true });
+  field.focus({ preventScroll: false });
+  assert.equal(engaged(), true);
+  assert.deepEqual(focused, [{ preventScroll: true }], "then focus works, and never scrolls the page");
+});
