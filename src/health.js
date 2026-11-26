@@ -18,7 +18,10 @@ import { randomUUID } from "node:crypto";
 import { CONFIG_DIR } from "./constants.js";
 import { runPowerShellJson } from "./powershell-json.js";
 import { fetchEvents, groupEvents } from "./windows-events.js";
-import { classifyCommand, describeRisk } from "./command-safety.js";
+import { readOnlyCommandProblem } from "./powershell-read-only.js";
+
+// Kept here for its earlier importers.
+export { readOnlyCommandProblem, mutatingVerbs } from "./powershell-read-only.js";
 
 export const HEALTH_DIR = join(CONFIG_DIR, "health");
 export const BASELINE_PATH = join(HEALTH_DIR, "baseline.json");
@@ -373,41 +376,12 @@ async function runEventErrors({ thresholds, signal, run, remote }) {
 // Custom checks
 // ---------------------------------------------------------------------------
 
-const READ_ONLY_VERBS = new Set(["write-output", "write-host", "write-verbose", "write-warning", "write-debug", "write-information", "write-progress",
-  "out-string", "out-null", "set-location", "push-location", "pop-location", "set-strictmode", "import-module", "set-variable", "new-object",
-  "new-timespan", "start-sleep", "format-table", "format-list", "format-wide", "format-custom", "format-hex"]);
-const MUTATING_VERB = /\b(Set|New|Remove|Stop|Start|Restart|Clear|Disable|Enable|Install|Uninstall|Add|Rename|Move|Copy|Update|Register|Unregister|Suspend|Resume|Reset|Format|Initialize|Mount|Dismount|Repair|Publish|Unpublish|Grant|Revoke|Block|Unblock|Lock|Unlock|Save|Export|Import|Send|Write|Out|Invoke|Push|Pop|Restore|Resize|Checkpoint|Backup|Expand|Compress|Tee|Optimize|Undo|Redo|Merge|Edit|Sync|Protect|Unprotect|Approve|Deny|Submit|Complete|Deploy|Limit|Switch|Connect|Disconnect)-[A-Za-z]+/gi;
-const MUTATING_METHOD = /::(Write|Append|Delete|Move|Copy|Create|Replace|Encrypt|Decrypt)\w*\s*\(|\.(Delete|Kill|Terminate|Put|Stop|Start|SetValue|InvokeMethod|Remove|Create\w*)\s*\(/i;
-// A ">" inside a word (an XML tag in a string, "->") is not a redirection,
-// unless a path follows it ($env:COMPUTERNAME>C:\out.txt).
-const FILE_REDIRECT = /(?:^|[^\w-])\d?>>?(?!\s*(?:&\d|\$null\b))|>>?\s*(?:[a-z]:[\\/]|\\\\|\.{1,2}[\\/]|~[\\/]|\$env:|\$home\b)/i;
-
 // Returns null when the command is acceptable as a read-only check, or the
 // reason it is refused. The safety classifier's risky flag always refuses.
 export function customCommandProblem(command) {
   if (typeof command !== "string" || !command.trim()) return "command is required.";
   if (command.length > MAX_COMMAND_CHARS) return `command must be at most ${MAX_COMMAND_CHARS} characters.`;
   return readOnlyCommandProblem(command, "Health checks must be read-only.");
-}
-
-// The conservative read-only test shared with run_remote (read-only hosts,
-// unattended runs): the safety classifier, state-changing verbs, .NET write
-// methods and file redirection. Returns null or the reason, ending in suffix.
-export function readOnlyCommandProblem(command, suffix = "The command must be read-only.") {
-  const risk = classifyCommand(command, { shell: "powershell" });
-  if (risk.risky) return `Refused: the safety classifier flagged this command (${describeRisk(risk.findings).join("; ")}). ${suffix}`;
-  const verbs = mutatingVerbs(command);
-  if (verbs.length) return `Refused: ${verbs.join(", ")} can change the system. ${suffix}`;
-  if (MUTATING_METHOD.test(command)) return `Refused: the command calls a .NET method that can change files or processes. ${suffix}`;
-  if (FILE_REDIRECT.test(command)) return `Refused: the command redirects output to a file. ${suffix}`;
-  return null;
-}
-
-// Verb-Noun command names in text (or a parsed command name) whose verb can
-// change state, lowercased and de-duplicated.
-export function mutatingVerbs(text) {
-  return [...new Set([...String(text ?? "").matchAll(MUTATING_VERB)].map((match) => match[0].toLowerCase())
-    .filter((verb) => !READ_ONLY_VERBS.has(verb)))];
 }
 
 const OPS = ["eq", "ne", "gt", "gte", "lt", "lte", "contains", "exists", "not_exists"];
