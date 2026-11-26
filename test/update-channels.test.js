@@ -77,3 +77,34 @@ test("a server that hides the channel manifests cannot keep a copy on an old lat
   assert.equal(check.latest.format, 2);
   assert.equal(both.requests.some((path) => path.startsWith("latest.json")), false);
 });
+
+test("on beta, an expired manifest of one channel leaves the other channel's release", async (t) => {
+  const root = installedCopy(t);
+  const expired = "2026-11-01T00:00:00Z";
+  const stable = channelFiles("stable", { commit: "abcdef123456", releasedAt: "2026-11-25T00:00:00Z" });
+  const oldBeta = channelFiles("beta", { commit: "beefbeef1234", releasedAt: "2026-05-01T00:00:00Z", expires: expired });
+  const latest = async (files, channel = "beta") => (await checkChannel(root, channel, { ...(await releaseServer(t, files)).options, now: NOW })).latest;
+
+  // Nothing went to beta for 180 days while stable kept shipping.
+  assert.equal((await latest({ ...stable, ...oldBeta })).commit, "abcdef123456", "beta users still receive the stable release");
+  assert.equal((await latest({ ...stable, ...oldBeta }, "stable")).commit, "abcdef123456");
+
+  // The other way round: only betas were published for 180 days.
+  const oldStable = channelFiles("stable", { commit: "abcdef123456", releasedAt: "2026-05-01T00:00:00Z", expires: expired });
+  const beta = channelFiles("beta", { commit: "beefbeef1234", releasedAt: "2026-11-25T00:00:00Z" });
+  assert.equal((await latest({ ...oldStable, ...beta })).commit, "beefbeef1234");
+  await assert.rejects(latest({ ...oldStable, ...beta }, "stable"), /stable release information .* expired on 2026-11-01/, "stable users have no other channel");
+  assert.equal((await latest(beta)).commit, "beefbeef1234", "a server with only betas serves beta users");
+
+  // An expired manifest is never the answer, whatever else the server has.
+  await assert.rejects(latest({ ...oldStable, ...oldBeta }), /beta release information .* expired on 2026-11-01/);
+  await assert.rejects(latest(oldBeta), /beta release information .* expired/);
+  await assert.rejects(latest(oldStable), /stable release information .* expired/);
+  // An expired beta dated after stable does not win over the stable release.
+  const expiredNewerBeta = channelFiles("beta", { commit: "beefbeef1234", releasedAt: "2026-11-25T12:00:00Z", expires: "2026-11-25T18:00:00Z" });
+  assert.equal((await latest({ ...stable, ...expiredNewerBeta })).commit, "abcdef123456");
+  // Only expiry and absence are tolerated: a manifest that is not signed by
+  // the release key still stops the check.
+  const forged = { ...beta, "channels/beta.json.sig": stable["channels/stable.json.sig"] };
+  await assert.rejects(latest({ ...stable, ...forged }), /not signed by the EDITH release key/);
+});

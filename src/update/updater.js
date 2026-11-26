@@ -156,7 +156,8 @@ async function downloadSigned(url, { download, maxBytes, publicKeys, signal }) {
 }
 
 // One channel's newest release, or null if the server has no manifest for
-// the channel. Only channel manifests are read: they expire. The format-1
+// the channel. Throws when it has expired (error.expired), is malformed or is
+// not signed. Only channel manifests are read: they expire. The format-1
 // latest.json the server keeps for copies older than 5.1 has no expiry, so a
 // server that hid the channel manifests could keep serving an old one forever.
 export async function channelManifest(channel, { baseUrl = updateBaseUrl(), download = downloadBuffer, publicKeys, signal, now = Date.now() } = {}) {
@@ -169,7 +170,7 @@ export async function channelManifest(channel, { baseUrl = updateBaseUrl(), down
   }
   const manifest = parseChannelManifest(bytes, channel);
   if (isExpired(manifest, now)) {
-    throw new Error(`The ${channel} release information on the update server expired on ${manifest.expires.slice(0, 10)}, so it was not used. Ask whoever publishes EDITH to republish it.`);
+    throw Object.assign(new Error(`The ${channel} release information on the update server expired on ${manifest.expires.slice(0, 10)}, so it was not used. Ask whoever publishes EDITH to republish it.`), { expired: true });
   }
   return manifest;
 }
@@ -178,11 +179,28 @@ const releasedAt = (manifest) => Date.parse(manifest?.releasedAt ?? "") || 0;
 
 // The release a channel should run: stable's newest, or for beta whichever
 // of beta and stable is newer (a promoted release reaches beta users too).
+// Beta reads two manifests, so one that is missing or has expired leaves the
+// other: a channel nothing was published to for a while does not stop the
+// other channel's releases. An expired manifest is never the answer itself.
 export async function latestForChannel(channel, options = {}) {
-  const stable = await channelManifest("stable", options);
-  if (!stable) throw new Error(`No EDITH release has been published at ${options.baseUrl ?? updateBaseUrl()} yet.`);
-  if (channel !== "beta") return stable;
-  const beta = await channelManifest("beta", options);
+  const unpublished = () => new Error(`No EDITH release has been published at ${options.baseUrl ?? updateBaseUrl()} yet.`);
+  if (channel !== "beta") {
+    const stable = await channelManifest("stable", options);
+    if (!stable) throw unpublished();
+    return stable;
+  }
+  const expired = {};
+  const usable = async (name) => {
+    try { return await channelManifest(name, options); }
+    catch (error) {
+      if (!error.expired) throw error;
+      expired[name] = error;
+      return null;
+    }
+  };
+  const stable = await usable("stable");
+  const beta = await usable("beta");
+  if (!stable && !beta) throw expired.beta ?? expired.stable ?? unpublished();
   return beta && releasedAt(beta) > releasedAt(stable) ? beta : stable;
 }
 
