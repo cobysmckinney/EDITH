@@ -210,6 +210,83 @@ test("compaction leaves no screen observation pointing at an archived action", (
     taskEvidence: saved, taskWorkspace: { taskId: saved.taskId, plan: [], methods: [] } }));
 });
 
+// --- The saved conversation's own limits (#76) ------------------------------
+
+const SESSION_LIMITS = { maxBytes: MAX_SESSION_BYTES, maxMessages: MAX_SESSION_MESSAGES };
+// `turns` finished tasks, each with one tool result of `chars` characters.
+function longHistory(turns, chars) {
+  const history = [];
+  for (let index = 0; index < turns; index++) {
+    history.push({ role: "user", content: `Task ${index}` },
+      { role: "assistant", content: null, tool_calls: [{ id: `old-${index}`, type: "function", function: { name: "read_file", arguments: JSON.stringify({ path: `file-${index}.txt` }) } }] },
+      { role: "tool", tool_call_id: `old-${index}`, content: JSON.stringify({ content: "x".repeat(chars) }) },
+      { role: "assistant", content: `Finished task ${index}.` });
+  }
+  return history;
+}
+const storedBytes = (history) => Buffer.byteLength(JSON.stringify(history), "utf8");
+
+test("exceedsStorage measures the saved size in bytes and counts messages", () => {
+  const limits = { maxBytes: 1_000, maxMessages: 10 };
+  assert.equal(exceedsStorage([{ role: "user", content: "x".repeat(100) }], limits), false);
+  assert.equal(exceedsStorage([{ role: "user", content: "x".repeat(800) }], limits), true, "over three quarters of the byte limit");
+  // 300 characters, 900 bytes of UTF-8.
+  assert.equal(exceedsStorage([{ role: "user", content: "€".repeat(300) }], limits), true);
+  assert.equal(exceedsStorage([{ role: "user", content: "€".repeat(300) }], limits, 1), false);
+  assert.equal(exceedsStorage(Array.from({ length: 8 }, () => ({ role: "user", content: "x" })), limits), true, "over three quarters of the message limit");
+  assert.equal(exceedsStorage(Array.from({ length: 7 }, () => ({ role: "user", content: "x" })), limits), false);
+});
+
+test("a history near the session limit is compacted although the request is far inside its budget", () => {
+  // The issue's case: about 140 large results from earlier tasks on a model
+  // with a 200k-token window. Requests send those results shortened.
+  const history = [...longHistory(110, 59_000), { role: "user", content: "One more thing" }];
+  const build = (items) => shortenEarlierResults(items, items.length - 1, 3_000);
+  const budget = 644_000;
+  assert.ok(storedBytes(history) > MAX_SESSION_BYTES * 0.75 && storedBytes(history) < MAX_SESSION_BYTES);
+  assert.equal(fitRequestHistory(history, build, null, budget, 8), null, "the request alone never asked for compaction");
+  const fitted = fitRequestHistory(history, build, null, budget, 8, SESSION_LIMITS);
+  assert.equal(fitted.forStorage, true);
+  assert.ok(fitted.dropCount > 0);
+  assert.ok(storedBytes(fitted.history) < MAX_SESSION_BYTES * 0.5, `${storedBytes(fitted.history)} bytes kept`);
+  assert.equal(fitted.history.at(-1).content, "One more thing");
+  assert.equal(exceedsStorage(fitted.history, SESSION_LIMITS), false);
+  assert.doesNotThrow(() => sessions.validateSessionMessages(fitted.history));
+});
+
+test("a history near the message limit is compacted, and one that cannot reach the target is left to the request budget", () => {
+  const limits = { maxBytes: MAX_SESSION_BYTES, maxMessages: 200 };
+  const history = [...longHistory(45, 10), { role: "user", content: "Next" }];
+  const fitted = fitRequestHistory(history, (items) => items, null, 1_000_000, 8, limits);
+  assert.equal(fitted.forStorage, true);
+  assert.ok(fitted.history.length <= 100);
+  // One active turn that alone is over the target: nothing can be dropped.
+  const active = [{ role: "user", content: "Long task" }, ...longHistory(45, 10).filter((message) => message.role !== "user")];
+  assert.equal(fitRequestHistory(active, (items) => items, null, 1_000_000, 8, limits), null);
+});
+
+test("a resumed conversation near the session limit is compacted before its next request, and still saves", async () => {
+  // A large window: the request never reaches its budget.
+  config("CONTEXT_TOKENS=1000000\n");
+  const { id } = sessions.saveSession({ messages: longHistory(110, 59_000), toolMode: "native", model: "fixture" });
+  const ui = mockUi();
+  const sent = [];
+  const agent = createAgent(ui, { executeLlmCall: async (messages) => { sent.push(messages); return final("Noted."); }, loadCustomTools: async () => [] });
+  await agent.start();
+  await agent.submit(`/resume ${id}`);
+  assert.ok(storedBytes(agent.conversation) > MAX_SESSION_BYTES * 0.75);
+  await agent.submit("One more thing");
+  // COMPACTION=model (the default): the dropped turns are summarized first.
+  assert.equal(sent.length, 2);
+  assert.match(JSON.stringify(sent[0]), /You are compacting the earlier part of a conversation/);
+  assert.match(JSON.stringify(sent[1]), /One more thing/);
+  assert.ok(storedBytes(agent.conversation) < MAX_SESSION_BYTES * 0.5, `${storedBytes(agent.conversation)} bytes kept`);
+  assert.ok(ui.events.some((event) => event[0] === "activity" && /nearing its size limit/.test(String(event[1]))));
+  assert.ok(!ui.events.some((event) => event[0] === "message" && /RECOVERY ERROR/.test(String(event[1]))), "checkpoints kept working");
+  assert.doesNotThrow(() => sessions.serializeSession(agent.sessionSnapshot()));
+  agent.quit();
+});
+
 // --- Tools a feature keeps out of the task record (#129) --------------------
 
 test("a feature keeps a tool out of the task record with evidence: false; tool-dispatch names no feature tool", () => {

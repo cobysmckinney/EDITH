@@ -269,14 +269,63 @@ export function shrinkToolResults(items, start, fits) {
 
 const ACTIVE_TURN_TOO_LARGE = "The single active turn exceeds MAX_CONTEXT_CHARS. No current task was removed. Use smaller/paged tool results, increase the budget, or start /new with a concise task.";
 
+// The saved conversation has limits of its own: a session file or recovery
+// checkpoint over its byte or message limit is refused whole (src/sessions.js),
+// and from then on nothing is saved and every change is refused. A request
+// sends earlier results shortened while history keeps them whole, so on a
+// model with a large window the stored history reaches those limits long
+// before a request reaches its budget. Compaction therefore also starts once
+// history passes STORED_TRIGGER of either limit, and then brings it under
+// STORED_TARGET so the rounds that follow have room.
+const STORED_TRIGGER = 0.75;
+const STORED_TARGET = 0.5;
+// One stored character is at most this many bytes of JSON (a control
+// character written as \u00XX), so a shorter history needs no exact measure.
+const STORED_BYTES_PER_CHAR = 6;
+
+function storedChars(history) {
+  let chars = 0;
+  for (const message of history) {
+    for (const value of [message?.content, message?.reasoning_content]) {
+      chars += typeof value === "string" ? value.length : value == null ? 0 : JSON.stringify(value).length;
+    }
+    for (const call of message?.tool_calls ?? []) chars += String(call?.function?.arguments ?? "").length;
+  }
+  return chars;
+}
+
+// Whether history takes more than `share` of a saved session's limits
+// ({ maxBytes, maxMessages }).
+export function exceedsStorage(history, limits, share = STORED_TRIGGER) {
+  if (history.length > limits.maxMessages * share) return true;
+  const bytes = limits.maxBytes * share;
+  if (storedChars(history) * STORED_BYTES_PER_CHAR <= bytes) return false;
+  return Buffer.byteLength(JSON.stringify(history), "utf8") > bytes;
+}
+
 // Measure the actual outgoing messages and provider definitions, including JSON
 // escaping/metadata. This is a character budget, not a tokenizer prediction.
 // An active turn that alone exceeds the budget first has its older tool
 // results shortened; history is never dropped to make room for images.
-export function fitRequestHistory(history, buildMessages, tools, budget, keepRecent) {
+// storage ({ maxBytes, maxMessages }, optional): the saved session's limits.
+// A history near them is compacted as well, even when the request fits.
+export function fitRequestHistory(history, buildMessages, tools, budget, keepRecent, storage = null) {
   const size = (items) => measureRequest(buildMessages(items), tools).chars;
+  const withinBudget = (items) => size(items) <= budget;
+  if (storage && exceedsStorage(history, storage)) {
+    // Best effort: when the stored target cannot be met (one enormous active
+    // turn), the request budget alone decides, as it did before.
+    try {
+      const fitted = fitHistory(history, size, (items) => withinBudget(items) && !exceedsStorage(items, storage, STORED_TARGET), budget, keepRecent);
+      if (fitted) return { ...fitted, forStorage: true };
+    } catch { /* decided by the request budget below */ }
+  }
+  return fitHistory(history, size, withinBudget, budget, keepRecent);
+}
+
+function fitHistory(history, size, fits, budget, keepRecent) {
   const charsBefore = size(history);
-  if (charsBefore <= budget) return null;
+  if (fits(history)) return null;
   if (size([]) > budget) {
     throw new Error("Static prompt/tool definitions exceed MAX_CONTEXT_CHARS. Reduce guidance, skills or tools, or increase the budget.");
   }
@@ -284,20 +333,19 @@ export function fitRequestHistory(history, buildMessages, tools, budget, keepRec
   while (activeStart > 0 && !isRealUserMessage(history[activeStart])) activeStart--;
   let working = history;
   let shortened = 0;
-  if (size(history.slice(activeStart)) > budget) {
-    const shrunk = shrinkToolResults(history.slice(activeStart), 1, (items) => size(items) <= budget);
+  if (!fits(history.slice(activeStart))) {
+    const shrunk = shrinkToolResults(history.slice(activeStart), 1, fits);
     if (!shrunk) throw new Error(ACTIVE_TURN_TOO_LARGE);
     working = [...history.slice(0, activeStart), ...shrunk.items];
     shortened = shrunk.shortened;
-    const charsAfter = size(working);
-    if (charsAfter <= budget) return { history: working, dropCount: 0, shortened, charsBefore, charsAfter };
+    if (fits(working)) return { history: working, dropCount: 0, shortened, charsBefore, charsAfter: size(working) };
   }
   let start = startOfRecentWindow(working, keepRecent);
   while (start <= activeStart) {
     if (start > 0) {
       const summary = summarizeHistory(working.slice(0, start));
       const replacement = [{ role: "user", content: summary }, ...working.slice(start)];
-      if (size(replacement) <= budget) {
+      if (fits(replacement)) {
         return { history: replacement, dropCount: start, shortened, charsBefore, charsAfter: size(replacement) };
       }
     }
@@ -307,7 +355,7 @@ export function fitRequestHistory(history, buildMessages, tools, budget, keepRec
   // older results shortened.
   if (activeStart > 0) {
     const replacement = [{ role: "user", content: summarizeHistory(working.slice(0, activeStart)) }, ...working.slice(activeStart)];
-    const shrunk = shrinkToolResults(replacement, 2, (items) => size(items) <= budget);
+    const shrunk = shrinkToolResults(replacement, 2, fits);
     if (shrunk) {
       return { history: shrunk.items, dropCount: activeStart, shortened: shortened + shrunk.shortened, charsBefore, charsAfter: size(shrunk.items) };
     }
@@ -409,8 +457,8 @@ export function modelSummaryMessage(summaryText, dropped) {
 }
 
 // Same contract as fitRequestHistory, plus an optional async summarizer.
-export async function compactHistory(history, buildMessages, tools, budget, keepRecent, summarize) {
-  const deterministic = fitRequestHistory(history, buildMessages, tools, budget, keepRecent);
+export async function compactHistory(history, buildMessages, tools, budget, keepRecent, summarize, storage = null) {
+  const deterministic = fitRequestHistory(history, buildMessages, tools, budget, keepRecent, storage);
   if (!deterministic || !deterministic.dropCount || typeof summarize !== "function") return deterministic && { ...deterministic, mode: "deterministic" };
   const dropped = history.slice(0, deterministic.dropCount);
   let text;
@@ -424,7 +472,8 @@ export async function compactHistory(history, buildMessages, tools, budget, keep
   const replacement = [modelSummaryMessage(text, dropped), ...deterministic.history.slice(1)];
   const size = measureRequest(buildMessages(replacement), tools).chars;
   if (size > budget) return { ...deterministic, mode: "deterministic" };
-  return { history: replacement, dropCount: deterministic.dropCount, shortened: deterministic.shortened, charsBefore: deterministic.charsBefore, charsAfter: size, mode: "model" };
+  return { history: replacement, dropCount: deterministic.dropCount, shortened: deterministic.shortened, charsBefore: deterministic.charsBefore, charsAfter: size, mode: "model",
+    ...(deterministic.forStorage ? { forStorage: true } : {}) };
 }
 
 // The current task's rolling working set. Without it, every round of a long
