@@ -85,6 +85,9 @@ export function installCommandHandlers(ctx) {
       ctx.skillAuthoringName = "";
       ctx.conversationId = saved.conversationId;
       ctx.recoveryId = nextRecoveryId;
+      // The conversation is, so far, what that session holds. A scheduled
+      // run's session does not count: those are pruned per job.
+      ctx.noteConversationSaved(saved.scheduled ? null : saved.id);
       ctx.requestNumber = 0;
       // The totals belong to the conversation that was just replaced.
       usage.reset();
@@ -230,11 +233,20 @@ export function installCommandHandlers(ctx) {
 
       try {
         if (choice === "api_url") {
-          const value = await ui.ask("API base URL (without /chat/completions)", false, {
+          const value = (await ui.ask("API base URL (without /chat/completions)", false, {
             title: "Settings: API endpoint",
             initial: process.env.API_URL,
-          });
-          ctx.updateConfigValue("API_URL", value.trim());
+          })).trim();
+          // The current key was entered for the current address and is not
+          // sent to another one: a new address is saved together with its key.
+          const needsKey = ctx.endpointNeedsKey(value);
+          const key = needsKey
+            ? (await ui.ask("API key for the new address (the current key is not sent there; leave empty to keep the current address)", true, {
+              title: "Settings: API key",
+            })).trim()
+            : "";
+          if (needsKey && !key) ui.activity("API endpoint unchanged");
+          else ctx.updateEndpoint(value, key);
         } else if (choice === "api_key") {
           // No initial value: the current key may come from the environment,
           // and an empty answer means "keep it", never "save it to disk".

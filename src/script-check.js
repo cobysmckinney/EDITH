@@ -45,7 +45,8 @@ import { basename, dirname, extname, join, resolve } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { workspaceDirectory } from "./workspace.js";
 import { isPrivateConfigFile, resolveAbsPath } from "./paths.js";
-import { classifyCommand, classifyParsedCommands } from "./command-safety.js";
+import { classifyCommand, classifyParsedCommands, UNREAD_LABEL } from "./command-safety.js";
+import { decodeText, isLosslessText, LEGACY_TEXT_ENCODING } from "./binary.js";
 import { recordDiagnostic } from "./diagnostics.js";
 import { psQuote } from "./powershell-quote.js";
 
@@ -318,6 +319,19 @@ function expandHome(path) {
   return path === "~" || path.startsWith("~/") || path.startsWith("~\\") ? join(homedir(), path.slice(1)) : path;
 }
 
+// A script file's text in the encoding PowerShell reads it in. A byte order
+// mark decides (Windows PowerShell 5.1 writes UTF-16 with ">" and Out-File),
+// then UTF-8, then the ANSI code page. Read as UTF-8, a UTF-16 script is
+// noise in which no command is found. readable is false when the bytes are
+// not that text (NUL characters, a damaged UTF-16 or UTF-8 file): such a
+// script cannot be checked, which is not the same as nothing risky in it.
+function readScriptText(absolute) {
+  const bytes = readFileSync(absolute);
+  const decoded = decodeText(bytes);
+  const readable = !decoded.text.includes("\0") && (decoded.encoding === LEGACY_TEXT_ENCODING || isLosslessText(bytes, decoded));
+  return { text: decoded.text, readable };
+}
+
 // Reads a .ps1 that a command runs, when it is a plain path under the size limit.
 function readInvokedScript(path, cwd) {
   if (typeof path !== "string" || !path || /[$`*?]/.test(path)) return null;
@@ -326,7 +340,7 @@ function readInvokedScript(path, cwd) {
   try {
     const stats = statSync(absolute);
     if (!stats.isFile() || stats.size > MAX_INVOKED_SCRIPT_BYTES) return null;
-    return { absolute, text: readFileSync(absolute, "utf8").replace(/^﻿/, "") };
+    return { absolute, ...readScriptText(absolute) };
   } catch { return null; }
 }
 
@@ -367,6 +381,9 @@ export async function preflightShellCommand(command, { cwd = workspaceDirectory(
     const file = readInvokedScript(script.path, cwd);
     if (!file) continue;
     const prefix = `in ${basename(file.absolute)}: `;
+    if (!file.readable) {
+      mergeFindings(findings, [{ category: "remote_code", label: UNREAD_LABEL, reason: "the script is not readable text, so its commands could not be checked" }], prefix);
+    }
     mergeFindings(findings, classifyCommand(file.text, { shell: "powershell", cwd, workspace }).findings, prefix);
     const inner = await parsePowerShell(file.text, { timeoutMs, signal });
     if (inner.available) mergeFindings(findings, classifyParsedCommands(inner, context).findings, prefix);
@@ -521,7 +538,9 @@ function readScriptInput({ path, text }) {
   try { stats = statSync(absolute); } catch { throw new Error(`check_script: file not found: ${absolute}`); }
   if (!stats.isFile()) throw new Error(`check_script: not a file: ${absolute}`);
   if (stats.size > MAX_SCRIPT_FILE_BYTES) throw new Error(`check_script: file is larger than ${MAX_SCRIPT_FILE_BYTES} bytes.`);
-  return { text: readFileSync(absolute, "utf8").replace(/^﻿/, ""), source: absolute };
+  const file = readScriptText(absolute);
+  if (!file.readable) throw new Error(`check_script: ${absolute} is not readable text (binary data or a damaged encoding), so it cannot be checked.`);
+  return { text: file.text, source: absolute };
 }
 
 // The check_script result:

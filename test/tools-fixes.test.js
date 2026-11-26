@@ -472,8 +472,8 @@ test("documents larger than 1 MB with media are extracted", () => {
   const result = TOOL_REGISTRY.extract_document({ path: file("big.docx", bytes) });
   assert.equal(result.error, undefined, JSON.stringify(result));
   assert.equal(result.items[0].text, "Big file");
-  const bomb = docxZip({ "[Content_Types].xml": contentTypes, "word/document.xml": documentXml(paragraph("x")), "word/huge.xml": "y".repeat(3_000_000) });
-  assert.match(TOOL_REGISTRY.extract_document({ path: file("bomb.docx", bomb) }).error, /Malformed or unsafe/);
+  const bomb = docxZip({ "[Content_Types].xml": contentTypes, "word/document.xml": documentXml(paragraph("x") + " ".repeat(8_000_000)) });
+  assert.match(TOOL_REGISTRY.extract_document({ path: file("bomb.docx", bomb) }).error, /too large to read/);
 });
 
 function excelLikeWorkbook({ drawing = false } = {}) {

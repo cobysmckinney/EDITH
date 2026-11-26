@@ -620,6 +620,18 @@ export function loadSavedScript(name) {
   return { name: meta.name, meta, text, path: files.script, sha256: hash, modified: hash !== meta.sha256 };
 }
 
+// A saved script's Pester tests file as it is on disk now, or null when it
+// has none. script_test hands this file to Pester, which runs it.
+export function loadScriptTests(name) {
+  const path = scriptFiles(name).tests;
+  let text;
+  try { text = readText(path); } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw new Error(`The tests file of script ${name} cannot be read: ${path}`);
+  }
+  return { path, file: basename(path), text, sha256: sha256(text) };
+}
+
 function mergeRiskFindings(...lists) {
   const seen = new Set();
   const merged = [];

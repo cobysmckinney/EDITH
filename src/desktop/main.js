@@ -13,7 +13,7 @@ import { windowsAdminAvailable } from '../features/windows-admin.js';
 import * as learning from './learning-data.js';
 import * as bots from './bots-data.js';
 import * as subagents from './subagents-data.js';
-import { storeAttachmentFromPath, storeAttachmentFromBytes, MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES } from '../attachments.js';
+import { stageAttachmentsFromPaths, stageAttachmentFromBytes, MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES } from '../attachments.js';
 import { listSessions, loadSession, groupSessionsByConversation } from '../sessions.js';
 import { saveConfig, readSavedConfig, guidanceSharingEnabled } from '../config.js';
 import { CONFIG_DIR, OPEN_CHATS_PATH, PACKAGE_ROOT } from '../constants.js';
@@ -260,30 +260,27 @@ function installChatHandlers() {
 // only ever holds their ids and display names.
 function installAttachmentHandlers() {
   const stagedView = attachment => ({ id: attachment.id, name: attachment.name, kind: attachment.kind, size: attachment.size });
-  const stage = (chat, attachment) => {
-    if (chat.staged.size >= MAX_ATTACHMENTS) throw new Error(`At most ${MAX_ATTACHMENTS} attachments per message.`);
-    chat.staged.set(attachment.id, attachment);
-    return stagedView(attachment);
-  };
+  // Several files are staged together or not at all (src/attachments.js): a
+  // call that fails leaves nothing staged that the renderer was not told of.
   handle('chats:attach-dialog', async chatId => {
     const chat = chats.get(chatId);
     const { canceled, filePaths } = await dialog.showOpenDialog(window, { title: 'Attach files', properties: ['openFile', 'multiSelections'] });
     if (canceled) return [];
-    return filePaths.slice(0, MAX_ATTACHMENTS).map(path => stage(chat, storeAttachmentFromPath(path)));
+    return stageAttachmentsFromPaths(chat.staged, filePaths.slice(0, MAX_ATTACHMENTS)).map(stagedView);
   });
   handle('chats:attach-paths', (chatId, paths) => {
     const chat = chats.get(chatId);
     if (!Array.isArray(paths) || paths.length > MAX_ATTACHMENTS || paths.some(path => typeof path !== 'string' || !path || path.length > 4096)) {
       throw new Error('Invalid attachment request.');
     }
-    return paths.map(path => stage(chat, storeAttachmentFromPath(path)));
+    return stageAttachmentsFromPaths(chat.staged, paths).map(stagedView);
   });
   handle('chats:attach-data', (chatId, name, bytes) => {
     const chat = chats.get(chatId);
     if (typeof name !== 'string' || name.length > 200 || !(bytes instanceof Uint8Array) || bytes.length > MAX_ATTACHMENT_BYTES) {
       throw new Error('Invalid attachment data.');
     }
-    return stage(chat, storeAttachmentFromBytes(name, bytes));
+    return stagedView(stageAttachmentFromBytes(chat.staged, name, bytes));
   });
   handle('chats:remove-attachment', (chatId, id) => chats.get(chatId).staged.delete(id));
 }
@@ -713,6 +710,8 @@ app.whenReady().then(async () => {
     app.releaseSingleInstanceLock();
     const count = chats.drain({ onDone: () => app.quit() });
     recordDiagnostic('desktop_background', { count });
+    // Pages nobody can see any more: the user's close, EDITH's go quiet.
+    browser.continueWithoutWindow();
     startNewWindow();
     window.destroy();
   };
@@ -721,7 +720,8 @@ app.whenReady().then(async () => {
     event.preventDefault();
     closing = true;
     updates.dispose();
-    if (!stopEverything && chats.anyWorking()) { continueInBackground(); return; }
+    // Only a task goes on without the window; an open picker or setup prompt does not.
+    if (!stopEverything && chats.anyTaskRunning()) { continueInBackground(); return; }
     // The browser's hidden window goes first, so closing this one ends EDITH.
     const finish = () => { browser.dispose(); if (!window.isDestroyed()) window.destroy(); };
     scheduler.stop();

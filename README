@@ -186,6 +186,13 @@ TERMINAL EXPERIENCE
        or termination of an already-dispatched computer action; inspect
        uncertain effects.
 
+       An approval, password or API key prompt is answered only by what you
+       type after it appears. Lines entered earlier stay queued for a new
+       task. A line you are still typing is queued when you press Enter, and
+       then the prompt asks. On an approval, y (or a) within 0.6 seconds of
+       its appearing is not counted and the prompt asks again; anything else
+       denies at once. Piped input is read in order.
+
        /activity reveals the last 12 diagnostic entries and enables detailed
        logging until toggled off. /thinking reveals available reasoning. A TTY
        is needed for the live status; redirected output remains plain text.
@@ -295,8 +302,11 @@ CONFIGURATION
 
        STREAM_USAGE
            1 asks the endpoint for token counts at the end of streamed replies
-           (stream_options.include_usage). Default 1 for api.openai.com and 0
-           elsewhere, because some gateways reject the field.
+           (stream_options.include_usage), 0 never does. When it is not set,
+           each request decides by the endpoint it is sent to (a chat's own
+           provider or a balanced provider, not the default endpoint): asked
+           of api.openai.com and not elsewhere, because some gateways reject
+           the field.
 
        PRICE_INPUT_PER_MTOK / PRICE_CACHED_INPUT_PER_MTOK / PRICE_OUTPUT_PER_MTOK
            Optional prices in US dollars per million tokens, for the cost
@@ -502,7 +512,13 @@ INSTALLING AND MOVING EDITH
            that needs an approval or an answer stops instead of waiting,
            with a note to continue it. ~/.edith/background holds chat and
            recovery ids only. Ctrl+C in the launcher's console and Force quit
-           still stop everything.
+           still stop everything. EDITH's browser stays with the process
+           that is finishing: browser tabs only you used close with the
+           window, the tabs EDITH opened or worked in stay for its tasks,
+           muted. Only one EDITH process can use the browser's sign-ins at a
+           time, so if that process has used the browser, the Browser panel
+           of the next window says so and opens no tab until those tasks
+           have finished.
        Releases are signed even though HTTPS already authenticates the server:
        the signature also covers anything that could change the files on the
        server, and the FTP route has no transport security at all. New
@@ -537,9 +553,21 @@ WEB, MEMORY AND PLANS
        download again. PDF, DOCX, XLSX, PPTX and CSV/TSV files (up to 25 MB)
        are saved to ~/.edith/downloads (newest 40 files, 250 MB at most) and
        read with extract_document; images and other binaries are left to
-       run_shell. They are read-only and much faster than the computer
-       tool, which remains the way to use logged-in sites. Page text is
-       marked as untrusted data.
+       run_shell. They are read-only and much faster than a browser. Page
+       text is marked as untrusted data.
+
+       Sites that need a sign-in or interaction go to EDITH's own browser
+       (the browser tool) in the desktop app, and to the computer tool on
+       the user's browser in the terminal and in scheduled runs, which have
+       no embedded browser. The instructions sent with every request, the
+       web_fetch description and the built-in skills name whichever of the
+       two the process has. In the desktop app a message about website work
+       (browser, website, web page, web app, Gmail, "sign in to ...") loads
+       the browser tools from its first request, and only desktop cues
+       (screen, window, app, click, ...) load the full computer-use skill.
+       web_fetch adds a hint naming the same tool when a page comes back as
+       a sign-in page, as almost no text from a large HTML document, with a
+       "turn on JavaScript" notice, or as HTTP 401 or 403.
 
        web_fetch runs without approval, so it reads public internet
        addresses only. Each hostname, including every redirect hop, is
@@ -548,8 +576,8 @@ WEB, MEMORY AND PLANS
        or reserved address, or an IPv6 form of one. Node's fetch resolves
        the name again to connect, so a DNS-rebinding server could still
        answer differently in between; the check narrows that window but
-       does not pin the address. Read local or intranet pages with run_shell
-       or the computer tool instead.
+       does not pin the address. Read local or intranet pages with run_shell,
+       EDITH's browser or the computer tool instead.
 
        Memory lives in ~/.edith/memory as private Markdown. The default index
        includes active unscoped names/descriptions; project/application-scoped
@@ -649,6 +677,19 @@ MODEL PROVIDERS
        appear as one provider until another is added. Every provider needs a
        key; for a local server that needs none, enter any placeholder.
 
+       A saved key is only sent to the address it was saved for. Editing a
+       provider with the key left blank keeps the key while the address
+       (scheme, host, port and path) stays the same; any other address asks
+       for its key again. /settings and first-run setup in the terminal
+       follow the same rule for API_URL and API_KEY.
+
+       Providers are kept in ~/.edith/providers.json. If that file cannot be
+       read (a hand edit that broke the JSON), EDITH says so and leaves it
+       alone until it is fixed or removed, and nothing can be saved meanwhile;
+       it is never replaced with the provider from ~/.edith/config. Entries
+       EDITH cannot read (a mistyped one, or one saved by a newer version)
+       are not shown and stay in the file.
+
        Each desktop chat has its own provider and model, chosen in that
        chat's model picker and kept across restarts. Switching needs only that
        chat to be idle; other chats keep theirs and may keep working. The
@@ -663,18 +704,26 @@ MODEL PROVIDERS
        answering. Rate-limit headers (OpenAI, Anthropic, OpenRouter) rest a
        provider before it returns 429, until its window resets; a failure
        rests it briefly (a 429 about 20 s or its retry-after, a server error
-       30 s). When a provider has not started answering within about three
-       times its usual time (4 to 15 s), a second free provider is asked too
+       30 s) and a rejected key or unknown model for 10 minutes. A request
+       the provider rejects as malformed (HTTP 400, 422) does not rest it,
+       and saving a provider with a new key or endpoint, or re-enabling it,
+       ends its rest. When a provider has not started answering within about
+       three times its usual time (4 to 15 s), a second free provider is asked too
        and the first to start wins; the other request is cancelled (the
        provider may still bill its prompt). When every provider is resting,
-       a request waits only until the first is free. A request's later tool
-       rounds stay on the provider that answered.
+       a request waits only until the first is free and says why (rate
+       limited, server error, connection error). It never waits for a
+       provider that rests because of its key, model or usage limit: when
+       only those are left, one is asked at once and its error is shown. A
+       request's later tool rounds stay on the provider that answered.
 
        Usage limits: when a provider reports that its quota, credit or daily
        cap is used up (HTTP 402, or a 429 that says so; Codex and Claude Code
-       report their plan limits), EDITH switches it off until midnight on this
-       computer and is never retried on it before then. A short per-minute
-       rate limit is only retried. While it is off, the request continues on
+       report their plan limits), EDITH switches it off until the limit
+       resets (see USAGE LIMITS AND PAUSED TASKS) and never retries on it
+       before then. A short rate limit is only retried: a per-minute one, or
+       a 429 that says no more than "limit reached" (a gateway's rate or
+       concurrency limit). While it is off, the request continues on
        another saved provider that serves the same model (balancing on or
        off); if there is none, messages fail at once with the time it comes
        back. The picker and Settings show "off until"; Re-enable turns it back
@@ -831,8 +880,11 @@ USAGE LIMITS AND PAUSED TASKS
        A provider's usage limit (a daily credit or token quota, out of
        credit, HTTP 402) is told apart from a short rate limit. The provider
        is switched off until it resets: the time it gives ("Quota resets in
-       1h 38m", a reset time, a retry-after header), or else the start of
-       the next day. The request moves to the next saved provider that
+       1h 38m", a reset time, a retry-after header). When it gives none, a
+       daily, weekly or monthly cap keeps it off until the start of the next
+       day, and anything else (out of credit, a quota that names no period)
+       for an hour, after which EDITH asks it again and switches it off again
+       if it is still out. The request moves to the next saved provider that
        serves the model at once; moving off exhausted providers does not use
        up REQUEST_RETRIES.
 
@@ -1117,7 +1169,8 @@ COMMANDS
                LEARNING_NUDGE_EVERY=8      turns without memory_save before a memory note
                LEARNING_CURATE_WEEKLY=0    run the curator weekly in the background
            session_search lets EDITH recall earlier conversations by keyword
-           (index in ~/.edith/index, updated as sessions change).
+           (index in ~/.edith/index: brought up to date at each search, and a
+           deleted or pruned session leaves it at once).
 
        /author-skill <name> [description]
            Teach EDITH a new reusable skill by describing the task in
@@ -1330,17 +1383,23 @@ TOOL EXECUTION PROTOCOLS
            as an outline in which every control has a ref such as [e12];
            click, type, press, select and upload act on a ref. Refs belong to
            one page: after a navigation a new snapshot is needed, and a stale
-           ref is refused. A click on a control that something covers (a
-           cookie banner, a dialog) is refused with what covers it. read
-           returns the page text in pages; screenshot sends the page as an
-           image for one model request, and click by x, y takes a point from
-           it. wait_for waits for text, part of the address, or the page to
-           settle (at most 15 s; a timeout means "not seen", not absent).
+           ref is refused. Ref numbers are not reused within a tab, so a ref
+           kept from an earlier page never names a control of a later one.
+           A control inside another control (an item of a tree, the field
+           of a combobox, a link in a clickable row) has its own ref.
+           A click on a control that something covers (a cookie banner, a
+           dialog) is refused with what covers it. read returns the page
+           text in pages; screenshot sends the page as an image for one
+           model request, and click by x, y takes a point from it. wait_for
+           waits for text, part of the address, or the page to settle (at
+           most 15 s; a timeout means "not seen", not absent).
            navigate, back, forward, reload, close_tab, tabs and downloads
            manage the tabs; dialog answers a page's alert, confirm or prompt;
            show brings a tab to your Browser panel, which EDITH uses to hand
            you a sign-in, a CAPTCHA or a verification code. Every result
-           says where the page is now. Looking (snapshot, read, screenshot,
+           says where the page is now; when an action closes its own tab
+           (a sign-in window closes itself when it is done) the result says
+           so, with the tabs still open. Looking (snapshot, read, screenshot,
            scroll, wait_for, tabs, downloads, show) never asks; in Ask mode
            each change asks, described by the control and page it acts on
            rather than a bare ref. Input is delivered to the page itself, so
@@ -1353,6 +1412,18 @@ TOOL EXECUTION PROTOCOLS
            Camera, microphone, location and notification requests are
            refused. Dialogs raised inside another site's embedded frame are
            declined, as are dialogs on sites that forbid blocking requests.
+           A page cannot open a window of the operating system. Printing
+           from a page prints nothing, and a file field shows a file window
+           only for your own click on it in the Browser panel (EDITH's own
+           window, over the page you are looking at); when EDITH's action
+           made the page ask, no window opens, the result says so, and
+           EDITH attaches files with upload. A tab belongs to whoever opened
+           it, also when a page opened it: one that EDITH's click opened is
+           EDITH's to close, one that your click opened is left to you. A
+           new tab the page asked for and did not get (12 tabs is the most)
+           is reported with the action's result. The newest 12 screenshots
+           are kept, in a temporary folder of that EDITH process's own that
+           is removed when EDITH closes.
 
        read_clipboard / write_clipboard(text)
            Read or replace text on the clipboard through Cua.

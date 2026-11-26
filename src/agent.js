@@ -128,6 +128,8 @@ export function createAgent(ui, dependencies = {}) {
     get ready() { return ctx.ready; },
     get closed() { return ctx.closed; },
     get recoveryId() { return ctx.recoveryId; },
+    // The saved session this conversation reopens from (src/agent/recovery.js).
+    get reopenSessionId() { return ctx.reopenSessionId(); },
     get conversationId() { return ctx.conversationId; },
     sessionSnapshot() { return ctx.sessionState(); },
     usageSnapshot() { return { turn: ctx.usage.turn, session: ctx.usage.session }; },

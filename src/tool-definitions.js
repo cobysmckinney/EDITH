@@ -6,7 +6,7 @@ import { computerDefinition } from "./computer.js";
 import { computerOperationEffect } from "./computer/operations.js";
 import { CLIPBOARD_TOOL_DEFINITIONS, READ_CLIPBOARD_TOOL_NAME } from "./clipboard.js";
 import { NOTIFY_TOOL_DEFINITION } from "./notify.js";
-import { WEB_TOOL_DEFINITIONS } from "./web.js";
+import { webToolDefinitions } from "./web.js";
 import { MEMORY_TOOL_DEFINITIONS } from "./memory.js";
 import { AGENT_TOOL_DEFINITIONS } from "./agent-tools.js";
 import { FEATURE_TOOL_DEFINITIONS, FEATURE_READ_ONLY_TOOLS, withFeatureParameters } from "./features/index.js";
@@ -406,7 +406,7 @@ export const TOOL_DEFINITIONS = withFeatureParameters([
     },
   },
   SHELL_TOOL_DEFINITION,
-  ...WEB_TOOL_DEFINITIONS,
+  ...webToolDefinitions(),
   ...MEMORY_TOOL_DEFINITIONS,
   ...AGENT_TOOL_DEFINITIONS,
   // Adds on-demand tool groups (src/toolsets.js) to the conversation.

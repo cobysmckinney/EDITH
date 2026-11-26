@@ -1,6 +1,6 @@
 # Browser research
 
-Answer a question from sources you actually read, and deliver a short brief the user can check. This workflow owns source quality, cross-checking and citation. Operating a logged-in site belongs to computer-use.
+Answer a question from sources you actually read, and deliver a short brief the user can check. This workflow owns source quality, cross-checking and citation. Operating a logged-in site belongs to the browser tool (EDITH's own browser), or to computer-use where there is no browser tool.
 
 ## When to use
 

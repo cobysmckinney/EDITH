@@ -1,6 +1,6 @@
 import test, { beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { isUsageLimitError, nextDayStart } from "../src/usage-limits.js";
+import { isUsageLimitError, nextDayStart, unstatedLimitEnd, UNSTATED_LIMIT_MS } from "../src/usage-limits.js";
 import { executeLlmCall } from "../src/api.js";
 import { createBalancer, balancedLlmCall, recordUsageLimit } from "../src/load-balancer.js";
 import { balanceRoutes } from "../src/providers.js";
@@ -22,6 +22,33 @@ test("usage limits are told apart from short rate limits", () => {
   const evening = new Date(2026, 10, 24, 21, 30);
   const next = nextDayStart(evening);
   assert.deepEqual([next.getFullYear(), next.getMonth(), next.getDate(), next.getHours(), next.getMinutes()], [2026, 10, 25, 0, 0]);
+});
+
+test("a rate or concurrency limit that only says \"limit reached\" is not a usage limit", () => {
+  for (const message of [
+    "Rate limit reached for requests",
+    "Too Many Requests. Rate limit has been reached for this API key.",
+    "Concurrency limit reached for this key (2 concurrent requests).",
+    "Rate limit reached for gpt-4o in organization org-1 on tokens per min (TPM): Limit 30000, Used 30000, Requested 900.",
+    "Too many requests. Add a payment method at https://example.invalid/account/billing to raise your rate limit.",
+  ]) assert.equal(isUsageLimitError(http(429, message)), false, message);
+  for (const [message, extra] of [
+    ["Usage limit reached for this key"],
+    ["Monthly spending limit reached"],
+    ["Billing hard limit has been reached", { code: "billing_hard_limit_reached" }],
+    ["Rate limit reached for gpt-4o on requests per day (RPD): Limit 200, Used 200, Requested 1."],
+    ["Limit reached", { code: "insufficient_quota" }],
+  ]) assert.equal(isUsageLimitError(http(429, message, extra)), true, message);
+});
+
+test("a usage limit that gives no reset time is asked about again in an hour, a daily cap the next day", () => {
+  const now = new Date(2026, 10, 24, 15, 0);
+  assert.equal(unstatedLimitEnd(http(429, "You exceeded your current quota"), now).getTime() - now.getTime(), UNSTATED_LIMIT_MS);
+  assert.equal(unstatedLimitEnd(Object.assign(new Error("Codex reached its usage limit for this sign-in."), { usageLimit: true }), now).getTime() - now.getTime(), 3_600_000);
+  for (const message of ["Daily credit limit exceeded: 5000000/5000000 credits used.", "Rate limit exceeded: free-models-per-day", "Monthly spending limit reached"]) {
+    const end = unstatedLimitEnd(http(429, message), now);
+    assert.deepEqual([end.getDate(), end.getHours(), end.getMinutes()], [25, 0, 0], message);
+  }
 });
 
 let previousFetch, previousEnv;
@@ -71,6 +98,32 @@ test("a usage limit on the only provider is not retried; a per-minute limit stil
   assert.equal(calls, 2);
 });
 
+test("a gateway's \"concurrency limit reached\" is retried and never switches the provider off", async () => {
+  let calls = 0;
+  const recorded = [];
+  globalThis.fetch = async () => (++calls === 1
+    ? Response.json({ error: { message: "Concurrency limit reached for this key (2 concurrent requests)." } }, { status: 429, headers: { "retry-after": "0" } })
+    : reply("ok"));
+  const result = await balancedLlmCall([], () => {}, undefined, { mode: "bridge", retries: 1, timeoutMs: 1000 },
+    { read: () => stateWith({ otherServes: false }), record: (id) => { recorded.push(id); return null; } });
+  assert.equal(result.text, "ok");
+  assert.equal(calls, 2);
+  assert.deepEqual(recorded, []);
+});
+
+test("an exhausted quota with no reset time switches the provider off for an hour, not until the next day", async () => {
+  globalThis.fetch = async () => quota();
+  const ends = [];
+  await assert.rejects(balancedLlmCall([], () => {}, undefined, { mode: "bridge", retries: 2, timeoutMs: 1000 },
+    { read: () => stateWith({ otherServes: false }), record: (id, { resetAt }) => { ends.push(resetAt); return resetAt; } }),
+    (error) => error.usageLimit === true && Math.abs(error.resumeAt.getTime() - (Date.now() + UNSTATED_LIMIT_MS)) < 5_000);
+  assert.equal(ends.length, 1);
+  // The switch-off was not saved: the error must not claim a time.
+  await assert.rejects(balancedLlmCall([], () => {}, undefined, { mode: "bridge", retries: 2, timeoutMs: 1000 },
+    { read: () => stateWith({ otherServes: false }), record: () => null }),
+    (error) => error.usageLimit === true && error.resumeAt === null && !/switched it off/.test(error.message));
+});
+
 function stateWith({ activeOff = false, otherServes = true, balance = false } = {}) {
   const until = new Date(Date.now() + 3_600_000).toISOString();
   return {
@@ -104,7 +157,7 @@ test("with no other provider for the model, the request fails at once with when 
   assert.equal(calls, 0);
 });
 
-test("hitting the limit switches the provider off until the next day and explains it", async () => {
+test("hitting the limit switches the provider off and explains it", async () => {
   const recorded = [];
   globalThis.fetch = async () => quota();
   await assert.rejects(balancedLlmCall([], () => {}, undefined, { mode: "bridge", retries: 2, timeoutMs: 1000 },
