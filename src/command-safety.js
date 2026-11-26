@@ -55,6 +55,8 @@ export const TAKEOVER_LABEL = "Takes control of your screen/keyboard (launches o
 const SCREEN_LABEL = "Captures your screen (screenshot/OCR)";
 const MAX_DEPTH = 4;
 const MAX_COMMAND_CHARS = 200_000;
+// A command the classifier could not read to its end is not a safe command.
+const UNREAD_LABEL = "Could not be fully checked";
 
 export function defaultShell(platform = process.platform) {
   return platform === "win32" ? "powershell" : "bash";
@@ -68,12 +70,30 @@ const ESCAPE = { powershell: "`", bash: "\\", cmd: "^" };
 // Splits text into simple commands. Each command is { tokens: [{ value,
 // quoted }], redirects: [target] }. Bracketed bodies become commands of
 // their own; the enclosing command keeps a "(...)" placeholder token.
+//
+// Text that is data is skipped as data: the body of a bash here-document, a
+// PowerShell here-string, a $'…' string. Scanned as code, one apostrophe in
+// such a body opened a "string" that swallowed every command after it. The
+// result's `incomplete` is true when a quote or here-string never closes:
+// what follows could not be read, and the caller must not treat it as safe.
 export function scanCommands(text, shell = defaultShell()) {
   const out = [];
   const escape = ESCAPE[shell] ?? "`";
   const frames = [newFrame("")];
+  // PowerShell reads the typographic quotes as quote characters.
+  if (shell === "powershell") text = text.replace(/[‘’‚‛]/g, "'").replace(/[“”„]/g, '"');
   let quote = null;
   let i = 0;
+  let incomplete = false;
+  const heredocs = [];
+  // Code inside data that still runs: $( ) and backticks in a here-document
+  // with an unquoted delimiter, $( ) in a double-quoted here-string.
+  const scanInner = (inner) => {
+    const commands = scanCommands(inner, shell);
+    incomplete ||= commands.incomplete;
+    out.push(...commands);
+  };
+  const scanSubstitutions = (body) => { for (const inner of substitutions(body, shell)) scanInner(inner); };
   const frame = () => frames[frames.length - 1];
   const endToken = () => {
     const f = frame();
@@ -113,10 +133,47 @@ export function scanCommands(text, shell = defaultShell()) {
       // $( ) inside double quotes still runs: scan its body as a command.
       if (shell !== "cmd" && c === "$" && next === "(") {
         const end = matchingParen(text, i + 1);
-        out.push(...scanCommands(text.slice(i + 2, end), shell));
+        scanInner(text.slice(i + 2, end));
         f.tok += "(...)"; i = end + 1; continue;
       }
       f.tok += c; i++; continue;
+    }
+    // @' … '@ and @" … "@ : the opener ends its line, the closer starts one.
+    if (shell === "powershell" && c === "@" && (next === "'" || next === '"')) {
+      const lineEnd = text.indexOf("\n", i + 2);
+      if (lineEnd >= 0 && text.slice(i + 2, lineEnd).trim() === "") {
+        const closer = `\n${next}@`;
+        const end = text.indexOf(closer, lineEnd);
+        const body = text.slice(lineEnd + 1, end < 0 ? text.length : end);
+        if (next === '"') scanSubstitutions(body);
+        if (end < 0) incomplete = true;
+        f.tok += body; f.started = true; f.quoted = true;
+        i = end < 0 ? text.length : end + closer.length; continue;
+      }
+    }
+    // $'it\'s' : backslash escapes, so \' does not end the string.
+    if (shell === "bash" && c === "$" && next === "'") {
+      let j = i + 2;
+      while (j < text.length && text[j] !== "'") {
+        if (text[j] === "\\" && j + 1 < text.length) { f.tok += text[j + 1]; j += 2; } else f.tok += text[j++];
+      }
+      if (j >= text.length) incomplete = true;
+      f.started = true; f.quoted = true; i = j + 1; continue;
+    }
+    // cmd <<EOF : the lines after this one, up to EOF, are the command's input.
+    if (shell === "bash" && c === "<" && next === "<" && text[i + 2] !== "<") {
+      const heredoc = heredocStart(text, i + 2);
+      if (heredoc) { endToken(); heredocs.push(heredoc); i = heredoc.end; continue; }
+    }
+    if (c === "\n" && heredocs.length) {
+      endCommand();
+      i++;
+      for (const heredoc of heredocs.splice(0)) {
+        const { body, end } = heredocBody(text, i, heredoc);
+        if (!heredoc.quoted) scanSubstitutions(body);
+        i = end;
+      }
+      continue;
     }
     if (c === escape && next !== undefined) {
       if (next === "\n" || next === "\r") { endToken(); i += next === "\r" && text[i + 2] === "\n" ? 3 : 2; continue; }
@@ -156,11 +213,67 @@ export function scanCommands(text, shell = defaultShell()) {
   }
   while (frames.length > 1) close();
   endCommand();
+  // cmd has no closing-quote rule: an odd quote there is ordinary text.
+  out.incomplete = incomplete || (quote !== null && shell !== "cmd");
   return out;
 }
 
 function newFrame(closer) {
   return { closer, tokens: [], redirects: [], tok: "", started: false, quoted: false, redirectNext: false };
+}
+
+// The delimiter after "<<": { word, quoted, dash, end }, or null. A quoted or
+// escaped delimiter ('EOF', "EOF", \EOF) makes the body literal text.
+function heredocStart(text, start) {
+  let i = start;
+  const dash = text[i] === "-";
+  if (dash) i++;
+  while (text[i] === " " || text[i] === "\t") i++;
+  let word = "";
+  let quoted = false;
+  while (i < text.length && !/[\s;|&<>()]/.test(text[i])) {
+    const c = text[i];
+    if (c === "'" || c === '"') {
+      const close = text.indexOf(c, i + 1);
+      if (close < 0) return null;
+      word += text.slice(i + 1, close); quoted = true; i = close + 1;
+    } else if (c === "\\" && i + 1 < text.length) { word += text[i + 1]; quoted = true; i += 2; }
+    else { word += c; i++; }
+  }
+  return word ? { word, quoted, dash, end: i } : null;
+}
+
+// The here-document's lines from `start` to the line that is the delimiter
+// alone (<<- allows leading tabs), or to the end of the text.
+function heredocBody(text, start, { word, dash }) {
+  let i = start;
+  while (i < text.length) {
+    let lineEnd = text.indexOf("\n", i);
+    if (lineEnd < 0) lineEnd = text.length;
+    const line = text.slice(i, lineEnd).replace(/\r$/, "");
+    if ((dash ? line.replace(/^\t+/, "") : line) === word) return { body: text.slice(start, i), end: Math.min(lineEnd + 1, text.length) };
+    i = lineEnd + 1;
+  }
+  return { body: text.slice(start), end: text.length };
+}
+
+// The bodies of $( ) and, in bash, `…` inside text that is otherwise data.
+function substitutions(body, shell) {
+  const found = [];
+  for (let i = 0; i < body.length; i++) {
+    if (body[i] === "\\" && shell === "bash") { i++; continue; }
+    if (body[i] === "$" && body[i + 1] === "(") {
+      const end = matchingParen(body, i + 1);
+      found.push(body.slice(i + 2, end));
+      i = end;
+    } else if (body[i] === "`" && shell === "bash") {
+      const end = body.indexOf("`", i + 1);
+      if (end < 0) break;
+      found.push(body.slice(i + 1, end));
+      i = end;
+    }
+  }
+  return found;
 }
 
 function matchingParen(text, start) {
@@ -186,13 +299,73 @@ export function commandName(value) {
 const PASSTHROUGH = new Set(["nohup", "time", "nice", "exec", "command", "builtin", "stdbuf", "caffeinate", "call"]);
 const ELEVATORS = new Set(["sudo", "doas", "gsudo", "pkexec", "runas", "su"]);
 
-function stripPrefixes(tokens) {
-  let list = tokens.slice();
-  // PowerShell assignment "$x = cmd" and call/dot-source operators.
+// Words that come before a command without being one. The scanner splits on
+// ";" and newlines, so "then rm -rf x" arrives as a command named "then".
+const BASH_CONTROL_WORDS = new Set(["if", "then", "elif", "else", "do", "while", "until", "!"]);
+const CMD_IF_TESTS = new Set(["exist", "errorlevel", "defined", "cmdextversion"]);
+const CMD_IF_OPERATORS = new Set(["==", "equ", "neq", "lss", "leq", "gtr", "geq"]);
+
+// cmd: "if [/i] [not] exist X <command>", "if [not] errorlevel N <command>",
+// "if a==b <command>", "if a equ b <command>": what is left is the command.
+function afterCmdIf(list) {
+  let rest = list.slice(1);
+  while (rest.length && ["/i", "not"].includes(rest[0].value.toLowerCase())) rest = rest.slice(1);
+  if (CMD_IF_TESTS.has(rest[0]?.value.toLowerCase())) return rest.slice(2);
+  if (CMD_IF_OPERATORS.has(rest[1]?.value.toLowerCase())) return rest.slice(3);
+  return rest.slice(1);
+}
+
+function stripControlWords(list, shell) {
+  for (let guard = 0; guard < 32 && list.length; guard++) {
+    const first = list[0];
+    const word = first.quoted ? "" : first.value.toLowerCase();
+    if (shell === "bash") {
+      if (BASH_CONTROL_WORDS.has(word)) { list = list.slice(1); continue; }
+      // case WORD in PATTERN) <command> ;; PATTERN) <command> ;; esac
+      if (word === "case") {
+        const pattern = list.findIndex((token, index) => index > 0 && !token.quoted && token.value.endsWith(")"));
+        list = pattern < 0 ? [] : list.slice(pattern + 1);
+        continue;
+      }
+      if (word && /^[^()]*\)$/.test(first.value)) { list = list.slice(1); continue; }
+    } else if (shell === "cmd") {
+      if (word.startsWith("@") && word.length > 1) { list = [{ ...first, value: first.value.slice(1) }, ...list.slice(1)]; continue; }
+      if (word === "if") { list = afterCmdIf(list); continue; }
+      // "( … ) else <command>": the parenthesised block was scanned on its own.
+      if (word === "else" || (first.value === "(...)" && list.length > 1)) { list = list.slice(1); continue; }
+      // for %d in (set) do <command>
+      if (word === "for") {
+        const at = list.findIndex((token) => !token.quoted && token.value.toLowerCase() === "do");
+        list = at < 0 ? [] : list.slice(at + 1);
+        continue;
+      }
+    }
+    break;
+  }
+  return list;
+}
+
+function stripPrefixes(tokens, shell) {
+  let list = stripControlWords(tokens.slice(), shell);
+  // PowerShell assignment "$x = cmd", "$x= cmd", "$x=cmd" and call/dot-source operators.
+  const glued = /^\$[\w:]+=(.+)$/.exec(list[0]?.quoted ? "" : list[0]?.value ?? "");
   if (list[0]?.value.startsWith("$") && list[1]?.value === "=") list = list.slice(2);
   else if (/^\$[\w:]+=$/.test(list[0]?.value ?? "")) list = list.slice(1);
+  else if (glued && shell === "powershell") list = [{ value: glued[1], quoted: false }, ...list.slice(1)];
   while (list.length && (list[0].value === "." || list[0].value === "" || /^[A-Za-z_]\w*=/.test(list[0].value) && !list[0].quoted)) list = list.slice(1);
-  return list;
+  return stripControlWords(list, shell);
+}
+
+// "-Path:C:\x" is the parameter -Path with the value C:\x. As two tokens it
+// is read by the same rules as "-Path C:\x". Drive letters and switches with
+// a boolean (-Recurse:$true, -Confirm:$false) are left as they are.
+function splitColonParameters(list, shell) {
+  if (shell !== "powershell") return list;
+  return list.flatMap((token, index) => {
+    const match = index > 0 && !token.quoted ? /^(-[A-Za-z][\w-]*):(.+)$/.exec(token.value) : null;
+    if (!match || /^\$(true|false)$/i.test(match[2])) return [token];
+    return [{ value: match[1], quoted: false }, { value: match[2], quoted: false }];
+  });
 }
 
 // True when args contain a PowerShell-style parameter that abbreviates one
@@ -698,7 +871,7 @@ function innerCommand(name, args, tokens) {
 }
 
 function classifySegment(tokens, ctx, depth, add) {
-  const list = stripPrefixes(tokens);
+  const list = splitColonParameters(stripPrefixes(tokens, ctx.shell), ctx.shell);
   if (!list.length) return;
   const head = list[0];
   const name = commandName(head.value);
@@ -728,9 +901,12 @@ function classifySegment(tokens, ctx, depth, add) {
 
 function classifyInto(text, ctx, depth, add) {
   const shell = ctx.shell;
-  for (const command of scanCommands(text, shell)) {
+  const commands = scanCommands(text, shell);
+  for (const command of commands) {
     classifySegment(command.tokens, { ...ctx, redirects: command.redirects }, depth, add);
   }
+  // Everything after an unclosed quote was read as one string, not as commands.
+  if (commands.incomplete) add("remote_code", UNREAD_LABEL, "a quote or here-string is never closed, so the commands after it could not be checked");
   // The & call operator is a separator to the scanner; a call through a
   // computed expression ("& (...)", ". (...)") is flagged here. "& $exe" is
   // left alone: it is the normal way to run a path held in a variable.
@@ -756,6 +932,9 @@ export function classifyCommand(command, { shell = defaultShell(), cwd, workspac
     findings.push({ category, label, reason });
   };
   classifyInto(text, { shell, cwd: cwd || root, workspace: root }, 0, add);
+  if (text.length < command.length) {
+    add("remote_code", UNREAD_LABEL, `only the first ${MAX_COMMAND_CHARS.toLocaleString("en-US")} characters of this command were checked`);
+  }
   return { risky: findings.length > 0, findings };
 }
 

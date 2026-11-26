@@ -283,6 +283,92 @@ test("scanner splits on separators but keeps quoted text and bracketed bodies", 
   assert.equal(write.tokens[1].quoted, true);
 });
 
+const labels = (command, options) => classifyCommand(command, options).findings.map((finding) => finding.label);
+
+test("a command after a shell keyword is classified like the command alone", () => {
+  for (const [command, options, expected] of [
+    ["if [ -d ~/Documents ]; then rm -rf ~/Documents; fi", BASH, "destructive"],
+    ["if false; then :; else sudo reboot; fi", BASH, "process_power"],
+    ["for s in nginx mysql; do sudo systemctl stop $s; done", BASH, "system_config"],
+    ["if git diff --quiet; then git push --force origin main; fi", BASH, "git_data_loss"],
+    ["! rm -rf ~/Documents", BASH, "destructive"],
+    ["while true; do rm -rf ~/Documents; done", BASH, "destructive"],
+    ["until rm -rf ~/Documents; do sleep 1; done", BASH, "destructive"],
+    ['case "$1" in clean) rm -rf ~/Documents ;; esac', BASH, "destructive"],
+    ['case "$1" in a) echo hi ;; b|c) rm -rf ~/Documents ;; esac', BASH, "destructive"],
+    ['cmd /c "if exist C:\\Users\\me\\Documents rd /s /q C:\\Users\\me\\Documents"', WIN, "destructive"],
+    ['cmd /c "if not exist x (echo no) else rd /s /q C:\\Users\\me\\Documents"', WIN, "destructive"],
+    ['cmd /c "for /d %d in (C:\\Users\\me\\*) do rd /s /q %d"', WIN, "destructive"],
+    ["if /i not %x%==y rd /s /q C:\\temp\\x", CMD, "destructive"],
+    ["if errorlevel 1 shutdown /r /t 0", CMD, "process_power"],
+    ["@rd /s /q C:\\temp\\x", CMD, "destructive"],
+  ]) assert.ok(categories(classifyCommand(command, options)).includes(expected), `${command} => ${labels(command, options).join(" | ") || "nothing"}`);
+  for (const [command, options] of [
+    ["if [ -f package.json ]; then npm test; fi", BASH],
+    ['for f in *.txt; do echo "$f"; done', BASH],
+    ['case "$1" in start) echo starting ;; *) echo usage ;; esac', BASH],
+    ['cmd /c "if exist x.txt type x.txt"', WIN],
+    ['cmd /c "for %f in (*.txt) do echo %f"', WIN],
+  ]) assert.deepEqual(labels(command, options), [], command);
+});
+
+test("here-documents, here-strings and $'…' are data, and what follows them is still read", () => {
+  for (const [command, options, expected] of [
+    ["cat > README.md <<'EOF'\n# Project\nDon't edit generated files.\nEOF\ngit push --force origin main", BASH, "git_data_loss"],
+    ["cat <<EOF > notes.txt\nit's fine\nEOF\nrm -rf ~/Documents", BASH, "destructive"],
+    ["cat <<-EOF\n\tit's fine\n\tEOF\nrm -rf ~/Documents", BASH, "destructive"],
+    ["cat <<\\EOF\nit's fine\nEOF\nrm -rf ~/Documents", BASH, "destructive"],
+    // An unquoted delimiter: substitutions in the body run.
+    ["cat <<EOF\nvalue: $(rm -rf ~/Documents)\nEOF", BASH, "destructive"],
+    ["cat <<EOF\nvalue: `rm -rf ~/Documents`\nEOF", BASH, "destructive"],
+    ["echo $'it\\'s'; rm -rf ~/Documents", BASH, "destructive"],
+    ["$x = @'\nit's fine\n'@\nRemove-Item -Recurse -Force C:\\Users\\me\\Documents", WIN, "destructive"],
+    ["$x = @\"\nit's $(Remove-Item -Recurse -Force C:\\Users\\me\\Documents)\n\"@", WIN, "destructive"],
+    ["Write-Output \u201cit's done\u201d; Remove-Item -Recurse -Force C:\\Users\\me\\Documents", WIN, "destructive"],
+    ["Write-Output \u2018it\u2019; Remove-Item -Recurse -Force C:\\Users\\me\\Documents", WIN, "destructive"],
+  ]) assert.ok(categories(classifyCommand(command, options)).includes(expected), `${JSON.stringify(command)} => ${labels(command, options).join(" | ") || "nothing"}`);
+  // The same text as data is not a finding.
+  for (const [command, options] of [
+    ["cat <<'EOF' > notes.txt\nDon't forget: rm -rf ~ is dangerous, and so is $(rm -rf ~)\nEOF\nls", BASH],
+    ["cat <<EOF\nplain $HOME text\nEOF", BASH],
+    ["echo $'tab\\there'", BASH],
+    ["grep -c it <<< \"it's here\"", BASH],
+    ["$x = @'\nRemove-Item -Recurse C:\\Windows is only text here\n'@\nWrite-Output $x", WIN],
+    ["Write-Output \u201chello\u201d", WIN],
+  ]) assert.deepEqual(labels(command, options), [], JSON.stringify(command));
+});
+
+test("a command that cannot be read to its end is not treated as safe", () => {
+  const unread = "Could not be fully checked";
+  assert.deepEqual(labels("Write-Output 'never closed; Remove-Item -Recurse -Force C:\\Users\\me\\Documents", WIN), [unread]);
+  assert.deepEqual(labels("echo \"never closed; rm -rf ~/Documents", BASH), [unread]);
+  assert.deepEqual(labels("$x = @'\nnever closed\nRemove-Item -Recurse C:\\Users\\me\\Documents", WIN), [unread]);
+  assert.equal(scanCommands("echo 'open", "bash").incomplete, true);
+  assert.equal(scanCommands("echo 'closed'", "bash").incomplete, false);
+  // cmd has no closing-quote rule.
+  assert.deepEqual(labels('echo "hello', CMD), []);
+  // Past the length the classifier reads, the rest is unchecked.
+  assert.deepEqual(labels(`${"# padding\n".repeat(20_010)}rm -rf ~/Documents`, BASH), [unread]);
+  assert.deepEqual(labels(`${"# padding\n".repeat(100)}ls`, BASH), []);
+});
+
+test("-Name:value parameters and $x=Command assignments are read like their spaced forms", () => {
+  for (const [command, expected] of [
+    ["Set-ItemProperty -Path:HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run -Name x -Value calc.exe", "system_config"],
+    ["Remove-Item -LiteralPath:C:\\Users\\me\\Documents\\taxes.xlsx", "destructive"],
+    ["Remove-Item -Path:C:\\Windows\\System32\\drivers\\etc\\hosts", "destructive"],
+    ["$r=Remove-Item -Recurse -Force C:\\Users\\x\\Documents", "destructive"],
+    ["$r= Remove-Item -Recurse -Force C:\\Users\\x\\Documents", "destructive"],
+  ]) {
+    const spaced = command.replace(/(-(?:Literal)?Path):/, "$1 ").replace(/^\$r= ?/, "");
+    assert.ok(categories(classifyCommand(command, WIN)).includes(expected), command);
+    assert.deepEqual(labels(command, WIN), labels(spaced, WIN), `${command} reads like ${spaced}`);
+  }
+  for (const command of ["Get-ChildItem -Path:C:\\Users\\me\\project\\src -Recurse:$true", "$files=Get-ChildItem -Recurse", "Remove-Item .\\old.zip -Confirm:$false"]) {
+    assert.deepEqual(labels(command, WIN), [], command);
+  }
+});
+
 test("classifyPath distinguishes workspace, outside and system targets", () => {
   assert.equal(classifyPath("src\\a.js", WIN), "inside");
   assert.equal(classifyPath("..\\a.js", WIN), "outside");
