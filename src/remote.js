@@ -81,6 +81,15 @@ const READ_ONLY_SUBCOMMANDS = {
   nbtstat: /^(\/[aAcnrsS])?$/,
 };
 
+// Switches that only shape the output or name the server to ask, allowed
+// after a read-only subcommand.
+const READ_ONLY_MODIFIERS = {
+  repadmin: /^\/(csv|verbose|all|errorsonly|intersite)$/i,
+  nltest: /^\/(server:|force$|pdc$|gc$|kdc$|timeserv$|ds$)/i,
+  query: /^\/server:/i,
+  arp: /^\/[vn]$/i,
+};
+
 // Arguments that make an otherwise read-only program change something,
 // wherever they appear.
 const MUTATING_ARGUMENTS = {
@@ -98,9 +107,13 @@ function nativeProblem(command) {
   if (mutating) return `${name} ${mutating}`;
   const rule = READ_ONLY_SUBCOMMANDS[name];
   if (!rule) return null;
-  const first = elements[0];
-  const text = first ? elementText(first) : "";
-  return rule.test(text) || (name === "klist" && !first) ? null : `${name} ${text}`.trim();
+  const texts = elements.map(elementText);
+  const first = texts[0] ?? "";
+  if (!rule.test(first) && !(name === "klist" && !texts.length)) return `${name} ${first}`.trim();
+  // Every further switch must be read-only too: after "/dsgetdc:corp",
+  // "/sc_reset:corp" still resets the secure channel.
+  const other = texts.slice(1).find((text) => text.startsWith("/") && !rule.test(text) && !READ_ONLY_MODIFIERS[name]?.test(text));
+  return other ? `${name} ${other}` : null;
 }
 
 // Mutating or unknown commands among the parser's commands, or null.
@@ -127,6 +140,29 @@ const BASH_READ_ONLY = new Set(["cat", "ls", "df", "du", "free", "uptime", "unam
   "whoami", "which", "test", "true", "timedatectl", "lsof", "pgrep", "nproc", "vmstat", "iostat", "mpstat", "sestatus", "getenforce",
   "file", "readlink", "realpath", "basename", "dirname", "tr", "column", "awk", "sed", "uptime", "pwd", "top"]);
 
+const HOSTNAME_READ_FLAG = /^-(?:[sfdiIAyaV]+|-(?:short|fqdn|long|domain|ip-address|all-ip-addresses|all-fqdns|alias|yp|nis|version|help))$/;
+
+// sed: "-i" edits in place, a script file cannot be seen, and inside a
+// script "e" runs a shell command and "w"/"W" write a file (also as flags
+// of s///). Returns what is wrong, or null.
+function sedProblem(rest) {
+  const words = (rest.match(/'[^']*'|"[^"]*"|\S+/g) ?? []).map((word) => word.replace(/^(['"])([\s\S]*)\1$/, "$2"));
+  const scripts = [];
+  let named = false;
+  for (let index = 0; index < words.length; index++) {
+    const word = words[index];
+    if (/^(-[a-zA-Z]*i|--in-place)/.test(word)) return "sed -i";
+    if (/^(-[a-zA-Z]*f$|--file)/.test(word)) return "sed with a script file";
+    if (/^(-[a-zA-Z]*e|--expression)$/.test(word)) { scripts.push(words[++index] ?? ""); named = true; }
+    else if (word.startsWith("--expression=")) { scripts.push(word.slice("--expression=".length)); named = true; }
+    else if (!word.startsWith("-") && !named && !scripts.length) scripts.push(word);
+  }
+  // What is left of a script once the text of s/…/…/ and /…/ is taken out
+  // is its commands and flags.
+  const commands = (script) => script.replace(/s(.)(?:\\.|(?!\1)[\s\S])*\1(?:\\.|(?!\1)[\s\S])*\1/g, "s").replace(/\/(?:\\.|[^/\\])*\//g, "");
+  return scripts.some((script) => /[ewW]/.test(commands(script))) ? "sed running a command or writing a file" : null;
+}
+
 // A conservative read-only check for bash commands: every pipeline segment
 // starts with a known read-only program, no redirection to files, and no
 // writing modes of programs that have one.
@@ -148,16 +184,27 @@ export function bashReadOnlyProblem(command, suffix = "The command must be read-
     // env with arguments runs another program; alone it only lists variables.
     if (program === "env" && words.length > 1) blocked.push("env running a command");
     if (program === "sort" && /(^|\s)(-[a-zA-Z]*o|--output)/.test(rest)) blocked.push("sort --output");
-    if (program === "sed" && /(^|\s)-[a-zA-Z]*i|--in-place/.test(rest)) blocked.push("sed -i");
-    if (program === "awk" && /system\s*\(|print\s*>|\|\s*getline|close\s*\(/.test(rest)) blocked.push("awk with side effects");
+    if (program === "sed") { const problem = sedProblem(rest); if (problem) blocked.push(problem); }
+    // -i inplace edits files; -f and --include run a program EDITH cannot see.
+    if (program === "awk" && /system\s*\(|print\s*>|\|\s*getline|close\s*\(|(^|\s)-(i|f|l|E)(\s|$)|--(include|file|load|exec)\b/.test(rest)) blocked.push("awk with side effects");
+    // "hostname NAME" renames the computer; "uniq IN OUT" writes OUT.
+    if (program === "hostname" && words.slice(1).some((word) => !HOSTNAME_READ_FLAG.test(word))) blocked.push("hostname changes");
+    if (program === "uniq" && words.slice(1).filter((word) => !word.startsWith("-")).length > 1) blocked.push("uniq writing a file");
+    if (program === "ss" && /(^|\s)(-[a-zA-Z]*[KD]|--(kill|diag))/.test(rest)) blocked.push("ss --kill");
+    if (program === "dmesg" && /(^|\s)(-[a-zA-Z]*[cCnDE]|--(clear|read-clear|console-level|console-off|console-on))/.test(rest)) blocked.push("dmesg changes");
     if (program === "find" && /(^|\s)-(delete|exec|execdir|ok|okdir|fprint\w*|fls)\b/.test(rest)) blocked.push("find with actions");
     if (program === "systemctl" && !/^(--[\w-]+\s+)*(status|is-active|is-enabled|is-failed|list-units|list-unit-files|list-timers|show|cat)\b/.test(rest)) blocked.push(`systemctl ${words[1] ?? ""}`.trim());
     if (program === "journalctl" && /--(vacuum|rotate|flush|sync|relinquish)/.test(rest)) blocked.push("journalctl maintenance");
     if (program === "date" && /(^|\s)(-s|--set)\b/.test(rest)) blocked.push("date --set");
     if (program === "hostnamectl" && !/^(status)?$/.test(rest.trim())) blocked.push("hostnamectl changes");
-    if (program === "timedatectl" && !/^(status|show|list-timezones)?\b/.test(rest.trim())) blocked.push("timedatectl changes");
-    if ((program === "rpm" && /(^|\s)-(i|U|F|e)|--(install|upgrade|erase|freshen)/.test(rest)) || (program === "dpkg" && /(^|\s)-(i|r|P|-install|-remove|-purge|-configure)/.test(rest))) blocked.push(`${program} changes`);
-    if (program === "ip" && /\b(add|del|delete|set|flush|change|replace)\b/.test(rest)) blocked.push("ip changes");
+    // The subcommand must be one of these, or absent: an optional group
+    // followed by \b matched "set-time" too.
+    if (program === "timedatectl" && !/^(status|show|list-timezones|timesync-status|show-timesync)?(\s|$)/.test(rest.trim())) blocked.push("timedatectl changes");
+    // Package tools: only their query and verify modes.
+    if (program === "rpm" && !/^(-[a-zA-Z]*[qV][a-zA-Z]*|--(query|verify|version))(\s|$)/.test(rest.trim())) blocked.push("rpm changes");
+    if (program === "dpkg" && !/^(-[lLsSpC]|--(list|listfiles|status|search|print-avail|audit|get-selections|print-architecture|version))(\s|$)/.test(rest.trim())) blocked.push("dpkg changes");
+    // "ip netns exec" runs a program; -batch reads commands from a file.
+    if (program === "ip" && /\b(add|del|delete|set|flush|change|replace|append|prepend|exec|restore)\b|(^|\s)-(b|batch|force)(\s|$)/.test(rest)) blocked.push("ip changes");
   }
   const unique = [...new Set(blocked)];
   return unique.length ? `Refused: ${unique.slice(0, 8).join(", ")} ${unique.length === 1 ? "is" : "are"} not known to be read-only. ${suffix}` : null;
