@@ -290,7 +290,7 @@ test("a resumed conversation near the session limit is compacted before its next
 // --- Follow-ups for a task that continued by itself (#160) ------------------
 
 test("a follow-up is accepted for a task that continued by itself after a usage-limit pause", async () => {
-  const entered = deferred(), release = deferred();
+  const release = deferred();
   let requests = 0;
   const manager = createChatManager({
     createAgent, send: () => {},
@@ -298,7 +298,7 @@ test("a follow-up is accepted for a task that continued by itself after a usage-
       if (++requests === 1) {
         throw Object.assign(new Error("Provider A reached its usage limit."), { usageLimit: true, resumeAt: new Date(Date.now() - 59_500) });
       }
-      if (requests === 2) { entered.resolve(); await release.promise; }
+      if (requests === 2) await release.promise;
       return final("finished");
     } },
   });
@@ -309,7 +309,9 @@ test("a follow-up is accepted for a task that continued by itself after a usage-
   assert.equal(chat.agent.busy, false);
   assert.throws(() => manager.updateTask(chatId, "none", "too late"), /No in-flight task update/, "an idle chat still has nothing to update");
   // The continuation is started by the agent itself, not through the manager.
-  await entered.promise;
+  // Its timer is unref'ed (src/agent/quota-pause.js), so poll: awaiting a
+  // promise alone would leave nothing to keep the event loop running.
+  await until(() => requests === 2, "automatic continuation");
   assert.equal(chat.agent.busy, true);
   assert.equal(chat.submitting, false);
   const taskId = chat.agent.sessionSnapshot().taskEvidence.taskId;
