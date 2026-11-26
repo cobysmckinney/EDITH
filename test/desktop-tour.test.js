@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { TOUR_STEPS, BASELINE, compareVersions, fullTour, newsSince, startupTour, latestNews } from "../src/desktop/renderer/tour-steps.js";
 import { placeCard, visibleRect } from "../src/desktop/renderer/tour-layout.js";
+import { NAV_PAGES, MORE_MENU, navLayout, menuIndexAfterKey } from "../src/desktop/renderer/nav-view.js";
 import { createTourStore } from "../src/desktop/tour.js";
 
 const steps = [
@@ -63,6 +64,40 @@ test("every step has text, and every release step names a valid version", () => 
     ids.add(step.id);
     if (step.target) assert.ok(["chat", "sidebar"].includes(step.area), `${step.id} says where its target is`);
   }
+});
+
+test("the sidebar foot keeps a few icons and puts the other sections under More", () => {
+  const everywhere = navLayout({});
+  assert.deepEqual(everywhere.pinned.map(page => page.id), ["history"]);
+  assert.deepEqual(everywhere.more.map(page => page.id), ["schedule", "skills", "memory", "usage"]);
+  assert.deepEqual(navLayout(undefined), everywhere);
+  const windows = navLayout({ windowsAdmin: true });
+  assert.deepEqual(windows.more.map(page => page.id), ["schedule", "skills", "scripts", "memory", "usage"]);
+  assert.deepEqual([...windows.pinned, ...windows.more].map(page => page.id).sort(), NAV_PAGES.map(page => page.id).sort());
+});
+
+test("arrow keys move through the More menu and wrap around", () => {
+  assert.equal(menuIndexAfterKey("ArrowDown", 0, 4), 1);
+  assert.equal(menuIndexAfterKey("ArrowDown", 3, 4), 0);
+  assert.equal(menuIndexAfterKey("ArrowUp", 0, 4), 3);
+  assert.equal(menuIndexAfterKey("ArrowDown", -1, 4), 0);
+  assert.equal(menuIndexAfterKey("ArrowUp", -1, 4), 3);
+  assert.equal(menuIndexAfterKey("Home", 2, 4), 0);
+  assert.equal(menuIndexAfterKey("End", 0, 4), 3);
+  assert.equal(menuIndexAfterKey("a", 2, 4), 2);
+  assert.equal(menuIndexAfterKey("ArrowDown", 0, 0), -1);
+});
+
+test("a tour step pointing into the More menu has it held open, and only such a step", () => {
+  let inMenu = 0;
+  for (const step of TOUR_STEPS) {
+    const page = NAV_PAGES.find(item => step.target === `#nav-${item.id}`);
+    const menuTarget = step.target === "#nav-menu" || Boolean(page && !page.pinned);
+    assert.equal(step.reveal === MORE_MENU, menuTarget, step.id);
+    if (step.reveal !== undefined) assert.equal(step.reveal, MORE_MENU, step.id);
+    if (menuTarget) inMenu++;
+  }
+  assert.ok(inMenu >= 3);
 });
 
 test("the card sits beside its target and inside the window", () => {

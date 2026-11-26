@@ -193,6 +193,16 @@ try {
     for (let i = 0; i < tries; i++) { if (await js(code)) return; await new Promise(resolve => setTimeout(resolve, 25)); }
     throw new Error(`Timed out: ${code}`);
   }
+  // The sections without an icon of their own open from the More menu.
+  const openMoreMenu = async () => {
+    if (!(await js("!!document.getElementById('nav-menu')"))) await js("document.getElementById('nav-more').click()");
+    await until("!!document.getElementById('nav-menu')");
+  };
+  const openFromMore = async id => {
+    await openMoreMenu();
+    await js(`document.getElementById('nav-${id}').click()`);
+    await until("!document.getElementById('nav-menu')");
+  };
   const screenshotDirectory = process.env.EDITH_DESKTOP_SCREENSHOT_DIR ||
     (process.argv.includes('--screenshots') ? join(os.tmpdir(), 'edith-desktop-review') : null);
   const shot = async name => {
@@ -434,7 +444,9 @@ try {
   let sawBots = false;
   for (let i = 0; i < 40 && await js("!!document.querySelector('.tour-card')"); i++) {
     if (await js("document.querySelector('.tour-card').dataset.step === 'schedule'")) {
-      await until("!!document.querySelector('.tour-spotlight')");
+      // Schedule is in the More menu: the tour holds it open to point at the item.
+      await until("!!document.querySelector('#nav-menu #nav-schedule') && !!document.querySelector('.tour-spotlight')");
+      assert.equal(await js("document.activeElement?.classList.contains('tour-next')"), true, 'the menu does not take focus from the tour');
       await shot('tour-sidebar');
     }
     if (await js("document.querySelector('.tour-card').dataset.step === 'bots'")) {
@@ -446,6 +458,7 @@ try {
     await new Promise(resolve => setTimeout(resolve, 30));
   }
   assert.equal(await js("!!document.querySelector('.tour-layer')"), false, 'Done closes the tour');
+  assert.equal(await js("!!document.getElementById('nav-menu')"), false, 'the More menu closes with the tour');
   assert.ok(sawBots, 'the tour points at Bots');
   await until("window.edith.tour.status().then(view => view.seenVersion === view.version)");
   await until("document.activeElement?.id === 'input'");
@@ -739,11 +752,22 @@ try {
   await until("document.querySelector('.brief')?.textContent.includes('Morning inbox summary')");
   await shot('welcome');
   // Every section is reachable and renders its data.
-  await js("document.getElementById('nav-memory').click()");
+  // History keeps its icon; the others are in the More menu, which takes
+  // focus, closes on Escape and marks its button while one of them shows.
+  await openMoreMenu();
+  assert.equal(await js("[...document.querySelectorAll('#nav-menu [role=menuitem]')].map(item => item.textContent).join('|')"),
+    process.platform === 'win32' ? 'Schedule|Skills|Scripts|Memory|Usage' : 'Schedule|Skills|Memory|Usage');
+  assert.equal(await js("document.activeElement?.id"), 'nav-schedule', 'the menu takes focus');
+  await shot('more-menu');
+  await js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
+  await until("!document.getElementById('nav-menu') && document.activeElement?.id === 'nav-more'");
+  assert.equal(await js("document.querySelectorAll('.page-nav .nav-icon').length"), 4, 'Browser, History, More and Settings');
+  await openFromMore('memory');
+  assert.equal(await js("document.getElementById('nav-more').classList.contains('active')"), true);
   await until("document.querySelector('main[aria-label=Memory] .row-title')?.textContent.includes('Prefers short')");
   await js("document.querySelector('main[aria-label=Memory] .row-head').click()");
   await shot('memory');
-  await js("document.getElementById('nav-schedule').click()");
+  await openFromMore('schedule');
   await until("document.querySelector('main[aria-label=Schedule] .row-sub')?.textContent.startsWith('Weekdays at')");
   await js("[...document.querySelectorAll('.page-actions button')].at(-1).click()");
   await until("!!document.querySelector('.editor')");
@@ -800,12 +824,12 @@ try {
   await js("document.querySelector('.bot-bar-close').click()");
   await until("!document.querySelector('.bot-bar')");
   await js(`document.querySelector('.chat-item[data-chat-id="${shownBeforeBot}"] .chat-open')?.click()`);
-  await js("document.getElementById('nav-skills').click()");
+  await openFromMore('skills');
   await until("document.querySelectorAll('main[aria-label=Skills] .row').length >= 6");
   await shot('skills');
   // The Scripts page belongs to the Windows admin pack: shown only on Windows.
   if (process.platform === 'win32') {
-    await js("document.getElementById('nav-scripts').click()");
+    await openFromMore('scripts');
     await until("document.querySelector('main[aria-label=Scripts] .row-title')?.textContent.includes('Get-Smoke')");
     assert.equal(await js("[...document.querySelectorAll('main[aria-label=Scripts] .script-badge')].map(badge => badge.textContent).join('|')"), 'Admin|Risky: Recursive delete');
     await js("document.querySelector('main[aria-label=Scripts] .row-head').click()");
@@ -819,10 +843,11 @@ try {
     await js("(() => { const input = document.getElementById('input'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, ''); input.dispatchEvent(new Event('input', { bubbles: true })); })()");
     await until("document.getElementById('input').value === ''");
   } else {
+    await openMoreMenu();
     assert.equal(await js("!!document.getElementById('nav-scripts')"), false);
   }
   // Usage: totals, a bar per day or hour with a hover/focus breakdown, models.
-  await js("document.getElementById('nav-usage').click()");
+  await openFromMore('usage');
   await until("!!document.querySelector('main[aria-label=Usage] .usage-tile')");
   assert.equal(await js("document.querySelectorAll('main[aria-label=Usage] .usage-bar').length"), 7);
   assert.equal(await js("document.querySelector('main[aria-label=Usage] .usage-models td')?.textContent"), 'fixture');

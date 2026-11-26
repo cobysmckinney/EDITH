@@ -7,6 +7,8 @@
 // release's version (package.json). `target` is a CSS selector; a step whose
 // target is missing (or has no `target`) shows as a centred card. `area` says
 // where the target lives, so the app can open or close the sidebar for it.
+// `reveal: 'more'` holds the sidebar's More menu open for a target inside it
+// (the sections that are not pinned in nav-view.js).
 // `newsOnly` steps appear only in "What's new", not in the full tour.
 
 export const BASELINE = '1.0.0';
@@ -30,14 +32,14 @@ export const TOUR_STEPS = [
     body: 'Start a new chat while another one works. Chats sort themselves: Needs attention (an approval, a question or a fresh result), Working, then Open. Settle a chat when its work is done to move it out of the way; its conversation stays in History.' },
   { id: 'bots', since: '5.1.0', area: 'sidebar', target: '.bots-group', title: 'Bots',
     body: 'A bot is a task EDITH keeps doing, on a schedule or whenever you run it. Each run reads the bot\'s notebook and updates it with what it learned, so it gets better at the job. Your bots stay pinned at the top of the sidebar with what each is doing. Click one to chat with it: ask what it found, tell it what to change, or have it do the task while you watch. The arrow opens them all.' },
-  { id: 'schedule', since: BASELINE, area: 'sidebar', target: '#nav-schedule', title: 'Schedule',
-    body: 'Recurring tasks, such as a weekday morning briefing, run on their own while EDITH is open.' },
-  { id: 'skills', since: BASELINE, area: 'sidebar', target: '#nav-skills', title: 'Skills',
-    body: 'Reusable workflows. EDITH can learn new ones from multi-step tasks; review and undo them here.' },
-  { id: 'memory', since: BASELINE, area: 'sidebar', target: '#nav-memory', title: 'Memory',
-    body: 'What EDITH remembers about you and your work, carried into every session. Ask it to remember something, or edit the list here.' },
   { id: 'history', since: BASELINE, area: 'sidebar', target: '#nav-history', title: 'History',
     body: 'Saved conversations. Pick one up where you left off.' },
+  { id: 'schedule', since: BASELINE, area: 'sidebar', reveal: 'more', target: '#nav-schedule', title: 'Schedule',
+    body: 'Recurring tasks, such as a weekday morning briefing, run on their own while EDITH is open. It is under More at the foot of the sidebar, along with Skills, Memory and Usage.' },
+  { id: 'skills', since: BASELINE, area: 'sidebar', reveal: 'more', target: '#nav-skills', title: 'Skills',
+    body: 'Reusable workflows. EDITH can learn new ones from multi-step tasks; review and undo them here.' },
+  { id: 'memory', since: BASELINE, area: 'sidebar', reveal: 'more', target: '#nav-memory', title: 'Memory',
+    body: 'What EDITH remembers about you and your work, carried into every session. Ask it to remember something, or edit the list here.' },
   { id: 'subagents', since: '5.0.0', newsOnly: true, title: 'Subagents',
     body: 'For bigger tasks EDITH can hand parts to subagents (a researcher, a verifier, a worker) that run at the same time and report back. Their steps appear nested in the reply.' },
   { id: 'usage-pause', since: '5.0.0', newsOnly: true, title: 'Pauses on usage limits',
@@ -47,7 +49,9 @@ export const TOUR_STEPS = [
   { id: 'live-output', since: '5.2.0', newsOnly: true, area: 'chat', target: '#conversation', title: 'See commands as they run',
     body: 'A running step now shows its output as it arrives. Expand it to follow along; when the step ends, its result takes the place of the live output.' },
   { id: 'sidebar', since: '5.2.0', newsOnly: true, area: 'sidebar', target: '#sidebar', title: 'A calmer sidebar',
-    body: 'Your bots sit at the top, then chats grouped by what they need: Needs attention, Working, Open and Settled. The other sections are now a row of icons at the foot.' },
+    body: 'Your bots sit at the top, then chats grouped by what they need: Needs attention, Working, Open and Settled. The other sections are at the foot.' },
+  { id: 'more-menu', since: '5.3.0', newsOnly: true, area: 'sidebar', reveal: 'more', target: '#nav-menu', title: 'Fewer icons in the sidebar',
+    body: 'The browser, History and Settings keep their icons at the foot of the sidebar. The other sections, such as Schedule, Skills, Memory and Usage, are now in the More menu beside them.' },
   { id: 'web-browser', since: '5.2.0', newsOnly: true, title: 'More from the web',
     body: 'EDITH now saves PDF, Word, Excel and PowerPoint files it finds online and reads them, and it never fetches addresses on your private network. In the browser it can also scroll, upload files and wait for a page to be ready.' },
   { id: 'task-notes', since: '5.2.0', newsOnly: true, title: 'Notes for long tasks',

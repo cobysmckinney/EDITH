@@ -199,12 +199,20 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .chat-menu button { padding: 7px 10px; border-radius: 5px; text-align: left; font-size: 13px; }
 .chat-menu button:hover, .chat-menu button:focus-visible { background: var(--hover); }
 .chat-badge { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--bronze); color: var(--marble-ink); font-size: 11px; font-weight: 700; letter-spacing: 0; }
-/* The other sections, as one row of icons; Settings sits apart on the right. */
-.page-nav { display: flex; align-items: center; gap: 4px; padding: 10px 14px 16px; }
+/* The foot: a few icons, the other sections in the More menu above them; Settings sits apart on the right. */
+.page-nav { position: relative; display: flex; align-items: center; gap: 4px; padding: 10px 14px 16px; }
 .nav-icons { flex: 1; display: flex; align-items: center; gap: 2px; }
 .nav-icon { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: var(--radius); color: var(--faint); }
 .nav-icon:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
-.nav-icon[aria-current=page] { background: var(--raised); color: var(--ink); }
+.nav-icon[aria-current=page], .nav-icon.active, .nav-icon[aria-expanded=true] { background: var(--raised); color: var(--ink); }
+.nav-more { display: inline-flex; }
+.nav-menu { position: absolute; z-index: 10; left: 14px; bottom: calc(100% - 4px); display: flex; flex-direction: column; gap: 1px; width: 200px; padding: 4px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--raised); box-shadow: 0 12px 30px var(--shadow); }
+.nav-menu-item { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 5px; color: var(--muted); font-size: 13px; text-align: left; }
+.nav-menu-item svg { flex: none; color: var(--faint); }
+.nav-menu-item:hover, .nav-menu-item:focus-visible { background: var(--hover); color: var(--ink); }
+.nav-menu-item:focus-visible { outline-offset: -2px; }
+.nav-menu-item[aria-current=page] { color: var(--ink); font-weight: 600; }
+.nav-menu-item[aria-current=page] svg { color: var(--bronze); }
 .show-sidebar { position: absolute; top: 10px; left: 10px; z-index: 3; }
 
 /* Chat */
@@ -922,7 +930,7 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
   .side-panel.closing { animation: none; opacity: 0; }
 }
 @media (forced-colors: active) {
-  .chat-item.selected, .nav-icon[aria-current=page], .prompt-card, .work-live { border: 1px solid CanvasText; }
+  .chat-item.selected, .nav-icon[aria-current=page], .nav-icon.active, .nav-menu-item[aria-current=page], .prompt-card, .work-live { border: 1px solid CanvasText; }
   /* Regions are told apart by tone, which forced colors flatten: draw their edges. */
   .sidebar { border-right: 1px solid CanvasText; }
   .drawer { border-left: 1px solid CanvasText; }

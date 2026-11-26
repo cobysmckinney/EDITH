@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { Sidebar } from './Sidebar.jsx';
+import { MORE_MENU } from './nav-view.js';
 import { ChatView } from './ChatView.jsx';
 import { SettingsPanel } from './SettingsPanel.jsx';
 import { MemoryPage } from './MemoryPage.jsx';
@@ -157,6 +158,7 @@ export function App() {
   const [attachRequest, setAttachRequest] = useState(null);
   const [toast, setToast] = useState('');
   const [tour, setTour] = useState(null);
+  const [tourReveal, setTourReveal] = useState(null); // the menu the current tour step holds open
   const [botFocus, setBotFocus] = useState(null); // { target: bot id | 'new', nonce }
   const [launched, setLaunched] = useState(false);
   const [splashGone, setSplashGone] = useState(false);
@@ -374,11 +376,13 @@ export function App() {
   // The tour runs over the chat page; finishing or skipping it records the
   // installed release as seen, so it is not offered again until an update.
   const startTour = useCallback(next => { setPage('chat'); setTour(next); }, []);
-  const tourArea = useCallback(area => {
-    if (area === 'sidebar') setCollapsed(false);
-    else if (area === 'chat') closeSidebarIfNarrow();
+  // Each step says where its target lives (`area`) and which menu it is in (`reveal`).
+  const tourStep = useCallback(step => {
+    if (step.area === 'sidebar') setCollapsed(false);
+    else if (step.area === 'chat') closeSidebarIfNarrow();
+    setTourReveal(step.reveal ?? null);
   }, []);
-  const closeTour = useCallback(() => { setTour(null); api.tour.markSeen().catch(() => { /* offered again next launch */ }); }, []);
+  const closeTour = useCallback(() => { setTour(null); setTourReveal(null); api.tour.markSeen().catch(() => { /* offered again next launch */ }); }, []);
   useStartupTour(splashGone && page === 'chat' && Boolean(summary?.ready) && !chat?.prompt && !store.setupRequired, startTour);
 
   const compose = text => { setComposeRequest({ text, nonce: Date.now() }); setPage('chat'); };
@@ -419,6 +423,7 @@ export function App() {
     <a className="skip-link" href="#input" onClick={event => { event.preventDefault(); document.getElementById('input')?.focus(); }}>Skip to message box</a>
     <Sidebar list={store.list} selectedChatId={selectedId} page={page} bots={sidebarBots} featurePacks={overview?.featurePacks}
       collapsed={collapsed} onToggle={toggleSidebar} onNewChat={newChat} onSelect={select} browserOpen={browser.open} onToggleBrowser={browser.toggle}
+      revealMore={Boolean(tour) && page === 'chat' && tourReveal === MORE_MENU}
       onRename={rename} onClose={close} onSettle={settle} onClearSettled={clearSettled} onNavigate={navigate}
       onOpenBot={openBot} onRunBot={runBot} onManageBot={manageBot} onNewBot={newBot} />
     {!collapsed && <button type="button" className="sidebar-scrim" onClick={() => setCollapsed(true)} aria-label="Hide sidebar" tabIndex={-1} />}
@@ -449,6 +454,6 @@ export function App() {
       reasoning={Boolean(chat?.reasoning)} onReasoningChange={visible => dispatch({ type: 'reasoning', chatId: selectedId, visible })} refresh={refresh} onError={report} />
     <Splash ready={launched} onGone={() => setSplashGone(true)} />
     {workspacePromptId && <WorkspacePrompt onCancel={() => setWorkspacePromptId(null)} onResumeHere={() => resume(workspacePromptId, true)} />}
-    {tour && page === 'chat' && <Tour tour={tour} onArea={tourArea} onClose={closeTour} />}
+    {tour && page === 'chat' && <Tour tour={tour} onStep={tourStep} onClose={closeTour} />}
   </div>;
 }
