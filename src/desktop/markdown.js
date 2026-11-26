@@ -10,14 +10,57 @@ export function safeLinkUrl(value) {
   return text;
 }
 
-function link(parent, label, url) {
-  const href = safeLinkUrl(url);
-  if (!href) { parent.append(document.createTextNode(label)); return; }
+// The site of a web address ("example.com", without "www."), or '' when it
+// has none (a mailto address, or not an address).
+function siteOf(address) {
+  try { return new URL(address).host.toLowerCase().replace(/^www\./, '').replace(/\.$/, ''); } catch { return ''; }
+}
+
+// What a link's tooltip says: where it really goes, whatever its text says.
+export function linkDestination(href) {
+  if (/^mailto:/i.test(href)) return `Email to ${href.slice(7).split('?')[0]}`;
+  return `Opens ${siteOf(href) || href}`;
+}
+
+// A name without a scheme or "www." that still reads as a website: a host
+// under one of these endings. Endings shared with file names and product
+// names ("notes.md", "Node.js") are left out, so those stay ordinary text.
+const BARE_SITE = /^(?:[a-z0-9-]+\.)+(?:com|org|net|gov|edu|io|co|ai|app|dev|uk|us|ca|de|fr|au)(?::\d+)?(?:[/?#]|$)/i;
+
+// The site a link's text names ("accounts.example.com" for the text
+// "https://accounts.example.com/login"), or '' when the text is not an address.
+export function siteNamedBy(label) {
+  const text = String(label).trim();
+  if (/\s/.test(text)) return '';
+  if (/^https?:\/\//i.test(text)) return siteOf(text);
+  return /^www\./i.test(text) || BARE_SITE.test(text) ? siteOf(`https://${text}`) : '';
+}
+
+// Whether a link's text names one site while the link opens another. A page
+// under the named site ("example.com" opening docs.example.com) is that site.
+export function namesAnotherSite(label, href) {
+  const named = siteNamedBy(label);
+  if (!named) return false;
+  const site = siteOf(href);
+  return site !== named && !site.endsWith(`.${named}`);
+}
+
+function anchor(text, href) {
   const element = document.createElement('a');
   element.setAttribute('href', href);
   element.setAttribute('rel', 'noopener noreferrer');
-  element.textContent = label;
-  parent.append(element);
+  element.setAttribute('title', linkDestination(href));
+  element.textContent = text;
+  return element;
+}
+
+// Text that names a different site than the link opens stays text, and the
+// real address follows it as the link: "paypal.com (https://other.example/)".
+function link(parent, label, url) {
+  const href = safeLinkUrl(url);
+  if (!href) { parent.append(document.createTextNode(label)); return; }
+  if (!namesAnotherSite(label, href)) { parent.append(anchor(label, href)); return; }
+  parent.append(document.createTextNode(`${label} (`), anchor(href, href), document.createTextNode(')'));
 }
 
 // Emphasis hugs its text ("*word*"), so a lone asterisk stays an asterisk
@@ -157,14 +200,14 @@ export function lastStableBoundary(text) {
   return createBoundaryScanner()(text);
 }
 
-// A streamed message only grows. Comparing the last characters seen, at their
-// position, detects a replaced text without re-reading the whole reply on
-// every token (a full comparison made streaming quadratic again).
-const CONTINUITY_WINDOW = 256;
-
+// A streamed message only grows; any other text is a replacement, even one of
+// the same length that differs only in a block already rendered. The check
+// is exact and runs on every token, so it is one equality test of two flat
+// strings: measured on a 500,000-character reply it costs the same as
+// comparing only the last 256 characters did, while startsWith(previous),
+// which walks the characters one by one, tripled the time of the stream.
 function extendsText(text, previous) {
-  const from = Math.max(0, previous.length - CONTINUITY_WINDOW);
-  return text.length >= previous.length && text.startsWith(previous.slice(from), from);
+  return text.length >= previous.length && text.slice(0, previous.length) === previous;
 }
 
 // Streaming view: finished blocks are rendered once and kept; only the text

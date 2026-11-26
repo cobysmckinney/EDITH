@@ -57,6 +57,13 @@ function botChatView(chat) {
   return null;
 }
 
+// How many bots have a chat that waits on the user: an approval or question,
+// a problem, or a result not looked at yet. These chats show only on their
+// bot's row, so the Bots heading carries the count while the rows are folded away.
+export function botChatsWaiting(bots, list) {
+  return (Array.isArray(bots) ? bots : []).filter(bot => ['attention', 'error', 'unread'].includes(botChatView(botChatOf(list, bot.id))?.tone)).length;
+}
+
 // Starters for an empty chat with a bot: { label, text }. They fill the
 // composer; nothing is sent until the user sends it.
 export function botChatStarters(bot) {
