@@ -270,6 +270,56 @@ test("scoped memory persists provenance, replacement and selective discovery", (
   assert.equal(memoryDeleteTool({ name: "project-selector" }).action, "memory_deleted");
 });
 
+const statusOf = (prefix) => Object.fromEntries(listMemories().filter((memory) => memory.name.startsWith(prefix)).map((memory) => [memory.name, memory.status]));
+
+test("every earlier link of a replacement chain stays retired, whatever the names sort to", (t) => {
+  const zone = (name, content, replaces) => memorySaveTool({ name, description: `Time zone ${content}`, type: "user", content, ...(replaces ? { replaces } : {}) });
+  // The newest name sorts first: the order that used to bring the oldest back.
+  assert.equal(zone("tz-berlin", "Europe/Berlin").action, "memory_created");
+  assert.equal(zone("tz-london", "Europe/London", "tz-berlin").action, "memory_created");
+  assert.equal(zone("tz-austin", "America/Chicago", "tz-london").action, "memory_created");
+  assert.deepEqual(statusOf("tz-"), { "tz-austin": "active", "tz-berlin": "replaced", "tz-london": "replaced" });
+  assert.equal(memorySearchTool({ name: "tz-berlin" }).memories[0].replaced_by, "tz-london");
+  assert.equal(memorySearchTool({ name: "tz-london" }).memories[0].replaced_by, "tz-austin");
+  assert.deepEqual(memorySearchTool({ query: "time zone" }).memories.map((m) => m.name).filter((name) => name.startsWith("tz-")), ["tz-austin"]);
+  assert.doesNotMatch(memoryIndexText(), /tz-berlin|tz-london/);
+
+  // Deleting the middle link hands what it retired to the memory that retired it.
+  // If that hand-over cannot be written, nothing is deleted.
+  const rename = t.mock.method(fs, "renameSync", () => { throw new Error("disk full"); });
+  syncBuiltinESMExports();
+  try { assert.match(memoryDeleteTool({ name: "tz-london" }).error, /nothing was deleted/); }
+  finally { rename.mock.restore(); syncBuiltinESMExports(); }
+  assert.deepEqual(statusOf("tz-"), { "tz-austin": "active", "tz-berlin": "replaced", "tz-london": "replaced" });
+  assert.deepEqual(memoryDeleteTool({ name: "tz-london" }), { action: "memory_deleted", name: "tz-london" });
+  assert.deepEqual(statusOf("tz-"), { "tz-austin": "active", "tz-berlin": "replaced" });
+  assert.equal(memorySearchTool({ name: "tz-austin" }).memories[0].replaces, "tz-berlin");
+  assert.equal(memorySearchTool({ name: "tz-berlin" }).memories[0].replaced_by, "tz-austin");
+
+  // Deleting the current one makes the memory it replaced current again, and says so.
+  const deleted = memoryDeleteTool({ name: "tz-austin" });
+  assert.equal(deleted.reactivated, "tz-berlin");
+  assert.match(deleted.note, /tz-berlin.*current again/);
+  assert.deepEqual(statusOf("tz-"), { "tz-berlin": "active" });
+  assert.deepEqual(memoryDeleteTool({ name: "tz-berlin" }), { action: "memory_deleted", name: "tz-berlin" });
+});
+
+test("a retired memory that was edited since follows its successor the same way", () => {
+  const address = { name: "home-address", description: "Home address", type: "user", content: "1 Old Street" };
+  memorySaveTool(address);
+  memorySaveTool({ ...address, name: "home-address-2", content: "2 New Street", replaces: "home-address" });
+  // Editing the retired record stores its state in the file; the state still follows the successor.
+  assert.equal(memorySaveTool({ ...address, content: "1 Old Street, flat 3" }).action, "memory_updated");
+  assert.match(readFileSync(join(home, ".edith", "memory", "home-address.md"), "utf8"), /replaced_by: home-address-2/);
+  assert.deepEqual(statusOf("home-address"), { "home-address": "replaced", "home-address-2": "active" });
+  assert.equal(memoryDeleteTool({ name: "home-address-2" }).reactivated, "home-address");
+  const restored = memorySearchTool({ name: "home-address" }).memories[0];
+  assert.equal(restored.status, "active");
+  assert.equal(restored.replaced_by, undefined);
+  assert.match(memoryIndexText(), /- home-address \(user\)/);
+  memoryDeleteTool({ name: "home-address" });
+});
+
 test("scoped memories are counted in the index and found by an unscoped query", () => {
   for (const name of ["outlook-signature", "outlook-folders"]) memorySaveTool({ name, description: `Outlook ${name}`, type: "fact", content: "Mailbox detail for outlook.", application: "outlook" });
   memorySaveTool({ name: "general-tea", description: "Likes tea", type: "preference", content: "Green tea." });
@@ -336,6 +386,26 @@ test("inferred and stale values cannot demote an explicit memory", () => {
   assert.match(memorySaveTool({ name: record.name, description: record.description, content: 'Silent overwrite', type: record.type }).error, /inferred|explicit/i);
   assert.match(memorySaveTool({ ...record, name: 'guessed-successor', content: 'Guessed choice', provenance: 'inferred', replaces: record.name }).error, /inferred|explicit/i);
   assert.equal(memorySearchTool({ name: record.name }).memories[0].content, record.content);
+});
+
+test("the Memory page edits a memory the user stated and saves what they type as their own", async () => {
+  const { saveMemoryFromDesktop } = await import("../src/desktop/data.js");
+  const provenance = (name) => memorySearchTool({ name }).memories[0].provenance;
+  memorySaveTool({ name: "lives-in-paris", description: "Lives in Paris", type: "user", content: "Lives in Paris.", provenance: "user-explicit" });
+  const edited = saveMemoryFromDesktop({ name: "lives-in-paris", description: "Lives in Lyon", type: "user", content: "Moved to Lyon." });
+  assert.equal(edited.find((memory) => memory.name === "lives-in-paris").content, "Moved to Lyon.");
+  assert.equal(provenance("lives-in-paris"), "user-explicit");
+
+  // Typed into the form: the user's own statement, which a later guess cannot overwrite.
+  saveMemoryFromDesktop({ name: "typed-on-the-page", description: "Typed on the page", type: "fact", content: "The user typed this." });
+  assert.equal(provenance("typed-on-the-page"), "user-explicit");
+  assert.match(memorySaveTool({ name: "typed-on-the-page", description: "Typed on the page", type: "fact", content: "A guess." }).error, /explicit/);
+
+  // A guess the user corrects on the page becomes their statement.
+  memorySaveTool({ name: "guessed-editor", description: "Uses Vim", type: "preference", content: "Seems to use Vim.", provenance: "inferred" });
+  saveMemoryFromDesktop({ name: "guessed-editor", description: "Uses Helix", type: "preference", content: "Uses Helix." });
+  assert.equal(provenance("guessed-editor"), "user-explicit");
+  for (const name of ["lives-in-paris", "typed-on-the-page", "guessed-editor"]) memoryDeleteTool({ name });
 });
 
 test("process killed immediately after replacement rename restores both logical links", () => {
