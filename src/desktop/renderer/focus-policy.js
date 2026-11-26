@@ -1,0 +1,67 @@
+// When EDITH may move keyboard focus by itself.
+//
+// A prompt that appears, or a reply that finishes, used to take focus
+// wherever the user was. Mid-sentence that sent the next Space or Enter to
+// the Approve button, and moved the rest of a URL being typed in the
+// browser's address bar into the message box.
+//
+// The rules, in one place and without the DOM so they can be tested:
+//   - focus is never taken from a field the user is typing in;
+//   - a prompt that arrives while the user is typing gets focus on its card,
+//     not on a button, so no key press answers it;
+//   - a prompt's affirmative buttons accept nothing for a moment after it
+//     appears, which also covers a double-click landing on the next prompt.
+
+// How long after a key press the user still counts as typing.
+export const TYPING_WINDOW_MS = 1_500;
+// How long a new prompt's Approve button ignores clicks and keys.
+export const ARM_DELAY_MS = 600;
+
+const TEXT_INPUT_TYPES = new Set(["", "text", "search", "url", "email", "tel", "password", "number", "date", "datetime-local", "month", "time", "week"]);
+
+// A field keystrokes go into: an enabled text input, textarea, select or
+// editable element.
+export function isTextEntry(element) {
+  if (!element || element.disabled || element.readOnly) return false;
+  const tag = String(element.tagName ?? "").toUpperCase();
+  if (tag === "TEXTAREA" || tag === "SELECT") return true;
+  if (tag === "INPUT") return TEXT_INPUT_TYPES.has(String(element.type ?? "").toLowerCase());
+  return element.isContentEditable === true;
+}
+
+// Whether a hint to focus the message box may be followed: not while the
+// user is in another field, or in a dialog such as the tour.
+export function mayTakeFocus(active, { ownField = null } = {}) {
+  if (!active || active === ownField) return true;
+  if (isTextEntry(active)) return false;
+  return !active.closest?.('[role="dialog"], [role="alertdialog"]');
+}
+
+// Where focus goes when a prompt appears:
+//   "stay"    the user is typing in a field that still works: leave it there
+//   "card"    the user was typing (the message box has just been disabled):
+//             the card, where Space and Enter do nothing
+//   "button"  nobody is typing: the prompt's default button
+// A default button that refuses (Deny on a risky action) keeps getting focus
+// in the second case: a stray Enter there denies, which is the safe answer.
+export function promptFocus({ active, lastKeyAt = 0, now = Date.now(), affirmative = true } = {}) {
+  if (isTextEntry(active)) return "stay";
+  return affirmative && now - lastKeyAt < TYPING_WINDOW_MS ? "card" : "button";
+}
+
+// The time of the last key that types something. Modifier keys alone, and
+// keys pressed on a button, do not count as typing.
+let lastKeyAt = 0;
+const MODIFIERS = new Set(["Shift", "Control", "Alt", "Meta", "CapsLock", "Tab", "Escape"]);
+export function noteKey(event, now = Date.now()) {
+  if (MODIFIERS.has(event?.key) || String(event?.target?.tagName ?? "").toUpperCase() === "BUTTON") return;
+  lastKeyAt = now;
+}
+export const lastTypedAt = () => lastKeyAt;
+
+// Starts watching key presses in a window; returns a function that stops.
+export function watchTyping(target) {
+  const listener = (event) => noteKey(event);
+  target.addEventListener("keydown", listener, true);
+  return () => target.removeEventListener("keydown", listener, true);
+}

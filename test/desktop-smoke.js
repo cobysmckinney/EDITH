@@ -225,6 +225,11 @@ try {
       for (let i = 0; i < 1200; i++) {
         if (await js("!!document.getElementById('confirm')")) {
           asked.push(await js("document.getElementById('prompt').textContent"));
+          // Approve accepts nothing for a moment after a prompt appears: a
+          // click in that moment is ignored, and the prompt stays.
+          const early = await js("(button => button.getAttribute('aria-disabled') === 'true' && (button.click(), true))(document.getElementById('confirm'))");
+          if (early) assert.equal(await js("!!document.getElementById('confirm')"), true, 'a click as the prompt appears does not approve it');
+          await until("document.getElementById('confirm')?.getAttribute('aria-disabled') === 'false'");
           await js("document.getElementById('confirm').click()");
           await until("!document.getElementById('confirm')");
         } else if (await js(idle)) return asked;

@@ -1,10 +1,26 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { approvalView } from './chat-store.js';
 import { Markdown } from './Markdown.jsx';
+import { ARM_DELAY_MS, lastTypedAt, promptFocus } from './focus-policy.js';
 
 // A question from the agent, shown inline in the chat that asked it: an
 // approval for a tool call, a choice, a line of text (masked for secrets) or
 // a multi-line editor. Other chats keep working while it waits.
+
+// Puts focus where a new prompt may have it (focus-policy.js) and reports
+// when its affirmative buttons start accepting input.
+function usePromptFocus(promptId, cardRef, buttonRef, affirmative = true) {
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    const target = promptFocus({ active: document.activeElement, lastKeyAt: lastTypedAt(), affirmative });
+    if (target === 'card') cardRef.current?.focus();
+    else if (target === 'button') buttonRef.current?.focus();
+    setArmed(false);
+    const timer = setTimeout(() => setArmed(true), ARM_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [promptId]);
+  return armed;
+}
 
 function useEscape(onAnswer) {
   return event => {
@@ -73,14 +89,17 @@ function CredentialCard({ prompt, onCredential }) {
 
 function ApprovalCard({ prompt, onAnswer }) {
   const view = approvalView(prompt);
+  const cardRef = useRef(null);
   const approveRef = useRef(null);
   const denyRef = useRef(null);
   // Deny is the default focus for risky and Administrator actions and for
   // forced remote approvals (production hosts, large fan-out), so Enter never
-  // approves one.
+  // approves one. No button gets focus while the user is typing, and Approve
+  // accepts nothing for a moment after the prompt appears.
   const careful = view.defaultAction === 'deny';
-  useEffect(() => { (careful ? denyRef : approveRef).current?.focus(); }, [prompt.id]);
-  return <section id="prompt" className={`prompt-card approval${view.risky ? ' approval-risky' : ''}${view.elevated ? ' approval-elevated' : ''}`} data-kind="confirm"
+  const armed = usePromptFocus(prompt.id, cardRef, careful ? denyRef : approveRef, !careful);
+  const affirm = value => { if (armed) onAnswer(value); };
+  return <section id="prompt" ref={cardRef} tabIndex={-1} className={`prompt-card approval${view.risky ? ' approval-risky' : ''}${view.elevated ? ' approval-elevated' : ''}`} data-kind="confirm"
     role="alertdialog" aria-modal="false" aria-labelledby="prompt-title" aria-describedby="prompt-description" onKeyDown={useEscape(onAnswer)}>
     <header className="prompt-head">
       <span className="prompt-icon" aria-hidden="true">{careful ? '⚠' : '?'}</span>
@@ -103,9 +122,9 @@ function ApprovalCard({ prompt, onAnswer }) {
     {view.details && <pre id="prompt-label" className="prompt-details">{view.details}</pre>}
     <div className="prompt-actions">
       <button id="cancel" ref={denyRef} type="button" className={careful ? 'primary-button' : 'outline-button'} onClick={() => onAnswer(null)}>Deny</button>
-      {view.allowAlways && <button id="always" type="button" className="outline-button" onClick={() => onAnswer('always')}
+      {view.allowAlways && <button id="always" type="button" className="outline-button" aria-disabled={!armed} onClick={() => affirm('always')}
         title="Saves a rule you can remove in Settings, Permissions">Always allow</button>}
-      <button id="confirm" ref={approveRef} type="button" className={careful ? 'danger-button' : 'primary-button'} onClick={() => onAnswer('approve')}>
+      <button id="confirm" ref={approveRef} type="button" className={careful ? 'danger-button' : 'primary-button'} aria-disabled={!armed} onClick={() => affirm('approve')}>
         {view.elevated ? 'Run as Administrator' : view.risky ? 'Approve anyway' : 'Approve'}
       </button>
     </div>
@@ -144,9 +163,10 @@ function QuestionCard({ prompt, onAnswer }) {
 // A plan from plan mode. Approving it switches the chat to auto and runs it;
 // "Keep planning" leaves it in plan mode for your feedback.
 function PlanCard({ prompt, onAnswer }) {
+  const cardRef = useRef(null);
   const approveRef = useRef(null);
-  useEffect(() => { approveRef.current?.focus(); }, [prompt.id]);
-  return <section id="prompt" className="prompt-card approval plan-approval" data-kind="plan" role="alertdialog" aria-modal="false"
+  const armed = usePromptFocus(prompt.id, cardRef, approveRef);
+  return <section id="prompt" ref={cardRef} tabIndex={-1} className="prompt-card approval plan-approval" data-kind="plan" role="alertdialog" aria-modal="false"
     aria-labelledby="prompt-title" onKeyDown={useEscape(onAnswer)}>
     <header className="prompt-head">
       <span className="prompt-icon" aria-hidden="true">?</span>
@@ -156,7 +176,7 @@ function PlanCard({ prompt, onAnswer }) {
     <div className="plan-body"><Markdown text={typeof prompt.planText === 'string' ? prompt.planText : ''} /></div>
     <div className="prompt-actions">
       <button id="cancel" type="button" className="outline-button" onClick={() => onAnswer(null)}>Keep planning</button>
-      <button id="confirm" ref={approveRef} type="button" className="primary-button" onClick={() => onAnswer('approve')}>Approve and run</button>
+      <button id="confirm" ref={approveRef} type="button" className="primary-button" aria-disabled={!armed} onClick={() => { if (armed) onAnswer('approve'); }}>Approve and run</button>
     </div>
   </section>;
 }

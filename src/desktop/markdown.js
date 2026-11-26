@@ -23,7 +23,7 @@ function link(parent, label, url) {
 // Emphasis hugs its text ("*word*"), so a lone asterisk stays an asterisk
 // ("*.js and *.ts", "2 * 3 * 4"). A bare URL may contain balanced
 // parentheses (https://en.wikipedia.org/wiki/Foo_(bar)).
-const INLINE = /(`[^`\n]+`|\*\*(?=\S)[^*\n]+(?<=\S)\*\*|\*(?=\S)[^*\n]+(?<=\S)\*|\[[^\]\n]+\]\((?:[^()\s]|\([^()\s]*\))+\)|https?:\/\/(?:[^\s<>()`]|\([^\s<>()`]*\))*(?:[^\s<>()`.,;:!?'"*]|\([^\s<>()`]*\)))/g;
+const INLINE = /(`[^`\n]+`|\*\*(?=\S)[^*\n]+(?<=\S)\*\*|\*(?=\S)[^*\n]+(?<=\S)\*|\[[^\]\n]{1,500}\]\((?:[^()\s]|\([^()\s]*\))+\)|https?:\/\/(?:[^\s<>()`]|\([^\s<>()`]*\))*(?:[^\s<>()`.,;:!?'"*]|\([^\s<>()`]*\)))/g;
 function inline(parent, text) {
   let start = 0;
   for (const match of text.matchAll(INLINE)) {
