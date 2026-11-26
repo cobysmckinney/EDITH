@@ -18,7 +18,7 @@ import { WorkspacePrompt } from './Dialogs.jsx';
 import { Tour } from './Tour.jsx';
 import { startupTour } from './tour-steps.js';
 import { useLoader } from './ui.jsx';
-import { createStore, receiveEvents, hydrate, selectChat, localError, setReasoning, chatsNeedingSnapshot, markLearnedUndone, dismissSide } from './chat-store.js';
+import { createStore, receiveEvents, hydrate, selectChat, localError, setReasoning, chatsNeedingSnapshot, markLearnedUndone, dismissSide, inputRestored } from './chat-store.js';
 
 const api = window.edith;
 const SIDEBAR_KEY = 'edith.sidebarCollapsed';
@@ -41,6 +41,7 @@ function reducer(store, action) {
     case 'setup-done': return { ...store, setupRequired: false };
     case 'learned-undone': return markLearnedUndone(store, action.chatId, action.entryId);
     case 'side-dismiss': return dismissSide(store, action.chatId, action.id);
+    case 'input-restored': return inputRestored(store, action.chatId, action.nonce);
     default: return store;
   }
 }
@@ -359,6 +360,7 @@ export function App() {
     saveDraft: (chatId, value) => drafts.current.set(chatId, value),
     saveScroll: (chatId, value) => scrolls.current.set(chatId, value),
     consumeCompose: () => setComposeRequest(null),
+    inputRestored: (chatId, nonce) => dispatch({ type: 'input-restored', chatId, nonce }),
     // View or Undo on a "learned" notice in a chat.
     // A bot's notebook update (kind 'notebook', name: the bot's id) opens
     // that bot's page, and Undo puts back the notebook it replaced.

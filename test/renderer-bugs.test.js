@@ -119,7 +119,7 @@ test("link text that names the site it opens, or no site at all, is an ordinary 
 
 // --- Chat store ---------------------------------------------------------------
 
-const { createStore, receiveEvent, hydrate } = await import("../src/desktop/renderer/chat-store.js");
+const { createStore, receiveEvent, hydrate, inputRestored, pendingRestore } = await import("../src/desktop/renderer/chat-store.js");
 
 const A = "chat-aaaaaaaaaaaa";
 const B = "chat-bbbbbbbbbbbb";
@@ -179,4 +179,30 @@ test("a trimmed snapshot that begins between runs opens no turn of its own", () 
   const chat = store.chats[A];
   assert.deepEqual(Object.keys(chat.turns), ["turn-3"]);
   assert.deepEqual(chat.groups.map((group) => group.turnId ?? group.entry.role), ["SYSTEM", "EDITH", "YOU", "turn-3"]);
+});
+
+// --- A follow-up handed back while its chat is not on screen (#109) -------------
+
+test("a queued follow-up released while its chat is off screen stays owed to the message box until it is offered", () => {
+  let store = storeWith(summary(A), summary(B));
+  store = receiveEvent(store, { type: "run-start", chatId: A, seq: 1 });
+  store = receiveEvent(store, { type: "follow-up", chatId: A, seq: 2, status: "queued", text: "also check the Q3 sheet" });
+  assert.equal(pendingRestore(store.chats[A]), null, "nothing to refill while it is queued");
+  // The user is in chat B when chat A's task ends without reading it.
+  store = receiveEvent(store, { type: "finished", chatId: A, seq: 3, outcome: "Needs attention" });
+  assert.equal(store.chats[A].followUp, null);
+  const owed = pendingRestore(store.chats[A]);
+  assert.deepEqual({ text: owed.text, ifEmpty: owed.ifEmpty }, { text: "also check the Q3 sheet", ifEmpty: true });
+  // A hint for another showing does not clear it; the offer itself does, once.
+  assert.equal(inputRestored(store, A, owed.nonce + 1), store);
+  assert.equal(inputRestored(store, "chat-unknown00000", owed.nonce), store);
+  store = inputRestored(store, A, owed.nonce);
+  assert.equal(pendingRestore(store.chats[A]), null, "shown again later, the box is not refilled a second time");
+});
+
+test("refused text sent back while its chat is off screen fills the message box only if it is empty", () => {
+  let store = storeWith(summary(A));
+  store = receiveEvent(store, { type: "restore-input", chatId: A, seq: 1, text: "send this later" });
+  assert.equal(store.chats[A].restoreInput.ifEmpty, undefined, "shown, it replaces the text as before");
+  assert.deepEqual(pendingRestore(store.chats[A]), { text: "send this later", nonce: 1, ifEmpty: true });
 });

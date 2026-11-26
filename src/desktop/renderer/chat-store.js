@@ -369,6 +369,20 @@ export function dismissSide(store, chatId, id) {
   return updateChat(store, chatId, (chat) => (chat.side && (id === undefined || chat.side.id === id) ? { ...chat, side: null } : chat));
 }
 
+// A hint to refill the message box that the box has not been offered yet,
+// or null. One left here arrived while its chat was not on screen (a queued
+// follow-up handed back when its task ended): the box takes it when the chat
+// is shown again, and only if nothing is typed there.
+export function pendingRestore(chat) {
+  return chat?.restoreInput ? { ...chat.restoreInput, ifEmpty: true } : null;
+}
+
+// The message box was offered this hint: it is not offered again.
+export function inputRestored(store, chatId, nonce) {
+  if (!store.chats[chatId]) return store;
+  return updateChat(store, chatId, (chat) => (chat.restoreInput?.nonce === nonce ? { ...chat, restoreInput: null } : chat));
+}
+
 export function setReasoning(store, chatId, visible) {
   return updateChat(store, chatId, (chat) => (chat.reasoning === visible ? chat : { ...chat, reasoning: visible }));
 }
