@@ -136,12 +136,63 @@ test("preview classification blocks what ignores -WhatIf", () => {
     [{ kind: "static_method", name: "GetTempPath" }, false],
     [{ kind: "method", name: "SetValue" }, true],
     [{ kind: "method", name: "SetAccessRule" }, false],
-    [{ kind: "method", name: "Add" }, false],
+    [{ kind: "method", name: "SetAccessControl" }, true],
+    [{ kind: "whatif_override", name: "" }, true],
     [{ kind: "redirect", name: "" }, true],
     [{ kind: "dynamic", name: "" }, true],
     [{ kind: "unknown", name: "Set-Nothing" }, true],
   ];
   for (const [command, blocking] of cases) assert.equal(changes.classifyPreviewCommand(command).blocking, blocking, JSON.stringify(command));
+});
+
+test("preview classification: a method call blocks unless it can only read, whatever it is called on", () => {
+  const blocking = (name) => changes.classifyPreviewCommand({ kind: "method", name }).blocking;
+  // ([ADSI]group).Add(user), (WScript.Shell).Run/Exec/RegWrite, (Win32_Process).Terminate,
+  // (WebClient).DownloadFile, (Win32_Volume).Format: the name alone does not say "in memory".
+  for (const name of ["Add", "Remove", "Run", "Exec", "Terminate", "RegWrite", "DownloadFile", "Format", "Invoke", "ForEach", "Delete", "Replace", "Close"]) {
+    assert.equal(blocking(name), true, name);
+  }
+  for (const name of ["ToString", "StartsWith", "Split", "Contains", "GetValue", "OpenSubKey", "AddDays", "Where", "GetAccessControl"]) {
+    assert.equal(blocking(name), false, name);
+  }
+  assert.match(changes.classifyPreviewCommand({ kind: "method", name: "Add" }).reason, /does not say what \.Add\(\) is called on/);
+  const stat = (name) => changes.classifyPreviewCommand({ kind: "static_method", name }).blocking;
+  assert.deepEqual(["Open", "OpenWrite", "ExtractToDirectory", "Exit", "Shell"].map(stat), [true, true, true, true, true]);
+  assert.deepEqual(["OpenRead", "OpenBaseKey", "Format", "Combine", "IsNullOrEmpty"].map(stat), [false, false, false, false, false]);
+  // ForEach-Object asks ShouldProcess before calling a method by name; it is
+  // only trusted as a command that declares -WhatIf.
+  assert.equal(changes.classifyPreviewCommand({ kind: "whatif", name: "ForEach-Object", args: ["Stop"] }).blocking, false);
+  assert.equal(changes.classifyPreviewCommand({ kind: "cmdlet", name: "ForEach-Object", args: ["Stop"] }).blocking, true);
+});
+
+test("preview classification: a native command is read-only only when its arguments can be read as written", () => {
+  const blocking = (name, args) => changes.classifyPreviewCommand({ kind: "native", name, args }).blocking;
+  const cases = [
+    ["icacls.exe", ["C:\\Data", "/t"], false],
+    ["icacls.exe", ["C:\\Data", "/grant", "Everyone:F"], true],
+    ["icacls.exe", ["C:\\Data", "$rights"], true],
+    ["icacls.exe", ["C:\\Data", "@more"], true],
+    ["icacls.exe", ["--%", "C:\\Data /grant Everyone:F"], true],
+    ["icacls.exe", ["C:\\Data", "`/grant", "Everyone:F"], true],
+    ["icacls.exe", ["C:\\Data", "-grant", "Everyone:F"], true],
+    ["gpresult.exe", ["/r"], false],
+    ["gpresult.exe", ["/h", "report.html"], true],
+    ["gpresult.exe", ["$mode", "report.html"], true],
+    ["gpresult.exe", ['/"h"', "report.html"], true],
+    ["gpresult.exe", ["/r,/h", "report.html"], true],
+    ["gpresult.exe", ["-h", "report.html"], true],
+    ["netsh.exe", ["advfirewall", "firewall", "show", "rule", "name=all"], false],
+    ["netsh.exe", ["advfirewall", "$verb", "show"], true],
+    ["dism.exe", ["/online", "/get-features"], false],
+    ["dism.exe", ["/online", "/get-features", "$(more)"], true],
+    // Read-only by their first word: a variable key or service name stays a read.
+    ["reg.exe", ["query", "$key", "/s"], false],
+    ["reg.exe", ["$verb", "HKLM\\X"], true],
+    ["reg.exe", ["--%", "add HKLM\\X /f"], true],
+    ["sc.exe", ["query", "$name"], false],
+    ["findstr.exe", ["$pattern", "$file"], false],
+  ];
+  for (const [name, args, expected] of cases) assert.equal(blocking(name, args), expected, `${name} ${args.join(" ")}`);
 });
 
 test("change_apply and change_rollback always ask, even with CONFIRM_TOOLS off or an allow rule", { skip: skipWindows }, () => {
@@ -372,6 +423,27 @@ test("preview refuses native commands and executes nothing", { skip: skipWindows
   assert.deepEqual(preview.native_commands, ["reg.exe"]);
   assert.equal(preview.blocking[0].line, 1);
   assert.equal(preview.whatif_capable.length, 1);
+  assert.equal(keyExists(key), false, "nothing ran");
+});
+
+test("preview refuses what could switch the dry run off, and method calls on unknown objects", { skip: skipWindows }, async () => {
+  const key = newKey();
+  const create = `New-Item -Path '${key}' -Force`;
+  const lines = [
+    "$WhatIfPreference = $false",
+    `${create} -wi:$false | Out-Null`,
+    `$off = $false; ${create} -WhatIf:$off | Out-Null`,
+    `$p = @{ Path = '${key}'; Force = $true; WhatIf = $false }`,
+    "New-Item @p | Out-Null",
+    "$PSDefaultParameterValues['*:WhatIf'] = $false",
+    "$list = New-Object Collections.ArrayList; [void]$list.Add(1)",
+    `${create} -WhatIf:$true | Out-Null`,
+    "'x'.ToUpper() | Out-Null",
+  ];
+  const id = await planned({ title: "Overrides", reason: "test", targets: [{ type: "registry", path: key }], apply_script: lines.join("\n"), verify_script: "exit 0" });
+  const preview = await changes.previewChange({ id });
+  assert.equal(preview.executed, false, JSON.stringify(preview));
+  assert.deepEqual([...new Set(preview.blocking.map((item) => item.line))].sort((a, b) => a - b), [1, 2, 3, 4, 6, 7], JSON.stringify(preview.blocking));
   assert.equal(keyExists(key), false, "nothing ran");
 });
 

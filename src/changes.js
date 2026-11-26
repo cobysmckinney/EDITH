@@ -885,31 +885,71 @@ function saveOutputFile(kind, runs) {
 // ---------------------------------------------------------------------------
 // change_preview: -WhatIf where PowerShell honors it, refusal otherwise.
 
-const READ_ONLY_VERBS = new Set(["get", "test", "find", "search", "select", "measure", "compare", "convertfrom", "convertto", "format", "where", "foreach", "sort", "group", "join", "split", "resolve", "trace", "wait", "watch"]);
+// ForEach-Object is not here: it declares -WhatIf (kind "whatif") and asks
+// ShouldProcess before it calls a method by name (ForEach-Object Stop).
+const READ_ONLY_VERBS = new Set(["get", "test", "find", "search", "select", "measure", "compare", "convertfrom", "convertto", "format", "where", "sort", "group", "join", "split", "resolve", "trace", "wait", "watch"]);
 const READ_ONLY_CMDLETS = new Set([
   "write-host", "write-output", "write-verbose", "write-warning", "write-debug", "write-information", "write-error", "write-progress",
   "out-null", "out-string", "out-host", "out-default", "start-sleep", "new-object", "new-timespan", "new-guid",
   "import-module", "import-csv", "import-clixml", "import-powershelldatafile", "import-localizeddata",
 ]);
-const MUTATING_STATIC = /^(Set|Write|Delete|Create|Remove|Add|Save|Kill|Start|Stop|Copy|Move|Replace|Append|Commit|Install|Uninstall|Register|Invoke|Execute|Put|Post|Send|Change|Modify|Update|Grant|Revoke|Reset|Restart|Shutdown|Enable|Disable|Rename|Clear|Import|Encrypt|Decrypt|Purge|Flush)/i;
-const MUTATING_INSTANCE = /^(Set|Write|Delete|Create|Save|Kill|Start|Stop|Copy|Move|Append|Commit|Install|Uninstall|Register|Invoke|Execute|Put|Change|Modify|Grant|Revoke|Reset|Restart|Shutdown|Enable|Disable|Rename|Import|Encrypt|Decrypt|Purge|Flush)/i;
-const IN_MEMORY_ACL = /(AccessRule|AuditRule|AccessRuleProtection|AuditRuleProtection|Owner|Group|SecurityDescriptorSddlForm)$/i;
+// A static call names its .NET type, where these verbs reliably mean a write.
+const MUTATING_STATIC = /^(Set|Write|Delete|Create|Remove|Add|Save|Kill|Start|Stop|Copy|Move|Replace|Append|Commit|Install|Uninstall|Register|Unregister|Invoke|Exec|Run|Shell|Put|Post|Send|Download|Upload|Extract|Change|Modify|Update|Grant|Revoke|Reset|Restart|Shutdown|Terminate|Exit|FailFast|Enable|Disable|Rename|Clear|Import|Encrypt|Decrypt|Purge|Flush|Open(?!Read|Text|BaseKey|RemoteBaseKey))/i;
+// An instance call does not say what it is called on, and the same name
+// that is harmless on a list changes the system on an ADSI, WMI or COM
+// object (Add, Remove, Run, Exec, Terminate, RegWrite, DownloadFile,
+// Format...). So every instance method blocks a preview except these, which
+// only read or compute whatever the object is.
+const PURE_INSTANCE_METHODS = new Set([
+  "tostring", "tolower", "toupper", "tolowerinvariant", "toupperinvariant", "tochararray", "toarray", "trim", "trimstart", "trimend",
+  "split", "substring", "startswith", "endswith", "contains", "containskey", "containsvalue", "indexof", "lastindexof", "padleft", "padright",
+  "equals", "compareto", "gettype", "gethashcode", "getenumerator", "hasflag", "ismatch", "match", "matches", "where", "getstring", "getbytes",
+  "adddays", "addhours", "addminutes", "addseconds", "addmilliseconds", "addmonths", "addyears", "touniversaltime", "tolocaltime", "tofiletime",
+  "getvalue", "getvaluenames", "getvaluekind", "getsubkeynames", "opensubkey", "getfiles", "getdirectories", "getfilesysteminfos",
+  "getaccesscontrol", "getaccessrules", "getauditrules", "getowner", "getgroup", "getsecuritydescriptorsddlform", "translate", "isinrole", "dispose",
+]);
+// Edits of a security descriptor held in memory (from Get-Acl); writing it
+// back is Set-Acl, which honors -WhatIf, or SetAccessControl, which blocks.
+const IN_MEMORY_ACL = new Set([
+  "addaccessrule", "setaccessrule", "resetaccessrule", "removeaccessrule", "removeaccessruleall", "removeaccessrulespecific", "modifyaccessrule", "purgeaccessrules",
+  "addauditrule", "setauditrule", "removeauditrule", "removeauditruleall", "removeauditrulespecific", "purgeauditrules",
+  "setaccessruleprotection", "setauditruleprotection", "setowner", "setgroup", "setsecuritydescriptorsddlform", "setsecuritydescriptorbinaryform",
+]);
 const SC_READ = new Set(["query", "queryex", "qc", "qdescription", "qfailure", "qfailureflag", "qsidtype", "qprivs", "qtriggerinfo", "qpreferrednode", "qmanagedaccount", "qprotection", "sdshow", "getdisplayname", "getkeyname", "enumdepend", "showsid"]);
+// Native commands that only report, whatever their arguments.
+const READ_ONLY_NATIVES = new Set(["whoami", "hostname", "where", "findstr", "systeminfo"]);
 
+// An argument EDITH can read as it will be passed: a single-quoted string,
+// or a bare or double-quoted word with nothing PowerShell fills in or
+// rewrites at run time (a variable, a subexpression, a splat, an array, an
+// escape, quotes inside the word). "--%" is not one either: what follows it
+// is passed on unparsed.
+function literalArgument(argument) {
+  const text = String(argument ?? "");
+  if (/^'[^']*'$/.test(text)) return true;
+  const word = /^"[^"]*"$/.test(text) ? text.slice(1, -1) : text;
+  return word !== "--%" && !word.startsWith("@") && !/['"$`(){},]/.test(word);
+}
+
+// Whether this use of a native command only reads, decided from the
+// arguments as written. reg, sc, auditpol and bcdedit are read-only by their
+// first word, whatever follows. The others are judged on every argument, so
+// one that is not literal (it could become /grant, /h, set...) means "no".
 function readOnlyNative(name, args) {
+  if (READ_ONLY_NATIVES.has(name)) return true;
+  const literal = (args ?? []).every(literalArgument);
   const a = (args ?? []).map((arg) => String(arg).replace(/^['"]|['"]$/g, "").toLowerCase());
-  const flags = a.filter((arg) => arg.startsWith("/"));
+  const flags = a.filter((arg) => /^[/-]/.test(arg)).map((arg) => `/${arg.slice(1)}`);
   switch (name) {
     case "reg": return a[0] === "query";
     case "sc": return SC_READ.has(a[0]);
     case "auditpol": return /^\/(get|list)/.test(a[0] ?? "");
-    case "netsh": return a.includes("show") && !a.some((arg) => /^(set|add|delete|reset|dump|install|uninstall)$/.test(arg));
-    case "whoami": case "hostname": case "where": case "findstr": case "systeminfo": return true;
-    case "ipconfig": return a.every((arg) => arg === "/all" || arg === "/displaydns");
-    case "icacls": return a.length > 0 && flags.every((arg) => /^\/(t|c|l|q)$/.test(arg));
-    case "dism": return flags.some((arg) => arg.startsWith("/get-")) && flags.every((arg) => /^\/(online|english|get-|format:|featurename:|packagename:|capabilityname:|image:)/.test(arg));
     case "bcdedit": return a.length === 0 || a[0] === "/enum";
-    case "gpresult": return !flags.some((arg) => /^\/(h|x)$/.test(arg));
+    case "ipconfig": return a.every((arg) => arg === "/all" || arg === "/displaydns");
+    case "netsh": return literal && a.includes("show") && !a.some((arg) => /^(set|add|delete|reset|dump|install|uninstall)$/.test(arg));
+    case "icacls": return literal && a.length > 0 && flags.every((arg) => /^\/(t|c|l|q)$/.test(arg));
+    case "dism": return literal && flags.some((arg) => arg.startsWith("/get-")) && flags.every((arg) => /^\/(online|english|get-|format:|featurename:|packagename:|capabilityname:|image:)/.test(arg));
+    case "gpresult": return literal && !flags.some((arg) => /^\/(h|x)$/.test(arg));
     default: return false;
   }
 }
@@ -927,7 +967,7 @@ export function classifyPreviewCommand(command) {
       ? { blocking: false, reason: "read-only use of a native command" }
       : { blocking: true, native: true, reason: `${name} is a native command; native commands ignore -WhatIf and would really run` };
     case "whatif": return command.whatif_disabled
-      ? { blocking: true, reason: "-WhatIf:$false overrides the preview" }
+      ? { blocking: true, reason: "sets -WhatIf itself, which overrides the preview" }
       : { blocking: false, whatif: true, reason: "honors -WhatIf" };
     case "cmdlet": return READ_ONLY_CMDLETS.has(lower) || READ_ONLY_VERBS.has(verb)
       ? { blocking: false, reason: "read-only cmdlet" }
@@ -935,9 +975,10 @@ export function classifyPreviewCommand(command) {
     case "static_method": return MUTATING_STATIC.test(name)
       ? { blocking: true, reason: ".NET method calls ignore -WhatIf" }
       : { blocking: false, reason: "read-only .NET call" };
-    case "method": return MUTATING_INSTANCE.test(name) && !IN_MEMORY_ACL.test(name)
-      ? { blocking: true, reason: ".NET method calls ignore -WhatIf" }
-      : { blocking: false, reason: "method call on an in-memory object" };
+    case "method": return PURE_INSTANCE_METHODS.has(lower) || IN_MEMORY_ACL.has(lower)
+      ? { blocking: false, reason: "method that only reads or computes in memory" }
+      : { blocking: true, reason: `method calls ignore -WhatIf, and the script does not say what .${name}() is called on` };
+    case "whatif_override": return { blocking: true, reason: "sets -WhatIf or $WhatIfPreference itself, which could switch the dry run off" };
     case "redirect": return { blocking: true, reason: "output redirection writes a file even under -WhatIf" };
     default: return { blocking: true, reason: "unrecognized construct" };
   }
