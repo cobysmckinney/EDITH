@@ -398,6 +398,22 @@ async function saveRunSession(agent, job) {
   return saveSession({ ...agent.sessionSnapshot(), title }, { scheduledJob: job.id }).id;
 }
 
+// A run's conversation is kept as its own scheduled session (saveRunSession).
+// The crash-recovery checkpoint the run wrote along the way is then a second
+// copy: left behind, it would be listed in History beside the user's chats
+// and take one of the places their closed conversations are kept in. It is
+// removed once the run's session is saved; a run whose session could not be
+// saved keeps its checkpoint, so the conversation is not lost.
+async function discardRunCheckpoint(id, job) {
+  if (!id) return;
+  try {
+    const { deleteSession } = await import("./sessions.js");
+    deleteSession(id);
+  } catch (error) {
+    if (error.code !== "ENOENT") recordDiagnostic("scheduled_checkpoint_discard_failed", { job: job.id, phase: "run-job", error });
+  }
+}
+
 // A direct job runs through its kind's feature: no agent, no model request.
 // A kind no loaded feature declares (a health job on a platform without the
 // Windows admin pack) fails with a clear error instead of reaching a model.
@@ -473,7 +489,9 @@ export async function runJobHere(jobId, { createAgent, notify } = {}) {
         sessionId = await saveRunSession(agent, job);
       } catch { errors.push('Interrupted session could not be saved.'); }
     }
+    const checkpoint = agent.recoveryId;
     try { await agent.quit(); } finally { chatTakenIn?.(); bots?.setActiveBotRun(null); }
+    if (sessionId) await discardRunCheckpoint(checkpoint, job);
   }
   const statedOutcome = ui.outcome ?? (errors.length ? "Needs attention" : "Finished");
   const outcome = coverage?.partial && ["Finished", "Verified"].includes(statedOutcome) ? "Partial" : statedOutcome;

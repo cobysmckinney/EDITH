@@ -259,6 +259,10 @@ test("a bot run reads its notebook and saves what it learned", async () => {
   assert.equal(bots.getActiveBotRun(), null);
   const { listSessions } = await import("../src/sessions.js");
   assert.equal(listSessions().find((entry) => entry.id === result.sessionId).title, "[Bot] Price watch");
+  // History leaves out a bot's runs: the run leaves no recovery record behind.
+  const { withoutBotSessions } = await import("../src/desktop/bots-data.js");
+  assert.deepEqual(withoutBotSessions(listSessions()).filter((entry) => /BOT RUN/.test(entry.title)), []);
+  assert.deepEqual(listSessions().filter((entry) => entry.recovery && /BOT RUN/.test(entry.title)), []);
   assert.equal(bots.recentRuns(bot.id)[0].report, "Widgets cost $4.");
   assert.deepEqual(notifications, [{ title: "EDITH · Price watch", message: "Widgets cost $4." }]);
 });

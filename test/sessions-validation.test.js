@@ -273,6 +273,36 @@ test("recovery retention caps inactive records, preserves manual and live-owner 
   assert.equal(sessions.listSessions().filter((e) => e.recovery).length, 11);
 });
 
+test("recovery retention never removes the record an open desktop chat reopens from", async (t) => {
+  const { OPEN_CHATS_PATH } = await import("../src/constants.js");
+  t.after(() => fs.rmSync(OPEN_CHATS_PATH, { force: true }));
+  const inactive = (id, day) => rawSession(id, { ...sessions.serializeSession(state()), savedAt: new Date(2020, 0, day).toISOString(), recovery: true, owner: null });
+  // Three long-lived chats, untouched for a while, and 14 newer conversations closed since.
+  const longLived = ["recovery-taxes", "recovery-trip", "recovery-hiring"];
+  longLived.forEach((id, index) => inactive(id, index + 1));
+  for (let index = 0; index < 14; index++) inactive(`recovery-closed-${index}`, index + 10);
+  fs.writeFileSync(OPEN_CHATS_PATH, JSON.stringify({ version: 1, activeChatId: "a",
+    chats: [...longLived.map((sessionId, index) => ({ id: `chat-${index}`, sessionId })), { id: "chat-new", sessionId: null }] }));
+  sessions.pruneRecoverySessions();
+  for (const id of longLived) assert.ok(fs.existsSync(sessions.sessionPath(id)), `${id} is still saved`);
+  const closed = sessions.listSessions().filter((entry) => entry.id.startsWith("recovery-closed-"));
+  assert.equal(closed.length, sessions.MAX_RECOVERY_FILES, "open chats do not use up the places of closed conversations");
+  assert.ok(!fs.existsSync(sessions.sessionPath("recovery-closed-0")));
+
+  // A chat the user has since closed is an ordinary record again.
+  fs.writeFileSync(OPEN_CHATS_PATH, JSON.stringify({ version: 1, activeChatId: "a", chats: [{ id: "chat-0", sessionId: "recovery-taxes" }] }));
+  sessions.pruneRecoverySessions();
+  assert.ok(fs.existsSync(sessions.sessionPath("recovery-taxes")));
+  assert.ok(!fs.existsSync(sessions.sessionPath("recovery-trip")));
+
+  // A list that cannot be read protects everything: nothing is removed on a guess.
+  for (let index = 0; index < 5; index++) inactive(`recovery-later-${index}`, index + 40);
+  fs.writeFileSync(OPEN_CHATS_PATH, "{ not json");
+  const before = sessions.listSessions().length;
+  sessions.pruneRecoverySessions();
+  assert.equal(sessions.listSessions().length, before);
+});
+
 test("manual save count is bounded without deleting earlier saves", () => {
   for (let index = 0; index < MAX_SESSION_FILES; index++) rawSession(`manual-${index}`, sessions.serializeSession(state()));
   assert.throws(() => sessions.saveSession(state()), /Manual session limit/);
