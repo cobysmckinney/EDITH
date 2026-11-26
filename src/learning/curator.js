@@ -9,18 +9,23 @@ import { queueSuggestion } from "./state.js";
 import { archiveSkill } from "./skill-store.js";
 import { redactText } from "./redact.js";
 import { LEARNED_NAME } from "./safety.js";
+import { SKILL_FIELD_LIMITS, REQUIRED_SKILL_FIELDS } from "./skill-file.js";
 
 export const UNUSED_DAYS = 60;
 const MAX_SKILLS = 40;
 const MAX_MERGES = 5;
-const SKILL_FIELDS = { description: 240, when_to_use: 1_500, steps: 8_000, pitfalls: 3_000, verification: 1_500 };
+// A merge keeps the name of the skill it merges into, so it gives no name.
+const MERGE_FIELDS = Object.entries(SKILL_FIELD_LIMITS).filter(([field]) => field !== "name");
 
 export function learnedSkillRecords(skills) {
   // A hand-written file may have any name ("meeting notes.md"); only names
-  // the skill store can address are learned skills.
+  // the skill store can address are learned skills. A skill the user had
+  // EDITH learn from a source (/learn) is theirs to keep: it is never merged
+  // into another skill or archived for being unused.
   return skills.filter((skill) => !skill.builtIn && SKILL_FILE_NAME.test(skill.name)).map((skill) => {
     const file = readSkillFile(skill.name);
-    return file?.meta?.origin === "learned" ? { name: skill.name, description: file.meta.description, meta: file.meta, body: file.body, path: file.path } : null;
+    return file?.meta?.origin === "learned" && !file.meta.source
+      ? { name: skill.name, description: file.meta.description, meta: file.meta, body: file.body, path: file.path } : null;
   }).filter(Boolean).slice(0, MAX_SKILLS);
 }
 
@@ -58,9 +63,9 @@ export function parseCuratorReply(text, names) {
         new Set(group).size !== group.length) continue;
     const skill = { name: merge.into };
     let valid = merge.skill && typeof merge.skill === "object";
-    for (const [field, limit] of Object.entries(SKILL_FIELDS)) {
+    for (const [field, limit] of MERGE_FIELDS) {
       const value = merge.skill?.[field];
-      if (value === undefined && !["description", "steps"].includes(field)) continue;
+      if (value === undefined && !REQUIRED_SKILL_FIELDS.includes(field)) continue;
       if (typeof value !== "string" || !value.trim() || value.length > limit) valid = false;
       else skill[field] = value.trim();
     }

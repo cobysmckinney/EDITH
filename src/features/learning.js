@@ -125,6 +125,8 @@ export default {
   guidance: "Use session_search (then session_read) to recall how a task was done in an earlier conversation before working it out again.",
   createState: () => createLearner(),
   disposeState: (state) => state?.close?.(),
+  // The review in flight (and a curator pass after it), for unattended runs.
+  settle: (state) => state?.idle?.(),
   onRequestFinished: (event, { state }) => state?.onRequestFinished?.(event),
   turnNotes,
 };

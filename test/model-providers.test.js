@@ -125,7 +125,8 @@ test("balancing settings and catalogs persist, and views show the serving provid
     assert.equal(view.providers.find((entry) => entry.id === second.id).catalogSize, 2);
     assert.doesNotMatch(JSON.stringify(view), /first-key|two-key|"catalog"/);
     assert.equal(currentRoutes(process.env).length, 2);
-    providers.saveProvider({ id: second.id, name: "Two", apiUrl: "https://moved.invalid/v1", apiKey: "", toolMode: "bridge" });
+    // A new endpoint needs its own key: the saved one stays with its address.
+    providers.saveProvider({ id: second.id, name: "Two", apiUrl: "https://moved.invalid/v1", apiKey: "moved-key", toolMode: "bridge" });
     assert.deepEqual(providers.findProvider(second.id).catalog, [], "a new endpoint drops the old catalog");
     providers.setBalancing(false);
     assert.equal(currentRoutes(process.env).length, 0);

@@ -185,7 +185,7 @@ test("channel manifests list every file safely and expire", () => {
   assert.throws(() => parseChannelManifest(badModules.bytes, "stable"), /invalid values/);
 });
 
-test("checking a channel verifies its manifest, picks the newer of beta and stable, and falls back to latest.json", async (t) => {
+test("checking a channel verifies its manifest, picks the newer of beta and stable, and never reads latest.json", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "edith-update-check-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   installedCopy(root);
@@ -203,16 +203,14 @@ test("checking a channel verifies its manifest, picks the newer of beta and stab
   assert.equal((await checkChannel(root, "beta", options)).latest.commit, "abcdef123456", "a newer stable reaches beta users too");
   await assert.rejects(checkChannel(root, "stable", { ...options, publicKeys: RELEASE_PUBLIC_KEYS }), /not signed by the EDITH release key/);
   await assert.rejects(channelManifest("stable", { ...options, now: Date.parse("2027-06-01T00:00:00Z") }), /expired on 2027-05-01/);
-  // A server with only the format-1 files still updates stable.
+  // A server with only the format-1 files has no release for this updater:
+  // latest.json has no expiry (test/update-channels.test.js).
   const zip = Buffer.from("zip bytes");
   const { bytes, signature } = release(zip);
   const legacy = await releaseServer(t, { "latest.json": bytes, "latest.json.sig": Buffer.from(signature) });
-  const fallback = await channelManifest("stable", { baseUrl: legacy.baseUrl, publicKeys: [keys.publicKey] });
-  assert.equal(fallback.format, 1);
-  assert.equal(fallback.channel, "stable");
+  assert.equal(await channelManifest("stable", { baseUrl: legacy.baseUrl, publicKeys: [keys.publicKey] }), null);
   assert.equal(await channelManifest("beta", { baseUrl: legacy.baseUrl, publicKeys: [keys.publicKey] }), null);
-  const empty = await releaseServer(t, {});
-  await assert.rejects(channelManifest("stable", { baseUrl: empty.baseUrl, publicKeys: [keys.publicKey] }), /No EDITH release has been published/);
+  await assert.rejects(checkChannel(root, "stable", { baseUrl: legacy.baseUrl, publicKeys: [keys.publicKey] }), /No EDITH release has been published/);
   assert.match(installBlocker({ checkout: true }, { EDITH_NODE: "node" }), /git checkout/);
   assert.match(installBlocker({ checkout: false }, {}), /shortcut/);
 });
@@ -280,6 +278,39 @@ test("staging downloads only changed files, reuses dependencies and prepares the
   await assert.rejects(stageVersion(parseChannelManifest(tampered.bytes, "stable"), options), /did not match its signed checksum/);
   assert.equal(existsSync(versionPath(root, "bad0bad01234")), false);
   assert.equal(existsSync(join(root, "versions", ".staging-bad0bad01234")), false);
+});
+
+test("one failed download stops the others, and staging fails with its error once they have ended", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "edith-update-parallel-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  installedCopy(root);
+  const staged = channelRelease({ "src/main.js": "// new main", "src/a.js": "// a", "src/b.js": "// b", "src/c.js": "// c" }, { commit: "feedfeed1234" });
+  const wrong = `objects/${sha(Buffer.from("// new main"))}`;
+  const running = new Set();
+  let started = 0;
+  // Stands in for curl.exe: the other files are still being written when one arrives wrong.
+  const downloadFile = (url, partial, { signal }) => new Promise((done, fail) => {
+    started++;
+    if (url.endsWith(wrong)) return setTimeout(() => { writeFileSync(partial, "// evil"); done(); }, 20);
+    writeFileSync(partial, "half a file");
+    running.add(url);
+    signal.addEventListener("abort", () => setTimeout(() => { running.delete(url); fail(signal.reason); }, 20), { once: true });
+  });
+  const options = { root, baseUrl: "http://update.invalid/", downloadFile, record: () => {} };
+  await assert.rejects(stageVersion(parseChannelManifest(staged.bytes, "stable"), options), /\(src\/main\.js\) did not match its signed checksum/);
+  assert.equal(started, 4);
+  assert.equal(running.size, 0, "no download is still writing when staging has failed");
+  assert.equal(existsSync(join(root, "versions", ".staging-feedfeed1234")), false);
+
+  // Cancelling from outside stops every download the same way.
+  const cancel = new AbortController();
+  const hanging = (url, partial, { signal }) => new Promise((_done, fail) => {
+    running.add(url);
+    signal.addEventListener("abort", () => { running.delete(url); fail(signal.reason); }, { once: true });
+    if (running.size === 4) cancel.abort(new Error("closed"));
+  });
+  await assert.rejects(stageVersion(parseChannelManifest(staged.bytes, "stable"), { ...options, downloadFile: hanging, signal: cancel.signal }), /closed/);
+  assert.equal(running.size, 0);
 });
 
 test("a format-1 release stages from its zip", async (t) => {
@@ -362,6 +393,7 @@ test("the launcher starts the active release, and the install folder's copy when
   t.after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(join(root, "src", "update"), { recursive: true });
   cpSync(new URL("../src/main.js", import.meta.url), join(root, "src", "main.js"));
+  cpSync(new URL("../src/entry-point.js", import.meta.url), join(root, "src", "entry-point.js"));
   cpSync(new URL("../src/update/versions.js", import.meta.url), join(root, "src", "update", "versions.js"));
   cpSync(new URL("../src/update/cleanup.js", import.meta.url), join(root, "src", "update", "cleanup.js"));
   writeFileSync(join(root, "package.json"), JSON.stringify({ type: "module" }));
@@ -446,6 +478,55 @@ test("the Updates controller checks, downloads in the background, switches chann
   assert.match(dev.view().blocker, /git checkout/);
   await assert.rejects(dev.setChannel("beta"), /git checkout/);
   dev.dispose();
+});
+
+// A controller whose check finds `latest` newer; stage and the rest come from `overrides`.
+function controllerFor(t, overrides = {}) {
+  const root = mkdtempSync(join(tmpdir(), "edith-update-controller-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  installedCopy(root);
+  const latest = { commit: "aaaaaaaaaaaa", channel: "stable", version: "5.2.0", releasedAt: "2026-11-25T00:00:00Z", notes: "n", files: [] };
+  const staged = [];
+  const controller = createUpdateController({ packageRoot: root, root, env: { EDITH_NODE: process.execPath },
+    check: async () => ({ latest, installed: currentRelease(root), available: true }),
+    stage: async (manifest, { signal }) => { staged.push({ commit: manifest.commit, signal }); throw new Error("the download was not expected to start"); },
+    ...overrides });
+  return { root, latest, staged, controller, settle: () => new Promise((done) => setTimeout(done, 30)) };
+}
+
+test("an update that cannot take the staging lock says why instead of failing silently", async (t) => {
+  const { root, staged, controller, settle } = controllerFor(t);
+  // The install folder cannot hold versions/ (for example it is not writable).
+  writeFileSync(join(root, "versions"), "not a folder");
+  const rejections = [];
+  const onRejection = (reason) => rejections.push(reason);
+  process.on("unhandledRejection", onRejection);
+  t.after(() => process.off("unhandledRejection", onRejection));
+  await controller.checkNow();
+  await settle();
+  const view = controller.view();
+  assert.equal(view.phase, "error");
+  assert.match(view.error, /^The update could not be downloaded: .*versions/);
+  assert.equal(view.progress, null);
+  assert.deepEqual(staged, [], "nothing was downloaded");
+  assert.deepEqual(rejections, []);
+  controller.dispose();
+});
+
+test("an update check still running when the window closes starts no download", async (t) => {
+  let answer;
+  const phases = [];
+  const { root, latest, staged, controller, settle } = controllerFor(t, { onChange: (view) => phases.push(view.phase),
+    check: (folder) => new Promise((done) => { answer = () => done({ latest, installed: currentRelease(folder), available: true }); }) });
+  const checking = controller.checkNow();
+  controller.dispose();
+  answer();
+  await checking;
+  await settle();
+  assert.deepEqual(staged, [], "the closed window's check downloads nothing");
+  assert.deepEqual(phases, ["checking"], "and reports nothing more");
+  assert.equal(existsSync(join(root, "versions", ".staging.lock")), false);
+  assert.equal(readActive(root).stable, null);
 });
 
 test("a version bump alone does not count as changed dependencies", (t) => {

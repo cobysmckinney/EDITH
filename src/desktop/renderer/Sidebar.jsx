@@ -2,7 +2,7 @@ import React, { memo, useEffect, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { BRAND } from './brand.js';
 import { chatStatusView, chatTitle, relativeTime, canSettle, sidebarSections } from './chat-store.js';
-import { botSidebarView, botChatOf, chatsWithoutBots } from './bots-view.js';
+import { botSidebarView, botChatOf, botChatsWaiting, chatsWithoutBots } from './bots-view.js';
 import { whenLabel } from './ui.jsx';
 import { navLayout, menuIndexAfterKey } from './nav-view.js';
 
@@ -138,7 +138,9 @@ function BotsGroup({ bots, list, selectedChatId, page, onOpenBot, onRunBot, onMa
     <button type="button" className="icon-button" aria-label="New bot" title="New bot" onClick={onNewBot}><Icon name="plus" size={14} /></button>
     <button type="button" id="nav-bots" className="icon-button" aria-label="Open Bots" title="All bots" onClick={() => onNavigate('bots')}><Icon name="arrow" size={14} /></button>
   </>;
-  return <SidebarGroup id="bots" label="Bots" count={bots?.length ?? 0} storageKey="edith.botsOpen" actions={actions}>
+  // A bot's chat that waits on the user is in no chat section: say so here.
+  const waiting = botChatsWaiting(bots, list);
+  return <SidebarGroup id="bots" label="Bots" count={waiting || (bots?.length ?? 0)} urgent={waiting > 0} storageKey="edith.botsOpen" actions={actions}>
     {bots?.length
       ? <ul id="bots-list" className="side-list">{bots.map(bot => {
         const chat = botChatOf(list, bot.id);

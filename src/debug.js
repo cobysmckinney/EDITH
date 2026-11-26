@@ -1,5 +1,5 @@
 import { readFileSync, readdirSync, statSync, mkdirSync, writeFileSync, chmodSync, rmSync } from "node:fs";
-import { join, resolve, relative, isAbsolute } from "node:path";
+import { join, relative, isAbsolute } from "node:path";
 import { release, totalmem, freemem, cpus } from "node:os";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 import { diagnosticEvents, failureKind, errorFingerprint, recordDiagnostic, RUN_ID } from "./diagnostics.js";
 import { readRecentEvents, eventLogSummary, eventLogWriting } from "./event-log.js";
 import { CONFIG_DIR, DEBUG_DIR } from "./constants.js";
+import { isEntryPoint } from "./entry-point.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
@@ -259,33 +260,203 @@ export function saveDebugPack(pack) {
   return path;
 }
 
-async function main() {
-  const args = process.argv.slice(2);
+// --- Reading a pack ----------------------------------------------------------
+// A plain-text summary of a decoded pack, for the user who wants to see what
+// a pack holds before sending it and for whoever receives one. The file may
+// come from anyone: every value is printed as a short line without control
+// characters, lists are cut to a fixed length, and nothing outside the fields
+// a pack is built from is shown.
+
+const MAX_PACK_FILE_BYTES = 16_000_000;
+export const DEFAULT_READ_EVENTS = 30;
+const MAX_READ_EVENTS = 400;
+const MAX_READ_FRAMES = 25;
+const MAX_READ_TOOLS = 40;
+const SETTING_KEYS = [...NUMERIC_KEYS, ...DECIMAL_KEYS, ...Object.keys(ENUM_KEYS)];
+const STORED_KEYS = ["sessions", "recovery_records", "skills", "tools", "memories", "attachments", "schedule_jobs", "approval_rules", "debug_packs"];
+const EVENT_FIELDS = ["tool", "action", "source", "phase", "mode", "kind", "outcome", "job", "provider", "decision", "origin", "ok", "request",
+  "round", "rounds", "tool_calls", "duration_ms", "status", "exit_code", "attempt", "count", "chars", "messages", "bytes", "prompt_tokens",
+  "completion_tokens", "failure", "error_code", "error_fingerprint"];
+
+function plain(value, max = 80) {
+  return String(value ?? "").replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").slice(0, max);
+}
+
+const known = (value) => value !== undefined && value !== null && value !== "";
+const list = (value) => (Array.isArray(value) ? value : []);
+const record = (value) => (value && typeof value === "object" && !Array.isArray(value) ? value : {});
+const clock = (at) => plain(at, 40).replace(/^\d{4}-\d{2}-\d{2}T(\d{2}:\d{2}:\d{2}).*$/, "$1");
+const yesNo = (value) => (value ? "yes" : "no");
+
+function incidentLines(pack) {
+  const incident = record(pack.incident);
+  if (pack.trigger !== "incident" || !known(incident.kind)) return [`Trigger:   ${plain(pack.trigger) || "unknown"}`];
+  const error = record(incident.error);
+  const lines = [`Trigger:   incident: ${plain(incident.kind)}${known(incident.phase) ? ` (while: ${plain(incident.phase)})` : ""}`];
+  if (known(error.failure) || known(error.name)) {
+    lines.push(`Error:     ${plain(error.name) || "Error"}, category ${plain(error.failure) || "unknown"}, fingerprint ${plain(error.fingerprint) || "none"}` +
+      `${known(error.status) ? `, HTTP status ${plain(error.status, 8)}` : ""}`);
+  }
+  const frames = list(error.frames).slice(0, MAX_READ_FRAMES);
+  if (frames.length) lines.push("Frames:", ...frames.map((frame) => `  ${plain(frame, 200)}`));
+  return lines;
+}
+
+function settingsLine(settings) {
+  const { endpoint, api_key_present: apiKey, model_configured: model, search_api_key_present: searchKey, ...flags } = record(settings);
+  const address = record(endpoint);
+  const where = address.valid === false ? "not set or not a URL"
+    : `${plain(address.protocol, 10)} ${address.loopback ? "this computer" : address.openai ? "api.openai.com" : "another host"}`;
+  // Only the settings a pack is built from (safeConfig), whatever the file holds.
+  const pairs = SETTING_KEYS.filter((key) => known(flags[key])).map((key) => `${key}=${plain(flags[key], 20)}`);
+  return `endpoint ${where}; API key saved: ${yesNo(apiKey)}; model chosen: ${yesNo(model)}; search key saved: ${yesNo(searchKey)}` +
+    `${pairs.length ? `; ${pairs.join(", ")}` : ""}`;
+}
+
+function storedLine(stored) {
+  const counts = record(stored);
+  const parts = STORED_KEYS.filter((key) => Number.isFinite(counts[key])).map((key) => `${counts[key]} ${key.replaceAll("_", " ")}`);
+  const log = record(counts.logs);
+  if (Number.isFinite(log.files)) parts.push(`${log.files} log files (${Math.round((Number(log.bytes) || 0) / 1000)} kB)`);
+  return parts.join(", ") || "unknown";
+}
+
+function agentLines(agent) {
+  if (!agent || typeof agent !== "object") return ["Agent:     no state recorded"];
+  if (agent.unavailable) return ["Agent:     state could not be read"];
+  const request = record(agent.active_request);
+  const working = known(request.id)
+    ? `request ${plain(request.id, 12)}${known(request.kind) ? ` (${plain(request.kind, 30)})` : ""}: ${Number(request.rounds) || 0} rounds, ` +
+      `${Number(request.tool_calls) || 0} tool calls, ${Number(request.failures) || 0} failed, running ${Math.round((Number(request.elapsed_ms) || 0) / 1000)} s`
+    : "no request running";
+  const facts = [["tool_mode", "tool mode"], ["messages", "messages"], ["compactions", "compactions"], ["skills", "skills"], ["custom_tools", "custom tools"]]
+    .filter(([key]) => known(agent[key])).map(([key, label]) => `${label} ${plain(agent[key], 20)}`);
+  const lines = [`Agent:     ${working}${facts.length ? `; ${facts.join(", ")}` : ""}`];
+  const tools = list(agent.tool_timeline).slice(-MAX_READ_TOOLS);
+  if (!tools.length) return lines;
+  lines.push("Recent tools (oldest first):");
+  for (const item of tools.map(record)) {
+    const name = `${plain(item.tool, 40) || "?"}${known(item.action) ? ` ${plain(item.action, 30)}` : ""}`;
+    lines.push(`  ${clock(item.at)}  ${name.padEnd(28)} ${item.ok ? "ok    " : "FAILED"}  ${Number(item.duration_ms) || 0} ms${item.ok || !known(item.failure) ? "" : `  ${plain(item.failure, 40)}`}`);
+  }
+  return lines;
+}
+
+function eventLine(event) {
+  const fields = EVENT_FIELDS.filter((key) => known(event[key])).map((key) => `${key}=${plain(event[key], 40)}`);
+  return `  ${clock(event.at)}  ${plain(event.event, 40) || "?"}${fields.length ? `  ${fields.join(" ")}` : ""}`;
+}
+
+// events: how many of the newest events to list (0 to 400).
+export function describeDebugPack(pack, { events = DEFAULT_READ_EVENTS } = {}) {
+  if (!pack || typeof pack !== "object" || !/^edith-debug-v\d+$/.test(pack.schema ?? "")) throw new Error("This is not an EDITH debug pack.");
+  const system = record(pack.system), running = record(pack.process), cua = record(pack.cua), powershell = record(pack.powershell);
+  const lines = [
+    `EDITH debug pack (${plain(pack.schema, 30)})`,
+    `Created:   ${plain(pack.created_at, 40)}`,
+    `Version:   EDITH ${plain(pack.version, 40)}, ${plain(pack.interface, 20) || "unknown"} interface, run ${plain(pack.run, 40)}`,
+    ...incidentLines(pack),
+    `System:    ${plain(system.platform, 20)} ${plain(system.arch, 10)}, OS ${plain(system.os_release, 40)}, Node.js ${plain(system.node, 20)}` +
+      `${known(system.electron) ? `, Electron ${plain(system.electron, 20)}` : ""}, ${Number(system.cpus) || 0} CPUs, ` +
+      `${Number(system.total_memory_mb) || 0} MB memory (${Number(system.free_memory_mb) || 0} MB free)`,
+    `Process:   running ${Number(running.uptime_s) || 0} s, ${Number(running.rss_mb) || 0} MB in use (${Number(running.heap_used_mb) || 0} MB JavaScript heap)`,
+    `Settings:  ${pack.config_readable === false ? "the config file could not be read; " : ""}${settingsLine(pack.settings)}`,
+    `Stored:    ${storedLine(pack.edith_dir)}`,
+    `Cua:       driver ${plain(cua.version, 40) || "unknown"}${known(record(cua.state).driver) ? `, ${plain(record(cua.state).driver, 40).replaceAll("_", " ")}` : ""}`,
+  ];
+  if (powershell.supported_platform) lines.push(`PowerShell: ${plain(powershell.version, 20) || `could not be started (${plain(powershell.failure, 40) || "unknown"})`}`);
+  lines.push(...agentLines(pack.agent));
+  const all = [...list(pack.recent_log), ...list(pack.events)].filter((event) => event && typeof event === "object");
+  const count = Math.min(MAX_READ_EVENTS, Math.max(0, Math.trunc(Number(events)) || 0));
+  const shown = count ? all.slice(-count) : [];
+  lines.push(`Events:    ${all.length} in the pack${shown.length ? `; the last ${shown.length}, oldest first:` : ""}`, ...shown.map(eventLine));
+  lines.push(`Sources:   ${Object.keys(record(pack.sources)).length} files hashed (compare with a release to see local changes)`);
+  if (known(pack.scope)) lines.push(`Scope:     ${plain(pack.scope, 400)}`);
+  return `${lines.join("\n")}\n`;
+}
+
+// The decoded pack in a saved pack file.
+export function readDebugPackFile(path) {
+  let size;
+  try { size = statSync(path).size; } catch { throw userError(`No such file: ${path}`); }
+  if (size > MAX_PACK_FILE_BYTES) throw userError("That file is too large to be a debug pack.");
+  try { return parseDebugPackFile(readFileSync(path, "utf8")); }
+  catch { throw userError("That file does not hold a readable EDITH debug pack."); }
+}
+
+// --- The debug command ---------------------------------------------------------
+// node src/main.js debug [options] (and npm run debug -- [options]).
+
+export const DEBUG_USAGE = [
+  "debug                   save a debug pack now (metadata only) and print its path",
+  "debug --list            list the saved packs, newest first",
+  "debug --latest          print the newest saved pack, for sending",
+  "debug --read [file]     show what a pack holds in plain text (the newest saved one without a file)",
+  "      --events <n>      with --read: list the last n events (default 30)",
+  "debug --run             start the terminal to reproduce a problem; saves a pack after /exit",
+  "      --print           with a save: also print the new pack",
+].join("\n");
+const DEBUG_FLAGS = new Set(["--list", "--latest", "--read", "--events", "--run", "--print", "--help"]);
+
+// An error whose message is written for the user and safe to print.
+function userError(message) {
+  return Object.assign(new Error(message), { forUser: true });
+}
+
+function newestPack() {
+  const latest = listDebugPacks()[0];
+  if (!latest) throw userError(`No debug packs in ${DEBUG_DIR}.`);
+  return latest;
+}
+
+// The value after a flag, or null when the next argument is another flag.
+function valueAfter(args, flag) {
+  const value = args[args.indexOf(flag) + 1];
+  return value === undefined || value.startsWith("--") ? null : value;
+}
+
+function checkDebugArguments(args) {
+  const values = new Set(["--read", "--events"].filter((flag) => args.includes(flag)).map((flag) => valueAfter(args, flag)).filter((value) => value !== null));
+  const unknown = args.find((argument) => !DEBUG_FLAGS.has(argument) && !values.has(argument));
+  if (unknown !== undefined) throw Object.assign(userError(`Unknown debug option: ${plain(unknown, 60)}\n\n${DEBUG_USAGE}`), { usage: true });
+}
+
+function readCommand(args, write) {
+  const file = valueAfter(args, "--read");
+  const events = args.includes("--events") ? Number(valueAfter(args, "--events")) : DEFAULT_READ_EVENTS;
+  if (!Number.isInteger(events) || events < 0) throw Object.assign(userError(`--events needs a number from 0 to ${MAX_READ_EVENTS}.`), { usage: true });
+  const path = file ?? newestPack().path;
+  write(`${path}\n${describeDebugPack(readDebugPackFile(path), { events })}`);
+}
+
+// write: where printed packs and listings go (stdout); note: progress lines (stderr).
+export async function runDebugCli(args = process.argv.slice(2), { write = (text) => process.stdout.write(text), note = (text) => console.error(text) } = {}) {
+  checkDebugArguments(args);
+  if (args.includes("--help")) { write(`${DEBUG_USAGE}\n`); return; }
   if (args.includes("--list")) {
     const packs = listDebugPacks();
-    console.log(packs.length ? packs.map((pack) => `${pack.modified}  ${pack.trigger}${pack.kind ? `:${pack.kind}` : ""}  ${pack.path}`).join("\n") : `No debug packs in ${DEBUG_DIR}.`);
+    write(`${packs.length ? packs.map((pack) => `${pack.modified}  ${pack.trigger}${pack.kind ? `:${pack.kind}` : ""}  ${pack.path}`).join("\n") : `No debug packs in ${DEBUG_DIR}.`}\n`);
     return;
   }
-  if (args.includes("--latest")) {
-    const latest = listDebugPacks()[0];
-    if (!latest) throw new Error(`No debug packs in ${DEBUG_DIR}.`);
-    process.stdout.write(readFileSync(latest.path, "utf8"));
-    return;
-  }
+  if (args.includes("--latest")) { write(readFileSync(newestPack().path, "utf8")); return; }
+  if (args.includes("--read")) { readCommand(args, write); return; }
   if (args.includes("--run")) {
-    console.error("Debug capture active. Reproduce the problem, then /exit. No conversation content is captured.");
+    note("Debug capture active. Reproduce the problem, then /exit. No conversation content is captured.");
     try { await (await import("./cli.js")).start(); }
     catch (error) { recordDiagnostic("debug_session_failure", { error }); }
   }
   const pack = await collectDebugPack();
   const path = saveDebugPack(pack);
-  if (args.includes("--print")) process.stdout.write(formatDebugPack(pack));
-  console.error(`Debug pack saved: ${path}\nPrint it with: npm run debug -- --latest`);
+  if (args.includes("--print")) write(formatDebugPack(pack));
+  note(`Debug pack saved: ${path}\nSee what it holds with: debug --read   Print it for sending with: debug --latest`);
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  main().catch((error) => {
-    console.error(`Debug collection failed: ${error.message.startsWith("No debug packs") ? error.message : failureKind(error)}`);
-    process.exitCode = 1;
-  });
+// Prints why the debug command failed and sets the exit code (2: wrong usage).
+// Only messages written for the user are printed; any other error is named
+// by its category, since its text could carry local details.
+export function reportDebugFailure(error, note = (text) => console.error(text)) {
+  note(error?.forUser ? error.message : `Debug collection failed: ${failureKind(error)}`);
+  process.exitCode = error?.usage ? 2 : 1;
 }
+
+if (isEntryPoint(import.meta.url)) runDebugCli().catch((error) => reportDebugFailure(error));

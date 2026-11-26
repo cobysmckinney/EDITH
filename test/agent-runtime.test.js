@@ -460,7 +460,9 @@ test("read-only calls in one turn run concurrently as a batch; a mutating call i
   const { agent } = await agentWith(async () => (++count === 1 ? calls("ra", "rb", "mut", "rc") : final()), tools);
 
   const submitted = agent.submit("run batch");
-  for (let i = 0; i < 100 && started.length < 2; i++) await new Promise((resolve) => setImmediate(resolve));
+  // The checkpoint before dispatch is written with asynchronous I/O: it takes
+  // a little time, not a fixed number of event-loop turns.
+  for (const deadline = Date.now() + 5_000; started.length < 2 && Date.now() < deadline;) await new Promise((resolve) => setImmediate(resolve));
   // Both read-only calls started before either finished, and neither the
   // mutating call nor the read-only call after it started yet.
   assert.deepEqual(started, ["ra", "rb"]);
@@ -1757,7 +1759,7 @@ for (const mode of ['native', 'bridge']) {
     process.env.TOOL_MODE = mode;
     const { xlsxZip } = await import('./fixtures/xlsx-package.js');
     const path = join(workspace, `document-${mode}.xlsx`);
-    writeFileSync(path, xlsxZip(['<row r="2"><c r="B2" t="inlineStr"><is><t>first XLSX</t></is></c><c r="C2"><f>1+1</f><v>2</v></c></row>']));
+    writeFileSync(path, xlsxZip(['<row r="2"><c r="B2" t="inlineStr"><is><t>first XLSX</t></is></c></row><row r="3"><c r="C3"><f>1+1</f><v>2</v></c></row>']));
     let round = 0; const outputs = [];
     const call = (name, args) => mode === 'native'
       ? finishReply({ role: 'assistant', content: null, tool_calls: [{ id: `xlsx-${round}`, type: 'function', function: { name, arguments: JSON.stringify(args) } }] }, 'tool_calls')
@@ -1774,8 +1776,8 @@ for (const mode of ['native', 'bridge']) {
     });
     await agent.submit('Read spreadsheet');
     assert.equal(round, 3);
-    assert(outputs.some(text => text.includes('first XLSX') && text.includes('B2')));
-    assert(outputs.some(text => text.includes('cached_value') && text.includes('C2')));
+    assert(outputs.some(text => text.includes('first XLSX') && text.includes('cells')));
+    assert(outputs.some(text => text.includes('cached_value') && text.includes('1+1')));
     assert.equal(agent.sessionSnapshot().taskEvidence.actions.length, 0);
   });
 }

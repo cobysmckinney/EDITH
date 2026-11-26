@@ -10,6 +10,7 @@ import { boundToolResult } from "./tool-results.js";
 import { visibleToolDefinitions, toolGroupCatalog, toolGuidanceLines } from "./toolsets.js";
 import { isHostRequestStart, unwrapInlineCode, FENCE_LINE } from "./host-requests.js";
 import { workspaceDirectory, hasChosenDirectory } from "./workspace.js";
+import { interactiveWebRoute, hasOwnBrowser } from "./web-routing.js";
 
 // Repeated at the end of every bridge request, where recent text weighs most.
 export const BRIDGE_REMINDER =
@@ -66,6 +67,8 @@ export function buildRuntimeContext(
   // Workflow notes only for tools this run actually has (a subagent has fewer).
   const offeredNames = new Set(allTools.map((tool) => tool.function?.name));
   const offered = (name) => offeredNames.has(name);
+  // EDITH's browser where this run has it, the computer tool otherwise.
+  const webRoute = interactiveWebRoute(offered);
   const protocol = mode === "native"
     ? "This request declares host functions in the API tools field. If the provider " +
       "forwards those declarations, use tool_calls when local inspection or editing is " +
@@ -92,10 +95,12 @@ export function buildRuntimeContext(
     "Choose tools around the user's outcome; do not assume every task is a software project. " +
     "Verify results before reporting completion.\n" +
     (offered("web_search") ? "- Web: use web_search and web_fetch for public information; they are much faster than " +
-    "the computer tool, which is for logged-in sites and interaction.\n" : "") +
+    `${webRoute.label}, which is for logged-in sites and interaction.\n` : "") +
     (offered("computer") ? "- Desktop: work alongside the user, not in their place; they keep using their mouse, " +
     "keyboard and screen while you work. Use the computer tool's background, window-targeted " +
-    "actions (and its browser operations for logged-in pages). Never launch, open or focus apps, " +
+    (webRoute.tool === "computer" ? "actions (and its browser operations for logged-in pages). "
+      : `actions for desktop apps; websites go to ${webRoute.label}, not to the user's browser. `) +
+    "Never launch, open or focus apps, " +
     "windows, documents or URLs, send keystrokes or clicks, move the cursor, or take screenshots " +
     "or OCR through run_shell or ad-hoc scripts. If an app is not open, or a background action is " +
     "refused or unsupported, stop and ask the user (for example, to open the app) instead of " +
@@ -347,7 +352,12 @@ export function buildRequestMessages(
   const computerUsed = history.slice(Math.max(0, currentUserIndex)).some(message =>
     message.tool_calls?.some(call => call.function?.name === "computer") ||
     message.role === "assistant" && typeof message.content === "string" && /\bedith:\s*computer\(/i.test(message.content));
-  const routed = skillsForConversation(skills, requests, { computerUsed, activeNames: turnState.activeSkills ?? [] });
+  // With EDITH's own browser among this run's tools, a message about a website
+  // loads that tool group (the browser feature's requiredGroups), not the
+  // full computer-use skill.
+  const offeredNames = new Set((toolDefinitions ?? []).map((tool) => tool.function?.name));
+  const ownBrowser = hasOwnBrowser((name) => offeredNames.has(name));
+  const routed = skillsForConversation(skills, requests, { computerUsed, activeNames: turnState.activeSkills ?? [], ownBrowser });
   const workflows = routed.filter((skill) => skill.selected);
   // Lets the caller record which skills were sent in full (keyword trigger,
   // name or an earlier use_skill), e.g. for skill usage statistics.
@@ -479,6 +489,25 @@ export class BridgeProtocolError extends Error {}
 // note's source is "URL, file path, message", and may be empty or several lines.
 const FREE_TEXT_ARGUMENTS = { task_notes: ["source"] };
 
+// Parameter names a built-in tool used to have. They are no longer in the
+// definition the model is given, but saved sessions and learned skills still
+// call with them, and the tool still accepts them.
+const FORMER_ARGUMENT_NAMES = { read_file: { filename: "path" } };
+
+// The arguments as the current definition names them, for checking against
+// it. The call itself keeps the names it was made with.
+function withCurrentNames(name, args) {
+  const former = FORMER_ARGUMENT_NAMES[name];
+  if (!former || !Object.keys(former).some((key) => Object.hasOwn(args, key))) return args;
+  const current = { ...args };
+  for (const [oldName, newName] of Object.entries(former)) {
+    if (!Object.hasOwn(current, oldName)) continue;
+    if (!Object.hasOwn(current, newName)) current[newName] = current[oldName];
+    delete current[oldName];
+  }
+  return current;
+}
+
 export function validateToolArguments(name, args, toolDefinitions = TOOL_DEFINITIONS) {
   const definition = toolDefinitions.find((tool) => tool.function.name === name);
   if (!definition) throw new BridgeProtocolError(`Unknown host tool: ${name}. Nothing executed.`);
@@ -486,7 +515,7 @@ export function validateToolArguments(name, args, toolDefinitions = TOOL_DEFINIT
     throw new BridgeProtocolError(`${name} arguments must be a JSON object.`);
   }
   try {
-    validateSchemaValue(args, definition.function.parameters, `${name} arguments`);
+    validateSchemaValue(withCurrentNames(name, args), definition.function.parameters, `${name} arguments`);
     if (name === "computer") {
       validateComputerOperation(args.operation, args.arguments);
       validateComputerExpectation(args.operation, args.arguments, args.expect);

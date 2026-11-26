@@ -1,5 +1,5 @@
 // Read-only strict XLSX subset; shared ZIP inflation and namespace-aware XML limits.
-import { zipParts, parseXml } from './docx-extraction.js';
+import { zipParts, parseXml, ExtractionLimit, grouped } from './docx-extraction.js';
 const S = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
 const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const P = 'http://schemas.openxmlformats.org/package/2006/relationships';
@@ -27,14 +27,24 @@ const SILENT_PARTS = [/^xl\/calcChain\.xml$/, /^xl\/printerSettings\/printerSett
 const fail = () => { throw new Error('Malformed or unsafe XLSX package.'); };
 const attr = (tag, name) => tag.attributes[name]?.value;
 const local = (tag, uri) => tag.uri === uri ? tag.local : '';
-const MAX_CELLS = 10_000, MAX_TEXT = 8_000, MAX_SHEETS = 32;
+// Each limit bounds what one workbook can make EDITH hold or do. Going over
+// one is reported by name; none of them means the workbook is damaged.
+// MAX_CELLS bounds the result: a larger workbook is cut off there and
+// reported as partial, not refused. The shared string table has to be read
+// whole (any cell may name any entry); its XML is already bounded by the ZIP
+// reader's limit for one part, and MAX_SHARED_STRINGS bounds its entries.
+const MAX_CELLS = 10_000, MAX_TEXT = 8_000, MAX_SHEETS = 32, MAX_SHARED_STRINGS = 200_000;
+const overLimit = message => { throw new Error(message); };
+// Thrown (it is not an error) to stop reading a sheet when MAX_CELLS is
+// reached. range: the extent that sheet declares for itself, if any.
+class CellLimit { constructor(range) { this.range = range; } }
 function xmlRead(xml, open, text, close, check) {
   const stack = [];
   parseXml(xml, {
     open(tag) { const parent = stack.at(-1) ?? ''; stack.push(tag.local); open?.(tag, parent, stack.length); },
     text(value) { text?.(value, stack.at(-1), stack.length); },
     close(tag) { close?.(tag, stack.at(-1), stack.length); stack.pop(); },
-  }, check);
+  }, check, 'XLSX');
 }
 function relationships(xml, check) {
   const result = new Map(); let root = false;
@@ -56,11 +66,17 @@ function sharedStrings(xml, check) {
   xmlRead(xml, (tag, parent, depth) => {
     const name = local(tag, S);
     if (depth === 1) { if (name !== 'sst') fail(); root = true; }
-    if (depth === 2 && parent === 'sst' && name === 'si') { current = ''; if (strings.length >= MAX_CELLS) fail(); }
+    if (depth === 2 && parent === 'sst' && name === 'si') {
+      current = '';
+      if (strings.length >= MAX_SHARED_STRINGS) overLimit(`XLSX shared string limit exceeded: more than ${grouped(MAX_SHARED_STRINGS)} shared strings.`);
+    }
     if (name === 'si' && depth !== 2 || name === 't' && current === null) fail();
     if (name === 'rPh') phonetic = true;
   }, (value, name) => {
-    if (name === 't' && current !== null && !phonetic) { current += value; if (current.length > MAX_TEXT) fail(); }
+    if (name === 't' && current !== null && !phonetic) {
+      current += value;
+      if (current.length > MAX_TEXT) overLimit(`XLSX text limit exceeded: shared string ${strings.length + 1} is longer than ${grouped(MAX_TEXT)} characters.`);
+    }
   }, (tag, name, depth) => {
     if (name === 'rPh') phonetic = false;
     if (depth === 2 && name === 'si') { strings.push(current); current = null; }
@@ -68,19 +84,24 @@ function sharedStrings(xml, check) {
   if (!root) fail();
   return strings;
 }
+// Reads one sheet's cells into items; throws CellLimit when MAX_CELLS stops it.
 function parseSheet(xml, name, index, shared, items, warnings, check) {
-  let root = false, inData = false, row = 0, cell = null, capture = '', captureText = false, count = 0;
+  let root = false, inData = false, row = 0, cell = null, capture = '', captureText = false, count = 0, range = null;
+  // Addresses of the current row. A cell's row must be the current row and
+  // rows only increase, so a duplicate can only be in the same row.
   const seen = new Set();
   // A filled-down formula is written once, in its first cell; the cells
   // below carry an empty <f t="shared" si="N"/> that refers to it.
   const sharedFormulas = new Map();
+  const tooLong = () => overLimit(`XLSX text limit exceeded: cell ${cell.address} of sheet ${index} (${name}) holds more than ${grouped(MAX_TEXT)} characters.`);
   xmlRead(xml, (tag, parent, depth) => {
     const n = local(tag, S);
     if (depth === 1) { if (n !== 'worksheet') fail(); root = true; }
+    if (n === 'dimension' && parent === 'worksheet' && /^[A-Z]{1,3}[1-9]\d{0,6}(:[A-Z]{1,3}[1-9]\d{0,6})?$/.test(attr(tag, 'ref') ?? '')) range = attr(tag, 'ref');
     if (n === 'sheetData') { if (inData || parent !== 'worksheet') fail(); inData = true; }
     if (n === 'row') { if (!inData || parent !== 'sheetData') fail();
       const r = Number(attr(tag, 'r'));
-      if (!Number.isInteger(r) || r <= row || r > 1_048_576) fail(); row = r;
+      if (!Number.isInteger(r) || r <= row || r > 1_048_576) fail(); row = r; seen.clear();
     }
     if (n === 'c') {
       if (!inData || parent !== 'row' || cell) fail();
@@ -95,7 +116,7 @@ function parseSheet(xml, name, index, shared, items, warnings, check) {
       if (n === 'f') cell.sharedIndex = attr(tag, 't') === 'shared' ? attr(tag, 'si') ?? null : null;
       capture = ''; captureText = true;
     }
-  }, (value) => { if (captureText) { capture += value; if (capture.length > MAX_TEXT) fail(); } },
+  }, (value) => { if (captureText) { capture += value; if (capture.length > MAX_TEXT) tooLong(); } },
   (tag, n) => {
     if (!cell) { if (n === 'sheetData') inData = false; return; }
     if (n === 'v') { cell.value = capture; cell.hasValue = true; captureText = false; }
@@ -111,11 +132,15 @@ function parseSheet(xml, name, index, shared, items, warnings, check) {
         }
       }
     }
-    if (n === 't' && captureText) { cell.value = (cell.value ?? '') + capture; if (cell.value.length > MAX_TEXT) fail(); cell.hasValue = true; captureText = false; }
+    if (n === 't' && captureText) { cell.value = (cell.value ?? '') + capture; if (cell.value.length > MAX_TEXT) tooLong(); cell.hasValue = true; captureText = false; }
     if (n !== 'c') return;
+    if (cell.formula !== null && cell.formula.length > MAX_TEXT) tooLong();
     const { type, formula, value, hasValue, sharedIndex: _sharedIndex, ...location } = cell;
     cell = null;
     if (!hasValue && formula === null) return;
+    // The cap bounds the result. Stop here and let the caller report the
+    // rest as omitted, instead of refusing a workbook that is only large.
+    if (items.length >= MAX_CELLS) throw new CellLimit(range);
     let kind, decoded;
     if (type === 's') {
       if (!/^(0|[1-9]\d*)$/.test(value ?? '') || !Number.isSafeInteger(Number(value)) || shared[Number(value)] === undefined) fail();
@@ -126,15 +151,23 @@ function parseSheet(xml, name, index, shared, items, warnings, check) {
     else if (type === 'e') { kind = 'error'; decoded = value; warnings.add('Spreadsheet error cells are not computed values.'); }
     else fail();
     if (formula !== null) {
-      if (!formula || formula.length > MAX_TEXT) fail();
+      if (!formula) fail();
       items.push({ ...location, kind: 'formula', formula, cached_value: hasValue ? decoded : null, cached_kind: hasValue ? kind : null });
       warnings.add('Formula results are cached values only; formulas are not recalculated.');
       if (!hasValue) warnings.add('Formula has no cached value.');
     } else items.push({ ...location, kind, value: decoded });
-    if (++count > MAX_CELLS || items.length > MAX_CELLS) fail();
+    count++;
   }, check);
   if (!root || inData || cell) fail();
   if (!count) warnings.add(`Empty sheet ${index}; no extractable cells.`);
+}
+const firstFive = names => `${names.slice(0, 5).join(', ')}${names.length > 5 ? ` and ${names.length - 5} more` : ''}`;
+// last: the last cell extracted; stopped: the sheet being read at the limit;
+// unread: the names of the sheets after it.
+function cellLimitWarning(last, stopped, unread) {
+  const later = unread.length ? ` and ${unread.length} later sheet${unread.length === 1 ? '' : 's'} (${firstFive(unread)})` : '';
+  return `Cell limit reached: only the first ${grouped(MAX_CELLS)} cells were extracted, ending at ${last.address} of sheet ${last.sheet_index} (${last.sheet}). ` +
+    `The rest of sheet ${stopped.index} (${stopped.name})${stopped.range ? `, whose declared range is ${stopped.range},` : ''}${later} omitted.`;
 }
 // Unknown parts are never read. Inert ones are skipped (with a warning when
 // they may hold content such as charts or comments); linking or active parts
@@ -149,7 +182,7 @@ function skippedParts(names) {
   return skipped;
 }
 export function parseXlsx(bytes, check) {
-  const zip = zipParts(bytes, check);
+  const zip = zipParts(bytes, check, 'XLSX');
   const skipped = skippedParts(zip.names);
   const names = new Set(zip.names);
   let main = false; const declared = new Map();
@@ -192,13 +225,17 @@ export function parseXlsx(bytes, check) {
     if (n === 'externalReferences' || n === 'externalReference' || n === 'oleLink' || n === 'ddeLink') fail();
     if (n === 'sheet' && parent === 'sheets') {
       const name = attr(tag, 'name'), id = tag.attributes[`${R}/id`]?.value ?? tag.attributes['r:id']?.value;
-      if (!name || name.length > 128 || sheetNames.has(name) || !id || sheets.length >= MAX_SHEETS) fail();
+      if (!name || name.length > 128 || sheetNames.has(name) || !id) fail();
+      if (sheets.length >= MAX_SHEETS) overLimit(`XLSX sheet limit exceeded: the workbook has more than ${MAX_SHEETS} sheets.`);
       sheetNames.add(name); sheets.push({ name, id });
     }
   }, null, null, check);
   if (!root || !sheets.length) fail();
   const shared = names.has('xl/sharedStrings.xml') ? sharedStrings(zip.read('xl/sharedStrings.xml'), check) : [];
   const items = [], warnings = new Set(); const referenced = new Set();
+  // stopped: the sheet being read when the cell limit was reached; the
+  // sheets after it are checked like the others but not read (unread).
+  let stopped = null, sheetsLeftOut = false; const unread = [];
   for (const [i, sheet] of sheets.entries()) {
     check();
     const rel = rels.get(sheet.id);
@@ -210,14 +247,23 @@ export function parseXlsx(bytes, check) {
     const path = rel.target.startsWith('/xl/') ? rel.target.slice(1) : `xl/${rel.target}`;
     if (referenced.has(path) || declared.get(`/${path}`) !== W) fail();
     referenced.add(path);
-    parseSheet(zip.read(path), sheet.name, i + 1, shared, items, warnings, check);
+    if (stopped) { unread.push(sheet.name); continue; }
+    try { parseSheet(zip.read(path), sheet.name, i + 1, shared, items, warnings, check); }
+    catch (reason) {
+      // A sheet too large to read costs that sheet, not the whole workbook.
+      if (reason instanceof ExtractionLimit) warnings.add(`Sheet ${i + 1} (${sheet.name}) omitted: ${reason.message}`);
+      else if (reason instanceof CellLimit) stopped = { index: i + 1, name: sheet.name, range: reason.range };
+      else throw reason;
+      sheetsLeftOut = true;
+    }
   }
+  if (stopped) warnings.add(cellLimitWarning(items.at(-1), stopped, unread));
   if (zip.names.some(n => SHEET_PART.test(n) && !referenced.has(n))) fail();
   if ([...rels.entries()].some(([id, r]) => r.type === `${R}/worksheet` && !sheets.some(s => s.id === id))) fail();
   if (skipped.length) {
     warnings.add(`Workbook parts not extracted (charts, drawings, comments or other unsupported content) omitted: ${skipped.slice(0, 5).join(', ')}${skipped.length > 5 ? ` and ${skipped.length - 5} more` : ''}.`);
   }
-  if (!items.length) warnings.add('No extractable content.');
+  if (!items.length && !sheetsLeftOut) warnings.add('No extractable content.');
   warnings.add('Cell formatting and date interpretation are not extracted; numeric values remain lexical strings.');
   return { items, header: null, complete: ![...warnings].some(w => /omitted/i.test(w)), warnings: [...warnings] };
 }

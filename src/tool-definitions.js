@@ -6,11 +6,12 @@ import { computerDefinition } from "./computer.js";
 import { computerOperationEffect } from "./computer/operations.js";
 import { CLIPBOARD_TOOL_DEFINITIONS, READ_CLIPBOARD_TOOL_NAME } from "./clipboard.js";
 import { NOTIFY_TOOL_DEFINITION } from "./notify.js";
-import { WEB_TOOL_DEFINITIONS } from "./web.js";
+import { webToolDefinitions } from "./web.js";
 import { MEMORY_TOOL_DEFINITIONS } from "./memory.js";
 import { AGENT_TOOL_DEFINITIONS } from "./agent-tools.js";
 import { FEATURE_TOOL_DEFINITIONS, FEATURE_READ_ONLY_TOOLS, withFeatureParameters } from "./features/index.js";
 import { LOAD_TOOLS_DEFINITION, LOAD_TOOLS_NAME } from "./toolsets.js";
+import { sourceSkillApprovalText } from "./learning/from-source.js";
 
 // A tool batch only runs concurrently when every call is read-only. Anything
 // that can change the filesystem or the machine stays serial and ordered.
@@ -127,10 +128,10 @@ export const TOOL_DEFINITIONS = withFeatureParameters([
     type: "function",
     function: {
       name: "extract_document",
-      description: "Extract bounded UTF-8 text lines, CSV/TSV rows, PDF text-layer pages, DOCX body paragraphs/table cells, XLSX cells or PPTX slide text/table cells/related notes from a local file or saved attachment. Returns source SHA-256, locations, warnings and an ephemeral excerpt handle. PDF image-only pages report OCR unavailable; plain text is not a positioned table. Encrypted/malformed PDFs are refused. XLSX formulas are not recalculated; cached results may be stale and numeric/date formatting is not interpreted. Unsafe/unsupported OOXML parts are refused; PPTX visual layout and graphics are not extracted.",
+      description: "Read a local file or saved attachment as located items: text lines, CSV/TSV rows, PDF text-layer pages, DOCX paragraphs/table cells, XLSX rows ({sheet,row,cells by column}; formulas as {formula,cached_value}) or PPTX slide text/table cells/notes. Returns up to about 40,000 characters with SHA-256, warnings and a handle; if has_more, continue with read_document_excerpt. PDF: text only, no table positions or OCR; encrypted/malformed files are refused. XLSX formulas are not recalculated (cached values may be stale); number/date formats are not interpreted. Unsafe/unsupported OOXML parts are refused; PPTX layout and graphics are not extracted.",
       parameters: { type: "object", properties: {
         path: { type: "string", description: "Local source path." },
-        max_items: { type: "integer", minimum: 1, maximum: 20, description: "Initial rows, lines or paragraphs (default 10, maximum 20)." },
+        max_items: { type: "integer", minimum: 1, maximum: 10000, description: "Cap on items per page." },
       }, required: ["path"], additionalProperties: false },
     },
   },
@@ -138,24 +139,29 @@ export const TOOL_DEFINITIONS = withFeatureParameters([
     type: "function",
     function: {
       name: "read_document_excerpt",
-      description: "Read bounded lines, CSV/TSV rows, DOCX paragraphs, XLSX cells or PPTX slide/notes text from an extract_document handle. Refuses changed source hash or expired handle; never mutates the source.",
+      description: "Read the next page of items from an extract_document handle. Refuses a changed source or expired handle; read-only.",
       parameters: { type: "object", properties: {
-        handle: { type: "string", description: "Ephemeral handle returned by extract_document." },
-        start: { type: "integer", minimum: 1, description: "1-based text line or data-row index (header is separate)." },
-        max_items: { type: "integer", minimum: 1, maximum: 20 },
+        handle: { type: "string", description: "Handle from extract_document." },
+        start: { type: "integer", minimum: 1, description: "1-based item index; pass next_start." },
+        offset: { type: "integer", minimum: 0, description: "Pass next_offset when a page gives one." },
+        max_items: { type: "integer", minimum: 1, maximum: 10000 },
       }, required: ["handle"], additionalProperties: false },
     },
   },
   {
     type: "function",
+    // A /learn save says whether it adds a skill or replaces one.
+    approvalDetail: (args, context) => (context?.learningSource
+      ? { approval_text: sourceSkillApprovalText(args, { source: context.learningSource }) } : null),
     function: {
       name: "save_skill",
-      description: "Save the personal workflow currently being authored with /author-skill after the user has confirmed its steps. Only the active skill name is accepted; existing skills are never overwritten.",
+      // Sent with every request: keep it no longer than it is.
+      description: "Save a personal workflow. /author-skill: the active name only, once the user confirmed the steps; never overwrites. /learn: each learned skill; an existing name updates it.",
       parameters: {
         type: "object",
         properties: {
-          name: { type: "string", description: "The active /author-skill name." },
-          content: { type: "string", description: "The complete reusable Markdown workflow." },
+          name: { type: "string", description: "Skill name (lowercase-dashed for /learn)." },
+          content: { type: "string", description: "The complete Markdown workflow." },
         },
         required: ["name", "content"],
         additionalProperties: false,
@@ -166,49 +172,23 @@ export const TOOL_DEFINITIONS = withFeatureParameters([
     type: "function",
     function: {
       name: "read_file",
-      description: "Read a local text file (UTF-8, UTF-16 with BOM, or legacy ANSI, reported as encoding) with its original line endings and a SHA-256 revision of the complete file. Use it instead of asking the user to paste a file. Long files are paged: continue with start_line from next_start_line.",
+      description: "Read a local text file (UTF-8, UTF-16 with BOM, or legacy ANSI, reported as encoding) with its original line endings and a SHA-256 revision of the complete file. Use it instead of asking the user to paste a file. Long files are paged: pass next_start as start_line.",
       parameters: {
         type: "object",
         properties: {
           path: {
             type: "string",
-            description: "File path, relative to EDITH's working directory or absolute.",
-          },
-          filename: {
-            type: "string",
-            description: "Older name for path; pass path instead.",
+            description: "File path, absolute or relative to the workspace.",
           },
           start_line: {
             type: "integer",
             minimum: 1,
-            description:
-              "Optional 1-based first line to return. Use it to page through a large file " +
-              "instead of reading all of it again.",
+            description: "1-based first line to return.",
           },
           max_lines: {
             type: "integer",
             minimum: 1,
-            description:
-              "Optional maximum number of lines to return. Defaults to 2000 and is capped at 20000. " +
-              "A page also stops before 40000 characters.",
-          },
-        },
-        required: [],
-        additionalProperties: false,
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "list_files",
-      description: "List the files and subdirectories of a local directory. Use it to find files before reading or editing them.",
-      parameters: {
-        type: "object",
-        properties: {
-          path: {
-            type: "string",
-            description: "Directory path. Use . for the current working directory.",
+            description: "Maximum lines. Defaults to 2000, capped at 20000. A page also stops before 40000 characters.",
           },
         },
         required: ["path"],
@@ -219,8 +199,29 @@ export const TOOL_DEFINITIONS = withFeatureParameters([
   {
     type: "function",
     function: {
+      name: "list_files",
+      description: "List a local directory: each entry's name, type, size and modified time. Long listings are paged: pass next_start as start.",
+      parameters: {
+        type: "object",
+        properties: {
+          path: {
+            type: "string",
+            description: "Directory path. Use . for the workspace.",
+          },
+          sort: { type: "string", enum: ["name", "modified", "size"], description: "name (default), modified (newest first) or size (largest first)." },
+          start: { type: "integer", minimum: 1, description: "1-based first entry to return." },
+          max_items: { type: "integer", minimum: 1, maximum: 500, description: "Maximum entries. Defaults to 200." },
+        },
+        required: ["path"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "edit_file",
-      description: "Change a local text file. old_str must match exactly once (include more surrounding text, or pass replace_all:true to change every match); empty old_str creates a new file only. Whole-file overwrite requires overwrite:true and the expected_revision from read_file. Pass expected_revision for stale-read protection on exact edits too; legacy exact edits without it only guard matching text. Reads return the revision of the complete file even when paged. Uniform LF/CRLF files preserve their line-ending style. Mixed-ending files require exact UTF-8 text and use new_str verbatim, including whole overwrite. Writes preserve mode, symlink targets, and UTF-8/UTF-16 encoding with any byte order mark, and refuse multiply hardlinked files and legacy ANSI files.",
+      description: "Change a local text file. old_str must match exactly once (include more surrounding text, or pass replace_all:true to change every match); empty old_str creates a new file only. Whole-file overwrite requires overwrite:true and the expected_revision from read_file. Pass expected_revision on exact edits too: without it only the matching text is checked. Files with one line-ending style keep it; mixed-ending files need exact text and use new_str verbatim. Writes keep mode, symlink targets and UTF-8/UTF-16 encoding with any byte order mark; multiply hardlinked and legacy ANSI files are refused.",
       parameters: {
         type: "object",
         properties: {
@@ -233,13 +234,11 @@ export const TOOL_DEFINITIONS = withFeatureParameters([
             type: "string",
             description: "Replacement text, or complete file contents when old_str is empty.",
           },
-          overwrite: { type: "boolean", description: "Explicitly allow whole-file replacement (empty old_str); requires expected_revision. Defaults to false." },
-          expected_revision: { type: "string", minLength: 64, maxLength: 64, description: "SHA-256 revision from read_file. Rejects stale contents; required for whole-file overwrite, recommended for exact edits. No atomic compare-and-swap guarantee against external writers." },
+          overwrite: { type: "boolean", description: "Allow whole-file replacement (empty old_str); requires expected_revision." },
+          expected_revision: { type: "string", minLength: 64, maxLength: 64, description: "SHA-256 revision from read_file. Rejects stale contents; required for whole-file overwrite, recommended for exact edits." },
           replace_all: {
             type: "boolean",
-            description:
-              "Replace every occurrence instead of requiring a unique match. Defaults to " +
-              "false, which fails when old_str appears more than once.",
+            description: "Replace every match of old_str.",
           },
         },
         required: ["path", "old_str", "new_str"],
@@ -252,36 +251,35 @@ export const TOOL_DEFINITIONS = withFeatureParameters([
     function: {
       name: "search_files",
       description:
-        "Search file contents through EDITH for a regular expression and return matching " +
-        "lines with file paths and line numbers. This is EDITH's equivalent of grep and does " +
-        "not need any external program. Use it to find where a symbol, string, or pattern " +
-        "appears before editing. Skips .git, node_modules, and binary or oversized files.",
+        "Search file contents for a regular expression (grep without an external program) and " +
+        "return matching lines with paths and line numbers. Skips binary files, files over " +
+        "4 MB and build, dependency and tool folders (.git, node_modules, dist, bin, ...); the " +
+        "result lists what it skipped.",
       parameters: {
         type: "object",
         properties: {
           pattern: {
             type: "string",
-            description: "Regular expression to search for, for example 'function main'.",
+            description: "Regular expression, e.g. 'function main'.",
           },
           path: {
             type: "string",
-            description: "File or directory to search. Defaults to the workspace root.",
+            description: "File or directory to search. Defaults to the workspace.",
           },
           glob: {
             type: "string",
-            description:
-              "Optional filename filter such as '*.js' or '*.{md,txt}'. Matched against the " +
-              "file name only.",
+            description: "File name filter, e.g. '*.js' or '*.{md,txt}'.",
           },
           max_results: {
             type: "integer",
             minimum: 1,
-            description: "Maximum matching lines to return. Defaults to 100, capped at 200.",
+            description: "Maximum matching lines. Defaults to 100, capped at 200.",
           },
           case_sensitive: {
             type: "boolean",
             description: "Match case exactly. Defaults to false.",
           },
+          include_skipped: { type: "boolean", description: "Also search the folders skipped by default." },
         },
         required: ["pattern"],
         additionalProperties: false,
@@ -293,30 +291,31 @@ export const TOOL_DEFINITIONS = withFeatureParameters([
     function: {
       name: "find_files",
       description:
-        "Find files by name through EDITH using a wildcard pattern, like dir /s or Get-ChildItem " +
-        "-Recurse with -Filter. Use it when you know part of a filename but not its location.",
+        "Find files by name with a wildcard pattern when you know part of a name but not its " +
+        "location. Does not enter the folders search_files skips; the result lists them.",
       parameters: {
         type: "object",
         properties: {
           pattern: {
             type: "string",
             description:
-              "Wildcard (including brace alternatives) matched against the file name, for example " +
-              "'*.ps1' or 'agent*'. A bare name such as 'main.js' matches exactly.",
+              "Wildcard matched against the file name, e.g. '*.ps1', 'agent*' or " +
+              "'*.{md,txt}'. A bare name such as 'main.js' matches exactly.",
           },
           path: {
             type: "string",
-            description: "Directory to search. Defaults to the workspace root.",
+            description: "Directory to search. Defaults to the workspace.",
           },
           max_results: {
             type: "integer",
             minimum: 1,
-            description: "Maximum paths to return. Defaults to 100, capped at 500.",
+            description: "Maximum paths. Defaults to 100, capped at 500.",
           },
           include_directories: {
             type: "boolean",
-            description: "Include matching directory names as well as files. Defaults to false.",
+            description: "Also match directory names. Defaults to false.",
           },
+          include_skipped: { type: "boolean", description: "Also enter the folders skipped by default." },
         },
         required: ["pattern"],
         additionalProperties: false,
@@ -328,9 +327,9 @@ export const TOOL_DEFINITIONS = withFeatureParameters([
     function: {
       name: "file_info",
       description:
-        "Report metadata about a file or directory through EDITH: whether it exists, its type, " +
+        "Report metadata about a file or directory: whether it exists, its type, " +
         "size, timestamps, and, for text files, its line and character count. Use it to check " +
-        "size before reading a large file or to confirm an edit landed.",
+        "size before reading a large file.",
       parameters: {
         type: "object",
         properties: {
@@ -346,17 +345,15 @@ export const TOOL_DEFINITIONS = withFeatureParameters([
     function: {
       name: "delete_path",
       description:
-        "Delete a file or, when recursive is true, a directory tree through EDITH. This is " +
-        "destructive and is not undoable. Delete files individually rather than deleting a " +
-        "directory when only some files are obsolete.",
+        "Delete a file or, when recursive is true, a directory tree. This cannot be undone. " +
+        "When only some files are obsolete, delete those, not the directory.",
       parameters: {
         type: "object",
         properties: {
           path: { type: "string", description: "File or directory to delete." },
           recursive: {
             type: "boolean",
-            description:
-              "Required to true for a non-empty directory. Empty directories delete without it.",
+            description: "Required for a non-empty directory.",
           },
         },
         required: ["path"],
@@ -369,13 +366,28 @@ export const TOOL_DEFINITIONS = withFeatureParameters([
     function: {
       name: "move_path",
       description:
-        "Move or rename a file or directory through EDITH. Fails instead of overwriting an " +
-        "existing destination, so a mistyped target cannot destroy a file.",
+        "Move or rename a file or directory. Fails instead of overwriting an existing destination.",
       parameters: {
         type: "object",
         properties: {
           source: { type: "string", description: "Existing path to move." },
-          destination: { type: "string", description: "New path. The parent directory must exist." },
+          destination: { type: "string", description: "New path; its parent must exist." },
+        },
+        required: ["source", "destination"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "copy_path",
+      description: "Copy a file or directory tree. Fails instead of overwriting an existing destination.",
+      parameters: {
+        type: "object",
+        properties: {
+          source: { type: "string", description: "Existing path to copy." },
+          destination: { type: "string", description: "New path; its parent must exist." },
         },
         required: ["source", "destination"],
         additionalProperties: false,
@@ -387,7 +399,7 @@ export const TOOL_DEFINITIONS = withFeatureParameters([
     function: {
       name: "make_directory",
       description:
-        "Create a directory through EDITH, including missing parents. Succeeds if the " +
+        "Create a directory, including missing parents. Succeeds if the " +
         "directory already exists.",
       parameters: {
         type: "object",
@@ -400,7 +412,7 @@ export const TOOL_DEFINITIONS = withFeatureParameters([
     },
   },
   SHELL_TOOL_DEFINITION,
-  ...WEB_TOOL_DEFINITIONS,
+  ...webToolDefinitions(),
   ...MEMORY_TOOL_DEFINITIONS,
   ...AGENT_TOOL_DEFINITIONS,
   // Adds on-demand tool groups (src/toolsets.js) to the conversation.

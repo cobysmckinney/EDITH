@@ -160,6 +160,7 @@ function formatScriptApproval(tool, color) {
     if (args.host || details.host) lines.push(color.dim(`  host: ${args.host || details.host}`));
     if (args.fresh === true) lines.push(color.dim("  in a fresh one-off PowerShell process"));
   }
+  if (tool?.name === "script_test" && details.tests_file) lines.push(color.dim(`  Pester runs tests/${details.tests_file}; its risks are listed with the script's`));
   if (details.admin) lines.push(color.yellow(`Needs administrator rights${details.admin.length ? `: ${details.admin.slice(0, 3).join("; ")}` : ""}`));
   if (details.modified) lines.push(color.yellow(color.bold("⚠ script.ps1 was changed outside EDITH after it was saved")));
   return lines.join("\n");
@@ -173,6 +174,7 @@ const TOOL_APPROVAL_FORMATTERS = {
   run_remote: formatRemoteApproval,
   delete_path: formatFieldApproval(["path"]),
   move_path: formatFieldApproval(["source", "destination"]),
+  copy_path: formatFieldApproval(["source", "destination"]),
   make_directory: formatFieldApproval(["path"]),
 };
 

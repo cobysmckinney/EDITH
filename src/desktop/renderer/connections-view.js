@@ -37,6 +37,16 @@ function clockTime(iso) {
   return date.toDateString() === new Date().toDateString() ? time : `${date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}, ${time}`;
 }
 
+// What the sign-in lets EDITH do, in plain words: "EDITH can read your mail;
+// send mail as you." Falls back to the permission names, and to nothing when
+// neither is known.
+export function abilitiesNote(account) {
+  const list = value => (Array.isArray(value) ? value.map(text).filter(Boolean) : []);
+  const abilities = list(account?.abilities);
+  const phrases = abilities.length ? abilities : list(account?.permissions);
+  return phrases.length ? `EDITH can ${phrases.join('; ')}.` : '';
+}
+
 // One sentence about the periodic refresh and when it last worked.
 export function refreshNote(view) {
   const hours = Number(view?.refreshHours);

@@ -61,7 +61,7 @@ export function installRequests(ctx) {
   }
 
   // request: { kind, state, run(current), taskTurn, checkpointAfter, userMessage }
-  //   kind: telemetry/incident label ("turn", "models", "tool_test", "author_skill").
+  //   kind: telemetry/incident label ("turn", "models", "tool_test", "author_skill", "learn").
   //   taskTurn: the outcome comes from the task's evidence.
   //   checkpointAfter: save recovery when the request ends.
   //   userMessage: a plain user message (adds the incomplete-reply note).

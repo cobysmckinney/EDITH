@@ -43,7 +43,7 @@ const TOOL_LABELS = {
   read_file: "Reading", list_files: "Listing files", search_files: "Searching",
   find_files: "Finding files", file_info: "Checking file", edit_file: "Editing",
   run_shell: "Running command", run_shell_elevated: "Running as Administrator", admin_session: "Checking admin session",
-  delete_path: "Deleting", move_path: "Moving",
+  delete_path: "Deleting", move_path: "Moving", copy_path: "Copying",
   make_directory: "Creating folder", read_clipboard: "Reading clipboard",
   write_clipboard: "Updating clipboard", notify: "Sending notification",
   web_search: "Searching the web", web_fetch: "Reading page", memory_save: "Remembering",
@@ -98,12 +98,13 @@ export function describeTool(tool) {
     ? COMPUTER_LABELS[args.operation] || `Computer: ${args.operation || "working"}`
     : tool.name === "browser" ? BROWSER_LABELS[args.operation] || "Using browser"
     : tool.name === "delegate_task" ? `Subagent ${typeof args.agent === "string" ? args.agent.slice(0, 40) : "researcher"}`
+    : tool.name === "update_skill" ? (typeof args.content === "string" ? "Updating skill" : "Reading skill")
     : TOOL_LABELS[tool.name] || tool.name;
   // Avoid echoing typed text, clipboard contents, or entire shell commands.
   const target = (tool.name === "graph_request" ? graphTarget(args) : "") ||
     args.path || args.filename || args.pattern || args.title || args.process ||
     args.query || args.url || args.task ||
-    (tool.name === "use_skill" || tool.name.startsWith("memory_") || tool.name.startsWith("script_") ? args.name : "") ||
+    (tool.name === "use_skill" || tool.name === "update_skill" || tool.name.startsWith("memory_") || tool.name.startsWith("script_") ? args.name : "") ||
     (tool.name.startsWith("host_") ? args.name || args.host : "") ||
     (tool.name === "run_remote" && Array.isArray(args.hosts) ? args.hosts.join(", ") : "");
   return target ? `${label} · ${compactLine(target, 65)}` : label;

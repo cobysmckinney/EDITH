@@ -16,10 +16,11 @@
 // report of every unattended run is placed in that chat (unreportedRuns).
 import { readFileSync, writeFileSync, renameSync, mkdirSync, rmSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHash } from "node:crypto";
 import { workspaceDirectory } from "./workspace.js";
 import { BOTS_DIR, SCHEDULE_RUNS_DIR } from "./constants.js";
-import { readJobs, updateJobs, addJob, findJob, removeJob, parseSchedule, isOnDemand, isBotJob, nextRunAfter, runReportText } from "./schedule.js";
+import { readJobs, updateJobs, addJob, findJob, queueJobRun, parseSchedule, isOnDemand, isBotJob, nextRunAfter, runReportText } from "./schedule.js";
+import { removeScheduledJob } from "./scheduler.js";
 import { containsSecret, redactText } from "./learning/redact.js";
 
 export const MAX_NOTEBOOK_CHARS = 8_000;
@@ -111,16 +112,15 @@ export function updateBot(id, changes = {}, now = Date.now()) {
 export function queueBotRun(id, now = Date.now()) {
   const bot = requireBot(id);
   if (bot.last_status === "running") throw new Error(`${bot.name} is already running.`);
-  // The scheduler only starts enabled jobs. A paused bot is enabled for this
-  // one run and pauses again when it starts (markStarted in scheduler.js).
-  updateJobs((jobs) => jobs.map((job) => (job.id === id
-    ? { ...job, enabled: true, next_run_at: new Date(now).toISOString(), ...(job.enabled ? {} : { pause_after_run: true }) } : job)));
-  return findBot(id);
+  // A paused bot runs this once and stays paused (queueJobRun).
+  return queueJobRun(id, undefined, now);
 }
 
+// Deletes the bot and everything it kept. A run it has in progress is stopped
+// (removeScheduledJob) and leaves no record or notification behind.
 export function deleteBot(id) {
   requireBot(id);
-  const removed = removeJob(id);
+  const removed = removeScheduledJob(id);
   rmSync(notebookPath(id), { force: true });
   rmSync(previousNotebookPath(id), { force: true });
   rmSync(pendingChatPath(id), { force: true });
@@ -136,6 +136,19 @@ function readText(path) {
 
 export function readNotebook(id) {
   return readText(notebookPath(id)).trim();
+}
+
+// A number that stands for the notebook exactly as it is stored now: its
+// text and the moment it was written (0: there is none). A notice about a
+// notebook change carries the number of the notebook it produced, so its Undo
+// can tell whether that notebook is still the current one. Rewriting the same
+// text later gives another number: that is a different change to undo.
+export function notebookVersion(id) {
+  const text = readNotebook(id);
+  if (!text) return 0;
+  let written = 0;
+  try { written = statSync(notebookPath(id)).mtimeMs; } catch { /* the text alone then */ }
+  return createHash("sha256").update(`${written}\n${text}`).digest().readUIntBE(0, 6) || 1;
 }
 
 export function notebookInfo(id) {
@@ -163,27 +176,49 @@ export function validateNotebook(text) {
   return trimmed;
 }
 
+// The stored previous version: its text ("" when the notebook was empty
+// before the last change), or null when no change has been kept yet.
+function readPreviousNotebook(id) {
+  try { return readFileSync(previousNotebookPath(id), "utf8").trim(); }
+  catch (error) { if (error.code === "ENOENT") return null; throw error; }
+}
+
+function storeNotebook(path, text) {
+  if (text) atomicWrite(path, `${text}\n`);
+  else rmSync(path, { force: true });
+}
+
+// The previous version is kept also when it is empty (an empty file), so
+// that undoing a bot's first notebook gives back an empty one.
+const keepPreviousNotebook = (id, text) => atomicWrite(previousNotebookPath(id), text ? `${text}\n` : "");
+
 // Replaces the notebook, keeping the version it replaces for undo.
 export function writeNotebook(id, text) {
   requireBot(id);
   const notebook = validateNotebook(text);
   const current = readNotebook(id);
   if (current === notebook) return { changed: false, chars: notebook.length };
-  if (current) atomicWrite(previousNotebookPath(id), `${current}\n`);
-  if (notebook) atomicWrite(notebookPath(id), `${notebook}\n`);
-  else rmSync(notebookPath(id), { force: true });
+  keepPreviousNotebook(id, current);
+  storeNotebook(notebookPath(id), notebook);
   return { changed: true, chars: notebook.length };
 }
 
 // Swaps the notebook with its previous version (so undo can be undone).
-export function restorePreviousNotebook(id) {
+// expect: the notebookVersion the caller means to undo, when it has one (Undo
+// on a notice in the chat). The swap is blind: once the notebook has changed
+// again, it would put back something other than what that notice replaced, so
+// it is refused. Without `expect` (Undo last change on the bot's page, which
+// shows the current notebook) the last change is undone whatever it was.
+export function restorePreviousNotebook(id, { expect = null } = {}) {
   requireBot(id);
-  const previous = readText(previousNotebookPath(id)).trim();
-  if (!previous) throw new Error("There is no earlier notebook version.");
+  if (expect !== null && expect !== notebookVersion(id)) {
+    throw new Error("The notebook has changed since then, so this change can no longer be undone from here. The bot's page shows the notebook as it is now.");
+  }
+  const previous = readPreviousNotebook(id);
+  if (previous === null) throw new Error("There is no earlier notebook version.");
   const current = readNotebook(id);
-  atomicWrite(notebookPath(id), `${previous}\n`);
-  if (current) atomicWrite(previousNotebookPath(id), `${current}\n`);
-  else rmSync(previousNotebookPath(id), { force: true });
+  storeNotebook(notebookPath(id), previous);
+  keepPreviousNotebook(id, current);
   return readNotebook(id);
 }
 

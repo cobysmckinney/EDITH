@@ -10,10 +10,21 @@
 //
 // Where a site forbids blocking requests the dialog is declined at once,
 // as it is for frames this does not reach (other sites' frames).
+//
+// The same script takes away what else would open a window of the operating
+// system from a page. print() prints nothing, and tells EDITH it was asked
+// (through the same kind of request, answered at once). The file pickers of
+// the File System Access API are removed, so a site falls back to a file
+// field and to downloads; a file field's own chooser is intercepted by the
+// tab's DevTools connection (src/desktop/browser-driver.js).
 
 export const DIALOG_PATH = "/__edith_dialog__/";
 export const DIALOG_URL_PATTERN = `*${DIALOG_PATH}*`;
 const TYPES = new Set(["alert", "confirm", "prompt"]);
+// Asked the same way, but never held: the page only says that it happened.
+export const PRINT_REQUEST = "print";
+const PICKERS = ["showOpenFilePicker", "showSaveFilePicker", "showDirectoryPicker"];
+const REMOVE_PICKERS = `for (const name of ${JSON.stringify(PICKERS)}) { try { delete window[name]; } catch { /* stays */ } }`;
 const MAX_MESSAGE = 2_000;
 const MAX_ANSWER = 2_000;
 
@@ -36,17 +47,40 @@ export function pageDialogScript(token) {
     const answer = ask("prompt", message, String(value ?? "").slice(0, ${MAX_ANSWER}));
     return answer.accept === true ? String(answer.text ?? value ?? "") : null;
   };
+  const print = () => { ask(${JSON.stringify(PRINT_REQUEST)}); };
+  window.print = print;
+  ${REMOVE_PICKERS}
+  // A window this page opens and fills in itself (a print view) is used
+  // before anything else can reach it: its print is this page's.
+  const open = window.open;
+  window.open = function (...parameters) {
+    const opened = open.apply(this, parameters);
+    try { opened.print = print; } catch { /* nothing opened, or another site's window */ }
+    return opened;
+  };
+})();`;
+}
+
+// For another site's frame inside a page, which has a process and a
+// connection of its own: no system window from there either. Its dialogs are
+// declined by the tab itself, so nothing is asked.
+export function frameWindowScript() {
+  return `(() => {
+  window.print = () => {};
+  ${REMOVE_PICKERS}
 })();`;
 }
 
 // The dialog a held request asks for: { type, message, defaultText? }, or
-// null when the request is not one of this tab's dialogs.
+// null when the request is not one of this tab's dialogs. A page that asked
+// to print is { type: "print" }: there is nothing to hold or answer.
 export function parseDialogRequest(url, token) {
   let parsed;
   try { parsed = new URL(url); } catch { return null; }
   if (parsed.pathname !== `${DIALOG_PATH}${token}`) return null;
   let details;
   try { details = JSON.parse(parsed.searchParams.get("d") ?? ""); } catch { return null; }
+  if (details?.type === PRINT_REQUEST) return { type: PRINT_REQUEST };
   if (!details || !TYPES.has(details.type)) return null;
   return {
     type: details.type, message: String(details.message ?? "").slice(0, MAX_MESSAGE),

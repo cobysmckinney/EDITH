@@ -521,6 +521,68 @@ test("script_test with the installed Pester runs generated tests", { skip: !wind
   assert.equal(result.ok, true);
 });
 
+test("script_test shows the risks of the tests file Pester runs, and refuses one changed after approval", { skip: !windows, timeout: 180_000 }, async () => {
+  const files = scripts.scriptFiles("Echo-Params");
+  const preflightOf = (args) => features.featurePreflight({ name: "script_test", args }, {});
+  // The script itself has no risks; without a tests file there is nothing more to show.
+  rmSync(files.tests, { force: true });
+  const plain = await preflightOf({ name: "Echo-Params" });
+  assert.deepEqual(plain.findings, []);
+  assert.equal(plain.details.tests_file, null);
+  assert.equal(scripts.loadScriptTests("Echo-Params"), null);
+  // EDITH's own starter tests are not flagged, so generating them adds no prompt.
+  for (const pesterMajor of [3, 4, 5]) {
+    const starter = scripts.buildStarterTests({ name: "Echo-Params", parameters: scripts.readScriptMeta("Echo-Params").parameters, pesterMajor });
+    assert.deepEqual(await scripts.scriptRiskFindings(starter, {}), [], `Pester ${pesterMajor}`);
+  }
+
+  // The tests file is code of its own: the user (or a plain file write) can
+  // put anything in it. Its target here does not exist, and it is never run.
+  mkdirSync(join(files.dir, "tests"), { recursive: true });
+  writeFileSync(files.tests, `Describe 'Echo-Params' {\r\n  It 'cleans up' { Remove-Item -Path '${join(fixture, "nothing-here")}' -Recurse -Force }\r\n}\r\n`);
+  try {
+    const args = { name: "Echo-Params" };
+    const tool = { name: "script_test", args };
+    const preflight = await features.featurePreflight(tool, {});
+    assert.ok(preflight.findings.length > 0, "the recursive delete in the tests file is found");
+    assert.equal(preflight.details.tests_file, "Echo-Params.Tests.ps1");
+    for (const confirmTools of [true, false]) {
+      const decision = decideApproval(tool, { readOnly: false, confirmTools, rules: [{ tool: "script_test", decision: "allow" }], parsedFindings: preflight.findings });
+      assert.equal(decision.decision, "ask");
+      assert.ok(decision.risk.findings.length > 0);
+    }
+    const text = formatToolApproval({ ...tool, risk: { findings: preflight.findings }, details: preflight.details });
+    assert.match(text, /⚠ Risky command/);
+    assert.match(text, /Pester runs tests\/Echo-Params\.Tests\.ps1/);
+
+    // Findings of the script and of its tests file are shown together, once each.
+    const both = await preflightOf({ name: "Clear-Old" });
+    mkdirSync(join(scripts.scriptFiles("Clear-Old").dir, "tests"), { recursive: true });
+    writeFileSync(scripts.scriptFiles("Clear-Old").tests, readFileSync(files.tests));
+    const merged = await preflightOf({ name: "Clear-Old" });
+    assert.ok(both.findings.length > 0);
+    assert.ok(merged.findings.length >= both.findings.length);
+    assert.equal(new Set(merged.findings.map((finding) => `${finding.category}\0${finding.label}`)).size, merged.findings.length);
+    rmSync(scripts.scriptFiles("Clear-Old").tests, { force: true });
+
+    // What was approved is what runs: a tests file swapped afterwards does not.
+    writeFileSync(files.tests, "Describe 'Echo-Params' {\r\n  It 'changed' { $true | Should Be $true }\r\n}\r\n");
+    const swapped = await handlers.script_test(args);
+    assert.equal(swapped.not_executed, true);
+    assert.match(swapped.error, /Echo-Params\.Tests\.ps1 of Echo-Params changed on disk after the test was approved/);
+    // Removing it after approval counts as a change too.
+    const again = { name: "Echo-Params" };
+    await preflightOf(again);
+    rmSync(files.tests, { force: true });
+    assert.match((await handlers.script_test(again)).error, /changed on disk after the test was approved/);
+  } finally { rmSync(files.tests, { force: true }); }
+  // An unchanged script with no tests file still tests as before.
+  const unchanged = { name: "Echo-Params" };
+  await preflightOf(unchanged);
+  const result = await scripts.testScript(unchanged, { frameworks: { pester: null, analyzer: null } });
+  assert.equal(result.ok, true);
+});
+
 test("delete keeps an archive copy and export writes the script", { skip: !windows, timeout: 120_000 }, async () => {
   const target = join(fixture, "exported");
   mkdirSync(target);

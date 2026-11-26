@@ -7,6 +7,9 @@ export const CONFIG_DIR = join(homedir(), ".edith");
 export const CONFIG_PATH = join(CONFIG_DIR, "config");
 export const SESSION_DIR = join(CONFIG_DIR, "sessions");
 export const AGENTS_FILENAME = "AGENTS.md";
+// The guidance file of the directory EDITH was started from. A chat can work
+// in another folder: code that shows, edits or protects guidance asks
+// workspaceAgentsPath() (src/paths.js) at the time it needs the path.
 export const AGENTS_PATH = join(process.cwd(), AGENTS_FILENAME);
 export const LEGACY_NOTES_PATH = join(CONFIG_DIR, "notes.md");
 export const SKILLS_DIR = join(CONFIG_DIR, "skills");

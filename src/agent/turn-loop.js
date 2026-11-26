@@ -11,7 +11,8 @@
 //   requestContext() / compact()        how its requests are built and fit
 //   storage                             the limits of a saved history (root only)
 //   policy                              what happens at the run's decision points
-//   checkpointTools(), taskEvidence     recovery and effects (shared with the root)
+//   checkpointTools(), taskEvidence     recovery and effects (shared with the root);
+//                                       checkpointTools resolves whether the save worked
 // The user's turn is the root frame (createRootTurn below). A subagent is a
 // child frame running this same loop inside a delegate_task call
 // (src/agent/subagents.js), so every rule here applies to both.
@@ -29,7 +30,9 @@ import { featureContextCategories } from "../features/index.js";
 import { createTaskEvidence, taskOutcome, isVerifiable } from "../task-evidence.js";
 import { describeAttachments, attachmentRecord, imagePartsFor } from "../attachments.js";
 import { yieldToEventLoop, toolLocation, summarizeToolResult } from "./tool-dispatch.js";
+import { cappedTuning } from "./output-cap.js";
 import { featureTurnNotes, featureRequiredGroups, restoreFeatureSessionFields } from "../features/index.js";
+import { LEARN_NOTE_TITLE, learnStandards } from "../learning/from-source.js";
 
 const MAX_PROTOCOL_RETRIES = 3;
 // What a saved session may hold (src/sessions.js). The root frame compacts
@@ -230,8 +233,9 @@ export function installTurnLoop(ctx) {
       current.pendingUpdate = { ...ctx.latestTaskUpdate };
       applyPendingUpdate(current, turn);
     }
-    // Tool groups a feature needs for this chat (a bot's chat: the bots tools).
-    turn.toolset.activateGroups(featureRequiredGroups(ctx.featureStates));
+    // Tool groups a feature needs for this chat (a bot's chat: the bots tools)
+    // or for this message (a website task: the browser's tools).
+    turn.toolset.activateGroups(featureRequiredGroups(ctx.featureStates, { userText: text }));
     try {
       await refreshTurnContext(turn);
       await runRounds(turn);
@@ -467,6 +471,10 @@ This is the last reply allowed for this request (MAX_TOOL_ROUNDS). Do not reques
       if (folderNote) turn.notes["Working folder changed"] = folderNote;
     }
     const notes = { ...turn.notes };
+    // A /learn task (and a /continue of it) carries its standards here, where
+    // compaction of a long run cannot drop them.
+    const learningSource = ctx.learningSource?.();
+    if (learningSource) notes[LEARN_NOTE_TITLE] = learnStandards(learningSource);
     if (ctx.latestTaskUpdate?.taskId === ctx.activeTaskEvidence?.taskId && ctx.latestTaskUpdate.status === 'applied') {
       notes['Task correction (continuation note)'] = `An update was applied. Current correction: ${ctx.latestTaskUpdate.text.slice(0, 500)}${ctx.latestTaskUpdate.text.length > 500 ? ' [note abbreviated; consult saved task history before acting]' : ''}. Do not replay earlier proposed actions.`;
     }
@@ -583,14 +591,15 @@ This is the last reply allowed for this request (MAX_TOOL_ROUNDS). Do not reques
   }
 
   // Asks the model to summarize turns that are about to be dropped. No tools
-  // are offered and nothing is shown in the conversation.
+  // are offered and nothing is shown in the conversation. The summary's
+  // length is bounded where the endpoint accepts a bound (not on the Codex
+  // and Claude Code sign-in runtimes, which would refuse the request).
   async function summarizeForCompaction(turn, dropped) {
     ui.setState("Summarizing earlier conversation", true);
     const { tunables } = turn;
     const options = apiOptions(turn.current, tunables);
-    const maxTokens = Math.min(tunables.maxTokens ?? SUMMARY_MAX_TOKENS, SUMMARY_MAX_TOKENS);
     const reply = await callApi([{ role: "user", content: summaryPrompt(dropped, tunables.maxContextChars) }], () => {}, turn.signal,
-      { ...options, tuning: { ...options.tuning, maxTokens }, mode: "bridge", tools: [] });
+      { ...options, tuning: cappedTuning(options.tuning, SUMMARY_MAX_TOKENS, ctx.selection), mode: "bridge", tools: [] });
     ctx.checkCurrent(turn.current);
     if (usage.record(reply.usage, { prices: turn.tunables.prices, model: ctx.currentModel() })) publishUsage();
     ui.setState("Waiting for response", true);

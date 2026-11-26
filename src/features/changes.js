@@ -3,15 +3,23 @@
 // src/changes.js; this file declares the tools. change_apply and
 // change_rollback carry approval: "always" (asked even when CONFIRM_TOOLS is
 // off) and an approvalDetail that shows the change record and its risk.
+// change_snapshot, change_preview and change_verify ask when the script they
+// run is risky (assess) and show that script whenever they ask.
 import {
   TARGET_TYPES, planChange, snapshotChange, previewChange, applyChange, verifyChange, rollbackChange, changeLog,
-  applyApprovalDetail, rollbackApprovalDetail, assessChangeTool,
+  applyApprovalDetail, rollbackApprovalDetail, scriptApprovalDetail, assessChangeTool,
 } from "../changes.js";
 
-// Approval-time checks: running as Administrator through the chat's elevated
-// session, remote host policies (see assessChangeTool).
+// Approval-time checks: the risk of the model-written PowerShell that
+// snapshot, preview and verify run, running as Administrator through the
+// chat's elevated session, remote host policies (see assessChangeTool).
 const assess = Object.fromEntries(["change_snapshot", "change_preview", "change_verify", "change_apply", "change_rollback"]
   .map((name) => [name, (args, options) => assessChangeTool(name, args, options)]));
+
+// change_snapshot, change_preview and change_verify run PowerShell the model
+// wrote into the record (a custom target's read_command, the apply and verify
+// scripts). When such a call asks, the approval shows that text.
+const showsScripts = (name) => ({ approvalDetail: (args) => scriptApprovalDetail(name, args) });
 
 const ID = { type: "string", description: "Change id, like CHG-20261124-001." };
 const STATUSES = ["planned", "applying", "applied", "verify_failed", "failed", "rolling_back", "rolled_back", "rollback_failed"];
@@ -20,7 +28,7 @@ const TARGET = {
   type: "object",
   properties: {
     type: { type: "string", enum: TARGET_TYPES },
-    path: { type: "string", description: "registry: key such as HKLM:\\SOFTWARE\\Policies\\X (whole key tree is captured); file: absolute file path; scheduled_task: full task path such as \\Folder\\TaskName." },
+    path: { type: "string", description: "registry: key such as HKLM:\\SOFTWARE\\Policies\\X (whole key tree is captured; separate keys with \\, a / is then part of the key name); file: absolute file path; scheduled_task: full task path such as \\Folder\\TaskName." },
     name: { type: "string", description: "service: service name (not display name); firewall_rule: rule Name (or a unique DisplayName); windows_feature: feature name." },
     read_command: { type: "string", description: "custom only: read-only PowerShell that prints the current state (no exit statements)." },
     requires_admin: { type: "boolean", description: "custom only: true when reading or changing it needs admin." },
@@ -38,7 +46,7 @@ function tool(name, description, properties, required = [], extra = {}) {
 
 const definitions = [
   tool("change_plan",
-    "Plan a recorded, reversible change to the configuration of this machine or a WinRM inventory host (registry, services, files, scheduled tasks, firewall rules, local security/audit policy, Windows features). Creates a change record (status planned) with the targets to snapshot, the PowerShell apply_script, and a verify_script that exits 0 only when the desired state holds. Scripts run with $ErrorActionPreference = 'Stop'. Rollback is generated from the before snapshot unless rollback_script is given (required for custom targets). Nothing on the system changes yet.",
+    "Plan a recorded, reversible change to the configuration of this machine or a WinRM inventory host (registry, services, files, scheduled tasks, firewall rules, local security/audit policy, Windows features). Creates a change record (status planned) with the targets to snapshot, the PowerShell apply_script, and a verify_script that exits 0 only when the desired state holds. Scripts run with $ErrorActionPreference = 'Stop'. Rollback is generated from the before snapshot unless rollback_script is given (required for custom targets). Nothing on the system changes yet. The result says whether apply_script can be dry-run (previewable) and, when it cannot, which parts would really run under -WhatIf (preview_blockers); its next field names the following call.",
     {
       title: { type: "string", description: "Short title, e.g. \"STIG V-93147: disable SMBv1\"." },
       reason: { type: "string", description: "Why the change is made (ticket, STIG rule, user request)." },
@@ -51,17 +59,17 @@ const definitions = [
     },
     ["title", "reason", "targets", "apply_script", "verify_script"], { approval: "never" }),
   tool("change_snapshot",
-    "Capture the current state of every target of a change (registry export + values, service config + security descriptor, file copy + hash + ACL, task XML, firewall rule + filters, secedit/auditpol export, feature state, custom output). Writes only under ~/.edith/changes. Take phase \"before\" before applying; change_apply takes \"after\" itself.",
-    { id: ID, phase: { type: "string", enum: ["before", "after"] } }, ["id", "phase"]),
+    "Capture the current state of every target of a change (registry export + values, service config + security descriptor, file copy + hash + ACL, task XML, firewall rule + filters, secedit/auditpol export, feature state, custom output). Writes only under ~/.edith/changes. Optional: change_apply takes the \"before\" snapshot itself when there is none, and the \"after\" one. Use it to look at the current state first.",
+    { id: ID, phase: { type: "string", enum: ["before", "after"] } }, ["id", "phase"], showsScripts("change_snapshot")),
   tool("change_preview",
-    "Dry-run a change's apply_script with $WhatIfPreference = $true and report what it would do. Refuses (executes nothing) when the script contains native commands (reg.exe, sc.exe, auditpol...), .NET method calls, redirections or cmdlets without -WhatIf, and lists them for review.",
-    { id: ID }, ["id"]),
+    "Dry-run a change's apply_script with $WhatIfPreference = $true and report what it would do. Refuses (executes nothing) when the script contains native commands (reg.exe, sc.exe, auditpol...), .NET method calls, redirections or cmdlets without -WhatIf, and lists them for review. Only worth calling when change_plan reported previewable: true.",
+    { id: ID }, ["id"], showsScripts("change_preview")),
   tool("change_apply",
-    "Apply a planned change: takes the before snapshot if missing, always asks the user for approval (showing the record, script and risk), runs apply_script, then verify_script and an after snapshot, and records the diff. Status becomes applied, verify_failed or failed.",
+    "Apply a planned change: always asks the user for approval (showing the record, the scripts, the preview result or why none exists, the current state when a snapshot was taken, and the risk), takes the before snapshot if missing, runs apply_script, then verify_script and an after snapshot, and records the diff. Status becomes applied, verify_failed or failed.",
     { id: ID }, ["id"], { approval: "always", approvalDetail: applyApprovalDetail }),
   tool("change_verify",
     "Re-run a change's verify_script and record whether the desired state still holds.",
-    { id: ID }, ["id"]),
+    { id: ID }, ["id"], showsScripts("change_verify")),
   tool("change_rollback",
     "Undo an applied change: always asks for approval, restores every target from its before snapshot (or runs the planned rollback_script), then checks that the restored state matches the before snapshot. Status becomes rolled_back or rollback_failed.",
     { id: ID }, ["id"], { approval: "always", approvalDetail: rollbackApprovalDetail }),
@@ -100,5 +108,5 @@ export const changesFeature = {
     change_log: (args) => changeLog(args),
   },
   assess,
-  guidance: "System changes: for any change to system configuration (registry, services, policies, scheduled tasks, firewall, Windows features, system files), use change_plan -> change_snapshot (before) -> change_preview -> change_apply (which verifies) and offer change_rollback; don't make such changes with raw run_shell or run_shell_elevated (changes that need admin run elevated after the user approves). For an inventory host, plan with host; change_log answers what EDITH changed, where and when.",
+  guidance: "System changes: for any change to system configuration (registry, services, policies, scheduled tasks, firewall, Windows features, system files), use change_plan -> change_preview (only when the plan says previewable) -> change_apply (which asks the user, takes the before snapshot itself and verifies) and offer change_rollback; change_snapshot is only for looking at the current state first; don't make such changes with raw run_shell or run_shell_elevated (changes that need admin run elevated after the user approves). For an inventory host, plan with host; change_log answers what EDITH changed, where and when.",
 };

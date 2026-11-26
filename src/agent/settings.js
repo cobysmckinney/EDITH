@@ -13,7 +13,8 @@ import {
 import { changeModel } from "../api.js";
 import { readBuiltInSkills, readUserSkills, loadCustomTools } from "../extensions.js";
 import { TOOL_REGISTRY } from "../tools.js";
-import { updateActiveProvider, findProvider, providerConfigValues, providerToolMode } from "../providers.js";
+import { workspaceAgentsPath } from "../paths.js";
+import { updateActiveProvider, findProvider, providerConfigValues, providerToolMode, sameEndpoint, keyNeededMessage } from "../providers.js";
 import { leaseComputerTools } from "./computer-lease.js";
 import { bindFeatureHandlers } from "../features/index.js";
 
@@ -157,7 +158,29 @@ export function installSettings(ctx) {
     return { ...ctx.selection };
   }
 
+  // True when API_URL would move to an address the current key was not
+  // entered for (sameEndpoint), so the change needs that address's key.
+  function endpointNeedsKey(apiUrl) {
+    return Boolean(process.env.API_KEY) && !sameEndpoint(process.env.API_URL, normalizeConfigValue("API_URL", apiUrl));
+  }
+
+  // Changes API_URL, with the key for it when the address is a new one. Both
+  // are saved in one write, so no request pairs the old key with the new address.
+  function updateEndpoint(apiUrl, apiKey = "") {
+    assertNoOtherWork();
+    const url = normalizeConfigValue("API_URL", apiUrl);
+    if (!apiKey && endpointNeedsKey(url)) throw new Error(keyNeededMessage(url));
+    const values = { API_URL: url, ...(apiKey ? { API_KEY: normalizeConfigValue("API_KEY", apiKey) } : {}) };
+    saveConfig(values);
+    Object.assign(process.env, values);
+    publishMeta();
+    ui.activity(`${Object.keys(values).join(" and ")} updated in ${CONFIG_PATH}`);
+    settingsChanged();
+    return url;
+  }
+
   function updateConfigValue(key, value) {
+    if (key === "API_URL") return updateEndpoint(value);
     assertNoOtherWork();
     if (key === 'TOOL_MODE' && process.env.MODEL_RUNTIME && process.env.MODEL_RUNTIME !== 'api' && normalizeToolMode(value) !== 'bridge') {
       throw new Error('Local sign-in providers use EDITH’s text bridge.');
@@ -182,8 +205,11 @@ export function installSettings(ctx) {
 
   async function editAgents() {
     refreshGuidance();
-    const original = readWorkspaceGuidance();
-    const saved = await ui.editGuidance(original, (draft) => saveGuidance(draft, original));
+    // The file of the folder this chat works in, named once: the save runs
+    // after the editor closes.
+    const path = workspaceAgentsPath();
+    const original = readWorkspaceGuidance(path);
+    const saved = await ui.editGuidance(original, (draft) => saveGuidance(draft, original, path));
     if (saved !== null) {
       refreshGuidance();
       ui.activity(`AGENTS.md saved (${saved.length} characters; ${ctx.guidanceEnabled ? "enabled" : "disabled"})`);
@@ -241,5 +267,5 @@ export function installSettings(ctx) {
     settingsChanged();
   }
 
-  Object.assign(ctx, { refreshExtensions, refreshSubagents, refreshGuidance, refreshLimits, updateConfigValue, editAgents, setToolMode, selectModel, useProvider, useChatModel, currentModel, syncSettings, selectedProvider });
+  Object.assign(ctx, { refreshExtensions, refreshSubagents, refreshGuidance, refreshLimits, updateConfigValue, updateEndpoint, endpointNeedsKey, editAgents, setToolMode, selectModel, useProvider, useChatModel, currentModel, syncSettings, selectedProvider });
 }

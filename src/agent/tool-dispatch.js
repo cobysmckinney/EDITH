@@ -14,10 +14,10 @@ import { toolResultMessage } from "../protocol.js";
 import { imageMessageForComputerResult } from "../vision.js";
 import { MAX_IMAGE_BYTES } from "../image-format.js";
 import { recordDiagnostic } from "../diagnostics.js";
-import { loadApprovalRules, decideApproval, addApprovalRule, alwaysAllowRule, describeRule, preflightShell, ruleMatches } from "../approvals.js";
+import { loadApprovalRules, decideApproval, addApprovalRule, alwaysAllowRule, describeRule, preflightShell, deniedEverywhere } from "../approvals.js";
 import { reportIncident } from "../incidents.js";
 import { workspaceDirectory } from "../workspace.js";
-import { featurePreflight, assessFeatureTool, prepareFeatureCall, bindFeatureCall, checkFeatureCall, notifyFeatureEvidence, featureResultImage,
+import { featurePreflight, featureToolLocation, assessFeatureTool, prepareFeatureCall, bindFeatureCall, checkFeatureCall, notifyFeatureEvidence, featureResultImage,
   FEATURE_UNRECORDED_TOOLS } from "../features/index.js";
 import { imageMessageForFile } from "../agent-tools.js";
 
@@ -100,18 +100,23 @@ function headlessRiskDenial(risk) {
   return {
     error: `Not executed: this shell command was flagged as risky (${risk.findings.map((finding) => finding.label).join("; ")}) `
       + "and this unattended run has no one to approve it. Do not retry or work around it. Tell the user so they can run it "
-      + `in an interactive EDITH session, or add an exact allow rule for this command in ${APPROVALS_PATH}.`,
+      + "in an interactive EDITH session and choose Always allow there, which saves a rule for this exact command in this folder "
+      + `to ${APPROVALS_PATH}.`,
     denied: true, risk,
   };
 }
 
-// A definition may describe its own approval: approvalDetail(args) returns
-// { approval_text, risk? } (for example the change record behind an id).
-async function approvalRequest(tool, definition, risk) {
+// A definition may describe its own approval: approvalDetail(args, context)
+// returns { approval_text, risk? } (for example the change record behind an
+// id), or nothing to keep the tool's usual approval text. context is the
+// call's dispatch context.
+async function approvalRequest(tool, definition, risk, context) {
   const request = risk ? { ...tool, risk } : tool;
   if (typeof definition?.approvalDetail !== "function") return request;
   try {
-    const detail = await definition.approvalDetail(tool.args ?? {});
+    const detail = await definition.approvalDetail(tool.args ?? {}, context);
+    // No detail for this call: the tool's usual approval text.
+    if (!detail) return request;
     const findings = [...(risk?.findings ?? []), ...(detail?.risk?.findings ?? [])];
     return { ...request, approval_text: String(detail?.approval_text ?? ""), ...(findings.length ? { risk: { findings } } : {}) };
   } catch (error) {
@@ -176,6 +181,11 @@ export function installToolDispatch(ctx) {
   const readOnly = (turn, tool) => isReadOnlyTool(tool.name, turn.toolset.definitions, tool.args);
   // Approval-file warnings are shown once, not on every call.
   const shownApprovalWarnings = new Set();
+  function warnOnce(sink, warning) {
+    if (shownApprovalWarnings.has(warning)) return;
+    shownApprovalWarnings.add(warning);
+    sink.activity(warning, "warning");
+  }
 
   // A frame is current while its request is, and until its own signal (the
   // request's, or a subagent's linked to it) aborts.
@@ -190,6 +200,9 @@ export function installToolDispatch(ctx) {
     const proposalRevision = current.steeringRevision;
     const context = { signal: turn.signal, requestId: current.id, generation: current.generation,
       authorizedSkillName: ctx.skillAuthoringName, conversationId: ctx.conversationId,
+      // What a running /learn task learns from ("" otherwise): save_skill
+      // then takes the skills the model names.
+      learningSource: ctx.learningSource?.() ?? "",
       // Where relative paths start: the chat's folder, else the directory
       // EDITH was started from. Custom tools read it instead of process.cwd().
       workspace: workspaceDirectory(),
@@ -201,19 +214,18 @@ export function installToolDispatch(ctx) {
     const refused = turn.admit?.(tool);
     if (refused) return refused;
     const approvalRules = loadApprovalRules();
-    for (const warning of approvalRules.warnings) {
-      if (shownApprovalWarnings.has(warning)) continue;
-      shownApprovalWarnings.add(warning);
-      sink.activity(warning, "warning");
-    }
+    for (const warning of approvalRules.warnings) warnOnce(sink, warning);
     const definition = toolset.definitions.find((candidate) => candidate.function?.name === tool.name);
     // PowerShell commands are parsed first: a syntax error never runs, and
     // the parsed commands add precise findings to the text classifier's.
     // A deny rule still wins without a parse.
-    const denied = approvalRules.rules.find((rule) => ruleMatches(rule, tool))?.decision === "deny";
+    const denied = deniedEverywhere(approvalRules.rules, tool);
     // Feature tools (script_run) can have their own preflight: validation,
     // risk findings and details for the approval text.
-    const preflight = denied ? null : await (featurePreflight(tool, { signal: context.signal }) ?? preflightShell(tool, { signal: context.signal }));
+    // A tool with a current directory of its own (a shell session after
+    // Set-Location) says where this call's relative paths start.
+    const location = featureToolLocation(ctx.featureStates, tool);
+    const preflight = denied ? null : await (featurePreflight(tool, { signal: context.signal }) ?? preflightShell(tool, { signal: context.signal, location }));
     checkTurn(turn);
     if (preflight?.blocked) {
       const errors = preflight.errors ?? [];
@@ -229,11 +241,11 @@ export function installToolDispatch(ctx) {
       recordDiagnostic("approval", { tool: tool.name, decision: "refused", source: "policy" });
       return assessment.blocked;
     }
-    const { decision, source, risk, policy } = decideApproval(tool, {
+    const { decision, source, risk, policy, folder, overrides } = decideApproval(tool, {
       readOnly: readOnly(turn, tool), confirmTools: ctx.confirmTools?.(tunables) ?? tunables.confirmTools,
       confirmToolsSkip: tunables.confirmToolsSkip, approval: definition?.approval, rules: approvalRules.rules,
       parsedFindings: preflight?.findings, toolFindings: assessment?.findings, policy: assessment?.policy,
-      alwaysConfirm: definition?.alwaysConfirm === true,
+      alwaysConfirm: definition?.alwaysConfirm === true, location, learning: Boolean(context.learningSource),
     });
     // A feature assessment may mark one call as running elevated (change_*
     // through the chat's elevated session): same badge and no Always allow.
@@ -242,6 +254,8 @@ export function installToolDispatch(ctx) {
     // Categories only: the command text is a tool argument and never logged.
     if (risk) recordDiagnostic("command_risk", { tool: tool.name, decision, kind: riskCategories(risk), count: risk.findings.length });
     if (decision === "deny") {
+      // Said once: a rule earlier in the list would have let this through.
+      if (overrides) warnOnce(sink, `A block rule in ${APPROVALS_PATH} stopped ${tool.name} although an earlier rule there matches it: block rules apply wherever they are in the list.`);
       return { error: `Blocked by an approval rule in ${APPROVALS_PATH}; nothing executed. Do not retry; ask the user if this is needed.`, denied: true };
     }
     if (decision === "ask") {
@@ -257,7 +271,7 @@ export function installToolDispatch(ctx) {
       // agent names the subagent asking, so the user knows who wants it.
       // A forced, always-ask or risky remote prompt cannot become an "always allow" rule.
       const targets = assessment?.targets;
-      const base = await approvalRequest(tool, definition, risk);
+      const base = await approvalRequest(tool, definition, risk, context);
       const request = { ...base, ...(preflight?.details ? { details: preflight.details } : {}),
         ...(elevated ? { elevated: true } : {}), ...(targets ? { targets } : {}), ...(turn.agent ? { agent: turn.agent.label } : {}) };
       const allowAlways = tool.name !== "save_skill" && definition?.approval !== "always" && source !== "always"
@@ -267,7 +281,7 @@ export function installToolDispatch(ctx) {
       checkTurn(turn);
       if (approved === "always" && allowAlways) {
         try {
-          const rule = addApprovalRule(alwaysAllowRule(tool));
+          const rule = addApprovalRule(alwaysAllowRule(tool, { folder }));
           sink.activity(`Approval rule added to ${APPROVALS_PATH}: ${describeRule(rule)}`);
         } catch (err) { ctx.ui.message("SYSTEM", `The approval was applied once, but the rule was not saved: ${err.message}`); }
       } else if (approved !== true) {
@@ -343,7 +357,7 @@ export function installToolDispatch(ctx) {
       unsaved = true;
       if (last < tools.length - 1) await yieldToEventLoop();
     }
-    if (unsaved && isCurrent(current)) turn.checkpointTools(history, tools, resultStart, tools.length);
+    if (unsaved && isCurrent(current)) await turn.checkpointTools(history, tools, resultStart, tools.length);
   }
 
   // Marks the batch in flight, checkpoints once, then runs every call in it.
@@ -374,7 +388,9 @@ export function installToolDispatch(ctx) {
     // One boundary checkpoint covers the whole batch: on a crash mid-batch
     // every call in flight is correctly reported as outcome-unknown, since
     // running them concurrently means none can be assumed to have finished.
-    const persisted = turn.checkpointTools(history, tools, resultStart, batch[0].index);
+    // Nothing is dispatched until it is on disk; a stop or /new that arrives
+    // meanwhile is seen by each call's own check before it runs.
+    const persisted = await turn.checkpointTools(history, tools, resultStart, batch[0].index);
     return Promise.all(batch.map(async ({ tool }) => {
       let dispatched = false;
       try {

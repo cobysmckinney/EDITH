@@ -1,3 +1,4 @@
+import { constants as osConstants } from "node:os";
 import { stripVTControlCharacters } from "node:util";
 import { terminalText } from "./ui-helpers.js";
 
@@ -69,6 +70,48 @@ function sliceRows({ committed, tail }, start, end) {
 // sequences and bare control characters (\r, \b, BEL, DEL) are removed.
 export function screenText(text) {
   return String(text).split(SGR).map((part, index) => index % 2 ? part : terminalText(stripVTControlCharacters(part))).join("");
+}
+
+// The signals that end the process when nothing listens for them.
+const ENDING_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT", "SIGBREAK"].filter((name) => name in osConstants.signals);
+const hookSignalListeners = new Set();
+
+// Calls restore() once if the process ends before the returned function is
+// called: a normal exit, process.exit(), an uncaught error or unhandled
+// rejection (Node emits "exit" before it prints the error, so the stack lands
+// on the restored shell screen), or a signal. How the process ends is not
+// changed. A signal something else listens for (a clean shutdown) is left to
+// that listener; one only this hook listens for is raised again after
+// restoring, so the process still dies from it.
+export function restoreOnExit(restore, host = process) {
+  const signalListeners = new Map();
+  function unhook() {
+    host.removeListener("exit", restoreOnce);
+    for (const [signal, listener] of signalListeners) {
+      host.removeListener(signal, listener);
+      hookSignalListeners.delete(listener);
+    }
+    signalListeners.clear();
+  }
+  function restoreOnce() {
+    unhook();
+    try { restore(); } catch {}
+  }
+  for (const signal of ENDING_SIGNALS) {
+    const listener = () => {
+      if (host.listeners(signal).some((other) => !hookSignalListeners.has(other))) return;
+      restoreOnce();
+      // Windows can raise only some signals again: end with the code a
+      // shell reports for a signal instead.
+      try { host.kill(host.pid, signal); } catch { host.exit(128 + osConstants.signals[signal]); }
+    };
+    signalListeners.set(signal, listener);
+    hookSignalListeners.add(listener);
+    // First in line, so a once() listener added by anyone is still counted.
+    host.prependListener(signal, listener);
+  }
+  host.once("exit", restoreOnce);
+  return unhook;
 }
 
 const FRAME_MS = 16;

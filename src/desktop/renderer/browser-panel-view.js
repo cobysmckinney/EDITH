@@ -107,6 +107,25 @@ export function fitsBesideChat(windowWidth, sidebarCollapsed) {
   return windowWidth - sidebar >= SIDE_BY_SIDE_MIN_WIDTH;
 }
 
+// Whether the browser has the whole pane: the chat and every page are
+// hidden behind it. panel: { open, wide }; fits: fitsBesideChat for the window.
+export function isBrowserSolo(panel, fits) {
+  return panel.open && (panel.wide || !fits);
+}
+
+// What the panel does when the user asks for something that shows in the
+// main pane (a chat, a new chat, Settings) while the browser covers it:
+// { open, wide, collapseSidebar }. The browser moves beside the chat when
+// there is room, hiding the sidebar if that makes the room (as it does when
+// the panel opens); in a window too narrow for both it closes, tabs kept.
+export function panelShowingMain(panel, windowWidth, sidebarCollapsed) {
+  const beside = { open: true, wide: false, collapseSidebar: false };
+  if (!panel.open) return { open: false, wide: panel.wide, collapseSidebar: false };
+  if (fitsBesideChat(windowWidth, sidebarCollapsed)) return beside;
+  if (fitsBesideChat(windowWidth, true)) return { ...beside, collapseSidebar: true };
+  return { open: false, wide: false, collapseSidebar: false };
+}
+
 export function downloadLabel(download) {
   if (download.state === 'completed') return `${download.name} saved to Downloads`;
   if (download.state === 'progressing') {

@@ -18,14 +18,12 @@ export const SHELL_SESSION_TOOL_DEFINITION = {
   type: "function",
   function: {
     name: "shell_session",
-    description: persistent
-      ? "Inspect or restart this chat's persistent PowerShell session used by run_shell. " +
-        "status reports whether it is running, its current location, PowerShell version, " +
-        "loaded modules, open PSSessions and age. reset ends it (variables, functions, " +
-        "modules, PSSessions and location are discarded); the next run_shell call starts " +
-        "a fresh session in the workspace."
-      : "Report run_shell session state. On this platform every run_shell call is a " +
-        "separate bash process, so there is no persistent session to inspect or reset.",
+    description:
+      "Inspect or restart this chat's persistent PowerShell session used by run_shell. " +
+      "status reports whether it is running, its current location, PowerShell version, " +
+      "loaded modules, open PSSessions and age. reset ends it (variables, functions, " +
+      "modules, PSSessions and location are discarded); the next run_shell call starts " +
+      "a fresh session in the workspace.",
     parameters: {
       type: "object",
       properties: {
@@ -51,6 +49,15 @@ export async function runShellInSession(args = {}, context = {}) {
     return result;
   }
   return sessionFor(context.state).run(shellArgs, context);
+}
+
+// Where a run_shell call without cwd starts, for the approval checks (the
+// `location` hook): the session's current location, which Set-Location in
+// an earlier call may have moved out of the workspace. A one-off run and the
+// first call of a chat start in the workspace.
+export function runShellLocation(args = {}, { state } = {}) {
+  if (!persistent || args?.fresh === true || !state?.session) return undefined;
+  return state.session.location;
 }
 
 export async function shellSessionTool(args = {}, context = {}) {
@@ -80,9 +87,12 @@ async function closeSession(state) {
 
 export default {
   name: "shell-session",
-  definitions: [SHELL_SESSION_TOOL_DEFINITION],
+  // Without a persistent session there is nothing to inspect or reset, so the
+  // tool is not offered where every call is its own process.
+  definitions: persistent ? [SHELL_SESSION_TOOL_DEFINITION] : [],
   readOnly: [],
   handlers: { run_shell: runShellInSession, shell_session: shellSessionTool },
+  location: { run_shell: runShellLocation },
   guidance: persistent
     ? "Shell: run_shell keeps one PowerShell session per chat, so variables, functions, imported modules, PSSessions " +
       "and Set-Location persist between calls (ErrorActionPreference is Stop at the start of each call). Use fresh: true " +

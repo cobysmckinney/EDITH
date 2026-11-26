@@ -33,11 +33,14 @@ export function createPkce() {
 
 export const createState = () => randomBytes(24).toString("base64url");
 
-export function authorizeUrl({ cloud, tenant, clientId, redirectUri, scope, state, challenge }) {
+// A new sign-in lets the user choose the account. `loginHint` (the address
+// already signed in, when permissions are being added to it) names the
+// account instead, so Microsoft goes straight to what it has to ask.
+export function authorizeUrl({ cloud, tenant, clientId, redirectUri, scope, state, challenge, loginHint = "" }) {
   const url = new URL(`${cloud.login}/${tenant}/oauth2/v2.0/authorize`);
   url.search = new URLSearchParams({
     client_id: clientId, response_type: "code", redirect_uri: redirectUri, response_mode: "query", scope, state,
-    code_challenge: challenge, code_challenge_method: "S256", prompt: "select_account",
+    code_challenge: challenge, code_challenge_method: "S256", ...(loginHint ? { login_hint: loginHint } : { prompt: "select_account" }),
   }).toString();
   return url.href;
 }

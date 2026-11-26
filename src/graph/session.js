@@ -81,8 +81,9 @@ export function createGraphSession({
     return { signedIn: Boolean(account) && !(problem && !stale), account, problem: stale ? "" : problem, persistent: store.persistent, signingIn, renewedAt };
   }
 
-  async function renew() {
-    const current = record;
+  // One renewal against `current`. An answer for a record that was replaced
+  // meanwhile is dropped: it belongs to the old record.
+  async function renew(current) {
     let tokens;
     try {
       tokens = await refreshTokens({ cloud: cloudNamed(current.cloud), tenant: current.tenant, clientId: current.client_id,
@@ -104,19 +105,57 @@ export function createGraphSession({
     }
   }
 
-  // { token, cloud, permissions } for one Graph request, renewed when needed.
-  async function accessToken({ force = false } = {}) {
-    await sync();
+  // Renews the sign-in this process holds. When the record is replaced while
+  // the renewal is in flight (another EDITH process saved its rotated refresh
+  // token and sync() loaded it), the sign-in is still valid: renew once more
+  // against the record that replaced it.
+  async function renewCurrent() {
+    const first = record;
+    try { await renew(first); } catch (error) {
+      if (!record || record === first) throw error;
+    }
+    const replacement = record;
+    // Unchanged, signed out, or replaced by a sign-in that brought its own token.
+    if (!replacement || replacement === first || access) return;
+    await renew(replacement);
+  }
+
+  // No usable sign-in: none on this computer, or one Microsoft wants renewed by the user.
+  function requireSignIn() {
     if (!record) throw new SignInRequired(problem || "Not signed in to Microsoft 365.");
     if (problem) throw new SignInRequired(problem, { expired: true });
+  }
+
+  // { token, cloud, permissions, account } for one Graph request, renewed when
+  // needed. `account` says who is signed in, so a path under /users/{id} can
+  // be told from the user's own data.
+  async function accessToken({ force = false } = {}) {
+    await sync();
+    requireSignIn();
     if (force || !access || access.expiresAt - now() <= RENEW_MARGIN_MS) {
       // One renewal serves every caller waiting for it. It is bounded by the
       // token request's own timeout, not by any one caller's cancellation.
-      renewing ??= renew().finally(() => { renewing = null; });
+      renewing ??= renewCurrent().finally(() => { renewing = null; });
       await renewing;
+      requireSignIn();
     }
-    if (!record || !access) throw new SignInRequired("The Microsoft 365 sign-in changed while this request was starting. Try again.");
-    return { token: access.token, cloud: cloudNamed(record.cloud), permissions: record.permissions };
+    // The record changed again during the second renewal. The sign-in is still
+    // there, so this is not a reason to send the user through a new one.
+    if (!access) throw new Error("The Microsoft 365 sign-in was being updated by another EDITH process. Nothing is wrong with it; try again.");
+    return { token: access.token, cloud: cloudNamed(record.cloud), permissions: record.permissions,
+      account: { username: record.account?.username ?? "", objectId: record.account?.object_id ?? "" } };
+  }
+
+  // Extra permissions asked for while an account is signed in are added to
+  // that account: same tenant, the permissions asked for before, and the
+  // account named to Microsoft so the user is not sent through the account
+  // picker. Returns null when this sign-in is a new one: another cloud or
+  // tenant, no extra permissions, or only what is already approved.
+  function addingToAccount({ cloud, tenant, permissions, grantedOnly }) {
+    const username = record?.account?.username;
+    if (!username || !permissions.length || grantedOnly || record.cloud !== cloud.name) return null;
+    if (String(tenant ?? "").trim() && normalizeTenant(tenant, cloud) !== record.tenant.toLowerCase()) return null;
+    return { tenant: record.tenant, loginHint: username, permissions: grantedPermissions(record.scope) };
   }
 
   async function browserSignIn(request, { signal, announce }) {
@@ -149,9 +188,12 @@ export function createGraphSession({
       await sync();
       const settings = defaults();
       const cloud = cloudNamed(cloudName ?? settings.cloud ?? record?.cloud);
+      const asked = normalizePermissions(permissions);
+      const adding = addingToAccount({ cloud, tenant: tenant ?? settings.tenant, permissions: asked, grantedOnly });
       const request = {
-        cloud, tenant: normalizeTenant(tenant ?? settings.tenant, cloud), clientId: normalizeClientId(clientId()),
-        scope: grantedOnly ? grantedOnlyScope(cloud) : scopeParameter(cloud, normalizePermissions([...DEFAULT_PERMISSIONS, ...permissions])),
+        cloud, tenant: adding?.tenant ?? normalizeTenant(tenant ?? settings.tenant, cloud), clientId: normalizeClientId(clientId()),
+        scope: grantedOnly ? grantedOnlyScope(cloud) : scopeParameter(cloud, normalizePermissions([...DEFAULT_PERMISSIONS, ...(adding?.permissions ?? []), ...asked])),
+        loginHint: adding?.loginHint ?? "",
       };
       const tokens = method === "device_code"
         ? await signInWithDeviceCode(request, { fetch, signal, now, announce: (code) => announce({ method: "device_code", ...code }) })

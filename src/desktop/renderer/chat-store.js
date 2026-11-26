@@ -92,8 +92,10 @@ export function learnedEntry(notice, now) {
     text: LEARNED_TEXT(source.text, 300) || 'EDITH learned something from this task.',
     learned: { kind: LEARNED_TEXT(source.kind, 20), status: source.status === 'queued' ? 'queued' : 'applied',
       name: LEARNED_TEXT(source.name, 64), version: Number.isSafeInteger(source.version) ? source.version : null,
-      // A learned skill and a bot's notebook update (name: the bot's id) can be undone.
-      undoable: source.status !== 'queued' && ['skill', 'notebook'].includes(source.kind) && Boolean(source.name), undone: false } };
+      // A learned skill, a bot's notebook update (name: the bot's id) and a
+      // memory the learning loop created (not one it rewrote) can be undone.
+      undoable: source.status !== 'queued' && Boolean(source.name) && (['skill', 'notebook'].includes(source.kind) ||
+        (source.kind === 'memory' && source.action === 'created' && Number.isSafeInteger(source.version))), undone: false } };
 }
 
 function addLearned(chat, event, now) {
@@ -254,14 +256,29 @@ export function receiveChatEvent(chat, event, now = Date.now()) {
   return { ...next, seq: Number.isFinite(event.seq) ? event.seq : chat.seq };
 }
 
+// Whether a trimmed snapshot begins inside a run: its steps or its end come
+// before any run-start, because the run's own start was among what was dropped.
+function beginsInsideRun(events) {
+  for (const event of events) {
+    const type = String(event?.type);
+    if (type === 'run-start') return false;
+    if (type === 'finished' || type.startsWith('step-')) return true;
+  }
+  return false;
+}
+
 // Rebuilds a chat from its snapshot, then applies the live events that
 // arrived while the snapshot was on its way and are newer than it.
 export function hydrateChat(chat, snapshot, now = Date.now()) {
   let next = { ...createChat(chat.id), reasoning: chat.reasoning };
+  const events = Array.isArray(snapshot?.events) ? snapshot.events : [];
   if (snapshot?.truncated) {
     next = withGroups(next, [{ id: 'truncated', role: 'SYSTEM', text: 'Earlier messages of this chat are not shown.', at: now }]);
+    // What is left of that run is still one turn: its steps belong to it
+    // and its end settles them.
+    if (beginsInsideRun(events)) next = startTurn(next, { seq: 'trimmed' }, now, true);
   }
-  for (const event of Array.isArray(snapshot?.events) ? snapshot.events : []) {
+  for (const event of events) {
     next = applyChatEvent(next, event, now, true);
   }
   const seq = Number.isFinite(snapshot?.seq) ? snapshot.seq : 0;
@@ -352,6 +369,20 @@ export function localError(store, chatId, text, now = Date.now()) {
 export function dismissSide(store, chatId, id) {
   if (!store.chats[chatId]) return store;
   return updateChat(store, chatId, (chat) => (chat.side && (id === undefined || chat.side.id === id) ? { ...chat, side: null } : chat));
+}
+
+// A hint to refill the message box that the box has not been offered yet,
+// or null. One left here arrived while its chat was not on screen (a queued
+// follow-up handed back when its task ended): the box takes it when the chat
+// is shown again, and only if nothing is typed there.
+export function pendingRestore(chat) {
+  return chat?.restoreInput ? { ...chat.restoreInput, ifEmpty: true } : null;
+}
+
+// The message box was offered this hint: it is not offered again.
+export function inputRestored(store, chatId, nonce) {
+  if (!store.chats[chatId]) return store;
+  return updateChat(store, chatId, (chat) => (chat.restoreInput?.nonce === nonce ? { ...chat, restoreInput: null } : chat));
 }
 
 export function setReasoning(store, chatId, visible) {
@@ -538,6 +569,20 @@ export function sidebarSections(list) {
   const open = unsettled.filter(summary => !needsAttention(summary) && summary.status !== 'working').sort(byNewest);
   const settled = list.filter(summary => summary.settled).sort((a, b) => (b.settledAt ?? 0) - (a.settledAt ?? 0));
   return { attention, working, open, settled };
+}
+
+// A chat that waits for the user's approval or answer, said in one line for
+// a place where the chats are out of sight (the browser has the whole pane):
+// { chatId, text }, or null when none waits. The shown chat comes first, then
+// the newest. bots: the user's bots, whose chats go by the bot's name.
+export function awaitingUserNotice(list, selectedChatId, bots = null) {
+  const waiting = list.filter(summary => summary.status === 'awaiting_approval').sort(byNewest);
+  const summary = waiting.find(item => item.id === selectedChatId) ?? waiting[0];
+  if (!summary) return null;
+  const wants = summary.promptKind && summary.promptKind !== 'confirm' ? 'your answer' : 'your approval';
+  if (summary.id === selectedChatId) return { chatId: summary.id, text: `This chat is waiting for ${wants}.` };
+  const bot = summary.botId && Array.isArray(bots) ? bots.find(item => item.id === summary.botId) : null;
+  return { chatId: summary.id, text: `Another chat is waiting for ${wants}: ${bot?.name || chatTitle(summary)}` };
 }
 
 // A chat can be settled once it has a conversation and is not working.

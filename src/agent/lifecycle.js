@@ -2,10 +2,11 @@
 // a request, start a new conversation, and quit.
 import { runtimeKind } from "../model-runtimes/common.js";
 import { makeSessionId, pruneRecoverySessions } from "../sessions.js";
-import { CONFIG_PATH, AGENTS_PATH, SKILLS_DIR, TOOLS_DIR } from "../constants.js";
+import { CONFIG_PATH, SKILLS_DIR, TOOLS_DIR } from "../constants.js";
+import { workspaceAgentsPath } from "../paths.js";
 import { loadConfig, readSavedConfig, normalizeToolMode, readTunables } from "../config.js";
 import { interactiveSetup } from "./setup.js";
-import { disposeFeatureStates, resetFeatureStates } from "../features/index.js";
+import { disposeFeatureStates, resetFeatureStates, settleFeatureStates } from "../features/index.js";
 
 export function installLifecycle(ctx) {
   const { ui, runtimeSessions, usage, publishUsage, computerSession } = ctx;
@@ -26,10 +27,22 @@ export function installLifecycle(ctx) {
     return quitPromise;
   }
 
+  // Waits, at most timeoutMs, for the work features started after a request
+  // (the learning review) to end; resolves whether it ended in time. For
+  // unattended runs: quit() cancels that work, so a run that is about to quit
+  // gives it this long first. A chat that closes never waits.
+  async function settleBackground(timeoutMs) {
+    let timer;
+    const expired = new Promise((resolve) => { timer = setTimeout(() => resolve(false), timeoutMs); });
+    try { return await Promise.race([settleFeatureStates(ctx.featureStates).then(() => true), expired]); }
+    finally { clearTimeout(timer); }
+  }
+
   async function newConversation() {
     ctx.cancelPendingResume?.();
     ctx.cancelSideQuestion?.();
     ctx.skillAuthoringName = "";
+    ctx.skillLearning = null;
     ctx.releaseCheckpoint();
     ctx.recoveryId = `recovery-${makeSessionId()}`;
     ctx.conversationId = makeSessionId();
@@ -94,7 +107,7 @@ export function installLifecycle(ctx) {
     ui.activity(`Sessions: /save, /sessions, /resume. Automatic recovery ${readTunables().tunables.recoveryEnabled ? "enabled" : "disabled"} (RECOVERY_ENABLED).`, "detail");
     ui.activity(`Skills\n${SKILLS_DIR} (${ctx.userSkills.length} active)`, "detail");
     ui.activity(`Tools\n${TOOLS_DIR} (${ctx.userTools.filter(t => !t.error).length} active)`, "detail");
-    ui.activity(`AGENTS.md\n${AGENTS_PATH}`, "detail");
+    ui.activity(`AGENTS.md\n${workspaceAgentsPath()}`, "detail");
     ui.activity(`Tool rounds\n${ctx.maxToolRounds} max per request`, "detail");
     if (limitProblem) ui.activity(`MAX_TOOL_ROUNDS ignored: ${limitProblem}`, "warning");
   }
@@ -116,5 +129,5 @@ export function installLifecycle(ctx) {
     ui.focusInput();
   }
 
-  Object.assign(ctx, { quit, newConversation, cancel, start: () => ctx.inWorkspace(start) });
+  Object.assign(ctx, { quit, settleBackground, newConversation, cancel, start: () => ctx.inWorkspace(start) });
 }

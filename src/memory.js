@@ -19,6 +19,8 @@ const MEMORY_PREVIEW_CHARS = 300;
 const SECRET_PATTERN = /\bsk-[A-Za-z0-9_-]{20,}|\bAKIA[0-9A-Z]{16}\b|-----BEGIN [A-Z ]*PRIVATE KEY-----|\bgh[pousr]_[A-Za-z0-9]{30,}|\bxox[baprs]-[A-Za-z0-9-]{10,}/;
 const SCOPE_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const DATE_PATTERN = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/;
+// The id of the conversation a memory was learned in (a session id).
+const CONVERSATION_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$/;
 function scope(value) {
   if (value !== undefined && (typeof value !== 'string' || !SCOPE_PATTERN.test(value))) throw new Error('Invalid or private memory scope; use a short project/application slug.');
   return value;
@@ -52,12 +54,13 @@ export function parseMemory(text, fallbackName = "") {
     status: ['active', 'replaced'].includes(fields.status) ? fields.status : 'active',
     replaces: NAME_PATTERN.test(fields.replaces ?? '') ? fields.replaces : undefined,
     replaced_by: NAME_PATTERN.test(fields.replaced_by ?? '') ? fields.replaced_by : undefined,
+    learned_from: CONVERSATION_PATTERN.test(fields.learned_from ?? '') ? fields.learned_from : undefined,
     content: (match ? match[2] : text).trim(),
   };
 }
 
 function formatMemory(memory) {
-  const metadata = ['provenance', 'project', 'application', 'observed_at', 'status', 'replaces', 'replaced_by']
+  const metadata = ['provenance', 'project', 'application', 'observed_at', 'status', 'replaces', 'replaced_by', 'learned_from']
     .filter(key => memory[key] !== undefined).map(key => `${key}: ${memory[key]}\n`).join('');
   return `---\nname: ${memory.name}\ndescription: ${memory.description}\ntype: ${memory.type}\nupdated: ${memory.updated}\n${metadata}---\n\n${memory.content}\n`;
 }
@@ -100,20 +103,29 @@ function parsedMemories() {
   return records;
 }
 
+// Whether `successor` is a stored record that retires `previous`.
+const retires = (successor, previous) => Boolean(successor) && successor.replaces === previous.name && successor.name !== previous.name &&
+  successor.project === previous.project && successor.application === previous.application;
+
 export function listMemories() {
   // Copies, because the reverse-link derivation below and callers mutate them.
   const memories = parsedMemories().map((memory) => ({ ...memory }));
   // The successor is the single commit record for a replacement. Derive the
   // reverse link rather than writing the predecessor in a second transaction.
+  // Every stored successor retires its predecessor whatever its own state: in
+  // a chain A <- B <- C, B retires A although C has retired B.
   const byName = new Map(memories.map(memory => [memory.name, memory]));
+  const successorOf = new Map();
   for (const successor of memories) {
     const previous = byName.get(successor.replaces);
-    if (successor.status === 'active' && previous?.status === 'active' &&
-        successor.project === previous.project && successor.application === previous.application &&
-        !previous.replaced_by) {
-      previous.status = 'replaced';
-      previous.replaced_by = successor.name;
-    }
+    if (previous && retires(successor, previous) && !successorOf.has(previous.name)) successorOf.set(previous.name, successor.name);
+  }
+  for (const memory of memories) {
+    // A link stored in the file (an edit of a retired record writes it) holds
+    // while that successor does; once it is deleted the memory is current again.
+    const successor = retires(byName.get(memory.replaced_by), memory) ? memory.replaced_by : successorOf.get(memory.name);
+    if (successor) { memory.status = 'replaced'; memory.replaced_by = successor; }
+    else if (memory.replaced_by && !byName.has(memory.replaced_by)) { memory.status = 'active'; memory.replaced_by = undefined; }
   }
   return memories;
 }
@@ -126,7 +138,10 @@ function oneLine(value, limit) {
   return String(value ?? "").replace(/\s+/g, " ").trim().slice(0, limit);
 }
 
-export function saveMemory({ name, description, type = "fact", content, provenance, project, application, observed_at, replaces, ...unsupported }) {
+// origin.learnedFrom: the conversation the learning loop took this memory
+// from. It is the host's record, not something a model can set through
+// memory_save, and later edits keep it.
+export function saveMemory({ name, description, type = "fact", content, provenance, project, application, observed_at, replaces, ...unsupported }, { learnedFrom } = {}) {
   if (Object.keys(unsupported).length) throw new Error('Unsupported memory fields; contradiction invalidation requires host-verified source and value evidence.');
   if (typeof name !== "string" || !NAME_PATTERN.test(name)) throw new Error("name must be lowercase letters, digits and dashes (1-64), like home-address or prefers-short-replies.");
   if (!MEMORY_TYPES.includes(type)) throw new Error(`type must be one of ${MEMORY_TYPES.join(", ")}.`);
@@ -137,6 +152,7 @@ export function saveMemory({ name, description, type = "fact", content, provenan
   const existing = memories.find((memory) => memory.name === name) ?? null;
   if (provenance !== undefined && !['user-explicit', 'inferred'].includes(provenance)) throw new Error('Invalid memory provenance; verified observation cannot be declared by a model.');
   scope(project); scope(application); observedDate(observed_at);
+  if (learnedFrom !== undefined && (typeof learnedFrom !== 'string' || !CONVERSATION_PATTERN.test(learnedFrom))) throw new Error('Invalid conversation id.');
   if (existing?.observed_at && observed_at && observed_at < existing.observed_at)
     throw new Error('Older memory observation cannot overwrite a newer record.');
   if (existing?.provenance === 'user-explicit' && provenance !== 'user-explicit')
@@ -157,26 +173,42 @@ export function saveMemory({ name, description, type = "fact", content, provenan
   const memory = { name, description: oneLine(description, MAX_DESCRIPTION_CHARS), type, updated: new Date().toISOString(), content: content.trim(),
     provenance: provenance ?? existing?.provenance ?? 'inferred', project: project ?? existing?.project, application: application ?? existing?.application,
     observed_at: observed_at ?? existing?.observed_at, status: existing?.status ?? 'active', replaces: replaces ?? existing?.replaces,
-    replaced_by: existing?.replaced_by };
-  const path = join(MEMORY_DIR, `${name}.md`);
-  const temporary = join(MEMORY_DIR, `.${name}.${randomUUID()}.tmp`);
+    replaced_by: existing?.replaced_by, learned_from: learnedFrom ?? existing?.learned_from };
+  const path = writeMemoryFile(memory, 'Memory storage failed; no replacement committed.');
+  return { ...memory, path, created: !existing };
+}
+
+// One atomic write of a memory's file (a temporary file renamed into place).
+function writeMemoryFile(memory, failure) {
+  const path = join(MEMORY_DIR, `${memory.name}.md`);
+  const temporary = join(MEMORY_DIR, `.${memory.name}.${randomUUID()}.tmp`);
   try {
     writeFileSync(temporary, formatMemory(memory), { mode: 0o600, flag: "wx" });
     renameSync(temporary, path);
   } catch {
-    throw new Error('Memory storage failed; no replacement committed.');
+    throw new Error(failure);
   } finally {
     rmSync(temporary, { force: true });
     invalidateMemoryCache();
   }
-  return { ...memory, path, created: !existing };
+  return path;
 }
 
+// Deleting B from a chain A <- B <- C must not bring A back as current: C
+// takes over B's link first, in one write, so a crash in between leaves A
+// retired. Deleting the current end of a chain does make the memory it
+// replaced current again; the result names it (`reactivated`) so the caller
+// can say so, or delete that one too.
 export function deleteMemory(name) {
-  const memory = readMemory(name);
+  const memories = listMemories();
+  const memory = memories.find((entry) => entry.name === name);
   if (!memory) throw new Error(`No memory named ${name}.`);
+  const previous = memories.find((entry) => entry.name === memory.replaces && entry.replaced_by === name);
+  const successor = memories.find((entry) => entry.name === memory.replaced_by && entry.replaces === name);
+  if (previous && successor) writeMemoryFile({ ...successor, replaces: previous.name }, 'Memory storage failed; nothing was deleted.');
   try { rmSync(memory.path); } finally { invalidateMemoryCache(); }
-  return memory;
+  const reactivated = previous && !successor && readMemory(previous.name)?.status === 'active' ? previous.name : undefined;
+  return { ...memory, reactivated };
 }
 
 // Whether a memory belongs to the given project/application context (an
@@ -334,8 +366,11 @@ function fitSearchResults(memories) {
 }
 
 export function memoryDeleteTool(args = {}) {
-  try { deleteMemory(args.name); return { action: "memory_deleted", name: args.name }; }
-  catch (error) { return { error: error.message }; }
+  try {
+    const { reactivated } = deleteMemory(args.name);
+    return { action: "memory_deleted", name: args.name, ...(reactivated ? { reactivated,
+      note: `${reactivated}, which this memory had replaced, is current again. Delete it too if it should also be forgotten.` } : {}) };
+  } catch (error) { return { error: error.message }; }
 }
 
 export const MEMORY_TOOL_DEFINITIONS = [

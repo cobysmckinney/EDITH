@@ -43,7 +43,7 @@ export const AGENT_TOOL_DEFINITIONS = [
     type: "function",
     function: {
       name: "use_skill",
-      description: "Load a workflow from the skill index for the current task. Its full instructions then appear in EDITH TURN CONTEXT until the user moves on to a different task. Load a workflow when the task matches its description.",
+      description: "Load a workflow from the skill index when the task matches its description. Its full instructions then appear in EDITH TURN CONTEXT until the user moves on to a different task.",
       parameters: {
         type: "object",
         properties: { name: { type: "string", description: "Skill name from the skill index." } },

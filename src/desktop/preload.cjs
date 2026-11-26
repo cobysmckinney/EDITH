@@ -184,7 +184,10 @@ contextBridge.exposeInMainWorld('edith', Object.freeze({
   browser,
   ready: async () => {
     const { activeChatId } = await invoke('ready');
-    await show(activeChatId, false);
+    // Only the older listeners (onEvent below) are sent the chat's buffered
+    // events; without one, fetching its snapshot here would be thrown away.
+    if (shownListeners.size) await show(activeChatId, false);
+    else { switching = null; shown = checkChat(activeChatId); }
     return { activeChatId };
   },
   submit: (text, attachmentIds = []) => onShown('chats:submit', text, attachmentIds),
@@ -231,6 +234,9 @@ contextBridge.exposeInMainWorld('edith', Object.freeze({
   memories: () => invoke('memories'),
   saveMemory: fields => invoke('memory-save', fields),
   deleteMemory: name => invoke('memory-delete', name),
+  // Undo on a "saved a memory" notice; version is the notice's.
+  undoMemory: (name, version) => (typeof name === 'string' && Number.isSafeInteger(version)
+    ? invoke('memory-undo', name, version) : Promise.reject(new Error('Invalid memory.'))),
   schedule: () => invoke('schedule'),
   createScheduledTask: fields => invoke('schedule-create', fields),
   scheduleAction: (id, action) => invoke('schedule-action', id, action),
@@ -254,8 +260,14 @@ contextBridge.exposeInMainWorld('edith', Object.freeze({
     restore: (name, version) => (typeof name === 'string' && Number.isSafeInteger(version) ? invoke('learning-restore', name, version) : Promise.reject(new Error('Invalid version.'))),
     archive: name => (typeof name === 'string' ? invoke('learning-archive', name) : Promise.reject(new Error('Invalid skill.'))),
     unarchive: name => (typeof name === 'string' ? invoke('learning-unarchive', name) : Promise.reject(new Error('Invalid skill.'))),
-    decide: (id, decision) => (typeof id === 'string' && ['approve', 'reject'].includes(decision)
-      ? invoke('learning-suggestion', id, decision) : Promise.reject(new Error('Invalid suggestion.'))),
+    // text: a suggested skill as the user edited it before approving.
+    decide: (id, decision, text = null) => (typeof id === 'string' && ['approve', 'reject'].includes(decision)
+      && (text === null || (decision === 'approve' && typeof text === 'string'))
+      ? invoke('learning-suggestion', id, decision, text) : Promise.reject(new Error('Invalid suggestion.'))),
+    // A personal skill's Markdown for the editor, and saving an edit of it as a new version.
+    source: name => (typeof name === 'string' ? invoke('learning-source', name) : Promise.reject(new Error('Invalid skill.'))),
+    edit: (name, text, version) => (typeof name === 'string' && typeof text === 'string' && Number.isSafeInteger(version)
+      ? invoke('learning-edit', name, text, version) : Promise.reject(new Error('Invalid skill edit.'))),
   }),
   // Script library: list, show (with diff), delete, export (main shows the save dialog).
   scripts: () => invoke('scripts'),

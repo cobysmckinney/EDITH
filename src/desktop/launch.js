@@ -2,10 +2,13 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { recordDiagnostic } from '../diagnostics.js';
+import { isEntryPoint } from '../entry-point.js';
 import { downloadRelease } from '../update/updater.js';
+import { windowsPowerShell, windowsSystemTool } from '../windows-system.js';
 import { updateDownloads } from './updates.js';
 
 const require = createRequire(import.meta.url);
@@ -16,6 +19,8 @@ export const defaultManifestPath = join(projectDirectory, 'src', 'desktop', 'ele
 // verified and used instead of downloading it.
 const defaultArchiveDirectory = join(projectDirectory, 'vendor', 'electron');
 const EXECUTABLE_HASH_FILE = 'electron.exe.sha256';
+// Which electron.exe was last hashed and found to match (see executableStamp).
+const EXECUTABLE_STAMP_FILE = 'electron.exe.verified';
 const TESTED_ELECTRON_VERSION = '44.4.5';
 
 function resolveDefaultCacheDirectory(env = process.env, platform = process.platform) {
@@ -32,8 +37,8 @@ function isFile(path) {
 }
 
 // { size, sha256 } of a file, read in 8 MiB blocks. electron.exe is checked
-// on every launch; a 64 KiB read stream took tens of seconds for it on a
-// busy machine, this well under one.
+// whenever its size or time changed (see preparedExecutable); a 64 KiB read
+// stream took tens of seconds for it on a busy machine, this under one.
 export function hashFileSync(path) {
   const hash = createHash('sha256');
   const buffer = Buffer.allocUnsafe(8 << 20);
@@ -129,10 +134,6 @@ function extractedVersionMatches(directory, version) {
   catch { return false; }
 }
 
-function windowsSystemTool(name, env) {
-  return join(env.SystemRoot || env.windir || 'C:\\Windows', 'System32', name);
-}
-
 function failureText(result) {
   return (result.error?.message || result.stderr || `exit ${result.status}`).trim();
 }
@@ -153,7 +154,7 @@ export function unpackElectronArchive(archive, destination, { run = spawnSync, e
     mkdirSync(destination, { recursive: true });
   }
   const command = "$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath $env:EDITH_ZIP -DestinationPath $env:EDITH_DEST -Force";
-  const result = run('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', command],
+  const result = run(windowsPowerShell(env), ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', command],
     { ...options, env: { ...env, EDITH_ZIP: archive, EDITH_DEST: destination } });
   if (result.error || result.status !== 0) {
     throw new Error(`Could not unpack the desktop runtime (${tarFailure}; Expand-Archive: ${failureText(result)}).`);
@@ -192,18 +193,46 @@ function runtimeFolder(directory, manifest) {
   return join(directory, `win32-x64-v${manifest.version}-${manifest.sha256.slice(0, 12)}`);
 }
 
+// What identifies the electron.exe that was hashed: the hash it had, its size
+// and its modification time (nanoseconds).
+function executableStamp(executable, sha256) {
+  const stats = statSync(executable, { bigint: true });
+  return `${sha256} ${stats.size} ${stats.mtimeNs}`;
+}
+
+function stampRecorded(destination, stamp) {
+  try { return readFileSync(join(destination, EXECUTABLE_STAMP_FILE), 'utf8').trim() === stamp; }
+  catch { return false; }
+}
+
+// Best effort: in a folder this user cannot write (Program Files) the
+// executable is hashed on every launch instead.
+function recordStamp(destination, stamp) {
+  try { writeFileSync(join(destination, EXECUTABLE_STAMP_FILE), `${stamp}\n`); }
+  catch { /* hashed again next time */ }
+}
+
 // The unpacked runtime for this manifest in a directory, if it is complete
 // and electron.exe still has the SHA-256 recorded when it was unpacked. The
-// version file alone is not trusted.
+// version file alone is not trusted. Hashing the executable (246 MB) takes
+// most of a second, so it is skipped while the file has the size and time it
+// had when it last matched. The recorded hash sits beside the executable, so
+// this check finds a damaged or replaced file; it was never a defence
+// against someone who can write to that folder.
 function preparedExecutable(directory, manifest) {
   const destination = runtimeFolder(directory, manifest);
   const executable = join(destination, 'electron.exe');
   if (!isFile(executable) || !extractedVersionMatches(destination, manifest.version)) return null;
-  let recorded;
-  try { recorded = readFileSync(join(destination, EXECUTABLE_HASH_FILE), 'utf8').trim(); }
-  catch { return null; }
-  if (!/^[a-f0-9]{64}$/.test(recorded)) return null;
-  return hashFileSync(executable).sha256 === recorded ? executable : null;
+  let recorded, stamp;
+  try {
+    recorded = readFileSync(join(destination, EXECUTABLE_HASH_FILE), 'utf8').trim();
+    if (!/^[a-f0-9]{64}$/.test(recorded)) return null;
+    stamp = executableStamp(executable, recorded);
+  } catch { return null; }
+  if (stampRecorded(destination, stamp)) return executable;
+  if (hashFileSync(executable).sha256 !== recorded) return null;
+  recordStamp(destination, stamp);
+  return executable;
 }
 
 const STALE_STAGING_MS = 6 * 60 * 60 * 1000;
@@ -222,6 +251,24 @@ export function removeStaleStaging(cacheDirectory, now = Date.now()) {
       if (now - statSync(path).mtimeMs > STALE_STAGING_MS) rmSync(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     } catch { /* in use or already gone */ }
   }
+}
+
+// Windows does not let a running program's file be opened for writing.
+function executableInUse(executable) {
+  try { if (existsSync(executable)) closeSync(openSync(executable, 'r+')); return false; }
+  catch { return true; }
+}
+
+// Puts the unpacked runtime at destination. A folder already there is
+// replaced only when its electron.exe is not running, and is moved aside
+// whole (into `aside`, which the caller deletes) rather than deleted in
+// place, so a runtime in use is never left half-removed.
+function replaceRuntimeFolder(extracted, destination, aside) {
+  if (existsSync(destination)) {
+    if (executableInUse(join(destination, 'electron.exe'))) throw Object.assign(new Error('The runtime there is running.'), { code: 'EBUSY' });
+    renameDirectoryWithRetry(destination, aside);
+  }
+  renameDirectoryWithRetry(extracted, destination);
 }
 
 // searchDirectories: already-unpacked runtimes to prefer (Program Files);
@@ -245,6 +292,10 @@ async function prepareRuntime({ manifestPath, cacheDirectory, searchDirectories 
   const staging = mkdtempSync(join(cacheDirectory, '.extract-'));
   try {
     const archive = await obtainElectronArchive(manifest, join(staging, manifest.archive), { archiveDirectory, download, report });
+    // Another launch may have prepared this runtime while the archive was
+    // downloading, and may be running from it by now: use it as it is.
+    const preparedMeanwhile = preparedExecutable(cacheDirectory, manifest);
+    if (preparedMeanwhile) return preparedMeanwhile;
     report.status('unpacking the desktop runtime...');
     const extracted = join(staging, 'contents');
     unpack(archive, extracted);
@@ -253,8 +304,16 @@ async function prepareRuntime({ manifestPath, cacheDirectory, searchDirectories 
     }
     const { sha256 } = hashFileSync(join(extracted, 'electron.exe'));
     writeFileSync(join(extracted, EXECUTABLE_HASH_FILE), `${sha256}\n`);
-    if (existsSync(destination)) rmSync(destination, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-    renameDirectoryWithRetry(extracted, destination);
+    // Moving the folder into place keeps the file's size and time.
+    recordStamp(extracted, executableStamp(join(extracted, 'electron.exe'), sha256));
+    try { replaceRuntimeFolder(extracted, destination, join(staging, 'replaced')); }
+    catch (error) {
+      // Lost a race with another launch that put the same runtime there.
+      const preparedByAnother = preparedExecutable(cacheDirectory, manifest);
+      if (preparedByAnother) return preparedByAnother;
+      throw new Error(`Could not put the desktop runtime in place (${error.code ?? error.message}): ${destination}\n` +
+        'A running EDITH may be using that folder. Close every EDITH window and start EDITH again.', { cause: error });
+    }
     return executable;
   } finally { rmSync(staging, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
 }
@@ -289,11 +348,9 @@ export function pruneElectronRuntimes(manifestPaths, { env = process.env, platfo
   try { names = readdirSync(cacheDirectory); } catch { return []; }
   const removed = [];
   for (const name of names.filter(name => /^win32-x64-v\d/.test(name) && !keep.has(name))) {
-    // A running electron.exe cannot be opened for writing; check that before
-    // deleting anything, so a running runtime is never left half-removed.
-    const executable = join(cacheDirectory, name, 'electron.exe');
-    try { if (existsSync(executable)) closeSync(openSync(executable, 'r+')); }
-    catch { continue; }
+    // Checked before deleting anything, so a running runtime is never left
+    // half-removed.
+    if (executableInUse(join(cacheDirectory, name, 'electron.exe'))) continue;
     try { rmSync(join(cacheDirectory, name), { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }); removed.push(name); }
     catch { /* next time */ }
   }
@@ -404,7 +461,7 @@ export function probeWindowsLaunch(executable, run = spawnSync) {
     '}',
     'Write-Output ($result | ConvertTo-Json -Compress)',
   ].join('\n');
-  const result = run('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script],
+  const result = run(windowsPowerShell(), ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script],
     { encoding: 'utf8', windowsHide: true, timeout: 30_000, env: { ...process.env, EDITH_PROBE_EXE: executable } });
   try { return JSON.parse(result.stdout); } catch { return null; }
 }
@@ -499,6 +556,20 @@ export async function launchDesktop(entrypoint = fileURLToPath(new URL('./main.j
   }
 }
 
+function existingDirectory(read) {
+  try { const path = read(); return statSync(path).isDirectory() ? path : null; }
+  catch { return null; }
+}
+
+// What "Restart to update" spawns: the install folder's launcher, in the
+// folder this EDITH was started in. That folder is the workspace, and saved
+// chats only restore into the workspace they were saved in. The home folder
+// stands in when it is gone.
+export function relaunchCommand({ node, root, cwd = () => process.cwd() }) {
+  return [node, [join(root, 'src', 'main.js'), 'desktop'],
+    { detached: true, stdio: 'ignore', windowsHide: true, cwd: existingDirectory(cwd) ?? homedir() }];
+}
+
 // node src/desktop/launch.js --check [--runtime-dir <folder>] [--every-percent]
 //   Unpacks and test-starts the runtime (scripts/install-edith.ps1 uses it).
 //   --runtime-dir unpacks into that folder, for example under Program Files.
@@ -507,15 +578,22 @@ export async function launchDesktop(entrypoint = fileURLToPath(new URL('./main.j
 //   Starts the desktop app (the smoke test passes its own entrypoint).
 async function runCli(args) {
   if (args[0] !== '--check') return launchDesktop(args[0] ? resolve(args[0]) : undefined);
-  const directoryIndex = args.indexOf('--runtime-dir');
-  const runtimeDirectory = directoryIndex > 0 ? args[directoryIndex + 1] : null;
-  if (directoryIndex > 0 && !runtimeDirectory) throw new Error('--runtime-dir needs a folder.');
-  const report = createProgressReporter(process.stderr, { everyPercent: args.includes('--every-percent') });
+  return runRuntimeCheck(args.slice(1));
+}
+
+// The check as a command, with its options ([--runtime-dir <folder>]
+// [--every-percent]): `launch.js --check` above, and the launcher's `check`
+// mode (src/cli.js), which runs it in the active release.
+export async function runRuntimeCheck(options = []) {
+  const directoryIndex = options.indexOf('--runtime-dir');
+  const runtimeDirectory = directoryIndex >= 0 ? options[directoryIndex + 1] : null;
+  if (directoryIndex >= 0 && !runtimeDirectory) throw new Error('--runtime-dir needs a folder.');
+  const report = createProgressReporter(process.stderr, { everyPercent: options.includes('--every-percent') });
   const { executable, version } = await checkDesktopRuntime(runtimeDirectory ? { cacheDirectory: resolve(runtimeDirectory), report } : { report });
   console.log(`Desktop runtime ${version || ''} starts: ${executable}`);
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isEntryPoint(import.meta.url)) {
   Promise.resolve().then(() => runCli(process.argv.slice(2))).catch(error => {
     console.error(`EDITH: ${error.message}`);
     process.exitCode = 1;

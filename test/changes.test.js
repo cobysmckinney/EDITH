@@ -136,12 +136,63 @@ test("preview classification blocks what ignores -WhatIf", () => {
     [{ kind: "static_method", name: "GetTempPath" }, false],
     [{ kind: "method", name: "SetValue" }, true],
     [{ kind: "method", name: "SetAccessRule" }, false],
-    [{ kind: "method", name: "Add" }, false],
+    [{ kind: "method", name: "SetAccessControl" }, true],
+    [{ kind: "whatif_override", name: "" }, true],
     [{ kind: "redirect", name: "" }, true],
     [{ kind: "dynamic", name: "" }, true],
     [{ kind: "unknown", name: "Set-Nothing" }, true],
   ];
   for (const [command, blocking] of cases) assert.equal(changes.classifyPreviewCommand(command).blocking, blocking, JSON.stringify(command));
+});
+
+test("preview classification: a method call blocks unless it can only read, whatever it is called on", () => {
+  const blocking = (name) => changes.classifyPreviewCommand({ kind: "method", name }).blocking;
+  // ([ADSI]group).Add(user), (WScript.Shell).Run/Exec/RegWrite, (Win32_Process).Terminate,
+  // (WebClient).DownloadFile, (Win32_Volume).Format: the name alone does not say "in memory".
+  for (const name of ["Add", "Remove", "Run", "Exec", "Terminate", "RegWrite", "DownloadFile", "Format", "Invoke", "ForEach", "Delete", "Replace", "Close"]) {
+    assert.equal(blocking(name), true, name);
+  }
+  for (const name of ["ToString", "StartsWith", "Split", "Contains", "GetValue", "OpenSubKey", "AddDays", "Where", "GetAccessControl"]) {
+    assert.equal(blocking(name), false, name);
+  }
+  assert.match(changes.classifyPreviewCommand({ kind: "method", name: "Add" }).reason, /does not say what \.Add\(\) is called on/);
+  const stat = (name) => changes.classifyPreviewCommand({ kind: "static_method", name }).blocking;
+  assert.deepEqual(["Open", "OpenWrite", "ExtractToDirectory", "Exit", "Shell"].map(stat), [true, true, true, true, true]);
+  assert.deepEqual(["OpenRead", "OpenBaseKey", "Format", "Combine", "IsNullOrEmpty"].map(stat), [false, false, false, false, false]);
+  // ForEach-Object asks ShouldProcess before calling a method by name; it is
+  // only trusted as a command that declares -WhatIf.
+  assert.equal(changes.classifyPreviewCommand({ kind: "whatif", name: "ForEach-Object", args: ["Stop"] }).blocking, false);
+  assert.equal(changes.classifyPreviewCommand({ kind: "cmdlet", name: "ForEach-Object", args: ["Stop"] }).blocking, true);
+});
+
+test("preview classification: a native command is read-only only when its arguments can be read as written", () => {
+  const blocking = (name, args) => changes.classifyPreviewCommand({ kind: "native", name, args }).blocking;
+  const cases = [
+    ["icacls.exe", ["C:\\Data", "/t"], false],
+    ["icacls.exe", ["C:\\Data", "/grant", "Everyone:F"], true],
+    ["icacls.exe", ["C:\\Data", "$rights"], true],
+    ["icacls.exe", ["C:\\Data", "@more"], true],
+    ["icacls.exe", ["--%", "C:\\Data /grant Everyone:F"], true],
+    ["icacls.exe", ["C:\\Data", "`/grant", "Everyone:F"], true],
+    ["icacls.exe", ["C:\\Data", "-grant", "Everyone:F"], true],
+    ["gpresult.exe", ["/r"], false],
+    ["gpresult.exe", ["/h", "report.html"], true],
+    ["gpresult.exe", ["$mode", "report.html"], true],
+    ["gpresult.exe", ['/"h"', "report.html"], true],
+    ["gpresult.exe", ["/r,/h", "report.html"], true],
+    ["gpresult.exe", ["-h", "report.html"], true],
+    ["netsh.exe", ["advfirewall", "firewall", "show", "rule", "name=all"], false],
+    ["netsh.exe", ["advfirewall", "$verb", "show"], true],
+    ["dism.exe", ["/online", "/get-features"], false],
+    ["dism.exe", ["/online", "/get-features", "$(more)"], true],
+    // Read-only by their first word: a variable key or service name stays a read.
+    ["reg.exe", ["query", "$key", "/s"], false],
+    ["reg.exe", ["$verb", "HKLM\\X"], true],
+    ["reg.exe", ["--%", "add HKLM\\X /f"], true],
+    ["sc.exe", ["query", "$name"], false],
+    ["findstr.exe", ["$pattern", "$file"], false],
+  ];
+  for (const [name, args, expected] of cases) assert.equal(blocking(name, args), expected, `${name} ${args.join(" ")}`);
 });
 
 test("change_apply and change_rollback always ask, even with CONFIRM_TOOLS off or an allow rule", { skip: skipWindows }, () => {
@@ -280,6 +331,87 @@ test("a failing verify_script marks the change verify_failed; change_verify reru
   assert.match(failed.apply.output, /deliberate failure/);
 });
 
+// `cmd /c exit N` and findstr only set an exit code; they change nothing.
+const NATIVE_PROBE_FAILS = "cmd /c exit 3";
+const LAST_COMMAND_FAILS = 'cmd /c "echo RUNNING" | findstr STOPPED';
+
+test("a script's last command decides pass or fail, for short and long scripts alike", { skip: skipWindows }, async () => {
+  const key = newKey();
+  const short = await planned({ title: "Last command", reason: "test", targets: [{ type: "registry", path: key }],
+    apply_script: `${NATIVE_PROBE_FAILS}\r\nNew-Item -Path '${key}' -Force | Out-Null`, verify_script: LAST_COMMAND_FAILS });
+  const applied = await changes.applyChange({ id: short });
+  assert.equal(applied.apply.exit_code, 0, "a native command that fails earlier does not fail the script");
+  assert.deepEqual([applied.status, applied.verify.passed, applied.verify.exit_code], ["verify_failed", false, 1]);
+
+  // Past the command-line limit the script runs with -File, which exits 0
+  // on its own after a failing last command.
+  const other = newKey();
+  const long = await planned({ title: "Long script", reason: "test", targets: [{ type: "registry", path: other }],
+    apply_script: `New-Item -Path '${other}' -Force | Out-Null`, verify_script: `# ${"x".repeat(12_000)}\r\ncmd /c exit 5` });
+  const longApplied = await changes.applyChange({ id: long });
+  assert.deepEqual([longApplied.status, longApplied.verify.exit_code], ["verify_failed", 5], "the failing command's own exit code");
+});
+
+test("change_verify keeps the status when the verify script never ran", { skip: skipWindows }, async () => {
+  const key = newKey();
+  const id = await planned({ title: "Verify later", reason: "test", targets: [{ type: "registry", path: key }],
+    apply_script: `New-Item -Path '${key}' -Force | Out-Null; Set-ItemProperty -LiteralPath '${key}' -Name Mode -Value 2 -Type DWord`,
+    verify_script: verifyValue(key, "Mode", 2) });
+  assert.equal((await changes.applyChange({ id })).status, "applied");
+  const verifiedAt = changes.loadRecord(id).verify.at;
+
+  // Cancelled before the script started: nothing was checked.
+  const cancelled = new AbortController();
+  cancelled.abort();
+  const notRun = await changes.verifyChange({ id }, { signal: cancelled.signal });
+  assert.equal(notRun.status, "applied", JSON.stringify(notRun));
+  assert.equal(notRun.passed, null);
+  assert.match(notRun.error, /did not run to its end .* stays applied/);
+  const record = changes.loadRecord(id);
+  assert.equal(record.status, "applied");
+  assert.deepEqual([record.verify.passed, record.verify.at], [true, verifiedAt], "the last real verification is kept");
+  assert.equal(record.history.at(-1).event, "verify_not_finished");
+  assert.ok(!record.history.some((event) => event.event === "verify_failed"));
+
+  // A script that ran and failed still flips the status.
+  run(`Set-ItemProperty -LiteralPath '${key}' -Name Mode -Value 3 -Type DWord`);
+  const failed = await changes.verifyChange({ id });
+  assert.deepEqual([failed.passed, failed.status], [false, "verify_failed"]);
+});
+
+// Rewrites a stored record the way an earlier call left it.
+function editRecord(id, edit) {
+  const path = join(home, ".edith", "changes", id, "change.json");
+  const record = JSON.parse(readFileSync(path, "utf8"));
+  edit(record);
+  writeFileSync(path, JSON.stringify(record));
+}
+
+test("apply refuses a before snapshot that a cancel cut short", { skip: skipWindows }, async () => {
+  const first = newKey();
+  const second = newKey();
+  const plan = { title: "Cut short", reason: "test", targets: [{ type: "registry", path: first }, { type: "registry", path: second }],
+    apply_script: `New-Item -Path '${first}' -Force | Out-Null`, verify_script: "exit 0" };
+  // The cancel landed after the first target: its entry is fine, the second has none.
+  const cutShort = (record) => {
+    record.snapshots.before = { at: new Date().toISOString(), elevated: false, complete: false,
+      targets: [{ index: 0, label: record.targets[0].label, ok: true, summary: { exists: false } }] };
+  };
+  const id = await planned(plan);
+  editRecord(id, cutShort);
+  const refused = await changes.applyChange({ id });
+  assert.equal(refused.not_executed, true, JSON.stringify(refused));
+  assert.match(refused.error, /before snapshot is incomplete \(registry [^)]*: not captured\)/);
+  assert.match(refused.error, /change_snapshot/);
+  assert.equal(keyExists(first), false, "nothing was applied");
+  assert.equal(changes.loadRecord(id).status, "planned");
+
+  // A planned rollback_script does not depend on the snapshot.
+  const scripted = await planned({ ...plan, rollback_script: `Remove-Item -LiteralPath '${first}' -Recurse -Force` });
+  editRecord(scripted, cutShort);
+  assert.equal((await changes.applyChange({ id: scripted })).status, "applied");
+});
+
 test("preview refuses native commands and executes nothing", { skip: skipWindows }, async () => {
   const key = newKey();
   const regPath = key.replace("HKCU:", "HKCU");
@@ -291,6 +423,77 @@ test("preview refuses native commands and executes nothing", { skip: skipWindows
   assert.deepEqual(preview.native_commands, ["reg.exe"]);
   assert.equal(preview.blocking[0].line, 1);
   assert.equal(preview.whatif_capable.length, 1);
+  assert.equal(keyExists(key), false, "nothing ran");
+});
+
+test("change_plan says whether a dry run can exist; the apply approval shows the preview and the current state", { skip: skipWindows }, async () => {
+  const withMode = () => {
+    const key = newKey();
+    run(`New-Item -Path '${key}' -Force | Out-Null; Set-ItemProperty -LiteralPath '${key}' -Name Mode -Value 1 -Type DWord`);
+    return key;
+  };
+
+  // A native command: no dry run can exist, so the path is plan, then apply.
+  const nativeKey = withMode();
+  const native = await changes.planChange({ title: "Native", reason: "test", targets: [{ type: "registry", path: nativeKey }],
+    apply_script: `reg.exe add "${nativeKey.replace("HKCU:", "HKCU")}" /v Mode /t REG_DWORD /d 2 /f | Out-Null`, verify_script: verifyValue(nativeKey, "Mode", 2) });
+  assert.equal(native.previewable, false, JSON.stringify(native));
+  assert.equal(native.preview_blockers_total, 1);
+  assert.equal(native.preview_blockers[0].line, 1);
+  assert.match(native.preview_blockers[0].reason, /native command/);
+  assert.match(native.next, /^change_apply \{"id":"CHG-\d{8}-\d{3}"\}/);
+  assert.match(native.next, /Skip change_preview/);
+  assert.doesNotMatch(native.next, /change_snapshot/);
+  assert.deepEqual(changes.loadRecord(native.id).analysis, { previewable: false, blocking_total: 1, blocking: native.preview_blockers });
+  const nativeDetail = (await changes.applyApprovalDetail({ id: native.id })).approval_text;
+  assert.match(nativeDetail, /Preview: cannot be previewed: 1 part of the apply script would really run under -WhatIf\n    line 1: reg\.exe add [^\n]*\(reg\.exe is a native command/);
+  assert.match(nativeDetail, /Before snapshot: will be taken first/);
+  assert.doesNotMatch(nativeDetail, /Current state/);
+  assert.equal((await changes.applyChange({ id: native.id })).status, "applied", "the second call applies it");
+  assert.equal((await changes.changeLog({ id: native.id })).change.previewable, false);
+
+  // A cmdlet that honors -WhatIf: the approval then shows what the dry run said and the values it would replace.
+  const key = withMode();
+  const cmdlet = await changes.planChange({ title: "Cmdlet", reason: "test", targets: [{ type: "registry", path: key }],
+    apply_script: `Set-ItemProperty -LiteralPath '${key}' -Name Mode -Value 2 -Type DWord`, verify_script: verifyValue(key, "Mode", 2) });
+  assert.equal(cmdlet.previewable, true, JSON.stringify(cmdlet));
+  assert.equal(cmdlet.preview_blockers, undefined);
+  assert.match(cmdlet.next, /^change_preview \{"id":"CHG-\d{8}-\d{3}"\} for a dry run with -WhatIf, then change_apply /);
+  assert.match((await changes.applyApprovalDetail({ id: cmdlet.id })).approval_text, /Preview: not run \(a dry run is possible: change_preview\)\n/);
+  assert.equal((await changes.previewChange({ id: cmdlet.id })).executed, true);
+  assert.equal((await changes.snapshotChange({ id: cmdlet.id, phase: "before" })).complete, true);
+  const detail = (await changes.applyApprovalDetail({ id: cmdlet.id })).approval_text;
+  assert.match(detail, /Preview: dry run at \S+, exit code 0\n    What if: Performing the operation/);
+  assert.match(detail, /Current state \(before snapshot of \S+\):\n  registry [^\n]+:\n(?:    [^\n]+\n)*    \[\(key\)\] Mode: DWord: 1\n/);
+  assert.equal(regValue(key, "Mode"), "1", "neither the preview nor the approval text changed anything");
+
+  // A record planned before change_plan analyzed the script still applies, verifies and rolls back.
+  editRecord(cmdlet.id, (record) => { delete record.analysis; delete record.preview; });
+  assert.match((await changes.applyApprovalDetail({ id: cmdlet.id })).approval_text, /Preview: not run\n/);
+  assert.equal((await changes.applyChange({ id: cmdlet.id })).status, "applied");
+  assert.equal((await changes.verifyChange({ id: cmdlet.id })).passed, true);
+  assert.equal((await changes.rollbackChange({ id: cmdlet.id })).status, "rolled_back");
+  assert.equal(regValue(key, "Mode"), "1");
+});
+
+test("preview refuses what could switch the dry run off, and method calls on unknown objects", { skip: skipWindows }, async () => {
+  const key = newKey();
+  const create = `New-Item -Path '${key}' -Force`;
+  const lines = [
+    "$WhatIfPreference = $false",
+    `${create} -wi:$false | Out-Null`,
+    `$off = $false; ${create} -WhatIf:$off | Out-Null`,
+    `$p = @{ Path = '${key}'; Force = $true; WhatIf = $false }`,
+    "New-Item @p | Out-Null",
+    "$PSDefaultParameterValues['*:WhatIf'] = $false",
+    "$list = New-Object Collections.ArrayList; [void]$list.Add(1)",
+    `${create} -WhatIf:$true | Out-Null`,
+    "'x'.ToUpper() | Out-Null",
+  ];
+  const id = await planned({ title: "Overrides", reason: "test", targets: [{ type: "registry", path: key }], apply_script: lines.join("\n"), verify_script: "exit 0" });
+  const preview = await changes.previewChange({ id });
+  assert.equal(preview.executed, false, JSON.stringify(preview));
+  assert.deepEqual([...new Set(preview.blocking.map((item) => item.line))].sort((a, b) => a - b), [1, 2, 3, 4, 6, 7], JSON.stringify(preview.blocking));
   assert.equal(keyExists(key), false, "nothing ran");
 });
 
@@ -387,6 +590,84 @@ test("the agent always asks before change_apply; denial executes nothing", { ski
 });
 
 // ---------------------------------------------------------------------------
+// change_plan stores model-written PowerShell without asking; the calls that
+// run it are checked like the same text in run_shell and show it. These tests
+// decide and deny only. The "risky" text names a folder that never exists.
+
+const neverCreated = join(fixture, "never-created");
+const riskyText = `Remove-Item -Recurse -Force '${neverCreated}'`;
+
+test("snapshot, preview and verify get run_shell's risk check and show the script they would run", { skip: skipWindows }, async () => {
+  const definition = (name) => TOOL_DEFINITIONS.find((candidate) => candidate.function.name === name);
+  const id = await planned({ title: "Risky scripts", reason: "test", targets: [{ type: "custom", read_command: `Get-Date\n${riskyText}` }],
+    apply_script: riskyText, verify_script: `${riskyText}\nexit 0`, rollback_script: "exit 0" });
+  const calls = [
+    ["change_snapshot", { id, phase: "before" }, /Read command of custom target 1:/],
+    ["change_preview", { id }, /Apply script \(run with \$WhatIfPreference = \$true\):/],
+    ["change_verify", { id }, /Verify script:/],
+  ];
+  for (const [name, args, title] of calls) {
+    const assessment = await changes.assessChangeTool(name, args, { headless: false });
+    assert.ok(assessment.findings.some((finding) => finding.label === "Deletes files recursively"), name);
+    // CONFIRM_TOOLS off and an allow rule for the tool: it still asks.
+    const decision = decideApproval({ name, args }, { readOnly: false, confirmTools: false, rules: [{ tool: name, decision: "allow" }],
+      toolFindings: assessment.findings, policy: assessment.policy });
+    assert.deepEqual([decision.decision, decision.source], ["ask", "risk"], name);
+    assert.ok(assessment.targets, "no always-allow for a risky script");
+
+    const unattended = await changes.assessChangeTool(name, args, { headless: true });
+    assert.match(unattended.blocked.error, new RegExp(`${name} would run for ${id} was flagged as risky \\(Deletes files recursively`));
+    assert.equal(unattended.blocked.not_executed, true);
+
+    const detail = await definition(name).approvalDetail(args);
+    assert.match(detail.approval_text, /^Host: localhost \(this machine\)/);
+    assert.match(detail.approval_text, title);
+    assert.ok(detail.approval_text.includes(riskyText), `${name} shows the text`);
+  }
+
+  // Harmless text runs as before; a risky read_command is shown and counted when change_apply asks.
+  const quiet = await planned({ title: "Quiet scripts", reason: "test", targets: [{ type: "custom", read_command: `Get-Date\n${riskyText}` }],
+    apply_script: "Write-Output 'nothing'", verify_script: "exit 0", rollback_script: "exit 0" });
+  assert.equal(await changes.assessChangeTool("change_verify", { id: quiet }, { headless: false }), null);
+  assert.equal(await changes.assessChangeTool("change_preview", { id: quiet }, { headless: true }), null);
+  assert.equal(await changes.assessChangeTool("change_apply", { id: quiet }, { headless: false }), null);
+  const applyDetail = await changes.applyApprovalDetail({ id: quiet });
+  assert.ok(applyDetail.approval_text.includes(`Read command of custom target 1:\n    Get-Date\n    ${riskyText}`));
+  assert.ok(applyDetail.risk.findings.some((finding) => finding.label === "Deletes files recursively"));
+  assert.equal(existsSync(neverCreated), false);
+});
+
+test("through the agent, a risky verify_script asks with CONFIRM_TOOLS off, shows its text, and a denial runs nothing", { skip: skipWindows }, async () => {
+  const { createAgent } = await import("../src/agent.js");
+  const { finishReply } = await import("../src/api.js");
+  const key = newKey();
+  const id = await planned({ title: "Agent verify", reason: "approval test", targets: [{ type: "registry", path: key }],
+    apply_script: `New-Item -Path '${key}' -Force | Out-Null`, verify_script: `New-Item -Path '${key}' -Force | Out-Null\n${riskyText}\nexit 0` });
+  editRecord(id, (record) => { record.status = "applied"; });
+  const approvals = [];
+  const ui = { viewMode: "conversation" };
+  for (const name of ["setMeta", "setState", "focusInput", "activity", "follow", "append", "cancelModal", "notice", "close", "showSplash", "enterConversation", "reset"]) ui[name] = () => {};
+  ui.message = () => ({});
+  ui.confirmTool = async (tool, options) => { approvals.push({ tool, options }); return false; };
+  let step = 0;
+  const api = async () => (step++ % 2 === 0
+    ? finishReply({ role: "assistant", content: null, tool_calls: [{ id: `call-${step}`, type: "function", function: { name: "change_verify", arguments: JSON.stringify({ id }) } }] }, "tool_calls")
+    : finishReply({ role: "assistant", content: "done" }, "stop"));
+  const agent = createAgent(ui, { executeLlmCall: api, loadCustomTools: async () => [] });
+  await agent.start();
+  try {
+    await agent.submit("Verify the change");
+    assert.equal(approvals.length, 1, "asked although CONFIRM_TOOLS is off");
+    assert.equal(approvals[0].options.allowAlways, false);
+    assert.ok(approvals[0].tool.approval_text.includes(riskyText));
+    assert.ok(approvals[0].tool.risk.findings.some((finding) => finding.label === "Deletes files recursively"));
+    assert.match(formatToolApproval(approvals[0].tool), /Risk: Deletes files recursively/);
+    assert.equal(keyExists(key), false, "denied: the verify script did not run");
+    assert.equal(changes.loadRecord(id).verify, undefined);
+  } finally { await agent.quit?.(); }
+});
+
+// ---------------------------------------------------------------------------
 // Changes that need admin run in the chat's elevated session. No UAC prompt
 // ever appears: configureElevationForTests starts the helper NOT elevated
 // with the real loader, pipes and protocol, and EDITH is told it is not
@@ -453,12 +734,16 @@ test("admin changes run in the chat's elevated session only after approval; head
     const snapshotAssessment = await changes.assessChangeTool("change_snapshot", snapshotArgs, { headless: false });
     assert.equal(snapshotAssessment.elevated, true);
     assert.match(snapshotAssessment.policy.reasons[0], /Administrator/);
+    // ... and that prompt shows what will run as Administrator.
+    const snapshotDetail = await changes.scriptApprovalDetail("change_snapshot", snapshotArgs);
+    assert.match(snapshotDetail.approval_text, /RUNS AS ADMINISTRATOR/);
+    assert.ok(snapshotDetail.approval_text.includes(`(Get-ItemProperty -LiteralPath '${key}' -ErrorAction SilentlyContinue).Mode`));
     const snapshot = await changes.snapshotChange(snapshotArgs, context);
     assert.equal(snapshot.complete, true, JSON.stringify(snapshot));
     assert.equal(snapshot.elevated, true);
     assert.equal(launches(), 1, "one helper (one UAC prompt) for the chat");
 
-    // The preview's -WhatIf stays in its own script scope.
+    // The preview's -WhatIf stays in its own process.
     const previewArgs = { id };
     await changes.assessChangeTool("change_preview", previewArgs, { headless: false });
     const preview = await changes.previewChange(previewArgs, context);
@@ -500,6 +785,66 @@ test("admin changes run in the chat's elevated session only after approval; head
     assert.equal(rolled.status, "rolled_back", JSON.stringify(rolled).slice(0, 3000));
     assert.equal(keyExists(key), false);
   });
+});
+
+// A script module's function reads $WhatIfPreference and $ConfirmPreference
+// from its module's scope and then the global scope, never from the calling
+// script's scope: the same lookup as the CDXML cmdlets (Set-NetFirewallRule,
+// Register-ScheduledTask, ...). This one only writes a file in the fixture.
+function installProbeModule() {
+  const root = join(fixture, "modules");
+  mkdirSync(join(root, "EdithProbe"), { recursive: true });
+  writeFileSync(join(root, "EdithProbe", "EdithProbe.psm1"), [
+    "function Set-EdithProbe {",
+    "  [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'High')] param([string]$Path)",
+    "  if ($PSCmdlet.ShouldProcess($Path, 'Write the probe file')) { [IO.File]::WriteAllText($Path, 'really ran') }",
+    "}",
+    "Export-ModuleMember -Function Set-EdithProbe", ""].join("\r\n"));
+  const previous = process.env.PSModulePath;
+  process.env.PSModulePath = `${root};${previous ?? ""}`;
+  return () => { process.env.PSModulePath = previous; };
+}
+
+test("an elevated preview is a dry run for module functions too, and elevated scripts keep their preferences to themselves", { skip: skipWindows, timeout: 240_000 }, async () => {
+  const restoreModulePath = installProbeModule();
+  try {
+    await withElevationHarness(async ({ elevation, context, agentId }) => {
+      const probe = join(fixture, `probe-${randomBytes(3).toString("hex")}.txt`);
+      const id = await planned({ title: "Module function", reason: "needs admin",
+        targets: [{ type: "custom", read_command: `Test-Path -LiteralPath '${probe}'`, requires_admin: true }],
+        apply_script: `Set-EdithProbe -Path '${probe}'`,
+        // A native probe that fails first must not fail the elevated script either.
+        verify_script: `${NATIVE_PROBE_FAILS}\r\nGet-Item -LiteralPath '${probe}' | Out-Null`,
+        rollback_script: `Remove-Item -LiteralPath '${probe}' -Force` });
+
+      const previewArgs = { id };
+      await changes.assessChangeTool("change_preview", previewArgs, { headless: false });
+      const preview = await changes.previewChange(previewArgs, context);
+      assert.equal(preview.executed, true, JSON.stringify(preview));
+      assert.equal(existsSync(probe), false, "the dry run must not write the file");
+      assert.match(preview.output, /What if:.*Write the probe file/);
+      assert.equal(changes.loadRecord(id).preview.via, "elevated");
+
+      // Nothing of the script's preferences stays in the session run_shell_elevated shares.
+      const leak = await elevation.runElevated(agentId, "Write-Output \"whatif=$WhatIfPreference confirm=$ConfirmPreference\"");
+      assert.match(leak.stdout, /whatif=False confirm=High/);
+
+      // $ConfirmPreference = 'None' reaches the function too: no confirmation prompt fails the apply.
+      const applyArgs = { id };
+      await changes.assessChangeTool("change_apply", applyArgs, { headless: false });
+      const applied = await changes.applyChange(applyArgs, context);
+      assert.equal(applied.status, "applied", JSON.stringify(applied).slice(0, 3000));
+      assert.equal(readFileSync(probe, "utf8"), "really ran");
+      assert.deepEqual([applied.verify.passed, applied.verify.exit_code], [true, 0]);
+
+      // ... and a check that fails after it still fails the script.
+      rmSync(probe);
+      const verifyArgs = { id };
+      await changes.assessChangeTool("change_verify", verifyArgs, { headless: false });
+      const verified = await changes.verifyChange(verifyArgs, context);
+      assert.deepEqual([verified.passed, verified.status], [false, "verify_failed"], JSON.stringify(verified));
+    });
+  } finally { restoreModulePath(); }
 });
 
 test("a declined UAC prompt changes nothing and says so", { skip: skipWindows, timeout: 120_000 }, async () => {
@@ -631,6 +976,13 @@ test("a change on an inventory host snapshots there, copies artifacts back, appl
     assert.equal(rolled.status, "rolled_back", JSON.stringify(rolled).slice(0, 3000));
     assert.equal(regValue(key, "Mode"), "1");
     assert.equal(readFileSync(file, "utf8"), "remote original\n", "the file was pushed back");
+
+    // The last command decides on a remote host too (-File alone exits 0 after it fails).
+    const strict = await planned({ title: "Remote last command", reason: "remote test", host: "web-chg", targets: [{ type: "registry", path: key }],
+      apply_script: `${NATIVE_PROBE_FAILS}\r\nSet-ItemProperty -LiteralPath '${key}' -Name Mode -Value 4 -Type DWord`, verify_script: LAST_COMMAND_FAILS });
+    const strictApplied = await changes.applyChange({ id: strict }, context);
+    assert.equal(strictApplied.apply.exit_code, 0, JSON.stringify(strictApplied).slice(0, 3000));
+    assert.deepEqual([strictApplied.status, strictApplied.verify.passed, strictApplied.verify.exit_code], ["verify_failed", false, 1]);
 
     const onHost = await changes.changeLog({ host: "web-chg" });
     assert.ok(onHost.changes.some((entry) => entry.id === id));

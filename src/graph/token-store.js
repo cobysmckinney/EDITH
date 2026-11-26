@@ -3,9 +3,9 @@
 // Windows: ~/.edith/graph/token.bin holds the sign-in record (refresh token
 // included) encrypted with current-user DPAPI, so only this Windows account
 // on this machine can read it. The folder and file get the same protected
-// ACL as stored host credentials (src/credentials.js). A powershell.exe child
-// does the encryption; the record crosses to it on stdin, never on a command
-// line or in the environment.
+// ACL as stored host credentials (shared helpers in src/protected-store.js).
+// A powershell.exe child does the encryption; the record crosses to it on
+// stdin, never on a command line or in the environment.
 //
 // account.json beside it is a non-secret summary (who is signed in, which
 // cloud, which permissions) so status checks need no decryption.
@@ -16,7 +16,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } 
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { CONFIG_DIR } from "../constants.js";
-import { ACL_FUNCTION, asciiJson, runWithStdin } from "../credentials.js";
+import { ACL_FUNCTION, asciiJson, runWithStdin } from "../protected-store.js";
 import { CLOUD_NAMES } from "./clouds.js";
 
 export const GRAPH_DIR = join(CONFIG_DIR, "graph");

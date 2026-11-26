@@ -15,24 +15,25 @@ const XML = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const PKGREL = 'http://schemas.openxmlformats.org/package/2006/relationships';
 function source(name, bytes) { const path = join(root, name); writeFileSync(path, bytes); return path; }
-test('XLSX preserves sheet identities, exact addresses and cell kinds across pages', () => {
+test('XLSX preserves sheet identities, rows, columns and cell values across pages', () => {
   const bytes = xlsxZip([
     '<row r="3"><c r="B3" t="inlineStr"><is><t>Label</t></is></c><c r="D3"><v>1.234567890123456789</v></c><c r="F3" t="b"><v>1</v></c><c r="G3"><f>D3*2</f><v>2.469</v></c><c r="H3"><f>NOW()</f></c></row>',
     '<row r="9"><c r="AA9" t="inlineStr"><is><t>Other</t></is></c></row>',
   ]);
-  const first = TOOL_REGISTRY.extract_document({ path: source('data.xlsx', bytes), max_items: 2 });
+  const first = TOOL_REGISTRY.extract_document({ path: source('data.xlsx', bytes), max_items: 1 });
   assert.equal(first.source_sha256, createHash('sha256').update(bytes).digest('hex'));
   assert.equal(first.format, 'xlsx'); assert.equal(first.method, 'bounded-ooxml');
-  assert.equal(first.complete, true); assert.equal(first.total_items, 6);
-  assert.deepEqual(first.items, [
-    { sheet: 'First', sheet_index: 1, address: 'B3', row: 3, column: 'B', kind: 'text', value: 'Label' },
-    { sheet: 'First', sheet_index: 1, address: 'D3', row: 3, column: 'D', kind: 'number', value: '1.234567890123456789' },
-  ]);
-  const rest = TOOL_REGISTRY.read_document_excerpt({ handle: first.handle, start: 3, max_items: 4 });
-  assert.deepEqual(rest.items.map(x => [x.sheet, x.address, x.kind]), [['First','F3','boolean'], ['First','G3','formula'], ['First','H3','formula'], ['Second','AA9','text']]);
-  assert.deepEqual(rest.items[2], { sheet: 'First', sheet_index: 1, address: 'H3', row: 3, column: 'H', kind: 'formula', formula: 'NOW()', cached_value: null, cached_kind: null });
-  assert.equal(rest.items[3].sheet_index, 2);
-  assert(rest.warnings.some(x => /cached|recalculat/i.test(x)));
+  assert.equal(first.complete, true); assert.equal(first.total_items, 2);
+  // One item per sheet row; numbers stay the strings the file holds.
+  assert.deepEqual(first.items, [{ sheet: 'First', row: 3, cells: {
+    B: 'Label', D: '1.234567890123456789', F: true,
+    G: { formula: 'D3*2', cached_value: '2.469' }, H: { formula: 'NOW()', cached_value: null },
+  } }]);
+  assert.deepEqual(Object.keys(first.items[0].cells), ['B', 'D', 'F', 'G', 'H']);
+  assert(first.warnings.some(x => /cached|recalculat/i.test(x)));
+  assert.equal(first.next_start, 2);
+  const rest = TOOL_REGISTRY.read_document_excerpt({ handle: first.handle, start: first.next_start });
+  assert.deepEqual(rest.items, [{ sheet: 'Second', row: 9, cells: { AA: 'Other' } }]);
   assert.equal(rest.has_more, false); assert.equal(rest.source_sha256, first.source_sha256);
   writeFileSync(join(root, 'data.xlsx'), xlsxZip([]));
   assert.match(TOOL_REGISTRY.read_document_excerpt({ handle: first.handle }).error, /Source changed/);
@@ -43,7 +44,7 @@ test('XLSX empty sheets and shared strings have explicit provenance', () => {
     'xl/sharedStrings.xml': `<sst xmlns="${XML}"><si><r><t>A</t></r><r><t>B</t></r></si></sst>`,
   });
   const result = TOOL_REGISTRY.extract_document({ path: source('shared.xlsx', bytes) });
-  assert.deepEqual(result.items, [{ sheet: 'Second', sheet_index: 2, address: 'C2', row: 2, column: 'C', kind: 'text', value: 'AB' }]);
+  assert.deepEqual(result.items, [{ sheet: 'Second', row: 2, cells: { C: 'AB' } }]);
   assert(result.warnings.some(x => /empty sheet/i.test(x)));
   const empty = TOOL_REGISTRY.extract_document({ path: source('empty.xlsx', xlsxZip([''])) });
   assert.deepEqual(empty.items, []); assert.equal(empty.complete, true);
@@ -53,8 +54,7 @@ test('library-generated styled XLSX extracts cells without interpreting styles',
   const path = join(import.meta.dirname, 'fixtures/openpyxl-styled.xlsx');
   const result = TOOL_REGISTRY.extract_document({ path });
   assert.equal(result.complete, true, JSON.stringify(result));
-  assert.deepEqual(result.items.map(({ sheet, address, kind, value }) => [sheet, address, kind, value]),
-    [['Styled', 'B2', 'text', 'Library cell'], ['Styled', 'C2', 'number', '42']]);
+  assert.deepEqual(result.items, [{ sheet: 'Styled', row: 2, cells: { B: 'Library cell', C: '42' } }]);
   assert(result.warnings.some(w => /format|date/i.test(w)));
 });
 test('library-generated XLSX cannot launder macro or external-link relationship into accepted styles', () => {
@@ -77,7 +77,7 @@ test('XLSX rejects unsafe packages, invalid coordinates and bombs without handle
     xlsxZip([''], { 'xl/vbaProject.bin': 'macro' }),
     xlsxZip([''], { 'xl/externalLinks/externalLink1.xml': 'link' }),
     xlsxZip([''], { '../evil': 'unsafe' }),
-    xlsxZip([''], { 'xl/huge.xml': 'x'.repeat(3_000_000) }),
+    xlsxZip([''], { 'xl/sharedStrings.xml': `<sst xmlns="${XML}">${' '.repeat(8_000_000)}</sst>` }),
     xlsxZip(['<row r="1"><c r="A2"><v>4</v></c></row>']),
     xlsxZip(['<row r="1"><c r="A1"><v>4</v></c><c r="A1"><v>5</v></c></row>']),
     xlsxZip(['<row r="1"><c r="A1"><v>not-number</v></c></row>']),

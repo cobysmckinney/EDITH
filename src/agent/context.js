@@ -47,6 +47,10 @@ function initialState() {
     conversationId: makeSessionId(),
     resumeNotice: "",
     skillAuthoringName: "",
+    // The /learn task of this chat, if any: { source, taskId }. Skills are
+    // saved under names the model chooses only while that task is the active
+    // one (see learningSource in command-handlers.js).
+    skillLearning: null,
     userSkills: [],
     userTools: [],
     combinedToolDefinitions: [...TOOL_DEFINITIONS],

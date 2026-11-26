@@ -31,9 +31,17 @@ app's default update address is `https://agent.ascii.computer/content/`
 
 Copy `site/public/` to the web root and keep `content/` beside it (it is not
 in the repository; the release script fills it). The site is static: no
-server code, no third-party requests. The page itself is about 26 KB
-compressed (HTML, CSS, script and its one font); the demo frame loads lazily
-and is about 170 KB compressed, most of it the app's own renderer.
+server code, no third-party requests. The page itself is about 70 KB
+compressed (10 KB of HTML, CSS and script, and 60 KB for its three font
+files); the demo frame loads lazily and is about 170 KB compressed, most of
+it the app's own renderer.
+
+The page is drawn like Greek painted pottery: black glaze on orange clay on a
+light system, clay on a black ground on a dark one, with square corners,
+ruled cells and bands of ornament. It does not use the desktop app's palette;
+the colours are the custom properties at the top of `styles.css`. Headings
+are GFS Didot and text is GFS Neohellenic, both self-hosted in
+`site/public/fonts` under the Open Font License.
 
 A Caddy configuration with the headers the pages expect:
 
@@ -91,8 +99,25 @@ after `npm test`, and records each release as a GitHub release:
   workflow by hand (`gh workflow run publish.yml`) cuts one now; pushing a
   `nightly-*` tag publishes that commit to beta.
 
-The tag and GitHub release are created only after the upload succeeds and
-`channels/<channel>.json` names the new commit. Secrets are in the repository's
+The tag and GitHub release are created only after the upload succeeds,
+`channels/<channel>.json` names the new commit, and the release has been
+installed from the live server and started:
+
+- on the Windows runner with `install.mjs` (the prebuilt dependencies), then
+  `scripts/verify-install.js` checks the installed `release.json` names the
+  published commit, loads the copy's main modules with an empty home folder
+  and test-starts its desktop runtime (`launch.js --check`);
+- on a Linux runner the same way without the desktop runtime, which exercises
+  the `npm ci` path that macOS and Linux installs take.
+
+The run log shows the installed version and commit on both. A failed check
+fails the run and records no GitHub release, but it does not take the
+uploaded manifest back: that release is live, and the fix is a new one. The
+Windows check also compares `/install.mjs`, `/install.ps1` and `/install.sh`
+on the site with the released commit and warns when the site, which is
+deployed by hand, is behind.
+
+Secrets are in the repository's
 `release` environment (deployable from master and `v*`/`nightly-*` tags only):
 `EDITH_RELEASE_KEY_PEM`, `EDITH_FTP_PASSWORD`, and the variable
 `EDITH_FTP_USER`.
@@ -116,6 +141,24 @@ and creates the shortcuts. Options are environment variables:
 `EDITH_CHANNEL=beta`, `EDITH_INSTALL_DIR`, and on macOS and Linux
 `EDITH_BIN_DIR`. `test/site.test.js` covers signatures, tampering, unsafe
 paths, expiry, channels and the dependencies archive.
+
+Run again where EDITH is installed, the same command updates that copy. The
+desktop app updates itself from Settings, Updates, but a copy used from the
+terminal (macOS, Linux) has no other way to get a new release. `install.mjs`
+never writes over the installed files, which a running EDITH may be using: it
+stages the newer release in `versions/<commit>` with its dependencies (the
+set for its lockfile in `versions/modules`, shared with other releases), names
+it in `versions/active.json`, and removes releases that no channel and no
+running EDITH uses. The launcher starts it the next time EDITH starts. This
+is the layout of `src/update/versions.js` and what the app's updater does,
+repeated in `install.mjs` because that file runs without EDITH;
+`test/installer-update.test.js` runs the app's launcher and updater over the
+result so the two cannot drift apart unnoticed. It takes the updater's
+staging lock, downloads every file of the release (it does not copy unchanged
+ones from disk as the app does), keeps the copy's channel unless
+`EDITH_CHANNEL` is set, and leaves a git checkout alone. `install.mjs` exits
+with 0 when it installed or updated, 3 when there was nothing to do, 1 when it
+failed.
 
 All of them print as one installer: a heading, one line per finished step
 (`✓ Node.js 22.14.0  C:\Program Files\nodejs\node.exe`), then closing lines.
@@ -145,12 +188,14 @@ details of the computer it ran on.
 - After renderer changes: `npm run build:site`.
 - After changes to the protocol, tools or their output: `npm run site:record`,
   then `npm run build:site`. Windows only (the scenarios use PowerShell).
-- New scenario: add it to `site/demo/scenarios.js` and a chip in
-  `site/public/index.html`, then record and build.
+- New scenario: add it to `site/demo/scenarios.js` and a task button (the
+  `.tasks` row above the demo frame) in `site/public/index.html`, then record
+  and build.
 
 The host page drives the demo with `postMessage` (same origin only): `visible`
 starts the first scenario once, `run` types a scenario's request into the
 composer. The demo takes keyboard focus only after the visitor clicks or types
-in it, so it never scrolls the page or steals focus. Requests that match no
+in it (`site/demo/focus-gate.js`; the driver's own typing does not count), so
+it never scrolls the page or steals focus. Requests that match no
 recording get a short reply listing the ones that do, and anything else the
 demo cannot do is refused with a message in the app.

@@ -24,7 +24,7 @@ const cua = await import('../src/computer/cua.js');
 (await import('../src/screen-lock.js')).setScreenLocked(false, 'test');
 const { processAlive, PROCESS_STARTED_AT, bootTime } = await import('../src/process-owner.js');
 const { safeStackFrames, collectDebugPack } = await import('../src/debug.js');
-const { appendEventLine, readRecentEvents } = await import('../src/event-log.js');
+const { appendEventLine, readRecentEvents, eventLogPath } = await import('../src/event-log.js');
 fs.mkdirSync(CONFIG_DIR, { recursive: true });
 after(() => fs.rmSync(fixture, { recursive: true, force: true }));
 
@@ -183,8 +183,13 @@ test('listSessions does not re-read unchanged session files and saveSession coun
     sessions.saveSession(state('fourth'));
     assert.equal(reads.mock.callCount(), 0);
     assert.equal(sessions.listSessions().length, 4);
-    assert.equal(reads.mock.callCount(), 1, 'only the new file is parsed');
+    assert.equal(reads.mock.callCount(), 0, 'a file this process wrote is listed from what was written');
   } finally { reads.mock.restore(); syncBuiltinESMExports(); }
+  // What is listed that way is what reading the file back gives.
+  for (const listed of sessions.listSessions()) {
+    const { messages, summary, ...loaded } = sessions.loadSession(listed.id);
+    assert.deepEqual(listed, { ...loaded, messageCount: messages.length });
+  }
   const newest = sessions.listSessions().find(entry => entry.title === 'fourth');
   fs.writeFileSync(newest.file, fs.readFileSync(newest.file, 'utf8').replace('fourth', 'fifth'));
   assert.equal(sessions.listSessions()[0].title, 'fifth');
@@ -342,4 +347,21 @@ test('the event log prunes old files again during a long-lived process', () => {
   fs.writeFileSync(old, '{"event":"ancient"}\n');
   for (let index = 0; index < 1_001; index++) appendEventLine({ event: 'tick', count: index });
   assert.equal(fs.existsSync(old), false);
+});
+
+test('event log lines are written together: before the log is read, and shortly after they are recorded', async () => {
+  readRecentEvents(1); // writes whatever earlier tests left waiting
+  const writes = mock.method(fs, 'appendFileSync');
+  syncBuiltinESMExports();
+  try {
+    for (let index = 0; index < 5; index++) appendEventLine({ event: 'batched', count: index });
+    assert.equal(writes.mock.callCount(), 0, 'not one file append per event');
+    const read = readRecentEvents(20).filter(entry => entry.event === 'batched');
+    assert.equal(writes.mock.callCount(), 1, 'one append for the five lines');
+    assert.deepEqual(read.map(entry => entry.count), [0, 1, 2, 3, 4]);
+    appendEventLine({ event: 'timed' });
+    await new Promise(resolve => setTimeout(resolve, 500));
+    assert.equal(writes.mock.callCount(), 2, 'written without being asked for');
+  } finally { writes.mock.restore(); syncBuiltinESMExports(); }
+  assert.match(fs.readFileSync(eventLogPath(), 'utf8'), /"event":"timed"/);
 });

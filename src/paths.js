@@ -3,7 +3,7 @@ import { join, isAbsolute, resolve as _resolve, dirname, parse, basename, relati
 import { homedir } from "node:os";
 import { workspaceDirectory } from "./workspace.js";
 import {
-  CONFIG_PATH, CONFIG_DIR, LEGACY_NOTES_PATH, AGENTS_PATH, SESSION_DIR, SCRATCH_DIR, PROVIDERS_PATH,
+  CONFIG_PATH, CONFIG_DIR, LEGACY_NOTES_PATH, AGENTS_FILENAME, SESSION_DIR, SCRATCH_DIR, PROVIDERS_PATH,
 } from "./constants.js";
 
 // Path resolution and safety checks live here so the file tools and the
@@ -207,20 +207,64 @@ export function isPrivateConfigFile(path) {
   return createPrivateFileChecker()(path);
 }
 
+// --- Guidance files -----------------------------------------------------------
+//
+// The model is given every AGENTS.md from the top of the drive down to the
+// folder it works in (readAgentsContext in src/config.js) and follows what
+// they say, so it must not be able to write any of them. The folder is the
+// chat's own when the user chose one, which is why these are worked out when
+// they are asked for and not once when EDITH starts.
+
+// AGENTS.md of a folder and of every folder above it, outermost first.
+export function agentsPathChain(startDirectory = workspaceDirectory()) {
+  return ancestors(startDirectory).reverse().map((directory) => join(directory, AGENTS_FILENAME));
+}
+
+// The guidance file /agents shows and edits: the one of the folder this chat
+// works in.
+export function workspaceAgentsPath() {
+  return join(workspaceDirectory(), AGENTS_FILENAME);
+}
+
+// Guidance of this chat's folder, and of the directory EDITH was started from,
+// which chats without a folder of their own read.
+function guidanceFiles() {
+  const folders = new Set([workspaceDirectory(), process.cwd()]);
+  return [...new Set([...folders].flatMap((folder) => agentsPathChain(folder)))];
+}
+
+// Case is ignored because the name reaches a file that differs only in case
+// on Windows and, by default, on macOS, and a file that does not exist yet
+// cannot be asked. Elsewhere this refuses a little more than it must.
+function isGuidancePath(canonicalTarget) {
+  const target = canonicalTarget.toLowerCase();
+  return guidanceFiles().some((file) => canonicalRoot(file).toLowerCase() === target);
+}
+
 export function isSettingsFile(path) {
-  return [CONFIG_PATH, LEGACY_NOTES_PATH, AGENTS_PATH].some((candidate) =>
-    sameFile(path, candidate)
-  );
+  const absolute = resolveAbsPath(path);
+  const target = canonicalPath(absolute);
+  const settings = [CONFIG_PATH, LEGACY_NOTES_PATH];
+  if (settings.some((file) => canonicalRoot(file) === target) || isGuidancePath(target)) return true;
+  // Another name for the same file: a link, or a path through a share.
+  const identity = fileIdentity(statOrNull(absolute));
+  return identity !== null && [...settings, ...guidanceFiles()].some((file) => identity === fileIdentity(statOrNull(file)));
 }
 
 // Anything the user manages through /settings, /agents, or saved sessions is off
 // limits to destructive tools. Matching is done on canonical paths so a symlink
 // or a ".." segment cannot slip past the check.
-const protectedRoots = () => [CONFIG_PATH, LEGACY_NOTES_PATH, AGENTS_PATH, SESSION_DIR, CONFIG_DIR, SCRATCH_DIR];
+const protectedRoots = () => [CONFIG_PATH, LEGACY_NOTES_PATH, ...guidanceFiles(), SESSION_DIR, CONFIG_DIR, SCRATCH_DIR];
 
 function containsPath(parent, child) {
   const rel = relative(parent, child);
   return rel === "" || (rel !== ".." && !rel.startsWith("../") && !rel.startsWith("..\\") && !isAbsolute(rel));
+}
+
+// Whether a folder is, or holds, EDITH's own directory: a copy of it would
+// take the private files along to a place where they are no longer private.
+export function holdsConfigDirectory(path) {
+  return containsPath(canonicalPath(resolveAbsPath(path)), canonicalRoot(CONFIG_DIR));
 }
 
 export function isProtectedPath(path) {
@@ -244,8 +288,21 @@ export function describeDestructivePath(path) {
   return describeDeletionHazard(path);
 }
 
+// On Windows "notes.txt:hidden" is an alternate data stream of notes.txt, and
+// "AGENTS.md::$DATA" is AGENTS.md itself under another spelling. A stream has
+// no path of its own: until it exists it compares unequal to every protected
+// file, and writing it changes a file the name does not appear to mention. A
+// colon is not allowed in a Windows file name otherwise, so one after the
+// drive or share is always such a name.
+export function namesDataStream(path) {
+  if (process.platform !== "win32") return false;
+  const absolute = resolveAbsPath(path);
+  return absolute.slice(parse(absolute).root.length).includes(":");
+}
+
 export function describeProtection(path) {
   if (isPrivateConfigFile(path)) return "EDITH private configuration is not exposed to the model.";
+  if (namesDataStream(path)) return "A \":\" after the drive names an alternate data stream of another file on Windows, not a file of its own. EDITH's file tools do not write, move or delete streams.";
   if (isSettingsFile(path)) return "EDITH settings and AGENTS.md are user-managed. Use /settings or /agents instead.";
   if (isProtectedPath(path)) return "EDITH's own configuration, skills, tools, and session files are user-managed.";
   return "";

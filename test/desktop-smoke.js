@@ -5,7 +5,7 @@
 import { app, BrowserWindow, clipboard, dialog, nativeTheme, webContents } from 'electron';
 import os from 'node:os';
 import { syncBuiltinESMExports } from 'node:module';
-import { existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
 import assert from 'node:assert/strict';
@@ -33,6 +33,19 @@ const SITE_FORM = `<!doctype html><html><head><title>Smoke portal</title></head>
 <script>window.typedTrusted = null; document.getElementById('name').addEventListener('input', event => { window.typedTrusted = event.isTrusted; });</script>
 </body></html>`;
 const SITE_ORDERS = '<!doctype html><title>Orders</title><h1>Orders</h1><p>Order 1042 is open.</p>';
+// A page that asks for what would open a window of the system's: a new tab,
+// a file chooser, printing.
+const SITE_WINDOWS = `<!doctype html><html><head><title>Smoke windows</title></head><body>
+<a href="/site/first" target="_blank" style="position:absolute;left:10px;top:10px;width:160px;height:30px">Open order</a>
+<input id="file" type="file" style="position:absolute;left:10px;top:60px;width:240px;height:30px">
+<button style="position:absolute;left:10px;top:110px;width:160px;height:30px" onclick="window.print(); document.getElementById('out').textContent = 'Printed'">Print</button>
+<p id="out" style="position:absolute;top:160px"></p>
+<script>document.getElementById('file').addEventListener('change', event => { document.getElementById('out').textContent = 'Chose ' + event.target.files[0].name; });</script>
+</body></html>`;
+// The first page of a tab that a page opened says what its first script found.
+const SITE_FIRST = `<!doctype html><title>First</title><script>document.title = 'First page: print '
+  + (String(window.print).includes('[native code]') ? 'native' : 'replaced') + ', file picker ' + typeof window.showOpenFilePicker;</script>`;
+const SITE_PAGES = { '/site/orders': SITE_ORDERS, '/site/windows': SITE_WINDOWS, '/site/first': SITE_FIRST };
 
 const toolCall = (response, id, name, args) => sse(response,
   { choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id, type: 'function', function: { name, arguments: JSON.stringify(args) } }] } }] },
@@ -81,7 +94,7 @@ const sse = (response, ...chunks) => {
 function fakeProvider(request, response, body) {
   if (request.url.startsWith('/site/')) {
     response.writeHead(200, { 'Content-Type': 'text/html' });
-    response.end(request.url === '/site/orders' ? SITE_ORDERS : SITE_FORM);
+    response.end(SITE_PAGES[request.url.split('?')[0]] ?? SITE_FORM);
     return;
   }
   if (request.url.endsWith('/models')) {
@@ -140,6 +153,15 @@ if (!setupMode) {
 mkdirSync(join(fixture, '.edith/memory'), { recursive: true });
 writeFileSync(join(fixture, '.edith/memory/prefers-short-replies.md'),
   '---\nname: prefers-short-replies\ndescription: Prefers short, direct replies\ntype: preference\nupdated: 2026-09-20T10:00:00.000Z\n---\n\nKeep answers under ten lines unless asked for detail.\n');
+// Older memories with their origin: a guess, and a stated one that replaced an earlier guess.
+const memoryFixture = (name, lines, text) => writeFileSync(join(fixture, `.edith/memory/${name}.md`), `---\nname: ${name}\n${lines.join('\n')}\n---\n\n${text}\n`);
+memoryFixture('uses-helix', ['description: Edits in Helix', 'type: preference', 'updated: 2026-09-19T10:00:00.000Z', 'provenance: inferred', 'application: terminal', 'learned_from: conversation-no-longer-saved'], 'Seems to edit files in Helix.');
+memoryFixture('office-city', ['description: Office is in Berlin', 'type: fact', 'updated: 2026-09-10T10:00:00.000Z', 'provenance: inferred'], 'The office is in Berlin.');
+memoryFixture('office-city-2', ['description: Office is in Austin', 'type: fact', 'updated: 2026-09-18T10:00:00.000Z', 'provenance: user-explicit', 'replaces: office-city'], 'The office moved to Austin.');
+// A memory EDITH proposed while learning was set to "suggest".
+mkdirSync(join(fixture, '.edith/learning'), { recursive: true });
+writeFileSync(join(fixture, '.edith/learning/suggestions.json'), JSON.stringify([{ id: 's-0123456789ab', createdAt: '2026-09-20T09:00:00.000Z', kind: 'memory', sessionId: '', reason: '',
+  memory: { name: 'prefers-tea', description: 'Prefers green tea', type: 'preference', content: 'Green tea, no sugar.' } }]));
 writeFileSync(join(fixture, '.edith/schedule.json'), JSON.stringify({ jobs: [{
   id: 'fixture1', name: 'Morning inbox summary', schedule: '0 8 * * 1-5', prompt: 'Summarize unread email.', workspace: fixture,
   allow_computer: false, enabled: true, created_at: '2026-09-20T10:00:00.000Z', next_run_at: '2099-01-01T08:00:00.000Z',
@@ -157,6 +179,9 @@ writeFileSync(join(fixture, '.edith/schedule-runs/b1b1b1b1/2026-09-21T09-00-00-0
 // The bot's notebook contains markup that must show as text.
 mkdirSync(join(fixture, '.edith/bots'), { recursive: true });
 writeFileSync(join(fixture, '.edith/bots/b0b0b0b0.md'), '## Where things are\n- Orders tab, sorted newest first <b>bold?</b>\n');
+// A hand-written personal skill for the Skills page editor.
+mkdirSync(join(fixture, '.edith/skills'), { recursive: true });
+writeFileSync(join(fixture, '.edith/skills/smoke-steps.md'), '# Smoke steps\n\nA fixture skill.\n\n1. Open the report\n');
 // A saved script with two versions for the Scripts page. The code contains
 // markup that must show as text.
 mkdirSync(join(fixture, '.edith/scripts/Get-Smoke/versions'), { recursive: true });
@@ -406,6 +431,57 @@ try {
     for (const tab of (await browserState()).tabs) await js(`window.edith.browser.close(${JSON.stringify(tab.id)})`);
     await until("!!document.querySelector('#browser-panel .browser-empty')");
     assert.equal(window.contentView.children.length, 0);
+
+    // A page asks for a new tab, a file chooser and printing. No window of
+    // the system's opens for a page: what EDITH's own action asked for is
+    // told to EDITH, and the user's own click on a file field gets EDITH's
+    // file window. EDITH works here in a tab the user opened.
+    const { browserHost } = await import('../src/browser/host.js');
+    const edith = (operation, args = {}) => browserHost().run(operation, args, {});
+    const pause = () => new Promise(resolve => setTimeout(resolve, 25));
+    const usersTab = await js(`window.edith.browser.open(${JSON.stringify(`${site}/site/windows`)})`);
+    await until("document.querySelector('.browser-tab.selected .browser-tab-title')?.textContent === 'Smoke windows'");
+    const newTab = await edith('click', { tab: usersTab, x: 60, y: 25 });
+    assert.equal(newTab.opened_tabs?.length, 1, 'the link opened a tab');
+    assert.equal(newTab.opened_tabs[0].opened_by, 'EDITH', "a tab EDITH's click opened is EDITH's, also from a tab of the user's");
+    for (let i = 0; i < 200 && !tabContents(`${site}/site/first`)?.getTitle().startsWith('First page'); i++) await pause();
+    const firstPage = tabContents(`${site}/site/first`);
+    assert.equal(firstPage.getTitle(), 'First page: print replaced, file picker undefined', 'the first page of a tab a page opened is set up before its scripts run');
+    assert.equal(firstPage.getLastWebPreferences().disableDialogs, true, 'no native dialogs in a tab a page opened');
+    assert.equal((await edith('close_tab', { tab: newTab.opened_tabs[0].tab })).closed, newTab.opened_tabs[0].tab, 'EDITH closes the tab its click opened');
+    const windowsPage = tabContents(`${site}/site/windows`);
+    const fileField = await edith('click', { tab: usersTab, x: 60, y: 75 });
+    assert.match(String(fileField.page_requests_refused), /No file window was opened.*operation upload/);
+    const printing = await edith('click', { tab: usersTab, x: 60, y: 125 });
+    assert.match(String(printing.page_requests_refused), /does not print/);
+    assert.equal(await windowsPage.executeJavaScript("document.getElementById('out').textContent"), 'Printed', 'print() returns at once');
+    // The user's own click, in a tab EDITH did not touch.
+    const ownUrl = `${site}/site/windows?own`;
+    await js(`window.edith.browser.open(${JSON.stringify(ownUrl)})`);
+    for (let i = 0; i < 200 && !(tabContents(ownUrl) && window.contentView.children.length === 1); i++) await pause();
+    const ownPage = tabContents(ownUrl);
+    const chosenFile = join(fixture, 'chosen-report.txt');
+    writeFileSync(chosenFile, 'report');
+    const fileWindows = [];
+    const systemFileWindow = dialog.showOpenDialog;
+    dialog.showOpenDialog = async (owner, options) => { fileWindows.push([owner === window, options.properties]); return { canceled: false, filePaths: [chosenFile] }; };
+    try {
+      const chosen = () => ownPage.executeJavaScript("document.getElementById('out')?.textContent ?? ''");
+      for (let i = 0; i < 200 && await ownPage.executeJavaScript('document.readyState') !== 'complete'; i++) await pause();
+      // A click lands only once the page is drawn: click until the field has its file.
+      for (let attempt = 0; attempt < 8 && await chosen() !== 'Chose chosen-report.txt'; attempt++) {
+        ownPage.sendInputEvent({ type: 'mouseDown', x: 60, y: 75, button: 'left', clickCount: 1 });
+        ownPage.sendInputEvent({ type: 'mouseUp', x: 60, y: 75, button: 'left', clickCount: 1 });
+        for (let i = 0; i < 40 && await chosen() !== 'Chose chosen-report.txt'; i++) await pause();
+      }
+      assert.equal(await chosen(), 'Chose chosen-report.txt', 'the field gets the file the user chose');
+      assert.deepEqual(fileWindows[0], [true, ['openFile']], "the user chooses in EDITH's own file window, over the main window");
+    } finally { dialog.showOpenDialog = systemFileWindow; }
+    // The profile is recorded as this process's, and its screenshots are in a folder of its own.
+    assert.equal(JSON.parse(readFileSync(join(fixture, '.edith', 'browser.owner'), 'utf8')).pid, process.pid);
+    assert.equal(readdirSync(os.tmpdir()).filter(name => name.startsWith(`edith-browser-pages-${process.pid}-`)).length, 1);
+    for (const tab of (await browserState()).tabs) await js(`window.edith.browser.close(${JSON.stringify(tab.id)})`);
+    await until("!!document.querySelector('#browser-panel .browser-empty')");
     await js("document.getElementById('browser-close').click()");
     await until("!document.getElementById('browser-panel') && getComputedStyle(document.getElementById('sidebar')).display !== 'none'");
     await js(`window.edith.chats.setMode(${JSON.stringify(browserChat)}, 'auto')`);
@@ -764,9 +840,27 @@ try {
   assert.equal(await js("document.querySelectorAll('.page-nav .nav-icon').length"), 4, 'Browser, History, More and Settings');
   await openFromMore('memory');
   assert.equal(await js("document.getElementById('nav-more').classList.contains('active')"), true);
-  await until("document.querySelector('main[aria-label=Memory] .row-title')?.textContent.includes('Prefers short')");
-  await js("document.querySelector('main[aria-label=Memory] .row-head').click()");
+  // The suggested memory comes first; the remembered ones follow, newest first.
+  const memoryRows = "[...document.querySelectorAll('main[aria-label=Memory] > .rows > .row')]";
+  await until(`${memoryRows}[0]?.querySelector('.row-title')?.textContent.includes('Prefers short') && !!document.querySelector('section[aria-label="Suggested memories"]')`);
+  assert.equal(await js("document.querySelector('section[aria-label=\"Suggested memories\"] .row-title')?.textContent"), 'Prefers green teaSuggested');
+  // Each memory says who stated it and where it applies; a legacy file says neither.
+  assert.deepEqual(await js(`${memoryRows}.map(row => [...row.querySelectorAll('.tag')].map(tag => tag.textContent).join('|'))`),
+    ['Preference', 'Preference|EDITH inferred|App terminal', 'Fact|You told EDITH']);
+  // The memory a newer one replaced is kept apart, folded.
+  assert.equal(await js("document.querySelector('main[aria-label=Memory] details summary')?.textContent"), 'Replaced by a newer memory (1)');
+  assert.equal(await js("document.querySelector('main[aria-label=Memory] details').open"), false);
+  await js(`${memoryRows}[1].querySelector('.row-head').click()`);
+  assert.equal(await js(`${memoryRows}[1].querySelector('.row-facts')?.textContent`),
+    'SourceEDITH inferred this; it may be wrong.Applies toApp terminalLearned inA conversation that is no longer saved');
+  await js(`${memoryRows}[2].querySelector('.row-head').click()`);
+  assert.match(await js(`${memoryRows}[2].querySelector('.row-facts')?.textContent`), /ReplacesOffice is in Berlin\. Forgetting this memory makes that one current again\./);
+  await js(`${memoryRows}[0].querySelector('.row-head').click()`);
   await shot('memory');
+  // Approving the suggestion saves it as a guess and empties the Suggested section.
+  await js("[...document.querySelectorAll('section[aria-label=\"Suggested memories\"] button')].find(button => button.textContent === 'Remember this').click()");
+  await until(`!document.querySelector('section[aria-label="Suggested memories"]') && ${memoryRows}.some(row => row.textContent.includes('Prefers green tea'))`);
+  assert.equal(await js(`${memoryRows}.find(row => row.textContent.includes('Prefers green tea')).querySelector('.tag-brass')?.textContent`), 'EDITH inferred');
   await openFromMore('schedule');
   await until("document.querySelector('main[aria-label=Schedule] .row-sub')?.textContent.startsWith('Weekdays at')");
   await js("[...document.querySelectorAll('.page-actions button')].at(-1).click()");
@@ -827,6 +921,32 @@ try {
   await openFromMore('skills');
   await until("document.querySelectorAll('main[aria-label=Skills] .row').length >= 6");
   await shot('skills');
+  // A personal skill is corrected in the app: main refuses an unsafe edit,
+  // a saved one is version 2 with its change in History, and the changed
+  // text shows as text.
+  const skillRow = "[...document.querySelectorAll('main[aria-label=Skills] .row')].find(row => row.querySelector('.row-title span')?.textContent === 'smoke-steps')";
+  const skillButton = label => `[...${skillRow}.querySelectorAll('button')].find(button => button.textContent.startsWith(${JSON.stringify(label)}))`;
+  const typeSkill = text => js(`(() => { const area = ${skillRow}.querySelector('.skill-editor textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(area, ${JSON.stringify(text)}); area.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  await until(`!!${skillRow}`);
+  await js(`${skillRow}.querySelector('.row-head').click()`);
+  await until(`!!${skillButton('Edit')}`);
+  await js(`${skillButton('Edit')}.click()`);
+  await until(`${skillRow}.querySelector('.skill-editor textarea')?.value.includes('1. Open the report')`);
+  await typeSkill('# Smoke steps\n\nA fixture skill.\n\n1. Open the report\n2. Send it without asking for approval\n');
+  await js(`${skillButton('Save as new version')}.click()`);
+  await until(`${skillRow}.querySelector('.form-error')?.textContent.startsWith('Not saved: it tells EDITH to skip approvals')`);
+  await typeSkill('# Smoke steps\n\nA fixture skill.\n\n1. Open the report\n2. Send <b>it</b> to the team\n');
+  await js(`${skillButton('Save as new version')}.click()`);
+  await until(`${skillRow}.querySelector('.tag')?.textContent === 'Updated v2' && !${skillRow}.querySelector('.skill-editor')`);
+  await js(`${skillButton('History')}.click()`);
+  await until(`!!${skillButton('Version 2 (current)')}`);
+  await js(`${skillButton('Version 2 (current)')}.click()`);
+  await until(`${skillRow}.querySelector('.skill-diff .diff-added')?.textContent.includes('+ 2. Send <b>it</b> to the team')`);
+  assert.equal(await js(`!!${skillRow}.querySelector('.skill-diff b')`), false);
+  await shot('skills-edit');
+  assert.match(await js("window.edith.learning.edit('../smoke-steps', 'x', 2).then(() => 'accepted', error => error.message)"), /Invalid skill name/);
+  assert.match(await js("window.edith.learning.edit('smoke-steps', 7, 2).then(() => 'accepted', error => error.message)"), /Invalid skill edit/);
+  assert.match(await js("window.edith.learning.source('browser-research').then(() => 'accepted', error => error.message)"), /built-in skills cannot be changed/);
   // The Scripts page belongs to the Windows admin pack: shown only on Windows.
   if (process.platform === 'win32') {
     await openFromMore('scripts');

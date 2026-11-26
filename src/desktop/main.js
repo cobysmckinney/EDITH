@@ -2,26 +2,27 @@ import { app, BrowserWindow, ipcMain, dialog, Menu, shell, powerMonitor, powerSa
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createAgent } from '../agent.js';
 import { collectDebugPack, saveDebugPack, setDebugStateProvider } from '../debug.js';
 import { installCrashReporting, reportIncident, onIncidentSaved } from '../incidents.js';
-import { startScheduler } from '../scheduler.js';
+import { startScheduler, sendRunNotification } from '../scheduler.js';
 import * as data from './data.js';
 import { windowsAdminAvailable } from '../features/windows-admin.js';
 import * as learning from './learning-data.js';
 import * as bots from './bots-data.js';
 import * as subagents from './subagents-data.js';
-import { storeAttachmentFromPath, storeAttachmentFromBytes, MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES } from '../attachments.js';
+import { stageAttachmentsFromPaths, stageAttachmentFromBytes, MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES } from '../attachments.js';
 import { listSessions, loadSession, groupSessionsByConversation } from '../sessions.js';
 import { saveConfig, readSavedConfig, guidanceSharingEnabled } from '../config.js';
 import { CONFIG_DIR, OPEN_CHATS_PATH, PACKAGE_ROOT } from '../constants.js';
 import { recordDiagnostic } from '../diagnostics.js';
+import { flushEventLog } from '../event-log.js';
+import { flushLedger } from '../usage.js';
 import { installRoot } from '../update/versions.js';
 import { createBackgroundRegistry } from './background.js';
-import { prepareElectronRuntime, pruneElectronRuntimes } from './launch.js';
-import { fetchAvailableModels } from '../api.js';
+import { prepareElectronRuntime, pruneElectronRuntimes, relaunchCommand } from './launch.js';
+import { fetchAvailableModels, loadModelSdk } from '../api.js';
 import { desktopSettingsSnapshot, desktopSettingsChanges } from './settings.js';
 import { sameFile } from '../paths.js';
 import { validateTaskCorrection, combineFollowUps, validateSideQuestion } from './task-update.js';
@@ -87,13 +88,21 @@ installCrashReporting();
 app.on('child-process-gone', (_event, details) => {
   if (details.reason !== 'clean-exit') reportIncident('child_process_gone', { error: `${details.type} ${details.reason}`, phase: 'desktop' });
 });
+// app.exit ends the process without Node's 'exit' event (app.quit raises it),
+// and that event is what writes the event-log lines and usage replies still
+// waiting to be written together. They are written here first.
+function exitApp(code = 0) {
+  flushEventLog();
+  flushLedger();
+  app.exit(code);
+}
 // Signals (and the launcher's quit request) take the normal quit path, so
 // before-quit stops the scheduler and the close handler quits every chat.
 // Work continuing in the background is stopped too.
 const quitGracefully = () => {
   stopEverything = true;
   if (!inBackground) { app.quit(); return; }
-  const exit = () => app.exit(0);
+  const exit = () => exitApp(0);
   chats.quitAll({ timeoutMs: 5000 }).then(exit, exit);
 };
 process.on('SIGINT', quitGracefully);
@@ -260,30 +269,27 @@ function installChatHandlers() {
 // only ever holds their ids and display names.
 function installAttachmentHandlers() {
   const stagedView = attachment => ({ id: attachment.id, name: attachment.name, kind: attachment.kind, size: attachment.size });
-  const stage = (chat, attachment) => {
-    if (chat.staged.size >= MAX_ATTACHMENTS) throw new Error(`At most ${MAX_ATTACHMENTS} attachments per message.`);
-    chat.staged.set(attachment.id, attachment);
-    return stagedView(attachment);
-  };
+  // Several files are staged together or not at all (src/attachments.js): a
+  // call that fails leaves nothing staged that the renderer was not told of.
   handle('chats:attach-dialog', async chatId => {
     const chat = chats.get(chatId);
     const { canceled, filePaths } = await dialog.showOpenDialog(window, { title: 'Attach files', properties: ['openFile', 'multiSelections'] });
     if (canceled) return [];
-    return filePaths.slice(0, MAX_ATTACHMENTS).map(path => stage(chat, storeAttachmentFromPath(path)));
+    return stageAttachmentsFromPaths(chat.staged, filePaths.slice(0, MAX_ATTACHMENTS)).map(stagedView);
   });
   handle('chats:attach-paths', (chatId, paths) => {
     const chat = chats.get(chatId);
     if (!Array.isArray(paths) || paths.length > MAX_ATTACHMENTS || paths.some(path => typeof path !== 'string' || !path || path.length > 4096)) {
       throw new Error('Invalid attachment request.');
     }
-    return paths.map(path => stage(chat, storeAttachmentFromPath(path)));
+    return stageAttachmentsFromPaths(chat.staged, paths).map(stagedView);
   });
   handle('chats:attach-data', (chatId, name, bytes) => {
     const chat = chats.get(chatId);
     if (typeof name !== 'string' || name.length > 200 || !(bytes instanceof Uint8Array) || bytes.length > MAX_ATTACHMENT_BYTES) {
       throw new Error('Invalid attachment data.');
     }
-    return stage(chat, storeAttachmentFromBytes(name, bytes));
+    return stagedView(stageAttachmentFromBytes(chat.staged, name, bytes));
   });
   handle('chats:remove-attachment', (chatId, id) => chats.get(chatId).staged.delete(id));
 }
@@ -459,8 +465,7 @@ function startNewWindow() {
   if (!relaunchRequested || !process.env.EDITH_NODE) return;
   relaunchRequested = false;
   app.releaseSingleInstanceLock();
-  spawn(process.env.EDITH_NODE, [join(installRoot(PACKAGE_ROOT), 'src', 'main.js'), 'desktop'],
-    { detached: true, stdio: 'ignore', windowsHide: true, cwd: homedir() }).unref();
+  spawn(...relaunchCommand({ node: process.env.EDITH_NODE, root: installRoot(PACKAGE_ROOT) })).unref();
 }
 
 // Settings, Updates: background checks and downloads, the release channel,
@@ -576,9 +581,12 @@ function installDataHandlers() {
   });
   handle('overview', async () => ({ ...data.overviewView(), ...(windowsAdminAvailable() ? (await scriptsData()).scriptsOverview() : {}) }));
   handle('usage-report', period => data.usageReportView(period));
-  handle('memories', () => data.memoriesView());
-  handle('memory-save', fields => data.saveMemoryFromDesktop(fields));
-  handle('memory-delete', name => data.deleteMemoryFromDesktop(name));
+  // A memory's "learned in" conversation is one History can open: not a bot's.
+  const openableSessions = () => bots.withoutBotSessions(listSessions());
+  handle('memories', () => data.memoriesView(openableSessions()));
+  handle('memory-save', fields => data.saveMemoryFromDesktop(fields, openableSessions()));
+  handle('memory-delete', name => data.deleteMemoryFromDesktop(name, openableSessions()));
+  handle('memory-undo', (name, version) => data.undoLearnedMemoryFromDesktop(name, version));
   handle('schedule', () => data.scheduleView());
   handle('schedule-create', fields => data.createJobFromDesktop(fields, process.cwd()));
   handle('schedule-action', (id, action) => data.jobActionFromDesktop(id, action));
@@ -609,7 +617,9 @@ function installDataHandlers() {
   handle('learning-restore', (name, version) => learning.restoreVersionFromDesktop(name, version));
   handle('learning-archive', name => learning.archiveFromDesktop(name));
   handle('learning-unarchive', name => learning.unarchiveFromDesktop(name));
-  handle('learning-suggestion', (id, decision) => learning.suggestionFromDesktop(id, decision));
+  handle('learning-suggestion', (id, decision, text = null) => learning.suggestionFromDesktop(id, decision, text));
+  handle('learning-source', name => learning.sourceFromDesktop(name));
+  handle('learning-edit', (name, text, version) => learning.editFromDesktop(name, text, version));
   // Script library (Windows admin pack): loaded on first use, refused elsewhere.
   handle('scripts', async () => (await scriptsData()).scriptsView());
   handle('script', async (name, version) => (await scriptsData()).scriptView(name, version));
@@ -664,13 +674,14 @@ app.whenReady().then(async () => {
   window.webContents.session.setPermissionCheckHandler(() => false);
   window.on('focus', () => window.flashFrame(false));
   chats = createChats();
-  const scheduler = startScheduler({ onEvent: ({ type, job, result }) => {
+  const scheduler = startScheduler({ notify: sendRunNotification, onEvent: ({ type, job, result, removed }) => {
     globalActivity(type === 'started' ? `Scheduled task started: ${job.name}` : `Scheduled task ${job.name}: ${result.outcome}`);
     sendEvent({ type: 'schedule-changed' });
     if (type === 'finished') sendSessions();
     // A bot's run reports back in the chat with that bot: now when the chat
     // is open, otherwise when it next opens (the bot's row shows it waiting).
-    if (type === 'finished' && bots.validBotId(job.id) && job.kind === 'bot') {
+    // A bot deleted while it ran has no chat left to report to.
+    if (type === 'finished' && !removed && bots.validBotId(job.id) && job.kind === 'bot') {
       chats.botRunFinished(job.id, { outcome: result.outcome, report: result.reply || result.error, recorded: Boolean(result.runRecord) });
     }
   } });
@@ -699,7 +710,7 @@ app.whenReady().then(async () => {
     scheduler.stop();
     closing = true;
     stopEverything = true;
-    const exit = () => app.exit(0);
+    const exit = () => exitApp(0);
     chats.quitAll({ timeoutMs: 1500 }).then(exit, exit);
     return true;
   });
@@ -713,6 +724,8 @@ app.whenReady().then(async () => {
     app.releaseSingleInstanceLock();
     const count = chats.drain({ onDone: () => app.quit() });
     recordDiagnostic('desktop_background', { count });
+    // Pages nobody can see any more: the user's close, EDITH's go quiet.
+    browser.continueWithoutWindow();
     startNewWindow();
     window.destroy();
   };
@@ -721,7 +734,8 @@ app.whenReady().then(async () => {
     event.preventDefault();
     closing = true;
     updates.dispose();
-    if (!stopEverything && chats.anyWorking()) { continueInBackground(); return; }
+    // Only a task goes on without the window; an open picker or setup prompt does not.
+    if (!stopEverything && chats.anyTaskRunning()) { continueInBackground(); return; }
     // The browser's hidden window goes first, so closing this one ends EDITH.
     const finish = () => { browser.dispose(); if (!window.isDestroyed()) window.destroy(); };
     scheduler.stop();
@@ -732,11 +746,14 @@ app.whenReady().then(async () => {
   window.once('ready-to-show', () => window.show());
   await window.loadURL(page);
   setCuaExcludedPids([window.webContents.getOSProcessId()]);
+  // The model SDK loads now that the window is up, ahead of the first
+  // request; a failure is reported by the request that needs it.
+  loadModelSdk().catch(() => {});
   updates.start();
   // Periodic work of features, such as keeping the Microsoft 365 sign-in fresh.
   app.on('before-quit', startFeatureBackground());
 
 }).catch(error => {
   dialog.showErrorBox('EDITH could not start', error.message);
-  app.exit(1);
+  exitApp(1);
 });

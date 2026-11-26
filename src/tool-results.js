@@ -7,38 +7,69 @@ export function isToolFailure(result) {
 
 // Never slice serialized JSON or alter revisions, paths, exit status or errors.
 // Paging metadata must describe the shortened payload, not the original page.
-function shortenPagedContent(result, length) {
-  let content = result.content.slice(0, length);
+//
+// Every paged result says where its page begins and, as next_start, where the
+// next one does: the value to pass back as the tool's start parameter. So the
+// shortener needs to know the unit of a page, not the tool it came from:
+//   lines       text with start_line (read_file)
+//   characters  text with total_chars (web_fetch)
+//   items       a list with start (extract_document, list_files)
+// A tool that returns pages in one of these forms needs no code here.
+function shortenLinePage(result, field, length) {
+  let content = result[field].slice(0, length);
   const lastNewline = content.lastIndexOf("\n");
   if (lastNewline >= 0) content = content.slice(0, lastNewline + 1);
   // Avoid exposing half a CRLF terminator in a single overlong line.
   else if (content.endsWith("\r")) content = content.slice(0, -1);
   const completeLines = (content.match(/\n/g) || []).length;
-  result.content = content;
+  result[field] = content;
   result.returned_lines = completeLines;
-  if (completeLines) result.next_start_line = result.start_line + completeLines;
-  else delete result.next_start_line;
+  if (completeLines) result.next_start = result.start_line + completeLines;
+  else delete result.next_start;
   result.note = completeLines
     ? `Returned complete lines ${result.start_line}-${result.start_line + completeLines - 1}. Request the next range with start_line ${result.start_line + completeLines}.`
     : `Only a prefix of line ${result.start_line} fits; no complete lines returned. Re-read start_line ${result.start_line} with max_lines 1. If that line still exceeds the limit, use a bounded byte/character-range inspection; do not skip this line.`;
 }
 
-// Character-offset paging (web_fetch): next_start must follow the content
-// actually returned, or the omitted characters would be skipped silently.
-function shortenOffsetPagedContent(result, length) {
-  const removed = result.content.length - length;
+// next_start must follow the characters actually returned, or the omitted
+// ones would be skipped silently.
+function shortenCharacterPage(result, field, length) {
+  const removed = result[field].length - length;
   const end = (Number.isInteger(result.next_start) ? result.next_start : result.total_chars) - removed;
   const start = end - length;
-  result.content = result.content.slice(0, length);
+  result[field] = result[field].slice(0, length);
   result.next_start = end;
   result.note = `Returned characters ${start}-${end} of ${result.total_chars}. Call the tool again with start ${end} for more.`;
 }
 
-// Item paging (extract_document and similar): mark that more items follow.
-function shortenPagedItems(result, length) {
-  result.items = result.items.slice(0, length);
+// The items left out are the start of the next page. A page is never
+// emptied: "more follows from the same start" would loop.
+function shortenItemPage(result, field, length) {
+  if (length < 1) return;
+  result[field] = result[field].slice(0, length);
+  result.next_start = result.start + length;
+  if ("has_more" in result) result.has_more = true;
+}
+
+// What a slice of one oversized item is, and how to get the next one.
+// `end` is where this slice stops; `last` when it completes the item.
+export function itemSliceNote(item, offset, end, total, last) {
+  return `Item ${item} is larger than one page. item_json holds characters ${offset}-${end} of its ${total}-character JSON text; ` +
+    `join the slices in order to read the item.${last ? "" : ` Continue with start ${item} and offset ${end}.`}`;
+}
+
+// A slice of one oversized item (extract_document): the next page continues
+// where the shortened slice ends, inside the same item.
+function shortenItemSlice(result, length) {
+  // Keep a surrogate pair in one slice.
+  if (length > 1 && (result.item_json.charCodeAt(length - 1) & 0xfc00) === 0xd800) length--;
+  if (length < 1) return;
+  const end = result.item_offset + length;
+  result.item_json = result.item_json.slice(0, length);
   result.has_more = true;
-  if (Number.isInteger(result.start)) result.next_start = result.start + length;
+  result.next_start = result.start;
+  result.next_offset = end;
+  result.note = itemSliceNote(result.start, result.item_offset, end, result.item_chars, false);
 }
 
 // Command output keeps its beginning and its end, where errors usually are.
@@ -50,12 +81,15 @@ function shortenStream(value, length) {
 
 function shortenField(bounded, field, length) {
   const value = bounded[field];
-  if (field === "content" && typeof value === "string" && Number.isInteger(bounded.start_line)) {
-    shortenPagedContent(bounded, length);
-  } else if (field === "content" && typeof value === "string" && Number.isInteger(bounded.total_chars)) {
-    shortenOffsetPagedContent(bounded, length);
-  } else if (field === "items" && Array.isArray(value) && "has_more" in bounded) {
-    shortenPagedItems(bounded, length);
+  const text = typeof value === "string" && field !== "stdout" && field !== "stderr";
+  if (field === "item_json" && typeof value === "string" && Number.isInteger(bounded.item_offset) && Number.isInteger(bounded.start)) {
+    shortenItemSlice(bounded, length);
+  } else if (text && Number.isInteger(bounded.start_line)) {
+    shortenLinePage(bounded, field, length);
+  } else if (text && Number.isInteger(bounded.total_chars)) {
+    shortenCharacterPage(bounded, field, length);
+  } else if (Array.isArray(value) && Number.isInteger(bounded.start)) {
+    shortenItemPage(bounded, field, length);
   } else if ((field === "stdout" || field === "stderr") && typeof value === "string") {
     bounded[field] = shortenStream(value, length);
   } else {
@@ -63,7 +97,7 @@ function shortenField(bounded, field, length) {
   }
 }
 
-const PAYLOAD_FIELDS = ["content", "stdout", "stderr", "text", "files", "matches", "results", "items", "memories", "lines", "entries"];
+const PAYLOAD_FIELDS = ["content", "stdout", "stderr", "text", "files", "matches", "results", "items", "item_json", "memories", "lines", "entries"];
 export function boundToolResult(result, limit = MAX_TOOL_RESULT_CHARS) {
   let text;
   try { text = JSON.stringify(result); } catch {
@@ -139,7 +173,7 @@ function resultDetailText(result) {
     return parts.join("\n\n");
   }
   if (typeof result.content === "string") parts.push(result.content);
-  else if (Array.isArray(result.files)) parts.push(result.files.map((file) => typeof file === "string" ? file : file?.filename ?? JSON.stringify(file)).join("\n"));
+  else if (Array.isArray(result.files)) parts.push(result.files.map((file) => typeof file === "string" ? file : file?.name ?? JSON.stringify(file)).join("\n"));
   else if (Array.isArray(result.matches)) parts.push(result.matches.map((match) => `${match.file}:${match.line}: ${match.text}`).join("\n"));
   else if (!result.error) parts.push(JSON.stringify(result, null, 2));
   return parts.join("\n\n");

@@ -109,6 +109,10 @@ export function createAgent(ui, dependencies = {}) {
     submit: ctx.submit,
     cancel: ctx.cancel,
     quit: ctx.quit,
+    // Unattended runs, before quit(): waits up to timeoutMs for background
+    // work that quitting would cancel (the learning review). Resolves whether
+    // it finished in time.
+    settleBackground: (timeoutMs) => ctx.settleBackground(timeoutMs),
     newConversation: ctx.newConversation,
     get conversation() { return ctx.conversation; },
     get toolMode() { return ctx.toolMode; },
@@ -128,6 +132,8 @@ export function createAgent(ui, dependencies = {}) {
     get ready() { return ctx.ready; },
     get closed() { return ctx.closed; },
     get recoveryId() { return ctx.recoveryId; },
+    // The saved session this conversation reopens from (src/agent/recovery.js).
+    get reopenSessionId() { return ctx.reopenSessionId(); },
     get conversationId() { return ctx.conversationId; },
     sessionSnapshot() { return ctx.sessionState(); },
     usageSnapshot() { return { turn: ctx.usage.turn, session: ctx.usage.session }; },

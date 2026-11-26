@@ -1,13 +1,13 @@
 // The longer slash-command handlers: sessions, schedule, usage, debug packs,
-// AGENTS.md, Settings, /tools status and test, /models, /author-skill and
-// /attach. The command table in commands.js routes to them.
+// AGENTS.md, Settings, /tools status and test, /models, /author-skill, /learn
+// and /attach. The command table in commands.js routes to them.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { sameFile } from "../paths.js";
+import { sameFile, workspaceAgentsPath } from "../paths.js";
 import { saveSession, listSessions, loadSession, deleteSession, makeSessionId, saveRecovery, assertRecoveryAvailable } from "../sessions.js";
 import { pickFeatureSessionFields } from "../features/index.js";
 import {
-  CONFIG_PATH, AGENTS_PATH, LEGACY_NOTES_PATH, SKILLS_DIR, DEFAULT_MAX_TOOL_ROUNDS, HARD_MAX_TOOL_ROUNDS,
+  CONFIG_PATH, LEGACY_NOTES_PATH, SKILLS_DIR, DEFAULT_MAX_TOOL_ROUNDS, HARD_MAX_TOOL_ROUNDS,
   SHELL_TOOL_NAME, SHELL_DESCRIPTION, DEFAULT_SHELL_TIMEOUT_MS, MAX_SHELL_TIMEOUT_MS, LOG_DIR, DEBUG_DIR,
 } from "../constants.js";
 import { TOOL_DEFINITIONS, providerToolDefinitions } from "../tool-definitions.js";
@@ -19,8 +19,9 @@ import { buildRequestMessages, prepareToolCalls, toolResultMessage } from "../pr
 import { collectDebugPack, saveDebugPack, listDebugPacks } from "../debug.js";
 import { formatUsage, usageReport, USAGE_PERIODS } from "../usage.js";
 import { SHELL_HEAD_CHARS, SHELL_TAIL_CHARS } from "../shell.js";
-import { readJobs, findJob, removeJob, setJobEnabled, updateJobs, describeJob } from "../schedule.js";
-import { schedulerStatus } from "../scheduler.js";
+import { readJobs, findJob, setJobEnabled, queueJobRun, isBotJob, describeJob } from "../schedule.js";
+import { deleteBot } from "../bots.js";
+import { schedulerStatus, removeScheduledJob } from "../scheduler.js";
 import { storeAttachmentFromPath, MAX_ATTACHMENTS } from "../attachments.js";
 import { historyEntries, resumeSummary } from "./history-view.js";
 
@@ -83,8 +84,12 @@ export function installCommandHandlers(ctx) {
       // workspace when it had none).
       const directoryWarning = ctx.restoreDirectory(saved.directory);
       ctx.skillAuthoringName = "";
+      ctx.skillLearning = null;
       ctx.conversationId = saved.conversationId;
       ctx.recoveryId = nextRecoveryId;
+      // The conversation is, so far, what that session holds. A scheduled
+      // run's session does not count: those are pruned per job.
+      ctx.noteConversationSaved(saved.scheduled ? null : saved.id);
       ctx.requestNumber = 0;
       // The totals belong to the conversation that was just replaced.
       usage.reset();
@@ -126,22 +131,27 @@ export function installCommandHandlers(ctx) {
     return `${listing}\n\n${runner}\n/schedule pause|resume|run|remove <id>`;
   }
 
+  // A bot is a scheduled job with a notebook, a chat queue and run records
+  // of its own: removing one removes those with it. Either way a run in
+  // progress is stopped.
+  function removeScheduled(id) {
+    return isBotJob(findJob(id)) ? deleteBot(id) : removeScheduledJob(id);
+  }
+
   function scheduleCommand(argument) {
     const [action = "list", id] = argument.split(/\s+/).filter(Boolean);
     try {
       if (action === "list") return display("Schedule", scheduleListText());
       if (!id) throw new Error("Usage: /schedule [list | pause <id> | resume <id> | run <id> | remove <id>]");
-      if (action === "remove") return display("Schedule", `Removed ${removeJob(id).name}.`);
+      if (action === "remove") return display("Schedule", `Removed ${removeScheduled(id).name}.`);
       if (action === "pause") return display("Schedule", `Paused ${setJobEnabled(id, false).name}.`);
       if (action === "resume") return display("Schedule", `Resumed ${setJobEnabled(id, true).name}.`);
       if (action === "run") {
-        const job = findJob(id);
-        if (!job) throw new Error(`No scheduled task with id ${id}.`);
-        updateJobs((jobs) => jobs.map((entry) => entry.id === id ? { ...entry, enabled: true, next_run_at: new Date().toISOString() } : entry));
+        const job = queueJobRun(id);
         const status = schedulerStatus();
         const when = status.blocked ? ` once scheduling is unblocked (${status.reason ?? "scheduler lock could not be checked"})`
           : status.running ? "" : " once a scheduler is running";
-        return display("Schedule", `${job.name} is queued and starts within a minute${when}.`);
+        return display("Schedule", `${job.name} is queued and starts within a minute${when}.${job.pause_after_run ? " It is paused, so it runs this once and stays paused." : ""}`);
       }
       throw new Error("Usage: /schedule [list | pause <id> | resume <id> | run <id> | remove <id>]");
     } catch (err) { return display("Schedule", err.message); }
@@ -188,12 +198,14 @@ export function installCommandHandlers(ctx) {
       ctx.refreshGuidance();
       return display("AGENTS", `AGENTS.md sharing ${command.toUpperCase()}. This applies to subsequent requests.`);
     }
-    if (command === "path") return display("AGENTS", AGENTS_PATH);
+    // The file of the folder this chat works in, which is the one it reads.
+    const agentsPath = workspaceAgentsPath();
+    if (command === "path") return display("AGENTS", agentsPath);
     ctx.refreshGuidance();
     return display(
       "AGENTS",
-      `Path: ${AGENTS_PATH}\n` +
-      `Exists: ${existsSync(AGENTS_PATH) ? "yes" : "no"}\n` +
+      `Path: ${agentsPath}\n` +
+      `Exists: ${existsSync(agentsPath) ? "yes" : "no"}\n` +
       `Included with requests: ${ctx.guidanceEnabled ? "yes" : "no"}\n` +
       `Characters: ${ctx.guidanceText.length}`,
     );
@@ -206,16 +218,17 @@ export function installCommandHandlers(ctx) {
 
     while (!ctx.closed) {
       ctx.refreshGuidance();
-      const legacyImportAvailable = existsSync(LEGACY_NOTES_PATH) && !existsSync(AGENTS_PATH);
+      const agentsPath = workspaceAgentsPath();
+      const legacyImportAvailable = existsSync(LEGACY_NOTES_PATH) && !existsSync(agentsPath);
       const items = [
         { key: "api_url", label: `API endpoint    ${process.env.API_URL}` },
         { key: "api_key", label: "API key         configured (hidden)" },
         { key: "model", label: `Model           ${process.env.MODEL}` },
         { key: "model_pick", label: "Select Model    (Browse from /models endpoint)" },
         { key: "tool_mode", label: `Tool mode       ${ctx.toolMode}` },
-        { key: "agents_edit", label: `Edit AGENTS.md   ${existsSync(AGENTS_PATH) ? "existing file" : "create file"}` },
+        { key: "agents_edit", label: `Edit AGENTS.md   ${existsSync(agentsPath) ? "existing file" : "create file"}` },
         { key: "agents_toggle", label: `Use AGENTS.md    ${ctx.guidanceEnabled ? "ON" : "OFF"}` },
-        { key: "agents_path", label: `AGENTS.md path  ${AGENTS_PATH}` },
+        { key: "agents_path", label: `AGENTS.md path  ${agentsPath}` },
       ];
       if (legacyImportAvailable) {
         items.push({ key: "legacy_import", label: "Import legacy ~/.edith/notes.md into AGENTS.md" });
@@ -227,11 +240,20 @@ export function installCommandHandlers(ctx) {
 
       try {
         if (choice === "api_url") {
-          const value = await ui.ask("API base URL (without /chat/completions)", false, {
+          const value = (await ui.ask("API base URL (without /chat/completions)", false, {
             title: "Settings: API endpoint",
             initial: process.env.API_URL,
-          });
-          ctx.updateConfigValue("API_URL", value.trim());
+          })).trim();
+          // The current key was entered for the current address and is not
+          // sent to another one: a new address is saved together with its key.
+          const needsKey = ctx.endpointNeedsKey(value);
+          const key = needsKey
+            ? (await ui.ask("API key for the new address (the current key is not sent there; leave empty to keep the current address)", true, {
+              title: "Settings: API key",
+            })).trim()
+            : "";
+          if (needsKey && !key) ui.activity("API endpoint unchanged");
+          else ctx.updateEndpoint(value, key);
         } else if (choice === "api_key") {
           // No initial value: the current key may come from the environment,
           // and an empty answer means "keep it", never "save it to disk".
@@ -267,15 +289,15 @@ export function installCommandHandlers(ctx) {
           saveConfig({ AGENTS_ENABLED: ctx.guidanceEnabled ? "0" : "1" });
           ctx.refreshGuidance();
         } else if (choice === "agents_path") {
-          await ui.notice("AGENTS.md", `Current workspace guidance file:\n\n${AGENTS_PATH}\n\nEDITH reads this file before every request when AGENTS is enabled.`);
+          await ui.notice("AGENTS.md", `Current workspace guidance file:\n\n${agentsPath}\n\nEDITH reads this file before every request when AGENTS is enabled.`);
         } else if (choice === "legacy_import") {
           const legacy = readFileSync(LEGACY_NOTES_PATH, "utf8");
-          if (existsSync(AGENTS_PATH)) {
+          if (existsSync(agentsPath)) {
             throw new Error("AGENTS.md was created before the import completed. Nothing was overwritten.");
           }
-          saveGuidance(legacy, "");
+          saveGuidance(legacy, "", agentsPath);
           ctx.refreshGuidance();
-          await ui.notice("Legacy notes imported", `Copied ${LEGACY_NOTES_PATH}\ninto\n${AGENTS_PATH}\n\nThe legacy file was left unchanged.`);
+          await ui.notice("Legacy notes imported", `Copied ${LEGACY_NOTES_PATH}\ninto\n${agentsPath}\n\nThe legacy file was left unchanged.`);
         }
       } catch (err) {
         if (err?.message !== "Cancelled.") {
@@ -415,6 +437,29 @@ export function installCommandHandlers(ctx) {
     await ctx.runTurn(seedMessage, current);
   }
 
+  // What the running /learn task learns from, or "". The authority to save
+  // skills belongs to that task: /continue (and an automatic continuation)
+  // keeps it, any other message starts a new task and ends it.
+  function learningSource() {
+    const learning = ctx.skillLearning;
+    return learning && learning.taskId === ctx.activeTaskEvidence?.taskId ? learning.source : "";
+  }
+
+  // /learn <source>: an ordinary turn whose message is what the user typed.
+  // The standards for reading the source and writing its skills travel in
+  // EDITH TURN CONTEXT while the task runs (src/learning/from-source.js).
+  async function learnCommand(source, current, attachments = []) {
+    ctx.skillAuthoringName = "";
+    ctx.skillLearning = null;
+    const previousTaskId = ctx.activeTaskEvidence?.taskId;
+    const turn = ctx.runTurn(`/learn ${source}`, current, attachments);
+    // runTurn starts the new task before its first await. Only that task
+    // learns: if none started, nothing is authorized.
+    const taskId = ctx.activeTaskEvidence?.taskId;
+    if (taskId && taskId !== previousTaskId) ctx.skillLearning = { source, taskId };
+    await turn;
+  }
+
   function attachCommand(argument) {
     if (!argument) {
       return display("Attach", ctx.stagedAttachments.length
@@ -433,5 +478,5 @@ export function installCommandHandlers(ctx) {
     } catch (err) { return display("Attach", err.message); }
   }
 
-  Object.assign(ctx, { sessionCommand, schedulerRunnerText, scheduleListText, scheduleCommand, usageCommand, debugCommand, agentsCommand, settingsCommand, toolsStatusText, listModels, testTools, authorSkillCommand, attachCommand });
+  Object.assign(ctx, { sessionCommand, schedulerRunnerText, scheduleListText, scheduleCommand, usageCommand, debugCommand, agentsCommand, settingsCommand, toolsStatusText, listModels, testTools, authorSkillCommand, learningSource, learnCommand, attachCommand });
 }

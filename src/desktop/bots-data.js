@@ -86,7 +86,8 @@ export function createBotFromDesktop(fields, workspace) {
 }
 
 // action: run | pause | resume | remove | edit (payload: fields) |
-// notebook (payload: text) | restore-notebook
+// notebook (payload: text) | restore-notebook (payload: null, or the version
+// of the notebook a chat notice was about, when its Undo asks)
 export function botActionFromDesktop(id, action, payload) {
   if (!validBotId(id) || !findBot(id)) throw new Error('That bot no longer exists.');
   if (action === 'run') queueBotRun(id);
@@ -99,7 +100,9 @@ export function botActionFromDesktop(id, action, payload) {
   } else if (action === 'notebook') {
     if (!shortText(payload, MAX_NOTEBOOK_CHARS + 1_000)) throw new Error('Invalid notebook.');
     writeNotebook(id, payload);
-  } else if (action === 'restore-notebook') restorePreviousNotebook(id);
-  else throw new Error('Unknown bot action.');
+  } else if (action === 'restore-notebook') {
+    if (payload !== null && payload !== undefined && !Number.isSafeInteger(payload)) throw new Error('Invalid notebook version.');
+    restorePreviousNotebook(id, { expect: payload ?? null });
+  } else throw new Error('Unknown bot action.');
   return botsView();
 }

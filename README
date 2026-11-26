@@ -4,7 +4,8 @@ NAME
        EDITH - Even Dead I'm The Hero: general-purpose personal and workflow agent
 
 SYNOPSIS
-       node src/main.js
+       node src/main.js [desktop | scheduler | run-job <id> | check | debug]
+       node src/main.js --version | --help
        npm start
        npm start desktop
        npm start scheduler
@@ -149,7 +150,11 @@ DESKTOP EXPERIENCE
            clipboard use the pinned Cua SDK on supported platforms.
            The React renderer is built with Vite. Its production files ship in
            src/desktop/dist, so desktop startup does not run a development server.
-           After changing renderer source, run npm run build:desktop.
+           After changing renderer source, run npm run build: it rebuilds
+           src/desktop/dist and the website's live demo (site/public/demo),
+           which bundles the same renderer. CI fails a pull request when
+           either committed build is out of date, and runs the desktop smoke
+           test (npm run test:desktop) on Windows.
 
 TERMINAL EXPERIENCE
        The welcome screen shows your model, workspace and workflow shortcuts.
@@ -185,6 +190,13 @@ TERMINAL EXPERIENCE
        to link a later follow-up. Cancellation does not guarantee rollback
        or termination of an already-dispatched computer action; inspect
        uncertain effects.
+
+       An approval, password or API key prompt is answered only by what you
+       type after it appears. Lines entered earlier stay queued for a new
+       task. A line you are still typing is queued when you press Enter, and
+       then the prompt asks. On an approval, y (or a) within 0.6 seconds of
+       its appearing is not counted and the prompt asks again; anything else
+       denies at once. Piped input is read in order.
 
        /activity reveals the last 12 diagnostic entries and enables detailed
        logging until toggled off. /thinking reveals available reasoning. A TTY
@@ -295,8 +307,11 @@ CONFIGURATION
 
        STREAM_USAGE
            1 asks the endpoint for token counts at the end of streamed replies
-           (stream_options.include_usage). Default 1 for api.openai.com and 0
-           elsewhere, because some gateways reject the field.
+           (stream_options.include_usage), 0 never does. When it is not set,
+           each request decides by the endpoint it is sent to (a chat's own
+           provider or a balanced provider, not the default endpoint): asked
+           of api.openai.com and not elsewhere, because some gateways reject
+           the field.
 
        PRICE_INPUT_PER_MTOK / PRICE_CACHED_INPUT_PER_MTOK / PRICE_OUTPUT_PER_MTOK
            Optional prices in US dollars per million tokens, for the cost
@@ -340,12 +355,32 @@ DEBUG PACKS AND LOGS
        tool names or user text. Base64 is encoding, not encryption.
 
        /debug lists saved packs; /debug save takes a snapshot now.
-       npm run debug saves a snapshot and prints its path.
-       npm run debug -- --latest prints the newest pack for copying.
-       npm run debug -- --list lists saved packs.
-       npm run debug -- --run starts EDITH for a reproduction and saves a pack
-       after /exit. Add --print to also print the new pack.
-       src/debug.js exports parseDebugPackFile and decodeDebugPack.
+       node src/main.js debug (edith debug where the edith command is
+       installed) saves a snapshot and prints its path. It needs neither
+       npm nor a desktop that starts, and in an installed copy it runs in
+       the active release, so the pack names that release. npm run debug
+       is the same command in a checkout.
+       debug --latest prints the newest pack for copying.
+       debug --list lists saved packs.
+       debug --read [file] shows what a pack holds in plain text (the
+       newest saved one without a file): version, trigger, the incident
+       with its stack frames, settings flags, the recent tool timeline
+       with failure categories, and the last 30 events (--events <n> for
+       more or fewer). Use it to see what a pack contains before sending
+       it, or to read one you were sent. It prints only the fields a pack
+       is built from, as bounded plain lines.
+       debug --run starts EDITH for a reproduction and saves a pack after
+       /exit. Add --print to also print the new pack.
+       src/debug.js exports parseDebugPackFile, decodeDebugPack and
+       describeDebugPack.
+
+       node src/main.js --version prints the version, commit, channel and
+       whether this is an installed copy or a git checkout; --help lists
+       the modes; check unpacks the desktop runtime and test-starts it
+       (the same check as node src/desktop/launch.js --check, run in the
+       active release). A first argument that names no mode prints the
+       usage and exits with code 2; only no argument at all opens the
+       terminal interface.
 
        ~/.edith/logs holds a metadata-only event log, one JSON line per event
        and one file per day: request start and finish (duration, rounds, tool
@@ -363,8 +398,9 @@ INSTALLING AND MOVING EDITH
        first launch (or taken from vendor/electron in a vendored bundle),
        unpacked with Windows' tar.exe (Expand-Archive as a fallback) into
        %LOCALAPPDATA%/edith-electron, and the SHA-256 of electron.exe is
-       recorded there; every launch checks it and unpacks again on a
-       mismatch. EDITH_ELECTRON_PATH overrides the runtime.
+       recorded there. A launch hashes electron.exe again whenever its size
+       or modification time differs from the last time it matched, and
+       unpacks again on a mismatch. EDITH_ELECTRON_PATH overrides the runtime.
 
        Windows setup (PowerShell; no Git Bash needed):
        scripts/install-edith.cmd          (double-click), or
@@ -502,14 +538,26 @@ INSTALLING AND MOVING EDITH
            that needs an approval or an answer stops instead of waiting,
            with a note to continue it. ~/.edith/background holds chat and
            recovery ids only. Ctrl+C in the launcher's console and Force quit
-           still stop everything.
+           still stop everything. EDITH's browser stays with the process
+           that is finishing: browser tabs only you used close with the
+           window, the tabs EDITH opened or worked in stay for its tasks,
+           muted. Only one EDITH process can use the browser's sign-ins at a
+           time, so if that process has used the browser, the Browser panel
+           of the next window says so and opens no tab until those tasks
+           have finished.
        Releases are signed even though HTTPS already authenticates the server:
        the signature also covers anything that could change the files on the
        server, and the FTP route has no transport security at all. New
        computers install with the one-line command on
        https://agent.ascii.computer (site/public/install.ps1, install.sh):
        it checks the signed channel manifest and every file's SHA-256
-       before installing; later updates come from Settings.
+       before installing. Later updates come from Settings in the desktop
+       app, or from running the same command again: on an installed copy it
+       stages the channel's newer release in versions/<commit>, checked the
+       same way, and the next start runs it. That is how a copy used from
+       the terminal (macOS, Linux) is updated. The copy keeps the channel
+       it follows unless EDITH_CHANNEL names one. A git checkout is left
+       alone.
 
        "spawn UNKNOWN" when starting the desktop: Windows refused to start
        the runtime, usually because of an application-control policy
@@ -537,9 +585,21 @@ WEB, MEMORY AND PLANS
        download again. PDF, DOCX, XLSX, PPTX and CSV/TSV files (up to 25 MB)
        are saved to ~/.edith/downloads (newest 40 files, 250 MB at most) and
        read with extract_document; images and other binaries are left to
-       run_shell. They are read-only and much faster than the computer
-       tool, which remains the way to use logged-in sites. Page text is
-       marked as untrusted data.
+       run_shell. They are read-only and much faster than a browser. Page
+       text is marked as untrusted data.
+
+       Sites that need a sign-in or interaction go to EDITH's own browser
+       (the browser tool) in the desktop app, and to the computer tool on
+       the user's browser in the terminal and in scheduled runs, which have
+       no embedded browser. The instructions sent with every request, the
+       web_fetch description and the built-in skills name whichever of the
+       two the process has. In the desktop app a message about website work
+       (browser, website, web page, web app, Gmail, "sign in to ...") loads
+       the browser tools from its first request, and only desktop cues
+       (screen, window, app, click, ...) load the full computer-use skill.
+       web_fetch adds a hint naming the same tool when a page comes back as
+       a sign-in page, as almost no text from a large HTML document, with a
+       "turn on JavaScript" notice, or as HTTP 401 or 403.
 
        web_fetch runs without approval, so it reads public internet
        addresses only. Each hostname, including every redirect hop, is
@@ -548,16 +608,27 @@ WEB, MEMORY AND PLANS
        or reserved address, or an IPv6 form of one. Node's fetch resolves
        the name again to connect, so a DNS-rebinding server could still
        answer differently in between; the check narrows that window but
-       does not pin the address. Read local or intranet pages with run_shell
-       or the computer tool instead.
+       does not pin the address. Read local or intranet pages with run_shell,
+       EDITH's browser or the computer tool instead.
 
        Memory lives in ~/.edith/memory as private Markdown. The default index
        includes active unscoped names/descriptions; project/application-scoped
        entries require exact scope in memory_search. Provenance and observation
        dates are declarations, not host verification. Replacement links can
        hide obsolete entries, but automatic contradiction invalidation is not
-       supported. Use memory_search for details, memory_save to edit and
-       memory_delete to remove. Text resembling credentials is refused.
+       supported. An entry stays hidden while the one that replaced it exists,
+       however long the chain. Deleting the current end of a chain makes the
+       entry it replaced current again, and memory_delete says so; deleting an
+       entry from the middle keeps the older ones hidden. Use memory_search
+       for details, memory_save to edit and memory_delete to remove. Text
+       resembling credentials is refused.
+
+       The desktop Memory page marks each memory "You told EDITH" or "EDITH
+       inferred", shows the project or application it applies to, and keeps
+       replaced memories in a folded list. A memory the learning loop saved
+       records the conversation it came from (learned_from in its file),
+       which the page can open, and its chat notice has Undo. What you type
+       or edit on the page is saved as your own statement.
 
        update_plan keeps a checklist for multi-step work: shown above the
        desktop composer, printed in the terminal, repeated to the model each
@@ -649,6 +720,19 @@ MODEL PROVIDERS
        appear as one provider until another is added. Every provider needs a
        key; for a local server that needs none, enter any placeholder.
 
+       A saved key is only sent to the address it was saved for. Editing a
+       provider with the key left blank keeps the key while the address
+       (scheme, host, port and path) stays the same; any other address asks
+       for its key again. /settings and first-run setup in the terminal
+       follow the same rule for API_URL and API_KEY.
+
+       Providers are kept in ~/.edith/providers.json. If that file cannot be
+       read (a hand edit that broke the JSON), EDITH says so and leaves it
+       alone until it is fixed or removed, and nothing can be saved meanwhile;
+       it is never replaced with the provider from ~/.edith/config. Entries
+       EDITH cannot read (a mistyped one, or one saved by a newer version)
+       are not shown and stay in the file.
+
        Each desktop chat has its own provider and model, chosen in that
        chat's model picker and kept across restarts. Switching needs only that
        chat to be idle; other chats keep theirs and may keep working. The
@@ -663,18 +747,26 @@ MODEL PROVIDERS
        answering. Rate-limit headers (OpenAI, Anthropic, OpenRouter) rest a
        provider before it returns 429, until its window resets; a failure
        rests it briefly (a 429 about 20 s or its retry-after, a server error
-       30 s). When a provider has not started answering within about three
-       times its usual time (4 to 15 s), a second free provider is asked too
+       30 s) and a rejected key or unknown model for 10 minutes. A request
+       the provider rejects as malformed (HTTP 400, 422) does not rest it,
+       and saving a provider with a new key or endpoint, or re-enabling it,
+       ends its rest. When a provider has not started answering within about
+       three times its usual time (4 to 15 s), a second free provider is asked too
        and the first to start wins; the other request is cancelled (the
        provider may still bill its prompt). When every provider is resting,
-       a request waits only until the first is free. A request's later tool
-       rounds stay on the provider that answered.
+       a request waits only until the first is free and says why (rate
+       limited, server error, connection error). It never waits for a
+       provider that rests because of its key, model or usage limit: when
+       only those are left, one is asked at once and its error is shown. A
+       request's later tool rounds stay on the provider that answered.
 
        Usage limits: when a provider reports that its quota, credit or daily
        cap is used up (HTTP 402, or a 429 that says so; Codex and Claude Code
-       report their plan limits), EDITH switches it off until midnight on this
-       computer and is never retried on it before then. A short per-minute
-       rate limit is only retried. While it is off, the request continues on
+       report their plan limits), EDITH switches it off until the limit
+       resets (see USAGE LIMITS AND PAUSED TASKS) and never retries on it
+       before then. A short rate limit is only retried: a per-minute one, or
+       a 429 that says no more than "limit reached" (a gateway's rate or
+       concurrency limit). While it is off, the request continues on
        another saved provider that serves the same model (balancing on or
        off); if there is none, messages fail at once with the time it comes
        back. The picker and Settings show "off until"; Re-enable turns it back
@@ -831,8 +923,11 @@ USAGE LIMITS AND PAUSED TASKS
        A provider's usage limit (a daily credit or token quota, out of
        credit, HTTP 402) is told apart from a short rate limit. The provider
        is switched off until it resets: the time it gives ("Quota resets in
-       1h 38m", a reset time, a retry-after header), or else the start of
-       the next day. The request moves to the next saved provider that
+       1h 38m", a reset time, a retry-after header). When it gives none, a
+       daily, weekly or monthly cap keeps it off until the start of the next
+       day, and anything else (out of credit, a quota that names no period)
+       for an hour, after which EDITH asks it again and switches it off again
+       if it is still out. The request moves to the next saved provider that
        serves the model at once; moving off exhausted providers does not use
        up REQUEST_RETRIES.
 
@@ -874,8 +969,15 @@ SCHEDULED TASKS
        computer and clipboard tools are unavailable unless the job allows
        them. The run is saved as a session titled "[Scheduled] <name>" (the
        newest 5 per job are kept), logged in ~/.edith/schedule-runs/<id>,
-       and announced with a desktop notification. /schedule lists, pauses,
-       resumes, runs or removes jobs.
+       and announced with a desktop notification. A run that ends without
+       reporting (timed out, crashed, failed to start, or interrupted when
+       its scheduler stopped) is logged and announced by the scheduler
+       instead, with its outcome and what to check. /schedule lists, pauses,
+       resumes, runs or removes jobs. Run now on a paused task (on the
+       Schedule page, or /schedule run) runs it that once and leaves it
+       paused; only Resume puts it back on its schedule. Removing a task
+       while it runs stops that run: its process is ended, and it leaves
+       no run record or notification.
 
 BOTS
        A bot is a task EDITH keeps doing and gets better at: "make a bot
@@ -913,13 +1015,20 @@ BOTS
        report"; in an open chat you are not looking at it says "New in
        chat". A report is part of the conversation: it is still there
        after a restart, and when you reply to one the bot has it as its
-       own earlier message. A chat that missed many runs gets the newest
+       own earlier message. A chat you only read keeps the newest 20
+       reports nobody replied to (older ones stay under Recent runs), so
+       it does not grow until it can no longer be saved; a report you
+       replied to is kept. A report is placed only once the conversation
+       holding it has been saved; when that fails it stays owed and is
+       placed later. A chat that missed many runs gets the newest
        five and says how many it left out (a chat that was never given a
        report gets the newest one); the others stay under Recent runs on
        the Bots page. ~/.edith/bots/<id>.reported records the newest
-       run the chat was given. A run that crashed or timed out leaves no
-       report; the chat says so when it is open at that moment, and the
-       bot's row shows the failure either way.
+       run the chat was given. A run that could not report (it was stopped
+       at the 35-minute limit, its process crashed or could not start, or
+       the scheduler stopped while it ran) is recorded by the scheduler
+       instead, with a line saying what happened: it reaches the chat and
+       sends its notification like any other run.
 
        History lists neither a bot's conversation nor the saved sessions
        of its runs: they are with the bot. The chat is on the bot's row,
@@ -934,7 +1043,10 @@ BOTS
        against the notebook and answers either NO CHANGE or with the
        complete updated notebook. An update is validated like any
        notebook write, keeps the previous version, and shows in the chat
-       as "<bot> updated its notebook: ..." with View and Undo. The
+       as "<bot> updated its notebook: ..." with View and Undo. Undo
+       puts back the notebook that update replaced (an empty one, for a
+       bot's first lesson); once the notebook has changed again it is
+       refused, and Undo last change on the Bots page is the way. The
        review is told to keep only what should change future runs
        (corrections, preferences, what to skip, where things are) and to
        ignore small talk and one-off requests. It never runs alongside a
@@ -951,7 +1063,9 @@ BOTS
        conversation of each bot is exempt from recovery pruning. A bot's
        chat is not settled, and it is not listed among the other chats.
        Deleting a bot closes its chat; its conversation and the saved
-       sessions of its runs then appear in History as ordinary ones.
+       sessions of its runs then appear in History as ordinary ones. A
+       run the bot has in progress is stopped with it and leaves no run
+       record or notification.
 
        Teach in chat opens the bot's chat with a request to run the
        mission with you watching, so the bot can ask questions and take
@@ -1110,14 +1224,16 @@ COMMANDS
            (nothing is deleted). Settings in ~/.edith/config:
                LEARNING=auto|suggest|off   auto (default) applies and notifies with
                                            undo; suggest queues for review on the
-                                           Skills page
+                                           Skills page (memories: the Memory page)
                LEARNING_DAILY_LIMIT=20     reflections per day
-               LEARNING_SCHEDULED=0        also reflect on scheduled runs
+               LEARNING_SCHEDULED=0        also reflect on scheduled runs (a run
+                                           waits up to 5 minutes for its review)
                LEARNING_MIN_TOOL_CALLS=5   tool calls that make a task "complex"
                LEARNING_NUDGE_EVERY=8      turns without memory_save before a memory note
                LEARNING_CURATE_WEEKLY=0    run the curator weekly in the background
            session_search lets EDITH recall earlier conversations by keyword
-           (index in ~/.edith/index, updated as sessions change).
+           (index in ~/.edith/index: brought up to date at each search, and a
+           deleted or pruned session leaves it at once).
 
        /author-skill <name> [description]
            Teach EDITH a new reusable skill by describing the task in
@@ -1127,6 +1243,37 @@ COMMANDS
            task, then uses save_skill, with explicit approval, to create ~/.edith/skills/<name>.md.
            Existing skills are never overwritten. Keep answering
            normally; there is no separate stop step.
+
+       /learn <what to learn from>
+           Have EDITH learn from something and save it as skills, so it can
+           do that work the way the source says:
+               /learn the SOPs in C:\Company\SOPs
+               /learn https://docs.example.com/returns-policy, focus on refunds
+               /learn how I just filed that expense report
+           The source is whatever you describe: a folder of SOPs or manuals,
+           one document (text, PDF, Word, Excel, PowerPoint), a web page, a
+           workflow you spell out, what was just done in the conversation, or
+           attached files. There is no separate import step: /learn starts an
+           ordinary task, and EDITH reads the source with its usual tools, one
+           document at a time, and saves one skill per procedure (usually one
+           per SOP) in ~/.edith/skills with save_skill. Each skill has the
+           built-in workflows' shape (When to use, Before starting, Procedure,
+           Pitfalls, Verification), ends with the document it came from, and
+           keeps the source's order, roles, thresholds and required approvals
+           as steps where EDITH stops and asks; nothing the source does not
+           say is added. EDITH then follows a learned skill whenever a task
+           matches it, or start one with /skills run <name> <task>.
+           Saves follow the chat's approval mode: in ask mode every skill is
+           shown first; in auto mode they are saved and listed in the report.
+           Skills are saved only while the /learn task runs (/continue keeps
+           it; any other message ends it). Learning a changed source again
+           updates the same skills, and earlier versions stay in
+           ~/.edith/skills/.history (/skills undo <name>). Skills containing
+           secrets, approval bypasses or EDITH settings are refused. The
+           background learning loop never rewrites a /learn skill (it may
+           suggest a change for your review) and /skills curate never merges
+           or archives one. In the desktop app, Skills, Learn from documents
+           starts the command.
 
        /agents [status|edit|on|off|path]
            Inspect, toggle, or edit the workspace AGENTS.md guidance file.
@@ -1187,13 +1334,23 @@ TOOL EXECUTION PROTOCOLS
        EDITH provides local host tools to inspect, modify, and interact with
        the computer:
 
-       read_file(filename, start_line, max_lines)
+       read_file(path, start_line, max_lines)
            Reads/paginates local UTF-8 text. Returns SHA-256 revision for the
            COMPLETE raw file and eol (LF, CRLF, mixed, none), even on paged reads.
-           Content retains its original line terminators.
+           Content retains its original line terminators. While lines remain,
+           next_start is the start_line of the next page.
 
-       list_files(path)
-           Lists directory contents (files and folders).
+       list_files(path, sort, start, max_items)
+           Lists a folder: each entry's name, type (file, dir, link, other),
+           size_bytes for files and modified time. sort is name (default),
+           modified (newest first) or size (largest first). At most
+           max_items entries are returned (200 by default, 500 at most);
+           while more remain, next_start is the start of the next page.
+
+       Results of the file tools name their file as "path", always absolute.
+       Every paged result (read_file, list_files, extract_document,
+       read_document_excerpt, web_fetch) carries next_start while more
+       remains: pass it back as that tool's start parameter.
 
        edit_file(path, old_str, new_str, expected_revision, overwrite)
            Exact-match edit; ambiguity and absent matches refuse changes.
@@ -1214,10 +1371,24 @@ TOOL EXECUTION PROTOCOLS
            Search text, find paths, or inspect metadata. Filename matching
            supports exact names, wildcards and braces (e.g. *.{js,ts}). Private
            config/session contents are blocked by built-in content tools.
+           A missing or relative path means the chat's folder. Searches do
+           not enter build, dependency and tool folders (.git, node_modules,
+           dist, build, bin, obj, target, venv, coverage and similar);
+           search_files also leaves out binary files and files over 4 MB.
+           The result lists what was left out under "skipped" and is then
+           not "complete"; include_skipped: true enters those folders. A
+           file named as the path is searched up to 32 MB, and a file that
+           cannot be searched is an error, not "no matches".
 
-       make_directory / move_path / delete_path
-           Filesystem mutations. EDITH-managed paths and dangerous ancestor
+       make_directory / move_path / copy_path / delete_path
+           Filesystem mutations. move_path and copy_path never overwrite an
+           existing destination. copy_path copies a file or a whole folder;
+           it refuses EDITH's private files as a source, also inside a
+           folder, and removes a folder copy that fails or is stopped. EDITH-managed paths and dangerous ancestor
            deletion/moves are protected. These policies are NOT a sandbox.
+           On Windows these tools and edit_file refuse a name with ":" after
+           the drive (an NTFS alternate data stream such as notes.txt:hidden):
+           it would change a file the name does not appear to mention.
 
        run_shell(command, cwd, timeout_ms, fresh)
            Executes Windows PowerShell on Windows and bash on Linux/macOS.
@@ -1244,8 +1415,9 @@ TOOL EXECUTION PROTOCOLS
            status reports whether the chat's persistent PowerShell session is
            running, its current location, PowerShell version, loaded modules,
            open PSSessions and age. reset ends it, discarding all of that; the
-           next run_shell call starts a clean session in the workspace. On
-           Linux and macOS it reports that nothing persists.
+           next run_shell call starts a clean session in the workspace. The
+           tool is offered on Windows only: on Linux and macOS nothing
+           persists, so there is nothing to inspect or reset.
 
            Results include stdout, stderr, and the process exit code. The exit
            code is the shell result. PowerShell preserves the last native
@@ -1305,17 +1477,23 @@ TOOL EXECUTION PROTOCOLS
            as an outline in which every control has a ref such as [e12];
            click, type, press, select and upload act on a ref. Refs belong to
            one page: after a navigation a new snapshot is needed, and a stale
-           ref is refused. A click on a control that something covers (a
-           cookie banner, a dialog) is refused with what covers it. read
-           returns the page text in pages; screenshot sends the page as an
-           image for one model request, and click by x, y takes a point from
-           it. wait_for waits for text, part of the address, or the page to
-           settle (at most 15 s; a timeout means "not seen", not absent).
+           ref is refused. Ref numbers are not reused within a tab, so a ref
+           kept from an earlier page never names a control of a later one.
+           A control inside another control (an item of a tree, the field
+           of a combobox, a link in a clickable row) has its own ref.
+           A click on a control that something covers (a cookie banner, a
+           dialog) is refused with what covers it. read returns the page
+           text in pages; screenshot sends the page as an image for one
+           model request, and click by x, y takes a point from it. wait_for
+           waits for text, part of the address, or the page to settle (at
+           most 15 s; a timeout means "not seen", not absent).
            navigate, back, forward, reload, close_tab, tabs and downloads
            manage the tabs; dialog answers a page's alert, confirm or prompt;
            show brings a tab to your Browser panel, which EDITH uses to hand
            you a sign-in, a CAPTCHA or a verification code. Every result
-           says where the page is now. Looking (snapshot, read, screenshot,
+           says where the page is now; when an action closes its own tab
+           (a sign-in window closes itself when it is done) the result says
+           so, with the tabs still open. Looking (snapshot, read, screenshot,
            scroll, wait_for, tabs, downloads, show) never asks; in Ask mode
            each change asks, described by the control and page it acts on
            rather than a bare ref. Input is delivered to the page itself, so
@@ -1328,16 +1506,37 @@ TOOL EXECUTION PROTOCOLS
            Camera, microphone, location and notification requests are
            refused. Dialogs raised inside another site's embedded frame are
            declined, as are dialogs on sites that forbid blocking requests.
+           A page cannot open a window of the operating system. Printing
+           from a page prints nothing, and a file field shows a file window
+           only for your own click on it in the Browser panel (EDITH's own
+           window, over the page you are looking at); when EDITH's action
+           made the page ask, no window opens, the result says so, and
+           EDITH attaches files with upload. A tab belongs to whoever opened
+           it, also when a page opened it: one that EDITH's click opened is
+           EDITH's to close, one that your click opened is left to you. A
+           new tab the page asked for and did not get (12 tabs is the most)
+           is reported with the action's result. The newest 12 screenshots
+           are kept, in a temporary folder of that EDITH process's own that
+           is removed when EDITH closes.
 
        read_clipboard / write_clipboard(text)
            Read or replace text on the clipboard through Cua.
            write_clipboard is limited to 4,000 characters; use edit_file for
            larger content. read_clipboard is read-only.
 
-       extract_document(path,max_items) / read_document_excerpt(handle,start,max_items)
+       extract_document(path,max_items) / read_document_excerpt(handle,start,offset,max_items)
            Read-only bounded text/CSV/TSV, PDF text layer and strict DOCX/XLSX/
            PPTX subsets with source hash and line/page/section/cell/slide
            locations. Handles are process-local; excerpts recheck the source.
+           A page holds up to about 40,000 characters of items (max_items is
+           an optional cap) and gives next_start when more follows. A
+           spreadsheet comes one row per item, {sheet,row,cells} with cells
+           by column letter and formulas as {formula,cached_value}. The
+           method and warnings are on the first page only. An item larger
+           than a page (a very wide row) comes as slices of its JSON text
+           (item_json); next_offset continues inside it, so nothing is cut
+           off or skipped. read_file names extract_document when it is given
+           a PDF or Office file.
            Scanned PDFs have no OCR; graphics and unsupported Office structures
            are partial or refused, not invented. PDF worker limits V8 heap and
            time, not total RSS; file reads and ZIP inflation are not preemptible.
@@ -1485,8 +1684,10 @@ PROJECT GUIDANCE (AGENTS.MD)
        the current workspace file; parent guidance is not copied into it. Use
        these files for project architecture, formatting and task instructions.
        A desktop chat that works in a chosen folder reads the guidance of that
-       folder and its ancestors instead; /agents still edits the file of the
-       directory EDITH was started from.
+       folder and its ancestors instead, and /agents shows and edits that
+       folder's file. The model cannot write any AGENTS.md it is given:
+       edit_file, move_path and delete_path refuse the workspace file and the
+       ones in the folders above it. Change them with /agents or an editor.
 
 RESPONSE RENDERING
        EDITH renders basic Markdown in the desktop app and the terminal:
