@@ -244,8 +244,21 @@ export function describeDestructivePath(path) {
   return describeDeletionHazard(path);
 }
 
+// On Windows "notes.txt:hidden" is an alternate data stream of notes.txt, and
+// "AGENTS.md::$DATA" is AGENTS.md itself under another spelling. A stream has
+// no path of its own: until it exists it compares unequal to every protected
+// file, and writing it changes a file the name does not appear to mention. A
+// colon is not allowed in a Windows file name otherwise, so one after the
+// drive or share is always such a name.
+export function namesDataStream(path) {
+  if (process.platform !== "win32") return false;
+  const absolute = resolveAbsPath(path);
+  return absolute.slice(parse(absolute).root.length).includes(":");
+}
+
 export function describeProtection(path) {
   if (isPrivateConfigFile(path)) return "EDITH private configuration is not exposed to the model.";
+  if (namesDataStream(path)) return "A \":\" after the drive names an alternate data stream of another file on Windows, not a file of its own. EDITH's file tools do not write, move or delete streams.";
   if (isSettingsFile(path)) return "EDITH settings and AGENTS.md are user-managed. Use /settings or /agents instead.";
   if (isProtectedPath(path)) return "EDITH's own configuration, skills, tools, and session files are user-managed.";
   return "";

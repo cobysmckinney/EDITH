@@ -1218,6 +1218,9 @@ TOOL EXECUTION PROTOCOLS
        make_directory / move_path / delete_path
            Filesystem mutations. EDITH-managed paths and dangerous ancestor
            deletion/moves are protected. These policies are NOT a sandbox.
+           On Windows these tools and edit_file refuse a name with ":" after
+           the drive (an NTFS alternate data stream such as notes.txt:hidden):
+           it would change a file the name does not appear to mention.
 
        run_shell(command, cwd, timeout_ms, fresh)
            Executes Windows PowerShell on Windows and bash on Linux/macOS.
