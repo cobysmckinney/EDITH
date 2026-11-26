@@ -713,6 +713,8 @@ app.whenReady().then(async () => {
     app.releaseSingleInstanceLock();
     const count = chats.drain({ onDone: () => app.quit() });
     recordDiagnostic('desktop_background', { count });
+    // Pages nobody can see any more: the user's close, EDITH's go quiet.
+    browser.continueWithoutWindow();
     startNewWindow();
     window.destroy();
   };

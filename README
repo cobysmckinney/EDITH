@@ -502,7 +502,13 @@ INSTALLING AND MOVING EDITH
            that needs an approval or an answer stops instead of waiting,
            with a note to continue it. ~/.edith/background holds chat and
            recovery ids only. Ctrl+C in the launcher's console and Force quit
-           still stop everything.
+           still stop everything. EDITH's browser stays with the process
+           that is finishing: browser tabs only you used close with the
+           window, the tabs EDITH opened or worked in stay for its tasks,
+           muted. Only one EDITH process can use the browser's sign-ins at a
+           time, so if that process has used the browser, the Browser panel
+           of the next window says so and opens no tab until those tasks
+           have finished.
        Releases are signed even though HTTPS already authenticates the server:
        the signature also covers anything that could change the files on the
        server, and the FTP route has no transport security at all. New
@@ -1346,6 +1352,18 @@ TOOL EXECUTION PROTOCOLS
            Camera, microphone, location and notification requests are
            refused. Dialogs raised inside another site's embedded frame are
            declined, as are dialogs on sites that forbid blocking requests.
+           A page cannot open a window of the operating system. Printing
+           from a page prints nothing, and a file field shows a file window
+           only for your own click on it in the Browser panel (EDITH's own
+           window, over the page you are looking at); when EDITH's action
+           made the page ask, no window opens, the result says so, and
+           EDITH attaches files with upload. A tab belongs to whoever opened
+           it, also when a page opened it: one that EDITH's click opened is
+           EDITH's to close, one that your click opened is left to you. A
+           new tab the page asked for and did not get (12 tabs is the most)
+           is reported with the action's result. The newest 12 screenshots
+           are kept, in a temporary folder of that EDITH process's own that
+           is removed when EDITH closes.
 
        read_clipboard / write_clipboard(text)
            Read or replace text on the clipboard through Cua.
