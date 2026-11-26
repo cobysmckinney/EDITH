@@ -26,9 +26,9 @@ import { killProcessTree as killTree } from "./process-tree.js";
 import { createServer } from "node:net";
 import { randomBytes } from "node:crypto";
 import { StringDecoder } from "node:string_decoder";
+import { psQuote } from "./powershell-quote.js";
 import { recordDiagnostic } from "./diagnostics.js";
 import { shellLabel } from "./constants.js";
-import { psQuote } from "./powershell-quote.js";
 import {
   POWERSHELL_EXECUTABLE, createShellCapture, fullOutputHeader, normalizeShellTimeout,
   liveShellOutput, resolveShellCwd, runShellTool, validateShellCommand,

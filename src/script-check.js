@@ -44,9 +44,9 @@ import { fileURLToPath } from "node:url";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { workspaceDirectory } from "./workspace.js";
-import { psQuote } from "./powershell-quote.js";
 import { classifyCommand, classifyParsedCommands } from "./command-safety.js";
 import { recordDiagnostic } from "./diagnostics.js";
+import { psQuote } from "./powershell-quote.js";
 
 export const MAX_SCRIPT_CHARS = 1_000_000;
 export const MAX_SCRIPT_FILE_BYTES = 1_000_000;
