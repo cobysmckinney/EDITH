@@ -25,6 +25,7 @@ const { atomicWriteFile } = await import("../src/file-writes.js");
 const { editFileTool, readFileTool } = await import("../src/tools.js");
 const { searchFilesTool, findFilesTool, deletePathTool, movePathTool, makeDirectoryTool } = await import("../src/file-tools.js");
 const { describeProtection, namesDataStream, workspaceAgentsPath, agentsPathChain } = await import("../src/paths.js");
+const { boundedSearchFilesTool, boundedFindFilesTool } = await import("../src/search-worker.js");
 const { runInWorkspace } = await import("../src/workspace.js");
 const { readWorkspaceGuidance, saveGuidance, readAgentsContext } = await import("../src/config.js");
 const { createAgent } = await import("../src/agent.js");
@@ -157,10 +158,37 @@ test("a colon in a file name stays usable where it is an ordinary character", { 
   assert.equal(readFileSync(target, "utf8"), "meeting");
 });
 
-// --- The guidance file of a chat's chosen folder -------------------------------
-
 // A chat that works in `directory`, as the agent runs its tools and commands.
 const inFolder = (directory, run) => runInWorkspace({ directory }, run);
+
+// --- Searches in a chat's chosen folder ----------------------------------------
+
+test("search_files and find_files search the chat's folder, as the other file tools do", async () => {
+  const chosen = folder("chosen");
+  writeFileSync(join(chosen, "in-chat-folder.txt"), "token-in-chat-folder\n");
+  writeFileSync(join(workspace, "in-start-directory.txt"), "token-in-start-directory\n");
+  await inFolder(chosen, async () => {
+    // No path: the chat's folder, not the directory EDITH was started from.
+    const found = await boundedFindFilesTool({ pattern: "*.txt" });
+    assert.equal(found.path, chosen);
+    assert.deepEqual(found.files, [join(chosen, "in-chat-folder.txt")]);
+    const searched = await boundedSearchFilesTool({ pattern: "token-in" });
+    assert.equal(searched.path, chosen);
+    assert.deepEqual(searched.matches.map((match) => match.file), [join(chosen, "in-chat-folder.txt")]);
+    // A relative path names the same file as it does for read_file.
+    const relative = await boundedSearchFilesTool({ pattern: "token", path: "in-chat-folder.txt" });
+    assert.equal(relative.error, undefined, JSON.stringify(relative));
+    assert.equal(relative.matches.length, 1);
+    assert.equal(readFileTool({ path: "in-chat-folder.txt" }).content, "token-in-chat-folder\n");
+    assert.equal((await boundedFindFilesTool({ pattern: "*.txt", path: "." })).path, chosen);
+  });
+  // A chat without a folder of its own still searches the start directory.
+  const defaults = await boundedFindFilesTool({ pattern: "in-*.txt" });
+  assert.equal(defaults.path, workspace);
+  assert.deepEqual(defaults.files, [join(workspace, "in-start-directory.txt")]);
+});
+
+// --- The guidance file of a chat's chosen folder -------------------------------
 const GUIDANCE = /AGENTS\.md are user-managed/;
 
 test("the model cannot write the AGENTS.md of the folder a chat works in", () => {
