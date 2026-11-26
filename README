@@ -530,7 +530,13 @@ INSTALLING AND MOVING EDITH
        computers install with the one-line command on
        https://agent.ascii.computer (site/public/install.ps1, install.sh):
        it checks the signed channel manifest and every file's SHA-256
-       before installing; later updates come from Settings.
+       before installing. Later updates come from Settings in the desktop
+       app, or from running the same command again: on an installed copy it
+       stages the channel's newer release in versions/<commit>, checked the
+       same way, and the next start runs it. That is how a copy used from
+       the terminal (macOS, Linux) is updated. The copy keeps the channel
+       it follows unless EDITH_CHANNEL names one. A git checkout is left
+       alone.
 
        "spawn UNKNOWN" when starting the desktop: Windows refused to start
        the runtime, usually because of an application-control policy

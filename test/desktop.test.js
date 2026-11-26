@@ -11,7 +11,7 @@ import { desktopSettingsSnapshot, desktopSettingsChanges } from '../src/desktop/
 import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFileSync, rmSync, statSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, win32 } from 'node:path';
 
 function harness() {
   const events = [];
@@ -188,15 +188,16 @@ test('the runtime is unpacked with tar.exe, falling back to Expand-Archive', t =
   const root = mkdtempSync(join(tmpdir(), 'edith-electron-unpack-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const env = { SystemRoot: 'C:\\Windows' };
-  const tar = join('C:\\Windows', 'System32', 'tar.exe');
+  const tar = win32.join('C:\\Windows', 'System32', 'tar.exe');
+  const powershell = win32.join('C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const commands = [];
   const run = results => (command, args) => { commands.push(command); if (command === tar) assert.deepEqual(args.slice(0, 2), ['-xf', 'a.zip']); return results.shift(); };
   assert.equal(unpackElectronArchive('a.zip', join(root, 'one'), { env, exists: () => true, run: run([{ status: 0 }]) }), 'tar');
   assert.deepEqual(commands.splice(0), [tar]);
   assert.equal(unpackElectronArchive('a.zip', join(root, 'two'), { env, exists: () => true, run: run([{ status: 1, stderr: 'bad' }, { status: 0 }]) }), 'Expand-Archive');
-  assert.deepEqual(commands.splice(0), [tar, 'powershell.exe']);
+  assert.deepEqual(commands.splice(0), [tar, powershell]);
   assert.equal(unpackElectronArchive('a.zip', join(root, 'three'), { env, exists: () => false, run: run([{ status: 0 }]) }), 'Expand-Archive');
-  assert.deepEqual(commands.splice(0), ['powershell.exe']);
+  assert.deepEqual(commands.splice(0), [powershell]);
   assert.throws(() => unpackElectronArchive('a.zip', join(root, 'four'), { env, exists: () => true,
     run: run([{ status: 1, stderr: 'tar says no' }, { status: 1, stderr: 'ps says no' }]) }), /tar\.exe: tar says no; Expand-Archive: ps says no/);
 });

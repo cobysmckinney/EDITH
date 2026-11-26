@@ -1,5 +1,5 @@
 import { readFileSync, readdirSync, statSync, mkdirSync, writeFileSync, chmodSync, rmSync } from "node:fs";
-import { join, resolve, relative, isAbsolute } from "node:path";
+import { join, relative, isAbsolute } from "node:path";
 import { release, totalmem, freemem, cpus } from "node:os";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 import { diagnosticEvents, failureKind, errorFingerprint, recordDiagnostic, RUN_ID } from "./diagnostics.js";
 import { readRecentEvents, eventLogSummary, eventLogWriting } from "./event-log.js";
 import { CONFIG_DIR, DEBUG_DIR } from "./constants.js";
+import { isEntryPoint } from "./entry-point.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
@@ -283,7 +284,7 @@ async function main() {
   console.error(`Debug pack saved: ${path}\nPrint it with: npm run debug -- --latest`);
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isEntryPoint(import.meta.url)) {
   main().catch((error) => {
     console.error(`Debug collection failed: ${error.message.startsWith("No debug packs") ? error.message : failureKind(error)}`);
     process.exitCode = 1;

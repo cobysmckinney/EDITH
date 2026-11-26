@@ -2,7 +2,6 @@ import { app, BrowserWindow, ipcMain, dialog, Menu, shell, powerMonitor, powerSa
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createAgent } from '../agent.js';
 import { collectDebugPack, saveDebugPack, setDebugStateProvider } from '../debug.js';
@@ -22,7 +21,7 @@ import { flushEventLog } from '../event-log.js';
 import { flushLedger } from '../usage.js';
 import { installRoot } from '../update/versions.js';
 import { createBackgroundRegistry } from './background.js';
-import { prepareElectronRuntime, pruneElectronRuntimes } from './launch.js';
+import { prepareElectronRuntime, pruneElectronRuntimes, relaunchCommand } from './launch.js';
 import { fetchAvailableModels, loadModelSdk } from '../api.js';
 import { desktopSettingsSnapshot, desktopSettingsChanges } from './settings.js';
 import { sameFile } from '../paths.js';
@@ -466,8 +465,7 @@ function startNewWindow() {
   if (!relaunchRequested || !process.env.EDITH_NODE) return;
   relaunchRequested = false;
   app.releaseSingleInstanceLock();
-  spawn(process.env.EDITH_NODE, [join(installRoot(PACKAGE_ROOT), 'src', 'main.js'), 'desktop'],
-    { detached: true, stdio: 'ignore', windowsHide: true, cwd: homedir() }).unref();
+  spawn(...relaunchCommand({ node: process.env.EDITH_NODE, root: installRoot(PACKAGE_ROOT) })).unref();
 }
 
 // Settings, Updates: background checks and downloads, the release channel,

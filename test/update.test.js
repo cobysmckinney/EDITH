@@ -393,6 +393,7 @@ test("the launcher starts the active release, and the install folder's copy when
   t.after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(join(root, "src", "update"), { recursive: true });
   cpSync(new URL("../src/main.js", import.meta.url), join(root, "src", "main.js"));
+  cpSync(new URL("../src/entry-point.js", import.meta.url), join(root, "src", "entry-point.js"));
   cpSync(new URL("../src/update/versions.js", import.meta.url), join(root, "src", "update", "versions.js"));
   cpSync(new URL("../src/update/cleanup.js", import.meta.url), join(root, "src", "update", "cleanup.js"));
   writeFileSync(join(root, "package.json"), JSON.stringify({ type: "module" }));

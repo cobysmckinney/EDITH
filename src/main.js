@@ -6,6 +6,7 @@
 // launchers keep calling run(argv), so that export must stay.
 import { resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { isEntryPoint } from "./entry-point.js";
 import { removeObsoleteFiles } from "./update/cleanup.js";
 import { activeVersionEntry, registerRunningVersion } from "./update/versions.js";
 
@@ -42,7 +43,7 @@ async function launch(argv) {
   return release.run(argv);
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isEntryPoint(import.meta.url)) {
   launch(process.argv).catch((error) => {
     console.error(`EDITH: ${error.message}`);
     process.exitCode = 1;
