@@ -11,6 +11,12 @@ name: Publish
 # Ed25519 private key), EDITH_FTP_PASSWORD; variable EDITH_FTP_USER.
 # Releases are built on Windows, so the dependencies archive in the manifest
 # is win32-x64, as with releases built on the desktop.
+#
+# After the upload the run installs the release from the live server, on
+# Windows (prebuilt dependencies) and on Linux (npm ci), with the installer
+# the one-line commands use, and starts it (scripts/verify-install.js). The
+# GitHub release is recorded only when both succeed. A failed check does not
+# take the uploaded manifest back: it is live, and the fix is a new release.
 on:
   push:
     tags: ['v*', 'nightly-*']
@@ -64,8 +70,10 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 60
     environment: release
-    permissions:
-      contents: write
+    outputs:
+      tag: ${{ steps.names.outputs.tag }}
+      sha: ${{ steps.names.outputs.sha }}
+      channel: ${{ steps.names.outputs.channel }}
     defaults:
       run:
         shell: bash
@@ -75,7 +83,14 @@ jobs:
       CHANNEL: ${{ github.event_name == 'push' && startsWith(github.ref_name, 'v') && 'stable' || 'beta' }}
       CONTENT_URL: https://agent.ascii.computer/content/
       UPLOAD_URL: ftp://agent.ascii.computer:2121/content/
+      SITE_URL: https://agent.ascii.computer/
     steps:
+      - id: names
+        name: Name the release
+        run: |
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.SHA }}
@@ -131,6 +146,59 @@ jobs:
           [ "$published" = "$expected" ] || { echo "::error::channels/$CHANNEL.json names $published, expected $expected."; exit 1; }
           echo "${CONTENT_URL}channels/$CHANNEL.json now names $published"
 
+      # A manifest that names the commit does not prove the release installs.
+      # Install it from the live server the way a user's computer does
+      # (signature and every file's SHA-256 checked), then start it.
+      - name: Install the published release from the live server
+        run: node site/public/install.mjs --dir "$RUNNER_TEMP/edith-verify" --channel "$CHANNEL" --base "$CONTENT_URL"
+      - name: Restore the desktop runtime
+        uses: actions/cache@v4
+        with:
+          path: ~\AppData\Local\edith-electron
+          key: edith-electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/desktop/electron-runtime.json') }}
+      - name: Start the installed copy
+        run: node scripts/verify-install.js --dir "$RUNNER_TEMP/edith-verify" --commit "$(git rev-parse --short=12 HEAD)" --desktop --site "$SITE_URL"
+
+  # The prebuilt dependencies are win32-x64 only, so macOS and Linux installs
+  # run npm ci. This installs the same live release that way.
+  verify-linux:
+    name: Install on Linux
+    needs: publish
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SHA: ${{ needs.publish.outputs.sha }}
+      CHANNEL: ${{ needs.publish.outputs.channel }}
+      CONTENT_URL: https://agent.ascii.computer/content/
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SHA }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install the published release from the live server
+        run: node site/public/install.mjs --dir "$RUNNER_TEMP/edith-verify" --channel "$CHANNEL" --base "$CONTENT_URL"
+      - name: Start the installed copy
+        run: node scripts/verify-install.js --dir "$RUNNER_TEMP/edith-verify" --commit "$(git rev-parse --short=12 HEAD)"
+
+  record:
+    name: Record the GitHub release
+    needs: [publish, verify-linux]
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.verify-linux.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.publish.outputs.tag }}
+      SHA: ${{ needs.publish.outputs.sha }}
+      CHANNEL: ${{ needs.publish.outputs.channel }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SHA }}
       - name: Record the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}

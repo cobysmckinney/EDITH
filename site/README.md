@@ -91,8 +91,25 @@ after `npm test`, and records each release as a GitHub release:
   workflow by hand (`gh workflow run publish.yml`) cuts one now; pushing a
   `nightly-*` tag publishes that commit to beta.
 
-The tag and GitHub release are created only after the upload succeeds and
-`channels/<channel>.json` names the new commit. Secrets are in the repository's
+The tag and GitHub release are created only after the upload succeeds,
+`channels/<channel>.json` names the new commit, and the release has been
+installed from the live server and started:
+
+- on the Windows runner with `install.mjs` (the prebuilt dependencies), then
+  `scripts/verify-install.js` checks the installed `release.json` names the
+  published commit, loads the copy's main modules with an empty home folder
+  and test-starts its desktop runtime (`launch.js --check`);
+- on a Linux runner the same way without the desktop runtime, which exercises
+  the `npm ci` path that macOS and Linux installs take.
+
+The run log shows the installed version and commit on both. A failed check
+fails the run and records no GitHub release, but it does not take the
+uploaded manifest back: that release is live, and the fix is a new one. The
+Windows check also compares `/install.mjs`, `/install.ps1` and `/install.sh`
+on the site with the released commit and warns when the site, which is
+deployed by hand, is behind.
+
+Secrets are in the repository's
 `release` environment (deployable from master and `v*`/`nightly-*` tags only):
 `EDITH_RELEASE_KEY_PEM`, `EDITH_FTP_PASSWORD`, and the variable
 `EDITH_FTP_USER`.

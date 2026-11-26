@@ -149,7 +149,11 @@ DESKTOP EXPERIENCE
            clipboard use the pinned Cua SDK on supported platforms.
            The React renderer is built with Vite. Its production files ship in
            src/desktop/dist, so desktop startup does not run a development server.
-           After changing renderer source, run npm run build:desktop.
+           After changing renderer source, run npm run build: it rebuilds
+           src/desktop/dist and the website's live demo (site/public/demo),
+           which bundles the same renderer. CI fails a pull request when
+           either committed build is out of date, and runs the desktop smoke
+           test (npm run test:desktop) on Windows.
 
 TERMINAL EXPERIENCE
        The welcome screen shows your model, workspace and workflow shortcuts.
