@@ -9,7 +9,8 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const windows = process.platform === "win32";
 const root = mkdtempSync(join(tmpdir(), "edith-msgraph-"));
@@ -682,6 +683,32 @@ test("other platforms keep the sign-in in memory only", async () => {
   assert.equal((await session.accessToken()).token, "access-1");
   await session.signOut();
   assert.equal(session.status().signedIn, false);
+});
+
+// Every source file a module loads at import time: its static imports and
+// theirs. A dynamic import() is a choice made at run time and is not followed.
+function staticImportClosure(entries) {
+  const source = fileURLToPath(new URL("../src/", import.meta.url));
+  const seen = new Set();
+  const visit = (file) => {
+    if (seen.has(file)) return;
+    seen.add(file);
+    const code = readFileSync(file, "utf8");
+    for (const [, specifier] of code.matchAll(/^(?:import|export)\b[^'"]*?\bfrom\s*["'](\.[^"']+)["']/gm)) visit(resolve(dirname(file), specifier));
+    for (const [, specifier] of code.matchAll(/^import\s*["'](\.[^"']+)["']/gm)) visit(resolve(dirname(file), specifier));
+  };
+  for (const entry of entries) visit(join(source, entry));
+  return [...seen].map((file) => relative(source, file).replaceAll("\\", "/"));
+}
+
+test("Microsoft 365 code loads none of the Windows admin pack's modules on any platform", () => {
+  const loaded = staticImportClosure(["features/msgraph.js", "desktop/connections.js"]);
+  // The walk really followed the feature down to its store and the shared helpers.
+  for (const expected of ["graph/session.js", "graph/token-store.js", "protected-store.js", "shell.js"]) assert.ok(loaded.includes(expected), expected);
+  // Remote hosts and their stored credentials belong to the pack.
+  for (const pack of ["credentials.js", "hosts.js", "remote.js", "features/remote-hosts.js", "features/windows-admin.js"]) {
+    assert.equal(loaded.includes(pack), false, `${pack} is loaded by the Microsoft 365 feature`);
+  }
 });
 
 test("the store lives under ~/.edith/graph and is private to file tools and flagged for shell commands", () => {
