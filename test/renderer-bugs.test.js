@@ -243,3 +243,25 @@ test("a follow-up can be sent while attachments staged earlier wait for the next
   assert.equal(canSend({ text: "" }), false);
   assert.equal(canSend({ text: "hello", attachments: 1, waiting: true }), false, "a question above is answered first");
 });
+
+// --- The Bots heading while its rows are folded away (#172) ---------------------
+
+const { botChatsWaiting, chatsWithoutBots } = await import("../src/desktop/renderer/bots-view.js");
+const { sidebarSections } = await import("../src/desktop/renderer/chat-store.js");
+
+test("the Bots heading counts the bots whose chat waits on the user", () => {
+  const bots = [{ id: "inbox" }, { id: "news" }, { id: "backup" }, { id: "quiet" }];
+  const list = [
+    summary(A, { botId: "inbox", status: "awaiting_approval" }),
+    summary(B, { botId: "news", status: "working" }),
+    summary("chat-cccccccccccc", { botId: "backup", status: "error" }),
+    summary("chat-dddddddddddd", { status: "awaiting_approval" }),
+  ];
+  // The chat sections leave bots' chats out, so nothing else shows the first one.
+  assert.deepEqual(sidebarSections(chatsWithoutBots(list, bots)).attention.map((item) => item.id), ["chat-dddddddddddd"]);
+  assert.equal(botChatsWaiting(bots, list), 2, "an approval and a problem; a working chat does not wait on the user");
+  assert.equal(botChatsWaiting(bots, [summary(A, { botId: "news", status: "done" })]), 1, "a result not looked at yet");
+  assert.equal(botChatsWaiting(bots, [summary(A, { botId: "news", status: "idle" })]), 0);
+  assert.equal(botChatsWaiting(bots, []), 0);
+  assert.equal(botChatsWaiting(null, list), 0, "bots still loading");
+});
