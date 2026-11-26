@@ -21,6 +21,16 @@ export function sideQuestion(value) {
   return match ? (match[1] ?? '').trim() : null;
 }
 
+// What a paste into the message box does. Clipboard content that carries
+// text is pasted as text, even when a picture of it comes along (cells
+// copied from a spreadsheet arrive as text and as an image of them).
+//   'text'    leave it to the text box
+//   'attach'  only files: attach them
+// hasFiles: the clipboard carries files; text: its plain text.
+export function pasteAction({ hasFiles, text }) {
+  return hasFiles && !String(text ?? '').trim() ? 'attach' : 'text';
+}
+
 // The commands that work while a task runs.
 const BUSY_COMMANDS = new Set(['/stop', '/btw']);
 

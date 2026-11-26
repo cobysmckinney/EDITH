@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { BRAND } from './brand.js';
-import { BUSY_COMMAND_MESSAGE, EMPTY_SIDE_QUESTION_MESSAGE, busyInputAction, commandSuggestions, sideQuestion } from './composer-input.js';
+import { BUSY_COMMAND_MESSAGE, EMPTY_SIDE_QUESTION_MESSAGE, busyInputAction, commandSuggestions, pasteAction, sideQuestion } from './composer-input.js';
 
 const api = window.edith;
 
@@ -121,7 +121,7 @@ export function Composer({ chatId, busy, waiting, commands, saved, onDraft, onSu
   const choose = index => { setText(`${suggestions[index].command} `); setSelected(0); input.current?.focus(); };
   const pasteFiles = event => {
     const files = Array.from(event.clipboardData?.files ?? []);
-    if (!files.length) return;
+    if (pasteAction({ hasFiles: files.length > 0, text: event.clipboardData?.getData('text/plain') }) === 'text') return;
     event.preventDefault();
     for (const file of files) {
       addAttachments(file.arrayBuffer().then(buffer => api.chats.attachData(chatId, file.name || 'pasted-image.png', new Uint8Array(buffer))).then(item => [item]));

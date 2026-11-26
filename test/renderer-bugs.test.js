@@ -206,3 +206,18 @@ test("refused text sent back while its chat is off screen fills the message box 
   assert.equal(store.chats[A].restoreInput.ifEmpty, undefined, "shown, it replaces the text as before");
   assert.deepEqual(pendingRestore(store.chats[A]), { text: "send this later", nonce: 1, ifEmpty: true });
 });
+
+// --- The message box ------------------------------------------------------------
+
+const { pasteAction } = await import("../src/desktop/renderer/composer-input.js");
+
+// --- Pasting text that comes with a picture of itself (#107) --------------------
+
+test("a paste that carries text is pasted as text, even with an image beside it", () => {
+  assert.equal(pasteAction({ hasFiles: true, text: "Region\tSales\nNorth\t12" }), "text", "spreadsheet cells: text plus a rendering");
+  assert.equal(pasteAction({ hasFiles: false, text: "plain words" }), "text");
+  assert.equal(pasteAction({ hasFiles: false, text: "" }), "text", "nothing to attach: the text box decides");
+  assert.equal(pasteAction({ hasFiles: true, text: "" }), "attach", "a screenshot, or files copied in the file manager");
+  assert.equal(pasteAction({ hasFiles: true, text: " \n" }), "attach");
+  assert.equal(pasteAction({ hasFiles: true, text: undefined }), "attach");
+});
