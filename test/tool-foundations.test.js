@@ -72,6 +72,31 @@ test("private configuration cannot be read, searched directly/recursively, or in
   assert.ok(deletePathTool({ path: hardlink }).error);
 });
 
+test("protected descendants and dangerous parent deletes/moves are refused", () => {
+  assert.ok(describeDestructivePath(parse(workspace).root));
+  for (const directory of [constants.TOOLS_DIR, constants.SKILLS_DIR, constants.SESSION_DIR, constants.SCRATCH_DIR]) {
+    const path = join(directory, "managed.txt");
+    writeFileSync(path, "managed");
+    assert.ok(editFileTool({ path, old_str: "managed", new_str: "oops" }).error);
+    assert.ok(editFileTool({ path: join(directory, "new.txt"), old_str: "", new_str: "oops" }).error);
+    assert.ok(deletePathTool({ path, recursive: true }).error);
+    assert.ok(movePathTool({ source: path, destination: join(workspace, "moved.txt") }).error);
+    assert.ok(makeDirectoryTool({ path: join(directory, "new-dir") }).error);
+    assert.equal(readFileSync(path, "utf8"), "managed");
+  }
+  for (const path of [workspace, home, fixture, constants.CONFIG_DIR]) {
+    assert.ok(deletePathTool({ path, recursive: true }).error);
+    assert.ok(movePathTool({ source: path, destination: `${path}-moved` }).error);
+    assert.ok(existsSync(path));
+  }
+  assert.ok(editFileTool({ path: constants.AGENTS_PATH, old_str: "fixture", new_str: "oops" }).error);
+  const ordinary = join(workspace, "ordinary-dir");
+  assert.equal(makeDirectoryTool({ path: ordinary }).action, "directory_created");
+  assert.equal(makeDirectoryTool({ path: ordinary }).action, "directory_ready");
+  assert.equal(movePathTool({ source: ordinary, destination: `${ordinary}-moved` }).action, "moved");
+  assert.equal(deletePathTool({ path: `${ordinary}-moved` }).action, "directory_deleted");
+});
+
 // \\localhost\C$\… is the same folder as C:\…; so is the path through
 // 127.0.0.1 or the computer's own name.
 test("a network path that leads back to this computer gets the same protection as the local path", (t) => {
@@ -106,31 +131,6 @@ test("a network path that leads back to this computer gets the same protection a
   assert.equal(readFileTool({ filename: viaShare(ordinary) }).error, undefined);
   assert.equal(editFileTool({ path: viaShare(ordinary), old_str: "before", new_str: "after" }).error, undefined);
   assert.equal(readFileSync(ordinary, "utf8"), "after\n");
-});
-
-test("protected descendants and dangerous parent deletes/moves are refused", () => {
-  assert.ok(describeDestructivePath(parse(workspace).root));
-  for (const directory of [constants.TOOLS_DIR, constants.SKILLS_DIR, constants.SESSION_DIR, constants.SCRATCH_DIR]) {
-    const path = join(directory, "managed.txt");
-    writeFileSync(path, "managed");
-    assert.ok(editFileTool({ path, old_str: "managed", new_str: "oops" }).error);
-    assert.ok(editFileTool({ path: join(directory, "new.txt"), old_str: "", new_str: "oops" }).error);
-    assert.ok(deletePathTool({ path, recursive: true }).error);
-    assert.ok(movePathTool({ source: path, destination: join(workspace, "moved.txt") }).error);
-    assert.ok(makeDirectoryTool({ path: join(directory, "new-dir") }).error);
-    assert.equal(readFileSync(path, "utf8"), "managed");
-  }
-  for (const path of [workspace, home, fixture, constants.CONFIG_DIR]) {
-    assert.ok(deletePathTool({ path, recursive: true }).error);
-    assert.ok(movePathTool({ source: path, destination: `${path}-moved` }).error);
-    assert.ok(existsSync(path));
-  }
-  assert.ok(editFileTool({ path: constants.AGENTS_PATH, old_str: "fixture", new_str: "oops" }).error);
-  const ordinary = join(workspace, "ordinary-dir");
-  assert.equal(makeDirectoryTool({ path: ordinary }).action, "directory_created");
-  assert.equal(makeDirectoryTool({ path: ordinary }).action, "directory_ready");
-  assert.equal(movePathTool({ source: ordinary, destination: `${ordinary}-moved` }).action, "moved");
-  assert.equal(deletePathTool({ path: `${ordinary}-moved` }).action, "directory_deleted");
 });
 
 test("symlink aliases, missing descendants, and dangling protected aliases are protected", (t) => {
