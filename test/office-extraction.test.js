@@ -37,7 +37,8 @@ test('a workbook over the cell limit is cut off there and reported as partial, n
   const bytes = xlsxZip([grid(1), second], { 'xl/worksheets/sheet1.xml': worksheet('A1:J1001', grid(1001)) });
   const result = extract('thousand-and-one-rows.xlsx', bytes, { max_items: 1 });
   assert.equal(result.error, undefined, JSON.stringify(result));
-  assert.equal(result.total_items, 1_000); // one item per sheet row
+  // Items are sheet rows: 10,000 cells are 1,000 rows of 10.
+  assert.equal(result.total_items, 1_000);
   assert.equal(result.complete, false);
   const warning = result.warnings.find(text => /Cell limit reached/.test(text));
   assert.match(warning, /only the first 10,000 cells were extracted, ending at J1000 of sheet 1 \(First\)/);
@@ -69,7 +70,7 @@ test('a sheet too large to read is left out by name and the other sheets are ext
   const result = extract('one-big-sheet.xlsx', xlsxZip([grid(2) + padding(PART_LIMIT), small]));
   assert.equal(result.error, undefined, JSON.stringify(result));
   assert.equal(result.complete, false);
-  assert.deepEqual(result.items.map(item => [item.sheet, item.row, item.cells.A]), [['Second', 1, 'Summary']]);
+  assert.deepEqual(result.items.map(item => [item.sheet, item.row, item.cells]), [['Second', 1, { A: 'Summary' }]]);
   const warning = result.warnings.find(text => /^Sheet 1 \(First\) omitted/.test(text));
   assert.match(warning, /XLSX part xl\/worksheets\/sheet1\.xml is too large to read: 8,000,\d{3} bytes of XML, over the 8,000,000-byte limit for one part\./);
   assert(!JSON.stringify(result).includes('DOCX'));
