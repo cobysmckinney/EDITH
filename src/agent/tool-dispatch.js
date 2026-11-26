@@ -17,7 +17,8 @@ import { recordDiagnostic } from "../diagnostics.js";
 import { loadApprovalRules, decideApproval, addApprovalRule, alwaysAllowRule, describeRule, preflightShell, ruleMatches } from "../approvals.js";
 import { reportIncident } from "../incidents.js";
 import { workspaceDirectory } from "../workspace.js";
-import { featurePreflight, assessFeatureTool, prepareFeatureCall, bindFeatureCall, checkFeatureCall, notifyFeatureEvidence, featureResultImage } from "../features/index.js";
+import { featurePreflight, assessFeatureTool, prepareFeatureCall, bindFeatureCall, checkFeatureCall, notifyFeatureEvidence, featureResultImage,
+  FEATURE_UNRECORDED_TOOLS } from "../features/index.js";
 import { imageMessageForFile } from "../agent-tools.js";
 
 export const DELEGATE_TOOL_NAME = "delegate_task";
@@ -133,15 +134,15 @@ const updateRejection = () => ({ error: 'Not executed: task update received befo
 
 // Delegating is a container for the subagent's own calls, which record their
 // own effects. The delegation itself is never an action in the task record.
-// A bot's notebook is EDITH's own validated record of the bot's lessons, not
-// a task effect: writing it must not leave a bot run Partial. Presenting a
-// plan changes nothing either; once approved the chat leaves plan mode, so
-// its definition (and read-only effect) is gone by the time it is recorded.
+// Presenting a plan changes nothing either; once approved the chat leaves
+// plan mode, so its definition (and read-only effect) is gone by the time it
+// is recorded. A feature keeps a tool of its own out of the record with
+// `evidence: false` on the definition (src/features/index.js).
+const recordsEvidence = (tool) => tool.name !== "save_skill" && tool.name !== DELEGATE_TOOL_NAME && tool.name !== "propose_plan" &&
+  !FEATURE_UNRECORDED_TOOLS.has(tool.name);
 // Non-consecutive loop detection (detectRepetition).
 const CYCLE_WINDOW = 12;
 const CYCLE_REPEATS = 5;
-const recordsEvidence = (tool) => tool.name !== "save_skill" && tool.name !== DELEGATE_TOOL_NAME && tool.name !== "bot_notebook" &&
-  tool.name !== "propose_plan";
 
 // A tool's onOutput(text) callback: forwards chunks to the frame's sink as
 // step progress. A display failure never affects the tool.
