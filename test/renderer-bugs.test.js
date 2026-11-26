@@ -265,3 +265,21 @@ test("the Bots heading counts the bots whose chat waits on the user", () => {
   assert.equal(botChatsWaiting(bots, []), 0);
   assert.equal(botChatsWaiting(null, list), 0, "bots still loading");
 });
+
+// --- A dialog keeps the keyboard (#173) -----------------------------------------
+
+const { trappedTabTarget } = await import("../src/desktop/renderer/focus-policy.js");
+
+test("Tab stays in an open dialog and comes back to it from anywhere else", () => {
+  const cancel = { name: "Cancel" }, proceed = { name: "Continue here" }, behind = { name: "a control under the backdrop" };
+  const controls = [cancel, proceed];
+  assert.equal(trappedTabTarget(controls, cancel), null, "the next control is inside: Tab moves as usual");
+  assert.equal(trappedTabTarget(controls, proceed), cancel, "past the last control it wraps to the first");
+  assert.equal(trappedTabTarget(controls, cancel, true), proceed, "Shift+Tab before the first wraps to the last");
+  assert.equal(trappedTabTarget(controls, proceed, true), null);
+  assert.equal(trappedTabTarget(controls, behind), cancel, "focus that left the dialog comes back in");
+  assert.equal(trappedTabTarget(controls, behind, true), proceed);
+  assert.equal(trappedTabTarget(controls, null), cancel);
+  assert.equal(trappedTabTarget([], behind), null);
+  assert.equal(trappedTabTarget([cancel], cancel), cancel, "a single control keeps focus");
+});
