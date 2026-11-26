@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -129,14 +129,22 @@ test('a runtime folder that is a running program\'s working folder is never left
 
 // --- Started through a link ----------------------------------------------------
 
-// A folder that is a link to the repository: an NTFS junction on Windows
-// (needs no privilege), a symbolic link elsewhere.
-function linkedCheckout(t) {
-  const link = join(folder(t), 'linked');
-  symlinkSync(fileURLToPath(new URL('../', import.meta.url)), link, process.platform === 'win32' ? 'junction' : 'dir');
-  t.after(() => rmSync(link, { force: true }));
+// A link to a folder of the repository: an NTFS junction on Windows (needs
+// no privilege), a symbolic link elsewhere. Afterwards the link is removed by
+// itself, and its folder only once it is gone: cleanup must never reach
+// through the link into the repository.
+function linkTo(t, target) {
+  const parent = mkdtempSync(join(tmpdir(), 'edith-launch-link-'));
+  const link = join(parent, 'linked');
+  symlinkSync(fileURLToPath(new URL(target, import.meta.url)), link, process.platform === 'win32' ? 'junction' : 'dir');
+  t.after(() => {
+    try { unlinkSync(link); } catch { /* already gone */ }
+    if (!existsSync(link)) rmSync(parent, { recursive: true, force: true });
+  });
   return link;
 }
+
+const linkedCheckout = t => linkTo(t, '../');
 
 function runNode(args, { home, env = {} }) {
   return spawnSync(process.execPath, args, { encoding: 'utf8', timeout: 60_000, windowsHide: true, cwd: home,
@@ -174,9 +182,7 @@ test('the desktop runtime check runs when started through a linked folder', t =>
 
 test('the installer runs when its file is reached through a linked folder, as in macOS temporary folders', t => {
   const home = folder(t);
-  const link = join(home, 'linked');
-  symlinkSync(fileURLToPath(new URL('../site/public/', import.meta.url)), link, process.platform === 'win32' ? 'junction' : 'dir');
-  t.after(() => rmSync(link, { force: true }));
+  const link = linkTo(t, '../site/public/');
   // Without --dir it stops with its usage line; it must not exit silently with 0.
   const result = runNode([join(link, 'install.mjs')], { home });
   assert.match(result.stderr, /EDITH install failed: Usage: node install\.mjs --dir/);
