@@ -66,6 +66,10 @@ main() {
     MINGW*|MSYS*|CYGWIN*) fail 'On Windows, run this in PowerShell instead:' 'irm https://agent.ascii.computer/install.ps1 | iex' ;;
     *) fail "$(uname -s) is not supported. EDITH runs on Windows, macOS and Linux." ;;
   esac
+  # The edith command is run from any folder, so the paths written into it
+  # are absolute: a relative EDITH_INSTALL_DIR or EDITH_BIN_DIR means "from here".
+  case $directory in /*) ;; *) directory=$PWD/${directory#./} ;; esac
+  case $bin_dir in /*) ;; *) bin_dir=$PWD/${bin_dir#./} ;; esac
   heading "Installing the $channel release" "$directory"
 
   node=$(command -v node || true)

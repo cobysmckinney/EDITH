@@ -258,7 +258,7 @@ test("install.ps1 recognises install.mjs by its first line", () => {
 
 // Runs install.ps1 in Windows PowerShell against a local stand-in for the
 // site whose `answer(userAgent)` decides what each client is sent.
-async function runInstallPs1(t, answer) {
+async function runInstallPs1(t, answer, installDirectory = (directory) => join(directory, "EDITH")) {
   const listener = http.createServer((request, response) => {
     const reply = answer(request.headers["user-agent"] ?? "");
     response.writeHead(reply.status, { "Content-Type": reply.status === 200 && !reply.page ? "text/javascript" : "text/html" });
@@ -273,7 +273,7 @@ async function runInstallPs1(t, answer) {
   writeFileSync(script, local);
   // Not spawnSync: the stand-in site above answers from this process.
   const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script],
-    { env: { ...process.env, EDITH_INSTALL_DIR: join(directory, "EDITH"), EDITH_CHANNEL: "stable" }, windowsHide: true });
+    { env: { ...process.env, EDITH_INSTALL_DIR: installDirectory(directory), EDITH_CHANNEL: "stable" }, windowsHide: true });
   let output = "";
   for (const stream of [child.stdout, child.stderr]) stream.setEncoding("utf8").on("data", (text) => { output += text; });
   const status = await new Promise((done) => child.once("close", done));
@@ -289,6 +289,29 @@ test("install.ps1 downloads the installer where the network refuses PowerShell's
   const { output } = await runInstallPs1(t, (agent) => (/PowerShell/i.test(agent) ? REFUSED : STUB));
   assert.match(output, /STAND-IN RAN --dir .*EDITH --channel stable/);
   assert.doesNotMatch(output, /block-body|Website Blocked/);
+});
+
+test("install.ps1 passes an install folder with a space and a trailing backslash as one argument", windowsOnly, async (t) => {
+  const { output } = await runInstallPs1(t, () => STUB, (directory) => `${join(directory, "My Apps", "EDITH")}\\`);
+  assert.match(output, /STAND-IN RAN --dir [^"]*My Apps\\EDITH --channel stable/);
+});
+
+// install.sh with stand-ins for node and curl on PATH: nothing is downloaded
+// or installed, and the launcher it writes is what is checked.
+const unixOnly = { skip: !["linux", "darwin"].includes(process.platform) && "install.sh runs on macOS and Linux" };
+
+test("install.sh writes absolute paths into the edith command when given relative folders", unixOnly, (t) => {
+  const directory = folder(t);
+  const stubs = join(directory, "stubs");
+  mkdirSync(stubs);
+  writeFileSync(join(stubs, "node"), "#!/usr/bin/env bash\nif [[ ${1:-} == -p ]]; then echo 22.13.0; fi\nexit 0\n", { mode: 0o755 });
+  writeFileSync(join(stubs, "curl"), "#!/usr/bin/env bash\nwhile (( $# )); do if [[ $1 == -o ]]; then : > \"$2\"; fi; shift; done\n", { mode: 0o755 });
+  const result = spawnSync("bash", [new URL("../site/public/install.sh", import.meta.url).pathname], { cwd: directory, encoding: "utf8",
+    env: { PATH: `${stubs}:${process.env.PATH}`, HOME: directory, EDITH_INSTALL_DIR: "./edith", EDITH_BIN_DIR: "bin" } });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const launcher = readFileSync(join(directory, "bin", "edith"), "utf8");
+  assert.ok(launcher.includes(`exec ${join(stubs, "node")} ${join(directory, "edith", "src", "main.js")} "$@"`), launcher);
+  assert.match(result.stdout, /EDITH is installed\./);
 });
 
 test("install.ps1 downloads the installer where the network refuses curl", windowsOnly, async (t) => {

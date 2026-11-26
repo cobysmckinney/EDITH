@@ -25,6 +25,10 @@ function Install-Edith {
   $minimum = [version]'22.13.0'
   $channel = if ($env:EDITH_CHANNEL) { $env:EDITH_CHANNEL } else { 'stable' }
   $directory = if ($env:EDITH_INSTALL_DIR) { $env:EDITH_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'Programs\EDITH' }
+  # A trailing backslash would escape the closing quote Windows PowerShell puts
+  # around an argument with spaces, joining it with the arguments after it.
+  # A drive root (C:\) keeps its backslash.
+  if ($directory -notmatch '^[A-Za-z]:[\\/]+$') { $directory = $directory.TrimEnd('\', '/') }
 
   # What the installer prints: a heading, one line per finished step, closing
   # lines. install.mjs and scripts\install-edith.ps1 print their steps in the

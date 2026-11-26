@@ -11,12 +11,12 @@ const mainJs = fileURLToPath(new URL('../src/main.js', import.meta.url));
 const bash = spawnSync('bash', ['--version']).status === 0;
 const supported = bash && ['win32', 'linux'].includes(process.platform);
 
-function run(args, dirs) {
+function run(args, dirs, extra = {}) {
   // Git Bash understands forward-slash Windows paths (C:/...) in variables.
   const toBash = (path) => path.replaceAll('\\', '/');
   return spawnSync('bash', [toBash(script), ...args], {
     encoding: 'utf8',
-    env: { ...process.env, EDITH_NODE: toBash(process.execPath), EDITH_SHORTCUT_DIRS: dirs.join(';') },
+    env: { ...process.env, EDITH_NODE: toBash(process.execPath), EDITH_SHORTCUT_DIRS: dirs.join(';'), ...extra },
   });
 }
 
@@ -59,6 +59,21 @@ test('installer creates a Node.js shortcut for the desktop app and removes it ag
   const removed = run(['--remove'], dirs);
   assert.equal(removed.status, 0, removed.stderr);
   for (const dir of dirs) assert.ok(!existsSync(join(dir, name)));
+});
+
+// A menu entry starts without the installing shell's environment.
+test('the Linux menu entry carries the Electron the installer was given', { skip: !(bash && process.platform === 'linux') }, (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'edith shortcut '));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dirs = [join(root, 'menu')];
+  const entry = (extra) => {
+    const created = run(['--no-deps'], dirs, extra);
+    assert.equal(created.status, 0, created.stderr);
+    return readFileSync(join(dirs[0], 'edith.desktop'), 'utf8');
+  };
+  assert.match(entry({ EDITH_ELECTRON_PATH: '/opt/my electron/electron 100%' }),
+    /^Exec=env "EDITH_ELECTRON_PATH=\/opt\/my electron\/electron 100%%" ".*node.*" ".*src\/main\.js" desktop$/m);
+  assert.match(entry({ EDITH_ELECTRON_PATH: '' }), /^Exec=".*node.*" ".*src\/main\.js" desktop$/m);
 });
 
 test('installer rejects unknown options without creating anything', { skip: !supported }, (t) => {

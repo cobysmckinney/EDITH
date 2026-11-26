@@ -55,6 +55,10 @@ test('vendored release contains committed source and runtime, never untracked lo
   assert.ok(!archive.includes(Buffer.from('EDITH/release/')), 'the download cache itself is not bundled');
   assert.ok(!archive.includes(Buffer.from('untracked-secret-fixture')));
   assert.match(result.stdout, /SHA-256: [a-f0-9]{64}/);
+  // The commands it prints can be pasted into PowerShell as they are.
+  assert.ok(result.stdout.includes(`(Get-FileHash .\\${name} -Algorithm SHA256).Hash`), result.stdout);
+  assert.ok(result.stdout.includes(`Expand-Archive .\\${name} -DestinationPath .`), result.stdout);
+  assert.ok(result.stdout.includes('.\\EDITH\\scripts\\install-edith.cmd'), result.stdout);
 });
 
 test('vendored release rejects edits that would be silently omitted', t => {
