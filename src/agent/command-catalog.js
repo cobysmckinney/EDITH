@@ -38,8 +38,8 @@ export const COMMANDS = [
     "Restore idle history without running saved operations. --here explicitly accepts\n" +
     "a different workspace; current endpoint/model stay unchanged. Inspect uncertain\n" +
     "tool outcomes before continuing. Tool mode is restored for this conversation.\n" +
-    "Automatic atomic recovery is on by default at tool/turn boundaries; newest 10\n" +
-    "inactive recovery records are retained, plus live/unknown-owner records.\n" +
+    "Automatic atomic recovery is on by default at tool/turn boundaries. Every\n" +
+    "conversation is kept until you delete it (/sessions delete <id>).\n" +
     "Set RECOVERY_ENABLED=0 in ~/.edith/config to disable future checkpoints." },
   { name: "/settings", description: "Configure EDITH", help:
     "Open Settings. Change API URL, API key, model, tool mode, and AGENTS.md." },

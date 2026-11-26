@@ -4,8 +4,9 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import {
-  SESSION_DIR, MAX_SESSION_BYTES, MAX_SESSION_FILES, MAX_SESSION_MESSAGES, SESSION_TITLE_CHARS, MAX_TOOL_CALLS, OPEN_CHATS_PATH,
+  SESSION_DIR, MAX_SESSION_BYTES, MAX_SESSION_MESSAGES, SESSION_TITLE_CHARS, MAX_TOOL_CALLS, OPEN_CHATS_PATH,
 } from "./constants.js";
 import { isInternalUserMessage } from "./context.js";
 import { validTaskEvidence } from './task-evidence.js';
@@ -16,12 +17,11 @@ import { processAlive, PROCESS_STARTED_AT } from './process-owner.js';
 import { normalizeTaskNotes } from './task-notes.js';
 import { normalizeDirectory } from './workspace.js';
 import { forgetIndexedSessions } from './learning/session-index-store.js';
+import { readStoredListing, writeStoredListing } from './session-listing-store.js';
 
-export const MAX_RECOVERY_FILES = 10;
 const SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$/;
 const JOB_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
-// File-name prefixes let counting and pruning work from a directory listing.
-const RECOVERY_PREFIX = "recovery-";
+// The file-name prefix lets a job find its runs from a directory listing.
 const SCHEDULED_PREFIX = "scheduled-";
 const record = (value) => value && typeof value === "object" && !Array.isArray(value);
 
@@ -225,32 +225,31 @@ function sessionFileNames() {
   catch (err) { if (err.code === "ENOENT") return []; throw err; }
 }
 
-// Counted from the directory listing alone: recovery and scheduled-run files
-// are recognised by name, so no session file is parsed.
-function manualSessionCount() {
-  return sessionFileNames().filter((name) => !name.startsWith(RECOVERY_PREFIX) && !name.startsWith(SCHEDULED_PREFIX)).length;
-}
-
-// options.scheduledJob marks a scheduled run's session: it is exempt from the
-// manual-save cap and pruned per job by pruneScheduledSessions.
-export function saveSession(state, { scheduledJob } = {}) {
+// Saves the conversation as a new session. There is no limit on how many
+// are kept: a save never fails because of a count, and nothing the user saved
+// is removed until they delete it.
+// options.scheduledJob marks a scheduled run's session, pruned per job by
+// pruneScheduledSessions. options.automatic marks a save EDITH made by itself
+// (a chat closing with recovery turned off): unlike a save the user asked
+// for, it is replaced by a later record that holds the same conversation
+// (removeRedundantCopies).
+export function saveSession(state, { scheduledJob, automatic = false } = {}) {
   const payload = serializeSession({ ...state, conversationId: state.conversationId || makeSessionId() });
   if (scheduledJob !== undefined) {
     if (typeof scheduledJob !== "string" || !JOB_ID_PATTERN.test(scheduledJob)) throw new Error("Invalid scheduled job id.");
     return writeSession(`${SCHEDULED_PREFIX}${scheduledJob}-${makeSessionId()}`, { ...payload, scheduled: scheduledJob });
   }
-  if (manualSessionCount() >= MAX_SESSION_FILES) {
-    throw new Error(`Manual session limit (${MAX_SESSION_FILES}) reached. Use /sessions delete <id> first.`);
-  }
-  return writeSession(makeSessionId(), payload);
+  return writeSession(makeSessionId(), automatic ? { ...payload, automatic: true } : payload);
 }
 
 // The search index (learning/session-index-store.js) holds every session's
-// title and word counts. They go when the session goes. Best effort: removing
-// the session has already succeeded, and the next search drops whatever is
-// still indexed of a session that no longer exists.
+// title and word counts, and the stored listing its title and task state.
+// They go when the session goes. Best effort: removing the session has
+// already succeeded, and the next search or listing drops whatever is still
+// held of a session that no longer exists.
 function forgetIndexed(ids) {
   try { forgetIndexedSessions(ids); } catch { /* see above */ }
+  try { forgetListed(ids); } catch { /* see above */ }
 }
 
 // Keeps the newest `keep` sessions of one scheduled job (ids sort by time).
@@ -279,7 +278,8 @@ function readPayload(id) {
   const validated = serializeSession({ ...payload, workspace: payload.workspace ?? "", conversationId: payload.conversationId || id });
   return { ...validated, savedAt: typeof payload.savedAt === "string" ? payload.savedAt : stats.mtime.toISOString(),
     recovery: payload.recovery === true, owner: Object.hasOwn(payload, "owner") ? payload.owner : { unknown: true },
-    ...(typeof payload.scheduled === "string" && JOB_ID_PATTERN.test(payload.scheduled) ? { scheduled: payload.scheduled } : {}) };
+    ...(typeof payload.scheduled === "string" && JOB_ID_PATTERN.test(payload.scheduled) ? { scheduled: payload.scheduled } : {}),
+    ...(payload.automatic === true && payload.recovery !== true ? { automatic: true } : {}) };
 }
 
 export function loadSession(id) {
@@ -296,6 +296,52 @@ export function sessionExists(id) {
 // a corrupt 8 MB file is not re-parsed on every listing.
 const metadataCache = new Map();
 
+// The cache outlives the process (session-listing-store.js), so a listing
+// reads only the files that changed since any EDITH process last listed
+// them. Kept there: the records nobody is writing. A record a chat is still
+// working in is rewritten at every checkpoint and would rewrite the stored
+// listing as often; it is stored once the chat lets go of it. Files that
+// cannot be read are not stored either, so each new process (possibly a
+// newer version that can read them) looks at them once.
+const storedInListing = (metadata) => Boolean(metadata) && (!metadata.recovery || metadata.owner === null);
+let storedListingLoaded = false;
+let storedListingStale = false;
+
+function loadStoredListing() {
+  if (storedListingLoaded) return;
+  storedListingLoaded = true;
+  for (const [name, entry] of readStoredListing()) {
+    if (!metadataCache.has(name)) metadataCache.set(name, { key: entry.key, metadata: entry.metadata, stored: true });
+  }
+}
+
+// Best effort: the stored listing only saves reading files again.
+function saveStoredListing() {
+  if (!storedListingStale) return;
+  storedListingStale = false;
+  try { writeStoredListing([...metadataCache].filter(([, entry]) => entry.stored).map(([name, { key, metadata }]) => [name, { key, metadata }])); }
+  catch { /* see above */ }
+}
+
+function forgetCached(name) {
+  if (metadataCache.get(name)?.stored) storedListingStale = true;
+  metadataCache.delete(name);
+}
+
+// Removed sessions leave the stored listing at once, like the search index.
+function forgetListed(ids) {
+  if (!ids.length) return;
+  loadStoredListing();
+  for (const id of ids) forgetCached(`${id}.json`);
+  saveStoredListing();
+}
+
+// The size on disk of a session's file as of the last listing (0 when it has
+// not been listed). The size is part of the file's key.
+export function sessionFileBytes(id) {
+  return Number(metadataCache.get(`${id}.json`)?.key.split(":")[1] ?? 0) || 0;
+}
+
 function fileKey(file) {
   const stats = lstatSync(file, { bigint: true });
   return `${stats.mtimeNs}:${stats.size}:${stats.ino}:${stats.isFile()}`;
@@ -303,7 +349,7 @@ function fileKey(file) {
 
 function sessionMetadata(name) {
   let key;
-  try { key = fileKey(join(SESSION_DIR, name)); } catch { metadataCache.delete(name); return null; }
+  try { key = fileKey(join(SESSION_DIR, name)); } catch { forgetCached(name); return null; }
   const cached = metadataCache.get(name);
   if (cached?.key === key) return cached.metadata;
   let metadata = null;
@@ -311,20 +357,24 @@ function sessionMetadata(name) {
     const { messages, summary, ...rest } = loadSession(name.slice(0, -5));
     metadata = { ...rest, messageCount: messages.length };
   } catch { /* Corrupt/oversize files never prevent discovery of valid sessions. */ }
-  metadataCache.set(name, { key, metadata });
+  const stored = storedInListing(metadata);
+  if (stored || cached?.stored) storedListingStale = true;
+  metadataCache.set(name, { key, metadata, stored });
   return metadata;
 }
 
 export function listSessions() {
   let names;
   try { names = sessionFileNames(); } catch { return []; }
+  loadStoredListing();
   const present = new Set(names);
-  for (const name of metadataCache.keys()) if (!present.has(name)) metadataCache.delete(name);
+  for (const name of metadataCache.keys()) if (!present.has(name)) forgetCached(name);
   const sessions = [];
   for (const name of names) {
     const metadata = sessionMetadata(name);
     if (metadata) sessions.push(structuredClone(metadata));
   }
+  saveStoredListing();
   return sessions.sort((a, b) => b.savedAt.localeCompare(a.savedAt) || b.id.localeCompare(a.id));
 }
 
@@ -356,7 +406,7 @@ function pruneAbandonedTemps() {
 }
 
 // Records a feature keeps (a bot's chat conversation): the newest record per
-// key is neither counted nor pruned. Expects newest-first order.
+// key is never removed. Expects newest-first order.
 function withoutKeptRecords(entries) {
   const kept = new Set();
   return entries.filter((entry) => {
@@ -380,25 +430,73 @@ function openChatRecords(path = OPEN_CHATS_PATH) {
   return new Set(data.chats.map((chat) => chat?.sessionId).filter((id) => typeof id === "string"));
 }
 
-// Keeps the newest MAX_RECOVERY_FILES records nobody is using. A record an
-// open chat reopens from, like a bot's chat conversation, is neither counted
-// nor removed, however old it is.
+// --- Copies a newer record has made redundant -------------------------------
+// No conversation is removed here: every one is kept until the user deletes
+// it. What is removed is a second copy. Reopening a conversation never
+// rewrites the record it is read from (see groupSessionsByConversation): it
+// goes on in a new record that starts as a copy, and with recovery off every
+// automatic save is a new file. Each restart of the desktop app would so
+// leave one more full copy of every open chat's conversation behind.
+//
+// A record EDITH wrote by itself is removed once nothing reopens from it and
+// the newest record of the same conversation holds every message it holds,
+// in the same order. A save the user asked for, a record a process may still
+// be writing, the record an open chat reopens from, a feature's kept record
+// (a bot's chat) and a conversation that went on differently in two records
+// are all left alone.
+const writtenUnasked = (entry) => !entry.scheduled && (entry.automatic === true || (entry.recovery === true && !ownerAlive(entry.owner)));
+
+function holdsWholeConversation(newer, older) {
+  return (!older.summary || older.summary === newer.summary) && older.messages.length <= newer.messages.length
+    && older.messages.every((message, index) => isDeepStrictEqual(message, newer.messages[index]));
+}
+
+// Pairs already compared and found to differ, by older record: they are not
+// read again until one of the two changes.
+const differingPairs = new Map();
+
+// Reads both records again: a listing alone is never permission to delete.
+function isRedundantCopy(older, newest) {
+  if (older.messageCount > newest.messageCount) return false;
+  const pair = `${older.savedAt} ${newest.id} ${newest.savedAt}`;
+  if (differingPairs.get(older.id) === pair) return false;
+  let redundant = false;
+  try {
+    const [current, successor] = [loadSession(older.id), loadSession(newest.id)];
+    redundant = writtenUnasked(current) && current.conversationId === successor.conversationId && holdsWholeConversation(successor, current);
+  } catch { /* A record that cannot be read is neither removed nor a reason to remove another. */ }
+  if (redundant) differingPairs.delete(older.id); else differingPairs.set(older.id, pair);
+  return redundant;
+}
+
+function removeRedundantCopies(openChats) {
+  const sessions = listSessions();
+  const removable = new Set(withoutKeptRecords(sessions.filter(writtenUnasked)).filter((entry) => !openChats.has(entry.id)).map((entry) => entry.id));
+  const byId = new Map(sessions.map((entry) => [entry.id, entry]));
+  const removed = [];
+  try {
+    for (const newest of groupSessionsByConversation(sessions)) {
+      // A scheduled run's session is pruned per job, so it is never the
+      // reason to remove another record.
+      if (newest.scheduled) continue;
+      for (const id of newest.ids.slice(1)) {
+        if (!removable.has(id) || !isRedundantCopy(byId.get(id), newest)) continue;
+        try { unlinkSync(sessionPath(id)); } catch (err) { if (err.code !== "ENOENT") throw err; }
+        removed.push(id);
+      }
+    }
+  } finally { forgetIndexed(removed); }
+}
+
+// Housekeeping at startup and whenever a chat lets go of its record: removes
+// temporary files of writers that died and copies made redundant (above).
+// It runs in any EDITH process, the desktop app or not, and it never removes
+// a conversation: there is no limit on how many are kept. The name is from
+// when only the newest ten closed conversations survived it.
 export function pruneRecoverySessions({ openChats = openChatRecords() } = {}) {
   pruneAbandonedTemps();
   if (openChats === null) return;
-  const inactive = withoutKeptRecords(listSessions().filter((entry) => entry.recovery && !ownerAlive(entry.owner)))
-    .filter((entry) => !openChats.has(entry.id));
-  const removed = [];
-  try {
-    for (const entry of inactive.slice(MAX_RECOVERY_FILES)) {
-      // Instances never reclaim old files, and ownership is rechecked before
-      // removal so a stale listing alone is never permission to delete.
-      try {
-        const current = loadSession(entry.id);
-        if (current.recovery && !ownerAlive(current.owner)) { unlinkSync(current.file); removed.push(entry.id); }
-      } catch (err) { if (err.code !== "ENOENT") throw err; }
-    }
-  } finally { forgetIndexed(removed); }
+  removeRedundantCopies(openChats);
 }
 
 // Recovery ids this process wrote, with the owner token it wrote them under.

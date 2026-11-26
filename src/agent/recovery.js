@@ -93,7 +93,9 @@ export function installRecovery(ctx) {
     const save = keptSave();
     if (save && unchangedSince(save)) return save.id;
     try {
-      const { id } = saveSession(sessionState());
+      // An automatic save: a later one of the same conversation replaces it
+      // (src/sessions.js removeRedundantCopies), a save the user made stays.
+      const { id } = saveSession(sessionState(), { automatic: true });
       noteConversationSaved(id);
       return id;
     } catch (err) { ui.activity(`Conversation not saved: ${err.message}`, "warning"); return null; }

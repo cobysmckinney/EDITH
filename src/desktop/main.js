@@ -14,7 +14,7 @@ import * as learning from './learning-data.js';
 import * as bots from './bots-data.js';
 import * as subagents from './subagents-data.js';
 import { stageAttachmentsFromPaths, stageAttachmentFromBytes, MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES } from '../attachments.js';
-import { listSessions, loadSession, groupSessionsByConversation } from '../sessions.js';
+import { listSessions, loadSession, groupSessionsByConversation, sessionFileBytes } from '../sessions.js';
 import { saveConfig, readSavedConfig, guidanceSharingEnabled } from '../config.js';
 import { CONFIG_DIR, OPEN_CHATS_PATH, PACKAGE_ROOT } from '../constants.js';
 import { recordDiagnostic } from '../diagnostics.js';
@@ -144,8 +144,9 @@ function createChats() {
   return manager;
 }
 
+// bytes: what the conversation takes on disk, every record of it together.
 const groupedSessions = sessions => groupSessionsByConversation(sessions).map(({ id, ids, title, savedAt, model, messageCount, recovery, workspace }) =>
-  ({ id, ids, title, savedAt, model, messageCount, recovery, workspace }));
+  ({ id, ids, title, savedAt, model, messageCount, recovery, workspace, bytes: ids.reduce((total, each) => total + sessionFileBytes(each), 0) }));
 // History. A bot's chat and the sessions of its runs are left out: they are
 // reached from the bot.
 const sessionList = () => groupedSessions(bots.withoutBotSessions(listSessions()));

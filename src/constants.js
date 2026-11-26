@@ -100,7 +100,6 @@ export const MAX_AGENTS_TOTAL_CHARS = 96_000;
 
 export const SESSION_EXTENSION = ".json";
 export const MAX_SESSION_BYTES = 8_000_000;
-export const MAX_SESSION_FILES = 60;
 export const MAX_SESSION_MESSAGES = 5_000;
 export const SESSION_TITLE_CHARS = 60;
 
