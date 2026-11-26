@@ -663,12 +663,18 @@ MODEL PROVIDERS
        answering. Rate-limit headers (OpenAI, Anthropic, OpenRouter) rest a
        provider before it returns 429, until its window resets; a failure
        rests it briefly (a 429 about 20 s or its retry-after, a server error
-       30 s). When a provider has not started answering within about three
-       times its usual time (4 to 15 s), a second free provider is asked too
+       30 s) and a rejected key or unknown model for 10 minutes. A request
+       the provider rejects as malformed (HTTP 400, 422) does not rest it,
+       and saving a provider with a new key or endpoint, or re-enabling it,
+       ends its rest. When a provider has not started answering within about
+       three times its usual time (4 to 15 s), a second free provider is asked too
        and the first to start wins; the other request is cancelled (the
        provider may still bill its prompt). When every provider is resting,
-       a request waits only until the first is free. A request's later tool
-       rounds stay on the provider that answered.
+       a request waits only until the first is free and says why (rate
+       limited, server error, connection error). It never waits for a
+       provider that rests because of its key, model or usage limit: when
+       only those are left, one is asked at once and its error is shown. A
+       request's later tool rounds stay on the provider that answered.
 
        Usage limits: when a provider reports that its quota, credit or daily
        cap is used up (HTTP 402, or a 429 that says so; Codex and Claude Code

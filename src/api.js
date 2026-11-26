@@ -399,22 +399,32 @@ function firstAnswer(attempts) {
 }
 
 // The next provider to ask: an untried one that is free, else any free one,
-// else the one that frees up first (waitMs until then).
+// else the resting one that frees up first (waitMs until then, and why it
+// rests). A provider resting because of its key, model or usage limit is not
+// waited for, since waiting does not change its answer: when only such
+// providers are left, one is asked at once and its error is reported.
 function pickTarget(targets, tried, balancer) {
   const free = (target) => !balancer || balancer.isAvailable(target);
   const fresh = targets.find((target) => !tried.has(target) && free(target));
   if (fresh) return { target: fresh, waitMs: 0, fresh: true };
   const ready = targets.find(free);
   if (ready) return { target: ready, waitMs: 0, fresh: false };
-  const soonest = [...targets].sort((a, b) => balancer.availableIn(a) - balancer.availableIn(b))[0];
-  return { target: soonest, waitMs: Math.min(balancer.availableIn(soonest), MAX_RETRY_AFTER_MS), fresh: false };
+  const soonest = [...targets].sort((a, b) => balancer.availableIn(a) - balancer.availableIn(b));
+  const clearing = soonest.find((target) => balancer.restCause(target) !== "provider");
+  if (!clearing) return { target: soonest.find((target) => !tried.has(target)) ?? soonest[0], waitMs: 0, fresh: false };
+  return { target: clearing, waitMs: Math.min(balancer.availableIn(clearing), MAX_RETRY_AFTER_MS), fresh: false, cause: balancer.restCause(clearing) };
 }
 
-// How a failure counts for the balancer's rest period.
+const REST_CAUSES = { rateLimit: "rate limited", server: "server error", network: "connection error" };
+
+// How a failure counts for the balancer's rest period; null when it says
+// nothing about the provider (a request it rejects as malformed, an error
+// raised before anything was sent), so the provider is not rested for it.
 function failureKind(error) {
   if (error.usageLimit || isProviderSpecificStatus(error.status)) return "provider";
   if (error.status === 429) return "rateLimit";
-  return error.status ? "server" : "network";
+  if (error.status) return isRetryableStatus(error.status) ? "server" : null;
+  return error instanceof OpenAI.APIConnectionError || error.name === "TimeoutError" ? "network" : null;
 }
 
 export async function executeLlmCall(messages, onText = () => {}, signal, options = {}) {
@@ -489,7 +499,8 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
         if (deadline.cancelled || signal?.aborted) throw Object.assign(error, { target, cancelled: true });
         const failure = deadline.signal.aborted ? deadline.signal.reason : error;
         if (!emitted && isUsageLimitError(failure)) usageLimitReached(failure, target, options);
-        balancer?.failed(target, { retryAfterMs: parseRetryAfter(failure.headers?.get?.("retry-after")), headers: failure.headers, kind: failureKind(failure) });
+        const kind = failureKind(failure);
+        if (kind) balancer?.failed(target, { retryAfterMs: parseRetryAfter(failure.headers?.get?.("retry-after")), headers: failure.headers, kind });
         throw Object.assign(failure, { target });
       }
     })();
@@ -514,9 +525,9 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
   }
 
   const tried = new Set();
-  let { target, waitMs } = pickTarget(targets, tried, balancer);
+  let { target, waitMs, cause } = pickTarget(targets, tried, balancer);
   if (waitMs > 0) {
-    onRetry({ attempt: 0, maxRetries, delay: waitMs, reason: `Every provider for this model is rate limited; waiting for ${target.name}` });
+    onRetry({ attempt: 0, maxRetries, delay: waitMs, reason: `Every provider for this model is resting; waiting for ${target.name} (${REST_CAUSES[cause] ?? "recent error"})` });
     await abortableDelay(waitMs, signal);
   }
   // Retries spent. Moving off a provider whose usage limit is used up is not

@@ -72,20 +72,36 @@ export function exhaustedFor(headers, time = Date.now()) {
 // Process-wide state per provider (shared by every chat):
 //   inFlight: requests waiting on or streaming from it;
 //   latency:  how long it takes to start answering (moving average);
-//   until:    resting after a failure or an exhausted rate-limit window.
+//   until:    resting after a failure or an exhausted rate-limit window;
+//   cause:    why it rests ("rateLimit", "server", "network", "provider").
 // order() puts the provider expected to answer soonest first: the fewest
 // requests in flight times its usual start time. A request's later model
 // rounds stay on the provider that answered while it stays available.
 export function createBalancer({ now = Date.now } = {}) {
   let cursor = 0;
   const stats = new Map();
+  // The endpoint and key each provider was last asked with. Kept apart from
+  // stats so that snapshot() can never show a key.
+  const configs = new Map();
   const affinity = new WeakMap();
+  const clearRest = (entry) => Object.assign(entry, { until: 0, strikes: 0, cause: null });
   const stat = (route) => {
-    if (!stats.has(route.id)) stats.set(route.id, { inFlight: 0, latency: null, until: 0, strikes: 0 });
-    return stats.get(route.id);
+    if (!stats.has(route.id)) stats.set(route.id, { inFlight: 0, latency: null, until: 0, strikes: 0, cause: null });
+    const entry = stats.get(route.id);
+    // A provider saved with another endpoint or key starts without the rest
+    // and strikes its old settings earned.
+    const config = `${route.apiUrl ?? ""}\n${route.apiKey ?? ""}`;
+    if (configs.has(route.id) && configs.get(route.id) !== config) clearRest(entry);
+    configs.set(route.id, config);
+    return entry;
+  };
+  const rest = (entry, ms, cause) => {
+    const until = now() + Math.min(ms, MAX_COOLDOWN_MS);
+    if (until > entry.until) Object.assign(entry, { until, cause });
   };
   const availableIn = (route, time = now()) => Math.max(0, stat(route).until - time);
   const isAvailable = (route) => availableIn(route) === 0;
+  const restCause = (route) => (availableIn(route) > 0 ? stat(route).cause : null);
   const typicalLatency = () => {
     const known = [...stats.values()].map((entry) => entry.latency).filter(Number.isFinite);
     return known.length ? known.reduce((sum, value) => sum + value, 0) / known.length : DEFAULT_LATENCY_MS;
@@ -119,21 +135,32 @@ export function createBalancer({ now = Date.now } = {}) {
     const entry = stat(route);
     entry.latency = entry.latency === null ? ms : entry.latency * 0.7 + ms * 0.3;
     const exhausted = exhaustedFor(headers, now());
-    if (exhausted > 0) entry.until = Math.max(entry.until, now() + exhausted);
+    if (exhausted > 0) rest(entry, exhausted, "rateLimit");
   }
 
+  // A complete reply. A provider resting because of its key or model has
+  // evidently been fixed, so that rest ends.
   function succeeded(route, owner) {
     const entry = stat(route);
+    if (entry.cause === "provider") clearRest(entry);
     entry.strikes = Math.max(0, entry.strikes - 1);
     if (owner && typeof owner === "object") affinity.set(owner, route.id);
   }
 
   // kind: "rateLimit", "server", "network" or "provider" (see COOLDOWN_MS).
+  // Only for failures that say something about the provider: a request it
+  // rejects as malformed (400, 422) is not reported here.
   function failed(route, { retryAfterMs = null, headers = null, kind = "server" } = {}) {
     const entry = stat(route);
     entry.strikes = Math.min(entry.strikes + 1, 4);
     const hinted = Number.isFinite(retryAfterMs) && retryAfterMs > 0 ? retryAfterMs : exhaustedFor(headers, now()) || COOLDOWN_MS[kind] || COOLDOWN_MS.server;
-    entry.until = Math.max(entry.until, now() + Math.min(hinted, MAX_COOLDOWN_MS));
+    rest(entry, hinted, COOLDOWN_MS[kind] ? kind : "server");
+  }
+
+  // Ends a provider's rest: it was switched back on.
+  function clear(id) {
+    const entry = stats.get(id);
+    if (entry) clearRest(entry);
   }
 
   // How long to wait for a provider to start answering before also asking
@@ -146,7 +173,7 @@ export function createBalancer({ now = Date.now } = {}) {
     return Object.fromEntries([...stats].map(([id, entry]) => [id, { ...entry, restingMs: Math.max(0, entry.until - now()) }]));
   }
 
-  return { order, begin, responded, succeeded, failed, isAvailable, availableIn, hedgeDelay, snapshot };
+  return { order, begin, responded, succeeded, failed, clear, isAvailable, availableIn, restCause, hedgeDelay, snapshot };
 }
 
 export const providerBalancer = createBalancer();
@@ -215,6 +242,9 @@ function blockedError(provider, model) {
     `${provider.name} in Settings, Model providers.`), { usageLimit: true, resumeAt: new Date(provider.disabledUntil) });
 }
 
+// Providers this process switched off after a usage limit (see balancedLlmCall).
+const switchedOff = new Set();
+
 // executeLlmCall with the current routes attached. The agent uses this as its
 // model client; an explicit options.routes (even empty) wins.
 // options.selection: the chat's own { providerId, model }, if any.
@@ -224,14 +254,20 @@ export async function balancedLlmCall(messages, onText, signal, options = {}, { 
     ? { ...requestPlan(env, read, selection), routes: rest.routes, blocked: null }
     : requestPlan(env, read, selection);
   if (plan.blocked) throw blockedError(plan.blocked, plan.model);
+  const balancer = rest.balancer ?? providerBalancer;
+  // A provider this process switched off is among the routes again: its limit
+  // ended or the user re-enabled it, so its rest in the balancer ends too.
+  for (const route of plan.routes) if (switchedOff.delete(route.id)) balancer.clear?.(route.id);
   const limited = [];
   const onUsageLimit = (target, error) => {
     const id = target?.id ?? plan.activeId;
     const name = target?.name ?? plan.state?.providers.find((provider) => provider.id === id)?.name ?? "The provider";
     const stated = usageLimitResetAt(error);
-    limited.push({ name, until: record(id, { resetAt: stated ?? unstatedLimitEnd(error) }) ?? stated });
+    const saved = record(id, { resetAt: stated ?? unstatedLimitEnd(error) });
+    if (saved && id) switchedOff.add(id);
+    limited.push({ name, until: saved ?? stated });
   };
-  const routed = plan.routes.length ? { routes: plan.routes, balancer: rest.balancer ?? providerBalancer } : {};
+  const routed = plan.routes.length ? { routes: plan.routes, balancer } : {};
   const endpoint = plan.endpoint ? { endpoint: plan.endpoint, mode: rest.mode ?? plan.endpoint.toolMode } : {};
   try {
     return await executeLlmCall(messages, onText, signal, { ...rest, ...endpoint, ...routed, onUsageLimit });
