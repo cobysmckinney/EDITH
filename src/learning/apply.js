@@ -86,9 +86,10 @@ function writeSkill({ mode, skill }, sessionId) {
 }
 
 // mode: "auto" applies, "suggest" queues; an update of a skill whose text the
-// reflection never saw (see resolveTarget) is always queued for review.
+// reflection never saw (see resolveTarget), or of one learned with /learn, is
+// always queued for review. reviewed: the user approved this very proposal.
 // Returns a result with a notice text, or { status: "rejected"|"skipped", reasons }.
-export function applyProposal(proposal, { mode, sessionId = "", skills = [], reason = "", seenSkills = null }) {
+export function applyProposal(proposal, { mode, sessionId = "", skills = [], reason = "", seenSkills = null, reviewed = false }) {
   if (!proposal || proposal.action === "none") return { status: "skipped", reasons: ["none"] };
   if (proposal.action === "save_memory") {
     const safety = checkMemorySafety(proposal.memory);
@@ -110,7 +111,10 @@ export function applyProposal(proposal, { mode, sessionId = "", skills = [], rea
   if (target.rejected) return { status: "rejected", kind: "skill", reasons: [target.rejected] };
   const safety = checkSkillSafety(target.skill, { builtInNames: builtInNames() });
   if (!safety.ok) return { status: "rejected", kind: "skill", reasons: safety.reasons };
-  if (mode === "suggest" || target.unseen) {
+  // A skill learned from the user's documents (/learn) follows those
+  // documents: the background review may propose a change, never make one.
+  const fromSource = !reviewed && target.mode === "update" && Boolean(readSkillFile(target.skill.name)?.meta?.source);
+  if (mode === "suggest" || target.unseen || fromSource) {
     const queued = queueSuggestion({ kind: "skill", mode: target.mode, skill: target.skill, sessionId,
       reason: proposal.patch_reason || reason });
     const result = { status: "queued", kind: "skill", mode: target.mode, name: target.skill.name, suggestionId: queued.id };
@@ -132,7 +136,7 @@ export function approveSuggestion(id, skills) {
   }
   if (suggestion.kind === "merge") return applyMerge(suggestion, suggestion.sessionId);
   return applyProposal({ action: suggestion.mode === "update" ? "update_skill" : "create_skill", skill: suggestion.skill,
-    patch_reason: suggestion.reason }, { mode: "auto", sessionId: suggestion.sessionId, skills });
+    patch_reason: suggestion.reason }, { mode: "auto", sessionId: suggestion.sessionId, skills, reviewed: true });
 }
 
 // A curator merge: the merged text becomes a new version of `into` (its

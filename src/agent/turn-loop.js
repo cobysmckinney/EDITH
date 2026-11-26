@@ -29,6 +29,7 @@ import { createTaskEvidence, taskOutcome, isVerifiable } from "../task-evidence.
 import { describeAttachments, attachmentRecord, imagePartsFor } from "../attachments.js";
 import { yieldToEventLoop, toolLocation, summarizeToolResult } from "./tool-dispatch.js";
 import { featureTurnNotes, featureRequiredGroups, restoreFeatureSessionFields } from "../features/index.js";
+import { LEARN_NOTE_TITLE, learnStandards } from "../learning/from-source.js";
 
 const MAX_PROTOCOL_RETRIES = 3;
 
@@ -461,6 +462,10 @@ This is the last reply allowed for this request (MAX_TOOL_ROUNDS). Do not reques
       if (folderNote) turn.notes["Working folder changed"] = folderNote;
     }
     const notes = { ...turn.notes };
+    // A /learn task (and a /continue of it) carries its standards here, where
+    // compaction of a long run cannot drop them.
+    const learningSource = ctx.learningSource?.();
+    if (learningSource) notes[LEARN_NOTE_TITLE] = learnStandards(learningSource);
     if (ctx.latestTaskUpdate?.taskId === ctx.activeTaskEvidence?.taskId && ctx.latestTaskUpdate.status === 'applied') {
       notes['Task correction (continuation note)'] = `An update was applied. Current correction: ${ctx.latestTaskUpdate.text.slice(0, 500)}${ctx.latestTaskUpdate.text.length > 500 ? ' [note abbreviated; consult saved task history before acting]' : ''}. Do not replay earlier proposed actions.`;
     }

@@ -2,7 +2,7 @@ import React, { useCallback, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { Markdown } from './Markdown.jsx';
 import { PageHeader, Empty, useLoader } from './ui.jsx';
-import { skillBadge, skillStatsText, LEARNING_MODE_LABELS } from './learning-view.js';
+import { skillBadge, skillStatsText, skillSourceText, LEARNING_MODE_LABELS } from './learning-view.js';
 
 const api = window.edith;
 
@@ -40,6 +40,7 @@ function SkillRow({ skill, onUse, onChanged, onError }) {
   const [history, setHistory] = useState(false);
   const badge = skillBadge(skill);
   const stats = skillStatsText(skill);
+  const source = skillSourceText(skill);
   const undo = () => api.learning.undo(skill.name).then(onChanged).catch(onError);
   const archive = () => api.learning.archive(skill.name).then(onChanged).catch(onError);
   return <div className="row">
@@ -48,6 +49,7 @@ function SkillRow({ skill, onUse, onChanged, onError }) {
         <div className="row-title"><span>{skill.name}</span>{badge && <span className={`tag ${badge.tone}`}>{badge.label}</span>}</div>
         <div className="row-sub">{summary(skill)}</div>
         {stats && <div className="row-sub skill-stats">{stats}</div>}
+        {source && <div className="row-sub skill-stats">{source}</div>}
       </div>
     </button>
     {open && <div className="row-body">
@@ -116,6 +118,7 @@ export function SkillsPage({ refresh, onError, onCompose }) {
   return <main className="page" aria-label="Skills">
     <PageHeader title="Skills" description="Step-by-step workflows EDITH follows. It picks a matching one on its own, or you can start one here.">
       <button className="outline-button" onClick={() => api.openFolder('skills').catch(onError)}><Icon name="folder" size={15} /> Open folder</button>
+      <button className="outline-button" title="Point EDITH at a folder of SOPs, a document or a web page and it saves a skill for each procedure" onClick={() => onCompose('/learn ')}><Icon name="layers" size={15} /> Learn from documents</button>
       <button className="primary-button" onClick={() => onCompose('/author-skill ')}><Icon name="plus" size={16} /> Teach a new skill</button>
     </PageHeader>
     {error && <p className="load-error">{error}</p>}
@@ -124,7 +127,7 @@ export function SkillsPage({ refresh, onError, onCompose }) {
       <h2 className="section-title">Yours</h2>
       {personal.length
         ? <div className="rows">{personal.map(skill => <SkillRow key={skill.name} skill={skill} onUse={use} onChanged={changed} onError={onError} />)}</div>
-        : <Empty title="No skills of your own yet">Teach one by describing a task you repeat, or let EDITH learn them from your work. EDITH asks questions, then writes the steps down for next time.</Empty>}
+        : <Empty title="No skills of your own yet">Teach one by describing a task you repeat, have EDITH learn your SOPs from a folder or a web page, or let it learn from your work. Either way the steps are written down for next time.</Empty>}
       <h2 className="section-title">Built in</h2>
       <div className="rows">{builtIn.map(skill => <SkillRow key={skill.name} skill={skill} onUse={use} onChanged={changed} onError={onError} />)}</div>
     </>}

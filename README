@@ -1128,6 +1128,37 @@ COMMANDS
            Existing skills are never overwritten. Keep answering
            normally; there is no separate stop step.
 
+       /learn <what to learn from>
+           Have EDITH learn from something and save it as skills, so it can
+           do that work the way the source says:
+               /learn the SOPs in C:\Company\SOPs
+               /learn https://docs.example.com/returns-policy, focus on refunds
+               /learn how I just filed that expense report
+           The source is whatever you describe: a folder of SOPs or manuals,
+           one document (text, PDF, Word, Excel, PowerPoint), a web page, a
+           workflow you spell out, what was just done in the conversation, or
+           attached files. There is no separate import step: /learn starts an
+           ordinary task, and EDITH reads the source with its usual tools, one
+           document at a time, and saves one skill per procedure (usually one
+           per SOP) in ~/.edith/skills with save_skill. Each skill has the
+           built-in workflows' shape (When to use, Before starting, Procedure,
+           Pitfalls, Verification), ends with the document it came from, and
+           keeps the source's order, roles, thresholds and required approvals
+           as steps where EDITH stops and asks; nothing the source does not
+           say is added. EDITH then follows a learned skill whenever a task
+           matches it, or start one with /skills run <name> <task>.
+           Saves follow the chat's approval mode: in ask mode every skill is
+           shown first; in auto mode they are saved and listed in the report.
+           Skills are saved only while the /learn task runs (/continue keeps
+           it; any other message ends it). Learning a changed source again
+           updates the same skills, and earlier versions stay in
+           ~/.edith/skills/.history (/skills undo <name>). Skills containing
+           secrets, approval bypasses or EDITH settings are refused. The
+           background learning loop never rewrites a /learn skill (it may
+           suggest a change for your review) and /skills curate never merges
+           or archives one. In the desktop app, Skills, Learn from documents
+           starts the command.
+
        /agents [status|edit|on|off|path]
            Inspect, toggle, or edit the workspace AGENTS.md guidance file.
            /notes remains available as a compatibility alias.

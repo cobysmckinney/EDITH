@@ -55,26 +55,31 @@ const now = () => new Date().toISOString();
 // history first. mode "create" refuses to replace an existing skill.
 // Returns { action: "created"|"updated", name, version, previousVersion }.
 export function saveLearnedSkill({ skill, sessionId = "", mode = "create" }) {
-  const name = checkName(skill.name);
+  return saveSkillText({ name: skill.name, description: skill.description, body: renderSkillBody(skill), sessionId, mode });
+}
+
+// The same, for a skill whose Markdown is already written (/learn). source:
+// what it was learned from; an update without one keeps the skill's source.
+export function saveSkillText({ name, description, body, source = "", sessionId = "", mode = "create" }) {
+  checkName(name);
   const existing = readSkillFile(name);
   if (mode === "create" && existing) throw new Error(`A skill named ${name} already exists.`);
   if (mode === "update" && !existing) throw new Error(`No skill named ${name} to update.`);
-  const body = renderSkillBody(skill);
   const timestamp = now();
   let meta;
   if (existing) {
     const previousVersion = existing.meta?.version ?? 1;
     atomicWrite(historyPath(name, previousVersion), existing.raw);
     meta = { ...(existing.meta ?? { origin: "personal", created: timestamp, uses: 0, successes: 0, failures: 0, last_used: "" }),
-      description: skill.description, updated: timestamp, version: previousVersion + 1,
-      learned_from: sessionId || existing.meta?.learned_from || "" };
+      description, updated: timestamp, version: previousVersion + 1,
+      learned_from: sessionId || existing.meta?.learned_from || "", ...(source ? { source } : {}) };
     // A hand-written .txt skill becomes Markdown; its original stays in history.
     if (!existing.path.endsWith(".md")) rmSync(existing.path, { force: true });
     atomicWrite(skillPath(name), formatLearnedSkill(meta, body));
     return { action: "updated", name, version: meta.version, previousVersion };
   }
-  meta = { origin: "learned", description: skill.description, learned_from: sessionId, created: timestamp, updated: timestamp,
-    version: 1, uses: 0, successes: 0, failures: 0, last_used: "" };
+  meta = { origin: "learned", description, learned_from: sessionId, created: timestamp, updated: timestamp,
+    version: 1, uses: 0, successes: 0, failures: 0, last_used: "", ...(source ? { source } : {}) };
   atomicWrite(skillPath(name), formatLearnedSkill(meta, body));
   return { action: "created", name, version: 1, previousVersion: null };
 }

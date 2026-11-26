@@ -68,6 +68,23 @@ export const COMMANDS = [
     "tool) until it understands the task, then writes\n" +
     "~/.edith/skills/<name>.md. Keep answering normally; there is no separate\n" +
     "stop step." },
+  { name: "/learn", description: "Learn skills from documents, a page or a workflow", usage: "<what to learn from>", help:
+    "Have EDITH learn from something and save it as skills: a folder of SOPs or\n" +
+    "manuals, a single document (text, PDF, Word, Excel, PowerPoint), a web page, a\n" +
+    "workflow you describe, or what was just done in this conversation. Attached\n" +
+    "files count too. Examples:\n" +
+    "  /learn the SOPs in C:\\Company\\SOPs\n" +
+    "  /learn https://docs.example.com/returns-policy, focus on refunds\n" +
+    "  /learn how I just filed that expense report\n" +
+    "EDITH reads the source one document at a time and saves one skill per\n" +
+    "procedure in ~/.edith/skills, each naming the document it came from. It keeps\n" +
+    "the source's order, roles, thresholds and required approvals, and adds nothing\n" +
+    "the source does not say. Learning again from a changed source updates the same\n" +
+    "skills; earlier versions stay in their history (/skills undo <name>). Each save\n" +
+    "follows the chat's approval mode: in ask mode you see every skill first.\n" +
+    "Skills with passwords or keys, or that tell EDITH to skip approvals, are refused.\n" +
+    "Afterwards EDITH follows a learned skill when a task matches it, or start one\n" +
+    "with /skills run <name> <task>." },
   { name: "/mode", description: "Ask, auto or plan: how this chat approves changes", usage: "[ask|auto|plan]", help:
     "ask: every change waits for your approval. auto: changes run without asking.\n" +
     "plan: read-only. EDITH investigates and presents a plan; approve it and the chat\n" +

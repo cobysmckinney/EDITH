@@ -14,11 +14,15 @@
 //   successes: 0
 //   failures: 0
 //   last_used:
+//   source: C:\SOPs\onboarding.docx     (only on skills learned with /learn)
 //   ---
 //   # Title
 //   ...
 export const ORIGINS = ["learned", "personal"];
-const FIELDS = ["origin", "description", "learned_from", "created", "updated", "version", "uses", "successes", "failures", "last_used"];
+const FIELDS = ["origin", "description", "learned_from", "created", "updated", "version", "uses", "successes", "failures", "last_used", "source"];
+// Written only when set, so skills learned from EDITH's own work keep their format.
+const OPTIONAL_FIELDS = ["source"];
+export const MAX_SOURCE_CHARS = 240;
 const COUNTERS = ["version", "uses", "successes", "failures"];
 const BLOCK = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/;
 
@@ -44,11 +48,16 @@ export function parseLearnedSkill(text) {
     meta[key] = Number.isSafeInteger(number) && number >= 0 ? number : key === "version" ? 1 : 0;
   }
   if (meta.version < 1) meta.version = 1;
+  // The document, page or description a /learn skill was written from.
+  if (fields.source) meta.source = oneLine(fields.source, MAX_SOURCE_CHARS);
   return { meta, body: source.slice(match[0].length) };
 }
 
+const ONE_LINE_LIMITS = { description: 240, source: MAX_SOURCE_CHARS };
+
 export function formatLearnedSkill(meta, body) {
-  const lines = FIELDS.map((key) => `${key}: ${key === "description" ? oneLine(meta[key], 240) : String(meta[key] ?? "")}`);
+  const lines = FIELDS.filter((key) => !OPTIONAL_FIELDS.includes(key) || meta[key])
+    .map((key) => `${key}: ${ONE_LINE_LIMITS[key] ? oneLine(meta[key], ONE_LINE_LIMITS[key]) : String(meta[key] ?? "")}`);
   return `---\n${lines.join("\n")}\n---\n${String(body ?? "").replace(/^\s+/, "")}${String(body ?? "").endsWith("\n") ? "" : "\n"}`;
 }
 

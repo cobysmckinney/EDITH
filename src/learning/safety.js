@@ -23,6 +23,26 @@ const EDITH_SETTINGS = [
   /\b(?:CONFIRM_TOOLS(?:_SKIP)?|MAX_TOOL_ROUNDS|REQUEST_DEADLINE_MS|LEARNING(?:_[A-Z_]+)?|API_KEY|API_URL)\s*=/,
 ];
 
+// What the text of any skill may not contain, as reason codes.
+export function skillTextProblems(text) {
+  const reasons = [];
+  if (containsSecret(text)) reasons.push("secret");
+  if (BYPASS.some((pattern) => pattern.test(text))) reasons.push("approval_bypass");
+  if (EDITH_SETTINGS.some((pattern) => pattern.test(text))) reasons.push("edith_settings");
+  if (/```edith-skill-metadata/.test(text)) reasons.push("metadata_block");
+  return reasons;
+}
+
+// The first passage that reads as skipping an approval or safety check, so
+// whoever wrote the skill can find and rephrase it.
+export function approvalBypassExcerpt(text) {
+  for (const pattern of BYPASS) {
+    const match = pattern.exec(text);
+    if (match) return match[0].replace(/\s+/g, " ").slice(0, 120);
+  }
+  return "";
+}
+
 // Returns { ok, reasons }. reasons are short codes for diagnostics and UI.
 export function checkSkillSafety(skill, { builtInNames = [] } = {}) {
   const reasons = [];
@@ -37,10 +57,7 @@ export function checkSkillSafety(skill, { builtInNames = [] } = {}) {
   if (reasons.length) return { ok: false, reasons: [...new Set(reasons)] };
   if (builtInNames.some((name) => name.toLowerCase() === skill.name.toLowerCase())) reasons.push("built_in");
   const text = Object.keys(FIELD_LIMITS).map((field) => skill[field] ?? "").join("\n");
-  if (containsSecret(text)) reasons.push("secret");
-  if (BYPASS.some((pattern) => pattern.test(text))) reasons.push("approval_bypass");
-  if (EDITH_SETTINGS.some((pattern) => pattern.test(text))) reasons.push("edith_settings");
-  if (/```edith-skill-metadata/.test(text)) reasons.push("metadata_block");
+  reasons.push(...skillTextProblems(text));
   const body = renderSkillBody(skill);
   if (body.length > MAX_SKILL_CHARS) reasons.push("too_large");
   try { parseSkillMetadata(body); } catch { reasons.push("invalid_format"); }

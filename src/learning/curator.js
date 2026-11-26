@@ -17,10 +17,13 @@ const SKILL_FIELDS = { description: 240, when_to_use: 1_500, steps: 8_000, pitfa
 
 export function learnedSkillRecords(skills) {
   // A hand-written file may have any name ("meeting notes.md"); only names
-  // the skill store can address are learned skills.
+  // the skill store can address are learned skills. A skill the user had
+  // EDITH learn from a source (/learn) is theirs to keep: it is never merged
+  // into another skill or archived for being unused.
   return skills.filter((skill) => !skill.builtIn && SKILL_FILE_NAME.test(skill.name)).map((skill) => {
     const file = readSkillFile(skill.name);
-    return file?.meta?.origin === "learned" ? { name: skill.name, description: file.meta.description, meta: file.meta, body: file.body, path: file.path } : null;
+    return file?.meta?.origin === "learned" && !file.meta.source
+      ? { name: skill.name, description: file.meta.description, meta: file.meta, body: file.body, path: file.path } : null;
   }).filter(Boolean).slice(0, MAX_SKILLS);
 }
 
