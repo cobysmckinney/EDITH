@@ -2,10 +2,9 @@
 // ~/.edith/usage.json with daily totals (400 days) and hourly totals (the
 // last few days, for the rolling 24-hour view). Bucket keys are UTC. Costs
 // are estimates from the PRICE_* settings.
-import { readFileSync, writeFileSync, renameSync, mkdirSync } from "node:fs";
-import { dirname } from "node:path";
-import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { USAGE_PATH } from "./constants.js";
+import { replaceStoreFile, withStoreLock } from "./store-file.js";
 
 const LEDGER_DAYS = 400;
 const LEDGER_HOURS = 96;
@@ -96,20 +95,37 @@ function keepNewest(buckets, limit) {
   for (const old of keys.slice(0, Math.max(0, keys.length - limit))) delete buckets[old];
 }
 
+// How long a write waits for another EDITH process to finish its own, which
+// takes that process a few milliseconds.
+const LEDGER_LOCK_WAIT_MS = 1_000;
+
+function addReplies(path, replies) {
+  const ledger = readLedger(path);
+  for (const { usage, cost, model, date } of replies) {
+    ledger.days[dayKey(date)] = addToBucket(ledger.days[dayKey(date)], usage, cost, model);
+    ledger.hours[hourKey(date)] = addToBucket(ledger.hours[hourKey(date)], usage, cost, model);
+  }
+  keepNewest(ledger.days, LEDGER_DAYS);
+  keepNewest(ledger.hours, LEDGER_HOURS);
+  replaceStoreFile(path, JSON.stringify(ledger));
+}
+
+// Adds replies to the ledger file. The desktop, the scheduler and a terminal
+// session record usage at the same time, so the file is read and replaced
+// under its lock: no process writes over what another just added. When the
+// lock stays taken the replies are written without it rather than dropped.
+function writeLedger(path, replies) {
+  try { withStoreLock(path, () => addReplies(path, replies), { waitMs: LEDGER_LOCK_WAIT_MS }); }
+  catch (error) {
+    if (error.code !== "ELOCKED") throw error;
+    addReplies(path, replies);
+  }
+}
+
 // Adds one reply to this day's and this hour's totals. Failures are ignored:
 // accounting must never break a request.
 export function recordLedger(usage, cost, { model = "", path = USAGE_PATH, date = new Date() } = {}) {
-  try {
-    const ledger = readLedger(path);
-    ledger.days[dayKey(date)] = addToBucket(ledger.days[dayKey(date)], usage, cost, model);
-    ledger.hours[hourKey(date)] = addToBucket(ledger.hours[hourKey(date)], usage, cost, model);
-    keepNewest(ledger.days, LEDGER_DAYS);
-    keepNewest(ledger.hours, LEDGER_HOURS);
-    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-    const temporary = `${path}.${randomUUID()}.tmp`;
-    writeFileSync(temporary, JSON.stringify(ledger), { mode: 0o600 });
-    renameSync(temporary, path);
-  } catch {}
+  try { writeLedger(path, [{ usage, cost, model, date }]); } catch {}
 }
 
 const count = (value) => (Number.isFinite(value) && value >= 0 ? value : 0);

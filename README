@@ -670,6 +670,19 @@ MODEL PROVIDERS
        appear as one provider until another is added. Every provider needs a
        key; for a local server that needs none, enter any placeholder.
 
+       A saved key is only sent to the address it was saved for. Editing a
+       provider with the key left blank keeps the key while the address
+       (scheme, host, port and path) stays the same; any other address asks
+       for its key again. /settings and first-run setup in the terminal
+       follow the same rule for API_URL and API_KEY.
+
+       Providers are kept in ~/.edith/providers.json. If that file cannot be
+       read (a hand edit that broke the JSON), EDITH says so and leaves it
+       alone until it is fixed or removed, and nothing can be saved meanwhile;
+       it is never replaced with the provider from ~/.edith/config. Entries
+       EDITH cannot read (a mistyped one, or one saved by a newer version)
+       are not shown and stay in the file.
+
        Each desktop chat has its own provider and model, chosen in that
        chat's model picker and kept across restarts. Switching needs only that
        chat to be idle; other chats keep theirs and may keep working. The
