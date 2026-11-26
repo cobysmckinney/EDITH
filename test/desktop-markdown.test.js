@@ -158,3 +158,14 @@ test("pipe tables render with a header, body rows and alignment; text inside sta
     '<tbody><tr><td align="left"><strong>x</strong></td><td align="right">&lt;b>2&lt;/b></td></tr><tr><td align="left">y | z</td><td align="right">3</td></tr></tbody></table></div></div>');
   assert.equal(fullRender("| not a table |\nplain"), "<div><p>| not a table |\nplain</p></div>");
 });
+
+test("a line of unclosed brackets renders in linear time, and ordinary links still render", () => {
+  // Each took seconds when the link label could run to the end of the line.
+  for (const line of ["[a ".repeat(40_000), "[".repeat(80_000), `${"[x".repeat(20_000)}](https://example.test/)`]) {
+    const started = performance.now();
+    fullRender(line);
+    assert.ok(performance.now() - started < 1_500, `${line.slice(0, 6)}… took ${Math.round(performance.now() - started)} ms`);
+  }
+  assert.match(fullRender("See [the docs](https://example.test/docs) and [more (2)](https://example.test/a_(b))."),
+    /<a href="https:\/\/example\.test\/docs"[^>]*>the docs<\/a> and <a href="https:\/\/example\.test\/a_\(b\)"[^>]*>more \(2\)<\/a>/);
+});

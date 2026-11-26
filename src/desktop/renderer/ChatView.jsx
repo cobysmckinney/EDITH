@@ -11,6 +11,7 @@ import { Markdown } from './Markdown.jsx';
 import { SidePanel, SIDE_CLOSE_MS } from './SidePanel.jsx';
 import { BRAND } from './brand.js';
 import { chatStatusView, chatTitle, canSettle } from './chat-store.js';
+import { mayTakeFocus } from './focus-policy.js';
 
 const PLAN_MARKS = { pending: '○', in_progress: '◐', done: '✓', blocked: '!' };
 // After Stop, how long to wait before offering to force quit.
@@ -205,7 +206,9 @@ export function ChatView({ chat, summary, bot = null, providers, anyWorking, ove
   }, [chat.groups, chat.prompt, chat.plan, chat.followUp]);
   useChange(chat.restoreInput, value => value && setDraft(value));
   useChange(composeRequest, value => { if (value) { setDraft(value); actions.consumeCompose(); } });
-  useChange(chat.focusRequest, () => input.current?.focus());
+  // A finished reply offers the message box focus; it is not taken from
+  // another field the user is in (a chat being renamed, the address bar).
+  useChange(chat.focusRequest, () => { if (mayTakeFocus(document.activeElement, { ownField: input.current })) input.current?.focus(); });
   useChange(chat.followRequest, () => { following.current = true; setAtBottom(true); });
 
   const onScroll = event => {
