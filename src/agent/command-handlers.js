@@ -85,6 +85,9 @@ export function installCommandHandlers(ctx) {
       ctx.skillAuthoringName = "";
       ctx.conversationId = saved.conversationId;
       ctx.recoveryId = nextRecoveryId;
+      // The conversation is, so far, what that session holds. A scheduled
+      // run's session does not count: those are pruned per job.
+      ctx.noteConversationSaved(saved.scheduled ? null : saved.id);
       ctx.requestNumber = 0;
       // The totals belong to the conversation that was just replaced.
       usage.reset();

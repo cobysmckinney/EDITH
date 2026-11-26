@@ -54,7 +54,7 @@ on `edith:<channel>` and the main process rejects requests from any other frame.
 | `updateTask(chatId, taskId, text)` | `boolean` | A follow-up for the running task (`/update`): text of at most 50,000 characters, no attachments. `true` once it is queued; the chat then gets `follow-up` events (see Events). The agent keeps one unread follow-up per task, so one sent while an earlier one is still unread is combined with it (earlier text, blank line, new text) and neither is lost. |
 | `sideQuestion(chatId, text)` | `true` | A side question (`/btw`): at most 4,000 characters, validated in the preload and main. Works whether or not the chat is working and changes neither its status, its conversation nor its task. The answer arrives as `side` events. A newer question replaces one still being answered. |
 | `dismissSide(chatId, id)` | `boolean` | The side answer's panel was closed: stops question `id` if it is still being answered (`true` when it was). |
-| `attachDialog(chatId)` / `attachFiles(chatId, files)` / `attachData(chatId, name, bytes)` | `[{ id, name, kind, size }]` | Staged per chat, at most 10 per message. |
+| `attachDialog(chatId)` / `attachFiles(chatId, files)` / `attachData(chatId, name, bytes)` | `[{ id, name, kind, size }]` | Staged per chat, at most 10 per message. Files attached in one call are staged together or not at all: when one cannot be attached (too large, a folder) or they do not all fit, the call rejects and stages nothing. |
 | `removeAttachment(chatId, id)` | `boolean` | |
 | `save(chatId)` | session id | `/save` in that chat (chat must be idle). Like `deleteSession`, it leaves a task paused on a usage limit waiting to continue. |
 | `resume(chatId, sessionId, here = false)` | `{ chatId }` | Resumes into that chat, replacing its conversation; if another chat already has the session open, activates that chat and returns its id instead. |
@@ -333,7 +333,13 @@ batched per chat). Events without `chatId` are global.
 its last `reset`, oldest first, preceded by the chat's `initialize` event (its
 command list is sent once, at start) (consecutive `append`s merged; one-off hints
 `restore-input`, `focus`, `follow`, `activity-visible` and `side` answers omitted). Bounded to 5000
-events / ~3M characters; `truncated` means the oldest were dropped. To switch
+events / ~3M characters; `truncated` means the oldest were dropped. What the
+dropped events left in effect still comes first, so a truncated snapshot
+rebuilds the same state: the latest `initialize`, `meta`, `state`, `plan`,
+`usage` and `reasoning-visible`; the `run-start` of a run whose `finished` was
+not dropped (every step in a snapshot follows its `run-start`) and the
+`step-start` of its steps still running (at most 64); a `prompt` not yet
+dismissed; and a `follow-up` still `queued`. To switch
 views without gaps: buffer live events for the chat, apply the snapshot, then
 apply buffered events with `seq > snapshot.seq` (the preload's `show()` does this).
 
@@ -358,12 +364,14 @@ chat's events plus global ones. `edith.chats.show(chatId)` switches it (sends a
 
 Closing the window (or `updates.restart()`) does not stop work.
 
-- No chat is working: every chat quits (bounded, 15 s), Cua shuts down and
-  the process exits.
-- A chat is working, or waiting on a prompt: the process keeps running
-  without a window (`src/desktop/main.js`, `chats.drain`). Idle chats quit at
-  once. A chat that is waiting for an approval or an answer is stopped
-  instead of left waiting. The process exits when the last task ends. It
+- No chat has a task running: every chat quits (bounded, 15 s), Cua shuts
+  down and the process exits. A chat that only shows a prompt outside a task
+  (a `/settings` or `/model` picker, the AGENTS.md editor, first-run setup)
+  has no task: its prompt is dismissed and it reopens as an ordinary chat.
+- A chat has a task running: the process keeps running without a window
+  (`src/desktop/main.js`, `chats.drain`). The other chats quit at once. A
+  task that is waiting for an approval or an answer is stopped instead of
+  left waiting. The process exits when the last task ends. It
   publishes which chats it is finishing in `~/.edith/background` (chat and
   recovery ids only) and releases the single-instance lock, so EDITH can be
   opened again meanwhile. Its browser stays with it: tabs only the user used
@@ -395,6 +403,12 @@ A window opened while another process is finishing chats restores them with
   it needed an answer after the window closed, it was stopped, or the other
   process exited first. Those cases (other than a stop) set `outcome` to
   `Needs attention`.
+- The other process rewrites its record every 5 s while it works (its
+  heartbeat). A record that stays unchanged for a minute is taken as left by
+  a process that is gone, even when its PID still answers (the PID may now
+  belong to another program): the chat stops being `background` as if that
+  process had exited. A record from a release that wrote no heartbeat is
+  judged by its PID alone.
 
 `forceQuit()`, and Ctrl+C in the launcher's console, still stop everything.
 
