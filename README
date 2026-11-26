@@ -556,8 +556,12 @@ WEB, MEMORY AND PLANS
        entries require exact scope in memory_search. Provenance and observation
        dates are declarations, not host verification. Replacement links can
        hide obsolete entries, but automatic contradiction invalidation is not
-       supported. Use memory_search for details, memory_save to edit and
-       memory_delete to remove. Text resembling credentials is refused.
+       supported. An entry stays hidden while the one that replaced it exists,
+       however long the chain. Deleting the current end of a chain makes the
+       entry it replaced current again, and memory_delete says so; deleting an
+       entry from the middle keeps the older ones hidden. Use memory_search
+       for details, memory_save to edit and memory_delete to remove. Text
+       resembling credentials is refused.
 
        update_plan keeps a checklist for multi-step work: shown above the
        desktop composer, printed in the terminal, repeated to the model each

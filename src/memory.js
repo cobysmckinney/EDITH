@@ -100,20 +100,29 @@ function parsedMemories() {
   return records;
 }
 
+// Whether `successor` is a stored record that retires `previous`.
+const retires = (successor, previous) => Boolean(successor) && successor.replaces === previous.name && successor.name !== previous.name &&
+  successor.project === previous.project && successor.application === previous.application;
+
 export function listMemories() {
   // Copies, because the reverse-link derivation below and callers mutate them.
   const memories = parsedMemories().map((memory) => ({ ...memory }));
   // The successor is the single commit record for a replacement. Derive the
   // reverse link rather than writing the predecessor in a second transaction.
+  // Every stored successor retires its predecessor whatever its own state: in
+  // a chain A <- B <- C, B retires A although C has retired B.
   const byName = new Map(memories.map(memory => [memory.name, memory]));
+  const successorOf = new Map();
   for (const successor of memories) {
     const previous = byName.get(successor.replaces);
-    if (successor.status === 'active' && previous?.status === 'active' &&
-        successor.project === previous.project && successor.application === previous.application &&
-        !previous.replaced_by) {
-      previous.status = 'replaced';
-      previous.replaced_by = successor.name;
-    }
+    if (previous && retires(successor, previous) && !successorOf.has(previous.name)) successorOf.set(previous.name, successor.name);
+  }
+  for (const memory of memories) {
+    // A link stored in the file (an edit of a retired record writes it) holds
+    // while that successor does; once it is deleted the memory is current again.
+    const successor = retires(byName.get(memory.replaced_by), memory) ? memory.replaced_by : successorOf.get(memory.name);
+    if (successor) { memory.status = 'replaced'; memory.replaced_by = successor; }
+    else if (memory.replaced_by && !byName.has(memory.replaced_by)) { memory.status = 'active'; memory.replaced_by = undefined; }
   }
   return memories;
 }
@@ -158,25 +167,41 @@ export function saveMemory({ name, description, type = "fact", content, provenan
     provenance: provenance ?? existing?.provenance ?? 'inferred', project: project ?? existing?.project, application: application ?? existing?.application,
     observed_at: observed_at ?? existing?.observed_at, status: existing?.status ?? 'active', replaces: replaces ?? existing?.replaces,
     replaced_by: existing?.replaced_by };
-  const path = join(MEMORY_DIR, `${name}.md`);
-  const temporary = join(MEMORY_DIR, `.${name}.${randomUUID()}.tmp`);
+  const path = writeMemoryFile(memory, 'Memory storage failed; no replacement committed.');
+  return { ...memory, path, created: !existing };
+}
+
+// One atomic write of a memory's file (a temporary file renamed into place).
+function writeMemoryFile(memory, failure) {
+  const path = join(MEMORY_DIR, `${memory.name}.md`);
+  const temporary = join(MEMORY_DIR, `.${memory.name}.${randomUUID()}.tmp`);
   try {
     writeFileSync(temporary, formatMemory(memory), { mode: 0o600, flag: "wx" });
     renameSync(temporary, path);
   } catch {
-    throw new Error('Memory storage failed; no replacement committed.');
+    throw new Error(failure);
   } finally {
     rmSync(temporary, { force: true });
     invalidateMemoryCache();
   }
-  return { ...memory, path, created: !existing };
+  return path;
 }
 
+// Deleting B from a chain A <- B <- C must not bring A back as current: C
+// takes over B's link first, in one write, so a crash in between leaves A
+// retired. Deleting the current end of a chain does make the memory it
+// replaced current again; the result names it (`reactivated`) so the caller
+// can say so, or delete that one too.
 export function deleteMemory(name) {
-  const memory = readMemory(name);
+  const memories = listMemories();
+  const memory = memories.find((entry) => entry.name === name);
   if (!memory) throw new Error(`No memory named ${name}.`);
+  const previous = memories.find((entry) => entry.name === memory.replaces && entry.replaced_by === name);
+  const successor = memories.find((entry) => entry.name === memory.replaced_by && entry.replaces === name);
+  if (previous && successor) writeMemoryFile({ ...successor, replaces: previous.name }, 'Memory storage failed; nothing was deleted.');
   try { rmSync(memory.path); } finally { invalidateMemoryCache(); }
-  return memory;
+  const reactivated = previous && !successor && readMemory(previous.name)?.status === 'active' ? previous.name : undefined;
+  return { ...memory, reactivated };
 }
 
 // Whether a memory belongs to the given project/application context (an
@@ -334,8 +359,11 @@ function fitSearchResults(memories) {
 }
 
 export function memoryDeleteTool(args = {}) {
-  try { deleteMemory(args.name); return { action: "memory_deleted", name: args.name }; }
-  catch (error) { return { error: error.message }; }
+  try {
+    const { reactivated } = deleteMemory(args.name);
+    return { action: "memory_deleted", name: args.name, ...(reactivated ? { reactivated,
+      note: `${reactivated}, which this memory had replaced, is current again. Delete it too if it should also be forgotten.` } : {}) };
+  } catch (error) { return { error: error.message }; }
 }
 
 export const MEMORY_TOOL_DEFINITIONS = [
