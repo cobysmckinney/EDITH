@@ -1,7 +1,7 @@
 // The desktop app's main process: the open-chat list, what happens to chats
 // when the window closes, and what the next window restores. No Electron:
 // real agents, mock model clients, and everything under an isolated home.
-import test, { after, beforeEach } from "node:test";
+import test, { after, afterEach, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -45,6 +45,18 @@ function setup() {
 }
 const readList = (path) => JSON.parse(readFileSync(path, "utf8"));
 
+// After each test every held reply is let go and every manager is quit, so a
+// failed assertion cannot leave a task (and with it the test run) waiting. A
+// manager finishing chats in the background only ends once their tasks have.
+const managers = [], gates = [];
+afterEach(async () => {
+  for (const open of gates.splice(0)) open();
+  for (const manager of managers.splice(0)) {
+    await until(() => !manager.anyWorking(), "tasks ending").catch(() => {});
+    await manager.quitAll({ timeoutMs: 500 }).catch(() => {});
+  }
+});
+
 // One EDITH process: a chat manager over the saved list at listPath. Not
 // started: the renderer's `ready` is manager.start().
 function processOver(listPath, { reply = async () => final("ok"), ...options } = {}) {
@@ -54,6 +66,7 @@ function processOver(listPath, { reply = async () => final("ok"), ...options } =
     agentDependencies: { executeLlmCall: (messages, _onText, signal) => reply(messages, signal), loadCustomTools: async () => [] },
     ...options,
   });
+  managers.push(manager);
   return { manager, events };
 }
 async function started(listPath, options) {
@@ -97,7 +110,8 @@ const sessionFiles = () => (existsSync(SESSION_DIR) ? readdirSync(SESSION_DIR).f
 const conversationText = (manager, id) => JSON.stringify(manager.get(id).agent.conversation);
 const notFound = (events) => events.filter((event) => event.type === "message" && /could not be found/.test(event.entry.text));
 const settledDown = (manager) => manager.list().chats.every((chat) => chat.ready && chat.status !== "working");
-function deferred() { let resolve; const promise = new Promise((r) => { resolve = r; }); return { promise, resolve }; }
+// A reply held until the test lets it go.
+function deferred() { let resolve; const promise = new Promise((r) => { resolve = r; }); gates.push(resolve); return { promise, resolve }; }
 function abortable(promise, signal) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(signal.reason);
@@ -214,3 +228,36 @@ test("after a restart the chat on screen is not marked unseen; the others that f
   assert.equal(summaryOf(next.manager, other).status, "done");
   await next.manager.quitAll({ timeoutMs: 2000 });
 });
+test("a chat that only shows a picker is not background work when the window closes (#161)", async () => {
+  const env = twoProcesses();
+  const gate = deferred();
+  const old = await started(env.listPath, { reply: holdThenFinish(gate), background: env.registry(3001), backgroundPollMs: 20 });
+  // /settings in an empty chat: a picker is open, no task runs.
+  old.manager.submit(old.first, "/settings");
+  await until(() => summaryOf(old.manager, old.first).status === "awaiting_approval", "the settings picker");
+  assert.equal(old.manager.anyWorking(), true, "an open prompt still holds back global settings changes");
+  assert.equal(old.manager.anyTaskRunning(), false, "but there is no task to finish without the window");
+
+  // Another chat does work, so the window's process stays to finish it.
+  const worker = old.manager.create().id;
+  await old.manager.whenStarted(worker);
+  old.manager.submit(worker, "long task");
+  await until(() => old.manager.get(worker).agent.busy, "task running");
+  assert.equal(old.manager.anyTaskRunning(), true);
+  let done = false;
+  assert.equal(old.manager.drain({ onDone: () => { done = true; }, pollMs: 10 }), 1, "only the chat with a task continues");
+  const record = JSON.parse(readFileSync(join(env.directory, "3001.json"), "utf8"));
+  assert.deepEqual(record.chats.map((chat) => chat.id), [worker]);
+  gate.resolve();
+  await until(() => done, "the closed window's process finishing");
+  env.live.delete(3001);
+
+  const next = await started(env.listPath, { reply: holdThenFinish(gate), background: env.registry(3002), backgroundPollMs: 20 });
+  await until(() => settledDown(next.manager), "every chat restored");
+  const shown = summaryOf(next.manager, old.first);
+  assert.deepEqual([shown.status, shown.outcome, shown.unseen], ["idle", null, false], "the picker's chat is an ordinary idle chat");
+  assert.deepEqual(messagesOf(next.events, old.first).filter((text) => /could not be found|needed your answer/.test(text)), []);
+  assert.match(conversationText(next.manager, worker), /long task finished/);
+  await next.manager.quitAll({ timeoutMs: 2000 });
+});
+

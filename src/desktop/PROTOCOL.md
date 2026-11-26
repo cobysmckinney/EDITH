@@ -358,12 +358,14 @@ chat's events plus global ones. `edith.chats.show(chatId)` switches it (sends a
 
 Closing the window (or `updates.restart()`) does not stop work.
 
-- No chat is working: every chat quits (bounded, 15 s), Cua shuts down and
-  the process exits.
-- A chat is working, or waiting on a prompt: the process keeps running
-  without a window (`src/desktop/main.js`, `chats.drain`). Idle chats quit at
-  once. A chat that is waiting for an approval or an answer is stopped
-  instead of left waiting. The process exits when the last task ends. It
+- No chat has a task running: every chat quits (bounded, 15 s), Cua shuts
+  down and the process exits. A chat that only shows a prompt outside a task
+  (a `/settings` or `/model` picker, the AGENTS.md editor, first-run setup)
+  has no task: its prompt is dismissed and it reopens as an ordinary chat.
+- A chat has a task running: the process keeps running without a window
+  (`src/desktop/main.js`, `chats.drain`). The other chats quit at once. A
+  task that is waiting for an approval or an answer is stopped instead of
+  left waiting. The process exits when the last task ends. It
   publishes which chats it is finishing in `~/.edith/background` (chat and
   recovery ids only) and releases the single-instance lock, so EDITH can be
   opened again meanwhile.

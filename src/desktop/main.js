@@ -721,7 +721,8 @@ app.whenReady().then(async () => {
     event.preventDefault();
     closing = true;
     updates.dispose();
-    if (!stopEverything && chats.anyWorking()) { continueInBackground(); return; }
+    // Only a task goes on without the window; an open picker or setup prompt does not.
+    if (!stopEverything && chats.anyTaskRunning()) { continueInBackground(); return; }
     // The browser's hidden window goes first, so closing this one ends EDITH.
     const finish = () => { browser.dispose(); if (!window.isDestroyed()) window.destroy(); };
     scheduler.stop();

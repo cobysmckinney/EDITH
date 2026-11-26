@@ -931,6 +931,17 @@ export function createChatManager(options) {
     return [...chats.values()].some((chat) => isWorking(chat) || chat.ui.prompting);
   }
 
+  // A task that goes on without its window: a request in flight, or input
+  // just sent that has not started one yet. A chat that only waits on a
+  // prompt (a /settings or /model picker, the AGENTS.md editor, first-run
+  // setup) has none: nobody could answer it, and it has nothing to finish.
+  const hasTask = (chat) => Boolean(chat.agent?.busy || (chat.submitting && !chat.ui.prompting));
+
+  // Whether closing the window now leaves work to finish in the background.
+  function anyTaskRunning() {
+    return [...chats.values()].some((chat) => !chat.background && !chat.closing && hasTask(chat));
+  }
+
   // Global settings (model, provider, endpoint, tool mode) change only while
   // no chat is working; they then apply to every chat.
   function assertNoneWorking() {
@@ -973,9 +984,9 @@ export function createChatManager(options) {
 
   // --- Background work ------------------------------------------------------
   // After the window closes (or EDITH restarts into an update), chats that
-  // are working keep going in this process; idle ones quit at once. Each
-  // finished chat is saved, released (its recovery record can then be
-  // resumed elsewhere) and reported to the registry; a newer window opens it.
+  // have a task (hasTask) keep going in this process; the others quit at
+  // once. Each finished chat is saved, released (its recovery record can then
+  // be resumed elsewhere) and reported to the registry; a newer window opens it.
 
   const working = (chat) => isWorking(chat) || chat.ui.prompting;
 
@@ -984,7 +995,10 @@ export function createChatManager(options) {
   function stopInBackground(chat, reason) {
     const entry = draining?.entries.get(chat.id);
     if (!entry || entry.done) return;
-    entry.reason ??= reason;
+    // A reason is what the next window tells the user about a task that was
+    // cut short. A command that only asked something (no request in flight)
+    // ends with its prompt and leaves nothing to tell.
+    if (chat.agent.busy) entry.reason ??= reason;
     chat.ui.cancelModal();
     chat.agent.cancel(false, reason === "needs_answer" ? "EDITH closed (needs an answer)" : "another window");
   }
@@ -993,7 +1007,12 @@ export function createChatManager(options) {
     const entry = draining.entries.get(chat.id);
     if (entry.finishing) return;
     entry.finishing = true;
-    try { entry.sessionId = chat.agent.persistConversation?.() ?? entry.sessionId; } catch { /* the last checkpoint stands */ }
+    // A chat without a conversation has no session: the recovery id recorded
+    // when the window closed was never written.
+    if (!chat.agent.conversation.length) entry.sessionId = null;
+    else {
+      try { entry.sessionId = chat.agent.persistConversation?.() ?? entry.sessionId; } catch { /* the last checkpoint stands */ }
+    }
     await bounded(chat.agent.quit(), 5000);
     entry.done = true;
     publishDrain();
@@ -1021,8 +1040,8 @@ export function createChatManager(options) {
     draining.onDone();
   }
 
-  // Keeps working chats running without a window. onDone runs once every one
-  // has finished (at once when none is working). Returns how many continue.
+  // Keeps chats with a task running without a window. onDone runs once every
+  // one has finished (at once when there is none). Returns how many continue.
   function drain({ onDone = () => {}, pollMs = 1000 } = {}) {
     if (draining) return draining.entries.size;
     keepIdleConversations();
@@ -1031,7 +1050,7 @@ export function createChatManager(options) {
     clearInterval(watchTimer);
     draining = { entries: new Map(), onDone, timer: null, finished: false };
     for (const chat of chats.values()) {
-      if (!chat.background && working(chat)) {
+      if (!chat.background && !chat.closing && hasTask(chat)) {
         draining.entries.set(chat.id, { id: chat.id, sessionId: chat.agent.recoveryId ?? null, done: false, reason: null, finishing: false });
       } else bounded(chat.agent.quit(), 5000);
     }
@@ -1110,7 +1129,7 @@ export function createChatManager(options) {
     get configured() { return configured; },
     get(chatId) { return get(chatId); },
     list, start, create, snapshot, whenStarted, activate, markSeen, rename, submit, settle, clearSettled, setModel, command, updateTask, sideQuestion, dismissSide, cancel, answer, answerCredential, close, closeAdmin, setMode, setDirectory, setForeground,
-    openSession, chatWithSession, openBot, closeBot, forgetMissingBots, botRunFinished, deliverBotReports, sessionBot, anyWorking, assertNoneWorking, settingsChat, afterSettingsChange, quitAll, debugState, emitStatus,
+    openSession, chatWithSession, openBot, closeBot, forgetMissingBots, botRunFinished, deliverBotReports, sessionBot, anyWorking, anyTaskRunning, assertNoneWorking, settingsChat, afterSettingsChange, quitAll, debugState, emitStatus,
     workingCount, drain,
     get draining() { return Boolean(draining); },
   };
