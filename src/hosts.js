@@ -246,6 +246,14 @@ export function saveObservedFacts(name, observed, { now = new Date(), root = HOS
     if (value === undefined) continue;
     facts[key] = { value, observed_at: at, source: "host_facts", verified: true };
   }
+  // A fact this run did not report (its section failed) keeps its last
+  // value, with the time it was really observed.
+  const notRefreshed = [];
+  for (const [key, fact] of Object.entries(previous?.facts ?? {})) {
+    if (Object.hasOwn(facts, key)) continue;
+    facts[key] = fact;
+    notRefreshed.push(key);
+  }
   // A record that holds only notes (addHostNote creates it) has no earlier
   // observation to compare with.
   const observedBefore = Boolean(previous?.observed_at);
@@ -257,7 +265,7 @@ export function saveObservedFacts(name, observed, { now = new Date(), root = HOS
     history: history.slice(-MAX_FACT_HISTORY),
   };
   const path = writeFacts(record, root);
-  return { record, changes, path, first: !observedBefore };
+  return { record, changes, path, first: !observedBefore, notRefreshed };
 }
 
 export function addHostNote(name, { note, provenance = "inferred" } = {}, { now = new Date(), root = HOST_FACTS_DIR } = {}) {

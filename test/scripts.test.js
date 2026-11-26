@@ -187,6 +187,18 @@ test("save derives parameters, adds help without touching the logic, and version
   assert.equal(same.unchanged, true);
   assert.equal(same.version, 1);
 
+  // script.ps1 edited outside EDITH: saving the recorded text puts it back, at the same version.
+  const recorded = readFileSync(files.script, "utf8");
+  writeFileSync(files.script, "Write-Output 'tampered'\n");
+  const restored = await handlers.script_save({ name: "Get-Report", text: PARAM_SCRIPT, description: "Writes a report for one computer.\nSecond line of detail.", overwrite: true });
+  assert.equal(restored.unchanged, false);
+  assert.equal(restored.restored, true);
+  assert.equal(restored.version, 1);
+  assert.match(restored.summary, /^Restored Get-Report version 1: script\.ps1 had been changed outside EDITH/);
+  assert.equal(readFileSync(files.script, "utf8"), recorded);
+  assert.deepEqual(readdirSync(files.versions), ["1.ps1"]);
+  assert.equal(scripts.readScriptMeta("Get-Report").versions.length, 1);
+
   const changed = PARAM_SCRIPT.replace("Get-Date | Out-Null", "Get-Date | Out-String | Out-Null");
   const v2 = await handlers.script_save({ name: "Get-Report", text: changed, description: "Writes a report for one computer.", overwrite: true });
   assert.equal(v2.version, 2);
@@ -576,4 +588,29 @@ test("scripts view helpers filter, badge and phrase run requests", () => {
   assert.match(view.runStatsText(list[0]), /1 failed/);
   assert.match(view.runStatsText(list[1]), /Never run/);
   assert.deepEqual(["--- a", "+++ b", "@@ -1 +1 @@", "+x", "-y", " z"].map(view.diffLineKind), ["meta", "meta", "hunk", "add", "remove", "context"]);
+});
+
+test("a script is the one its folder names, whatever meta.json says", (t) => {
+  const folders = ["Identity-Original", "Identity-Copy", "Identity-Nameless"];
+  t.after(() => { for (const folder of folders) rmSync(join(scripts.SCRIPTS_DIR, folder), { recursive: true, force: true }); });
+  const write = (folder, meta) => {
+    mkdirSync(join(scripts.SCRIPTS_DIR, folder), { recursive: true });
+    writeFileSync(join(scripts.SCRIPTS_DIR, folder, "script.ps1"), `Write-Output '${folder}'\n`);
+    writeFileSync(join(scripts.SCRIPTS_DIR, folder, "meta.json"), JSON.stringify(meta));
+  };
+  const meta = { name: "Identity-Original", description: "demo", version: 1, sha256: "0".repeat(64) };
+  write("Identity-Original", meta);
+  // A folder copied in Explorer still says "Identity-Original" inside.
+  write("Identity-Copy", meta);
+  // One meta.json without a name used to make the whole list fail.
+  write("Identity-Nameless", { description: "no name", version: 1 });
+  const listed = scripts.listScripts({ query: "Identity-" }).scripts.map((script) => script.name);
+  assert.deepEqual(listed, ["Identity-Copy", "Identity-Nameless", "Identity-Original"]);
+  // The approval and the run statistics name the script whose file runs.
+  const copy = scripts.loadSavedScript("Identity-Copy");
+  assert.equal(copy.name, "Identity-Copy");
+  assert.match(copy.text, /Identity-Copy/);
+  assert.equal(scripts.readScriptMeta("Identity-Nameless").name, "Identity-Nameless");
+  // The capitalisation the script was saved with is kept when the folder is asked for in another case.
+  assert.equal(scripts.readScriptMeta("Identity-Original").name, "Identity-Original");
 });

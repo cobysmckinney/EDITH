@@ -164,6 +164,28 @@ test("host facts: a note is not an earlier observation, and removing facts remov
   assert.equal(hosts.removeFacts("web01", root), false);
 });
 
+test("host facts: a section that failed leaves its fact as it was, not as an empty list", async () => {
+  const { normalizeObservedFacts } = await import("../src/host-facts.js");
+  const root = join(fixture, "facts-partial");
+  // Only what the host reported is a fact: nothing here says "no disks, no administrators".
+  assert.deepEqual(normalizeObservedFacts({ computer_name: "WEB01", collection_errors: ["local admins: orphaned SID"] }), { computer_name: "WEB01" });
+  assert.deepEqual(normalizeObservedFacts({ local_admins: [], ip_addresses: "10.0.0.5", cpu: null }), { local_admins: [], ip_addresses: ["10.0.0.5"], cpu: [] });
+
+  const full = normalizeObservedFacts({ computer_name: "WEB01", local_admins: ["CORP\\A", "CORP\\B"], disks: [{ drive: "C:", size_gb: 100, free_gb: 40 }] });
+  const first = hosts.saveObservedFacts("web01", full, { root, now: new Date("2026-11-01T10:00:00Z") });
+  assert.deepEqual(first.notRefreshed, []);
+  // Get-LocalGroupMember threw this time; the disks were read and changed.
+  const partial = normalizeObservedFacts({ computer_name: "WEB01", disks: [{ drive: "C:", size_gb: 100, free_gb: 12 }], collection_errors: ["local admins: orphaned SID"] });
+  const second = hosts.saveObservedFacts("web01", partial, { root, now: new Date("2026-11-08T10:00:00Z") });
+  assert.deepEqual(second.changes.map((change) => change.fact), ["disks"]);
+  assert.deepEqual(second.notRefreshed, ["local_admins"]);
+  assert.deepEqual(second.record.facts.local_admins, { value: ["CORP\\A", "CORP\\B"], observed_at: "2026-11-01T10:00:00.000Z", source: "host_facts", verified: true });
+  assert.equal(second.record.facts.disks.observed_at, "2026-11-08T10:00:00.000Z");
+  // Reported empty is still a change.
+  const emptied = hosts.saveObservedFacts("web01", normalizeObservedFacts({ computer_name: "WEB01", local_admins: [] }), { root, now: new Date("2026-11-09T10:00:00Z") });
+  assert.deepEqual(emptied.changes, [{ fact: "local_admins", from: ["CORP\\A", "CORP\\B"], to: [] }]);
+});
+
 test("PowerShell stderr keeps a native program's text that comes before the CLIXML envelope", () => {
   const cleaned = cleanStderr('native-err\r\n#< CLIXML\r\n<Objs><S S="Error">ps-err_x000D__x000A_</S></Objs>');
   assert.equal(cleaned, "native-err\r\nps-err");

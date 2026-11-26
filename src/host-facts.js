@@ -75,6 +75,10 @@ Write-EdithResult $f
 
 const asList = (value, limit = MAX_LIST) => (Array.isArray(value) ? value : value === null || value === undefined || value === "" ? [] : [value])
   .filter((item) => item !== null && item !== undefined).slice(0, limit);
+// A list the host reported, or undefined when it did not: a section that
+// failed leaves its key out (and a line in collection_errors). An empty list
+// there would be stored as a verified "none" and logged as a change.
+const listFact = (value, convert, limit) => (value === undefined ? undefined : asList(value, limit).map(convert));
 const asText = (value, limit = 200) => (value === null || value === undefined ? undefined : String(value).slice(0, limit));
 const asNumber = (value) => (Number.isFinite(Number(value)) && value !== null && value !== "" ? Number(value) : undefined);
 
@@ -85,18 +89,18 @@ export function normalizeObservedFacts(raw = {}) {
     computer_name: asText(raw.computer_name, 64),
     os_caption: asText(raw.os_caption), os_version: asText(raw.os_version, 40), os_build: asText(raw.os_build, 20),
     domain: asText(raw.domain, 120), part_of_domain: typeof raw.part_of_domain === "boolean" ? raw.part_of_domain : undefined,
-    domain_role: asText(raw.domain_role, 60), roles: raw.roles === undefined ? undefined : asList(raw.roles).map((item) => String(item).slice(0, 80)),
-    ip_addresses: asList(raw.ip_addresses).map((item) => String(item).slice(0, 45)),
+    domain_role: asText(raw.domain_role, 60), roles: listFact(raw.roles, (item) => String(item).slice(0, 80)),
+    ip_addresses: listFact(raw.ip_addresses, (item) => String(item).slice(0, 45)),
     last_boot: asText(raw.last_boot, 40), uptime_hours: asNumber(raw.uptime_hours),
-    cpu: asList(raw.cpu, 8).map((item) => String(item).slice(0, 120)), cpu_logical: asNumber(raw.cpu_logical), ram_gb: asNumber(raw.ram_gb),
-    disks: asList(raw.disks, 26).map((disk) => ({ drive: asText(disk?.drive, 8), size_gb: asNumber(disk?.size_gb), free_gb: asNumber(disk?.free_gb) })),
+    cpu: listFact(raw.cpu, (item) => String(item).slice(0, 120), 8), cpu_logical: asNumber(raw.cpu_logical), ram_gb: asNumber(raw.ram_gb),
+    disks: listFact(raw.disks, (disk) => ({ drive: asText(disk?.drive, 8), size_gb: asNumber(disk?.size_gb), free_gb: asNumber(disk?.free_gb) }), 26),
     manufacturer_model: asText(raw.manufacturer_model, 120),
-    software_count: asNumber(raw.software_count), software: asList(raw.software, MAX_SOFTWARE).map((item) => String(item).slice(0, 120)),
-    local_admins: asList(raw.local_admins).map((item) => String(item).slice(0, 120)),
+    software_count: asNumber(raw.software_count), software: listFact(raw.software, (item) => String(item).slice(0, 120), MAX_SOFTWARE),
+    local_admins: listFact(raw.local_admins, (item) => String(item).slice(0, 120)),
     ps_version: asText(raw.ps_version, 20),
     pending_reboot: typeof raw.pending_reboot === "boolean" ? raw.pending_reboot : undefined,
-    pending_reboot_reasons: asList(raw.pending_reboot_reasons, 5).map(String),
-    notable_services: asList(raw.notable_services).map((item) => String(item).slice(0, 120)),
+    pending_reboot_reasons: listFact(raw.pending_reboot_reasons, String, 5),
+    notable_services: listFact(raw.notable_services, (item) => String(item).slice(0, 120)),
   };
   if (raw.role_services_and_features !== undefined) facts.installed_feature_count = asNumber(raw.role_services_and_features);
   // Uptime changes on every run; keep it out of change history noise by

@@ -206,7 +206,10 @@ export function evaluateFirewall(data) {
 
 export function evaluateDefender(data, t) {
   if (/passive/i.test(String(data?.running_mode ?? ""))) return { status: "ok", message: "Microsoft Defender is in passive mode (another antivirus is primary)", metrics: { running_mode: data.running_mode } };
-  const age = Number(data?.signature_age_days);
+  // Defender reports 4294967295 (no signatures, or Defender is not the active
+  // antivirus) as "unknown"; the script sends that as null. Number(null) is 0.
+  const reported = data?.signature_age_days;
+  const age = reported === null || reported === undefined || Number(reported) >= 4_294_967_295 ? NaN : Number(reported);
   const problems = [];
   if (!data?.antivirus) problems.push("antivirus disabled");
   if (!data?.realtime) problems.push("real-time protection off");
@@ -330,7 +333,7 @@ if ($text -match 'Last Successful Sync Time:\\s*(.+)') { try { $last = ([datetim
   { name: "defender", description: "Microsoft Defender antivirus, real-time protection and signature age.", evaluate: evaluateDefender,
     script: `if (-not (Get-Command Get-MpComputerStatus -ErrorAction SilentlyContinue)) { @{ not_applicable = 'Microsoft Defender cmdlets are not available.' } } else {
   try { $s = Get-MpComputerStatus -ErrorAction Stop } catch { if ($_.Exception.Message -match '0x800106ba|service') { return @{ not_applicable = 'Microsoft Defender is not running (another antivirus may be active).' } }; throw }
-  @{ antivirus = [bool]$s.AntivirusEnabled; realtime = [bool]$s.RealTimeProtectionEnabled; signature_age_days = [int]$s.AntivirusSignatureAge; signature_updated = ${iso("$s.AntivirusSignatureLastUpdated")}; tamper = $s.IsTamperProtected; running_mode = [string]$s.AMRunningMode }
+  @{ antivirus = [bool]$s.AntivirusEnabled; realtime = [bool]$s.RealTimeProtectionEnabled; signature_age_days = $(if ([double]$s.AntivirusSignatureAge -ge 4294967295) { $null } else { [double]$s.AntivirusSignatureAge }); signature_updated = ${iso("$s.AntivirusSignatureLastUpdated")}; tamper = $s.IsTamperProtected; running_mode = [string]$s.AMRunningMode }
 }` },
   { name: "bitlocker", description: "BitLocker protection per volume (needs administrator rights).", evaluate: evaluateBitLocker,
     script: `if (-not $isAdmin) { @{ needs_admin = $true } }

@@ -310,6 +310,22 @@ test("a user-scope scheduled task is removed again on rollback", { skip: skipWin
   assert.equal(run(`[bool](Get-ScheduledTask -TaskName '${name}' -TaskPath '\\' -ErrorAction SilentlyContinue)`).stdout.trim(), "False");
 });
 
+test("a date without a time is that whole local day in change_log's range", () => {
+  const when = changes.parseWhen;
+  assert.equal(when("2026-11-17", "since"), new Date(2026, 10, 17).getTime());
+  assert.equal(when("2026-11-17", "until", { endOfDay: true }), new Date(2026, 10, 18).getTime() - 1);
+  // "What changed on Nov 17": a change at any local time that day is inside the range.
+  for (const at of [new Date(2026, 10, 17, 0, 0, 0), new Date(2026, 10, 17, 12, 30), new Date(2026, 10, 17, 23, 59, 59)]) {
+    assert.ok(at.getTime() >= when("2026-11-17", "since") && at.getTime() <= when("2026-11-17", "until", { endOfDay: true }), at.toString());
+  }
+  assert.ok(new Date(2026, 10, 18, 0, 0, 0).getTime() > when("2026-11-17", "until", { endOfDay: true }));
+  // A date-time is the instant it names, for either bound.
+  assert.equal(when("2026-11-17T09:00", "until", { endOfDay: true }), Date.parse("2026-11-17T09:00"));
+  assert.equal(when("2026-11-17T09:00:00.000Z", "since"), Date.UTC(2026, 10, 17, 9));
+  assert.equal(when("", "since"), null);
+  for (const bad of ["2026-02-30", "2026-13-01", "2026-00-10", "last tuesday"]) assert.throws(() => when(bad, "since"), /since must be an ISO date/, bad);
+});
+
 test("change_log lists and filters records", { skip: skipWindows }, async () => {
   const key = newKey();
   const id = await planned({ title: "Log me", reason: "audit trail", targets: [{ type: "registry", path: key }],
