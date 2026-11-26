@@ -273,6 +273,11 @@ export function loadSession(id) {
   return { ...readPayload(id), id, file: sessionPath(id) };
 }
 
+// Whether a session file with this id is on disk; its contents are not read.
+export function sessionExists(id) {
+  try { return existsSync(sessionPath(id)); } catch { return false; }
+}
+
 // Parsed metadata per file name, reused while the file's identity, size and
 // modification time are unchanged. Invalid files are cached as null too, so
 // a corrupt 8 MB file is not re-parsed on every listing.

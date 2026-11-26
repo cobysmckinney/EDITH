@@ -260,6 +260,14 @@ export function createChatManager(options) {
   // the chat has started, then its agent's.
   const directoryOf = (chat) => (chat.savedDirectory !== undefined ? chat.savedDirectory : chat.agent?.directory ?? null);
 
+  // The saved session a chat reopens from after a restart: the one its agent
+  // names (its recovery record, or with recovery off its last save), or for a
+  // chat not opened yet the one it is still to restore.
+  function reopenSessionOf(chat) {
+    if (!chat.agent?.conversation.length) return chat.restoreSessionId ?? null;
+    return chat.agent.reopenSessionId ?? chat.agent.recoveryId;
+  }
+
   // Nothing is written until the saved list has been read (restoreList, on
   // the renderer's first `ready`): a window closed before that knows no
   // chats, and saving would replace the user's list with an empty one.
@@ -268,7 +276,7 @@ export function createChatManager(options) {
     try {
       store.save({ activeChatId, chats: [...chats.values()].filter((chat) => !chat.closing).map((chat) => ({
         id: chat.id, title: titleOf(chat), customTitle: chat.customTitle,
-        sessionId: chat.agent?.conversation.length ? chat.agent.recoveryId : chat.restoreSessionId ?? null,
+        sessionId: reopenSessionOf(chat),
         settled: chat.settled, settledAt: chat.settledAt,
         selection: chat.agent?.selection ?? chat.pendingSelection ?? null,
         ...(chat.botId ? { botId: chat.botId } : {}),
@@ -456,10 +464,13 @@ export function createChatManager(options) {
     for (const entry of saved?.chats ?? []) {
       const handoff = finishing.get(entry.id);
       if (handoff?.alive) consumed.add(handoff.pid);
+      const ended = handoff && !(handoff.alive && !handoff.done);
       try {
         // The saved list's id is the chat's recovery record, which a task
-        // keeps; the record's id covers a chat saved without one.
-        const chat = createChat({ id: entry.id, title: entry.title, customTitle: entry.customTitle, restoreSessionId: entry.sessionId ?? handoff?.sessionId ?? null,
+        // keeps; the record's id covers a chat saved without one, and a task
+        // that ended names the session it was saved as (handoffSession).
+        const chat = createChat({ id: entry.id, title: entry.title, customTitle: entry.customTitle,
+          restoreSessionId: ended ? handoffSession(handoff, entry.sessionId) : entry.sessionId ?? handoff?.sessionId ?? null,
           settled: entry.settled, settledAt: entry.settledAt, selection: entry.selection, backgroundOwner: handoff?.alive && !handoff.done ? handoff.pid : null,
           directory: entry.directory,
           // A bot deleted since leaves an ordinary chat with its conversation.
@@ -937,8 +948,19 @@ export function createChatManager(options) {
     emitStatus(true);
   }
 
+  // Before agents quit: with recovery off nothing was written while a chat
+  // worked, so each idle conversation is saved now and the list written next
+  // names a session that exists. With recovery on, its record is current.
+  function keepIdleConversations() {
+    for (const chat of chats.values()) {
+      if (chat.closing || chat.background || !chat.agent?.ready) continue;
+      try { chat.agent.persistConversation?.({ unsavedOnly: true }); } catch { /* quitting goes on */ }
+    }
+  }
+
   // Quits every chat within the time limit, then shuts the Cua session down.
   async function quitAll({ timeoutMs = 15_000 } = {}) {
+    keepIdleConversations();
     persistList();
     quitting = true;
     const deadline = Date.now() + timeoutMs;
@@ -1000,6 +1022,7 @@ export function createChatManager(options) {
   // has finished (at once when none is working). Returns how many continue.
   function drain({ onDone = () => {}, pollMs = 1000 } = {}) {
     if (draining) return draining.entries.size;
+    keepIdleConversations();
     persistList();
     quitting = true;
     clearInterval(watchTimer);
@@ -1015,6 +1038,19 @@ export function createChatManager(options) {
     draining.timer = setInterval(() => { checkDrain().catch(() => {}); }, pollMs);
     checkDrain().catch(() => {});
     return draining.entries.size;
+  }
+
+  function sessionLoads(id) {
+    try { loadSession(id); return true; } catch { return false; }
+  }
+
+  // The session a chat reopens from once its task ended in another process:
+  // the one that process saved last when it can be read, else the open-chat
+  // list's. They differ with recovery off: the list was written when the
+  // window closed, the conversation was saved when the task ended.
+  function handoffSession(handoff, listed) {
+    if (handoff?.sessionId && handoff.sessionId !== listed && sessionLoads(handoff.sessionId)) return handoff.sessionId;
+    return listed ?? handoff?.sessionId ?? null;
   }
 
   // What a finished (or ended) background task leaves for the next start.
@@ -1034,7 +1070,7 @@ export function createChatManager(options) {
       if (record?.alive && entry && !entry.done) continue;
       chat.background = null;
       if (record?.alive) consumed.add(record.pid);
-      chat.restoreSessionId ??= entry?.sessionId ?? null;
+      chat.restoreSessionId = handoffSession(entry, chat.restoreSessionId);
       noteHandoff(chat, entry ? { ...entry, done: entry.done } : { done: false });
       chat.lastActivity = now();
       if (chat.agent.ready) run(chat, () => restoreConversation(chat));

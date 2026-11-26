@@ -87,3 +87,89 @@ test("closing the window before the renderer is ready leaves the saved chat list
     await next.manager.quitAll({ timeoutMs: 500 });
   }
 });
+
+// --- Recovery turned off (#104) ---------------------------------------------
+
+const { SESSION_DIR } = await import("../src/constants.js");
+const { createBackgroundRegistry } = await import("../src/desktop/background.js");
+const { readdirSync, existsSync } = await import("node:fs");
+const sessionFiles = () => (existsSync(SESSION_DIR) ? readdirSync(SESSION_DIR).filter((name) => name.endsWith(".json")) : []);
+const conversationText = (manager, id) => JSON.stringify(manager.get(id).agent.conversation);
+const notFound = (events) => events.filter((event) => event.type === "message" && /could not be found/.test(event.entry.text));
+const settledDown = (manager) => manager.list().chats.every((chat) => chat.ready && chat.status !== "working");
+function deferred() { let resolve; const promise = new Promise((r) => { resolve = r; }); return { promise, resolve }; }
+function abortable(promise, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason);
+    signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+    promise.then(resolve);
+  });
+}
+const userSaid = (messages, text) => messages.some((message) => message.role === "user" && typeof message.content === "string" && message.content.includes(text));
+
+test("with recovery off, quitting saves every conversation and the next start reopens them (#104)", async () => {
+  config("RECOVERY_ENABLED=0\n");
+  const { listPath } = setup();
+  const old = await started(listPath);
+  await old.manager.submit(old.first, "remember alpha").done;
+  const second = old.manager.create().id;
+  await old.manager.whenStarted(second);
+  await old.manager.submit(second, "remember beta").done;
+  old.manager.settle(old.first);
+  assert.equal(sessionFiles().some((name) => name.startsWith("recovery-")), false, "recovery is off: no checkpoint is written");
+  await old.manager.quitAll({ timeoutMs: 2000 });
+  for (const chat of readList(listPath).chats) assert.ok(existsSync(join(SESSION_DIR, `${chat.sessionId}.json`)), `the list names a saved session for ${chat.title}`);
+
+  const next = await started(listPath);
+  await until(() => settledDown(next.manager), "every chat restored");
+  assert.deepEqual(notFound(next.events), []);
+  assert.match(conversationText(next.manager, old.first), /remember alpha/);
+  assert.match(conversationText(next.manager, second), /remember beta/);
+  assert.equal(next.manager.list().chats.find((chat) => chat.id === old.first).settled, true);
+  // Nothing changed in this window: quitting does not save the same conversations again.
+  const saves = sessionFiles().length;
+  await next.manager.quitAll({ timeoutMs: 2000 });
+  assert.equal(sessionFiles().length, saves, "an unchanged conversation is not saved twice");
+
+  // A conversation that went on is saved again, and the list follows it.
+  const third = await started(listPath);
+  await until(() => settledDown(third.manager), "every chat restored again");
+  await third.manager.submit(second, "and gamma").done;
+  await third.manager.quitAll({ timeoutMs: 2000 });
+  const last = await started(listPath);
+  await until(() => settledDown(last.manager), "every chat restored a third time");
+  assert.deepEqual(notFound(last.events), []);
+  assert.match(conversationText(last.manager, second), /and gamma/);
+  await last.manager.quitAll({ timeoutMs: 2000 });
+});
+
+test("with recovery off, a chat that finished in the background opens with its conversation (#104)", async () => {
+  config("RECOVERY_ENABLED=0\n");
+  const { listPath, directory } = setup();
+  const live = new Set([2001, 2002]);
+  const registry = (pid) => createBackgroundRegistry({ directory, pid, startedAt: Date.now(), alive: (owner) => live.has(owner) });
+  const gate = deferred();
+  const reply = async (messages, signal) => {
+    if (userSaid(messages, "long task")) { await abortable(gate.promise, signal); return final("long task finished"); }
+    return final("ok");
+  };
+  const old = await started(listPath, { reply, background: registry(2001), backgroundPollMs: 20 });
+  const idle = old.manager.create().id;
+  await old.manager.whenStarted(idle);
+  await old.manager.submit(idle, "an idle conversation").done;
+  old.manager.activate(old.first);
+  old.manager.submit(old.first, "long task");
+  await until(() => old.manager.get(old.first).agent.busy, "task running");
+  let done = false;
+  assert.equal(old.manager.drain({ onDone: () => { done = true; }, pollMs: 10 }), 1);
+  gate.resolve();
+  await until(() => done, "the closed window's process finishing");
+  live.delete(2001);
+
+  const next = await started(listPath, { reply, background: registry(2002), backgroundPollMs: 20 });
+  await until(() => settledDown(next.manager), "every chat restored");
+  assert.deepEqual(notFound(next.events), []);
+  assert.match(conversationText(next.manager, old.first), /long task finished/, "the finished task's conversation");
+  assert.match(conversationText(next.manager, idle), /an idle conversation/, "the chat that was idle when the window closed");
+  await next.manager.quitAll({ timeoutMs: 2000 });
+});
