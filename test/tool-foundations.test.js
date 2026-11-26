@@ -114,6 +114,42 @@ test("protected descendants and dangerous parent deletes/moves are refused", () 
   assert.equal(deletePathTool({ path: `${ordinary}-moved` }).action, "directory_deleted");
 });
 
+// \\localhost\C$\… is the same folder as C:\…; so is the path through
+// 127.0.0.1 or the computer's own name.
+test("a network path that leads back to this computer gets the same protection as the local path", (t) => {
+  if (process.platform !== "win32") return t.skip("UNC paths are Windows paths");
+  const viaShare = (path, host = "localhost") => `\\\\${host}\\${path[0]}$${path.slice(2)}`;
+  try { statSync(viaShare(home)); } catch (err) { return t.skip(`The administrative share is not reachable here: ${err.code}`); }
+  const session = join(constants.SESSION_DIR, "unc-fixture.json");
+  const approvals = join(constants.CONFIG_DIR, "approvals.json");
+  writeFileSync(session, '{"conversation":"private chat text"}\n');
+  writeFileSync(approvals, '{"rules":[]}\n');
+  t.after(() => { rmSync(session, { force: true }); rmSync(approvals, { force: true }); });
+  for (const host of ["localhost", "127.0.0.1", "LOCALHOST"]) {
+    assert.equal(canonicalPath(viaShare(session, host)), canonicalPath(session), host);
+    assert.match(readFileTool({ filename: viaShare(session, host) }).error, /private/, host);
+    assert.match(readFileTool({ filename: viaShare(constants.CONFIG_PATH, host) }).error, /private/, host);
+  }
+  assert.match(searchFilesTool({ path: viaShare(constants.SESSION_DIR), pattern: "private" }).error ?? "", /private|user-managed/);
+  // The model cannot change its own approval rules or add a custom tool this way.
+  assert.ok(editFileTool({ path: viaShare(approvals), old_str: "[]", new_str: '[{"tool":"*"}]' }).error);
+  assert.equal(readFileSync(approvals, "utf8"), '{"rules":[]}\n');
+  assert.ok(editFileTool({ path: viaShare(join(constants.TOOLS_DIR, "x.js")), old_str: "", new_str: "export default {}" }).error);
+  assert.equal(existsSync(join(constants.TOOLS_DIR, "x.js")), false);
+  // Deleting EDITH's folder, the home folder or the workspace is refused by either route.
+  for (const path of [constants.CONFIG_DIR, home, workspace, fixture]) {
+    assert.ok(describeDestructivePath(viaShare(path)), path);
+    assert.ok(deletePathTool({ path: viaShare(path), recursive: true }).error, path);
+    assert.ok(existsSync(path));
+  }
+  // An ordinary file in the workspace stays an ordinary file by either route.
+  const ordinary = file("unc-ordinary.txt", "before\n");
+  assert.equal(canonicalPath(viaShare(ordinary)), canonicalPath(ordinary));
+  assert.equal(readFileTool({ filename: viaShare(ordinary) }).error, undefined);
+  assert.equal(editFileTool({ path: viaShare(ordinary), old_str: "before", new_str: "after" }).error, undefined);
+  assert.equal(readFileSync(ordinary, "utf8"), "after\n");
+});
+
 test("symlink aliases, missing descendants, and dangling protected aliases are protected", (t) => {
   const alias = join(workspace, "config-alias");
   if (!symlinkOrSkip(t, constants.CONFIG_DIR, alias, "junction")) return;
