@@ -280,6 +280,27 @@ test("a failing verify_script marks the change verify_failed; change_verify reru
   assert.match(failed.apply.output, /deliberate failure/);
 });
 
+// `cmd /c exit N` and findstr only set an exit code; they change nothing.
+const NATIVE_PROBE_FAILS = "cmd /c exit 3";
+const LAST_COMMAND_FAILS = 'cmd /c "echo RUNNING" | findstr STOPPED';
+
+test("a script's last command decides pass or fail, for short and long scripts alike", { skip: skipWindows }, async () => {
+  const key = newKey();
+  const short = await planned({ title: "Last command", reason: "test", targets: [{ type: "registry", path: key }],
+    apply_script: `${NATIVE_PROBE_FAILS}\r\nNew-Item -Path '${key}' -Force | Out-Null`, verify_script: LAST_COMMAND_FAILS });
+  const applied = await changes.applyChange({ id: short });
+  assert.equal(applied.apply.exit_code, 0, "a native command that fails earlier does not fail the script");
+  assert.deepEqual([applied.status, applied.verify.passed, applied.verify.exit_code], ["verify_failed", false, 1]);
+
+  // Past the command-line limit the script runs with -File, which exits 0
+  // on its own after a failing last command.
+  const other = newKey();
+  const long = await planned({ title: "Long script", reason: "test", targets: [{ type: "registry", path: other }],
+    apply_script: `New-Item -Path '${other}' -Force | Out-Null`, verify_script: `# ${"x".repeat(12_000)}\r\ncmd /c exit 5` });
+  const longApplied = await changes.applyChange({ id: long });
+  assert.deepEqual([longApplied.status, longApplied.verify.exit_code], ["verify_failed", 5], "the failing command's own exit code");
+});
+
 test("change_verify keeps the status when the verify script never ran", { skip: skipWindows }, async () => {
   const key = newKey();
   const id = await planned({ title: "Verify later", reason: "test", targets: [{ type: "registry", path: key }],
@@ -588,7 +609,8 @@ test("an elevated preview is a dry run for module functions too, and elevated sc
       const id = await planned({ title: "Module function", reason: "needs admin",
         targets: [{ type: "custom", read_command: `Test-Path -LiteralPath '${probe}'`, requires_admin: true }],
         apply_script: `Set-EdithProbe -Path '${probe}'`,
-        verify_script: `if (Test-Path -LiteralPath '${probe}') { exit 0 } else { exit 1 }`,
+        // A native probe that fails first must not fail the elevated script either.
+        verify_script: `${NATIVE_PROBE_FAILS}\r\nGet-Item -LiteralPath '${probe}' | Out-Null`,
         rollback_script: `Remove-Item -LiteralPath '${probe}' -Force` });
 
       const previewArgs = { id };
@@ -609,6 +631,14 @@ test("an elevated preview is a dry run for module functions too, and elevated sc
       const applied = await changes.applyChange(applyArgs, context);
       assert.equal(applied.status, "applied", JSON.stringify(applied).slice(0, 3000));
       assert.equal(readFileSync(probe, "utf8"), "really ran");
+      assert.deepEqual([applied.verify.passed, applied.verify.exit_code], [true, 0]);
+
+      // ... and a check that fails after it still fails the script.
+      rmSync(probe);
+      const verifyArgs = { id };
+      await changes.assessChangeTool("change_verify", verifyArgs, { headless: false });
+      const verified = await changes.verifyChange(verifyArgs, context);
+      assert.deepEqual([verified.passed, verified.status], [false, "verify_failed"], JSON.stringify(verified));
     });
   } finally { restoreModulePath(); }
 });
@@ -742,6 +772,13 @@ test("a change on an inventory host snapshots there, copies artifacts back, appl
     assert.equal(rolled.status, "rolled_back", JSON.stringify(rolled).slice(0, 3000));
     assert.equal(regValue(key, "Mode"), "1");
     assert.equal(readFileSync(file, "utf8"), "remote original\n", "the file was pushed back");
+
+    // The last command decides on a remote host too (-File alone exits 0 after it fails).
+    const strict = await planned({ title: "Remote last command", reason: "remote test", host: "web-chg", targets: [{ type: "registry", path: key }],
+      apply_script: `${NATIVE_PROBE_FAILS}\r\nSet-ItemProperty -LiteralPath '${key}' -Name Mode -Value 4 -Type DWord`, verify_script: LAST_COMMAND_FAILS });
+    const strictApplied = await changes.applyChange({ id: strict }, context);
+    assert.equal(strictApplied.apply.exit_code, 0, JSON.stringify(strictApplied).slice(0, 3000));
+    assert.deepEqual([strictApplied.status, strictApplied.verify.passed, strictApplied.verify.exit_code], ["verify_failed", false, 1]);
 
     const onHost = await changes.changeLog({ host: "web-chg" });
     assert.ok(onHost.changes.some((entry) => entry.id === id));

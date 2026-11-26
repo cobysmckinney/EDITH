@@ -256,8 +256,20 @@ export function scriptPreamble({ whatIf = false } = {}) {
     "$ConfirmPreference = 'None'",
     "try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch {}",
     ...(whatIf ? ["$WhatIfPreference = $true"] : []),
+    "$global:LASTEXITCODE = 0",
     "# ---- change script ----", "",
   ].join("\r\n");
+}
+
+// Decides the exit code of a script that runs to its end, the same way in
+// every runner (-EncodedCommand, -File, a remote child, the elevated
+// session's child): 0 when the last statement succeeded, else the exit code
+// of the native command that failed there, else 1. A native command that
+// fails earlier (reg.exe query as an existence probe) does not fail the
+// script. `exit N` and a terminating error never reach these lines.
+export function scriptEpilogue() {
+  return ["", "", "# ---- end of change script ----", "$edithLastOk = $?",
+    "if ($edithLastOk) { exit 0 }", "if ($LASTEXITCODE) { exit $LASTEXITCODE }", "exit 1", ""].join("\r\n");
 }
 
 const XML_ENTITIES = { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" };
@@ -842,7 +854,7 @@ async function runRecordScript(record, name, { signal, runner, whatIf = false, t
   const logPath = join(dir, "logs", `${label}-${stamp()}-${randomUUID().slice(0, 4)}.log`);
   const started = Date.now();
   const result = await runner.runScript({
-    script: scriptPreamble({ whatIf }) + readScript(record.id, name),
+    script: scriptPreamble({ whatIf }) + readScript(record.id, name) + scriptEpilogue(),
     scriptPath: join(dir, "scripts", `run-${label}.ps1`), logPath, timeoutMs, signal,
   });
   return { ...result, log: logPath, duration_ms: Date.now() - started };
