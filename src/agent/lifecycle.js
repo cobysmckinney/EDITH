@@ -14,6 +14,7 @@ export function installLifecycle(ctx) {
   function quit() {
     if (quitPromise) return quitPromise;
     ctx.cancelPendingResume?.();
+    ctx.cancelSideQuestion?.();
     ctx.stopForegroundUpdates?.();
     ctx.releaseCheckpoint();
     ctx.closed = true;
@@ -27,6 +28,7 @@ export function installLifecycle(ctx) {
 
   async function newConversation() {
     ctx.cancelPendingResume?.();
+    ctx.cancelSideQuestion?.();
     ctx.skillAuthoringName = "";
     ctx.releaseCheckpoint();
     ctx.recoveryId = `recovery-${makeSessionId()}`;
@@ -54,9 +56,12 @@ export function installLifecycle(ctx) {
       if (ctx.operation.controller.signal.aborted) return;
       ctx.operation.cancelSource = source;
       if (ctx.operation.pendingUpdate && ctx.latestTaskUpdate?.status === 'received') {
+        const unread = ctx.operation.pendingUpdate.text;
         ctx.latestTaskUpdate = { ...ctx.latestTaskUpdate, status: 'cancelled' };
         ctx.operation.pendingUpdate = null;
         ctx.checkpoint(ctx.operation.tunables ?? readTunables().tunables);
+        // The task stopped before reading it: the UI hands the text back.
+        ctx.followUp('cancelled', unread);
       }
       ctx.operation.controller.abort(new DOMException(`Cancelled via ${source}.`, "AbortError"));
       ui.cancelModal();

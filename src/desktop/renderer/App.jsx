@@ -15,7 +15,7 @@ import { WorkspacePrompt } from './Dialogs.jsx';
 import { Tour } from './Tour.jsx';
 import { startupTour } from './tour-steps.js';
 import { useLoader } from './ui.jsx';
-import { createStore, receiveEvents, hydrate, selectChat, localError, setReasoning, chatsNeedingSnapshot, markLearnedUndone } from './chat-store.js';
+import { createStore, receiveEvents, hydrate, selectChat, localError, setReasoning, chatsNeedingSnapshot, markLearnedUndone, dismissSide } from './chat-store.js';
 
 const api = window.edith;
 const SIDEBAR_KEY = 'edith.sidebarCollapsed';
@@ -32,6 +32,7 @@ function reducer(store, action) {
     case 'drawer': return { ...store, drawerOpen: action.open ?? !store.drawerOpen };
     case 'setup-done': return { ...store, setupRequired: false };
     case 'learned-undone': return markLearnedUndone(store, action.chatId, action.entryId);
+    case 'side-dismiss': return dismissSide(store, action.chatId, action.id);
     default: return store;
   }
 }
@@ -274,7 +275,16 @@ export function App() {
     submit: (chatId, text, attachmentIds) => api.chats.submit(chatId, text, attachmentIds),
     updateTask: async (chatId, text) => {
       const state = await api.chats.taskState(chatId);
-      if (!state.taskId || !(await api.chats.updateTask(chatId, state.taskId, text))) throw new Error('Task update was not accepted; keep the correction and retry or stop.');
+      if (!state.taskId || !(await api.chats.updateTask(chatId, state.taskId, text))) {
+        throw new Error('Your follow-up did not reach the task (it may have just finished). It is back in the message box.');
+      }
+    },
+    // A side question (/btw): its answer arrives as 'side' events. Closing
+    // the panel discards the answer and stops a question still in flight.
+    sideQuestion: (chatId, question) => api.chats.sideQuestion(chatId, question),
+    dismissSide: (chatId, id) => {
+      dispatch({ type: 'side-dismiss', chatId, id });
+      api.chats.dismissSide(chatId, id).catch(() => { /* already answered or closed */ });
     },
     stop: chatId => { api.chats.cancel(chatId).catch(report); },
     closeAdmin: chatId => { api.chats.closeAdmin(chatId).catch(report); },

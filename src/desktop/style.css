@@ -252,7 +252,19 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .message-user { align-self: flex-end; max-width: min(85%, 620px); padding: 12px 18px; border-radius: 16px 16px 4px 16px; background: var(--raised); }
 .message-user .message-content > :last-child { margin-bottom: 0; }
 .message-notice .message-content { padding-left: 33px; color: var(--muted); font-size: 13px; }
+.message-reply .message-content { padding-left: 33px; font-size: 14.5px; }
 .message-error .message-content { color: var(--pomegranate); }
+/* Where a resumed conversation picks up. */
+.session-note { color: var(--faint); font-size: 12px; text-align: center; }
+.session-note p { margin: 0; }
+.session-note-line { display: flex; align-items: center; gap: 14px; }
+.session-note-line::before, .session-note-line::after { content: ''; flex: 1; height: 1px; background: var(--line); }
+.session-note-detail { margin-top: 6px !important; color: var(--muted); overflow-wrap: anywhere; }
+/* A follow-up waiting for the running task to read it. */
+.queued-follow-up { display: flex; justify-content: flex-end; margin-top: 38px; }
+.message-queued { border: 1px dashed var(--line-strong); background: transparent; }
+.message-queued .message-content { color: var(--muted); }
+.queued-label { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; color: var(--bronze); font-size: 12px; font-weight: 600; }
 
 /* Markdown */
 .message-content { white-space: pre-wrap; line-height: 1.7; overflow-wrap: anywhere; }
@@ -457,6 +469,22 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 #suggestions button { width: 100%; display: flex; gap: 16px; padding: 8px 10px; border-radius: 5px; text-align: left; font-size: 13px; }
 #suggestions button[aria-selected=true], #suggestions button:hover { background: var(--bronze-deep); }
 #suggestions button span { color: var(--muted); }
+
+/* The side answer (/btw): slides up from the message box, over the end of
+   the conversation, and is not part of it. */
+.composer-dock { position: relative; }
+.side-panel { position: absolute; left: 0; right: 0; bottom: calc(100% + 10px); z-index: 2; display: flex; flex-direction: column; max-height: min(52vh, 460px); border: 1px solid var(--line-strong); border-radius: 16px; background: var(--panel); box-shadow: 0 -2px 0 var(--bronze-deep), 0 22px 48px var(--shadow); transform-origin: 50% 100%; animation: side-rise .22s cubic-bezier(.2, .8, .2, 1); }
+.side-panel.closing { animation: side-fall .16s ease-in forwards; pointer-events: none; }
+@keyframes side-rise { from { opacity: 0; transform: translateY(28px) scale(.985); } to { opacity: 1; transform: none; } }
+@keyframes side-fall { to { opacity: 0; transform: translateY(28px) scale(.985); } }
+.side-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 8px 0 16px; }
+.side-kicker { display: inline-flex; align-items: center; gap: 8px; color: var(--bronze); font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.side-close { width: 28px; height: 28px; font-size: 17px; }
+.side-question { margin: 2px 16px 0; padding-bottom: 10px; border-bottom: 1px solid var(--line); color: var(--ink); font-weight: 600; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.side-body { flex: 1; min-height: 44px; overflow: auto; padding: 12px 16px 4px; font-size: 14px; }
+.side-waiting { margin: 0; color: var(--muted); font-size: 13px; }
+.side-error { margin: 8px 0 0; color: var(--pomegranate); font-size: 13px; }
+.side-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 38px; padding: 2px 8px 4px 16px; color: var(--faint); font-size: 12px; }
 
 /* Model picker (chat header) */
 .model-picker { position: relative; flex-shrink: 1; min-width: 0; }
@@ -754,7 +782,7 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
   .page { padding: 52px 16px 40px; }
   .welcome h1 { font-size: 42px; }
   .drawer { width: 100%; }
-  .turn .answer, .message-notice .message-content { padding-left: 0; }
+  .turn .answer, .message-notice .message-content, .message-reply .message-content { padding-left: 0; }
   .work { margin-left: 0; }
   .step-summary { display: none; }
   .editor-grid, .rule-form { grid-template-columns: 1fr; }
@@ -780,6 +808,8 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
   *, *::before, *::after { transition: none !important; scroll-behavior: auto !important; }
   .spinner { animation: none; border-color: var(--bronze); }
   .splash-word span, .splash-band, .splash-tagline { animation: none; opacity: 1; filter: none; transform: none; clip-path: none; }
+  .side-panel { animation: none; }
+  .side-panel.closing { animation: none; opacity: 0; }
 }
 @media (forced-colors: active) {
   .chat-item.selected, .nav-icon[aria-current=page], .prompt-card, .work-live { border: 1px solid CanvasText; }

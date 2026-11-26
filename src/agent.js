@@ -16,6 +16,8 @@
 //   directory.js        the chat's working folder (src/workspace.js)
 //   computer-lease.js   computer/clipboard calls and Cua authorization across agents
 //   learning-hook.js    finished-request events for the learning loop (src/learning/)
+//   side-question.js    /btw: a side question answered beside the running task
+//   history-view.js     what a resumed conversation shows
 // Command names, help and picker text live in command-catalog.js.
 import { registerComputerUser } from "./agent/computer-lease.js";
 import { onIncidentSaved } from "./incidents.js";
@@ -39,6 +41,7 @@ import { installRequests } from "./agent/request.js";
 import { installCommands } from "./agent/commands.js";
 import { installLifecycle } from "./agent/lifecycle.js";
 import { installLearningHook } from "./agent/learning-hook.js";
+import { installSideQuestion } from "./agent/side-question.js";
 import { runFeatureAction } from "./features/index.js";
 
 export { interactiveSetup, pathHasSymlink, normalizeMaxToolRounds, toolLocation, groupToolBatches, summarizeToolResult };
@@ -87,6 +90,7 @@ export function createAgent(ui, dependencies = {}) {
   installModes(ctx);
   installCommandHandlers(ctx);
   installRequests(ctx);
+  installSideQuestion(ctx);
   installCommands(ctx);
   installLifecycle(ctx);
   // Cua authorization reaches this agent's serial approval prompt while it
@@ -129,6 +133,9 @@ export function createAgent(ui, dependencies = {}) {
     debugState: () => debugState(ctx),
     syncSettings: ctx.syncSettings,
     persistConversation: ctx.persistConversation,
+    // Stops the /btw side question in flight (its panel was closed). With an
+    // id, only that question. Returns whether one was stopped.
+    cancelSideQuestion: (id) => ctx.cancelSideQuestion(id),
     // Ends this chat's elevated (Administrator) session, if any.
     // (Only the Windows admin pack has one; elsewhere nothing is running.)
     closeAdminSession: async () => (await runFeatureAction(ctx.featureStates, "closeAdminSession")) ?? { closed: false },

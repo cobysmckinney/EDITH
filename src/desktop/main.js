@@ -24,7 +24,7 @@ import { prepareElectronRuntime, pruneElectronRuntimes } from './launch.js';
 import { fetchAvailableModels } from '../api.js';
 import { desktopSettingsSnapshot, desktopSettingsChanges } from './settings.js';
 import { sameFile } from '../paths.js';
-import { validateTaskCorrection } from './task-update.js';
+import { validateTaskCorrection, combineFollowUps, validateSideQuestion } from './task-update.js';
 import { setCuaExcludedPids, resetCuaSession, shutdownCua, setCuaForegroundAllowed } from '../computer/cua.js';
 import { providersView, saveProvider, deleteProvider, activateProvider, findProvider, readProviders, setProviderCatalog, setBalancing, enableProvider, providerConfigValues } from '../providers.js';
 import { routingView } from '../load-balancer.js';
@@ -226,14 +226,21 @@ function installChatHandlers() {
   });
   handle('chats:task-update', async (chatId, taskId, text) => {
     const { agent } = chats.get(chatId);
-    const activeId = agent.sessionSnapshot().taskEvidence?.taskId;
-    const correction = validateTaskCorrection(taskId, text, activeId, agent.busy);
+    const { taskEvidence, taskUpdate } = agent.sessionSnapshot();
+    const correction = combineFollowUps(taskUpdate, taskId, validateTaskCorrection(taskId, text, taskEvidence?.taskId, agent.busy));
     await chats.updateTask(chatId, taskId, correction);
     // Accepted only when this correction is the one on record: an earlier
     // one's status must not report a refused correction as received.
     const update = agent.sessionSnapshot().taskUpdate;
     return update?.text?.trim() === correction.trim() && ['received', 'applied'].includes(update.status);
   });
+  // A side question (/btw): answered in the chat's side panel ('side' events)
+  // while its task keeps running. Dismissing the panel stops the question.
+  handle('chats:side-question', async (chatId, text) => {
+    await chats.whenStarted(chatId);
+    return chats.sideQuestion(chatId, validateSideQuestion(text));
+  });
+  handle('chats:side-dismiss', (chatId, id) => chats.dismissSide(chatId, id));
   handle('chats:usage', chatId => data.usageView(chats.get(chatId).agent.usageSnapshot().session));
   // Numbers only (src/agent/context-report.js); no conversation content.
   handle('chats:context', chatId => chats.get(chatId).agent.contextSnapshot());

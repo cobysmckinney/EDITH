@@ -11,7 +11,7 @@ import { generateReleaseKeyPair, signRelease } from "../src/update/signing.js";
 import { RELEASE_PUBLIC_KEYS } from "../src/update/release-key.js";
 import { DEFAULT_UPDATE_URL } from "../src/update/updater.js";
 import { arrivedInstead, createReporter, download, glyphsFor, install, parseManifest, safePath, silentReporter, RELEASE_PUBLIC_KEYS as INSTALLER_KEYS, DEFAULT_BASE } from "../site/public/install.mjs";
-import { createDemoBackend, readOnlyFallback, shiftDates, titleFor } from "../site/demo/backend.js";
+import { createDemoBackend, readOnlyFallback, shiftDates, titleFor, SIDE_ANSWER } from "../site/demo/backend.js";
 import { SCENARIOS, matchScenario } from "../site/demo/scenarios.js";
 import { createStore, receiveEvents, hydrate } from "../src/desktop/renderer/chat-store.js";
 
@@ -393,6 +393,23 @@ test("a demo bot opens one chat of its own", async () => {
   assert.equal(view.chats.filter((chat) => chat.botId === bot.id).length, 1);
   assert.equal(view.chats.filter((chat) => chat.botId === null).length, 1, "the demo's first chat is an ordinary one");
   await assert.rejects(api.bots.chat("ffffffff"), /no longer exists/);
+});
+
+test("a demo side question fills the side panel and leaves the conversation alone", async () => {
+  const { store, api, chat } = await play("What's the weather in Lisbon?");
+  const side = () => store().chats[chat.id].side;
+  const entries = store().chats[chat.id].entries.length;
+  assert.equal(await api.chats.sideQuestion(chat.id, "  What is this?  "), true);
+  for (let i = 0; i < 20_000 && side()?.status !== "done"; i++) await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(side(), { id: 1, question: "What is this?", text: SIDE_ANSWER, status: "done", error: "" });
+  assert.equal(store().chats[chat.id].entries.length, entries);
+  assert.equal((await api.chats.snapshot(chat.id)).events.some((event) => event.type === "side"), false, "not replayed");
+  // Closing the panel stops an answer still streaming.
+  await api.chats.sideQuestion(chat.id, "Again?");
+  assert.equal(await api.chats.dismissSide(chat.id, 2), true);
+  for (let i = 0; i < 200; i++) await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(side(), { id: 2, question: "Again?", text: "", status: "answering", error: "" });
+  await assert.rejects(api.chats.sideQuestion(chat.id, "  "), /Type a question/);
 });
 
 test("the demo answers requests it has no recording for, and refuses what it cannot do", async () => {

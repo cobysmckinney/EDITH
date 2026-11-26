@@ -6,7 +6,10 @@ import { Welcome } from './Welcome.jsx';
 import { BotBar, BotWelcome } from './BotChat.jsx';
 import { ModelPicker } from './ModelPicker.jsx';
 import { Message } from './Message.jsx';
-import { Turn } from './Turn.jsx';
+import { Turn, Spinner } from './Turn.jsx';
+import { Markdown } from './Markdown.jsx';
+import { SidePanel, SIDE_CLOSE_MS } from './SidePanel.jsx';
+import { BRAND } from './brand.js';
 import { chatStatusView, chatTitle, canSettle } from './chat-store.js';
 
 const PLAN_MARKS = { pending: '○', in_progress: '◐', done: '✓', blocked: '!' };
@@ -87,6 +90,20 @@ const Conversation = memo(function Conversation({ groups, turns, currentTurn, ph
   </div>;
 });
 
+// A follow-up sent while the task runs, until EDITH reads it: it then joins
+// the conversation as the user's message. If the task stops first, its text
+// goes back to the message box.
+// reader: who reads it (a bot's name in the chat with that bot).
+function QueuedFollowUp({ followUp, reader = BRAND }) {
+  if (!followUp) return null;
+  return <div className="queued-follow-up">
+    <article className="message message-user message-queued" aria-label="Queued follow-up">
+      <p className="queued-label" role="status"><Spinner />Queued · {reader} reads this before its next step</p>
+      <Markdown text={followUp.text} />
+    </article>
+  </div>;
+}
+
 // Runs `effect` when `value` changes after mount (not for the value the view
 // mounted with: those hints were for an earlier showing of the chat).
 function useChange(value, effect) {
@@ -162,6 +179,14 @@ export function ChatView({ chat, summary, bot = null, providers, anyWorking, ove
   const activeTurn = chat.currentTurn && chat.turns[chat.currentTurn] && !chat.turns[chat.currentTurn].finishedAt;
   // Stable per chat (ChatView is keyed by chat id), so the memoized conversation keeps its props.
   const onLearnedAction = useCallback((entry, action) => actions.learnedAction?.(chat.id, entry, action), [chat.id]);
+  // The side answer (/btw) slides away, then is discarded.
+  const [closingSide, setClosingSide] = useState(null);
+  const sideId = chat.side?.id ?? null;
+  const closeSide = useCallback(() => {
+    if (sideId === null) return;
+    setClosingSide(sideId);
+    setTimeout(() => actions.dismissSide(chat.id, sideId), SIDE_CLOSE_MS);
+  }, [chat.id, sideId]);
 
   // Restore this chat's scroll position (or follow its latest output).
   useLayoutEffect(() => {
@@ -175,7 +200,7 @@ export function ChatView({ chat, summary, bot = null, providers, anyWorking, ove
   useLayoutEffect(() => {
     const node = conversation.current;
     if (node && following.current) node.scrollTop = node.scrollHeight;
-  }, [chat.groups, chat.prompt, chat.plan]);
+  }, [chat.groups, chat.prompt, chat.plan, chat.followUp]);
   useChange(chat.restoreInput, value => value && setDraft(value));
   useChange(composeRequest, value => { if (value) { setDraft(value); actions.consumeCompose(); } });
   useChange(chat.focusRequest, () => input.current?.focus());
@@ -219,6 +244,7 @@ export function ChatView({ chat, summary, bot = null, providers, anyWorking, ove
             onNavigate={actions.navigate} onAttach={() => actions.attach(chat.id)} />)}
         <Conversation groups={chat.groups} turns={chat.turns} currentTurn={chat.currentTurn} phase={chat.phase} phaseSince={chat.phaseSince} reasoning={chat.reasoning}
           onLearnedAction={onLearnedAction} author={bot?.name} />
+        <QueuedFollowUp followUp={chat.followUp} reader={bot?.name} />
         {chat.prompt && <PromptCard prompt={chat.prompt} onAnswer={value => actions.answer(chat.id, chat.prompt.id, value)}
           onCredential={value => actions.answerCredential(chat.id, chat.prompt.id, value)} />}
       </div>
@@ -230,11 +256,15 @@ export function ChatView({ chat, summary, bot = null, providers, anyWorking, ove
       <div id="status" role="status" aria-live="polite" className={activeTurn || !phaseText ? 'sr-only' : 'status-line'}>{phaseText}</div>
       <FolderBar directory={chat.meta?.directory} ready={Boolean(chat.meta)} disabled={busy || waiting}
         onPick={() => actions.pickDirectory(chat.id)} onClear={() => actions.clearDirectory(chat.id)} />
-      <Composer key={chat.id} chatId={chat.id} busy={busy} waiting={waiting} commands={chat.commands} saved={savedDraft}
-        onDraft={value => actions.saveDraft(chat.id, value)} onSubmit={submit} onUpdate={text => actions.updateTask(chat.id, text)}
-        onStop={() => actions.stop(chat.id)} onError={actions.report} draft={draft} attachRequest={attachRequest} inputRef={input}
-        mode={chat.meta?.approvalMode} onMode={mode => actions.setMode(chat.id, mode)}
-        foreground={chat.meta?.foreground} onForeground={actions.setForeground} recipient={bot?.name} />
+      <div className="composer-dock">
+        <SidePanel key={sideId ?? 'none'} side={chat.side} closing={closingSide !== null && closingSide === sideId} onClose={closeSide} author={bot?.name} />
+        <Composer key={chat.id} chatId={chat.id} busy={busy} waiting={waiting} commands={chat.commands} saved={savedDraft}
+          onDraft={value => actions.saveDraft(chat.id, value)} onSubmit={submit} onUpdate={text => actions.updateTask(chat.id, text)}
+          onSide={question => actions.sideQuestion(chat.id, question)} sideOpen={sideId !== null} onCloseSide={closeSide}
+          onStop={() => actions.stop(chat.id)} onError={actions.report} draft={draft} attachRequest={attachRequest} inputRef={input}
+          mode={chat.meta?.approvalMode} onMode={mode => actions.setMode(chat.id, mode)}
+          foreground={chat.meta?.foreground} onForeground={actions.setForeground} recipient={bot?.name} />
+      </div>
     </footer>
   </section>;
 }

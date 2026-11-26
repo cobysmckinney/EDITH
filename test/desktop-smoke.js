@@ -215,7 +215,8 @@ try {
   dialog.showOpenDialog = async (_window, options) => { dialogRequests.push(options); return { canceled: dialogRequests.length === 1, filePaths: [projectFolder] }; };
   try {
     await until("!!document.getElementById('folder-pick') && !document.querySelector('.folder-bar.chosen')");
-    assert.equal(await js("document.querySelector('.chat-footer .folder-bar').nextElementSibling?.id"), 'composer', 'the folder bar sits just above the composer');
+    // (The composer sits in its dock, which also anchors the side answer.)
+    assert.equal(await js("document.querySelector('.chat-footer .folder-bar').nextElementSibling?.firstElementChild?.id"), 'composer', 'the folder bar sits just above the composer');
     // A cancelled dialog changes nothing.
     assert.equal(await js("window.edith.chats.pickDirectory(window.edith.chats.shown())"), null);
     assert.deepEqual(dialogRequests[0].properties, ['openDirectory', 'createDirectory']);
@@ -285,7 +286,7 @@ try {
   await until("document.querySelectorAll('.session-row').length === 1");
   await shot('history');
   await js("document.querySelector('.session-row .session-open').click()");
-  await until("!!document.getElementById('messages') && document.getElementById('messages').textContent.includes('Hello') && document.getElementById('messages').textContent.includes('Resumed')");
+  await until("!!document.getElementById('messages') && document.getElementById('messages').textContent.includes('Hello') && document.getElementById('messages').textContent.includes('Conversation resumed')");
   await js("document.getElementById('nav-history').click()");
   await until("!!document.querySelector('.session-row .session-delete')");
   await js("document.querySelector('.session-row .session-delete').click()");
@@ -298,13 +299,31 @@ try {
   // A running task: live work block, in-flight correction, then stop.
   await fill('#input', 'Wait for cancellation'); await js("document.getElementById('composer').requestSubmit()");
   await until("!document.getElementById('stop').hidden && !!document.querySelector('.turn-active .live-status')");
-  await until("document.getElementById('input')?.getAttribute('aria-label') === 'Update running task'");
+  await until("document.getElementById('input')?.getAttribute('aria-label') === 'Follow up on the running task'");
   await fill('#input', 'Change destination while running');
   await js("document.getElementById('input').form.requestSubmit()");
-  await until("document.querySelector('#messages')?.textContent.includes('update received')");
+  await until("document.querySelector('.message-queued')?.textContent.includes('Change destination while running')");
+  await shot('queued-follow-up');
+  // A side question is answered in the panel over the message box while the
+  // task keeps running, and never joins the conversation.
+  await fill('#input', '/btw What is this task doing?');
+  await until("document.getElementById('update-task')?.textContent === 'Ask'");
+  await js("document.getElementById('input').form.requestSubmit()");
+  await until("document.querySelector('#side-panel .side-body strong')?.textContent === 'clean' && document.querySelector('#side-panel')?.getAttribute('aria-busy') === 'false'");
+  assert.equal(await js("document.querySelector('#side-panel .side-question').textContent"), 'What is this task doing?');
+  assert.equal(await js("document.querySelector('#side-panel .side-body').innerHTML.includes('<img')"), false);
+  assert.equal(await js("document.getElementById('messages').textContent.includes('What is this task doing?')"), false);
+  assert.equal(await js("document.getElementById('stop').hidden"), false);
+  await shot('side-question');
+  await js("document.getElementById('input').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))");
+  await until("!document.getElementById('side-panel')");
   await js("document.getElementById('stop').click()");
   await until(`${idle} && !document.querySelector('.turn-active')`);
   assert.match(await js("[...document.querySelectorAll('#messages .message-notice')].at(-1)?.textContent ?? ''"), /Stopped.*cancelled via Stop button/s);
+  // The follow-up the task never read is handed back to the message box.
+  assert.equal(await js("document.querySelector('.message-queued')"), null);
+  await until("document.getElementById('input').value === 'Change destination while running'");
+  await fill('#input', '');
 
   // Concurrent chats: a second chat answers while the first keeps working.
   assert.match(await js("window.edith.chats.submit('chat-zzzz', 'x').then(() => 'accepted', error => error.message)"), /Invalid chat/);
