@@ -200,6 +200,11 @@ test("screenshots go to a folder of this process's own and leave with it", () =>
   assert.equal(new Set(paths).size, 5);
   assert.deepEqual(paths.map((path) => existsSync(path)), [false, false, true, true, true]);
   assert.ok(paths.every((path) => dirname(path) === folder));
+  // What a process that is gone left there is removed on request; this process's own stays.
+  const left = join(directory, "edith-browser-pages-999999999-AbC123");
+  mkdirSync(left);
+  store.prune();
+  assert.deepEqual(readdirSync(directory), [basename(folder)]);
   // Closing the browser removes them all; a later screenshot starts a new folder.
   store.dispose();
   assert.deepEqual(readdirSync(directory), []);

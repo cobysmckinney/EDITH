@@ -2,8 +2,9 @@
 // may show a signed-in page, so they are kept in a folder of this process's
 // own: made new under a random name (nobody can prepare the folder, or a
 // link inside it, beforehand), readable by this user only, and removed when
-// the browser closes. What a crashed process left behind is removed by the
-// next one, as are the pictures earlier versions left in a shared folder.
+// the browser closes or the process ends. What a process that was killed
+// left behind is removed by the next one, as are the pictures earlier
+// versions left in a shared folder.
 import { lstatSync, mkdtempSync, readdirSync, rmSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -64,10 +65,7 @@ export function createScreenshotStore({ directory = tmpdir(), keep = MAX_SCREENS
   let kept = [];
 
   function write(bytes, extension) {
-    if (!folder) {
-      pruneStaleScreenshots(directory);
-      folder = mkdtempSync(join(directory, `${FOLDER_PREFIX}${process.pid}-`));
-    }
+    if (!folder) folder = mkdtempSync(join(directory, `${FOLDER_PREFIX}${process.pid}-`));
     const path = join(folder, `page-${next++}.${extension}`);
     // wx: a new file of ours, never one (or a link) already there.
     writeFileSync(path, bytes, { mode: 0o600, flag: "wx" });
@@ -89,6 +87,8 @@ export function createScreenshotStore({ directory = tmpdir(), keep = MAX_SCREENS
       while (kept.length > keep) { try { unlinkSync(kept.shift()); } catch { /* already gone */ } }
       return path;
     },
+    // Removes what processes that are gone left behind.
+    prune() { pruneStaleScreenshots(directory, { keep: folder }); },
     // Removes every screenshot of this process.
     dispose() {
       if (!folder) return;

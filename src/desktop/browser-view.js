@@ -585,6 +585,11 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   }
 
   app.on("select-client-certificate", onCertificateRequest);
+  // Screenshots that processes which are gone left behind go soon after the
+  // start, off its busiest moment. This process's own go when the browser
+  // is disposed, and at the latest with the process, however it ends.
+  setTimeout(() => { try { screenshots.prune(); } catch { /* the next start tries again */ } }, 5_000).unref?.();
+  process.once("exit", () => screenshots.dispose());
 
   return {
     user, run, describe, view,
