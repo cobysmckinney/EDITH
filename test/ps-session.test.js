@@ -151,6 +151,17 @@ test("state persists: variables, functions, location and imported modules", { sk
   assert.match(status.ps_version, /^5\.1\./);
 });
 
+test("the session host starts without EDITH's API key in its environment", { skip: !windows }, async () => {
+  const saved = process.env.API_KEY;
+  process.env.API_KEY = "sk-fixture-not-a-secret";
+  try {
+    const result = await newSession().run({ command: 'Write-Output "[$env:API_KEY|$env:USERPROFILE]"' });
+    assert.equal(result.stdout.trim(), `[|${home}]`, JSON.stringify(result));
+  } finally {
+    if (saved === undefined) delete process.env.API_KEY; else process.env.API_KEY = saved;
+  }
+});
+
 test("exit codes match the one-off wrapper", { skip: !windows }, async () => {
   const session = newSession();
   const cases = [

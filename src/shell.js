@@ -6,6 +6,7 @@ import { StringDecoder } from "node:string_decoder";
 import { workspaceDirectory } from "./workspace.js";
 import { createOutputSpool } from "./output-files.js";
 import { stopChildTree } from "./process-tree.js";
+import { shellEnvironment } from "./shell-environment.js";
 import {
   DEFAULT_SHELL_TIMEOUT_MS,
   MAX_SHELL_TIMEOUT_MS,
@@ -344,6 +345,7 @@ export function runShellTool(args = {}, context = {}, dependencies = {}) {
         : ["--noprofile", "--norc", "-c", command],
       {
         cwd,
+        env: shellEnvironment(),
         windowsHide: true,
         detached: platform !== "win32",
         stdio: [SUPPRESS_OUTPUT, "pipe", "pipe"],

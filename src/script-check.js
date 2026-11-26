@@ -44,6 +44,7 @@ import { fileURLToPath } from "node:url";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { workspaceDirectory } from "./workspace.js";
+import { isPrivateConfigFile, resolveAbsPath } from "./paths.js";
 import { classifyCommand, classifyParsedCommands } from "./command-safety.js";
 import { recordDiagnostic } from "./diagnostics.js";
 
@@ -512,7 +513,10 @@ function readScriptInput({ path, text }) {
     if (text.length > MAX_SCRIPT_CHARS) throw new Error(`check_script text is larger than ${MAX_SCRIPT_CHARS} characters.`);
     return { text, source: "text" };
   }
-  const absolute = resolve(expandHome(path.trim()));
+  // Relative to the chat's folder, like every other file tool, and with the
+  // same refusal: the report quotes the file's lines back to the model.
+  const absolute = resolveAbsPath(path.trim());
+  if (isPrivateConfigFile(absolute)) throw new Error("EDITH private configuration is not exposed to the model.");
   let stats;
   try { stats = statSync(absolute); } catch { throw new Error(`check_script: file not found: ${absolute}`); }
   if (!stats.isFile()) throw new Error(`check_script: not a file: ${absolute}`);

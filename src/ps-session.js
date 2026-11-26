@@ -28,6 +28,7 @@ import { randomBytes } from "node:crypto";
 import { StringDecoder } from "node:string_decoder";
 import { recordDiagnostic } from "./diagnostics.js";
 import { shellLabel } from "./constants.js";
+import { shellEnvironment } from "./shell-environment.js";
 import {
   POWERSHELL_EXECUTABLE, createShellCapture, fullOutputHeader, normalizeShellTimeout,
   liveShellOutput, resolveShellCwd, runShellTool, validateShellCommand,
@@ -413,11 +414,10 @@ export async function launchLocalHost({ config, cwd, spawn: spawnProcess = spawn
       cwd,
       windowsHide: true,
       stdio: ["ignore", "pipe", "pipe"],
-      env: {
-        ...process.env,
+      env: shellEnvironment({
         EDITH_PS_BOOT: Buffer.from(SESSION_HOST_SCRIPT, "utf8").toString("base64"),
         EDITH_PS_CONFIG: Buffer.from(JSON.stringify(config), "utf8").toString("base64"),
-      },
+      }),
     });
   const exited = new Promise((resolve) => { child.once("exit", resolve); child.once("error", resolve); });
   return {

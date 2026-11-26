@@ -34,6 +34,7 @@ import { join, win32 } from "node:path";
 import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
 import { stopChildTree } from "./process-tree.js";
+import { shellEnvironment } from "./shell-environment.js";
 import { randomUUID } from "node:crypto";
 import { CONFIG_DIR, MAX_SHELL_TIMEOUT_MS } from "./constants.js";
 import { runPowerShellScript } from "./powershell-run.js";
@@ -298,7 +299,7 @@ export function runScriptProcess({ script, scriptPath, logPath, timeoutMs = DEFA
       resolve({ ...result, output_head: head, output_tail: tailChars > 0 ? tail.slice(-tailChars) : "", bytes });
     };
     let child;
-    try { child = spawn(POWERSHELL_EXECUTABLE, args, { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] }); }
+    try { child = spawn(POWERSHELL_EXECUTABLE, args, { env: shellEnvironment(), windowsHide: true, stdio: ["ignore", "pipe", "pipe"] }); }
     catch (error) { return finish({ error: `Could not start ${POWERSHELL_EXECUTABLE}: ${error.message}`, not_executed: true }); }
     child.stdout.on("data", collect);
     // stderr is CLIXML under -EncodedCommand; it is decoded once complete.
