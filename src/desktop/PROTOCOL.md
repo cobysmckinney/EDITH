@@ -79,12 +79,19 @@ The report of every unattended run of a bot is placed in the bot's chat: a
 `message` with role `RUN REPORT` (`**Unattended run: <outcome>** · <when>` and
 the report, at most 2,000 characters). It is part of the chat's conversation
 (`agent.postMessage`, src/agent/host-posts.js), so a restored chat shows it
-again under the same role. An open chat gets it when the run ends (once it is
+again under the same role. `postMessage` returns false, placing and showing
+nothing, when the conversation with the report in it could not be saved; the
+report stays owed. Of the reports at the end of a conversation that nobody
+replied to, only the newest 20 stay in it. An open chat gets it when the run ends (once it is
 idle, when it is working) and, when it is not the active chat, then shows as
 `done` (or `error` for a run that did not finish). A closed chat gets what it
 missed when it opens, the newest five at most; until then `BotView.unreadReports`
-counts the waiting reports and the bot's row shows them. A run that left no run
-record (crashed, timed out) is reported only to a chat that is open then.
+counts the waiting reports and the bot's row shows them. A run that could not
+report (timed out, crashed, failed to start, interrupted when its scheduler
+stopped) is recorded by the scheduler in its place (src/scheduler.js), so it
+reaches the chat the same way, open or closed; its report is one line saying
+what happened. Only when that record cannot be written is the outcome kept in
+memory for a chat that is open then.
 
 `sessions()` and the `sessions` event leave out a bot's conversation and the
 sessions of its runs while the bot exists; `openSession`/`resume` still open
@@ -321,7 +328,7 @@ batched per chat). Events without `chatId` are global.
 | `usage` | `{ text, sessionText }` |
 | `prompt` | `{ id, kind: 'confirm'|'input'|'choice'|'editor'|'credential', title, label?, items?, secret?, initial?, allowAlways?, ... }`. An approval's `risk` is rebuilt as bounded plain data, never passed through: `risk: { findings: [{ category, label, reason }] }`, present only when there are findings (at most 20 of them; 40, 200 and 500 characters per field). `agent` (at most 40 characters) names the subagent that asked: show it on the card ("Requested by the worker subagent"). `elevated: true` marks a command that runs as Administrator: show a prominent "Runs as Administrator" badge, default to Deny; such prompts never have `allowAlways`. Approvals that concern inventory hosts (`run_remote`; `script_run` and `health_check_run` with a host; `host_update` and `host_add` when they would take protection away) carry `targets: { count, hosts: [{ name, production, read_only }], reasons }`: show the count and hosts prominently; `reasons` (production hosts, fan-out, a host losing its read-only or production protection, a changed address or account) mean the approval can never be skipped and `allowAlways` is false. A plan-mode proposal is a `confirm` prompt with `plan: true` and `planText` (Markdown, at most 20,000 characters): render it as safe Markdown with "Approve and run" (`'approve'`) and "Keep planning" (`null`). `credential` prompts carry `{ host, address, title, label }` only; answer them with `answerCredential`. |
 | `dismiss-prompt` | `{ id }` |
-| `learned` | `{ notice: { id, kind, status, action, name, version, suggestionId, text } }` from the background learning loop, after `finished`. `kind`: `skill`, `memory`, `merge`, `archive`, `curator`, or `notebook` (a bot's notebook, updated from the chat with it: `name` is the bot's id, View opens that bot on the Bots page and Undo is `bots.action(name, 'restore-notebook')`); `status`: `applied` or `queued`. Show as text with View (Skills page) and, for an applied skill, Undo (`learning.undo(name, version)`). |
+| `learned` | `{ notice: { id, kind, status, action, name, version, suggestionId, text } }` from the background learning loop, after `finished`. `kind`: `skill`, `memory`, `merge`, `archive`, `curator`, or `notebook` (a bot's notebook, updated from the chat with it: `name` is the bot's id, `version` identifies the notebook the update produced, View opens that bot on the Bots page and Undo is `bots.action(name, 'restore-notebook', version)`, which rejects once the notebook has changed again; the Bots page's own Undo last change sends no version and always undoes the last change); `status`: `applied` or `queued`. Show as text with View (Skills page) and, for an applied skill, Undo (`learning.undo(name, version)`). |
 | `admin-session` | `{ active }` the chat's elevated session started (`true`) or ended (`false`); also reflected in `ChatSummary.admin` |
 | `reset` | conversation replaced (`/new`, `/resume`); clear the chat view |
 | `activity` | `{ text, level, at }` a line of the Activity log (`activity-event.js`). `level`: `detail` (startup paths, tool calls, raw usage: folded away), `info`, `warning` or `error` (the last two are counted as problems); anything else reads as `info`. `at`: when it happened, in milliseconds since the epoch; a line without it takes its arrival time. Render `text` as plain text. |
