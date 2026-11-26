@@ -37,6 +37,13 @@ function Invoke-Native([string]$Exe, [string[]]$Arguments) {
 function Assert-Native($Result, [string]$What) {
   if ($Result.code -ne 0) { throw ("$What failed (exit $($Result.code)): " + ($Result.err + ' ' + $Result.out).Trim()) }
 }
+# A name for a cmdlet parameter that matches wildcard patterns: "App [TCP]" as
+# a pattern matches "App T", never itself. Every wildcard character and the
+# escape character (char 96) is escaped, so the name matches itself only.
+function ConvertTo-LiteralPattern([string]$Value) {
+  $escape = [string][char]96
+  $Value -replace ('[' + $escape + '\[\]*?]'), ($escape + '$0')
+}
 `;
 
 const EPILOGUE = String.raw`
@@ -294,7 +301,12 @@ return @{ changed = $changed; notes = $notes }
 const TASK_HELPERS = String.raw`
 $TaskPath = $A.path.Substring(0, $A.path.LastIndexOf('\') + 1)
 $TaskName = $A.path.Substring($A.path.LastIndexOf('\') + 1)
-function Get-Task { Get-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName -ErrorAction SilentlyContinue }
+# Get-ScheduledTask matches its path and name as patterns; Export- and
+# Register-ScheduledTask take them literally. Cmdlets that change or remove a
+# task are given the task object, so they cannot match another task.
+function Get-Task {
+  Get-ScheduledTask -TaskPath (ConvertTo-LiteralPattern $TaskPath) -TaskName (ConvertTo-LiteralPattern $TaskName) -ErrorAction SilentlyContinue
+}
 function Export-Task { [string](Export-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName) }
 `;
 
@@ -315,14 +327,14 @@ $S = Read-Json $A.before_path
 $changed = 0
 $t = Get-Task
 if (-not $S.exists) {
-  if ($t) { Unregister-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName -Confirm:$false; $changed++ }
+  if ($t) { $t | Unregister-ScheduledTask -Confirm:$false; $changed++ }
   return @{ changed = $changed }
 }
 $xml = if ($t) { Export-Task } else { '' }
 if ($xml -ne $S.xml) { Register-ScheduledTask -Xml ([string]$S.xml) -TaskPath $TaskPath -TaskName $TaskName -Force | Out-Null; $changed++ }
 $t = Get-Task
 if ([bool]$t.Settings.Enabled -ne [bool]$S.enabled) {
-  if ($S.enabled) { Enable-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName | Out-Null } else { Disable-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName | Out-Null }
+  if ($S.enabled) { $t | Enable-ScheduledTask | Out-Null } else { $t | Disable-ScheduledTask | Out-Null }
   $changed++
 }
 return @{ changed = $changed }
@@ -332,9 +344,12 @@ return @{ changed = $changed }
 // Firewall rules
 
 const FIREWALL_HELPERS = String.raw`
+# -Name and -DisplayName match as patterns, so the name is escaped; a rule
+# that is changed or removed is passed as the object found here.
 function Find-Rule([string]$Name) {
-  $r = @(Get-NetFirewallRule -Name $Name -ErrorAction SilentlyContinue)
-  if (-not $r.Count) { $r = @(Get-NetFirewallRule -DisplayName $Name -ErrorAction SilentlyContinue) }
+  $literal = ConvertTo-LiteralPattern $Name
+  $r = @(Get-NetFirewallRule -Name $literal -ErrorAction SilentlyContinue)
+  if (-not $r.Count) { $r = @(Get-NetFirewallRule -DisplayName $literal -ErrorAction SilentlyContinue) }
   if ($r.Count -gt 1) { throw "More than one firewall rule has the display name '$Name'; use the rule's Name instead." }
   if ($r.Count) { return $r[0] }
 }
@@ -365,7 +380,7 @@ $S = Read-Json $A.before_path
 $changed = 0
 $r = if ($S.exists) { Find-Rule ([string]$S.name) } else { Find-Rule $A.name }
 if (-not $S.exists) {
-  if ($r) { Remove-NetFirewallRule -Name $r.Name; $changed++ }
+  if ($r) { $r | Remove-NetFirewallRule; $changed++ }
   return @{ changed = $changed }
 }
 $ports = @{}
@@ -381,10 +396,10 @@ if (-not $r) {
   New-NetFirewallRule @p @ports | Out-Null
   return @{ changed = 1 }
 }
-$set = @{ Name = $r.Name; Enabled = [string]$S.enabled; Direction = [string]$S.direction; Action = [string]$S.action; Profile = [string]$S.profile }
+$set = @{ Enabled = [string]$S.enabled; Direction = [string]$S.direction; Action = [string]$S.action; Profile = [string]$S.profile }
 if ($r.DisplayName -ne $S.display_name) { $set.NewDisplayName = [string]$S.display_name }
 if ($S.description) { $set.Description = [string]$S.description }
-Set-NetFirewallRule @set
+$r | Set-NetFirewallRule @set
 $r = Find-Rule $r.Name
 $r | Get-NetFirewallPortFilter | Set-NetFirewallPortFilter -Protocol ([string]$S.protocol) @ports
 $r | Get-NetFirewallAddressFilter | Set-NetFirewallAddressFilter -LocalAddress ([string[]]@($S.local_address)) -RemoteAddress ([string[]]@($S.remote_address))
