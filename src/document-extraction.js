@@ -4,6 +4,7 @@ import { extname } from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
 import { resolveAbsPath, isPrivateConfigFile } from './paths.js';
 import { decodeText } from './binary.js';
+import { itemSliceNote } from './tool-results.js';
 import { parseDocx } from './docx-extraction.js';
 import { parseXlsx } from './xlsx-extraction.js';
 import { parsePptx } from './pptx-extraction.js';
@@ -143,14 +144,51 @@ export function collectCsvBatch(args = {}, context = {}) {
   check(context.signal, deadline);
   return { source, sha, header };
 }
-function page(data, start, count) {
+function itemOffset(value) {
+  if (value === undefined) return 0;
+  if (!Number.isInteger(value) || value < 0) throw new Error('offset must be 0 or more.');
+  return value;
+}
+// Where the next page begins; absent on the last page.
+function continuation(more, nextStart, nextOffset) {
+  return { has_more: more, ...(more ? { next_start: nextStart } : {}), ...(nextOffset ? { next_offset: nextOffset } : {}) };
+}
+// Whole items from `start` while they fit one page, at most `count` of them.
+function wholeItems(data, start, count) {
   const items = [];
+  let used = 1;
   for (const item of data.items.slice(start - 1, start - 1 + count)) {
-    if (JSON.stringify([...items, item]).length > MAX_OUTPUT_CHARS) break;
+    used += JSON.stringify(item).length + 1;
+    if (used > MAX_OUTPUT_CHARS) break;
     items.push(item);
   }
-  if (!items.length && start <= data.items.length) throw new Error('Item exceeds the excerpt output limit.');
-  return { items, start, total_items: data.items.length, has_more: start - 1 + items.length < data.items.length };
+  return items;
+}
+// An item too large for a page is returned as consecutive slices of its JSON
+// text. Joined in order they are the item, so nothing is cut off or skipped.
+function itemSlice(data, start, offset) {
+  const json = JSON.stringify(data.items[start - 1]);
+  if (offset >= json.length) throw new Error('offset is past the end of the item.');
+  let end = Math.min(json.length, offset + MAX_OUTPUT_CHARS);
+  // The slice is quoted again inside the result; shrink until that fits too.
+  for (let size; (size = JSON.stringify(json.slice(offset, end)).length) > MAX_OUTPUT_CHARS;) {
+    end = offset + Math.max(1, Math.floor((end - offset) * MAX_OUTPUT_CHARS / size) - 1);
+  }
+  // Keep a surrogate pair (an emoji, for one) in one slice.
+  if (end < json.length && end - offset > 1 && (json.charCodeAt(end - 1) & 0xfc00) === 0xd800) end--;
+  const last = end === json.length;
+  return { items: [], start, total_items: data.items.length,
+    item_json: json.slice(offset, end), item_offset: offset, item_chars: json.length,
+    ...continuation(!last || start < data.items.length, last ? start + 1 : start, last ? 0 : end),
+    note: itemSliceNote(start, offset, end, json.length, last) };
+}
+function page(data, start, count, offset = 0) {
+  const total = data.items.length;
+  if (offset && start > total) throw new Error('offset needs the start of an existing item.');
+  const items = offset ? [] : wholeItems(data, start, count);
+  if (!items.length && start <= total) return itemSlice(data, start, offset);
+  const end = start - 1 + items.length;
+  return { items, start, total_items: total, ...continuation(end < total, end + 1) };
 }
 export function extractDocument(args = {}, context = {}) {
   if (typeof args.path === 'string' && extname(args.path).toLowerCase() === '.pdf') return extractPdfDocument(args, context);
@@ -185,7 +223,7 @@ export function readDocumentExcerpt(args = {}, context = {}) {
     if (sha !== entry.sha) throw new Error('Source changed since extraction; extract again.');
     const data = cachedParse(sha, entry.format, () => parse(bytes, entry.format, context.signal, deadline));
     if (start > data.items.length + 1) throw new Error('Excerpt start is past the end.');
-    const result = page(data, start, count);
+    const result = page(data, start, count, itemOffset(args.offset));
     check(context.signal, deadline);
     return { handle: args.handle, source_sha256: sha, format: entry.format,
       method: ['docx', 'xlsx', 'pptx'].includes(entry.format) ? 'bounded-ooxml' : entry.format === 'text' ? 'utf8-lines' : 'utf8-rfc4180', header: data.header,
@@ -204,7 +242,7 @@ async function pdfResult(args, context, excerpt) {
     if (excerpt && sha !== entry.sha) throw new Error('Source changed since extraction; extract again.');
     const parsed = await cachedParse(sha, 'pdf', () => parsePdf(bytes, () => check(context.signal, deadline), context.signal, deadline));
     if (excerpt && start > parsed.items.length + 1) throw new Error('Excerpt start is past the end.');
-    const output = page(parsed, start, count);
+    const output = page(parsed, start, count, excerpt ? itemOffset(args.offset) : 0);
     check(context.signal, deadline);
     const handle = excerpt ? args.handle : randomUUID();
     if (!excerpt) {

@@ -138,10 +138,11 @@ export const TOOL_DEFINITIONS = withFeatureParameters([
     type: "function",
     function: {
       name: "read_document_excerpt",
-      description: "Read bounded lines, CSV/TSV rows, DOCX paragraphs, XLSX cells or PPTX slide/notes text from an extract_document handle. Refuses changed source hash or expired handle; never mutates the source.",
+      description: "Read the next page of items from an extract_document handle. Refuses a changed source or expired handle; read-only.",
       parameters: { type: "object", properties: {
-        handle: { type: "string", description: "Ephemeral handle returned by extract_document." },
-        start: { type: "integer", minimum: 1, description: "1-based text line or data-row index (header is separate)." },
+        handle: { type: "string", description: "Handle from extract_document." },
+        start: { type: "integer", minimum: 1, description: "1-based item index (header is separate); pass next_start." },
+        offset: { type: "integer", minimum: 0, description: "Pass next_offset when a page gives one." },
         max_items: { type: "integer", minimum: 1, maximum: 20 },
       }, required: ["handle"], additionalProperties: false },
     },
