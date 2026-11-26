@@ -57,7 +57,9 @@ const definitions = [
     "preferences and corrections, and where the last run left off). Send the complete new text; keep what is still true. " +
     `At most ${MAX_NOTEBOOK_CHARS} characters, never secrets. The previous version is kept for undo.`,
     { ...ID, notebook: { type: "string", description: "The complete notebook, as short Markdown headings and bullets." } },
-    ["id", "notebook"], { approval: "never" }),
+    // The notebook is EDITH's own validated record of the bot's lessons, not a
+    // task effect: writing it must not leave a bot run Partial.
+    ["id", "notebook"], { approval: "never", evidence: false }),
   definition("bot_delete", "Delete a bot with its notebook and run records. Its chat and saved run conversations move to History. Confirm with the user first.", ID, ["id"]),
 ];
 

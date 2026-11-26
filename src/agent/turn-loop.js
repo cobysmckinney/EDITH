@@ -9,6 +9,7 @@
 //   sink                                where its steps and status are shown
 //   views                               how streamed text and reasoning show
 //   requestContext() / compact()        how its requests are built and fit
+//   storage                             the limits of a saved history (root only)
 //   policy                              what happens at the run's decision points
 //   checkpointTools(), taskEvidence     recovery and effects (shared with the root);
 //                                       checkpointTools resolves whether the save worked
@@ -16,9 +17,9 @@
 // child frame running this same loop inside a delegate_task call
 // (src/agent/subagents.js), so every rule here applies to both.
 import { randomUUID } from "node:crypto";
-import { CONFIG_PATH } from "../constants.js";
+import { CONFIG_PATH, MAX_SESSION_BYTES, MAX_SESSION_MESSAGES } from "../constants.js";
 import { readTunables } from "../config.js";
-import { compactHistory, shortenEarlierResults, workingSetBoundary, WORKING_RESULT_CHARS, measureRequest, summaryPrompt, SUMMARY_MAX_TOKENS, PROTOCOL_ERROR_PREFIX, CLIENT_NOTE_PREFIX } from "../context.js";
+import { compactHistory, exceedsStorage, shortenEarlierResults, workingSetBoundary, WORKING_RESULT_CHARS, measureRequest, summaryPrompt, SUMMARY_MAX_TOKENS, PROTOCOL_ERROR_PREFIX, CLIENT_NOTE_PREFIX } from "../context.js";
 import { resolveContextBudget, describeContextBudget } from "../context-window.js";
 import { requestPlan } from "../load-balancer.js";
 import { readProviders } from "../providers.js";
@@ -33,6 +34,9 @@ import { cappedTuning } from "./output-cap.js";
 import { featureTurnNotes, featureRequiredGroups, restoreFeatureSessionFields } from "../features/index.js";
 
 const MAX_PROTOCOL_RETRIES = 3;
+// What a saved session may hold (src/sessions.js). The root frame compacts
+// before its history gets there (frame.storage).
+const SESSION_LIMITS = Object.freeze({ maxBytes: MAX_SESSION_BYTES, maxMessages: MAX_SESSION_MESSAGES });
 
 // Per-run state every frame starts with.
 export function frameState() {
@@ -174,6 +178,8 @@ export function installTurnLoop(ctx) {
       views: { response: () => createResponseView(ui, mode === "bridge"), thinking: () => createThinkingView(ui) },
       requestContext: () => rootRequestContext(turn),
       compact: (buildMessages, measuredTools) => compactRootHistory(turn, buildMessages, measuredTools),
+      // The conversation is what sessions and recovery checkpoints save.
+      storage: SESSION_LIMITS,
       policy: rootPolicy,
       // Plan mode refuses changes before anyone is asked (src/agent/modes.js).
       admit: (tool) => ctx.admitInMode?.(tool, turn) ?? null,
@@ -512,7 +518,7 @@ This is the last reply allowed for this request (MAX_TOOL_ROUNDS). Do not reques
     const summarize = tunables.compaction === "model" ? (dropped) => summarizeForCompaction(turn, dropped) : null;
     let compaction;
     try {
-      compaction = await compactHistory(history, buildMessages, measuredTools, tunables.maxContextChars, tunables.keepRecentMessages, summarize);
+      compaction = await compactHistory(history, buildMessages, measuredTools, tunables.maxContextChars, tunables.keepRecentMessages, summarize, turn.storage);
     } catch (error) {
       throw explainBudget(error, tunables.contextBudget);
     }
@@ -541,7 +547,9 @@ This is the last reply allowed for this request (MAX_TOOL_ROUNDS). Do not reques
     const measuredTools = mode === "native" ? providerTools : null;
     let messages = build(history);
     let measured = measureRequest(messages, measuredTools);
-    if (measured.chars > tunables.maxContextChars) {
+    // A frame whose history is saved (turn.storage) also compacts before the
+    // saved conversation reaches its own limits.
+    if (measured.chars > tunables.maxContextChars || (turn.storage && exceedsStorage(history, turn.storage))) {
       await turn.compact(build, measuredTools);
       messages = build(history);
       measured = measureRequest(messages, measuredTools);
@@ -570,6 +578,7 @@ This is the last reply allowed for this request (MAX_TOOL_ROUNDS). Do not reques
     // The prefix changed anyway: take a fresh memory index with it.
     ctx.memorySnapshot = null;
     if (compaction.dropCount) ctx.noteCompaction?.();
+    if (compaction.forStorage) ui.activity("The saved conversation was nearing its size limit, so earlier turns were compacted to keep it saving.");
     if (compaction.summaryError) ui.activity(`Model summary failed; used the deterministic record instead: ${compaction.summaryError.message}`, "warning");
     if (compaction.shortened) ui.activity(`Shortened ${compaction.shortened} earlier tool results in the current task to fit MAX_CONTEXT_CHARS.`);
     if (compaction.dropCount) ui.activity(`Context compacted (${compaction.mode} summary): ${compaction.dropCount} messages; ${compaction.charsBefore} -> ${compaction.charsAfter} characters`);

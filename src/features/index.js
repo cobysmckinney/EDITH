@@ -16,7 +16,10 @@
 //                effect: (args) => "read-only" | "mutating" computes one call's effect
 //                from its arguments (a tool with looking and acting operations);
 //                such a tool is not listed in readOnly.
-//   readOnly:    names of its tools that never change anything (may run in parallel)
+//                evidence: false keeps a tool's calls out of the task record: they are
+//                EDITH's own validated bookkeeping, not an effect of the task (a bot's
+//                notebook), so they never leave a task with an unverified action.
+//   readOnly:   names of its tools that never change anything (may run in parallel)
 //   handlers:    { toolName: (args, context) => result } where context has
 //                { signal, state, featureStates, agentId, ui, headless }; state is
 //                this chat's feature state, featureStates every feature's state,
@@ -214,6 +217,10 @@ export function startFeatureBackground(features = FEATURES) {
 
 export const FEATURE_TOOL_DEFINITIONS = FEATURES.flatMap((feature) => feature.definitions ?? []);
 export const FEATURE_READ_ONLY_TOOLS = FEATURES.flatMap((feature) => feature.readOnly ?? []);
+// Names of feature tools declared with `evidence: false` (see `definitions` above).
+export const unrecordedTools = (features) => new Set(features.flatMap((feature) => feature.definitions ?? [])
+  .filter((definition) => definition.evidence === false).map((definition) => definition.function.name));
+export const FEATURE_UNRECORDED_TOOLS = unrecordedTools(FEATURES);
 // Guidance of features whose tools are always sent.
 export const FEATURE_CORE_GUIDANCE = FEATURES.filter((feature) => !feature.group).map((feature) => feature.guidance).filter(Boolean);
 

@@ -17,7 +17,8 @@ import { recordDiagnostic } from "../diagnostics.js";
 import { loadApprovalRules, decideApproval, addApprovalRule, alwaysAllowRule, describeRule, preflightShell, ruleMatches } from "../approvals.js";
 import { reportIncident } from "../incidents.js";
 import { workspaceDirectory } from "../workspace.js";
-import { featurePreflight, featureToolLocation, assessFeatureTool, prepareFeatureCall, bindFeatureCall, checkFeatureCall, notifyFeatureEvidence, featureResultImage } from "../features/index.js";
+import { featurePreflight, featureToolLocation, assessFeatureTool, prepareFeatureCall, bindFeatureCall, checkFeatureCall, notifyFeatureEvidence, featureResultImage,
+  FEATURE_UNRECORDED_TOOLS } from "../features/index.js";
 import { imageMessageForFile } from "../agent-tools.js";
 
 export const DELEGATE_TOOL_NAME = "delegate_task";
@@ -129,19 +130,33 @@ function headlessAlwaysConfirmDenial(tool, elevated) {
   };
 }
 
+// Every other call that would ask (CONFIRM_TOOLS, an "ask" rule, a tool that
+// always shows what it will do first): nobody was asked, so nobody denied it.
+function headlessApprovalDenial(tool, source) {
+  const settable = source === "default" || source === "rule";
+  const why = source === "default" ? "tool approval is on (CONFIRM_TOOLS)"
+    : source === "rule" ? `an approval rule in ${APPROVALS_PATH} says to ask first` : "it asks before every call";
+  return {
+    error: `Not executed: ${tool.name} needs the user's approval (${why}), and this unattended run has no one to approve it. `
+      + "Nobody was asked. Do not retry or work around it. Tell the user so they can run it in an interactive EDITH chat"
+      + `${settable ? `, or allow it for unattended runs with an allow rule in ${APPROVALS_PATH}` : ""}.`,
+    denied: true, not_executed: true,
+  };
+}
+
 const updateRejection = () => ({ error: 'Not executed: task update received before dispatch; pending proposal rejected.', not_executed: true, blocked_by_update: true });
 
 // Delegating is a container for the subagent's own calls, which record their
 // own effects. The delegation itself is never an action in the task record.
-// A bot's notebook is EDITH's own validated record of the bot's lessons, not
-// a task effect: writing it must not leave a bot run Partial. Presenting a
-// plan changes nothing either; once approved the chat leaves plan mode, so
-// its definition (and read-only effect) is gone by the time it is recorded.
+// Presenting a plan changes nothing either; once approved the chat leaves
+// plan mode, so its definition (and read-only effect) is gone by the time it
+// is recorded. A feature keeps a tool of its own out of the record with
+// `evidence: false` on the definition (src/features/index.js).
+const recordsEvidence = (tool) => tool.name !== "save_skill" && tool.name !== DELEGATE_TOOL_NAME && tool.name !== "propose_plan" &&
+  !FEATURE_UNRECORDED_TOOLS.has(tool.name);
 // Non-consecutive loop detection (detectRepetition).
 const CYCLE_WINDOW = 12;
 const CYCLE_REPEATS = 5;
-const recordsEvidence = (tool) => tool.name !== "save_skill" && tool.name !== DELEGATE_TOOL_NAME && tool.name !== "bot_notebook" &&
-  tool.name !== "propose_plan";
 
 // A tool's onOutput(text) callback: forwards chunks to the frame's sink as
 // step progress. A display failure never affects the tool.
@@ -235,6 +250,7 @@ export function installToolDispatch(ctx) {
     if (decision === "ask") {
       if (source === "always" && isHeadless()) return headlessAlwaysConfirmDenial(tool, elevated);
       if (risk && isHeadless()) return headlessRiskDenial(risk);
+      if (isHeadless()) return headlessApprovalDenial(tool, source);
       sink.setState(`Approval: ${tool.name}`, true);
       if (typeof ctx.ui.confirmTool !== "function") throw new Error("Tool approval UI is unavailable; nothing executed.");
       // The UI receives the risk twice: as tool.risk (folded into the
@@ -373,8 +389,8 @@ export function installToolDispatch(ctx) {
         }
         if (current.pendingUpdate) return { error: 'Not executed: task update received; proposal rejected.', not_executed: true, blocked_by_update: true };
         if (actionIds.get(tool)?.startsWith('blocked:')) {
-          return { error: 'Not executed: earlier matching action has an unknown effect. Inspect its target before retrying.',
-            not_executed: true, blocked_by_unknown: true };
+          return { error: 'Not executed: earlier matching action has an unknown effect. Inspect its target before retrying: '
+            + 'the retry is allowed once a read of that target has succeeded.', not_executed: true, blocked_by_unknown: true };
         }
         if (!persisted && !readOnly(turn, tool)) {
           return { error: "Not executed: pre-dispatch recovery checkpoint failed. Fix session storage or explicitly set RECOVERY_ENABLED=0 before retrying.", not_executed: true };
