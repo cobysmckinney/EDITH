@@ -46,7 +46,7 @@ function tool(name, description, properties, required = [], extra = {}) {
 
 const definitions = [
   tool("change_plan",
-    "Plan a recorded, reversible change to the configuration of this machine or a WinRM inventory host (registry, services, files, scheduled tasks, firewall rules, local security/audit policy, Windows features). Creates a change record (status planned) with the targets to snapshot, the PowerShell apply_script, and a verify_script that exits 0 only when the desired state holds. Scripts run with $ErrorActionPreference = 'Stop'. Rollback is generated from the before snapshot unless rollback_script is given (required for custom targets). Nothing on the system changes yet.",
+    "Plan a recorded, reversible change to the configuration of this machine or a WinRM inventory host (registry, services, files, scheduled tasks, firewall rules, local security/audit policy, Windows features). Creates a change record (status planned) with the targets to snapshot, the PowerShell apply_script, and a verify_script that exits 0 only when the desired state holds. Scripts run with $ErrorActionPreference = 'Stop'. Rollback is generated from the before snapshot unless rollback_script is given (required for custom targets). Nothing on the system changes yet. The result says whether apply_script can be dry-run (previewable) and, when it cannot, which parts would really run under -WhatIf (preview_blockers); its next field names the following call.",
     {
       title: { type: "string", description: "Short title, e.g. \"STIG V-93147: disable SMBv1\"." },
       reason: { type: "string", description: "Why the change is made (ticket, STIG rule, user request)." },
@@ -59,13 +59,13 @@ const definitions = [
     },
     ["title", "reason", "targets", "apply_script", "verify_script"], { approval: "never" }),
   tool("change_snapshot",
-    "Capture the current state of every target of a change (registry export + values, service config + security descriptor, file copy + hash + ACL, task XML, firewall rule + filters, secedit/auditpol export, feature state, custom output). Writes only under ~/.edith/changes. Take phase \"before\" before applying; change_apply takes \"after\" itself.",
+    "Capture the current state of every target of a change (registry export + values, service config + security descriptor, file copy + hash + ACL, task XML, firewall rule + filters, secedit/auditpol export, feature state, custom output). Writes only under ~/.edith/changes. Optional: change_apply takes the \"before\" snapshot itself when there is none, and the \"after\" one. Use it to look at the current state first.",
     { id: ID, phase: { type: "string", enum: ["before", "after"] } }, ["id", "phase"], showsScripts("change_snapshot")),
   tool("change_preview",
-    "Dry-run a change's apply_script with $WhatIfPreference = $true and report what it would do. Refuses (executes nothing) when the script contains native commands (reg.exe, sc.exe, auditpol...), .NET method calls, redirections or cmdlets without -WhatIf, and lists them for review.",
+    "Dry-run a change's apply_script with $WhatIfPreference = $true and report what it would do. Refuses (executes nothing) when the script contains native commands (reg.exe, sc.exe, auditpol...), .NET method calls, redirections or cmdlets without -WhatIf, and lists them for review. Only worth calling when change_plan reported previewable: true.",
     { id: ID }, ["id"], showsScripts("change_preview")),
   tool("change_apply",
-    "Apply a planned change: takes the before snapshot if missing, always asks the user for approval (showing the record, script and risk), runs apply_script, then verify_script and an after snapshot, and records the diff. Status becomes applied, verify_failed or failed.",
+    "Apply a planned change: always asks the user for approval (showing the record, the scripts, the preview result or why none exists, the current state when a snapshot was taken, and the risk), takes the before snapshot if missing, runs apply_script, then verify_script and an after snapshot, and records the diff. Status becomes applied, verify_failed or failed.",
     { id: ID }, ["id"], { approval: "always", approvalDetail: applyApprovalDetail }),
   tool("change_verify",
     "Re-run a change's verify_script and record whether the desired state still holds.",
@@ -108,5 +108,5 @@ export const changesFeature = {
     change_log: (args) => changeLog(args),
   },
   assess,
-  guidance: "System changes: for any change to system configuration (registry, services, policies, scheduled tasks, firewall, Windows features, system files), use change_plan -> change_snapshot (before) -> change_preview -> change_apply (which verifies) and offer change_rollback; don't make such changes with raw run_shell or run_shell_elevated (changes that need admin run elevated after the user approves). For an inventory host, plan with host; change_log answers what EDITH changed, where and when.",
+  guidance: "System changes: for any change to system configuration (registry, services, policies, scheduled tasks, firewall, Windows features, system files), use change_plan -> change_preview (only when the plan says previewable) -> change_apply (which asks the user, takes the before snapshot itself and verifies) and offer change_rollback; change_snapshot is only for looking at the current state first; don't make such changes with raw run_shell or run_shell_elevated (changes that need admin run elevated after the user approves). For an inventory host, plan with host; change_log answers what EDITH changed, where and when.",
 };
