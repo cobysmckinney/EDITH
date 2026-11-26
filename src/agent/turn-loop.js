@@ -416,8 +416,11 @@ This is the last reply allowed for this request (MAX_TOOL_ROUNDS). Do not reques
     }
     update.status = 'applied';
     current.lastUpdate = update;
+    // The follow-up joins the conversation as the user's message; the rest is
+    // diagnostic detail.
+    ctx.followUp('applied', update.text);
     ui.message('YOU', update.text);
-    ui.message('SYSTEM', `Task ${update.taskId} update applied. Already-dispatched effects cannot be undone; pending proposals require a fresh model response.`);
+    ui.activity(`Follow-up applied to task ${update.taskId}. Effects already dispatched are not undone; pending proposals need a fresh reply.`);
     return true;
   }
 

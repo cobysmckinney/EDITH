@@ -3,6 +3,7 @@ import { formatToolApproval } from '../ui-helpers.js';
 import { COMMAND_DETAILS, describeTool } from '../repl-style.js';
 import { toolResultDetail, isToolFailure } from '../tool-results.js';
 import { createProgressThrottle, cleanProgressText } from './step-progress.js';
+import { MAX_SIDE_QUESTION_CHARS } from '../agent/side-question.js';
 import { activityFields } from './activity-event.js';
 
 const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
@@ -80,6 +81,8 @@ export function learnedNotice(notice, id) {
 }
 
 export const APPEND_FLUSH_MS = 16;
+const FOLLOW_UP_STATES = new Set(['queued', 'applied', 'cancelled']);
+const SIDE_PHASES = new Set(['start', 'delta', 'done', 'error']);
 
 // The agent's UI contract, independent of Electron so lifecycle and approval
 // behavior can be exercised without a window or a live model.
@@ -89,11 +92,17 @@ export function createDesktopUI(send, onClose = () => {}) {
   // Streamed tokens are batched into at most one IPC message per entry every
   // APPEND_FLUSH_MS. Any other event flushes them first, so order is kept.
   let appendBuffer = new Map(), appendTimer = null;
+  // The streamed text of a side answer (/btw), batched the same way.
+  let sideBuffer = null;
+  // The follow-up waiting for the running task to read it, or null.
+  let queuedFollowUp = null;
   const flushAppends = () => {
     clearTimeout(appendTimer); appendTimer = null;
-    if (!appendBuffer.size) return;
-    const batch = appendBuffer; appendBuffer = new Map();
-    if (!closed) for (const [id, text] of batch) send({ type: 'append', id, text });
+    const batch = appendBuffer, side = sideBuffer;
+    appendBuffer = new Map(); sideBuffer = null;
+    if (closed) return;
+    for (const [id, text] of batch) send({ type: 'append', id, text });
+    if (side) send({ type: 'side', id: side.id, phase: 'delta', text: side.text });
   };
   // Each tool call is a step with its own id, so concurrent calls in a batch
   // finish on the right row. A subagent's calls name their parent step (the
@@ -139,7 +148,8 @@ export function createDesktopUI(send, onClose = () => {}) {
     beginRun() { emit('run-start'); },
     setUsage(usage) { emit('usage', { text: usage.text || '', sessionText: usage.sessionText || '' }); },
     setPlan(plan) { emit('plan', { plan: plan.map(({ text, status }) => ({ text, status })) }); },
-    endRun(outcome) { emit('finished', { outcome }); },
+    // A paused task (usage limit) still reads its queued follow-up when it continues.
+    endRun(outcome) { if (outcome !== 'Paused') queuedFollowUp = null; emit('finished', { outcome }); },
     message(role, text) {
       const entry = { id: ++serial, role: String(role), text: String(text) };
       if (/ERROR/.test(entry.role)) recordDiagnostic('ui_error', { error: entry.text });
@@ -159,7 +169,28 @@ export function createDesktopUI(send, onClose = () => {}) {
     follow() { emit('follow'); },
     focusInput() { emit('focus'); },
     restoreInput(text) { emit('restore-input', { text }); },
-    reset() { ui.cancelModal(); viewMode = 'splash'; collapsed = true; emit('reset'); },
+    // A follow-up sent while a task runs: 'queued' until the model reads it
+    // ('applied'), or 'cancelled' when the task stops first.
+    followUp({ status, text } = {}) {
+      if (!FOLLOW_UP_STATES.has(status)) return;
+      queuedFollowUp = status === 'queued' ? String(text ?? '') : null;
+      emit('follow-up', { status, text: String(text ?? '') });
+    },
+    // The answer to a side question (/btw), shown beside the conversation:
+    // { id, type: 'start' (question) | 'delta' (text) | 'done' | 'error' (text) }.
+    sideAnswer({ id, type, question, text } = {}) {
+      if (closed || !Number.isSafeInteger(id) || !SIDE_PHASES.has(type)) return;
+      if (type === 'delta') {
+        if (typeof text !== 'string' || !text) return;
+        if (sideBuffer && sideBuffer.id !== id) flushAppends();
+        sideBuffer = { id, text: (sideBuffer?.text ?? '') + text };
+        appendTimer ??= setTimeout(flushAppends, APPEND_FLUSH_MS);
+        return;
+      }
+      emit('side', { id, phase: type, ...(type === 'start' ? { question: String(question ?? '').slice(0, MAX_SIDE_QUESTION_CHARS) } : {}),
+        ...(type === 'error' ? { text: String(text ?? '').slice(0, 1000) } : {}) });
+    },
+    reset() { ui.cancelModal(); viewMode = 'splash'; collapsed = true; queuedFollowUp = null; emit('reset'); },
     notice(title, text) { ui.message(title, text); return Promise.resolve(false); },
     cancelModal() {
       if (!pending) return;
@@ -270,6 +301,7 @@ export function createDesktopUI(send, onClose = () => {}) {
       ui.message('SYSTEM', 'The window reloaded after a display problem. Earlier messages in this view are not shown; the conversation itself is intact.');
       // Steps and text of a run in progress belong to a turn in the new page.
       if (busy) emit('run-start');
+      if (busy && queuedFollowUp !== null) emit('follow-up', { status: 'queued', text: queuedFollowUp });
       if (pending) emit('prompt', pending.event);
     },
     close() { if (closed) return; ui.cancelModal(); flushAppends(); progress.clear(); closed = true; onClose(); },

@@ -208,8 +208,8 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout } 
       ui.onCancel(false, "/stop");
       return;
     }
-    if (busy && !secretInput && /^\/(?:update|task)(?:\s|$)/i.test(line.trim())) {
-      // Do not feed steering into an approval prompt or the next task's input.
+    if (busy && !secretInput && /^\/(?:update|task|btw)(?:\s|$)/i.test(line.trim())) {
+      // Do not feed steering (or a side question) into an approval prompt or the next task's input.
       ui.onSubmit(line);
       if (waiters.length && interactive) rl.prompt();
       return;
