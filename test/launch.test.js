@@ -8,8 +8,10 @@ import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { relaunchCommand, resolveElectronExecutable } from '../src/desktop/launch.js';
+import { probeWindowsLaunch, relaunchCommand, resolveElectronExecutable } from '../src/desktop/launch.js';
 import { isEntryPoint } from '../src/entry-point.js';
+import { extractZip } from '../src/update/updater.js';
+import { windowsPowerShell, windowsSystemTool } from '../src/windows-system.js';
 
 function folder(t, prefix = 'edith-launch-test-') {
   const directory = mkdtempSync(join(tmpdir(), prefix));
@@ -179,4 +181,37 @@ test('the installer runs when its file is reached through a linked folder, as in
   const result = runNode([join(link, 'install.mjs')], { home });
   assert.match(result.stderr, /EDITH install failed: Usage: node install\.mjs --dir/);
   assert.equal(result.status, 1);
+});
+
+// --- Windows' own programs are started by their full path ---------------------
+
+test('system programs resolve under %SystemRoot%, never by bare name', () => {
+  assert.equal(windowsSystemTool('rundll32.exe', { SystemRoot: String.raw`D:\Windows` }), String.raw`D:\Windows\System32\rundll32.exe`);
+  assert.equal(windowsSystemTool('tar.exe', { windir: String.raw`E:\WinNT` }), String.raw`E:\WinNT\System32\tar.exe`);
+  assert.equal(windowsPowerShell({}), String.raw`C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`);
+});
+
+test('the update unpack fallback and the launch probe start System32\'s PowerShell', t => {
+  const env = { SystemRoot: String.raw`D:\Windows` };
+  const started = [];
+  const run = (command) => { started.push(command); return { status: 0, stdout: '{"started":true}' }; };
+  assert.equal(extractZip('release.zip', join(folder(t), 'out'), { run, env, platform: 'win32', exists: () => false }), 'Expand-Archive');
+  assert.deepEqual(started.splice(0), [String.raw`D:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`]);
+  assert.deepEqual(probeWindowsLaunch('electron.exe', run), { started: true });
+  assert.deepEqual(started, [windowsPowerShell(process.env)]);
+  assert.match(started[0], /[\\/]System32[\\/]WindowsPowerShell[\\/]v1\.0[\\/]powershell\.exe$/);
+});
+
+// With Windows' default settings a bare program name is looked for in the
+// current folder first. NoDefaultCurrentDirectoryInExePath turns that off,
+// so it is removed here to test the default.
+test('a powershell.exe planted in the folder EDITH was started in is not the one that runs', windowsOnly, t => {
+  const planted = folder(t);
+  copyFileSync(process.execPath, join(planted, 'powershell.exe'));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toLowerCase() !== 'nodefaultcurrentdirectoryinexepath'));
+  const script = `import { probeWindowsLaunch } from ${JSON.stringify(new URL('../src/desktop/launch.js', import.meta.url).href)};
+    console.log(JSON.stringify(probeWindowsLaunch(process.execPath)));`;
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], { cwd: planted, env, encoding: 'utf8', timeout: 60_000, windowsHide: true });
+  // The planted file is this Node.js, which would reject PowerShell's arguments and print nothing.
+  assert.equal(JSON.parse(result.stdout)?.started, true, result.stderr);
 });

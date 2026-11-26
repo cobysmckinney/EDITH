@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { recordDiagnostic } from '../diagnostics.js';
 import { isEntryPoint } from '../entry-point.js';
 import { downloadRelease } from '../update/updater.js';
+import { windowsPowerShell, windowsSystemTool } from '../windows-system.js';
 import { updateDownloads } from './updates.js';
 
 const require = createRequire(import.meta.url);
@@ -131,10 +132,6 @@ function extractedVersionMatches(directory, version) {
   catch { return false; }
 }
 
-function windowsSystemTool(name, env) {
-  return join(env.SystemRoot || env.windir || 'C:\\Windows', 'System32', name);
-}
-
 function failureText(result) {
   return (result.error?.message || result.stderr || `exit ${result.status}`).trim();
 }
@@ -155,7 +152,7 @@ export function unpackElectronArchive(archive, destination, { run = spawnSync, e
     mkdirSync(destination, { recursive: true });
   }
   const command = "$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath $env:EDITH_ZIP -DestinationPath $env:EDITH_DEST -Force";
-  const result = run('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', command],
+  const result = run(windowsPowerShell(env), ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', command],
     { ...options, env: { ...env, EDITH_ZIP: archive, EDITH_DEST: destination } });
   if (result.error || result.status !== 0) {
     throw new Error(`Could not unpack the desktop runtime (${tarFailure}; Expand-Archive: ${failureText(result)}).`);
@@ -433,7 +430,7 @@ export function probeWindowsLaunch(executable, run = spawnSync) {
     '}',
     'Write-Output ($result | ConvertTo-Json -Compress)',
   ].join('\n');
-  const result = run('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script],
+  const result = run(windowsPowerShell(), ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script],
     { encoding: 'utf8', windowsHide: true, timeout: 30_000, env: { ...process.env, EDITH_PROBE_EXE: executable } });
   try { return JSON.parse(result.stdout); } catch { return null; }
 }
