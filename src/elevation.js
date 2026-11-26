@@ -89,7 +89,8 @@ const CMD_PATH = () => `${systemRoot()}\\System32\\cmd.exe`;
 const POWERSHELL_PATH = () => `${systemRoot()}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
 
 const ELEVATED_LABEL = "Windows PowerShell 5.1, elevated (Administrator) session";
-const ELEVATED_LOST_NOTE = "The elevated session ended, so its state (variables, location, imported modules) was lost; the next run_shell_elevated call starts a new one and Windows asks for UAC consent again.";
+const ELEVATED_REPLACED_NOTE = "The elevated session had ended since the previous command (EDITH did not end it), so this command ran in a new one, after Windows asked for UAC consent again: variables, location and imported modules from earlier commands are gone.";
+const ELEVATED_LOST_NOTE ="The elevated session ended, so its state (variables, location, imported modules) was lost; the next run_shell_elevated call starts a new one and Windows asks for UAC consent again.";
 
 // Injected by tests only (configureElevationForTests); never read from config
 // or the environment, so production always launches through UAC and always
@@ -410,6 +411,7 @@ function sessionFor(state) {
     onStartFailure: startFailureResult,
     label: ELEVATED_LABEL,
     lostNote: ELEVATED_LOST_NOTE,
+    replacedNote: ELEVATED_REPLACED_NOTE,
     diagnosticName: "admin_session",
     captureKind: "run_shell_elevated",
     startupTimeoutMs: testOverrides?.startupTimeoutMs ?? 60_000,
@@ -451,6 +453,15 @@ export async function runElevated(owner, script, { signal, timeoutMs, cwd, onOut
   notify(state);
   if (result && !result.not_executed) result.elevated = true;
   return result;
+}
+
+// Where the next elevated command without cwd starts (the feature's
+// `location` hook): the elevated session's current location, null when that
+// is not known, undefined when no session exists yet (it starts in the
+// workspace).
+export function elevatedSessionLocation(owner) {
+  const session = resolveState(owner)?.session;
+  return session ? session.location : undefined;
 }
 
 export async function elevatedSessionStatus(owner) {

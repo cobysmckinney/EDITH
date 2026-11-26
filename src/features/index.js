@@ -29,6 +29,14 @@
 //                in the approval text, blocked refuses the call unrun.
 //   assess:      { toolName: async (args, { headless, signal }) => assessment },
 //                optional approval-time checks (see assessFeatureTool)
+//   location:    { toolName: (args, { state }) => path | null | undefined },
+//                optional. For a tool that keeps a current directory of its
+//                own (the persistent session of run_shell): where this call's
+//                relative paths start. The approval checks of a shell command
+//                resolve its paths there instead of in the workspace.
+//                undefined: the workspace, as for every other tool. null: the
+//                tool has a current directory but it is not known; relative
+//                paths then count as outside the workspace.
 //   context():   optional { title, text } block for the model context, rebuilt
 //                every request (empty text is left out)
 //   guidance:    one line for the model's WORKFLOW FOCUS list, optional
@@ -399,6 +407,18 @@ export function featurePreflight(tool, context = {}) {
   }
   return null;
 }
+// Where a tool call's relative paths start (see `location` above): a path,
+// null when the tool's current directory is not known, or undefined when no
+// feature says (the workspace).
+export function featureToolLocation(states = {}, tool) {
+  for (const feature of FEATURES) {
+    const locate = feature.location?.[tool?.name];
+    if (typeof locate !== "function") continue;
+    try { return locate(tool.args ?? {}, { state: states[feature.name] }); } catch { return null; }
+  }
+  return undefined;
+}
+
 // Approval-time assessment of a feature tool call, or null. An assessment is
 //   { blocked: result }            refuse with this result; nothing runs
 //   { findings, policy, targets }  findings ask like a risky shell command,
