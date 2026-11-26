@@ -18,12 +18,15 @@ import { basename, join } from "node:path";
 import { createPageDriver, PageRefusal } from "./browser-driver.js";
 import { isWebUrl } from "../browser/operations.js";
 import { browserUserAgent, addressToUrl, safeFileName, uniquePath } from "../browser/addresses.js";
+import { certificateChoices, certificateSite, certificateWaitNote, CERTIFICATE_REQUEST_ID, MAX_CERTIFICATE_CHOICES } from "../browser/client-certificates.js";
 import { recordDiagnostic } from "../diagnostics.js";
 
 export const HOLDER_SIZE = Object.freeze({ width: 1280, height: 800 });
 export const MAX_TABS = 12;
 const MAX_DOWNLOADS = 20;
 const MAX_SCREENSHOTS = 12;
+// Certificate requests one tab may have waiting; a later one is declined.
+const MAX_CERTIFICATE_REQUESTS = 8;
 const AGENT_ACTIVE_MS = 4_000;
 const TAB_ID = /^t[1-9][0-9]{0,5}$/;
 const BLANK = "about:blank";
@@ -43,7 +46,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshotF
   const tabs = new Map();
   const downloads = [];
   let mainWindow = null, holder = null, browserSession = null;
-  let activeTabId = null, panelBounds = null, nextTab = 1, nextDownload = 1, nextShot = 1, disposed = false, stateTimer = null;
+  let activeTabId = null, panelBounds = null, nextTab = 1, nextDownload = 1, nextShot = 1, nextCertificateRequest = 1, disposed = false, stateTimer = null;
 
   function profile() {
     if (browserSession) return browserSession;
@@ -108,7 +111,63 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshotF
       crashed: tab.crashed === true,
       // A page dialog (alert, confirm, prompt) waiting for an answer.
       dialog: tab.driver.pendingDialog(),
+      // A site waiting for the user to choose a client certificate.
+      certificate: certificateView(tab),
     };
+  }
+
+  // --- Client certificates (src/browser/client-certificates.js) -------------
+
+  // The oldest request of a tab, as the panel shows it; null when none waits.
+  function certificateView(tab) {
+    const request = tab.certificateRequests[0];
+    return request ? { id: request.id, site: request.site, choices: request.choices } : null;
+  }
+
+  // A site asks one of the browser's tabs for a client certificate: the
+  // request waits for the user's choice in the Browser panel.
+  function onCertificateRequest(event, contents, url, list, callback) {
+    const tab = [...tabs.values()].find((item) => item.view.webContents === contents);
+    // Not a page of this browser: Electron's own handling stands.
+    if (!tab || disposed) return;
+    event.preventDefault();
+    recordDiagnostic("browser_certificate_request", { offered: list.length });
+    if (tab.certificateRequests.length >= MAX_CERTIFICATE_REQUESTS) { callback(); return; }
+    const offered = list.slice(0, MAX_CERTIFICATE_CHOICES);
+    tab.certificateRequests.push({ id: `c${nextCertificateRequest++}`, site: certificateSite(url), list: offered, choices: certificateChoices(offered), callback });
+    // The choice is made in the panel: it gets the keyboard when the tab is on display.
+    if (displayed(tab)) mainWindow.webContents.focus();
+    publish();
+  }
+
+  // Forgets a tab's waiting requests without answering them: the load that
+  // asked is gone. (Answering "no certificate" would be remembered for the
+  // site until EDITH restarts.)
+  function dropCertificateRequests(tab) {
+    if (!tab.certificateRequests.length) return;
+    tab.certificateRequests = [];
+    if (!disposed) publish();
+  }
+
+  // The user's choice: a place in the request's list, or null for none.
+  function answerCertificateRequest(tab, requestId, index) {
+    const position = tab.certificateRequests.findIndex((request) => request.id === requestId);
+    if (position < 0) return false;
+    const request = tab.certificateRequests[position];
+    const chosen = index === null ? null : request.list[index];
+    if (chosen === undefined) throw new Error("That certificate is not one of the choices.");
+    tab.certificateRequests.splice(position, 1);
+    try { if (chosen) request.callback(chosen); else request.callback(); }
+    catch { /* the load that asked is gone */ }
+    recordDiagnostic("browser_certificate_answer", { kind: chosen ? "chosen" : "none" });
+    publish();
+    return true;
+  }
+
+  // What EDITH is told about a tab that waits for the user's certificate.
+  function certificateWait(tab) {
+    const request = tab.certificateRequests[0];
+    return request ? { certificate_request: { site: request.site, answered_by: "the user" }, note: certificateWaitNote(request.site) } : {};
   }
 
   function view() {
@@ -147,9 +206,11 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshotF
 
   // owner: who opened the tab, "user" or "agent". EDITH closes only its own.
   function adopt(viewInstance, { activate = true, owner = "user" } = {}) {
-    const tab = { id: `t${nextTab++}`, view: viewInstance, host: null, owner, agentAt: 0, agentRunning: 0, crashed: false, queue: Promise.resolve(), lastStatus: 0 };
+    const tab = { id: `t${nextTab++}`, view: viewInstance, host: null, owner, agentAt: 0, agentRunning: 0, crashed: false, queue: Promise.resolve(), lastStatus: 0,
+      certificateRequests: [] };
     const contents = viewInstance.webContents;
-    tab.driver = createPageDriver(contents, { isDisplayed: () => displayed(tab), saveImage: saveScreenshot, onDialogChange: () => dialogChanged(tab) });
+    tab.driver = createPageDriver(contents, { isDisplayed: () => displayed(tab), saveImage: saveScreenshot, onDialogChange: () => dialogChanged(tab),
+      waitingForUser: () => tab.certificateRequests.length > 0 });
     // The page connection needs a document to attach to: a new tab's blank
     // page, or a popup's first one. Everything else in the tab waits for it.
     tab.ready = new Promise((resolve) => { contents.once("dom-ready", resolve); setTimeout(resolve, 3_000).unref?.(); })
@@ -166,6 +227,8 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshotF
     contents.on("will-redirect", blockUnlessWeb);
     // A page's "leave this page?" prompt must not strand a tab: leaving goes ahead.
     contents.on("will-prevent-unload", (event) => event.preventDefault());
+    // A new page load replaces the one that was waiting for a certificate.
+    contents.on("did-start-navigation", (details) => { if (details.isMainFrame && !details.isSameDocument) dropCertificateRequests(tab); });
     contents.on("did-navigate", (_event, _url, status) => { tab.lastStatus = status; tab.crashed = false; publishSoon(); });
     for (const name of ["did-navigate-in-page", "page-title-updated", "did-start-loading", "did-stop-loading"]) contents.on(name, publishSoon);
     contents.on("render-process-gone", (_event, details) => {
@@ -270,13 +333,24 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshotF
     back: (id) => { const history = requireTab(id).view.webContents.navigationHistory; if (history.canGoBack()) history.goBack(); return true; },
     forward: (id) => { const history = requireTab(id).view.webContents.navigationHistory; if (history.canGoForward()) history.goForward(); return true; },
     reload: (id) => { requireTab(id).view.webContents.reload(); return true; },
-    stop: (id) => { requireTab(id).view.webContents.stop(); return true; },
+    stop: (id) => { const tab = requireTab(id); tab.view.webContents.stop(); dropCertificateRequests(tab); return true; },
     close: closeTab,
     activate,
     // The user's answer to a page dialog: OK or Cancel, with a prompt's text.
     async answerDialog(id, accept, text) {
       const tab = requireTab(id);
       const answered = await tab.driver.answerDialog(accept === true, typeof text === "string" ? text : undefined);
+      if (answered && displayed(tab)) tab.view.webContents.focus();
+      return answered;
+    },
+    // The user's certificate for a site that asked: its place among the
+    // request's choices, or null to continue without one. False when that
+    // request is no longer waiting.
+    chooseCertificate(id, requestId, index) {
+      const tab = requireTab(id);
+      if (typeof requestId !== "string" || !CERTIFICATE_REQUEST_ID.test(requestId)) throw new Error("Invalid certificate request.");
+      if (index !== null && !(Number.isSafeInteger(index) && index >= 0 && index < MAX_CERTIFICATE_CHOICES)) throw new Error("Invalid certificate choice.");
+      const answered = answerCertificateRequest(tab, requestId, index);
       if (answered && displayed(tab)) tab.view.webContents.focus();
       return answered;
     },
@@ -312,7 +386,8 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshotF
   // --- The agent's side (the browser tool) ----------------------------------
 
   const describeTab = (tab) => ({ tab: tab.id, ...tab.driver.location(), opened_by: tab.owner === "agent" ? "EDITH" : "the user",
-    ...(tab.id === activeTabId ? { shown_in_panel: true } : {}) });
+    ...(tab.id === activeTabId ? { shown_in_panel: true } : {}),
+    ...(tab.certificateRequests.length ? { waiting_for_user: "certificate choice" } : {}) });
 
   function markAgent(tab) {
     tab.agentAt = Date.now();
@@ -351,7 +426,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshotF
       // The user sees what EDITH opened (unless they closed the panel).
       send({ type: "browser-show", tab: tab.id, requested: false });
       const result = await inTab(tab, signal, () => tab.driver.navigate(args.url, signal));
-      return { ...result, tab: tab.id, ...(tab.lastStatus >= 400 ? { http_status: tab.lastStatus } : {}) };
+      return { ...result, tab: tab.id, ...(tab.lastStatus >= 400 ? { http_status: tab.lastStatus } : {}), ...certificateWait(tab) };
     }
     const tab = requireTab(args.tab);
     if (operation === "close_tab") {
@@ -378,6 +453,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshotF
       ...result, tab: tab.id,
       ...(tabOperations[operation] && tab.lastStatus >= 400 ? { http_status: tab.lastStatus } : {}),
       ...(opened.length ? { opened_tabs: opened } : {}),
+      ...certificateWait(tab),
     };
   }
 
@@ -420,6 +496,8 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshotF
     }
   }
 
+  app.on("select-client-certificate", onCertificateRequest);
+
   return {
     user, run, describe, view,
     // The window whose Browser panel shows the active tab (null: none).
@@ -434,6 +512,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshotF
       if (disposed) return;
       disposed = true;
       clearTimeout(stateTimer);
+      app.removeListener("select-client-certificate", onCertificateRequest);
       for (const tab of [...tabs.values()]) {
         tab.driver.dispose();
         try { if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close({ waitForBeforeUnload: false }); } catch { /* already gone */ }

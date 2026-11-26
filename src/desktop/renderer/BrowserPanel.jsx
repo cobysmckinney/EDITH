@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { ConfirmButton } from './ui.jsx';
-import { tabLabel, addressOf, securityOf, stageBounds, probePoints, downloadLabel, hostOf } from './browser-panel-view.js';
+import { tabLabel, addressOf, securityOf, stageBounds, probePoints, downloadLabel, hostOf, certificateDetail, defaultCertificate } from './browser-panel-view.js';
 
 const api = window.edith;
 const PROBE_MS = 250;
@@ -52,7 +52,7 @@ function TabStrip({ view, onError }) {
       return <div key={tab.id} className={`browser-tab${selected ? ' selected' : ''}`} data-tab-id={tab.id}>
         <button type="button" role="tab" aria-selected={selected} className="browser-tab-open" title={tab.agent ? `${label} — EDITH is working here` : label}
           onClick={() => api.browser.activate(tab.id).catch(onError)}>
-          {tab.dialog ? <span className="browser-tab-alert" title="This page is waiting for an answer">!</span>
+          {tab.dialog || tab.certificate ? <span className="browser-tab-alert" title={tab.dialog ? 'This page is waiting for an answer' : 'This site is waiting for you to choose a certificate'}>!</span>
             : tab.loading ? <span className="spinner" aria-hidden="true" /> : tab.agent ? <span className="browser-agent-dot" aria-hidden="true" /> : null}
           <span className="browser-tab-title">{label}</span>
         </button>
@@ -117,6 +117,34 @@ function PageDialog({ tab, onError }) {
   </form>;
 }
 
+// A site asks for a client certificate: a smart card's, or one installed on
+// this computer. Only the user chooses; the computer then asks for a card's
+// PIN in its own window, which EDITH never sees.
+function CertificatePrompt({ tab, onError }) {
+  const { certificate } = tab;
+  const [selected, setSelected] = useState(() => defaultCertificate(certificate.choices));
+  const primary = useRef(null);
+  useEffect(() => { primary.current?.focus(); }, [certificate.id]);
+  const answer = index => api.browser.chooseCertificate(tab.id, certificate.id, index).catch(onError);
+  return <form className="browser-dialog browser-certificate" role="alertdialog" aria-label="Choose a certificate" onSubmit={event => { event.preventDefault(); answer(selected); }}>
+    <p className="browser-dialog-origin">{certificate.site || 'This site'} asks for a certificate to identify you</p>
+    <div className="browser-certificate-list" role="radiogroup" aria-label="Your certificates">
+      {certificate.choices.map((choice, index) => <label key={index} className={`browser-certificate-choice${choice.expired ? ' expired' : ''}`}>
+        <input type="radio" name={`certificate-${certificate.id}`} checked={selected === index} onChange={() => setSelected(index)} />
+        <span className="browser-certificate-text">
+          <span className="browser-certificate-name">{choice.name}</span>
+          <span className="browser-certificate-detail">{certificateDetail(choice)}</span>
+        </span>
+      </label>)}
+    </div>
+    <p className="browser-certificate-note">For a smart card, your computer asks for the card's PIN in its own window. EDITH never sees the PIN and cannot choose for you.</p>
+    <div className="browser-dialog-actions">
+      <button type="button" className="outline-button small-button" title="The site is not sent a certificate. It will not ask again until EDITH restarts." onClick={() => answer(null)}>Continue without one</button>
+      <button ref={primary} type="submit" className="primary-button small-button">Use this certificate</button>
+    </div>
+  </form>;
+}
+
 function Downloads({ downloads, onError }) {
   const [hidden, setHidden] = useState('');
   const latest = downloads[0];
@@ -158,6 +186,7 @@ export function BrowserPanel({ view, solo, canSplit, wide, focusAddress, onWide,
       <ConfirmButton confirmLabel="Sign out of every site?" onConfirm={() => api.browser.clearData().then(() => setMore(false), onError)}>Clear browsing data</ConfirmButton>
     </div>}
     {tab?.dialog && <PageDialog key={`${tab.id}:${tab.dialog.message}`} tab={tab} onError={onError} />}
+    {tab?.certificate && <CertificatePrompt key={`${tab.id}:${tab.certificate.id}`} tab={tab} onError={onError} />}
     {tab?.agent && <div className="browser-agent-bar" role="status"><span className="browser-agent-dot" aria-hidden="true" />EDITH is working in this tab. You can still click and type.</div>}
     {tab
       ? <div ref={stage} id="browser-stage" className="browser-stage">

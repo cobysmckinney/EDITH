@@ -32,6 +32,12 @@
   src/browser/page-dialogs.js). Input goes through the tab's DevTools
   connection so it never takes the keyboard from the user; every operation is
   validated before dispatch and its result says where the page ended up.
+  A site that asks for a client certificate (a smart card such as a CAC, or
+  one in the operating system's store; src/browser/client-certificates.js)
+  waits for the user to choose it in the Browser panel. Never choose one for
+  them or let the browser tool answer, never send one without asking, and
+  never give the model a certificate's details. The card's PIN is asked by
+  the operating system in its own window and never passes through EDITH.
 - `run_shell` uses Windows PowerShell on Windows and bash on Linux/macOS.
 - Electron is the desktop UI runtime. `npm start desktop` opens the app;
   `npm start` keeps the readline interface. Both share the same agent and tools.
