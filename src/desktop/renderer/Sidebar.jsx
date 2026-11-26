@@ -4,21 +4,7 @@ import { BRAND } from './brand.js';
 import { chatStatusView, chatTitle, relativeTime, canSettle, sidebarSections } from './chat-store.js';
 import { botSidebarView, botChatOf, chatsWithoutBots } from './bots-view.js';
 import { whenLabel } from './ui.jsx';
-
-// The other sections, as a row of icons at the foot of the sidebar. Bots
-// have their own group at the top.
-export const NAV_PAGES = [
-  { id: 'schedule', label: 'Schedule', icon: 'clock' },
-  { id: 'skills', label: 'Skills', icon: 'layers' },
-  // pack: shown only when the overview says this platform has that feature pack.
-  { id: 'scripts', label: 'Scripts', icon: 'code', pack: 'windowsAdmin' },
-  { id: 'memory', label: 'Memory', icon: 'memory' },
-  { id: 'history', label: 'History', icon: 'save' },
-  { id: 'usage', label: 'Usage', icon: 'chart' },
-];
-
-// The section pages this platform offers (featurePacks from the overview).
-export const navPagesFor = featurePacks => NAV_PAGES.filter(item => !item.pack || featurePacks?.[item.pack] === true);
+import { navLayout, menuIndexAfterKey } from './nav-view.js';
 
 function StatusIcon({ view }) {
   if (view.status === 'working') return <span className="chat-icon chat-icon-working" aria-hidden="true"><span className="spinner" /></span>;
@@ -163,7 +149,50 @@ function BotsGroup({ bots, list, selectedChatId, page, onOpenBot, onRunBot, onMa
   </SidebarGroup>;
 }
 
-function SectionNav({ page, featurePacks, browserOpen, onNavigate, onToggleBrowser }) {
+// The sections without an icon of their own, in a menu that opens upward
+// from the More button. revealed: the tour holds the menu open to point at
+// an item in it, without taking focus.
+function MoreMenu({ pages, page, revealed, onNavigate }) {
+  const [open, setOpen] = useState(false);
+  const root = useRef(null);
+  const trigger = useRef(null);
+  const current = pages.find(entry => entry.id === page);
+  const items = () => [...(root.current?.querySelectorAll('[role=menuitem]') ?? [])];
+  useEffect(() => {
+    if (!open) return undefined;
+    const all = items();
+    (all.find(item => item.getAttribute('aria-current') === 'page') ?? all[0])?.focus();
+    const outside = event => { if (!root.current?.contains(event.target)) setOpen(false); };
+    document.addEventListener('mousedown', outside);
+    return () => document.removeEventListener('mousedown', outside);
+  }, [open]);
+  const onKeyDown = event => {
+    if (!open) return;
+    if (event.key === 'Escape') { event.preventDefault(); setOpen(false); trigger.current?.focus(); return; }
+    if (event.key === 'Tab') { setOpen(false); return; }
+    const all = items(), at = all.indexOf(document.activeElement);
+    const next = menuIndexAfterKey(event.key, at, all.length);
+    if (next !== at) { event.preventDefault(); all[next]?.focus(); }
+  };
+  const label = current ? `More sections (showing ${current.label})` : 'More sections';
+  return <span ref={root} className="nav-more" onKeyDown={onKeyDown}>
+    <button ref={trigger} type="button" id="nav-more" className={`nav-icon${current ? ' active' : ''}`} aria-haspopup="menu" aria-expanded={open || revealed}
+      aria-controls="nav-menu" aria-label={label} title={current ? `More · ${current.label}` : 'More'} onClick={() => setOpen(value => !value)}>
+      <Icon name="more" size={17} />
+    </button>
+    {(open || revealed) && <div id="nav-menu" className="nav-menu" role="menu" aria-label="More sections">
+      {pages.map(({ id, label: name, icon }) => <button key={id} type="button" role="menuitem" id={`nav-${id}`} className="nav-menu-item"
+        aria-current={page === id ? 'page' : undefined} onClick={() => { setOpen(false); onNavigate(id); }}>
+        <Icon name={icon} size={16} /><span>{name}</span>
+      </button>)}
+    </div>}
+  </span>;
+}
+
+// The foot of the sidebar: the browser and the pinned sections as icons, the
+// other sections under More, and Settings apart on the right.
+function SectionNav({ page, featurePacks, browserOpen, revealMore, onNavigate, onToggleBrowser }) {
+  const { pinned, more } = navLayout(featurePacks);
   const item = ({ id, label, icon }, domId = `nav-${id}`) => <button key={id} type="button" id={domId} className="nav-icon"
     aria-current={page === id ? 'page' : undefined} aria-label={label} title={label} onClick={() => onNavigate(id)}>
     <Icon name={icon} size={17} />
@@ -174,13 +203,14 @@ function SectionNav({ page, featurePacks, browserOpen, onNavigate, onToggleBrows
       <button type="button" id="nav-browser" className="nav-icon" aria-pressed={browserOpen} aria-label="Browser" title="Browser" onClick={onToggleBrowser}>
         <Icon name="globe" size={17} />
       </button>
-      {navPagesFor(featurePacks).map(entry => item(entry))}
+      {pinned.map(entry => item(entry))}
+      {more.length > 0 && <MoreMenu pages={more} page={page} revealed={revealMore} onNavigate={onNavigate} />}
     </div>
     {item({ id: 'settings', label: 'Settings', icon: 'settings' }, 'settings')}
   </nav>;
 }
 
-export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, bots, featurePacks, collapsed, onToggle, browserOpen, onToggleBrowser,
+export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, bots, featurePacks, collapsed, onToggle, browserOpen, onToggleBrowser, revealMore,
   onNewChat, onSelect, onRename, onClose, onSettle, onClearSettled, onNavigate, onOpenBot, onRunBot, onManageBot, onNewBot }) {
   const now = useMinuteClock();
   // A bot's chat opens from the bot's row, not from the chat sections.
@@ -207,6 +237,6 @@ export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, bots,
           <ChatList id="settled-list" items={settled} {...listProps} /></SidebarGroup>}
       </nav>
     </div>
-    <SectionNav page={page} featurePacks={featurePacks} browserOpen={browserOpen} onNavigate={onNavigate} onToggleBrowser={onToggleBrowser} />
+    <SectionNav page={page} featurePacks={featurePacks} browserOpen={browserOpen} revealMore={revealMore} onNavigate={onNavigate} onToggleBrowser={onToggleBrowser} />
   </aside>;
 });

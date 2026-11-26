@@ -15,15 +15,19 @@ function padded(rect, view) {
 
 // The highlighted area of a step's target, following it while layout moves
 // (the sidebar opening, the window resizing). Null when the target is absent.
+// The target may appear after its step starts (a menu the app opens for it).
 function useTargetBox(selector) {
   const [box, setBox] = useState(null);
   useLayoutEffect(() => {
-    let frame = 0, last = null;
-    const element = selector ? document.querySelector(selector) : null;
-    element?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    let frame = 0, last = null, element = null;
+    const find = () => {
+      element = document.querySelector(selector);
+      element?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    };
     const measure = () => {
+      if (selector && !element?.isConnected) find();
       const view = viewport();
-      const target = element?.isConnected ? padded(visibleRect(element.getBoundingClientRect(), view), view) : null;
+      const target = element ? padded(visibleRect(element.getBoundingClientRect(), view), view) : null;
       if (!sameBox(target, last)) { last = target; setBox(target); }
       frame = requestAnimationFrame(measure);
     };
@@ -45,9 +49,10 @@ function trapTab(event, container) {
 // A spotlight tour over the live interface: each step dims the window,
 // outlines its target and explains it in a card beside it. Static text
 // only (tour-steps.js); nothing here comes from the model.
-// tour: { kind: 'tour' | 'news', steps }. onArea(area) runs for each step so
-// the app can show the sidebar or the chat. onClose(finished) runs once.
-export function Tour({ tour, onArea, onClose }) {
+// tour: { kind: 'tour' | 'news', steps }. onStep(step) runs for each step so
+// the app can show the sidebar or the chat, or open the menu the step's
+// target is in. onClose(finished) runs once.
+export function Tour({ tour, onStep, onClose }) {
   const [index, setIndex] = useState(0);
   const step = tour.steps[index];
   const last = index === tour.steps.length - 1;
@@ -61,7 +66,7 @@ export function Tour({ tour, onArea, onClose }) {
     const usable = returnFocus?.isConnected && returnFocus !== document.body;
     return () => (usable ? returnFocus : document.getElementById('input'))?.focus?.();
   }, []);
-  useEffect(() => { if (step.area) onArea?.(step.area); primary.current?.focus(); }, [index]);
+  useEffect(() => { onStep?.(step); primary.current?.focus(); }, [index]);
   useLayoutEffect(() => {
     const node = card.current;
     if (!node) return;
