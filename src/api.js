@@ -570,7 +570,9 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
     } finally {
       if (handle) {
         handle.stream.controller.abort();
-        if (!handle.response.bodyUsed) await handle.response.body?.cancel();
+        // Cancelling an aborted body rejects with AbortError, which must not
+        // replace the error that ended the request.
+        if (!handle.response.bodyUsed) await handle.response.body?.cancel().catch(() => {});
         handle.deadline.dispose();
         handle.release();
       }

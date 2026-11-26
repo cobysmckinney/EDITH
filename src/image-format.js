@@ -26,6 +26,8 @@ export function inspectImage(bytes) {
     const length = bytes.readUInt16BE(offset);
     if (length < 2 || offset + length > bytes.length) break;
     if ([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf].includes(marker)) {
+      // A frame header cut off before its dimensions is not an image.
+      if (offset + 7 > bytes.length) return null;
       const height = bytes.readUInt16BE(offset + 3), width = bytes.readUInt16BE(offset + 5);
       return valid(width, height) ? { mime: "image/jpeg", width, height } : null;
     }

@@ -1,12 +1,12 @@
-// Opt-in Windows acceptance cases, never launched by the portable Linux suite.
-// PowerShell-only failures remain a live Windows verification gate.
+// Windows acceptance cases for how run_shell reports PowerShell failures.
+// They run wherever the suite runs on Windows, CI's Windows job included.
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const enabled = process.platform === "win32" && process.env.EDITH_WINDOWS_RUNTIME_TESTS === "1";
+const enabled = process.platform === "win32";
 const fixture = mkdtempSync(join(tmpdir(), "edith-runtime-windows-"));
 const oldHome = process.env.HOME;
 const oldProfile = process.env.USERPROFILE;

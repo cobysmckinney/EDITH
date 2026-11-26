@@ -80,6 +80,24 @@ test('compatible JSON gateway replies still use one SDK request', async () => {
   assert.equal(calls, 1);
 });
 
+// An API_URL that points at a web page (an Open WebUI root without the API path).
+// A real local server: only a network body rejects when it is cancelled after an abort.
+test('a 200 answer that is neither SSE nor JSON is reported as that, not as an interrupted connection', async (t) => {
+  const { createServer } = await import('node:http');
+  const page = createServer((request, response) => {
+    response.writeHead(200, { 'content-type': 'text/html' });
+    response.end(`<!doctype html><title>Open WebUI</title>${'<p>page</p>'.repeat(20_000)}`);
+  });
+  await new Promise((done) => page.listen(0, '127.0.0.1', done));
+  t.after(() => page.close());
+  process.env.API_URL = `http://127.0.0.1:${page.address().port}/v1`;
+  await assert.rejects(executeLlmCall([], () => {}, undefined, options), (error) => {
+    assert.match(error.message, /Expected an SSE or JSON response, received text\/html/);
+    assert.notEqual(error.name, 'AbortError');
+    return true;
+  });
+});
+
 test('the SDK transports a screenshot as a bounded image message', async () => {
   const image = { role: 'user', content: [
     { type: 'text', text: 'Inspect this capture.' },
