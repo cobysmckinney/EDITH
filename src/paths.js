@@ -31,7 +31,7 @@ function realPath(value) {
 export function canonicalPath(value) {
   let result;
   try {
-    result = realPath(value);
+    result = localPathOfShare(realPath(value));
   } catch {
     // Resolve the nearest existing parent too: new files below a directory
     // symlink or short-name directory must receive the same protection as
@@ -41,6 +41,74 @@ export function canonicalPath(value) {
     result = parent === absolute ? absolute : join(canonicalPath(parent), basename(absolute));
   }
   return process.platform === "win32" ? result.toLowerCase() : result;
+}
+
+// --- Network paths that lead back to this computer ---------------------------
+//
+// \\localhost\C$\Users\me\.edith is the same folder as C:\Users\me\.edith, and
+// so is the same path through 127.0.0.1, the computer's own name or any share
+// that covers it. The final path Windows reports for it is still the network
+// one, so comparing path text finds it outside every protected folder.
+//
+// Such a path is recognised by what it points at: Windows reports the same
+// volume and file id for a folder through either route. Walking up from the
+// path, the first folder that is one of the anchors (the protected folders
+// and every folder above them) gives the local path of everything below it.
+// A network path that reaches no anchor stays as it is.
+
+const isSharePath = (path) => process.platform === "win32" && /^\\\\[^\\?.]/.test(path);
+
+function ancestors(path) {
+  const list = [];
+  for (let current = _resolve(path); ; current = dirname(current)) {
+    list.push(current);
+    if (dirname(current) === current) return list;
+  }
+}
+
+// Identity of each anchor folder → its local path. Rebuilt when the folders
+// EDITH protects change (a chat choosing another folder).
+let anchorCache = { key: "", map: new Map() };
+function localAnchors() {
+  const roots = [CONFIG_DIR, homedir(), workspaceDirectory(), process.cwd()];
+  const key = roots.join("\n");
+  if (anchorCache.key === key) return anchorCache.map;
+  const map = new Map();
+  for (const folder of roots.flatMap(ancestors)) {
+    const identity = fileIdentity(statOrNull(folder));
+    if (!identity || map.has(identity)) continue;
+    // The final path, so a short name (C:\Users\COBYMC~1) maps to the long one.
+    try { map.set(identity, realPath(folder)); } catch { map.set(identity, folder); }
+  }
+  anchorCache = { key, map };
+  return map;
+}
+
+// Folders already looked up: a search over a share asks about every file in
+// the same few folders.
+const shareFolders = new Map();
+
+function localPathOfShare(path) {
+  if (!isSharePath(path)) return path;
+  const folder = dirname(path);
+  if (folder !== path && shareFolders.has(folder)) {
+    const local = shareFolders.get(folder);
+    return local === null ? path : join(local, basename(path));
+  }
+  const anchors = localAnchors();
+  const below = [];
+  let local = null;
+  for (let current = path; ; current = dirname(current)) {
+    const identity = fileIdentity(statOrNull(current));
+    if (identity && anchors.has(identity)) { local = join(anchors.get(identity), ...below.reverse()); break; }
+    if (dirname(current) === current) break;
+    below.push(basename(current));
+  }
+  if (folder !== path) {
+    if (shareFolders.size > 256) shareFolders.clear();
+    shareFolders.set(folder, local === null ? null : dirname(local));
+  }
+  return local ?? path;
 }
 
 // Canonical forms of fixed locations (EDITH's own directories, the home
