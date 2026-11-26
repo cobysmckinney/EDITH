@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 import { Writable } from "node:stream";
 import { AGENTS_PATH } from "./constants.js";
 import { terminalText, formatToolApproval, createColorizer } from "./ui-helpers.js";
-import { createTerminalScreen } from "./terminal-screen.js";
+import { createTerminalScreen, restoreOnExit } from "./terminal-screen.js";
 import { createMarkdownRenderer } from "./terminal-markdown.js";
 import { createCommandPicker } from "./command-picker.js";
 import { completeCommand, compactLine, describeTool, elapsedLabel, welcomeLines } from "./repl-style.js";
@@ -38,7 +38,8 @@ export function editorCommand(env = process.env, platform = process.platform) {
 
 // Plain readline replacement for the old Blessed TUI. One prompt, streaming
 // stdout, slash commands, y/N confirms, and a transient command picker.
-export function createReplUI({ stdin = process.stdin, stdout = process.stdout } = {}) {
+// host (the process whose end restores the terminal) is for tests.
+export function createReplUI({ stdin = process.stdin, stdout = process.stdout, host = process } = {}) {
   const interactive = Boolean(stdin.isTTY && stdout.isTTY && process.env.TERM !== "dumb");
   const screen = interactive && stdout.rows >= 6 ? createTerminalScreen(stdout) : null;
   const writeDisplay = (text) => screen ? screen.write(text) : stdout.write(text);
@@ -242,17 +243,30 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout } 
     try { ui.onCancel(true, "Ctrl+C"); } catch {}
   });
 
+  // Gives the terminal back as the shell left it: bracketed paste off and the
+  // alternate screen closed. Synchronous, so it also runs as the process ends.
+  let restored = !interactive;
+  function restoreTerminal() {
+    if (restored) return;
+    restored = true;
+    stdout.write("\x1b[?2004l");
+    screen?.close();
+  }
+  // However the process ends (a crash, process.exit, a signal), not only
+  // through teardown. A signal skips Node's own reset of raw mode.
+  const unhookExit = interactive
+    ? restoreOnExit(() => { restoreTerminal(); stdin.setRawMode?.(false); }, host)
+    : () => {};
+
   // One teardown for both the input closing and ui.close().
   function teardown() {
     if (closed) return false;
     closed = true;
     commandPicker?.dispose();
     flushResponse();
-    if (interactive) {
-      stdin.removeListener("keypress", onPasteKey);
-      stdout.write("\x1b[?2004l");
-    }
-    screen?.close();
+    if (interactive) stdin.removeListener("keypress", onPasteKey);
+    unhookExit();
+    restoreTerminal();
     stdout.removeListener("resize", onResize);
     clearInterval(statusTimer);
     clearStatusLine();
