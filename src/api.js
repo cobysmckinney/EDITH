@@ -7,7 +7,7 @@ import {
   RETRY_BASE_DELAY_MS, RETRY_MAX_DELAY_MS, MAX_RETRY_AFTER_MS, DEFAULT_REQUEST_RETRIES,
 } from "./constants.js";
 import { TOOL_DEFINITIONS, providerToolDefinitions } from "./tool-definitions.js";
-import { normalizeToolMode, normalizeConfigValue, saveConfig } from "./config.js";
+import { normalizeToolMode, normalizeConfigValue, saveConfig, isOpenAiEndpoint } from "./config.js";
 import { isUsageLimitError } from "./usage-limits.js";
 import { requestSignal } from "./request-signal.js";
 
@@ -323,9 +323,12 @@ function isRetryableNetworkError(error) {
     !(error instanceof OpenAI.APIConnectionTimeoutError);
 }
 
+// Where a request goes when no endpoint is configured.
+const OPENAI_API_URL = "https://api.openai.com/v1";
+
 function createClient(apiUrl, apiKey, timeoutMs) {
   return new OpenAI({
-    baseURL: apiUrl || "https://api.openai.com/v1",
+    baseURL: apiUrl || OPENAI_API_URL,
     apiKey,
     // Do not inherit unrelated SDK environment settings when switching endpoints.
     organization: null,
@@ -360,9 +363,19 @@ function readJsonReply(data, onText, onReasoning, onUsage) {
   return { ...reply, usage: data?.usage ?? null };
 }
 
+// Whether to ask for token counts at the end of the stream. A saved
+// STREAM_USAGE decides; without one (tuning.streamUsageAuto) only an OpenAI
+// endpoint is asked, judged by the endpoint this request goes to: a chat's
+// own provider or a balanced route, not the default endpoint.
+function wantsStreamUsage(tuning, apiUrl) {
+  if (!tuning?.streamUsageAuto) return tuning?.streamUsage === true;
+  return isOpenAiEndpoint(apiUrl || OPENAI_API_URL);
+}
+
+// options.apiUrl: the endpoint the request is sent to.
 export function buildCompletionRequest(messages, mode, options = {}) {
   const request = { model: options.model ?? process.env.MODEL, messages, stream: true };
-  if (options.tuning?.streamUsage) request.stream_options = { include_usage: true };
+  if (wantsStreamUsage(options.tuning, options.apiUrl)) request.stream_options = { include_usage: true };
   if (mode === "native") {
     request.tools = providerToolDefinitions(options.tools ?? TOOL_DEFINITIONS);
     request.tool_choice = options.toolChoice ?? "auto";
@@ -488,7 +501,7 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
     const promise = (async () => {
       try {
         const { data: stream, response } = await clientFor(target).chat.completions.create(
-          buildCompletionRequest(messages, mode, { ...options, model: target.model }),
+          buildCompletionRequest(messages, mode, { ...options, model: target.model, apiUrl: target.apiUrl }),
           { signal: deadline.signal, headers: { Accept: "text/event-stream, application/json" } },
         ).withResponse();
         balancer?.responded(target, Date.now() - started, response.headers);
