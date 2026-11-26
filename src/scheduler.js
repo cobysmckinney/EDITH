@@ -11,7 +11,7 @@ import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import { CONFIG_DIR, SCHEDULE_RUNS_DIR } from "./constants.js";
-import { readJobs, updateJobs, nextRunAfter, findJob, isBotJob, reportLengthLine } from "./schedule.js";
+import { readJobs, updateJobs, nextRunAfter, findJob, removeJob, isBotJob, reportLengthLine } from "./schedule.js";
 import { readTunables } from "./config.js";
 import { recordDiagnostic } from "./diagnostics.js";
 import { reportIncident } from "./incidents.js";
@@ -27,6 +27,9 @@ const SESSIONS_KEPT_PER_JOB = 5;
 const DEFAULT_OWNER = randomUUID();
 const RECLAIM_MARKER_MAX_AGE_MS = 86_400_000;
 export const INTERRUPTED_STATUS = "Interrupted";
+// A run whose job was removed while it ran. It is not a status a job can
+// have: the job is gone.
+export const REMOVED_OUTCOME = "Removed";
 const INTERRUPTED_NOTE = "EDITH's scheduler stopped while this task was running. It was not retried; check its effects before running it again.";
 
 function readLock(path) {
@@ -200,6 +203,38 @@ export function spawnJobProcess(job, { onSpawn = () => {}, timeoutMs = JOB_TIMEO
   });
 }
 
+// Whether the job is still stored. An unreadable store is not taken as
+// "removed": the run is then finished and reported as usual.
+function jobExists(id) {
+  try { return Boolean(findJob(id)); } catch { return true; }
+}
+
+// Stops the run a job has in progress. Only a live scheduler's entry is
+// acted on: it recorded the run's process when it started the run and clears
+// the entry when that process ends. After a scheduler died, the recorded id
+// may belong to another program by now, and the run has been stopped by its
+// own fence (installScheduledJobFence), so nothing is killed then.
+// Returns whether a process was told to stop.
+export function stopJobRun(job, { kill = killProcessTree } = {}) {
+  if (job?.last_status !== "running" || !Number.isSafeInteger(job.child_pid)) return false;
+  if (!schedulerStatus().running || !processAlive(job.child_pid, job.child_started)) return false;
+  Promise.resolve(kill(job.child_pid)).then((stopped) => {
+    // The tree kill failed (taskkill missing or refused): stop the run itself.
+    if (!stopped) { try { process.kill(job.child_pid, "SIGKILL"); } catch { /* already gone */ } }
+  }).catch(() => {});
+  return true;
+}
+
+// Removes a job and stops its run when one is in progress, so a task or bot
+// the user deleted does not go on working. The job leaves the store first:
+// the scheduler and the run both check it before they record or announce
+// anything (runDue, runJobHere).
+export function removeScheduledJob(id) {
+  const job = removeJob(id);
+  stopJobRun(job);
+  return job;
+}
+
 function recordChildProcess(job, pid) {
   updateJobs((jobs) => jobs.map((entry) => entry.id === job.id && entry.last_status === "running"
     ? { ...entry, child_pid: pid, child_started: Date.now() } : entry));
@@ -319,7 +354,8 @@ export async function sendRunNotification(args) {
   return (await import("./notify.js")).notifyExecute(args);
 }
 
-// The in-process loop. onEvent receives { type: "started"|"finished", job, result }.
+// The in-process loop. onEvent receives { type: "started"|"finished", job, result };
+// a "finished" event has removed: true when the job was removed while it ran.
 // notify({ title, message }) announces a run that could not announce itself
 // (sendRunNotification in the apps; without it such a run is only recorded).
 export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob = spawnJobProcess, keepAlive = false, notify = null } = {}) {
@@ -350,6 +386,13 @@ export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob
     let result;
     try { result = await runJob(job, { onSpawn: (pid) => recordChildProcess(job, pid) }); }
     catch (error) { result = { outcome: "Failed to start", error: error.message }; }
+    // The job was removed while it ran, and its process stopped with it
+    // (removeScheduledJob): nothing is left to finish, record or announce.
+    if (!jobExists(job.id)) {
+      recordDiagnostic("scheduled_job_removed_while_running", { job: job.id, phase: "scheduler" });
+      onEvent({ type: "finished", job, removed: true, result: { outcome: REMOVED_OUTCOME } });
+      return;
+    }
     finishJob(job, result, await keptFields(job, result));
     if (!result.runRecord) {
       const runRecord = await reportSilentRun(job, { started: new Date(started).toISOString(), outcome: result.outcome, error: result.error }, notify);
@@ -539,6 +582,14 @@ export async function runDirectJobHere(job, { notify, kind } = {}) {
   return { ...extra, outcome, sessionId: null, runRecord, reply: (summary ?? reply).slice(0, 2_000), error: errors[0] };
 }
 
+// What a run returns when its job was removed while it ran. It leaves no run
+// record (the job's records went with the job) and sends no notification
+// (it would announce something the user deleted). A conversation it already
+// saved stays, like the other saved runs of a removed task.
+function removedRunResult(sessionId) {
+  return { outcome: REMOVED_OUTCOME, sessionId, error: "The task was removed while it was running." };
+}
+
 export async function runJobHere(jobId, { createAgent, notify } = {}) {
   const job = findJob(jobId);
   if (!job) return { outcome: "Missing", error: `No scheduled task with id ${jobId}.` };
@@ -583,6 +634,7 @@ export async function runJobHere(jobId, { createAgent, notify } = {}) {
     try { await agent.quit(); } finally { chatTakenIn?.(); bots?.setActiveBotRun(null); }
     if (sessionId) await discardRunCheckpoint(checkpoint, job);
   }
+  if (!jobExists(job.id)) return removedRunResult(sessionId);
   const statedOutcome = ui.outcome ?? (errors.length ? "Needs attention" : "Finished");
   const outcome = coverage?.partial && ["Finished", "Verified"].includes(statedOutcome) ? "Partial" : statedOutcome;
   const reply = ui.finalReply ?? "";

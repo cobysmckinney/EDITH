@@ -19,7 +19,8 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { workspaceDirectory } from "./workspace.js";
 import { BOTS_DIR, SCHEDULE_RUNS_DIR } from "./constants.js";
-import { readJobs, updateJobs, addJob, findJob, removeJob, queueJobRun, parseSchedule, isOnDemand, isBotJob, nextRunAfter, runReportText } from "./schedule.js";
+import { readJobs, updateJobs, addJob, findJob, queueJobRun, parseSchedule, isOnDemand, isBotJob, nextRunAfter, runReportText } from "./schedule.js";
+import { removeScheduledJob } from "./scheduler.js";
 import { containsSecret, redactText } from "./learning/redact.js";
 
 export const MAX_NOTEBOOK_CHARS = 8_000;
@@ -115,9 +116,11 @@ export function queueBotRun(id, now = Date.now()) {
   return queueJobRun(id, undefined, now);
 }
 
+// Deletes the bot and everything it kept. A run it has in progress is stopped
+// (removeScheduledJob) and leaves no record or notification behind.
 export function deleteBot(id) {
   requireBot(id);
-  const removed = removeJob(id);
+  const removed = removeScheduledJob(id);
   rmSync(notebookPath(id), { force: true });
   rmSync(previousNotebookPath(id), { force: true });
   rmSync(pendingChatPath(id), { force: true });

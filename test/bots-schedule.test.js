@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { spawn } from "node:child_process";
 
 const fixture = mkdtempSync(join(tmpdir(), "edith-bots-schedule-"));
 const originalCwd = process.cwd();
@@ -20,10 +21,11 @@ for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1
 const { CONFIG_DIR, SCHEDULE_RUNS_DIR, BOTS_DIR } = await import("../src/constants.js");
 const schedule = await import("../src/schedule.js");
 const bots = await import("../src/bots.js");
-const { startScheduler, runJobHere, spawnJobProcess } = await import("../src/scheduler.js");
+const { startScheduler, runJobHere, spawnJobProcess, stopJobRun } = await import("../src/scheduler.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
 const data = await import("../src/desktop/data.js");
+const { default: botsFeature } = await import("../src/features/bots.js");
 
 after(() => {
   process.chdir(originalCwd);
@@ -257,4 +259,104 @@ test("a run cut off when its scheduler died is recorded and announced by the sch
   await tickOnce(finishedRun, { notify: async (args) => { notifications.push(args); } });
   assert.equal(notifications.length, 1);
   assert.equal(runRecords(bot.id).length, 1);
+});
+
+// --- Removing a task or bot while it runs ------------------------------------------
+
+// Stands in for a job's process: a real process that does nothing until it is
+// stopped, recorded with the scheduler the way spawnJobProcess records its child.
+function idleJobProcess(started) {
+  return (job, { onSpawn }) => new Promise((resolve) => {
+    const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore", detached: process.platform !== "win32" });
+    child.once("spawn", () => { onSpawn(child.pid); started(child); });
+    child.once("close", (code) => resolve({ outcome: "Crashed", error: `Job process exited with code ${code}.` }));
+  });
+}
+
+// Starts one scheduler check whose job process idles; resolves once that process runs.
+async function startIdleRun(notifications, events) {
+  let running;
+  const spawned = new Promise((resolve) => { running = resolve; });
+  const scheduler = startScheduler({ intervalMs: 60_000, runJob: idleJobProcess(running), onEvent: (event) => events.push(event),
+    notify: async (args) => { notifications.push(args); } });
+  const tick = scheduler.tick();
+  const child = await spawned;
+  return { scheduler, tick, child };
+}
+
+test("deleting a bot while its run is in progress stops the run, which leaves no record and sends no notification", async () => {
+  const bot = queuedBot("Wrong turn");
+  const notifications = [], events = [];
+  const { scheduler, tick, child } = await startIdleRun(notifications, events);
+  try {
+    assert.equal(bots.findBot(bot.id).last_status, "running");
+    assert.equal(bots.findBot(bot.id).child_pid, child.pid);
+    const closed = new Promise((resolve) => child.once("close", resolve));
+    bots.deleteBot(bot.id);
+    await closed;
+    await tick;
+  } finally { scheduler.stop(); child.kill("SIGKILL"); }
+  assert.equal(schedule.findJob(bot.id), null);
+  assert.equal(existsSync(join(SCHEDULE_RUNS_DIR, bot.id)), false, "the run did not bring the bot's records back");
+  assert.deepEqual(notifications, []);
+  const finished = events.find((event) => event.type === "finished");
+  assert.equal(finished.removed, true);
+  assert.equal(finished.result.outcome, "Removed");
+  assert.deepEqual(schedule.readJobs(), [], "nothing put the job back");
+});
+
+test("removing a scheduled task while it runs stops it too, from the Schedule page and from cancel_scheduled_task", async () => {
+  for (const remove of [(id) => data.jobActionFromDesktop(id, "remove"), (id) => botsFeature.handlers.cancel_scheduled_task({ id })]) {
+    const task = schedule.addJob({ name: "Long task", schedule: "every 1h", prompt: "Work." });
+    schedule.queueJobRun(task.id, undefined, Date.now() - 1_000);
+    const notifications = [], events = [];
+    const { scheduler, tick, child } = await startIdleRun(notifications, events);
+    try {
+      const closed = new Promise((resolve) => child.once("close", resolve));
+      remove(task.id);
+      await closed;
+      await tick;
+    } finally { scheduler.stop(); child.kill("SIGKILL"); }
+    assert.equal(schedule.findJob(task.id), null);
+    assert.deepEqual(runRecords(task.id), []);
+    assert.deepEqual(notifications, []);
+    assert.equal(events.find((event) => event.type === "finished").removed, true);
+  }
+});
+
+test("only a live scheduler's record of a run's process is acted on", async () => {
+  const kills = [];
+  const kill = async (pid) => { kills.push(pid); return true; };
+  const running = { id: "aaaaaaaa", last_status: "running", child_pid: process.pid, child_started: Date.now() };
+  // No scheduler holds the lock: the recorded process id is not trusted.
+  assert.equal(stopJobRun(running, { kill }), false);
+  // A dead scheduler's lock: the same.
+  mkdirSync(CONFIG_DIR, { recursive: true });
+  writeFileSync(join(CONFIG_DIR, "scheduler.lock"), JSON.stringify({ pid: 2147483647, owner: "dead-owner", started: new Date().toISOString() }));
+  assert.equal(stopJobRun(running, { kill }), false);
+  rmSync(join(CONFIG_DIR, "scheduler.lock"));
+  const scheduler = startScheduler({ intervalMs: 60_000, runJob: finishedRun });
+  try {
+    await scheduler.tick();
+    assert.equal(stopJobRun({ ...running, last_status: "Finished" }, { kill }), false, "not running");
+    assert.equal(stopJobRun({ ...running, child_pid: undefined }, { kill }), false, "no process recorded yet");
+    assert.equal(stopJobRun({ ...running, child_pid: 2147483646 }, { kill }), false, "the process is gone");
+    assert.deepEqual(kills, []);
+    assert.equal(stopJobRun(running, { kill }), true);
+    assert.deepEqual(kills, [process.pid]);
+  } finally { scheduler.stop(); }
+});
+
+test("a run whose job was removed meanwhile leaves no record and sends no notification", async () => {
+  const bot = bots.createBot({ name: "Deleted mid-run", mission: "Send the summary." });
+  const notifications = [];
+  // The process could not be stopped (or was not recorded yet): the run reaches its end with the bot gone.
+  const result = await runScripted(bot.id, async () => { bots.deleteBot(bot.id); return final("Summary sent."); }, notifications);
+  assert.equal(result.outcome, "Removed");
+  assert.equal(result.runRecord, undefined);
+  assert.equal(existsSync(join(SCHEDULE_RUNS_DIR, bot.id)), false);
+  assert.deepEqual(notifications, []);
+  // A job that is missing when its process starts was never run at all.
+  assert.equal((await runScripted(bot.id, async () => final("unused"), notifications)).outcome, "Missing");
+  assert.deepEqual(notifications, []);
 });

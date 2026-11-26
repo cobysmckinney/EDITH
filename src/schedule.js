@@ -320,10 +320,13 @@ export function listScheduledTasksTool() {
   return { count: jobs.length, jobs };
 }
 
-export function cancelScheduledTaskTool(args = {}) {
+// remove: how the job is removed. The tool is registered with the
+// scheduler's removal, which also stops a run in progress (features/bots.js);
+// this module only knows the store.
+export function cancelScheduledTaskTool(args = {}, remove = removeJob) {
   try {
     if (isBotJob(findJob(args.id))) return { error: `${args.id} is a bot; delete it with bot_delete.` };
-    const job = removeJob(args.id);
+    const job = remove(args.id);
     return { action: "task_cancelled", id: job.id, name: job.name };
   }
   catch (error) { return { error: error.message }; }

@@ -880,7 +880,9 @@ SCHEDULED TASKS
        instead, with its outcome and what to check. /schedule lists, pauses,
        resumes, runs or removes jobs. Run now on a paused task (on the
        Schedule page, or /schedule run) runs it that once and leaves it
-       paused; only Resume puts it back on its schedule.
+       paused; only Resume puts it back on its schedule. Removing a task
+       while it runs stops that run: its process is ended, and it leaves
+       no run record or notification.
 
 BOTS
        A bot is a task EDITH keeps doing and gets better at: "make a bot
@@ -958,7 +960,9 @@ BOTS
        conversation of each bot is exempt from recovery pruning. A bot's
        chat is not settled, and it is not listed among the other chats.
        Deleting a bot closes its chat; its conversation and the saved
-       sessions of its runs then appear in History as ordinary ones.
+       sessions of its runs then appear in History as ordinary ones. A
+       run the bot has in progress is stopped with it and leaves no run
+       record or notification.
 
        Teach in chat opens the bot's chat with a request to run the
        mission with you watching, so the bot can ask questions and take

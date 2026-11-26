@@ -19,9 +19,9 @@ import { buildRequestMessages, prepareToolCalls, toolResultMessage } from "../pr
 import { collectDebugPack, saveDebugPack, listDebugPacks } from "../debug.js";
 import { formatUsage, usageReport, USAGE_PERIODS } from "../usage.js";
 import { SHELL_HEAD_CHARS, SHELL_TAIL_CHARS } from "../shell.js";
-import { readJobs, findJob, removeJob, setJobEnabled, queueJobRun, isBotJob, describeJob } from "../schedule.js";
+import { readJobs, findJob, setJobEnabled, queueJobRun, isBotJob, describeJob } from "../schedule.js";
 import { deleteBot } from "../bots.js";
-import { schedulerStatus } from "../scheduler.js";
+import { schedulerStatus, removeScheduledJob } from "../scheduler.js";
 import { storeAttachmentFromPath, MAX_ATTACHMENTS } from "../attachments.js";
 import { historyEntries, resumeSummary } from "./history-view.js";
 
@@ -128,9 +128,10 @@ export function installCommandHandlers(ctx) {
   }
 
   // A bot is a scheduled job with a notebook, a chat queue and run records
-  // of its own: removing one removes those with it.
+  // of its own: removing one removes those with it. Either way a run in
+  // progress is stopped.
   function removeScheduled(id) {
-    return isBotJob(findJob(id)) ? deleteBot(id) : removeJob(id);
+    return isBotJob(findJob(id)) ? deleteBot(id) : removeScheduledJob(id);
   }
 
   function scheduleCommand(argument) {
