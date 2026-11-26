@@ -440,6 +440,22 @@ export function classifyPath(value, { cwd, workspace, shell }) {
 
 const pathArgs = (args) => args.filter((arg) => arg && !/^-/.test(arg) && !/^\/[a-z?]{1,2}(?::.*)?$/.test(arg) && arg !== "(...)");
 
+// Names the shell does not resolve against the working directory: absolute
+// and home paths, variables, drive- or provider-qualified names (C:x, env:X),
+// substitutions, and the device names that discard or print output.
+const NOT_RELATIVE = /^[~$%/]|^[a-z][\w.+-]*:|\(\.\.\.\)|^(?:nul|con|prn|aux)$/;
+
+// A path the command writes to, as the shell will resolve it: a relative name
+// is joined to the working directory. A relative name that stays inside the
+// workspace is returned as written, so a workspace that itself lies under a
+// system folder (/opt/project, /srv/app) is not a system target.
+function resolvedWriteTarget(value, ctx) {
+  const lower = slashes(String(value).trim().toLowerCase());
+  if (!lower || NOT_RELATIVE.test(lower) || !ctx?.cwd || classifyPath(lower, ctx) === "inside") return lower;
+  const path = ctx.shell === "bash" ? posix : win32;
+  return slashes(path.resolve(ctx.cwd, lower).toLowerCase());
+}
+
 // ---------------------------------------------------------------------------
 // Rule tables. Each segment rule names the commands it applies to (lowercase,
 // aliases included) and a test over the lowercased arguments. A test returns
@@ -570,7 +586,8 @@ const SEGMENT_RULES = [
     test: (a, ctx) => a.some(isSystemPath) && (ctx.name !== "icacls" || a.some((arg) => /^\/(grant|deny|setowner|reset|remove|inheritance|setintegritylevel|restore)/.test(arg)))
       && "changing permissions on system files can break the OS or weaken security" },
   { category: "destructive", commands: WRITE, label: "Modifies files in a system location",
-    test: (a, ctx) => writeTargets(a, ctx.name, ctx.shell).some((arg) => isSystemPath(arg) || DRIVE_ROOT.test(slashes(arg))) && "writes to a drive root or system folder" },
+    test: (a, ctx) => writeTargets(a, ctx.name, ctx.shell).map((arg) => resolvedWriteTarget(arg, ctx))
+      .some((target) => isSystemPath(target) || DRIVE_ROOT.test(target)) && "writes to a drive root or system folder" },
   { category: "destructive", commands: ["robocopy"], label: "Mirrors folders (deletes extra files)",
     test: (a) => slashFlag(a, "/mir", "/purge") && "/mir and /purge delete destination files missing from the source" },
   { category: "destructive", commands: ["rsync"], label: "Mirrors folders (deletes extra files)",
@@ -912,7 +929,7 @@ function classifySegment(tokens, ctx, depth, add) {
     if (reason) add(rule.category, rule.label, typeof reason === "string" ? reason : rule.label);
   }
   // Writes to system locations through redirection.
-  if (ctx.redirects?.some((target) => isSystemPath(target) && !DEVICE_SINK.test(target))) {
+  if (ctx.redirects?.some((target) => !DEVICE_SINK.test(target) && isSystemPath(resolvedWriteTarget(target, ctx)))) {
     add("destructive", "Modifies files in a system location", "redirects output into a system folder");
   }
   if (depth >= MAX_DEPTH) return;

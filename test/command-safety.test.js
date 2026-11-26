@@ -302,6 +302,39 @@ test("a run_shell cwd outside the workspace makes relative deletes outside it", 
   assert.equal(classifyCommand("Remove-Item old.zip", WIN).risky, false);
 });
 
+test("a relative write target is resolved against the run_shell cwd", () => {
+  const system = "Modifies files in a system location";
+  const etc = { ...WIN, cwd: "C:\\Windows\\System32\\drivers\\etc" };
+  for (const [command, options] of [
+    ["Set-Content hosts '127.0.0.1 example.com'", etc],
+    ["Add-Content -Path .\\hosts -Value '127.0.0.1 example.com'", etc],
+    ["Copy-Item C:\\Users\\me\\project\\hosts.new hosts", etc],
+    ["'x' | Out-File hosts", etc],
+    ["Write-Output x > hosts", etc],
+    ["echo x >> hosts", { ...etc, shell: "cmd" }],
+    ["Set-Content ..\\..\\Windows\\win.ini x", { ...WIN, cwd: "C:\\Users\\me" }],
+    ["Copy-Item C:\\Users\\me\\project\\boot.ini .", { ...WIN, cwd: "C:\\" }],
+    ["cp motd.new motd", { ...BASH, cwd: "/etc" }],
+    ["echo x > hosts", { ...BASH, cwd: "/etc" }],
+    ["tee -a hosts", { ...BASH, cwd: "/etc" }],
+  ]) assert.ok(labels(command, options).includes(system), `${command} in ${options.cwd} => ${labels(command, options).join(" | ") || "nothing"}`);
+  for (const [command, options] of [
+    // The same commands where the workspace is the working directory.
+    ["Set-Content hosts '127.0.0.1 example.com'", WIN],
+    ["Write-Output x > hosts", WIN],
+    ["cp motd.new motd", BASH],
+    // Outside the workspace but not a system folder.
+    ["Set-Content notes.txt hi", { ...WIN, cwd: "C:\\Users\\me\\Downloads" }],
+    ["Set-Content notes.txt hi", { ...WIN, cwd: "D:\\" }],
+    // Not resolved against the cwd: variables, devices, another drive.
+    ["Get-ChildItem > $null", etc], ["dir > nul", { ...etc, shell: "cmd" }], ["Get-ChildItem | Out-File $report", etc],
+    ["Get-ChildItem | Out-File D:\\reports\\etc.txt", etc], ["ls > /dev/null", { ...BASH, cwd: "/etc" }], ["ls > ~/listing.txt", { ...BASH, cwd: "/etc" }],
+    // A workspace that itself lies under a system folder is still the workspace.
+    ["cp a.txt b.txt", { shell: "bash", workspace: "/opt/project", cwd: "/opt/project/src" }],
+    ["npm run build > build.log", { shell: "bash", workspace: "/srv/app", cwd: "/srv/app" }],
+  ]) assert.deepEqual(labels(command, options), [], `${command} in ${options.cwd}`);
+});
+
 test("scanner splits on separators but keeps quoted text and bracketed bodies", () => {
   const commands = scanCommands("Write-Output 'a; rm -rf /' | Out-Null; if ($x) { Remove-Item y }", "powershell");
   const names = commands.map((command) => command.tokens[0]?.value);
