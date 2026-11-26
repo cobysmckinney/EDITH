@@ -57,7 +57,7 @@ export function installRequests(ctx) {
       ui.message(cancelled ? "CANCELLED" : "ERROR", detail + (request.userMessage ? "\nIncomplete replies are not saved or executed. Earlier completed edits are not undone." : ""));
     }
     if (pausedUntil) ui.message("SYSTEM", ctx.pauseNotice(pausedUntil));
-    ui.activity(`Request #${current.id}: ${detail}`);
+    ui.activity(`Request ${current.id}: ${detail}`, cancelled || pausedUntil ? "info" : "error");
   }
 
   // request: { kind, state, run(current), taskTurn, checkpointAfter, userMessage }
@@ -74,14 +74,14 @@ export function installRequests(ctx) {
     let failure;
     telemetry.requestStarted(current.id, ctx.toolMode, request.kind);
     usage.startTurn();
-    ui.activity(`Request #${current.id} started: ${ctx.currentModel()} | tools=${ctx.toolMode}`);
+    ui.activity(`Request ${current.id} started · ${ctx.currentModel()} (${ctx.toolMode} tools)`);
     ui.setState(request.state, true);
 
     try {
       await request.run(current);
       if (isCurrent(current)) {
         if (request.taskTurn) outcome = current.needsVerification ? current.evidenceOutcome : taskOutcome(ctx.activeTaskEvidence);
-        ui.activity(`Request #${current.id} completed in ${((Date.now() - current.startedAt) / 1000).toFixed(1)}s`);
+        ui.activity(`Request ${current.id} finished in ${((Date.now() - current.startedAt) / 1000).toFixed(1)}s`);
       }
     } catch (err) {
       // Out of quota everywhere with a known reset: the task pauses and

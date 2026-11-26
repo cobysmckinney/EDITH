@@ -14,7 +14,7 @@ export function installRecovery(ctx) {
 
   function releaseCheckpoint() {
     try { releaseRecovery(ctx.recoveryId, recoveryOwner); }
-    catch (err) { ui.activity(`Recovery release failed: ${err.message}`); }
+    catch (err) { ui.activity(`Recovery release failed: ${err.message}`, "warning"); }
   }
 
   function sessionState(messages = ctx.conversation) {
@@ -50,7 +50,7 @@ export function installRecovery(ctx) {
       return true;
     } catch (err) {
       ui.message("RECOVERY ERROR", `${err.message}\nRecovery was not saved. Mutating operations require a successful pre-dispatch checkpoint while recovery is enabled.`);
-      ui.activity(`Recovery checkpoint failed: ${err.message}`);
+      ui.activity(`Recovery checkpoint failed: ${err.message}`, "warning");
       reportIncident("recovery_checkpoint_failed", { error: err, phase: "checkpoint" });
       return false;
     }
@@ -77,7 +77,7 @@ export function installRecovery(ctx) {
     const tunables = readTunables().tunables;
     if (tunables.recoveryEnabled) return checkpoint(tunables) ? ctx.recoveryId : null;
     try { return saveSession(sessionState()).id; }
-    catch (err) { ui.activity(`Conversation not saved: ${err.message}`); return null; }
+    catch (err) { ui.activity(`Conversation not saved: ${err.message}`, "warning"); return null; }
   }
 
   Object.assign(ctx, { persistConversation, releaseCheckpoint, sessionState, restoreTaskState, checkpoint, checkpointTools });

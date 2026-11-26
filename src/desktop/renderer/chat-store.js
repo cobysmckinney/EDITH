@@ -5,6 +5,7 @@
 // (a finished turn, the sidebar) skip re-rendering while one turn streams.
 import { TURN_ROLES, groupByTurn, settleRunningSteps, appendCapped, splitTurn, formatElapsed } from './turns.js';
 import { appendTail, LIVE_TAIL_CHARS } from '../step-progress.js';
+import { activityEntry } from './activity-view.js';
 
 export const ACTIVITY_LIMIT = 200;
 // Live events that arrive for a chat before its snapshot do: kept, bounded.
@@ -227,7 +228,7 @@ export function applyChatEvent(chat, event, now = Date.now(), replay = false) {
     case 'step-finish': return finishStep(chat, event, now);
     case 'plan': return { ...chat, plan: Array.isArray(event.plan) ? event.plan : [] };
     case 'usage': return { ...setTurnUsage(chat, event.text), sessionUsage: String(event.sessionText ?? '') };
-    case 'activity': return addActivity(chat, { id: `activity-${chat.id}-${event.seq ?? now}`, role: 'ACTIVITY', text: String(event.text ?? ''), at: now });
+    case 'activity': return addActivity(chat, activityEntry(`activity-${chat.id}-${event.seq ?? now}`, event, now));
     case 'clear-activity': return { ...chat, activity: [] };
     case 'reasoning-visible': return { ...chat, reasoning: Boolean(event.visible) };
     case 'prompt': return { ...chat, prompt: event };
@@ -289,10 +290,11 @@ function applyStatus(store, view) {
     maxWorking: view.maxWorking ?? store.maxWorking, working: view.working ?? 0, awaitingApproval: view.awaitingApproval ?? 0 };
 }
 
-function addGlobalActivity(store, text, now) {
+// event: an `activity` event's { text, level, at }.
+function addGlobalActivity(store, event, now) {
   const serial = store.activitySerial + 1;
   return { ...store, activitySerial: serial,
-    globalActivity: appendCapped(store.globalActivity, { id: `global-${serial}`, role: 'ACTIVITY', text: String(text ?? ''), at: now }, ACTIVITY_LIMIT) };
+    globalActivity: appendCapped(store.globalActivity, activityEntry(`global-${serial}`, event, now), ACTIVITY_LIMIT) };
 }
 
 function updateChat(store, chatId, update) {
@@ -319,7 +321,7 @@ export function receiveEvent(store, event, now = Date.now()) {
     case 'setup-required': return { ...store, setupRequired: true };
     case 'schedule-changed': return { ...store, scheduleVersion: store.scheduleVersion + 1 };
     case 'update-status': return event.view && typeof event.view === 'object' ? { ...store, updateStatus: event.view } : store;
-    case 'activity': return addGlobalActivity(store, event.text, now);
+    case 'activity': return addGlobalActivity(store, event, now);
     default: return store;
   }
 }
@@ -340,7 +342,7 @@ export function selectChat(store, chatId) {
 
 // A message from the renderer itself (a refused request), shown in a chat.
 export function localError(store, chatId, text, now = Date.now()) {
-  if (!chatId || !store.chats[chatId]) return addGlobalActivity(store, text, now);
+  if (!chatId || !store.chats[chatId]) return addGlobalActivity(store, { text, level: 'error' }, now);
   const serial = store.activitySerial + 1;
   return updateChat({ ...store, activitySerial: serial }, chatId, (chat) =>
     withGroups(chat, [...chat.entries, { id: `local-error-${serial}`, role: 'ERROR', text: String(text), at: now }]));

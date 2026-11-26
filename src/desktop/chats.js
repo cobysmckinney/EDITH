@@ -413,7 +413,7 @@ export function createChatManager(options) {
     for (const selection of [saved, defaultSelection()]) {
       if (!selection) continue;
       try { chat.agent.useChatModel?.(selection); return; }
-      catch (error) { if (selection === saved) chat.ui.activity(`The saved model for this chat is unavailable (${error.message}); using the default.`); }
+      catch (error) { if (selection === saved) chat.ui.activity(`The saved model for this chat is unavailable (${error.message}); using the default.`, "warning"); }
     }
   }
 

@@ -183,7 +183,8 @@ batched per chat). Events without `chatId` are global.
   (null until it has a conversation). The taskbar flashes when a chat starts
   waiting while the window is in the background.
 - `sessions` `{ sessions }`: saved sessions changed (same as `sessions()`).
-- `schedule-changed`, `setup-required`, `activity` `{ text }` (scheduler, debug packs).
+- `schedule-changed`, `setup-required`, `activity` `{ text, level, at }` (scheduler,
+  debug packs; the fields are those of the per-chat `activity` event).
 
 ### Per chat (`chatId`, `seq`)
 
@@ -206,7 +207,8 @@ batched per chat). Events without `chatId` are global.
 | `learned` | `{ notice: { id, kind, status, action, name, version, suggestionId, text } }` from the background learning loop, after `finished`. `kind`: `skill`, `memory`, `merge`, `archive`, `curator`, or `notebook` (a bot's notebook, updated from the chat with it: `name` is the bot's id, View opens that bot on the Bots page and Undo is `bots.action(name, 'restore-notebook')`); `status`: `applied` or `queued`. Show as text with View (Skills page) and, for an applied skill, Undo (`learning.undo(name, version)`). |
 | `admin-session` | `{ active }` the chat's elevated session started (`true`) or ended (`false`); also reflected in `ChatSummary.admin` |
 | `reset` | conversation replaced (`/new`, `/resume`); clear the chat view |
-| `activity`, `clear-activity`, `activity-visible`, `reasoning-visible`, `restore-input`, `focus`, `follow` | view hints, as before. `restore-input` `{ text }` replaces the message box's text. |
+| `activity` | `{ text, level, at }` a line of the Activity log (`activity-event.js`). `level`: `detail` (startup paths, tool calls, raw usage: folded away), `info`, `warning` or `error` (the last two are counted as problems); anything else reads as `info`. `at`: when it happened, in milliseconds since the epoch; a line without it takes its arrival time. Render `text` as plain text. |
+| `clear-activity`, `activity-visible`, `reasoning-visible`, `restore-input`, `focus`, `follow` | view hints, as before. `restore-input` `{ text }` replaces the message box's text. |
 
 ## Replay
 

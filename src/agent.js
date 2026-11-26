@@ -64,7 +64,7 @@ function connectDiagnostics(ctx) {
   const { ui } = ctx;
   setDebugStateProvider(() => debugState(ctx));
   // Saved quietly: a line in Activity, never a dialog or conversation message.
-  onIncidentSaved((path) => ui.activity(`Debug pack saved automatically: ${path}`));
+  onIncidentSaved((path) => ui.activity(`Debug pack saved automatically: ${path}`, "error"));
 }
 
 // dependencies (all optional; tests and hosts override them):

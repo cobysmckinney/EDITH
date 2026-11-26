@@ -90,8 +90,9 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
     return { chats: list, activeChatId, maxWorking: 4, working, awaitingApproval: list.filter(item => item.status === 'awaiting_approval').length };
   };
   const emitStatus = () => deliver({ type: 'chats:status', ...view() });
+  // A replayed Activity line happens now, not when it was recorded.
   const emit = (chat, event) => {
-    const sent = { ...event, chatId: chat.id, seq: ++chat.seq };
+    const sent = { ...event, ...(event.type === 'activity' ? { at: now() } : {}), chatId: chat.id, seq: ++chat.seq };
     if (event.type === 'reset') chat.events = [];
     chat.events.push(sent);
     chat.lastActivity = now();

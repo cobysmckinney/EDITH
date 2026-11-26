@@ -560,7 +560,22 @@ try {
   await until("!!document.querySelector('section[aria-label=Context] .context-meter')");
   assert.match(await js("document.querySelector('section[aria-label=Context] h3').textContent"), /^Context\d+% used$/);
   assert.match(await js("document.querySelector('section[aria-label=Context] .drawer-note').textContent"), /Context window/);
+  assert.equal(await js("document.querySelectorAll('section[aria-label=Context] .context-legend li').length"), 3);
+  // Usage leads with three numbers for this chat. The log keeps its low-level
+  // lines (startup paths, tool calls) in a fold, out of the list.
+  assert.equal(await js("document.querySelectorAll('section[aria-label=Usage] .stat-tile').length"), 3);
+  assert.equal(await js("document.querySelectorAll('#activity-log .log-detail').length"), 0);
+  assert.equal(await js("document.querySelectorAll('.log-fold .log-line:not(.log-detail)').length"), 0);
+  await js("[...document.querySelectorAll('section[aria-label=Log] .chip')].find(chip => chip.textContent.startsWith('Problems')).click()");
+  assert.equal(await js("document.querySelectorAll('#activity-log .log-line:not(.log-warning):not(.log-error)').length"), 0);
+  await js("[...document.querySelectorAll('section[aria-label=Log] .chip')].find(chip => chip.textContent === 'All').click()");
   await shot('activity');
+  await js("document.querySelector('#activity .drawer-body').scrollTo(0, 1e6)");
+  await shot('activity-log');
+  // Debug packs open from the foot of the drawer.
+  await js("document.querySelector('.drawer-foot [aria-controls=debug-packs]').click()");
+  await until("!!document.getElementById('debug-packs')");
+  await shot('activity-packs');
   await js("document.getElementById('activity-toggle').click()");
   await until("document.getElementById('activity').hidden");
   // Settling: the chat moves to the Settled group and EDITH shows the most
