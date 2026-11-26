@@ -191,14 +191,17 @@ desktop_quote() {
 }
 
 write_linux_entry() {
-  local tmp
+  local tmp runtime=''
   tmp=$(mktemp "$(dirname -- "$1")/.edith.desktop.XXXXXX")
+  # A menu entry starts without the shell's environment, so the Electron this
+  # computer provides is written into the entry itself.
+  if [[ -n ${EDITH_ELECTRON_PATH:-} ]]; then runtime="env $(desktop_quote "EDITH_ELECTRON_PATH=$EDITH_ELECTRON_PATH") "; fi
   cat > "$tmp" <<EOF
 [Desktop Entry]
 Type=Application
 Name=EDITH
 Comment=Personal and workflow assistant (runs from source with Node.js)
-Exec=$(desktop_quote "$node") $(desktop_quote "$repo/src/main.js") desktop
+Exec=$runtime$(desktop_quote "$node") $(desktop_quote "$repo/src/main.js") desktop
 Path=$HOME
 Icon=utilities-terminal
 Terminal=false
