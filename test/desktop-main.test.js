@@ -465,3 +465,61 @@ test("files attached together are staged together or not at all (#32)", () => {
   assert.equal(stageAttachmentFromBytes(staged, "pasted.txt", Buffer.from("pasted")).name, "pasted.txt");
   assert.equal(staged.size, MAX_ATTACHMENTS);
 });
+
+// --- The session index after a session is removed (#190) ----------------------
+
+const sessions = await import("../src/sessions.js");
+const { searchSessions, refreshSessionIndex } = await import("../src/learning/session-index.js");
+const indexPath = join(CONFIG_DIR, "index", "sessions.json");
+const indexText = () => (existsSync(indexPath) ? readFileSync(indexPath, "utf8") : "");
+const indexedIds = () => Object.keys(JSON.parse(indexText()).docs);
+const conversation = (text, reply = "Done.") => ({ messages: [{ role: "user", content: text }, { role: "assistant", content: reply }] });
+
+test("deleting a conversation removes its title and words from the session index (#190)", () => {
+  for (const name of sessionFiles()) rmSync(join(SESSION_DIR, name));
+  const letter = sessions.saveSession(conversation("Draft my resignation letter to Contoso", "Here is a draft about leaving.")).id;
+  const plan = sessions.saveSession(conversation("Plan the quarterly offsite")).id;
+  assert.equal(searchSessions("resignation Contoso").results[0].session_id, letter);
+  assert.match(indexText(), /resignation/);
+
+  sessions.deleteSession(letter);
+  assert.doesNotMatch(indexText(), /resignation|contoso/i, "nothing of the deleted conversation stays on disk in the index");
+  assert.deepEqual(indexedIds(), [plan], "the other session's entry is untouched");
+  assert.equal(refreshSessionIndex().changed, 0, "and the index needs no repair afterwards");
+
+  // An index this version cannot read is not left behind with the title in it.
+  const secret = sessions.saveSession(conversation("Notes for the Fabrikam severance call")).id;
+  writeFileSync(indexPath, JSON.stringify({ version: 1, docs: { [secret]: { title: "Notes for the Fabrikam severance call", tf: { fabrikam: 1 } } } }));
+  sessions.deleteSession(secret);
+  assert.doesNotMatch(indexText(), /fabrikam/i);
+  // Deleting before any search ever built an index is not an error.
+  rmSync(indexPath, { force: true });
+  sessions.deleteSession(plan);
+  assert.equal(existsSync(indexPath), false);
+});
+
+test("sessions removed by pruning leave the session index too (#190)", () => {
+  for (const name of sessionFiles()) rmSync(join(SESSION_DIR, name));
+  rmSync(indexPath, { force: true });
+  // Scheduled runs: only the newest of a job are kept.
+  const runs = ["first", "second", "third"].map((word) => sessions.saveSession(conversation(`Scheduled digest ${word}unique`), { scheduledJob: "job12345" }).id);
+  // Recovery records nobody uses: only the newest MAX_RECOVERY_FILES are kept.
+  const records = Array.from({ length: sessions.MAX_RECOVERY_FILES + 2 }, (_, index) => {
+    const id = `recovery-${sessions.makeSessionId(new Date(Date.UTC(2026, 0, 1, 0, 0, index)))}`;
+    sessions.saveRecovery(conversation(`Recovered topic number${index}unique`), id, "owner-token");
+    sessions.releaseRecovery(id, "owner-token");
+    return id;
+  });
+  refreshSessionIndex();
+  const before = indexedIds();
+  assert.ok(runs.every((id) => before.includes(id)));
+
+  sessions.pruneScheduledSessions("job12345", 1);
+  sessions.pruneRecoverySessions({ openChats: new Set() });
+  const left = sessionFiles().map((name) => name.slice(0, -5)).sort();
+  assert.ok(left.length < before.length, "pruning removed sessions");
+  assert.deepEqual(indexedIds().sort(), left, "the index lists exactly the sessions still on disk");
+  assert.doesNotMatch(indexText(), /firstunique|secondunique/);
+  assert.equal(left.includes(runs[2]), true);
+  assert.equal(records.filter((id) => left.includes(id)).length, sessions.MAX_RECOVERY_FILES);
+});

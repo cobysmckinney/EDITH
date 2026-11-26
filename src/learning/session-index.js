@@ -2,19 +2,16 @@
 // ~/.edith/index/sessions.json (term counts per session file), refreshed
 // incrementally by file size and modification time, and ranked with BM25.
 // Snippets are read from the session file at query time and redacted.
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { CONFIG_DIR, SESSION_DIR } from "../constants.js";
+import { SESSION_DIR } from "../constants.js";
 import { loadSession } from "../sessions.js";
 import { HOST_RESULT_PREFIX, isInternalUserMessage } from "../context.js";
-import { atomicWrite } from "./skill-store.js";
+import { INDEX_DIR, readIndex, writeIndex } from "./session-index-store.js";
 import { redactText } from "./redact.js";
 import { tokenize, termMatches } from "../search-terms.js";
 
-export const INDEX_DIR = join(CONFIG_DIR, "index");
-const INDEX_PATH = join(INDEX_DIR, "sessions.json");
-// 2: documents record unresolved task actions.
-const INDEX_VERSION = 2;
+export { INDEX_DIR };
 const MAX_TERMS_PER_DOC = 4_000;
 const MAX_TOOL_TEXT = 1_500;
 const MAX_DOCS = 2_000;
@@ -47,14 +44,6 @@ export function messageTexts(messages = []) {
   return out;
 }
 
-function readIndex() {
-  try {
-    const data = JSON.parse(readFileSync(INDEX_PATH, "utf8"));
-    if (data?.version === INDEX_VERSION && data.docs && typeof data.docs === "object") return data;
-  } catch {}
-  return { version: INDEX_VERSION, docs: {} };
-}
-
 // Actions of the session's saved task that never reached a verified state
 // (and were not excluded): work that may still be unfinished.
 export function unresolvedActions(taskEvidence) {
@@ -79,8 +68,10 @@ function indexDocument(id, stats) {
 
 // Brings the index in line with the session folder: new and changed files
 // (by size and modification time) are (re)indexed, newest first and at most
-// maxReindex per call; removed ones are dropped. Returns { index, changed,
-// pending }, pending being the changed sessions left for a later refresh.
+// maxReindex per call; removed ones are dropped (src/sessions.js already
+// drops a session it deletes or prunes; this covers files removed any other
+// way). Returns { index, changed, pending }, pending being the changed
+// sessions left for a later refresh.
 export function refreshSessionIndex({ maxReindex = MAX_REINDEX_PER_REFRESH } = {}) {
   const index = readIndex();
   let names = [];
@@ -101,7 +92,7 @@ export function refreshSessionIndex({ maxReindex = MAX_REINDEX_PER_REFRESH } = {
     changed++;
   }
   for (const id of Object.keys(index.docs)) if (!present.has(id)) { delete index.docs[id]; changed++; }
-  if (changed) atomicWrite(INDEX_PATH, JSON.stringify(index));
+  if (changed) writeIndex(index);
   return { index, changed, pending };
 }
 
