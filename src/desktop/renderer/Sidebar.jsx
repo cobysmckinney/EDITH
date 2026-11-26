@@ -163,18 +163,24 @@ function BotsGroup({ bots, list, selectedChatId, page, onOpenBot, onRunBot, onMa
   </SidebarGroup>;
 }
 
-function SectionNav({ page, featurePacks, onNavigate }) {
+function SectionNav({ page, featurePacks, browserOpen, onNavigate, onToggleBrowser }) {
   const item = ({ id, label, icon }, domId = `nav-${id}`) => <button key={id} type="button" id={domId} className="nav-icon"
     aria-current={page === id ? 'page' : undefined} aria-label={label} title={label} onClick={() => onNavigate(id)}>
     <Icon name={icon} size={17} />
   </button>;
   return <nav className="page-nav" aria-label="Sections">
-    <div className="nav-icons">{navPagesFor(featurePacks).map(entry => item(entry))}</div>
+    <div className="nav-icons">
+      {/* Not a page: EDITH's browser opens as a panel beside whatever is shown. */}
+      <button type="button" id="nav-browser" className="nav-icon" aria-pressed={browserOpen} aria-label="Browser" title="Browser" onClick={onToggleBrowser}>
+        <Icon name="globe" size={17} />
+      </button>
+      {navPagesFor(featurePacks).map(entry => item(entry))}
+    </div>
     {item({ id: 'settings', label: 'Settings', icon: 'settings' }, 'settings')}
   </nav>;
 }
 
-export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, bots, featurePacks, collapsed, onToggle,
+export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, bots, featurePacks, collapsed, onToggle, browserOpen, onToggleBrowser,
   onNewChat, onSelect, onRename, onClose, onSettle, onClearSettled, onNavigate, onOpenBot, onRunBot, onManageBot, onNewBot }) {
   const now = useMinuteClock();
   // A bot's chat opens from the bot's row, not from the chat sections.
@@ -201,6 +207,6 @@ export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, bots,
           <ChatList id="settled-list" items={settled} {...listProps} /></SidebarGroup>}
       </nav>
     </div>
-    <SectionNav page={page} featurePacks={featurePacks} onNavigate={onNavigate} />
+    <SectionNav page={page} featurePacks={featurePacks} browserOpen={browserOpen} onNavigate={onNavigate} onToggleBrowser={onToggleBrowser} />
   </aside>;
 });

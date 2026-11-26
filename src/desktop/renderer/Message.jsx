@@ -13,7 +13,19 @@ export function Author({ label, error = false, children }) {
 }
 
 // RUN REPORT: a bot's unattended run reporting back in the chat with it.
-const ROLE_LABELS = { EDITH: BRAND, ERROR: 'Problem', SYSTEM: 'Notice', SETUP: 'Setup', STATUS: 'Status', CANCELLED: 'Stopped', 'RUN REPORT': 'Run report' };
+// BTW: a side question that could not be shown in the side panel.
+const ROLE_LABELS = { EDITH: BRAND, ERROR: 'Problem', SYSTEM: 'Notice', SETUP: 'Setup', STATUS: 'Status', CANCELLED: 'Stopped', 'RUN REPORT': 'Run report',
+  TASK: 'Task', SESSIONS: 'Saved conversations', BTW: 'Side question' };
+
+// Where a resumed conversation picks up: a quiet line across the column,
+// with anything the user should know about the resume under it.
+function SessionNote({ text }) {
+  const [first = '', ...rest] = String(text).split('\n').filter(line => line.trim());
+  return <div className="session-note" role="note">
+    <p className="session-note-line"><span>{first}</span></p>
+    {rest.map((line, index) => <p className="session-note-detail" key={index}>{line}</p>)}
+  </div>;
+}
 
 // "EDITH learned a new skill: X" with View and Undo. Plain text only.
 function LearnedNotice({ entry, onAction }) {
@@ -33,6 +45,7 @@ function LearnedNotice({ entry, onAction }) {
 // author: who replies in this chat when it is not EDITH itself (a bot's name).
 export const Message = memo(function Message({ entry, onLearnedAction, author }) {
   if (entry.role === 'LEARNED' && entry.learned) return <LearnedNotice entry={entry} onAction={onLearnedAction} />;
+  if (entry.role === 'SESSION') return <SessionNote text={entry.text} />;
   const user = /YOU|HISTORY/.test(entry.role);
   const error = /ERROR/.test(entry.role);
   if (user) {
@@ -40,7 +53,10 @@ export const Message = memo(function Message({ entry, onLearnedAction, author })
       <Markdown text={entry.text} />
     </article>;
   }
-  return <article className={`message message-notice${error ? ' message-error' : ''}`} role={error ? 'alert' : undefined}>
+  // A reply outside a run is one from a resumed conversation: it reads like
+  // a reply, not like a notice.
+  const reply = entry.role === 'EDITH';
+  return <article className={`message ${reply ? 'message-reply' : 'message-notice'}${error ? ' message-error' : ''}`} role={error ? 'alert' : undefined}>
     <Author error={error} label={(entry.role === 'EDITH' && author) || ROLE_LABELS[entry.role] || entry.role} />
     <Markdown text={entry.text} />
   </article>;

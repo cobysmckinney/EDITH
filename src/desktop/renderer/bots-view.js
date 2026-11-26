@@ -75,15 +75,30 @@ export function latestReport(bot) {
 
 const SIDEBAR_TONE = { Running: 'working', Paused: 'paused', Queued: 'idle' };
 
+// How many run reports wait for the bot's chat (BotView.unreadReports): the
+// chat is given them when it opens.
+export function waitingReports(bot) {
+  return Number.isInteger(bot?.unreadReports) && bot.unreadReports > 0 ? bot.unreadReports : 0;
+}
+
+// "New report" or "3 new reports", or '' when none waits.
+export function waitingReportsText(bot) {
+  const count = waitingReports(bot);
+  return count === 0 ? '' : count === 1 ? 'New report' : `${count} new reports`;
+}
+
 // A bot's row in the sidebar: { tone, sub }. The tone is attention, working,
 // paused, error, warn, unread or idle; `when` formats an ISO time ("in 2
 // hours"). chat: the bot's open chat (ChatSummary), when it has one; a chat
-// that waits on the user or works comes before the bot's own run status.
+// that waits on the user or works comes before the bot's own run status. A
+// report waiting for the chat comes before everything but a run in progress
+// and a run that went wrong (whose label says more).
 export function botSidebarView(bot, when = iso => iso, chat = null) {
   const fromChat = botChatView(chat);
   if (fromChat && fromChat.tone !== 'unread' && fromChat.tone !== 'error') return fromChat;
   const status = botStatus(bot);
   if (fromChat && status?.label !== 'Running') return fromChat;
+  if (waitingReports(bot) && (!status || status.label === 'Paused' || status.label === 'Queued')) return { tone: 'unread', sub: waitingReportsText(bot) };
   if (status) {
     const tone = SIDEBAR_TONE[status.label] ?? (status.className.includes('rose') ? 'error' : 'warn');
     return { tone, sub: status.label };

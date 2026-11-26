@@ -45,9 +45,10 @@ export function installCommands(ctx) {
       ctx.operation.pendingUpdate = previousPending;
       ctx.operation.steeringRevision = previousRevision;
       ctx.latestTaskUpdate = previousUpdate;
-      return display('Task', 'Update was not saved; nothing queued.');
+      return display('Task', 'Your follow-up was not saved, so it was not queued. Try again.');
     }
-    return display('Task', `Task ${match[1]} update received; awaiting application before another action or final reply. Already-dispatched effects cannot be undone.`);
+    ui.activity(`Follow-up queued for task ${match[1]}: applied before another action or the final reply. Effects already dispatched are not undone.`);
+    return ctx.followUp('queued', match[2]);
   }
 
   function newCommand(argument) {
@@ -262,7 +263,7 @@ export function installCommands(ctx) {
       run: (current) => ctx.authorSkillCommand(argument, current) });
   }
 
-  // name -> handler(argument, { raw, offered, command }). beforeReady
+  // name -> handler(argument, { raw, offered, command, quiet }). beforeReady
   // handlers also run while EDITH is still starting.
   const HANDLERS = {
     "/help": () => ui.notice("EDITH help", HELP_TEXT),
@@ -270,9 +271,10 @@ export function installCommands(ctx) {
     "/task": taskCommand,
     "/continue": continueCommand,
     "/update": updateCommand,
+    "/btw": (argument) => ctx.btwCommand(argument),
     "/scope-drop": scopeDropCommand,
     "/save": (argument, { command }) => ctx.sessionCommand(command, argument),
-    "/sessions": (argument, { command }) => ctx.sessionCommand(command, argument),
+    "/sessions": (argument, { command, quiet }) => ctx.sessionCommand(command, argument, { quiet }),
     "/resume": (argument, { command }) => ctx.sessionCommand(command, argument),
     "/settings": () => ctx.settingsCommand(),
     "/model": modelCommand,
@@ -332,12 +334,16 @@ export function installCommands(ctx) {
     // (/stop reports it itself). options.housekeeping: a host button that
     // does not act on the task (the desktop's Save, deleting a conversation
     // in History) leaves it waiting.
-    if (!(isCommand && command === "/stop") && options.housekeeping !== true && ctx.cancelPendingResume?.()) ui.activity("Automatic continuation cancelled.");
-    if (handler?.beforeReady) return handler(argument, { raw, offered, command });
+    // A side question (/btw) does not act on the task either.
+    const leavesTask = isCommand && (command === "/stop" || command === "/btw");
+    if (!leavesTask && options.housekeeping !== true && ctx.cancelPendingResume?.()) ui.activity("Automatic continuation cancelled.");
+    // quiet: asked by a host button outside this conversation (see sessionCommand).
+    const request = { raw, offered, command, quiet: options.housekeeping === true };
+    if (handler?.beforeReady) return handler(argument, request);
     if (!ctx.ready) return;
     if (!isCommand) return submitText(input, raw, offered);
     if (!handler) return display("Error", `Unknown command: ${command}. Type /help.`);
-    return handler(argument, { raw, offered, command });
+    return handler(argument, request);
   }
 
   // Everything a message or command starts runs in the chat's working folder.

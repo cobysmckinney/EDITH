@@ -1,6 +1,7 @@
 // Public entry for the EDITH agent. createAgent wires the agent modules in
 // src/agent/ around one shared context object (src/agent/context.js):
 //   recovery.js         session snapshots and crash-recovery checkpoints
+//   host-posts.js       messages the host places in an idle conversation
 //   settings.js         extensions, AGENTS.md guidance, model/tool-mode changes
 //   tool-groups.js      on-demand tool groups loaded in this conversation
 //   tool-dispatch.js    approval, dispatch and outcome recording for tool calls
@@ -16,6 +17,8 @@
 //   directory.js        the chat's working folder (src/workspace.js)
 //   computer-lease.js   computer/clipboard calls and Cua authorization across agents
 //   learning-hook.js    finished-request events for the learning loop (src/learning/)
+//   side-question.js    /btw: a side question answered beside the running task
+//   history-view.js     what a resumed conversation shows
 // Command names, help and picker text live in command-catalog.js.
 import { registerComputerUser } from "./agent/computer-lease.js";
 import { onIncidentSaved } from "./incidents.js";
@@ -24,6 +27,7 @@ import { interactiveSetup } from "./agent/setup.js";
 import { createAgentContext } from "./agent/context.js";
 import { installDirectory } from "./agent/directory.js";
 import { installRecovery } from "./agent/recovery.js";
+import { installHostPosts } from "./agent/host-posts.js";
 // The CSV batch ledger is a feature module; pathHasSymlink stays exported here.
 import { pathHasSymlink } from "./features/batch-ledger.js";
 import { installSettings, normalizeMaxToolRounds } from "./agent/settings.js";
@@ -39,6 +43,7 @@ import { installRequests } from "./agent/request.js";
 import { installCommands } from "./agent/commands.js";
 import { installLifecycle } from "./agent/lifecycle.js";
 import { installLearningHook } from "./agent/learning-hook.js";
+import { installSideQuestion } from "./agent/side-question.js";
 import { runFeatureAction } from "./features/index.js";
 
 export { interactiveSetup, pathHasSymlink, normalizeMaxToolRounds, toolLocation, groupToolBatches, summarizeToolResult };
@@ -61,7 +66,7 @@ function connectDiagnostics(ctx) {
   const { ui } = ctx;
   setDebugStateProvider(() => debugState(ctx));
   // Saved quietly: a line in Activity, never a dialog or conversation message.
-  onIncidentSaved((path) => ui.activity(`Debug pack saved automatically: ${path}`));
+  onIncidentSaved((path) => ui.activity(`Debug pack saved automatically: ${path}`, "error"));
 }
 
 // dependencies (all optional; tests and hosts override them):
@@ -76,6 +81,7 @@ export function createAgent(ui, dependencies = {}) {
   const ctx = createAgentContext(ui, dependencies);
   installDirectory(ctx);
   installRecovery(ctx);
+  installHostPosts(ctx);
   installSettings(ctx);
   installToolGroups(ctx);
   installToolDispatch(ctx);
@@ -87,6 +93,7 @@ export function createAgent(ui, dependencies = {}) {
   installModes(ctx);
   installCommandHandlers(ctx);
   installRequests(ctx);
+  installSideQuestion(ctx);
   installCommands(ctx);
   installLifecycle(ctx);
   // Cua authorization reaches this agent's serial approval prompt while it
@@ -129,6 +136,12 @@ export function createAgent(ui, dependencies = {}) {
     debugState: () => debugState(ctx),
     syncSettings: ctx.syncSettings,
     persistConversation: ctx.persistConversation,
+    // Places a message in the idle conversation for the user to read
+    // ({ label, note, text }, src/agent/host-posts.js). false while busy.
+    postMessage: (post) => ctx.postMessage(post),
+    // Stops the /btw side question in flight (its panel was closed). With an
+    // id, only that question. Returns whether one was stopped.
+    cancelSideQuestion: (id) => ctx.cancelSideQuestion(id),
     // Ends this chat's elevated (Administrator) session, if any.
     // (Only the Windows admin pack has one; elsewhere nothing is running.)
     closeAdminSession: async () => (await runFeatureAction(ctx.featureStates, "closeAdminSession")) ?? { closed: false },

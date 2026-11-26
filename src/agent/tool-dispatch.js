@@ -17,7 +17,8 @@ import { recordDiagnostic } from "../diagnostics.js";
 import { loadApprovalRules, decideApproval, addApprovalRule, alwaysAllowRule, describeRule, preflightShell, ruleMatches } from "../approvals.js";
 import { reportIncident } from "../incidents.js";
 import { workspaceDirectory } from "../workspace.js";
-import { featurePreflight, assessFeatureTool, prepareFeatureCall, bindFeatureCall, checkFeatureCall, notifyFeatureEvidence } from "../features/index.js";
+import { featurePreflight, assessFeatureTool, prepareFeatureCall, bindFeatureCall, checkFeatureCall, notifyFeatureEvidence, featureResultImage } from "../features/index.js";
+import { imageMessageForFile } from "../agent-tools.js";
 
 export const DELEGATE_TOOL_NAME = "delegate_task";
 // Subagents started by one reply that run at the same time.
@@ -188,7 +189,7 @@ export function installToolDispatch(ctx) {
     for (const warning of approvalRules.warnings) {
       if (shownApprovalWarnings.has(warning)) continue;
       shownApprovalWarnings.add(warning);
-      sink.activity(warning);
+      sink.activity(warning, "warning");
     }
     const definition = toolset.definitions.find((candidate) => candidate.function?.name === tool.name);
     // PowerShell commands are parsed first: a syntax error never runs, and
@@ -351,7 +352,7 @@ export function installToolDispatch(ctx) {
       toolStarts.set(tool, Date.now());
       telemetry.toolStarted(tool);
       sink.toolStarted(tool);
-      sink.activity(`${tool.name}\n${toolLocation(tool.args)}`);
+      sink.activity(`${tool.name}\n${toolLocation(tool.args)}`, "detail");
       history[resultStart + index] = toolResultMessage(tool, { error: "Operation interrupted while awaiting completion; outcome unknown. Inspect state before retrying.", interrupted: true }, mode);
     }
     // One boundary checkpoint covers the whole batch: on a crash mid-batch
@@ -394,12 +395,13 @@ export function installToolDispatch(ctx) {
     // Always close the step, even after /stop, so no UI step keeps spinning;
     // a cancelled result carries its own stopped/not-executed status.
     sink.toolFinished(tool, result);
-    if (!turn.signal.aborted) sink.activity(summarizeToolResult(result));
+    if (!turn.signal.aborted) sink.activity(summarizeToolResult(result), "detail");
     const failed = isToolFailure(result);
     ctx.recordToolCall?.(turn, tool, result, failed, failed ? summarizeToolResult(result) : "");
     turn.onToolOutcome?.(tool, result, failed);
     detectRepetition(turn, tool, result, failed);
     if (tool.name === "computer") queueObservationImage(turn, tool, result);
+    else queueFeatureImage(turn, tool, result);
     if (!turn.agent && ctx.queuedImages.length) {
       turn.pendingImages.push(...ctx.queuedImages);
       ctx.queuedImages = [];
@@ -465,8 +467,17 @@ export function installToolDispatch(ctx) {
     if (image) {
       turn.pendingImages.push(image);
     } else if (result.ok && expectsObservationImage(tool.args.operation, tool.args.arguments)) {
-      turn.sink.activity(`A Cua observation image was unavailable or exceeded the ${MAX_IMAGE_BYTES / 1_000_000} MB image limit; only structured/text results were sent to the model.`);
+      turn.sink.activity(`A Cua observation image was unavailable or exceeded the ${MAX_IMAGE_BYTES / 1_000_000} MB image limit; only structured/text results were sent to the model.`, "warning");
     }
+  }
+
+  // A feature tool's image (a page screenshot), sent like a Cua screenshot:
+  // with the next model request only.
+  function queueFeatureImage(turn, tool, result) {
+    const path = featureResultImage(tool, result);
+    if (!path) return;
+    try { turn.pendingImages.push(imageMessageForFile(path, `Image from the preceding ${tool.name} result. Inspect it for the current task.`)); }
+    catch { turn.sink.activity(`The image from ${tool.name} could not be read; only its text result was sent to the model.`); }
   }
 
   // Host receipts and target-bound observations remain distinct from a

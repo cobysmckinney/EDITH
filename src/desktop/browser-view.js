@@ -1,0 +1,446 @@
+// EDITH's embedded browser: tabs the user and the agent share, inside the
+// desktop app. The user opens the Browser panel to watch a tab and to click,
+// type and sign in themselves; the agent works in the same tabs through the
+// browser tool (src/features/browser.js), whether or not the panel is open.
+//
+// Sign-ins live in the browser's own profile (~/.edith/browser): cookies and
+// site data stay on this computer and are never read by EDITH or sent to a
+// model; the model sees only the pages it is shown.
+//
+// Each tab is a WebContentsView. The tab on display sits in the main window
+// at the bounds the renderer reports. Every other tab sits in a hidden
+// holder window: a view outside any window (or in a minimized one) stops
+// rendering and answering input, a view in a hidden window does not.
+import { app, BrowserWindow, WebContentsView, session, shell } from "electron";
+import { mkdirSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
+import { createPageDriver, PageRefusal } from "./browser-driver.js";
+import { isWebUrl } from "../browser/operations.js";
+import { browserUserAgent, addressToUrl, safeFileName, uniquePath } from "../browser/addresses.js";
+import { recordDiagnostic } from "../diagnostics.js";
+
+export const HOLDER_SIZE = Object.freeze({ width: 1280, height: 800 });
+export const MAX_TABS = 12;
+const MAX_DOWNLOADS = 20;
+const MAX_SCREENSHOTS = 12;
+const AGENT_ACTIVE_MS = 4_000;
+const TAB_ID = /^t[1-9][0-9]{0,5}$/;
+const BLANK = "about:blank";
+// Sites may copy to the clipboard and go fullscreen; nothing else (camera,
+// microphone, location, notifications, ...) without a way to ask the user.
+const ALLOWED_PERMISSIONS = new Set(["clipboard-sanitized-write", "fullscreen"]);
+
+function validBounds(bounds) {
+  if (bounds === null) return true;
+  return Boolean(bounds) && typeof bounds === "object" && ["x", "y", "width", "height"].every((key) => Number.isSafeInteger(bounds[key]) && bounds[key] >= 0 && bounds[key] <= 20_000)
+    && bounds.width >= 50 && bounds.height >= 50;
+}
+
+// options: profilePath (the browser's own profile folder), send(event) to the
+// renderer, screenshotFolder.
+export function createBrowserManager({ profilePath, send = () => {}, screenshotFolder = join(tmpdir(), "edith-browser") } = {}) {
+  const tabs = new Map();
+  const downloads = [];
+  let mainWindow = null, holder = null, browserSession = null;
+  let activeTabId = null, panelBounds = null, nextTab = 1, nextDownload = 1, nextShot = 1, disposed = false, stateTimer = null;
+
+  function profile() {
+    if (browserSession) return browserSession;
+    mkdirSync(profilePath, { recursive: true, mode: 0o700 });
+    browserSession = session.fromPath(profilePath);
+    browserSession.setUserAgent(browserUserAgent(browserSession.getUserAgent()));
+    browserSession.setPermissionRequestHandler((_contents, permission, callback) => callback(ALLOWED_PERMISSIONS.has(permission)));
+    browserSession.setPermissionCheckHandler((_contents, permission) => ALLOWED_PERMISSIONS.has(permission));
+    browserSession.on("will-download", (_event, item, contents) => trackDownload(item, contents));
+    return browserSession;
+  }
+
+  // Downloads go straight to the Downloads folder under a name no file has;
+  // no dialog interrupts the user or stalls the agent.
+  function trackDownload(item, contents) {
+    const path = uniquePath(app.getPath("downloads"), safeFileName(item.getFilename()));
+    item.setSavePath(path);
+    const entry = { id: `d${nextDownload++}`, name: basename(path), path, state: "progressing", received: 0, total: item.getTotalBytes(),
+      tab: [...tabs.values()].find((tab) => tab.view.webContents === contents)?.id ?? null };
+    downloads.unshift(entry);
+    downloads.length = Math.min(downloads.length, MAX_DOWNLOADS);
+    item.on("updated", () => { entry.received = item.getReceivedBytes(); entry.total = item.getTotalBytes(); publishSoon(); });
+    item.once("done", (_done, state) => { entry.state = state; entry.received = item.getReceivedBytes(); publish(); });
+    publish();
+  }
+
+  function holderWindow() {
+    if (!holder || holder.isDestroyed()) {
+      // Never shown and never loads a page of its own. It must not hold up
+      // quitting: if it is closed, the next placement makes another.
+      holder = new BrowserWindow({ ...HOLDER_SIZE, useContentSize: true, show: false, skipTaskbar: true, title: "EDITH browser",
+        webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
+    }
+    return holder;
+  }
+
+  const mainUsable = () => Boolean(mainWindow) && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized();
+  const displayed = (tab) => tab.id === activeTabId && panelBounds !== null && mainUsable();
+
+  // Puts a tab's view where it belongs: on display in the main window, or
+  // alive but out of sight in the holder.
+  function place(tab) {
+    if (tab.view.webContents.isDestroyed()) return;
+    const target = displayed(tab) ? mainWindow : holderWindow();
+    if (tab.host !== target) {
+      if (tab.host && !tab.host.isDestroyed()) tab.host.contentView.removeChildView(tab.view);
+      target.contentView.addChildView(tab.view);
+      tab.host = target;
+    }
+    tab.view.setBounds(target === mainWindow ? panelBounds : { x: 0, y: 0, ...HOLDER_SIZE });
+  }
+  const placeAll = () => { for (const tab of tabs.values()) place(tab); };
+
+  function tabView(tab) {
+    const contents = tab.view.webContents;
+    const history = contents.navigationHistory;
+    return {
+      id: tab.id, title: String(contents.getTitle() || "").slice(0, 200), url: contents.getURL(), loading: contents.isLoadingMainFrame(),
+      canGoBack: history.canGoBack(), canGoForward: history.canGoForward(),
+      // EDITH acted in this tab moments ago.
+      agent: Date.now() - tab.agentAt < AGENT_ACTIVE_MS,
+      crashed: tab.crashed === true,
+      // A page dialog (alert, confirm, prompt) waiting for an answer.
+      dialog: tab.driver.pendingDialog(),
+    };
+  }
+
+  function view() {
+    return {
+      tabs: [...tabs.values()].filter((tab) => !tab.view.webContents.isDestroyed()).map(tabView),
+      activeTabId,
+      downloads: downloads.slice(0, 5).map(({ id, name, state, received, total }) => ({ id, name, state, received, total })),
+    };
+  }
+
+  function publish() {
+    clearTimeout(stateTimer); stateTimer = null;
+    if (!disposed) send({ type: "browser-state", view: view() });
+  }
+  // Title, loading and progress changes arrive in bursts.
+  function publishSoon() {
+    if (stateTimer || disposed) return;
+    stateTimer = setTimeout(publish, 80);
+  }
+
+  function saveScreenshot(bytes, extension) {
+    mkdirSync(screenshotFolder, { recursive: true, mode: 0o700 });
+    const path = join(screenshotFolder, `page-${process.pid}-${nextShot++}.${extension}`);
+    writeFileSync(path, bytes, { mode: 0o600 });
+    // Screenshots are for one model request; keep only the newest few.
+    try {
+      const mine = readdirSync(screenshotFolder).filter((name) => name.startsWith(`page-${process.pid}-`))
+        .sort((a, b) => Number(a.split("-")[2].split(".")[0]) - Number(b.split("-")[2].split(".")[0]));
+      for (const name of mine.slice(0, -MAX_SCREENSHOTS)) unlinkSync(join(screenshotFolder, name));
+    } catch { /* cleanup is best effort */ }
+    return path;
+  }
+
+  // Only web pages: never file:, chrome: or another app's link scheme.
+  const blockUnlessWeb = (event, url) => { if (!isWebUrl(url)) event.preventDefault(); };
+
+  // owner: who opened the tab, "user" or "agent". EDITH closes only its own.
+  function adopt(viewInstance, { activate = true, owner = "user" } = {}) {
+    const tab = { id: `t${nextTab++}`, view: viewInstance, host: null, owner, agentAt: 0, agentRunning: 0, crashed: false, queue: Promise.resolve(), lastStatus: 0 };
+    const contents = viewInstance.webContents;
+    tab.driver = createPageDriver(contents, { isDisplayed: () => displayed(tab), saveImage: saveScreenshot, onDialogChange: () => dialogChanged(tab) });
+    // The page connection needs a document to attach to: a new tab's blank
+    // page, or a popup's first one. Everything else in the tab waits for it.
+    tab.ready = new Promise((resolve) => { contents.once("dom-ready", resolve); setTimeout(resolve, 3_000).unref?.(); })
+      .then(() => tab.driver.prepare()).catch(() => {});
+    tab.queue = tab.ready;
+    contents.setBackgroundThrottling(false);
+    contents.setWindowOpenHandler(({ url }) => {
+      if (!isWebUrl(url) || tabs.size >= MAX_TABS) return { action: "deny" };
+      // A link or popup the page opens becomes a tab, still tied to its opener
+      // (sign-in popups report back to the page that opened them).
+      return { action: "allow", createWindow: (options) => adopt(new WebContentsView(options), { owner: tab.owner }).view.webContents };
+    });
+    contents.on("will-navigate", blockUnlessWeb);
+    contents.on("will-redirect", blockUnlessWeb);
+    // A page's "leave this page?" prompt must not strand a tab: leaving goes ahead.
+    contents.on("will-prevent-unload", (event) => event.preventDefault());
+    contents.on("did-navigate", (_event, _url, status) => { tab.lastStatus = status; tab.crashed = false; publishSoon(); });
+    for (const name of ["did-navigate-in-page", "page-title-updated", "did-start-loading", "did-stop-loading"]) contents.on(name, publishSoon);
+    contents.on("render-process-gone", (_event, details) => {
+      if (details.reason === "clean-exit") return;
+      tab.crashed = true;
+      recordDiagnostic("browser_tab_gone", { kind: String(details.reason).slice(0, 40) });
+      publish();
+    });
+    contents.on("before-input-event", (event, input) => { if (shortcut(tab, input)) event.preventDefault(); });
+    contents.once("destroyed", () => forget(tab));
+    tabs.set(tab.id, tab);
+    if (activate || !activeTabId) activeTabId = tab.id;
+    placeAll();
+    publish();
+    return tab;
+  }
+
+  function createTab({ activate = true, owner = "user" } = {}) {
+    if (tabs.size >= MAX_TABS) throw new Error(`The browser has ${MAX_TABS} tabs open, the most allowed. Close one first.`);
+    // disableDialogs: no native message boxes; page dialogs are held by the
+    // driver (src/browser/page-dialogs.js) and answered in the panel or by EDITH.
+    const tab = adopt(new WebContentsView({ webPreferences: { session: profile(), sandbox: true, contextIsolation: true, nodeIntegration: false,
+      webviewTag: false, backgroundThrottling: false, disableDialogs: true } }), { activate, owner });
+    tab.view.webContents.loadURL(BLANK).catch(() => {});
+    return tab;
+  }
+
+  // Keyboard shortcuts while the page has focus. Returns true when handled.
+  // They are the user's: a key EDITH presses in a page goes to the page.
+  function shortcut(tab, input) {
+    if (input.type !== "keyDown" || input.isAutoRepeat || tab.agentRunning) return false;
+    const command = input.control || input.meta;
+    const key = String(input.key).toLowerCase();
+    if ((command && key === "r") || key === "f5") { tab.view.webContents.reload(); return true; }
+    if (input.alt && key === "arrowleft") { tab.view.webContents.navigationHistory.goBack(); return true; }
+    if (input.alt && key === "arrowright") { tab.view.webContents.navigationHistory.goForward(); return true; }
+    if (command && key === "l") {
+      // The address bar is in the app's own page: give it the keyboard first.
+      if (mainUsable()) mainWindow.webContents.focus();
+      send({ type: "browser-focus-address" });
+      return true;
+    }
+    if (command && key === "w") { closeTab(tab.id); return true; }
+    return false;
+  }
+
+  // A dialog on the tab the user is looking at takes the keyboard to the
+  // panel, where its answer buttons are.
+  function dialogChanged(tab) {
+    if (disposed) return;
+    if (tab.driver.pendingDialog() && displayed(tab)) mainWindow.webContents.focus();
+    publish();
+  }
+
+  function forget(tab) {
+    if (!tabs.delete(tab.id)) return;
+    tab.driver.dispose();
+    if (activeTabId === tab.id) activeTabId = [...tabs.keys()].at(-1) ?? null;
+    if (!disposed) { placeAll(); publish(); }
+  }
+
+  function requireTab(id) {
+    const tab = typeof id === "string" && TAB_ID.test(id) ? tabs.get(id) : null;
+    if (!tab || tab.view.webContents.isDestroyed()) throw new PageRefusal(`There is no tab ${String(id).slice(0, 12)}. Use operation tabs to list the open tabs.`);
+    return tab;
+  }
+
+  function closeTab(id) {
+    const tab = requireTab(id);
+    if (tab.host && !tab.host.isDestroyed()) tab.host.contentView.removeChildView(tab.view);
+    tab.view.webContents.close({ waitForBeforeUnload: false });
+    forget(tab);
+    return true;
+  }
+
+  function activate(id) {
+    activeTabId = requireTab(id).id;
+    placeAll();
+    publish();
+    return true;
+  }
+
+  // --- The user's side (the Browser panel, over IPC) ------------------------
+
+  const user = {
+    state: view,
+    open(address) {
+      const url = address === undefined || address === "" ? BLANK : addressToUrl(address);
+      if (!url) throw new Error("Enter a web address.");
+      const tab = createTab();
+      if (url !== BLANK) tab.ready.then(() => { if (!tab.view.webContents.isDestroyed()) tab.view.webContents.loadURL(url).catch(() => {}); });
+      return tab.id;
+    },
+    navigate(id, address) {
+      const url = addressToUrl(address);
+      if (!url) throw new Error("Enter a web address or something to search for.");
+      const tab = requireTab(id);
+      tab.ready.then(() => { if (!tab.view.webContents.isDestroyed()) tab.view.webContents.loadURL(url).catch(() => {}); });
+      if (displayed(tab)) tab.view.webContents.focus();
+      return url;
+    },
+    back: (id) => { const history = requireTab(id).view.webContents.navigationHistory; if (history.canGoBack()) history.goBack(); return true; },
+    forward: (id) => { const history = requireTab(id).view.webContents.navigationHistory; if (history.canGoForward()) history.goForward(); return true; },
+    reload: (id) => { requireTab(id).view.webContents.reload(); return true; },
+    stop: (id) => { requireTab(id).view.webContents.stop(); return true; },
+    close: closeTab,
+    activate,
+    // The user's answer to a page dialog: OK or Cancel, with a prompt's text.
+    async answerDialog(id, accept, text) {
+      const tab = requireTab(id);
+      const answered = await tab.driver.answerDialog(accept === true, typeof text === "string" ? text : undefined);
+      if (answered && displayed(tab)) tab.view.webContents.focus();
+      return answered;
+    },
+    // Where the panel shows the active tab (in the main window's content
+    // area), or null while the panel is closed or covered.
+    setBounds(bounds) {
+      if (!validBounds(bounds)) throw new Error("Invalid browser bounds.");
+      panelBounds = bounds === null ? null : { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height };
+      placeAll();
+      return true;
+    },
+    focus() {
+      const tab = tabs.get(activeTabId);
+      if (tab && displayed(tab)) tab.view.webContents.focus();
+      return true;
+    },
+    // Signs out of every site: cookies, site storage and cache.
+    async clearData() {
+      const active = profile();
+      await active.clearStorageData();
+      await active.clearCache();
+      for (const tab of tabs.values()) if (!tab.view.webContents.isDestroyed()) tab.view.webContents.reload();
+      return true;
+    },
+    showDownload(id) {
+      const entry = downloads.find((item) => item.id === id);
+      if (!entry || entry.state !== "completed") throw new Error("That download is not available.");
+      shell.showItemInFolder(entry.path);
+      return true;
+    },
+  };
+
+  // --- The agent's side (the browser tool) ----------------------------------
+
+  const describeTab = (tab) => ({ tab: tab.id, ...tab.driver.location(), opened_by: tab.owner === "agent" ? "EDITH" : "the user",
+    ...(tab.id === activeTabId ? { shown_in_panel: true } : {}) });
+
+  function markAgent(tab) {
+    tab.agentAt = Date.now();
+    publishSoon();
+    setTimeout(publishSoon, AGENT_ACTIVE_MS + 50).unref?.();
+  }
+
+  // One operation at a time per tab, in the order asked.
+  function inTab(tab, signal, work) {
+    const run = tab.queue.then(async () => {
+      signal?.throwIfAborted();
+      tab.agentRunning++;
+      try { return await work(); } finally { tab.agentRunning--; }
+    });
+    tab.queue = run.catch(() => {});
+    return run;
+  }
+
+  const tabOperations = {
+    navigate: (tab, { url }, signal) => tab.driver.navigate(url, signal),
+    back: (tab, _args, signal) => tab.driver.travel("back", signal),
+    forward: (tab, _args, signal) => tab.driver.travel("forward", signal),
+    reload: (tab, _args, signal) => tab.driver.travel("reload", signal),
+  };
+
+  async function runForAgent(operation, args, { signal } = {}) {
+    if (disposed) return { error: "EDITH's browser is closed.", not_executed: true };
+    if (operation === "status") return { ok: true, available: true, tabs: tabs.size, max_tabs: MAX_TABS, panel_open: panelBounds !== null };
+    if (operation === "tabs") return { ok: true, tabs: [...tabs.values()].map(describeTab) };
+    if (operation === "downloads") {
+      return { ok: true, downloads: downloads.map(({ name, path, state, received, total, tab }) => ({ name, path, state, bytes: received, ...(total ? { total_bytes: total } : {}), ...(tab ? { tab } : {}) })) };
+    }
+    if (operation === "open") {
+      const tab = createTab({ owner: "agent" });
+      markAgent(tab);
+      // The user sees what EDITH opened (unless they closed the panel).
+      send({ type: "browser-show", tab: tab.id, requested: false });
+      const result = await inTab(tab, signal, () => tab.driver.navigate(args.url, signal));
+      return { ...result, tab: tab.id, ...(tab.lastStatus >= 400 ? { http_status: tab.lastStatus } : {}) };
+    }
+    const tab = requireTab(args.tab);
+    if (operation === "close_tab") {
+      // A tab the user opened may hold their unsaved work.
+      if (tab.owner !== "agent") return { error: "The user opened this tab, so EDITH does not close it. Ask the user to close it, or leave it open.", not_executed: true };
+      closeTab(tab.id);
+      return { ok: true, closed: tab.id, tabs: [...tabs.values()].map(describeTab) };
+    }
+    if (operation === "show") {
+      activate(tab.id);
+      send({ type: "browser-show", tab: tab.id, requested: true });
+      return { ok: true, ...describeTab(tab), note: "The Browser panel now shows this tab to the user." };
+    }
+    if (tab.crashed) {
+      if (operation !== "reload" && operation !== "navigate") return { error: "This tab's page crashed. Reload it (operation reload) or navigate somewhere, then continue.", not_executed: true };
+    }
+    markAgent(tab);
+    const known = new Set(tabs.keys());
+    const { tab: _tab, ...rest } = args;
+    const result = await inTab(tab, signal, () => (tabOperations[operation] ? tabOperations[operation](tab, rest, signal) : tab.driver.run(operation, rest, signal)));
+    markAgent(tab);
+    const opened = [...tabs.values()].filter((other) => !known.has(other.id)).map(describeTab);
+    return {
+      ...result, tab: tab.id,
+      ...(tabOperations[operation] && tab.lastStatus >= 400 ? { http_status: tab.lastStatus } : {}),
+      ...(opened.length ? { opened_tabs: opened } : {}),
+    };
+  }
+
+  // One call in words, for the approval prompt: the control behind a ref and
+  // the page it is on, which a bare "click e12" would not tell the user.
+  async function describe(operation, args) {
+    const tab = typeof args.tab === "string" ? tabs.get(args.tab) : null;
+    const live = tab && !tab.view.webContents.isDestroyed() ? tab : null;
+    const { url, title } = live ? live.driver.location() : {};
+    const page = live ? `\nPage: ${title || "(untitled)"} — ${url}` : "";
+    const quoted = (text) => JSON.stringify(text.length > 200 ? `${text.slice(0, 199)}…` : text);
+    const target = args.ref === undefined ? "" : (live && await live.driver.describeRef(args.ref)) || `${args.ref} (not on the page now)`;
+    switch (operation) {
+      case "open": return `Open ${args.url} in a new tab`;
+      case "navigate": return `Go to ${args.url}${live ? `\nNow on: ${title || "(untitled)"} — ${url}` : ""}`;
+      case "back": case "forward": return `Go ${operation} one page${page}`;
+      case "reload": return `Reload the page${page}`;
+      case "close_tab": return `Close the tab${page}`;
+      case "click": return `${args.double ? "Double-click" : args.button === "right" ? "Right-click" : "Click"} ${target || `the point (${args.x}, ${args.y})`}${page}`;
+      case "type": return `Type ${quoted(args.text)} into ${target}${args.replace ? ", replacing what it holds" : ""}${args.submit ? ", then press Enter" : ""}${page}`;
+      case "press": return `Press ${args.key}${target ? ` on ${target}` : ""}${page}`;
+      case "select": return `Choose ${args.options.map(quoted).join(", ")} in ${target}${page}`;
+      case "upload": return `Attach ${args.files.length} file${args.files.length === 1 ? "" : "s"} (${args.files.map((path) => basename(path)).join(", ")}) to ${target}${page}`;
+      case "dialog": {
+        const open = live?.driver.pendingDialog();
+        return `${args.accept ? "Accept" : "Dismiss"} the page's ${open ? `${open.type} dialog ${quoted(open.message)}` : "dialog"}${page}`;
+      }
+      default: return `${operation}${page}`;
+    }
+  }
+
+  // The browser host (src/browser/host.js): arguments arrive validated.
+  async function run(operation, args, context = {}) {
+    try { return await runForAgent(operation, args, context); }
+    catch (error) {
+      if (context.signal?.aborted) throw error;
+      // A refusal happened before anything was sent to the page.
+      if (error instanceof PageRefusal) return { error: error.message, not_executed: true };
+      return { error: error.message };
+    }
+  }
+
+  return {
+    user, run, describe, view,
+    // The window whose Browser panel shows the active tab (null: none).
+    attachWindow(window) {
+      mainWindow = window;
+      if (!window) { panelBounds = null; placeAll(); return; }
+      for (const name of ["minimize", "restore", "hide", "show"]) window.on(name, placeAll);
+      window.once("closed", () => { if (mainWindow === window) { mainWindow = null; panelBounds = null; if (!disposed) placeAll(); } });
+    },
+    tabCount: () => tabs.size,
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      clearTimeout(stateTimer);
+      for (const tab of [...tabs.values()]) {
+        tab.driver.dispose();
+        try { if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close({ waitForBeforeUnload: false }); } catch { /* already gone */ }
+      }
+      tabs.clear();
+      if (holder && !holder.isDestroyed()) holder.destroy();
+      holder = null;
+    },
+  };
+}

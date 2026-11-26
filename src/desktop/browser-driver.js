@@ -1,0 +1,404 @@
+// Carries out the browser tool's page operations on one tab of EDITH's
+// embedded browser, through the tab's own DevTools protocol connection
+// (webContents.debugger): no extra dependency and no port to open.
+//
+// Input is dispatched to the page itself, so it never takes keyboard focus
+// from the chat and works while the tab is not on screen. Page scripts run in
+// an isolated world (src/browser/page-agent.js); the page cannot see them.
+//
+// Takes the tab's webContents and nothing else from Electron, so it can be
+// exercised with a stand-in.
+import { randomBytes } from "node:crypto";
+import { pageAgentCall } from "../browser/page-agent.js";
+import { pageDialogScript, parseDialogRequest, dialogResponse, DIALOG_URL_PATTERN } from "../browser/page-dialogs.js";
+import { parseKey } from "../browser/operations.js";
+
+const COMMAND_TIMEOUT_MS = 10_000;
+const LOAD_TIMEOUT_MS = 20_000;
+const SETTLE_MS = 150;
+const SETTLE_LOAD_MS = 8_000;
+const POLL_MS = 250;
+const DEFAULT_WAIT_MS = 5_000;
+const WORLD_NAME = "edith-browser";
+// PNG screenshots above this are sent as JPEG instead.
+const MAX_PNG_BYTES = 3_500_000;
+const MODIFIER_BITS = { Alt: 1, Control: 2, Meta: 4, Shift: 8 };
+const KEY_CODES = {
+  Enter: [13, "Enter", "\r"], Tab: [9, "Tab"], Escape: [27, "Escape"], Backspace: [8, "Backspace"], Delete: [46, "Delete"],
+  Space: [32, "Space", " "], ArrowLeft: [37, "ArrowLeft"], ArrowUp: [38, "ArrowUp"], ArrowRight: [39, "ArrowRight"], ArrowDown: [40, "ArrowDown"],
+  Home: [36, "Home"], End: [35, "End"], PageUp: [33, "PageUp"], PageDown: [34, "PageDown"], Insert: [45, "Insert"],
+};
+
+export class PageRefusal extends Error {}
+
+const sleep = (ms, signal) => new Promise((resolve, reject) => {
+  if (signal?.aborted) { reject(signal.reason ?? new Error("Cancelled.")); return; }
+  const timer = setTimeout(() => { signal?.removeEventListener("abort", onAbort); resolve(); }, ms);
+  const onAbort = () => { clearTimeout(timer); reject(signal.reason ?? new Error("Cancelled.")); };
+  signal?.addEventListener("abort", onAbort, { once: true });
+});
+
+function withTimeout(promise, ms, message) {
+  let timer;
+  const timeout = new Promise((_resolve, reject) => { timer = setTimeout(() => reject(new Error(message)), ms); });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+// The DevTools key events for one parsed key ({ key, modifiers }).
+export function keyEvents({ key, modifiers }) {
+  const bits = modifiers.reduce((sum, name) => sum | MODIFIER_BITS[name], 0);
+  let code, virtualKey, text, name = key;
+  if (KEY_CODES[key]) {
+    [virtualKey, code, text] = KEY_CODES[key];
+    if (key === "Space") name = " ";
+  } else if (/^F\d{1,2}$/.test(key)) {
+    virtualKey = 111 + Number(key.slice(1)); code = key;
+  } else {
+    const upper = key.toUpperCase();
+    virtualKey = upper.charCodeAt(0);
+    code = /[0-9]/.test(key) ? `Digit${key}` : `Key${upper}`;
+    name = modifiers.includes("Shift") ? upper : key;
+    text = name;
+  }
+  // With Control, Alt or Meta held a key is a shortcut and types nothing.
+  const types = text !== undefined && !(bits & (MODIFIER_BITS.Control | MODIFIER_BITS.Alt | MODIFIER_BITS.Meta));
+  const base = { key: name, code, windowsVirtualKeyCode: virtualKey, nativeVirtualKeyCode: virtualKey, modifiers: bits };
+  return [{ type: types ? "keyDown" : "rawKeyDown", ...base, ...(types ? { text, unmodifiedText: text } : {}) }, { type: "keyUp", ...base }];
+}
+
+function evaluationError(details) {
+  const description = String(details?.exception?.description ?? details?.text ?? "The page script failed.");
+  return description.split("\n")[0].replace(/^(?:Uncaught )?(?:\w*Error): /, "");
+}
+
+// options: isDisplayed() says whether the tab is on screen; saveImage(bytes,
+// extension) stores a screenshot and returns its path; onDialogChange() is
+// called when a page dialog opens or closes.
+export function createPageDriver(webContents, { isDisplayed = () => true, saveImage, onDialogChange = () => {} } = {}) {
+  const debug = webContents.debugger;
+  const dialogToken = randomBytes(12).toString("hex");
+  let worldContextId = null;
+  // Page dialogs waiting for an answer (src/browser/page-dialogs.js), oldest
+  // first; `dialog` is the one to answer next, in the tool's words.
+  let heldDialogs = [];
+  let dialog = null;
+  let dialogWaiters = [];
+
+  function dialogsChanged() {
+    const first = heldDialogs[0];
+    dialog = first ? { type: first.type, message: first.message, ...(first.type === "prompt" ? { default_text: first.defaultText } : {}) } : null;
+    if (dialog) for (const waiter of dialogWaiters.splice(0)) waiter();
+    try { onDialogChange(); } catch { /* display only */ }
+  }
+
+  debug.on("message", (_event, method, params) => {
+    if (method === "Fetch.requestPaused") {
+      const asked = parseDialogRequest(params.request?.url, dialogToken);
+      // Anything else matching the pattern is the site's own request.
+      if (!asked) { debug.sendCommand("Fetch.continueRequest", { requestId: params.requestId }).catch(() => {}); return; }
+      heldDialogs.push({ requestId: params.requestId, ...asked });
+      dialogsChanged();
+    } else if (method === "Page.frameNavigated" && !params.frame?.parentId) {
+      worldContextId = null;
+      // The page that asked is gone, and its dialogs with it.
+      if (heldDialogs.length) { heldDialogs = []; dialogsChanged(); }
+    }
+  });
+  debug.on("detach", () => { attached = null; worldContextId = null; if (heldDialogs.length) { heldDialogs = []; dialogsChanged(); } });
+
+  // One connection, set up once; callers arriving meanwhile wait for the same setup.
+  let attached = null;
+  function attach() {
+    if (!attached || !debug.isAttached()) {
+      attached = connect();
+      attached.catch(() => { attached = null; });
+    }
+    return attached;
+  }
+
+  async function connect() {
+    if (!debug.isAttached()) debug.attach("1.3");
+    worldContextId = null;
+    await debug.sendCommand("Page.enable");
+    // The page behaves as focused (focus events, document.hasFocus) without
+    // taking the real keyboard focus. A tab that is not on screen ignores
+    // input without it.
+    await debug.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true });
+    // Page dialogs are held here instead of opening native windows: in every
+    // later document, and in the one already loaded.
+    const script = pageDialogScript(dialogToken);
+    await debug.sendCommand("Fetch.enable", { patterns: [{ urlPattern: DIALOG_URL_PATTERN, requestStage: "Request" }] });
+    await debug.sendCommand("Page.addScriptToEvaluateOnNewDocument", { source: script });
+    await debug.sendCommand("Runtime.evaluate", { expression: script }).catch(() => {});
+  }
+
+  // Answers the oldest waiting dialog; false when none is waiting.
+  async function answerDialog(accept, text) {
+    const held = heldDialogs.shift();
+    if (!held) return false;
+    dialogsChanged();
+    try { await debug.sendCommand("Fetch.fulfillRequest", { requestId: held.requestId, ...dialogResponse(accept, text) }); }
+    catch { /* the page that asked went away */ }
+    return true;
+  }
+
+  async function cdp(method, params = {}, timeoutMs = COMMAND_TIMEOUT_MS) {
+    await attach();
+    return withTimeout(debug.sendCommand(method, params), timeoutMs, "The page did not respond in time. It may be busy or showing a dialog; take a snapshot to see its state.");
+  }
+
+  async function worldContext() {
+    if (worldContextId !== null) return worldContextId;
+    const { frameTree } = await cdp("Page.getFrameTree");
+    const { executionContextId } = await cdp("Page.createIsolatedWorld", { frameId: frameTree.frame.id, worldName: WORLD_NAME });
+    worldContextId = executionContextId;
+    return executionContextId;
+  }
+
+  const dialogRefusal = () => new PageRefusal(
+    `The page is showing a ${dialog.type} dialog: ${JSON.stringify(dialog.message)}. Answer it first with operation dialog (accept true or false).`);
+
+  // Runs a page-agent method. handle: true returns the result's remote object
+  // id (an element) instead of its value.
+  async function evaluate(method, args = {}, { handle = false } = {}) {
+    if (dialog) throw dialogRefusal();
+    for (let attempt = 0; ; attempt++) {
+      let response;
+      try {
+        response = await cdp("Runtime.evaluate", { expression: pageAgentCall(method, args), contextId: await worldContext(), returnByValue: !handle, awaitPromise: false });
+      } catch (error) {
+        // The document changed under us: its world is gone. Try the new one once.
+        if (attempt === 0 && /context|Execution context|uniqueContextId/i.test(error.message)) { worldContextId = null; continue; }
+        throw error;
+      }
+      if (response.exceptionDetails) throw new PageRefusal(evaluationError(response.exceptionDetails));
+      return handle ? response.result.objectId : response.result.value;
+    }
+  }
+
+  // Resolves when the promise does, or with { dialog } when a page dialog
+  // opens first (a click on "Delete" that asks "Are you sure?").
+  function untilDialog(promise) {
+    if (dialog) return Promise.resolve({ dialog });
+    let waiter;
+    const opened = new Promise((resolve) => { waiter = () => resolve({ dialog }); dialogWaiters.push(waiter); });
+    return Promise.race([promise.then((value) => ({ value })), opened]).finally(() => { dialogWaiters = dialogWaiters.filter((item) => item !== waiter); });
+  }
+
+  // A tab that is not on screen can stop drawing frames after input (its
+  // animations and observers then wait forever). A one-pixel capture starts
+  // them again.
+  async function nudge() {
+    if (isDisplayed() || webContents.isDestroyed()) return;
+    try { await withTimeout(webContents.capturePage({ x: 0, y: 0, width: 1, height: 1 }), 2_000, "nudge"); } catch { /* best effort */ }
+  }
+
+  // The page as an image. A tab that just moved between the panel and the
+  // holder may have no frame to capture for a moment: try a few times.
+  async function capture() {
+    let problem = "The page could not be captured (it has no size yet).";
+    for (let attempt = 0; attempt < 6; attempt++) {
+      if (attempt) await sleep(200);
+      try {
+        const image = await withTimeout(webContents.capturePage(), COMMAND_TIMEOUT_MS, "The page could not be captured in time.");
+        if (!image.isEmpty()) return image;
+      } catch (error) { problem = `The page could not be captured: ${error.message}.`; }
+    }
+    throw new Error(`${problem} Use snapshot or read instead, or try again after wait_for.`);
+  }
+
+  // Lets an action take effect: a short pause, then the end of any page load
+  // it started (bounded). Returns whether the page is still loading.
+  async function settle(signal) {
+    await sleep(SETTLE_MS, signal);
+    const deadline = Date.now() + SETTLE_LOAD_MS;
+    while (!dialog && !webContents.isDestroyed() && webContents.isLoadingMainFrame() && Date.now() < deadline) await sleep(100, signal);
+    await nudge();
+    return !webContents.isDestroyed() && webContents.isLoadingMainFrame();
+  }
+
+  const location = () => ({ url: webContents.getURL(), title: String(webContents.getTitle() ?? "").slice(0, 200) });
+
+  // What an action left behind: where the page is, and any dialog it opened.
+  async function afterAction(before, signal, extra = {}) {
+    const loading = await settle(signal);
+    const now = location();
+    return {
+      ok: true, ...extra, ...now,
+      ...(now.url !== before.url ? { navigated: true } : {}),
+      ...(loading ? { loading: true, note: "The page is still loading; use wait_for before reading it." } : {}),
+      ...(dialog ? { dialog: { ...dialog }, note: "The page opened a dialog. Answer it with operation dialog before anything else." } : {}),
+    };
+  }
+
+  async function mouseClick(x, y, { button = "left", double = false } = {}, signal) {
+    const point = { x, y, modifiers: 0 };
+    await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", ...point, button: "none" });
+    for (let count = 1; count <= (double ? 2 : 1); count++) {
+      signal?.throwIfAborted();
+      await cdp("Input.dispatchMouseEvent", { type: "mousePressed", ...point, button, clickCount: count });
+      await cdp("Input.dispatchMouseEvent", { type: "mouseReleased", ...point, button, clickCount: count });
+    }
+  }
+
+  async function pressKey(parsed) {
+    for (const event of keyEvents(parsed)) await cdp("Input.dispatchKeyEvent", event);
+  }
+
+  const operations = {
+    async snapshot({ query, offset, max_items: maxItems }) {
+      await nudge();
+      return { ok: true, ...(await evaluate("snapshot", { query, offset, maxItems })) };
+    },
+
+    async read({ ref, offset, max_chars: maxChars }) {
+      await nudge();
+      return { ok: true, ...(await evaluate("read", { ref, offset, maxChars })) };
+    },
+
+    async screenshot() {
+      if (typeof saveImage !== "function") throw new Error("Screenshots are not available.");
+      const info = dialog ? null : await evaluate("pageInfo");
+      let image = await capture();
+      // One image pixel per CSS pixel, so a point in the image is a click x, y.
+      const size = image.getSize();
+      const width = info?.viewport.width || size.width, height = info?.viewport.height || size.height;
+      if (size.width !== width) image = image.resize({ width, height, quality: "best" });
+      let bytes = image.toPNG(), extension = "png";
+      if (bytes.length > MAX_PNG_BYTES) { bytes = image.toJPEG(82); extension = "jpg"; }
+      const path = saveImage(bytes, extension);
+      return { ok: true, ...location(), image: { path, mime_type: extension === "png" ? "image/png" : "image/jpeg", width, height },
+        note: "The screenshot is shown with your next step. A point in it is a click x, y." };
+    },
+
+    async click({ ref, x, y, button, double }, signal) {
+      const before = location();
+      let target;
+      if (ref !== undefined) {
+        const found = await evaluate("locate", { ref });
+        if (found.refused) throw new PageRefusal(found.refused);
+        ({ x, y, target } = found);
+      } else if (dialog) throw dialogRefusal();
+      await untilDialog(mouseClick(x, y, { button, double }, signal));
+      const result = await afterAction(before, signal, { clicked: target ?? { x, y } });
+      // The same control after the click (checked, expanded, ...), when it is still there.
+      if (ref !== undefined && !result.navigated && !result.dialog) {
+        try { const now = await evaluate("describeRef", { ref }); if (now && now !== target) result.now = now; } catch { /* the page moved on */ }
+      }
+      return result;
+    },
+
+    async type({ ref, text, replace = false, submit = false }, signal) {
+      const before = location();
+      const field = await evaluate("focusField", { ref, replace });
+      if (field.refused) throw new PageRefusal(field.refused);
+      if (text) await cdp("Input.insertText", { text });
+      else if (replace && field.had_text) await pressKey({ key: "Delete", modifiers: [] });
+      let value = null;
+      try { value = await evaluate("fieldValue", { ref }); } catch { /* the field went away as it was filled */ }
+      if (submit) await untilDialog(pressKey({ key: "Enter", modifiers: [] }));
+      return afterAction(before, signal, {
+        typed_into: field.target,
+        ...(value?.password ? { field_holds: `${value.length} hidden characters` } : value ? { field_holds: value.value, ...(value.length > value.value.length ? { field_chars: value.length } : {}) } : {}),
+        ...(submit ? { submitted: "Enter pressed" } : {}),
+      });
+    },
+
+    async press({ key, ref }, signal) {
+      const before = location();
+      let target;
+      if (ref !== undefined) ({ target } = await evaluate("focusRef", { ref }));
+      else if (dialog) throw dialogRefusal();
+      await untilDialog(pressKey(parseKey(key)));
+      return afterAction(before, signal, { pressed: key, ...(target ? { on: target } : {}) });
+    },
+
+    async select({ ref, options }, signal) {
+      const before = location();
+      const chosen = await evaluate("chooseOptions", { ref, options });
+      if (chosen.refused) throw new PageRefusal(chosen.refused);
+      return afterAction(before, signal, { selected: chosen.selected, in: chosen.target });
+    },
+
+    async scroll({ ref, delta_x: deltaX, delta_y: deltaY }) {
+      const result = await evaluate("scroll", { ref, deltaX, deltaY });
+      await nudge();
+      return { ok: true, ...result, ...(result.moved.x || result.moved.y ? {} : { note: "Nothing scrolled: already at the end in that direction, or this area does not scroll." }) };
+    },
+
+    async upload({ ref, files }) {
+      const objectId = await evaluate("fileInput", { ref, count: files.length }, { handle: true });
+      try { await cdp("DOM.setFileInputFiles", { files, objectId }); }
+      finally { cdp("Runtime.releaseObject", { objectId }).catch(() => {}); }
+      const attached = await evaluate("fileNames", { ref });
+      await nudge();
+      return { ok: true, attached: attached.files, ...location() };
+    },
+
+    async wait_for({ text, url_contains: urlContains, settled, timeout_ms: timeoutMs = DEFAULT_WAIT_MS }, signal) {
+      const started = Date.now();
+      let previous = null, state = null;
+      for (;;) {
+        await nudge();
+        state = await evaluate("waitState", { text });
+        const satisfied = text !== undefined ? state.found === true
+          : urlContains !== undefined ? state.url.includes(urlContains)
+          : state.ready === "complete" && !webContents.isLoadingMainFrame() && previous === `${state.url} ${state.size}`;
+        if (satisfied) return { ok: true, satisfied: true, elapsed_ms: Date.now() - started, ...location() };
+        if (Date.now() - started + POLL_MS > timeoutMs) break;
+        previous = settled ? `${state.url} ${state.size}` : null;
+        await sleep(POLL_MS, signal);
+      }
+      return { ok: true, satisfied: false, timed_out: true, elapsed_ms: Date.now() - started, ...location(),
+        note: "Not seen within the time limit. That does not mean it will not appear: take a snapshot to see the page." };
+    },
+
+    async dialog({ accept, text }, signal) {
+      if (!dialog) throw new PageRefusal("No page dialog is open.");
+      const answered = { ...dialog };
+      const before = location();
+      await answerDialog(accept, text);
+      return afterAction(before, signal, { answered: { type: answered.type, accepted: accept } });
+    },
+  };
+
+  // Loads a URL and reports where the tab ended up. A slow page returns
+  // while still loading instead of holding the turn.
+  async function navigate(url, signal) {
+    const loaded = webContents.loadURL(url).then(() => ({ status: "loaded" }), (error) => ({ status: "failed", code: error.code ?? "", message: error.message }));
+    const outcome = await Promise.race([loaded, sleep(LOAD_TIMEOUT_MS, signal).then(() => ({ status: "loading" }))]);
+    // ERR_ABORTED: the page redirected itself or the address was a download.
+    if (outcome.status === "failed" && outcome.code !== "ERR_ABORTED") {
+      return { error: `The page could not be loaded: ${outcome.code || outcome.message}.`, ...location() };
+    }
+    const loading = await settle(signal);
+    return { ok: true, ...location(), ...(loading || outcome.status === "loading" ? { loading: true, note: "The page is still loading; use wait_for before reading it." } : {}) };
+  }
+
+  // back, forward or reload, then the same report as navigate.
+  async function travel(direction, signal) {
+    const history = webContents.navigationHistory;
+    if (direction === "back" && !history.canGoBack()) throw new PageRefusal("There is no earlier page in this tab.");
+    if (direction === "forward" && !history.canGoForward()) throw new PageRefusal("There is no later page in this tab.");
+    const before = location();
+    if (direction === "back") history.goBack(); else if (direction === "forward") history.goForward(); else webContents.reload();
+    return afterAction(before, signal);
+  }
+
+  // A ref's control in words, for an approval prompt; null when it is gone.
+  async function describeRef(ref) {
+    try { return await evaluate("describeRef", { ref }); } catch { return null; }
+  }
+
+  return {
+    describeRef, answerDialog,
+    // Connects to the page (once it has a document) so its dialogs are held
+    // from the start, also in tabs only the user browses.
+    prepare: () => attach(),
+    has: (name) => Object.hasOwn(operations, name),
+    run: (name, args, signal) => operations[name](args, signal),
+    navigate, travel, location,
+    pendingDialog: () => (dialog ? { ...dialog } : null),
+    dispose() { try { if (debug.isAttached()) debug.detach(); } catch { /* already gone */ } },
+  };
+}

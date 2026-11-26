@@ -1,0 +1,276 @@
+// EDITH's embedded browser, apart from Electron: the browser tool's operation
+// checks, the feature module and its hooks, page dialogs, key events and the
+// panel's view rules. The browser itself (tabs, pages, input) is exercised in
+// the real desktop app by test/desktop-smoke.js.
+import test, { after } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const fixture = mkdtempSync(join(tmpdir(), "edith-browser-tool-"));
+const originalEnv = { ...process.env };
+process.env.HOME = fixture; process.env.USERPROFILE = fixture;
+after(() => {
+  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
+  Object.assign(process.env, originalEnv);
+  rmSync(fixture, { recursive: true, force: true });
+});
+
+const operations = await import("../src/browser/operations.js");
+const { setBrowserHost, browserHost } = await import("../src/browser/host.js");
+const { default: browserFeature, browserTool, BROWSER_TOOL_NAME } = await import("../src/features/browser.js");
+const { availableFeatures, featureList } = await import("../src/features/index.js");
+const { pageDialogScript, parseDialogRequest, dialogResponse, DIALOG_PATH } = await import("../src/browser/page-dialogs.js");
+const { pageAgentCall } = await import("../src/browser/page-agent.js");
+const { browserUserAgent, addressToUrl, safeFileName, uniquePath } = await import("../src/browser/addresses.js");
+const { keyEvents } = await import("../src/desktop/browser-driver.js");
+const { alwaysAllowRule, ruleMatches, parseRules, decideApproval } = await import("../src/approvals.js");
+const { describeTool } = await import("../src/repl-style.js");
+const { getToolEffect, isReadOnlyTool } = await import("../src/tool-definitions.js");
+const { subagentDefinitions } = await import("../src/agent/subagents.js");
+const panel = await import("../src/desktop/renderer/browser-panel-view.js");
+
+const { validateBrowserCall, browserOperationEffect, parseKey, isWebUrl } = operations;
+const definition = browserFeature.definitions[0];
+
+test("every operation is checked before the browser sees it", () => {
+  assert.deepEqual(validateBrowserCall({ operation: "open", url: "https://example.com/a?b=1" }), { operation: "open", args: { url: "https://example.com/a?b=1" } });
+  assert.deepEqual(validateBrowserCall({ operation: "click", tab: "t3", ref: "e12" }).args, { tab: "t3", ref: "e12" });
+  assert.deepEqual(validateBrowserCall({ operation: "click", tab: "t1", x: 10, y: 20.5, double: true }).args, { tab: "t1", x: 10, y: 20.5, double: true });
+  assert.deepEqual(validateBrowserCall({ operation: "type", tab: "t1", ref: "e2", text: "", replace: true }).args, { tab: "t1", ref: "e2", text: "", replace: true });
+  assert.deepEqual(validateBrowserCall({ operation: "wait_for", tab: "t1", settled: true, timeout_ms: 15_000 }).args, { tab: "t1", settled: true, timeout_ms: 15_000 });
+  for (const [call, problem] of [
+    [null, /JSON object/],
+    [{ operation: "evaluate", tab: "t1" }, /Unsupported browser operation: evaluate/],
+    [{ tab: "t1" }, /Unsupported browser operation: \(none\)/],
+    [{ operation: "click" }, /missing tab/],
+    [{ operation: "click", tab: "tab-1", ref: "e1" }, /invalid tab/],
+    [{ operation: "click", tab: "t1", ref: "button" }, /invalid ref/],
+    [{ operation: "click", tab: "t1" }, /either a ref .* or both x and y/],
+    [{ operation: "click", tab: "t1", ref: "e1", x: 1, y: 1 }, /not both/],
+    [{ operation: "click", tab: "t1", x: 5 }, /both x and y/],
+    [{ operation: "click", tab: "t1", ref: "e1", selector: "#go" }, /unknown argument selector/],
+    [{ operation: "open", url: "file:///C:/Windows/win.ini" }, /invalid url/],
+    [{ operation: "open", url: "javascript:alert(1)" }, /invalid url/],
+    [{ operation: "navigate", tab: "t1", url: "chrome://settings" }, /invalid url/],
+    [{ operation: "type", tab: "t1", ref: "e1" }, /missing text/],
+    [{ operation: "press", tab: "t1", key: "Ctrl+Alt+Del" }, /invalid key/],
+    [{ operation: "scroll", tab: "t1" }, /nonzero delta/],
+    [{ operation: "scroll", tab: "t1", delta_y: 50_000 }, /invalid delta_y/],
+    [{ operation: "select", tab: "t1", ref: "e1", options: [] }, /invalid options/],
+    [{ operation: "snapshot", tab: "t1", max_items: 0 }, /max_items must be 1-/],
+    [{ operation: "read", tab: "t1", max_chars: 999_999 }, /max_chars must be 1-/],
+    [{ operation: "wait_for", tab: "t1" }, /exactly one condition/],
+    [{ operation: "wait_for", tab: "t1", text: "a", url_contains: "b" }, /exactly one condition/],
+    [{ operation: "wait_for", tab: "t1", settled: false }, /exactly one condition/],
+    [{ operation: "wait_for", tab: "t1", text: "a", timeout_ms: 60_000 }, /timeout_ms must be/],
+    [{ operation: "dialog", tab: "t1" }, /missing accept/],
+  ]) assert.throws(() => validateBrowserCall(call), problem, JSON.stringify(call));
+});
+
+test("uploads name existing regular files by absolute path, and never echo a path", () => {
+  const file = join(fixture, "invoice.pdf");
+  writeFileSync(file, "x");
+  mkdirSync(join(fixture, "folder"));
+  assert.deepEqual(validateBrowserCall({ operation: "upload", tab: "t1", ref: "e4", files: [file] }).args.files, [file]);
+  for (const [files, problem] of [
+    [["relative.txt"], /file 1 must be an absolute path/],
+    [[file, join(fixture, "missing.txt")], /file 2 does not exist/],
+    [[join(fixture, "folder")], /file 1 must be a regular file/],
+    [[file, file], /must not repeat/],
+  ]) {
+    assert.throws(() => validateBrowserCall({ operation: "upload", tab: "t1", ref: "e4", files }), (error) => problem.test(error.message) && !error.message.includes(fixture));
+  }
+});
+
+test("looking is read-only; anything that can change a page or the tabs is not", () => {
+  for (const name of ["status", "tabs", "snapshot", "read", "screenshot", "scroll", "wait_for", "downloads", "show"]) assert.equal(browserOperationEffect(name), "read-only", name);
+  for (const name of ["open", "navigate", "back", "forward", "reload", "close_tab", "click", "type", "press", "select", "upload", "dialog"]) assert.equal(browserOperationEffect(name), "mutating", name);
+  assert.equal(browserOperationEffect("no_such_operation"), "mutating");
+  // The tool's effect follows the call's operation, through the shared helpers.
+  const definitions = [{ ...definition }];
+  assert.equal(getToolEffect(BROWSER_TOOL_NAME, definitions, { operation: "snapshot", tab: "t1" }), "read-only");
+  assert.equal(getToolEffect(BROWSER_TOOL_NAME, definitions, { operation: "click", tab: "t1", ref: "e1" }), "mutating");
+  assert.equal(isReadOnlyTool(BROWSER_TOOL_NAME, definitions), false, "without arguments it counts as changing");
+  assert.deepEqual([...operations.BROWSER_OPERATIONS].sort(), [...definition.function.parameters.properties.operation.enum].sort());
+});
+
+test("keys and web addresses", () => {
+  assert.deepEqual(parseKey("Enter"), { key: "Enter", modifiers: [] });
+  assert.deepEqual(parseKey("Control+A"), { key: "a", modifiers: ["Control"] });
+  assert.deepEqual(parseKey("Shift+Tab"), { key: "Tab", modifiers: ["Shift"] });
+  assert.deepEqual(parseKey("x"), { key: "x", modifiers: [] });
+  for (const bad of ["", "Ctrl+A", "Control+Control+A", "Enter+Tab", "ab", 5, "Control+"]) assert.equal(parseKey(bad), null, String(bad));
+  for (const good of ["https://example.com", "http://localhost:3000/a", "http://192.168.1.1/", "about:blank"]) assert.equal(isWebUrl(good), true, good);
+  for (const bad of ["file:///etc/passwd", "javascript:1", "data:text/html,x", "chrome://gpu", "ftp://x", "example.com", "", null, "about:config"]) assert.equal(isWebUrl(bad), false, String(bad));
+});
+
+test("key events carry text for typing keys and none for shortcuts", () => {
+  const [down, up] = keyEvents(parseKey("Enter"));
+  assert.deepEqual([down.type, down.key, down.code, down.windowsVirtualKeyCode, down.text, up.type], ["keyDown", "Enter", "Enter", 13, "\r", "keyUp"]);
+  const [escape] = keyEvents(parseKey("Escape"));
+  assert.deepEqual([escape.type, escape.windowsVirtualKeyCode, escape.text], ["rawKeyDown", 27, undefined]);
+  const [selectAll] = keyEvents(parseKey("Control+A"));
+  assert.deepEqual([selectAll.type, selectAll.key, selectAll.code, selectAll.windowsVirtualKeyCode, selectAll.modifiers, selectAll.text], ["rawKeyDown", "a", "KeyA", 65, 2, undefined]);
+  const [capital] = keyEvents(parseKey("Shift+a"));
+  assert.deepEqual([capital.type, capital.key, capital.text, capital.modifiers], ["keyDown", "A", "A", 8]);
+  assert.deepEqual([keyEvents(parseKey("F5"))[0].windowsVirtualKeyCode, keyEvents(parseKey("7"))[0].code, keyEvents(parseKey("Space"))[0].key], [116, "Digit7", " "]);
+});
+
+test("the feature exists only where the browser does, and says so elsewhere", async () => {
+  // Plain Node (the terminal, scheduled runs, these tests): no Electron.
+  assert.equal(browserFeature.available(), false);
+  assert.equal(featureList().some((feature) => feature.name === "browser"), false);
+  assert.deepEqual(availableFeatures([{ name: "a" }, { name: "b", available: () => false }, { name: "c", available: () => true }]).map((feature) => feature.name), ["a", "c"]);
+  assert.equal(browserFeature.group.id, "browser");
+  assert.equal(browserHost(), null);
+  const unavailable = await browserTool({ operation: "snapshot", tab: "t1" });
+  assert.equal(unavailable.not_executed, true);
+  assert.match(unavailable.error, /only available in the desktop app/);
+  assert.throws(() => setBrowserHost({}), /run function/);
+});
+
+test("the tool validates, then hands the call to the host", async () => {
+  const calls = [];
+  setBrowserHost({
+    run: async (operation, args, context) => { calls.push({ operation, args, agentId: context.agentId }); return { ok: true, tab: args.tab ?? "t1" }; },
+    describe: async (operation, args) => `${operation} ${args.ref ?? args.url}`,
+  });
+  try {
+    assert.deepEqual(await browserTool({ operation: "click", tab: "t2", ref: "e9" }, { agentId: "agent-1" }), { ok: true, tab: "t2" });
+    assert.deepEqual(calls, [{ operation: "click", args: { tab: "t2", ref: "e9" }, agentId: "agent-1" }]);
+    const refused = await browserTool({ operation: "click", tab: "t2" });
+    assert.equal(refused.not_executed, true);
+    assert.equal(calls.length, 1, "a malformed call never reaches the browser");
+    // A malformed call is refused before the user is asked to approve it.
+    const blocked = browserFeature.preflight[BROWSER_TOOL_NAME]({ operation: "navigate", tab: "t1", url: "file:///x" });
+    assert.equal(blocked.blocked, true);
+    assert.match(blocked.message, /invalid url.*Nothing was done/);
+    assert.equal(browserFeature.preflight[BROWSER_TOOL_NAME]({ operation: "tabs" }), null);
+    // The approval prompt shows the host's words, not bare ids.
+    assert.deepEqual(await definition.approvalDetail({ operation: "click", tab: "t2", ref: "e9" }), { approval_text: "click e9" });
+  } finally { setBrowserHost(null); }
+  assert.deepEqual(await definition.approvalDetail({ operation: "open", url: "https://example.com" }), { approval_text: "open" });
+});
+
+test("a screenshot is the only result that carries an image for the model", () => {
+  const pick = browserFeature.resultImage[BROWSER_TOOL_NAME];
+  assert.equal(pick({ operation: "screenshot", tab: "t1" }, { ok: true, image: { path: "C:/tmp/page-1.png" } }), "C:/tmp/page-1.png");
+  assert.equal(pick({ operation: "screenshot", tab: "t1" }, { error: "no" }), null);
+  assert.equal(pick({ operation: "snapshot", tab: "t1" }, { ok: true, image: { path: "x" } }), null);
+});
+
+test("always allow covers one browser operation, not the whole tool", () => {
+  const click = { name: "browser", args: { operation: "click", tab: "t1", ref: "e1" } };
+  const rule = alwaysAllowRule(click);
+  assert.deepEqual(rule, { tool: "browser", operation: "click", decision: "allow" });
+  const [compiled] = parseRules({ rules: [rule] }).rules;
+  assert.equal(ruleMatches(compiled, click), true);
+  assert.equal(ruleMatches(compiled, { name: "browser", args: { operation: "type", tab: "t1", ref: "e1", text: "x" } }), false);
+  assert.equal(decideApproval(click, { readOnly: false, confirmTools: true, rules: [compiled] }).decision, "allow");
+  assert.equal(decideApproval({ name: "browser", args: { operation: "upload" } }, { readOnly: false, confirmTools: true, rules: [compiled] }).decision, "ask");
+  // Tools without operations keep their whole-tool rule.
+  assert.deepEqual(alwaysAllowRule({ name: "notify", args: { message: "hi" } }), { tool: "notify", decision: "allow" });
+  assert.deepEqual(alwaysAllowRule({ name: "computer", args: { operation: "click", arguments: {} } }), { tool: "computer", operation: "click", decision: "allow" });
+});
+
+test("steps are named for what they do in the browser", () => {
+  assert.equal(describeTool({ name: "browser", args: { operation: "open", url: "https://example.com/orders" } }), "Opening page · https://example.com/orders");
+  assert.equal(describeTool({ name: "browser", args: { operation: "click", tab: "t1", ref: "e4" } }), "Clicking on page");
+  assert.equal(describeTool({ name: "browser", args: { operation: "snapshot", tab: "t1", query: "invoice" } }), "Reading page · invoice");
+  // Typed text is not echoed in the step.
+  assert.equal(describeTool({ name: "browser", args: { operation: "type", tab: "t1", ref: "e2", text: "secret words" } }), "Typing on page");
+  assert.equal(describeTool({ name: "browser", args: { operation: "future" } }), "Using browser");
+});
+
+test("a read-only subagent may look with the browser; the host refuses its changes call by call", () => {
+  const plain = (name) => ({ type: "function", effect: "mutating", function: { name, parameters: { type: "object", properties: {} } } });
+  const root = [{ ...definition }, plain("edit_file"), { ...plain("read_file"), effect: "read-only" }];
+  const names = subagentDefinitions({ tools: "read-only" }, root).definitions.map((item) => item.function.name);
+  assert.equal(names.includes("browser"), true);
+  assert.equal(names.includes("read_file"), true);
+  assert.equal(names.includes("edit_file"), false);
+});
+
+test("page dialogs are asked through a held request, per tab", () => {
+  const token = "ab12cd34ef56ab12cd34ef56";
+  const script = pageDialogScript(token);
+  assert.ok(script.includes(`${DIALOG_PATH}`) && script.includes(token));
+  // The injected source is valid JavaScript.
+  assert.doesNotThrow(() => new Function(script));
+  assert.throws(() => pageDialogScript("x'); alert(1); ('"), /Invalid dialog token/);
+  const url = (details, path = `${DIALOG_PATH}${token}`) => `https://shop.example${path}?d=${encodeURIComponent(JSON.stringify(details))}`;
+  assert.deepEqual(parseDialogRequest(url({ type: "confirm", message: "Delete order 1042?" }), token), { type: "confirm", message: "Delete order 1042?" });
+  assert.deepEqual(parseDialogRequest(url({ type: "prompt", message: "Name?", defaultText: "x" }), token), { type: "prompt", message: "Name?", defaultText: "x" });
+  assert.equal(parseDialogRequest(url({ type: "confirm", message: "x".repeat(5_000) }), token).message.length, 2_000);
+  // Another tab's token, another path, an unknown type or no details: not ours.
+  assert.equal(parseDialogRequest(url({ type: "confirm", message: "m" }), "ffffffffffffffffffffffff"), null);
+  assert.equal(parseDialogRequest(url({ type: "confirm", message: "m" }, `/api${DIALOG_PATH}${token}`), token), null);
+  assert.equal(parseDialogRequest(url({ type: "beforeunload", message: "m" }), token), null);
+  assert.equal(parseDialogRequest(`https://shop.example${DIALOG_PATH}${token}`, token), null);
+  assert.equal(parseDialogRequest("not a url", token), null);
+  const response = dialogResponse(true, "Ada");
+  assert.equal(response.responseCode, 200);
+  assert.deepEqual(JSON.parse(Buffer.from(response.body, "base64").toString("utf8")), { accept: true, text: "Ada" });
+  assert.deepEqual(JSON.parse(Buffer.from(dialogResponse(false).body, "base64").toString("utf8")), { accept: false });
+});
+
+test("the page script is self-contained source", () => {
+  const expression = pageAgentCall("snapshot", { query: 'a "quoted" word', maxItems: 5 });
+  assert.doesNotThrow(() => new Function(`return ${expression}`));
+  assert.ok(expression.endsWith('{"query":"a \\"quoted\\" word","maxItems":5,"method":"snapshot"})'));
+});
+
+test("the browser identifies as a plain browser and saves downloads under free names", () => {
+  const electron = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) EDITH/5.2.2 Chrome/152.0.7977.130 Electron/44.4.5 Safari/537.36";
+  assert.equal(browserUserAgent(electron), "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.7977.130 Safari/537.36");
+  assert.equal(safeFileName("..\\..\\evil<name>.pdf. "), "evil_name_.pdf");
+  assert.equal(safeFileName(""), "download");
+  const taken = new Set([join(fixture, "invoice.pdf"), join(fixture, "invoice (1).pdf")]);
+  assert.equal(uniquePath(fixture, "invoice.pdf", (path) => taken.has(path)), join(fixture, "invoice (2).pdf"));
+  assert.equal(uniquePath(fixture, "notes", () => false), join(fixture, "notes"));
+});
+
+test("the address bar opens an address as typed, or searches", () => {
+  assert.equal(addressToUrl("https://example.com/a b"), "https://example.com/a b");
+  assert.equal(addressToUrl("example.com/orders?id=4"), "https://example.com/orders?id=4");
+  assert.equal(addressToUrl("localhost:3000"), "http://localhost:3000");
+  assert.equal(addressToUrl("192.168.1.1/admin"), "http://192.168.1.1/admin");
+  assert.equal(addressToUrl("best mechanical keyboard"), "https://duckduckgo.com/?q=best%20mechanical%20keyboard");
+  assert.equal(addressToUrl("file:///C:/Windows/win.ini"), "https://duckduckgo.com/?q=file%3A%2F%2F%2FC%3A%2FWindows%2Fwin.ini");
+  assert.equal(addressToUrl("javascript:alert(1)"), "https://duckduckgo.com/?q=javascript%3Aalert(1)");
+  assert.equal(addressToUrl("   "), null);
+});
+
+test("the panel's view of tabs, the page area and the layout", () => {
+  const view = panel.browserViewOf({
+    tabs: [{ id: "t1", title: "Orders", url: "https://shop.example/orders", loading: true, canGoBack: true, agent: true, dialog: { type: "prompt", message: "Name?", default_text: "x" } },
+      { id: "t2", title: "about:blank", url: "about:blank" }, { title: "no id" }],
+    activeTabId: "t9", downloads: [{ id: "d1", name: "a.pdf", state: "progressing", received: 50, total: 200 }, null],
+  });
+  assert.deepEqual(view.tabs.map((tab) => tab.id), ["t1", "t2"]);
+  assert.equal(view.activeTabId, "t1", "an unknown active tab falls back to the first");
+  assert.deepEqual(view.tabs[0].dialog, { type: "prompt", message: "Name?", defaultText: "x" });
+  assert.equal(view.tabs[1].dialog, null);
+  assert.equal(panel.browserViewOf({ tabs: "x" }), null);
+  assert.deepEqual([panel.tabLabel(view.tabs[0]), panel.tabLabel(view.tabs[1]), panel.tabLabel({ title: "", url: "https://a.example/x", crashed: false })], ["Orders", "New tab", "a.example"]);
+  assert.equal(panel.tabLabel({ title: "x", url: "https://a.example", crashed: true }), "Page crashed");
+  assert.deepEqual([panel.addressOf(view.tabs[0]), panel.addressOf(view.tabs[1]), panel.addressOf(null)], ["https://shop.example/orders", "", ""]);
+  assert.deepEqual([panel.securityOf("https://a"), panel.securityOf("http://a"), panel.securityOf("about:blank")], ["secure", "insecure", "none"]);
+  assert.equal(panel.downloadLabel(view.downloads[0]), "Downloading a.pdf 25%");
+  assert.equal(panel.downloadLabel({ name: "a.pdf", state: "completed" }), "a.pdf saved to Downloads");
+  assert.equal(panel.downloadLabel({ name: "a.pdf", state: "interrupted" }), "a.pdf: download failed");
+  // Whole pixels inside the window; no page area when there is no room.
+  assert.deepEqual(panel.stageBounds({ left: 480.4, top: 87.6, width: 603.9, height: 672.2 }), { x: 480, y: 88, width: 603, height: 672 });
+  assert.equal(panel.stageBounds({ left: 10, top: 10, width: 30, height: 400 }), null);
+  assert.equal(panel.stageBounds({ left: -5, top: 10, width: 300, height: 400 }), null);
+  const points = panel.probePoints({ x: 100, y: 50, width: 400, height: 300 });
+  assert.equal(points.length, 9);
+  assert.ok(points.every((point) => point.x >= 100 && point.x < 500 && point.y >= 50 && point.y < 350));
+  // Beside the chat when both fit; the sidebar's width counts unless it is hidden.
+  assert.equal(panel.fitsBesideChat(1100, false), false);
+  assert.equal(panel.fitsBesideChat(1100, true), true);
+  assert.equal(panel.fitsBesideChat(1400, false), true);
+  assert.equal(panel.fitsBesideChat(700, false), false);
+});

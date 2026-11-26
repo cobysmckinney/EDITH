@@ -6,10 +6,16 @@
 //                optional (default: every platform). On other platforms the
 //                feature is left out entirely: no tools, group, catalog line,
 //                handlers, state or context block.
+//   available(): optional. false leaves the feature out entirely, like an
+//                unsupported platform (the embedded browser exists only in the
+//                desktop app). Checked once, when the process starts.
 //   definitions: tool definitions ({ type: "function", function: {...} }), optional.
 //                Host-only flags beside `function`: alwaysConfirm (every call asks the
 //                user, whatever CONFIRM_TOOLS or allow rules say; refused when unattended)
-//                and elevated (the approval prompt says it runs as Administrator)
+//                and elevated (the approval prompt says it runs as Administrator).
+//                effect: (args) => "read-only" | "mutating" computes one call's effect
+//                from its arguments (a tool with looking and acting operations);
+//                such a tool is not listed in readOnly.
 //   readOnly:    names of its tools that never change anything (may run in parallel)
 //   handlers:    { toolName: (args, context) => result } where context has
 //                { signal, state, featureStates, agentId, ui, headless }; state is
@@ -88,6 +94,10 @@
 //   requiredGroups(state): ids of on-demand tool groups this chat's turns
 //                need loaded (a bot's chat needs the bots tools), optional.
 // Handler and hook contexts carry taskId: the active task's id, or null.
+//   resultImage: { toolName: (args, result) => path | null }, optional. A PNG or
+//                JPEG file the call produced for the model to look at (a page
+//                screenshot). It is sent with the next model request only and
+//                never stored in the conversation.
 //   actions:     { actionName: (state, ...args) => result }, optional. Named
 //                operations the host calls on a chat's feature state without
 //                importing the feature (runFeatureAction), e.g. the desktop's
@@ -117,6 +127,7 @@ import batchLedger from "./batch-ledger.js";
 import shellSession from "./shell-session.js";
 import learning from "./learning.js";
 import bots from "./bots.js";
+import browser from "./browser.js";
 import msgraph from "./msgraph.js";
 import { loadWindowsAdminPack } from "./windows-admin.js";
 
@@ -126,7 +137,7 @@ const admin = await loadWindowsAdminPack();
 // is first: its "batch" group keeps its place at the top of the catalog.
 // New features go last, so the tools before them keep their place.
 const ALL_FEATURES = [batchLedger, shellSession, admin.scriptCheck, admin.health, admin.windowsEvents, admin.changes, learning,
-  admin.scripts, admin.elevation, admin.remoteHosts, bots, msgraph].filter(Boolean);
+  admin.scripts, admin.elevation, admin.remoteHosts, bots, browser, msgraph].filter(Boolean);
 
 // Whether a feature declaration supports a platform (see `platforms` above).
 export function supportsPlatform(feature, platform = process.platform) {
@@ -137,7 +148,12 @@ export function featuresForPlatform(features, platform = process.platform) {
   return features.filter((feature) => supportsPlatform(feature, platform));
 }
 
-const FEATURES = featuresForPlatform(ALL_FEATURES);
+// Features that can work in this process (see `available` above).
+export function availableFeatures(features) {
+  return features.filter((feature) => typeof feature.available !== "function" || feature.available() === true);
+}
+
+const FEATURES = availableFeatures(featuresForPlatform(ALL_FEATURES));
 
 export function featureList() { return FEATURES; }
 
@@ -380,6 +396,20 @@ export async function assessFeatureTool(tool, options = {}) {
   for (const feature of FEATURES) {
     const assess = feature.assess?.[tool?.name];
     if (assess) return assess(tool.args ?? {}, options);
+  }
+  return null;
+}
+
+// The image file a feature tool's result carries for the model (see
+// `resultImage` above), or null.
+export function featureResultImage(tool, result) {
+  for (const feature of FEATURES) {
+    const pick = feature.resultImage?.[tool?.name];
+    if (typeof pick !== "function") continue;
+    try {
+      const path = pick(tool.args ?? {}, result);
+      return typeof path === "string" && path ? path : null;
+    } catch { return null; }
   }
   return null;
 }

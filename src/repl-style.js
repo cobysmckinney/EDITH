@@ -83,10 +83,20 @@ const COMPUTER_LABELS = {
   bring_to_front: "Focusing window", zoom: "Inspecting region",
 };
 
+// EDITH's own browser (the browser tool), by operation.
+const BROWSER_LABELS = {
+  status: "Checking browser", tabs: "Listing tabs", open: "Opening page", navigate: "Opening page", back: "Going back",
+  forward: "Going forward", reload: "Reloading page", close_tab: "Closing tab", show: "Showing tab", snapshot: "Reading page",
+  read: "Reading page text", screenshot: "Looking at page", click: "Clicking on page", type: "Typing on page",
+  press: "Pressing key", select: "Choosing option", scroll: "Scrolling page", upload: "Attaching files",
+  wait_for: "Waiting for page", dialog: "Answering page dialog", downloads: "Checking downloads",
+};
+
 export function describeTool(tool) {
   const args = tool.args ?? {};
   const label = tool.name === "computer"
     ? COMPUTER_LABELS[args.operation] || `Computer: ${args.operation || "working"}`
+    : tool.name === "browser" ? BROWSER_LABELS[args.operation] || "Using browser"
     : tool.name === "delegate_task" ? `Subagent ${typeof args.agent === "string" ? args.agent.slice(0, 40) : "researcher"}`
     : TOOL_LABELS[tool.name] || tool.name;
   // Avoid echoing typed text, clipboard contents, or entire shell commands.

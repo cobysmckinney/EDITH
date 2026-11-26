@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { BRAND } from './brand.js';
-import { BUSY_COMMAND_MESSAGE, busyInputAction, commandSuggestions } from './composer-input.js';
+import { BUSY_COMMAND_MESSAGE, EMPTY_SIDE_QUESTION_MESSAGE, busyInputAction, commandSuggestions, sideQuestion } from './composer-input.js';
 
 const api = window.edith;
 
@@ -18,8 +18,12 @@ function AttachmentChips({ attachments, onRemove }) {
 // The message box of one chat. It is keyed by chat, so its text and staged
 // attachments start from `saved` and report every change back through
 // onDraft; switching chats keeps each chat's draft.
-// draft: { text, nonce } replaces the text whenever nonce changes.
+// draft: { text, nonce, ifEmpty? } replaces the text whenever nonce changes
+// (with ifEmpty, only when nothing is typed: a follow-up handed back).
 // attachRequest: opens the file picker whenever it changes.
+// While a task runs, plain text is a follow-up for it (onUpdate); "/btw
+// question" asks a side question at any time (onSide), answered in the side
+// panel: sideOpen says it is showing, and Escape closes it (onCloseSide).
 // How the chat approves changes; switchable while a task runs.
 const MODES = [
   { id: 'ask', label: 'Ask', title: 'Every change waits for your approval' },
@@ -79,7 +83,7 @@ export function FolderBar({ directory, ready, disabled, onPick, onClear }) {
 }
 
 // recipient: who the message goes to (a bot's name in the chat with that bot).
-export function Composer({ chatId, busy, waiting, commands, saved, onDraft, onSubmit, onUpdate, onStop, onError, draft, attachRequest, inputRef, mode, onMode, foreground, onForeground, recipient = BRAND }) {
+export function Composer({ chatId, busy, waiting, commands, saved, onDraft, onSubmit, onUpdate, onSide, sideOpen = false, onCloseSide, onStop, onError, draft, attachRequest, inputRef, mode, onMode, foreground, onForeground, recipient = BRAND }) {
   const [text, setText] = useState(saved?.text ?? '');
   const [attachments, setAttachments] = useState(saved?.attachments ?? []);
   const [selected, setSelected] = useState(0);
@@ -90,7 +94,8 @@ export function Composer({ chatId, busy, waiting, commands, saved, onDraft, onSu
   const removeAttachment = id => { setAttachments(previous => previous.filter(item => item.id !== id)); api.chats.removeAttachment(chatId, id).catch(() => {}); };
   useEffect(() => {
     if (!draft) return;
-    setText(draft.text);
+    setText(current => (draft.ifEmpty && current.trim() ? current : draft.text));
+    if (draft.ifEmpty) return;
     requestAnimationFrame(() => {
       input.current?.focus();
       input.current?.setSelectionRange(draft.text.length, draft.text.length);
@@ -111,7 +116,7 @@ export function Composer({ chatId, busy, waiting, commands, saved, onDraft, onSu
     field.style.height = `${Math.min(field.scrollHeight, 200)}px`;
   }, [text]);
 
-  // While a task runs only /stop applies, so only it is suggested.
+  // While a task runs only /stop and /btw apply, so only they are suggested.
   const suggestions = useMemo(() => commandSuggestions(text, commands, busy), [busy, commands, text]);
   const choose = index => { setText(`${suggestions[index].command} `); setSelected(0); input.current?.focus(); };
   const pasteFiles = event => {
@@ -122,9 +127,17 @@ export function Composer({ chatId, busy, waiting, commands, saved, onDraft, onSu
       addAttachments(file.arrayBuffer().then(buffer => api.chats.attachData(chatId, file.name || 'pasted-image.png', new Uint8Array(buffer))).then(item => [item]));
     }
   };
+  // A side question leaves the task and any staged attachments as they are.
+  const askAside = (value, question) => {
+    if (!question) { onError(new Error(EMPTY_SIDE_QUESTION_MESSAGE)); return; }
+    setText(''); setSelected(0);
+    onSide(question).catch(error => { onError(error); setText(current => current || value); });
+  };
   const send = event => {
     event.preventDefault();
     const value = text.trim();
+    const question = sideQuestion(value);
+    if (question !== null && !waiting) { askAside(value, question); return; }
     if ((!value && !attachments.length) || waiting || (busy && (!value || attachments.length))) return;
     if (busy) {
       const action = busyInputAction(value, commands);
@@ -148,9 +161,13 @@ export function Composer({ chatId, busy, waiting, commands, saved, onDraft, onSu
       else event.currentTarget.form?.requestSubmit();
     } else if (event.key === 'Escape' && suggestions.length) {
       event.preventDefault(); setText('');
+    } else if (event.key === 'Escape' && sideOpen) {
+      event.preventDefault(); onCloseSide?.();
     }
   };
-  const placeholder = waiting ? 'Answer the question above first' : busy ? 'Correct the running task (no attachments)' : `Message ${recipient}…  Type / for commands`;
+  const aside = sideQuestion(text) !== null;
+  const placeholder = waiting ? 'Answer the question above first' : busy ? 'Send a follow-up, or /btw to ask a side question' : `Message ${recipient}…  Type / for commands`;
+  const inputLabel = aside ? 'Ask a side question' : busy ? 'Follow up on the running task' : `Message ${recipient}`;
 
   return <form id="composer" className={`composer${dragging ? ' dragging' : ''}${busy ? ' composer-busy' : ''}`} onSubmit={send} aria-label="Message composer"
     onDragOver={event => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)}
@@ -166,10 +183,12 @@ export function Composer({ chatId, busy, waiting, commands, saved, onDraft, onSu
         aria-label="Attach files" title="Attach files, or drop or paste them here" disabled={waiting || busy}><Icon name="clip" /></button>
       <textarea id="input" ref={input} rows={1} maxLength={100000} value={text}
         onChange={event => { setText(event.target.value); setSelected(0); }} onKeyDown={keyDown} onPaste={pasteFiles}
-        aria-label={busy ? 'Update running task' : `Message ${recipient}`} aria-controls={suggestions.length ? 'suggestions' : undefined} aria-autocomplete="list"
+        aria-label={inputLabel} aria-controls={suggestions.length ? 'suggestions' : undefined} aria-autocomplete="list"
         aria-activedescendant={suggestions.length ? `suggestion-${selected}` : undefined} placeholder={placeholder} disabled={waiting} />
       <button id="send" className="send-button" type="submit" aria-label="Send message" hidden={busy} disabled={!text.trim() && !attachments.length}><Icon name="arrow" /></button>
-      <button id="update-task" className="send-button update-button" type="submit" aria-label="Update running task" hidden={!busy} disabled={!text.trim() || attachments.length > 0}>Update</button>
+      <button id="update-task" className="send-button update-button" type="submit" hidden={!busy} disabled={!text.trim() || (!aside && attachments.length > 0)}
+        aria-label={aside ? 'Ask the side question' : 'Send follow-up'}
+        title={aside ? `${recipient} answers beside the conversation while the task keeps running` : `${recipient} reads your follow-up before its next step`}>{aside ? 'Ask' : 'Follow up'}</button>
     </div>
     <div className="composer-switches">
       <ModeSwitch mode={mode} onMode={onMode} />

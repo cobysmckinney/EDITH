@@ -172,7 +172,17 @@ function installCoreHelpers(ctx) {
     return ui.message(title.toUpperCase(), text);
   }
 
-  Object.assign(ctx, { isCurrent, checkCurrent, display });
+  // A follow-up sent while a task runs: "queued" until the model reads it
+  // before its next step ("applied"), or "cancelled" when the task stops
+  // first. A UI with a followUp method shows it in place; others get one
+  // short line when it is queued.
+  function followUp(status, text) {
+    if (typeof ui.followUp === "function") return ui.followUp({ status, text });
+    if (status === "queued") return display("Task", "Follow-up queued. EDITH reads it before its next step.");
+    return undefined;
+  }
+
+  Object.assign(ctx, { isCurrent, checkCurrent, display, followUp });
 }
 
 export function createAgentContext(ui, dependencies = {}) {

@@ -1,5 +1,5 @@
 export const COMPUTER_SKILL_NAME = "computer-use";
-export const COMPUTER_SKILL_SUMMARY = "Cua computer use, in the background alongside the user: computer {operation, arguments}; list_windows for a handle, observe, act, verify. Never launch, focus or send input to apps through run_shell. Full guidance loads for graphical tasks.";
+export const COMPUTER_SKILL_SUMMARY = "Cua computer use, in the background alongside the user: computer {operation, arguments}; list_windows for a handle, observe, act, verify. Websites: prefer the browser tool when listed. Never launch, focus or send input to apps through run_shell. Full guidance loads for graphical tasks.";
 export const COMPUTER_SKILL_TEXT = `# Computer use
 
 Operate desktop applications and browser pages through the built-in computer
@@ -22,8 +22,11 @@ may show where you are acting.
   get_window_state, get_browser_state, zoom or get_desktop_state instead.
 - Use window-targeted actions with the default background delivery. Do not
   request delivery_mode "foreground".
-- For web pages, prefer web_fetch for public content and the browser
-  operations below for logged-in pages; they work in the background.
+- For web pages, prefer web_fetch for public content. For a site that needs
+  clicking, typing or a sign-in, use the browser tool (EDITH's own browser,
+  in the browser tool group) when it is listed: it is faster and more exact
+  than driving the user's browser. Use the browser operations below only for
+  a page in the user's own browser, or when there is no browser tool.
 - If the app you need is not open, a background action is refused or
   unsupported, or only foreground input would work: stop and ask the user.
   For example: "Please open Outlook and tell me when it is ready", or offer
@@ -65,7 +68,10 @@ verify_state {"window":"<handle>","expect":[{"element":{"selector":
 {"label_contains":"Saved"},"exists":true}}],"timeout_ms":5000}.
 wait {"ms":1000} is only for when no predicate is available.
 
-## Browser pages
+## Browser pages in the user's own browser
+
+When the browser tool is listed, work on websites there instead; this section
+is for a page the user has open in their own browser.
 
 For page content, prefer the browser operations over window clicks. Run
 browser_prepare on an exact browser window when binding is needed; it uses the

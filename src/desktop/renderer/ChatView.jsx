@@ -6,7 +6,10 @@ import { Welcome } from './Welcome.jsx';
 import { BotBar, BotWelcome } from './BotChat.jsx';
 import { ModelPicker } from './ModelPicker.jsx';
 import { Message } from './Message.jsx';
-import { Turn } from './Turn.jsx';
+import { Turn, Spinner } from './Turn.jsx';
+import { Markdown } from './Markdown.jsx';
+import { SidePanel, SIDE_CLOSE_MS } from './SidePanel.jsx';
+import { BRAND } from './brand.js';
 import { chatStatusView, chatTitle, canSettle } from './chat-store.js';
 
 const PLAN_MARKS = { pending: '○', in_progress: '◐', done: '✓', blocked: '!' };
@@ -87,6 +90,20 @@ const Conversation = memo(function Conversation({ groups, turns, currentTurn, ph
   </div>;
 });
 
+// A follow-up sent while the task runs, until EDITH reads it: it then joins
+// the conversation as the user's message. If the task stops first, its text
+// goes back to the message box.
+// reader: who reads it (a bot's name in the chat with that bot).
+function QueuedFollowUp({ followUp, reader = BRAND }) {
+  if (!followUp) return null;
+  return <div className="queued-follow-up">
+    <article className="message message-user message-queued" aria-label="Queued follow-up">
+      <p className="queued-label" role="status"><Spinner />Queued · {reader} reads this before its next step</p>
+      <Markdown text={followUp.text} />
+    </article>
+  </div>;
+}
+
 // Runs `effect` when `value` changes after mount (not for the value the view
 // mounted with: those hints were for an earlier showing of the chat).
 function useChange(value, effect) {
@@ -113,8 +130,8 @@ function useRouting(chatId, selection, providers) {
 }
 
 // bot: the chat is the one with this bot (it never settles: it stays with the bot).
-function ChatHeader({ title, summary, bot, busy, usage, providers, activityOpen, sidebarCollapsed,
-  onShowSidebar, onUseModel, onManageModels, onSave, onSettle, onToggleActivity, onStop, onCloseAdmin, onError }) {
+function ChatHeader({ title, summary, bot, busy, usage, providers, activityOpen, browserOpen, sidebarCollapsed,
+  onShowSidebar, onUseModel, onManageModels, onSave, onSettle, onToggleActivity, onToggleBrowser, onStop, onCloseAdmin, onError }) {
   const status = chatStatusView(summary);
   const settled = summary?.settled === true;
   const routing = useRouting(summary?.id, summary?.selection, providers);
@@ -139,6 +156,8 @@ function ChatHeader({ title, summary, bot, busy, usage, providers, activityOpen,
         <Icon name={settled ? 'back' : 'check'} size={14} /> {settled ? 'Reopen' : 'Settle'}
       </button>}
       <button id="save-conversation" type="button" className="icon-button" onClick={onSave} disabled={busy} aria-label="Save conversation" title="Save conversation"><Icon name="save" size={16} /></button>
+      <button id="browser-toggle" type="button" className="icon-button" onClick={onToggleBrowser} aria-pressed={browserOpen === true}
+        aria-label="Browser" title="EDITH's browser: watch it work on a site, or sign in yourself"><Icon name="globe" size={16} /></button>
       <button id="activity-toggle" type="button" className="icon-button" onClick={onToggleActivity} aria-expanded={activityOpen} aria-controls="activity"
         aria-label="Activity and diagnostics" title="Activity and diagnostics"><Icon name="pulse" size={16} /></button>
       <button id="stop" type="button" className="stop-button" onClick={onStop} hidden={!busy}><Icon name="stop" size={14} /> Stop</button>
@@ -147,7 +166,7 @@ function ChatHeader({ title, summary, bot, busy, usage, providers, activityOpen,
 }
 
 // bot: set when this is the chat with one of the user's bots (bots view entry).
-export function ChatView({ chat, summary, bot = null, providers, anyWorking, overview, setupRequired, activityOpen, sidebarCollapsed, savedDraft, savedScroll,
+export function ChatView({ chat, summary, bot = null, providers, anyWorking, overview, setupRequired, activityOpen, browserOpen, sidebarCollapsed, savedDraft, savedScroll,
   composeRequest, attachRequest, actions }) {
   const conversation = useRef(null);
   const input = useRef(null);
@@ -162,6 +181,14 @@ export function ChatView({ chat, summary, bot = null, providers, anyWorking, ove
   const activeTurn = chat.currentTurn && chat.turns[chat.currentTurn] && !chat.turns[chat.currentTurn].finishedAt;
   // Stable per chat (ChatView is keyed by chat id), so the memoized conversation keeps its props.
   const onLearnedAction = useCallback((entry, action) => actions.learnedAction?.(chat.id, entry, action), [chat.id]);
+  // The side answer (/btw) slides away, then is discarded.
+  const [closingSide, setClosingSide] = useState(null);
+  const sideId = chat.side?.id ?? null;
+  const closeSide = useCallback(() => {
+    if (sideId === null) return;
+    setClosingSide(sideId);
+    setTimeout(() => actions.dismissSide(chat.id, sideId), SIDE_CLOSE_MS);
+  }, [chat.id, sideId]);
 
   // Restore this chat's scroll position (or follow its latest output).
   useLayoutEffect(() => {
@@ -175,7 +202,7 @@ export function ChatView({ chat, summary, bot = null, providers, anyWorking, ove
   useLayoutEffect(() => {
     const node = conversation.current;
     if (node && following.current) node.scrollTop = node.scrollHeight;
-  }, [chat.groups, chat.prompt, chat.plan]);
+  }, [chat.groups, chat.prompt, chat.plan, chat.followUp]);
   useChange(chat.restoreInput, value => value && setDraft(value));
   useChange(composeRequest, value => { if (value) { setDraft(value); actions.consumeCompose(); } });
   useChange(chat.focusRequest, () => input.current?.focus());
@@ -199,8 +226,8 @@ export function ChatView({ chat, summary, bot = null, providers, anyWorking, ove
 
   return <section className="chat" aria-labelledby="chat-title">
     <ChatHeader title={title} summary={summary} bot={bot} busy={busy} usage={chat.sessionUsage} providers={providers}
-      activityOpen={activityOpen} sidebarCollapsed={sidebarCollapsed} onShowSidebar={actions.showSidebar} onUseModel={actions.useModel}
-      onManageModels={() => actions.navigate('settings', 'models')} onSave={() => actions.save(chat.id)} onSettle={value => actions.settle(chat.id, value)} onToggleActivity={actions.toggleActivity}
+      activityOpen={activityOpen} browserOpen={browserOpen} sidebarCollapsed={sidebarCollapsed} onShowSidebar={actions.showSidebar} onUseModel={actions.useModel}
+      onManageModels={() => actions.navigate('settings', 'models')} onSave={() => actions.save(chat.id)} onSettle={value => actions.settle(chat.id, value)} onToggleActivity={actions.toggleActivity} onToggleBrowser={actions.toggleBrowser}
       onStop={() => actions.stop(chat.id)} onCloseAdmin={() => actions.closeAdmin(chat.id)} onError={actions.report} />
     {bot && <BotBar bot={bot} onRun={() => actions.runBot(bot.id)} onManage={() => actions.manageBot(bot.id)} onClose={() => actions.closeChat(chat.id)} />}
     <div id="conversation" ref={conversation} onScroll={onScroll} tabIndex={-1} aria-label="Conversation">
@@ -219,6 +246,7 @@ export function ChatView({ chat, summary, bot = null, providers, anyWorking, ove
             onNavigate={actions.navigate} onAttach={() => actions.attach(chat.id)} />)}
         <Conversation groups={chat.groups} turns={chat.turns} currentTurn={chat.currentTurn} phase={chat.phase} phaseSince={chat.phaseSince} reasoning={chat.reasoning}
           onLearnedAction={onLearnedAction} author={bot?.name} />
+        <QueuedFollowUp followUp={chat.followUp} reader={bot?.name} />
         {chat.prompt && <PromptCard prompt={chat.prompt} onAnswer={value => actions.answer(chat.id, chat.prompt.id, value)}
           onCredential={value => actions.answerCredential(chat.id, chat.prompt.id, value)} />}
       </div>
@@ -230,11 +258,15 @@ export function ChatView({ chat, summary, bot = null, providers, anyWorking, ove
       <div id="status" role="status" aria-live="polite" className={activeTurn || !phaseText ? 'sr-only' : 'status-line'}>{phaseText}</div>
       <FolderBar directory={chat.meta?.directory} ready={Boolean(chat.meta)} disabled={busy || waiting}
         onPick={() => actions.pickDirectory(chat.id)} onClear={() => actions.clearDirectory(chat.id)} />
-      <Composer key={chat.id} chatId={chat.id} busy={busy} waiting={waiting} commands={chat.commands} saved={savedDraft}
-        onDraft={value => actions.saveDraft(chat.id, value)} onSubmit={submit} onUpdate={text => actions.updateTask(chat.id, text)}
-        onStop={() => actions.stop(chat.id)} onError={actions.report} draft={draft} attachRequest={attachRequest} inputRef={input}
-        mode={chat.meta?.approvalMode} onMode={mode => actions.setMode(chat.id, mode)}
-        foreground={chat.meta?.foreground} onForeground={actions.setForeground} recipient={bot?.name} />
+      <div className="composer-dock">
+        <SidePanel key={sideId ?? 'none'} side={chat.side} closing={closingSide !== null && closingSide === sideId} onClose={closeSide} author={bot?.name} />
+        <Composer key={chat.id} chatId={chat.id} busy={busy} waiting={waiting} commands={chat.commands} saved={savedDraft}
+          onDraft={value => actions.saveDraft(chat.id, value)} onSubmit={submit} onUpdate={text => actions.updateTask(chat.id, text)}
+          onSide={question => actions.sideQuestion(chat.id, question)} sideOpen={sideId !== null} onCloseSide={closeSide}
+          onStop={() => actions.stop(chat.id)} onError={actions.report} draft={draft} attachRequest={attachRequest} inputRef={input}
+          mode={chat.meta?.approvalMode} onMode={mode => actions.setMode(chat.id, mode)}
+          foreground={chat.meta?.foreground} onForeground={actions.setForeground} recipient={bot?.name} />
+      </div>
     </footer>
   </section>;
 }

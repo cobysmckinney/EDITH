@@ -22,6 +22,8 @@ export const TOUR_STEPS = [
     body: 'Off, EDITH works in apps without taking over your screen. On, it may bring apps to the front and take focus. This applies to every chat, and you can switch it while a task runs.' },
   { id: 'model', since: BASELINE, area: 'chat', target: '.model-picker, .model-trigger', title: 'Pick a model',
     body: 'Each chat can use its own model. Add providers and keys in Settings. When a provider reaches its usage limit, EDITH switches it off until it resets and moves to another one.' },
+  { id: 'browser', since: '5.3.0', area: 'chat', target: '#browser-toggle', title: 'EDITH\'s own browser',
+    body: 'EDITH has a browser built in, so it works on websites directly instead of steering yours. Open it here to watch a page as EDITH works, or to click and type yourself. Sign in to a site once and EDITH can work there; it asks you to take over for sign-ins, codes and CAPTCHAs.' },
   { id: 'activity', since: BASELINE, area: 'chat', target: '#activity-toggle', title: 'Activity and diagnostics',
     body: 'The full record of what EDITH did, token usage, and a debug pack to save if something goes wrong.' },
   { id: 'chats', since: '5.0.0', area: 'sidebar', target: '#new-chat', title: 'Several chats at once',

@@ -4,7 +4,7 @@ import { Markdown } from './Markdown.jsx';
 import { PageHeader, Field, Toggle, Empty, ConfirmButton, useLoader, whenLabel } from './ui.jsx';
 import { WhenFields, DEFAULT_WHEN, scheduleFrom, whenFromSchedule, describeSchedule } from './SchedulePage.jsx';
 import { schedulerNotice, scheduleLoadError } from './schedule-view.js';
-import { botStatus, runTone, botScheduleText } from './bots-view.js';
+import { botStatus, runTone, botScheduleText, waitingReportsText } from './bots-view.js';
 
 const api = window.edith;
 
@@ -88,7 +88,8 @@ function RunItem({ run, onOpenSession }) {
     </button>
     {open && <div className="bot-run-body">
       {run.report && <div className="report"><Markdown text={run.report} /></div>}
-      {run.session && <button type="button" className="outline-button small-button" onClick={() => onOpenSession(run.session)}>Open conversation</button>}
+      {run.session && <button type="button" className="outline-button small-button" onClick={() => onOpenSession(run.session)}
+        title="Opens everything this run did, step by step, as a chat of its own">Open the run's conversation</button>}
     </div>}
   </li>;
 }
@@ -103,6 +104,7 @@ function BotRow({ bot, limits, focused, onAction, onNotebookAction, onEdit, onCh
     <button type="button" className="row-head" aria-expanded={open} onClick={() => setOpen(value => !value)}>
       <div className="row-main">
         <div className="row-title"><span>{bot.name}</span>{status && <span className={status.className}>{status.label}</span>}
+          {waitingReportsText(bot) && <span className="tag tag-sage" title="Open the chat with this bot to read it">{waitingReportsText(bot)}</span>}
           {bot.allowComputer && <span className="tag tag-brass">Computer</span>}</div>
         <div className="row-sub">{botScheduleText(bot, describeSchedule)} · {bot.runs === 1 ? '1 run' : `${bot.runs} runs`}{bot.notebook ? ' · has notebook' : ''}</div>
         {status?.error && <div className="row-error">{status.error}</div>}

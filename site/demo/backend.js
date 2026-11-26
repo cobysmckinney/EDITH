@@ -12,6 +12,10 @@ const ISO_DATE = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/
 const PACE = 1.7;
 const MAX_GAP_MS = 1400;
 const READ_ONLY = 'This is a demo with recorded data, so it cannot change that. Install EDITH to use it for real.';
+// What a side question (/btw) is answered with: the real panel, a fixed text.
+export const SIDE_ANSWER = 'In EDITH, a side question is answered here from the conversation so far, while the task keeps running, ' +
+  'and the answer never joins the conversation.\n\nThis demo replays recorded tasks, so it has no model to ask. ' +
+  'Install EDITH and connect your own model to try it.';
 
 // Every timestamp in the recording, moved so the recording ends now.
 export function shiftDates(value, delta) {
@@ -86,8 +90,9 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
     return { chats: list, activeChatId, maxWorking: 4, working, awaitingApproval: list.filter(item => item.status === 'awaiting_approval').length };
   };
   const emitStatus = () => deliver({ type: 'chats:status', ...view() });
+  // A replayed Activity line happens now, not when it was recorded.
   const emit = (chat, event) => {
-    const sent = { ...event, chatId: chat.id, seq: ++chat.seq };
+    const sent = { ...event, ...(event.type === 'activity' ? { at: now() } : {}), chatId: chat.id, seq: ++chat.seq };
     if (event.type === 'reset') chat.events = [];
     chat.events.push(sent);
     chat.lastActivity = now();
@@ -191,6 +196,20 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
     if (typeof text !== 'string' || !text.trim()) throw new Error('Type a request first.');
     if (text.trim().startsWith('/')) throw new Error('Commands are not part of the demo. Type a request instead.');
     startRun(chat, text.trim(), recordingFor(text));
+  }
+
+  // A side question streams the fixed answer into the chat's side panel. Like
+  // the app, its events are not kept for replay and leave the chat's run alone.
+  function sideQuestion(chatId, text) {
+    const chat = find(chatId);
+    if (typeof text !== 'string' || !text.trim()) throw new Error('Type a question after /btw.');
+    const id = chat.sideId = (chat.sideId ?? 0) + 1;
+    const send = event => { if (chats.has(chatId) && chat.sideId === id) deliver({ type: 'side', id, ...event, chatId, seq: ++chat.seq }); };
+    send({ phase: 'start', question: text.trim().slice(0, 4000) });
+    const pieces = SIDE_ANSWER.match(/[\s\S]{1,14}/g);
+    pieces.forEach((piece, index) => schedule(() => send({ phase: 'delta', text: piece }), 380 + index * 22));
+    schedule(() => send({ phase: 'done' }), 400 + pieces.length * 22);
+    return true;
   }
 
   // A recorded approval continues down the branch the user picked.
@@ -326,6 +345,9 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
       answerCredential: value(() => false),
       taskState: guarded(chatId => { const chat = find(chatId); return { taskId: chat.play ? `demo-${chat.id}` : null, status: chat.play ? 'running' : 'idle' }; }),
       updateTask: refuse,
+      sideQuestion: guarded(sideQuestion),
+      // Closing the panel stops the answer still streaming into it.
+      dismissSide: guarded((chatId, id) => { const chat = find(chatId); if (chat.sideId !== id) return false; chat.sideId = id + 1; return true; }),
       attachDialog: refuse, attachFiles: refuse, attachData: refuse,
       // The demo has no folders to pick: its chats work in the recorded workspace.
       pickDirectory: refuse, clearDirectory: refuse,
@@ -360,6 +382,8 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
     getSettings: value(() => data.settings),
     permissions: value(() => data.permissions),
     subagents: { view: value(() => data.subagents) },
+    // EDITH's browser is part of the desktop app: the demo's panel stays empty.
+    browser: { state: value(() => ({ tabs: [], activeTabId: null, downloads: [] })), setBounds: value(() => true), focus: value(() => true) },
     openExternal: guarded(url => { openLink?.(url); return true; }),
     forceQuit: value(() => true),
   };
