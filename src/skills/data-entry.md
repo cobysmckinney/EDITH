@@ -16,7 +16,7 @@ Establish the source, destination, exact field mapping, unique identifier (such 
 
 ## Procedure
 
-1. Read and validate the source. Use read_file for CSV and text. For spreadsheets, use run_shell with an available converter or ask for a CSV export. Count rows. Check required fields, formats, duplicates within the source and malformed rows. Done when you have row count, valid count and a list of problems by source ID.
+1. Read and validate the source. Use read_file for CSV and text. For .xlsx use extract_document; for other spreadsheets ask for a CSV export. Count rows. Check required fields, formats, duplicates within the source and malformed rows. Done when you have row count, valid count and a list of problems by source ID.
 2. Map fields. Inspect the destination with the computer tool and match source columns to destination labels, not positions. Note required destination fields that have no source, dropdown value sets, and the formats each field expects. Done when every source column is mapped or deliberately skipped and the user has confirmed any guess.
 3. Preserve values. Keep IDs as text, leading zeros, dates, time zones, units, currency and exact spelling. Transform only when the destination requires it, the same way for every row, and state the rule. Trim stray whitespace; never "correct" names or numbers.
 4. Check for duplicates. Before each write, search the destination for the unique ID. If it exists, skip and record it. Do not overwrite or merge unless the user said so. With no reliable duplicate check, stop writes and report the risk.

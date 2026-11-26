@@ -79,7 +79,7 @@ test('excerpt rejects changed sources, cancellation and invalid bounds without l
   const cancelled = new AbortController(); cancelled.abort();
   for (const result of [TOOL_REGISTRY.extract_document({ path }, { signal: cancelled.signal }),
     TOOL_REGISTRY.read_document_excerpt({ handle: original.handle }, { signal: cancelled.signal }),
-    TOOL_REGISTRY.extract_document({ path, max_items: 21 })]) {
+    TOOL_REGISTRY.extract_document({ path, max_items: 10_001 })]) {
     assert.equal(result.complete, false);
     assert.doesNotMatch(JSON.stringify(result), /SENSITIVE/);
   }

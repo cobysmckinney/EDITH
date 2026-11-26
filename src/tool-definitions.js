@@ -127,10 +127,10 @@ export const TOOL_DEFINITIONS = withFeatureParameters([
     type: "function",
     function: {
       name: "extract_document",
-      description: "Extract bounded UTF-8 text lines, CSV/TSV rows, PDF text-layer pages, DOCX body paragraphs/table cells, XLSX cells or PPTX slide text/table cells/related notes from a local file or saved attachment. Returns source SHA-256, locations, warnings and an ephemeral excerpt handle. PDF image-only pages report OCR unavailable; plain text is not a positioned table. Encrypted/malformed PDFs are refused. XLSX formulas are not recalculated; cached results may be stale and numeric/date formatting is not interpreted. Unsafe/unsupported OOXML parts are refused; PPTX visual layout and graphics are not extracted.",
+      description: "Read a local file or saved attachment as located items: text lines, CSV/TSV rows, PDF text-layer pages, DOCX paragraphs/table cells, XLSX rows ({sheet,row,cells by column}; formulas as {formula,cached_value}) or PPTX slide text/table cells/notes. Returns up to about 40,000 characters with SHA-256, warnings and a handle; if has_more, continue with read_document_excerpt. PDF: text only, no table positions or OCR; encrypted/malformed files are refused. XLSX formulas are not recalculated (cached values may be stale); number/date formats are not interpreted. Unsafe/unsupported OOXML parts are refused; PPTX layout and graphics are not extracted.",
       parameters: { type: "object", properties: {
         path: { type: "string", description: "Local source path." },
-        max_items: { type: "integer", minimum: 1, maximum: 20, description: "Initial rows, lines or paragraphs (default 10, maximum 20)." },
+        max_items: { type: "integer", minimum: 1, maximum: 10000, description: "Cap on items per page." },
       }, required: ["path"], additionalProperties: false },
     },
   },
@@ -141,9 +141,9 @@ export const TOOL_DEFINITIONS = withFeatureParameters([
       description: "Read the next page of items from an extract_document handle. Refuses a changed source or expired handle; read-only.",
       parameters: { type: "object", properties: {
         handle: { type: "string", description: "Handle from extract_document." },
-        start: { type: "integer", minimum: 1, description: "1-based item index (header is separate); pass next_start." },
+        start: { type: "integer", minimum: 1, description: "1-based item index; pass next_start." },
         offset: { type: "integer", minimum: 0, description: "Pass next_offset when a page gives one." },
-        max_items: { type: "integer", minimum: 1, maximum: 20 },
+        max_items: { type: "integer", minimum: 1, maximum: 10000 },
       }, required: ["handle"], additionalProperties: false },
     },
   },

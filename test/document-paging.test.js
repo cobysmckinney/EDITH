@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { TOOL_REGISTRY } from '../src/tools.js';
 import { boundToolResult } from '../src/tool-results.js';
 import { MAX_TOOL_RESULT_CHARS } from '../src/constants.js';
+import { readBuiltInSkills } from '../src/extensions.js';
 import { basicDocx, paragraph } from './fixtures/docx-package.js';
 import { xlsxZip } from './fixtures/xlsx-package.js';
 import { pptxZip, slide, shape } from './fixtures/pptx-package.js';
@@ -56,16 +57,19 @@ async function readByFollowingPages(path, { firstArgs = {}, bound = boundToolRes
   return { items, pages };
 }
 
+const CSV_HEADER = 'ID,Summary,Detail,Notes,History,Steps,Log,Reply';
 const csvRow = (index, cells) => ({ row: index + 2, start_line: index + 2, end_line: index + 2, cells });
 function csvDocument(rows) {
-  const text = ['ID,Summary,Detail', ...rows.map((cells) => cells.join(','))].join('\n');
+  const text = [CSV_HEADER, ...rows.map((cells) => cells.join(','))].join('\n');
   return { text, expected: rows.map((cells, index) => csvRow(index, cells)) };
 }
+const wideCells = (id, length) => [id, ...'abcdefg'.split('').map((letter) => letter.repeat(length))];
 // A ticket export whose first row and a later row are larger than one page.
 function ticketExport() {
-  const rows = Array.from({ length: 60 }, (_, index) => [`T-${index + 1}`, `Summary ${index + 1}`, `Detail ${index + 1} ${'d'.repeat(200)}`]);
-  rows[0] = ['T-1', 'x'.repeat(6_700), 'y'.repeat(6_700)];
-  rows[40] = ['T-41', 'p'.repeat(7_900), 'q'.repeat(7_900)];
+  const rows = Array.from({ length: 60 }, (_, index) =>
+    [`T-${index + 1}`, `Summary ${index + 1}`, `Detail ${index + 1} ${'d'.repeat(200)}`, '', 'opened', 'none', 'ok', 'sent']);
+  rows[0] = wideCells('T-1', 6_700);
+  rows[40] = wideCells('T-41', 7_900);
   return csvDocument(rows);
 }
 
@@ -88,48 +92,76 @@ test('CSV: a row larger than one page, first or later, is returned in slices and
   assert.equal(later.next_start, 41);
 });
 
-test('DOCX: a quote-heavy first paragraph does not refuse the document, and every paragraph arrives once', async () => {
-  const texts = Array.from({ length: 80 }, (_, index) => `Paragraph ${index + 1} ${'lorem ipsum '.repeat(30)}`.trim());
-  texts[0] = '"'.repeat(7_000);
-  const path = source('quotes.docx', basicDocx(texts.map((text) => paragraph(text.replaceAll('"', '&quot;'))).join('')));
-  const first = TOOL_REGISTRY.extract_document({ path });
+test('CSV: the row that used to refuse the whole document (two 6,700-character cells first) is simply read', async () => {
+  const rows = [['T-1', 'x'.repeat(6_700), 'y'.repeat(6_700), '', '', '', '', ''], ['T-2', 'short', 'row', '', '', '', '', '']];
+  const { text, expected } = csvDocument(rows);
+  const first = TOOL_REGISTRY.extract_document({ path: source('two-wide-cells.csv', text) });
   assert.ok(first.handle);
-  const { items, pages } = await readByFollowingPages(path);
-  assert.deepEqual(items, texts.map((text, index) => ({ section: 1, paragraph: index + 1, text })));
-  assert.ok(pages.length > 3);
+  assert.deepEqual(first.items, expected);
+  assert.equal(first.has_more, false);
 });
 
-test('XLSX: every cell of every sheet arrives once, in order', async () => {
-  const cell = (address, text) => `<c r="${address}" t="inlineStr"><is><t>${text}</t></is></c>`;
-  const sheetRows = (label) => Array.from({ length: 120 }, (_, index) =>
-    `<row r="${index + 1}">${cell(`A${index + 1}`, `${label} name ${index + 1}`)}<c r="B${index + 1}"><v>${index * 1.5}</v></c>${cell(`C${index + 1}`, 'note '.repeat(12).trim())}</row>`).join('');
-  const path = source('cells.xlsx', xlsxZip([sheetRows('First'), sheetRows('Second')]));
-  const expected = ['First', 'Second'].flatMap((sheet, sheetIndex) => Array.from({ length: 120 }, (_, index) => [
-    { sheet, sheet_index: sheetIndex + 1, address: `A${index + 1}`, row: index + 1, column: 'A', kind: 'text', value: `${sheet} name ${index + 1}` },
-    { sheet, sheet_index: sheetIndex + 1, address: `B${index + 1}`, row: index + 1, column: 'B', kind: 'number', value: String(index * 1.5) },
-    { sheet, sheet_index: sheetIndex + 1, address: `C${index + 1}`, row: index + 1, column: 'C', kind: 'text', value: 'note '.repeat(12).trim() },
-  ]).flat());
-  const { items } = await readByFollowingPages(path, { firstArgs: { max_items: 20 } });
+test('DOCX: 300 paragraphs, the first one quote-heavy, arrive once each in three calls or fewer', async () => {
+  const texts = Array.from({ length: 300 }, (_, index) => `Paragraph ${index + 1} ${'lorem ipsum '.repeat(25)}`.trim());
+  texts[0] = '"'.repeat(7_000);
+  const path = source('report.docx', basicDocx(texts.map((text) => paragraph(text.replaceAll('"', '&quot;'))).join('')));
+  const { items, pages } = await readByFollowingPages(path);
+  assert.deepEqual(items, texts.map((text, index) => ({ section: 1, paragraph: index + 1, text })));
+  assert.ok(pages.length > 1 && pages.length <= 3, `${pages.length} calls`);
+});
+
+const textCell = (address, text) => `<c r="${address}" t="inlineStr"><is><t>${text}</t></is></c>`;
+
+test('XLSX: a 1,000-cell sheet is read in three calls or fewer, every value with its sheet, row and column', async () => {
+  const columns = 'ABCDEFGHIJ'.split('');
+  const value = (column, row) => `${column}${row} value`;
+  const body = Array.from({ length: 100 }, (_, index) =>
+    `<row r="${index + 1}">${columns.map((column) => textCell(`${column}${index + 1}`, value(column, index + 1))).join('')}</row>`).join('');
+  const { items, pages } = await readByFollowingPages(source('thousand.xlsx', xlsxZip([body])));
+  assert.deepEqual(items, Array.from({ length: 100 }, (_, index) =>
+    ({ sheet: 'First', row: index + 1, cells: Object.fromEntries(columns.map((column) => [column, value(column, index + 1)])) })));
+  assert.ok(pages.length <= 3, `${pages.length} calls`);
+});
+
+test('XLSX: rows of every sheet arrive once and in order, with formulas, sparse cells and a row wider than a page', async () => {
+  const note = 'note '.repeat(12).trim();
+  const sheetBody = (label) => Array.from({ length: 400 }, (_, index) => {
+    const row = index + 1;
+    return `<row r="${row}">${textCell(`A${row}`, `${label} name ${row}`)}<c r="B${row}"><v>${index * 1.5}</v></c>` +
+      `<c r="D${row}"><f>B${row}*2</f><v>${index * 3}</v></c><c r="E${row}" t="b"><v>${row % 2}</v></c>${textCell(`G${row}`, note)}</row>`;
+  }).join('');
+  const sheetRows = (sheet) => Array.from({ length: 400 }, (_, index) => ({ sheet, row: index + 1, cells: {
+    A: `${sheet} name ${index + 1}`, B: String(index * 1.5), D: { formula: `B${index + 1}*2`, cached_value: String(index * 3) },
+    E: (index + 1) % 2 === 1, G: note } }));
+  const wide = 'ABCDEFGH'.split('');
+  const wideRow = `<row r="900">${wide.map((column) => textCell(`${column}900`, column.toLowerCase().repeat(7_000))).join('')}</row>`;
+  const path = source('rows.xlsx', xlsxZip([sheetBody('First') + wideRow, sheetBody('Second')]));
+  const expected = [...sheetRows('First'),
+    { sheet: 'First', row: 900, cells: Object.fromEntries(wide.map((column) => [column, column.toLowerCase().repeat(7_000)])) },
+    ...sheetRows('Second')];
+  const { items, pages } = await readByFollowingPages(path);
   assert.deepEqual(items, expected);
+  assert.ok(pages.some((page) => page.item_json !== undefined), 'the wide row came in slices');
+  assert.ok(pages[0].warnings.some((warning) => /cached/i.test(warning)));
 });
 
 test('PPTX: every paragraph of every slide arrives once, in order', async () => {
   const text = (slideNumber, shapeNumber) => `Slide ${slideNumber} block ${shapeNumber} ${'point '.repeat(60)}`.trim();
-  const slides = Array.from({ length: 30 }, (_, index) => slide([1, 2, 3].map((shapeNumber) => shape(text(index + 1, shapeNumber))).join('')));
+  const slides = Array.from({ length: 60 }, (_, index) => slide([1, 2, 3].map((shapeNumber) => shape(text(index + 1, shapeNumber))).join('')));
   const path = source('deck.pptx', pptxZip(slides));
   const expected = slides.flatMap((_, index) => [1, 2, 3].map((shapeNumber) =>
     ({ slide: index + 1, slide_id: String(256 + index), kind: 'text', shape: shapeNumber, paragraph: 1, text: text(index + 1, shapeNumber) })));
   const { items, pages } = await readByFollowingPages(path);
   assert.deepEqual(items, expected);
-  assert.ok(pages.length > 2);
+  assert.ok(pages.length > 1);
 });
 
 test('PDF: every page arrives once, in order', async () => {
-  const texts = Array.from({ length: 24 }, (_, index) => `Page${index + 1}${'x'.repeat(3_000)}`);
+  const texts = Array.from({ length: 30 }, (_, index) => `Page${index + 1}${'x'.repeat(4_000)}`);
   const path = source('pages.pdf', pdfFixture({ pages: texts, width: 100_000 }));
   const { items, pages } = await readByFollowingPages(path);
   assert.deepEqual(items, texts.map((text, index) => ({ page: index + 1, text })));
-  assert.ok(pages.length > 2);
+  assert.ok(pages.length > 1);
 });
 
 test('a line whose JSON form is larger than any page is read in slices, between ordinary lines', async () => {
@@ -143,12 +175,12 @@ test('a line whose JSON form is larger than any page is read in slices, between 
 
 test('slices keep surrogate pairs whole wherever the page boundary falls', async () => {
   // Quotes between the emoji make the boundary land on every position of a
-  // pair across these paddings (without the guard, padding 3 splits one).
+  // pair across these paddings (without the guard, several split one).
   const emoji = '"😀'.repeat(2_600);
+  const quoted = `"${emoji.replaceAll('"', '""')}"`;
   for (let padding = 1; padding <= 8; padding++) {
-    const expected = [csvRow(0, ['a'.repeat(padding), emoji, emoji]), csvRow(1, ['2', 'plain', 'row'])];
-    const quoted = `"${emoji.replaceAll('"', '""')}"`;
-    const text = `ID,Summary,Detail\n${'a'.repeat(padding)},${quoted},${quoted}\n2,plain,row`;
+    const expected = [csvRow(0, ['a'.repeat(padding), emoji, emoji, emoji, emoji, emoji, emoji, 'end']), csvRow(1, ['2', '', '', '', '', '', '', 'end'])];
+    const text = `${CSV_HEADER}\n${'a'.repeat(padding)},${Array(6).fill(quoted).join(',')},end\n2,,,,,,,end`;
     const path = source(`emoji-${padding}.csv`, text);
     assert.deepEqual((await readByFollowingPages(path)).items, expected);
     // The same holds when the result budget shortens a slice further.
@@ -184,4 +216,58 @@ test('offset is checked: it must lie inside an existing item', () => {
   assert.equal(rest.item_json, JSON.stringify(expected[1]).slice(10));
   assert.equal(rest.next_start, 3);
   assert.equal(rest.next_offset, undefined);
+});
+
+test('a page fills its character budget by default, and max_items caps it', async () => {
+  const lines = Array.from({ length: 900 }, (_, index) => `line ${index + 1}`);
+  const path = source('lines.txt', lines.join('\n'));
+  const whole = TOOL_REGISTRY.extract_document({ path });
+  assert.equal(whole.items.length, 900);
+  assert.equal(whole.has_more, false);
+  assert.equal(whole.next_start, undefined);
+  const capped = TOOL_REGISTRY.extract_document({ path, max_items: 25 });
+  assert.equal(capped.items.length, 25);
+  assert.equal(capped.next_start, 26);
+  const next = TOOL_REGISTRY.read_document_excerpt({ handle: capped.handle, start: capped.next_start, max_items: 500 });
+  assert.deepEqual(next.items.map((item) => item.line), Array.from({ length: 500 }, (_, index) => index + 26));
+  assert.equal(next.next_start, 526);
+  for (const invalid of [0, 10_001, 2.5]) assert.match(TOOL_REGISTRY.extract_document({ path, max_items: invalid }).error, /max_items must be 1 to 10000/);
+});
+
+test('the first page carries the method and warnings; later pages do not repeat them', () => {
+  const body = Array.from({ length: 30 }, (_, index) => `<row r="${index + 1}"><c r="A${index + 1}"><f>1+${index}</f><v>${index + 1}</v></c></row>`).join('');
+  const first = TOOL_REGISTRY.extract_document({ path: source('formulas.xlsx', xlsxZip([body])), max_items: 10 });
+  assert.equal(first.method, 'bounded-ooxml');
+  assert.ok(first.warnings.some((warning) => /not recalculated/.test(warning)));
+  const later = TOOL_REGISTRY.read_document_excerpt({ handle: first.handle, start: first.next_start });
+  assert.equal(later.items.length, 20);
+  assert.equal(later.source_sha256, first.source_sha256);
+  assert.equal(later.complete, first.complete);
+  assert.equal('warnings' in later, false);
+  assert.equal('method' in later, false);
+  const csv = TOOL_REGISTRY.extract_document({ path: source('header.csv', 'ID,Name\n1,a\n2,b\n3,c'), max_items: 1 });
+  assert.deepEqual(TOOL_REGISTRY.read_document_excerpt({ handle: csv.handle, start: 2 }).header, ['ID', 'Name'], 'CSV rows keep their header beside them');
+});
+
+test('read_file points a PDF or Office file to extract_document, and other binary files to run_shell', () => {
+  const binary = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0, 0, 0, 0, 0xff, 0xfe, 0, 1, 2, 3]);
+  for (const name of ['report.pdf', 'letter.docx', 'Budget.XLSX', 'deck.pptx']) {
+    const result = TOOL_REGISTRY.read_file({ path: source(name, binary) });
+    assert.match(result.error, /extract_document/, name);
+    assert.doesNotMatch(result.error, /run_shell/, name);
+  }
+  const other = TOOL_REGISTRY.read_file({ path: source('archive.bin', binary) });
+  assert.match(other.error, /binary data/);
+  assert.doesNotMatch(other.error, /extract_document/);
+});
+
+test('an unsupported format names every format that is supported, PDF included', () => {
+  const result = TOOL_REGISTRY.extract_document({ path: source('old.xls', 'x') });
+  assert.match(result.error, /text, CSV, TSV, PDF, DOCX, XLSX and PPTX/);
+});
+
+test('the data-entry skill reads spreadsheets with extract_document, not a shell converter', () => {
+  const skill = readBuiltInSkills().find((item) => item.name === 'data-entry');
+  assert.match(skill.content, /For \.xlsx use extract_document/);
+  assert.doesNotMatch(skill.content, /available converter/);
 });

@@ -502,12 +502,12 @@ test("Excel-style XLSX with calcChain, printer settings, sheet rels and defined 
   const result = TOOL_REGISTRY.extract_document({ path: file("excel.xlsx", excelLikeWorkbook()) });
   assert.equal(result.error, undefined, JSON.stringify(result));
   assert.equal(result.complete, true, JSON.stringify(result.warnings));
-  assert.deepEqual(result.items.map((item) => [item.address, item.kind, item.value ?? item.cached_value]), [["A1", "text", "Shared text"], ["B1", "formula", "2"]]);
+  assert.deepEqual(result.items, [{ sheet: "First", row: 1, cells: { A: "Shared text", B: { formula: "1+1", cached_value: "2" } } }]);
   const drawing = TOOL_REGISTRY.extract_document({ path: file("drawing.xlsx", excelLikeWorkbook({ drawing: true })) });
   assert.equal(drawing.error, undefined, JSON.stringify(drawing));
   assert.equal(drawing.complete, false);
   assert.ok(drawing.warnings.some((warning) => /xl\/drawings\/drawing1\.xml/.test(warning)));
-  assert.equal(drawing.items.length, 2);
+  assert.deepEqual(Object.keys(drawing.items[0].cells), ["A", "B"]);
 });
 
 test("PPTX hyperlinks keep their text instead of failing the deck", () => {
