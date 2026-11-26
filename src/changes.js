@@ -798,6 +798,12 @@ function textChange(field, before, after) {
   };
 }
 
+// Service and firewall snapshots record more settings than they used to. A
+// setting only one of two existing states has was not recorded in the other
+// (an older snapshot), which is not a difference.
+const notRecorded = (type, field, before, after) => (type === "service" || type === "firewall_rule")
+  && before.exists === true && after.exists === true && !(field in before && field in after);
+
 export function diffStates(type, before, after) {
   if (!before || !after) return { comparable: false, changes: [] };
   const a = flattenState(type, before), b = flattenState(type, after);
@@ -805,7 +811,7 @@ export function diffStates(type, before, after) {
   const changes = [];
   for (const field of new Set([...a.keys(), ...b.keys()])) {
     const from = a.get(field), to = b.get(field);
-    if (from === to) continue;
+    if (from === to || notRecorded(type, field, before, after)) continue;
     if (field === textField) changes.push(textChange(field, from, to));
     else changes.push({ field, before: from === undefined ? null : from, after: to === undefined ? null : to });
   }

@@ -258,6 +258,138 @@ test("rolling back a firewall rule clears a description the change added", { ski
   assert.equal(settingsSet(restoreRule(described, [fakeRule("Rule", { Description: "edited" })]).calls).Description, "original");
 });
 
+test("a firewall snapshot covers every filter of the rule, and rollback puts back what changed", { skip: skipWindows }, () => {
+  const beforeState = ruleState(fakeRule("Rule"));
+  assert.deepEqual({
+    edge: beforeState.edge_traversal, interfaceType: beforeState.interface_type, interfaceAlias: beforeState.interface_alias, icmp: beforeState.icmp_type,
+    authentication: beforeState.authentication, encryption: beforeState.encryption, override: beforeState.override_block_rules,
+    users: [beforeState.local_user, beforeState.remote_user, beforeState.remote_machine], package: beforeState.package,
+    mapping: [beforeState.loose_source_mapping, beforeState.local_only_mapping], owner: beforeState.owner, dynamic: beforeState.dynamic_target, platform: beforeState.platform,
+  }, {
+    edge: "Block", interfaceType: "Any", interfaceAlias: ["Any"], icmp: ["Any"], authentication: "NotRequired", encryption: "NotRequired", override: false,
+    users: ["Any", "Any", "Any"], package: "", mapping: [false, false], owner: "", dynamic: "Any", platform: [],
+  });
+
+  // Set-NetFirewallRule -EdgeTraversalPolicy Allow -InterfaceType Wireless, and more.
+  const changed = fakeRule("Rule", {
+    EdgeTraversalPolicy: "Allow", InterfaceType: { InterfaceType: "Wireless" }, Interface: { InterfaceAlias: ["Wi-Fi"] },
+    Application: { Program: "Any", Package: "S-1-15-2-1" },
+    Security: { Authentication: "Required", Encryption: "NotRequired", OverrideBlockRules: true, LocalUser: "Any", RemoteUser: "D:(A;;CC;;;S-1-5-32-544)", RemoteMachine: "Any" },
+  });
+  const afterState = ruleState(changed);
+  const fields = changes.diffStates("firewall_rule", beforeState, afterState).changes.map((change) => change.field).sort();
+  assert.deepEqual(fields, ["authentication", "edge_traversal", "interface_alias", "interface_type", "override_block_rules", "package", "remote_user"]);
+
+  const restored = restoreRule(beforeState, [changed]);
+  assert.equal(restored.reply.ok, true, JSON.stringify(restored.reply));
+  assert.deepEqual(restored.calls.map((call) => [call.command, call.target]), [["Set-NetFirewallRule", ["Rule"]]]);
+  assert.deepEqual(restored.calls[0].args, {
+    EdgeTraversalPolicy: "Block", InterfaceType: "Any", InterfaceAlias: ["Any"], Package: "", Authentication: "NotRequired", OverrideBlockRules: false, RemoteUser: "Any",
+  }, "only what differs is set");
+  assert.equal(restored.reply.result.changed, 1);
+
+  const untouched = restoreRule(beforeState, [fakeRule("Rule")]);
+  assert.deepEqual([untouched.calls, untouched.reply.result.changed], [[], 0], "a rule that already matches is left alone");
+
+  // Protocol, ports and ICMP types go together.
+  const ping = ruleState(fakeRule("Rule", { Port: { Protocol: "ICMPv4", LocalPort: ["RPC"], RemotePort: ["Any"], IcmpType: ["8"], DynamicTarget: "Any" } }));
+  assert.deepEqual(restoreRule(ping, [fakeRule("Rule")]).calls[0].args, { Protocol: "ICMPv4", IcmpType: ["8"] });
+  assert.deepEqual(restoreRule(beforeState, [fakeRule("Rule", { Port: { Protocol: "UDP", LocalPort: ["53"], RemotePort: ["Any"], IcmpType: ["Any"], DynamicTarget: "Any" } })]).calls[0].args,
+    { Protocol: "TCP", LocalPort: ["443"], RemotePort: ["Any"] });
+
+  // A rule the change deleted is created again with everything the snapshot holds.
+  const full = ruleState(fakeRule("Rule", { Description: "web", Group: "Web", Profile: "Domain, Private", EdgeTraversalPolicy: "Allow",
+    Application: { Program: "C:\\web.exe", Package: "" }, InterfaceType: { InterfaceType: "Wired" } }));
+  const created = restoreRule(full, []);
+  assert.deepEqual(created.calls.map((call) => call.command), ["New-NetFirewallRule"]);
+  assert.deepEqual(created.calls[0].args, {
+    Name: "Rule", DisplayName: "Rule", Group: "Web", Description: "web", Enabled: "True", Direction: "Inbound", Action: "Allow", Profile: "Domain, Private",
+    EdgeTraversalPolicy: "Allow", Program: "C:\\web.exe", InterfaceType: "Wired", Authentication: "NotRequired", Encryption: "NotRequired",
+    Protocol: "TCP", LocalPort: ["443"], RemotePort: ["Any"],
+  });
+});
+
+test("a snapshot from before the wider coverage still rolls back and compares cleanly", { skip: skipWindows }, () => {
+  // What an older EDITH recorded for a firewall rule and for a service.
+  const oldRule = { type: "firewall_rule", exists: true, name: "Rule", display_name: "Rule", description: "", group: "", enabled: "True", direction: "Inbound",
+    action: "Allow", profile: "Any", program: "Any", service: "Any", protocol: "TCP", local_port: ["443"], remote_port: ["Any"], local_address: ["Any"], remote_address: ["Any"] };
+  const now = fakeRule("Rule", { Enabled: "False", EdgeTraversalPolicy: "Allow" });
+  const restored = restoreRule(oldRule, [now]);
+  assert.deepEqual(restored.calls[0].args, { Enabled: "True" }, "a setting the snapshot never recorded is not touched");
+
+  // The restored snapshot has the newer fields; they are not differences.
+  assert.deepEqual(changes.diffStates("firewall_rule", oldRule, ruleState(fakeRule("Rule", { EdgeTraversalPolicy: "Allow" }))).changes, []);
+  assert.deepEqual(changes.diffStates("firewall_rule", oldRule, ruleState(now)).changes, [{ field: "enabled", before: "True", after: "False" }]);
+  const oldService = { type: "service", exists: true, name: "Svc", start_mode: "Auto", state: "Running", sddl: "D:" };
+  assert.deepEqual(changes.diffStates("service", oldService, { ...oldService, start_mode: "Disabled", description: "x", failure_actions: ["restart/1000"] }).changes,
+    [{ field: "start_mode", before: "Auto", after: "Disabled" }]);
+  // A target that came into being is still reported field by field.
+  assert.ok(changes.diffStates("service", { type: "service", exists: false }, { ...oldService, description: "x" }).changes.some((change) => change.field === "description"));
+});
+
+// ---------------------------------------------------------------------------
+// Services: description, dependencies, recovery actions, triggers
+
+// Read-only against a service every Windows has.
+test("a service snapshot records description, dependencies, recovery actions and triggers", { skip: skipWindows }, () => {
+  const snapshot = runWithStandIns(snapshotOf("service"), { name: "Schedule" }, "");
+  assert.equal(snapshot.reply.ok, true, JSON.stringify(snapshot.reply));
+  const state = snapshot.state;
+  assert.equal(state.name, "Schedule");
+  assert.match(state.description, /\S/, "the description as stored (text or a resource reference)");
+  assert.ok(state.depend_on_service.some((name) => /^rpcss$/i.test(name)), JSON.stringify(state.depend_on_service));
+  for (const field of ["depend_on_group", "failure_actions", "triggers"]) assert.ok(Array.isArray(state[field]), field);
+  // "restart/60000"; "/0" is "take no action"; a type sc.exe has no word for is "type4/0".
+  for (const action of state.failure_actions) assert.match(action, /^(restart|reboot|run|type\d+)?\/\d+$/);
+  assert.equal(state.failure_actions.length > 0, /^\d+$/.test(state.failure_reset_seconds), "a reset period goes with recovery actions");
+  assert.equal(typeof state.failure_on_non_crash, "boolean");
+  assert.deepEqual([typeof state.failure_command, typeof state.failure_reboot_message], ["string", "string"]);
+});
+
+const serviceExtras = (extra = {}) => ({ description: "@svc.dll,-1", depend_on_service: ["RPCSS"], depend_on_group: [], failure_reset_seconds: "86400",
+  failure_actions: ["restart/60000", "restart/60000", "/0"], failure_command: "", failure_reboot_message: "", failure_on_non_crash: false, triggers: [], ...extra });
+const serviceBefore = (extra = {}) => ({ type: "service", exists: true, name: "Svc", display_name: "Svc", start_mode: "Auto", delayed_auto_start: false,
+  start_name: "LocalSystem", path_name: "C:\\svc.exe", state: "Running", error_control: "Normal", sddl: "D:(A;;CC;;;SY)", ...serviceExtras(extra) });
+const serviceStandIns = (extrasNow) => String.raw`
+function Get-ServiceRecord([string]$Name) { [pscustomobject]@{ Name = 'Svc'; DisplayName = 'Svc'; StartMode = 'Auto'; DelayedAutoStart = $false; StartName = 'LocalSystem'; PathName = 'C:\svc.exe'; State = 'Running'; ErrorControl = 'Normal' } }
+function Get-ServiceSddl([string]$Name) { 'D:(A;;CC;;;SY)' }
+function Get-ServiceExtras([string]$Name) { ConvertFrom-Json ${psString(JSON.stringify(extrasNow))} }
+function Invoke-Native([string]$Exe, [string[]]$Arguments) { Log-Call $Exe @($Arguments) @(); [pscustomobject]@{ code = 0; out = ''; err = '' } }
+`;
+const restoreService = (beforeState, extrasNow) => runWithStandIns(restoreOf("service"), { name: "Svc", before_path: beforeFile(beforeState) }, serviceStandIns(extrasNow));
+
+test("rolling back a service puts back description, dependencies and recovery actions", { skip: skipWindows }, () => {
+  // sc.exe failure Svc reset= 0 actions= "" (and more) was applied.
+  const restored = restoreService(serviceBefore(), serviceExtras({ description: "changed", depend_on_service: ["RPCSS", "http"], depend_on_group: ["NetGroup"],
+    failure_reset_seconds: "", failure_actions: [], failure_command: "C:\\notify.cmd", failure_on_non_crash: true }));
+  assert.equal(restored.reply.ok, true, JSON.stringify(restored.reply));
+  assert.deepEqual(restored.calls.map((call) => call.target), [
+    ["description", "Svc", "@svc.dll,-1"],
+    ["config", "Svc", "depend=", "RPCSS"],
+    ["failure", "Svc", "reset=", "86400", "actions=", "restart/60000/restart/60000//0", "command=", ""],
+    ["failureflag", "Svc", "0"],
+  ]);
+  assert.equal(restored.reply.result.changed, 4);
+
+  const untouched = restoreService(serviceBefore(), serviceExtras());
+  assert.deepEqual([untouched.calls, untouched.reply.result.changed], [[], 0], "a service that already matches is left alone");
+
+  // No dependencies and no recovery before the change.
+  const cleared = restoreService(serviceBefore({ depend_on_service: [], failure_reset_seconds: "", failure_actions: [] }), serviceExtras({ depend_on_group: ["NetGroup"] }));
+  assert.deepEqual(cleared.calls.map((call) => call.target), [["config", "Svc", "depend=", "/"], ["failure", "Svc", "reset=", "0", "actions=", ""]]);
+  const grouped = restoreService(serviceBefore({ depend_on_group: ["NetGroup"], failure_reset_seconds: "4294967295" }), serviceExtras());
+  assert.deepEqual(grouped.calls.map((call) => call.target), [["config", "Svc", "depend=", "RPCSS/+NetGroup"], ["failure", "Svc", "reset=", "INFINITE", "actions=", "restart/60000/restart/60000//0"]]);
+
+  // Triggers are recorded and compared, not restored: the rollback says so.
+  const triggers = restoreService(serviceBefore({ triggers: ["0\\Type=DWord:20"] }), serviceExtras());
+  assert.deepEqual(triggers.calls, []);
+  assert.match(triggers.reply.result.notes.join(" "), /triggers/);
+
+  // A snapshot from an older EDITH has none of these settings.
+  const { description, depend_on_service, depend_on_group, failure_reset_seconds, failure_actions, failure_command, failure_reboot_message, failure_on_non_crash, triggers: none, ...oldService } = serviceBefore();
+  assert.deepEqual(restoreService(oldService, serviceExtras({ description: "changed" })).calls, []);
+});
+
 // ---------------------------------------------------------------------------
 // Scheduled task rollback
 

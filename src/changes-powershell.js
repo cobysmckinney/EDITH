@@ -190,6 +190,44 @@ function Get-ServiceSddl([string]$Name) {
   $line = @(($sd.out -split "\r?\n") | Where-Object { $_.Trim() }) | Select-Object -Last 1
   if ($line) { return $line.Trim() } else { return '' }
 }
+# What Win32_Service does not report, read from the service's registry key,
+# where the Service Control Manager keeps it: description (as stored, often a
+# resource reference), dependencies, recovery actions and triggers. Recovery
+# actions are "restart/60000" (type/delay in ms), "/0" for "take no action".
+function Get-ServiceExtras([string]$Name) {
+  $base = Open-Base 'HKLM'
+  $sub = "SYSTEM\CurrentControlSet\Services\$Name"
+  $key = $base.OpenSubKey($sub)
+  if (-not $key) { throw "The registry key of service $Name could not be opened." }
+  try {
+    $actions = @(); $reset = ''
+    $raw = $key.GetValue('FailureActions')
+    if ($raw -is [byte[]] -and $raw.Length -ge 20) {
+      # SERVICE_FAILURE_ACTIONS: reset period, two unused pointers, the
+      # number of actions, one more pointer, then (type, delay) pairs.
+      $reset = [string][BitConverter]::ToUInt32($raw, 0)
+      $count = [BitConverter]::ToUInt32($raw, 12)
+      $types = '', 'restart', 'reboot', 'run'
+      for ($i = 0; $i -lt $count -and (28 + 8 * $i) -le $raw.Length; $i++) {
+        $type = [BitConverter]::ToUInt32($raw, 20 + 8 * $i)
+        $actions += $(if ($type -lt $types.Count) { $types[$type] } else { "type$type" }) + '/' + [BitConverter]::ToUInt32($raw, 24 + 8 * $i)
+      }
+    }
+    # Nothing but "take no action" is the same as no recovery at all.
+    if (-not @($actions | Where-Object { $_ -notlike '/*' }).Count) { $actions = @(); $reset = '' }
+    $triggers = @(foreach ($k in @(Read-RegTree $base "$sub\TriggerInfo")) { foreach ($v in @($k.values)) { "$($k.key)\$($v.name)=$($v.kind):$(@($v.data) -join ',')" } })
+    [ordered]@{
+      description = [string]$key.GetValue('Description', '', 'DoNotExpandEnvironmentNames')
+      depend_on_service = [string[]]@($key.GetValue('DependOnService') | Where-Object { $_ })
+      depend_on_group = [string[]]@($key.GetValue('DependOnGroup') | Where-Object { $_ })
+      failure_reset_seconds = $reset; failure_actions = [string[]]$actions
+      failure_command = [string]$key.GetValue('FailureCommand', '', 'DoNotExpandEnvironmentNames')
+      failure_reboot_message = [string]$key.GetValue('RebootMessage', '')
+      failure_on_non_crash = [bool]$key.GetValue('FailureActionsOnNonCrashFailures', 0)
+      triggers = [string[]]$triggers
+    }
+  } finally { $key.Close() }
+}
 `;
 
 const SNAPSHOT_SERVICE = String.raw`
@@ -201,9 +239,11 @@ if (-not $s) {
 $sddl = Get-ServiceSddl $s.Name
 $qc = Invoke-Native 'sc.exe' @('qc', $s.Name)
 [IO.File]::WriteAllText($A.artifact, ($qc.out + [Environment]::NewLine + "SDDL: $sddl" + [Environment]::NewLine), $Utf8)
-Save-Json ([pscustomobject]@{ type = 'service'; exists = $true; name = $s.Name; display_name = $s.DisplayName; start_mode = $s.StartMode;
+$state = [ordered]@{ type = 'service'; exists = $true; name = $s.Name; display_name = $s.DisplayName; start_mode = $s.StartMode;
   delayed_auto_start = [bool]$s.DelayedAutoStart; start_name = $s.StartName; path_name = $s.PathName; state = $s.State;
-  error_control = $s.ErrorControl; sddl = $sddl }) $A.state_path
+  error_control = $s.ErrorControl; sddl = $sddl }
+foreach ($extra in (Get-ServiceExtras $s.Name).GetEnumerator()) { $state[$extra.Key] = $extra.Value }
+Save-Json ([pscustomobject]$state) $A.state_path
 return @{ exists = $true; state = $s.State; start_mode = $s.StartMode }
 `;
 
@@ -233,6 +273,31 @@ if ($cur.StartMode -ne $S.start_mode -or [bool]$cur.DelayedAutoStart -ne [bool]$
   if ($mode) { Assert-Native (Invoke-Native 'sc.exe' @('config', $name, 'start=', $mode)) 'sc.exe config start'; $changed++ }
 }
 if ($S.sddl -and (Get-ServiceSddl $name) -ne $S.sddl) { Assert-Native (Invoke-Native 'sc.exe' @('sdset', $name, [string]$S.sddl)) 'sc.exe sdset'; $changed++ }
+# Description, dependencies and recovery actions; a before snapshot from an
+# older EDITH does not have them and they are left alone.
+if ($S.PSObject.Properties['failure_actions']) {
+  $now = Get-ServiceExtras $name
+  $same = { param($field) (@($S.$field) -join ',') -eq (@($now.$field) -join ',') }
+  if (-not (& $same 'description')) { Assert-Native (Invoke-Native 'sc.exe' @('description', $name, [string]$S.description)) 'sc.exe description'; $changed++ }
+  if (-not ((& $same 'depend_on_service') -and (& $same 'depend_on_group'))) {
+    $depend = @($S.depend_on_service | Where-Object { $_ }) + @($S.depend_on_group | Where-Object { $_ } | ForEach-Object { "+$_" })
+    Assert-Native (Invoke-Native 'sc.exe' @('config', $name, 'depend=', $(if ($depend.Count) { $depend -join '/' } else { '/' }))) 'sc.exe config depend'
+    $changed++
+  }
+  $failure = @()
+  if (-not ((& $same 'failure_reset_seconds') -and (& $same 'failure_actions'))) {
+    $reset = switch ([string]$S.failure_reset_seconds) { '' { '0' } '4294967295' { 'INFINITE' } default { $_ } }
+    $failure += 'reset=', $reset, 'actions=', (@($S.failure_actions | Where-Object { $_ }) -join '/')
+  }
+  if (-not (& $same 'failure_reboot_message')) { $failure += 'reboot=', [string]$S.failure_reboot_message }
+  if (-not (& $same 'failure_command')) { $failure += 'command=', [string]$S.failure_command }
+  if ($failure.Count) { Assert-Native (Invoke-Native 'sc.exe' (@('failure', $name) + $failure)) 'sc.exe failure'; $changed++ }
+  if (-not (& $same 'failure_on_non_crash')) {
+    Assert-Native (Invoke-Native 'sc.exe' @('failureflag', $name, $(if ($S.failure_on_non_crash) { '1' } else { '0' }))) 'sc.exe failureflag'
+    $changed++
+  }
+  if (-not (& $same 'triggers')) { $notes += 'The service triggers changed. EDITH records and compares them but does not restore them; set them back with sc.exe triggerinfo.' }
+}
 $cur = Get-ServiceRecord $name
 if ($cur.State -ne $S.state) {
   if ($S.state -eq 'Running') { Start-Service -Name $name; $changed++ }
@@ -390,6 +455,64 @@ function Find-Rule([string]$Name) {
   if ($r.Count -gt 1) { throw "More than one firewall rule has the display name '$Name'; use the rule's Name instead." }
   if ($r.Count) { return $r[0] }
 }
+# Everything a rule and its filters hold, as text, lists of text and
+# booleans, so two states compare field by field.
+function Get-RuleState($r) {
+  $pf = $r | Get-NetFirewallPortFilter
+  $af = $r | Get-NetFirewallAddressFilter
+  $apf = $r | Get-NetFirewallApplicationFilter
+  $sf = $r | Get-NetFirewallServiceFilter
+  $itf = $r | Get-NetFirewallInterfaceTypeFilter
+  $iaf = $r | Get-NetFirewallInterfaceFilter
+  $sec = $r | Get-NetFirewallSecurityFilter
+  [pscustomobject]@{ type = 'firewall_rule'; exists = $true; name = $r.Name; display_name = $r.DisplayName; description = [string]$r.Description;
+    group = [string]$r.Group; enabled = [string]$r.Enabled; direction = [string]$r.Direction; action = [string]$r.Action; profile = [string]$r.Profile;
+    program = [string]$apf.Program; service = [string]$sf.Service; protocol = [string]$pf.Protocol;
+    local_port = [string[]]@($pf.LocalPort); remote_port = [string[]]@($pf.RemotePort);
+    local_address = [string[]]@($af.LocalAddress); remote_address = [string[]]@($af.RemoteAddress);
+    icmp_type = [string[]]@($pf.IcmpType); dynamic_target = [string]$pf.DynamicTarget; package = [string]$apf.Package;
+    edge_traversal = [string]$r.EdgeTraversalPolicy; interface_type = [string]$itf.InterfaceType; interface_alias = [string[]]@($iaf.InterfaceAlias);
+    authentication = [string]$sec.Authentication; encryption = [string]$sec.Encryption; override_block_rules = [bool]$sec.OverrideBlockRules;
+    local_user = [string]$sec.LocalUser; remote_user = [string]$sec.RemoteUser; remote_machine = [string]$sec.RemoteMachine;
+    loose_source_mapping = [bool]$r.LooseSourceMapping; local_only_mapping = [bool]$r.LocalOnlyMapping; owner = [string]$r.Owner;
+    platform = [string[]]@($r.Platform) }
+}
+# The Set-NetFirewallRule parameters that put a rule back to the before state
+# $S: only the fields that differ from $now, the rule's current state. With
+# $now = $null the rule is gone and these are New-NetFirewallRule parameters:
+# everything recorded except what is empty, "Any" or false, which a new rule
+# has anyway. A field $S does not have (an older EDITH recorded fewer) is
+# left alone.
+function Get-RuleChanges($S, $now) {
+  $parameters = [ordered]@{ description = 'Description'; enabled = 'Enabled'; direction = 'Direction'; action = 'Action'; profile = 'Profile';
+    edge_traversal = 'EdgeTraversalPolicy'; loose_source_mapping = 'LooseSourceMapping'; local_only_mapping = 'LocalOnlyMapping'; owner = 'Owner';
+    platform = 'Platform'; program = 'Program'; package = 'Package'; service = 'Service'; local_address = 'LocalAddress'; remote_address = 'RemoteAddress';
+    interface_type = 'InterfaceType'; interface_alias = 'InterfaceAlias'; authentication = 'Authentication'; encryption = 'Encryption';
+    override_block_rules = 'OverrideBlockRules'; local_user = 'LocalUser'; remote_user = 'RemoteUser'; remote_machine = 'RemoteMachine';
+    dynamic_target = 'DynamicTarget' }
+  $lists = 'platform', 'local_address', 'remote_address', 'interface_alias'
+  $text = { param($value) @($value | ForEach-Object { [string]$_ }) -join ',' }
+  $differs = { param($field) $S.PSObject.Properties[$field] -and (-not $now -or (& $text $S.$field) -ne (& $text $now.$field)) }
+  $set = @{}
+  foreach ($field in $parameters.Keys) {
+    if (-not (& $differs $field)) { continue }
+    $value = $S.$field
+    $name = $parameters[$field]
+    if ($value -is [bool]) { if ($now -or $value) { $set[$name] = $value } }
+    elseif (-not $now -and (& $text $value) -in '', 'Any') { continue }
+    elseif ($lists -contains $field) { $set[$name] = [string[]]@($value) }
+    else { $set[$name] = [string]$value }
+  }
+  # Protocol, ports and ICMP types are one setting: ports need TCP or UDP.
+  $protocol = [string]$S.protocol
+  $portsDiffer = @('protocol', 'local_port', 'remote_port', 'icmp_type' | Where-Object { & $differs $_ }).Count -gt 0
+  if ($portsDiffer -and ($now -or $protocol -ne 'Any')) {
+    $set.Protocol = $protocol
+    if ($protocol -in 'TCP', 'UDP') { $set.LocalPort = [string[]]@($S.local_port); $set.RemotePort = [string[]]@($S.remote_port) }
+    elseif ($protocol -like 'ICMP*' -and $S.PSObject.Properties['icmp_type']) { $set.IcmpType = [string[]]@($S.icmp_type) }
+  }
+  return $set
+}
 `;
 
 const SNAPSHOT_FIREWALL = String.raw`
@@ -398,15 +521,7 @@ if (-not $r) {
   Save-Json ([pscustomobject]@{ type = 'firewall_rule'; exists = $false }) $A.state_path
   return @{ exists = $false }
 }
-$pf = $r | Get-NetFirewallPortFilter
-$af = $r | Get-NetFirewallAddressFilter
-$apf = $r | Get-NetFirewallApplicationFilter
-$sf = $r | Get-NetFirewallServiceFilter
-$state = [pscustomobject]@{ type = 'firewall_rule'; exists = $true; name = $r.Name; display_name = $r.DisplayName; description = [string]$r.Description;
-  group = [string]$r.Group; enabled = [string]$r.Enabled; direction = [string]$r.Direction; action = [string]$r.Action; profile = [string]$r.Profile;
-  program = [string]$apf.Program; service = [string]$sf.Service; protocol = [string]$pf.Protocol;
-  local_port = [string[]]@($pf.LocalPort); remote_port = [string[]]@($pf.RemotePort);
-  local_address = [string[]]@($af.LocalAddress); remote_address = [string[]]@($af.RemoteAddress) }
+$state = Get-RuleState $r
 Save-Json $state $A.state_path
 Save-Json $state $A.artifact
 return @{ exists = $true; enabled = $state.enabled; action = $state.action }
@@ -420,30 +535,19 @@ if (-not $S.exists) {
   if ($r) { $r | Remove-NetFirewallRule; $changed++ }
   return @{ changed = $changed }
 }
-$ports = @{}
-if ([string]$S.protocol -in 'TCP', 'UDP') { $ports.LocalPort = [string[]]@($S.local_port); $ports.RemotePort = [string[]]@($S.remote_port) }
 if (-not $r) {
-  $p = @{ Name = [string]$S.name; DisplayName = [string]$S.display_name; Direction = [string]$S.direction; Action = [string]$S.action;
-    Profile = [string]$S.profile; Enabled = [string]$S.enabled; Protocol = [string]$S.protocol;
-    LocalAddress = [string[]]@($S.local_address); RemoteAddress = [string[]]@($S.remote_address) }
-  if ($S.description) { $p.Description = [string]$S.description }
-  if ($S.group) { $p.Group = [string]$S.group }
-  if ($S.program -and $S.program -ne 'Any') { $p.Program = [string]$S.program }
-  if ($S.service -and $S.service -ne 'Any') { $p.Service = [string]$S.service }
-  New-NetFirewallRule @p @ports | Out-Null
+  $new = @{ Name = [string]$S.name; DisplayName = [string]$S.display_name }
+  if ($S.group) { $new.Group = [string]$S.group }
+  $set = Get-RuleChanges $S $null
+  New-NetFirewallRule @new @set | Out-Null
   return @{ changed = 1 }
 }
-$set = @{ Enabled = [string]$S.enabled; Direction = [string]$S.direction; Action = [string]$S.action; Profile = [string]$S.profile }
+# A description the rule did not have before is set back to empty, like any
+# other field that differs.
+$set = Get-RuleChanges $S (Get-RuleState $r)
 if ($r.DisplayName -ne $S.display_name) { $set.NewDisplayName = [string]$S.display_name }
-# Also when the rule had none: an empty description clears one that was added.
-if ([string]$r.Description -ne [string]$S.description) { $set.Description = [string]$S.description }
-$r | Set-NetFirewallRule @set
-$r = Find-Rule $r.Name
-$r | Get-NetFirewallPortFilter | Set-NetFirewallPortFilter -Protocol ([string]$S.protocol) @ports
-$r | Get-NetFirewallAddressFilter | Set-NetFirewallAddressFilter -LocalAddress ([string[]]@($S.local_address)) -RemoteAddress ([string[]]@($S.remote_address))
-$r | Get-NetFirewallApplicationFilter | Set-NetFirewallApplicationFilter -Program ([string]$S.program)
-$r | Get-NetFirewallServiceFilter | Set-NetFirewallServiceFilter -Service ([string]$S.service)
-return @{ changed = 1 }
+if ($set.Count) { $r | Set-NetFirewallRule @set; $changed++ }
+return @{ changed = $changed }
 `;
 
 // ---------------------------------------------------------------------------
@@ -537,7 +641,7 @@ return @{ chars = $text.Length }
 
 const PROGRAMS = {
   registry: { helpers: REGISTRY_HELPERS, snapshot: SNAPSHOT_REGISTRY, restore: RESTORE_REGISTRY },
-  service: { helpers: SERVICE_HELPERS, snapshot: SNAPSHOT_SERVICE, restore: RESTORE_SERVICE },
+  service: { helpers: REGISTRY_HELPERS + SERVICE_HELPERS, snapshot: SNAPSHOT_SERVICE, restore: RESTORE_SERVICE },
   file: { helpers: "", snapshot: SNAPSHOT_FILE, restore: RESTORE_FILE },
   scheduled_task: { helpers: TASK_HELPERS, snapshot: SNAPSHOT_TASK, restore: RESTORE_TASK },
   firewall_rule: { helpers: FIREWALL_HELPERS, snapshot: SNAPSHOT_FIREWALL, restore: RESTORE_FIREWALL },
