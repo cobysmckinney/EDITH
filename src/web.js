@@ -51,42 +51,150 @@ function absoluteUrl(href, base) {
 // <svg-icon> are custom elements, not <nav> and <svg>.
 const TAG_END = "(?=[\\s/>])";
 
-// The main content region when the page marks one, so navigation and
-// footers do not crowd out the text the model is looking for.
-function mainRegion(html) {
-  for (const tag of ["main", "article"]) {
-    const match = new RegExp(`<${tag}${TAG_END}[^>]*>([\\s\\S]*?)</${tag}>`, "i").exec(html);
-    if (match && match[1].replace(/<[^>]+>/g, "").trim().length > 400) return match[1];
+// --- Scanning HTML in one pass ----------------------------------------------
+//
+// Pages are converted on the main process and can be 5 MB of anything. A
+// pattern such as <a\b[^>]*>[\s\S]*?</a> reads to the end of the document
+// from every <a> that is never closed, which is quadratic: a broken or
+// hostile page froze the app for minutes. These helpers do the same work
+// moving forward only. What a search fails to find once is not searched for
+// again, and what it finds is consumed.
+
+// Every complete <name …>inner</name> for the names in `names` (a pattern
+// alternation), in document order: { name, attributes, inner, start, end }.
+// The closing tag is the first one after the opening tag. `tagEnd: false`
+// takes everything after the name as inner, the way script-like elements are
+// removed. An opening tag with no closing tag after it is not an element.
+function* elements(html, names, { boundary = "\\b", tagEnd = true } = {}) {
+  const opening = new RegExp(`<(${names})${boundary}`, "gi");
+  const closers = new Map();
+  const unclosed = new Set();
+  let match;
+  while ((match = opening.exec(html))) {
+    const name = match[1].toLowerCase();
+    if (unclosed.has(name)) continue;
+    const nameEnd = opening.lastIndex;
+    const innerStart = tagEnd ? html.indexOf(">", nameEnd) + 1 : nameEnd;
+    // No tag ends after this point, so no later opening tag does either.
+    if (tagEnd && innerStart === 0) return;
+    if (!closers.has(name)) closers.set(name, new RegExp(`</${name}>`, "gi"));
+    const closer = closers.get(name);
+    closer.lastIndex = innerStart;
+    const close = closer.exec(html);
+    if (!close) { unclosed.add(name); continue; }
+    opening.lastIndex = close.index + close[0].length;
+    yield { name, attributes: tagEnd ? html.slice(nameEnd, innerStart - 1) : "", inner: html.slice(innerStart, close.index), start: match.index, end: opening.lastIndex };
   }
-  const body = /<body\b[^>]*>([\s\S]*)<\/body>/i.exec(html);
-  return body ? body[1] : html;
 }
+
+function replaceElements(html, names, replace, options) {
+  let out = "";
+  let kept = 0;
+  for (const element of elements(html, names, options)) {
+    out += html.slice(kept, element.start) + replace(element);
+    kept = element.end;
+  }
+  return out + html.slice(kept);
+}
+
+// Replaces each opening tag <name …> for the names in `names`.
+function replaceOpeningTags(html, names, replacement) {
+  const opening = new RegExp(`<(?:${names})\\b`, "gi");
+  let out = "";
+  let kept = 0;
+  let match;
+  while ((match = opening.exec(html))) {
+    const end = html.indexOf(">", opening.lastIndex);
+    if (end < 0) break;
+    out += html.slice(kept, match.index) + replacement;
+    kept = opening.lastIndex = end + 1;
+  }
+  return out + html.slice(kept);
+}
+
+// Removes open…close spans (comments), or keeps only what is between them (CDATA).
+function replaceDelimited(text, open, close, keepInner) {
+  let out = "";
+  let kept = 0;
+  for (;;) {
+    const start = text.indexOf(open, kept);
+    const end = start < 0 ? -1 : text.indexOf(close, start + open.length);
+    if (end < 0) break;
+    out += text.slice(kept, start) + (keepInner ? text.slice(start + open.length, end) : "");
+    kept = end + close.length;
+  }
+  return out + text.slice(kept);
+}
+
+// Removes every <…> with something between the brackets.
+function stripTags(text) {
+  let out = "";
+  let kept = 0;
+  let scan = 0;
+  for (;;) {
+    const open = text.indexOf("<", scan);
+    if (open < 0) break;
+    if (text[open + 1] === ">") { scan = open + 2; continue; }
+    const close = text.indexOf(">", open + 1);
+    if (close < 0) break;
+    out += text.slice(kept, open);
+    kept = scan = close + 1;
+  }
+  return out + text.slice(kept);
+}
+
+function bodyOf(html) {
+  const open = /<body\b/i.exec(html);
+  const start = open ? html.indexOf(">", open.index + open[0].length) : -1;
+  if (start < 0) return html;
+  let end = -1;
+  for (const close of html.matchAll(/<\/body>/gi)) end = close.index;
+  return end > start ? html.slice(start + 1, end) : html;
+}
+
+const isSubstantial = (inner) => stripTags(inner).trim().length > 400;
+
+// The main content region when the page marks one, so navigation and
+// footers do not crowd out the text the model is looking for. A single
+// <article> is the page's content; several are a list of posts (a forum
+// thread, a blog index), and taking the first would drop the rest.
+function mainRegion(html) {
+  const marked = { boundary: TAG_END };
+  const [main] = elements(html, "main", marked);
+  if (main && isSubstantial(main.inner)) return main.inner;
+  const articles = [];
+  for (const article of elements(html, "article", marked)) if (articles.push(article) > 1) break;
+  if (articles.length === 1 && isSubstantial(articles[0].inner)) return articles[0].inner;
+  return bodyOf(html);
+}
+
+const BLOCK_TAGS = "p|div|section|article|header|ul|ol|table|tr|blockquote|pre|dl|dt|dd";
 
 // A small, dependency-free HTML to Markdown-ish text conversion: headings,
 // paragraphs, list items, links and table cells survive; scripts, styles
 // and markup do not.
 export function htmlToText(html, baseUrl = "") {
-  const title = decodeEntities(/<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1] ?? "").replace(/\s+/g, " ").trim();
-  let text = mainRegion(String(html))
-    .replace(/<!--[\s\S]*?-->/g, "")
-    // RSS and Atom feeds wrap titles and descriptions in CDATA; it is text.
-    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
-    .replace(/<(script|style|noscript|svg|template|iframe|canvas|nav|footer|select|textarea|button)(?=[\s/>])[\s\S]*?<\/\1>/gi, "")
-    // Keep form content (ASP.NET WebForms wraps the whole page in <form>);
-    // drop only the controls.
-    .replace(/<(input|select|textarea|button)\b[^>]*>/gi, "")
-    .replace(/<(h[1-6])\b[^>]*>([\s\S]*?)<\/\1>/gi, (_, tag, inner) => `\n\n${"#".repeat(Number(tag[1]))} ${inner.replace(/<[^>]+>/g, "").trim()}\n\n`)
-    .replace(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi, (_, attrs, inner) => {
-      const label = inner.replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
-      const href = absoluteUrl(attribute(attrs, "href"), baseUrl);
-      return label && href && !href.startsWith(`${baseUrl}#`) ? `[${label}](${href})` : label;
-    })
-    .replace(/<li\b[^>]*>/gi, "\n- ")
-    .replace(/<(td|th)\b[^>]*>/gi, " | ")
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/(p|div|section|article|header|ul|ol|table|tr|blockquote|pre|h[1-6]|dl|dt|dd)>/gi, "\n")
-    .replace(/<(p|div|section|article|header|ul|ol|table|tr|blockquote|pre|dl|dt|dd)\b[^>]*>/gi, "\n")
-    .replace(/<[^>]+>/g, "");
+  const source = String(html);
+  const [titleElement] = elements(source, "title");
+  const title = decodeEntities(titleElement?.inner ?? "").replace(/\s+/g, " ").trim();
+  let text = replaceDelimited(mainRegion(source), "<!--", "-->", false);
+  // RSS and Atom feeds wrap titles and descriptions in CDATA; it is text.
+  text = replaceDelimited(text, "<![CDATA[", "]]>", true);
+  text = replaceElements(text, "script|style|noscript|svg|template|iframe|canvas|nav|footer|select|textarea|button", () => "", { boundary: TAG_END, tagEnd: false });
+  // Keep form content (ASP.NET WebForms wraps the whole page in <form>);
+  // drop only the controls.
+  text = replaceOpeningTags(text, "input|select|textarea|button", "");
+  text = replaceElements(text, "h[1-6]", ({ name, inner }) => `\n\n${"#".repeat(Number(name[1]))} ${stripTags(inner).trim()}\n\n`);
+  text = replaceElements(text, "a", ({ attributes, inner }) => {
+    const label = stripTags(inner).replace(/\s+/g, " ").trim();
+    const href = absoluteUrl(attribute(attributes, "href"), baseUrl);
+    return label && href && !href.startsWith(`${baseUrl}#`) ? `[${label}](${href})` : label;
+  });
+  text = replaceOpeningTags(text, "li", "\n- ");
+  text = replaceOpeningTags(text, "td|th", " | ");
+  text = text.replace(/<br\s*\/?>/gi, "\n")
+    .replace(new RegExp(`</(${BLOCK_TAGS}|h[1-6])>`, "gi"), "\n");
+  text = stripTags(replaceOpeningTags(text, BLOCK_TAGS, "\n"));
   text = decodeEntities(text)
     .replace(/[ \t\f\v ]+/g, " ")
     .replace(/ *\n */g, "\n")
