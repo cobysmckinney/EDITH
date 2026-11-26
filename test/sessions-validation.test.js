@@ -577,3 +577,75 @@ test("recovery cleanup removes crashed-writer temporary files but retains live/u
   try { sessions.pruneRecoverySessions(); } finally { kill.mock.restore(); }
   assert(!fs.existsSync(stale)); assert(fs.existsSync(live)); assert(fs.existsSync(unknown));
 });
+
+// --- Checkpoints during a task: written without holding the thread ------------
+const recoveryId = () => `recovery-${sessions.makeSessionId()}`;
+
+test("an asynchronous checkpoint saves the conversation as it was at the call", async () => {
+  const id = recoveryId();
+  const saved = await sessions.saveRecoveryAsync(state(paired()), id, "owner");
+  assert.equal(saved.id, id);
+  const loaded = sessions.loadSession(id);
+  assert.equal(loaded.recovery, true);
+  assert.equal(loaded.owner.token, "owner");
+  assert.deepEqual(loaded.messages, sessions.serializeSession(state(paired())).messages);
+  assert.deepEqual(fs.readdirSync(SESSION_DIR), [`${id}.json`], "no temporary file is left");
+  // Changes made while the file is being written are not part of it.
+  const messages = [{ role: "user", content: "before" }];
+  const pending = sessions.saveRecoveryAsync(state(messages), id, "owner");
+  messages[0].content = "after";
+  messages.push({ role: "assistant", content: "later" });
+  await pending;
+  assert.deepEqual(sessions.loadSession(id).messages.map((message) => message.content), ["before"]);
+  // It is listed from what was written, like any other save.
+  const { messages: stored, summary, ...rest } = sessions.loadSession(id);
+  assert.deepEqual(sessions.listSessions().find((entry) => entry.id === id), { ...rest, messageCount: stored.length });
+  // The same ownership and validation rules as the synchronous checkpoint.
+  await assert.rejects(sessions.saveRecoveryAsync(state(), id, "other-owner"), /another instance/);
+  await assert.rejects(sessions.saveRecoveryAsync(state([{ role: "tool", content: "orphan" }]), id, "owner"), /Invalid session message/);
+  await assert.rejects(sessions.saveRecoveryAsync(state(), id, ""), /owner token/);
+});
+
+test("an asynchronous checkpoint that finishes after a later save, release or delete changes nothing", async () => {
+  const id = recoveryId();
+  const older = sessions.saveRecoveryAsync(state([{ role: "user", content: "older" }]), id, "owner");
+  sessions.saveRecovery(state([{ role: "user", content: "newer" }]), id, "owner");
+  assert.equal((await older).superseded, true);
+  assert.equal(sessions.loadSession(id).messages[0].content, "newer");
+  // Two asynchronous checkpoints: whichever is written last, the later call stays.
+  const [first, second] = [sessions.saveRecoveryAsync(state([{ role: "user", content: "first" }]), id, "owner"),
+    sessions.saveRecoveryAsync(state([{ role: "user", content: "second" }]), id, "owner")];
+  await Promise.all([first, second]);
+  assert.equal(sessions.loadSession(id).messages[0].content, "second");
+  // Released while a checkpoint is being written: it stays released.
+  const late = sessions.saveRecoveryAsync(state([{ role: "user", content: "late" }]), id, "owner");
+  sessions.releaseRecovery(id, "owner");
+  assert.equal((await late).superseded, true);
+  assert.equal(sessions.loadSession(id).owner, null);
+  assert.equal(sessions.loadSession(id).messages[0].content, "second");
+  // Deleted while a checkpoint is being written: it stays deleted.
+  const other = recoveryId();
+  await sessions.saveRecoveryAsync(state(), other, "owner");
+  const gone = sessions.saveRecoveryAsync(state([{ role: "user", content: "again" }]), other, "owner");
+  sessions.deleteSession(other, "owner");
+  assert.equal((await gone).superseded, true);
+  assert.deepEqual(fs.readdirSync(SESSION_DIR), [`${id}.json`], "only the released record, and no temporary files");
+});
+
+test("a large conversation is serialized and written by the worker thread, a small one with asynchronous I/O", async () => {
+  const opens = mock.method(fs.promises, "open");
+  const syncOpens = mock.method(fs, "openSync");
+  syncBuiltinESMExports();
+  const small = recoveryId(), large = recoveryId();
+  try {
+    await sessions.saveRecoveryAsync(state(), small, "owner");
+    assert.equal(opens.mock.callCount(), 1, "the small record is written from this thread, asynchronously");
+    await sessions.saveRecoveryAsync(state([{ role: "user", content: "x".repeat(600_000) }]), large, "owner");
+    assert.equal(opens.mock.callCount(), 1, "the large record is not written from this thread");
+    // Only the directory entry is flushed here (POSIX); no session file is opened synchronously.
+    assert.equal(syncOpens.mock.calls.filter((call) => String(call.arguments[0]).endsWith(".tmp")).length, 0);
+    await assert.rejects(sessions.saveRecoveryAsync(state([{ role: "user", content: "x".repeat(MAX_SESSION_BYTES + 1) }]), recoveryId(), "owner"), /byte limit/);
+  } finally { opens.mock.restore(); syncOpens.mock.restore(); syncBuiltinESMExports(); }
+  assert.equal(sessions.loadSession(large).messages[0].content.length, 600_000);
+  assert.deepEqual(fs.readdirSync(SESSION_DIR).sort(), [`${small}.json`, `${large}.json`].sort());
+});

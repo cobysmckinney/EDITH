@@ -253,7 +253,7 @@ test("bridge mode runs a sequence of state-changing operations in one round and 
 });
 
 test("usage is normalized across providers, priced, and kept in a daily ledger", async () => {
-  const { normalizeUsage, estimateCost, createUsageTracker, ledgerTotals, formatUsage } = await import("../src/usage.js");
+  const { normalizeUsage, estimateCost, createUsageTracker, ledgerTotals, formatUsage, flushLedger } = await import("../src/usage.js");
   const { USAGE_PATH } = await import("../src/constants.js");
   assert.deepEqual(normalizeUsage({ prompt_tokens: 1000, completion_tokens: 200, prompt_tokens_details: { cached_tokens: 800 } }),
     { input: 1000, output: 200, cached: 800, reasoning: 0 });
@@ -261,6 +261,8 @@ test("usage is normalized across providers, priced, and kept in a daily ledger",
   assert.equal(normalizeUsage({ total_tokens: 9 }), null);
   assert.equal(estimateCost({ input: 1_000_000, cached: 500_000, output: 100_000 }, { input: 2, cachedInput: 0.5, output: 10 }), 1 + 0.25 + 1);
   assert.equal(estimateCost({ input: 1, cached: 0, output: 1 }, {}), null);
+  // Replies earlier tests recorded are written first, so they go with the file.
+  flushLedger();
   rmSync(USAGE_PATH, { force: true });
   const tracker = createUsageTracker();
   tracker.record({ prompt_tokens: 3000, completion_tokens: 1000 }, { prices: { input: 1, output: 2 }, requestChars: 12_000 });
@@ -745,6 +747,34 @@ test("the usage report covers a rolling 24 hours and 7, 30 and 90 days with per-
     assert.equal(quarter.series.length, 90);
     assert.deepEqual(quarter.models.map((entry) => entry.model), ["c", "a", "b"]);
     assert.throws(() => usageReport("1y", { path, now }), /Choose/);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test("usage ledger replies are written together, on top of what the file holds by then", async () => {
+  const { recordLedger, usageReport, flushLedger } = await import("../src/usage.js");
+  const { mkdtempSync, rmSync, existsSync, readFileSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const directory = mkdtempSync(join(tmpdir(), "edith-usage-batch-"));
+  const path = join(directory, "usage.json");
+  try {
+    const now = new Date("2026-11-24T15:30:00Z");
+    const usage = (input, output) => ({ input, output, cached: 0, reasoning: 0 });
+    recordLedger(usage(100, 10), null, { model: "a", path, date: now });
+    recordLedger(usage(200, 20), null, { model: "a", path, date: now });
+    assert.equal(existsSync(path), false, "the file is not rewritten for every reply");
+    // Another EDITH process records a reply of its own meanwhile.
+    writeFileSync(path, JSON.stringify({ days: { "2026-11-24": { requests: 1, input: 1000, cached: 0, output: 0, reasoning: 0, cost: 0, priced: true, models: { b: 1000 } } }, hours: {} }));
+    flushLedger(path);
+    const day = JSON.parse(readFileSync(path, "utf8")).days["2026-11-24"];
+    assert.equal(day.requests, 3);
+    assert.equal(day.input, 1300);
+    assert.deepEqual(day.models, { b: 1000, a: 330 });
+    // A report counts a reply that is still waiting to be written.
+    recordLedger(usage(1, 1), null, { model: "a", path, date: now });
+    assert.equal(usageReport("7d", { path, now }).totals.requests, 4);
+    flushLedger(path);
+    assert.equal(usageReport("7d", { path, now }).totals.requests, 4, "and counts it once");
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 

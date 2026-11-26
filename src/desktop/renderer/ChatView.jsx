@@ -12,6 +12,7 @@ import { SidePanel, SIDE_CLOSE_MS } from './SidePanel.jsx';
 import { BRAND } from './brand.js';
 import { chatStatusView, chatTitle, canSettle, pendingRestore } from './chat-store.js';
 import { mayTakeFocus } from './focus-policy.js';
+import { findAnchor, scrollToAnchor, followsAfterScroll } from './scroll-anchor.js';
 
 const PLAN_MARKS = { pending: '○', in_progress: '◐', done: '✓', blocked: '!' };
 // After Stop, how long to wait before offering to force quit.
@@ -173,6 +174,16 @@ export function ChatView({ chat, summary, bot = null, providers, anyWorking, ove
   const conversation = useRef(null);
   const input = useRef(null);
   const following = useRef(savedScroll?.following ?? true);
+  // The scroll position last seen, to tell the reader scrolling up from
+  // content growing below.
+  const lastTop = useRef(0);
+  const messageList = () => conversation.current?.querySelector('#messages') ?? null;
+  const pinToBottom = () => {
+    const node = conversation.current;
+    if (!node) return;
+    node.scrollTop = node.scrollHeight;
+    lastTop.current = node.scrollTop;
+  };
   const [atBottom, setAtBottom] = useState(true);
   // A follow-up handed back while this chat was not on screen is still owed
   // to its message box (a request to compose something else comes first).
@@ -197,9 +208,16 @@ export function ChatView({ chat, summary, bot = null, providers, anyWorking, ove
   // Restore this chat's scroll position (or follow its latest output).
   useLayoutEffect(() => {
     const node = conversation.current;
-    if (!node) return;
-    node.scrollTop = following.current || !savedScroll ? node.scrollHeight : savedScroll.top;
+    if (!node) return undefined;
     setAtBottom(following.current);
+    if (following.current) { pinToBottom(); return undefined; }
+    const release = scrollToAnchor(node, messageList(), savedScroll.anchor);
+    if (!release) node.scrollTop = savedScroll.top ?? 0;
+    lastTop.current = node.scrollTop;
+    if (!release) return undefined;
+    // Once the view has been drawn the item is on screen and stays laid out.
+    let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(release); });
+    return () => { cancelAnimationFrame(frame); release(); };
   }, []);
   useEffect(() => {
     if (!chat.prompt) input.current?.focus();
@@ -207,10 +225,17 @@ export function ChatView({ chat, summary, bot = null, providers, anyWorking, ove
     else if (chat.restoreInput) actions.inputRestored(chat.id, chat.restoreInput.nonce);
   }, []);
   // Keep scrolling with new output only while the reader is at the bottom.
-  useLayoutEffect(() => {
+  useLayoutEffect(() => { if (following.current) pinToBottom(); }, [chat.groups, chat.prompt, chat.plan, chat.followUp]);
+  // The same when the conversation or its pane changes size without new
+  // output: turns laid out as they come into view, the window resized.
+  useEffect(() => {
     const node = conversation.current;
-    if (node && following.current) node.scrollTop = node.scrollHeight;
-  }, [chat.groups, chat.prompt, chat.plan, chat.followUp]);
+    if (!node) return undefined;
+    const observer = new ResizeObserver(() => { if (following.current) pinToBottom(); });
+    observer.observe(node);
+    if (node.firstElementChild) observer.observe(node.firstElementChild);
+    return () => observer.disconnect();
+  }, []);
   useChange(chat.restoreInput, value => { if (value) { setDraft(value); actions.inputRestored(chat.id, value.nonce); } });
   useChange(composeRequest, value => { if (value) { setDraft(value); actions.consumeCompose(); } });
   // A finished reply offers the message box focus; it is not taken from
@@ -220,16 +245,15 @@ export function ChatView({ chat, summary, bot = null, providers, anyWorking, ove
 
   const onScroll = event => {
     const node = event.currentTarget;
-    const bottom = node.scrollHeight - node.scrollTop - node.clientHeight < FOLLOW_SLACK_PX;
+    const movedUp = node.scrollTop < lastTop.current - 1;
+    lastTop.current = node.scrollTop;
+    const bottom = followsAfterScroll({ following: following.current, movedUp, slack: FOLLOW_SLACK_PX,
+      distance: node.scrollHeight - node.scrollTop - node.clientHeight });
     following.current = bottom;
     if (bottom !== atBottom) setAtBottom(bottom);
-    actions.saveScroll(chat.id, { top: node.scrollTop, following: bottom });
+    actions.saveScroll(chat.id, bottom ? { following: true } : { following: false, top: node.scrollTop, anchor: findAnchor(node, messageList()) });
   };
-  const jumpToLatest = () => {
-    const node = conversation.current;
-    following.current = true; setAtBottom(true);
-    if (node) node.scrollTop = node.scrollHeight;
-  };
+  const jumpToLatest = () => { following.current = true; setAtBottom(true); pinToBottom(); };
   const submit = (text, attachmentIds) => { following.current = true; setAtBottom(true); return actions.submit(chat.id, text, attachmentIds); };
   const empty = chat.entries.length === 0;
   const phaseText = chat.phase === 'Ready' ? '' : chat.phase;

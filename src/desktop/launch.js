@@ -19,6 +19,8 @@ export const defaultManifestPath = join(projectDirectory, 'src', 'desktop', 'ele
 // verified and used instead of downloading it.
 const defaultArchiveDirectory = join(projectDirectory, 'vendor', 'electron');
 const EXECUTABLE_HASH_FILE = 'electron.exe.sha256';
+// Which electron.exe was last hashed and found to match (see executableStamp).
+const EXECUTABLE_STAMP_FILE = 'electron.exe.verified';
 const TESTED_ELECTRON_VERSION = '44.4.5';
 
 function resolveDefaultCacheDirectory(env = process.env, platform = process.platform) {
@@ -35,8 +37,8 @@ function isFile(path) {
 }
 
 // { size, sha256 } of a file, read in 8 MiB blocks. electron.exe is checked
-// on every launch; a 64 KiB read stream took tens of seconds for it on a
-// busy machine, this well under one.
+// whenever its size or time changed (see preparedExecutable); a 64 KiB read
+// stream took tens of seconds for it on a busy machine, this under one.
 export function hashFileSync(path) {
   const hash = createHash('sha256');
   const buffer = Buffer.allocUnsafe(8 << 20);
@@ -191,18 +193,46 @@ function runtimeFolder(directory, manifest) {
   return join(directory, `win32-x64-v${manifest.version}-${manifest.sha256.slice(0, 12)}`);
 }
 
+// What identifies the electron.exe that was hashed: the hash it had, its size
+// and its modification time (nanoseconds).
+function executableStamp(executable, sha256) {
+  const stats = statSync(executable, { bigint: true });
+  return `${sha256} ${stats.size} ${stats.mtimeNs}`;
+}
+
+function stampRecorded(destination, stamp) {
+  try { return readFileSync(join(destination, EXECUTABLE_STAMP_FILE), 'utf8').trim() === stamp; }
+  catch { return false; }
+}
+
+// Best effort: in a folder this user cannot write (Program Files) the
+// executable is hashed on every launch instead.
+function recordStamp(destination, stamp) {
+  try { writeFileSync(join(destination, EXECUTABLE_STAMP_FILE), `${stamp}\n`); }
+  catch { /* hashed again next time */ }
+}
+
 // The unpacked runtime for this manifest in a directory, if it is complete
 // and electron.exe still has the SHA-256 recorded when it was unpacked. The
-// version file alone is not trusted.
+// version file alone is not trusted. Hashing the executable (246 MB) takes
+// most of a second, so it is skipped while the file has the size and time it
+// had when it last matched. The recorded hash sits beside the executable, so
+// this check finds a damaged or replaced file; it was never a defence
+// against someone who can write to that folder.
 function preparedExecutable(directory, manifest) {
   const destination = runtimeFolder(directory, manifest);
   const executable = join(destination, 'electron.exe');
   if (!isFile(executable) || !extractedVersionMatches(destination, manifest.version)) return null;
-  let recorded;
-  try { recorded = readFileSync(join(destination, EXECUTABLE_HASH_FILE), 'utf8').trim(); }
-  catch { return null; }
-  if (!/^[a-f0-9]{64}$/.test(recorded)) return null;
-  return hashFileSync(executable).sha256 === recorded ? executable : null;
+  let recorded, stamp;
+  try {
+    recorded = readFileSync(join(destination, EXECUTABLE_HASH_FILE), 'utf8').trim();
+    if (!/^[a-f0-9]{64}$/.test(recorded)) return null;
+    stamp = executableStamp(executable, recorded);
+  } catch { return null; }
+  if (stampRecorded(destination, stamp)) return executable;
+  if (hashFileSync(executable).sha256 !== recorded) return null;
+  recordStamp(destination, stamp);
+  return executable;
 }
 
 const STALE_STAGING_MS = 6 * 60 * 60 * 1000;
@@ -274,6 +304,8 @@ async function prepareRuntime({ manifestPath, cacheDirectory, searchDirectories 
     }
     const { sha256 } = hashFileSync(join(extracted, 'electron.exe'));
     writeFileSync(join(extracted, EXECUTABLE_HASH_FILE), `${sha256}\n`);
+    // Moving the folder into place keeps the file's size and time.
+    recordStamp(extracted, executableStamp(join(extracted, 'electron.exe'), sha256));
     try { replaceRuntimeFolder(extracted, destination, join(staging, 'replaced')); }
     catch (error) {
       // Lost a race with another launch that put the same runtime there.

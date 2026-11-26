@@ -9,7 +9,7 @@ import { createProgressReporter, defaultManifestPath, downloadElectronArchive, h
   machineRuntimeDirectory, describeLaunchFailure, checkDesktopRuntime, unpackElectronArchive } from '../src/desktop/launch.js';
 import { desktopSettingsSnapshot, desktopSettingsChanges } from '../src/desktop/settings.js';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFileSync, rmSync, statSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, win32 } from 'node:path';
 
@@ -106,6 +106,26 @@ test('the runtime is downloaded once, unpacked, and its electron.exe hash record
   rmSync(join(dirname(first), 'electron.exe.sha256'));
   await resolveElectronExecutable(options);
   assert.deepEqual(calls, { download: 3, unpack: 3 });
+});
+
+test('electron.exe is hashed again only when its size or time changed', async t => {
+  const { calls, options } = runtimeFixture(t);
+  const executable = await resolveElectronExecutable(options);
+  const stampPath = join(dirname(executable), 'electron.exe.verified');
+  const stamp = readFileSync(stampPath, 'utf8');
+  const { size, mtimeNs } = statSync(executable, { bigint: true });
+  assert.equal(stamp.trim(), `${readFileSync(join(dirname(executable), 'electron.exe.sha256'), 'utf8').trim()} ${size} ${mtimeNs}`);
+  // Without the stamp the file is hashed, found intact, and stamped again.
+  rmSync(stampPath);
+  assert.equal(await resolveElectronExecutable(options), executable);
+  assert.deepEqual(calls, { download: 1, unpack: 1 });
+  assert.equal(readFileSync(stampPath, 'utf8'), stamp);
+  // Same size, different bytes, a new time: the stamp no longer applies and the hash catches it.
+  writeFileSync(executable, 'electron fixturE');
+  utimesSync(executable, new Date(), new Date(Date.now() + 5_000));
+  assert.equal(await resolveElectronExecutable(options), executable);
+  assert.deepEqual(calls, { download: 2, unpack: 2 });
+  assert.equal(readFileSync(executable, 'utf8'), 'electron fixture');
 });
 
 test('a verified local archive in vendor/electron is used instead of downloading', async t => {

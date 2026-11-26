@@ -309,7 +309,7 @@ export function installSubagents(ctx) {
       // flight (outcome unknown), and the shared task evidence now holds the
       // child's own in-flight actions. A failed save refuses the child's
       // changes, exactly as it would EDITH's.
-      checkpointTools: () => ctx.checkpoint(parent.tunables),
+      checkpointTools: () => ctx.checkpointAsync(parent.tunables),
       ...(model?.selection ? { apiOverrides: { selection: model.selection }, modelName: model.modelName } : {}),
     };
     child.affinity = child;

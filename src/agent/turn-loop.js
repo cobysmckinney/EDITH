@@ -10,7 +10,8 @@
 //   views                               how streamed text and reasoning show
 //   requestContext() / compact()        how its requests are built and fit
 //   policy                              what happens at the run's decision points
-//   checkpointTools(), taskEvidence     recovery and effects (shared with the root)
+//   checkpointTools(), taskEvidence     recovery and effects (shared with the root);
+//                                       checkpointTools resolves whether the save worked
 // The user's turn is the root frame (createRootTurn below). A subagent is a
 // child frame running this same loop inside a delegate_task call
 // (src/agent/subagents.js), so every rule here applies to both.

@@ -9,7 +9,7 @@ import { readJobs, addJob, setJobEnabled, queueJobRun, findJob, isBotJob, runRep
 import { schedulerStatus, removeScheduledJob } from '../scheduler.js';
 import { readBuiltInSkills, readUserSkills } from '../extensions.js';
 import { readApprovalRules, addApprovalRule, removeApprovalRule, parseRules } from '../approvals.js';
-import { usageReport, USAGE_PERIODS } from '../usage.js';
+import { usageReport, readUsageLedger, USAGE_PERIODS } from '../usage.js';
 import { listDebugPacks } from '../debug.js';
 import { eventLogSummary } from '../event-log.js';
 import { readTunables } from '../config.js';
@@ -172,9 +172,10 @@ function pricesConfigured() {
 
 // One conversation's usage beside the totals for every period.
 export function usageView(session) {
+  const ledger = readUsageLedger();
   return {
     session, priced: pricesConfigured(),
-    periods: Object.keys(USAGE_PERIODS).map(id => ({ id, label: USAGE_PERIODS[id].label, total: usageReport(id).totals })),
+    periods: Object.keys(USAGE_PERIODS).map(id => ({ id, label: USAGE_PERIODS[id].label, total: usageReport(id, { ledger }).totals })),
   };
 }
 

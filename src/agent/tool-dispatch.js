@@ -330,7 +330,7 @@ export function installToolDispatch(ctx) {
       unsaved = true;
       if (last < tools.length - 1) await yieldToEventLoop();
     }
-    if (unsaved && isCurrent(current)) turn.checkpointTools(history, tools, resultStart, tools.length);
+    if (unsaved && isCurrent(current)) await turn.checkpointTools(history, tools, resultStart, tools.length);
   }
 
   // Marks the batch in flight, checkpoints once, then runs every call in it.
@@ -361,7 +361,9 @@ export function installToolDispatch(ctx) {
     // One boundary checkpoint covers the whole batch: on a crash mid-batch
     // every call in flight is correctly reported as outcome-unknown, since
     // running them concurrently means none can be assumed to have finished.
-    const persisted = turn.checkpointTools(history, tools, resultStart, batch[0].index);
+    // Nothing is dispatched until it is on disk; a stop or /new that arrives
+    // meanwhile is seen by each call's own check before it runs.
+    const persisted = await turn.checkpointTools(history, tools, resultStart, batch[0].index);
     return Promise.all(batch.map(async ({ tool }) => {
       let dispatched = false;
       try {
