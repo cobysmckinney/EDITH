@@ -9,6 +9,13 @@ const SCRIPT_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const MAX_SIDE_QUESTION_CHARS = 4000;
 const validScriptName = name => typeof name === 'string' && SCRIPT_NAME.test(name);
 const invoke = (channel, ...args) => ipcRenderer.invoke(`edith:${channel}`, ...args);
+// A sign-in request from Settings, Connections: a cloud, optionally a tenant,
+// a method and whether to ask only for permissions already granted.
+const validSignIn = options => Boolean(options) && typeof options === 'object' && !Array.isArray(options)
+  && ['Global', 'USGov', 'USGovDoD'].includes(options.cloud)
+  && (options.tenant === undefined || (typeof options.tenant === 'string' && options.tenant.length <= 253))
+  && (options.method === undefined || ['browser', 'device_code'].includes(options.method))
+  && (options.grantedOnly === undefined || typeof options.grantedOnly === 'boolean');
 const checkChat = chatId => {
   if (typeof chatId !== 'string' || !CHAT_ID.test(chatId)) throw new Error('Invalid chat.');
   return chatId;
@@ -196,6 +203,16 @@ contextBridge.exposeInMainWorld('edith', Object.freeze({
     check: () => invoke('update-check'),
     setChannel: channel => (channel === 'stable' || channel === 'beta' ? invoke('update-channel', channel) : Promise.reject(new Error('Invalid channel.'))),
     restart: () => invoke('update-restart'),
+  }),
+  // Settings, Connections: the Microsoft 365 sign-in. signIn starts it and
+  // resolves at once; poll status() while its phase is 'signing-in'. Every
+  // method resolves the same view. Main re-validates the options.
+  connections: Object.freeze({
+    status: () => invoke('connections'),
+    signIn: (options = {}) => (validSignIn(options) ? invoke('connection-sign-in', options) : Promise.reject(new Error('Invalid sign-in request.'))),
+    cancelSignIn: () => invoke('connection-cancel'),
+    signOut: () => invoke('connection-sign-out'),
+    refresh: () => invoke('connection-refresh'),
   }),
   // The feature tour: which release's tour was seen; markSeen() records the
   // installed release (main picks the version, the renderer cannot).

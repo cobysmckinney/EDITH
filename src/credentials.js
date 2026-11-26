@@ -49,7 +49,7 @@ export function validateCredentialAnswer(value) {
 }
 
 // Restricts a path to the current user (inheritance removed).
-const ACL_FUNCTION = String.raw`
+export const ACL_FUNCTION = String.raw`
 function Protect-EdithPath([string]$Path, [bool]$Directory) {
   $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
   if ($Directory) {
@@ -92,8 +92,16 @@ try {
 }
 `;
 
-// Runs a script with `input` on stdin. Resolves { code, stdout, stderr }.
-function runWithStdin(script, input, { timeoutMs = STORE_TIMEOUT_MS, spawnProcess = spawn } = {}) {
+// JSON for a powershell.exe child's stdin. ASCII only: Windows PowerShell
+// decodes redirected stdin with the OEM code page, which would silently turn
+// "ä" or "€" into different characters.
+export function asciiJson(value) {
+  return JSON.stringify(value).replace(/[\u0080-￿]/g, (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+
+// Runs a script with `input` on stdin. Resolves { code, stdout, stderr };
+// each stream keeps its last maxOutputChars characters.
+export function runWithStdin(script, input, { timeoutMs = STORE_TIMEOUT_MS, spawnProcess = spawn, maxOutputChars = 4000 } = {}) {
   return new Promise((resolve) => {
     let child;
     try {
@@ -102,8 +110,8 @@ function runWithStdin(script, input, { timeoutMs = STORE_TIMEOUT_MS, spawnProces
     let stdout = "";
     let stderr = "";
     const timer = setTimeout(() => { try { child.kill(); } catch {} }, timeoutMs);
-    child.stdout.setEncoding("utf8").on("data", (chunk) => { stdout = (stdout + chunk).slice(-4000); });
-    child.stderr.setEncoding("utf8").on("data", (chunk) => { stderr = (stderr + chunk).slice(-4000); });
+    child.stdout.setEncoding("utf8").on("data", (chunk) => { stdout = (stdout + chunk).slice(-maxOutputChars); });
+    child.stderr.setEncoding("utf8").on("data", (chunk) => { stderr = (stderr + chunk).slice(-maxOutputChars); });
     child.on("error", (error) => { clearTimeout(timer); resolve({ code: -1, stdout, stderr: error.message }); });
     child.on("close", (code) => { clearTimeout(timer); resolve({ code, stdout, stderr }); });
     child.stdin.on("error", () => {});
@@ -120,10 +128,7 @@ export async function storeCredential(ref, answer, { directory = CREDENTIALS_DIR
   try { path = credentialPath(ref, directory); credential = validateCredentialAnswer(answer); }
   catch (error) { return { error: error.message }; }
   mkdirSync(directory, { recursive: true, mode: 0o700 });
-  // ASCII only: Windows PowerShell decodes redirected stdin with the OEM code
-  // page, which would silently store a different password for "ä" or "€".
-  const input = JSON.stringify({ path, directory, username: credential.username, password: credential.password })
-    .replace(/[\u0080-￿]/g, (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`);
+  const input = asciiJson({ path, directory, username: credential.username, password: credential.password });
   const result = await runWithStdin(STORE_SCRIPT, input, { spawnProcess });
   if (result.code !== 0 || !result.stdout.includes("edith-stored") || !existsSync(path)) {
     const detail = String(result.stderr || "").replaceAll(credential.password, "[redacted]").replace(/\s+/g, " ").trim().slice(0, 300);

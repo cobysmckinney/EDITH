@@ -39,6 +39,8 @@ async function main() {
   const { startScheduler } = await import("./scheduler.js");
   const scheduler = startScheduler({ onEvent: ({ type, job, result }) => ui.activity(type === "started"
     ? `Scheduled task started: ${job.name}` : `Scheduled task ${job.name}: ${result.outcome}${result.sessionId ? ` (session ${result.sessionId})` : ""}`) });
+  // Periodic work of features, such as keeping the Microsoft 365 sign-in fresh.
+  const stopBackground = (await import("./features/index.js")).startFeatureBackground();
   const terminate = () => agent.quit();
   process.once("SIGTERM", terminate);
   process.once("SIGHUP", terminate);
@@ -62,6 +64,7 @@ async function main() {
     }
   } finally {
     scheduler.stop();
+    stopBackground();
     const clean = await quitWithinDeadline(agent);
     process.removeListener("SIGTERM", terminate);
     process.removeListener("SIGHUP", terminate);
@@ -95,7 +98,8 @@ async function runSchedulerDaemon() {
   log(status.self ? "EDITH scheduler running. Ctrl+C stops it." : status.blocked
     ? `EDITH scheduler blocked: ${status.reason} Keeps checking; Ctrl+C stops it.`
     : `Another EDITH process (pid ${status.pid}) runs scheduled tasks; this daemon takes over if that process exits.`);
-  const stop = () => { scheduler.stop(); process.exit(0); };
+  const stopBackground = (await import("./features/index.js")).startFeatureBackground();
+  const stop = () => { scheduler.stop(); stopBackground(); process.exit(0); };
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
 }

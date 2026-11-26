@@ -32,6 +32,8 @@ import { createChatManager, createChatListStore } from './chats.js';
 import { activityFields } from './activity-event.js';
 import { createUpdateController, updateDownloads } from './updates.js';
 import { createTourStore } from './tour.js';
+import { createConnectionsController } from './connections.js';
+import { startFeatureBackground } from '../features/index.js';
 import { trustSystemCertificates } from '../system-ca.js';
 import { createBrowserManager } from './browser-view.js';
 import { setBrowserHost } from '../browser/host.js';
@@ -480,6 +482,17 @@ function installUpdateHandlers() {
   handle('tour-seen', () => tour.markSeen());
 }
 
+// Settings, Connections: the Microsoft 365 sign-in. Options are checked in
+// the controller; the renderer only ever receives its plain view.
+function installConnectionHandlers() {
+  const connections = createConnectionsController();
+  handle('connections', () => connections.view());
+  handle('connection-sign-in', options => connections.signIn(options));
+  handle('connection-cancel', () => connections.cancelSignIn());
+  handle('connection-sign-out', () => connections.signOut());
+  handle('connection-refresh', () => connections.refresh());
+}
+
 // EDITH's own browser: the Browser panel (the user's side) and the browser
 // tool's host (the agent's side). Its pages never reach these handlers: only
 // the main window's own page passes `handle`.
@@ -669,6 +682,7 @@ app.whenReady().then(async () => {
   installSessionHandlers();
   installSettingsHandlers();
   installUpdateHandlers();
+  installConnectionHandlers();
   installDataHandlers();
   installBrowserHandlers();
   // Offered when a stop does not finish: release the scheduler lock and every
@@ -712,6 +726,8 @@ app.whenReady().then(async () => {
   await window.loadURL(page);
   setCuaExcludedPids([window.webContents.getOSProcessId()]);
   updates.start();
+  // Periodic work of features, such as keeping the Microsoft 365 sign-in fresh.
+  app.on('before-quit', startFeatureBackground());
 
 }).catch(error => {
   dialog.showErrorBox('EDITH could not start', error.message);

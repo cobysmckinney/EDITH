@@ -629,8 +629,8 @@ const TEXT_RULES = [
     pattern: /getnetworkcredential\s*\(\s*\)\s*\.password|get-credential[\s\S]*(export-clixml|out-file|set-content|convertfrom-securestring)|ptrtostringauto[\s\S]*securestringtobstr|securestringtobstr/,
     reason: "exports a credential in readable form" },
   { category: "credentials", label: "Accesses EDITH's private config or secrets",
-    pattern: /\.edith[\\/]+(config|providers\.json|approvals\.json|secrets?|\.env|credentials?|tokens?)\b/,
-    reason: "EDITH's config holds API keys, and its approvals file controls what runs without asking" },
+    pattern: /\.edith[\\/]+(config|providers\.json|approvals\.json|secrets?|\.env|credentials?|tokens?|graph)\b/,
+    reason: "EDITH's config holds API keys and saved sign-ins, and its approvals file controls what runs without asking" },
 ];
 
 // ---------------------------------------------------------------------------

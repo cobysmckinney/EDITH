@@ -58,7 +58,17 @@ const TOOL_LABELS = {
   host_note: "Noting host fact",
   bot_create: "Creating bot", bot_list: "Checking bots", bot_get: "Reading bot", bot_update: "Updating bot",
   bot_run: "Starting bot", bot_notebook: "Updating bot notebook", bot_delete: "Deleting bot",
+  graph_status: "Checking Microsoft 365 sign-in", graph_sign_in: "Signing in to Microsoft 365",
+  graph_sign_out: "Signing out of Microsoft 365", graph_request: "Microsoft 365",
 };
+
+// "POST /me/messages/AAMkAGI2…/send": long ids are shortened so the action
+// at the end of a Graph path stays visible.
+function graphTarget(args) {
+  const path = String(args.path ?? "").split("?")[0].replace(/^https?:\/\/[^/]+/i, "")
+    .split("/").map((part) => part.length > 24 ? `${part.slice(0, 8)}…` : part).join("/");
+  return `${String(args.method ?? "GET").toUpperCase()} ${path}`;
+}
 
 const COMPUTER_LABELS = {
   status: "Checking Cua", list_windows: "Finding windows", list_apps: "Finding apps",
@@ -90,7 +100,8 @@ export function describeTool(tool) {
     : tool.name === "delegate_task" ? `Subagent ${typeof args.agent === "string" ? args.agent.slice(0, 40) : "researcher"}`
     : TOOL_LABELS[tool.name] || tool.name;
   // Avoid echoing typed text, clipboard contents, or entire shell commands.
-  const target = args.path || args.filename || args.pattern || args.title || args.process ||
+  const target = (tool.name === "graph_request" ? graphTarget(args) : "") ||
+    args.path || args.filename || args.pattern || args.title || args.process ||
     args.query || args.url || args.task ||
     (tool.name === "use_skill" || tool.name.startsWith("memory_") || tool.name.startsWith("script_") ? args.name : "") ||
     (tool.name.startsWith("host_") ? args.name || args.host : "") ||

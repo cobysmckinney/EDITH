@@ -4,6 +4,7 @@ import { PageHeader, Toggle, ConfirmButton, useLoader, SettingsGroup, SettingRow
 import { ProvidersSettings } from './ProvidersSettings.jsx';
 import { UpdatesSettings } from './UpdatesSettings.jsx';
 import { SubagentsSettings } from './SubagentsSettings.jsx';
+import { ConnectionsSettings } from './ConnectionsSettings.jsx';
 import { LEARNING_MODE_LABELS } from './learning-view.js';
 
 const api = window.edith;
@@ -14,6 +15,7 @@ export const SETTINGS_TABS = [
   ['general', 'General', 'settings'],
   ['models', 'Models', 'layers'],
   ['subagents', 'Subagents', 'agents'],
+  ['connections', 'Connections', 'link'],
   ['web', 'Web search', 'globe'],
   ['permissions', 'Permissions', 'shield'],
   ['system', 'Storage and updates', 'folder'],
@@ -239,6 +241,7 @@ export function SettingsPanel({ initial, tab, onTab, onSave, onEditGuidance, pro
         <h2 className="settings-panel-title">{label}</h2>
         {id === 'models' && <ProvidersSettings view={providers} onChanged={onProvidersChanged} onUse={onUseModel} onError={onError} />}
         {id === 'subagents' && <SubagentsSettings providers={providers} onError={onError} />}
+        {id === 'connections' && <ConnectionsSettings onError={onError} />}
         {id === 'permissions' && <Permissions onError={onError} />}
         {id === 'system' && <><Storage onError={onError} /><UpdatesSettings onError={onError} onStartTour={onStartTour} /></>}
         {['general', 'models', 'web'].includes(id) && (!settingsReady ? <p className="page-note">Loading settings…</p> : <>

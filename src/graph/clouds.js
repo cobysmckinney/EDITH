@@ -1,0 +1,84 @@
+// Microsoft clouds: where a user signs in and where Microsoft Graph lives.
+// The cloud chosen at sign-in decides both, so a US Government account never
+// talks to the commercial endpoints (and the other way round).
+export const GRAPH_CLOUDS = Object.freeze({
+  Global: Object.freeze({ login: "https://login.microsoftonline.com", graph: "https://graph.microsoft.com", tenant: "common" }),
+  USGov: Object.freeze({ login: "https://login.microsoftonline.us", graph: "https://graph.microsoft.us", tenant: "organizations" }),
+  USGovDoD: Object.freeze({ login: "https://login.microsoftonline.us", graph: "https://dod-graph.microsoft.us", tenant: "organizations" }),
+});
+
+export const CLOUD_NAMES = Object.freeze(Object.keys(GRAPH_CLOUDS));
+export const DEFAULT_CLOUD = "Global";
+
+// The public client Microsoft publishes for signed-in command-line access to
+// Graph ("Microsoft Graph Command Line Tools", the one Connect-MgGraph uses).
+// It exists in every cloud and accepts http://localhost redirects. Set
+// GRAPH_CLIENT_ID to use an app registered in your own tenant instead.
+export const DEFAULT_CLIENT_ID = "14d82eec-204b-4c2f-b7e8-296a70dab67e";
+
+// Delegated permissions for everyday read and write work in the signed-in
+// user's own mailbox, calendar, contacts, tasks and OneDrive.
+export const DEFAULT_PERMISSIONS = Object.freeze([
+  "User.Read", "Mail.ReadWrite", "Mail.Send", "MailboxSettings.Read", "Calendars.ReadWrite", "Contacts.ReadWrite",
+  "Tasks.ReadWrite", "Files.ReadWrite",
+]);
+
+const OIDC_SCOPES = ["openid", "profile", "offline_access"];
+const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const TENANT = /^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$/;
+const PERMISSION = /^[A-Za-z][A-Za-z0-9]*(?:\.[A-Za-z0-9]+){1,4}$/;
+
+export function cloudNamed(name = DEFAULT_CLOUD) {
+  const key = CLOUD_NAMES.find((candidate) => candidate.toLowerCase() === String(name).toLowerCase());
+  if (!key) throw new Error(`Unknown cloud ${JSON.stringify(name)}. Use one of: ${CLOUD_NAMES.join(", ")}.`);
+  return { name: key, ...GRAPH_CLOUDS[key] };
+}
+
+export function normalizeClientId(value) {
+  const id = String(value ?? "").trim();
+  if (!id) return DEFAULT_CLIENT_ID;
+  if (!GUID.test(id)) throw new Error("GRAPH_CLIENT_ID must be an application (client) ID such as 14d82eec-204b-4c2f-b7e8-296a70dab67e.");
+  return id.toLowerCase();
+}
+
+// A tenant id, a verified domain, or one of the shared endpoints.
+export function normalizeTenant(value, cloud) {
+  const tenant = String(value ?? "").trim();
+  if (!tenant) return cloud.tenant;
+  if (!TENANT.test(tenant)) throw new Error("tenant must be a tenant ID or domain, such as contoso.onmicrosoft.com.");
+  return tenant.toLowerCase();
+}
+
+// Graph permission names as the user or model writes them: "Mail.ReadWrite".
+export function normalizePermissions(values = []) {
+  if (!Array.isArray(values)) throw new Error("scopes must be a list of Microsoft Graph permission names.");
+  const names = [];
+  for (const value of values) {
+    const name = permissionName(value);
+    if (!PERMISSION.test(name)) throw new Error(`${JSON.stringify(String(value).slice(0, 80))} is not a Microsoft Graph permission name (expected something like Mail.ReadWrite).`);
+    if (!names.some((existing) => existing.toLowerCase() === name.toLowerCase())) names.push(name);
+  }
+  return names;
+}
+
+// "https://graph.microsoft.us/Mail.Read" and "Mail.Read" name one permission.
+function permissionName(value) {
+  return String(value ?? "").trim().replace(/^https:\/\/[^/]+\//i, "");
+}
+
+// The scope parameter for a sign-in. National clouds need each permission
+// qualified with that cloud's Graph address; the commercial cloud accepts it.
+export function scopeParameter(cloud, permissions) {
+  return [...permissions.map((name) => `${cloud.graph}/${name}`), ...OIDC_SCOPES].join(" ");
+}
+
+// Everything this account already consented to, and nothing new.
+export function grantedOnlyScope(cloud) {
+  return [`${cloud.graph}/.default`, ...OIDC_SCOPES].join(" ");
+}
+
+// The permission names in a token response's scope string.
+export function grantedPermissions(scope) {
+  return String(scope ?? "").split(/\s+/).map(permissionName)
+    .filter((name) => name && !["openid", "profile", "offline_access", "email", ".default"].includes(name.toLowerCase()));
+}

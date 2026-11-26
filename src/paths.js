@@ -73,7 +73,10 @@ export function sameFile(pathA, pathB) {
   return a !== null && a === fileIdentity(statOrNull(pathB));
 }
 
-const privateFiles = () => [CONFIG_PATH, LEGACY_NOTES_PATH, join(CONFIG_DIR, "connections.json")];
+// connections.json is the retired connector's token file; graph/ holds the
+// Microsoft 365 sign-in (src/graph/token-store.js).
+const privateFiles = () => [CONFIG_PATH, LEGACY_NOTES_PATH, join(CONFIG_DIR, "connections.json"),
+  join(CONFIG_DIR, "graph", "token.bin"), join(CONFIG_DIR, "graph", "account.json")];
 
 // Identities of saved session files, or null when they cannot be listed
 // safely (privacy cannot be established).

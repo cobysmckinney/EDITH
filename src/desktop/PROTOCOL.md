@@ -195,6 +195,30 @@ after setup, when the shown chat is ready and no question is waiting.
 Settings, Storage and updates replays the tour or the newest release's "What's new".
 To announce a feature, add a step whose `since` is the release version.
 
+### Connections (`window.edith.connections`)
+
+Settings, Connections: the Microsoft 365 sign-in (`src/desktop/connections.js`
+over `src/graph/connection.js`). The same sign-in serves the `graph_*` tools
+of every chat. Every method resolves the same view; no token, code verifier
+or refresh token is ever part of it.
+
+| Method | Resolves to | Notes |
+| --- | --- | --- |
+| `status()` | `{ microsoft }` | See the view below. Poll it (the page uses 700 ms) while `phase` is not `idle`. |
+| `signIn(options)` | `status()` result | `{ cloud: 'Global'\|'USGov'\|'USGovDoD', tenant?, method?: 'browser'\|'device_code', grantedOnly? }`; anything else is refused by the preload and again in main. Starts the sign-in and resolves at once with `phase: 'signing-in'`. The client id and permissions are never taken from the renderer. |
+| `cancelSignIn()` | `status()` result | Ends a sign-in started here. One started by `graph_sign_in` in a chat belongs to that chat. |
+| `signOut()` | `status()` result | Removes the sign-in from this computer. |
+| `refresh()` | `status()` result | "Check now": renews the sign-in at once. |
+
+`microsoft`: `{ signedIn, account: { username, name, cloud, tenant, permissions, signedInAt } | null, problem, saved, phase, method, code, error, refreshedAt, refreshHours, refreshError, clouds, cloud }`.
+`phase` is `idle`, `signing-in` (started here), `signing-in-chat` or
+`refreshing`. `code` is `{ userCode, verificationUri }` during a device-code
+sign-in (the address is https or empty; the page opens it with
+`openExternal`). `problem` says why a saved sign-in stopped working
+(`account` set and `signedIn` false: expired). `saved` is false where the
+sign-in lives only in memory. `refreshedAt` is when this process last
+renewed the sign-in; main renews it every `refreshHours` on its own.
+
 ### Settings while chats work
 
 Model, provider, endpoint, key and tool mode are process-wide. `saveSettings`,

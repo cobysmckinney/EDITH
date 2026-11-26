@@ -12,7 +12,7 @@ Don't use for: triaging one inbox thread by thread (inbox-triage), a single day'
 
 ## Before starting
 
-Establish the time zone, review period (default: the last 7 days), planning horizon (default: the next 7 days), and the systems to cover: calendar, task list or project tool, notes, and flagged email or chat. Check memory_search for saved projects, recurring commitments and review preferences. When two systems disagree about a task, ask which is the source of truth. The request authorizes reading. Creating events, changing tasks or sending follow-ups needs approval. Unattended scheduled runs only read, write the review to a file, and notify.
+Establish the time zone, review period (default: the last 7 days), planning horizon (default: the next 7 days), and the systems to cover: calendar, task list or project tool, notes, and flagged email or chat. For a Microsoft 365 calendar, To Do list and mailbox, use the graph tools (load_tools graph). Check memory_search for saved projects, recurring commitments and review preferences. When two systems disagree about a task, ask which is the source of truth. The request authorizes reading. Creating events, changing tasks or sending follow-ups needs approval. Unattended scheduled runs only read, write the review to a file, and notify.
 
 ## Procedure
 
