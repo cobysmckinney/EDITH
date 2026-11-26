@@ -1308,8 +1308,9 @@ TOOL EXECUTION PROTOCOLS
            ref is refused. A click on a control that something covers (a
            cookie banner, a dialog) is refused with what covers it. read
            returns the page text in pages; screenshot sends the page as an
-           image for one model request, and click by x, y takes a point from
-           it. wait_for waits for text, part of the address, or the page to
+           image for one model request (the newest 12 are kept, in a
+           temporary folder of that EDITH process's own that is removed when
+           EDITH closes), and click by x, y takes a point from it. wait_for waits for text, part of the address, or the page to
            settle (at most 15 s; a timeout means "not seen", not absent).
            navigate, back, forward, reload, close_tab, tabs and downloads
            manage the tabs; dialog answers a page's alert, confirm or prompt;

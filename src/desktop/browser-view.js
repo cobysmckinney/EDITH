@@ -12,12 +12,12 @@
 // holder window: a view outside any window (or in a minimized one) stops
 // rendering and answering input, a view in a hidden window does not.
 import { app, BrowserWindow, WebContentsView, dialog, session, shell } from "electron";
-import { mkdirSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { mkdirSync } from "node:fs";
+import { basename } from "node:path";
 import { createPageDriver, PageRefusal } from "./browser-driver.js";
 import { isWebUrl, browserOperationEffect } from "../browser/operations.js";
 import { pageRequestNotes } from "../browser/page-requests.js";
+import { createScreenshotStore } from "../browser/screenshots.js";
 import { browserUserAgent, addressToUrl, safeFileName, uniquePath } from "../browser/addresses.js";
 import { certificateChoices, certificateSite, certificateWaitNote, CERTIFICATE_REQUEST_ID, MAX_CERTIFICATE_CHOICES } from "../browser/client-certificates.js";
 import { recordDiagnostic } from "../diagnostics.js";
@@ -25,7 +25,6 @@ import { recordDiagnostic } from "../diagnostics.js";
 export const HOLDER_SIZE = Object.freeze({ width: 1280, height: 800 });
 export const MAX_TABS = 12;
 const MAX_DOWNLOADS = 20;
-const MAX_SCREENSHOTS = 12;
 // Certificate requests one tab may have waiting; a later one is declined.
 const MAX_CERTIFICATE_REQUESTS = 8;
 const AGENT_ACTIVE_MS = 4_000;
@@ -52,12 +51,12 @@ function validBounds(bounds) {
 }
 
 // options: profilePath (the browser's own profile folder), send(event) to the
-// renderer, screenshotFolder.
-export function createBrowserManager({ profilePath, send = () => {}, screenshotFolder = join(tmpdir(), "edith-browser") } = {}) {
+// renderer, screenshots (where page screenshots are kept: src/browser/screenshots.js).
+export function createBrowserManager({ profilePath, send = () => {}, screenshots = createScreenshotStore() } = {}) {
   const tabs = new Map();
   const downloads = [];
   let mainWindow = null, holder = null, browserSession = null;
-  let activeTabId = null, panelBounds = null, nextTab = 1, nextDownload = 1, nextShot = 1, nextCertificateRequest = 1, disposed = false, stateTimer = null, choosingFiles = false;
+  let activeTabId = null, panelBounds = null, nextTab = 1, nextDownload = 1, nextCertificateRequest = 1, disposed = false, stateTimer = null, choosingFiles = false;
 
   function profile() {
     if (browserSession) return browserSession;
@@ -211,19 +210,6 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshotF
     stateTimer = setTimeout(publish, 80);
   }
 
-  function saveScreenshot(bytes, extension) {
-    mkdirSync(screenshotFolder, { recursive: true, mode: 0o700 });
-    const path = join(screenshotFolder, `page-${process.pid}-${nextShot++}.${extension}`);
-    writeFileSync(path, bytes, { mode: 0o600 });
-    // Screenshots are for one model request; keep only the newest few.
-    try {
-      const mine = readdirSync(screenshotFolder).filter((name) => name.startsWith(`page-${process.pid}-`))
-        .sort((a, b) => Number(a.split("-")[2].split(".")[0]) - Number(b.split("-")[2].split(".")[0]));
-      for (const name of mine.slice(0, -MAX_SCREENSHOTS)) unlinkSync(join(screenshotFolder, name));
-    } catch { /* cleanup is best effort */ }
-    return path;
-  }
-
   // Only web pages: never file:, chrome: or another app's link scheme.
   const blockUnlessWeb = (event, url) => { if (!isWebUrl(url)) event.preventDefault(); };
 
@@ -247,7 +233,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshotF
       // Page loads so far: what was asked of one page is not given to the next.
       loads: 0, certificateRequests: [] };
     const contents = viewInstance.webContents;
-    tab.driver = createPageDriver(contents, { isDisplayed: () => displayed(tab), saveImage: saveScreenshot, onDialogChange: () => dialogChanged(tab),
+    tab.driver = createPageDriver(contents, { isDisplayed: () => displayed(tab), saveImage: screenshots.save, onDialogChange: () => dialogChanged(tab),
       waitingForUser: () => tab.certificateRequests.length > 0, onPageRequest: (request) => pageRequested(tab, request) });
     // The page connection needs a document to attach to. A new tab waits for
     // its blank page. A window a page opened has one from the start and is
@@ -612,6 +598,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshotF
       tabs.clear();
       if (holder && !holder.isDestroyed()) holder.destroy();
       holder = null;
+      screenshots.dispose();
     },
   };
 }

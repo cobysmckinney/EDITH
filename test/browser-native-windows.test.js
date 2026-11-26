@@ -1,8 +1,12 @@
 // EDITH's browser opens no window for a page, and keeps what it writes and
 // holds to itself: what a page asked for and did not get, screenshots, the
 // profile. The tabs themselves are checked in Electron (test/desktop-smoke.js).
-import test from "node:test";
+import test, { after } from "node:test";
 import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
+import { createScreenshotStore, pruneStaleScreenshots } from "../src/browser/screenshots.js";
 import { pageRequestNotes, PAGE_REQUEST_KINDS } from "../src/browser/page-requests.js";
 import { pageDialogScript, frameWindowScript, parseDialogRequest, DIALOG_PATH, PRINT_REQUEST } from "../src/browser/page-dialogs.js";
 import { createPageDriver } from "../src/desktop/browser-driver.js";
@@ -39,6 +43,10 @@ function standInTab() {
   return { webContents, sent, emit: (method, params, sessionId) => onMessage({}, method, params, sessionId) };
 }
 const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+const fixture = mkdtempSync(join(tmpdir(), "edith-native-windows-"));
+after(() => rmSync(fixture, { recursive: true, force: true }));
+const emptyFolder = (name) => { const path = join(fixture, name); mkdirSync(path); return path; };
 
 test("what a page asked for and did not get is told once each, in words", () => {
   assert.deepEqual(pageRequestNotes([]), []);
@@ -171,4 +179,78 @@ test("a print request is answered at once and is never a dialog to answer", asyn
   const broken = standInTab();
   createPageDriver(broken.webContents, { onPageRequest: () => { throw new Error("no"); } });
   assert.doesNotThrow(() => broken.emit("Page.fileChooserOpened", { mode: "selectSingle", backendNodeId: 1 }));
+});
+
+test("screenshots go to a folder of this process's own and leave with it", () => {
+  const directory = emptyFolder("shots");
+  const store = createScreenshotStore({ directory, keep: 3 });
+  assert.deepEqual(readdirSync(directory), [], "no folder until there is a screenshot");
+  const first = store.save(Buffer.from("one"), "png");
+  const folder = dirname(first);
+  assert.equal(dirname(folder), directory);
+  assert.match(basename(folder), new RegExp(`^edith-browser-pages-${process.pid}-[A-Za-z0-9]{6}$`), "a new folder under a name nobody could prepare");
+  assert.equal(readFileSync(first, "utf8"), "one");
+  if (process.platform !== "win32") {
+    assert.equal(statSync(folder).mode & 0o777, 0o700);
+    assert.equal(statSync(first).mode & 0o777, 0o600);
+  }
+  // Only the newest few stay.
+  const paths = [first, ...["two", "three", "four", "five"].map((text) => store.save(Buffer.from(text), "jpg"))];
+  assert.equal(new Set(paths).size, 5);
+  assert.deepEqual(paths.map((path) => existsSync(path)), [false, false, true, true, true]);
+  assert.ok(paths.every((path) => dirname(path) === folder));
+  // Closing the browser removes them all; a later screenshot starts a new folder.
+  store.dispose();
+  assert.deepEqual(readdirSync(directory), []);
+  store.dispose();
+  const again = store.save(Buffer.from("six"), "png");
+  assert.notEqual(dirname(again), folder);
+  // A folder cleared away under the store (a temp cleaner) is replaced.
+  rmSync(dirname(again), { recursive: true });
+  const replaced = store.save(Buffer.from("seven"), "png");
+  assert.equal(readFileSync(replaced, "utf8"), "seven");
+  store.dispose();
+  assert.deepEqual(readdirSync(directory), []);
+});
+
+test("screenshots a process left behind are removed by the next one", () => {
+  const directory = emptyFolder("stale");
+  const LIVE = 4242, GONE = 4343, SELF = 4444;
+  const alive = (pid) => pid === LIVE;
+  const folderOf = (pid, suffix = "AbC123") => { const path = join(directory, `edith-browser-pages-${pid}-${suffix}`); mkdirSync(path); writeFileSync(join(path, "page-1.png"), "x"); return path; };
+  const live = folderOf(LIVE), gone = folderOf(GONE), earlierSelf = folderOf(SELF), own = folderOf(SELF, "Own456");
+  // Not ours to remove: other names, and a file that only looks like one of the folders.
+  const others = ["edith-browser-tool-AbC123", "edith-browser-pages-4343-toolong1", "edith-browser-pages-x-AbC123"].map((name) => { mkdirSync(join(directory, name)); return join(directory, name); });
+  const lookalike = join(directory, "edith-browser-pages-4343-File12");
+  writeFileSync(lookalike, "not a folder");
+  // What earlier versions left in the shared folder: one from a process that is gone, one still in use.
+  const legacy = join(directory, "edith-browser");
+  mkdirSync(legacy);
+  for (const name of [`page-${GONE}-3.png`, `page-${SELF}-1.jpg`, `page-${LIVE}-1.png`, "notes.txt"]) writeFileSync(join(legacy, name), "x");
+
+  pruneStaleScreenshots(directory, { keep: own, pid: SELF, alive });
+  assert.deepEqual([live, gone, earlierSelf, own].map((path) => existsSync(path)), [true, false, false, true]);
+  assert.ok([...others, lookalike].every((path) => existsSync(path)));
+  assert.deepEqual(readdirSync(legacy).sort(), ["notes.txt", `page-${LIVE}-1.png`], "pictures of processes that are gone are removed; the rest stays");
+
+  // Once nothing is left in it, the shared folder goes too.
+  const emptied = emptyFolder("legacy-only");
+  mkdirSync(join(emptied, "edith-browser"));
+  writeFileSync(join(emptied, "edith-browser", `page-${GONE}-1.png`), "x");
+  pruneStaleScreenshots(emptied, { pid: SELF, alive });
+  assert.deepEqual(readdirSync(emptied), []);
+  // A missing directory is nothing to do.
+  assert.doesNotThrow(() => pruneStaleScreenshots(join(fixture, "missing"), { alive }));
+});
+
+test("a link where a screenshot folder should be is never followed", { skip: process.platform === "win32" && "creating links needs a privilege on Windows" }, () => {
+  const directory = emptyFolder("links");
+  const target = emptyFolder("elsewhere");
+  writeFileSync(join(target, "keep.txt"), "x");
+  symlinkSync(target, join(directory, "edith-browser-pages-4343-Link12"));
+  symlinkSync(target, join(directory, "edith-browser"));
+  writeFileSync(join(target, "page-4343-1.png"), "x");
+  pruneStaleScreenshots(directory, { pid: 1, alive: () => false });
+  assert.deepEqual(readdirSync(target).sort(), ["keep.txt", "page-4343-1.png"]);
+  assert.equal(readdirSync(directory).length, 2);
 });
