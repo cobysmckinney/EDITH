@@ -34,7 +34,7 @@ const BOUNDS_KEYS = ['x', 'y', 'width', 'height'];
 const validBounds = bounds => bounds === null || (bounds && typeof bounds === 'object'
   && BOUNDS_KEYS.every(key => Number.isSafeInteger(bounds[key]) && bounds[key] >= 0 && bounds[key] <= 20000));
 const browser = Object.freeze({
-  // { tabs: [{ id, title, url, loading, canGoBack, canGoForward, agent, crashed }], activeTabId, downloads }
+  // { tabs: [{ id, title, url, loading, canGoBack, canGoForward, agent, crashed, dialog, certificate }], activeTabId, downloads }
   state: () => invoke('browser:state'),
   // A new tab; an empty address opens a blank one. Resolves the tab id.
   open: (address = '') => (validAddress(address) ? invoke('browser:open', address) : Promise.reject(new Error('Invalid address.'))),
@@ -55,6 +55,13 @@ const browser = Object.freeze({
   // prompt's text. Resolves false when that dialog is no longer waiting.
   answerDialog: (tabId, accept, text = null) => (typeof accept === 'boolean' && (text === null || (typeof text === 'string' && text.length <= 2000))
     ? callTab('browser:dialog', tabId, accept, text) : Promise.reject(new Error('Invalid dialog answer.'))),
+  // Answers a site's request for a client certificate (a smart card, or one
+  // installed on this computer): the place of the chosen one among the
+  // request's choices, or null to continue without one. Resolves false when
+  // that request is no longer waiting.
+  chooseCertificate: (tabId, requestId, index = null) => (typeof requestId === 'string' && /^c[1-9][0-9]{0,8}$/.test(requestId)
+    && (index === null || (Number.isSafeInteger(index) && index >= 0 && index < 50))
+    ? callTab('browser:certificate', tabId, requestId, index) : Promise.reject(new Error('Invalid certificate choice.'))),
   // Signs out of every site: clears the browser's cookies, site data and cache.
   clearData: () => invoke('browser:clear-data'),
   showDownload: id => (typeof id === 'string' && /^d[1-9][0-9]{0,8}$/.test(id) ? invoke('browser:show-download', id) : Promise.reject(new Error('Invalid download.'))),

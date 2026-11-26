@@ -73,8 +73,10 @@ function evaluationError(details) {
 
 // options: isDisplayed() says whether the tab is on screen; saveImage(bytes,
 // extension) stores a screenshot and returns its path; onDialogChange() is
-// called when a page dialog opens or closes.
-export function createPageDriver(webContents, { isDisplayed = () => true, saveImage, onDialogChange = () => {} } = {}) {
+// called when a page dialog opens or closes; waitingForUser() says whether
+// the page is held until the user answers something only they can (a
+// certificate choice), so that nothing here waits for a load meanwhile.
+export function createPageDriver(webContents, { isDisplayed = () => true, saveImage, onDialogChange = () => {}, waitingForUser = () => false } = {}) {
   const debug = webContents.debugger;
   const dialogToken = randomBytes(12).toString("hex");
   let worldContextId = null;
@@ -212,7 +214,7 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
   async function settle(signal) {
     await sleep(SETTLE_MS, signal);
     const deadline = Date.now() + SETTLE_LOAD_MS;
-    while (!dialog && !webContents.isDestroyed() && webContents.isLoadingMainFrame() && Date.now() < deadline) await sleep(100, signal);
+    while (!dialog && !waitingForUser() && !webContents.isDestroyed() && webContents.isLoadingMainFrame() && Date.now() < deadline) await sleep(100, signal);
     await nudge();
     return !webContents.isDestroyed() && webContents.isLoadingMainFrame();
   }
@@ -366,7 +368,10 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
   // while still loading instead of holding the turn.
   async function navigate(url, signal) {
     const loaded = webContents.loadURL(url).then(() => ({ status: "loaded" }), (error) => ({ status: "failed", code: error.code ?? "", message: error.message }));
-    const outcome = await Promise.race([loaded, sleep(LOAD_TIMEOUT_MS, signal).then(() => ({ status: "loading" }))]);
+    // A load held for the user's answer is reported as still loading at once.
+    let over = false;
+    const held = (async () => { while (!over && !waitingForUser()) await sleep(100, signal); return { status: "loading" }; })();
+    const outcome = await Promise.race([loaded, held, sleep(LOAD_TIMEOUT_MS, signal).then(() => ({ status: "loading" }))]).finally(() => { over = true; });
     // ERR_ABORTED: the page redirected itself or the address was a download.
     if (outcome.status === "failed" && outcome.code !== "ERR_ABORTED") {
       return { error: `The page could not be loaded: ${outcome.code || outcome.message}.`, ...location() };

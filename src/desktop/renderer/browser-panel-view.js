@@ -15,7 +15,7 @@ export function browserViewOf(view) {
   const tabs = view.tabs.filter(tab => tab && typeof tab.id === 'string').map(tab => ({
     id: tab.id, title: String(tab.title ?? ''), url: String(tab.url ?? ''), loading: tab.loading === true,
     canGoBack: tab.canGoBack === true, canGoForward: tab.canGoForward === true, agent: tab.agent === true, crashed: tab.crashed === true,
-    dialog: dialogOf(tab.dialog),
+    dialog: dialogOf(tab.dialog), certificate: certificateOf(tab.certificate),
   }));
   const downloads = (Array.isArray(view.downloads) ? view.downloads : []).filter(item => item && typeof item.id === 'string').map(item => ({
     id: item.id, name: String(item.name ?? ''), state: String(item.state ?? ''), received: Number(item.received) || 0, total: Number(item.total) || 0,
@@ -28,6 +28,36 @@ export function browserViewOf(view) {
 function dialogOf(dialog) {
   if (!dialog || !['alert', 'confirm', 'prompt'].includes(dialog.type)) return null;
   return { type: dialog.type, message: String(dialog.message ?? ''), defaultText: String(dialog.default_text ?? '') };
+}
+
+// A site's request for a client certificate waiting for the user's choice,
+// or null. A choice is named by its place in `choices`.
+function certificateOf(certificate) {
+  if (!certificate || typeof certificate.id !== 'string' || !/^c[1-9][0-9]{0,8}$/.test(certificate.id) || !Array.isArray(certificate.choices)) return null;
+  const choices = certificate.choices.slice(0, 50).map(choice => ({
+    name: String(choice?.name ?? ''), issuer: String(choice?.issuer ?? ''), serial: String(choice?.serial ?? ''), expires: String(choice?.expires ?? ''),
+    expired: choice?.expired === true, uses: (Array.isArray(choice?.uses) ? choice.uses : []).map(String),
+  }));
+  return { id: certificate.id, site: String(certificate.site ?? ''), choices };
+}
+
+// The line under a certificate's name: who issued it, what it is for and
+// when it ends. A card's certificates often share a name and differ here.
+export function certificateDetail(choice) {
+  return [
+    choice.issuer && `Issued by ${choice.issuer}`,
+    choice.uses.join(', '),
+    choice.expires && `${choice.expired ? 'Expired' : 'Expires'} ${choice.expires}`,
+    choice.serial && `Serial ${choice.serial.length > 12 ? `…${choice.serial.slice(-8)}` : choice.serial}`,
+  ].filter(Boolean).join(' · ');
+}
+
+// The certificate selected when the choices appear: the first that has not
+// expired and is for signing in to websites, else the first not expired.
+export function defaultCertificate(choices) {
+  const usable = choices.map((choice, index) => ({ choice, index })).filter(({ choice }) => !choice.expired);
+  const forSignIn = usable.find(({ choice }) => choice.uses.includes('Website sign-in') && !choice.uses.includes('Email'));
+  return (forSignIn ?? usable[0])?.index ?? 0;
 }
 
 export function hostOf(url) {

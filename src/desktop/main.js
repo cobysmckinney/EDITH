@@ -530,6 +530,13 @@ function installBrowserHandlers() {
     if (typeof accept !== 'boolean' || (text !== null && (typeof text !== 'string' || text.length > 2000))) throw new Error('Invalid dialog answer.');
     return browser.user.answerDialog(tab(id), accept, text ?? undefined);
   });
+  // The user's client certificate for a site that asked: a place among the
+  // request's choices, or null for none. Certificates never cross to the page.
+  handle('browser:certificate', (id, requestId, index = null) => {
+    if (typeof requestId !== 'string' || !/^c[1-9][0-9]{0,8}$/.test(requestId)) throw new Error('Invalid certificate request.');
+    if (index !== null && !(Number.isSafeInteger(index) && index >= 0 && index < 50)) throw new Error('Invalid certificate choice.');
+    return browser.user.chooseCertificate(tab(id), requestId, index);
+  });
   handle('browser:clear-data', () => browser.user.clearData());
   handle('browser:show-download', id => {
     if (typeof id !== 'string' || !/^d[1-9][0-9]{0,8}$/.test(id)) throw new Error('Invalid download.');
