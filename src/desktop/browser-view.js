@@ -22,6 +22,7 @@ import { claimProfile, refreshProfileClaim, releaseProfile, PROFILE_REFRESH_MS, 
 import { browserUserAgent, addressToUrl, safeFileName, uniquePath } from "../browser/addresses.js";
 import { certificateChoices, certificateSite, certificateWaitNote, CERTIFICATE_REQUEST_ID, MAX_CERTIFICATE_CHOICES } from "../browser/client-certificates.js";
 import { recordDiagnostic } from "../diagnostics.js";
+import { fillApprovalText } from "../browser/fill-form.js";
 
 export const HOLDER_SIZE = Object.freeze({ width: 1280, height: 800 });
 export const MAX_TABS = 12;
@@ -566,6 +567,8 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       case "type": return `Type ${quoted(args.text)} into ${target}${args.replace ? ", replacing what it holds" : ""}${args.submit ? ", then press Enter" : ""}${page}`;
       case "press": return `Press ${args.key}${target ? ` on ${target}` : ""}${page}`;
       case "select": return `Choose ${args.options.map(quoted).join(", ")} in ${target}${page}`;
+      // Every field and its value, since one approval covers them all.
+      case "fill": return `${fillApprovalText(args, live ? await live.driver.describeFill(args.fields, args.submit_ref) : null)}${page}`;
       case "upload": return `Attach ${args.files.length} file${args.files.length === 1 ? "" : "s"} (${args.files.map((path) => basename(path)).join(", ")}) to ${target}${page}`;
       case "dialog": {
         const open = live?.driver.pendingDialog();
