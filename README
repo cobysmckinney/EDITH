@@ -4,7 +4,8 @@ NAME
        EDITH - Even Dead I'm The Hero: general-purpose personal and workflow agent
 
 SYNOPSIS
-       node src/main.js
+       node src/main.js [desktop | scheduler | run-job <id> | check | debug]
+       node src/main.js --version | --help
        npm start
        npm start desktop
        npm start scheduler
@@ -340,12 +341,32 @@ DEBUG PACKS AND LOGS
        tool names or user text. Base64 is encoding, not encryption.
 
        /debug lists saved packs; /debug save takes a snapshot now.
-       npm run debug saves a snapshot and prints its path.
-       npm run debug -- --latest prints the newest pack for copying.
-       npm run debug -- --list lists saved packs.
-       npm run debug -- --run starts EDITH for a reproduction and saves a pack
-       after /exit. Add --print to also print the new pack.
-       src/debug.js exports parseDebugPackFile and decodeDebugPack.
+       node src/main.js debug (edith debug where the edith command is
+       installed) saves a snapshot and prints its path. It needs neither
+       npm nor a desktop that starts, and in an installed copy it runs in
+       the active release, so the pack names that release. npm run debug
+       is the same command in a checkout.
+       debug --latest prints the newest pack for copying.
+       debug --list lists saved packs.
+       debug --read [file] shows what a pack holds in plain text (the
+       newest saved one without a file): version, trigger, the incident
+       with its stack frames, settings flags, the recent tool timeline
+       with failure categories, and the last 30 events (--events <n> for
+       more or fewer). Use it to see what a pack contains before sending
+       it, or to read one you were sent. It prints only the fields a pack
+       is built from, as bounded plain lines.
+       debug --run starts EDITH for a reproduction and saves a pack after
+       /exit. Add --print to also print the new pack.
+       src/debug.js exports parseDebugPackFile, decodeDebugPack and
+       describeDebugPack.
+
+       node src/main.js --version prints the version, commit, channel and
+       whether this is an installed copy or a git checkout; --help lists
+       the modes; check unpacks the desktop runtime and test-starts it
+       (the same check as node src/desktop/launch.js --check, run in the
+       active release). A first argument that names no mode prints the
+       usage and exits with code 2; only no argument at all opens the
+       terminal interface.
 
        ~/.edith/logs holds a metadata-only event log, one JSON line per event
        and one file per day: request start and finish (duration, rounds, tool

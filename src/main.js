@@ -1,4 +1,5 @@
-// EDITH's entry point and launcher: node src/main.js [desktop|scheduler|run-job <id>].
+// EDITH's entry point and launcher: node src/main.js [mode] (the modes are in
+// src/cli.js; --help lists them).
 //
 // In an installed copy, updates live side by side under versions/ (see
 // src/update/versions.js). The launcher starts the active release's
