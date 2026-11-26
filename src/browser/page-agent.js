@@ -2,7 +2,11 @@
 // page's own scripts cannot see or change it). It turns the page into a
 // compact outline whose controls carry refs ("e12"), and resolves a ref back
 // to its element for an action. Refs live as long as the document: after a
-// navigation every ref is gone and a new snapshot is needed.
+// navigation every ref is gone and a new snapshot is needed. A ref number is
+// never used twice in a tab: the caller gives each new document the first
+// number it may use (firstRef), so a ref kept from an earlier page cannot name
+// a control of a later one. With reportRefs the answer is
+// { result, nextRef }, which is how the caller learns that number.
 //
 // pageAgent must stay self-contained: it is sent to the page as source text
 // (PAGE_AGENT_SOURCE) and called as pageAgent({ method, ...arguments }).
@@ -12,7 +16,7 @@ export function pageAgent(request) {
   const TEXT_CHARS = 300;
   const MAX_VISITED = 40_000;
   const POINTER_CHECK_LIMIT = 8_000;
-  const state = globalThis.__edithPageAgent ??= { next: 1, byRef: new Map(), byElement: new WeakMap() };
+  const state = globalThis.__edithPageAgent ??= { next: Number.isSafeInteger(request?.firstRef) && request.firstRef > 0 ? request.firstRef : 1, byRef: new Map(), byElement: new WeakMap() };
 
   const SKIPPED = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "HEAD", "META", "LINK", "TITLE", "BASE", "PARAM", "SOURCE", "TRACK", "COLGROUP", "COL"]);
   const BLOCKS = new Set(["P", "DIV", "LI", "UL", "OL", "DL", "DT", "DD", "TR", "TABLE", "THEAD", "TBODY", "TFOOT", "SECTION", "ARTICLE", "HEADER", "FOOTER",
@@ -487,7 +491,8 @@ export function pageAgent(request) {
   const methods = { snapshot, read, locate, focusField, focusRef, fieldValue, chooseOptions, scroll, waitState, fileInput, fileNames, describeRef, pageInfo };
   const method = methods[request?.method];
   if (!method) throw new Error(`Unknown page method: ${request?.method}`);
-  return method(request);
+  const result = method(request);
+  return request.reportRefs ? { result, nextRef: state.next } : result;
 }
 
 export const PAGE_AGENT_SOURCE = pageAgent.toString();

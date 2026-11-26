@@ -80,6 +80,11 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
   const debug = webContents.debugger;
   const dialogToken = randomBytes(12).toString("hex");
   let worldContextId = null;
+  // Refs are numbered for the tab, not for each document: a new document's
+  // refs start after the last one any earlier document handed out, so a ref
+  // the model kept from a page that is gone fails instead of naming another
+  // control (src/browser/page-agent.js).
+  let nextRef = 1;
   // Page dialogs waiting for an answer (src/browser/page-dialogs.js), oldest
   // first; `dialog` is the one to answer next, in the tool's words.
   let heldDialogs = [];
@@ -167,14 +172,18 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
     for (let attempt = 0; ; attempt++) {
       let response;
       try {
-        response = await cdp("Runtime.evaluate", { expression: pageAgentCall(method, args), contextId: await worldContext(), returnByValue: !handle, awaitPromise: false });
+        const expression = pageAgentCall(method, { ...args, firstRef: nextRef, reportRefs: !handle });
+        response = await cdp("Runtime.evaluate", { expression, contextId: await worldContext(), returnByValue: !handle, awaitPromise: false });
       } catch (error) {
         // The document changed under us: its world is gone. Try the new one once.
         if (attempt === 0 && /context|Execution context|uniqueContextId/i.test(error.message)) { worldContextId = null; continue; }
         throw error;
       }
       if (response.exceptionDetails) throw new PageRefusal(evaluationError(response.exceptionDetails));
-      return handle ? response.result.objectId : response.result.value;
+      if (handle) return response.result.objectId;
+      const { result, nextRef: reached } = response.result.value;
+      nextRef = Math.max(nextRef, reached);
+      return result;
     }
   }
 

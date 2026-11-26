@@ -69,7 +69,8 @@ export function isWebUrl(value) {
 
 const KINDS = {
   tab: (value) => typeof value === "string" && /^t[1-9][0-9]{0,5}$/.test(value),
-  ref: (value) => typeof value === "string" && /^e[1-9][0-9]{0,6}$/.test(value),
+  // Numbered for the tab's whole life, across every page it loads.
+  ref: (value) => typeof value === "string" && /^e[1-9][0-9]{0,8}$/.test(value),
   url: isWebUrl,
   text: (value) => typeof value === "string" && value.length <= 16_000,
   query: (value) => typeof value === "string" && value.length > 0 && value.length <= 200,

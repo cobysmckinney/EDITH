@@ -1305,12 +1305,14 @@ TOOL EXECUTION PROTOCOLS
            as an outline in which every control has a ref such as [e12];
            click, type, press, select and upload act on a ref. Refs belong to
            one page: after a navigation a new snapshot is needed, and a stale
-           ref is refused. A click on a control that something covers (a
-           cookie banner, a dialog) is refused with what covers it. read
-           returns the page text in pages; screenshot sends the page as an
-           image for one model request, and click by x, y takes a point from
-           it. wait_for waits for text, part of the address, or the page to
-           settle (at most 15 s; a timeout means "not seen", not absent).
+           ref is refused. Ref numbers are not reused within a tab, so a ref
+           kept from an earlier page never names a control of a later one.
+           A click on a control that something covers (a cookie banner, a
+           dialog) is refused with what covers it. read returns the page
+           text in pages; screenshot sends the page as an image for one
+           model request, and click by x, y takes a point from it. wait_for
+           waits for text, part of the address, or the page to settle (at
+           most 15 s; a timeout means "not seen", not absent).
            navigate, back, forward, reload, close_tab, tabs and downloads
            manage the tabs; dialog answers a page's alert, confirm or prompt;
            show brings a tab to your Browser panel, which EDITH uses to hand
