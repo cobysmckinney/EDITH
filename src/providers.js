@@ -23,6 +23,30 @@ function hostName(apiUrl) {
   try { return new URL(apiUrl).hostname; } catch { return "Provider"; }
 }
 
+// Where an endpoint's requests go: scheme, host, port and path. Spellings
+// that reach the same place compare equal (letter case of the scheme and
+// host, a default port, trailing slashes).
+function endpointAddress(apiUrl) {
+  try {
+    const url = new URL(apiUrl);
+    return `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
+  } catch { return null; }
+}
+
+// A saved API key is only ever sent to the address it was entered for. Any
+// other address needs its key entered again: another scheme, host or port,
+// and another path too, because gateways serve different services and
+// accounts under one host and a corrected path cannot be told from a move
+// to another of them.
+export function sameEndpoint(savedUrl, apiUrl) {
+  const address = endpointAddress(savedUrl);
+  return address !== null && address === endpointAddress(apiUrl);
+}
+
+export function keyNeededMessage(apiUrl) {
+  return `The address changed, so enter the API key for ${hostName(apiUrl)}. A saved key is only sent to the address it was saved for.`;
+}
+
 function cleanName(name, apiUrl) {
   const value = typeof name === "string" ? name.replace(/\s+/g, " ").trim().slice(0, 40) : "";
   return value || hostName(apiUrl);
@@ -217,9 +241,10 @@ function editedProvider(fields, state) {
   let apiUrl = '', apiKey = '';
   if (kind === 'api') {
     apiUrl = normalizeConfigValue("API_URL", String(fields.apiUrl ?? "").trim());
-    apiKey = typeof fields.apiKey === 'string' && fields.apiKey.trim()
-      ? normalizeConfigValue('API_KEY', fields.apiKey.trim()) : existing?.apiKey ?? '';
-    if (!apiKey) throw new Error("Enter an API key. For a local server that needs none, enter any placeholder.");
+    const entered = typeof fields.apiKey === 'string' ? fields.apiKey.trim() : '';
+    const kept = existing && sameEndpoint(existing.apiUrl, apiUrl) ? existing.apiKey : '';
+    apiKey = entered ? normalizeConfigValue('API_KEY', entered) : kept;
+    if (!apiKey) throw new Error(existing?.apiKey ? keyNeededMessage(apiUrl) : "Enter an API key. For a local server that needs none, enter any placeholder.");
   }
   return {
     id: existing?.id ?? `p-${randomUUID().slice(0, 8)}`, kind,
@@ -233,7 +258,9 @@ function editedProvider(fields, state) {
   };
 }
 
-// Adds a provider, or updates one by id. A blank key keeps the saved key.
+// Adds a provider, or updates one by id. A blank key keeps the saved key
+// while the address stays the same (sameEndpoint); a changed address needs
+// its key, so a saved key never goes to a host it was not entered for.
 export function saveProvider(fields, path = PROVIDERS_PATH) {
   if (!fields || typeof fields !== "object") throw new Error("Invalid provider.");
   let provider;

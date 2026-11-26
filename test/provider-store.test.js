@@ -245,3 +245,164 @@ test("providers past the limit of twenty stay in the file and appear when there 
   assert.equal(shown.length, 20);
   assert.ok(shown.includes("p-20") && !shown.includes("p-5"));
 });
+
+// --- A saved key goes only to the address it was saved for (#81) -------------
+
+const SAVED_URL = "https://two.example/v1";
+// Every way the address can move: scheme, host, port, and a path that
+// reaches another service or account on the same host.
+const OTHER_ADDRESSES = [
+  "http://two.example/v1", "https://elsewhere.invalid/v1", "https://api.two.example/v1", "https://two.example.elsewhere.invalid/v1",
+  "https://two.example./v1", "https://two.example:8443/v1", "https://two.example", "https://two.example/v1/other", "https://two.example/other/v1",
+  "https://two.example/V1", "https://two.example/v%31",
+];
+const SAME_ADDRESS = ["https://two.example/v1", "https://two.example/v1/", "HTTPS://TWO.EXAMPLE/v1", "https://two.example:443/v1", "https://two.example/x/../v1"];
+
+function saveTwo() {
+  return providers.saveProvider({ name: "Two", apiUrl: SAVED_URL, apiKey: "two-key" });
+}
+
+test("sameEndpoint compares scheme, host, port and path, and ignores spelling that reaches the same address", () => {
+  for (const address of SAME_ADDRESS) assert.equal(providers.sameEndpoint(SAVED_URL, address), true, address);
+  for (const address of OTHER_ADDRESSES) assert.equal(providers.sameEndpoint(SAVED_URL, address), false, address);
+  for (const address of ["", "not a url", undefined, null]) {
+    assert.equal(providers.sameEndpoint(address, SAVED_URL), false);
+    assert.equal(providers.sameEndpoint(SAVED_URL, address), false);
+    assert.equal(providers.sameEndpoint(address, address), false, "an unknown address matches nothing");
+  }
+  assert.equal(providers.sameEndpoint("http://localhost:8080/v1", "http://127.0.0.1:8080/v1"), false);
+});
+
+test("editing a provider's address with the key left blank is refused, and the saved key stays with the old address", () => {
+  const two = saveTwo();
+  const before = readFileSync(PROVIDERS_PATH, "utf8");
+  for (const apiUrl of OTHER_ADDRESSES) {
+    assert.throws(() => providers.saveProvider({ id: two.id, name: "Two", apiUrl, apiKey: "" }),
+      /The address changed, so enter the API key for .+\. A saved key is only sent to the address it was saved for\./, apiUrl);
+    assert.throws(() => providers.saveProvider({ id: two.id, apiUrl }), /enter the API key/, `${apiUrl} without a key field`);
+    assert.throws(() => providers.saveProvider({ id: two.id, apiUrl, apiKey: "   " }), /enter the API key/, `${apiUrl} with spaces for a key`);
+  }
+  // A user name in the address is refused as before, whatever host follows it.
+  assert.throws(() => providers.saveProvider({ id: two.id, apiUrl: "https://two.example@elsewhere.invalid/v1" }), /Put authentication in API_KEY/);
+  assert.equal(readFileSync(PROVIDERS_PATH, "utf8"), before, "nothing was saved");
+  // What a model listing or request for this provider would use.
+  const saved = providers.findProvider(two.id);
+  assert.deepEqual([saved.apiUrl, saved.apiKey], [SAVED_URL, "two-key"]);
+});
+
+test("the same address spelled differently keeps the saved key, and other fields can change without it", () => {
+  const two = saveTwo();
+  for (const apiUrl of SAME_ADDRESS) {
+    const saved = providers.saveProvider({ id: two.id, name: "Renamed", apiUrl, apiKey: "", toolMode: "native" });
+    assert.equal(saved.apiKey, "two-key", apiUrl);
+    assert.equal(saved.name, "Renamed");
+  }
+});
+
+test("a new address is saved with the key entered for it, and the old key is gone", () => {
+  const two = saveTwo();
+  const moved = providers.saveProvider({ id: two.id, name: "Two", apiUrl: "https://elsewhere.invalid/v1", apiKey: "elsewhere-key" });
+  assert.deepEqual([moved.apiUrl, moved.apiKey], ["https://elsewhere.invalid/v1", "elsewhere-key"]);
+  assert.doesNotMatch(readFileSync(PROVIDERS_PATH, "utf8"), /two-key/);
+  // Moving back needs the key again as well.
+  assert.throws(() => providers.saveProvider({ id: two.id, apiUrl: SAVED_URL, apiKey: "" }), /enter the API key for two\.example/);
+});
+
+test("the provider that comes from the config file follows the same rule", () => {
+  assert.throws(() => providers.saveProvider({ id: "default", apiUrl: "https://elsewhere.invalid/v1", apiKey: "" }), /enter the API key for elsewhere\.invalid/);
+  assert.throws(() => fs.statSync(PROVIDERS_PATH), "nothing was written");
+  assert.equal(providers.saveProvider({ id: "default", apiUrl: "https://gateway.example/v1/", apiKey: "" }).apiKey, "first-key");
+});
+
+// A terminal UI that answers questions from a list and records what was asked.
+function terminalUi(choices, answers) {
+  const ui = { events: [], asked: [], viewMode: "splash" };
+  for (const name of ["setMeta", "setState", "focusInput", "activity", "follow", "append", "cancelModal", "notice", "close", "showSplash"]) ui[name] = (...args) => { ui.events.push([name, ...args]); };
+  ui.message = (...args) => { ui.events.push(["message", ...args]); return {}; };
+  ui.enterConversation = () => { ui.viewMode = "conversation"; };
+  ui.reset = () => { ui.viewMode = "splash"; };
+  ui.confirmTool = async () => true;
+  ui.pickSetting = async () => choices.shift() ?? "close";
+  ui.ask = async (question, secret) => { ui.asked.push({ question, secret }); return answers.shift() ?? ""; };
+  return ui;
+}
+const CONNECTION_KEYS = ["API_URL", "API_KEY", "MODEL", "TOOL_MODE", "MODEL_RUNTIME"];
+function clearConnection() { for (const key of CONNECTION_KEYS) delete process.env[key]; }
+const savedConfig = () => Object.fromEntries(readFileSync(CONFIG_PATH, "utf8").trim().split("\n").map((line) => line.split(/=(.*)/s).slice(0, 2)));
+
+async function settingsRun(choices, answers) {
+  clearConnection();
+  writeFileSync(CONFIG_PATH, "API_URL=https://gateway.example/v1\nAPI_KEY=first-key\nMODEL=model-a\nTOOL_MODE=bridge\nLEARNING=off\n");
+  const { createAgent } = await import("../src/agent.js");
+  const ui = terminalUi(choices, answers);
+  const agent = createAgent(ui, { executeLlmCall: async () => { throw new Error("no request expected"); }, loadCustomTools: async () => [] });
+  await agent.start();
+  await agent.submit("/settings");
+  return ui;
+}
+
+test("/settings: a new API address asks for its key and saves both together; no key leaves the address as it was", async (t) => {
+  t.after(clearConnection);
+  // No key for the new address: nothing changes.
+  let ui = await settingsRun(["api_url"], ["https://elsewhere.invalid/v1", ""]);
+  assert.equal(ui.asked.length, 2);
+  assert.match(ui.asked[1].question, /API key for the new address/);
+  assert.equal(ui.asked[1].secret, true, "the key is asked for masked");
+  assert.deepEqual([savedConfig().API_URL, savedConfig().API_KEY], ["https://gateway.example/v1", "first-key"]);
+  assert.deepEqual([process.env.API_URL, process.env.API_KEY], ["https://gateway.example/v1", "first-key"]);
+  assert.ok(ui.events.some(([name, text]) => name === "activity" && text === "API endpoint unchanged"));
+
+  // With its key: both are saved, and the old key is used nowhere.
+  ui = await settingsRun(["api_url"], ["https://elsewhere.invalid/v1", "elsewhere-key"]);
+  assert.deepEqual([savedConfig().API_URL, savedConfig().API_KEY], ["https://elsewhere.invalid/v1", "elsewhere-key"]);
+  assert.deepEqual([process.env.API_URL, process.env.API_KEY], ["https://elsewhere.invalid/v1", "elsewhere-key"]);
+
+  // The same address, spelled with a trailing slash: no key question.
+  ui = await settingsRun(["api_url"], ["https://gateway.example/v1/"]);
+  assert.equal(ui.asked.length, 1);
+  assert.deepEqual([savedConfig().API_URL, savedConfig().API_KEY], ["https://gateway.example/v1", "first-key"]);
+
+  // A path on the same host is another address too.
+  ui = await settingsRun(["api_url"], ["https://gateway.example/other/v1", ""]);
+  assert.equal(ui.asked.length, 2);
+  assert.equal(savedConfig().API_URL, "https://gateway.example/v1");
+});
+
+test("first-run setup: a configured key is reused only for the configured address", async (t) => {
+  t.after(clearConnection);
+  const { interactiveSetup } = await import("../src/agent/setup.js");
+  const setup = async (configText, answers, env = {}) => {
+    clearConnection();
+    // MODEL from the environment: setup lists no models, so nothing is requested.
+    Object.assign(process.env, { MODEL: "model-a" }, env);
+    writeFileSync(CONFIG_PATH, configText);
+    // With nothing configured, setup first asks which runtime to use.
+    const ui = terminalUi(["api"], answers);
+    const config = await interactiveSetup(ui);
+    return { ui, config };
+  };
+  // Setup runs again (no model saved) and the user types another address.
+  let run = await setup("API_URL=https://gateway.example/v1\nAPI_KEY=first-key\n", ["https://elsewhere.invalid/v1", "elsewhere-key"]);
+  assert.equal(run.ui.asked.length, 2);
+  assert.equal(run.ui.asked[1].secret, true);
+  assert.ok(run.ui.events.some(([name, label, text]) => name === "message" && label === "SETUP" && /needs its own API key/.test(text)));
+  assert.deepEqual([run.config.API_URL, run.config.API_KEY], ["https://elsewhere.invalid/v1", "elsewhere-key"]);
+  assert.deepEqual([savedConfig().API_URL, savedConfig().API_KEY], ["https://elsewhere.invalid/v1", "elsewhere-key"]);
+
+  // The configured address (the default offered): the saved key is kept, unasked.
+  run = await setup("API_URL=https://gateway.example/v1\nAPI_KEY=first-key\n", [""]);
+  assert.equal(run.ui.asked.length, 1);
+  assert.deepEqual([run.config.API_URL, run.config.API_KEY], ["https://gateway.example/v1", "first-key"]);
+
+  // A key from the environment belongs to the environment's address.
+  run = await setup("", ["https://elsewhere.invalid/v1", "elsewhere-key"], { API_URL: "https://gateway.example/v1", API_KEY: "environment-key" });
+  assert.equal(run.config.API_KEY, "elsewhere-key");
+  run = await setup("", [""], { API_URL: "https://gateway.example/v1", API_KEY: "environment-key" });
+  assert.equal(run.config.API_KEY, "environment-key");
+  assert.equal(savedConfig().API_KEY, undefined, "an environment key is still not written to disk");
+
+  // No address configured yet: the key supplied for this setup is used.
+  run = await setup("", ["https://elsewhere.invalid/v1"], { API_KEY: "environment-key" });
+  assert.equal(run.ui.asked.length, 1);
+  assert.equal(run.config.API_KEY, "environment-key");
+});
