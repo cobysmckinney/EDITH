@@ -143,8 +143,10 @@ DESKTOP EXPERIENCE
            go to your Downloads folder. Browser options has "Clear browsing
            data", which signs you out of every site. The browser exists only
            in the desktop app: the terminal and scheduled runs do not have it.
-           Close the window to cancel work and exit. Computer and clipboard use
-           the pinned Cua SDK on supported platforms.
+           Closing the window does not cancel work: chats that are working
+           keep going without a window (see "Closing EDITH while chats work"
+           below). To stop a task, press Stop in its chat first. Computer and
+           clipboard use the pinned Cua SDK on supported platforms.
            The React renderer is built with Vite. Its production files ship in
            src/desktop/dist, so desktop startup does not run a development server.
            After changing renderer source, run npm run build:desktop.
@@ -397,7 +399,7 @@ INSTALLING AND MOVING EDITH
            Runs npm ci if node_modules is missing, then creates an EDITH
            shortcut on the Desktop and in the Start Menu (Linux: the
            applications menu). The shortcut runs
-               node "<this folder>srcmain.js" desktop
+               node "<this folder>\src\main.js" desktop
            starting in your home folder, so shell commands and scratch files
            stay out of the source tree. The Node launcher console starts
            minimized and must stay open while EDITH runs.
@@ -523,8 +525,9 @@ PRODUCT DIRECTION
        EDITH is becoming a general-purpose personal and workflow agent: browser work,
        research, inbox/admin tasks, reusable skills and continuity across sessions.
        Coding remains available. Memory is keyword-searched Markdown, not a
-       semantic index, and there are no built-in service integrations (such as
-       MCP); custom tools and the computer tool cover those today.
+       semantic index. Microsoft 365 is the one built-in service integration
+       (see MICROSOFT 365 (GRAPH)); there is no MCP client, so other services go
+       through custom tools, the embedded browser and the computer tool.
 
 WEB, MEMORY AND PLANS
        web_search and web_fetch read the public web directly: search results
@@ -980,7 +983,9 @@ APPROVAL RULES
        ask refine CONFIRM_TOOLS=1. Without a matching rule nothing changes.
        "Always allow" in an approval (a in the terminal) adds the narrowest
        rule: that exact command, that computer or browser operation, that path for
-       deletes and moves, otherwise the tool. The model cannot edit this file.
+       deletes and moves, otherwise the tool. EDITH's file tools refuse to
+       change this file. Like the other path policies that is a guard, not a
+       sandbox.
 
 USAGE AND COST
        /usage shows tokens for the last request, the conversation, today and
@@ -1214,17 +1219,33 @@ TOOL EXECUTION PROTOCOLS
            Filesystem mutations. EDITH-managed paths and dangerous ancestor
            deletion/moves are protected. These policies are NOT a sandbox.
 
-       run_shell(command, cwd, timeout_ms)
+       run_shell(command, cwd, timeout_ms, fresh)
            Executes Windows PowerShell on Windows and bash on Linux/macOS.
-           Commands run with the current user's privileges and the EDITH
-           workspace (or the folder chosen for the chat) as the default
-           working directory.
+           Commands run with the current user's privileges, non-interactively
+           and without user profile startup. The EDITH workspace (or the
+           folder chosen for the chat) is the starting directory.
 
-           Each invocation is a fresh, non-interactive shell process without
-           user profile startup, so directory changes, variables, and
-           modules do not persist between calls. Chain related statements with
-           ';' or re-state the working directory, and pass cwd for a different
-           directory.
+           On Windows, the calls of one chat share one persistent PowerShell
+           session. Variables, functions, imported modules, PSSessions and
+           the location set by Set-Location or cwd carry over to later calls.
+           A command therefore runs wherever an earlier one left the session,
+           with that command's variables still set: when you approve commands
+           one at a time, a relative path means "relative to the session's
+           current location", not "relative to the workspace". fresh: true
+           runs one command in a separate one-off process instead. /new
+           starts a new conversation with a clean session, and a command that
+           could not be stopped restarts it; the result says so.
+
+           On Linux and macOS every call is a new bash process, so directory
+           changes and variables do not persist between calls. Chain related
+           statements with ';' or pass cwd for a different directory.
+
+       shell_session(action)
+           status reports whether the chat's persistent PowerShell session is
+           running, its current location, PowerShell version, loaded modules,
+           open PSSessions and age. reset ends it, discarding all of that; the
+           next run_shell call starts a clean session in the workspace. On
+           Linux and macOS it reports that nothing persists.
 
            Results include stdout, stderr, and the process exit code. The exit
            code is the shell result. PowerShell preserves the last native
@@ -1464,11 +1485,14 @@ PROJECT GUIDANCE (AGENTS.MD)
        directory EDITH was started from.
 
 RESPONSE RENDERING
-       EDITH renders replies as plain text; markdown is not rendered. Each
-       request therefore describes the client's rendering constraints so the
-       model writes for a terminal: no markdown tables, headings, emphasis
-       markers, emoji, or fenced code blocks; lines kept near 80 columns;
-       concise answers with only the detail that is needed.
+       EDITH renders basic Markdown in the desktop app and the terminal:
+       headings, emphasis, links, lists, inline code and fenced code. It is a
+       lightweight renderer, not a full Markdown engine. Each request
+       describes those limits so the model writes for it: short paragraphs
+       and one-level '-' lists, no Markdown tables, wide layouts, ASCII
+       diagrams or emoji; headings and emphasis used sparingly; exact code and
+       commands in code blocks; lines kept near 80 columns; concise answers
+       with only the detail that is needed.
 
        Responses are also length-steered. Unless a longer explanation is
        explicitly requested, the model is asked to stay well under about 30
@@ -1569,4 +1593,4 @@ VALIDATION
 SEE ALSO
        node(1)
 
-EDITH 4.2.1                      September 2026                       EDITH(1)
+EDITH 5.2.2                      November 2026                        EDITH(1)
