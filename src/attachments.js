@@ -115,6 +115,40 @@ export function storeAttachmentFromBytes(name, bytes) {
   return finish(path, shown);
 }
 
+// --- Staging for a chat's next message ---------------------------------------
+// The desktop keeps the attachments of the message being written per chat, as
+// a Map of id -> attachment that holds at most MAX_ATTACHMENTS.
+
+function assertRoom(staged, count) {
+  if (staged.size + count <= MAX_ATTACHMENTS) return;
+  throw new Error(`At most ${MAX_ATTACHMENTS} attachments per message.${staged.size ? ` ${staged.size} ${staged.size === 1 ? "is" : "are"} attached already.` : ""}`);
+}
+
+// Stores and stages the files together or not at all, and returns them. The
+// count is checked before anything is copied, and a file that cannot be
+// attached (too large, a folder, unreadable) removes the copies made before
+// it: a failed call must not leave attachments the user never sees.
+export function stageAttachmentsFromPaths(staged, paths) {
+  assertRoom(staged, paths.length);
+  const stored = [];
+  try {
+    for (const path of paths) stored.push(storeAttachmentFromPath(path));
+  } catch (error) {
+    for (const attachment of stored) rmSync(attachment.path, { force: true });
+    throw error;
+  }
+  for (const attachment of stored) staged.set(attachment.id, attachment);
+  return stored;
+}
+
+// One pasted or dropped file, given as bytes.
+export function stageAttachmentFromBytes(staged, name, bytes) {
+  assertRoom(staged, 1);
+  const attachment = storeAttachmentFromBytes(name, bytes);
+  staged.set(attachment.id, attachment);
+  return attachment;
+}
+
 function sizeLabel(bytes) {
   return bytes < 1024 ? `${bytes} B` : bytes < 1_048_576 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1_048_576).toFixed(1)} MB`;
 }

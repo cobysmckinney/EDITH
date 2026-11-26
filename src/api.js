@@ -7,7 +7,7 @@ import {
   RETRY_BASE_DELAY_MS, RETRY_MAX_DELAY_MS, MAX_RETRY_AFTER_MS, DEFAULT_REQUEST_RETRIES,
 } from "./constants.js";
 import { TOOL_DEFINITIONS, providerToolDefinitions } from "./tool-definitions.js";
-import { normalizeToolMode, normalizeConfigValue, saveConfig } from "./config.js";
+import { normalizeToolMode, normalizeConfigValue, saveConfig, isOpenAiEndpoint } from "./config.js";
 import { isUsageLimitError } from "./usage-limits.js";
 import { requestSignal } from "./request-signal.js";
 
@@ -323,9 +323,12 @@ function isRetryableNetworkError(error) {
     !(error instanceof OpenAI.APIConnectionTimeoutError);
 }
 
+// Where a request goes when no endpoint is configured.
+const OPENAI_API_URL = "https://api.openai.com/v1";
+
 function createClient(apiUrl, apiKey, timeoutMs) {
   return new OpenAI({
-    baseURL: apiUrl || "https://api.openai.com/v1",
+    baseURL: apiUrl || OPENAI_API_URL,
     apiKey,
     // Do not inherit unrelated SDK environment settings when switching endpoints.
     organization: null,
@@ -360,9 +363,19 @@ function readJsonReply(data, onText, onReasoning, onUsage) {
   return { ...reply, usage: data?.usage ?? null };
 }
 
+// Whether to ask for token counts at the end of the stream. A saved
+// STREAM_USAGE decides; without one (tuning.streamUsageAuto) only an OpenAI
+// endpoint is asked, judged by the endpoint this request goes to: a chat's
+// own provider or a balanced route, not the default endpoint.
+function wantsStreamUsage(tuning, apiUrl) {
+  if (!tuning?.streamUsageAuto) return tuning?.streamUsage === true;
+  return isOpenAiEndpoint(apiUrl || OPENAI_API_URL);
+}
+
+// options.apiUrl: the endpoint the request is sent to.
 export function buildCompletionRequest(messages, mode, options = {}) {
   const request = { model: options.model ?? process.env.MODEL, messages, stream: true };
-  if (options.tuning?.streamUsage) request.stream_options = { include_usage: true };
+  if (wantsStreamUsage(options.tuning, options.apiUrl)) request.stream_options = { include_usage: true };
   if (mode === "native") {
     request.tools = providerToolDefinitions(options.tools ?? TOOL_DEFINITIONS);
     request.tool_choice = options.toolChoice ?? "auto";
@@ -399,22 +412,32 @@ function firstAnswer(attempts) {
 }
 
 // The next provider to ask: an untried one that is free, else any free one,
-// else the one that frees up first (waitMs until then).
+// else the resting one that frees up first (waitMs until then, and why it
+// rests). A provider resting because of its key, model or usage limit is not
+// waited for, since waiting does not change its answer: when only such
+// providers are left, one is asked at once and its error is reported.
 function pickTarget(targets, tried, balancer) {
   const free = (target) => !balancer || balancer.isAvailable(target);
   const fresh = targets.find((target) => !tried.has(target) && free(target));
   if (fresh) return { target: fresh, waitMs: 0, fresh: true };
   const ready = targets.find(free);
   if (ready) return { target: ready, waitMs: 0, fresh: false };
-  const soonest = [...targets].sort((a, b) => balancer.availableIn(a) - balancer.availableIn(b))[0];
-  return { target: soonest, waitMs: Math.min(balancer.availableIn(soonest), MAX_RETRY_AFTER_MS), fresh: false };
+  const soonest = [...targets].sort((a, b) => balancer.availableIn(a) - balancer.availableIn(b));
+  const clearing = soonest.find((target) => balancer.restCause(target) !== "provider");
+  if (!clearing) return { target: soonest.find((target) => !tried.has(target)) ?? soonest[0], waitMs: 0, fresh: false };
+  return { target: clearing, waitMs: Math.min(balancer.availableIn(clearing), MAX_RETRY_AFTER_MS), fresh: false, cause: balancer.restCause(clearing) };
 }
 
-// How a failure counts for the balancer's rest period.
+const REST_CAUSES = { rateLimit: "rate limited", server: "server error", network: "connection error" };
+
+// How a failure counts for the balancer's rest period; null when it says
+// nothing about the provider (a request it rejects as malformed, an error
+// raised before anything was sent), so the provider is not rested for it.
 function failureKind(error) {
   if (error.usageLimit || isProviderSpecificStatus(error.status)) return "provider";
   if (error.status === 429) return "rateLimit";
-  return error.status ? "server" : "network";
+  if (error.status) return isRetryableStatus(error.status) ? "server" : null;
+  return error instanceof OpenAI.APIConnectionError || error.name === "TimeoutError" ? "network" : null;
 }
 
 export async function executeLlmCall(messages, onText = () => {}, signal, options = {}) {
@@ -478,7 +501,7 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
     const promise = (async () => {
       try {
         const { data: stream, response } = await clientFor(target).chat.completions.create(
-          buildCompletionRequest(messages, mode, { ...options, model: target.model }),
+          buildCompletionRequest(messages, mode, { ...options, model: target.model, apiUrl: target.apiUrl }),
           { signal: deadline.signal, headers: { Accept: "text/event-stream, application/json" } },
         ).withResponse();
         balancer?.responded(target, Date.now() - started, response.headers);
@@ -489,7 +512,8 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
         if (deadline.cancelled || signal?.aborted) throw Object.assign(error, { target, cancelled: true });
         const failure = deadline.signal.aborted ? deadline.signal.reason : error;
         if (!emitted && isUsageLimitError(failure)) usageLimitReached(failure, target, options);
-        balancer?.failed(target, { retryAfterMs: parseRetryAfter(failure.headers?.get?.("retry-after")), headers: failure.headers, kind: failureKind(failure) });
+        const kind = failureKind(failure);
+        if (kind) balancer?.failed(target, { retryAfterMs: parseRetryAfter(failure.headers?.get?.("retry-after")), headers: failure.headers, kind });
         throw Object.assign(failure, { target });
       }
     })();
@@ -514,9 +538,9 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
   }
 
   const tried = new Set();
-  let { target, waitMs } = pickTarget(targets, tried, balancer);
+  let { target, waitMs, cause } = pickTarget(targets, tried, balancer);
   if (waitMs > 0) {
-    onRetry({ attempt: 0, maxRetries, delay: waitMs, reason: `Every provider for this model is rate limited; waiting for ${target.name}` });
+    onRetry({ attempt: 0, maxRetries, delay: waitMs, reason: `Every provider for this model is resting; waiting for ${target.name} (${REST_CAUSES[cause] ?? "recent error"})` });
     await abortableDelay(waitMs, signal);
   }
   // Retries spent. Moving off a provider whose usage limit is used up is not

@@ -1,0 +1,45 @@
+// The session index file (~/.edith/index/sessions.json): where it is, how it
+// is read and written, and how removed sessions leave it. Kept apart from
+// session-index.js, which builds and searches it, so that src/sessions.js can
+// drop a removed session's entry without importing the search code back.
+import { readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { CONFIG_DIR } from "../constants.js";
+import { atomicWrite } from "./skill-store.js";
+
+export const INDEX_DIR = join(CONFIG_DIR, "index");
+export const INDEX_PATH = join(INDEX_DIR, "sessions.json");
+// 2: documents record unresolved task actions.
+export const INDEX_VERSION = 2;
+
+// The index on disk, or null when there is none this version can use.
+function loadIndex() {
+  try {
+    const data = JSON.parse(readFileSync(INDEX_PATH, "utf8"));
+    if (data?.version === INDEX_VERSION && data.docs && typeof data.docs === "object") return data;
+  } catch {}
+  return null;
+}
+
+export function readIndex() {
+  return loadIndex() ?? { version: INDEX_VERSION, docs: {} };
+}
+
+export function writeIndex(index) {
+  atomicWrite(INDEX_PATH, JSON.stringify(index));
+}
+
+// Sessions that were deleted or pruned leave the index at once: it holds
+// each session's title and word counts, which must not stay on disk after
+// the session is gone. An index file this version cannot use is removed
+// whole, since its entries cannot be picked apart (the next search builds a
+// new one). Returns how many entries were removed.
+export function forgetIndexedSessions(ids) {
+  if (!ids.length) return 0;
+  const index = loadIndex();
+  if (!index) { rmSync(INDEX_PATH, { force: true }); return 0; }
+  const indexed = ids.filter((id) => Object.hasOwn(index.docs, id));
+  for (const id of indexed) delete index.docs[id];
+  if (indexed.length) writeIndex(index);
+  return indexed.length;
+}

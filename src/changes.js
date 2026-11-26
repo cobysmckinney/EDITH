@@ -29,8 +29,8 @@
 //   folder (bounded, REMOTE_FILE_BUDGET_BYTES per target), and rollback sends
 //   them back. read_only hosts refuse apply/rollback; production hosts are
 //   shown prominently in the approval.
-import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
-import { join, win32 } from "node:path";
+import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { basename, join, win32 } from "node:path";
 import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
 import { stopChildTree } from "./process-tree.js";
@@ -40,6 +40,7 @@ import { CONFIG_DIR, MAX_SHELL_TIMEOUT_MS } from "./constants.js";
 import { runPowerShellScript } from "./powershell-run.js";
 import { POWERSHELL_EXECUTABLE, powerShellArguments, encodePowerShellCommand } from "./shell.js";
 import { classifyCommand, describeRisk, isSystemPath } from "./command-safety.js";
+import { preflightShellCommand } from "./script-check.js";
 import { writeOutputFile } from "./output-files.js";
 import { recordDiagnostic } from "./diagnostics.js";
 import { snapshotProgram, restoreProgram, analyzeProgram, ELEVATION_PROGRAM } from "./changes-powershell.js";
@@ -61,6 +62,8 @@ const TAIL_CHARS = 6_000;
 // How long a finished script's output pipes are read before it is reported.
 const EXIT_GRACE_MS = 1_000;
 const MAX_ENCODED_COMMAND = 24_000;
+// Parts of an apply script that prevent a dry run, kept in the record.
+const MAX_STORED_BLOCKERS = 20;
 const WINDOWS_ONLY = "Safe changes (change_*) currently support Windows only.";
 
 export function changesDir() { return join(CONFIG_DIR, "changes"); }
@@ -115,10 +118,23 @@ function sessionOutput(run) {
   return `${run?.stdout ?? ""}${errors ? `\r\n---- errors and warnings ----\r\n${errors}\r\n` : ""}`;
 }
 
+// The command that runs a change script from the chat's elevated session: a
+// child powershell.exe -File, which inherits the session's elevation. The
+// script's preferences ($WhatIfPreference, $ConfirmPreference, ...) are then
+// that process's global ones. Module functions, which is what the CDXML
+// cmdlets are (Set-NetFirewallRule, Register-ScheduledTask, ...), read
+// preferences from the global scope and never from a calling script's scope,
+// so a script run as `& file.ps1` inside the session would really apply them
+// during a preview.
+export function elevatedScriptCommand(scriptPath) {
+  return `& (Join-Path $PSHOME 'powershell.exe') -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ${psLiteral(scriptPath)}`;
+}
+
 // Programs and scripts in the chat's elevated session (one UAC prompt per
-// session). Programs run in their own scope (& { }), scripts as a .ps1 file,
-// so nothing (preferences such as $WhatIfPreference, variables, functions)
-// leaks into the session that run_shell_elevated shares.
+// session). Programs run in their own scope (& { }), scripts in their own
+// process (elevatedScriptCommand), so nothing (preferences such as
+// $WhatIfPreference, variables, functions) leaks into the session that
+// run_shell_elevated shares.
 function elevatedSessionRunner(owner) {
   return {
     kind: "elevated",
@@ -133,7 +149,7 @@ function elevatedSessionRunner(owner) {
     async runScript({ script, scriptPath, logPath, timeoutMs, signal }) {
       if (signal?.aborted) return { error: "Cancelled before the script started; nothing executed.", not_executed: true };
       writeFileSync(scriptPath, `﻿${script}`, { mode: 0o600 });
-      const run = await runElevated(owner, `& ${psLiteral(scriptPath)}`, { signal, timeoutMs: clampTimeout(timeoutMs) });
+      const run = await runElevated(owner, elevatedScriptCommand(scriptPath), { signal, timeoutMs: clampTimeout(timeoutMs) });
       if (run?.not_executed) return loggedRun(logPath, "", { error: run.error, not_executed: true });
       const status = run.timed_out ? { error: run.error, timed_out: true, exit_code: null }
         : run.cancelled ? { error: run.error, cancelled: true, exit_code: null }
@@ -243,8 +259,20 @@ export function scriptPreamble({ whatIf = false } = {}) {
     "$ConfirmPreference = 'None'",
     "try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch {}",
     ...(whatIf ? ["$WhatIfPreference = $true"] : []),
+    "$global:LASTEXITCODE = 0",
     "# ---- change script ----", "",
   ].join("\r\n");
+}
+
+// Decides the exit code of a script that runs to its end, the same way in
+// every runner (-EncodedCommand, -File, a remote child, the elevated
+// session's child): 0 when the last statement succeeded, else the exit code
+// of the native command that failed there, else 1. A native command that
+// fails earlier (reg.exe query as an existence probe) does not fail the
+// script. `exit N` and a terminating error never reach these lines.
+export function scriptEpilogue() {
+  return ["", "", "# ---- end of change script ----", "$edithLastOk = $?",
+    "if ($edithLastOk) { exit 0 }", "if ($LASTEXITCODE) { exit $LASTEXITCODE }", "exit 1", ""].join("\r\n");
 }
 
 const XML_ENTITIES = { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" };
@@ -564,8 +592,9 @@ export async function planChange(args = {}, { agentId, signal } = {}) {
   let plan;
   try { plan = validatePlan(args); } catch (error) { return { error: error.message }; }
   const scripts = Object.fromEntries(Object.entries(plan.scripts).filter(([, value]) => value));
-  const analysis = await analyzeScripts(scripts, [], signal);
+  const analysis = await analyzeScripts(scripts, ["apply"], signal);
   if (analysis.error) return { error: analysis.error };
+  const dryRun = previewAnalysis(analysis.result.apply?.commands);
   const parseErrors = Object.entries(analysis.result).flatMap(([name, item]) => (item.parse_errors ?? []).map((message) => `${name}_script ${message}`));
   if (parseErrors.length) return { error: "The scripts have PowerShell syntax errors; nothing was recorded.", parse_errors: parseErrors };
   const scriptCheck = await externalScriptCheck(scripts);
@@ -586,6 +615,8 @@ export async function planChange(args = {}, { agentId, signal } = {}) {
     timeout_seconds: plan.timeout_seconds,
     scripts: { apply: "scripts/apply.ps1", verify: "scripts/verify.ps1", rollback: plan.scripts.rollback ? "scripts/rollback.ps1" : null },
     risk: risk.map(({ category, label }) => ({ category, label })),
+    // Whether change_preview can dry-run the apply script, and what prevents it.
+    analysis: storedAnalysis(dryRun),
     ...(scriptCheck ? { script_check: scriptCheck } : {}),
     snapshots: {},
     history: [],
@@ -607,8 +638,19 @@ export async function planChange(args = {}, { agentId, signal } = {}) {
     rollback: plan.scripts.rollback ? "rollback_script provided" : "generated from the before snapshot",
     ...(risk.length ? { risk: describeRisk(risk) } : {}),
     ...(scriptCheck ? { script_check: scriptCheck } : {}),
-    next: `change_snapshot {"id":"${id}","phase":"before"}, then change_preview, then change_apply (asks for approval, verifies, keeps an after snapshot).`,
+    previewable: record.analysis.previewable,
+    ...(record.analysis.previewable ? {} : { preview_blockers: record.analysis.blocking, preview_blockers_total: record.analysis.blocking_total }),
+    next: nextAfterPlan(record),
   };
+}
+
+// The shortest safe path from a new plan: a dry run only when one can exist,
+// then change_apply, which takes the before snapshot itself.
+function nextAfterPlan(record) {
+  const apply = `change_apply {"id":"${record.id}"} (asks the user for approval, takes the before snapshot itself, verifies, keeps an after snapshot)`;
+  if (record.analysis.previewable) return `change_preview {"id":"${record.id}"} for a dry run with -WhatIf, then ${apply}.`;
+  const count = record.analysis.blocking_total;
+  return `${apply}. Skip change_preview: no dry run is possible, because ${count} part${count === 1 ? "" : "s"} of apply_script would really run under -WhatIf (preview_blockers). The approval shows them to the user.`;
 }
 
 // ---------------------------------------------------------------------------
@@ -829,7 +871,7 @@ async function runRecordScript(record, name, { signal, runner, whatIf = false, t
   const logPath = join(dir, "logs", `${label}-${stamp()}-${randomUUID().slice(0, 4)}.log`);
   const started = Date.now();
   const result = await runner.runScript({
-    script: scriptPreamble({ whatIf }) + readScript(record.id, name),
+    script: scriptPreamble({ whatIf }) + readScript(record.id, name) + scriptEpilogue(),
     scriptPath: join(dir, "scripts", `run-${label}.ps1`), logPath, timeoutMs, signal,
   });
   return { ...result, log: logPath, duration_ms: Date.now() - started };
@@ -844,6 +886,9 @@ function scriptSummary(run) {
 }
 
 const passed = (run) => run.exit_code === 0 && !run.error;
+// The script ran to its own end: it reported an exit code and was not stopped
+// (cancel, timeout) or prevented from starting (unreachable host, no session).
+const finished = (run) => typeof run.exit_code === "number" && !run.timed_out && !run.cancelled && !run.not_executed;
 
 function saveOutputFile(kind, runs) {
   const body = runs.filter(([, run]) => run?.log).map(([title, run]) => {
@@ -857,31 +902,71 @@ function saveOutputFile(kind, runs) {
 // ---------------------------------------------------------------------------
 // change_preview: -WhatIf where PowerShell honors it, refusal otherwise.
 
-const READ_ONLY_VERBS = new Set(["get", "test", "find", "search", "select", "measure", "compare", "convertfrom", "convertto", "format", "where", "foreach", "sort", "group", "join", "split", "resolve", "trace", "wait", "watch"]);
+// ForEach-Object is not here: it declares -WhatIf (kind "whatif") and asks
+// ShouldProcess before it calls a method by name (ForEach-Object Stop).
+const READ_ONLY_VERBS = new Set(["get", "test", "find", "search", "select", "measure", "compare", "convertfrom", "convertto", "format", "where", "sort", "group", "join", "split", "resolve", "trace", "wait", "watch"]);
 const READ_ONLY_CMDLETS = new Set([
   "write-host", "write-output", "write-verbose", "write-warning", "write-debug", "write-information", "write-error", "write-progress",
   "out-null", "out-string", "out-host", "out-default", "start-sleep", "new-object", "new-timespan", "new-guid",
   "import-module", "import-csv", "import-clixml", "import-powershelldatafile", "import-localizeddata",
 ]);
-const MUTATING_STATIC = /^(Set|Write|Delete|Create|Remove|Add|Save|Kill|Start|Stop|Copy|Move|Replace|Append|Commit|Install|Uninstall|Register|Invoke|Execute|Put|Post|Send|Change|Modify|Update|Grant|Revoke|Reset|Restart|Shutdown|Enable|Disable|Rename|Clear|Import|Encrypt|Decrypt|Purge|Flush)/i;
-const MUTATING_INSTANCE = /^(Set|Write|Delete|Create|Save|Kill|Start|Stop|Copy|Move|Append|Commit|Install|Uninstall|Register|Invoke|Execute|Put|Change|Modify|Grant|Revoke|Reset|Restart|Shutdown|Enable|Disable|Rename|Import|Encrypt|Decrypt|Purge|Flush)/i;
-const IN_MEMORY_ACL = /(AccessRule|AuditRule|AccessRuleProtection|AuditRuleProtection|Owner|Group|SecurityDescriptorSddlForm)$/i;
+// A static call names its .NET type, where these verbs reliably mean a write.
+const MUTATING_STATIC = /^(Set|Write|Delete|Create|Remove|Add|Save|Kill|Start|Stop|Copy|Move|Replace|Append|Commit|Install|Uninstall|Register|Unregister|Invoke|Exec|Run|Shell|Put|Post|Send|Download|Upload|Extract|Change|Modify|Update|Grant|Revoke|Reset|Restart|Shutdown|Terminate|Exit|FailFast|Enable|Disable|Rename|Clear|Import|Encrypt|Decrypt|Purge|Flush|Open(?!Read|Text|BaseKey|RemoteBaseKey))/i;
+// An instance call does not say what it is called on, and the same name
+// that is harmless on a list changes the system on an ADSI, WMI or COM
+// object (Add, Remove, Run, Exec, Terminate, RegWrite, DownloadFile,
+// Format...). So every instance method blocks a preview except these, which
+// only read or compute whatever the object is.
+const PURE_INSTANCE_METHODS = new Set([
+  "tostring", "tolower", "toupper", "tolowerinvariant", "toupperinvariant", "tochararray", "toarray", "trim", "trimstart", "trimend",
+  "split", "substring", "startswith", "endswith", "contains", "containskey", "containsvalue", "indexof", "lastindexof", "padleft", "padright",
+  "equals", "compareto", "gettype", "gethashcode", "getenumerator", "hasflag", "ismatch", "match", "matches", "where", "getstring", "getbytes",
+  "adddays", "addhours", "addminutes", "addseconds", "addmilliseconds", "addmonths", "addyears", "touniversaltime", "tolocaltime", "tofiletime",
+  "getvalue", "getvaluenames", "getvaluekind", "getsubkeynames", "opensubkey", "getfiles", "getdirectories", "getfilesysteminfos",
+  "getaccesscontrol", "getaccessrules", "getauditrules", "getowner", "getgroup", "getsecuritydescriptorsddlform", "translate", "isinrole", "dispose",
+]);
+// Edits of a security descriptor held in memory (from Get-Acl); writing it
+// back is Set-Acl, which honors -WhatIf, or SetAccessControl, which blocks.
+const IN_MEMORY_ACL = new Set([
+  "addaccessrule", "setaccessrule", "resetaccessrule", "removeaccessrule", "removeaccessruleall", "removeaccessrulespecific", "modifyaccessrule", "purgeaccessrules",
+  "addauditrule", "setauditrule", "removeauditrule", "removeauditruleall", "removeauditrulespecific", "purgeauditrules",
+  "setaccessruleprotection", "setauditruleprotection", "setowner", "setgroup", "setsecuritydescriptorsddlform", "setsecuritydescriptorbinaryform",
+]);
 const SC_READ = new Set(["query", "queryex", "qc", "qdescription", "qfailure", "qfailureflag", "qsidtype", "qprivs", "qtriggerinfo", "qpreferrednode", "qmanagedaccount", "qprotection", "sdshow", "getdisplayname", "getkeyname", "enumdepend", "showsid"]);
+// Native commands that only report, whatever their arguments.
+const READ_ONLY_NATIVES = new Set(["whoami", "hostname", "where", "findstr", "systeminfo"]);
 
+// An argument EDITH can read as it will be passed: a single-quoted string,
+// or a bare or double-quoted word with nothing PowerShell fills in or
+// rewrites at run time (a variable, a subexpression, a splat, an array, an
+// escape, quotes inside the word). "--%" is not one either: what follows it
+// is passed on unparsed.
+function literalArgument(argument) {
+  const text = String(argument ?? "");
+  if (/^'[^']*'$/.test(text)) return true;
+  const word = /^"[^"]*"$/.test(text) ? text.slice(1, -1) : text;
+  return word !== "--%" && !word.startsWith("@") && !/['"$`(){},]/.test(word);
+}
+
+// Whether this use of a native command only reads, decided from the
+// arguments as written. reg, sc, auditpol and bcdedit are read-only by their
+// first word, whatever follows. The others are judged on every argument, so
+// one that is not literal (it could become /grant, /h, set...) means "no".
 function readOnlyNative(name, args) {
+  if (READ_ONLY_NATIVES.has(name)) return true;
+  const literal = (args ?? []).every(literalArgument);
   const a = (args ?? []).map((arg) => String(arg).replace(/^['"]|['"]$/g, "").toLowerCase());
-  const flags = a.filter((arg) => arg.startsWith("/"));
+  const flags = a.filter((arg) => /^[/-]/.test(arg)).map((arg) => `/${arg.slice(1)}`);
   switch (name) {
     case "reg": return a[0] === "query";
     case "sc": return SC_READ.has(a[0]);
     case "auditpol": return /^\/(get|list)/.test(a[0] ?? "");
-    case "netsh": return a.includes("show") && !a.some((arg) => /^(set|add|delete|reset|dump|install|uninstall)$/.test(arg));
-    case "whoami": case "hostname": case "where": case "findstr": case "systeminfo": return true;
-    case "ipconfig": return a.every((arg) => arg === "/all" || arg === "/displaydns");
-    case "icacls": return a.length > 0 && flags.every((arg) => /^\/(t|c|l|q)$/.test(arg));
-    case "dism": return flags.some((arg) => arg.startsWith("/get-")) && flags.every((arg) => /^\/(online|english|get-|format:|featurename:|packagename:|capabilityname:|image:)/.test(arg));
     case "bcdedit": return a.length === 0 || a[0] === "/enum";
-    case "gpresult": return !flags.some((arg) => /^\/(h|x)$/.test(arg));
+    case "ipconfig": return a.every((arg) => arg === "/all" || arg === "/displaydns");
+    case "netsh": return literal && a.includes("show") && !a.some((arg) => /^(set|add|delete|reset|dump|install|uninstall)$/.test(arg));
+    case "icacls": return literal && a.length > 0 && flags.every((arg) => /^\/(t|c|l|q)$/.test(arg));
+    case "dism": return literal && flags.some((arg) => arg.startsWith("/get-")) && flags.every((arg) => /^\/(online|english|get-|format:|featurename:|packagename:|capabilityname:|image:)/.test(arg));
+    case "gpresult": return literal && !flags.some((arg) => /^\/(h|x)$/.test(arg));
     default: return false;
   }
 }
@@ -899,7 +984,7 @@ export function classifyPreviewCommand(command) {
       ? { blocking: false, reason: "read-only use of a native command" }
       : { blocking: true, native: true, reason: `${name} is a native command; native commands ignore -WhatIf and would really run` };
     case "whatif": return command.whatif_disabled
-      ? { blocking: true, reason: "-WhatIf:$false overrides the preview" }
+      ? { blocking: true, reason: "sets -WhatIf itself, which overrides the preview" }
       : { blocking: false, whatif: true, reason: "honors -WhatIf" };
     case "cmdlet": return READ_ONLY_CMDLETS.has(lower) || READ_ONLY_VERBS.has(verb)
       ? { blocking: false, reason: "read-only cmdlet" }
@@ -907,12 +992,35 @@ export function classifyPreviewCommand(command) {
     case "static_method": return MUTATING_STATIC.test(name)
       ? { blocking: true, reason: ".NET method calls ignore -WhatIf" }
       : { blocking: false, reason: "read-only .NET call" };
-    case "method": return MUTATING_INSTANCE.test(name) && !IN_MEMORY_ACL.test(name)
-      ? { blocking: true, reason: ".NET method calls ignore -WhatIf" }
-      : { blocking: false, reason: "method call on an in-memory object" };
+    case "method": return PURE_INSTANCE_METHODS.has(lower) || IN_MEMORY_ACL.has(lower)
+      ? { blocking: false, reason: "method that only reads or computes in memory" }
+      : { blocking: true, reason: `method calls ignore -WhatIf, and the script does not say what .${name}() is called on` };
+    case "whatif_override": return { blocking: true, reason: "sets -WhatIf or $WhatIfPreference itself, which could switch the dry run off" };
     case "redirect": return { blocking: true, reason: "output redirection writes a file even under -WhatIf" };
     default: return { blocking: true, reason: "unrecognized construct" };
   }
+}
+
+// What a dry run of an apply script would meet, from the analyzer's list of
+// its commands: the parts that would really run under -WhatIf (blocking, as
+// { line, command, reason }), the native commands among them, and the
+// commands that honor -WhatIf. change_plan stores the verdict and
+// change_preview decides on it again before it runs anything.
+function previewAnalysis(commands = []) {
+  const classified = commands.map((command) => ({ ...command, ...classifyPreviewCommand(command) }));
+  const item = (command) => ({ line: command.line, command: command.text, reason: command.reason });
+  const blocking = classified.filter((command) => command.blocking);
+  return {
+    blocking: blocking.map(item),
+    nativeCommands: [...new Set(blocking.filter((command) => command.native).map((command) => command.name))],
+    whatIfCapable: classified.filter((command) => command.whatif).map(item),
+  };
+}
+
+// The verdict kept in the record (record.analysis). Records planned before
+// change_plan analyzed the script have none until a preview is asked for.
+function storedAnalysis(dryRun) {
+  return { previewable: !dryRun.blocking.length, blocking_total: dryRun.blocking.length, blocking: dryRun.blocking.slice(0, MAX_STORED_BLOCKERS) };
 }
 
 export async function previewChange(args = {}, context = {}) {
@@ -921,10 +1029,9 @@ export async function previewChange(args = {}, context = {}) {
     const apply = readScript(record.id, "apply");
     const analysis = await analyzeScripts({ apply }, ["apply"], signal);
     if (analysis.error) return { error: analysis.error };
-    const commands = (analysis.result.apply?.commands ?? []).map((command) => ({ ...command, ...classifyPreviewCommand(command) }));
-    const item = (command) => ({ line: command.line, command: command.text, reason: command.reason });
-    const blocking = commands.filter((command) => command.blocking);
-    const whatIfCapable = commands.filter((command) => command.whatif).map(item);
+    const dryRun = previewAnalysis(analysis.result.apply?.commands);
+    const { blocking, nativeCommands, whatIfCapable } = dryRun;
+    record.analysis = storedAnalysis(dryRun);
     const scriptCheck = await externalScriptCheck({ apply });
     const note = "Preview is best effort: it relies on each cmdlet's own -WhatIf support. Native commands (reg.exe, sc.exe, secedit, auditpol, netsh, dism...) and .NET method calls never honor -WhatIf.";
     if (blocking.length) {
@@ -935,8 +1042,8 @@ export async function previewChange(args = {}, context = {}) {
       return {
         action: "change_preview", id: record.id, executed: false,
         message: "Preview was not run: these parts of apply_script would really change the system even under -WhatIf. Nothing was executed. Review them against the plan, or rewrite them with cmdlets that support -WhatIf.",
-        blocking: blocking.slice(0, 50).map(item),
-        native_commands: [...new Set(blocking.filter((command) => command.native).map((command) => command.name))],
+        blocking: blocking.slice(0, 50),
+        native_commands: nativeCommands,
         whatif_capable: whatIfCapable.slice(0, 50), note,
         ...(scriptCheck ? { script_check: scriptCheck } : {}),
       };
@@ -970,6 +1077,19 @@ async function changingRunner(record, action, { signal, args, context }) {
   return unavailable ? { refusal: unavailable } : { runner };
 }
 
+// What the before snapshot does not hold, per target: a target that failed
+// to read, and a target a cancelled snapshot never reached (it has no entry).
+function beforeSnapshotGaps(record) {
+  const before = record.snapshots.before;
+  const entries = new Map((before?.targets ?? []).map((entry) => [entry.index, entry]));
+  const gaps = record.targets.flatMap((target) => {
+    const entry = entries.get(target.index);
+    if (!entry) return [`${target.label}: not captured`];
+    return entry.ok ? [] : [`${target.label}: ${entry.error ?? "not captured"}`];
+  });
+  return gaps.length || before?.complete !== false ? gaps : ["the snapshot was cut short"];
+}
+
 export async function applyChange(args = {}, context = {}) {
   const { signal } = context;
   return changeOperation(args, async (record) => {
@@ -979,14 +1099,15 @@ export async function applyChange(args = {}, context = {}) {
     const { runner, refusal } = await changingRunner(record, "change_apply", { signal, args, context });
     if (refusal) return refusal;
     if (!record.snapshots.before) await takeSnapshot(record, "before", { signal, runner });
-    const incomplete = record.snapshots.before.targets.filter((target) => !target.ok);
-    if (incomplete.length && !record.scripts.rollback) {
+    if (signal?.aborted) return { error: "Cancelled before the change was applied; nothing executed.", not_executed: true };
+    const missing = beforeSnapshotGaps(record);
+    if (missing.length && !record.scripts.rollback) {
       return {
-        error: `The before snapshot is incomplete (${incomplete.map((target) => `${target.label}: ${target.error}`).join("; ")}), so EDITH could not roll this change back. Nothing was applied.`,
+        error: `The before snapshot is incomplete (${missing.join("; ")}), so EDITH could not roll this change back. Nothing was applied.`
+          + (record.status === "planned" ? ` Take it again with change_snapshot {"id":"${record.id}","phase":"before"}.` : ""),
         not_executed: true,
       };
     }
-    if (signal?.aborted) return { error: "Cancelled before the change was applied; nothing executed.", not_executed: true };
 
     record.status = "applying";
     addHistory(record, "apply_started");
@@ -1027,6 +1148,20 @@ export async function applyChange(args = {}, context = {}) {
 // ---------------------------------------------------------------------------
 // change_verify
 
+// A verify script that never ran, or was stopped, checked nothing: the
+// record keeps its status and its last real verification.
+function verifyNotFinished(record, run) {
+  addHistory(record, "verify_not_finished");
+  saveRecord(record);
+  recordDiagnostic("change", { action: "verify", outcome: "not_finished" });
+  const why = run.error ?? "it reported no exit code";
+  return {
+    action: "change_verified", id: record.id, host: record.host, passed: null, status: record.status, ...scriptSummary(run),
+    error: `The verify script did not run to its end (${why}), so the configuration was not checked and ${record.id} stays ${record.status}. Run change_verify again.`,
+    ...(run.not_executed ? { not_executed: true } : {}),
+  };
+}
+
 export async function verifyChange(args = {}, context = {}) {
   const { signal } = context;
   return changeOperation(args, async (record) => {
@@ -1035,6 +1170,7 @@ export async function verifyChange(args = {}, context = {}) {
     const unavailable = await ensureRunner(runner, signal);
     if (unavailable) return unavailable;
     const run = await runRecordScript(record, "verify", { signal, runner, timeoutMs: VERIFY_TIMEOUT_MS });
+    if (!finished(run)) return verifyNotFinished(record, run);
     const ok = passed(run);
     record.verify = { at: nowIso(), passed: ok, exit_code: run.exit_code ?? null, log: run.log };
     if (record.status === "applied" && !ok) record.status = "verify_failed";
@@ -1185,6 +1321,7 @@ function describeRecord(record) {
       rollback: record.scripts.rollback ? headLines(readScript(record.id, "rollback"), 30) : "generated from the before snapshot",
     },
     snapshots: Object.fromEntries(Object.entries(record.snapshots ?? {}).map(([phase, snap]) => [phase, { at: snap.at, complete: snap.complete }])),
+    ...(record.analysis ? { previewable: record.analysis.previewable } : {}),
     ...(record.preview ? { preview: record.preview } : {}), ...(record.apply ? { apply: record.apply } : {}),
     ...(record.verify ? { verify: record.verify } : {}), ...(record.rollback ? { rollback: record.rollback } : {}),
     ...(diff ? { diff: boundedDiff(diff) } : {}),
@@ -1259,8 +1396,53 @@ function placeTargets(place, reasons = []) {
   return { count: 1, hosts: [host], ...(reasons.length ? { reasons } : {}) };
 }
 
+// The model-written PowerShell that change_snapshot, change_preview and
+// change_verify run: [{ title, text }]. change_plan stores it without asking
+// anyone, so these calls are where it is checked and shown. (change_apply
+// and change_rollback always ask and show their record themselves.)
+function scriptsRunBy(name, record) {
+  const scripts = name === "change_verify" ? [{ title: "Verify script", text: readScript(record.id, "verify") }]
+    : name === "change_preview" ? [{ title: "Apply script (run with $WhatIfPreference = $true)", text: readScript(record.id, "apply") }]
+      : name === "change_snapshot" ? customReadCommands(record) : [];
+  return scripts.filter((script) => script.text);
+}
+
+function customReadCommands(record) {
+  return record.targets.filter((target) => target.type === "custom")
+    .map((target) => ({ title: `Read command of custom target ${target.index + 1}`, text: target.read_command }));
+}
+
+function addFindings(target, findings = []) {
+  for (const finding of findings) {
+    if (!target.some((known) => known.category === finding.category && known.label === finding.label)) target.push(finding);
+  }
+  return target;
+}
+
+// Risk findings for a script that runs on this machine, found the way
+// run_shell finds them: the text classifier, plus the parsed commands when
+// PowerShell's parser is available.
+async function localScriptFindings(script, signal) {
+  const findings = addFindings([], scriptRisk(script));
+  let parsed = null;
+  try { parsed = await preflightShellCommand(script, { signal }); }
+  catch (error) { if (signal?.aborted) throw error; }
+  return parsed?.available && !parsed.blocked ? addFindings(findings, parsed.findings) : findings;
+}
+
+function unattendedScriptRefusal(name, record, findings) {
+  return {
+    error: `Not executed: the PowerShell that ${name} would run for ${record.id} was flagged as risky (${findings.map((finding) => finding.label).join("; ")}), `
+      + "and this unattended run has no one to approve it. Do not retry or work around it. Tell the user so they can run it in an interactive EDITH chat.",
+    denied: true, not_executed: true,
+  };
+}
+
 // Approval-time assessment for change_snapshot, change_preview,
 // change_verify, change_apply and change_rollback (see assessFeatureTool):
+// - local change: the scripts that snapshot, preview and verify run
+//   (scriptsRunBy) get run_shell's risk check. Findings make the call ask,
+//   whatever CONFIRM_TOOLS says, and refuse it in an unattended run.
 // - local change that needs admin while EDITH is not elevated (interactive
 //   runs only): marks this call as approved to run elevated and returns
 //   elevated: true; snapshot/preview/verify are made to ask (policy), since
@@ -1275,21 +1457,24 @@ export async function assessChangeTool(name, args = {}, { headless = false, sign
   let record;
   try { record = loadRecord(text(args.id)); } catch { return null; }
   const place = await executionPlace(record, signal);
+  const commands = scriptsRunBy(name, record).map((script) => script.text);
   if (!place.host) {
-    if (!place.elevate || headless) return null;
+    const findings = [];
+    for (const command of commands) addFindings(findings, await localScriptFindings(command, signal));
+    if (headless) return findings.length ? { blocked: unattendedScriptRefusal(name, record, findings) } : null;
+    // targets (with a risk) keeps "always allow" off the prompt: a rule for
+    // the whole tool could not answer for the next record's script.
+    if (!place.elevate) return findings.length ? { findings, targets: placeTargets(place) } : null;
     elevationApproved.add(args);
     const always = name === "change_apply" || name === "change_rollback";
     const reasons = [ELEVATION_REASON];
-    return { elevated: true, targets: placeTargets(place, reasons), ...(always ? {} : { policy: { reasons } }) };
+    return { elevated: true, ...(findings.length ? { findings } : {}), targets: placeTargets(place, reasons), ...(always ? {} : { policy: { reasons } }) };
   }
   if (place.host.missing) return { blocked: { error: `Not executed: ${record.host} is no longer in the host inventory.`, not_executed: true } };
   if ((name === "change_apply" || name === "change_rollback") && place.host.read_only) return { blocked: readOnlyHostError(record, name) };
-  const commands = name === "change_verify" ? [readScript(record.id, "verify")]
-    : name === "change_preview" ? [readScript(record.id, "apply")]
-      : name === "change_snapshot" ? record.targets.filter((target) => target.type === "custom").map((target) => target.read_command) : [];
   const findings = [];
   const reasons = [];
-  for (const command of commands.filter(Boolean)) {
+  for (const command of commands) {
     const assessment = await assessRemoteCommand({ hosts: [record.host], command }, { headless, signal });
     if (assessment.blocked) return { blocked: { ...assessment.blocked, error: String(assessment.blocked.error).replace("this command is", `this ${name} script is`) } };
     findings.push(...(assessment.findings ?? []));
@@ -1300,10 +1485,105 @@ export async function assessChangeTool(name, args = {}, { headless = false, sign
   return { findings, ...(unique.length ? { policy: { reasons: unique } } : {}), targets: placeTargets(place, unique) };
 }
 
+const SCRIPT_LINES_SHOWN = 40;
+
+// "Title:" and the script text, indented, for an approval.
+function scriptLines(scripts, count = SCRIPT_LINES_SHOWN) {
+  return scripts.flatMap((script) => ["", `${script.title}:`, indent(headLines(script.text, count))]);
+}
+
+const CALL_PURPOSE = {
+  change_snapshot: (args) => `Snapshot (${text(args.phase) || "?"}): reads the state of every target into the change record.`,
+  change_preview: () => "Preview: a dry run of the apply script. EDITH first refuses it if a part would really run under -WhatIf.",
+  change_verify: () => "Verify: runs the verify script and records whether the desired state holds.",
+};
+
+// The approval text of change_snapshot, change_preview and change_verify:
+// where the call runs and the model-written PowerShell it runs, so a prompt
+// (asked for a risk finding, for Administrator, for a production host, or in
+// Ask mode) shows what is approved. The findings come from assessChangeTool.
+export async function scriptApprovalDetail(name, args = {}) {
+  const record = loadRecord(text(args.id));
+  const place = await executionPlace(record);
+  const scripts = scriptsRunBy(name, record);
+  const lines = [
+    hostLine(record, place), ...placeLines(place), "",
+    `${record.id}: ${record.title}`, `Status: ${record.status}`, CALL_PURPOSE[name]?.(args) ?? name,
+    "Targets:", ...record.targets.map((target) => `  - ${target.label}${target.needs_admin ? " (admin)" : ""}`),
+    ...(scripts.length ? scriptLines(scripts) : ["", "Runs only EDITH's own read-only programs for these targets."]),
+  ];
+  return { approval_text: lines.join("\n") };
+}
+
+const PREVIEW_LINES_SHOWN = 8;
+const STATE_FIELDS_SHOWN = 6;
+const PREVIEW_LOG_BYTES = 64 * 1024;
+
+// The start of a preview's log, read from this record's own logs folder.
+function previewLogHead(record) {
+  let fd;
+  try {
+    fd = openSync(join(recordDir(record.id), "logs", basename(String(record.preview?.log ?? ""))), "r");
+    const buffer = Buffer.alloc(PREVIEW_LOG_BYTES);
+    return buffer.toString("utf8", 0, readSync(fd, buffer, 0, buffer.length, 0));
+  } catch { return ""; }
+  finally { if (fd !== undefined) { try { closeSync(fd); } catch { /* already closed */ } } }
+}
+
+const shownLines = (lines, count) => [
+  ...lines.slice(0, count).map((line) => `    ${line}`),
+  ...(lines.length > count ? [`    ... ${lines.length - count} more`] : []),
+];
+
+// What the dry run said, for the apply approval: its "What if:" lines (its
+// first output lines when PowerShell words them differently), or the parts
+// of the script that make a dry run impossible, or that none was run.
+function previewLines(record) {
+  const { preview, analysis } = record;
+  if (preview?.executed) {
+    const output = previewLogHead(record).split(/\r?\n/).map((line) => clip(line.trim(), 160)).filter(Boolean)
+      .filter((line) => !line.startsWith("---- "));
+    const whatIf = output.filter((line) => /^what ?if:/i.test(line));
+    return [`Preview: dry run at ${preview.at}, exit code ${preview.exit_code ?? "none"}${whatIf.length ? "" : "; it reported no \"What if:\" lines"}`,
+      ...shownLines(whatIf.length ? whatIf : output, PREVIEW_LINES_SHOWN)];
+  }
+  const total = analysis?.previewable === false ? analysis.blocking_total : preview?.executed === false ? preview.blocking : 0;
+  if (!total) return [`Preview: not run${analysis?.previewable ? " (a dry run is possible: change_preview)" : ""}`];
+  const blockers = (analysis?.blocking ?? []).slice(0, PREVIEW_LINES_SHOWN).map((item) => `    line ${item.line}: ${clip(item.command, 100)} (${item.reason})`);
+  return [`Preview: cannot be previewed: ${total} part${total === 1 ? "" : "s"} of the apply script would really run under -WhatIf`,
+    ...blockers, ...(blockers.length && total > blockers.length ? [`    ... ${total - blockers.length} more`] : [])];
+}
+
+// One captured field as a line: long text (task XML, a custom target's
+// output) is its line count and first line.
+function stateValue(value) {
+  const lines = String(value ?? "").split(/\r?\n/).filter((line) => line.trim());
+  return lines.length > 1 ? `${lines.length} lines, first: ${clip(lines[0].trim(), 80)}` : clip(lines[0]?.trim() ?? "", 100);
+}
+
+// The targets as the before snapshot captured them, for the apply approval:
+// the values the change is about to replace.
+function currentStateLines(record) {
+  const before = record.snapshots.before;
+  if (!before) return [];
+  const lines = ["", `Current state (before snapshot of ${before.at}):`];
+  for (const target of record.targets) {
+    const entry = (before.targets ?? []).find((candidate) => candidate.index === target.index);
+    lines.push(`  ${target.label}:`);
+    if (!entry?.ok) { lines.push(`    not captured${entry?.error ? `: ${clip(entry.error, 120)}` : ""}`); continue; }
+    const state = flattenState(target.type, readState(record.id, "before", target));
+    const fields = [...(state.size ? state : Object.entries(entry.summary ?? {}))].map(([field, value]) => `${field}: ${stateValue(value)}`);
+    lines.push(...(fields.length ? shownLines(fields, STATE_FIELDS_SHOWN) : ["    (captured)"]));
+  }
+  return lines;
+}
+
 export async function applyApprovalDetail(args = {}) {
   const record = loadRecord(text(args.id));
   const place = await executionPlace(record);
   const apply = readScript(record.id, "apply");
+  const verify = readScript(record.id, "verify");
+  const readCommands = customReadCommands(record);
   const before = record.snapshots.before;
   const lines = [
     hostLine(record, place), ...placeLines(place), "",
@@ -1311,16 +1591,18 @@ export async function applyApprovalDetail(args = {}) {
     "Targets:", ...record.targets.map((target) => `  - ${target.label}${target.needs_admin ? " (admin)" : ""}`),
     before ? `Before snapshot: ${before.at}${before.complete ? "" : " (INCOMPLETE)"}` : "Before snapshot: will be taken first",
     `Rollback: ${record.scripts.rollback ? "rollback_script" : "restore from the before snapshot"}`,
-    "", "Apply script:", indent(headLines(apply, 40)),
-    "", "Verify script:", indent(headLines(readScript(record.id, "verify"), 12)),
+    ...previewLines(record),
+    ...currentStateLines(record),
+    "", "Apply script:", indent(headLines(apply, SCRIPT_LINES_SHOWN)),
+    "", "Verify script:", indent(headLines(verify, 12)),
+    // The snapshots around the apply run these too.
+    ...scriptLines(readCommands, 12),
   ];
-  const findings = [
+  const findings = addFindings([
     { category: "system_config", label: "Applies a recorded system change", reason: place.host
       ? `Runs the apply script on ${place.host.name}, then verifies it and snapshots the result for rollback.`
       : "Runs the apply script with your privileges, then verifies it and snapshots the result for rollback." },
-    ...scriptRisk(apply),
-    ...placeFindings(place),
-  ];
+  ], [...scriptRisk(apply), ...scriptRisk(verify), ...readCommands.flatMap((script) => scriptRisk(script.text)), ...placeFindings(place)]);
   return { approval_text: lines.join("\n"), risk: { findings } };
 }
 
