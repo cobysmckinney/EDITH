@@ -489,6 +489,25 @@ export class BridgeProtocolError extends Error {}
 // note's source is "URL, file path, message", and may be empty or several lines.
 const FREE_TEXT_ARGUMENTS = { task_notes: ["source"] };
 
+// Parameter names a built-in tool used to have. They are no longer in the
+// definition the model is given, but saved sessions and learned skills still
+// call with them, and the tool still accepts them.
+const FORMER_ARGUMENT_NAMES = { read_file: { filename: "path" } };
+
+// The arguments as the current definition names them, for checking against
+// it. The call itself keeps the names it was made with.
+function withCurrentNames(name, args) {
+  const former = FORMER_ARGUMENT_NAMES[name];
+  if (!former || !Object.keys(former).some((key) => Object.hasOwn(args, key))) return args;
+  const current = { ...args };
+  for (const [oldName, newName] of Object.entries(former)) {
+    if (!Object.hasOwn(current, oldName)) continue;
+    if (!Object.hasOwn(current, newName)) current[newName] = current[oldName];
+    delete current[oldName];
+  }
+  return current;
+}
+
 export function validateToolArguments(name, args, toolDefinitions = TOOL_DEFINITIONS) {
   const definition = toolDefinitions.find((tool) => tool.function.name === name);
   if (!definition) throw new BridgeProtocolError(`Unknown host tool: ${name}. Nothing executed.`);
@@ -496,7 +515,7 @@ export function validateToolArguments(name, args, toolDefinitions = TOOL_DEFINIT
     throw new BridgeProtocolError(`${name} arguments must be a JSON object.`);
   }
   try {
-    validateSchemaValue(args, definition.function.parameters, `${name} arguments`);
+    validateSchemaValue(withCurrentNames(name, args), definition.function.parameters, `${name} arguments`);
     if (name === "computer") {
       validateComputerOperation(args.operation, args.arguments);
       validateComputerExpectation(args.operation, args.arguments, args.expect);

@@ -212,15 +212,15 @@ function page(data, start, count, offset = 0) {
 // max_items is an optional cap; without it a page holds whatever fits.
 function itemCap(value) { return bound(value, MAX_RECORDS, MAX_RECORDS, 'max_items'); }
 // The first page describes the extraction: its method and its warnings.
-function firstPage(handle, sha, format, parsed, count) {
-  return { handle, source_sha256: sha, format, method: methods[format], header: parsed.header ?? null,
+function firstPage(handle, path, sha, format, parsed, count) {
+  return { handle, path, source_sha256: sha, format, method: methods[format], header: parsed.header ?? null,
     complete: parsed.complete ?? true, warnings: parsed.warnings ?? (parsed.items.length ? [] : ['No extractable content.']),
     ...page(parsed, 1, count) };
 }
 // Later pages do not repeat the method and warnings: the source hash is
 // rechecked for every page, so they cannot have changed since the first.
-function laterPage(handle, sha, format, parsed, start, count, offset) {
-  return { handle, source_sha256: sha, format, ...(parsed.header ? { header: parsed.header } : {}),
+function laterPage(handle, path, sha, format, parsed, start, count, offset) {
+  return { handle, path, source_sha256: sha, format, ...(parsed.header ? { header: parsed.header } : {}),
     complete: parsed.complete ?? true, ...page(parsed, start, count, offset) };
 }
 function openHandle(path, sha, format) {
@@ -241,7 +241,7 @@ export function extractDocument(args = {}, context = {}) {
     const { bytes, sha } = load(path, context.signal, deadline);
     const parsed = cachedParse(sha, format, () => parse(bytes, format, context.signal, deadline));
     check(context.signal, deadline);
-    return firstPage(openHandle(path, sha, format), sha, format, parsed, count);
+    return firstPage(openHandle(path, sha, format), path, sha, format, parsed, count);
   } catch (error) { return { error: error.message, complete: false, warnings: ['Extraction unavailable.'] }; }
 }
 export function readDocumentExcerpt(args = {}, context = {}) {
@@ -257,7 +257,7 @@ export function readDocumentExcerpt(args = {}, context = {}) {
     const data = cachedParse(sha, entry.format, () => parse(bytes, entry.format, context.signal, deadline));
     if (start > data.items.length + 1) throw new Error('Excerpt start is past the end.');
     check(context.signal, deadline);
-    return laterPage(args.handle, sha, entry.format, data, start, count, itemOffset(args.offset));
+    return laterPage(args.handle, entry.path, sha, entry.format, data, start, count, itemOffset(args.offset));
   } catch (error) { return { error: error.message, complete: false, warnings: ['Excerpt unavailable.'] }; }
 }
 
@@ -273,8 +273,8 @@ async function pdfResult(args, context, excerpt) {
     const parsed = await cachedParse(sha, 'pdf', () => parsePdf(bytes, () => check(context.signal, deadline), context.signal, deadline));
     if (excerpt && start > parsed.items.length + 1) throw new Error('Excerpt start is past the end.');
     check(context.signal, deadline);
-    return excerpt ? laterPage(args.handle, sha, 'pdf', parsed, start, count, itemOffset(args.offset))
-      : firstPage(openHandle(path, sha, 'pdf'), sha, 'pdf', parsed, count);
+    return excerpt ? laterPage(args.handle, path, sha, 'pdf', parsed, start, count, itemOffset(args.offset))
+      : firstPage(openHandle(path, sha, 'pdf'), path, sha, 'pdf', parsed, count);
   } catch (error) {
     return { error: error.message, complete: false, warnings: [excerpt ? 'Excerpt unavailable.' : 'Extraction unavailable.'] };
   }

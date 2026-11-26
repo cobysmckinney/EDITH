@@ -174,6 +174,7 @@ const TOOL_APPROVAL_FORMATTERS = {
   run_remote: formatRemoteApproval,
   delete_path: formatFieldApproval(["path"]),
   move_path: formatFieldApproval(["source", "destination"]),
+  copy_path: formatFieldApproval(["source", "destination"]),
   make_directory: formatFieldApproval(["path"]),
 };
 

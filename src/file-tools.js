@@ -1,14 +1,15 @@
 import {
   readFileSync, readdirSync, existsSync, statSync, lstatSync,
-  rmSync, rmdirSync, mkdirSync, renameSync, cpSync,
+  rmSync, rmdirSync, mkdirSync, renameSync, cpSync, constants as fsConstants,
 } from "node:fs";
+import { copyFile, cp, mkdir, readdir, rm } from "node:fs/promises";
 import { join, basename, relative } from "node:path";
 import {
   MAX_SEARCH_RESULTS, MAX_GLOB_RESULTS, DEFAULT_SEARCH_TIMEOUT_MS,
 } from "./constants.js";
 import {
   resolveAbsPath, describeProtection, describeDestructivePath, isPrivateConfigFile,
-  createPrivateFileChecker, sameFile, wildcardToRegExp,
+  createPrivateFileChecker, holdsConfigDirectory, sameFile, wildcardToRegExp,
 } from "./paths.js";
 import { isProbablyBinaryFile, decodeText } from "./binary.js";
 
@@ -330,6 +331,88 @@ export function findFilesTool(args = {}) {
   };
 }
 
+// --- Listing a folder ----------------------------------------------------------
+
+const DEFAULT_LIST_ITEMS = 200;
+const MAX_LIST_ITEMS = 500;
+// Ordering by date or size reads the details of every entry first.
+const MAX_SORTED_ENTRIES = 20_000;
+const LIST_ORDERS = ["name", "modified", "size"];
+
+function entryType(entry) {
+  return entry.isDirectory() ? "dir" : entry.isSymbolicLink() ? "link" : entry.isFile() ? "file" : "other";
+}
+
+// One entry as the model sees it. Whole seconds tell files apart and keep a
+// long listing short; a folder's own size says nothing about its contents,
+// so only files have one. An entry that cannot be read keeps its name and type.
+function describeEntry(directory, entry) {
+  const described = { name: entry.name, type: entryType(entry) };
+  try {
+    const stats = lstatSync(join(directory, entry.name));
+    if (described.type === "file") described.size_bytes = stats.size;
+    described.modified = stats.mtime.toISOString().replace(/\.\d+Z$/, "Z");
+  } catch {}
+  return described;
+}
+
+// The same order on every system: by name without regard to case.
+function byName(a, b) {
+  const left = a.name.toLowerCase(), right = b.name.toLowerCase();
+  return left < right ? -1 : left > right ? 1 : a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+}
+// Newest or largest first; entries without the detail come last, by name.
+const descendingBy = (field) => (a, b) => {
+  if (a[field] === undefined || b[field] === undefined) return (a[field] === undefined) - (b[field] === undefined) || byName(a, b);
+  return a[field] < b[field] ? 1 : a[field] > b[field] ? -1 : byName(a, b);
+};
+const LIST_COMPARATORS = { modified: descendingBy("modified"), size: descendingBy("size_bytes") };
+
+function wholeNumber(value, fallback) {
+  return Number.isInteger(value) && value > 0 ? value : fallback;
+}
+
+export function listFilesTool(args = {}) {
+  const fullPath = resolveAbsPath(args.path || ".");
+  const order = args.sort ?? "name";
+  if (!LIST_ORDERS.includes(order)) return { path: fullPath, error: `sort must be one of: ${LIST_ORDERS.join(", ")}.` };
+  const start = wholeNumber(args.start, 1);
+  const maxItems = Math.min(wholeNumber(args.max_items, DEFAULT_LIST_ITEMS), MAX_LIST_ITEMS);
+
+  try {
+    const entries = readdirSync(fullPath, { withFileTypes: true });
+    const total = entries.length;
+    if (start > Math.max(total, 1)) {
+      return { path: fullPath, total_items: total, error: `start ${start} is past the end of the listing (${total} entries).` };
+    }
+    let page;
+    if (order === "name") {
+      // Only the entries of this page are looked up.
+      page = entries.sort(byName).slice(start - 1, start - 1 + maxItems).map((entry) => describeEntry(fullPath, entry));
+    } else {
+      if (total > MAX_SORTED_ENTRIES) {
+        return { path: fullPath, total_items: total,
+          error: `This folder has ${total.toLocaleString("en-US")} entries; ordering by ${order} is limited to ${MAX_SORTED_ENTRIES.toLocaleString("en-US")}. List it by name, or narrow it with find_files.` };
+      }
+      page = entries.map((entry) => describeEntry(fullPath, entry)).sort(LIST_COMPARATORS[order]).slice(start - 1, start - 1 + maxItems);
+    }
+    const end = start - 1 + page.length;
+    return {
+      path: fullPath,
+      total_items: total,
+      start,
+      files: page,
+      ...(end < total ? {
+        truncated: true,
+        next_start: end + 1,
+        note: `Entries ${start}-${end} of ${total}, ordered by ${order}. Pass start ${end + 1} for the next page.`,
+      } : {}),
+    };
+  } catch (err) {
+    return { path: fullPath, error: err.message };
+  }
+}
+
 export function fileInfoTool(args = {}) {
   const target = resolveAbsPath(args.path || ".");
   let stats;
@@ -469,6 +552,65 @@ function copyThenRemove(source, destination) {
     throw new Error(`Cross-volume move failed while copying; the source was not changed: ${err.message}`);
   }
   rmSync(source, { recursive: true, force: true });
+}
+
+// --- Copying -------------------------------------------------------------------
+
+const PRIVATE_SOURCE = "EDITH private configuration is not exposed to the model.";
+
+// A folder is copied entry by entry without blocking other chats. Each entry
+// is checked first: a private file anywhere in the tree (also one reached by a
+// link) stops the copy, and so does stopping the request.
+async function copyTree(source, destination, { isPrivate, signal }) {
+  // Creating the folder here fails when it exists, so everything in it
+  // afterwards is this copy's own and can be removed if the copy fails.
+  await mkdir(destination);
+  const options = {
+    recursive: true, force: false, errorOnExist: true,
+    filter: (entry) => {
+      if (signal?.aborted) throw new Error("Copy cancelled.");
+      if (isPrivate(entry)) throw new Error(`${PRIVATE_SOURCE} The folder contains ${entry}.`);
+      return true;
+    },
+  };
+  try {
+    for (const name of await readdir(source)) await cp(join(source, name), join(destination, name), options);
+  } catch (err) {
+    await rm(destination, { recursive: true, force: true });
+    throw new Error(`${err.message} Nothing was copied.`);
+  }
+}
+
+// Like move_path, a copy never replaces what is already there. It is also a
+// second way to read a file, so it follows the read rules for its source and
+// the write rules for its destination.
+export async function copyPathTool(args = {}, context = {}) {
+  if (!args.source || !args.destination) return { error: "copy_path needs both source and destination." };
+  const source = resolveAbsPath(args.source);
+  const destination = resolveAbsPath(args.destination);
+  try {
+    const isPrivate = createPrivateFileChecker();
+    if (isPrivate(source)) return { source, destination, error: PRIVATE_SOURCE };
+    const protection = describeProtection(destination);
+    if (protection) return { source, destination, error: protection };
+    if (!existsSync(source)) return { source, destination, error: `Source does not exist: ${source}` };
+    // lstat: a dangling link at the destination is still something there.
+    if (lstatSync(destination, { throwIfNoEntry: false })) {
+      return { source, destination, error: `Destination already exists: ${destination}. EDITH never overwrites on copy.` };
+    }
+    const stats = statSync(source);
+    if (!stats.isDirectory()) {
+      await copyFile(source, destination, fsConstants.COPYFILE_EXCL);
+      return { source, destination, action: "copied", type: "file", size_bytes: stats.size };
+    }
+    if (holdsConfigDirectory(source)) {
+      return { source, destination, error: "This folder contains EDITH's own directory, which holds private configuration. Copy a narrower folder." };
+    }
+    await copyTree(source, destination, { isPrivate, signal: context.signal });
+    return { source, destination, action: "copied", type: "dir" };
+  } catch (err) {
+    return { source, destination, error: err.message };
+  }
 }
 
 export function makeDirectoryTool(args = {}) {

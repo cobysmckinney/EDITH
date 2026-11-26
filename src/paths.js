@@ -261,6 +261,12 @@ function containsPath(parent, child) {
   return rel === "" || (rel !== ".." && !rel.startsWith("../") && !rel.startsWith("..\\") && !isAbsolute(rel));
 }
 
+// Whether a folder is, or holds, EDITH's own directory: a copy of it would
+// take the private files along to a place where they are no longer private.
+export function holdsConfigDirectory(path) {
+  return containsPath(canonicalPath(resolveAbsPath(path)), canonicalRoot(CONFIG_DIR));
+}
+
 export function isProtectedPath(path) {
   const target = canonicalPath(resolveAbsPath(path));
   if (protectedRoots().some((root) => containsPath(canonicalRoot(root), target))) return true;

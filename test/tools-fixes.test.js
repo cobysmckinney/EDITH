@@ -308,7 +308,7 @@ test("CSV exported by Excel in the ANSI code page is extracted with a warning", 
 });
 
 // 12. read_file pages fit the budget and report the exact next line.
-test("read_file pages below the result budget with exact next_start_line, and accepts path", () => {
+test("read_file pages below the result budget with exact next_start, and accepts path", () => {
   const lines = Array.from({ length: 3_000 }, (_, i) => `line ${String(i + 1).padStart(5, "0")} ${"=".repeat(40)}\n`);
   const path = file("long.txt", lines.join(""));
   let start = 1;
@@ -322,9 +322,9 @@ test("read_file pages below the result budget with exact next_start_line, and ac
     assert.equal(boundToolResult(page).content, page.content, "no second shortening");
     collected += page.content;
     if (!page.truncated) break;
-    assert.equal(page.next_start_line, start + page.returned_lines);
-    assert.match(page.note, new RegExp(`start_line ${page.next_start_line}\\.`));
-    start = page.next_start_line;
+    assert.equal(page.next_start, start + page.returned_lines);
+    assert.match(page.note, new RegExp(`start_line ${page.next_start}\\.`));
+    start = page.next_start;
   }
   assert.ok(pages > 1);
   assert.equal(collected, lines.join(""));
@@ -575,7 +575,8 @@ test("validateSchemaValue checks a schema once and still rejects bad schemas", (
   assert.throws(() => validateSchemaValue({}, { type: "object", bogus: true }), /unsupported keyword/);
   const readFile = TOOL_DEFINITIONS.find((tool) => tool.function.name === "read_file").function.parameters;
   assert.deepEqual(validateSchemaValue({ path: "a.txt" }, readFile), { path: "a.txt" });
-  assert.deepEqual(validateSchemaValue({ filename: "a.txt" }, readFile), { filename: "a.txt" });
+  // The former name is not advertised; calls that still use it are checked in file-tools-listing.test.js.
+  assert.throws(() => validateSchemaValue({ filename: "a.txt" }, readFile), /missing required property path/);
 });
 
 test("view_image reads the image file once", (t) => {
