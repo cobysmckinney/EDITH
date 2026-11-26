@@ -502,7 +502,13 @@ INSTALLING AND MOVING EDITH
            that needs an approval or an answer stops instead of waiting,
            with a note to continue it. ~/.edith/background holds chat and
            recovery ids only. Ctrl+C in the launcher's console and Force quit
-           still stop everything.
+           still stop everything. EDITH's browser stays with the process
+           that is finishing: browser tabs only you used close with the
+           window, the tabs EDITH opened or worked in stay for its tasks,
+           muted. Only one EDITH process can use the browser's sign-ins at a
+           time, so if that process has used the browser, the Browser panel
+           of the next window says so and opens no tab until those tasks
+           have finished.
        Releases are signed even though HTTPS already authenticates the server:
        the signature also covers anything that could change the files on the
        server, and the FTP route has no transport security at all. New

@@ -3,7 +3,8 @@
 // profile. The tabs themselves are checked in Electron (test/desktop-smoke.js).
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { claimProfile, refreshProfileClaim, releaseProfile, profileOwnerPath, PROFILE_REFRESH_MS, PROFILE_HELD_BY_BACKGROUND, PROFILE_HELD_BY_WINDOW } from "../src/browser/profile-owner.js";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { createScreenshotStore, pruneStaleScreenshots } from "../src/browser/screenshots.js";
@@ -253,4 +254,48 @@ test("a link where a screenshot folder should be is never followed", { skip: pro
   pruneStaleScreenshots(directory, { pid: 1, alive: () => false });
   assert.deepEqual(readdirSync(target).sort(), ["keep.txt", "page-4343-1.png"]);
   assert.equal(readdirSync(directory).length, 2);
+});
+
+test("one EDITH process at a time holds the browser's profile", () => {
+  const profile = join(emptyFolder("profiles"), "browser");
+  const record = profileOwnerPath(profile);
+  const NOW = 1_800_000_000_000;
+  const window = { pid: 500, startedAt: NOW - 60_000 }, background = { pid: 400, startedAt: NOW - 3_600_000 };
+  const everyoneAlive = () => true;
+  const refreshedAt = (time) => utimesSync(record, time / 1000, time / 1000);
+
+  // The first to open it holds it, and keeps holding it when asked again.
+  assert.equal(claimProfile(profile, { ...background, alive: everyoneAlive, now: NOW }), true);
+  assert.deepEqual(JSON.parse(readFileSync(record, "utf8")), background);
+  assert.equal(claimProfile(profile, { ...background, alive: everyoneAlive, now: NOW }), true);
+  // A window opened meanwhile is refused while that process runs and shows life.
+  refreshedAt(NOW - 20_000);
+  assert.equal(claimProfile(profile, { ...window, alive: everyoneAlive, now: NOW }), false);
+  assert.deepEqual(JSON.parse(readFileSync(record, "utf8")), background, "the holder's record is left alone");
+  // Only the holder refreshes or removes its record.
+  assert.equal(refreshProfileClaim(profile, { ...window, now: NOW }), false);
+  releaseProfile(profile, window);
+  assert.equal(existsSync(record), true);
+  assert.equal(refreshProfileClaim(profile, { ...background, now: NOW + PROFILE_REFRESH_MS }), true);
+  assert.equal(Math.round(statSync(record).mtimeMs), NOW + PROFILE_REFRESH_MS);
+
+  // The holder exited: the next one takes over.
+  releaseProfile(profile, background);
+  assert.equal(existsSync(record), false);
+  assert.equal(claimProfile(profile, { ...window, alive: everyoneAlive, now: NOW }), true);
+  assert.deepEqual(JSON.parse(readFileSync(record, "utf8")), window);
+
+  // A holder that crashed left its record. Its process is gone...
+  assert.equal(claimProfile(profile, { ...background, alive: (pid) => pid !== window.pid, now: NOW }), true);
+  // ...or its number went to another program, which never refreshes the record.
+  refreshedAt(NOW - 10 * 60_000);
+  assert.equal(claimProfile(profile, { ...window, alive: everyoneAlive, now: NOW }), true);
+  assert.deepEqual(JSON.parse(readFileSync(record, "utf8")), window);
+  // A record nobody can read is no claim.
+  writeFileSync(record, "{");
+  assert.equal(claimProfile(profile, { ...background, alive: everyoneAlive, now: NOW }), true);
+
+  // Each side is told what holds the browser, in its own words.
+  assert.match(PROFILE_HELD_BY_BACKGROUND, /keep the browser until they finish; it is available here after that/);
+  assert.match(PROFILE_HELD_BY_WINDOW, /continues without the browser/);
 });

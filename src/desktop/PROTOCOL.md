@@ -366,7 +366,18 @@ Closing the window (or `updates.restart()`) does not stop work.
   instead of left waiting. The process exits when the last task ends. It
   publishes which chats it is finishing in `~/.edith/background` (chat and
   recovery ids only) and releases the single-instance lock, so EDITH can be
-  opened again meanwhile.
+  opened again meanwhile. Its browser stays with it: tabs only the user used
+  are closed, tabs EDITH opened or worked in stay for the tasks still
+  running, muted.
+
+Only one process can have the browser's profile open
+(`src/browser/profile-owner.js`). While a process that is finishing chats
+holds it (it does once it has opened a tab), `browser.open()` and
+`browser.clearData()` in a window opened meanwhile reject with a message
+that says so, `browser.state()` has no tabs, and the browser tool reports
+the same with `not_executed`. The browser works again once that process has
+exited. The reverse holds for a task finishing without a window when the new
+window opened the browser first.
 
 A window opened while another process is finishing chats restores them with
 `ChatSummary.background: true`:

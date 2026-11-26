@@ -18,6 +18,7 @@ import { createPageDriver, PageRefusal } from "./browser-driver.js";
 import { isWebUrl, browserOperationEffect } from "../browser/operations.js";
 import { pageRequestNotes } from "../browser/page-requests.js";
 import { createScreenshotStore } from "../browser/screenshots.js";
+import { claimProfile, refreshProfileClaim, releaseProfile, PROFILE_REFRESH_MS, PROFILE_HELD_BY_BACKGROUND, PROFILE_HELD_BY_WINDOW } from "../browser/profile-owner.js";
 import { browserUserAgent, addressToUrl, safeFileName, uniquePath } from "../browser/addresses.js";
 import { certificateChoices, certificateSite, certificateWaitNote, CERTIFICATE_REQUEST_ID, MAX_CERTIFICATE_CHOICES } from "../browser/client-certificates.js";
 import { recordDiagnostic } from "../diagnostics.js";
@@ -57,10 +58,18 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   const downloads = [];
   let mainWindow = null, holder = null, browserSession = null;
   let activeTabId = null, panelBounds = null, nextTab = 1, nextDownload = 1, nextCertificateRequest = 1, disposed = false, stateTimer = null, choosingFiles = false;
+  // The window closed while chats keep working: nobody can see or hear a page.
+  let windowless = false;
 
   function profile() {
     if (browserSession) return browserSession;
     mkdirSync(profilePath, { recursive: true, mode: 0o700 });
+    // One EDITH process at a time opens the profile (src/browser/profile-owner.js):
+    // another one's browser has no tabs until this one has exited.
+    if (!claimProfile(profilePath)) throw new PageRefusal(windowless ? PROFILE_HELD_BY_WINDOW : PROFILE_HELD_BY_BACKGROUND);
+    // The profile stays open until this process exits, and so does the claim.
+    setInterval(() => { try { refreshProfileClaim(profilePath); } catch { /* the next refresh tries again */ } }, PROFILE_REFRESH_MS).unref?.();
+    process.once("exit", () => { try { releaseProfile(profilePath); } catch { /* replaced by the next owner */ } });
     browserSession = session.fromPath(profilePath);
     browserSession.setUserAgent(browserUserAgent(browserSession.getUserAgent()));
     browserSession.setPermissionRequestHandler((_contents, permission, callback) => callback(ALLOWED_PERMISSIONS.has(permission)));
@@ -249,6 +258,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     tab.ready = (tab.connecting ? tab.connecting.then((connected) => { tab.connecting = null; return connected ? undefined : firstDocument(); }) : firstDocument()).catch(() => {});
     tab.queue = tab.ready;
     contents.setBackgroundThrottling(false);
+    if (windowless) contents.setAudioMuted(true);
     contents.setWindowOpenHandler(({ url }) => {
       const refused = !isWebUrl(url) ? "not_web" : tabs.size >= MAX_TABS ? "tab_limit" : null;
       if (refused) { refusePageRequest(tab, refused); return { action: "deny" }; }
@@ -586,6 +596,18 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       window.once("closed", () => { if (mainWindow === window) { mainWindow = null; panelBounds = null; if (!disposed) placeAll(); } });
     },
     tabCount: () => tabs.size,
+    // The window closed while chats keep working in this process
+    // (src/desktop/background.js). Nobody can see, hear or stop a page now:
+    // tabs only the user used close, as they do when EDITH quits; the tabs
+    // EDITH opened or worked in stay for the chats still working, silenced.
+    continueWithoutWindow() {
+      windowless = true;
+      for (const tab of [...tabs.values()]) {
+        if (tab.view.webContents.isDestroyed()) continue;
+        if (tab.owner !== "agent" && !tab.agentAt) closeTab(tab.id);
+        else tab.view.webContents.setAudioMuted(true);
+      }
+    },
     dispose() {
       if (disposed) return;
       disposed = true;
