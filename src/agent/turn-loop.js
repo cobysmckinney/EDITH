@@ -28,6 +28,7 @@ import { featureContextCategories } from "../features/index.js";
 import { createTaskEvidence, taskOutcome, isVerifiable } from "../task-evidence.js";
 import { describeAttachments, attachmentRecord, imagePartsFor } from "../attachments.js";
 import { yieldToEventLoop, toolLocation, summarizeToolResult } from "./tool-dispatch.js";
+import { cappedTuning } from "./output-cap.js";
 import { featureTurnNotes, featureRequiredGroups, restoreFeatureSessionFields } from "../features/index.js";
 
 const MAX_PROTOCOL_RETRIES = 3;
@@ -575,14 +576,15 @@ This is the last reply allowed for this request (MAX_TOOL_ROUNDS). Do not reques
   }
 
   // Asks the model to summarize turns that are about to be dropped. No tools
-  // are offered and nothing is shown in the conversation.
+  // are offered and nothing is shown in the conversation. The summary's
+  // length is bounded where the endpoint accepts a bound (not on the Codex
+  // and Claude Code sign-in runtimes, which would refuse the request).
   async function summarizeForCompaction(turn, dropped) {
     ui.setState("Summarizing earlier conversation", true);
     const { tunables } = turn;
     const options = apiOptions(turn.current, tunables);
-    const maxTokens = Math.min(tunables.maxTokens ?? SUMMARY_MAX_TOKENS, SUMMARY_MAX_TOKENS);
     const reply = await callApi([{ role: "user", content: summaryPrompt(dropped, tunables.maxContextChars) }], () => {}, turn.signal,
-      { ...options, tuning: { ...options.tuning, maxTokens }, mode: "bridge", tools: [] });
+      { ...options, tuning: cappedTuning(options.tuning, SUMMARY_MAX_TOKENS, ctx.selection), mode: "bridge", tools: [] });
     ctx.checkCurrent(turn.current);
     if (usage.record(reply.usage, { prices: turn.tunables.prices, model: ctx.currentModel() })) publishUsage();
     ui.setState("Waiting for response", true);

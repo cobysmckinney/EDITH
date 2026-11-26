@@ -295,8 +295,11 @@ CONFIGURATION
 
        STREAM_USAGE
            1 asks the endpoint for token counts at the end of streamed replies
-           (stream_options.include_usage). Default 1 for api.openai.com and 0
-           elsewhere, because some gateways reject the field.
+           (stream_options.include_usage), 0 never does. When it is not set,
+           each request decides by the endpoint it is sent to (a chat's own
+           provider or a balanced provider, not the default endpoint): asked
+           of api.openai.com and not elsewhere, because some gateways reject
+           the field.
 
        PRICE_INPUT_PER_MTOK / PRICE_CACHED_INPUT_PER_MTOK / PRICE_OUTPUT_PER_MTOK
            Optional prices in US dollars per million tokens, for the cost
@@ -681,18 +684,26 @@ MODEL PROVIDERS
        answering. Rate-limit headers (OpenAI, Anthropic, OpenRouter) rest a
        provider before it returns 429, until its window resets; a failure
        rests it briefly (a 429 about 20 s or its retry-after, a server error
-       30 s). When a provider has not started answering within about three
-       times its usual time (4 to 15 s), a second free provider is asked too
+       30 s) and a rejected key or unknown model for 10 minutes. A request
+       the provider rejects as malformed (HTTP 400, 422) does not rest it,
+       and saving a provider with a new key or endpoint, or re-enabling it,
+       ends its rest. When a provider has not started answering within about
+       three times its usual time (4 to 15 s), a second free provider is asked too
        and the first to start wins; the other request is cancelled (the
        provider may still bill its prompt). When every provider is resting,
-       a request waits only until the first is free. A request's later tool
-       rounds stay on the provider that answered.
+       a request waits only until the first is free and says why (rate
+       limited, server error, connection error). It never waits for a
+       provider that rests because of its key, model or usage limit: when
+       only those are left, one is asked at once and its error is shown. A
+       request's later tool rounds stay on the provider that answered.
 
        Usage limits: when a provider reports that its quota, credit or daily
        cap is used up (HTTP 402, or a 429 that says so; Codex and Claude Code
-       report their plan limits), EDITH switches it off until midnight on this
-       computer and is never retried on it before then. A short per-minute
-       rate limit is only retried. While it is off, the request continues on
+       report their plan limits), EDITH switches it off until the limit
+       resets (see USAGE LIMITS AND PAUSED TASKS) and never retries on it
+       before then. A short rate limit is only retried: a per-minute one, or
+       a 429 that says no more than "limit reached" (a gateway's rate or
+       concurrency limit). While it is off, the request continues on
        another saved provider that serves the same model (balancing on or
        off); if there is none, messages fail at once with the time it comes
        back. The picker and Settings show "off until"; Re-enable turns it back
@@ -849,8 +860,11 @@ USAGE LIMITS AND PAUSED TASKS
        A provider's usage limit (a daily credit or token quota, out of
        credit, HTTP 402) is told apart from a short rate limit. The provider
        is switched off until it resets: the time it gives ("Quota resets in
-       1h 38m", a reset time, a retry-after header), or else the start of
-       the next day. The request moves to the next saved provider that
+       1h 38m", a reset time, a retry-after header). When it gives none, a
+       daily, weekly or monthly cap keeps it off until the start of the next
+       day, and anything else (out of credit, a quota that names no period)
+       for an hour, after which EDITH asks it again and switches it off again
+       if it is still out. The request moves to the next saved provider that
        serves the model at once; moving off exhausted providers does not use
        up REQUEST_RETRIES.
 
