@@ -46,7 +46,7 @@ globalThis.document ??= {
   createTextNode: (text) => new FakeText(text),
 };
 
-const { renderMarkdown, createMarkdownView } = await import("../src/desktop/markdown.js");
+const { renderMarkdown, createMarkdownView, linkDestination, siteNamedBy, namesAnotherSite } = await import("../src/desktop/markdown.js");
 
 function fullRender(text) {
   const target = new FakeElement("div");
@@ -78,4 +78,41 @@ test("a Markdown view shows the new text when an earlier block changes and more 
   view.update(before);
   view.update(after);
   assert.equal(target.html, fullRender(after));
+});
+
+// --- Markdown links: where a link really goes (#171) -------------------------
+
+test("every link says in its tooltip where it goes", () => {
+  assert.equal(linkDestination("https://www.example.com/a?b=1"), "Opens example.com");
+  assert.equal(linkDestination("https://trusted.example@other.example:8443/login"), "Opens other.example:8443");
+  assert.equal(linkDestination("mailto:me@example.com?subject=Hi"), "Email to me@example.com");
+  assert.equal(fullRender("[the docs](https://example.com/docs)"),
+    '<div><p><a href="https://example.com/docs" rel="noopener noreferrer" title="Opens example.com">the docs</a></p></div>');
+});
+
+test("link text that names another site stays text, and the real address is the link", () => {
+  assert.equal(fullRender("[https://accounts.google.com](https://evil.example/login)"),
+    '<div><p>https://accounts.google.com (<a href="https://evil.example/login" rel="noopener noreferrer" title="Opens evil.example">https://evil.example/login</a>)</p></div>');
+  for (const [label, href] of [
+    ["accounts.google.com", "https://evil.example/login"],
+    ["www.paypal.com/signin", "https://paypal.com.evil.example/signin"],
+    ["HTTPS://Bank.Example/", "https://bank.example.evil.example/"],
+    ["https://example.com", "mailto:someone@other.example"],
+  ]) assert.equal(namesAnotherSite(label, href), true, `${label} -> ${href}`);
+});
+
+test("link text that names the site it opens, or no site at all, is an ordinary link", () => {
+  for (const [label, href] of [
+    ["https://example.com/a", "https://example.com/a"],
+    ["example.com", "https://www.example.com/pricing"],
+    ["WWW.Example.com.", "https://example.com/"],
+    ["example.com", "https://docs.example.com/start"],
+    ["the docs", "https://example.com/docs"],
+    ["notes.md", "https://git.example/project/notes.md"],
+    ["Node.js", "https://nodejs.example/"],
+    ["v1.2", "https://example.com/releases/1.2"],
+    ["Ask example.com about it", "https://other.example/"],
+  ]) assert.equal(namesAnotherSite(label, href), false, `${label} -> ${href}`);
+  assert.equal(siteNamedBy("https://Accounts.Example.com/login"), "accounts.example.com");
+  assert.equal(siteNamedBy("plain words"), "");
 });

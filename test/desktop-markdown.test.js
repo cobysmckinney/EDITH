@@ -124,11 +124,11 @@ test("streaming a long code block appends to the open fence instead of re-render
 
 test("links: only http(s) and mailto become links; other targets stay text", () => {
   assert.equal(fullRender("See [docs](https://example.com/a) and https://example.org/b."),
-    '<div><p>See <a href="https://example.com/a" rel="noopener noreferrer">docs</a> and <a href="https://example.org/b" rel="noopener noreferrer">https://example.org/b</a>.</p></div>');
+    '<div><p>See <a href="https://example.com/a" rel="noopener noreferrer" title="Opens example.com">docs</a> and <a href="https://example.org/b" rel="noopener noreferrer" title="Opens example.org">https://example.org/b</a>.</p></div>');
   assert.equal(fullRender("[x](javascript:alert(1)) [y](file:///etc/passwd) [m](mailto:me@example.com)"),
-    '<div><p>x y <a href="mailto:me@example.com" rel="noopener noreferrer">m</a></p></div>');
+    '<div><p>x y <a href="mailto:me@example.com" rel="noopener noreferrer" title="Email to me@example.com">m</a></p></div>');
   assert.equal(fullRender("[wiki](https://en.example.org/wiki/Foo_(bar))"),
-    '<div><p><a href="https://en.example.org/wiki/Foo_(bar)" rel="noopener noreferrer">wiki</a></p></div>');
+    '<div><p><a href="https://en.example.org/wiki/Foo_(bar)" rel="noopener noreferrer" title="Opens en.example.org">wiki</a></p></div>');
   assert.equal(safeLinkUrl("https://ok.example/path?q=1"), "https://ok.example/path?q=1");
   for (const bad of ["javascript:alert(1)", "data:text/html,x", "https://a b", 'https://x"onclick=1', "//evil.example"]) assert.equal(safeLinkUrl(bad), null, bad);
 });
@@ -140,9 +140,9 @@ test("numbered steps keep their numbers, lone asterisks stay text, and CRLF text
   assert.equal(fullRender("2 * 3 * 4 = 24"), "<div><p>2 * 3 * 4 = 24</p></div>");
   assert.equal(fullRender("an *emphasised* and **strong** word"), "<div><p>an <em>emphasised</em> and <strong>strong</strong> word</p></div>");
   assert.equal(fullRender("See https://en.example.org/wiki/Foo_(bar)."),
-    '<div><p>See <a href="https://en.example.org/wiki/Foo_(bar)" rel="noopener noreferrer">https://en.example.org/wiki/Foo_(bar)</a>.</p></div>');
+    '<div><p>See <a href="https://en.example.org/wiki/Foo_(bar)" rel="noopener noreferrer" title="Opens en.example.org">https://en.example.org/wiki/Foo_(bar)</a>.</p></div>');
   assert.equal(fullRender("(see https://example.com/a)"),
-    '<div><p>(see <a href="https://example.com/a" rel="noopener noreferrer">https://example.com/a</a>)</p></div>');
+    '<div><p>(see <a href="https://example.com/a" rel="noopener noreferrer" title="Opens example.com">https://example.com/a</a>)</p></div>');
   assert.equal(fullRender("# Title\r\n\r\n- one\r\n- two\r\n"), fullRender("# Title\n\n- one\n- two\n"));
   const streamed = new FakeElement("div");
   const view = createMarkdownView(streamed);
