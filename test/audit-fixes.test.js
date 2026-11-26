@@ -237,8 +237,7 @@ test("spreadsheets with filled-down formulas, phonetic readings and a trailing b
   ]));
   const cells = TOOL_REGISTRY.extract_document({ path: shared });
   assert.equal(cells.error, undefined);
-  const follower = cells.items.find((item) => item.address === "B2");
-  assert.equal(follower.kind, "formula");
+  const follower = cells.items.find((item) => item.row === 2).cells.B;
   assert.equal(follower.cached_value, "6");
   assert.match(follower.formula, /B1: A1\*2/);
   assert.ok(cells.warnings.some((warning) => /Shared formulas/.test(warning)));
@@ -248,7 +247,7 @@ test("spreadsheets with filled-down formulas, phonetic readings and a trailing b
     "xl/sharedStrings.xml": `<sst xmlns="${main}"><si><t>東京</t><rPh sb="0" eb="2"><t>トウキョウ</t></rPh></si></sst>`,
   }));
   const reading = TOOL_REGISTRY.extract_document({ path: phonetic });
-  assert.equal(reading.items?.[0]?.value, "東京", reading.error);
+  assert.equal(reading.items?.[0]?.cells.A, "東京", reading.error);
 
   const csv = join(folder, "trailing.csv");
   writeFileSync(csv, "a,b\r\n1,2\r\n\r\n");

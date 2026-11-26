@@ -35,10 +35,33 @@ function shortenOffsetPagedContent(result, length) {
 }
 
 // Item paging (extract_document and similar): mark that more items follow.
+// A page is never emptied: "more follows from the same start" would loop.
 function shortenPagedItems(result, length) {
+  if (length < 1) return;
   result.items = result.items.slice(0, length);
   result.has_more = true;
   if (Number.isInteger(result.start)) result.next_start = result.start + length;
+}
+
+// What a slice of one oversized item is, and how to get the next one.
+// `end` is where this slice stops; `last` when it completes the item.
+export function itemSliceNote(item, offset, end, total, last) {
+  return `Item ${item} is larger than one page. item_json holds characters ${offset}-${end} of its ${total}-character JSON text; ` +
+    `join the slices in order to read the item.${last ? "" : ` Continue with start ${item} and offset ${end}.`}`;
+}
+
+// A slice of one oversized item (extract_document): the next page continues
+// where the shortened slice ends, inside the same item.
+function shortenItemSlice(result, length) {
+  // Keep a surrogate pair in one slice.
+  if (length > 1 && (result.item_json.charCodeAt(length - 1) & 0xfc00) === 0xd800) length--;
+  if (length < 1) return;
+  const end = result.item_offset + length;
+  result.item_json = result.item_json.slice(0, length);
+  result.has_more = true;
+  result.next_start = result.start;
+  result.next_offset = end;
+  result.note = itemSliceNote(result.start, result.item_offset, end, result.item_chars, false);
 }
 
 // Command output keeps its beginning and its end, where errors usually are.
@@ -56,6 +79,8 @@ function shortenField(bounded, field, length) {
     shortenOffsetPagedContent(bounded, length);
   } else if (field === "items" && Array.isArray(value) && "has_more" in bounded) {
     shortenPagedItems(bounded, length);
+  } else if (field === "item_json" && typeof value === "string" && Number.isInteger(bounded.item_offset) && Number.isInteger(bounded.start)) {
+    shortenItemSlice(bounded, length);
   } else if ((field === "stdout" || field === "stderr") && typeof value === "string") {
     bounded[field] = shortenStream(value, length);
   } else {
@@ -63,7 +88,7 @@ function shortenField(bounded, field, length) {
   }
 }
 
-const PAYLOAD_FIELDS = ["content", "stdout", "stderr", "text", "files", "matches", "results", "items", "memories", "lines", "entries"];
+const PAYLOAD_FIELDS = ["content", "stdout", "stderr", "text", "files", "matches", "results", "items", "item_json", "memories", "lines", "entries"];
 export function boundToolResult(result, limit = MAX_TOOL_RESULT_CHARS) {
   let text;
   try { text = JSON.stringify(result); } catch {

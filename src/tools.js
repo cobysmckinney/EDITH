@@ -21,7 +21,7 @@ import { readBuiltInSkills } from "./built-in-skills.js";
 import { parseSkillMetadata } from "./skill-metadata.js";
 import { webFetchTool, webSearchTool } from "./web.js";
 import { memorySaveTool, memorySearchTool, memoryDeleteTool } from "./memory.js";
-import { extractDocument, readDocumentExcerpt } from "./document-extraction.js";
+import { extractDocument, readDocumentExcerpt, isBinaryDocument } from "./document-extraction.js";
 
 const READ_MAX_LINES_CEILING = 20_000;
 // Below the 60,000-character tool result budget, leaving room for metadata
@@ -154,7 +154,9 @@ export function readFileTool(args = {}) {
       return {
         file_path: displayPath(fullPath),
         size_bytes: stats.size,
-        error: "File looks like binary data, so its contents were not returned. Use run_shell for a hex or text dump.",
+        error: isBinaryDocument(fullPath)
+          ? "This is a PDF or Office document, not plain text, so read_file cannot show it. Read its text with extract_document."
+          : "File looks like binary data, so its contents were not returned. Use run_shell for a hex or text dump.",
       };
     }
 

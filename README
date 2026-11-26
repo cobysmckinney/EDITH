@@ -1461,10 +1461,19 @@ TOOL EXECUTION PROTOCOLS
            write_clipboard is limited to 4,000 characters; use edit_file for
            larger content. read_clipboard is read-only.
 
-       extract_document(path,max_items) / read_document_excerpt(handle,start,max_items)
+       extract_document(path,max_items) / read_document_excerpt(handle,start,offset,max_items)
            Read-only bounded text/CSV/TSV, PDF text layer and strict DOCX/XLSX/
            PPTX subsets with source hash and line/page/section/cell/slide
            locations. Handles are process-local; excerpts recheck the source.
+           A page holds up to about 40,000 characters of items (max_items is
+           an optional cap) and gives next_start when more follows. A
+           spreadsheet comes one row per item, {sheet,row,cells} with cells
+           by column letter and formulas as {formula,cached_value}. The
+           method and warnings are on the first page only. An item larger
+           than a page (a very wide row) comes as slices of its JSON text
+           (item_json); next_offset continues inside it, so nothing is cut
+           off or skipped. read_file names extract_document when it is given
+           a PDF or Office file.
            Scanned PDFs have no OCR; graphics and unsupported Office structures
            are partial or refused, not invented. PDF worker limits V8 heap and
            time, not total RSS; file reads and ZIP inflation are not preemptible.

@@ -30,7 +30,7 @@ test('PPTX preserves slide order, text blocks, table coordinates, notes and empt
     { slide: 3, slide_id: '258', kind: 'text', shape: 1, paragraph: 1, text: 'Third' },
   ]);
   assert.equal(rest.has_more, false);
-  assert(rest.warnings.some(x => /empty slide 2/i.test(x)));
+  assert(first.warnings.some(x => /empty slide 2/i.test(x)));
   assert.equal(rest.source_sha256, first.source_sha256);
   writeFileSync(path, pptxZip([]));
   assert.match(TOOL_REGISTRY.read_document_excerpt({ handle: first.handle }).error, /Source changed/);

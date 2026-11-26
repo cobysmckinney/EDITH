@@ -19,6 +19,7 @@ test('DOCX retains body paragraph and table cell locations across excerpt pages'
   assert.equal(result.format, 'docx');
   assert.equal(result.complete, true);
   assert.deepEqual(result.items, [{ section: 1, paragraph: 1, text: 'One' }]);
+  assert.deepEqual(result.warnings, []);
   const next = TOOL_REGISTRY.read_document_excerpt({ handle: result.handle, start: 2 });
   assert.deepEqual(next.items, [
     { section: 1, table: 1, row: 1, cell: 1, paragraph: 2, text: 'A' },
@@ -27,7 +28,6 @@ test('DOCX retains body paragraph and table cell locations across excerpt pages'
   ]);
   assert.equal(next.source_sha256, hash(bytes));
   assert.equal(next.has_more, false);
-  assert.deepEqual(next.warnings, []);
 });
 
 test('DOCX refuses hostile packages and malformed XML without a handle', () => {
