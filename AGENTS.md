@@ -43,6 +43,9 @@
   `npm start` keeps the readline interface. Both share the same agent and tools.
 - The React renderer is built with Vite into `src/desktop/dist`; commit updated
   build output with renderer changes. Electron loads the built files directly.
+  `npm run build` rebuilds it and the site demo together; CI fails a pull
+  request when either committed build is stale, and runs the desktop smoke
+  test (`npm run test:desktop`) on Windows.
 - The website (https://agent.ascii.computer) is `site/`; `site/public` is what
   gets deployed (see site/README.md). Its live demo bundles the renderer
   unchanged with a stand-in `window.edith` (site/demo/backend.js) that replays

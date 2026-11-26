@@ -7,6 +7,7 @@
     "start": "node src/main.js",
     "dev": "node src/main.js",
     "debug": "node src/debug.js",
+    "build": "npm run build:desktop && npm run build:site",
     "build:desktop": "vite build",
     "build:site": "vite build -c site/vite.config.js",
     "site:record": "node src/desktop/launch.js site/demo/record.js",
