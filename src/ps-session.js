@@ -51,10 +51,20 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $edithUtf8 = New-Object System.Text.UTF8Encoding $false
 try { [Console]::OutputEncoding = $edithUtf8 } catch { }
+$edithStdout = [Console]::OpenStandardOutput()
+$edithStderr = [Console]::OpenStandardError()
 $edithConfig = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:EDITH_PS_CONFIG)) | ConvertFrom-Json
 Remove-Item -LiteralPath Env:EDITH_PS_CONFIG, Env:EDITH_PS_BOOT -ErrorAction SilentlyContinue
 $edithMark = [string][char]10 + [char]1 + 'EDITH-END:'
 $edithFlags = [Reflection.BindingFlags]'Instance,NonPublic,Public'
+# The console host creates its stdout writer the first time it writes, with
+# the console encoding of that moment, and keeps it. Create it now, as UTF-8:
+# had the first command with output changed [Console]::OutputEncoding first,
+# all later PowerShell output of the session would arrive in that encoding.
+try {
+  $edithConsoleHost = $Host.GetType().GetProperty('ExternalHost', $edithFlags).GetValue($Host)
+  [void]$edithConsoleHost.GetType().GetProperty('OutputSerializer', $edithFlags).GetValue($edithConsoleHost)
+} catch { }
 
 # Renders error records like the console host (message, position, category,
 # error id), but never shows EDITH's wrapper script: a position inside the
@@ -95,13 +105,22 @@ function New-EdithSessionState {
   return $iss
 }
 
+function Write-EdithBytes($Stream, [string]$Text) {
+  $bytes = $edithUtf8.GetBytes($Text)
+  $Stream.Write($bytes, 0, $bytes.Length)
+  $Stream.Flush()
+}
+
+# The end markers go out as UTF-8 bytes on the process's own stdout and
+# stderr, not through [Console]::Out: a command can change
+# [Console]::OutputEncoding, and a marker written as UTF-16 is one EDITH never
+# finds (the call then waits for its timeout and the session is ended).
 function Send-EdithReply([string]$Id, $Payload) {
   $json = ConvertTo-Json -InputObject $Payload -Compress -Depth 5
   $data = [Convert]::ToBase64String($edithUtf8.GetBytes($json))
-  [Console]::Error.Write($edithMark + $Id + ':' + [char]10)
-  [Console]::Error.Flush()
-  [Console]::Out.Write($edithMark + $Id + ':' + $data + [char]10)
-  [Console]::Out.Flush()
+  try { [Console]::Error.Flush(); [Console]::Out.Flush() } catch { }
+  Write-EdithBytes $edithStderr ($edithMark + $Id + ':' + [char]10)
+  Write-EdithBytes $edithStdout ($edithMark + $Id + ':' + $data + [char]10)
 }
 
 function ConvertFrom-EdithLine([string]$Line) {
@@ -156,6 +175,10 @@ function Stop-EdithChildren([datetime]$Since) {
 }
 
 function Invoke-EdithRun($Request) {
+  # An earlier command may have changed the console's output code page (chcp
+  # in a child, or [Console]::OutputEncoding). Native programs write in that
+  # code page, so every command starts from UTF-8 again, as a one-off run does.
+  try { [Console]::OutputEncoding = $edithUtf8 } catch { }
   $ps = [powershell]::Create()
   $ps.Runspace = $edithRunspace
   [void]$ps.AddScript([string]$Request.script, $false)

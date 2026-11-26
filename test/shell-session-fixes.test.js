@@ -151,3 +151,32 @@ test("a break that gets past the wrapper's loop still gets a message in the sess
   assert.match(result.stderr, /ended before it finished/);
   assert.equal((await session.run({ command: "'alive'" })).stdout.trim(), "alive");
 });
+
+// ---- console encoding --------------------------------------------------------
+
+test("a command that changes the console encoding still ends, and the session lives on", { skip: !windows }, async () => {
+  const session = newSession();
+  assert.equal((await session.run({ command: "$kept = 'kept'" })).exit_code, 0);
+  const pid = session.pid;
+  const changed = await session.run({
+    command: "[Console]::OutputEncoding = [Text.Encoding]::Unicode; [Console]::Error.WriteLine('to stderr'); 'changed'",
+    timeout_ms: 20_000,
+  });
+  assert.equal(changed.exit_code, 0, JSON.stringify(changed));
+  assert.equal(changed.timed_out, undefined);
+  assert.equal(changed.session_reset, undefined);
+  assert.equal(changed.stdout.trim(), "changed");
+  assert.ok(!changed.stdout.includes("EDITH-END"), JSON.stringify(changed.stdout));
+  assert.ok(changed.duration_ms < 10_000, `took ${changed.duration_ms}ms`);
+  const later = await session.run({ command: "$kept; 'ps:é'; cmd /c echo native:é" });
+  assert.equal(session.pid, pid);
+  assert.deepEqual(later.stdout.trim().split(/\r?\n/), ["kept", "ps:é", "native:é"]);
+});
+
+test("native output is UTF-8 again in the command after a child changed the code page", { skip: !windows }, async () => {
+  const session = newSession();
+  const changed = await session.run({ command: "cmd /c chcp 437 | Out-Null; 'done'" });
+  assert.equal(changed.exit_code, 0, JSON.stringify(changed));
+  const later = await session.run({ command: "'ps:é'; cmd /c echo native:é" });
+  assert.deepEqual(later.stdout.trim().split(/\r?\n/), ["ps:é", "native:é"]);
+});
