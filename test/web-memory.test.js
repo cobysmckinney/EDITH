@@ -388,6 +388,26 @@ test("inferred and stale values cannot demote an explicit memory", () => {
   assert.equal(memorySearchTool({ name: record.name }).memories[0].content, record.content);
 });
 
+test("the Memory page edits a memory the user stated and saves what they type as their own", async () => {
+  const { saveMemoryFromDesktop } = await import("../src/desktop/data.js");
+  const provenance = (name) => memorySearchTool({ name }).memories[0].provenance;
+  memorySaveTool({ name: "lives-in-paris", description: "Lives in Paris", type: "user", content: "Lives in Paris.", provenance: "user-explicit" });
+  const edited = saveMemoryFromDesktop({ name: "lives-in-paris", description: "Lives in Lyon", type: "user", content: "Moved to Lyon." });
+  assert.equal(edited.find((memory) => memory.name === "lives-in-paris").content, "Moved to Lyon.");
+  assert.equal(provenance("lives-in-paris"), "user-explicit");
+
+  // Typed into the form: the user's own statement, which a later guess cannot overwrite.
+  saveMemoryFromDesktop({ name: "typed-on-the-page", description: "Typed on the page", type: "fact", content: "The user typed this." });
+  assert.equal(provenance("typed-on-the-page"), "user-explicit");
+  assert.match(memorySaveTool({ name: "typed-on-the-page", description: "Typed on the page", type: "fact", content: "A guess." }).error, /explicit/);
+
+  // A guess the user corrects on the page becomes their statement.
+  memorySaveTool({ name: "guessed-editor", description: "Uses Vim", type: "preference", content: "Seems to use Vim.", provenance: "inferred" });
+  saveMemoryFromDesktop({ name: "guessed-editor", description: "Uses Helix", type: "preference", content: "Uses Helix." });
+  assert.equal(provenance("guessed-editor"), "user-explicit");
+  for (const name of ["lives-in-paris", "typed-on-the-page", "guessed-editor"]) memoryDeleteTool({ name });
+});
+
 test("process killed immediately after replacement rename restores both logical links", () => {
   const old = { name: 'crash-source', description: 'Old', type: 'fact', content: 'Prior', project: 'crash' };
   assert.equal(memorySaveTool(old).action, 'memory_created');
