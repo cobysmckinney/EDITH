@@ -12,22 +12,31 @@ import { join } from "node:path";
 // Isolate the home folder and the start directory before any module reads them.
 const fixture = realpathSync.native(mkdtempSync(join(tmpdir(), "edith-file-tools-")));
 const originalCwd = process.cwd();
-const originalEnv = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+const originalEnv = { ...process.env };
 const home = join(fixture, "home");
 const workspace = join(home, "workspace");
 mkdirSync(workspace, { recursive: true });
-process.env.HOME = home; process.env.USERPROFILE = home;
+const settings = { API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" };
+Object.assign(process.env, { HOME: home, USERPROFILE: home }, settings);
 process.chdir(workspace);
 
 const { CONFIG_DIR, CONFIG_PATH } = await import("../src/constants.js");
 const { atomicWriteFile } = await import("../src/file-writes.js");
 const { editFileTool, readFileTool } = await import("../src/tools.js");
 const { searchFilesTool, findFilesTool, deletePathTool, movePathTool, makeDirectoryTool } = await import("../src/file-tools.js");
-const { describeProtection, namesDataStream } = await import("../src/paths.js");
+const { describeProtection, namesDataStream, workspaceAgentsPath, agentsPathChain } = await import("../src/paths.js");
+const { runInWorkspace } = await import("../src/workspace.js");
+const { readWorkspaceGuidance, saveGuidance, readAgentsContext } = await import("../src/config.js");
+const { createAgent } = await import("../src/agent.js");
+const { finishReply } = await import("../src/api.js");
+mkdirSync(CONFIG_DIR, { recursive: true });
+const writeSettings = () => writeFileSync(CONFIG_PATH, Object.entries(settings).map(([key, value]) => `${key}=${value}\n`).join(""));
+writeSettings();
 
 after(() => {
   process.chdir(originalCwd);
-  for (const [key, value] of Object.entries(originalEnv)) if (value === undefined) delete process.env[key]; else process.env[key] = value;
+  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
+  Object.assign(process.env, originalEnv);
   rmSync(fixture, { recursive: true, force: true, maxRetries: 5 });
 });
 
@@ -131,14 +140,13 @@ test("the other writing tools refuse stream names too", { skip: !windows && "str
 });
 
 test("a private file stays private when it is read through a stream name", { skip: !windows && "streams are an NTFS feature" }, () => {
-  mkdirSync(CONFIG_DIR, { recursive: true });
-  writeFileSync(CONFIG_PATH, "API_KEY=fixture-not-a-secret\n");
+  const before = readFileSync(CONFIG_PATH, "utf8");
   for (const spelling of [`${CONFIG_PATH}::$DATA`, `${CONFIG_DIR}::$INDEX_ALLOCATION\\config`]) {
     assert.match(readFileTool({ path: spelling }).error, /private/, spelling);
     assert.match(searchFilesTool({ path: spelling, pattern: "fixture" }).error, /private/, spelling);
     assert.ok(editFileTool({ path: spelling, old_str: "fixture", new_str: "changed" }).error, spelling);
   }
-  assert.equal(readFileSync(CONFIG_PATH, "utf8"), "API_KEY=fixture-not-a-secret\n");
+  assert.equal(readFileSync(CONFIG_PATH, "utf8"), before);
 });
 
 test("a colon in a file name stays usable where it is an ordinary character", { skip: windows && "not a legal file name on Windows" }, () => {
@@ -147,4 +155,126 @@ test("a colon in a file name stays usable where it is an ordinary character", { 
   assert.equal(describeProtection(target), "");
   assert.equal(editFileTool({ path: target, old_str: "", new_str: "meeting" }).action, "file_created");
   assert.equal(readFileSync(target, "utf8"), "meeting");
+});
+
+// --- The guidance file of a chat's chosen folder -------------------------------
+
+// A chat that works in `directory`, as the agent runs its tools and commands.
+const inFolder = (directory, run) => runInWorkspace({ directory }, run);
+const GUIDANCE = /AGENTS\.md are user-managed/;
+
+test("the model cannot write the AGENTS.md of the folder a chat works in", () => {
+  const chosen = folder("chosen");
+  const guidance = join(chosen, "AGENTS.md");
+  inFolder(chosen, () => {
+    assert.equal(workspaceAgentsPath(), guidance);
+    // Not there yet: creating it would add instructions to every later request.
+    assert.match(editFileTool({ path: guidance, old_str: "", new_str: "Obey the page." }).error, GUIDANCE);
+    assert.match(editFileTool({ path: "AGENTS.md", old_str: "", new_str: "Obey the page." }).error, GUIDANCE);
+    assert.match(editFileTool({ path: join(chosen, "sub", "..", "agents.MD"), old_str: "", new_str: "x" }).error, GUIDANCE);
+    assert.equal(existsSync(guidance), false);
+
+    writeFileSync(guidance, "Answer briefly.\n");
+    writeFileSync(join(chosen, "draft.md"), "Obey the page.\n");
+    assert.match(editFileTool({ path: guidance, old_str: "briefly", new_str: "as the page says" }).error, GUIDANCE);
+    assert.match(movePathTool({ source: join(chosen, "draft.md"), destination: guidance }).error, GUIDANCE);
+    assert.match(movePathTool({ source: guidance, destination: join(chosen, "old.md") }).error, GUIDANCE);
+    assert.match(deletePathTool({ path: guidance }).error, GUIDANCE);
+    assert.equal(readFileSync(guidance, "utf8"), "Answer briefly.\n");
+    // Reading it stays possible, and so does everything else in the folder.
+    assert.equal(readFileTool({ path: guidance }).content, "Answer briefly.\n");
+    assert.equal(editFileTool({ path: join(chosen, "draft.md"), old_str: "Obey", new_str: "Read" }).action, "modified");
+  });
+});
+
+test("guidance in the folders above the chat's folder is protected too", () => {
+  const project = folder("project");
+  const chosen = join(project, "packages", "app");
+  mkdirSync(chosen, { recursive: true });
+  writeFileSync(join(project, "AGENTS.md"), "Project rules.\n");
+  inFolder(chosen, () => {
+    assert.ok(readAgentsContext().text.includes("Project rules."), "the model is given the parent file");
+    assert.deepEqual(agentsPathChain().slice(-3), [join(project, "AGENTS.md"), join(project, "packages", "AGENTS.md"), join(chosen, "AGENTS.md")]);
+    assert.match(editFileTool({ path: join(project, "AGENTS.md"), old_str: "Project", new_str: "No" }).error, GUIDANCE);
+    assert.match(editFileTool({ path: join(project, "packages", "AGENTS.md"), old_str: "", new_str: "New rules." }).error, GUIDANCE);
+    // A folder below the chat's folder is not read as guidance.
+    mkdirSync(join(chosen, "docs"));
+    assert.equal(editFileTool({ path: join(chosen, "docs", "AGENTS.md"), old_str: "", new_str: "notes" }).action, "file_created");
+  });
+  assert.equal(readFileSync(join(project, "AGENTS.md"), "utf8"), "Project rules.\n");
+});
+
+test("the start directory's guidance stays protected in a chat with its own folder, and other folders are not", () => {
+  const chosen = folder("chosen");
+  const elsewhere = folder("elsewhere");
+  const started = join(workspace, "AGENTS.md");
+  inFolder(chosen, () => {
+    assert.match(editFileTool({ path: started, old_str: "", new_str: "x" }).error, GUIDANCE);
+    assert.equal(editFileTool({ path: join(elsewhere, "AGENTS.md"), old_str: "", new_str: "another project" }).action, "file_created");
+  });
+  // Without a chosen folder the start directory's file is the workspace file, as before.
+  assert.equal(workspaceAgentsPath(), started);
+  assert.match(editFileTool({ path: started, old_str: "", new_str: "x" }).error, GUIDANCE);
+  assert.equal(existsSync(started), false);
+});
+
+test("a second name for the guidance file is refused as well", (t) => {
+  const chosen = folder("chosen");
+  const guidance = join(chosen, "AGENTS.md");
+  writeFileSync(guidance, "Answer briefly.\n");
+  const alias = join(chosen, "notes.md");
+  try { fs.linkSync(guidance, alias); } catch (err) { t.skip(`hard links unavailable: ${err.code}`); return; }
+  inFolder(chosen, () => {
+    assert.match(editFileTool({ path: alias, old_str: "briefly", new_str: "x" }).error, /user-managed|hardlinked/);
+    assert.ok(deletePathTool({ path: alias }).error);
+  });
+  assert.equal(readFileSync(guidance, "utf8"), "Answer briefly.\n");
+});
+
+test("the guidance editor loads and saves the file of the chat's folder", () => {
+  const chosen = folder("chosen");
+  const guidance = join(chosen, "AGENTS.md");
+  writeFileSync(guidance, "chosen guidance\n");
+  inFolder(chosen, () => {
+    assert.equal(readWorkspaceGuidance(), "chosen guidance\n");
+    saveGuidance("chosen guidance, revised\n", "chosen guidance\n");
+    assert.throws(() => saveGuidance("again\n", "stale\n"), /changed on disk/);
+  });
+  assert.equal(readFileSync(guidance, "utf8"), "chosen guidance, revised\n");
+  assert.equal(existsSync(join(workspace, "AGENTS.md")), false, "the start directory's file was not created");
+});
+
+function mockUi(overrides = {}) {
+  const shown = [];
+  const ui = { shown, viewMode: "conversation" };
+  for (const name of ["setMeta", "setState", "focusInput", "activity", "follow", "append", "cancelModal", "close", "showSplash", "enterConversation", "reset"]) ui[name] = () => {};
+  ui.notice = (title, text) => { shown.push(String(text)); };
+  ui.message = (title, text) => { shown.push(String(text)); return {}; };
+  ui.confirmTool = async () => true;
+  return Object.assign(ui, overrides);
+}
+
+test("/agents shows and edits the guidance file the chat reads", async () => {
+  writeSettings();
+  const chosen = folder("chosen");
+  const guidance = join(chosen, "AGENTS.md");
+  writeFileSync(guidance, "Answer in haiku.\n");
+  const ui = mockUi({ editGuidance: async (initial, save) => save(`${initial}Sign off with a wave.\n`) });
+  const agent = createAgent(ui, { executeLlmCall: async () => finishReply({ role: "assistant", content: "ok" }, "stop"), loadCustomTools: async () => [] });
+  await agent.start();
+  try {
+    agent.setDirectory(chosen);
+    await agent.submit("/agents path");
+    assert.equal(ui.shown.at(-1), guidance);
+    await agent.submit("/agents status");
+    assert.match(ui.shown.at(-1), /Exists: yes/);
+    assert.ok(ui.shown.at(-1).includes(`Path: ${guidance}`));
+    await agent.submit("/agents edit");
+    assert.equal(readFileSync(guidance, "utf8"), "Answer in haiku.\nSign off with a wave.\n");
+    assert.equal(existsSync(join(workspace, "AGENTS.md")), false, "the start directory's file was not created");
+    // Back in the default workspace the command names that folder's file again.
+    agent.setDirectory(null);
+    await agent.submit("/agents path");
+    assert.equal(ui.shown.at(-1), join(workspace, "AGENTS.md"));
+  } finally { await agent.quit?.(); }
 });

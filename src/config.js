@@ -3,10 +3,10 @@ import {
   readFileSync, writeFileSync, existsSync, mkdirSync, renameSync, unlinkSync, statSync,
   realpathSync, openSync, closeSync, fsyncSync,
 } from "node:fs";
-import { join, dirname, basename, parse, relative, resolve as _resolve, isAbsolute } from "node:path";
+import { join, dirname, basename, relative, resolve as _resolve, isAbsolute } from "node:path";
 import { randomUUID } from "node:crypto";
 import {
-  CONFIG_DIR, CONFIG_PATH, SESSION_DIR, AGENTS_PATH, AGENTS_FILENAME, LEGACY_NOTES_PATH,
+  CONFIG_DIR, CONFIG_PATH, SESSION_DIR, LEGACY_NOTES_PATH,
   SKILLS_DIR, TOOLS_DIR, SUBAGENTS_DIR, MAX_GUIDANCE_CHARS, MAX_SKILLS_CHARS,
   DEFAULT_MAX_CONTEXT_CHARS, MIN_CONTEXT_CHARS, MAX_CONTEXT_CHARS_LIMIT,
   DEFAULT_KEEP_RECENT_MESSAGES, DEFAULT_OLD_RESULT_CHARS, MAX_TOOL_RESULT_CHARS, REASONING_EFFORTS,
@@ -15,8 +15,10 @@ import {
   DEFAULT_REQUEST_RETRIES, MAX_REQUEST_RETRIES, CHAT_TIMEOUT_MS,
   MAX_AGENTS_FILES, MAX_AGENTS_TOTAL_CHARS, TOOL_NAME_PATTERN,
 } from "./constants.js";
-import { sameFile } from "./paths.js";
+import { agentsPathChain, workspaceAgentsPath } from "./paths.js";
 import { workspaceDirectory } from "./workspace.js";
+
+export { agentsPathChain };
 
 export function ensureExtensionDirs() {
   try {
@@ -185,27 +187,29 @@ export function normalizeGuidance(text) {
   return normalized;
 }
 
-// The workspace AGENTS.md on its own, which is what the in-TUI editor loads and
-// saves. Parent-scope files are read-only from within EDITH.
-export function readWorkspaceGuidance() {
+// The workspace AGENTS.md on its own, which is what the editor loads and
+// saves: the file of the folder the chat works in. Parent-scope files are
+// read-only from within EDITH. An edit names its file once (path), so loading
+// and saving cannot end up in different folders.
+export function readWorkspaceGuidance(path = workspaceAgentsPath()) {
   try {
-    if (statSync(AGENTS_PATH).size > MAX_GUIDANCE_CHARS * 4) {
+    if (statSync(path).size > MAX_GUIDANCE_CHARS * 4) {
       throw new Error(`AGENTS.md is too large; the limit is ${MAX_GUIDANCE_CHARS.toLocaleString()} characters.`);
     }
-    return normalizeGuidance(readFileSync(AGENTS_PATH, "utf8"));
+    return normalizeGuidance(readFileSync(path, "utf8"));
   } catch (err) {
     if (err.code === "ENOENT") return "";
     throw err;
   }
 }
 
-export function saveGuidance(text, expectedText) {
+export function saveGuidance(text, expectedText, path = workspaceAgentsPath()) {
   const normalized = normalizeGuidance(text);
-  if (expectedText !== undefined && readWorkspaceGuidance() !== expectedText) {
+  if (expectedText !== undefined && readWorkspaceGuidance(path) !== expectedText) {
     throw new Error("AGENTS.md changed on disk. Reopen Settings before saving.");
   }
 
-  writeAgentsFile(AGENTS_PATH, normalized);
+  writeAgentsFile(path, normalized);
   return normalized;
 }
 
@@ -392,29 +396,13 @@ export function readTunables(config = readSavedConfig()) {
 // honored, with the closest file applied last.
 // ---------------------------------------------------------------------------
 
-export function agentsPathChain(startDirectory = workspaceDirectory()) {
-  const directories = [];
-  let current = _resolve(startDirectory);
-  const root = parse(current).root;
-
-  while (true) {
-    directories.unshift(current);
-    if (current === root) break;
-    const parent = dirname(current);
-    if (parent === current) break;
-    current = parent;
-  }
-
-  return directories.map((directory) => join(directory, AGENTS_FILENAME));
-}
-
 export function findAgentsFiles(startDirectory = workspaceDirectory()) {
   return agentsPathChain(startDirectory)
     .filter((candidate) => existsSync(candidate))
     .slice(-MAX_AGENTS_FILES)
     .map((candidate) => {
       const stats = statSync(candidate);
-      return { path: candidate, size: stats.size, mtimeMs: stats.mtimeMs, isWorkspaceFile: sameFile(candidate, AGENTS_PATH) };
+      return { path: candidate, size: stats.size, mtimeMs: stats.mtimeMs, isWorkspaceFile: dirname(candidate) === _resolve(startDirectory) };
     });
 }
 

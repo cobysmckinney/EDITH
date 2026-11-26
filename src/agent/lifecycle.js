@@ -2,7 +2,8 @@
 // a request, start a new conversation, and quit.
 import { runtimeKind } from "../model-runtimes/common.js";
 import { makeSessionId, pruneRecoverySessions } from "../sessions.js";
-import { CONFIG_PATH, AGENTS_PATH, SKILLS_DIR, TOOLS_DIR } from "../constants.js";
+import { CONFIG_PATH, SKILLS_DIR, TOOLS_DIR } from "../constants.js";
+import { workspaceAgentsPath } from "../paths.js";
 import { loadConfig, readSavedConfig, normalizeToolMode, readTunables } from "../config.js";
 import { interactiveSetup } from "./setup.js";
 import { disposeFeatureStates, resetFeatureStates } from "../features/index.js";
@@ -94,7 +95,7 @@ export function installLifecycle(ctx) {
     ui.activity(`Sessions: /save, /sessions, /resume. Automatic recovery ${readTunables().tunables.recoveryEnabled ? "enabled" : "disabled"} (RECOVERY_ENABLED).`, "detail");
     ui.activity(`Skills\n${SKILLS_DIR} (${ctx.userSkills.length} active)`, "detail");
     ui.activity(`Tools\n${TOOLS_DIR} (${ctx.userTools.filter(t => !t.error).length} active)`, "detail");
-    ui.activity(`AGENTS.md\n${AGENTS_PATH}`, "detail");
+    ui.activity(`AGENTS.md\n${workspaceAgentsPath()}`, "detail");
     ui.activity(`Tool rounds\n${ctx.maxToolRounds} max per request`, "detail");
     if (limitProblem) ui.activity(`MAX_TOOL_ROUNDS ignored: ${limitProblem}`, "warning");
   }

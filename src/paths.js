@@ -3,7 +3,7 @@ import { join, isAbsolute, resolve as _resolve, dirname, parse, basename, relati
 import { homedir } from "node:os";
 import { workspaceDirectory } from "./workspace.js";
 import {
-  CONFIG_PATH, CONFIG_DIR, LEGACY_NOTES_PATH, AGENTS_PATH, SESSION_DIR, SCRATCH_DIR, PROVIDERS_PATH,
+  CONFIG_PATH, CONFIG_DIR, LEGACY_NOTES_PATH, AGENTS_FILENAME, SESSION_DIR, SCRATCH_DIR, PROVIDERS_PATH,
 } from "./constants.js";
 
 // Path resolution and safety checks live here so the file tools and the
@@ -207,16 +207,54 @@ export function isPrivateConfigFile(path) {
   return createPrivateFileChecker()(path);
 }
 
+// --- Guidance files -----------------------------------------------------------
+//
+// The model is given every AGENTS.md from the top of the drive down to the
+// folder it works in (readAgentsContext in src/config.js) and follows what
+// they say, so it must not be able to write any of them. The folder is the
+// chat's own when the user chose one, which is why these are worked out when
+// they are asked for and not once when EDITH starts.
+
+// AGENTS.md of a folder and of every folder above it, outermost first.
+export function agentsPathChain(startDirectory = workspaceDirectory()) {
+  return ancestors(startDirectory).reverse().map((directory) => join(directory, AGENTS_FILENAME));
+}
+
+// The guidance file /agents shows and edits: the one of the folder this chat
+// works in.
+export function workspaceAgentsPath() {
+  return join(workspaceDirectory(), AGENTS_FILENAME);
+}
+
+// Guidance of this chat's folder, and of the directory EDITH was started from,
+// which chats without a folder of their own read.
+function guidanceFiles() {
+  const folders = new Set([workspaceDirectory(), process.cwd()]);
+  return [...new Set([...folders].flatMap((folder) => agentsPathChain(folder)))];
+}
+
+// Case is ignored because the name reaches a file that differs only in case
+// on Windows and, by default, on macOS, and a file that does not exist yet
+// cannot be asked. Elsewhere this refuses a little more than it must.
+function isGuidancePath(canonicalTarget) {
+  const target = canonicalTarget.toLowerCase();
+  return guidanceFiles().some((file) => canonicalRoot(file).toLowerCase() === target);
+}
+
 export function isSettingsFile(path) {
-  return [CONFIG_PATH, LEGACY_NOTES_PATH, AGENTS_PATH].some((candidate) =>
-    sameFile(path, candidate)
-  );
+  const absolute = resolveAbsPath(path);
+  const target = canonicalPath(absolute);
+  const settings = [CONFIG_PATH, LEGACY_NOTES_PATH];
+  if (settings.some((file) => canonicalRoot(file) === target) || isGuidancePath(target)) return true;
+  // Another name for the same file: a link, or a path through a share.
+  const identity = fileIdentity(statOrNull(absolute));
+  return identity !== null && [...settings, ...guidanceFiles()].some((file) => identity === fileIdentity(statOrNull(file)));
 }
 
 // Anything the user manages through /settings, /agents, or saved sessions is off
 // limits to destructive tools. Matching is done on canonical paths so a symlink
 // or a ".." segment cannot slip past the check.
-const protectedRoots = () => [CONFIG_PATH, LEGACY_NOTES_PATH, AGENTS_PATH, SESSION_DIR, CONFIG_DIR, SCRATCH_DIR];
+const protectedRoots = () => [CONFIG_PATH, LEGACY_NOTES_PATH, ...guidanceFiles(), SESSION_DIR, CONFIG_DIR, SCRATCH_DIR];
 
 function containsPath(parent, child) {
   const rel = relative(parent, child);

@@ -13,6 +13,7 @@ import {
 import { changeModel } from "../api.js";
 import { readBuiltInSkills, readUserSkills, loadCustomTools } from "../extensions.js";
 import { TOOL_REGISTRY } from "../tools.js";
+import { workspaceAgentsPath } from "../paths.js";
 import { updateActiveProvider, findProvider, providerConfigValues, providerToolMode } from "../providers.js";
 import { leaseComputerTools } from "./computer-lease.js";
 import { bindFeatureHandlers } from "../features/index.js";
@@ -182,8 +183,11 @@ export function installSettings(ctx) {
 
   async function editAgents() {
     refreshGuidance();
-    const original = readWorkspaceGuidance();
-    const saved = await ui.editGuidance(original, (draft) => saveGuidance(draft, original));
+    // The file of the folder this chat works in, named once: the save runs
+    // after the editor closes.
+    const path = workspaceAgentsPath();
+    const original = readWorkspaceGuidance(path);
+    const saved = await ui.editGuidance(original, (draft) => saveGuidance(draft, original, path));
     if (saved !== null) {
       refreshGuidance();
       ui.activity(`AGENTS.md saved (${saved.length} characters; ${ctx.guidanceEnabled ? "enabled" : "disabled"})`);

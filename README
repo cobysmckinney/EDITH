@@ -1488,8 +1488,10 @@ PROJECT GUIDANCE (AGENTS.MD)
        the current workspace file; parent guidance is not copied into it. Use
        these files for project architecture, formatting and task instructions.
        A desktop chat that works in a chosen folder reads the guidance of that
-       folder and its ancestors instead; /agents still edits the file of the
-       directory EDITH was started from.
+       folder and its ancestors instead, and /agents shows and edits that
+       folder's file. The model cannot write any AGENTS.md it is given:
+       edit_file, move_path and delete_path refuse the workspace file and the
+       ones in the folders above it. Change them with /agents or an editor.
 
 RESPONSE RENDERING
        EDITH renders basic Markdown in the desktop app and the terminal:
