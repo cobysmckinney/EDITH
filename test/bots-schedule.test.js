@@ -20,7 +20,7 @@ for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1
 const { CONFIG_DIR, SCHEDULE_RUNS_DIR, BOTS_DIR } = await import("../src/constants.js");
 const schedule = await import("../src/schedule.js");
 const bots = await import("../src/bots.js");
-const { startScheduler, runJobHere } = await import("../src/scheduler.js");
+const { startScheduler, runJobHere, spawnJobProcess } = await import("../src/scheduler.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
 const data = await import("../src/desktop/data.js");
@@ -146,4 +146,115 @@ test("/schedule run on a paused task runs it once, and /schedule remove takes a 
     assert.equal(schedule.findJob(bot.id), null);
     assert.deepEqual(existsSync(BOTS_DIR) ? readdirSync(BOTS_DIR) : [], []);
   } finally { await agent.quit(); }
+});
+
+// --- Runs that end without reporting ---------------------------------------------
+
+const readRecord = (id) => readFileSync(join(SCHEDULE_RUNS_DIR, id, runRecords(id).at(-1)), "utf8");
+
+function queuedBot(name = "Supplier portal") {
+  const bot = bots.createBot({ name, mission: "List new orders." });
+  bots.queueBotRun(bot.id, Date.now() - 1_000);
+  return bot;
+}
+
+test("a bot run that times out is recorded by the scheduler, reaches the bot's chat and sends a notification", async () => {
+  const bot = queuedBot();
+  const notifications = [];
+  const events = await tickOnce(async () => ({ outcome: "Timed out", error: "Job process exited with code null." }),
+    { notify: async (args) => { notifications.push(args); } });
+  assert.equal(bots.findBot(bot.id).last_status, "Timed out");
+  assert.equal(runRecords(bot.id).length, 1);
+  const record = readRecord(bot.id);
+  assert.match(record, /^- Outcome: Timed out$/m);
+  assert.match(record, /^- Session: not saved$/m);
+  assert.match(record, /\n## Errors\n\n- Job process exited with code null\.\n/);
+  // The chat with the bot is owed this run like any other, chat open or not.
+  const owed = bots.unreportedRuns(bot.id).runs;
+  assert.equal(owed.length, 1);
+  assert.equal(owed[0].outcome, "Timed out");
+  assert.match(owed[0].report, /^EDITH stopped this run after 35 minutes, the limit for an unattended run, before it reported\. Check what it changed/);
+  assert.equal(owed[0].started, bots.findBot(bot.id).last_run_at, "the record is the one of the run the scheduler started");
+  assert.match(bots.runReportPost(owed[0]).text, /^\*\*Unattended run: Timed out\*\* · .*\n\nEDITH stopped this run/);
+  assert.deepEqual(notifications.map((sent) => sent.title), ["EDITH · Supplier portal"]);
+  assert.match(notifications[0].message, /^Timed out\. EDITH stopped this run after 35 minutes/);
+  // The app is told the run has a record, so it does not report it a second way.
+  const finished = events.find((event) => event.type === "finished");
+  assert.equal(finished.result.outcome, "Timed out");
+  assert.ok(existsSync(finished.result.runRecord));
+});
+
+test("a run that crashes or cannot start is recorded too, for scheduled tasks as for bots", async () => {
+  const task = schedule.addJob({ name: "Price check", schedule: "every 1h", prompt: "Check the price." });
+  schedule.queueJobRun(task.id, undefined, Date.now() - 1_000);
+  const notifications = [];
+  const notify = async (args) => { notifications.push(args); };
+  await tickOnce(async () => ({ outcome: "Crashed", error: "Job process exited with code 1." }), { notify });
+  assert.match(data.scheduleView().jobs.find((job) => job.id === task.id).lastReport, /^The run's process ended unexpectedly before it reported\./);
+  assert.match(notifications[0].message, /^Crashed\. The run's process ended unexpectedly/);
+  const bot = queuedBot("Starter");
+  await tickOnce(async (job) => { if (job.id === bot.id) throw new Error("spawn node ENOENT"); return finishedRun(); }, { notify });
+  assert.equal(bots.recentRuns(bot.id)[0].outcome, "Failed to start");
+  assert.equal(bots.recentRuns(bot.id)[0].report, "The run could not be started: spawn node ENOENT");
+  assert.equal(notifications.at(-1).title, "EDITH · Starter");
+  // A failing notification does not undo the record or stop the scheduler.
+  const quiet = queuedBot("Quiet");
+  await tickOnce(async () => ({ outcome: "Crashed" }), { notify: async () => { throw new Error("no notification service"); } });
+  assert.equal(bots.recentRuns(quiet.id)[0].outcome, "Crashed");
+  assert.equal(bots.findBot(quiet.id).last_status, "Crashed");
+});
+
+test("a run that reported itself is not recorded or announced a second time", async () => {
+  const bot = queuedBot();
+  const notifications = [];
+  const notify = async (args) => { notifications.push(args); };
+  await tickOnce(finishedRun, { notify });
+  assert.deepEqual(runRecords(bot.id), []);
+  // The run wrote its record and sent its notification, then its process died before its result arrived.
+  bots.queueBotRun(bot.id, Date.now() - 1_000);
+  const events = await tickOnce(async (job) => {
+    const started = new Date().toISOString();
+    mkdirSync(join(SCHEDULE_RUNS_DIR, job.id), { recursive: true });
+    writeFileSync(join(SCHEDULE_RUNS_DIR, job.id, `${started.replace(/[:.]/g, "-")}.md`),
+      `# Bot\n\n- Started: ${started}\n- Outcome: Finished\n- Session: s1\n\n## Report\n\nTwo new orders.\n`);
+    return { outcome: "Crashed", error: "Job process exited with code 1." };
+  }, { notify });
+  assert.equal(runRecords(bot.id).length, 1);
+  assert.equal(bots.recentRuns(bot.id)[0].report, "Two new orders.");
+  assert.deepEqual(notifications, []);
+  assert.ok(events.find((event) => event.type === "finished").result.runRecord.endsWith(runRecords(bot.id)[0]));
+});
+
+test("a run killed at the time limit is recorded and announced (a real job process)", async () => {
+  const bot = queuedBot("Hangs");
+  const notifications = [];
+  // The process is stopped long before it could load the agent, so no model is involved.
+  await tickOnce((job, options) => spawnJobProcess(job, { ...options, timeoutMs: 1 }), { notify: async (args) => { notifications.push(args); } });
+  const after = bots.findBot(bot.id);
+  assert.equal(after.last_status, "Timed out");
+  assert.equal(after.child_pid, undefined);
+  assert.equal(bots.unreportedRuns(bot.id).runs[0].outcome, "Timed out");
+  assert.equal(notifications.length, 1);
+});
+
+test("a run cut off when its scheduler died is recorded and announced by the scheduler that takes over", async () => {
+  const bot = bots.createBot({ name: "Night shift", mission: "Check the queue.", schedule: "every 1h" });
+  const started = "2026-11-25T03:00:00.000Z";
+  schedule.updateJobs((jobs) => jobs.map((job) => (job.id === bot.id ? { ...job, last_status: "running", last_run_at: started } : job)));
+  writeFileSync(join(CONFIG_DIR, "scheduler.lock"), JSON.stringify({ pid: 2147483647, owner: "dead-owner", started: "2000-01-01T00:00:00.000Z" }));
+  const notifications = [];
+  const ran = [];
+  const events = await tickOnce(async (job) => { ran.push(job.id); return finishedRun(); }, { notify: async (args) => { notifications.push(args); } });
+  assert.deepEqual(ran, [], "the interrupted run is not replayed");
+  assert.equal(bots.findBot(bot.id).last_status, "Interrupted");
+  const owed = bots.unreportedRuns(bot.id).runs;
+  assert.deepEqual(owed.map((run) => [run.started, run.outcome]), [[started, "Interrupted"]]);
+  assert.match(owed[0].report, /^EDITH's scheduler stopped while this task was running\. It was not retried/);
+  assert.deepEqual(notifications.map((sent) => sent.title), ["EDITH · Night shift"]);
+  assert.match(notifications[0].message, /^Interrupted\. EDITH's scheduler stopped/);
+  assert.deepEqual(events.map((event) => [event.type, event.job.id, event.result.outcome]), [["finished", bot.id, "Interrupted"]]);
+  // Reported once: the next check has nothing left to say.
+  await tickOnce(finishedRun, { notify: async (args) => { notifications.push(args); } });
+  assert.equal(notifications.length, 1);
+  assert.equal(runRecords(bot.id).length, 1);
 });

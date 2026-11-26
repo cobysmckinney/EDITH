@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { createAgent } from '../agent.js';
 import { collectDebugPack, saveDebugPack, setDebugStateProvider } from '../debug.js';
 import { installCrashReporting, reportIncident, onIncidentSaved } from '../incidents.js';
-import { startScheduler } from '../scheduler.js';
+import { startScheduler, sendRunNotification } from '../scheduler.js';
 import * as data from './data.js';
 import { windowsAdminAvailable } from '../features/windows-admin.js';
 import * as learning from './learning-data.js';
@@ -664,7 +664,7 @@ app.whenReady().then(async () => {
   window.webContents.session.setPermissionCheckHandler(() => false);
   window.on('focus', () => window.flashFrame(false));
   chats = createChats();
-  const scheduler = startScheduler({ onEvent: ({ type, job, result }) => {
+  const scheduler = startScheduler({ notify: sendRunNotification, onEvent: ({ type, job, result }) => {
     globalActivity(type === 'started' ? `Scheduled task started: ${job.name}` : `Scheduled task ${job.name}: ${result.outcome}`);
     sendEvent({ type: 'schedule-changed' });
     if (type === 'finished') sendSessions();

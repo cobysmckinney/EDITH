@@ -874,7 +874,10 @@ SCHEDULED TASKS
        computer and clipboard tools are unavailable unless the job allows
        them. The run is saved as a session titled "[Scheduled] <name>" (the
        newest 5 per job are kept), logged in ~/.edith/schedule-runs/<id>,
-       and announced with a desktop notification. /schedule lists, pauses,
+       and announced with a desktop notification. A run that ends without
+       reporting (timed out, crashed, failed to start, or interrupted when
+       its scheduler stopped) is logged and announced by the scheduler
+       instead, with its outcome and what to check. /schedule lists, pauses,
        resumes, runs or removes jobs. Run now on a paused task (on the
        Schedule page, or /schedule run) runs it that once and leaves it
        paused; only Resume puts it back on its schedule.
@@ -919,9 +922,11 @@ BOTS
        five and says how many it left out (a chat that was never given a
        report gets the newest one); the others stay under Recent runs on
        the Bots page. ~/.edith/bots/<id>.reported records the newest
-       run the chat was given. A run that crashed or timed out leaves no
-       report; the chat says so when it is open at that moment, and the
-       bot's row shows the failure either way.
+       run the chat was given. A run that could not report (it was stopped
+       at the 35-minute limit, its process crashed or could not start, or
+       the scheduler stopped while it ran) is recorded by the scheduler
+       instead, with a line saying what happened: it reaches the chat and
+       sends its notification like any other run.
 
        History lists neither a bot's conversation nor the saved sessions
        of its runs: they are with the bot. The chat is on the bot's row,

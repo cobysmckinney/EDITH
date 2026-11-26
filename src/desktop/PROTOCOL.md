@@ -83,8 +83,12 @@ again under the same role. An open chat gets it when the run ends (once it is
 idle, when it is working) and, when it is not the active chat, then shows as
 `done` (or `error` for a run that did not finish). A closed chat gets what it
 missed when it opens, the newest five at most; until then `BotView.unreadReports`
-counts the waiting reports and the bot's row shows them. A run that left no run
-record (crashed, timed out) is reported only to a chat that is open then.
+counts the waiting reports and the bot's row shows them. A run that could not
+report (timed out, crashed, failed to start, interrupted when its scheduler
+stopped) is recorded by the scheduler in its place (src/scheduler.js), so it
+reaches the chat the same way, open or closed; its report is one line saying
+what happened. Only when that record cannot be written is the outcome kept in
+memory for a chat that is open then.
 
 `sessions()` and the `sessions` event leave out a bot's conversation and the
 sessions of its runs while the bot exists; `openSession`/`resume` still open
