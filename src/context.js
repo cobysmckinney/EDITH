@@ -53,7 +53,8 @@ function summarizeHostResult(content) {
     else if (parsed.action) parts.push(parsed.action);
     else if (Array.isArray(parsed.files)) parts.push(`${parsed.files.length} entries`);
     if (typeof parsed.exit_code === "number") parts.push(`exit ${parsed.exit_code}`);
-    const location = parsed.file_path || parsed.path || parsed.command || parsed.final_url || parsed.query;
+    // file_path: results saved before every file result used path.
+    const location = parsed.path || parsed.file_path || parsed.command || parsed.final_url || parsed.query;
     if (location) parts.push(firstLine(location, 70));
   } else if (rawResult) {
     parts.push(firstLine(rawResult, 90));
@@ -79,7 +80,7 @@ function summarizeNativeToolResult(message) {
   const outcome = resultOutcome(parsed);
   if (outcome) return outcome;
   if (parsed.action) {
-    const location = parsed.file_path || parsed.path || "";
+    const location = parsed.path || parsed.file_path || "";
     return `${parsed.action}${location ? ` ${firstLine(location, 70)}` : ""}`;
   }
   if (Array.isArray(parsed.files)) return `${parsed.files.length} entries`;

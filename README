@@ -1187,13 +1187,23 @@ TOOL EXECUTION PROTOCOLS
        EDITH provides local host tools to inspect, modify, and interact with
        the computer:
 
-       read_file(filename, start_line, max_lines)
+       read_file(path, start_line, max_lines)
            Reads/paginates local UTF-8 text. Returns SHA-256 revision for the
            COMPLETE raw file and eol (LF, CRLF, mixed, none), even on paged reads.
-           Content retains its original line terminators.
+           Content retains its original line terminators. While lines remain,
+           next_start is the start_line of the next page.
 
-       list_files(path)
-           Lists directory contents (files and folders).
+       list_files(path, sort, start, max_items)
+           Lists a folder: each entry's name, type (file, dir, link, other),
+           size_bytes for files and modified time. sort is name (default),
+           modified (newest first) or size (largest first). At most
+           max_items entries are returned (200 by default, 500 at most);
+           while more remain, next_start is the start of the next page.
+
+       Results of the file tools name their file as "path", always absolute.
+       Every paged result (read_file, list_files, extract_document,
+       read_document_excerpt, web_fetch) carries next_start while more
+       remains: pass it back as that tool's start parameter.
 
        edit_file(path, old_str, new_str, expected_revision, overwrite)
            Exact-match edit; ambiguity and absent matches refuse changes.
@@ -1223,8 +1233,11 @@ TOOL EXECUTION PROTOCOLS
            file named as the path is searched up to 32 MB, and a file that
            cannot be searched is an error, not "no matches".
 
-       make_directory / move_path / delete_path
-           Filesystem mutations. EDITH-managed paths and dangerous ancestor
+       make_directory / move_path / copy_path / delete_path
+           Filesystem mutations. move_path and copy_path never overwrite an
+           existing destination. copy_path copies a file or a whole folder;
+           it refuses EDITH's private files as a source, also inside a
+           folder, and removes a folder copy that fails or is stopped. EDITH-managed paths and dangerous ancestor
            deletion/moves are protected. These policies are NOT a sandbox.
            On Windows these tools and edit_file refuse a name with ":" after
            the drive (an NTFS alternate data stream such as notes.txt:hidden):
@@ -1255,8 +1268,9 @@ TOOL EXECUTION PROTOCOLS
            status reports whether the chat's persistent PowerShell session is
            running, its current location, PowerShell version, loaded modules,
            open PSSessions and age. reset ends it, discarding all of that; the
-           next run_shell call starts a clean session in the workspace. On
-           Linux and macOS it reports that nothing persists.
+           next run_shell call starts a clean session in the workspace. The
+           tool is offered on Windows only: on Linux and macOS nothing
+           persists, so there is nothing to inspect or reset.
 
            Results include stdout, stderr, and the process exit code. The exit
            code is the shell result. PowerShell preserves the last native

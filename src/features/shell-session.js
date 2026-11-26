@@ -18,14 +18,12 @@ export const SHELL_SESSION_TOOL_DEFINITION = {
   type: "function",
   function: {
     name: "shell_session",
-    description: persistent
-      ? "Inspect or restart this chat's persistent PowerShell session used by run_shell. " +
-        "status reports whether it is running, its current location, PowerShell version, " +
-        "loaded modules, open PSSessions and age. reset ends it (variables, functions, " +
-        "modules, PSSessions and location are discarded); the next run_shell call starts " +
-        "a fresh session in the workspace."
-      : "Report run_shell session state. On this platform every run_shell call is a " +
-        "separate bash process, so there is no persistent session to inspect or reset.",
+    description:
+      "Inspect or restart this chat's persistent PowerShell session used by run_shell. " +
+      "status reports whether it is running, its current location, PowerShell version, " +
+      "loaded modules, open PSSessions and age. reset ends it (variables, functions, " +
+      "modules, PSSessions and location are discarded); the next run_shell call starts " +
+      "a fresh session in the workspace.",
     parameters: {
       type: "object",
       properties: {
@@ -80,7 +78,9 @@ async function closeSession(state) {
 
 export default {
   name: "shell-session",
-  definitions: [SHELL_SESSION_TOOL_DEFINITION],
+  // Without a persistent session there is nothing to inspect or reset, so the
+  // tool is not offered where every call is its own process.
+  definitions: persistent ? [SHELL_SESSION_TOOL_DEFINITION] : [],
   readOnly: [],
   handlers: { run_shell: runShellInSession, shell_session: shellSessionTool },
   guidance: persistent

@@ -150,7 +150,10 @@ function page(data, start, count) {
     items.push(item);
   }
   if (!items.length && start <= data.items.length) throw new Error('Item exceeds the excerpt output limit.');
-  return { items, start, total_items: data.items.length, has_more: start - 1 + items.length < data.items.length };
+  // next_start is the start of the next page, as in every paged result.
+  const end = start - 1 + items.length;
+  const more = end < data.items.length;
+  return { items, start, total_items: data.items.length, has_more: more, ...(more ? { next_start: end + 1 } : {}) };
 }
 export function extractDocument(args = {}, context = {}) {
   if (typeof args.path === 'string' && extname(args.path).toLowerCase() === '.pdf') return extractPdfDocument(args, context);
@@ -169,7 +172,7 @@ export function extractDocument(args = {}, context = {}) {
     check(context.signal, deadline);
     if (handles.size >= MAX_HANDLES) handles.delete(handles.keys().next().value);
     handles.set(handle, { path, sha, format });
-    return { handle, source_sha256: sha, format, method: data.method, header: data.header,
+    return { handle, path, source_sha256: sha, format, method: data.method, header: data.header,
       complete: parsed.complete ?? true, warnings: parsed.warnings ?? (parsed.items.length ? [] : ['No extractable content.']), ...output };
   } catch (error) { return { error: error.message, complete: false, warnings: ['Extraction unavailable.'] }; }
 }
@@ -187,7 +190,7 @@ export function readDocumentExcerpt(args = {}, context = {}) {
     if (start > data.items.length + 1) throw new Error('Excerpt start is past the end.');
     const result = page(data, start, count);
     check(context.signal, deadline);
-    return { handle: args.handle, source_sha256: sha, format: entry.format,
+    return { handle: args.handle, path: entry.path, source_sha256: sha, format: entry.format,
       method: ['docx', 'xlsx', 'pptx'].includes(entry.format) ? 'bounded-ooxml' : entry.format === 'text' ? 'utf8-lines' : 'utf8-rfc4180', header: data.header,
       complete: data.complete ?? true, warnings: data.warnings ?? (data.items.length ? [] : ['No extractable content.']), ...result };
   } catch (error) { return { error: error.message, complete: false, warnings: ['Excerpt unavailable.'] }; }
@@ -211,7 +214,7 @@ async function pdfResult(args, context, excerpt) {
       if (handles.size >= MAX_HANDLES) handles.delete(handles.keys().next().value);
       handles.set(handle, { path, sha, format: 'pdf' });
     }
-    return { handle, source_sha256: sha, format: 'pdf', method: 'pdf-text-layer',
+    return { handle, path, source_sha256: sha, format: 'pdf', method: 'pdf-text-layer',
       header: null, complete: parsed.complete, warnings: parsed.warnings, ...output };
   } catch (error) {
     return { error: error.message, complete: false, warnings: [excerpt ? 'Excerpt unavailable.' : 'Extraction unavailable.'] };
