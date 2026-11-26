@@ -529,6 +529,14 @@ function deleteTargets(args, ctx) {
   return "";
 }
 
+// The ActiveDirectory module's cmdlets that change the directory (Remove-ADUser,
+// Add-ADGroupMember, Set-ADAccountPassword, Move-ADObject ...). Get-, Search-
+// and Test- only read. A new verb-AD* cmdlet is matched without being listed;
+// the lookahead leaves out nouns that merely begin with "Ad" (Set-AdminAuditLog,
+// New-AddressList, New-AdaptiveCard).
+const ACTIVE_DIRECTORY_CHANGE = /^(?:new|set|remove|add|enable|disable|unlock|move|rename|clear|reset|restore|sync|grant|revoke|install|uninstall)-ad(?!min|dress|dition|apt)[a-z]/;
+const DOMAIN_MEMBERSHIP_LABEL = "Joins, leaves or renames this computer in a domain";
+
 const gitArgs = (args) => {
   let i = 0;
   while (i < args.length && args[i].startsWith("-")) i += ["-c", "-C", "--git-dir", "--work-tree", "--namespace"].includes(args[i]) ? 2 : 1;
@@ -569,6 +577,11 @@ const SEGMENT_RULES = [
     test: (a) => a.some((arg) => arg.startsWith("--delete")) && "--delete removes destination files missing from the source" },
   { category: "destructive", commands: ["dd"], label: "Erases disks, volumes or data permanently",
     test: (a) => a.some((arg) => /^of=\/dev\//.test(arg) || /^of=\\\\\.\\/.test(arg)) && "writes directly to a disk device" },
+  { category: "destructive", commands: ["clear-eventlog", "remove-eventlog"], label: "Clears event logs",
+    test: () => "the records of a cleared event log cannot be recovered" },
+  { category: "destructive", commands: ["wevtutil"], label: "Clears event logs",
+    test: (a) => (["cl", "clear-log"].includes(a[0]) && "the records of a cleared event log cannot be recovered")
+      || (["sl", "set-log", "um", "uninstall-manifest"].includes(a[0]) && `wevtutil ${a[0]} can disable or remove an event log`) },
 
   // System configuration
   { category: "system_config", commands: ["reg"], label: "Changes registry settings",
@@ -624,6 +637,13 @@ const SEGMENT_RULES = [
     test: (a) => a.some((arg) => /^[/-](x|uninstall)$/.test(arg)) && "msiexec uninstalls a product" },
   { category: "system_config", commands: ["setx"], label: "Changes system environment variables",
     test: (a) => slashFlag(a, "/m") && "sets a machine-wide environment variable" },
+  { category: "system_config", commands: ["remove-computer", "add-computer", "rename-computer", "reset-computermachinepassword"],
+    label: DOMAIN_MEMBERSHIP_LABEL, test: (_a, ctx) => `${ctx.name} changes this computer's domain membership, name or machine account` },
+  { category: "system_config", commands: ["test-computersecurechannel"], label: DOMAIN_MEMBERSHIP_LABEL,
+    test: (a) => hasParam(a, ["repair"], 1) && "-Repair resets this computer's machine account password" },
+  { category: "system_config", commands: ["netdom"], label: DOMAIN_MEMBERSHIP_LABEL,
+    test: (a) => ["join", "remove", "move", "renamecomputer", "computername", "reset", "resetpwd", "add", "trust"].includes(a[0])
+      && `netdom ${a[0]} changes domain membership, computer names or trusts` },
 
   // Process and power control
   { category: "process_power", commands: ["stop-process", "spps", "taskkill", "tskill", "pkill", "killall", "xkill"], label: "Kills processes",
@@ -670,10 +690,16 @@ const SEGMENT_RULES = [
 
   // Accounts
   { category: "accounts", commands: ["net", "net1"], label: "Changes user accounts",
-    test: (a) => ["user", "localgroup", "group", "accounts"].includes(a[0]) && (slashFlag(a, "/add", "/delete", "/del", "/active", "/passwordreq", "/expires") || (a[0] === "user" && pathArgs(a).length >= 3))
+    test: (a) => ["user", "localgroup", "group", "accounts", "computer"].includes(a[0]) && (slashFlag(a, "/add", "/delete", "/del", "/active", "/passwordreq", "/expires") || (a[0] === "user" && pathArgs(a).length >= 3))
       && `net ${a[0]} changes accounts or group membership` },
   { category: "accounts", match: (name) => /^(new|set|remove|enable|disable|rename)-local(user|group)$/.test(name) || /^(add|remove)-localgroupmember$/.test(name),
     label: "Changes user accounts", test: () => "changes local accounts or group membership" },
+  { category: "accounts", match: (name) => ACTIVE_DIRECTORY_CHANGE.test(name), label: "Changes user accounts",
+    test: (_a, ctx) => `${ctx.name} changes Active Directory accounts, groups or other directory objects` },
+  { category: "accounts", commands: ["dsrm", "dsmod", "dsadd", "dsmove"], label: "Changes user accounts",
+    test: (_a, ctx) => `${ctx.name} changes Active Directory accounts, groups or other directory objects` },
+  { category: "accounts", commands: ["ldifde", "csvde"], label: "Changes user accounts",
+    test: (a, ctx) => a.includes("-i") && `${ctx.name} -i imports changes into Active Directory` },
   { category: "accounts", commands: ["useradd", "userdel", "usermod", "adduser", "deluser", "passwd", "chpasswd", "groupadd", "groupdel", "groupmod", "gpasswd", "visudo", "sysadminctl"],
     label: "Changes user accounts", test: () => "changes accounts, passwords or group membership" },
   { category: "accounts", commands: ["dscl"], label: "Changes user accounts",
@@ -785,6 +811,8 @@ const TEXT_RULES = [
     reason: "takes a screenshot or reads the screen outside the computer tool" },
   { category: "destructive", label: "Deletes files recursively",
     pattern: /io\.directory\]::delete\s*\([^)]*,\s*\$?true|filesystem\]::deletedirectory\s*\(|deletedirectory\s*\(/, reason: "deletes a folder tree through .NET" },
+  { category: "destructive", label: "Clears event logs",
+    pattern: /\.clearlog\s*\(|\.cleareventlog\s*\(|diagnostics\.eventlog\]::delete\s*\(/, reason: "the records of a cleared event log cannot be recovered" },
   { category: "system_config", label: "Changes system environment variables",
     pattern: /environment\]::setenvironmentvariable\s*\([^)]*machine/, reason: "sets a machine-wide environment variable" },
   { category: "process_power", label: "Kills processes",
