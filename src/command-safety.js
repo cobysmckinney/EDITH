@@ -56,7 +56,7 @@ const SCREEN_LABEL = "Captures your screen (screenshot/OCR)";
 const MAX_DEPTH = 4;
 const MAX_COMMAND_CHARS = 200_000;
 // A command the classifier could not read to its end is not a safe command.
-const UNREAD_LABEL = "Could not be fully checked";
+export const UNREAD_LABEL = "Could not be fully checked";
 
 export function defaultShell(platform = process.platform) {
   return platform === "win32" ? "powershell" : "bash";
