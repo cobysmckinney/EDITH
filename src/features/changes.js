@@ -3,15 +3,23 @@
 // src/changes.js; this file declares the tools. change_apply and
 // change_rollback carry approval: "always" (asked even when CONFIRM_TOOLS is
 // off) and an approvalDetail that shows the change record and its risk.
+// change_snapshot, change_preview and change_verify ask when the script they
+// run is risky (assess) and show that script whenever they ask.
 import {
   TARGET_TYPES, planChange, snapshotChange, previewChange, applyChange, verifyChange, rollbackChange, changeLog,
-  applyApprovalDetail, rollbackApprovalDetail, assessChangeTool,
+  applyApprovalDetail, rollbackApprovalDetail, scriptApprovalDetail, assessChangeTool,
 } from "../changes.js";
 
-// Approval-time checks: running as Administrator through the chat's elevated
-// session, remote host policies (see assessChangeTool).
+// Approval-time checks: the risk of the model-written PowerShell that
+// snapshot, preview and verify run, running as Administrator through the
+// chat's elevated session, remote host policies (see assessChangeTool).
 const assess = Object.fromEntries(["change_snapshot", "change_preview", "change_verify", "change_apply", "change_rollback"]
   .map((name) => [name, (args, options) => assessChangeTool(name, args, options)]));
+
+// change_snapshot, change_preview and change_verify run PowerShell the model
+// wrote into the record (a custom target's read_command, the apply and verify
+// scripts). When such a call asks, the approval shows that text.
+const showsScripts = (name) => ({ approvalDetail: (args) => scriptApprovalDetail(name, args) });
 
 const ID = { type: "string", description: "Change id, like CHG-20261124-001." };
 const STATUSES = ["planned", "applying", "applied", "verify_failed", "failed", "rolling_back", "rolled_back", "rollback_failed"];
@@ -52,16 +60,16 @@ const definitions = [
     ["title", "reason", "targets", "apply_script", "verify_script"], { approval: "never" }),
   tool("change_snapshot",
     "Capture the current state of every target of a change (registry export + values, service config + security descriptor, file copy + hash + ACL, task XML, firewall rule + filters, secedit/auditpol export, feature state, custom output). Writes only under ~/.edith/changes. Take phase \"before\" before applying; change_apply takes \"after\" itself.",
-    { id: ID, phase: { type: "string", enum: ["before", "after"] } }, ["id", "phase"]),
+    { id: ID, phase: { type: "string", enum: ["before", "after"] } }, ["id", "phase"], showsScripts("change_snapshot")),
   tool("change_preview",
     "Dry-run a change's apply_script with $WhatIfPreference = $true and report what it would do. Refuses (executes nothing) when the script contains native commands (reg.exe, sc.exe, auditpol...), .NET method calls, redirections or cmdlets without -WhatIf, and lists them for review.",
-    { id: ID }, ["id"]),
+    { id: ID }, ["id"], showsScripts("change_preview")),
   tool("change_apply",
     "Apply a planned change: takes the before snapshot if missing, always asks the user for approval (showing the record, script and risk), runs apply_script, then verify_script and an after snapshot, and records the diff. Status becomes applied, verify_failed or failed.",
     { id: ID }, ["id"], { approval: "always", approvalDetail: applyApprovalDetail }),
   tool("change_verify",
     "Re-run a change's verify_script and record whether the desired state still holds.",
-    { id: ID }, ["id"]),
+    { id: ID }, ["id"], showsScripts("change_verify")),
   tool("change_rollback",
     "Undo an applied change: always asks for approval, restores every target from its before snapshot (or runs the planned rollback_script), then checks that the restored state matches the before snapshot. Status becomes rolled_back or rollback_failed.",
     { id: ID }, ["id"], { approval: "always", approvalDetail: rollbackApprovalDetail }),

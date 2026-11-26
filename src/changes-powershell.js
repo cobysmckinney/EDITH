@@ -516,12 +516,14 @@ function Get-ScriptCommands($Ast) {
   $defined = @{}
   foreach ($f in $Ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) { $defined[$f.Name] = $true }
   $short = { param($t) $t = [string]$t; if ($t.Length -gt 200) { $t.Substring(0, 200) + '...' } else { $t } }
+  # -WhatIf as PowerShell accepts it: the name, a prefix of it, or the alias -wi.
+  $whatIfName = '^(wi|wh(a(t(i(f)?)?)?)?)$'
   foreach ($c in $Ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true)) {
     $name = $c.GetCommandName()
     $line = $c.Extent.StartLineNumber
     $text = & $short $c.Extent.Text
     $argv = [string[]]@($c.CommandElements | Select-Object -Skip 1 | ForEach-Object { $_.Extent.Text })
-    $whatIfOff = @($c.CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.CommandParameterAst] -and $_.ParameterName -eq 'WhatIf' -and $_.Argument -and $_.Argument.Extent.Text -match '^(\$false|0)$' }).Count -gt 0
+    $whatIfOff = @($c.CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.CommandParameterAst] -and $_.ParameterName -match $whatIfName -and $_.Argument -and $_.Argument.Extent.Text -notmatch '^(\$true|1)$' }).Count -gt 0
     if (-not $name) { [pscustomobject]@{ line = $line; text = $text; name = ''; kind = 'dynamic'; args = $argv; whatif_disabled = $whatIfOff }; continue }
     if ($defined.ContainsKey($name)) { [pscustomobject]@{ line = $line; text = $text; name = $name; kind = 'script_function'; args = $argv; whatif_disabled = $whatIfOff }; continue }
     $info = $null
@@ -542,6 +544,21 @@ function Get-ScriptCommands($Ast) {
   }
   foreach ($r in $Ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FileRedirectionAst] }, $true)) {
     [pscustomobject]@{ line = $r.Extent.StartLineNumber; text = (& $short $r.Extent.Text); name = ''; kind = 'redirect'; args = @(); whatif_disabled = $false }
+  }
+  # What can switch the dry run off without a visible -WhatIf:$false: an
+  # assignment to $WhatIfPreference or $PSDefaultParameterValues (or to a
+  # WhatIf entry of any table), and a hashtable with a WhatIf key (splatted).
+  foreach ($a in $Ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] }, $true)) {
+    if ($a.Left.Extent.Text -match 'WhatIf|PSDefaultParameterValues') {
+      [pscustomobject]@{ line = $a.Extent.StartLineNumber; text = (& $short $a.Extent.Text); name = ''; kind = 'whatif_override'; args = @(); whatif_disabled = $false }
+    }
+  }
+  foreach ($h in $Ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.HashtableAst] }, $true)) {
+    foreach ($pair in $h.KeyValuePairs) {
+      if (([string]$pair.Item1.Extent.Text).Trim([char]39, [char]34) -match $whatIfName) {
+        [pscustomobject]@{ line = $pair.Item1.Extent.StartLineNumber; text = (& $short $h.Extent.Text); name = ''; kind = 'whatif_override'; args = @(); whatif_disabled = $false }
+      }
+    }
   }
 }
 `;
