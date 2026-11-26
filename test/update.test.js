@@ -185,7 +185,7 @@ test("channel manifests list every file safely and expire", () => {
   assert.throws(() => parseChannelManifest(badModules.bytes, "stable"), /invalid values/);
 });
 
-test("checking a channel verifies its manifest, picks the newer of beta and stable, and falls back to latest.json", async (t) => {
+test("checking a channel verifies its manifest, picks the newer of beta and stable, and never reads latest.json", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "edith-update-check-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   installedCopy(root);
@@ -203,16 +203,14 @@ test("checking a channel verifies its manifest, picks the newer of beta and stab
   assert.equal((await checkChannel(root, "beta", options)).latest.commit, "abcdef123456", "a newer stable reaches beta users too");
   await assert.rejects(checkChannel(root, "stable", { ...options, publicKeys: RELEASE_PUBLIC_KEYS }), /not signed by the EDITH release key/);
   await assert.rejects(channelManifest("stable", { ...options, now: Date.parse("2027-06-01T00:00:00Z") }), /expired on 2027-05-01/);
-  // A server with only the format-1 files still updates stable.
+  // A server with only the format-1 files has no release for this updater:
+  // latest.json has no expiry (test/update-channels.test.js).
   const zip = Buffer.from("zip bytes");
   const { bytes, signature } = release(zip);
   const legacy = await releaseServer(t, { "latest.json": bytes, "latest.json.sig": Buffer.from(signature) });
-  const fallback = await channelManifest("stable", { baseUrl: legacy.baseUrl, publicKeys: [keys.publicKey] });
-  assert.equal(fallback.format, 1);
-  assert.equal(fallback.channel, "stable");
+  assert.equal(await channelManifest("stable", { baseUrl: legacy.baseUrl, publicKeys: [keys.publicKey] }), null);
   assert.equal(await channelManifest("beta", { baseUrl: legacy.baseUrl, publicKeys: [keys.publicKey] }), null);
-  const empty = await releaseServer(t, {});
-  await assert.rejects(channelManifest("stable", { baseUrl: empty.baseUrl, publicKeys: [keys.publicKey] }), /No EDITH release has been published/);
+  await assert.rejects(checkChannel(root, "stable", { baseUrl: legacy.baseUrl, publicKeys: [keys.publicKey] }), /No EDITH release has been published/);
   assert.match(installBlocker({ checkout: true }, { EDITH_NODE: "node" }), /git checkout/);
   assert.match(installBlocker({ checkout: false }, {}), /shortcut/);
 });

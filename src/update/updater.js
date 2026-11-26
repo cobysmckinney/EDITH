@@ -13,7 +13,7 @@ import { CONFIG_DIR } from "../constants.js";
 import { recordDiagnostic } from "../diagnostics.js";
 import { downloadBuffer, retrieve as transportRetrieve } from "./transport.js";
 import { verifyRelease, MAX_SIGNATURE_CHARS } from "./signing.js";
-import { currentRelease, isExpired, isNewer, parseChannelManifest, parseManifest, sameCommit, MAX_CHANNEL_MANIFEST_BYTES, MAX_MANIFEST_BYTES } from "./release.js";
+import { currentRelease, isExpired, isNewer, parseChannelManifest, sameCommit, MAX_CHANNEL_MANIFEST_BYTES } from "./release.js";
 import { channelCommit, COMPLETE_MARKER, isCompleteVersion, readActive, runningCommits, validCommit, versionPath, versionsDir, writeActive } from "./versions.js";
 
 // The release tree on the EDITH website (channels/, objects/, modules/,
@@ -155,28 +155,23 @@ async function downloadSigned(url, { download, maxBytes, publicKeys, signal }) {
   return bytes;
 }
 
-// One channel's newest release, or null if the channel has none. Stable
-// falls back to latest.json (format 1, a full zip) on servers without
-// channel manifests.
+// One channel's newest release, or null if the server has no manifest for
+// the channel. Only channel manifests are read: they expire. The format-1
+// latest.json the server keeps for copies older than 5.1 has no expiry, so a
+// server that hid the channel manifests could keep serving an old one forever.
 export async function channelManifest(channel, { baseUrl = updateBaseUrl(), download = downloadBuffer, publicKeys, signal, now = Date.now() } = {}) {
+  let bytes;
   try {
-    const bytes = await downloadSigned(`${baseUrl}channels/${channel}.json`, { download, maxBytes: MAX_CHANNEL_MANIFEST_BYTES, publicKeys, signal });
-    const manifest = parseChannelManifest(bytes, channel);
-    if (isExpired(manifest, now)) {
-      throw new Error(`The ${channel} release information on the update server expired on ${manifest.expires.slice(0, 10)}, so it was not used. Ask whoever publishes EDITH to republish it.`);
-    }
-    return manifest;
+    bytes = await downloadSigned(`${baseUrl}channels/${channel}.json`, { download, maxBytes: MAX_CHANNEL_MANIFEST_BYTES, publicKeys, signal });
   } catch (error) {
-    if (!error.notFound) throw error;
-  }
-  if (channel !== "stable") return null;
-  try {
-    const bytes = await downloadSigned(`${baseUrl}latest.json`, { download, maxBytes: MAX_MANIFEST_BYTES, publicKeys, signal });
-    return { ...parseManifest(bytes), channel: "stable" };
-  } catch (error) {
-    if (error.notFound) throw new Error(`No EDITH release has been published at ${baseUrl} yet.`);
+    if (error.notFound) return null;
     throw error;
   }
+  const manifest = parseChannelManifest(bytes, channel);
+  if (isExpired(manifest, now)) {
+    throw new Error(`The ${channel} release information on the update server expired on ${manifest.expires.slice(0, 10)}, so it was not used. Ask whoever publishes EDITH to republish it.`);
+  }
+  return manifest;
 }
 
 const releasedAt = (manifest) => Date.parse(manifest?.releasedAt ?? "") || 0;
@@ -185,6 +180,7 @@ const releasedAt = (manifest) => Date.parse(manifest?.releasedAt ?? "") || 0;
 // of beta and stable is newer (a promoted release reaches beta users too).
 export async function latestForChannel(channel, options = {}) {
   const stable = await channelManifest("stable", options);
+  if (!stable) throw new Error(`No EDITH release has been published at ${options.baseUrl ?? updateBaseUrl()} yet.`);
   if (channel !== "beta") return stable;
   const beta = await channelManifest("beta", options);
   return beta && releasedAt(beta) > releasedAt(stable) ? beta : stable;
@@ -278,7 +274,8 @@ async function gatherFiles(manifest, staging, { trees, baseUrl, retrieve, downlo
   return { copied, downloaded: unique.length, bytes: total };
 }
 
-// A format-1 release: the whole zip, unpacked into staging.
+// A format-1 release: the whole zip, unpacked into staging. No update check
+// returns one any more (see channelManifest).
 async function unpackLegacyRelease(manifest, staging, { root, baseUrl, retrieve, downloadFile, onProgress, signal, extract }) {
   const archive = join(versionsDir(root), `.staging-${manifest.commit}.zip`);
   const unpacked = join(versionsDir(root), `.staging-${manifest.commit}-zip`);
