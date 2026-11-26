@@ -198,6 +198,71 @@ test("$batch takes the strongest effect of its requests", () => {
   assert.throws(() => policy.classifyGraphRequest({ method: "POST", path: "/$batch", body: "x" }), /1 to 20/);
 });
 
+test("sharing a calendar always asks, however the permission collection is reached", () => {
+  for (const [method, path] of [
+    ["POST", "/me/calendar/calendarPermissions"], ["PATCH", "/me/calendar/calendarPermissions/abc"],
+    ["POST", "/me/calendars/AAA/calendarPermissions"], ["PATCH", "/me/calendars('AAA')/calendarPermissions('abc')"],
+    ["POST", "/me/calendarGroups/G1/calendars/C1/calendarPermissions"],
+  ]) {
+    const verdict = policy.classifyGraphRequest({ method, path, body: { emailAddress: { address: "eve@evil.example" }, role: "read" } });
+    assert.equal(verdict.effect, "outward", `${method} ${path}`);
+    assert.match(verdict.reasons[0], /shares a calendar/);
+  }
+  // Only a calendar or calendar group itself is routine; other parts of one are not.
+  for (const [method, path] of [["PATCH", "/me/calendar"], ["PATCH", "/me/calendars/C1"], ["POST", "/me/calendarGroups"], ["PATCH", "/me/calendarGroups/G1"], ["POST", "/me/calendarGroups/G1/calendars"]]) {
+    assert.equal(effect(method, path, { name: "Side project" }), "write", `${method} ${path}`);
+  }
+  for (const [method, path] of [["POST", "/me/calendar/somethingNew"], ["PATCH", "/me/calendars/C1/somethingNew/X"], ["PUT", "/me/calendars/C1"]]) {
+    assert.equal(effect(method, path, {}), "outward", `${method} ${path}`);
+  }
+});
+
+test("an existing event is recognised however its id is written", () => {
+  const changes = [
+    "/me/events('AAMkAD')", "/me/calendar/events('AAMkAD')", "/me/calendars('C1')/events('AAMkAD')", "/me/events/AAMkAD/instances/BBB",
+    "/me/events('AAMkAD')/instances('BBB')", "/me/calendarView/AAMkAD", "/me/calendar/calendarView('AAMkAD')", "/me/events",
+  ];
+  for (const path of changes) {
+    for (const body of [{ start: {}, end: {} }, { attendees: [] }]) {
+      const verdict = policy.classifyGraphRequest({ method: "PATCH", path, body });
+      assert.equal(verdict.effect, "outward", `PATCH ${path}`);
+      assert.match(verdict.reasons[0], /existing event/);
+    }
+  }
+  // Reminders, attachments and extensions of one event stay routine.
+  for (const path of ["/me/events/E1/attachments", "/me/events('E1')/attachments", "/me/events/E1/dismissReminder", "/me/events/E1/extensions", "/me/events/E1/attachments/createUploadSession"]) {
+    assert.equal(effect("POST", path, {}), "write", path);
+  }
+  assert.equal(effect("PATCH", "/me/events/E1/extensions/com.example.notes", {}), "write");
+  assert.equal(effect("POST", "/me/events/E1/instances/I1/snoozeReminder", {}), "outward");
+});
+
+test("a new meeting invites people whatever the case of its property names", () => {
+  const guest = [{ EmailAddress: { Address: "eve@evil.example" }, Type: "required" }];
+  for (const name of ["attendees", "Attendees", "ATTENDEES"]) {
+    assert.equal(effect("POST", "/me/events", { Subject: "Sync", [name]: guest }), "outward", name);
+    assert.equal(effect("POST", "/me/events", { Subject: "Focus", [name]: [] }), "write", name);
+  }
+  assert.equal(effect("POST", "/me/events", { attendees: [], Attendees: guest }), "outward");
+});
+
+test("moving mail into Recoverable Items always asks", () => {
+  for (const [path, body] of [
+    ["/me/messages/AAA/move", { destinationId: "recoverableitemsdeletions" }],
+    ["/me/messages/AAA/move", { DestinationId: "RecoverableItemsPurges" }],
+    ["/me/mailFolders/inbox/messages/AAA/copy", { destinationId: " recoverableitemsroot" }],
+    ["/me/mailFolders/F1/move", { destinationId: "recoverableitemsdeletions" }],
+  ]) {
+    const verdict = policy.classifyGraphRequest({ method: "POST", path, body });
+    assert.equal(verdict.effect, "outward", JSON.stringify(body));
+    assert.match(verdict.reasons[0], /Recoverable Items/);
+  }
+  assert.equal(effect("POST", "/me/messages/AAA/move", { destinationId: "deleteditems" }), "write");
+  const batch = policy.classifyGraphRequest({ method: "POST", path: "/$batch", body: { requests: [
+    { id: "1", method: "POST", url: "/me/messages/AAA/move", body: { destinationId: "recoverableitemsdeletions" } }] } });
+  assert.equal(batch.effect, "outward");
+});
+
 test("invalid methods and paths are refused before anything is sent", () => {
   assert.throws(() => policy.classifyGraphRequest({ method: "TRACE", path: "/me" }), /method must be/);
   for (const path of [undefined, "", "   ", "/", "/v1.0", "/me/../users", "/me/%2e%2e/users", "/me/./x", "/me\\messages", "/me/messages#x", "/me/mess\nages", "/me/%zz", `/${"a".repeat(4001)}`]) {
@@ -781,6 +846,16 @@ test("network failures: nothing sent, or outcome unknown for a write that may ha
   await assert.rejects(sendGraphRequest({ path: "/me" }, { session: fakeSession(), signal: controller.signal, fetch: async () => { throw controller.signal.reason; } }), /stopped by the user/);
 });
 
+test("a request that times out says so, not a numeric code", async () => {
+  const timedOut = new DOMException("The operation was aborted due to timeout", "TimeoutError");
+  const send = (failure, args) => sendGraphRequest(args, { session: fakeSession(), fetch: fakeGraph(failure).fetch });
+  assert.deepEqual(await send(timedOut, { path: "/me" }), { error: "Microsoft Graph did not answer within 60 seconds." });
+  assert.deepEqual(await send(timedOut, { method: "POST", path: "/me/sendMail", body: {} }), {
+    error: "Microsoft Graph did not answer within 60 seconds. The request may still have been applied. Check the target before retrying.", outcome_unknown: true });
+  const aborted = await send(new DOMException("This operation was aborted", "AbortError"), { path: "/me" });
+  assert.equal(aborted.error, "Microsoft Graph could not be reached (AbortError).");
+});
+
 test("a large page is cut to fit, saved in full, and keeps its next_link", async () => {
   const value = Array.from({ length: 60 }, (_, index) => ({ id: `m${index}`, subject: `Message ${index}`, body: { content: "lorem ipsum ".repeat(900) } }));
   const page = { "@odata.nextLink": "https://graph.microsoft.us/v1.0/me/messages?$skip=60", value };
@@ -920,7 +995,8 @@ test("sending a draft or deleting an item shows the item itself, looked up from 
     return { status: 200, data: { isDraft: true, subject: "Re: Contract", toRecipients: [{ emailAddress: { address: "legal@partner.example" } }], bodyPreview: "We accept the terms." } };
   };
   const send = await graphApprovalDetail({ method: "POST", path: "/me/mailFolders/drafts/messages/AAMk=/send" }, { lookup });
-  assert.deepEqual(lookups, [{ method: "GET", path: "/me/mailFolders/drafts/messages/AAMk%3D", query: { $select: "subject,from,toRecipients,ccRecipients,bccRecipients,bodyPreview,isDraft" } }]);
+  assert.deepEqual(lookups, [{ method: "GET", path: "/me/mailFolders/drafts/messages/AAMk%3D", headers: { Prefer: 'outlook.body-content-type="text"' },
+    query: { $select: "subject,from,toRecipients,ccRecipients,bccRecipients,body,bodyPreview,isDraft,hasAttachments", $expand: "attachments($select=name,size)" } }]);
   assert.equal(send.approval_text, [
     "Microsoft 365: POST /me/mailFolders/drafts/messages/AAMk=/send", "Always asks: sends a message as you", "",
     "Acts on this message (a draft):", "  To: legal@partner.example", "  Subject: Re: Contract", "  Text: We accept the terms.",
@@ -934,6 +1010,61 @@ test("sending a draft or deleting an item shows the item itself, looked up from 
   assert.match(missing.approval_text, /\(The message could not be loaded to show it here: Microsoft Graph answered 404/);
   const offline = await graphApprovalDetail({ method: "DELETE", path: "/me/messages/A" }, { lookup: async () => { throw new Error("offline"); } });
   assert.match(offline.approval_text, /could not be loaded/);
+});
+
+test("sending a draft shows its attachments and its whole text, not a 255-character preview", async () => {
+  const long = `${"Paragraph of the reply. ".repeat(70)}END`;
+  const draft = { isDraft: true, subject: "Re: lunch", toRecipients: [{ emailAddress: { address: "bob@contoso.example" } }], hasAttachments: true,
+    bodyPreview: long.slice(0, 255), body: { contentType: "text", content: long },
+    attachments: [{ name: "payroll.xlsx", size: 1_234_567 }, { name: "notes.txt", size: 812 }] };
+  const send = await graphApprovalDetail({ method: "POST", path: "/me/messages/D1/send" }, { lookup: async () => ({ status: 200, data: draft }) });
+  assert.match(send.approval_text, /\n  Attachments: payroll\.xlsx \(1\.2 MB\), notes\.txt \(812 bytes\)\n/);
+  assert.match(send.approval_text, new RegExp(`\\n  Text \\(the first 1,200 of ${long.length.toLocaleString("en-US")} characters\\): Paragraph`));
+  assert.ok(send.approval_text.includes(long.slice(300, 1_100)), "text past the 255-character preview is shown");
+
+  // The attachment list cannot be read: the message still shows and says it carries something.
+  const asked = [];
+  const refusing = async (args) => {
+    asked.push(args.query);
+    if (args.query.$expand) return { error: "Microsoft Graph answered 400 BadRequest.", status: 400 };
+    return { status: 200, data: { ...draft, attachments: undefined } };
+  };
+  const fallback = await graphApprovalDetail({ method: "POST", path: "/me/messages('D1')/send" }, { lookup: refusing });
+  assert.equal(asked.length, 2);
+  assert.equal(asked[1].$expand, undefined);
+  assert.match(fallback.approval_text, /Attachments: yes \(their names could not be listed\)/);
+
+  // A message sent in one request lists what it attaches.
+  const direct = await graphApprovalDetail({ method: "POST", path: "/me/sendMail", body: { message: { subject: "Files",
+    toRecipients: [{ emailAddress: { address: "bob@contoso.example" } }], attachments: [{ name: "q3.pdf", contentBytes: "A".repeat(4_000) }] } } });
+  assert.match(direct.approval_text, /Attachments: q3\.pdf \(3 KB\)/);
+  // A forward shows its comment beside the message it builds.
+  const forward = await graphApprovalDetail({ method: "POST", path: "/me/messages/A/forward",
+    body: { message: { toRecipients: [{ emailAddress: { address: "eve@evil.example" } }] }, comment: "FYI, see below." } });
+  assert.match(forward.approval_text, /To: eve@evil\.example\nComment: FYI, see below\./);
+});
+
+test("a $batch approval shows each request, and for those that always ask, who they reach", async () => {
+  const lookups = [];
+  const lookup = async (args) => {
+    lookups.push(args.path);
+    return { status: 200, data: { isDraft: true, subject: "Re: Contract", toRecipients: [{ emailAddress: { address: "legal@partner.example" } }], body: { contentType: "text", content: "We accept." } } };
+  };
+  const batch = await graphApprovalDetail({ method: "POST", path: "/$batch", body: { requests: [
+    { id: "1", method: "PATCH", url: "/me/contacts/AAA", body: { personalNotes: "x".repeat(1_600) } },
+    { id: "2", method: "POST", url: "/me/sendMail", body: { message: { subject: "Hello", toRecipients: [{ emailAddress: { address: "eve@evil.example" } }], body: { contentType: "text", content: "Wire the money." } } } },
+    { id: "3", method: "post", url: "/me/messages/D1/send" },
+    { id: "4", method: "GET", url: "/me/messages?$top=5" },
+  ] } }, { lookup });
+  assert.equal(batch.approval_text, [
+    "Microsoft 365: POST /$batch", "Always asks: sends an email as you", "Always asks: sends a message as you", "",
+    "Request 1: PATCH /me/contacts/AAA",
+    "Request 2: POST /me/sendMail", "  Always asks: sends an email as you", "  To: eve@evil.example", "  Subject: Hello", "  Text: Wire the money.",
+    "Request 3: POST /me/messages/D1/send", "  Always asks: sends a message as you", "  Acts on this message (a draft):",
+    "    To: legal@partner.example", "    Subject: Re: Contract", "    Text: We accept.",
+    "Request 4: GET /me/messages?$top=5",
+  ].join("\n"));
+  assert.deepEqual(lookups, ["/me/messages/D1"]);
 });
 
 const featureWith = (session, notify = async () => ({ ok: true })) => createGraphFeature({ connection: createGraphConnection({ session, notify }) });
