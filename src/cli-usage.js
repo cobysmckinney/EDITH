@@ -1,0 +1,46 @@
+// What the launcher prints about itself: --help and --version (src/cli.js).
+import { resolve } from "node:path";
+import { PACKAGE_ROOT } from "./constants.js";
+import { currentRelease } from "./update/release.js";
+import { installRoot, readActive } from "./update/versions.js";
+
+// One line per mode. Windows has no edith command; the shortcuts and
+// `node src/main.js` take the same modes.
+export const USAGE = [
+  "Usage: edith [mode]    (or: node src/main.js [mode])",
+  "",
+  "  (no mode)              the terminal interface",
+  "  desktop                the desktop app",
+  "  scheduler              run scheduled tasks until stopped",
+  "  run-job <id>           run one scheduled task now",
+  "  check                  unpack the desktop runtime and test that it starts",
+  "  debug                  save a debug pack: metadata only, for reporting a problem",
+  "  debug --read [file]    show what a debug pack holds (debug --help lists every option)",
+  "  --version              the version, commit, channel and kind of copy",
+  "  --help                 this text",
+].join("\n");
+
+function commitLine(release) {
+  if (!release.commit) return "Commit:   unknown";
+  const day = release.releasedAt ? `, ${release.checkout ? "committed" : "released"} ${release.releasedAt.slice(0, 10)}` : "";
+  return `Commit:   ${release.commit}${day}`;
+}
+
+// Whether this is a git checkout or an installed copy, and where. An
+// installed copy also says which channel it follows and, when the launcher
+// started a release from versions/, the folder that release runs from.
+function copyLines(release, packageRoot) {
+  if (release.checkout) return [`Copy:     git checkout in ${packageRoot} (updated with git)`];
+  const root = installRoot(packageRoot);
+  if (!release.commit) return [`Copy:     ${root} (no release information: neither installed by the installer nor a git checkout)`];
+  const lines = [`Copy:     installed in ${root}, ${readActive(root).channel} channel`];
+  if (resolve(packageRoot) !== root) lines.push(`Release:  running from ${packageRoot}`);
+  return lines;
+}
+
+// The lines `--version` prints for the copy at packageRoot (the release the
+// launcher started, which in an updated install is not the install folder).
+export function versionText(packageRoot = PACKAGE_ROOT) {
+  const release = currentRelease(packageRoot);
+  return [`EDITH ${release.version}`, commitLine(release), ...copyLines(release, packageRoot), `Node.js:  ${process.version}`].join("\n");
+}
