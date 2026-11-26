@@ -50,6 +50,141 @@ async function waiting(promise) {
 }
 const READ_TIME_MS = 1_000;
 
+// --- #119: what may answer an approval ------------------------------------
+
+const APPROVALS = {
+  "a tool approval": [{ name: "write_file", args: { path: "a.txt" } }, {}],
+  "a risky command": [{ name: "run_shell", args: { command: "rm -rf build" },
+    risk: { findings: [{ kind: "delete", label: "Deletes files", detail: "rm -rf build" }] } }, {}],
+  "a plan": [{ name: "propose_plan", args: { steps: 2 }, approval_text: "1. Delete the old build\n2. Rebuild", plan: true }, { plan: true }],
+  "an approval that offers always": [{ name: "write_file", args: { path: "a.txt" } }, { allowAlways: true }],
+};
+
+for (const [kind, [tool, options]] of Object.entries(APPROVALS)) {
+  test(`${kind} is not answered by a line entered before it appeared`, async () => {
+    const t = terminal();
+    try {
+      t.ui.setState("Working", true);
+      for (const early of ["y", "a", "Y"]) t.stdin.write(`${early}\r`);
+      assert.equal(t.ui.pendingInput(), 3, "lines typed while busy are queued");
+      const approval = t.ui.confirmTool(tool, options);
+      assert.equal(await waiting(approval), true, "nothing typed since the prompt appeared: still asking");
+      t.clock.time += READ_TIME_MS;
+      t.stdin.write("n\r");
+      assert.equal(await approval, false);
+      assert.equal(t.ui.pendingInput(), 3, "the earlier lines stay queued for the next task");
+      assert.equal(await t.ui.readLine(), "y");
+    } finally { t.ui.close(); }
+  });
+}
+
+test("an approval is answered by y or a typed after it appeared", async () => {
+  const t = terminal();
+  try {
+    t.stdin.write("stray\r");
+    const once = t.ui.confirmTool({ name: "write_file", args: {} });
+    await turn();
+    t.clock.time += READ_TIME_MS;
+    t.stdin.write("y\r");
+    assert.equal(await once, true);
+    const always = t.ui.confirmTool({ name: "write_file", args: {} }, { allowAlways: true });
+    await turn();
+    t.clock.time += READ_TIME_MS;
+    t.stdin.write("a\r");
+    assert.equal(await always, "always");
+    assert.equal(await t.ui.readLine(), "stray");
+  } finally { t.ui.close(); }
+});
+
+for (const rows of [undefined, 24]) {
+  test(`a line still being typed when an approval appears is queued, not used as the answer (${rows ? "screen" : "line"} mode)`, async () => {
+    const t = terminal({ rows });
+    try {
+      t.ui.setState("Working", true);
+      t.stdin.write("read it carefull");
+      const approval = t.ui.confirmTool({ name: "write_file", args: { path: "a.txt" } });
+      // The screen draws on a frame timer.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      assert.match(t.text(), /Approve local operation\?/, "the request is shown without waiting for the line");
+      t.clock.time += READ_TIME_MS;
+      // The user finishes the word and presses Enter without looking up.
+      t.stdin.write("y\r");
+      assert.equal(await waiting(approval), true, "the end of a sentence does not approve");
+      assert.equal(t.ui.pendingInput(), 1);
+      t.clock.time += READ_TIME_MS;
+      t.stdin.write("y\r");
+      assert.equal(await approval, true);
+      assert.equal(await t.ui.readLine(), "read it carefully", "the sentence is kept for the next task");
+    } finally { t.ui.close(); }
+  });
+}
+
+test("a lone y typed ahead without Enter cannot approve when Enter follows the prompt", async () => {
+  const t = terminal();
+  try {
+    t.stdin.write("y");
+    const approval = t.ui.confirmTool({ name: "write_file", args: {} });
+    await turn();
+    t.clock.time += READ_TIME_MS;
+    t.stdin.write("\r");
+    assert.equal(await waiting(approval), true);
+    t.stdin.write("\r");
+    assert.equal(await approval, false, "an empty answer denies");
+    assert.equal(await t.ui.readLine(), "y");
+  } finally { t.ui.close(); }
+});
+
+test("y in the first moment after an approval appears is asked again; n denies at once", async () => {
+  const t = terminal();
+  try {
+    const approval = t.ui.confirmTool({ name: "write_file", args: {} }, { allowAlways: true });
+    await turn();
+    t.clock.time += 599;
+    t.stdin.write("y\r");
+    assert.equal(await waiting(approval), true, "a key already on its way down does not approve");
+    t.stdin.write("a\r");
+    assert.equal(await waiting(approval), true, "the delay starts again with each asking");
+    assert.match(t.text(), /too soon/i);
+    t.clock.time += 600;
+    t.stdin.write("y\r");
+    assert.equal(await approval, true);
+
+    const denied = t.ui.confirmTool({ name: "write_file", args: {} });
+    await turn();
+    t.stdin.write("n\r");
+    assert.equal(await denied, false);
+  } finally { t.ui.close(); }
+});
+
+test("a password prompt does not take a line or a half-typed line entered before it appeared", async () => {
+  const t = terminal();
+  try {
+    t.stdin.write("not a user name\r");
+    t.stdin.write("half a sen");
+    const credential = t.ui.requestCredential({ host: "server-1" });
+    await turn();
+    t.stdin.write("tence\r");
+    await turn();
+    t.stdin.write("CORP\\admin\r");
+    await turn();
+    t.stdin.write("secret-fixture\r");
+    assert.deepEqual(await credential, { username: "CORP\\admin", password: "secret-fixture" });
+    assert.equal(await t.ui.readLine(), "not a user name");
+    assert.equal(await t.ui.readLine(), "half a sentence");
+    assert.doesNotMatch(t.text(), /secret-fixture/);
+  } finally { t.ui.close(); }
+});
+
+test("piped input still answers prompts in order, with no delay", async () => {
+  const t = terminal({ tty: false });
+  try {
+    t.stdin.write("y\nn\n");
+    assert.equal(t.ui.pendingInput(), 2);
+    assert.equal(await t.ui.confirmTool({ name: "write_file", args: {} }), true);
+    assert.equal(await t.ui.confirmTool({ name: "write_file", args: {} }), false);
+  } finally { t.ui.close(); }
+});
+
 // --- #197: the shell gets its screen back however the process ends ---------
 
 test("the exit hook restores once on exit and is removed by an orderly close", () => {

@@ -36,11 +36,18 @@ export function editorCommand(env = process.env, platform = process.platform) {
   return { command: words[0], args: words.slice(1) };
 }
 
+// How long a new approval prompt refuses y and a, so a key already on its way
+// down cannot approve what has not been read. The desktop app waits as long
+// (ARM_DELAY_MS in src/desktop/renderer/focus-policy.js).
+const APPROVAL_ARM_DELAY_MS = 600;
+
 // Plain readline replacement for the old Blessed TUI. One prompt, streaming
 // stdout, slash commands, y/N confirms, and a transient command picker.
-// host (the process whose end restores the terminal) is for tests.
-export function createReplUI({ stdin = process.stdin, stdout = process.stdout, host = process } = {}) {
+// now and host (the process whose end restores the terminal) are for tests.
+export function createReplUI({ stdin = process.stdin, stdout = process.stdout, now = Date.now, host = process } = {}) {
   const interactive = Boolean(stdin.isTTY && stdout.isTTY && process.env.TERM !== "dumb");
+  // A person at a keyboard, as opposed to piped input.
+  const typed = Boolean(stdin.isTTY);
   const screen = interactive && stdout.rows >= 6 ? createTerminalScreen(stdout) : null;
   const writeDisplay = (text) => screen ? screen.write(text) : stdout.write(text);
   let responseRenderer = null;
@@ -137,12 +144,15 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, h
     writeDisplay(`${terminalText(text)}\n`);
   }
 
-  function readLine(promptText, { signal, secret = false, commands = promptText === undefined } = {}) {
+  // fresh: only a line typed after the prompt appears may answer (approvals,
+  // secrets). Lines a person entered earlier stay queued for the next task.
+  // Piped input has no "earlier": it is always read in order.
+  function readLine(promptText, { signal, secret = false, commands = promptText === undefined, fresh = false } = {}) {
     flushResponse();
     promptText ??= color.cyan("  › ");
     // Lines typed (or piped) before a prompt was shown are kept, not dropped,
     // and survive the input stream ending right after them.
-    const buffered = lineBuffer.shift();
+    const buffered = fresh && typed ? undefined : lineBuffer.shift();
     if (buffered !== undefined) return Promise.resolve(buffered);
     if (closed) return Promise.resolve(null);
     if (signal?.aborted) return Promise.resolve(null);
@@ -174,8 +184,30 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, h
       signal?.addEventListener("abort", cancelRead, { once: true });
       if (!screen && (secret || !interactive)) stdout.write(promptText);
       rl.setPrompt(promptText);
-      if (interactive) rl.prompt();
+      // true: the cursor stays at the end of a line typed before the prompt.
+      if (interactive) rl.prompt(true);
     });
+  }
+
+  // A line still being typed when a fresh prompt opens is not its answer
+  // either: Enter queues it like any line entered while EDITH works, and
+  // only then does the prompt read. Resolves false when that wait is cancelled.
+  const hasDraft = () => interactive && Boolean(rl.line || pastedLines.length);
+  async function settleDraft(signal) {
+    while (hasDraft()) {
+      out(color.dim("  You were typing: Enter keeps that line for the next task. Then answer."));
+      const draft = await readLine(undefined, { signal, fresh: true, commands: false });
+      if (draft === null) return false;
+      lineBuffer.push(draft);
+    }
+    return true;
+  }
+
+  // With no line in progress the prompt opens before this returns.
+  function readFresh(promptText, options = {}) {
+    const read = () => readLine(promptText, { ...options, fresh: true });
+    if (!hasDraft()) return read();
+    return settleDraft(options.signal).then((settled) => settled ? read() : null);
   }
 
   // Bracketed paste: a multi-line paste arrives between paste-start and
@@ -483,8 +515,9 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, h
 
     // Resolves true (once), "always" (and remember a rule) or false.
     async confirmTool(tool, { signal, allowAlways = false } = {}) {
-      // readLine is the single gatekeeper: buffered input is honored even
-      // after EOF, and null (closed, drained) denies.
+      // readLine is the single gatekeeper: piped input is honored even
+      // after EOF, and null (closed, drained) denies. At a keyboard only
+      // what is typed after the request is shown can answer it.
       if (signal?.aborted) return false;
       // Risky shell commands lead with their ⚠ findings (see formatToolApproval).
       const risky = tool?.risk?.findings?.length;
@@ -495,17 +528,27 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, h
         ? "Runs as Administrator (elevated, UAC); not a sandbox."
         : "Runs with your privileges; not a sandbox.";
       out(`\n${heading}\n${formatToolApproval(tool, { color })}\n\n${privileges}`);
-      const answer = await readLine(allowAlways ? "  Approve? [y/N/a=always] › " : "  Approve? [y/N] › ", { signal });
-      const choice = answer?.trim().toLowerCase();
-      if (allowAlways && choice === "a") return "always";
-      return choice === "y";
+      if (hasDraft() && !await settleDraft(signal)) return false;
+      for (;;) {
+        const shownAt = now();
+        const answer = await readLine(allowAlways ? "  Approve? [y/N/a=always] › " : "  Approve? [y/N] › ", { signal, fresh: true });
+        const choice = answer?.trim().toLowerCase();
+        const approves = choice === "y" || (allowAlways && choice === "a");
+        if (approves && typed && now() - shownAt < APPROVAL_ARM_DELAY_MS) {
+          out(color.yellow("  That came too soon after the request appeared to count. Answer again."));
+          continue;
+        }
+        if (!approves) return false;
+        return choice === "a" ? "always" : true;
+      }
     },
 
     async ask(label, secret = false, options = {}) {
       const initial = !secret && typeof options.initial === "string" && options.initial
         ? ` [default: ${options.initial}]`
         : "";
-      const answer = await readLine(`  ${terminalText(label)}${terminalText(initial)}: `, { secret });
+      const promptText = `  ${terminalText(label)}${terminalText(initial)}: `;
+      const answer = await (secret ? readFresh(promptText, { secret }) : readLine(promptText));
       if (answer === null) throw new Error(options.cancelMessage || "Cancelled.");
       return answer || (secret ? options.initial || "" : "");
     },
@@ -517,9 +560,9 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, h
       if (signal?.aborted) return null;
       out(`\n${color.bold(`Credential for ${terminalText(host ?? "")}${address ? ` (${terminalText(address)})` : ""}`)}\n` +
         "Stored encrypted for your Windows account (DPAPI); the model only sees the credential name. Enter cancels.");
-      const username = await readLine("  User name (DOMAIN\\user): ", { signal, commands: false });
+      const username = await readFresh("  User name (DOMAIN\\user): ", { signal, commands: false });
       if (username === null || !username.trim()) return null;
-      const password = await readLine("  Password: ", { signal, secret: true });
+      const password = await readFresh("  Password: ", { signal, secret: true });
       if (password === null || !password) return null;
       return { username: username.trim(), password };
     },
