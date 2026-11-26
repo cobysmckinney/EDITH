@@ -308,6 +308,13 @@ function Get-Task {
   Get-ScheduledTask -TaskPath (ConvertTo-LiteralPattern $TaskPath) -TaskName (ConvertTo-LiteralPattern $TaskName) -ErrorAction SilentlyContinue
 }
 function Export-Task { [string](Export-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName) }
+# Enables or disables the task when it is not already so; returns 1 if it changed.
+function Set-TaskEnabled([bool]$Enabled) {
+  $t = Get-Task
+  if (-not $t -or [bool]$t.Settings.Enabled -eq $Enabled) { return 0 }
+  if ($Enabled) { $t | Enable-ScheduledTask | Out-Null } else { $t | Disable-ScheduledTask | Out-Null }
+  return 1
+}
 `;
 
 const SNAPSHOT_TASK = String.raw`
@@ -330,12 +337,14 @@ if (-not $S.exists) {
   if ($t) { $t | Unregister-ScheduledTask -Confirm:$false; $changed++ }
   return @{ changed = $changed }
 }
-$xml = if ($t) { Export-Task } else { '' }
-if ($xml -ne $S.xml) { Register-ScheduledTask -Xml ([string]$S.xml) -TaskPath $TaskPath -TaskName $TaskName -Force | Out-Null; $changed++ }
-$t = Get-Task
-if ([bool]$t.Settings.Enabled -ne [bool]$S.enabled) {
-  if ($S.enabled) { $t | Enable-ScheduledTask | Out-Null } else { $t | Disable-ScheduledTask | Out-Null }
-  $changed++
+# Enabled is part of the exported XML, so it is put back first: a task that
+# was only disabled or enabled then matches its XML again and is not
+# registered from it, which fails for a task that runs with a stored password.
+$changed += Set-TaskEnabled ([bool]$S.enabled)
+$xml = if (Get-Task) { Export-Task } else { '' }
+if ($xml -ne $S.xml) {
+  Register-ScheduledTask -Xml ([string]$S.xml) -TaskPath $TaskPath -TaskName $TaskName -Force | Out-Null; $changed++
+  $changed += Set-TaskEnabled ([bool]$S.enabled)
 }
 return @{ changed = $changed }
 `;

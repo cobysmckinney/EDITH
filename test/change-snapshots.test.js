@@ -238,3 +238,27 @@ test("a real firewall rule with brackets in its display name is found", { skip: 
   assert.equal(snapshot.reply.ok, true, JSON.stringify(snapshot.reply));
   assert.deepEqual([snapshot.state.exists, snapshot.state.display_name], [true, displayName]);
 });
+
+// ---------------------------------------------------------------------------
+// Scheduled task rollback
+
+test("rolling back a task that was only disabled enables it without registering it again", { skip: skipWindows }, () => {
+  const enabledTask = fakeTask("\\Vendor\\", "Backup");
+  const beforeState = { type: "scheduled_task", exists: true, enabled: true, state: "Ready", xml: enabledTask.Xml };
+  const restore = (tasks) => runWithStandIns(restoreOf("scheduled_task"), { path: "\\Vendor\\Backup", before_path: beforeFile(beforeState) }, taskStandIns(tasks));
+
+  // Registering from XML needs the stored password of a task that runs with one.
+  const disabled = restore([fakeTask("\\Vendor\\", "Backup", { enabled: false })]);
+  assert.equal(disabled.reply.ok, true, JSON.stringify(disabled.reply));
+  assert.deepEqual(disabled.calls.map((call) => call.command), ["Enable-ScheduledTask"]);
+  assert.deepEqual(disabled.calls[0].target, ["\\Vendor\\Backup"]);
+  assert.equal(disabled.reply.result.changed, 1);
+
+  assert.deepEqual(restore([enabledTask]).calls, [], "a task that already matches is left alone");
+
+  // A changed definition is registered again from the saved XML.
+  const edited = restore([fakeTask("\\Vendor\\", "Backup", { xml: "<Task><Settings></Settings><Exec>other.exe</Exec></Task>" })]);
+  assert.deepEqual(edited.calls.map((call) => call.command), ["Register-ScheduledTask"]);
+  assert.deepEqual([edited.calls[0].args.Xml, edited.calls[0].args.TaskPath, edited.calls[0].args.TaskName], [enabledTask.Xml, "\\Vendor\\", "Backup"]);
+  assert.deepEqual(restore([]).calls.map((call) => call.command), ["Register-ScheduledTask"], "a deleted task is registered again");
+});
