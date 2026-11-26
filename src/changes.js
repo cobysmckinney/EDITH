@@ -1139,11 +1139,28 @@ export async function rollbackChange(args = {}, context = {}) {
 // ---------------------------------------------------------------------------
 // change_log
 
-function parseWhen(value, name) {
+// A bound of change_log's time range, in the user's local time. A date
+// without a time means that whole day: `since` starts at its first instant
+// and `until` (endOfDay) ends at its last. Date.parse reads a bare date as
+// UTC midnight, which would shift `since` by the UTC offset and make
+// until: "2026-11-17" exclude the 17th.
+export function parseWhen(value, name, { endOfDay = false } = {}) {
   if (value === undefined || value === null || value === "") return null;
-  const time = Date.parse(String(value));
+  const text = String(value).trim();
+  const time = dayBound(text, endOfDay) ?? Date.parse(text);
   if (!Number.isFinite(time)) throw new Error(`${name} must be an ISO date or date-time, like 2026-11-17 or 2026-11-17T09:00.`);
   return time;
+}
+
+// The first (or last) millisecond of a YYYY-MM-DD day in local time; NaN for
+// a date that does not exist (2026-02-30), null when the text is not a bare date.
+function dayBound(text, endOfDay) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+  if (!match) return null;
+  const [year, month, day] = match.slice(1).map(Number);
+  const start = new Date(year, month - 1, day);
+  if (start.getFullYear() !== year || start.getMonth() !== month - 1 || start.getDate() !== day) return NaN;
+  return endOfDay ? new Date(year, month - 1, day + 1).getTime() - 1 : start.getTime();
 }
 
 function listRecords() {
@@ -1179,7 +1196,7 @@ export async function changeLog(args = {}) {
   try {
     if (args.id) return { action: "change_log", change: describeRecord(loadRecord(text(args.id))) };
     const since = parseWhen(args.since, "since");
-    const until = parseWhen(args.until, "until");
+    const until = parseWhen(args.until, "until", { endOfDay: true });
     const status = text(args.status);
     const target = text(args.target).toLowerCase();
     const hostArg = text(args.host).toLowerCase();

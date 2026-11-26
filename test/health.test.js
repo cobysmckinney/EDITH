@@ -114,6 +114,13 @@ test("certificates, firewall, defender, time sync, bitlocker, disks and AD repli
   assert.equal(health.evaluateDefender({ antivirus: true, realtime: true, signature_age_days: 5 }, T).status, "warn");
   assert.equal(health.evaluateDefender({ antivirus: true, realtime: false, signature_age_days: 0 }, T).status, "fail");
   assert.equal(health.evaluateDefender({ running_mode: "Passive Mode" }, T).status, "ok");
+  // Defender's "unknown" signature age (4294967295, sent as null) is not zero days.
+  for (const unknown of [null, undefined, 4294967295]) {
+    const result = health.evaluateDefender({ antivirus: true, realtime: true, signature_age_days: unknown }, T);
+    assert.equal(result.status, "warn", String(unknown));
+    assert.match(result.message, /signatures age unknown/);
+    assert.equal(result.metrics.signature_age_days, null);
+  }
 
   const synced = new Date(NOW - 2 * 3_600_000).toISOString();
   assert.equal(health.evaluateTimeSync({ exit: 0, text: "Source: time.windows.com,0x9\nStratum: 3", last_sync: synced }, T, NOW).status, "ok");

@@ -70,6 +70,8 @@ const stripBom = (text) => (text.startsWith(BOM) ? text.slice(1) : text);
 const lineCount = (text) => (text ? text.split(/\r?\n/).length : 0);
 
 function readText(path) { return stripBom(readFileSync(path, "utf8")); }
+// The hash of a script file's text, or null when it cannot be read.
+function fileHash(path) { try { return sha256(readText(path)); } catch { return null; } }
 
 // Writes through a temporary file and a rename, so readers never see half a file.
 function writeAtomic(path, body) {
@@ -90,7 +92,11 @@ export function readScriptMeta(name) {
     throw new Error(`The metadata of script ${name} could not be read: ${error.message}`);
   }
   if (!meta || typeof meta !== "object" || !Number.isInteger(meta.version)) throw new Error(`The metadata of script ${name} is invalid.`);
-  return meta;
+  // The folder is the script's identity. meta.json's own `name` is kept only
+  // for its capitalisation: a copied folder, or a meta.json without a name,
+  // is the script its folder says it is.
+  const sameName = typeof meta.name === "string" && meta.name.toLowerCase() === name.toLowerCase();
+  return sameName ? meta : { ...meta, name };
 }
 
 function readMetaOrNull(name) {
@@ -260,14 +266,17 @@ export async function saveScript(args = {}, { signal, sessionId, now = new Date(
   const original = await parseForLibrary(text, signal);
   const helped = await withHelp(text, original, { name, description, signal });
   const hash = sha256(helped.text);
-  const unchanged = Boolean(existing && existing.sha256 === hash);
-  const version = unchanged ? existing.version : (existing?.version ?? 0) + 1;
-  const at = now.toISOString();
   const files = scriptFiles(name);
-  if (!unchanged) {
-    writeScriptText(join(files.versions, `${version}.ps1`), helped.text);
-    writeScriptText(files.script, helped.text);
-  }
+  // The same text as the recorded version. When script.ps1 no longer holds
+  // that text (it was edited outside EDITH), saving puts it back; the
+  // version stays, since nothing about the recorded script changed.
+  const sameText = Boolean(existing && existing.sha256 === hash);
+  const restored = sameText && fileHash(files.script) !== hash;
+  const unchanged = sameText && !restored;
+  const version = sameText ? existing.version : (existing?.version ?? 0) + 1;
+  const at = now.toISOString();
+  if (!sameText) writeScriptText(join(files.versions, `${version}.ps1`), helped.text);
+  if (!unchanged) writeScriptText(files.script, helped.text);
   const meta = {
     name, description, tags,
     parameters: parameterView(helped.parsed),
@@ -278,21 +287,23 @@ export async function saveScript(args = {}, { signal, sessionId, now = new Date(
     risks: riskSummary(report.risks),
     compatibility: report.compatibility.slice(0, 20),
     analyzer: report.analyzer?.available ? { findings: report.analyzer.diagnostics?.length ?? 0 } : { available: false },
-    help: { present: Boolean(helped.parsed.help), generated: helped.generated || Boolean(existing?.help?.generated && unchanged) },
+    help: { present: Boolean(helped.parsed.help), generated: helped.generated || Boolean(existing?.help?.generated && sameText) },
     version, sha256: hash,
     created: existing?.created ?? at, updated: at,
     origin: existing?.origin ?? origin,
     ...(sessionId || existing?.source_session ? { source_session: existing?.source_session ?? sessionId } : {}),
     runs: existing?.runs ?? 0, failures: existing?.failures ?? 0, last_run: existing?.last_run ?? null,
-    versions: [...(existing?.versions ?? []), ...(unchanged ? [] : [versionRecord({ version, at, hash, text: helped.text, origin, helpGenerated: helped.generated })])]
+    versions: [...(existing?.versions ?? []), ...(sameText ? [] : [versionRecord({ version, at, hash, text: helped.text, origin, helpGenerated: helped.generated })])]
       .slice(-MAX_VERSION_RECORDS),
   };
   writeMeta(name, meta);
   return {
-    action: "script_saved", name, version, unchanged, path: files.script,
+    action: "script_saved", name, version, unchanged, ...(restored ? { restored: true } : {}), path: files.script,
     help_generated: helped.generated, ...(helped.note ? { note: helped.note } : {}),
     parameters: meta.parameters, risks: meta.risks, admin: report.admin, compatibility: meta.compatibility,
-    summary: `${unchanged ? `Unchanged; ${name} stays at version ${version}` : `Saved ${name} version ${version}`}. ${report.summary}`,
+    summary: `${unchanged ? `Unchanged; ${name} stays at version ${version}`
+      : restored ? `Restored ${name} version ${version}: script.ps1 had been changed outside EDITH and holds the saved text again`
+      : `Saved ${name} version ${version}`}. ${report.summary}`,
   };
 }
 

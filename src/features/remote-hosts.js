@@ -173,11 +173,12 @@ async function hostFacts(args = {}, { signal } = {}) {
   try { remote = target.host ? { name: target.host.name, connect: connectScript(target.host) } : undefined; } catch (error) { return fail(error); }
   const collected = await collectFacts({ remote, signal });
   if (collected.error) return { error: `Could not gather facts from ${target.name}: ${collected.error}`, ...(stored ? { stored: factsView(stored) } : {}) };
-  const { record, changes, first } = saveObservedFacts(target.name, collected.facts, { ignore: VOLATILE_FACTS });
+  const { record, changes, first, notRefreshed } = saveObservedFacts(target.name, collected.facts, { ignore: VOLATILE_FACTS });
   return {
     ...factsView(record), source: "observed", first_observation: first,
     changes_since_last: first ? null : changes,
     ...(collected.errors.length ? { collection_errors: collected.errors } : {}),
+    ...(notRefreshed.length ? { not_refreshed: notRefreshed, note: "The facts in not_refreshed could not be read this time and keep their earlier values; each fact's observed_at says when it was last seen." } : {}),
   };
 }
 
