@@ -31,7 +31,7 @@ const oauth = await import("../src/graph/oauth.js");
 const { createTokenStore, accountSummary, GRAPH_DIR } = await import("../src/graph/token-store.js");
 const { createGraphSession, SignInRequired } = await import("../src/graph/session.js");
 const { openInBrowser } = await import("../src/graph/open-browser.js");
-const { buildGraphRequest, sendGraphRequest, CONTENT_NOTE } = await import("../src/graph/request.js");
+const { buildGraphRequest, sendGraphRequest, localTimeZone, CONTENT_NOTE } = await import("../src/graph/request.js");
 const { graphApprovalDetail } = await import("../src/graph/approval.js");
 const { createGraphConnection } = await import("../src/graph/connection.js");
 const { createGraphFeature } = await import("../src/features/msgraph.js");
@@ -288,6 +288,11 @@ test("the authorize URL carries PKCE, state and a loopback redirect", () => {
   assert.equal(`${url.origin}${url.pathname}`, "https://login.microsoftonline.us/organizations/oauth2/v2.0/authorize");
   assert.deepEqual(Object.fromEntries(url.searchParams), { client_id: "client-1", response_type: "code", redirect_uri: "http://localhost:5000",
     response_mode: "query", scope: "a b", state: "st", code_challenge: pkce.challenge, code_challenge_method: "S256", prompt: "select_account" });
+  // Naming the account replaces the account picker.
+  const hinted = new URL(oauth.authorizeUrl({ cloud: USGOV, tenant: "tenant-guid", clientId: "client-1", redirectUri: "http://localhost:5000", scope: "a", state: "st",
+    challenge: pkce.challenge, loginHint: "ada+test@contoso.example" })).searchParams;
+  assert.equal(hinted.get("login_hint"), "ada+test@contoso.example");
+  assert.equal(hinted.has("prompt"), false);
 });
 
 const loopback = (listener, query) => fetch(`${listener.redirectUri.replace("localhost", "127.0.0.1")}/${query}`);
@@ -471,6 +476,48 @@ test("this process's own save is not mistaken for another process's change", asy
   assert.equal((await session.accessToken()).token, "access-2");
   assert.equal(loads, 0);
   assert.equal(identity.requests.filter((request) => request.form.grant_type === "refresh_token").length, 1);
+});
+
+test("adding a permission keeps the account: no account picker, the same tenant, and what was asked for before", async () => {
+  const { session, identity } = sessionWith();
+  const asked = () => identity.state.authorize.searchParams;
+  const scopes = () => clouds.grantedPermissions(asked().get("scope"));
+  // A first sign-in lets the user choose the account, on the cloud's shared endpoint.
+  await session.signIn({ cloud: "USGov", permissions: ["Files.ReadWrite.All"] });
+  assert.equal(asked().get("prompt"), "select_account");
+  assert.equal(asked().has("login_hint"), false);
+  assert.equal(identity.state.authorize.pathname, "/organizations/oauth2/v2.0/authorize");
+
+  // graph_sign_in with the scope a result named: the account is named to Microsoft instead.
+  await session.signIn({ cloud: "USGov", permissions: ["Chat.Read"] });
+  assert.equal(asked().get("login_hint"), "ada@contoso.example");
+  assert.equal(asked().has("prompt"), false);
+  assert.equal(identity.state.authorize.pathname, "/tenant-guid/oauth2/v2.0/authorize", "the tenant the account signed in to");
+  assert.deepEqual(scopes(), [...clouds.DEFAULT_PERMISSIONS, "Files.ReadWrite.All", "Chat.Read"], "earlier extras are asked for again, not dropped");
+  await session.signIn({ cloud: "USGov", tenant: "TENANT-GUID", permissions: ["Notes.Read"] });
+  assert.equal(asked().get("login_hint"), "ada@contoso.example");
+  assert.deepEqual(scopes().slice(-3), ["Files.ReadWrite.All", "Chat.Read", "Notes.Read"]);
+
+  // Anything that is not "more permissions for this account" is a new sign-in with the picker.
+  const fresh = [
+    { cloud: "USGov" },                                             // signing in again
+    { cloud: "USGov", permissions: [] },
+    { cloud: "USGov", permissions: ["People.Read"], grantedOnly: true }, // only what is already approved
+    { cloud: "USGov", tenant: "other.example", permissions: ["People.Read"] },
+    { cloud: "USGovDoD", permissions: ["People.Read"] },
+  ];
+  for (const options of fresh) {
+    await session.signIn({ cloud: "USGov", permissions: ["Chat.Read"] });
+    await session.signIn(options);
+    assert.equal(asked().get("prompt"), "select_account", JSON.stringify(options));
+    assert.equal(asked().has("login_hint"), false, JSON.stringify(options));
+  }
+  // After a sign-out there is no account to add to.
+  await session.signIn({ cloud: "USGov" });
+  await session.signOut();
+  await session.signIn({ cloud: "USGov", permissions: ["Chat.Read"] });
+  assert.equal(asked().get("prompt"), "select_account");
+  assert.deepEqual(scopes(), [...clouds.DEFAULT_PERMISSIONS, "Chat.Read"]);
 });
 
 test("the sign-in address fits what system URL handlers accept", async () => {
@@ -753,11 +800,14 @@ test("Windows: the record is encrypted with DPAPI and reads back exactly", { ski
 // ---------------------------------------------------------------------------
 // Building requests
 
+const CHICAGO = { timeZone: "America/Chicago" };
+const DEFAULT_PREFER = 'outlook.body-content-type="text", outlook.timezone="America/Chicago", IdType="ImmutableId"';
+
 test("requests are built for the signed-in cloud only", () => {
-  const built = buildGraphRequest({ path: "/me/messages?$top=5", query: { $select: "subject,from", $filter: "isRead eq false", $search: "\"q3 budget\"" } }, USGOV);
+  const built = buildGraphRequest({ path: "/me/messages?$top=5", query: { $select: "subject,from", $filter: "isRead eq false", $search: "\"q3 budget\"" } }, USGOV, CHICAGO);
   assert.equal(built.method, "GET");
   assert.equal(built.url, "https://graph.microsoft.us/v1.0/me/messages?$top=5&$select=subject%2Cfrom&$filter=isRead%20eq%20false&$search=%22q3%20budget%22");
-  assert.deepEqual(built.headers, { Prefer: 'outlook.body-content-type="text"' });
+  assert.deepEqual(built.headers, { Prefer: DEFAULT_PREFER });
   assert.equal(built.body, undefined);
   assert.equal(buildGraphRequest({ path: "beta/me/profile" }, USGOV).url, "https://graph.microsoft.us/beta/me/profile");
   assert.equal(buildGraphRequest({ path: "/me", version: "beta" }, clouds.cloudNamed("USGovDoD")).url, "https://dod-graph.microsoft.us/beta/me");
@@ -773,10 +823,10 @@ test("requests are built for the signed-in cloud only", () => {
 });
 
 test("bodies and headers", () => {
-  const post = buildGraphRequest({ method: "post", path: "/me/messages", body: { subject: "Hi" }, headers: { prefer: "IdType=\"ImmutableId\"" } }, USGOV);
+  const post = buildGraphRequest({ method: "post", path: "/me/messages", body: { subject: "Hi" }, headers: { prefer: "IdType=\"ImmutableId\"" } }, USGOV, CHICAGO);
   assert.equal(post.method, "POST");
   assert.equal(post.body, '{"subject":"Hi"}');
-  assert.deepEqual(post.headers, { Prefer: "IdType=\"ImmutableId\"", "Content-Type": "application/json" });
+  assert.deepEqual(post.headers, { Prefer: DEFAULT_PREFER, "Content-Type": "application/json" });
   const text = buildGraphRequest({ method: "PUT", path: "/me/drive/root:/n.md:/content", body_text: "# Notes", headers: { "Content-Type": "text/markdown" } }, USGOV);
   assert.deepEqual([text.body, text.headers["Content-Type"]], ["# Notes", "text/markdown"]);
   assert.equal(buildGraphRequest({ method: "PATCH", path: "/me/todo/lists/L/tasks/T", body: {}, headers: { "If-Match": "W/\"abc\"" } }, USGOV).headers["If-Match"], "W/\"abc\"");
@@ -785,6 +835,55 @@ test("bodies and headers", () => {
   assert.throws(() => buildGraphRequest({ path: "/me", body: {} }, USGOV), /GET requests carry no body/);
   assert.throws(() => buildGraphRequest({ method: "POST", path: "/me/messages", body: {}, body_text: "x" }, USGOV), /only one of/);
   assert.throws(() => buildGraphRequest({ path: "/me", query: { $top: [1] } }, USGOV), /query\.\$top/);
+});
+
+test("calendar times in the computer's zone, plain-text bodies and stable ids are asked for by default", () => {
+  const prefer = (headers, method = "GET", options = CHICAGO) => buildGraphRequest({ method, path: "/me/calendarView", ...(method === "GET" ? {} : { body: {} }), headers }, USGOV, options).headers.Prefer;
+  assert.equal(prefer(undefined), DEFAULT_PREFER);
+  // A move answers with the id the message keeps, so writes carry the defaults too.
+  assert.equal(prefer(undefined, "POST"), DEFAULT_PREFER);
+  // One preference from the model replaces that default only, whatever its case; the others stay.
+  assert.equal(prefer({ Prefer: 'outlook.body-content-type="html"' }), 'outlook.body-content-type="html", outlook.timezone="America/Chicago", IdType="ImmutableId"');
+  assert.equal(prefer({ prefer: 'Outlook.Timezone="Pacific Standard Time"' }), 'outlook.body-content-type="text", Outlook.Timezone="Pacific Standard Time", IdType="ImmutableId"');
+  // Preferences EDITH has no default for are added; a comma inside quotes does not split one.
+  assert.equal(prefer({ Prefer: 'odata.maxpagesize=50, outlook.timezone="Tokyo, Standard Time",return=minimal' }),
+    'outlook.body-content-type="text", outlook.timezone="Tokyo, Standard Time", IdType="ImmutableId", odata.maxpagesize=50, return=minimal');
+  // No known zone: times stay in UTC, the other defaults still apply.
+  assert.equal(prefer(undefined, "GET", { timeZone: "" }), 'outlook.body-content-type="text", IdType="ImmutableId"');
+  // The computer's own zone is the default, as an IANA name that is safe in a header.
+  assert.match(localTimeZone(), /^$|^[A-Za-z][A-Za-z0-9_+\-/]*$/);
+  const zone = localTimeZone();
+  assert.equal(buildGraphRequest({ path: "/me/events" }, USGOV).headers.Prefer.includes(`outlook.timezone="${zone}"`), zone !== "");
+});
+
+test("a time zone Microsoft 365 refuses is dropped and the request sent again in UTC", async () => {
+  const refusal = () => json({ error: { code: "TimeZoneNotSupportedException", message: "A valid TimeZone value must be specified. The following TimeZone value is not supported: 'Mars/Olympus_Mons'." } }, 400);
+  const graph = fakeGraph(refusal(), json({ value: [{ subject: "Standup", start: { dateTime: "2026-11-26T15:00:00.0000000", timeZone: "UTC" } }] }), json({ value: [] }));
+  const options = { session: fakeSession(), fetch: graph.fetch, timeZone: "Mars/Olympus_Mons" };
+  const result = await sendGraphRequest({ path: "/me/calendarView", query: { startDateTime: "2026-11-26T00:00:00", endDateTime: "2026-11-27T00:00:00" } }, options);
+  assert.equal(result.status, 200);
+  assert.equal(result.items[0].start.timeZone, "UTC");
+  assert.match(result.time_zone_note, /did not accept this computer's time zone \(Mars\/Olympus_Mons\).*UTC/);
+  assert.deepEqual(graph.requests.map((request) => request.headers.Prefer), [
+    'outlook.body-content-type="text", outlook.timezone="Mars/Olympus_Mons", IdType="ImmutableId"', 'outlook.body-content-type="text", IdType="ImmutableId"']);
+  // Later requests in this process do not offer it again.
+  await sendGraphRequest({ path: "/me/events" }, options);
+  assert.equal(graph.requests.at(-1).headers.Prefer, 'outlook.body-content-type="text", IdType="ImmutableId"');
+
+  // A 400 about a zone the model wrote in a body is the model's to fix: no resend, the default stays.
+  const bodyGraph = fakeGraph(json({ error: { code: "TimeZoneNotSupportedException", message: "The following TimeZone value is not supported: 'Narnia'." } }, 400), json({ value: [] }));
+  const bodyOptions = { session: fakeSession(), fetch: bodyGraph.fetch, timeZone: "America/Denver" };
+  const refused = await sendGraphRequest({ method: "POST", path: "/me/events", body: { subject: "x", start: { dateTime: "2026-11-26T09:00:00", timeZone: "Narnia" } } }, bodyOptions);
+  assert.equal(refused.status, 400);
+  assert.equal(refused.not_executed, true);
+  assert.equal(bodyGraph.requests.length, 1);
+  await sendGraphRequest({ path: "/me/events" }, bodyOptions);
+  assert.match(bodyGraph.requests.at(-1).headers.Prefer, /outlook\.timezone="America\/Denver"/);
+  // The model's own zone in Prefer is never retried for it.
+  const ownGraph = fakeGraph(refusal());
+  const own = await sendGraphRequest({ path: "/me/events", headers: { Prefer: 'outlook.timezone="Mars/Phobos"' } }, { session: fakeSession(), fetch: ownGraph.fetch, timeZone: "America/Denver" });
+  assert.equal(own.status, 400);
+  assert.equal(ownGraph.requests.length, 1);
 });
 
 test("file uploads: attachments are wrapped, EDITH's own files are never sent", () => {
@@ -812,12 +911,13 @@ test("file uploads: attachments are wrapped, EDITH's own files are never sent", 
 // Sending against a stand-in Graph
 
 // A session that hands out token-1, then token-2 after a forced renewal.
-function fakeSession({ cloud = "USGov", failure } = {}) {
+// A sign-in with the default permissions unless told otherwise.
+function fakeSession({ cloud = "USGov", failure, permissions = clouds.DEFAULT_PERMISSIONS, account = { username: "ada@contoso.example", objectId: "object-guid" } } = {}) {
   const calls = [];
   return { calls, accessToken: async ({ force = false } = {}) => {
     calls.push(force);
     if (failure) throw failure;
-    return { token: force ? "token-2" : "token-1", cloud: clouds.cloudNamed(cloud), permissions: ["Mail.ReadWrite", "User.Read"] };
+    return { token: force ? "token-2" : "token-1", cloud: clouds.cloudNamed(cloud), permissions: [...permissions], account };
   } };
 }
 
@@ -891,9 +991,9 @@ test("no sign-in, or an expired one, says to sign in and sends nothing", async (
 });
 
 test("Graph errors: what was refused, what may have happened, and when to retry", async () => {
-  const forbidden = await sendGraphRequest({ path: "/me/chats" }, { session: fakeSession(), fetch: fakeGraph(json({ error: { code: "Forbidden", message: "Missing scope permissions on the request." } }, 403)).fetch });
+  const forbidden = await sendGraphRequest({ path: "/me/presence" }, { session: fakeSession(), fetch: fakeGraph(json({ error: { code: "Forbidden", message: "Missing scope permissions on the request." } }, 403)).fetch });
   assert.equal(forbidden.error, "Microsoft Graph answered 403 Forbidden: Missing scope permissions on the request.");
-  assert.match(forbidden.hint, /Granted: Mail\.ReadWrite, User\.Read[\s\S]*graph_sign_in with scopes/);
+  assert.match(forbidden.hint, /Granted: User\.Read, Mail\.ReadWrite[\s\S]*graph_sign_in with scopes/);
   assert.equal(forbidden.not_executed, undefined, "a failed read needs no outcome flag");
 
   const conflict = await sendGraphRequest({ method: "PATCH", path: "/me/todo/lists/L/tasks/T", body: {} }, { session: fakeSession(), fetch: fakeGraph(json({ error: { code: "PreconditionFailed", message: "etag" } }, 412)).fetch });
@@ -906,6 +1006,120 @@ test("Graph errors: what was refused, what may have happened, and when to retry"
   assert.equal(crashed.outcome_unknown, true);
   assert.match(crashed.note, /may have been applied/);
   assert.match(crashed.error, /504: upstream timeout/);
+});
+
+// ---------------------------------------------------------------------------
+// Permissions: what a request needs, checked before it is sent
+
+const { requiredPermission, lacksPermission, covers, describePermissions, permissionDescription } = await import("../src/graph/permissions.js");
+const ADA = { username: "ada@contoso.example", objectId: "object-guid" };
+const needed = (method, path, account = ADA) => requiredPermission({ segments: policy.parseGraphPath(path).segments, effect: effect(method, path) }, account)?.permission ?? null;
+const missing = (method, path, granted = clouds.DEFAULT_PERMISSIONS, account = ADA) => {
+  const required = requiredPermission({ segments: policy.parseGraphPath(path).segments, effect: effect(method, path) }, account);
+  return lacksPermission(granted, required) ? required.permission : null;
+};
+
+test("a broader grant satisfies a narrower need, and nothing else does", () => {
+  for (const [held, need] of [["Mail.ReadWrite", "Mail.Read"], ["Mail.Read", "mail.read"], ["Mail.ReadWrite.Shared", "Mail.Read"], ["Files.ReadWrite.All", "Files.Read"],
+    ["User.Read.All", "User.ReadBasic.All"], ["Sites.Manage.All", "Sites.Read.All"], ["Sites.FullControl.All", "Sites.ReadWrite.All"], ["Chat.ReadWrite", "Chat.ReadBasic"]]) {
+    assert.equal(covers(held, need), true, held + " covers " + need);
+  }
+  for (const [held, need] of [["Mail.Read", "Mail.ReadWrite"], ["Mail.ReadWrite", "Mail.Send"], ["Mail.ReadWrite", "Mail.Read.Shared"], ["Mail.Send", "Mail.Read"],
+    ["User.Read", "User.ReadBasic.All"], ["Calendars.ReadBasic", "Calendars.Read"], ["Files.ReadWrite.AppFolder", "Files.Read"], ["Mail.ReadWrite", "Calendars.Read"],
+    ["Chat.ReadWrite", "ChatMessage.Send"], ["Notes.Create", "Notes.Read"]]) {
+    assert.equal(covers(held, need), false, held + " does not cover " + need);
+  }
+});
+
+test("each known area names the least permission Microsoft lists for it", () => {
+  const cases = [
+    ["GET", "/me/messages", "Mail.Read"], ["PATCH", "/me/messages/A", "Mail.ReadWrite"], ["POST", "/me/messages/A/createReply", "Mail.ReadWrite"],
+    ["POST", "/me/messages/A/send", "Mail.Send"], ["POST", "/me/sendMail", "Mail.Send"], ["POST", "/me/messages/A/microsoft.graph.replyAll", "Mail.Send"],
+    ["GET", "/me/mailFolders/inbox/messageRules", "MailboxSettings.Read"], ["POST", "/me/mailFolders/inbox/messageRules", "MailboxSettings.ReadWrite"],
+    ["GET", "/me/mailboxSettings", "MailboxSettings.Read"], ["PATCH", "/me/mailboxSettings", "MailboxSettings.ReadWrite"],
+    ["GET", "/me/calendarView?startDateTime=a&endDateTime=b", "Calendars.Read"], ["POST", "/me/events", "Calendars.ReadWrite"], ["POST", "/me/events/E/forward", "Calendars.Read"],
+    ["POST", "/me/calendar/getSchedule", "Calendars.Read"], ["POST", "/me/findMeetingTimes", "Calendars.Read.Shared"],
+    ["GET", "/me/contacts", "Contacts.Read"], ["POST", "/me/contacts", "Contacts.ReadWrite"], ["GET", "/me/todo/lists", "Tasks.Read"], ["PATCH", "/me/todo/lists/L/tasks/T", "Tasks.ReadWrite"],
+    ["GET", "/me/drive/root/children", "Files.Read"], ["PUT", "/me/drive/root:/a.txt:/content", "Files.ReadWrite"],
+    ["GET", "/me/onenote/notebooks", "Notes.Read"], ["POST", "/me/onenote/pages", "Notes.ReadWrite"], ["GET", "/me/people", "People.Read"],
+    ["GET", "/me/chats", "Chat.Read"], ["GET", "/chats/19:x/messages", "Chat.Read"], ["POST", "/me/chats/19:x/messages", "ChatMessage.Send"],
+    ["GET", "/me/joinedTeams", "Team.ReadBasic.All"], ["GET", "/teams/T/channels/C/messages", "ChannelMessage.Read.All"],
+    ["GET", "/sites/root", "Sites.Read.All"], ["POST", "/sites/S/lists/L/items", "Sites.ReadWrite.All"],
+    // Someone else's mailbox, calendar or contacts: the sharing permissions.
+    ["GET", "/users/shared@contoso.example/messages", "Mail.Read.Shared"], ["PATCH", "/users/shared@contoso.example/messages/A", "Mail.ReadWrite.Shared"],
+    ["POST", "/users/shared@contoso.example/sendMail", "Mail.Send.Shared"], ["GET", "/users/bob@contoso.example/calendarView", "Calendars.Read.Shared"],
+    ["GET", "/users/bob@contoso.example/contacts", "Contacts.Read.Shared"],
+    // The signed-in user by address or id is the user's own data.
+    ["GET", "/users/ADA@contoso.example/messages", "Mail.Read"], ["GET", "/users/object-guid/events", "Calendars.Read"],
+    // Not in the table: Microsoft Graph decides.
+    ["GET", "/me", null], ["GET", "/me/presence", null], ["GET", "/users/bob@contoso.example", null], ["GET", "/groups", null], ["GET", "/search/query", null],
+    ["GET", "/teams/T/channels", null], ["PATCH", "/chats/19:x", null], ["GET", "/users('bob')/messages", null],
+  ];
+  for (const [method, path, permission] of cases) assert.equal(needed(method, path), permission, method + " " + path);
+  // Without knowing who is signed in, /users/{id} cannot be told apart.
+  assert.equal(needed("GET", "/users/bob@contoso.example/messages", { username: "", objectId: "" }), null);
+});
+
+test("the default sign-in covers the user's own data and lacks Teams, OneNote, People, SharePoint and sharing", () => {
+  for (const path of ["/me/messages", "/me/calendarView", "/me/contacts", "/me/todo/lists", "/me/drive/root/children", "/me/mailboxSettings", "/me/presence"]) {
+    assert.equal(missing("GET", path), null, path);
+  }
+  assert.equal(missing("POST", "/me/sendMail"), null);
+  assert.equal(missing("PATCH", "/me/mailboxSettings"), "MailboxSettings.ReadWrite");
+  for (const [path, permission] of [["/me/chats", "Chat.Read"], ["/me/onenote/notebooks", "Notes.Read"], ["/me/people", "People.Read"], ["/sites/root", "Sites.Read.All"],
+    ["/users/shared@contoso.example/messages", "Mail.Read.Shared"], ["/me/joinedTeams", "Team.ReadBasic.All"]]) {
+    assert.equal(missing("GET", path), permission, path);
+  }
+  assert.equal(missing("POST", "/me/findMeetingTimes"), "Calendars.Read.Shared");
+  // Any grant the reference accepts is enough, whatever its case.
+  assert.equal(missing("GET", "/me/chats", ["chat.readbasic"]), null);
+  assert.equal(missing("GET", "/me/chats/19:x/messages", ["Chat.ReadBasic"]), "Chat.Read");
+  assert.equal(missing("POST", "/chats/19:x/messages", ["Chat.ReadWrite"]), null);
+  assert.equal(missing("GET", "/me/onenote/notebooks", ["Notes.Create"]), null);
+  assert.equal(missing("GET", "/sites/root", ["Files.ReadWrite.All"]), null);
+  assert.equal(missing("GET", "/me/drive/root", ["Sites.ReadWrite.All"]), null);
+  assert.equal(missing("GET", "/me/drive/root", ["Files.ReadWrite.AppFolder"]), null);
+  assert.equal(missing("GET", "/me/joinedTeams", ["Directory.ReadWrite.All"]), null);
+  assert.equal(missing("GET", "/users/shared@contoso.example/messages", ["Mail.ReadWrite.Shared"]), null);
+  // A sign-in whose permissions are not recorded is never judged here.
+  assert.equal(missing("GET", "/me/chats", []), null);
+});
+
+test("a request the sign-in cannot make is not sent: the result names the permission and the sign-in that adds it", async () => {
+  const graph = fakeGraph(json({ value: [] }));
+  const result = await sendGraphRequest({ path: "/me/chats" }, { session: fakeSession(), fetch: graph.fetch });
+  assert.equal(graph.requests.length, 0, "Microsoft Graph is not called");
+  assert.deepEqual({ ...result, error: undefined }, { error: undefined, missing_permission: "Chat.Read", permission_allows: "read your Teams chats",
+    sign_in_arguments: { cloud: "USGov", scopes: ["Chat.Read"] }, not_executed: true });
+  assert.match(result.error, /^Not sent: the Microsoft 365 sign-in does not include Chat\.Read, which this request needs \(it lets EDITH read your Teams chats\)\./);
+  assert.match(result.error, /call graph_sign_in with sign_in_arguments[\s\S]*approves the new permission in their browser/);
+  assert.doesNotMatch(JSON.stringify(result), /token-1/);
+  // A shared mailbox says how its path was read.
+  const shared = await sendGraphRequest({ path: "/users/shared@contoso.example/mailFolders/inbox/messages" }, { session: fakeSession(), fetch: graph.fetch });
+  assert.equal(shared.missing_permission, "Mail.Read.Shared");
+  assert.match(shared.error, /use \/me for the user's own data/);
+  assert.equal(graph.requests.length, 0);
+  // With the permission, and in an area the table does not list, the request goes to Graph.
+  await sendGraphRequest({ path: "/me/chats" }, { session: fakeSession({ permissions: [...clouds.DEFAULT_PERMISSIONS, "Chat.Read"] }), fetch: graph.fetch });
+  await sendGraphRequest({ path: "/me/presence" }, { session: fakeSession(), fetch: graph.fetch });
+  await sendGraphRequest({ path: "/me/chats" }, { session: fakeSession({ permissions: [] }), fetch: graph.fetch });
+  assert.deepEqual(graph.requests.map((request) => new URL(request.url).pathname), ["/v1.0/me/chats", "/v1.0/me/presence", "/v1.0/me/chats"]);
+});
+
+test("a 403 says what the area needs, or that the permission is there and the refusal is about the item", async () => {
+  const refuse = () => fakeGraph(json({ error: { code: "Forbidden", message: "Access denied." } }, 403)).fetch;
+  const unknown = await sendGraphRequest({ path: "/me/onenote/notebooks" }, { session: fakeSession({ permissions: [] }), fetch: refuse() });
+  assert.match(unknown.hint, /need Notes\.Read \(read your OneNote notebooks\)[\s\S]*graph_sign_in with scopes \["Notes\.Read"\]/);
+  const held = await sendGraphRequest({ path: "/me/drive/items/X" }, { session: fakeSession(), fetch: refuse() });
+  assert.match(held.hint, /already has a permission that covers[\s\S]*normally need Files\.Read\)[\s\S]*more likely about this item[\s\S]*Granted: User\.Read/);
+  assert.doesNotMatch(held.hint, /graph_sign_in/);
+});
+
+test("permissions read as plain words, and an unknown one keeps its name", () => {
+  assert.equal(permissionDescription("mail.readwrite"), "read and organize your mail and write drafts");
+  assert.equal(permissionDescription("Made.Up"), "");
+  for (const name of clouds.DEFAULT_PERMISSIONS) assert.notEqual(permissionDescription(name), "", name);
+  assert.deepEqual(describePermissions(["Mail.Send", "Custom.Thing.All", "", 5]), ["send mail as you", "Custom.Thing.All"]);
 });
 
 test("network failures: nothing sent, or outcome unknown for a write that may have landed", async () => {
@@ -1372,7 +1586,8 @@ test("the Settings controller signs in, cancels, refreshes and signs out", async
   session.state.renewedAt = Date.parse("2026-11-25T14:14:00Z");
   const connected = controller.view().microsoft;
   assert.deepEqual([connected.phase, connected.signedIn, connected.refreshedAt], ["idle", true, "2026-11-25T14:14:00.000Z"]);
-  assert.deepEqual(connected.account, { username: "ada@contoso.example", name: "Ada Lovelace", cloud: "USGovDoD", tenant: "tenant-guid", permissions: ["Mail.ReadWrite"], signedInAt: "2026-11-25T12:00:00.000Z" });
+  assert.deepEqual(connected.account, { username: "ada@contoso.example", name: "Ada Lovelace", cloud: "USGovDoD", tenant: "tenant-guid", permissions: ["Mail.ReadWrite"],
+    abilities: ["read and organize your mail and write drafts"], signedInAt: "2026-11-25T12:00:00.000Z" });
 
   // Check now.
   const refreshed = (await controller.refresh()).microsoft;
@@ -1431,7 +1646,7 @@ test("the device code shown in Settings carries only an https sign-in address", 
 });
 
 test("Connections page wording follows the connection's state", () => {
-  const { connectionState, isBusy, accountLabel, cloudLabel, refreshNote, waitingText, storageNote } = connectionsView;
+  const { connectionState, isBusy, accountLabel, cloudLabel, refreshNote, waitingText, storageNote, abilitiesNote } = connectionsView;
   const account = { username: "ada@contoso.example", name: "Ada Lovelace", cloud: "USGovDoD", permissions: [] };
   assert.equal(connectionState(null), "none");
   assert.equal(connectionState({ phase: "idle", account: null, signedIn: false }), "none");
@@ -1454,6 +1669,11 @@ test("Connections page wording follows the connection's state", () => {
   assert.match(waitingText({ phase: "signing-in-chat" }), /started in a chat/);
   assert.match(storageNote({ saved: true }), /stays after a restart/);
   assert.match(storageNote({ saved: false }), /only until EDITH closes/);
+  // Permissions in plain words; the names only when main sent no wording; nothing when neither is known.
+  assert.equal(abilitiesNote({ permissions: ["Mail.Read", "Custom.Thing"], abilities: ["read your mail", "Custom.Thing"] }), "EDITH can read your mail; Custom.Thing.");
+  assert.equal(abilitiesNote({ permissions: ["Mail.Read"] }), "EDITH can Mail.Read.");
+  assert.equal(abilitiesNote(account), "");
+  assert.equal(abilitiesNote(null), "");
 });
 
 // ---------------------------------------------------------------------------
