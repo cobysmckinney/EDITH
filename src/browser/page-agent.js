@@ -28,7 +28,9 @@ export function pageAgent(request) {
     "combobox", "textbox", "searchbox", "slider", "spinbutton", "treeitem"]);
   const INPUT_ROLES = { button: "button", submit: "button", reset: "button", image: "button", checkbox: "checkbox", radio: "radio", range: "slider",
     number: "spinbutton", search: "searchbox", file: "file input" };
-  const NATIVE_CONTROLS = "a[href],button,input,select,textarea,summary,[role],[contenteditable='true'],[contenteditable=''],[tabindex]";
+  // The ARIA roles whose state is aria-checked.
+  const CHECK_ROLES = new Set(["checkbox", "radio", "switch", "menuitemcheckbox", "menuitemradio"]);
+  const NATIVE_CONTROLS ="a[href],button,input,select,textarea,summary,[role],[contenteditable='true'],[contenteditable=''],[tabindex]";
 
   const clean = (text) => String(text ?? "").replace(/\s+/g, " ").trim();
   const clip = (text, limit) => (text.length > limit ? `${text.slice(0, limit - 1)}…` : text);
@@ -45,11 +47,11 @@ export function pageAgent(request) {
     return ref;
   }
 
+  const goneMessage = (ref) => `Ref ${ref} is not on this page any more (the page changed or navigated). Take a new snapshot and use its refs.`;
+
   function resolve(ref) {
     const element = state.byRef.get(ref)?.deref();
-    if (!element || !element.isConnected) {
-      throw new Error(`Ref ${ref} is not on this page any more (the page changed or navigated). Take a new snapshot and use its refs.`);
-    }
+    if (!element || !element.isConnected) throw new Error(goneMessage(ref));
     return element;
   }
 
@@ -461,15 +463,23 @@ export function pageAgent(request) {
     selection.addRange(range);
   }
 
+  // Why text cannot be typed into a control; null when it can.
+  function textRefusal(element) {
+    const tag = element.tagName;
+    const typeable = tag === "TEXTAREA" || element.isContentEditable ||
+      (tag === "INPUT" && !["checkbox", "radio", "button", "submit", "reset", "image", "file", "range", "color", "hidden"].includes(element.type));
+    if (!typeable) return `${describe(element)} is not a text field. Click it instead, or use select for a dropdown.`;
+    if (element.disabled || element.readOnly || element.getAttribute("aria-disabled") === "true") return `${describe(element)} is read-only or disabled.`;
+    return null;
+  }
+
   // Focuses a text field for typing. With replace, its current text is selected
   // so the typed text takes its place.
   function focusField({ ref, replace }) {
     const element = resolve(ref);
     const tag = element.tagName;
-    const typeable = tag === "TEXTAREA" || element.isContentEditable ||
-      (tag === "INPUT" && !["checkbox", "radio", "button", "submit", "reset", "image", "file", "range", "color", "hidden"].includes(element.type));
-    if (!typeable) return { refused: `${describe(element)} is not a text field. Click it instead, or use select for a dropdown.` };
-    if (element.disabled || element.readOnly || element.getAttribute("aria-disabled") === "true") return { refused: `${describe(element)} is read-only or disabled.` };
+    const refused = textRefusal(element);
+    if (refused) return { refused };
     element.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
     element.focus();
     const active = element.ownerDocument.activeElement;
@@ -496,28 +506,72 @@ export function pageAgent(request) {
     return { value: clip(String(value), 400), length: String(value).length };
   }
 
-  function chooseOptions({ ref, options }) {
-    const element = resolve(ref);
+  const optionLabel = (option) => clean(option.label || option.textContent);
+
+  // The options of a native dropdown that the wanted labels or values name:
+  // { chosen }, or { refused } when one of them cannot be chosen.
+  function matchOptions(element, options) {
     if (element.tagName !== "SELECT") {
       return { refused: `${describe(element)} is not a native dropdown. Click it to open its list, take a snapshot, then click the option.` };
     }
     if (element.disabled) return { refused: `${describe(element)} is disabled.` };
     if (options.length > 1 && !element.multiple) return { refused: `${describe(element)} takes one option.` };
     const available = [...element.options];
-    const label = (option) => clean(option.label || option.textContent);
     const chosen = [];
     for (const wanted of options) {
       const text = clean(wanted);
-      const match = available.find((option) => option.value === wanted) ?? available.find((option) => label(option) === text)
-        ?? available.find((option) => label(option).toLowerCase() === text.toLowerCase());
+      const match = available.find((option) => option.value === wanted) ?? available.find((option) => optionLabel(option) === text)
+        ?? available.find((option) => optionLabel(option).toLowerCase() === text.toLowerCase());
       if (!match) return { refused: `No option ${quote(clip(text, 80))} in ${describe(element)}.` };
-      if (match.disabled) return { refused: `Option ${quote(label(match))} is disabled.` };
+      if (match.disabled) return { refused: `Option ${quote(optionLabel(match))} is disabled.` };
       chosen.push(match);
     }
-    for (const option of available) option.selected = chosen.includes(option);
+    return { chosen };
+  }
+
+  function chooseOptions({ ref, options }) {
+    const element = resolve(ref);
+    const { refused, chosen } = matchOptions(element, options);
+    if (refused) return { refused };
+    for (const option of element.options) option.selected = chosen.includes(option);
     element.dispatchEvent(new Event("input", { bubbles: true }));
     element.dispatchEvent(new Event("change", { bubbles: true }));
-    return { target: describe(element), selected: [...element.selectedOptions].map(label) };
+    return { target: describe(element), selected: [...element.selectedOptions].map(optionLabel) };
+  }
+
+  // Whether a checkbox, radio button or switch is on; null for any other control.
+  function checkedState(element) {
+    if (element.tagName === "INPUT" && (element.type === "checkbox" || element.type === "radio")) return element.checked === true;
+    return CHECK_ROLES.has(clean(element.getAttribute("role")).split(" ")[0]) ? element.getAttribute("aria-checked") === "true" : null;
+  }
+
+  // Why a control cannot be brought to a checked state with a click; null when it can.
+  function checkRefusal(element, checked) {
+    const now = checkedState(element);
+    if (now === null) return `${describe(element)} is not a checkbox, radio button or switch. Click it instead.`;
+    if (element.disabled || element.getAttribute("aria-disabled") === "true") return `${describe(element)} is disabled.`;
+    const radio = element.type === "radio" || /radio$/.test(clean(element.getAttribute("role")).split(" ")[0]);
+    if (radio && now && !checked) return `${describe(element)} is a radio button: choose another one of its group instead of clearing it.`;
+    return null;
+  }
+
+  // The fields of a form as they are now, before a fill changes any of them:
+  // each one's control, whether it holds a password, a checkbox's state, and
+  // why the value meant for it cannot be entered (refused). Changes nothing.
+  function inspectFill({ fields, submit }) {
+    const inspect = (ref, refusal, extra = () => ({})) => {
+      const element = state.byRef.get(ref)?.deref();
+      if (!element?.isConnected) return { refused: goneMessage(ref) };
+      const refused = refusal(element);
+      return { target: describe(element), ...(element.type === "password" ? { password: true } : {}), ...extra(element), ...(refused ? { refused } : {}) };
+    };
+    const disabled = (element) => (element.disabled || element.getAttribute("aria-disabled") === "true" ? `${describe(element)} is disabled.` : null);
+    return {
+      fields: fields.map((field) => (field.kind === "text" ? inspect(field.ref, textRefusal)
+        : field.kind === "options" ? inspect(field.ref, (element) => matchOptions(element, field.options).refused ?? null)
+        : inspect(field.ref, (element) => checkRefusal(element, field.checked), (element) => ({ checked: checkedState(element) })))),
+      ...(submit ? { submit: inspect(submit, disabled) } : {}),
+    };
   }
 
   function scrollableAncestor(element) {
@@ -583,7 +637,7 @@ export function pageAgent(request) {
     return { files: [...(element.files ?? [])].map((file) => clip(file.name, 200)) };
   }
 
-  const methods = { snapshot, read, locate, focusField, focusRef, fieldValue, chooseOptions, scroll, waitState, fileInput, fileNames, describeRef, pageInfo };
+  const methods = { snapshot, read, locate, focusField, focusRef, fieldValue, chooseOptions, inspectFill, scroll, waitState, fileInput, fileNames, describeRef, pageInfo };
   const method = methods[request?.method];
   if (!method) throw new Error(`Unknown page method: ${request?.method}`);
   const result = method(request);

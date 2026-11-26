@@ -29,6 +29,7 @@ const CATALOG = {
   type: operation({ tab: "tab", ref: "ref", text: "text", replace: "boolean", submit: "boolean" }, ["tab", "ref", "text"]),
   press: operation({ tab: "tab", key: "key", ref: "ref" }, ["tab", "key"]),
   select: operation({ tab: "tab", ref: "ref", options: "options" }, ["tab", "ref", "options"]),
+  fill: operation({ tab: "tab", fields: "fields", submit_ref: "ref" }, ["tab", "fields"]),
   scroll: operation({ tab: "tab", ref: "ref", delta_x: "delta", delta_y: "delta" }, ["tab"]),
   upload: operation({ tab: "tab", ref: "ref", files: "files" }, ["tab", "ref", "files"]),
   wait_for: operation({ tab: "tab", text: "query", url_contains: "query", settled: "boolean", timeout_ms: "uint" }, ["tab"]),
@@ -40,6 +41,7 @@ export const MAX_SCROLL_DELTA = 20_000;
 export const MAX_WAIT_MS = 15_000;
 export const MAX_SNAPSHOT_ITEMS = 400;
 export const MAX_READ_CHARS = 40_000;
+export const MAX_FILL_FIELDS = 30;
 
 // Key names accepted by press: one key, optionally with modifiers
 // ("Enter", "Control+A", "Shift+Tab"). The driver maps them to key codes.
@@ -91,7 +93,12 @@ const KINDS = {
     && value.every((option) => typeof option === "string" && option.length <= 500),
   files: (value) => Array.isArray(value) && value.length >= 1 && value.length <= 32
     && value.every((path) => typeof path === "string" && path.length > 0 && path.length <= 4_096),
+  // fill: each field is checked on its own, so the message can name it (checkFillFields).
+  fields: (value) => Array.isArray(value),
 };
+
+// The value a field of a fill may carry, and its kind. Exactly one per field.
+const FILL_VALUES = { text: "text", options: "options", checked: "boolean" };
 
 export const BROWSER_OPERATIONS = Object.freeze(Object.keys(CATALOG));
 export const BROWSER_OBSERVING_OPERATIONS = OBSERVE;
@@ -109,6 +116,26 @@ function checkUploadFiles(files) {
     try { stats = lstatSync(path); } catch { throw new Error(`upload: file ${index + 1} does not exist or cannot be read.`); }
     if (!stats.isFile()) throw new Error(`upload: file ${index + 1} must be a regular file, not a folder or link.`);
   });
+}
+
+// fill: every field names its control once and carries exactly one value.
+// The control to click afterwards is not one of them.
+function checkFillFields(fields, submitRef) {
+  if (fields.length < 1 || fields.length > MAX_FILL_FIELDS) throw new Error(`fill takes 1-${MAX_FILL_FIELDS} fields.`);
+  const refs = new Set();
+  fields.forEach((field, index) => {
+    const where = `fill: field ${index + 1}`;
+    if (!isRecord(field) || Object.getPrototypeOf(field) !== Object.prototype) throw new Error(`${where} must be an object with a ref and one of text, options or checked.`);
+    const { ref, replace, ...values } = field;
+    if (!KINDS.ref(ref)) throw new Error(`${where} needs a ref from a snapshot.`);
+    if (refs.has(ref)) throw new Error(`${where} repeats ref ${ref}; a control is filled once.`);
+    refs.add(ref);
+    const [name, ...more] = Object.keys(values);
+    if (!name || more.length || !Object.hasOwn(FILL_VALUES, name)) throw new Error(`${where} needs exactly one of text, options or checked, and nothing else.`);
+    if (!KINDS[FILL_VALUES[name]](values[name])) throw new Error(`${where}: invalid ${name}.`);
+    if (replace !== undefined && (name !== "text" || typeof replace !== "boolean")) throw new Error(`${where}: replace is true or false and goes with text only.`);
+  });
+  if (submitRef !== undefined && refs.has(submitRef)) throw new Error("fill: submit_ref is the control to click after the fields, not one of them.");
 }
 
 // Constraints that span several fields or bound a value's range.
@@ -140,6 +167,7 @@ function checkOperationRules(name, args) {
   }
   if (name === "dialog" && args.text !== undefined && args.text.length > 2_000) throw new Error("dialog text is limited to 2,000 characters.");
   if (name === "upload") checkUploadFiles(args.files);
+  if (name === "fill") checkFillFields(args.fields, args.submit_ref);
 }
 
 // The arguments of one call, checked. `call` is the tool's flat argument

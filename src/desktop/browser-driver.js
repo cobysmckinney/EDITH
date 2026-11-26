@@ -12,6 +12,7 @@ import { randomBytes } from "node:crypto";
 import { pageAgentCall } from "../browser/page-agent.js";
 import { pageDialogScript, parseDialogRequest, dialogResponse, DIALOG_URL_PATTERN } from "../browser/page-dialogs.js";
 import { parseKey } from "../browser/operations.js";
+import { fillQuestion, fillRefusal, fillStopMessage } from "../browser/fill-form.js";
 
 const COMMAND_TIMEOUT_MS = 10_000;
 const LOAD_TIMEOUT_MS = 20_000;
@@ -19,6 +20,8 @@ const SETTLE_MS = 150;
 const SETTLE_LOAD_MS = 8_000;
 const POLL_MS = 250;
 const DEFAULT_WAIT_MS = 5_000;
+// The pause after each field of a fill, in which the page reacts to it.
+const FILL_STEP_MS = 30;
 const WORLD_NAME = "edith-browser";
 // PNG screenshots above this are sent as JPEG instead.
 const MAX_PNG_BYTES = 3_500_000;
@@ -271,6 +274,101 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
     for (const event of keyEvents(parsed)) await cdp("Input.dispatchKeyEvent", event);
   }
 
+  // What a text field holds after typing, for a result. Never a password.
+  const heldText = (value) => (value?.password ? { field_holds: `${value.length} hidden characters` }
+    : value ? { field_holds: value.value, ...(value.length > value.value.length ? { field_chars: value.length } : {}) } : {});
+
+  // Types text into a field and reads back what it then holds (null when the
+  // field went away as it was filled). beforeSend() runs right before the
+  // page gets the input.
+  async function enterText({ ref, text, replace }, beforeSend = () => {}) {
+    const field = await evaluate("focusField", { ref, replace });
+    if (field.refused) throw new PageRefusal(field.refused);
+    if (text) { beforeSend(); dispatched = true; await cdp("Input.insertText", { text }); }
+    else if (replace && field.had_text) { beforeSend(); await pressKey({ key: "Delete", modifiers: [] }); }
+    let value = null;
+    try { value = await evaluate("fieldValue", { ref }); } catch { /* the field went away as it was filled */ }
+    return { target: field.target, value };
+  }
+
+  // --- fill: a whole form in one operation ------------------------------------
+
+  // A form's fields as the page has them now; changes nothing.
+  const inspectFill = (fields, submitRef) => evaluate("inspectFill", fillQuestion(fields, submitRef));
+
+  // Brings a checkbox, radio button or switch to the wanted state: one
+  // click, and only when its state differs.
+  async function setChecked({ ref, checked }, beforeSend, signal) {
+    const state = async () => (await inspectFill([{ ref, checked }])).fields[0];
+    const seen = await state();
+    if (seen.refused) throw new PageRefusal(seen.refused);
+    if (seen.checked === checked) return { checked, unchanged: true };
+    const found = await evaluate("locate", { ref });
+    if (found.refused) throw new PageRefusal(found.refused);
+    beforeSend();
+    await mouseClick(found.x, found.y, {}, signal);
+    await sleep(FILL_STEP_MS, signal);
+    const now = await state();
+    if (now.checked !== checked) throw new Error(now.target ? `It was clicked and still shows as ${checked ? "not checked" : "checked"}.` : "It was clicked, and is not on the page any more.");
+    return { checked };
+  }
+
+  // One field of a fill, entered. progress.sending turns true once the page
+  // is sent input for it; progress.stopped makes that the point of no entry.
+  async function enterField(field, progress, signal) {
+    const beforeSend = () => { if (progress.stopped) throw new PageRefusal("The fill had stopped."); progress.sending = true; };
+    if (field.checked !== undefined) return setChecked(field, beforeSend, signal);
+    if (field.options !== undefined) {
+      beforeSend();
+      dispatched = true;
+      const chosen = await evaluate("chooseOptions", { ref: field.ref, options: field.options });
+      // A refusal comes before any change.
+      if (chosen.refused) { progress.sending = false; throw new PageRefusal(chosen.refused); }
+      return { selected: chosen.selected };
+    }
+    const { value } = await enterText({ ref: field.ref, text: field.text, replace: field.replace ?? true }, beforeSend);
+    return value ? heldText(value) : { unconfirmed: "The text was sent, but the field was gone before it could be read back." };
+  }
+
+  // Enters one field and says how it went: { entry } when it was entered,
+  // with { reason } when the fill must stop here. `uncertain`: the page was
+  // sent input for this field, and it is not known whether it took it.
+  // more: fields follow, so the page gets a moment to react to this one.
+  async function fillStep(field, more, signal) {
+    if (dialog) return { reason: dialogRefusal().message, uncertain: false };
+    const progress = { stopped: false, sending: false };
+    let outcome;
+    try { outcome = await untilDialog(enterField(field, progress, signal)); }
+    catch (error) {
+      if (signal?.aborted) throw error;
+      return { reason: tabClosed() ? "The tab closed." : error.message, uncertain: progress.sending, error };
+    }
+    // What was not sent yet is not sent later, once the dialog is answered.
+    if (outcome.dialog) { progress.stopped = true; return { reason: "The page opened a dialog while this field was being entered.", uncertain: progress.sending }; }
+    const entry = outcome.value;
+    if (!more) return { entry };
+    await sleep(FILL_STEP_MS, signal);
+    if (tabClosed()) return { entry, reason: "The tab closed after the field before this one was entered." };
+    if (webContents.isLoadingMainFrame()) return { entry, reason: "The page began to load after the field before this one was entered, so the form is going away." };
+    return { entry };
+  }
+
+  // The click on a fill's submit control, after its fields: { target }, or
+  // { reason } when it was not clicked or that is not known (uncertain).
+  async function clickAfterFill(ref, signal) {
+    let sending = false;
+    try {
+      const found = await evaluate("locate", { ref });
+      if (found.refused) return { reason: found.refused };
+      sending = true;
+      await untilDialog(mouseClick(found.x, found.y, {}, signal));
+      return { target: found.target };
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      return { reason: tabClosed() ? "The tab closed." : error.message, uncertain: sending };
+    }
+  }
+
   const operations = {
     async snapshot({ query, offset, max_items: maxItems }) {
       await nudge();
@@ -316,18 +414,42 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
 
     async type({ ref, text, replace = false, submit = false }, signal) {
       const before = location();
-      const field = await evaluate("focusField", { ref, replace });
-      if (field.refused) throw new PageRefusal(field.refused);
-      if (text) { dispatched = true; await cdp("Input.insertText", { text }); }
-      else if (replace && field.had_text) await pressKey({ key: "Delete", modifiers: [] });
-      let value = null;
-      try { value = await evaluate("fieldValue", { ref }); } catch { /* the field went away as it was filled */ }
+      const { target, value } = await enterText({ ref, text, replace });
       if (submit) await untilDialog(pressKey({ key: "Enter", modifiers: [] }));
-      return afterAction(before, signal, {
-        typed_into: field.target,
-        ...(value?.password ? { field_holds: `${value.length} hidden characters` } : value ? { field_holds: value.value, ...(value.length > value.value.length ? { field_chars: value.length } : {}) } : {}),
-        ...(submit ? { submitted: "Enter pressed" } : {}),
+      return afterAction(before, signal, { typed_into: target, ...heldText(value), ...(submit ? { submitted: "Enter pressed" } : {}) });
+    },
+
+    // A whole form in one call: every field is checked before any is
+    // changed, then they are entered in order. A fill that cannot finish
+    // says which fields were entered and which were not.
+    async fill({ fields, submit_ref: submitRef }, signal) {
+      const before = location();
+      const refusal = fillRefusal(fields, await inspectFill(fields, submitRef));
+      if (refusal) throw new PageRefusal(`${refusal} No field was changed.`);
+      const filled = [];
+      let stop = null;
+      for (const [index, field] of fields.entries()) {
+        const step = await fillStep(field, index < fields.length - 1, signal);
+        if (step.entry) filled.push({ ref: field.ref, ...step.entry });
+        if (step.reason) { stop = { ...step, at: step.entry ? index + 1 : index }; break; }
+      }
+      // Nothing reached the page: the call did nothing. (A closed tab is
+      // reported by carryOut.)
+      if (stop && !filled.length && !stop.uncertain) {
+        if (tabClosed()) throw stop.error ?? new Error("The tab closed.");
+        throw new PageRefusal(`fill field 1 of ${fields.length} (${fields[0].ref}): ${stop.reason} No field was changed.`);
+      }
+      let submitted;
+      if (!stop && submitRef !== undefined) {
+        const click = await clickAfterFill(submitRef, signal);
+        if (click.reason) stop = { at: fields.length, ...click }; else submitted = click.target;
+      }
+      if (!stop) return afterAction(before, signal, { filled, ...(submitted ? { submitted } : {}) });
+      const left = fields.slice(stop.at + (stop.uncertain ? 1 : 0)).map((field) => field.ref);
+      const { ok: _ok, ...where } = await afterAction(before, signal, {
+        filled, ...(stop.uncertain && stop.at < fields.length ? { uncertain: [fields[stop.at].ref] } : {}), ...(left.length ? { not_filled: left } : {}),
       });
+      return { error: fillStopMessage({ fields, ...stop, submitRef }), ...where };
     },
 
     async press({ key, ref }, signal) {
@@ -425,6 +547,12 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
     try { return await evaluate("describeRef", { ref }); } catch { return null; }
   }
 
+  // A fill's fields as the page has them now, for an approval prompt; null
+  // when the page cannot be asked.
+  async function describeFill(fields, submitRef) {
+    try { return await inspectFill(fields, submitRef); } catch { return null; }
+  }
+
   // Carries out one operation. A tab that closes under it ends the operation
   // with what is known: nothing was sent, or it is not known whether the
   // page received what was being sent. (A tab that closes after its input
@@ -441,7 +569,7 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
   }
 
   return {
-    describeRef, answerDialog,
+    describeRef, describeFill, answerDialog,
     // Connects to the page (once it has a document) so its dialogs are held
     // from the start, also in tabs only the user browses.
     prepare: () => attach(),
