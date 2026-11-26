@@ -3,9 +3,9 @@
 import { isRecord } from "../is-record.js";
 import { MEMORY_TYPES } from "../memory.js";
 import { LEARNED_NAME } from "./safety.js";
+import { SKILL_FIELD_LIMITS, REQUIRED_SKILL_FIELDS } from "./skill-file.js";
 
 export const ACTIONS = ["none", "create_skill", "update_skill", "save_memory"];
-const SKILL_LIMITS = { name: 64, description: 240, when_to_use: 1_500, steps: 8_000, pitfalls: 3_000, verification: 1_500 };
 const MEMORY_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
 export const MAX_REFLECTION_REPLY_CHARS = 40_000;
 
@@ -66,9 +66,9 @@ const NONE = Object.freeze({ action: "none" });
 function validSkill(value) {
   if (!isRecord(value)) return null;
   const skill = {};
-  for (const [field, limit] of Object.entries(SKILL_LIMITS)) {
+  for (const [field, limit] of Object.entries(SKILL_FIELD_LIMITS)) {
     const item = value[field];
-    const required = ["name", "description", "steps"].includes(field);
+    const required = REQUIRED_SKILL_FIELDS.includes(field);
     if (item === undefined || item === null) { if (required) return null; continue; }
     if (typeof item !== "string" || item.length > limit || (required && !item.trim())) return null;
     skill[field] = field === "description" ? item.replace(/\s+/g, " ").trim() : item.trim();

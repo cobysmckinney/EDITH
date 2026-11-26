@@ -16,6 +16,35 @@ export function skillBadge(skill) {
     : { label: `Updated${version}`, tone: 'tag-brass' };
 }
 
+// Personal skills can be edited in the app when the skill store can address
+// them by name (a hand-written "meeting notes.md" cannot be). Main checks again.
+const EDITABLE_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+export function canEditSkill(skill) {
+  return Boolean(skill) && !skill.builtIn && typeof skill.name === 'string' && EDITABLE_NAME.test(skill.name);
+}
+
+// A plain-text line diff ("- " removed, "+ " added, anything else unchanged)
+// as lines to display. The text is shown as text, never as markup.
+export function diffLines(diff) {
+  if (!diff) return [];
+  return String(diff).split('\n').map(text => ({ kind: text.startsWith('+ ') || text === '+' ? 'added' : text.startsWith('- ') || text === '-' ? 'removed' : 'same', text }));
+}
+
+// What a suggestion's details show: the diff against the current skill when
+// there is one, otherwise the whole proposed text.
+export function suggestionChanges(item) {
+  const lines = diffLines(item?.diff);
+  if (!lines.length) return { text: item?.preview ?? '', isDiff: false, added: 0, removed: 0 };
+  return { text: item.diff, isDiff: true, added: lines.filter(line => line.kind === 'added').length, removed: lines.filter(line => line.kind === 'removed').length };
+}
+
+// The reason main refused an edit, without the IPC wrapper around it
+// ("Error invoking remote method 'edith:learning-edit': SkillEditError: ...").
+export function editErrorText(error) {
+  const text = typeof error === 'string' ? error : error?.message || String(error);
+  return text.replace(/^Error invoking remote method '[^']*': (?:[A-Za-z]*Error: )?/, '');
+}
+
 const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`;
 
 // "Used 4 times · 3 worked · 1 failed · last used May 2".

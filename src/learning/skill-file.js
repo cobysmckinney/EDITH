@@ -23,6 +23,14 @@
 // Version numbers are never reused, so after an undo the version below is not
 // always the one before; files written before the field existed leave it empty.
 export const ORIGINS = ["learned", "personal"];
+
+// The limits that define a valid skill, in characters. One definition for the
+// learner (reflection replies, the safety check, curator merges) and for
+// corrections made in the app or with update_skill.
+export const SKILL_FIELD_LIMITS = Object.freeze({ name: 64, description: 240, when_to_use: 1_500, steps: 8_000, pitfalls: 3_000, verification: 1_500 });
+export const REQUIRED_SKILL_FIELDS = Object.freeze(["name", "description", "steps"]);
+// The whole Markdown body.
+export const MAX_SKILL_CHARS = 12_000;
 const FIELDS = ["origin", "description", "learned_from", "created", "updated", "version", "previous", "uses", "successes", "failures", "last_used"];
 const COUNTERS = ["version", "uses", "successes", "failures"];
 const BLOCK = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/;
@@ -41,7 +49,7 @@ export function parseLearnedSkill(text) {
     if (field && FIELDS.includes(field[1])) fields[field[1]] = field[2].trim();
   }
   if (!ORIGINS.includes(fields.origin)) return { meta: null, body: source };
-  const meta = { origin: fields.origin, description: oneLine(fields.description, 240),
+  const meta = { origin: fields.origin, description: oneLine(fields.description, SKILL_FIELD_LIMITS.description),
     learned_from: oneLine(fields.learned_from, 160), created: oneLine(fields.created, 40), updated: oneLine(fields.updated, 40),
     last_used: oneLine(fields.last_used, 40) };
   for (const key of COUNTERS) {
@@ -55,7 +63,7 @@ export function parseLearnedSkill(text) {
 }
 
 export function formatLearnedSkill(meta, body) {
-  const lines = FIELDS.map((key) => `${key}: ${key === "description" ? oneLine(meta[key], 240) : String(meta[key] ?? "")}`);
+  const lines = FIELDS.map((key) => `${key}: ${key === "description" ? oneLine(meta[key], SKILL_FIELD_LIMITS.description) : String(meta[key] ?? "")}`);
   return `---\n${lines.join("\n")}\n---\n${String(body ?? "").replace(/^\s+/, "")}${String(body ?? "").endsWith("\n") ? "" : "\n"}`;
 }
 
@@ -71,6 +79,38 @@ export function renderSkillBody(skill) {
   if (skill.pitfalls?.trim()) sections.push("", "## Pitfalls", "", skill.pitfalls.trim());
   if (skill.verification?.trim()) sections.push("", "## Verification", "", skill.verification.trim());
   return `${sections.join("\n")}\n`;
+}
+
+// A lineDiff reduced to its changed lines and `context` unchanged lines around
+// each; "…" stands for the unchanged lines left out between them.
+export function changedLines(diff, context = 2) {
+  const lines = String(diff ?? "").split("\n");
+  const keep = new Set();
+  lines.forEach((line, index) => {
+    if (!/^[-+] /.test(line)) return;
+    for (let near = Math.max(0, index - context); near <= Math.min(lines.length - 1, index + context); near++) keep.add(near);
+  });
+  const out = [];
+  let last = -1;
+  for (const index of [...keep].sort((a, b) => a - b)) {
+    if (index !== last + 1) out.push("…");
+    out.push(lines[index]);
+    last = index;
+  }
+  if (out.length && last !== lines.length - 1) out.push("…");
+  return out.join("\n");
+}
+
+// The one-line description of a skill written as Markdown: its first
+// paragraph that is not a heading, which is where renderSkillBody puts it.
+export function bodyDescription(body) {
+  const text = String(body ?? "").replace(/^\s*```edith-skill-metadata\r?\n[\s\S]*?\r?\n```/, "");
+  for (const paragraph of text.split(/\r?\n[ \t]*\r?\n/)) {
+    const prose = paragraph.split(/\r?\n/).filter((line) => !/^\s*#{1,6}\s/.test(line)).join(" ");
+    const description = oneLine(prose, SKILL_FIELD_LIMITS.description);
+    if (description) return description;
+  }
+  return "";
 }
 
 // A plain line diff ("  " same, "- " removed, "+ " added) by longest common

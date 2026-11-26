@@ -6,6 +6,7 @@ import { readLearningConfig, listSuggestions, LEARNING_MODES } from '../learning
 import { skillHistory, undoSkillChange, restoreSkillVersion, listArchivedSkills, restoreArchivedSkill, archiveSkill, skillStats, SKILL_FILE_NAME, ARCHIVED_SKILL_ID } from '../learning/skill-store.js';
 import { approveSuggestion, rejectSuggestion } from '../learning/apply.js';
 import { renderSkillBody } from '../learning/skill-file.js';
+import { skillSource, editSkill, suggestionProposal, approveEditedSuggestion } from '../learning/skill-edit.js';
 import { recordDiagnostic } from '../diagnostics.js';
 
 const checkName = name => {
@@ -17,13 +18,29 @@ const checkVersion = version => {
   return version;
 };
 const SUGGESTION_ID = /^s-[0-9a-f-]{1,40}$/;
+// The most a skill file may hold. What an edit may contain is decided in
+// src/learning/skill-edit.js; this only bounds what is accepted over IPC.
+const MAX_EDIT_CHARS = 32_000;
+const checkText = text => {
+  if (typeof text !== 'string' || text.length > MAX_EDIT_CHARS) throw new Error('Invalid skill text.');
+  return text;
+};
+
+// A suggested skill (new, update or merge) as the text an approval would
+// save, with a line diff against the skill it would change (empty for a new
+// skill). The user may edit that text before approving.
+function proposalFields(item) {
+  let proposal = null;
+  try { proposal = suggestionProposal(item); } catch { /* listed without a diff */ }
+  return proposal ? { preview: proposal.text, diff: proposal.diff, editable: true } : {};
+}
 
 function suggestionView(item) {
   const base = { id: item.id, kind: item.kind, createdAt: item.createdAt, reason: String(item.reason ?? '').slice(0, 300) };
   if (item.kind === 'memory') return { ...base, name: item.memory?.name ?? '', title: item.memory?.description ?? '', preview: item.memory?.content ?? '' };
   if (item.kind === 'archive') return { ...base, name: item.name, title: `Archive ${item.name}`, preview: '' };
-  if (item.kind === 'merge') return { ...base, name: item.into, title: `Merge ${item.from.join(', ')} into ${item.into}`, preview: renderSkillBody({ ...item.skill, name: item.into }) };
-  return { ...base, mode: item.mode, name: item.skill?.name ?? '', title: item.skill?.description ?? '', preview: item.skill ? renderSkillBody(item.skill) : '' };
+  if (item.kind === 'merge') return { ...base, name: item.into, title: `Merge ${item.from.join(', ')} into ${item.into}`, preview: renderSkillBody({ ...item.skill, name: item.into }), ...proposalFields(item) };
+  return { ...base, mode: item.mode, name: item.skill?.name ?? '', title: item.skill?.description ?? '', preview: item.skill ? renderSkillBody(item.skill) : '', ...proposalFields(item) };
 }
 
 export function learningView() {
@@ -63,16 +80,36 @@ export function restoreVersionFromDesktop(name, version) {
   return restoreSkillVersion(checkName(name), checkVersion(version));
 }
 
+// The Markdown the Skills page editor opens. version is what an edit replaces.
+export function sourceFromDesktop(name) {
+  const { version, text } = skillSource(checkName(name));
+  return { name, version, text };
+}
+
+// Saves an edit from the Skills page as the skill's next version. version is
+// the one the editor opened: an edit never silently replaces a newer one.
+export function editFromDesktop(name, text, version) {
+  const result = editSkill({ name: checkName(name), text: checkText(text), version: checkVersion(version) });
+  recordDiagnostic('learning_edit', { action: result.action });
+  return result;
+}
+
 export function archiveFromDesktop(name) { return archiveSkill(checkName(name)); }
 export function unarchiveFromDesktop(id) {
   if (typeof id !== 'string' || !ARCHIVED_SKILL_ID.test(id)) throw new Error('Invalid skill name.');
   return restoreArchivedSkill(id);
 }
 
-export function suggestionFromDesktop(id, decision) {
+// text: the suggested skill as the user edited it ("Edit, then approve").
+export function suggestionFromDesktop(id, decision, text = null) {
   if (typeof id !== 'string' || !SUGGESTION_ID.test(id)) throw new Error('Invalid suggestion.');
   if (decision === 'reject') { rejectSuggestion(id); return learningView(); }
   if (decision !== 'approve') throw new Error('Choose approve or reject.');
+  if (text !== null) {
+    const edited = approveEditedSuggestion(id, checkText(text));
+    recordDiagnostic('learning_suggestion', { decision: 'approve_edited', outcome: edited.status });
+    return learningView();
+  }
   const result = approveSuggestion(id, [...readBuiltInSkills(), ...readUserSkills()]);
   recordDiagnostic('learning_suggestion', { decision, outcome: result.status });
   if (result.status === 'rejected') throw new Error(`EDITH could not apply it (${(result.reasons ?? []).join(', ')}).`);

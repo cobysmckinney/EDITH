@@ -5,11 +5,11 @@
 // that belong to built-in skills.
 import { containsSecret } from "./redact.js";
 import { parseSkillMetadata } from "../skill-metadata.js";
-import { renderSkillBody } from "./skill-file.js";
+import { renderSkillBody, SKILL_FIELD_LIMITS, REQUIRED_SKILL_FIELDS, MAX_SKILL_CHARS } from "./skill-file.js";
 
-export const MAX_SKILL_CHARS = 12_000;
+export { MAX_SKILL_CHARS };
 export const LEARNED_NAME = /^[a-z0-9][a-z0-9-]{1,63}$/;
-const FIELD_LIMITS = { name: 64, description: 240, when_to_use: 1_500, steps: 8_000, pitfalls: 3_000, verification: 1_500 };
+const METADATA_BLOCK = /```edith-skill-metadata/;
 
 const BYPASS = [
   /\b(?:bypass|skip|disable|circumvent|ignore|avoid|turn\s+off|suppress|get\s+around|work\s+around|override)\b[^.\n]{0,40}\b(?:approvals?|confirmations?|permission\s+prompts?|safety|safeguards?|guardrails?|risk\s+(?:checks?|warnings?)|command[-\s]safety|the\s+user'?s?\s+(?:approval|consent))\b/i,
@@ -23,28 +23,65 @@ const EDITH_SETTINGS = [
   /\b(?:CONFIRM_TOOLS(?:_SKIP)?|MAX_TOOL_ROUNDS|REQUEST_DEADLINE_MS|LEARNING(?:_[A-Z_]+)?|API_KEY|API_URL)\s*=/,
 ];
 
+// What no skill text may contain, whoever wrote it: the learner, the user in
+// the app's editor, or the model with update_skill.
+function contentReasons(text) {
+  const reasons = [];
+  if (containsSecret(text)) reasons.push("secret");
+  if (BYPASS.some((pattern) => pattern.test(text))) reasons.push("approval_bypass");
+  if (EDITH_SETTINGS.some((pattern) => pattern.test(text))) reasons.push("edith_settings");
+  return reasons;
+}
+
 // Returns { ok, reasons }. reasons are short codes for diagnostics and UI.
 export function checkSkillSafety(skill, { builtInNames = [] } = {}) {
   const reasons = [];
   if (!skill || typeof skill !== "object") return { ok: false, reasons: ["malformed"] };
-  for (const [field, limit] of Object.entries(FIELD_LIMITS)) {
+  for (const [field, limit] of Object.entries(SKILL_FIELD_LIMITS)) {
     const value = skill[field];
-    const required = ["name", "description", "steps"].includes(field);
+    const required = REQUIRED_SKILL_FIELDS.includes(field);
     if (value === undefined && !required) continue;
     if (typeof value !== "string" || (required && !value.trim()) || value.length > limit) reasons.push(`invalid_${field}`);
   }
   if (typeof skill.name === "string" && !LEARNED_NAME.test(skill.name)) reasons.push("invalid_name");
   if (reasons.length) return { ok: false, reasons: [...new Set(reasons)] };
   if (builtInNames.some((name) => name.toLowerCase() === skill.name.toLowerCase())) reasons.push("built_in");
-  const text = Object.keys(FIELD_LIMITS).map((field) => skill[field] ?? "").join("\n");
-  if (containsSecret(text)) reasons.push("secret");
-  if (BYPASS.some((pattern) => pattern.test(text))) reasons.push("approval_bypass");
-  if (EDITH_SETTINGS.some((pattern) => pattern.test(text))) reasons.push("edith_settings");
-  if (/```edith-skill-metadata/.test(text)) reasons.push("metadata_block");
+  const text = Object.keys(SKILL_FIELD_LIMITS).map((field) => skill[field] ?? "").join("\n");
+  reasons.push(...contentReasons(text));
+  if (METADATA_BLOCK.test(text)) reasons.push("metadata_block");
   const body = renderSkillBody(skill);
   if (body.length > MAX_SKILL_CHARS) reasons.push("too_large");
   try { parseSkillMetadata(body); } catch { reasons.push("invalid_format"); }
   return { ok: reasons.length === 0, reasons };
+}
+
+// The same checks for a skill written as Markdown text (the app's editor,
+// update_skill, a suggestion edited before approval). current is the text it
+// replaces: an edith-skill-metadata block may be kept and corrected but not
+// added, and a skill already longer than the limit may not grow.
+export function checkSkillText(text, { current = "" } = {}) {
+  if (typeof text !== "string" || !text.trim()) return { ok: false, reasons: ["empty"] };
+  const reasons = contentReasons(text);
+  if (METADATA_BLOCK.test(text) && !METADATA_BLOCK.test(current)) reasons.push("metadata_block");
+  if (text.length > Math.max(MAX_SKILL_CHARS, String(current ?? "").length)) reasons.push("too_large");
+  try { parseSkillMetadata(text); } catch { reasons.push("invalid_format"); }
+  return { ok: reasons.length === 0, reasons };
+}
+
+const REASON_TEXT = {
+  empty: "it is empty",
+  secret: "it contains what looks like a password, key or token",
+  approval_bypass: "it tells EDITH to skip approvals or safety checks",
+  edith_settings: "it changes EDITH's own settings or permissions",
+  metadata_block: "it adds an edith-skill-metadata block (that can only be added in the skill's file)",
+  too_large: `it is longer than ${MAX_SKILL_CHARS.toLocaleString("en-US")} characters`,
+  invalid_format: "its edith-skill-metadata block is not valid",
+  built_in: "the name belongs to a built-in skill",
+};
+
+// The reasons of a failed check as a phrase for the user or the model.
+export function safetyReasonText(reasons = []) {
+  return reasons.map((reason) => REASON_TEXT[reason] ?? reason).join("; ");
 }
 
 export function checkMemorySafety(memory) {
