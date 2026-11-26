@@ -49,7 +49,14 @@ export function pageAgent(request) {
 
   function isHidden(element) {
     if (element.hidden || element.getAttribute("aria-hidden") === "true" || element.inert) return true;
-    if (typeof element.checkVisibility === "function") return !element.checkVisibility({ checkVisibilityCSS: true });
+    if (typeof element.checkVisibility === "function") {
+      if (element.checkVisibility({ checkVisibilityCSS: true })) return false;
+      // An element with display: contents has no box of its own, which is
+      // what checkVisibility reports, but its children are laid out as
+      // usual. SvelteKit and Astro wrap whole pages in one; every <slot> is
+      // one. Each child is judged on its own.
+      return getComputedStyle(element).display !== "contents";
+    }
     const style = getComputedStyle(element);
     return style.display === "none" || style.visibility === "hidden";
   }
@@ -178,7 +185,15 @@ export function pageAgent(request) {
       if (++visited > MAX_VISITED) { truncated = true; return; }
       // SVG elements report lowercase tag names.
       const tag = element.tagName.toUpperCase();
-      if (SKIPPED.has(tag) || isHidden(element)) return;
+      if (SKIPPED.has(tag)) return;
+      // Before the hidden check: a slot has no box, and what it shows are the
+      // nodes assigned to it, each of which is checked when it is walked.
+      if (tag === "SLOT") {
+        if (element.hidden || element.getAttribute("aria-hidden") === "true") return;
+        for (const node of element.assignedNodes({ flatten: true })) { if (node.nodeType === 3) buffer += node.nodeValue; else if (node.nodeType === 1) walk(node); }
+        return;
+      }
+      if (isHidden(element)) return;
       if (tag === "IFRAME" || tag === "FRAME") {
         const title = clip(clean(element.getAttribute("title") || element.getAttribute("name")), NAME_CHARS);
         const inner = frameDocument(element);
@@ -186,7 +201,6 @@ export function pageAgent(request) {
         if (inner) { walkChildren(inner.body); flush(); emit("end of frame"); }
         return;
       }
-      if (tag === "SLOT") { for (const node of element.assignedNodes({ flatten: true })) { if (node.nodeType === 3) buffer += node.nodeValue; else if (node.nodeType === 1) walk(node); } return; }
       // A label's text is already the name of its control.
       if (tag === "LABEL" && element.control) {
         flush();
