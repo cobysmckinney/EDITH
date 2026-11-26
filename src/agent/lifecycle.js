@@ -61,7 +61,7 @@ export function installLifecycle(ctx) {
       ctx.operation.controller.abort(new DOMException(`Cancelled via ${source}.`, "AbortError"));
       ui.cancelModal();
       ui.setState("Stopping", true);
-      ui.activity(`Request #${ctx.operation.id}: cancellation requested via ${source}`);
+      ui.activity(`Request ${ctx.operation.id}: stop requested via ${source}`);
     } else if (ctx.cancelPendingResume?.()) {
       // Idle, with a paused task waiting: /stop cancels its continuation.
       ui.message("SYSTEM", "The paused task will not continue automatically. Send a message when you want to go on.");
@@ -83,15 +83,15 @@ export function installLifecycle(ctx) {
   }
 
   function reportStartup(limitProblem) {
-    ui.activity(`Workspace\n${process.cwd()}`);
-    ui.activity(`Configuration\n${CONFIG_PATH}`);
-    try { pruneRecoverySessions(); } catch (err) { ui.activity(`Recovery cleanup failed: ${err.message}`); }
-    ui.activity(`Sessions: /save, /sessions, /resume. Automatic recovery ${readTunables().tunables.recoveryEnabled ? "enabled" : "disabled"} (RECOVERY_ENABLED).`);
-    ui.activity(`Skills\n${SKILLS_DIR} (${ctx.userSkills.length} active)`);
-    ui.activity(`Tools\n${TOOLS_DIR} (${ctx.userTools.filter(t => !t.error).length} active)`);
-    ui.activity(`AGENTS.md\n${AGENTS_PATH}`);
-    ui.activity(`Tool rounds\n${ctx.maxToolRounds} max per request`);
-    if (limitProblem) ui.activity(`MAX_TOOL_ROUNDS ignored: ${limitProblem}`);
+    ui.activity(`Workspace\n${process.cwd()}`, "detail");
+    ui.activity(`Configuration\n${CONFIG_PATH}`, "detail");
+    try { pruneRecoverySessions(); } catch (err) { ui.activity(`Recovery cleanup failed: ${err.message}`, "warning"); }
+    ui.activity(`Sessions: /save, /sessions, /resume. Automatic recovery ${readTunables().tunables.recoveryEnabled ? "enabled" : "disabled"} (RECOVERY_ENABLED).`, "detail");
+    ui.activity(`Skills\n${SKILLS_DIR} (${ctx.userSkills.length} active)`, "detail");
+    ui.activity(`Tools\n${TOOLS_DIR} (${ctx.userTools.filter(t => !t.error).length} active)`, "detail");
+    ui.activity(`AGENTS.md\n${AGENTS_PATH}`, "detail");
+    ui.activity(`Tool rounds\n${ctx.maxToolRounds} max per request`, "detail");
+    if (limitProblem) ui.activity(`MAX_TOOL_ROUNDS ignored: ${limitProblem}`, "warning");
   }
 
   async function start() {

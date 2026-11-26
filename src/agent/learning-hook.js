@@ -74,7 +74,7 @@ export function installLearningHook(ctx) {
 
   function baseEvent() {
     return { conversationId: ctx.conversationId, skills: ctx.userSkills, headless: ctx.dependencies?.headless === true || ui.headless === true,
-      callModel, notify, activity: (text) => { if (!ctx.closed) ui.activity(text); } };
+      callModel, notify, activity: (text, level) => { if (!ctx.closed) ui.activity(text, level); } };
   }
 
   function requestFinished(request, current, outcome) {

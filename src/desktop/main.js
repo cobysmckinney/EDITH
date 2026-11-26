@@ -29,6 +29,7 @@ import { setCuaExcludedPids, resetCuaSession, shutdownCua, setCuaForegroundAllow
 import { providersView, saveProvider, deleteProvider, activateProvider, findProvider, readProviders, setProviderCatalog, setBalancing, enableProvider, providerConfigValues } from '../providers.js';
 import { routingView } from '../load-balancer.js';
 import { createChatManager, createChatListStore } from './chats.js';
+import { activityFields } from './activity-event.js';
 import { createUpdateController, updateDownloads } from './updates.js';
 import { createTourStore } from './tour.js';
 import { trustSystemCertificates } from '../system-ca.js';
@@ -65,7 +66,7 @@ function sendEvent(event) {
   if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send('edith:event', event);
 }
 // Events that belong to no chat (scheduler, incidents, debug packs).
-const globalActivity = text => sendEvent({ type: 'activity', text: String(text) });
+const globalActivity = (text, level) => sendEvent({ type: 'activity', ...activityFields(text, level) });
 
 // A second EDITH desktop would run its own agent and scheduler against the
 // same ~/.edith state; it quits and the existing window comes forward.
@@ -134,7 +135,7 @@ function createChats() {
   // Several agents share this process: debug packs and incident notices
   // cover all chats instead of whichever agent was created last.
   setDebugStateProvider(() => manager.debugState());
-  onIncidentSaved(path => globalActivity(`Debug pack saved automatically: ${path}`));
+  onIncidentSaved(path => globalActivity(`Debug pack saved automatically: ${path}`, 'error'));
   return manager;
 }
 

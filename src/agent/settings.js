@@ -78,14 +78,14 @@ export function installSettings(ctx) {
     ctx.subagentSettings = settings;
     ctx.subagentProfiles = applySubagentSettings(profiles, settings);
     const notice = warnings.join("\n");
-    if (notice && notice !== ctx.subagentWarnings) for (const warning of warnings) ui.activity(warning);
+    if (notice && notice !== ctx.subagentWarnings) for (const warning of warnings) ui.activity(warning, "warning");
     ctx.subagentWarnings = notice;
   }
 
   function refreshGuidance() {
     const guidance = readAgentsContext();
     ctx.guidanceText = guidance.text;
-    for (const warning of guidance.warnings) ui.activity(`Guidance warning: ${warning}`);
+    for (const warning of guidance.warnings) ui.activity(`Guidance warning: ${warning}`, "warning");
     ctx.guidanceEnabled = guidanceSharingEnabled();
     ctx.publishMeta();
   }
@@ -108,7 +108,7 @@ export function installSettings(ctx) {
   }
 
   function settingsChanged() {
-    try { dependencies.onSettingsChanged?.(); } catch (err) { ui.activity(`Settings sync failed: ${err.message}`); }
+    try { dependencies.onSettingsChanged?.(); } catch (err) { ui.activity(`Settings sync failed: ${err.message}`, "warning"); }
   }
 
   // The model this agent's requests use: its own chat's choice, or the
@@ -205,20 +205,20 @@ export function installSettings(ctx) {
       return ctx.toolMode;
     }
     updateConfigValue("TOOL_MODE", value);
-    try { updateActiveProvider({ toolMode: ctx.toolMode }); } catch (err) { ui.activity(`Provider list not updated: ${err.message}`); }
+    try { updateActiveProvider({ toolMode: ctx.toolMode }); } catch (err) { ui.activity(`Provider list not updated: ${err.message}`, "warning"); }
     return ctx.toolMode;
   }
 
   function selectModel(id, { within = null } = {}) {
     if (selectedProvider()) {
       const { model } = useChatModel({ providerId: ctx.selection.providerId, model: id }, { within });
-      try { updateActiveProvider({ model }, undefined, ctx.selection.providerId); } catch (err) { ui.activity(`Provider list not updated: ${err.message}`); }
+      try { updateActiveProvider({ model }, undefined, ctx.selection.providerId); } catch (err) { ui.activity(`Provider list not updated: ${err.message}`, "warning"); }
       if (ui.viewMode === "conversation") ui.message("SYSTEM", `Active model for this chat: ${model}`);
       return;
     }
     assertNoOtherWork();
     const model = changeModel(id);
-    try { updateActiveProvider({ model }); } catch (err) { ui.activity(`Provider list not updated: ${err.message}`); }
+    try { updateActiveProvider({ model }); } catch (err) { ui.activity(`Provider list not updated: ${err.message}`, "warning"); }
     publishMeta();
     ui.activity(`Model changed to ${model}`);
     if (ui.viewMode === "conversation") {
