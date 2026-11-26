@@ -14,6 +14,9 @@ import { listDebugPacks } from '../debug.js';
 import { eventLogSummary } from '../event-log.js';
 import { readTunables } from '../config.js';
 import { statsFor } from './learning-data.js';
+import { undoLearnedMemory } from '../learning/memory-undo.js';
+import { listSessions } from '../sessions.js';
+import { recordDiagnostic } from '../diagnostics.js';
 import { windowsAdminAvailable } from '../features/windows-admin.js';
 import { SCHEDULE_RUNS_DIR, SKILLS_DIR, MEMORY_DIR, DEBUG_DIR, LOG_DIR, ATTACHMENTS_DIR, SUBAGENTS_DIR, SCRIPTS_DIR } from '../constants.js';
 
@@ -21,24 +24,51 @@ const shortText = (value, limit) => typeof value === 'string' && value.length <=
 
 export const FOLDERS = { skills: SKILLS_DIR, memory: MEMORY_DIR, debug: DEBUG_DIR, logs: LOG_DIR, attachments: ATTACHMENTS_DIR, runs: SCHEDULE_RUNS_DIR, scripts: SCRIPTS_DIR, subagents: SUBAGENTS_DIR };
 
-export function memoriesView() {
-  return listMemories().map(({ name, description, type, updated, content }) => ({ name, description, type, updated, content }))
-    .sort((a, b) => b.updated.localeCompare(a.updated));
+// The conversation a memory was learned in: its newest saved record (the one
+// History lists and resumes) and title, or sessionId null when it is no
+// longer saved. sessions: listSessions() metadata, newest first.
+function learnedFromView(id, sessions) {
+  if (!id) return null;
+  const session = sessions.find(entry => (entry.conversationId || entry.id) === id);
+  return { sessionId: session?.id ?? null, title: session ? String(session.title ?? '').slice(0, 120) : '' };
 }
 
-export function saveMemoryFromDesktop(fields) {
+// Each memory with where it came from: who stated it (provenance), where it
+// applies (project, application), whether a newer memory replaced it, and the
+// conversation it was learned in. sessions: the saved conversations the user
+// can open (History's list); main leaves out those that belong to a bot.
+export function memoriesView(sessions = listSessions()) {
+  return listMemories().map(memory => ({
+    name: memory.name, description: memory.description, type: memory.type, updated: memory.updated, content: memory.content,
+    provenance: memory.provenance, project: memory.project ?? null, application: memory.application ?? null,
+    observedAt: memory.observed_at ?? null, status: memory.status, replaces: memory.replaces ?? null, replacedBy: memory.replaced_by ?? null,
+    learnedFrom: learnedFromView(memory.learned_from, sessions),
+  })).sort((a, b) => b.updated.localeCompare(a.updated));
+}
+
+// Undo on a "EDITH saved a memory" notice: version is the notice's.
+export function undoLearnedMemoryFromDesktop(name, version) {
+  if (!shortText(name, 64) || !Number.isSafeInteger(version)) throw new Error('Invalid memory.');
+  const result = undoLearnedMemory(name, version);
+  recordDiagnostic('learning_undo', { action: result.action });
+  return result;
+}
+
+export function saveMemoryFromDesktop(fields, sessions) {
   if (!record(fields) || !['name', 'description', 'type', 'content'].every(key => shortText(fields[key], 10_000))) {
     throw new Error('Invalid memory.');
   }
   if (!MEMORY_TYPES.includes(fields.type)) throw new Error('Choose a memory type.');
-  saveMemory({ name: fields.name.trim(), description: fields.description, type: fields.type, content: fields.content });
-  return memoriesView();
+  // What the user types or corrects on the Memory page is their own statement:
+  // it may edit a memory they stated, and a later inference cannot overwrite it.
+  saveMemory({ name: fields.name.trim(), description: fields.description, type: fields.type, content: fields.content, provenance: 'user-explicit' });
+  return memoriesView(sessions);
 }
 
-export function deleteMemoryFromDesktop(name) {
+export function deleteMemoryFromDesktop(name, sessions) {
   if (!shortText(name, 64)) throw new Error('Invalid memory name.');
   deleteMemory(name);
-  return memoriesView();
+  return memoriesView(sessions);
 }
 
 // The report section of the newest run record for a job.

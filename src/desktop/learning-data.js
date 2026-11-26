@@ -47,7 +47,9 @@ export function learningView() {
   const config = readLearningConfig();
   return {
     mode: config.mode, dailyLimit: config.dailyLimit,
-    suggestions: listSuggestions().map(suggestionView),
+    // Suggested memories are reviewed on the Memory page, the rest on Skills.
+    suggestions: listSuggestions().filter(item => item.kind !== 'memory').map(suggestionView),
+    memorySuggestions: listSuggestions().filter(item => item.kind === 'memory').map(suggestionView),
     // One row per archived copy. name is the copy's id ("<skill>" or "<skill>.<number>"): what unarchive takes.
     archived: listArchivedSkills().map(({ id, description }) => ({ name: id, description })),
   };
@@ -112,6 +114,9 @@ export function suggestionFromDesktop(id, decision, text = null) {
   }
   const result = approveSuggestion(id, [...readBuiltInSkills(), ...readUserSkills()]);
   recordDiagnostic('learning_suggestion', { decision, outcome: result.status });
-  if (result.status === 'rejected') throw new Error(`EDITH could not apply it (${(result.reasons ?? []).join(', ')}).`);
+  // Not applied: the suggestion is kept, so say what stands in the way.
+  if (result.status !== 'applied') {
+    throw new Error(`EDITH could not apply it (${(result.reasons ?? []).join(', ')}). The suggestion is still listed.${result.error ? ` ${result.error}` : ''}`);
+  }
   return learningView();
 }
