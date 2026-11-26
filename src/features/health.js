@@ -90,17 +90,17 @@ const refusal = (error) => ({ blocked: { error, not_executed: true } });
 // PowerShell's parser (tests).
 export async function assessHealthRun(args = {}, { headless = false, signal, hosts, customChecks, parse } = {}) {
   if (args.host === undefined || args.host === null || args.host === "" || isLocalHostName(args.host)) return null;
-  let targets, custom;
+  let inventory, names, custom;
   try {
-    const inventory = hosts ?? readHosts();
+    inventory = hosts ?? readHosts();
     // Checks only run on WinRM hosts; the others report an error per host.
-    targets = { names: resolveTargets([args.host], inventory).filter((host) => host.transport === "winrm").map((host) => host.name), inventory };
+    names = resolveTargets([args.host], inventory).filter((host) => host.transport === "winrm").map((host) => host.name);
     custom = selectChecks(args.checks, customChecks).custom;
   } catch (error) { return refusal(`Not executed: ${error.message}`); }
-  if (!targets.names.length || !custom.length) return null;
+  if (!names.length || !custom.length) return null;
   let combined = null;
   for (const check of custom) {
-    const assessment = await assessRemoteCommand({ hosts: targets.names, command: check.command }, { headless, signal, hosts: targets.inventory, ...(parse ? { parse } : {}) });
+    const assessment = await assessRemoteCommand({ hosts: names, command: check.command }, { headless, signal, hosts: inventory, ...(parse ? { parse } : {}) });
     if (assessment.blocked) {
       return refusal(`${String(assessment.blocked.error).replace(/this command is/g, `the custom check ${check.name} is`)} Name the checks to run with checks, or correct ${check.name} with health_check_define.`);
     }
