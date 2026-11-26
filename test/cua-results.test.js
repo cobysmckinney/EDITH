@@ -1,13 +1,16 @@
-// How the computer tool reports what the Cua SDK returned: the typed
-// action's numeric enums.
+// How the computer tool reports what the Cua SDK returned: refusals that
+// arrive without isError, and the typed action's numeric enums.
 // The fakes use the shapes the pinned SDK (0.28.2) returns from callTool:
 // lowercase names in structuredJson, numbers in the typed `action`.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { installCuaTestDriver, runCuaOperation, shutdownCua } from '../src/computer/cua.js';
-import { CUA_ACTION_ENUM_NAMES, describeAction } from '../src/computer/cua-results.js';
+import { CUA_ACTION_ENUM_NAMES, describeAction, refusedByCua } from '../src/computer/cua-results.js';
+import { createTaskEvidence } from '../src/task-evidence.js';
 
 const reply = (data, extras = {}) => ({ text: '', structuredJson: JSON.stringify(data), images: [], isError: false, ...extras });
+const TAB = { target_id: 'bt-1', tab_id: 'tab-1' };
+const TAB_CLOSED = { status: 'refused', refusal: { code: 'browser_tab_not_found', message: 'tab closed' } };
 const CONFIRMED = { effect: 0, route: 0, delivery: { mode: 0 } };
 
 async function withDriver(callTool, fn) {
@@ -20,6 +23,74 @@ async function withDriver(callTool, fn) {
   try { await fn(); } finally { await shutdownCua(); delete process.env.EDITH_TEST_CUA; }
 }
 const firstWindow = async () => (await runCuaOperation('list_windows', {})).data.windows[0].handle;
+
+test('a browser action refused without isError is not reported as done', () => withDriver(async () => reply(TAB_CLOSED), async () => {
+  const calls = { browser_click: { ...TAB, ref: 'p1:0' }, browser_navigate: { ...TAB, url: 'https://example.test/' },
+    browser_type: { ...TAB, ref: 'p1:0', text: 'hello' }, browser_scroll: { ...TAB, ref: 'p1:0', delta_y: 100 } };
+  for (const [operation, args] of Object.entries(calls)) {
+    const result = await runCuaOperation(operation, args);
+    assert.equal(result.ok, undefined, `${operation} must not read as done`);
+    assert.match(result.error, /tab closed/);
+    assert.equal(result.code, 'browser_tab_not_found');
+    assert.equal(result.operation, operation);
+    assert.equal(result.outcome_unknown, true, 'same result as a refusal that sets isError');
+    assert.equal(result.diagnostic, 'uncertain_action_effect');
+  }
+}));
+
+test('task evidence does not count a refused action as submitted', () => withDriver(async () => reply(TAB_CLOSED), async () => {
+  const args = { operation: 'browser_click', arguments: { ...TAB, ref: 'p1:0' } };
+  const result = await runCuaOperation(args.operation, args.arguments);
+  const evidence = createTaskEvidence('task-refused');
+  evidence.record('computer', args, result, 'mutating');
+  assert.equal(evidence.snapshot().actions[0].state, 'outcome_unknown');
+}));
+
+test('each refusal shape the driver schema allows is recognised without isError', () => {
+  assert.equal(refusedByCua({}, { status: 'refused' }), true);
+  assert.equal(refusedByCua({}, { refusal: { code: 'browser_ref_stale', message: 'stale' } }), true);
+  assert.equal(refusedByCua({}, { effect: 'refused', route: 'trusted_input' }), true);
+  assert.equal(refusedByCua({ action: { effect: 4, route: 5 } }, {}), true);
+  for (const data of [{}, { status: 'ok' }, { status: 'unsatisfied' }, { refusal: null }, { effect: 'suspected_noop' }, 'plain text', null]) {
+    assert.equal(refusedByCua({}, data), false, JSON.stringify(data));
+  }
+  assert.equal(refusedByCua({ action: CONFIRMED }, { effect: 'confirmed' }), false);
+});
+
+test('an action whose typed effect is refused is an error that names the effect', () => withDriver(
+  async () => reply({ effect: 'refused', route: 'trusted_input' }, { action: { effect: 4, route: 5 } }), async () => {
+    const result = await runCuaOperation('browser_click', { ...TAB, ref: 'p1:0' });
+    assert.equal(result.ok, undefined);
+    assert.equal(typeof result.error, 'string');
+    assert.equal(result.effect, 'refused');
+    assert.equal(result.route, 'trusted_input');
+    assert.equal(result.outcome_unknown, true);
+  }));
+
+test('a refused read is an error with the refusal code, and is not an uncertain action', () => withDriver(
+  async () => reply({ status: 'refused', refusal: { code: 'stale_ref', message: 'snapshot expired' } }), async () => {
+    const result = await runCuaOperation('get_browser_state', TAB);
+    assert.equal(result.ok, undefined);
+    assert.equal(result.code, 'stale_ref');
+    assert.equal(result.diagnostic, 'stale_reference');
+    assert.equal(result.outcome_unknown, undefined);
+  }));
+
+test('the SDK error code wins over the one in the refusal body', () => withDriver(
+  async () => reply(TAB_CLOSED, { isError: true, errorCode: 'browser_binding_stale' }), async () => {
+    assert.equal((await runCuaOperation('browser_click', { ...TAB, ref: 'p1:0' })).code, 'browser_binding_stale');
+  }));
+
+// The pinned SDK answers an unmet predicate with isError false and
+// status "unsatisfied": a status other than "ok" is not always a refusal.
+test('an unsatisfied verify_state stays a completed read that verified nothing', () => withDriver(
+  async () => reply({ status: 'unsatisfied', stable: false, samples: 1, predicates: [{ index: 0, status: 'unsatisfied' }] },
+    { verification: { status: 1, stable: false } }), async () => {
+    const result = await runCuaOperation('verify_state', { window: await firstWindow(), expect: [{ window: { exists: true } }] });
+    assert.equal(result.ok, true, result.error);
+    assert.equal(result.verified, false);
+    assert.equal(result.data.status, 'unsatisfied');
+  }));
 
 test('a typed action is reported with the driver\'s names, not enum numbers', () => withDriver(
   async () => reply({ effect: 'confirmed', route: 'accessibility', delivery: { mode: 'background' } }, { action: CONFIRMED }), async () => {

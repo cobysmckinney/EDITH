@@ -6,7 +6,7 @@ import { validateComputerOperation, computerOperationEffect, CUA_OPERATIONS } fr
 import { uniqueWindowControl, prepareWindowFill } from "./control-lookup.js";
 import { pageWindowTable } from "./table-read.js";
 import { waitForBrowserCondition } from "./browser-wait.js";
-import { describeAction } from "./cua-results.js";
+import { describeAction, refusedByCua, refusalCode } from "./cua-results.js";
 import { inspectImage, MAX_IMAGE_BYTES } from "../image-format.js";
 import { recordDiagnostic } from "../diagnostics.js";
 import { isScreenLocked } from "../screen-lock.js";
@@ -344,9 +344,9 @@ function cuaErrorMessage(bounded) {
 }
 
 // An error from a state-changing operation may still have taken effect.
-function cuaErrorResult(operation, response, bounded, image) {
-  const result = { error: cuaErrorMessage(bounded), code: response.errorCode, source: "cua", operation,
-    diagnostic: diagnosticForError(response.errorCode, operation) };
+function cuaErrorResult(operation, code, bounded, image) {
+  const result = { error: cuaErrorMessage(bounded), code, source: "cua", operation,
+    diagnostic: diagnosticForError(code, operation) };
   if (computerOperationEffect(operation) === "mutating") result.outcome_unknown = true;
   if (image) result.image = image;
   return result;
@@ -358,7 +358,7 @@ async function sampleBrowserState(cua, request, options) {
   const response = await withLiveSession(cua, NAMED_SESSION, () => cua.callTool("get_browser_state", JSON.stringify({ ...request, session }), options));
   const data = responseData(response);
   const bounded = boundResult(data);
-  if (response.isError) return { failure: cuaErrorResult("browser_wait_for", response, bounded) };
+  if (response.isError) return { failure: cuaErrorResult("browser_wait_for", response.errorCode, bounded) };
   if (!data || typeof data !== "object" || (data.status !== undefined && data.status !== "ok")) {
     const code = data?.refusal?.code;
     return { failure: { error: cuaErrorMessage(bounded), code, source: "cua", operation: "browser_wait_for",
@@ -497,9 +497,11 @@ async function execute(operation, args, signal) {
     }
     const image = saveImage(response.images);
     const data = responseData(response);
-    const bounded = boundResult(operation === "clipboard_read" && !response.isError ? clipClipboardText(data) : data);
-    const result = response.isError
-      ? cuaErrorResult(operation, response, bounded, image)
+    // A refusal counts as a failure whether or not the driver set isError.
+    const failed = response.isError || refusedByCua(response, data);
+    const bounded = boundResult(operation === "clipboard_read" && !failed ? clipClipboardText(data) : data);
+    const result = failed
+      ? cuaErrorResult(operation, refusalCode(response, data), bounded, image)
       : cuaSuccessResult(operation, args, response, bounded, image);
     Object.assign(result, describeAction(response.action));
     if (result.ok && operation === "get_browser_state" && (bounded.data?.continuation || !bounded.data?.target_id || !bounded.data?.tab_id)) {

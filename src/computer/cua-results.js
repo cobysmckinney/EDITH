@@ -25,3 +25,18 @@ export function describeAction(action) {
   if (action.delivery) described.delivery = enumName(CUA_ACTION_ENUM_NAMES.ActionDeliveryMode, action.delivery.mode);
   return described;
 }
+
+// The driver's result schemas allow a refusal that does not set isError:
+// status "refused", a `refusal` object, or an action whose effect is refused.
+// Other statuses are answers: verify_state replies "unsatisfied" this way.
+export function refusedByCua(response, data) {
+  const body = data && typeof data === "object" ? data : {};
+  return body.status === "refused" || (body.refusal !== null && typeof body.refusal === "object")
+    || body.effect === "refused" || describeAction(response.action).effect === "refused";
+}
+
+// The SDK copies the refusal's code into errorCode when it sets isError.
+export function refusalCode(response, data) {
+  if (response.errorCode !== undefined) return response.errorCode;
+  return typeof data?.refusal?.code === "string" ? data.refusal.code : undefined;
+}
