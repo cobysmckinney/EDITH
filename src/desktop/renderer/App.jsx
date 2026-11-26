@@ -74,20 +74,32 @@ function useChatEvents(dispatch) {
 }
 
 // Fetches the snapshot of every chat the store has not rebuilt yet (new
-// chats, and all chats after a reload).
+// chats, and all chats after a reload): the shown chat at once, then the
+// others one at a time while the page is idle, so a start with many open
+// chats shows the first one without waiting for the rest.
+const IDLE_SNAPSHOT_MS = 2000;
+// Runs `run` when the page is idle; returns a function that cancels it. The
+// website's demo also runs in browsers without requestIdleCallback.
+function whenIdle(run) {
+  if (typeof requestIdleCallback !== 'function') { const timer = setTimeout(run, 50); return () => clearTimeout(timer); }
+  const handle = requestIdleCallback(run, { timeout: IDLE_SNAPSHOT_MS });
+  return () => cancelIdleCallback(handle);
+}
 function useSnapshots(store, dispatch) {
   const pending = useRef(new Set());
-  const ids = chatsNeedingSnapshot(store).join(',');
-  useEffect(() => {
-    for (const chatId of ids ? ids.split(',') : []) {
-      if (pending.current.has(chatId)) continue;
-      pending.current.add(chatId);
-      api.chats.snapshot(chatId)
-        .then(snapshot => dispatch({ type: 'hydrate', chatId, snapshot, now: Date.now() }))
-        .catch(() => { /* closed meanwhile; its status update removes it */ })
-        .finally(() => pending.current.delete(chatId));
-    }
-  }, [ids]);
+  const fetchSnapshot = chatId => {
+    if (pending.current.has(chatId)) return;
+    pending.current.add(chatId);
+    api.chats.snapshot(chatId)
+      .then(snapshot => dispatch({ type: 'hydrate', chatId, snapshot, now: Date.now() }))
+      .catch(() => { /* closed meanwhile; its status update removes it */ })
+      .finally(() => pending.current.delete(chatId));
+  };
+  const waiting = chatsNeedingSnapshot(store);
+  const shown = waiting.includes(store.selectedChatId) ? store.selectedChatId : null;
+  const next = shown ? null : waiting[0] ?? null;
+  useEffect(() => { if (shown) fetchSnapshot(shown); }, [shown]);
+  useEffect(() => (next ? whenIdle(() => fetchSnapshot(next)) : undefined), [next]);
 }
 
 // EDITH's browser: its tabs (kept current by events from the main process)
@@ -447,7 +459,7 @@ export function App() {
       onWide={browser.toggleWide} onClose={browser.close} onError={report} />}
     <ActivityDrawer open={store.drawerOpen} chatId={selectedId} onClose={() => dispatch({ type: 'drawer', open: false })} onOpenUsage={() => navigate('usage')} entries={activity}
       reasoning={Boolean(chat?.reasoning)} onReasoningChange={visible => dispatch({ type: 'reasoning', chatId: selectedId, visible })} refresh={refresh} onError={report} />
-    <Splash ready={launched} onGone={() => setSplashGone(true)} />
+    <Splash ready={launched} version={store.updateStatus?.current?.version} onGone={() => setSplashGone(true)} />
     {workspacePromptId && <WorkspacePrompt onCancel={() => setWorkspacePromptId(null)} onResumeHere={() => resume(workspacePromptId, true)} />}
     {tour && page === 'chat' && <Tour tour={tour} onArea={tourArea} onClose={closeTour} />}
   </div>;

@@ -164,6 +164,7 @@ async function waitUntil(condition, ms, interval = 25) {
 //   createUI(send, onClose)        defaults to createDesktopUI
 //   store                          { load(), save(data) } for the open-chat list
 //   maxWorking                     number, or a function read at each submit
+//                                  and after a settings change
 //   agentDependencies              merged into every agent's dependencies
 //   resetComputer / shutdownComputer   the process-wide Cua session
 //   setForeground(allowed)         allows or forbids foreground Cua control
@@ -195,7 +196,12 @@ export function createChatManager(options) {
   let draining = null, watchTimer = null;
   const consumed = new Set();
 
-  const maxWorking = () => normalizeMaxWorking(typeof options.maxWorking === "function" ? options.maxWorking() : options.maxWorking);
+  // The limit is read (from ~/.edith/config, in the desktop) when a message is
+  // sent and after a settings change; status events reuse that value instead
+  // of reading the file for every one.
+  let knownMaxWorking = null;
+  const readMaxWorking = () => (knownMaxWorking = normalizeMaxWorking(typeof options.maxWorking === "function" ? options.maxWorking() : options.maxWorking));
+  const maxWorking = () => knownMaxWorking ?? readMaxWorking();
   const isWorking = (chat) => Boolean(chat.agent?.busy || chat.submitting);
   const workingCount = () => [...chats.values()].filter(isWorking).length;
   // Content-free: an action name and counts of open and working chats.
@@ -528,7 +534,7 @@ export function createChatManager(options) {
     if (!configured || !chat.agent.ready) throw new Error(chat.startError && configured ? `This chat could not start: ${chat.startError}` : "Finish setup before sending a message.");
     if (chat.starting) throw new Error("This chat is still opening its conversation.");
     if (isWorking(chat) || chat.ui.prompting) throw new Error("Finish or stop the current task in this chat first.");
-    const limit = maxWorking();
+    const limit = readMaxWorking();
     if (workingCount() >= limit) {
       recordChat("limit_reached");
       throw new Error(`${limit} chats are already working, the most allowed at once. Wait for one to finish or stop one, then send again.`);
@@ -931,6 +937,7 @@ export function createChatManager(options) {
 
   function afterSettingsChange() {
     syncSettings(null);
+    readMaxWorking();
     emitStatus(true);
   }
 

@@ -363,8 +363,9 @@ INSTALLING AND MOVING EDITH
        first launch (or taken from vendor/electron in a vendored bundle),
        unpacked with Windows' tar.exe (Expand-Archive as a fallback) into
        %LOCALAPPDATA%/edith-electron, and the SHA-256 of electron.exe is
-       recorded there; every launch checks it and unpacks again on a
-       mismatch. EDITH_ELECTRON_PATH overrides the runtime.
+       recorded there. A launch hashes electron.exe again whenever its size
+       or modification time differs from the last time it matched, and
+       unpacks again on a mismatch. EDITH_ELECTRON_PATH overrides the runtime.
 
        Windows setup (PowerShell; no Git Bash needed):
        scripts/install-edith.cmd          (double-click), or

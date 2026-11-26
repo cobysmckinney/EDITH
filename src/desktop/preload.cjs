@@ -177,7 +177,10 @@ contextBridge.exposeInMainWorld('edith', Object.freeze({
   browser,
   ready: async () => {
     const { activeChatId } = await invoke('ready');
-    await show(activeChatId, false);
+    // Only the older listeners (onEvent below) are sent the chat's buffered
+    // events; without one, fetching its snapshot here would be thrown away.
+    if (shownListeners.size) await show(activeChatId, false);
+    else { switching = null; shown = checkChat(activeChatId); }
     return { activeChatId };
   },
   submit: (text, attachmentIds = []) => onShown('chats:submit', text, attachmentIds),

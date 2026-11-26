@@ -506,3 +506,18 @@ test("a restarted chat list restores settled chats", async () => {
   assert.deepEqual(loaded.chats.map((chat) => [chat.id, chat.settled, chat.settledAt]),
     [["chat-aaaaaaaaaaaa", false, null], ["chat-bbbbbbbbbbbb", true, 1234]]);
 });
+
+test("the working-chat limit is read when a message is sent and after a settings change, not for every status event", async () => {
+  let reads = 0, limit = 1;
+  const { manager, first } = await managerWith(async () => final("ok"), { maxWorking: () => { reads++; return limit; } });
+  const atStart = reads;
+  manager.list(); manager.emitStatus(true); manager.rename(first, "Renamed"); manager.markSeen(first);
+  assert.equal(reads, atStart, "status views reuse the value read last");
+  await manager.submit(first, "hello").done;
+  assert.equal(reads, atStart + 1, "sending reads it once; the run's own status events do not");
+  limit = 3;
+  assert.equal(manager.list().maxWorking, 1);
+  manager.afterSettingsChange();
+  assert.equal(manager.list().maxWorking, 3);
+  await manager.quitAll({ timeoutMs: 2000 });
+});

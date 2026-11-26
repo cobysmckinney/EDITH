@@ -243,6 +243,12 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 #conversation:focus { outline: 0; }
 .conversation-inner { max-width: var(--column); margin: 0 auto; }
 #messages { display: flex; flex-direction: column; gap: 38px; }
+/* A finished reply or message that is off screen is not laid out or painted
+   until it comes near the viewport, so opening a long chat costs what is on
+   screen, not the whole conversation. Until then it has an estimated height
+   (and afterwards the height it had), which is why ChatView keeps the scroll
+   position by item (scroll-anchor.js). The running reply is always laid out. */
+#messages > .turn:not(.turn-active), #messages > .message { content-visibility: auto; contain-intrinsic-size: auto 240px; }
 .setup-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 20px; padding: 12px 14px; border-radius: var(--radius); background: var(--bronze-deep); color: var(--bronze); }
 
 .message { min-width: 0; }

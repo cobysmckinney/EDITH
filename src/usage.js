@@ -2,7 +2,7 @@
 // ~/.edith/usage.json with daily totals (400 days) and hourly totals (the
 // last few days, for the rolling 24-hour view). Bucket keys are UTC. Costs
 // are estimates from the PRICE_* settings.
-import { readFileSync, writeFileSync, renameSync, mkdirSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, renameSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
 import { USAGE_PATH } from "./constants.js";
@@ -96,20 +96,66 @@ function keepNewest(buckets, limit) {
   for (const old of keys.slice(0, Math.max(0, keys.length - limit))) delete buckets[old];
 }
 
-// Adds one reply to this day's and this hour's totals. Failures are ignored:
-// accounting must never break a request.
-export function recordLedger(usage, cost, { model = "", path = USAGE_PATH, date = new Date() } = {}) {
-  try {
-    const ledger = readLedger(path);
+// Replies waiting to be added to a ledger file, by path. They are written
+// together shortly after the first one (LEDGER_FLUSH_MS), before the ledger
+// is read, and when the process exits, instead of reading and rewriting the
+// file for every reply. Each write still starts from the file as it is then,
+// so replies other EDITH processes recorded meanwhile are kept.
+const LEDGER_FLUSH_MS = 2_000;
+const pendingReplies = new Map();
+let ledgerTimer = null;
+let ledgerExitHooked = false;
+
+function writeLedger(path, replies) {
+  const ledger = readLedger(path);
+  for (const { usage, cost, model, date } of replies) {
     ledger.days[dayKey(date)] = addToBucket(ledger.days[dayKey(date)], usage, cost, model);
     ledger.hours[hourKey(date)] = addToBucket(ledger.hours[hourKey(date)], usage, cost, model);
-    keepNewest(ledger.days, LEDGER_DAYS);
-    keepNewest(ledger.hours, LEDGER_HOURS);
-    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-    const temporary = `${path}.${randomUUID()}.tmp`;
-    writeFileSync(temporary, JSON.stringify(ledger), { mode: 0o600 });
-    renameSync(temporary, path);
-  } catch {}
+  }
+  keepNewest(ledger.days, LEDGER_DAYS);
+  keepNewest(ledger.hours, LEDGER_HOURS);
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  const temporary = `${path}.${randomUUID()}.tmp`;
+  writeFileSync(temporary, JSON.stringify(ledger), { mode: 0o600 });
+  renameSync(temporary, path);
+}
+
+// Writes the waiting replies of one ledger file, or of all of them. Failures
+// are ignored: accounting must never break a request.
+export function flushLedger(path) {
+  const paths = path === undefined ? [...pendingReplies.keys()] : [path];
+  for (const target of paths) {
+    const replies = pendingReplies.get(target);
+    if (!replies) continue;
+    pendingReplies.delete(target);
+    try { writeLedger(target, replies); } catch {}
+  }
+  if (!pendingReplies.size) { clearTimeout(ledgerTimer); ledgerTimer = null; }
+}
+
+function scheduleLedgerFlush() {
+  if (!ledgerExitHooked) {
+    ledgerExitHooked = true;
+    // A folder removed meanwhile (a test's fixture home) is not created again.
+    process.once("exit", () => { for (const target of [...pendingReplies.keys()]) if (existsSync(dirname(target))) flushLedger(target); });
+  }
+  if (ledgerTimer) return;
+  ledgerTimer = setTimeout(() => { ledgerTimer = null; flushLedger(); }, LEDGER_FLUSH_MS);
+  ledgerTimer.unref?.();
+}
+
+// Adds one reply to this day's and this hour's totals.
+export function recordLedger(usage, cost, { model = "", path = USAGE_PATH, date = new Date() } = {}) {
+  const replies = pendingReplies.get(path) ?? [];
+  replies.push({ usage, cost, model, date });
+  pendingReplies.set(path, replies);
+  scheduleLedgerFlush();
+}
+
+// The ledger file with every reply recorded so far in it.
+export function readUsageLedger(path = USAGE_PATH) {
+  flushLedger(path);
+  return readLedger(path);
 }
 
 const count = (value) => (Number.isFinite(value) && value >= 0 ? value : 0);
@@ -124,7 +170,7 @@ function sumBuckets(entries) {
 }
 
 export function ledgerTotals(days = 7, { path = USAGE_PATH, now = new Date() } = {}) {
-  const ledger = readLedger(path);
+  const ledger = readUsageLedger(path);
   const cutoff = dayKey(new Date(now.getTime() - (days - 1) * DAY_MS));
   return sumBuckets(Object.entries(ledger.days).filter(([day]) => day >= cutoff).map(([, entry]) => entry));
 }
@@ -139,10 +185,10 @@ function periodKeys(period, now) {
 // Totals, a per-bucket series and a per-model breakdown for one period
 // ("24h", "7d", "30d" or "90d"). Hourly data starts when this version first
 // recorded usage, so the 24-hour view may be shorter than the daily ones.
-export function usageReport(periodId = "7d", { path = USAGE_PATH, now = new Date() } = {}) {
+// ledger: one already read (readUsageLedger), for several reports in a row.
+export function usageReport(periodId = "7d", { path = USAGE_PATH, now = new Date(), ledger = readUsageLedger(path) } = {}) {
   const period = USAGE_PERIODS[periodId];
   if (!period) throw new Error("Choose 24h, 7d, 30d or 90d.");
-  const ledger = readLedger(path);
   const buckets = period.unit === "hour" ? ledger.hours : ledger.days;
   const keys = periodKeys(period, now);
   const entries = keys.map((key) => (isBucketMap(buckets[key]) ? buckets[key] : { ...EMPTY }));

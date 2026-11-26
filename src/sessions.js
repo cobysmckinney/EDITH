@@ -2,8 +2,10 @@ import {
   readdirSync, readFileSync, writeFileSync, existsSync, mkdirSync, unlinkSync,
   lstatSync, chmodSync, openSync, closeSync, fsyncSync, renameSync,
 } from "node:fs";
+import { open } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
+import { Worker } from "node:worker_threads";
 import {
   SESSION_DIR, MAX_SESSION_BYTES, MAX_SESSION_FILES, MAX_SESSION_MESSAGES, SESSION_TITLE_CHARS, MAX_TOOL_CALLS, OPEN_CHATS_PATH,
 } from "./constants.js";
@@ -192,31 +194,168 @@ export function serializeSession({ messages, summary = "", model = "", toolMode 
 
 // Compact JSON: checkpoints rewrite the whole file at every tool boundary.
 // Pretty-printed files from older versions still load.
-function writeSession(id, payload) {
+function sessionText(payload) {
   const text = JSON.stringify(payload);
   if (Buffer.byteLength(text, "utf8") > MAX_SESSION_BYTES) throw new Error(`Session exceeds ${MAX_SESSION_BYTES} byte limit. Start /new or reduce context.`);
-  ensureSessionDir();
+  return text;
+}
+
+const temporaryPath = () => join(SESSION_DIR, `.session-${process.pid}-${randomUUID()}.tmp`);
+
+function removeTemporary(temporary) {
+  try { unlinkSync(temporary); } catch (err) { if (err.code !== "ENOENT") throw err; }
+}
+
+// The order of the saves of each session id in this process. A save that
+// finishes writing after a later one is in place (an asynchronous checkpoint
+// overtaken by a save at a turn boundary, a release or a delete) is dropped
+// instead of putting older state back.
+const saveOrder = new Map();
+function beginSave(id) {
+  const order = saveOrder.get(id) ?? { issued: 0, placed: 0 };
+  saveOrder.set(id, order);
+  return ++order.issued;
+}
+const overtaken = (id, serial) => saveOrder.get(id).placed > serial;
+function markPlaced(id, serial) {
+  const order = saveOrder.get(id);
+  order.placed = Math.max(order.placed, serial);
+}
+
+// What a listing shows of a session, from the payload as it is written: the
+// same fields loadSession gives, without the messages and the summary.
+function writtenMetadata(id, payload) {
+  const { messages, summary, ...rest } = payload;
+  // Through JSON, like the file: a copy that holds exactly what was written.
+  const written = JSON.parse(JSON.stringify(rest));
+  return { ...written, recovery: written.recovery === true, owner: Object.hasOwn(written, "owner") ? written.owner : { unknown: true },
+    id, file: sessionPath(id), messageCount: messages.length };
+}
+
+// Puts a completely written temporary file in place as the file of session id.
+function placeSession(id, temporary, payload, serial, metadata = writtenMetadata(id, payload)) {
   const file = sessionPath(id);
-  const temporary = join(SESSION_DIR, `.session-${process.pid}-${randomUUID()}.tmp`);
-  let fd;
+  renameSync(temporary, file);
+  markPlaced(id, serial);
+  // Persist the directory entry on POSIX. Windows directory fsync is not
+  // supported by Node; power-loss durability there requires platform testing.
+  if (process.platform !== "win32") {
+    const fd = openSync(SESSION_DIR, "r");
+    try { fsyncSync(fd); } finally { closeSync(fd); }
+  }
+  rememberWritten(id, file, metadata);
+  return { id, file, payload };
+}
+
+function writeSession(id, payload) {
+  const text = sessionText(payload);
+  const serial = beginSave(id);
+  ensureSessionDir();
+  const temporary = temporaryPath();
+  let fd, placed = false;
   try {
     fd = openSync(temporary, "wx", 0o600);
     writeFileSync(fd, text, "utf8");
     fsyncSync(fd);
     closeSync(fd); fd = undefined;
-    renameSync(temporary, file);
-    // Persist the directory entry on POSIX. Windows directory fsync is not
-    // supported by Node; power-loss durability there requires platform testing.
-    if (process.platform !== "win32") {
-      fd = openSync(SESSION_DIR, "r");
-      fsyncSync(fd);
-      closeSync(fd); fd = undefined;
-    }
+    const saved = placeSession(id, temporary, payload, serial);
+    placed = true;
+    return saved;
   } finally {
     if (fd !== undefined) closeSync(fd);
-    try { unlinkSync(temporary); } catch (err) { if (err.code !== "ENOENT") throw err; }
+    if (!placed) removeTemporary(temporary);
   }
-  return { id, file, payload };
+}
+
+// --- Writing off the main thread ---------------------------------------------
+// A checkpoint during a task (saveRecoveryAsync) must not hold the thread that
+// also runs the desktop app. The file is written with asynchronous I/O, and a
+// large conversation is also serialized in a worker thread (session-writer.js).
+
+// Conversations from this size on are serialized in the worker: below it,
+// copying the conversation to the worker costs about what it saves.
+const WORKER_MIN_CHARS = 500_000;
+
+function conversationChars(messages) {
+  let total = 0;
+  for (const message of messages) {
+    total += message.content?.length ?? 0;
+    for (const call of message.tool_calls ?? []) total += call.function.arguments.length;
+  }
+  return total;
+}
+
+let writer = null;
+let writerUnavailable = false;
+let writerJob = 0;
+const writerJobs = new Map();
+
+function failWriterJobs(error) {
+  writer = null;
+  for (const job of writerJobs.values()) job.reject(Object.assign(error, { writerFailed: true }));
+  writerJobs.clear();
+}
+
+function sessionWriter() {
+  if (writer) return writer;
+  const worker = new Worker(new URL("./session-writer.js", import.meta.url));
+  worker.on("message", ({ job, error, code }) => {
+    const waiting = writerJobs.get(job);
+    writerJobs.delete(job);
+    // The worker keeps the process alive only while a write is waiting.
+    if (!writerJobs.size) worker.unref();
+    if (!waiting) return;
+    if (error) waiting.reject(Object.assign(new Error(error), code ? { code } : {}));
+    else waiting.resolve();
+  });
+  worker.on("error", (error) => { if (writer === worker) failWriterJobs(error); });
+  worker.on("exit", () => { if (writer === worker) failWriterJobs(new Error("The session writer stopped.")); });
+  worker.unref();
+  writer = worker;
+  return worker;
+}
+
+// Rejects with writerFailed set when the worker itself failed (the write is
+// then done on this thread), and with the error of the write otherwise.
+function writeInWorker(temporary, payload) {
+  return new Promise((resolve, reject) => {
+    const job = ++writerJob;
+    try {
+      const worker = sessionWriter();
+      writerJobs.set(job, { resolve, reject });
+      worker.ref();
+      // The payload is copied here, so later changes to the state cannot reach the file.
+      worker.postMessage({ job, temporary, payload, maxBytes: MAX_SESSION_BYTES });
+    } catch (error) {
+      writerJobs.delete(job);
+      reject(Object.assign(error, { writerFailed: true }));
+    }
+  });
+}
+
+async function writeOnThisThread(temporary, payload) {
+  const text = sessionText(payload);
+  const handle = await open(temporary, "wx", 0o600);
+  try {
+    await handle.writeFile(text, "utf8");
+    await handle.sync();
+  } finally { await handle.close(); }
+}
+
+// Writes the payload to a new temporary file and resolves its path.
+async function writeTemporary(payload) {
+  if (!writerUnavailable && conversationChars(payload.messages) >= WORKER_MIN_CHARS) {
+    const temporary = temporaryPath();
+    try { await writeInWorker(temporary, payload); return temporary; }
+    catch (error) {
+      removeTemporary(temporary);
+      if (!error.writerFailed) throw error;
+      writerUnavailable = true;
+    }
+  }
+  const temporary = temporaryPath();
+  try { await writeOnThisThread(temporary, payload); return temporary; }
+  catch (error) { removeTemporary(temporary); throw error; }
 }
 
 function sessionFileNames() {
@@ -281,6 +420,15 @@ const metadataCache = new Map();
 function fileKey(file) {
   const stats = lstatSync(file, { bigint: true });
   return `${stats.mtimeNs}:${stats.size}:${stats.ino}:${stats.isFile()}`;
+}
+
+// A file this process just wrote is listed from what was written, so the
+// next listing does not read a possibly large conversation back to show its
+// title. Any later change to the file changes its key and is read as before.
+function rememberWritten(id, file, metadata) {
+  const name = `${id}.json`;
+  try { metadataCache.set(name, { key: fileKey(file), metadata }); }
+  catch { metadataCache.delete(name); }
 }
 
 function sessionMetadata(name) {
@@ -393,16 +541,42 @@ function assertRecoveryWritable(id, ownerToken) {
   }
 }
 
-export function saveRecovery(state, id, ownerToken) {
+function recoveryPayload(state, id, ownerToken) {
   if (typeof ownerToken !== "string" || !ownerToken) throw new Error("Recovery requires an instance owner token.");
   assertRecoveryWritable(id, ownerToken);
+  return { ...serializeSession({ ...state, conversationId: state.conversationId || id }), recovery: true,
+    owner: { pid: process.pid, token: ownerToken, startedAt: PROCESS_STARTED_AT } };
+}
+
+export function saveRecovery(state, id, ownerToken) {
   // No prune here: checkpoints run at every tool boundary, and pruning parses
   // every session file. New recovery records only appear per conversation, so
   // startup and releaseRecovery prune often enough.
-  const saved = writeSession(id, { ...serializeSession({ ...state, conversationId: state.conversationId || id }), recovery: true,
-    owner: { pid: process.pid, token: ownerToken, startedAt: PROCESS_STARTED_AT } });
+  const saved = writeSession(id, recoveryPayload(state, id, ownerToken));
   ownedRecoveries.set(id, ownerToken);
   return saved;
+}
+
+// The same checkpoint without holding the thread while it is written. The
+// state is validated and copied before this returns, so what is saved is the
+// conversation as it was at the call. Resolves once the record is on disk and
+// in place, with superseded: true when a later save of the same record (a
+// turn boundary, a release, a delete) was put in place first: the newer state
+// is then the one on disk.
+export async function saveRecoveryAsync(state, id, ownerToken) {
+  const payload = recoveryPayload(state, id, ownerToken);
+  const metadata = writtenMetadata(id, payload);
+  const serial = beginSave(id);
+  ensureSessionDir();
+  const temporary = await writeTemporary(payload);
+  let placed = false;
+  try {
+    if (overtaken(id, serial)) return { id, file: sessionPath(id), payload, superseded: true };
+    const saved = placeSession(id, temporary, payload, serial, metadata);
+    placed = true;
+    ownedRecoveries.set(id, ownerToken);
+    return saved;
+  } finally { if (!placed) removeTemporary(temporary); }
 }
 
 // One entry per conversation. Resuming never rewrites an existing record, so
@@ -434,6 +608,8 @@ export function deleteSession(id, ownerToken) {
   const session = loadSession(id);
   assertRecoveryAvailable(session, ownerToken);
   ownedRecoveries.delete(id);
+  // A checkpoint of this record still being written must not bring it back.
+  markPlaced(id, beginSave(id));
   unlinkSync(session.file);
   return session.file;
 }
