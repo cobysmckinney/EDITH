@@ -1,8 +1,8 @@
 import React, { useCallback, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { Markdown } from './Markdown.jsx';
-import { PageHeader, Empty, useLoader } from './ui.jsx';
-import { skillBadge, skillStatsText, skillSourceText, canEditSkill, diffLines, suggestionChanges, editErrorText, LEARNING_MODE_LABELS } from './learning-view.js';
+import { PageHeader, Empty, ExpandableRow, SearchField, useLoader } from './ui.jsx';
+import { skillBadge, skillStatsText, skillSourceText, canEditSkill, diffLines, suggestionChanges, editErrorText, filterSkills, LEARNING_MODE_LABELS } from './learning-view.js';
 
 const api = window.edith;
 
@@ -76,7 +76,6 @@ function History({ name, refresh, onChanged, onError }) {
 }
 
 function SkillRow({ skill, onUse, onChanged, onError }) {
-  const [open, setOpen] = useState(false);
   const [history, setHistory] = useState(false);
   const [editing, setEditing] = useState(false);
   const saved = () => { setEditing(false); onChanged(); };
@@ -85,67 +84,55 @@ function SkillRow({ skill, onUse, onChanged, onError }) {
   const source = skillSourceText(skill);
   const undo = () => api.learning.undo(skill.name).then(onChanged).catch(onError);
   const archive = () => api.learning.archive(skill.name).then(onChanged).catch(onError);
-  return <div className="row">
-    <button type="button" className="row-head" aria-expanded={open} onClick={() => setOpen(value => !value)}>
-      <div className="row-main">
-        <div className="row-title"><span>{skill.name}</span>{badge && <span className={`tag ${badge.tone}`}>{badge.label}</span>}</div>
-        <div className="row-sub">{summary(skill)}</div>
-        {stats && <div className="row-sub skill-stats">{stats}</div>}
-        {source && <div className="row-sub skill-stats">{source}</div>}
-      </div>
-    </button>
-    {open && <div className="row-body">
-      {skill.example && <p className="page-note">For example: {skill.example}</p>}
-      {editing
-        ? <SkillEditor name={skill.name} onSaved={saved} onCancel={() => setEditing(false)} />
-        : <div className="report"><Markdown text={skill.content} /></div>}
-      <div className="row-actions">
-        <button type="button" className="primary-button small-button" onClick={() => onUse(skill)}>Use in chat</button>
-        {canEditSkill(skill) && !editing && <button type="button" className="outline-button small-button" onClick={() => setEditing(true)}>Edit</button>}
-        {skill.learned && <button type="button" className="outline-button small-button" aria-expanded={history} onClick={() => setHistory(value => !value)}>History</button>}
-        {skill.learned && skill.learned.version > 0 && <button type="button" className="text-button small-button" onClick={undo}>Undo last change</button>}
-        {skill.learned?.origin === 'learned' && <button type="button" className="text-button small-button" onClick={archive}>Archive</button>}
-      </div>
-      {history && <History name={skill.name} refresh={skill.learned?.version} onChanged={onChanged} onError={onError} />}
-    </div>}
-  </div>;
+  return <ExpandableRow title={<><span>{skill.name}</span>{badge && <span className={`tag ${badge.tone}`}>{badge.label}</span>}</>}
+    sub={<>
+      <div className="row-sub">{summary(skill)}</div>
+      {stats && <div className="row-sub skill-stats">{stats}</div>}
+      {source && <div className="row-sub skill-stats">{source}</div>}
+    </>}>
+    {skill.example && <p className="page-note">For example: {skill.example}</p>}
+    {editing
+      ? <SkillEditor name={skill.name} onSaved={saved} onCancel={() => setEditing(false)} />
+      : <div className="report"><Markdown text={skill.content} /></div>}
+    <div className="row-actions">
+      <button type="button" className="primary-button small-button" onClick={() => onUse(skill)}>Use in chat</button>
+      {canEditSkill(skill) && !editing && <button type="button" className="outline-button small-button" onClick={() => setEditing(true)}>Edit</button>}
+      {skill.learned && <button type="button" className="outline-button small-button" aria-expanded={history} onClick={() => setHistory(value => !value)}>History</button>}
+      {skill.learned && skill.learned.version > 0 && <button type="button" className="text-button small-button" onClick={undo}>Undo last change</button>}
+      {skill.learned?.origin === 'learned' && <button type="button" className="text-button small-button" onClick={archive}>Archive</button>}
+    </div>
+    {history && <History name={skill.name} refresh={skill.learned?.version} onChanged={onChanged} onError={onError} />}
+  </ExpandableRow>;
 }
 
 // A queued suggestion. An update or merge shows the lines it adds and removes
 // against the current skill; a suggested skill can be edited before approval.
 function Suggestion({ item, onDecide, onError }) {
-  const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const changes = suggestionChanges(item);
   const decide = decision => onDecide(item.id, decision).catch(onError);
-  return <div className="row">
-    <button type="button" className="row-head" aria-expanded={open} onClick={() => setOpen(value => !value)}>
-      <div className="row-main">
-        <div className="row-title"><span>{item.name}</span><span className="tag tag-brass">{item.kind === 'skill' ? (item.mode === 'update' ? 'Update' : 'New skill') : item.kind}</span></div>
-        <div className="row-sub">{item.title}</div>
-        {item.reason && <div className="row-sub">{item.reason}</div>}
-      </div>
-    </button>
-    {open && !editing && changes.text && <div className="row-body">
-      {changes.isDiff
-        ? <>
-          <p className="page-note">Against the current skill: {changes.added} added, {changes.removed} removed.</p>
-          <DiffText text={changes.text} label={`Changes suggested for ${item.name}`} />
-        </>
-        : <pre className="skill-diff">{changes.text}</pre>}
-    </div>}
-    {editing
-      ? <div className="row-body">
-        <SkillTextEditor initial={item.preview} label={`Edit the suggestion for ${item.name}`} saveLabel="Approve edited"
-          note="Your text is saved instead of the suggested one."
-          onSave={text => onDecide(item.id, 'approve', text)} onCancel={() => setEditing(false)} />
-      </div>
+  return <ExpandableRow
+    title={<><span>{item.name}</span><span className="tag tag-brass">{item.kind === 'skill' ? (item.mode === 'update' ? 'Update' : 'New skill') : item.kind}</span></>}
+    sub={<>
+      <div className="row-sub">{item.title}</div>
+      {item.reason && <div className="row-sub">{item.reason}</div>}
+    </>}
+    footer={editing
+      ? <SkillTextEditor initial={item.preview} label={`Edit the suggestion for ${item.name}`} saveLabel="Approve edited"
+        note="Your text is saved instead of the suggested one."
+        onSave={text => onDecide(item.id, 'approve', text)} onCancel={() => setEditing(false)} />
       : <div className="row-actions">
         <button type="button" className="primary-button small-button" onClick={() => decide('approve')}>Approve</button>
         {item.editable && <button type="button" className="outline-button small-button" onClick={() => setEditing(true)}>Edit, then approve</button>}
         <button type="button" className="text-button small-button" onClick={() => decide('reject')}>Reject</button>
-      </div>}
-  </div>;
+      </div>}>
+    {!editing && changes.text && (changes.isDiff
+      ? <>
+        <p className="page-note">Against the current skill: {changes.added} added, {changes.removed} removed.</p>
+        <DiffText text={changes.text} label={`Changes suggested for ${item.name}`} />
+      </>
+      : <pre className="skill-diff">{changes.text}</pre>)}
+  </ExpandableRow>;
 }
 
 function Learning({ view, onChanged, onError }) {
@@ -176,9 +163,12 @@ export function SkillsPage({ refresh, onError, onCompose }) {
   const [version, setVersion] = useState(0);
   const { data, error } = useLoader(api.skills, `${refresh}:${version}`);
   const { data: learning } = useLoader(api.learning.view, `${refresh}:${version}`);
+  const [query, setQuery] = useState('');
   const changed = () => setVersion(value => value + 1);
-  const personal = data?.filter(skill => !skill.builtIn) ?? [];
-  const builtIn = data?.filter(skill => skill.builtIn) ?? [];
+  const searching = Boolean(query.trim());
+  const shown = filterSkills(data, query);
+  const personal = shown.filter(skill => !skill.builtIn);
+  const builtIn = shown.filter(skill => skill.builtIn);
   const use = skill => onCompose(`/skills run ${skill.name} `);
   return <main className="page" aria-label="Skills">
     <PageHeader title="Skills" description="Step-by-step workflows EDITH follows. It picks a matching one on its own, or you can start one here.">
@@ -188,11 +178,17 @@ export function SkillsPage({ refresh, onError, onCompose }) {
     </PageHeader>
     {error && <p className="load-error">{error}</p>}
     {learning && <Learning view={learning} onChanged={changed} onError={onError} />}
-    {data && <>
+    {data?.length > 0 && <div className="page-toolbar">
+      <SearchField value={query} onChange={setQuery} placeholder="Search skills" label="Search skills" />
+    </div>}
+    {data && searching && !shown.length && <Empty title="Nothing matches">Try other words.</Empty>}
+    {data && (!searching || personal.length > 0) && <>
       <h2 className="section-title">Yours</h2>
       {personal.length
         ? <div className="rows">{personal.map(skill => <SkillRow key={skill.name} skill={skill} onUse={use} onChanged={changed} onError={onError} />)}</div>
         : <Empty title="No skills of your own yet">Teach one by describing a task you repeat, have EDITH learn your SOPs from a folder or a web page, or let it learn from your work. Either way the steps are written down for next time.</Empty>}
+    </>}
+    {data && (!searching || builtIn.length > 0) && <>
       <h2 className="section-title">Built in</h2>
       <div className="rows">{builtIn.map(skill => <SkillRow key={skill.name} skill={skill} onUse={use} onChanged={changed} onError={onError} />)}</div>
     </>}

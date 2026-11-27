@@ -10,6 +10,9 @@ import { readFileSync } from 'node:fs';
 import { inflateRawSync } from 'node:zlib';
 import { docxZip } from './fixtures/docx-package.js';
 const root = mkdtempSync(join(tmpdir(), 'edith-pptx-'));
+// file() writes the decks of the tests that name their folder workspace.
+const workspace = root;
+const PPTX_REL = R;
 test.after(() => rmSync(root, { recursive: true, force: true }));
 function source(name, bytes) { const path = join(root, name); writeFileSync(path, bytes); return path; }
 test('PPTX preserves slide order, text blocks, table coordinates, notes and empty slides', () => {
@@ -141,4 +144,23 @@ test('genuine deck with an extension the reader does not know is extracted, and 
   assert(result.items.some(item => item.text === 'Quarterly Title'));
   assert(!JSON.stringify(result.items).includes('active'));
   assert(result.warnings.includes('PowerPoint extension data omitted: active.'), JSON.stringify(result.warnings));
+});
+
+const PACKAGE_REL = "http://schemas.openxmlformats.org/package/2006/relationships";
+
+function file(name, content) {
+  const path = join(workspace, name);
+  writeFileSync(path, content);
+  return path;
+}
+
+test("PPTX hyperlinks keep their text instead of failing the deck", () => {
+  const linked = slide(shape("Plain") + `<p:sp><p:txBody><a:p><a:r><a:rPr><a:hlinkClick r:id="rLink"/></a:rPr><a:t>Linked text</a:t></a:r></a:p></p:txBody></p:sp>`);
+  const rels = `<Relationships xmlns="${PACKAGE_REL}"><Relationship Id="rLink" Type="${PPTX_REL}/hyperlink" Target="https://example.test/page" TargetMode="External"/></Relationships>`;
+  const bytes = pptxZip([linked], { extra: { "ppt/slides/_rels/slide1.xml.rels": rels }, zip: { flags: 0x0006 } });
+  const result = TOOL_REGISTRY.extract_document({ path: file("linked.pptx", bytes) });
+  assert.equal(result.error, undefined, JSON.stringify(result));
+  assert.deepEqual(result.items.map((item) => item.text), ["Plain", "Linked text"]);
+  assert.ok(result.warnings.some((warning) => /Hyperlink targets/.test(warning)));
+  assert.doesNotMatch(JSON.stringify(result), /example\.test/);
 });

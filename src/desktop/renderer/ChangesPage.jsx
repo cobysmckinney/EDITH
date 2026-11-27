@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Icon } from './Icons.jsx';
-import { PageHeader, Empty, useLoader, whenLabel } from './ui.jsx';
+import { PageHeader, Empty, ExpandableRow, SearchField, useLoader, whenLabel } from './ui.jsx';
 import {
   filterChanges, hostsOf, statusesOf, statusLabel, statusTone, rollbackRequestText, verifyRequestText,
   diffLines, historyLines, outcomeLines, STATUS_LABELS,
@@ -39,9 +39,9 @@ function ChangeDetail({ id, onCompose, onError }) {
     api.change(id).then(value => { if (live) setDetail(value); }, onError);
     return () => { live = false; };
   }, [id, onError]);
-  if (!detail) return <div className="row-body"><p className="page-note">Loading…</p></div>;
+  if (!detail) return <p className="page-note">Loading…</p>;
   const outcome = outcomeLines(detail);
-  return <div className="row-body">
+  return <>
     {detail.reason && <p className="page-note">{detail.reason}</p>}
     <p className="page-note">On {detail.host}{detail.requires_admin ? ' · needs administrator rights' : ''} · planned {whenLabel(detail.created_at)} · updated {whenLabel(detail.updated_at)}</p>
     <h3 className="section-title">Targets</h3>
@@ -62,21 +62,17 @@ function ChangeDetail({ id, onCompose, onError }) {
       {detail.can_verify && <button type="button" className="outline-button small-button" onClick={() => onCompose(verifyRequestText(detail))}>Ask EDITH to verify</button>}
       <button type="button" className="outline-button small-button" onClick={() => api.openChangeFolder(detail.id).catch(onError)}><Icon name="folder" size={14} /> Open record folder</button>
     </div>
-  </div>;
+  </>;
 }
 
 function ChangeRow({ change, onCompose, onError }) {
-  const [open, setOpen] = useState(false);
-  return <div className="row">
-    <button type="button" className="row-head" aria-expanded={open} onClick={() => setOpen(value => !value)}>
-      <div className="row-main">
-        <div className="row-title"><span>{change.title || change.id}</span> <StatusBadge status={change.status} /></div>
-        <div className="row-sub">{change.id} · {change.host} · {whenLabel(change.updated_at || change.created_at)}</div>
-        <div className="row-sub">{(change.targets ?? []).join(', ')}</div>
-      </div>
-    </button>
-    {open && <ChangeDetail id={change.id} onCompose={onCompose} onError={onError} />}
-  </div>;
+  return <ExpandableRow title={<><span>{change.title || change.id}</span> <StatusBadge status={change.status} /></>}
+    sub={<>
+      <div className="row-sub">{change.id} · {change.host} · {whenLabel(change.updated_at || change.created_at)}</div>
+      <div className="row-sub">{(change.targets ?? []).join(', ')}</div>
+    </>}>
+    <ChangeDetail id={change.id} onCompose={onCompose} onError={onError} />
+  </ExpandableRow>;
 }
 
 export function ChangesPage({ refresh, onError, onCompose }) {
@@ -96,8 +92,7 @@ export function ChangesPage({ refresh, onError, onCompose }) {
     {data && (changes.length
       ? <>
         <div className="script-filters">
-          <input type="search" className="script-search" placeholder="Search changes" aria-label="Search changes" value={query} maxLength={200}
-            onChange={event => setQuery(event.target.value)} />
+          <SearchField value={query} onChange={setQuery} maxLength={200} placeholder="Search changes" label="Search changes" />
           {hosts.length > 1 && <select aria-label="Filter by host" value={host} onChange={event => setHost(event.target.value)}>
             <option value="">All hosts</option>
             {hosts.map(value => <option key={value} value={value}>{value}</option>)}

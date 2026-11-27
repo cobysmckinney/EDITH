@@ -3,9 +3,13 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 // Isolated home: debug packs and the event log are written below it.
 const home = mkdtempSync(join(tmpdir(), "edith-debug-"));
+// The stack frame tests: EDITH's own folder, and a folder outside it.
+const root = fileURLToPath(new URL("../", import.meta.url));
+const fixture = home;
 process.env.HOME = home; process.env.USERPROFILE = home; process.env.EDITH_LOG = "1";
 const { safeConfig, encodeDebugPack, decodeDebugPack, collectDebugPack, buildDebugPack, formatDebugPack, parseDebugPackFile,
   saveDebugPack, listDebugPacks, safeStackFrames, setDebugStateProvider } = await import("../src/debug.js");
@@ -139,4 +143,29 @@ test("a debug pack sends this run's events once: in recent_log while the file lo
     const offline = await collectDebugPack({ probeCua: false });
     assert.ok(offline.events.some((entry) => entry.event === "dedupe_probe"));
   } finally { process.env.EDITH_LOG = previous; }
+});
+
+test("debug packs keep only real stack frames and read config lines with spaces", () => {
+  const error = new Error("x");
+  error.stack = "Error: Command failed\nat line 1 the password is hunter2\n    at real (C:\\Users\\John (Admin)\\proj\\x.js:10:5)";
+  const frames = safeStackFrames(error);
+  assert.equal(frames.length, 1);
+  assert.ok(!frames[0].includes("hunter2") && !frames[0].includes("John"), frames[0]);
+  assert.equal(safeConfig("API_KEY = abc\nAPI_URL = https://api.openai.com/v1\n").api_key_present, true);
+});
+
+test('collectDebugPack reports Cua state without initializing the driver', async () => {
+  const pack = await collectDebugPack();
+  assert.equal(typeof pack.cua.state.driver, 'string');
+  assert.equal(pack.cua.failure, undefined);
+  assert.equal(pack.cua.available, undefined);
+});
+
+test('file:// stack frames with percent-encoded spaces map to EDITH-relative paths', () => {
+  const inside = pathToFileURL(join(root, 'src', 'dir with space', 'tool.js')).href;
+  const outside = pathToFileURL(join(fixture, 'private dir', 'app.js')).href;
+  assert.match(inside, /%20/);
+  const error = new Error('secret');
+  error.stack = `Error: secret\n    at run (${inside}:12:5)\n    at ${pathToFileURL(join(root, 'src', 'agent.js')).href}:3:1\n    at other (${outside}:1:2)`;
+  assert.deepEqual(safeStackFrames(error), ['at run (src/dir with space/tool.js:12:5)', 'at src/agent.js:3:1', 'at other (<external>:1:2)']);
 });

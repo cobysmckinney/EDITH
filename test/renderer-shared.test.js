@@ -1,5 +1,6 @@
 // Shared renderer pieces (#263): the Settings tabs a pointer may name, the
-// remembered on/off flags, and no user-facing text naming a tab that is gone.
+// remembered on/off flags, no user-facing text naming a tab that is gone, the
+// search used by every list page, one outcome-tag map and one expandable row.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
@@ -7,6 +8,11 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { SETTINGS_TABS, settingsPointer } from "../src/desktop/renderer/settings-tabs.js";
 import { readStoredFlag, writeStoredFlag } from "../src/desktop/renderer/stored-flag.js";
+import { filterByWords, searchWords } from "../src/desktop/renderer/search-view.js";
+import { toneTagClass, outcomeTagClass, RUNNING_TAG, PAUSED_TAG } from "../src/desktop/renderer/outcome-tags.js";
+import { filterSkills } from "../src/desktop/renderer/learning-view.js";
+import { filterJobs, healthTagClass } from "../src/desktop/renderer/schedule-view.js";
+import { filterBots, botStatus } from "../src/desktop/renderer/bots-view.js";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
@@ -69,4 +75,81 @@ test("pointers in the renderer are SettingsLinks to real tabs", () => {
     }
   }
   assert.ok(links >= 6, `found ${links}`);
+});
+
+test("a search keeps the items holding every word typed, in any case and order", () => {
+  const items = [{ a: "Weekly inbox summary" }, { a: "Invoice export", b: "monthly" }, { a: 7 }];
+  const fields = (item) => [item.a, item.b];
+  assert.deepEqual(searchWords("  Inbox   WEEKLY "), ["inbox", "weekly"]);
+  assert.deepEqual(searchWords(null), []);
+  assert.equal(filterByWords(items, "", fields), items, "no words: everything, unchanged");
+  assert.deepEqual(filterByWords(items, "weekly INBOX", fields), [items[0]]);
+  assert.deepEqual(filterByWords(items, "monthly invoice", fields), [items[1]], "every field is searched");
+  assert.deepEqual(filterByWords(items, "inbox monthly", fields), [], "every word must be found");
+  assert.deepEqual(filterByWords(items, "7", fields), [], "only strings are searched");
+  assert.deepEqual(filterByWords(null, "x", fields), []);
+});
+
+test("Skills, Schedule and Bots search their own words", () => {
+  const skills = [
+    { name: "browser-research", description: "Research on the web", content: "1. Search\n2. Cite sources" },
+    { name: "inbox-triage", description: "", example: "sort my unread mail", content: "1. Open the inbox" },
+  ];
+  assert.deepEqual(filterSkills(skills, "cite").map((skill) => skill.name), ["browser-research"]);
+  assert.deepEqual(filterSkills(skills, "unread mail").map((skill) => skill.name), ["inbox-triage"]);
+  assert.deepEqual(filterSkills(undefined, "x"), []);
+  const jobs = [
+    { id: "1", name: "Morning brief", prompt: "Summarize my unread email", schedule: "0 8 * * 1-5" },
+    { id: "2", name: "Disk check", kind: "health", health: { checks: ["disk_space"], notify: "always" }, schedule: "every 1h", prompt: "" },
+  ];
+  assert.deepEqual(filterJobs(jobs, "unread").map((job) => job.id), ["1"]);
+  assert.deepEqual(filterJobs(jobs, "weekdays").map((job) => job.id), ["1"], "the schedule as shown, in words");
+  assert.deepEqual(filterJobs(jobs, "disk_space").map((job) => job.id), ["2"], "a health check by its checks");
+  const bots = [{ id: "a", name: "Supplier portal bot", mission: "Check new orders", schedule: null }, { id: "b", name: "Price watch", mission: "Report the price", schedule: "every 1h" }];
+  assert.deepEqual(filterBots(bots, "orders").map((bot) => bot.id), ["a"]);
+  assert.deepEqual(filterBots(bots, "on demand").map((bot) => bot.id), ["a"]);
+  assert.deepEqual(filterBots(bots, "hourly", () => "Every hour, hourly").map((bot) => bot.id), ["b"]);
+});
+
+test("every page tags an outcome from one map", () => {
+  assert.equal(toneTagClass("good"), "tag tag-sage");
+  assert.equal(toneTagClass("warn"), "tag tag-brass");
+  assert.equal(toneTagClass("bad"), "tag tag-rose");
+  assert.equal(toneTagClass("stopped"), "tag");
+  assert.equal(toneTagClass("nonsense"), "tag");
+  assert.equal(outcomeTagClass("Finished"), "tag tag-sage");
+  assert.equal(outcomeTagClass("Partial"), "tag tag-brass");
+  assert.equal(outcomeTagClass("Something new"), "tag tag-rose", "an unknown word is never shown as a success");
+  assert.equal(RUNNING_TAG, "tag tag-brass");
+  assert.equal(PAUSED_TAG, "tag");
+  assert.equal(botStatus({ enabled: true, lastStatus: "running" }).className, RUNNING_TAG);
+  const health = (summary) => ({ kind: "health", lastHealth: { summary } });
+  assert.equal(healthTagClass(health({ ok: 3 })), "tag tag-sage");
+  assert.equal(healthTagClass(health({ ok: 3, warn: 1 })), "tag tag-brass");
+  assert.equal(healthTagClass(health({ ok: 3, error: 1 })), "tag tag-rose");
+  assert.equal(healthTagClass({ kind: "prompt" }), "tag");
+  // No page keeps its own map from a tone to a tag colour.
+  const folder = join(root, "src/desktop/renderer");
+  for (const file of readdirSync(folder).filter((name) => /\.jsx?$/.test(name) && name !== "outcome-tags.js")) {
+    assert.doesNotMatch(readFileSync(join(folder, file), "utf8"), /\b(good|ok|fail|bad):\s*'tag\b/, file);
+  }
+});
+
+test("list rows, search boxes and delete confirmations each have one implementation", () => {
+  const folder = join(root, "src/desktop/renderer");
+  const pages = readdirSync(folder).filter((name) => name.endsWith(".jsx") && name !== "ui.jsx");
+  const uses = { ExpandableRow: 0, SearchField: 0 };
+  for (const file of pages) {
+    const text = readFileSync(join(folder, file), "utf8");
+    assert.doesNotMatch(text, /className="row-head"|className="row-body"/, `${file}: a list row is an ExpandableRow`);
+    assert.doesNotMatch(text, /type="search"/, `${file}: a search box is a SearchField`);
+    assert.doesNotMatch(text, /delete-confirm/, `${file}: a delete asks through ConfirmButton`);
+    for (const name of Object.keys(uses)) uses[name] += (text.match(new RegExp(`<${name}\\b`, "g")) ?? []).length;
+  }
+  assert.ok(uses.ExpandableRow >= 8, `ExpandableRow: ${uses.ExpandableRow}`);
+  assert.ok(uses.SearchField >= 9, `SearchField: ${uses.SearchField}`);
+  assert.match(readFileSync(join(folder, "HistoryPage.jsx"), "utf8"), /<ConfirmButton className="session-delete/);
+  for (const page of ["SkillsPage.jsx", "SchedulePage.jsx", "BotsPage.jsx"]) {
+    assert.match(readFileSync(join(folder, page), "utf8"), /<SearchField /, page);
+  }
 });

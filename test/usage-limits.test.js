@@ -1,6 +1,6 @@
 import test, { beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { isUsageLimitError, nextDayStart, unstatedLimitEnd, UNSTATED_LIMIT_MS } from "../src/usage-limits.js";
+import { isUsageLimitError, nextDayStart, unstatedLimitEnd, UNSTATED_LIMIT_MS, usageLimitResetAt } from "../src/usage-limits.js";
 import { executeLlmCall } from "../src/api.js";
 import { createBalancer, balancedLlmCall, recordUsageLimit } from "../src/load-balancer.js";
 import { balanceRoutes } from "../src/providers.js";
@@ -213,4 +213,13 @@ test("moving off exhausted providers does not use up the retry budget", async ()
   assert.equal(result.text, "From E");
   assert.equal(hosts.length, 5);
   assert.equal(new Set(hosts).size, 5, "each exhausted provider is asked once");
+});
+
+test("a provider's compact reset time counts every part (1h38m is not 38 minutes)", () => {
+  const now = new Date("2026-11-24T10:00:00Z");
+  const minutes = (message) => (usageLimitResetAt(Object.assign(new Error(message), { status: 429 }), now) - now) / 60_000;
+  assert.equal(minutes("Quota resets in 1h38m"), 98);
+  assert.equal(minutes("Quota resets in 1h 38m"), 98);
+  assert.equal(minutes("try again in 2h0m0s"), 120);
+  assert.equal(Math.round(minutes("try again in 12m3.5s") * 60), 724);
 });

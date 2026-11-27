@@ -5,6 +5,7 @@
 import test, { after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -470,4 +471,40 @@ test("a block rule placed after an allow rule stops the call, and the user is to
   const told = ui.events.filter((event) => event[0] === "activity" && /block rules apply wherever they are in the list/.test(String(event[1])));
   assert.equal(told.length, 1);
   assert.equal(told[0][2], "warning");
+});
+
+function shortPath(path) {
+  if (!windows) return null;
+  const result = spawnSync("cmd.exe", ["/d", "/s", "/c", `"for %I in ("${path}") do @echo %~sI"`],
+    { windowsVerbatimArguments: true, encoding: "utf8" });
+  const short = result.stdout?.trim();
+  return short && short.toLowerCase() !== path.toLowerCase() && existsSync(short) ? short : null;
+}
+
+// 18. Allow rules cannot be stretched to chained commands.
+test("command allow rules never auto-allow chained or substituted commands", () => {
+  const { rules } = parseRules({ rules: [{ tool: "run_shell", command: "^git (status|diff|log)\\b", decision: "allow" }] });
+  const decide = (command) => decideApproval({ name: "run_shell", args: { command } }, { readOnly: false, confirmTools: true, rules }).decision;
+  assert.equal(decide("git status"), "allow");
+  for (const command of ["git status; Remove-Item -Recurse C:\\x", "git status | Out-File x", "git log && rm -rf /", "git diff `whoami`",
+    "git status $(Remove-Item x)", "git status\nRemove-Item x", "git log > C:\\Windows\\x", "git status (Remove-Item x)"]) {
+    assert.equal(decide(command), "ask", command);
+  }
+  const chained = "git status; git log";
+  const exact = parseRules({ rules: [alwaysAllowRule({ name: "run_shell", args: { command: chained } })] }).rules;
+  assert.equal(decideApproval({ name: "run_shell", args: { command: chained } }, { readOnly: false, confirmTools: true, rules: exact }).decision, "allow");
+  assert.equal(decideApproval({ name: "run_shell", args: { command: `${chained}; rm x` } }, { readOnly: false, confirmTools: true, rules: exact }).decision, "ask");
+  const deny = parseRules({ rules: [{ tool: "run_shell", command: "^git", decision: "deny" }] }).rules;
+  assert.equal(decideApproval({ name: "run_shell", args: { command: "git status; x" } }, { readOnly: false, confirmTools: false, rules: deny }).decision, "deny");
+});
+
+test("approval path rules compare canonical paths", () => {
+  const target = join(workspace, "approved", "notes.md");
+  mkdirSync(join(workspace, "approved"), { recursive: true });
+  const { rules } = parseRules({ rules: [{ tool: "edit_file", path: `${join(workspace, "approved").replace(/\\/g, "/")}/**`, decision: "allow" }] });
+  const decide = (path) => decideApproval({ name: "edit_file", args: { path } }, { readOnly: false, confirmTools: true, rules }).decision;
+  assert.equal(decide(target), "allow");
+  assert.equal(decide(join(workspace, "approved", "..", "elsewhere.md")), "ask");
+  const short = shortPath(join(workspace, "approved"));
+  if (short) assert.equal(decide(join(short, "notes.md")), "allow");
 });

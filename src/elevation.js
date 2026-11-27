@@ -71,6 +71,7 @@ import { randomBytes } from "node:crypto";
 import { PowerShellSession, SESSION_HOST_SCRIPT, PIPE_PREFIX, listen, killProcessTree } from "./ps-session.js";
 import { workspaceDirectory } from "./workspace.js";
 import { psQuote, psEmbeddedText } from "./powershell-quote.js";
+import { psReplyStatement, readReply } from "./powershell-reply.js";
 import { runPowerShellScript } from "./powershell-run.js";
 import { isScreenLocked } from "./screen-lock.js";
 import { recordDiagnostic } from "./diagnostics.js";
@@ -81,7 +82,6 @@ export { DEFAULT_ADMIN_IDLE_MINUTES };
 const UAC_ANSWER_TIMEOUT_MS = 5 * 60_000;
 const HELPER_EXIT_WAIT_MS = 5_000;
 const PID_POLL_MS = 250;
-const LAUNCH_MARK = "EDITH-LAUNCH:";
 const ERROR_CANCELLED = 1223;
 
 const systemRoot = () => process.env.SystemRoot || process.env.windir || "C:\\Windows";
@@ -157,12 +157,12 @@ async function startProcessElevated({ file, args, signal }) {
     "$ErrorActionPreference = 'Stop'",
     "try {",
     `  $p = Start-Process -FilePath ${psQuote(file)} -ArgumentList ${psQuote(args)} -Verb RunAs -WindowStyle Hidden -PassThru`,
-    `  [Console]::Out.Write(${psQuote(LAUNCH_MARK)} + (ConvertTo-Json -Compress -InputObject @{ ok = $true; pid = $p.Id }))`,
+    `  ${psReplyStatement("@{ ok = $true; pid = $p.Id }")}`,
     "} catch {",
     "  $e = $_.Exception; $code = 0",
     "  while ($null -ne $e -and -not ($e -is [ComponentModel.Win32Exception])) { $e = $e.InnerException }",
     "  if ($null -ne $e) { $code = $e.NativeErrorCode }",
-    `  [Console]::Out.Write(${psQuote(LAUNCH_MARK)} + (ConvertTo-Json -Compress -InputObject @{ ok = $false; code = $code; message = $_.Exception.Message }))`,
+    `  ${psReplyStatement("@{ ok = $false; code = $code; message = $_.Exception.Message }")}`,
     "}",
   ].join("\n");
   const result = await runPowerShellScript(script, UAC_ANSWER_TIMEOUT_MS, signal);
@@ -171,10 +171,8 @@ async function startProcessElevated({ file, args, signal }) {
     if (result.outcome_unknown) throw new ElevationError("timeout", "Nobody answered the UAC prompt in time; the elevated session was not started.");
     throw new Error(result.error);
   }
-  const at = String(result.stdout).lastIndexOf(LAUNCH_MARK);
-  let reply = null;
-  try { reply = JSON.parse(String(result.stdout).slice(at + LAUNCH_MARK.length)); } catch { /* below */ }
-  if (at < 0 || !reply) throw new Error("The UAC launcher did not report a result.");
+  const reply = readReply(result.stdout).value;
+  if (!reply) throw new Error("The UAC launcher did not report a result.");
   if (!reply.ok) {
     const error = new Error(String(reply.message || "Start-Process failed."));
     error.nativeCode = reply.code;

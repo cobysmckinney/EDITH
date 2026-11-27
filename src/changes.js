@@ -46,6 +46,7 @@ import { writeOutputFile } from "./output-files.js";
 import { replaceJsonStoreFile } from "./store-file.js";
 import { recordDiagnostic } from "./diagnostics.js";
 import { snapshotProgram, restoreProgram, ELEVATION_PROGRAM } from "./changes-powershell.js";
+import { hasReply, readReply } from "./powershell-reply.js";
 import { runElevated } from "./elevation.js";
 import { getHost, isLocalHostName } from "./hosts.js";
 import { runRemoteChild, winRmTarget, chatWinRm, assessRemoteCommand, REMOTE_FILE_BUDGET_BYTES } from "./remote.js";
@@ -145,7 +146,7 @@ function elevatedSessionRunner(owner) {
       if (run?.not_executed) return { error: run.error, not_executed: true };
       if (run?.timed_out || run?.cancelled) return { error: run.error, outcome_unknown: true };
       const stdout = String(run?.stdout ?? "");
-      if (run?.error && !stdout.includes("@@EDITH@@")) return { error: run.error, outcome_unknown: true };
+      if (run?.error && !hasReply(stdout)) return { error: run.error, outcome_unknown: true };
       return { stdout };
     },
     async runScript({ script, scriptPath, logPath, timeoutMs, signal }) {
@@ -172,7 +173,7 @@ function remoteRunner(host, context = {}) {
     kind: "remote", host,
     async runProgram(script, { timeoutMs, signal, files = {}, collect = "" } = {}) {
       const run = await runRemoteChild(host, { files: { ...files, "main.ps1": bom(script) }, collect, timeoutMs: clampTimeout(timeoutMs), signal, state, winrm: transport });
-      if (run.error && !String(run.output ?? "").includes("@@EDITH@@")) return { error: `${host.name}: ${run.error}`, outcome_unknown: !run.connect_failed };
+      if (run.error && !hasReply(run.output)) return { error: `${host.name}: ${run.error}`, outcome_unknown: !run.connect_failed };
       return { stdout: run.output, files: run.files, skipped: run.skipped };
     },
     async runScript({ script, scriptPath, logPath, timeoutMs, signal }) {
@@ -229,18 +230,16 @@ function readOnlyHostError(record, action) {
   return { error: `Not executed: ${record.host} is marked read-only, so ${action} is refused. Nothing was changed. The user can clear read_only with host_update if this change is intended.`, not_executed: true, read_only_host: true };
 }
 
-// Runs one generated program and parses its @@EDITH@@ JSON reply. Remote
+// Runs one generated program and parses its reply line. Remote
 // runners also return the files the program wrote (collect prefix).
 async function runProgram(runner, script, { timeoutMs = SNAPSHOT_TIMEOUT_MS, signal, files, collect } = {}) {
   const reply = await runner.runProgram(script, { timeoutMs, signal, ...(files ? { files } : {}), ...(collect ? { collect } : {}) });
   if (reply?.error) return { ok: false, error: reply.error, outcome_unknown: reply.outcome_unknown === true };
   const text = String(reply?.stdout ?? "");
-  const marker = text.lastIndexOf("@@EDITH@@");
-  if (marker < 0) return { ok: false, error: `Unexpected PowerShell reply: ${text.trim().slice(0, 300) || "(empty)"}` };
-  let parsed;
-  try { parsed = JSON.parse(text.slice(marker + 9)); }
-  catch { return { ok: false, error: `Unreadable PowerShell reply: ${text.slice(marker + 9, marker + 309)}` }; }
-  return reply.files ? { ...parsed, files: reply.files, skipped: reply.skipped ?? [] } : parsed;
+  const read = readReply(text);
+  if (read.missing) return { ok: false, error: `Unexpected PowerShell reply: ${text.trim().slice(0, 300) || "(empty)"}` };
+  if (read.unreadable !== undefined) return { ok: false, error: `Unreadable PowerShell reply: ${read.unreadable}` };
+  return reply.files ? { ...read.value, files: reply.files, skipped: reply.skipped ?? [] } : read.value;
 }
 
 // Large inputs (scripts) go through a JSON file: -EncodedCommand is limited

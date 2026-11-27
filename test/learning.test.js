@@ -24,7 +24,8 @@ const { checkSkillSafety } = await import("../src/learning/safety.js");
 const { readSkillFile, undoSkillChange, skillHistory, recordSkillUse, restoreSkillVersion, HISTORY_DIR, ARCHIVE_DIR } = await import("../src/learning/skill-store.js");
 const { listSuggestions, readLearningConfig } = await import("../src/learning/state.js");
 const { runCurator, parseCuratorReply } = await import("../src/learning/curator.js");
-const { searchSessions, refreshSessionIndex, tokenize, readSessionExcerpt, messageTexts } = await import("../src/learning/session-index.js");
+const { searchSessions, refreshSessionIndex, tokenize, readSessionExcerpt, messageTexts, rankSessions } = await import("../src/learning/session-index.js");
+const { skillsForConversation } = await import("../src/built-in-skills.js");
 const { learningIdle, createLearner } = await import("../src/learning/learner.js");
 const { lastCurated } = await import("../src/learning/state.js");
 const { recalledMemoriesNote, skillHintsNote } = await import("../src/features/learning.js");
@@ -931,4 +932,22 @@ test("skill badges, stats text and the learning setting", () => {
   assert.equal(skillStatsText({ stats: { uses: 1, successes: 1 } }), "Used 1 time · 1 worked");
   assert.deepEqual(desktopSettingsChanges({ learningMode: "suggest" }), { LEARNING: "suggest" });
   assert.throws(() => desktopSettingsChanges({ learningMode: "always" }), /learns/);
+});
+
+test("redaction leaves ordinary prose, token counts and paths alone and still removes secrets", () => {
+  for (const plain of ["Press the Windows-key then type cmd", "public-key authentication", "per-token cost", "max_tokens = 2000", "tokens: 1500",
+    "https://portal.example.com/app/tickets/queue/unassigned/view2/list-all-items", "/usr/local/lib/python3/site-packages/requests/adapters"]) {
+    assert.equal(containsSecret(plain), false, plain);
+  }
+  assert.equal(redactText("Connect-Server -Password hunter2"), "Connect-Server -Password <redacted>");
+  assert.equal(redactText("tool --key abc123"), "tool --key <redacted>");
+  assert.equal(containsSecret("token = abc123def"), true);
+  assert.equal(containsSecret("aGVsbG8gd29ybGQgdGhpcyBpcyBhIHNlY3JldCB0b2tlbiAxMjM0NTY3ODkw"), true);
+});
+
+test("session search and skill matching treat names and query words as text", () => {
+  const index = { docs: { a: { tf: { typeerror: 1, widget: 1 }, length: 2, savedAt: "1" }, b: { tf: { constructor: 2 }, length: 2, savedAt: "2" } } };
+  assert.deepEqual(rankSessions(index, "TypeError: Widget is not a constructor").map((entry) => entry.id).sort(), ["a", "b"]);
+  const skills = [{ name: "c++ tips", content: "x", description: "" }, { name: "todo (wip", content: "y", description: "" }];
+  assert.doesNotThrow(() => skillsForConversation(skills, ["use the todo and c++ tips please"]));
 });

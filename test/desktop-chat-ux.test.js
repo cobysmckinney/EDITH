@@ -463,3 +463,20 @@ test("the website demo stubs the two Help methods", () => {
   assert.equal(demoHelpTopic("commands").title, "Commands");
   assert.throws(() => demoHelpTopic("../README"), /Unknown help topic/);
 });
+
+test("while busy, /stop stops, known commands are refused and other text is a correction", () => {
+  assert.equal(busyInputAction("/stop", COMMAND_DETAILS), "stop");
+  assert.equal(busyInputAction("  /STOP ", COMMAND_DETAILS), "stop");
+  assert.equal(busyInputAction("/new", COMMAND_DETAILS), "refuse");
+  assert.equal(busyInputAction("/skills run x y", COMMAND_DETAILS), "refuse");
+  assert.equal(busyInputAction("use the other file", COMMAND_DETAILS), "update");
+  assert.equal(busyInputAction("/home/me/report.txt is the right one", COMMAND_DETAILS), "update");
+});
+
+test("slash suggestions: only while typing the command word, and only /stop while busy", () => {
+  const commands = [{ command: "/save" }, { command: "/sessions" }, { command: "/stop" }];
+  assert.deepEqual(commandSuggestions("/s", commands, false).map((item) => item.command), ["/save", "/sessions", "/stop"]);
+  assert.deepEqual(commandSuggestions("/s", commands, true).map((item) => item.command), ["/stop"]);
+  assert.deepEqual(commandSuggestions("/save now", commands, false), []);
+  assert.deepEqual(commandSuggestions("hello", commands, false), []);
+});
