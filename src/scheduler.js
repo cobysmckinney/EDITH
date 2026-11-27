@@ -17,6 +17,7 @@ import { recordDiagnostic } from "./diagnostics.js";
 import { reportIncident } from "./incidents.js";
 import { taskReceiptReport } from "./task-evidence.js";
 import { processAlive, PROCESS_STARTED_AT } from "./process-owner.js";
+import { BROWSER_CHANNEL_ENV } from "./browser/run-channel.js";
 
 const LOCK_PATH = join(CONFIG_DIR, "scheduler.lock");
 const MAIN_PATH = fileURLToPath(new URL("./main.js", import.meta.url));
@@ -183,15 +184,22 @@ function parseJobResult(stdout) {
 
 // Launches one job in a child process and resolves with its result. Under
 // Electron, ELECTRON_RUN_AS_NODE makes the same executable behave as Node.
-export function spawnJobProcess(job, { onSpawn = () => {}, timeoutMs = JOB_TIMEOUT_MS } = {}) {
+// serve(child): the owner serves the run over its IPC channel (the desktop's
+// browser, src/browser/run-channel.js); only such a run is told it may ask.
+export function spawnJobProcess(job, { onSpawn = () => {}, timeoutMs = JOB_TIMEOUT_MS, serve = null } = {}) {
   return new Promise((resolve) => {
     const cwd = job.workspace && existsSync(job.workspace) ? job.workspace : homedir();
+    const { [BROWSER_CHANNEL_ENV]: _inherited, ...env } = process.env;
+    const offers = serve ? { [BROWSER_CHANNEL_ENV]: "1" } : {};
     const child = spawn(process.execPath, [MAIN_PATH, "run-job", job.id], {
-      cwd, env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", EDITH_SCHEDULED_CHILD: "1" }, stdio: ["ignore", "pipe", "pipe", "ipc"],
+      cwd, env: { ...env, ...offers, ELECTRON_RUN_AS_NODE: "1", EDITH_SCHEDULED_CHILD: "1" }, stdio: ["ignore", "pipe", "pipe", "ipc"],
       windowsHide: true, detached: process.platform !== "win32",
     });
     if (child.pid) {
       try { onSpawn(child.pid); } catch (error) { recordDiagnostic("scheduled_job_spawn_record_failed", { job: job.id, phase: "scheduler", error }); }
+    }
+    if (serve) {
+      try { serve(child); } catch (error) { recordDiagnostic("scheduled_job_serve_failed", { job: job.id, phase: "scheduler", error }); }
     }
     let stdout = "";
     let timedOut = false;
@@ -665,6 +673,11 @@ export async function runJobHere(jobId, { createAgent, notify } = {}) {
   return { outcome, sessionId, runRecord, reply: reply.slice(0, 2_000), error: errors[0] };
 }
 
+async function useOwnersBrowser() {
+  const [{ setBrowserHost }, { createRunBrowserHost }] = await Promise.all([import("./browser/host.js"), import("./browser/run-channel.js")]);
+  setBrowserHost(createRunBrowserHost());
+}
+
 // Entry point for `node src/main.js run-job <id>`.
 // The owner reads the result from stdout; the job then disconnects its IPC
 // channel so nothing keeps the process alive (a listening channel would hold
@@ -675,6 +688,9 @@ export async function runJobCli(jobId) {
     const notify = sendRunNotification;
     // Direct jobs (health checks) never load the agent (and so never reach a model).
     const job = findJob(jobId);
+    // The run's browser tool asks the desktop app that started it, or says
+    // that none did (src/browser/run-channel.js).
+    if (disarm && !isDirectJob(job)) await useOwnersBrowser();
     const result = isDirectJob(job) ? await runDirectJobHere(job, { notify })
       : await runJobHere(jobId, { createAgent: (await import("./agent.js")).createAgent, notify });
     await new Promise((resolve) => process.stdout.write(`\n${RESULT_MARKER}${JSON.stringify(result)}\n`, () => resolve()));

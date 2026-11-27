@@ -147,6 +147,7 @@ and cannot call any of this.
 | `focus()` | `true` | Gives the keyboard to the shown page. |
 | `answerDialog(tabId, accept, text = null)` | boolean | Answers the tab's waiting page dialog: OK (`true`) or Cancel, with a prompt's text (at most 2,000 characters). `false` when none is waiting. |
 | `chooseCertificate(tabId, requestId, index = null)` | boolean | Answers a site's request for a client certificate (a smart card's, or one installed on this computer): `index` is the chosen one's place in the request's `choices`, `null` continues without a certificate. `false` when that request is no longer waiting. Only the user answers; the browser tool cannot. |
+| `handoff(tabId, done)` | boolean | Hands back a tab EDITH handed to the user (`tab.handoff`): `done` `true` is "Done, continue", `false` is "I can't do this". `false` when no hand-off is waiting there. |
 | `clearData()` | `true` | Clears the browser's cookies, site data and cache, then reloads the tabs. |
 | `showDownload(downloadId)` | `true` | Shows a finished download in its folder. The renderer never sees or sends a path. |
 
@@ -156,9 +157,17 @@ Tab = { id, title, url, loading, canGoBack, canGoForward,
         agent,      // EDITH acted in this tab moments ago
         crashed,
         dialog,     // { type: 'alert'|'confirm'|'prompt', message, default_text? } waiting for an answer, or null
-        certificate } // a site waiting for the user's client certificate, or null:
+        certificate, // a site waiting for the user's client certificate, or null:
                     // { id, site, choices: [{ name, issuer, serial, expires, expired, uses: string[] }] }
+        handoff }   // EDITH handed this tab to the user, or null: { reason, waiting }.
+                    // reason is model text (at most 200 characters): render it as text.
+                    // waiting: EDITH holds its work (show with wait) until handoff() or
+                    // 10 minutes; otherwise it is a notice that goes when EDITH acts there.
 ```
+
+Tabs a scheduled or bot run opened (`src/browser/run-channel.js`) are listed
+here like any other, opened without raising the panel and closed when the run
+ends. The chats' browser tool does not see them, and the run sees only them.
 
 Tab ids match `/^t[1-9][0-9]{0,5}$/`, download ids `/^d[1-9][0-9]{0,8}$/`,
 certificate request ids `/^c[1-9][0-9]{0,8}$/`; all are checked in the preload
