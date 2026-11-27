@@ -12,6 +12,7 @@ import { AGENT_TOOL_DEFINITIONS } from "./agent-tools.js";
 import { FEATURE_TOOL_DEFINITIONS, FEATURE_READ_ONLY_TOOLS, withFeatureParameters } from "./features/index.js";
 import { LOAD_TOOLS_DEFINITION, LOAD_TOOLS_NAME } from "./toolsets.js";
 import { sourceSkillApprovalText } from "./learning/from-source.js";
+import { overwriteApprovalDetail, deleteApprovalDetail } from "./file-change-preview.js";
 
 // A tool batch only runs concurrently when every call is read-only. Anything
 // that can change the filesystem or the machine stays serial and ordered.
@@ -219,6 +220,8 @@ export const TOOL_DEFINITIONS = withFeatureParameters([
   },
   {
     type: "function",
+    // A whole-file overwrite shows the lines it removes and adds.
+    approvalDetail: overwriteApprovalDetail,
     function: {
       name: "edit_file",
       description: "Change a local text file. old_str must match exactly once (include more surrounding text, or pass replace_all:true to change every match); empty old_str creates a new file only. Whole-file overwrite requires overwrite:true and the expected_revision from read_file. Pass expected_revision on exact edits too: without it only the matching text is checked. Files with one line-ending style keep it; mixed-ending files need exact text and use new_str verbatim. Writes keep mode, symlink targets and UTF-8/UTF-16 encoding with any byte order mark; multiply hardlinked and legacy ANSI files are refused.",
@@ -342,6 +345,8 @@ export const TOOL_DEFINITIONS = withFeatureParameters([
   },
   {
     type: "function",
+    // A recursive delete says how many files and how much data it removes.
+    approvalDetail: deleteApprovalDetail,
     function: {
       name: "delete_path",
       description:
