@@ -2,6 +2,7 @@ import React, { useCallback, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { useLoader, formatTokens, whenLabel } from './ui.jsx';
 import { cachedPercent, clockLabel, contextSegments, entryParts, formatCost, logView } from './activity-view.js';
+import { copyText } from './clipboard.js';
 
 const api = window.edith;
 const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`;
@@ -101,20 +102,38 @@ function LogSection({ entries, reasoning, onReasoningChange }) {
   </section>;
 }
 
+// One saved pack: what it is, when, and its Copy and View contents actions.
+// Both read the pack by its listed name; the text is shown as plain text.
+function PackRow({ pack, viewing, onView, onError }) {
+  const [copied, setCopied] = useState(false);
+  const copy = () => api.debugPack(pack.name, 'file').then(copyText)
+    .then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }, onError);
+  return <div className="pack-row">
+    <span>{pack.trigger === 'incident' ? (pack.kind || 'problem').replaceAll('_', ' ') : 'Snapshot'}</span>
+    <span className={`tag ${pack.trigger === 'incident' ? 'tag-rose' : ''}`}>{pack.trigger === 'incident' ? 'Automatic' : 'Manual'}</span>
+    <span>{whenLabel(pack.modified)}</span>
+    <button type="button" className="text-button small-button" onClick={copy}>{copied ? 'Copied' : 'Copy'}</button>
+    <button type="button" className="text-button small-button" aria-pressed={viewing} onClick={onView}>View contents</button>
+  </div>;
+}
+
 // Debug packs stay one click away at the foot of the drawer; the list of
 // saved packs opens above the buttons.
 function DiagnosticsBar({ refresh, onError }) {
   const { data, reload } = useLoader(api.diagnostics, refresh);
   const [open, setOpen] = useState(false);
+  const [shown, setShown] = useState(null);
   const packs = data?.packs ?? [];
   const snapshot = () => api.debug().then(reload).then(() => setOpen(true)).catch(onError);
+  const view = name => {
+    if (shown?.name === name) { setShown(null); return; }
+    api.debugPack(name, 'contents').then(text => setShown({ name, text: String(text) }), onError);
+  };
   return <section className="drawer-foot" aria-label="Diagnostics">
     {open && <div id="debug-packs" className="pack-list">
-      {packs.length ? packs.slice(0, 6).map(pack => <div className="pack-row" key={pack.name}>
-        <span>{pack.trigger === 'incident' ? (pack.kind || 'problem').replaceAll('_', ' ') : 'Snapshot'}</span>
-        <span className={`tag ${pack.trigger === 'incident' ? 'tag-rose' : ''}`}>{pack.trigger === 'incident' ? 'Automatic' : 'Manual'}</span>
-        <span>{whenLabel(pack.modified)}</span>
-      </div>) : <p className="drawer-note">None yet. EDITH saves one on its own whenever something goes wrong.</p>}
+      {packs.length ? packs.slice(0, 6).map(pack => <PackRow key={pack.name} pack={pack} viewing={shown?.name === pack.name}
+        onView={() => view(pack.name)} onError={onError} />) : <p className="drawer-note">None yet. EDITH saves one on its own whenever something goes wrong.</p>}
+      {shown && <pre className="pack-contents" aria-label="Debug pack contents">{shown.text}</pre>}
     </div>}
     <div className="drawer-foot-bar">
       <button type="button" className="text-button small-button" aria-expanded={open} aria-controls="debug-packs" onClick={() => setOpen(value => !value)}>

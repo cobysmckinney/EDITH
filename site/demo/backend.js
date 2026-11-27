@@ -381,6 +381,8 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
       error: '', refreshedAt: null, refreshHours: 4, refreshError: '', clouds: ['Global', 'USGov', 'USGovDoD'], cloud: 'Global' } })) },
     getSettings: value(() => data.settings),
     permissions: value(() => data.permissions),
+    // The demo saves no debug packs, so there is none to read or copy.
+    debugPack: refuse,
     subagents: { view: value(() => data.subagents) },
     // EDITH's browser is part of the desktop app: the demo's panel stays empty.
     browser: { state: value(() => ({ tabs: [], activeTabId: null, downloads: [] })), setBounds: value(() => true), focus: value(() => true) },

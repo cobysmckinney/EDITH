@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { createAgent } from '../agent.js';
-import { collectDebugPack, saveDebugPack, setDebugStateProvider } from '../debug.js';
+import { collectDebugPack, saveDebugPack, savedDebugPackText, setDebugStateProvider } from '../debug.js';
 import { installCrashReporting, reportIncident, onIncidentSaved } from '../incidents.js';
 import { startScheduler, sendRunNotification } from '../scheduler.js';
 import * as data from './data.js';
@@ -660,6 +660,8 @@ function installDataHandlers() {
   handle('permission-add', rule => data.addPermissionFromDesktop(rule));
   handle('permission-remove', index => data.removePermissionFromDesktop(index));
   handle('diagnostics', () => data.diagnosticsView());
+  // A listed pack, by name: its plain-text summary or its file's text.
+  handle('debug-pack', (name, view) => savedDebugPackText(name, view));
   // Subagent overrides apply from each chat's next model round.
   handle('subagents', () => subagents.subagentsView());
   handle('subagents-save', settings => subagents.saveSubagentsFromDesktop(settings));
