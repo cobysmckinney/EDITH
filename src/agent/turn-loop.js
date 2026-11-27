@@ -204,7 +204,7 @@ export function installTurnLoop(ctx) {
         if (ui.toolFinished) return ui.toolFinished(tool, result);
         if (signal.aborted) return undefined;
         const location = toolLocation(tool.args);
-        return ui.message("TOOL", `${tool.name}${location ? `: ${location}` : ""}\n${summarizeToolResult(result)}`);
+        return ui.message("TOOL", `${tool.name}${location ? `: ${location}` : ""}\n${summarizeToolResult(result, tool)}`);
       },
     };
   }

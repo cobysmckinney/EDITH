@@ -14,6 +14,7 @@ import { assessRemoteCommand, runRemote, chatWinRm, hostTest, connectScript, FAN
 import { collectFacts, VOLATILE_FACTS } from "../host-facts.js";
 import { writeOutputFile } from "../output-files.js";
 import { recordDiagnostic } from "../diagnostics.js";
+import { commonTarget } from "../tool-presentation.js";
 
 // The chat's PSSession cache (shared with script_run host and remote changes).
 const winrm = chatWinRm;
@@ -282,6 +283,13 @@ function environmentContext() {
 
 export default {
   name: "remote-hosts",
+  present: {
+    ...Object.fromEntries(Object.entries({
+      host_list: "Listing hosts", host_add: "Adding host", host_update: "Updating host", host_remove: "Removing host",
+      host_test: "Testing host", host_credential_set: "Storing credential", host_facts: "Checking host facts", host_note: "Noting host fact",
+    }).map(([tool, label]) => [tool, { label, target: (args) => commonTarget(args) || args.name || args.host }])),
+    run_remote: { label: "Running on hosts", target: (args) => commonTarget(args) || (Array.isArray(args.hosts) ? args.hosts.join(", ") : "") },
+  },
   platforms: ["win32"],
   group: {
     id: "hosts",

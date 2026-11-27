@@ -500,6 +500,49 @@ INSTALLING AND MOVING EDITH
            EDITH_NODE if node is not on PATH or in the standard Node.js
            install folder. Re-run after moving the EDITH folder.
 
+       Uninstalling an installed copy (the website's installers):
+       node src/main.js uninstall [--data] [--yes]   (edith uninstall)
+           Lists what it found, with sizes, and asks once, then removes the
+           shortcuts or applications-menu entry that run this copy, the edith
+           command, the unpacked desktop runtime (%LOCALAPPDATA%/edith-electron,
+           shared by every EDITH on the computer and downloaded again when
+           needed) and the install folder. ~/.edith is kept unless --data is
+           given. Node.js is never touched. A runtime under Program Files
+           (-AllUsers) and all-users shortcuts are listed as needing an
+           administrator. It refuses in a git checkout, and while EDITH runs
+           (the app, chats finishing in the background, the terminal or the
+           scheduler). install-edith.ps1 -Remove [-Data] and install-edith.sh
+           --remove [--data] run it in an installed copy. Electron's own cache
+           (%APPDATA%/Electron) is left in place, since other Electron apps run
+           from source may share it.
+
+       Moving your data to another computer:
+       node src/main.js export <folder> [--with-keys]
+       node src/main.js import <folder> [--replace]
+           (also Settings, Storage and updates, Move to another computer)
+           export writes a new or empty folder: edith-export.json (EDITH
+           version, date, what it holds) and edith-data/ with your memories,
+           skills with their history and versions, custom tools, subagents,
+           scripts, saved and recovered conversations, schedule.json and bot
+           notebooks with their run reports, permission rules, usage totals,
+           the host inventory, and config and providers.json with every API
+           key removed. --with-keys keeps the keys, in plain text: keep the
+           folder private. It never copies the Microsoft 365 sign-in (graph/,
+           encrypted for one Windows account), the browser profile with its
+           cookies and site data, host credentials, connections.json (never
+           read), logs, debug packs, the search index, downloads,
+           attachments, the dictation model, health baselines, change
+           records, locks or background records. No archive format: copy the
+           folder however you like.
+           import refuses while EDITH runs, and changes nothing when this
+           computer already has data for any of those entries unless
+           --replace is given; what --replace replaces is moved to
+           ~/.edith/import-backup-<time>, not deleted. It ends with what to
+           redo here: API keys, the Microsoft 365 sign-in, browser sign-ins,
+           host credentials, and scheduled tasks whose folder does not exist
+           on this computer. In the desktop app, Import… shows what an export
+           holds and the command to run once EDITH is closed.
+
        Vendored bundle — for transferring to the work computer:
        npm run release:vendored   (npm run bundle remains an alias)
            Writes release/vendored/EDITH-<version>-vendored-<commit>.zip from the last commit and
@@ -1714,11 +1757,20 @@ TOOL EXECUTION PROTOCOLS
            Export default { name, description, parameters, execute, effect }.
            effect is optionally "read-only" or "mutating"; unspecified means
            potentially mutating. Read-only declarations are trusted metadata,
-           not enforcement. execute(args, { signal, requestId, generation })
-           should honor cancellation. Ignoring signal may allow external side
+           not enforcement. execute(args, { signal, workspace, onOutput,
+           requestId, generation }) should honor cancellation; workspace is
+           the chat's working folder (use it instead of process.cwd()), and
+           onOutput(text) shows live progress in the step, for the user only.
+           Ignoring signal may allow external side
            effects after EDITH stops awaiting the tool; late results cannot
            update replaced history or UI. Names must be valid and unique, not
-           built-in/prototype-reserved names. Invalid modules appear in /tools.
+           built-in/prototype-reserved names. A description and an execute
+           function are required. A module that fails to load is left out of
+           the model's tools and reported once as an Activity warning naming
+           the file and the error; /tools status and Settings, Storage and
+           updates, Custom tools list every file with its status.
+           /tools new <name> writes a commented template (<name>.mjs) that
+           loads as it is; it never overwrites a file.
            Parameters use a bounded JSON Schema subset: explicit single types,
            properties/required/boolean additionalProperties, array items,
            enum, numeric bounds, string/item length bounds, and annotations.

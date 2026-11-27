@@ -27,7 +27,13 @@ Run as administrator. Unpacks the desktop runtime under
 from Program Files can run it) and creates shortcuts for every user.
 
 .PARAMETER Remove
-Deletes the shortcuts this script created.
+Deletes the shortcuts this script created. In an installed copy (one the
+website installed: it has release.json and no .git), runs
+node src\main.js uninstall instead: it lists and asks, then also removes the
+desktop runtime it unpacked and the install folder. Your data is kept.
+
+.PARAMETER Data
+With -Remove in an installed copy: also deletes your data (~\.edith).
 
 .PARAMETER NoDeps
 Skips npm ci when node_modules is missing.
@@ -45,6 +51,7 @@ Folders for the shortcuts, separated by ";" (default: Desktop and Start Menu).
 param(
   [switch]$AllUsers,
   [switch]$Remove,
+  [switch]$Data,
   [switch]$NoDeps,
   [switch]$SkipRuntimeCheck,
   [string]$Node,
@@ -312,10 +319,29 @@ function Remove-EdithShortcuts {
   if (-not $removed) { Write-Host '  No EDITH shortcuts were found.' -ForegroundColor DarkGray }
 }
 
+# A copy the website installed; a git checkout only ever loses its shortcuts.
+function Test-InstalledCopy([string]$Repo) {
+  return (Test-Path -LiteralPath (Join-Path $Repo 'release.json')) -and -not (Test-Path -LiteralPath (Join-Path $Repo '.git'))
+}
+
+# node src\main.js uninstall, in this console so it can ask. It runs from the
+# home folder: Windows cannot delete a folder a console is still in.
+function Invoke-Uninstall([string]$Repo) {
+  $nodePath = (Resolve-Path -LiteralPath (Find-Node)).Path
+  $arguments = @((Join-Path $Repo 'src\main.js'), 'uninstall')
+  if ($Data) { $arguments += '--data' }
+  Set-Location -LiteralPath $HOME
+  & $nodePath @arguments
+  exit $LASTEXITCODE
+}
+
 $Style = Get-ConsoleStyle
 $repo = Get-RepoFolder
 if ($AllUsers -and -not (Test-Elevated)) { Stop-Setup '-AllUsers needs an administrator PowerShell (Run as administrator).' }
-if ($Remove) { Remove-EdithShortcuts; exit 0 }
+if ($Remove) {
+  if ((Test-InstalledCopy $repo) -and -not $ShortcutDirectories) { Invoke-Uninstall $repo }
+  Remove-EdithShortcuts; exit 0
+}
 
 if (-not $Nested) { Write-Heading 'Setting up EDITH to run from this folder with Node.js' $repo }
 $nodePath = (Resolve-Path -LiteralPath (Find-Node)).Path

@@ -113,8 +113,19 @@ async function approvalDetail(args = {}) {
 }
 definition.approvalDetail = approvalDetail;
 
+// Step labels by operation. Typed text is never part of a label.
+const BROWSER_LABELS = {
+  status: "Checking browser", tabs: "Listing tabs", open: "Opening page", navigate: "Opening page", back: "Going back",
+  forward: "Going forward", reload: "Reloading page", close_tab: "Closing tab", show: "Showing tab", snapshot: "Reading page",
+  read: "Reading page text", screenshot: "Looking at page", click: "Clicking on page", type: "Typing on page", fill: "Filling in form",
+  press: "Pressing key", select: "Choosing option", scroll: "Scrolling page", upload: "Attaching files",
+  wait_for: "Waiting for page", dialog: "Answering page dialog", downloads: "Checking downloads",
+};
+
 export default {
   name: "browser",
+  // How its steps read, by operation (src/tool-presentation.js).
+  present: { [BROWSER_TOOL_NAME]: { label: (args) => BROWSER_LABELS[args.operation] || "Using browser" } },
   // Only the desktop app has the embedded browser.
   // A scheduled or bot run asks the desktop app that started it (src/browser/run-channel.js).
   available: () => Boolean(process.versions.electron) || process.env.EDITH_SCHEDULED_CHILD === "1",

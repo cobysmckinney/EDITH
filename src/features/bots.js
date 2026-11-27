@@ -203,6 +203,12 @@ function chatTurnFinished(event, state) {
 
 export default {
   name: "bots",
+  present: {
+    bot_create: { label: "Creating bot" }, bot_list: { label: "Checking bots" }, bot_get: { label: "Reading bot" },
+    bot_update: { label: "Updating bot" }, bot_run: { label: "Starting bot" }, bot_notebook: { label: "Updating bot notebook" },
+    bot_delete: { label: "Deleting bot" }, schedule_task: { label: "Scheduling" }, list_scheduled_tasks: { label: "Checking schedule" },
+    cancel_scheduled_task: { label: "Cancelling schedule" }, update_scheduled_task: { label: "Updating schedule" },
+  },
   createState: () => ({ botId: null, reviewer: createChatReviewer() }),
   disposeState: (state) => state?.reviewer?.close(),
   onRequestFinished: (event, { state }) => chatTurnFinished(event, state),

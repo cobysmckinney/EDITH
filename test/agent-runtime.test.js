@@ -2484,3 +2484,20 @@ test("a tool's live output reaches the UI as step progress, never the model or d
   assert.doesNotMatch(JSON.stringify(agent.conversation ?? []), /LIVE-ONLY-CHUNK/);
   assert.doesNotMatch(JSON.stringify(diagnosticEvents()), /LIVE-ONLY-CHUNK/);
 });
+
+test("a custom tool's load error is one Activity warning per change, not one per refresh", async () => {
+  let tools = [{ name: "broken.mjs", filename: "broken.mjs", path: "broken.mjs", error: "Unexpected token '}'" }];
+  const ui = mockUi();
+  const agent = createAgent(ui, { executeLlmCall: async () => final(), loadCustomTools: async () => tools });
+  await agent.start();
+  const warnings = () => ui.events.filter(([name, text, level]) => name === "activity" && level === "warning" && /^Custom tool /.test(text)).map(([, text]) => text);
+  assert.deepEqual(warnings(), ["Custom tool broken.mjs did not load: Unexpected token '}'"]);
+  await agent.submit("/skills");
+  await agent.submit("/skills");
+  assert.equal(warnings().length, 1);
+  tools = [{ ...tools[0], error: "broken.mjs has no execute(args, context) function." }];
+  await agent.submit("/skills");
+  assert.equal(warnings().length, 2);
+  assert.match(warnings()[1], /no execute/);
+  await agent.quit();
+});

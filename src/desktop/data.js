@@ -9,7 +9,7 @@ import { listMemories, saveMemory, deleteMemory, MEMORY_TYPES } from '../memory.
 import { readJobs, addJob, setJobEnabled, queueJobRun, findJob, isBotJob, runReportText, updateJob } from '../schedule.js';
 import { recentRuns, botFromScheduledTask } from '../bots.js';
 import { schedulerStatus, removeScheduledJob } from '../scheduler.js';
-import { readBuiltInSkills, readUserSkills } from '../extensions.js';
+import { readBuiltInSkills, readUserSkills, loadCustomTools, customToolsView } from '../extensions.js';
 import { readApprovalRules, addApprovalRule, removeApprovalRule, moveApprovalRule, parseRules, ruleNote } from '../approvals.js';
 import { TOOL_DEFINITIONS } from '../tool-definitions.js';
 import { PROPOSE_PLAN_NAME } from '../agent/modes.js';
@@ -26,7 +26,7 @@ import { SCHEDULE_RUNS_DIR, SKILLS_DIR, MEMORY_DIR, DEBUG_DIR, LOG_DIR, ATTACHME
 
 const shortText = (value, limit) => typeof value === 'string' && value.length <= limit;
 
-export const FOLDERS = { skills: SKILLS_DIR, memory: MEMORY_DIR, debug: DEBUG_DIR, logs: LOG_DIR, attachments: ATTACHMENTS_DIR, runs: SCHEDULE_RUNS_DIR, scripts: SCRIPTS_DIR, subagents: SUBAGENTS_DIR,
+export const FOLDERS = { skills: SKILLS_DIR, memory: MEMORY_DIR, debug: DEBUG_DIR, logs: LOG_DIR, attachments: ATTACHMENTS_DIR, runs: SCHEDULE_RUNS_DIR, scripts: SCRIPTS_DIR, subagents: SUBAGENTS_DIR, tools: TOOLS_DIR,
   // Recorded changes exist only with the Windows admin pack.
   ...(windowsAdminAvailable() ? { changes: CHANGES_DIR } : {}) };
 
@@ -275,6 +275,12 @@ export function usageView(session) {
 export function usageReportView(period) {
   if (typeof period !== 'string' || !Object.hasOwn(USAGE_PERIODS, period)) throw new Error('Choose 24h, 7d, 30d or 90d.');
   return { ...usageReport(period), priced: pricesConfigured() };
+}
+
+// Settings, Custom tools: each file in ~/.edith/tools with its tool's name and
+// effect, or why it did not load. Plain fields only; the modules stay here.
+export async function customToolsSettingsView() {
+  return { tools: customToolsView(await loadCustomTools()), folder: TOOLS_DIR };
 }
 
 export function diagnosticsView() {

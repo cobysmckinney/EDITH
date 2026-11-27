@@ -1,0 +1,285 @@
+// node src/main.js uninstall [--data] [--yes]: removes what the installers
+// created for an installed copy (release.json, no .git): the shortcuts and
+// applications-menu entry, the `edith` command, the per-user desktop runtime
+// and the install folder. ~/.edith is kept unless --data is given. Node.js
+// is never touched, and a git checkout is never removed.
+//
+// It lists what it found, with sizes, and asks once. It refuses while an
+// EDITH process runs (the desktop app, chats finishing in the background,
+// the terminal, the scheduler), since Windows cannot delete files in use and
+// a running EDITH would lose its work.
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, lstatSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+import { createInterface } from "node:readline/promises";
+import { fileURLToPath } from "node:url";
+import { isInstalledCopy } from "./cleanup.js";
+import { installRoot, versionsDir } from "./versions.js";
+import { processAlive } from "../process-owner.js";
+import { windowsPowerShell, windowsSystemTool } from "../windows-system.js";
+
+export const UNINSTALL_USAGE = [
+  "Usage: node src/main.js uninstall [--data] [--yes]   (or: edith uninstall)",
+  "",
+  "Removes this installed copy of EDITH: its shortcuts or menu entry, the edith",
+  "command, the desktop runtime it unpacked and its install folder.",
+  "  --data   also delete your EDITH data folder (~/.edith: chats, memory, skills, settings)",
+  "  --yes    do not ask (for scripts)",
+  "Node.js stays installed. A git checkout is never removed.",
+].join("\n");
+
+const MAX_SIZE_ENTRIES = 400_000;
+
+// Bytes under a path, without following links (a release's node_modules is a
+// link to a shared set, counted once). Bounded: a huge tree reports a floor.
+export function pathSize(path) {
+  let total = 0, seen = 0;
+  const pending = [path];
+  while (pending.length && seen < MAX_SIZE_ENTRIES) {
+    const current = pending.pop();
+    let stats;
+    try { stats = lstatSync(current); } catch { continue; }
+    seen++;
+    if (stats.isDirectory()) {
+      try { for (const name of readdirSync(current)) pending.push(join(current, name)); } catch { /* unreadable */ }
+    } else total += stats.size;
+  }
+  return total;
+}
+
+export function sizeLabel(bytes) {
+  if (bytes >= 1_073_741_824) return `${(bytes / 1_073_741_824).toFixed(1)} GB`;
+  if (bytes >= 1_048_576) return `${Math.round(bytes / 1_048_576)} MB`;
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${bytes} bytes`;
+}
+
+const sameText = (platform) => (platform === "win32" ? (text) => text.toLowerCase().replaceAll("/", "\\") : (text) => text);
+
+// Whether a launcher's text runs this copy: it names <root>/src/main.js. The
+// edith command quotes the path for the shell (%q), so escapes are removed.
+export function runsThisCopy(text, root, platform = process.platform) {
+  const normal = sameText(platform);
+  const main = normal(join(root, "src", "main.js"));
+  const plain = platform === "win32" ? String(text) : String(text).replace(/\\(.)/g, "$1");
+  return normal(plain).includes(main);
+}
+
+// Folders the installers put shortcuts in: [{ folder, admin }]. admin marks
+// the all-users folders (install-edith.ps1 -AllUsers).
+function windowsShortcutFolders(env) {
+  const script = "[Environment]::GetFolderPath('Desktop'); [Environment]::GetFolderPath('Programs'); " +
+    "[Environment]::GetFolderPath('CommonDesktopDirectory'); [Environment]::GetFolderPath('CommonPrograms')";
+  const run = spawnSync(windowsPowerShell(env), ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", windowsHide: true, timeout: 20_000 });
+  const lines = String(run.stdout ?? "").split(/\r?\n/).map((line) => line.trim());
+  const folders = lines.length >= 4 && lines[0] ? lines.slice(0, 4) : [
+    join(env.USERPROFILE ?? homedir(), "Desktop"), join(env.APPDATA ?? "", "Microsoft", "Windows", "Start Menu", "Programs"),
+    join(env.PUBLIC ?? "C:\\Users\\Public", "Desktop"), join(env.ProgramData ?? "C:\\ProgramData", "Microsoft", "Windows", "Start Menu", "Programs")];
+  return folders.map((folder, index) => ({ folder, admin: index >= 2 })).filter(({ folder }) => folder);
+}
+
+export function shortcutFolders({ env = process.env, platform = process.platform, home = homedir() } = {}) {
+  if (env.EDITH_SHORTCUT_DIRS) return env.EDITH_SHORTCUT_DIRS.split(";").filter(Boolean).map((folder) => ({ folder, admin: false }));
+  if (platform === "win32") return windowsShortcutFolders(env);
+  if (platform === "linux") return [{ folder: join(env.XDG_DATA_HOME || join(home, ".local", "share"), "applications"), admin: false }];
+  return [];
+}
+
+// What a .lnk runs, read through Windows' own shortcut object.
+function lnkArguments(paths, env) {
+  if (!paths.length) return new Map();
+  const script = "$shell = New-Object -ComObject WScript.Shell; foreach ($path in $env:EDITH_LNKS.Split('|')) { " +
+    "$link = $shell.CreateShortcut($path); Write-Output ($path + '|' + $link.TargetPath + ' ' + $link.Arguments) }";
+  const run = spawnSync(windowsPowerShell(env), ["-NoProfile", "-NonInteractive", "-Command", script],
+    { encoding: "utf8", windowsHide: true, timeout: 20_000, env: { ...env, EDITH_LNKS: paths.join("|") } });
+  const found = new Map();
+  for (const line of String(run.stdout ?? "").split(/\r?\n/)) {
+    const at = line.indexOf("|");
+    if (at > 0) found.set(line.slice(0, at), line.slice(at + 1));
+  }
+  return found;
+}
+
+// Shortcuts and menu entries that run this copy: [{ path, admin }].
+export function findShortcuts(root, { folders, env = process.env, platform = process.platform, readLnk = lnkArguments } = {}) {
+  const names = platform === "win32" ? ["EDITH.lnk", "EDITH.cmd"] : ["edith.desktop"];
+  const candidates = folders.flatMap(({ folder, admin }) => names.map((name) => ({ path: join(folder, name), admin }))).filter(({ path }) => existsSync(path));
+  const links = readLnk(candidates.filter(({ path }) => path.toLowerCase().endsWith(".lnk")).map(({ path }) => path), env);
+  return candidates.filter(({ path }) => {
+    let text = "";
+    try { text = path.toLowerCase().endsWith(".lnk") ? links.get(path) ?? "" : readFileSync(path, "utf8"); } catch { return false; }
+    return runsThisCopy(text, root, platform);
+  });
+}
+
+function readJson(path) {
+  try { return JSON.parse(readFileSync(path, "utf8")); } catch { return null; }
+}
+
+function jsonRecords(directory) {
+  try { return readdirSync(directory).filter((name) => /^\d+\.json$/.test(name)).map((name) => readJson(join(directory, name))).filter(Boolean); }
+  catch { return []; }
+}
+
+// Processes that EDITH's own records say are running: [{ pid, what }].
+export function recordedEdithProcesses({ root, home, selfPids, alive = processAlive }) {
+  const edith = join(home, ".edith");
+  const found = [];
+  const add = (pid, startedAt, what) => {
+    if (Number.isSafeInteger(pid) && !selfPids.has(pid) && alive(pid, startedAt) && !found.some((entry) => entry.pid === pid)) found.push({ pid, what });
+  };
+  for (const record of jsonRecords(join(versionsDir(root), "running"))) add(record.pid, undefined, "an EDITH window or command");
+  for (const record of jsonRecords(join(edith, "background"))) add(record.pid, record.startedAt, "chats finishing in the background");
+  const lock = readJson(join(edith, "scheduler.lock"));
+  if (lock) add(lock.pid, Number.isFinite(lock.process_started) ? lock.process_started : Date.parse(lock.started), "the scheduler");
+  return found;
+}
+
+// Every running process: [{ pid, command }] (command line and executable).
+// Read here only to find EDITH's own processes; nothing is kept or logged.
+export function listProcesses(env = process.env, platform = process.platform) {
+  if (platform === "win32") {
+    const script = "Get-CimInstance Win32_Process | ForEach-Object { Write-Output ([string]$_.ProcessId + '|' + $_.ExecutablePath + ' ' + $_.CommandLine) }";
+    const run = spawnSync(windowsPowerShell(env), ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", windowsHide: true, timeout: 30_000, maxBuffer: 64 << 20 });
+    if (run.status !== 0) return null;
+    return String(run.stdout).split(/\r?\n/).map((line) => line.split("|")).filter(([pid]) => /^\d+$/.test(pid))
+      .map(([pid, ...rest]) => ({ pid: Number(pid), command: rest.join("|") }));
+  }
+  const run = spawnSync("ps", ["-eo", "pid=,args="], { encoding: "utf8", timeout: 30_000, maxBuffer: 64 << 20 });
+  if (run.status !== 0) return null;
+  return String(run.stdout).split("\n").map((line) => /^\s*(\d+)\s+(.*)$/.exec(line)).filter(Boolean).map(([, pid, command]) => ({ pid: Number(pid), command }));
+}
+
+// Processes started from this copy or its desktop runtime: [{ pid, what }].
+export function scannedEdithProcesses(processes, { root, runtimeDirectory, selfPids, platform = process.platform }) {
+  const normal = sameText(platform);
+  const markers = [join(root, "src", "main.js"), join(root, "src", "desktop", "main.js"), join(versionsDir(root), "")]
+    .map(normal);
+  const runtime = runtimeDirectory ? normal(join(runtimeDirectory, "")) : null;
+  return (processes ?? []).filter(({ pid, command }) => !selfPids.has(pid) &&
+    (markers.some((marker) => normal(command).includes(marker)) || (runtime && normal(command).includes(runtime))))
+    .map(({ pid }) => ({ pid, what: "an EDITH process" }));
+}
+
+// What uninstalling this copy would remove and keep.
+// { refusal } when it must not run; otherwise { remove: [...], admin: [...], kept: [...] }.
+export function planUninstall({ root, home = homedir(), env = process.env, platform = process.platform, withData = false,
+  folders = shortcutFolders({ env, platform, home }), readLnk } = {}) {
+  if (!isInstalledCopy(root)) {
+    return { refusal: `${root} is not an installed copy of EDITH (it has no release.json, or it is a git checkout), so nothing was removed. ` +
+      "To remove a checkout's shortcuts, run its scripts/install-edith script with --remove (-Remove on Windows)." };
+  }
+  const remove = [], admin = [], kept = [];
+  for (const shortcut of findShortcuts(root, { folders, env, platform, readLnk })) {
+    (shortcut.admin ? admin : remove).push({ label: platform === "linux" ? "Menu entry" : "Shortcut", path: shortcut.path });
+  }
+  if (platform !== "win32") {
+    const command = join(env.EDITH_BIN_DIR || join(home, ".local", "bin"), "edith");
+    let text = "";
+    try { text = readFileSync(command, "utf8"); } catch { /* none */ }
+    if (text && runsThisCopy(text, root, platform)) remove.push({ label: "The edith command", path: command });
+  }
+  const runtime = runtimeCacheDirectory({ env, platform });
+  if (runtime && existsSync(runtime)) remove.push({ label: "Desktop runtime (shared by every EDITH on this computer; downloaded again when needed)", path: runtime, bytes: pathSize(runtime) });
+  const machine = platform === "win32" && env.ProgramFiles ? join(env.ProgramFiles, "EDITH") : null;
+  if (machine && existsSync(machine)) admin.push({ label: "Desktop runtime for every user (-AllUsers)", path: machine, bytes: pathSize(machine) });
+  const data = join(home, ".edith");
+  if (withData && existsSync(data)) remove.push({ label: "Your EDITH data (chats, memory, skills, bots, settings, keys)", path: data, bytes: pathSize(data) });
+  else if (existsSync(data)) kept.push(`Your data in ${data} (chats, memory, skills, bots, settings). Delete it too with: uninstall --data`);
+  remove.push({ label: "Install folder", path: root, bytes: pathSize(root), last: true });
+  kept.push("Node.js stays installed.");
+  if (platform === "win32" && env.APPDATA && existsSync(join(env.APPDATA, "Electron"))) {
+    kept.push(`${join(env.APPDATA, "Electron")}: the desktop runtime's own cache, which other Electron apps run from source may share. Delete it yourself if nothing else uses it.`);
+  }
+  return { remove, admin, kept };
+}
+
+// The per-user unpacked runtime (src/desktop/launch.js), outside the install
+// folder only on Windows.
+export function runtimeCacheDirectory({ env = process.env, platform = process.platform } = {}) {
+  return platform === "win32" && env.LOCALAPPDATA?.trim() ? join(env.LOCALAPPDATA.trim(), "edith-electron") : null;
+}
+
+export function describePlan(plan) {
+  const lines = ["This removes:"];
+  for (const item of plan.remove) lines.push(`  ${item.label}: ${item.path}${item.bytes ? `  (${sizeLabel(item.bytes)})` : ""}`);
+  if (plan.admin.length) {
+    lines.push("", "These need an administrator and are left in place:");
+    for (const item of plan.admin) lines.push(`  ${item.label}: ${item.path}${item.bytes ? `  (${sizeLabel(item.bytes)})` : ""}`);
+    lines.push("  Remove them from an administrator PowerShell with: Remove-Item -Recurse -Force -LiteralPath '<path>'");
+  }
+  if (plan.kept.length) lines.push("", "Kept:", ...plan.kept.map((line) => `  ${line}`));
+  return lines.join("\n");
+}
+
+// Windows refuses to delete a folder a process still has open (a console
+// whose current folder is inside it). What is left goes once this exits.
+function removeAfterExit(path, env) {
+  const command = `ping -n 4 127.0.0.1 >nul & rmdir /s /q "${path}"`;
+  const child = spawn(windowsSystemTool("cmd.exe", env), ["/d", "/c", command], { detached: true, stdio: "ignore", windowsHide: true });
+  child.unref();
+}
+
+// Removes the plan's items, the install folder last. Returns
+// { removed: [paths], failed: [{ path, error }], deferred: path | null }.
+export function removePlanned(plan, { env = process.env, platform = process.platform, remove = rmSync, later = removeAfterExit } = {}) {
+  const removed = [], failed = [];
+  let deferred = null;
+  for (const item of plan.remove) {
+    try {
+      remove(item.path, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
+      removed.push(item.path);
+    } catch (error) {
+      if (item.last && platform === "win32") { later(item.path, env); deferred = item.path; }
+      else failed.push({ path: item.path, error: error.code || error.message });
+    }
+  }
+  return { removed, failed, deferred };
+}
+
+async function askYes(question) {
+  const prompt = createInterface({ input: process.stdin, output: process.stdout });
+  try { return /^y(es)?$/i.test((await prompt.question(question)).trim()); } finally { prompt.close(); }
+}
+
+// options (tests): root, home, env, platform, write, ask, processes, folders, readLnk, remove, later.
+export async function runUninstall(args = [], options = {}) {
+  const write = options.write ?? ((text) => process.stdout.write(`${text}\n`));
+  const unknown = args.find((arg) => !["--data", "--yes", "-y", "--help", "-h"].includes(arg));
+  if (unknown !== undefined || args.includes("--help") || args.includes("-h")) {
+    write(unknown !== undefined ? `Unknown option: ${String(unknown).slice(0, 60)}\n\n${UNINSTALL_USAGE}` : UNINSTALL_USAGE);
+    return unknown !== undefined ? 2 : 0;
+  }
+  const env = options.env ?? process.env, platform = options.platform ?? process.platform, home = options.home ?? homedir();
+  const root = resolve(options.root ?? installRoot(fileURLToPath(new URL("../../", import.meta.url))));
+  const withData = args.includes("--data");
+  const plan = planUninstall({ root, home, env, platform, withData, folders: options.folders, readLnk: options.readLnk });
+  if (plan.refusal) { write(plan.refusal); return 1; }
+  const selfPids = new Set([process.pid, process.ppid]);
+  const running = [...recordedEdithProcesses({ root, home, selfPids }),
+    ...scannedEdithProcesses(options.processes ?? listProcesses(env, platform), { root, runtimeDirectory: runtimeCacheDirectory({ env, platform }), selfPids, platform })];
+  if (running.length) {
+    const which = [...new Map(running.map((entry) => [entry.pid, entry])).values()].slice(0, 5).map(({ pid, what }) => `${what} (pid ${pid})`).join(", ");
+    write(`EDITH is still running: ${which}. Close EDITH, and let any chat finishing in the background end or stop it, then run this again. Nothing was removed.`);
+    return 1;
+  }
+  write(describePlan(plan));
+  const yes = args.includes("--yes") || args.includes("-y");
+  if (!yes && !(options.ask ? true : process.stdin.isTTY)) { write("\nNothing was removed. Run it in a terminal to answer, or add --yes."); return 1; }
+  const confirmed = yes || await (options.ask ?? askYes)(`\n${withData ? "Remove EDITH and delete your data?" : "Remove EDITH?"} [y/N] `);
+  if (!confirmed) { write("Nothing was removed."); return 1; }
+  // Not inside the folder being deleted.
+  if (sameText(platform)(join(resolve(process.cwd()), "")).startsWith(sameText(platform)(join(root, "")))) {
+    try { process.chdir(home); } catch { /* stays where it is */ }
+  }
+  const outcome = removePlanned(plan, { env, platform, remove: options.remove, later: options.later });
+  for (const { path, error } of outcome.failed) write(`Could not remove ${path} (${error}).`);
+  if (outcome.deferred) write(`Windows still had ${outcome.deferred} open; it is removed once this window closes. If it is still there afterwards, delete it.`);
+  write(outcome.failed.length ? "EDITH was partly removed; the lines above say what is left." : `EDITH was removed.${withData ? "" : " Your data is kept."}`);
+  return outcome.failed.length ? 1 : 0;
+}
+
+export function runUninstallCli(args) {
+  return runUninstall(args).then((code) => { process.exitCode = code; });
+}

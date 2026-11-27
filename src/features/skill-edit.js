@@ -6,6 +6,7 @@
 // refused in unattended runs, where nobody could review it.
 import { skillSource, planSkillEdit, editSkill } from "../learning/skill-edit.js";
 import { changedLines } from "../learning/skill-file.js";
+import { commonTarget } from "../tool-presentation.js";
 
 const TOOL = "update_skill";
 const updates = (args) => typeof args?.content === "string";
@@ -77,6 +78,9 @@ function updateSkill(args = {}, context = {}) {
 
 export default {
   name: "skill-edit",
+  present: {
+    update_skill: { label: (args) => (typeof args.content === "string" ? "Updating skill" : "Reading skill"), target: (args) => commonTarget(args) || args.name },
+  },
   group: {
     id: "skills",
     title: "Personal skills",

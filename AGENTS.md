@@ -77,7 +77,10 @@
   tool for fixing the desktop app, not a primary interface. EDITH runs from
   source with Node.js: no packaged installer or .exe. scripts/install-edith.sh
   and scripts/install-edith.ps1 (Windows; also checks the desktop runtime
-  starts) only create shortcuts that run `node src/main.js desktop`.
+  starts) only create shortcuts that run `node src/main.js desktop`; their
+  remove option runs `node src/main.js uninstall` (src/update/uninstall.js)
+  in an installed copy, which keeps ~/.edith unless asked and never touches
+  Node.js or a git checkout.
 - Releases are distributed from https://agent.ascii.computer/content/ (one
   tree for both channels; see site/README.md). Never install anything from it without verifying the
   Ed25519 signature on the manifest (channels/<channel>.json, or latest.json

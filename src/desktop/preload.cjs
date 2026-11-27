@@ -333,6 +333,13 @@ contextBridge.exposeInMainWorld('edith', Object.freeze({
   }),
   usage: () => onShown('chats:usage'),
   diagnostics: () => invoke('diagnostics'),
+  // A pack from diagnostics() by name: 'contents' (summary) or 'file' (its text).
+  debugPack: (name, view) => (typeof name === 'string' && name.length <= 240 && (view === 'contents' || view === 'file')
+    ? invoke('debug-pack', name, view) : Promise.reject(new Error('Invalid debug pack.'))),
+  customTools: () => invoke('custom-tools'),
+  // Settings, Storage: main shows the folder dialogs; null when cancelled.
+  dataExport: includeKeys => (typeof includeKeys === 'boolean' ? invoke('data-export', includeKeys) : Promise.reject(new Error('Invalid export.'))),
+  dataImportPreview: () => invoke('data-import-preview'),
   sessions: () => invoke('sessions'),
   // History: words inside conversations ({ results: [{ id, snippet }], pending }),
   // a conversation's name, Keep, and the budget History keeps them within.

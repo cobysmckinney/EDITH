@@ -13,6 +13,7 @@ import { createTerminalScreen, restoreOnExit } from "./terminal-screen.js";
 import { createMarkdownRenderer } from "./terminal-markdown.js";
 import { createCommandPicker } from "./command-picker.js";
 import { completeCommand, compactLine, describeTool, elapsedLabel, welcomeLines } from "./repl-style.js";
+import { toolStepSummary } from "./tool-presentation.js";
 import { isToolFailure } from "./tool-results.js";
 
 const ROLE_COLORS = {
@@ -398,7 +399,7 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
         ui.message("ERROR", `${label}\n${result.error || `Exit ${result.exit_code}: ${result.stderr || "command failed"}`}`);
       } else if (result?.action === "agent_report") {
         out(color.dim(`${indent}${result.status === "complete" ? "✓" : "•"} ${label} · ${result.status}`));
-      } else if (activityVisible) out(color.dim(`${indent}✓ ${label}`));
+      } else if (activityVisible) out(color.dim(`${indent}✓ ${label} · ${compactLine(toolStepSummary(tool, result), 80)}`));
       for (const warning of result?.warnings || []) out(color.yellow(`  ${compactLine(warning, 200)}`));
     },
 

@@ -107,6 +107,27 @@ test("manual packs are listed newest first and bounded", () => {
   assert.ok(readdirSync(join(home, ".edith", "debug")).length <= 40);
 });
 
+test("a saved pack's text is read by its listed name, never by a path", async () => {
+  const { savedDebugPackText } = await import("../src/debug.js");
+  const { writeFileSync } = await import("node:fs");
+  const path = saveDebugPack({ ...buildDebugPack(), created_at: "2026-02-01T00:00:00.000Z" });
+  const name = path.split(/[\\/]/).pop();
+  const contents = savedDebugPackText(name, "contents");
+  assert.match(contents, /Events:/);
+  assert.doesNotMatch(contents, /BEGIN EDITH DEBUG PACK/);
+  const file = savedDebugPackText(name, "file");
+  assert.equal(file, readFileSync(path, "utf8"));
+  for (const bad of ["../config", join(home, ".edith", "debug", name), "edith-debug-x/../../config.txt", 42, null]) {
+    assert.throws(() => savedDebugPackText(bad, "contents"), /Unknown debug pack/);
+  }
+  assert.throws(() => savedDebugPackText("edith-debug-missing-manual.txt"), /no longer saved/);
+  assert.throws(() => savedDebugPackText(name, "path"), /contents or its file/);
+  // A file with a pack's name that holds no pack is refused, not shown.
+  writeFileSync(join(home, ".edith", "debug", "edith-debug-2099-manual.txt"), "not a pack");
+  assert.throws(() => savedDebugPackText("edith-debug-2099-manual.txt", "file"), /readable EDITH debug pack/);
+  assert.throws(() => savedDebugPackText("edith-debug-2099-manual.txt", "contents"), /readable EDITH debug pack/);
+});
+
 test("a debug pack sends this run's events once: in recent_log while the file log is written", async () => {
   recordDiagnostic("dedupe_probe", { tool: "read_file" });
   const pack = await collectDebugPack({ probeCua: false });

@@ -16,6 +16,7 @@ import { runShellInSession } from "./shell-session.js";
 import { runRemoteScript, assessRemoteCommand } from "../remote.js";
 import { resolveTargets } from "../hosts.js";
 import { writeOutputFile } from "../output-files.js";
+import { commonTarget } from "../tool-presentation.js";
 
 function definition(name, description, properties = {}, required = []) {
   return { type: "function", function: { name, description, parameters: { type: "object", properties, required, additionalProperties: false } } };
@@ -294,6 +295,11 @@ function handleExport(args = {}) {
 
 export default {
   name: "scripts",
+  present: Object.fromEntries(Object.entries({
+    script_save: "Saving script", script_list: "Checking script library", script_show: "Reading saved script",
+    script_run: "Running saved script", script_test: "Testing saved script", script_generate_tests: "Writing script tests",
+    script_delete: "Deleting saved script", script_export: "Exporting script",
+  }).map(([tool, label]) => [tool, { label, target: (args) => commonTarget(args) || args.name }])),
   platforms: ["win32"],
   definitions,
   readOnly: ["script_list", "script_show"],

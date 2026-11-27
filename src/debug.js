@@ -385,6 +385,22 @@ export function readDebugPackFile(path) {
   catch { throw userError("That file does not hold a readable EDITH debug pack."); }
 }
 
+// A saved pack's text, chosen by its name in listDebugPacks (never a path):
+// "contents" is the plain-text summary above, "file" the pack file itself
+// (what the user pastes into a report). Both are plain text.
+const SAVED_PACK_NAME = /^edith-debug-[A-Za-z0-9._-]{1,200}\.txt$/;
+export function savedDebugPackText(name, view = "contents") {
+  if (typeof name !== "string" || !SAVED_PACK_NAME.test(name)) throw userError("Unknown debug pack.");
+  if (view !== "contents" && view !== "file") throw userError("Choose the pack's contents or its file.");
+  const pack = listDebugPacks().find((entry) => entry.name === name);
+  if (!pack) throw userError("That debug pack is no longer saved.");
+  if (view === "contents") return describeDebugPack(readDebugPackFile(pack.path));
+  if (pack.size > MAX_PACK_FILE_BYTES) throw userError("That file is too large to be a debug pack.");
+  const text = readFileSync(pack.path, "utf8");
+  if (!text.includes(PACK_BEGIN)) throw userError("That file does not hold a readable EDITH debug pack.");
+  return text;
+}
+
 // --- The debug command ---------------------------------------------------------
 // node src/main.js debug [options] (and npm run debug -- [options]).
 

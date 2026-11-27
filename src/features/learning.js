@@ -119,6 +119,9 @@ function sessionSearch(args = {}) {
 
 export default {
   name: "learning",
+  present: {
+    session_search: { label: "Searching past conversations" }, session_read: { label: "Reading past conversation" },
+  },
   definitions,
   readOnly: ["session_search", "session_read"],
   handlers: { session_search: sessionSearch, session_read: sessionRead },
