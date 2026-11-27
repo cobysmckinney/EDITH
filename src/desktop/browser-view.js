@@ -15,13 +15,15 @@ import { app, BrowserWindow, WebContentsView, dialog, session, shell } from "ele
 import { mkdirSync } from "node:fs";
 import { basename } from "node:path";
 import { createPageDriver, PageRefusal } from "./browser-driver.js";
-import { isWebUrl, browserOperationEffect } from "../browser/operations.js";
+import { isWebUrl, browserOperationEffect, MAX_WAIT_MS } from "../browser/operations.js";
 import { pageRequestNotes } from "../browser/page-requests.js";
 import { createScreenshotStore } from "../browser/screenshots.js";
 import { claimProfile, refreshProfileClaim, releaseProfile, PROFILE_REFRESH_MS, PROFILE_HELD_BY_BACKGROUND, PROFILE_HELD_BY_WINDOW } from "../browser/profile-owner.js";
 import { browserUserAgent, addressToUrl, safeFileName, uniquePath } from "../browser/addresses.js";
 import { certificateChoices, certificateSite, certificateWaitNote, CERTIFICATE_REQUEST_ID, MAX_CERTIFICATE_CHOICES } from "../browser/client-certificates.js";
 import { recordDiagnostic } from "../diagnostics.js";
+import { fillApprovalText } from "../browser/fill-form.js";
+import { writeOutputFile } from "../output-files.js";
 
 export const HOLDER_SIZE = Object.freeze({ width: 1280, height: 800 });
 export const MAX_TABS = 12;
@@ -39,6 +41,9 @@ const BLANK = "about:blank";
 // Sites may copy to the clipboard and go fullscreen; nothing else (camera,
 // microphone, location, notifications, ...) without a way to ask the user.
 const ALLOWED_PERMISSIONS = new Set(["clipboard-sanitized-write", "fullscreen"]);
+// Downloads extract_document reads once they are complete.
+const DOCUMENT_DOWNLOAD = /\.(pdf|docx|xlsx|pptx|csv|tsv|txt|md)$/i;
+const DOWNLOAD_POLL_MS = 250;
 // Every tab's page, whoever opened it. disableDialogs: no native message
 // boxes; page dialogs are held by the driver (src/browser/page-dialogs.js)
 // and answered in the panel or by EDITH.
@@ -242,7 +247,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       // Page loads so far: what was asked of one page is not given to the next.
       loads: 0, certificateRequests: [] };
     const contents = viewInstance.webContents;
-    tab.driver = createPageDriver(contents, { isDisplayed: () => displayed(tab), saveImage: screenshots.save, onDialogChange: () => dialogChanged(tab),
+    tab.driver = createPageDriver(contents, { isDisplayed: () => displayed(tab), saveImage: screenshots.save, saveTable, onDialogChange: () => dialogChanged(tab),
       waitingForUser: () => tab.certificateRequests.length > 0, onPageRequest: (request) => pageRequested(tab, request) });
     // The page connection needs a document to attach to. A new tab waits for
     // its blank page. A window a page opened has one from the start and is
@@ -493,11 +498,62 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     return run;
   }
 
+  // A table read with save, as a CSV file among EDITH's output files.
+  function saveTable(csv) {
+    return writeOutputFile({ kind: "browser-table", text: csv, extension: "csv" }).path;
+  }
+
+  // --- Downloads an action started -------------------------------------------
+
+  // A download as the agent is told of it: its name, state and size, and
+  // where it is once complete. Never its contents.
+  const agentDownload = ({ name, path, state, received, total }) => ({ name, state, bytes: received, ...(total ? { total_bytes: total } : {}), ...(state === "completed" ? { path } : {}) });
+
+  function downloadNote(entries) {
+    const waiting = entries.some((entry) => entry.state === "progressing");
+    const documents = entries.filter((entry) => entry.state === "completed" && DOCUMENT_DOWNLOAD.test(entry.name));
+    return [
+      waiting ? "Still downloading: wait_for with download: true waits until it is done." : "",
+      documents.length ? `Read ${documents.map((entry) => entry.name).join(", ")} with extract_document (its path).` : "",
+    ].filter(Boolean).join(" ");
+  }
+
+  // The downloads that began while an operation in `tab` ran; they count as
+  // that tab's for wait_for download, also those a window it opened started.
+  function downloadsSince(known, tab) {
+    const started = downloads.filter((entry) => !known.has(entry.id));
+    for (const entry of started) entry.via = tab.id;
+    if (!started.length) return {};
+    const note = downloadNote(started);
+    return { downloads: started.map(agentDownload), ...(note ? { downloads_note: note } : {}) };
+  }
+
+  // wait_for download: this tab's newest download reaches its end (completed,
+  // cancelled or interrupted) within the time limit.
+  async function waitForDownload(tab, { timeout_ms: timeoutMs = MAX_WAIT_MS }, signal) {
+    const started = Date.now();
+    const newest = () => downloads.find((entry) => entry.tab === tab.id || entry.via === tab.id);
+    for (;;) {
+      const entry = newest();
+      if (entry && entry.state !== "progressing") {
+        const note = downloadNote([entry]);
+        return { ok: true, satisfied: true, elapsed_ms: Date.now() - started, download: agentDownload(entry), ...(note ? { note } : {}), ...tab.driver.location() };
+      }
+      if (Date.now() - started + DOWNLOAD_POLL_MS > timeoutMs) break;
+      await new Promise((resolve) => { setTimeout(resolve, DOWNLOAD_POLL_MS); });
+      signal?.throwIfAborted();
+    }
+    const entry = newest();
+    return { ok: true, satisfied: false, timed_out: true, elapsed_ms: Date.now() - started, ...(entry ? { download: agentDownload(entry) } : {}), ...tab.driver.location(),
+      note: entry ? "Still downloading. Wait again, or use operation downloads later." : "No download has started in this tab." };
+  }
+
+  const viewOf = ({ snapshot, query, links }) => ({ snapshot, query, links });
   const tabOperations = {
-    navigate: (tab, { url }, signal) => tab.driver.navigate(url, signal),
-    back: (tab, _args, signal) => tab.driver.travel("back", signal),
-    forward: (tab, _args, signal) => tab.driver.travel("forward", signal),
-    reload: (tab, _args, signal) => tab.driver.travel("reload", signal),
+    navigate: (tab, { url, ...rest }, signal) => tab.driver.navigate(url, signal, viewOf(rest)),
+    back: (tab, args, signal) => tab.driver.travel("back", signal, viewOf(args)),
+    forward: (tab, args, signal) => tab.driver.travel("forward", signal, viewOf(args)),
+    reload: (tab, args, signal) => tab.driver.travel("reload", signal, viewOf(args)),
   };
 
   async function runForAgent(operation, args, { signal } = {}) {
@@ -507,13 +563,14 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     if (operation === "downloads") {
       return { ok: true, downloads: downloads.map(({ name, path, state, received, total, tab }) => ({ name, path, state, bytes: received, ...(total ? { total_bytes: total } : {}), ...(tab ? { tab } : {}) })) };
     }
+    const knownDownloads = new Set(downloads.map((entry) => entry.id));
     if (operation === "open") {
       const tab = createTab({ owner: "agent" });
       markAgent(tab);
       // The user sees what EDITH opened (unless they closed the panel).
       send({ type: "browser-show", tab: tab.id, requested: false });
-      const result = await inTab(tab, signal, () => tab.driver.navigate(args.url, signal), { acts: true });
-      return { ...result, tab: tab.id, ...(tab.lastStatus >= 400 ? { http_status: tab.lastStatus } : {}), ...certificateWait(tab) };
+      const result = await inTab(tab, signal, () => tab.driver.navigate(args.url, signal, viewOf(args)), { acts: true });
+      return { ...result, tab: tab.id, ...(tab.lastStatus >= 400 ? { http_status: tab.lastStatus } : {}), ...downloadsSince(knownDownloads, tab), ...certificateWait(tab) };
     }
     const tab = requireTab(args.tab);
     if (operation === "close_tab") {
@@ -533,14 +590,18 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     markAgent(tab);
     const known = new Set(tabs.keys());
     const { tab: _tab, ...rest } = args;
-    const result = await inTab(tab, signal, () => (tabOperations[operation] ? tabOperations[operation](tab, rest, signal) : tab.driver.run(operation, rest, signal)),
-      { acts: browserOperationEffect(operation) === "mutating" });
+    const waitsForDownload = operation === "wait_for" && rest.download === true;
+    const work = waitsForDownload ? () => waitForDownload(tab, rest, signal)
+      : tabOperations[operation] ? () => tabOperations[operation](tab, rest, signal) : () => tab.driver.run(operation, rest, signal);
+    const result = await inTab(tab, signal, work, { acts: browserOperationEffect(operation) === "mutating" });
     markAgent(tab);
     const opened = [...tabs.values()].filter((other) => !known.has(other.id)).map(describeTab);
     return {
       ...result, tab: tab.id,
       ...(tabOperations[operation] && tab.lastStatus >= 400 ? { http_status: tab.lastStatus } : {}),
       ...(opened.length ? { opened_tabs: opened } : {}),
+      // (wait_for download reports its own.)
+      ...(waitsForDownload ? {} : downloadsSince(knownDownloads, tab)),
       // The operation's own tab closed under it: the tabs that are left.
       ...(result.tab_closed ? { tabs: [...tabs.values()].filter((other) => !other.view.webContents.isDestroyed()).map(describeTab) } : {}),
       ...certificateWait(tab),
@@ -566,6 +627,8 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       case "type": return `Type ${quoted(args.text)} into ${target}${args.replace ? ", replacing what it holds" : ""}${args.submit ? ", then press Enter" : ""}${page}`;
       case "press": return `Press ${args.key}${target ? ` on ${target}` : ""}${page}`;
       case "select": return `Choose ${args.options.map(quoted).join(", ")} in ${target}${page}`;
+      // Every field and its value, since one approval covers them all.
+      case "fill": return `${fillApprovalText(args, live ? await live.driver.describeFill(args.fields, args.submit_ref) : null)}${page}`;
       case "upload": return `Attach ${args.files.length} file${args.files.length === 1 ? "" : "s"} (${args.files.map((path) => basename(path)).join(", ")}) to ${target}${page}`;
       case "dialog": {
         const open = live?.driver.pendingDialog();
