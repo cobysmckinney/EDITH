@@ -2,8 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { PassThrough, Writable } from 'node:stream';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createCodexClient, createCodexSession, codexModels, codexReply } from '../src/model-runtimes/codex.js';
-import { claudeReply } from '../src/model-runtimes/claude.js';
+import { claudeExecutable, claudeReply } from '../src/model-runtimes/claude.js';
+import { warmExecutable } from '../src/model-runtimes/executable.js';
 import { runtimeInput, runtimeEnvironment, runtimeKind } from '../src/model-runtimes/common.js';
 import { createRuntimeSessions } from '../src/model-runtimes/index.js';
 import { executeLlmCall } from '../src/api.js';
@@ -138,6 +141,25 @@ for (const [name, events] of [['truncated', [delta('Partial')]], ['mismatched', 
     await assert.rejects(claudeReply(input, options(), mock)); assert(mock.closed);
   });
 }
+
+test('Claude Code executable is the platform binary beside the SDK, or EDITH_CLAUDE_PATH', () => {
+  assert.equal(claudeExecutable('linux', 'x64', {}), null);
+  assert.equal(claudeExecutable('win32', 'x64', { EDITH_CLAUDE_PATH: 'C:/tools/claude.exe' }), 'C:/tools/claude.exe');
+  assert.equal(claudeExecutable('win32', 'x64', { EDITH_CLAUDE_PATH: 'C:/tools/cli.js' }), null);
+  // Installed only on Windows x64 (an optional dependency of the SDK).
+  const bundled = claudeExecutable('win32', 'x64', {});
+  if (bundled) assert.match(bundled, /claude-agent-sdk-win32-x64[\\/]claude\.exe$/);
+});
+
+test('an executable is first launched once, off the calling thread, and never rejects', async () => {
+  // A launch that blocks a thread must not delay this one's timers.
+  let ticks = 0; const timer = setInterval(() => { ticks++; }, 1);
+  const first = warmExecutable(process.execPath);
+  assert.equal(warmExecutable(process.execPath), first);
+  await first; clearInterval(timer);
+  assert(ticks > 0);
+  await warmExecutable(join(tmpdir(), 'edith-missing', 'nothing-here.exe'));
+});
 
 test('Claude cancellation reaches the SDK controller and closes the query', async () => {
   const controller = new AbortController(); let closed = false, reachedSdk = false;

@@ -1,9 +1,42 @@
+import { createRequire } from 'node:module';
 import { MAX_RESPONSE_CHARS } from '../constants.js';
 import { runtimeEnvironment } from './common.js';
+import { warmExecutable } from './executable.js';
+
+const SDK_PACKAGE = '@anthropic-ai/claude-agent-sdk';
+
+// The native binary the SDK launches on Windows: EDITH_CLAUDE_PATH, or the
+// platform package installed beside the SDK (the SDK resolves it the same way).
+export function claudeExecutable(platform = process.platform, arch = process.arch, env = process.env) {
+  if (platform !== 'win32') return null;
+  if (env.EDITH_CLAUDE_PATH) return /\.exe$/i.test(env.EDITH_CLAUDE_PATH) ? env.EDITH_CLAUDE_PATH : null;
+  try { return createRequire(import.meta.resolve(SDK_PACKAGE)).resolve(`${SDK_PACKAGE}-win32-${arch}/claude.exe`); }
+  catch { return null; }
+}
+
+function untilAborted(promise, signal) {
+  if (!signal) return promise;
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    if (signal.aborted) return abort();
+    signal.addEventListener('abort', abort, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+  });
+}
+
+// The SDK spawns Claude Code on the calling thread. Its first launch after an
+// install or a scanner update would freeze the window for seconds (see
+// warmExecutable), so that launch happens on a worker thread first.
+async function loadSdkQuery(signal) {
+  const { query } = await import(SDK_PACKAGE);
+  const executable = claudeExecutable();
+  if (executable) await untilAborted(warmExecutable(executable), signal);
+  return query;
+}
 
 async function openQuery(prompt, signal, extra = {}, dependencies = {}) {
   signal?.throwIfAborted();
-  const query = dependencies.query ?? (await import('@anthropic-ai/claude-agent-sdk')).query;
+  const query = dependencies.query ?? await loadSdkQuery(signal);
   signal?.throwIfAborted();
   const controller = new AbortController();
   const abort = () => controller.abort(signal.reason);
