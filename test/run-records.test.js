@@ -19,8 +19,10 @@ for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1
 
 const { CONFIG_DIR, SCHEDULE_RUNS_DIR } = await import("../src/constants.js");
 const records = await import("../src/run-records.js");
+const { parseLegacyRunRecord } = records;
 const outcomes = await import("../src/outcomes.js");
 const schedule = await import("../src/schedule.js");
+const { parseSchedule } = schedule;
 const bots = await import("../src/bots.js");
 const data = await import("../src/desktop/data.js");
 const botsData = await import("../src/desktop/bots-data.js");
@@ -247,4 +249,16 @@ test("a task's last error shows for every failed outcome, never for a good one o
   assert.equal(jobErrorText({ lastStatus: "Partial", lastError: "stale" }), "");
   assert.equal(jobErrorText({ lastStatus: "running", lastError: "stale" }), "");
   assert.equal(jobErrorText(null), "");
+});
+
+const runReportText = (text) => parseLegacyRunRecord(text).report;
+
+test("a one-off schedule must be a real time, and a run report keeps the reply's own headings", () => {
+  for (const bad of ["at 2026-12-26 25:00", "at 2026-12-26 09:75", "at 2026-02-30 09:00"]) assert.throws(() => parseSchedule(bad), /Invalid date/, bad);
+  assert.equal(new Date(parseSchedule("at 2026-12-26 9:05").at).getHours(), 9);
+  assert.equal(runReportText("# Bot\n\n- Started: x\n\n## Report\n\n## Report\n\nAll good.\n\n## Errors\n\nnone here\n\n## Errors\n\n- boom\n"),
+    "## Report\n\nAll good.\n\n## Errors\n\nnone here");
+  assert.equal(runReportText("# Bot\n\n## Report\n\nDone.\n\n## Errors\n\nThe reply's own section.\n"), "Done.\n\n## Errors\n\nThe reply's own section.");
+  assert.equal(runReportText("# Bot\n\n## Report\n\nDone.\n\n## Errors\n\n- failed step\n"), "Done.");
+  assert.equal(runReportText("no report here"), "");
 });

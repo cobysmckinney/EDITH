@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { groupByTurn, splitTurn, thinkingDuration, formatElapsed, formatStepDuration } from "../src/desktop/renderer/turns.js";
+import { groupByTurn, splitTurn, thinkingDuration, formatElapsed, formatStepDuration, appendCapped } from "../src/desktop/renderer/turns.js";
 import { foldSummary, liveLabel, outcomeView, sidebarSections } from "../src/desktop/renderer/chat-store.js";
 
 test("the sidebar lists Needs attention, Working, Open, then Settled", () => {
@@ -80,4 +80,25 @@ test("the live status line names what is happening while a reply runs", () => {
 test("the folded work line includes the turn's token usage when reported", () => {
   const step = { role: "STEP", status: "done", at: 0 };
   assert.equal(foldSummary([step], { startedAt: 0, finishedAt: 9_000, usage: "12k tokens · $0.03" }).text, "1 step · 9s · 12k tokens · $0.03");
+});
+
+test("activity entries are capped wherever they come from", () => {
+  let activity = [];
+  for (let index = 0; index < 450; index++) activity = appendCapped(activity, { id: index }, 200);
+  assert.equal(activity.length, 200);
+  assert.equal(activity[0].id, 250);
+  assert.equal(activity.at(-1).id, 449);
+});
+
+test("grouping reuses unchanged turns so memoized turns skip re-rendering", () => {
+  const you = { id: "you", role: "YOU", text: "hi" };
+  const a = { id: "a", role: "EDITH", text: "done", turnId: "t1" };
+  const b = { id: "b", role: "THINKING", text: "x", turnId: "t2" };
+  const first = groupByTurn([you, a, b]);
+  const streamed = { ...b, text: "xy" };
+  const second = groupByTurn([you, a, streamed], first);
+  assert.equal(second[0], first[0]);
+  assert.equal(second[1], first[1], "the finished turn keeps the same group and entries array");
+  assert.notEqual(second[2], first[2], "the streaming turn gets a new group");
+  assert.deepEqual(second[2].entries, [streamed]);
 });

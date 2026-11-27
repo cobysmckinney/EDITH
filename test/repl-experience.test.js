@@ -7,6 +7,8 @@ import { completeCommand, compactLine, describeTool, COMMAND_DETAILS } from "../
 import { readBuiltInSkills, skillsForTask, skillsForConversation } from "../src/built-in-skills.js";
 import { buildSkillsPromptContext } from "../src/extensions.js";
 import { MAX_SKILLS_CHARS } from "../src/constants.js";
+import { createMarkdownRenderer } from "../src/terminal-markdown.js";
+import { createColorizer } from "../src/ui-helpers.js";
 
 function terminal(tty = false, columns = 80, rows) {
   const stdin = new PassThrough();
@@ -385,4 +387,57 @@ test("the AGENTS.md editor honors EDITOR arguments and a platform-appropriate fa
   assert.deepEqual(editorCommand({}, "linux"), { command: "vi", args: [] });
   assert.deepEqual(editorCommand({ EDITOR: "  " }, "darwin"), { command: "vi", args: [] });
   assert.deepEqual(editorCommand({}, "win32"), { command: "notepad", args: [] });
+});
+
+test("terminal replies and their live preview drop bare control characters", () => {
+  let output = "";
+  const previews = [];
+  const renderer = createMarkdownRenderer(createColorizer(null), (text) => { output += text; }, (text) => previews.push(text));
+  renderer.write("safe\rover\bwrite\x07\x7f\nnext\x07 line");
+  assert.equal(output, "safeoverwrite\n");
+  assert.equal(previews.at(-1), "next line");
+  renderer.flush();
+  assert.equal(output, "safeoverwrite\nnext line");
+});
+
+test("a bracketed multi-line paste is one submission in a terminal", async () => {
+  const t = terminal(true);
+  try {
+    assert.match(t.raw(), /\x1b\[\?2004h/, "bracketed paste is enabled");
+    const complete = t.ui.readLine();
+    t.stdin.write("\x1b[200~first line\rsecond line\rthird line\r\x1b[201~");
+    assert.equal(await complete, "first line\nsecond line\nthird line");
+    const edited = t.ui.readLine();
+    t.stdin.write("\x1b[200~alpha\rbeta\x1b[201~");
+    t.stdin.write(" and more\r");
+    assert.equal(await edited, "alpha\nbeta and more");
+    const next = t.ui.readLine();
+    t.stdin.write("typed\r");
+    assert.equal(await next, "typed", "typing after a paste is unaffected");
+  } finally { t.ui.close(); }
+  assert.match(t.raw(), /\x1b\[\?2004l/, "bracketed paste is disabled on exit");
+});
+
+test("piped input keeps one submission per line", async () => {
+  const t = terminal(false);
+  try {
+    t.stdin.write("one\ntwo\n");
+    assert.equal(await t.ui.readLine(), "one");
+    assert.equal(await t.ui.readLine(), "two");
+    assert.doesNotMatch(t.raw(), /2004h/);
+  } finally { t.ui.close(); }
+});
+
+test("a second Ctrl+C while stopping quits", () => {
+  const t = terminal(true);
+  try {
+    const calls = [];
+    t.ui.onCancel = (...args) => { calls.push(["cancel", ...args]); t.ui.setState("Stopping", true); };
+    t.ui.onExit = () => calls.push(["exit"]);
+    t.ui.setState("Working", true);
+    t.stdin.write("\x03");
+    assert.deepEqual(calls, [["cancel", true, "Ctrl+C"]]);
+    t.stdin.write("\x03");
+    assert.deepEqual(calls.at(-1), ["exit"]);
+  } finally { t.ui.close(); }
 });

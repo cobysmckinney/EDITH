@@ -23,6 +23,7 @@ for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1
 
 const { CONFIG_DIR, CONFIG_PATH } = await import("../src/constants.js");
 const changes = await import("../src/changes.js");
+const { readReply, REPLY_MARK } = await import("../src/powershell-reply.js");
 
 const windows = process.platform === "win32";
 const skipWindows = windows ? false : "safe changes are Windows-only";
@@ -84,12 +85,12 @@ function runWithStandIns(build, args, standIns, { elevated } = {}) {
   const file = join(fixture, `program-${tag}.ps1`);
   writeFileSync(file, `﻿${program.slice(0, body)}${setup}${program.slice(body)}`);
   const result = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", file], { encoding: "utf8" });
-  const marker = result.stdout.lastIndexOf("@@EDITH@@");
-  assert.ok(marker >= 0, `the program replied: ${result.stdout} ${result.stderr}`);
+  const reply = readReply(result.stdout);
+  assert.ok(reply.value, `the program replied: ${result.stdout} ${result.stderr}`);
   let calls = [], state = null;
   try { calls = readFileSync(callLog, "utf8").replace(/^﻿/, "").split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line)); } catch { /* nothing logged */ }
   try { state = readJson(statePath); } catch { /* restore programs write none */ }
-  return { reply: JSON.parse(result.stdout.slice(marker + 9)), calls, state };
+  return { reply: reply.value, calls, state };
 }
 
 // A before state for a restore program.
@@ -465,7 +466,7 @@ test("a target that needs admin to read makes the change one that needs admin", 
     assert.deepEqual([record.requires_admin, record.targets[0].needs_admin], [false, false], "a root-folder task is assumed readable");
     assert.equal(await changes.assessChangeTool("change_snapshot", { id, phase: "before" }, { headless: false }), null, "no elevation is offered yet");
 
-    const hiddenTask = { kind: "local", runProgram: async () => ({ stdout: '@@EDITH@@{"ok":true,"result":{"needs_admin":true}}' }) };
+    const hiddenTask = { kind: "local", runProgram: async () => ({ stdout: `${REPLY_MARK}{"ok":true,"result":{"needs_admin":true}}` }) };
     const summary = await changes.takeSnapshot(record, "before", { runner: hiddenTask });
     assert.equal(summary.complete, false);
     assert.equal(summary.targets[0].needs_admin, true);

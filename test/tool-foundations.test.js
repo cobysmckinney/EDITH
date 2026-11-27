@@ -24,6 +24,8 @@ process.env.USERPROFILE = home;
 process.chdir(workspace);
 const constants = await import("../src/constants.js");
 const toolDefinitions = await import("../src/tool-definitions.js");
+const { TOOL_DEFINITIONS, getToolEffect } = toolDefinitions;
+const { validateSchemaValue } = await import("../src/tool-schema.js");
 const { readFileTool, editFileTool } = await import("../src/tools.js");
 const { writeClipboardTool } = await import("../src/clipboard.js");
 const { notifyExecute } = await import("../src/notify.js");
@@ -32,6 +34,8 @@ const { searchFilesTool, findFilesTool, globToRegExp, fileInfoTool, deletePathTo
 const { validateToolArguments, extractToolInvocations, prepareToolCalls, BridgeProtocolError, buildRequestMessages, toolResultMessage, looksLikeDetachedToolRefusal } = await import("../src/protocol.js");
 const { loadCustomTools, readUserSkills } = await import("../src/extensions.js");
 const { readAgentsContext } = await import("../src/config.js");
+const { isHostRequestStart } = await import("../src/host-requests.js");
+const { finishReply } = await import("../src/api.js");
 const { atomicWriteFile, fileRevision } = await import("../src/file-writes.js");
 const { canonicalPath, describeDestructivePath } = await import("../src/paths.js");
 assert.equal(constants.CONFIG_DIR, join(home, ".edith"));
@@ -700,4 +704,60 @@ test("readAgentsContext caches AGENTS.md content by mtime and picks up edits", (
   writeFileSync(constants.AGENTS_PATH, "fixture guidance, revised");
   const third = readAgentsContext();
   assert.match(third.text, /fixture guidance, revised/);
+});
+
+// 21. Effects come from one source; schemas validate once; images read once.
+test("built-in tool effects come only from READ_ONLY_TOOLS", () => {
+  assert.equal(getToolEffect("read_clipboard"), "read-only");
+  assert.equal(getToolEffect("write_clipboard"), "mutating");
+  assert.equal(getToolEffect("view_image"), "read-only");
+  assert.equal(getToolEffect("run_shell"), "mutating");
+  assert.equal(getToolEffect("batch_read"), "read-only");
+  // delegate_task's effect follows the chosen subagent's access.
+  assert.equal(getToolEffect("delegate_task", TOOL_DEFINITIONS, { agent: "researcher" }), "read-only");
+  assert.equal(getToolEffect("delegate_task", TOOL_DEFINITIONS, { agent: "worker" }), "mutating");
+  assert.equal(getToolEffect("delegate_task", TOOL_DEFINITIONS, { agent: "nobody" }), "mutating");
+  // graph_request's follows what the request does (src/graph/policy.js).
+  assert.equal(getToolEffect("graph_request", TOOL_DEFINITIONS, { path: "/me/messages" }), "read-only");
+  assert.equal(getToolEffect("graph_request", TOOL_DEFINITIONS, { method: "PATCH", path: "/me/messages/A" }), "mutating");
+  assert.equal(getToolEffect("graph_request", TOOL_DEFINITIONS, undefined), "mutating");
+  // update_skill reads a skill with name alone and changes it with content.
+  assert.equal(getToolEffect("update_skill", TOOL_DEFINITIONS, { name: "invoices" }), "read-only");
+  assert.equal(getToolEffect("update_skill", TOOL_DEFINITIONS, { name: "invoices", content: "# Invoices", version: 1 }), "mutating");
+  assert.equal(getToolEffect("update_skill", TOOL_DEFINITIONS, undefined), "read-only");
+  const computed = ["delegate_task", "graph_request", "update_skill"];
+  for (const definition of TOOL_DEFINITIONS) {
+    if (computed.includes(definition.function.name)) assert.equal(typeof definition.effect, "function", definition.function.name);
+    else assert.ok(["read-only", "mutating"].includes(definition.effect), definition.function.name);
+  }
+});
+
+test("validateSchemaValue checks a schema once and still rejects bad schemas", () => {
+  const schema = { type: "object", properties: { a: { type: "string" } }, additionalProperties: false };
+  assert.deepEqual(validateSchemaValue({ a: "x" }, schema), { a: "x" });
+  assert.throws(() => validateSchemaValue({ b: 1 }, schema), /unknown property b/);
+  assert.throws(() => validateSchemaValue({}, { type: "object", bogus: true }), /unsupported keyword/);
+  const readFile = TOOL_DEFINITIONS.find((tool) => tool.function.name === "read_file").function.parameters;
+  assert.deepEqual(validateSchemaValue({ path: "a.txt" }, readFile), { path: "a.txt" });
+  // The former name is not advertised; calls that still use it are checked in file-tools-listing.test.js.
+  assert.throws(() => validateSchemaValue({ filename: "a.txt" }, readFile), /missing required property path/);
+});
+
+function callsWith(...entries) {
+  return finishReply({ role: "assistant", content: null, tool_calls: entries.map(([name, args], index) => ({
+    id: `call-${Math.random().toString(36).slice(2)}-${index}`, type: "function", function: { name, arguments: typeof args === "string" ? args : JSON.stringify(args ?? {}) } })) }, "tool_calls");
+}
+
+// 14. Only "edith: NAME(" starts a bridge request.
+test("prose starting with Edith: is not a host request", () => {
+  assert.equal(isHostRequestStart("Edith: here is what I found"), false);
+  assert.equal(isHostRequestStart("edith: read_file({})"), true);
+  assert.equal(isHostRequestStart("tool: list_files ({})"), true);
+  assert.deepEqual(extractToolInvocations("Edith: summary of the results\nAll done."), []);
+});
+
+test("collectInvalid is opt-in; the default still rejects the reply", () => {
+  const reply = callsWith(["read_file", "{bad"]);
+  assert.throws(() => prepareToolCalls(reply, "native"), /Invalid JSON/);
+  assert.equal(prepareToolCalls(reply, "native", undefined, { collectInvalid: true })[0].invalid.includes("Invalid JSON"), true);
 });

@@ -225,3 +225,12 @@ test("/help's tuning section comes from the registry", () => {
   assert.match(section, /above 2000 counts as 2000/);
   assert.match(section, /\/config lists every setting/);
 });
+
+// 15. The request deadline is configurable.
+test("REQUEST_DEADLINE_MS is a validated tunable with a 30-minute default", () => {
+  assert.equal(readTunables({}).tunables.requestDeadlineMs, 30 * 60 * 1000);
+  assert.equal(readTunables({ REQUEST_DEADLINE_MS: "120000" }).tunables.requestDeadlineMs, 120_000);
+  const invalid = readTunables({ REQUEST_DEADLINE_MS: "5" });
+  assert.equal(invalid.tunables.requestDeadlineMs, 30 * 60 * 1000);
+  assert(invalid.warnings.some((warning) => warning.includes("REQUEST_DEADLINE_MS")));
+});
