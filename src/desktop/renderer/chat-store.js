@@ -6,7 +6,8 @@
 import { TURN_ROLES, groupByTurn, settleRunningSteps, appendCapped, splitTurn, formatElapsed } from './turns.js';
 import { appendTail, LIVE_TAIL_CHARS } from '../step-progress.js';
 import { activityEntry } from './activity-view.js';
-import { outcomeTone } from '../../outcomes.js';
+import { isFailure } from '../../outcomes.js';
+import { outcomeBadgeTone } from './outcome-tags.js';
 
 export const ACTIVITY_LIMIT = 200;
 // Live events that arrive for a chat before its snapshot do: kept, bounded.
@@ -471,12 +472,10 @@ export function turnDuration(turn, entries) {
   return Number.isFinite(turn.finishedAt) ? turn.finishedAt - turn.startedAt : null;
 }
 
-// The chat's names for the tones of src/outcomes.js.
-const OUTCOME_TONES = { good: 'done', warn: 'warning', bad: 'error', stopped: 'stopped' };
-
+// The badge beside a reply; plain Finished has none.
 export function outcomeView(outcome) {
   if (!outcome || outcome === 'Finished') return null;
-  return { label: String(outcome), tone: OUTCOME_TONES[outcomeTone(outcome)] };
+  return { label: String(outcome), tone: outcomeBadgeTone(outcome) };
 }
 
 // The one line a finished turn folds into: "6 steps · 41s · 1 failed".
@@ -496,7 +495,7 @@ export function foldSummary(entries, turn) {
   if (stopped) parts.push(`${stopped} stopped`);
   if (turn.usage) parts.push(turn.usage);
   // A failed step, or an outcome that failed or did not end properly.
-  const attention = failed > 0 || (Boolean(turn.outcome) && outcomeTone(turn.outcome) === 'bad');
+  const attention = failed > 0 || (Boolean(turn.outcome) && isFailure(turn.outcome));
   return { text: parts.join(' · '), steps: steps.length, failed, stopped, attention };
 }
 
