@@ -91,7 +91,7 @@ test("subagents never get the tools features mark subagents: false", () => {
     if (definition.subagents === false) assert.ok(!names.includes(definition.function.name), definition.function.name);
   }
   const marked = TOOL_DEFINITIONS.filter((definition) => definition.subagents === false).map((definition) => definition.function.name);
-  for (const name of ["schedule_task", "cancel_scheduled_task", "bot_create", "batch_export", "update_skill"]) assert.ok(marked.includes(name), name);
+  for (const name of ["schedule_task", "update_scheduled_task", "cancel_scheduled_task", "bot_create", "batch_export", "update_skill"]) assert.ok(marked.includes(name), name);
   if (windows) for (const name of ["shell_session", "run_shell_elevated", "admin_session", "host_credential_set", "script_save", "health_schedule"]) assert.ok(marked.includes(name), name);
   // Built-in tools are still left out by name.
   assert.equal(availableToSubagents({ function: { name: "memory_save" } }), false);

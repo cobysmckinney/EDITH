@@ -366,7 +366,7 @@ export function cancelScheduledTaskTool(args = {}, remove = removeJob) {
   catch (error) { return { error: error.message }; }
 }
 
-// Subagents never add or delete scheduled tasks (subagents: false,
+// Subagents never add, change or delete scheduled tasks (subagents: false,
 // src/features/index.js).
 export const SCHEDULE_TOOL_DEFINITIONS = [
   {
@@ -430,5 +430,5 @@ export const SCHEDULE_TOOL_DEFINITIONS = [
 ];
 
 for (const definition of SCHEDULE_TOOL_DEFINITIONS) {
-  if (["schedule_task", "cancel_scheduled_task"].includes(definition.function.name)) definition.subagents = false;
+  if (["schedule_task", "update_scheduled_task", "cancel_scheduled_task"].includes(definition.function.name)) definition.subagents = false;
 }
