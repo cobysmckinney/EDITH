@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync, existsSync, readdirSync, statSync } from "node:fs";
+import { rmSync, readdirSync, statSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +8,7 @@ import { pageWindowTable } from "./table-read.js";
 import { waitForBrowserCondition } from "./browser-wait.js";
 import { describeAction, refusedByCua, refusalCode } from "./cua-results.js";
 import { inspectImage, MAX_IMAGE_BYTES } from "../image-format.js";
+import { createImageStore } from "../image-store.js";
 import { recordDiagnostic } from "../diagnostics.js";
 import { isScreenLocked } from "../screen-lock.js";
 
@@ -17,14 +18,13 @@ let queue = Promise.resolve();
 let session = `edith_${randomUUID()}`;
 let handles = new Map();
 let profiles = new Map();
-let imageDirectory;
 let quarantined = false;
 let closing = false;
 let driverReady = false;
-const imagesOnDisk = [];
-let imageBytesOnDisk = 0;
-const IMAGE_DIRECTORY_PREFIX = "edith-cua-";
-// mkdtemp appends six random characters; nothing else EDITH makes matches.
+// Screenshots Cua returns, kept for one model request (src/image-store.js).
+const images = createImageStore({ kind: "cua-screens", file: "screen" });
+process.once("exit", () => images.dispose());
+// Earlier versions kept them in edith-cua-<mkdtemp's six characters>.
 const IMAGE_DIRECTORY_PATTERN = /^edith-cua-[A-Za-z0-9]{6}$/;
 const STALE_IMAGE_DIRECTORY_MS = 86_400_000;
 let authorizationPrompt;
@@ -90,14 +90,13 @@ export async function resolveAuthorization(request, options, currentSession, pro
   return { action: approved && !options?.signal?.aborted ? actions.Allow : actions.Deny, requestDigest: digest };
 }
 
-// Screenshot folders left by EDITH processes that crashed before cleanup.
-// Only exact mkdtemp names with our prefix, untouched for a day, are removed.
+// Screenshot folders earlier versions left when they crashed before cleanup.
+// Only exact mkdtemp names with their prefix, untouched for a day, are removed.
 export function pruneStaleImageDirectories(directory = tmpdir(), now = Date.now()) {
   let names;
   try { names = readdirSync(directory).filter((name) => IMAGE_DIRECTORY_PATTERN.test(name)); } catch { return; }
   for (const name of names) {
     const path = join(directory, name);
-    if (path === imageDirectory) continue;
     try {
       const stats = statSync(path);
       if (stats.isDirectory() && now - stats.mtimeMs > STALE_IMAGE_DIRECTORY_MS) rmSync(path, { recursive: true, force: true });
@@ -196,6 +195,7 @@ async function withLiveSession(cua, kind, call) {
 async function driver() {
   if (!driverPromise) {
     pruneStaleImageDirectories();
+    images.prune();
     process.env.CUA_DRIVER_RS_TELEMETRY_ENABLED = "false";
     process.env.CUA_DRIVER_RS_UPDATE_CHECK = "false";
     driverPromise = import("@trycua/cua-driver").then(async ({ CuaDriver, SessionPermissionMode, DriverAuthorizationAction }) => {
@@ -246,17 +246,7 @@ function saveImage(images) {
   const bytes = Buffer.from(item.dataBase64, "base64");
   const image = inspectImage(bytes);
   if (bytes.length > MAX_IMAGE_BYTES || !image || image.mime !== item.mimeType) return undefined;
-  // Another EDITH process's stale-folder cleanup may have removed ours.
-  if (!imageDirectory || !existsSync(imageDirectory)) imageDirectory = mkdtempSync(join(tmpdir(), IMAGE_DIRECTORY_PREFIX));
-  const path = join(imageDirectory, `${randomUUID()}.${image.mime === "image/png" ? "png" : "jpg"}`);
-  writeFileSync(path, bytes, { mode: 0o600 });
-  imagesOnDisk.push({ path, bytes: bytes.length });
-  imageBytesOnDisk += bytes.length;
-  while (imagesOnDisk.length > 10 || imageBytesOnDisk > 20_000_000) {
-    const oldest = imagesOnDisk.shift();
-    imageBytesOnDisk -= oldest.bytes;
-    try { rmSync(oldest.path, { force: true }); } catch {}
-  }
+  const path = images.save(bytes, image.mime === "image/png" ? "png" : "jpg");
   return { path, mime_type: item.mimeType };
 }
 
@@ -560,11 +550,7 @@ async function discardDriver(cua) {
 }
 
 function removeImageDirectory() {
-  if (!imageDirectory) return;
-  rmSync(imageDirectory, { recursive: true, force: true });
-  imageDirectory = undefined;
-  imagesOnDisk.length = 0;
-  imageBytesOnDisk = 0;
+  images.dispose();
 }
 
 // A quarantined driver is shut down and destroyed rather than given a new
