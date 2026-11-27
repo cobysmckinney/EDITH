@@ -1,0 +1,148 @@
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import test from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { exportData, importData, previewImport, runTransfer, MANIFEST_NAME, DATA_FOLDER } from "../src/data-transfer.js";
+
+const base = mkdtempSync(join(tmpdir(), "edith-transfer-"));
+test.after(() => rmSync(base, { recursive: true, force: true }));
+let serial = 0;
+const fresh = (name) => { const path = join(base, `${name}-${++serial}`); mkdirSync(path, { recursive: true }); return path; };
+const write = (path, text) => { mkdirSync(join(path, ".."), { recursive: true }); writeFileSync(path, text); };
+
+// Machine A's ~/.edith, with everything that must and must not move.
+function machineA() {
+  const home = fresh("a");
+  const edith = join(home, ".edith");
+  write(join(edith, "memory", "office.md"), "The office is on 5th.\n");
+  write(join(edith, "skills", "invoice.md"), "# Send the invoice\n");
+  write(join(edith, "skills", ".history", "invoice", "1.md"), "old\n");
+  write(join(edith, "bots", "bot-1", "notebook.md"), "- Flag client mail.\n");
+  write(join(edith, "sessions", "2026-11-01-chat.json"), '{"messages":[]}\n');
+  write(join(edith, "schedule.json"), JSON.stringify([{ id: "j1", name: "Inbox summary", workspace: join(home, "gone-folder") }]));
+  write(join(edith, "config"), "API_URL=https://models.example/v1\nAPI_KEY=sk-secret-one\nSEARCH_API_KEY=search-secret-two\nMODEL=m1\n");
+  write(join(edith, "providers.json"), JSON.stringify({ providers: [{ id: "p1", name: "Work", apiUrl: "https://models.example/v1", apiKey: "sk-secret-three" }] }));
+  write(join(edith, "graph", "account.json"), "graph-token-marker");
+  write(join(edith, "browser", "Cookies"), "cookie-marker");
+  write(join(edith, "connections.json"), "connections-marker");
+  write(join(edith, "credentials", "host.bin"), "credential-marker");
+  write(join(edith, "scheduler.lock"), '{"pid":1}');
+  write(join(edith, "background", "123.json"), "{}");
+  write(join(edith, "logs", "events.jsonl"), "log-marker");
+  write(join(edith, "sessions", "state.lock"), "lock-marker");
+  return home;
+}
+
+function allText(folder) {
+  const out = [];
+  const walk = (path) => { for (const name of readdirSync(path, { withFileTypes: true })) {
+    const full = join(path, name.name);
+    if (name.isDirectory()) walk(full); else out.push(`${full}\n${readFileSync(full, "utf8")}`);
+  } };
+  walk(folder);
+  return out.join("\n");
+}
+
+test("an export holds the allowlist without keys, and never reads connections.json", () => {
+  const home = machineA();
+  const touched = [];
+  const original = { readFileSync: fs.readFileSync, copyFileSync: fs.copyFileSync, lstatSync: fs.lstatSync, readdirSync: fs.readdirSync };
+  for (const name of Object.keys(original)) fs[name] = (path, ...rest) => { touched.push(String(path)); return original[name](path, ...rest); };
+  syncBuiltinESMExports();
+  let result;
+  try { result = exportData(join(base, "export-plain"), { home, version: "5.4.0" }); }
+  finally { Object.assign(fs, original); syncBuiltinESMExports(); }
+  assert.ok(!touched.some((path) => /connections\.json|[\\/]graph|[\\/]browser|[\\/]credentials/.test(path)), touched.filter((path) => /connections|graph|browser|credentials/.test(path)).join("\n"));
+  const text = allText(result.folder);
+  for (const marker of ["sk-secret-one", "search-secret-two", "sk-secret-three", "graph-token-marker", "cookie-marker", "connections-marker", "credential-marker", "log-marker", "lock-marker"]) {
+    assert.ok(!text.includes(marker), marker);
+  }
+  for (const path of ["memory/office.md", "skills/invoice.md", "skills/.history/invoice/1.md", "bots/bot-1/notebook.md", "sessions/2026-11-01-chat.json", "schedule.json"]) {
+    assert.ok(existsSync(join(result.folder, DATA_FOLDER, path)), path);
+  }
+  assert.ok(!existsSync(join(result.folder, DATA_FOLDER, "scheduler.lock")));
+  assert.match(readFileSync(join(result.folder, DATA_FOLDER, "config"), "utf8"), /^MODEL=m1$/m);
+  const manifest = JSON.parse(readFileSync(join(result.folder, MANIFEST_NAME), "utf8"));
+  assert.equal(manifest.edith, "5.4.0");
+  assert.equal(manifest.keys_included, false);
+  assert.ok(manifest.not_moved.some((line) => /Microsoft 365/.test(line)) && manifest.not_moved.some((line) => /API keys/.test(line)));
+  assert.deepEqual(result.removedKeys.sort(), ["Model providers: Work", "Settings: API_KEY", "Settings: SEARCH_API_KEY"]);
+});
+
+test("--with-keys keeps the keys, and an export refuses a folder that is not empty", () => {
+  const home = machineA();
+  const { folder } = exportData(join(base, "export-keys"), { home, withKeys: true, version: "5.4.0" });
+  assert.match(readFileSync(join(folder, DATA_FOLDER, "config"), "utf8"), /API_KEY=sk-secret-one/);
+  assert.match(readFileSync(join(folder, DATA_FOLDER, "providers.json"), "utf8"), /sk-secret-three/);
+  assert.throws(() => exportData(folder, { home, version: "5.4.0" }), /not empty/);
+  assert.throws(() => exportData(join(home, ".edith", "inside"), { home, version: "5.4.0" }), /outside your EDITH data/);
+});
+
+test("import on a clean machine brings memories, skills, bots and conversations, and says what to redo", () => {
+  const { folder } = exportData(join(base, "export-move"), { home: machineA(), version: "5.4.0" });
+  const home = fresh("b");
+  const { imported, backup, redo } = importData(folder, { home });
+  assert.equal(backup, null);
+  for (const path of ["memory/office.md", "skills/invoice.md", "bots/bot-1/notebook.md", "sessions/2026-11-01-chat.json"]) {
+    assert.ok(existsSync(join(home, ".edith", path)), path);
+  }
+  assert.ok(imported.some((category) => category.id === "bots"));
+  assert.ok(redo.some((line) => /API keys/.test(line)));
+  assert.ok(redo.some((line) => /Microsoft 365/.test(line)));
+  assert.ok(redo.some((line) => /Inbox summary .*gone-folder.*does not exist here/.test(line)));
+  assert.equal(existsSync(join(home, ".edith", "connections.json")), false);
+});
+
+test("import changes nothing where data exists, unless --replace, which moves it aside", () => {
+  const { folder } = exportData(join(base, "export-conflict"), { home: machineA(), version: "5.4.0" });
+  const home = fresh("c");
+  write(join(home, ".edith", "memory", "local.md"), "mine\n");
+  mkdirSync(join(home, ".edith", "skills"), { recursive: true }); // empty: not a conflict
+  assert.equal(previewImport(folder, { home }).categories.find((category) => category.id === "memory").conflict, true);
+  assert.throws(() => importData(folder, { home }), /already has data here for: Memories\. Nothing was imported/);
+  assert.deepEqual(readdirSync(join(home, ".edith")).sort(), ["memory", "skills"]);
+  assert.deepEqual(readdirSync(join(home, ".edith", "skills")), []);
+  const { backup } = importData(folder, { home, replace: true });
+  assert.equal(readFileSync(join(backup, "memory", "local.md"), "utf8"), "mine\n");
+  assert.ok(existsSync(join(home, ".edith", "memory", "office.md")));
+  assert.equal(existsSync(join(home, ".edith", "memory", "local.md")), false);
+});
+
+test("a manifest cannot name paths of its own, and import refuses while EDITH runs", () => {
+  const folder = fresh("forged");
+  write(join(folder, MANIFEST_NAME), JSON.stringify({ format: "edith-export", version: 1, categories: [{ id: "memory", path: "../../escape" }, { id: "../x" }] }));
+  write(join(folder, DATA_FOLDER, "memory", "a.md"), "a\n");
+  write(join(folder, DATA_FOLDER, "x", "b.md"), "b\n");
+  const home = fresh("d");
+  assert.deepEqual(previewImport(folder, { home }).categories.map((category) => category.path), ["memory"]);
+  const lines = [];
+  assert.equal(runTransfer("import", [folder], { home, running: [{ pid: 7, what: "the scheduler" }], write: (text) => lines.push(text) }), 1);
+  assert.match(lines.join("\n"), /EDITH is running .*Nothing was imported/);
+  assert.equal(existsSync(join(home, ".edith")), false);
+  assert.equal(runTransfer("import", [folder], { home, running: [], write: (text) => lines.push(text) }), 0);
+  assert.ok(existsSync(join(home, ".edith", "memory", "a.md")));
+  assert.equal(runTransfer("import", [join(base, "nowhere")], { home, running: [], write: (text) => lines.push(text) }), 1);
+  assert.match(lines.at(-1), /not an EDITH export/);
+  assert.equal(runTransfer("export", [], { home, write: (text) => lines.push(text) }), 2);
+});
+
+test("the desktop views: an export into a new dated folder, and an import preview with its command", async () => {
+  const { exportForDesktop, importPreviewForDesktop } = await import("../src/data-transfer.js");
+  const parent = fresh("parent");
+  const now = new Date("2026-11-27T10:00:00Z");
+  const first = exportForDesktop(parent, false, { home: machineA(), now });
+  assert.equal(first.folder, join(parent, "EDITH export 2026-11-27"));
+  assert.equal(first.keysIncluded, false);
+  assert.ok(first.categories.some((category) => category.label === "Memories" && category.files === 1));
+  assert.equal(exportForDesktop(parent, false, { home: machineA(), now }).folder, join(parent, "EDITH export 2026-11-27 (2)"));
+  assert.throws(() => exportForDesktop(parent, "yes"), /Invalid export/);
+  const home = fresh("e");
+  write(join(home, ".edith", "memory", "local.md"), "mine\n");
+  const preview = importPreviewForDesktop(first.folder, { home });
+  assert.equal(preview.categories.find((category) => category.label === "Memories").conflict, true);
+  assert.match(preview.command, /^node ".*main\.js" import ".*EDITH export 2026-11-27" --replace$/);
+  assert.ok(preview.notMoved.length > 3);
+});

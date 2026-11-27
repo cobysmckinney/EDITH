@@ -1,0 +1,147 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { runUninstall, runsThisCopy, scannedEdithProcesses, sizeLabel } from "../src/update/uninstall.js";
+
+const fixtures = [];
+test.after(() => { for (const path of fixtures) rmSync(path, { recursive: true, force: true }); });
+
+// An installed copy, a home with data, a shortcut that runs the copy and one
+// that runs another copy, and the per-user runtime cache.
+function installed({ checkout = false } = {}) {
+  const base = mkdtempSync(join(tmpdir(), "edith-uninstall-"));
+  fixtures.push(base);
+  const root = join(base, "Programs", "EDITH");
+  mkdirSync(join(root, "src"), { recursive: true });
+  writeFileSync(join(root, "src", "main.js"), "// launcher\n");
+  writeFileSync(join(root, "release.json"), "{}\n");
+  if (checkout) mkdirSync(join(root, ".git"));
+  const home = join(base, "home");
+  mkdirSync(join(home, ".edith", "memory"), { recursive: true });
+  writeFileSync(join(home, ".edith", "memory", "office.md"), "kept\n");
+  const desktop = join(base, "Desktop"), other = join(base, "Other");
+  mkdirSync(desktop); mkdirSync(other);
+  const name = process.platform === "win32" ? "EDITH.cmd" : "edith.desktop";
+  const shortcut = join(desktop, name), foreign = join(other, name);
+  writeFileSync(shortcut, `start "EDITH" /min "node" "${join(root, "src", "main.js")}" desktop\n`);
+  writeFileSync(foreign, `start "EDITH" /min "node" "${join(base, "elsewhere", "src", "main.js")}" desktop\n`);
+  const localAppData = join(base, "Local");
+  mkdirSync(join(localAppData, "edith-electron", "win32-x64-v1"), { recursive: true });
+  writeFileSync(join(localAppData, "edith-electron", "win32-x64-v1", "electron.exe"), "x".repeat(2048));
+  const binDir = join(base, "bin");
+  mkdirSync(binDir);
+  writeFileSync(join(binDir, "edith"), `#!/usr/bin/env bash\nexec node ${join(root, "src", "main.js").replaceAll(" ", "\\ ")} "$@"\n`);
+  const env = { LOCALAPPDATA: localAppData, EDITH_BIN_DIR: binDir };
+  return { base, root, home, shortcut, foreign, env, runtime: join(localAppData, "edith-electron"), command: join(binDir, "edith"),
+    folders: [{ folder: desktop, admin: false }, { folder: other, admin: false }] };
+}
+
+const run = (fixture, args, extra = {}) => {
+  const lines = [];
+  return runUninstall(args, { root: fixture.root, home: fixture.home, env: fixture.env, folders: fixture.folders, readLnk: () => new Map(),
+    processes: [], write: (text) => lines.push(text), ...extra }).then((code) => ({ code, output: lines.join("\n") }));
+};
+
+test("uninstall removes the shortcut, runtime, command and install folder and keeps ~/.edith", async () => {
+  const fixture = installed();
+  const { code, output } = await run(fixture, ["--yes"]);
+  assert.equal(code, 0, output);
+  assert.equal(existsSync(fixture.root), false);
+  assert.equal(existsSync(fixture.shortcut), false);
+  assert.equal(existsSync(fixture.foreign), true, "a shortcut of another copy is left alone");
+  if (process.platform === "win32") assert.equal(existsSync(fixture.runtime), false);
+  else assert.equal(existsSync(fixture.command), false);
+  assert.equal(existsSync(join(fixture.home, ".edith", "memory", "office.md")), true);
+  assert.match(output, /Install folder: .*\(\d+ (bytes|KB)\)/);
+  assert.match(output, /Kept:[\s\S]*Your data in .*uninstall --data/);
+  assert.match(output, /Node\.js stays installed/);
+  assert.match(output, /Your data is kept/);
+});
+
+test("uninstall --data also deletes ~/.edith", async () => {
+  const fixture = installed();
+  const { code, output } = await run(fixture, ["--data", "--yes"]);
+  assert.equal(code, 0, output);
+  assert.equal(existsSync(join(fixture.home, ".edith")), false);
+  assert.match(output, /Your EDITH data/);
+});
+
+test("uninstall from a git checkout refuses and changes nothing", async () => {
+  const fixture = installed({ checkout: true });
+  const { code, output } = await run(fixture, ["--yes", "--data"]);
+  assert.equal(code, 1);
+  assert.match(output, /not an installed copy/);
+  for (const path of [fixture.root, fixture.shortcut, fixture.runtime, join(fixture.home, ".edith")]) assert.equal(existsSync(path), true, path);
+});
+
+test("uninstall refuses while EDITH runs, by its records or its processes", async () => {
+  const fixture = installed();
+  const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { stdio: "ignore" });
+  try {
+    mkdirSync(join(fixture.root, "versions", "running"), { recursive: true });
+    writeFileSync(join(fixture.root, "versions", "running", `${child.pid}.json`), JSON.stringify({ pid: child.pid, commit: "abcdef1" }));
+    const recorded = await run(fixture, ["--yes"]);
+    assert.equal(recorded.code, 1);
+    assert.match(recorded.output, /still running: .*pid \d+.*Close EDITH.*Nothing was removed/);
+    assert.equal(existsSync(fixture.root), true);
+  } finally { child.kill(); }
+  rmSync(join(fixture.root, "versions"), { recursive: true, force: true });
+  const scanned = await run(fixture, ["--yes"], { processes: [{ pid: 4242, command: `electron ${join(fixture.root, "src", "desktop", "main.js")}` }] });
+  assert.equal(scanned.code, 1);
+  assert.match(scanned.output, /pid 4242/);
+  assert.equal(existsSync(fixture.shortcut), true);
+});
+
+test("uninstall asks once and a no changes nothing", async () => {
+  const fixture = installed();
+  const questions = [];
+  const { code, output } = await run(fixture, [], { ask: async (question) => { questions.push(question); return false; } });
+  assert.equal(code, 1);
+  assert.equal(questions.length, 1);
+  assert.match(questions[0], /Remove EDITH\? \[y\/N\]/);
+  assert.match(output, /Nothing was removed/);
+  assert.equal(existsSync(fixture.root), true);
+  const data = await run(fixture, ["--data"], { ask: async (question) => { questions.push(question); return false; } });
+  assert.match(questions[1], /delete your data/);
+  assert.equal(data.code, 1);
+});
+
+test("an install folder Windows keeps open is removed after exit", async () => {
+  const fixture = installed();
+  const later = [];
+  const { code, output } = await run(fixture, ["--yes"], { platform: "win32",
+    remove: (path, options) => { if (path === fixture.root) throw Object.assign(new Error("busy"), { code: "EBUSY" }); rmSync(path, options); },
+    later: (path) => later.push(path) });
+  assert.equal(code, 0, output);
+  assert.deepEqual(later, [fixture.root]);
+  assert.match(output, /removed once this window closes/);
+});
+
+test("launcher matching: a shortcut must run this copy's src/main.js", () => {
+  const root = join(tmpdir(), "My Apps", "EDITH");
+  assert.ok(runsThisCopy(`"node" "${join(root, "src", "main.js")}" desktop`, root));
+  assert.ok(!runsThisCopy(`"node" "${join(root, "..", "Other", "src", "main.js")}" desktop`, root));
+  if (process.platform === "win32") assert.ok(runsThisCopy(`node ${join(root, "src", "main.js").toUpperCase()}`, root, "win32"));
+  else assert.ok(runsThisCopy(`exec node ${join(root, "src", "main.js").replaceAll(" ", "\\ ")}`, root, "linux"));
+  const processes = [{ pid: 1, command: `node ${join(root, "src", "main.js")} uninstall` }, { pid: 2, command: "node other.js" }];
+  assert.deepEqual(scannedEdithProcesses(processes, { root, selfPids: new Set([1]) }), []);
+  assert.equal(sizeLabel(5 * 1_048_576), "5 MB");
+});
+
+test("a real Windows .lnk that runs this copy is found through the shortcut object", { skip: process.platform !== "win32" }, async () => {
+  const { findShortcuts } = await import("../src/update/uninstall.js");
+  const { spawnSync } = await import("node:child_process");
+  const fixture = installed();
+  const folder = join(fixture.base, "Links");
+  mkdirSync(folder);
+  const make = (name, main) => spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+    "$l = (New-Object -ComObject WScript.Shell).CreateShortcut($env:EDITH_LNK); $l.TargetPath = $env:EDITH_NODE; $l.Arguments = $env:EDITH_ARGS; $l.Save()"],
+  { encoding: "utf8", env: { ...process.env, EDITH_LNK: join(folder, name), EDITH_NODE: process.execPath, EDITH_ARGS: `"${main}" desktop` } });
+  assert.equal(make("EDITH.lnk", join(fixture.root, "src", "main.js")).status, 0);
+  assert.deepEqual(findShortcuts(fixture.root, { folders: [{ folder, admin: false }] }).map((entry) => entry.path), [join(folder, "EDITH.lnk")]);
+  assert.equal(make("EDITH.lnk", join(fixture.base, "other", "src", "main.js")).status, 0);
+  assert.deepEqual(findShortcuts(fixture.root, { folders: [{ folder, admin: false }] }), []);
+});

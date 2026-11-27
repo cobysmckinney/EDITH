@@ -2,7 +2,7 @@ import test, { after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, readdirSync, statSync, chmodSync, symlinkSync, linkSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, basename } from "node:path";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { basicDocx, paragraph } from './fixtures/docx-package.js';
@@ -62,6 +62,10 @@ function calls(...names) {
   return finishReply({ role: "assistant", content: null, tool_calls: names.map((name, index) => ({ id: `id-${index}`, type: "function", function: { name, arguments: "{}" } })) }, "tool_calls");
 }
 function final(text = "done") { return finishReply({ role: "assistant", content: text }, "stop"); }
+// One native call with arguments.
+function callWith(name, args, id = `id-${name}`) {
+  return finishReply({ role: "assistant", content: null, tool_calls: [{ id, type: "function", function: { name, arguments: JSON.stringify(args) } }] }, "tool_calls");
+}
 async function agentWith(api, tools = [], ui = mockUi(), extraDeps = {}) {
   const agent = createAgent(ui, { executeLlmCall: api, loadCustomTools: async () => tools, ...extraDeps });
   await agent.start();
@@ -989,6 +993,8 @@ test('new user task does not inherit unknown effects even if its text says conti
   ], ui);
   await agent.submit('submit once');
   const old = agent.sessionSnapshot().taskEvidence;
+  // The Unknown task would continue with the next message; /task new ends it.
+  await agent.submit('/task new');
   await agent.submit('Continue with a separate research question');
   const next = agent.sessionSnapshot().taskEvidence;
   assert.notEqual(next.taskId, old.taskId);
@@ -1025,8 +1031,10 @@ test('linked follow-up retains objective and obligations; wrong link is rejected
   await agent.submit('submit once');
   const prior = agent.sessionSnapshot().taskEvidence;
   await agent.submit('/task');
-  assert(ui.events.some(e => e[0] === 'message' && String(e[2]).includes(prior.taskId) && String(e[2]).includes(`${prior.taskId}:1`)));
-  await agent.submit('/continue wrong-task inspect');
+  assert(ui.events.some(e => e[0] === 'message' && String(e[2]).includes(prior.taskId) && String(e[2]).includes('1. submit_once (effect unknown)')));
+  const before = rounds;
+  await agent.submit('/continue 00000000-0000-4000-8000-000000000000 inspect');
+  assert.equal(rounds, before);
   assert.equal(agent.sessionSnapshot().taskEvidence.taskId, prior.taskId);
   assert(ui.events.some(e => e[0] === 'message' && String(e[2]).includes('active task')));
   await agent.submit(`/continue ${prior.taskId} Inspect the target`);
@@ -1339,7 +1347,9 @@ for (const mode of ['native', 'bridge']) {
   });
 }
 
-test("a final answer after an unchecked mutation is flagged for verification", async () => {
+// A change nothing can verify (a custom tool's, a shell command's) is done:
+// Finished, never Verified, and no warning.
+test("a final answer after a change with no way to verify it finishes without a warning", async () => {
   let turn = 0;
   const ui = mockUi();
   ui.endRun = (outcome) => ui.events.push(["endRun", outcome]);
@@ -1347,8 +1357,31 @@ test("a final answer after an unchecked mutation is flagged for verification", a
     custom("change", () => ({ ok: true }), "mutating"),
   ], ui);
   await agent.submit("change something");
-  assert(ui.events.some((event) => event[0] === "message" && /no verified postcondition/.test(String(event[2]))));
-  assert.deepEqual(ui.events.filter((event) => event[0] === "endRun"), [["endRun", "Partial"]]);
+  assert(!ui.events.some((event) => event[0] === "message" && event[1] === "SYSTEM"));
+  assert.deepEqual(ui.events.filter((event) => event[0] === "endRun"), [["endRun", "Finished"]]);
+});
+
+test("an edit never read back is Partial and the note names the file; a failed change is Blocked", async () => {
+  const target = join(workspace, `unchecked-${Date.now()}.txt`);
+  let turn = 0;
+  const ui = mockUi();
+  ui.endRun = (outcome) => ui.events.push(["endRun", outcome]);
+  // The verification follow-up round reads nothing back here.
+  const { agent } = await agentWith(async () => (++turn === 1 ? callWith("edit_file", { path: target, old_str: "", new_str: "x" }) : final("Done")), [], ui);
+  await agent.submit("write the file");
+  const notes = ui.events.filter((event) => event[0] === "message" && event[1] === "SYSTEM").map((event) => String(event[2]));
+  assert(notes.some((text) => text.includes(`Not checked yet: edit_file on ${basename(target)}.`)), notes.join("\n"));
+  assert.deepEqual(ui.events.filter((event) => event[0] === "endRun").at(-1), ["endRun", "Partial"]);
+
+  let round = 0;
+  const failing = mockUi();
+  failing.endRun = (outcome) => failing.events.push(["endRun", outcome]);
+  const { agent: second } = await agentWith(async () => (++round === 1 ? calls("change") : final("Done")), [
+    custom("change", () => ({ error: "refused" }), "mutating"),
+  ], failing);
+  await second.submit("change something");
+  assert(failing.events.some((event) => event[0] === "message" && /^Failed or did not run: change\./.test(String(event[2]))));
+  assert.deepEqual(failing.events.filter((event) => event[0] === "endRun").at(-1), ["endRun", "Blocked"]);
 });
 
 test('compaction preserves the exact applied correction rather than relying on an abbreviated note', async () => {
@@ -1524,7 +1557,7 @@ test("observing a different Cua window does not satisfy a pending verification c
     });
     await agent.submit("click window A then check window B");
     assert.equal(round, 3);
-    assert(ui.events.some((e) => e[0] === "message" && /no verified postcondition/.test(String(e[2]))),
+    assert(ui.events.some((e) => e[0] === "message" && /Not checked yet: /.test(String(e[2]))),
       "checking a different window must not clear the pending check for the window that was actually clicked");
   } finally { await shutdownCua(); delete process.env.EDITH_TEST_CUA; }
 });
@@ -1550,7 +1583,7 @@ test("observing the same Cua window records inspection but does not verify a pos
     assert.equal(evidence.actions[0].state, 'submitted');
     assert.equal(evidence.observations.at(-1).actionId, evidence.actions[0].id);
     assert.equal(evidence.observations.at(-1).target, `window:${handleA}`);
-    assert(ui.events.some((e) => e[0] === "message" && /no verified postcondition/.test(String(e[2]))),
+    assert(ui.events.some((e) => e[0] === "message" && /Not checked yet: /.test(String(e[2]))),
       "inspection alone must not claim the requested change was verified");
   } finally { await shutdownCua(); delete process.env.EDITH_TEST_CUA; }
 });
@@ -1571,7 +1604,7 @@ test("an unsatisfied verify_state does not clear a pending verification check", 
     });
     await agent.submit("click then verify");
     assert.equal(round, 3);
-    assert(ui.events.some((e) => e[0] === "message" && /no verified postcondition/.test(String(e[2]))),
+    assert(ui.events.some((e) => e[0] === "message" && /Not checked yet: /.test(String(e[2]))),
       "a verification that did not pass must not count as confirming the click");
   } finally { await shutdownCua(); delete process.env.EDITH_TEST_CUA; }
 });
@@ -2450,4 +2483,21 @@ test("a tool's live output reaches the UI as step progress, never the model or d
   assert.doesNotMatch(secondRequest, /LIVE-ONLY-CHUNK/);
   assert.doesNotMatch(JSON.stringify(agent.conversation ?? []), /LIVE-ONLY-CHUNK/);
   assert.doesNotMatch(JSON.stringify(diagnosticEvents()), /LIVE-ONLY-CHUNK/);
+});
+
+test("a custom tool's load error is one Activity warning per change, not one per refresh", async () => {
+  let tools = [{ name: "broken.mjs", filename: "broken.mjs", path: "broken.mjs", error: "Unexpected token '}'" }];
+  const ui = mockUi();
+  const agent = createAgent(ui, { executeLlmCall: async () => final(), loadCustomTools: async () => tools });
+  await agent.start();
+  const warnings = () => ui.events.filter(([name, text, level]) => name === "activity" && level === "warning" && /^Custom tool /.test(text)).map(([, text]) => text);
+  assert.deepEqual(warnings(), ["Custom tool broken.mjs did not load: Unexpected token '}'"]);
+  await agent.submit("/skills");
+  await agent.submit("/skills");
+  assert.equal(warnings().length, 1);
+  tools = [{ ...tools[0], error: "broken.mjs has no execute(args, context) function." }];
+  await agent.submit("/skills");
+  assert.equal(warnings().length, 2);
+  assert.match(warnings()[1], /no execute/);
+  await agent.quit();
 });

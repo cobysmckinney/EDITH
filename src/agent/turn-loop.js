@@ -20,14 +20,15 @@ import { randomUUID } from "node:crypto";
 import { CONFIG_PATH, MAX_SESSION_BYTES, MAX_SESSION_MESSAGES } from "../constants.js";
 import { readTunables } from "../config.js";
 import { compactHistory, exceedsStorage, shortenEarlierResults, workingSetBoundary, WORKING_RESULT_CHARS, measureRequest, summaryPrompt, SUMMARY_MAX_TOKENS, PROTOCOL_ERROR_PREFIX, CLIENT_NOTE_PREFIX } from "../context.js";
-import { resolveContextBudget, describeContextBudget } from "../context-window.js";
+import { resolveContextBudget, describeContextBudget, UNKNOWN_WINDOW_TOKENS } from "../context-window.js";
 import { requestPlan } from "../load-balancer.js";
-import { readProviders } from "../providers.js";
+import { readProviders, configuredWindow, endpointProvider, providerWindow, setProviderWindow } from "../providers.js";
+import { providerLabel } from "../request-failure.js";
 import { buildRequestMessages, prepareToolCalls, looksLikeDetachedToolRefusal, BridgeProtocolError, toolResultMessage, mergeConsecutiveUserMessages, stripStoredReasoning, storableAssistantMessage } from "../protocol.js";
 import { createResponseView, createThinkingView } from "../ui-helpers.js";
 import { memorySnapshot, memoryChangesText } from "../memory.js";
 import { featureContextCategories } from "../features/index.js";
-import { createTaskEvidence, taskOutcome, isVerifiable } from "../task-evidence.js";
+import { createTaskEvidence, taskOutcome, isVerifiable, openActions, describeActions } from "../task-evidence.js";
 import { describeAttachments, attachmentRecord, imagePartsFor } from "../attachments.js";
 import { yieldToEventLoop, toolLocation, summarizeToolResult } from "./tool-dispatch.js";
 import { cappedTuning } from "./output-cap.js";
@@ -35,9 +36,26 @@ import { featureTurnNotes, featureRequiredGroups, restoreFeatureSessionFields } 
 import { LEARN_NOTE_TITLE, learnStandards } from "../learning/from-source.js";
 
 const MAX_PROTOCOL_RETRIES = 3;
+
+// The final reply's note on what is still open, naming each action by tool
+// and target (never its arguments).
+export function openActionsNotice(outcome, open) {
+  const pick = (states) => open.filter((action) => states.includes(action.state));
+  if (outcome === "Unknown") {
+    return `Effect unknown: ${describeActions(pick(["outcome_unknown"]))}. Look at it before trying again; EDITH will not repeat it automatically.`;
+  }
+  if (outcome === "Blocked") {
+    return `Failed or did not run: ${describeActions(pick(["failed", "not_executed"]))}. Later steps that succeeded do not make up for it.`;
+  }
+  return `Not checked yet: ${describeActions(open)}. Read the result back before relying on it.`;
+}
+
 // What a saved session may hold (src/sessions.js). The root frame compacts
 // before its history gets there (frame.storage).
 const SESSION_LIMITS = Object.freeze({ maxBytes: MAX_SESSION_BYTES, maxMessages: MAX_SESSION_MESSAGES });
+// The models whose unknown window the chat already pointed out (see
+// offerWindowSetting), shared by every chat of the process.
+const offeredWindows = new Set();
 
 // Per-run state every frame starts with.
 export function frameState() {
@@ -73,20 +91,24 @@ export function installTurnLoop(ctx) {
 
   // The endpoints this chat's next request may use (balanced routes, its own
   // provider, or the process-wide endpoint) and their runtime kind.
-  function contextEndpoints() {
+  //   selection: whose model (a subagent's own { providerId, model }); by
+  //   default the chat's. state: the saved providers, for their windows.
+  function contextEndpoints(selection = ctx.selection) {
     let plan = null;
-    try { plan = requestPlan(process.env, readProviders, ctx.selection); } catch { /* the budget falls back to its default */ }
+    try { plan = requestPlan(process.env, readProviders, selection); } catch { /* the budget falls back to its default */ }
     const kind = plan?.endpoint?.kind ?? (process.env.MODEL_RUNTIME || "api");
     const endpoints = plan?.routes?.length ? plan.routes : plan?.endpoint ? [plan.endpoint]
       : [{ apiUrl: process.env.API_URL, apiKey: process.env.API_KEY, model: plan?.model ?? process.env.MODEL }];
-    return { kind, endpoints };
+    return { kind, endpoints, state: plan?.state ?? null };
   }
 
   // Sets the request budget (maxContextChars) from the model's context window
-  // as currently known (src/context-window.js).
+  // as currently known (src/context-window.js): the one saved for the
+  // provider's model, else CONTEXT_TOKENS, else detected or assumed.
   function applyContextBudget(tunables, plan = null) {
     const target = plan ?? (ctx.contextWindows ? contextEndpoints() : { kind: process.env.MODEL_RUNTIME || "api", endpoints: [] });
     const budget = resolveContextBudget(tunables, {
+      configured: target.state ? configuredWindow(target.state, target.endpoints) : null,
       detected: ctx.contextWindows?.known(target.endpoints) ?? null,
       charsPerToken: usage.charsPerToken,
       runtime: target.kind,
@@ -96,25 +118,56 @@ export function installTurnLoop(ctx) {
     return budget;
   }
 
-  // Before a turn's first request: asks the endpoint's model listing for the
+  // Before a frame's first request: asks the endpoint's model listing for the
   // window (cached; a failed listing is retried later) and notes the budget
   // in Activity (as a detail: the drawer shows it under Context) whenever it
-  // changes.
-  async function refreshContextBudget(turn) {
+  // changes. A subagent on its own model passes its selection: its budget
+  // is that model's, not the chat's.
+  async function refreshContextBudget(turn, selection = ctx.selection) {
     const { tunables } = turn;
-    if (ctx.contextWindows && !tunables.contextTokens && !tunables.maxContextCharsExplicit) {
-      const plan = contextEndpoints();
-      if (plan.kind === "api") {
-        await ctx.contextWindows.refresh(plan.endpoints, turn.signal);
-        ctx.checkCurrent(turn.current);
-        applyContextBudget(tunables, plan);
-      }
+    const plan = ctx.contextWindows ? contextEndpoints(selection) : null;
+    if (plan?.kind === "api" && !tunables.contextTokens && !tunables.maxContextCharsExplicit && !configuredWindow(plan.state, plan.endpoints)) {
+      await ctx.contextWindows.refresh(plan.endpoints, turn.signal);
+      ctx.checkCurrent(turn.current);
     }
-    const note = describeContextBudget(tunables.contextBudget ?? applyContextBudget(tunables), ctx.currentModel());
-    if (note !== ctx.contextBudgetNote) {
+    const budget = plan ? applyContextBudget(tunables, plan) : tunables.contextBudget ?? applyContextBudget(tunables);
+    const modelName = turn.modelName ?? ctx.currentModel();
+    const note = describeContextBudget(budget, modelName);
+    if (turn.depth) turn.sink.activity(note, "detail");
+    else if (note !== ctx.contextBudgetNote) {
       ctx.contextBudgetNote = note;
       ui.activity(note, "detail");
     }
+    if (budget.source === "unknown" && plan?.kind === "api") offerWindowSetting(plan, turn.depth > 0);
+  }
+
+  // An unknown window is assumed small. Once per model and endpoint (per
+  // process), the chat says so and how to set the real one.
+  function offerWindowSetting(plan, forSubagent) {
+    const [endpoint] = plan.endpoints;
+    if (plan.endpoints.length !== 1 || !endpoint?.model) return;
+    const key = `${endpoint.apiUrl ?? ""}\n${endpoint.model}`;
+    if (offeredWindows.has(key)) return;
+    offeredWindows.add(key);
+    const where = providerLabel({ name: endpointProvider(plan.state, endpoint)?.name ?? endpoint.name, apiUrl: endpoint.apiUrl });
+    ui.message("SYSTEM", `${endpoint.model} on ${where} does not report its context window, so EDITH assumes ${UNKNOWN_WINDOW_TOKENS.toLocaleString("en-US")} tokens ` +
+      "and compacts earlier conversation sooner. If the model takes more, set its window " +
+      (forSubagent ? "in Settings → Models (edit the provider and choose the model)." : "with /context window <tokens> (for example /context window 131072), or in Settings → Models."));
+  }
+
+  // A request the server refused as too long, stating its limit: the limit
+  // is saved for that provider's model and used from the next request on.
+  // Nothing is resent, so the request's single retry budget is untouched.
+  function adoptStatedLimit(error) {
+    const endpoint = error?.endpoint;
+    if (error?.failureKind !== "context_overflow" || !error.statedLimit || !endpoint?.model) return error;
+    try {
+      const provider = endpointProvider(readProviders(), endpoint);
+      if (!provider || (provider.kind ?? "api") !== "api" || providerWindow(provider, endpoint.model) === error.statedLimit) return error;
+      setProviderWindow(provider.id, endpoint.model, error.statedLimit);
+    } catch { return error; }
+    error.message = `The server reports a ${error.statedLimit.toLocaleString("en-US")}-token limit for ${endpoint.model}; EDITH now uses it. Send the message again.`;
+    return error;
   }
 
   // sink: where retry and routing notes go (a subagent's own sink, or the UI).
@@ -151,7 +204,7 @@ export function installTurnLoop(ctx) {
         if (ui.toolFinished) return ui.toolFinished(tool, result);
         if (signal.aborted) return undefined;
         const location = toolLocation(tool.args);
-        return ui.message("TOOL", `${tool.name}${location ? `: ${location}` : ""}\n${summarizeToolResult(result)}`);
+        return ui.message("TOOL", `${tool.name}${location ? `: ${location}` : ""}\n${summarizeToolResult(result, tool)}`);
       },
     };
   }
@@ -201,6 +254,10 @@ export function installTurnLoop(ctx) {
     }
     if (linkedTaskId && !ctx.taskWorkspace) ctx.taskWorkspace = { taskId: linkedTaskId, plan: [], methods: [] };
     if (!linkedTaskId) ctx.latestTaskUpdate = null;
+    // Until the request ends (src/agent/continuation.js) the task counts as
+    // unfinished, so a checkpoint taken meanwhile reopens it that way after
+    // EDITH exits mid-task.
+    ctx.openTask = { taskId: ctx.activeTaskEvidence.taskId, outcome: "Needs attention" };
     current.tunables = readRequestTunables();
     const turn = Object.assign(createRootTurn(current), {
       currentImages: imagePartsFor(attachments),
@@ -279,11 +336,14 @@ export function installTurnLoop(ctx) {
       reportFinalReply(turn, reply);
       return { done: true };
     },
-    // The last allowed reply: ask for a wrap-up instead of more tool calls,
-    // so the work so far reaches the user instead of a bare limit error.
-    onLastRound(turn) {
+    // The last allowed reply (the round limit, or the time budget used up):
+    // ask for a wrap-up instead of more tool calls, so the work so far
+    // reaches the user instead of a bare limit error.
+    onLastRound(turn, reason = "rounds") {
+      const limit = reason === "deadline" ? "This request has used its time budget (REQUEST_DEADLINE_MS)."
+        : "This is the last reply allowed for this request (MAX_TOOL_ROUNDS).";
       turn.history.push({ role: "user", content: `${CLIENT_NOTE_PREFIX}
-This is the last reply allowed for this request (MAX_TOOL_ROUNDS). Do not request any tools. Tell the user what was done and found, and what remains; they can send another message to continue.` });
+${limit} Do not request any tools. Tell the user what was done and found, and what remains; a plain message from them continues this task.` });
       return turn.mode === "native" ? { toolChoice: "none" } : {};
     },
     roundLimitError: () => toolRoundLimitError(),
@@ -302,8 +362,13 @@ This is the last reply allowed for this request (MAX_TOOL_ROUNDS). Do not reques
 
       try {
         sink.setState("Waiting for response", true);
-        if (round > 0 && round === turn.maxRounds() && !turn.lastRoundOptions) {
-          turn.lastRoundOptions = policy.onLastRound?.(turn) ?? {};
+        // The last reply: the round limit, or the request's time budget used
+        // up (checked between rounds, so no step is cut off). Either way the
+        // frame's policy asks for a wrap-up instead of more tool calls.
+        if (round > 0 && !turn.lastRoundOptions && (round === turn.maxRounds() || current.deadline?.expired)) {
+          turn.finalRound = round === turn.maxRounds() ? "rounds" : "deadline";
+          if (turn.finalRound === "deadline") sink.activity(`The request used its ${current.deadline.minutes}-minute time budget (REQUEST_DEADLINE_MS); asking for a wrap-up.`, "warning");
+          turn.lastRoundOptions = policy.onLastRound?.(turn, turn.finalRound) ?? {};
         }
         const { messages, providerTools, textChars } = await buildTurnRequest(turn);
         const requestedAt = Date.now();
@@ -318,7 +383,9 @@ This is the last reply allowed for this request (MAX_TOOL_ROUNDS). Do not reques
         }
         const tools = prepareToolCalls(reply, turn.mode, turn.toolset.definitions, { collectInvalid: turn.mode === "native" });
         telemetry.replyReceived({ round, durationMs: Date.now() - requestedAt, chars: reply.text.length, toolCalls: tools.length, usage: reply.usage });
-        if (tools.length && round === turn.maxRounds() && !policy.acceptsLastCalls?.(tools)) throw policy.roundLimitError(turn);
+        if (tools.length && (round === turn.maxRounds() || turn.finalRound) && !policy.acceptsLastCalls?.(tools)) {
+          throw turn.finalRound === "deadline" ? deadlineError(current) : policy.roundLimitError(turn);
+        }
         if (tools.length) await yieldToEventLoop();
         checkTurn(turn);
         if (policy.interrupt?.(turn, round, "calls")) {
@@ -390,9 +457,9 @@ This is the last reply allowed for this request (MAX_TOOL_ROUNDS). Do not reques
   // write with a revision, or a Cua action with expect). Shell commands,
   // memory_save, notify and custom tools have no verification path.
   function needsVerificationFollowUp(turn, round) {
-    if (turn.verificationFollowUp || turn.observedSinceMutation || round >= ctx.maxToolRounds - 1) return false;
-    const unresolved = turn.taskEvidence.unresolved();
-    return unresolved.length > 0 && unresolved.every((action) => action.state === 'submitted') && unresolved.some(isVerifiable);
+    if (turn.verificationFollowUp || turn.observedSinceMutation || turn.finalRound || round >= ctx.maxToolRounds - 1) return false;
+    const open = openActions(turn.taskEvidence);
+    return open.length > 0 && open.every((action) => action.state === 'submitted') && open.some(isVerifiable);
   }
 
   // Native calls with malformed JSON or schema violations: the reply is kept
@@ -407,6 +474,7 @@ This is the last reply allowed for this request (MAX_TOOL_ROUNDS). Do not reques
     }
     turn.protocolRetries++;
     const problem = tools.find((tool) => tool.invalid).invalid;
+    if (turn.finalRound === "deadline") throw deadlineError(turn.current);
     if (round >= turn.maxRounds()) throw turn.policy.roundLimitError(turn);
     if (turn.protocolRetries > MAX_PROTOCOL_RETRIES) {
       throw new Error(`${problem}\nStopped after ${MAX_PROTOCOL_RETRIES} consecutive malformed tool calls. Send another message to continue.`);
@@ -438,7 +506,13 @@ This is the last reply allowed for this request (MAX_TOOL_ROUNDS). Do not reques
   }
 
   function updateBudgetError() {
-    return new Error('Task update applied, but the tool-round budget is exhausted. Continue with /continue before further action.');
+    return new Error('Task update applied, but the tool-round budget is exhausted. Send a message to continue this task.');
+  }
+
+  // The wrap-up after the time budget still asked for tools.
+  function deadlineError(current) {
+    return new Error(`Stopped: the request used its ${current.deadline?.minutes ?? ""}-minute time budget (REQUEST_DEADLINE_MS in ${CONFIG_PATH}) ` +
+      "and the model still asked for tools instead of wrapping up. Nothing more ran. Send a message to continue this task.");
   }
 
   function toolRoundLimitError() {
@@ -534,9 +608,9 @@ This is the last reply allowed for this request (MAX_TOOL_ROUNDS). Do not reques
   // A budget that comes from an assumed or detected window says so, since
   // MAX_CONTEXT_CHARS alone would point at the wrong setting.
   function explainBudget(error, budget) {
-    if (error?.name === "AbortError" || !budget?.tokens || budget.source === "CONTEXT_TOKENS") return error;
+    if (error?.name === "AbortError" || !budget?.tokens || budget.source === "CONTEXT_TOKENS" || budget.source === "model") return error;
     error.message += `\n${describeContextBudget(budget, ctx.currentModel())}` +
-      (budget.source === "unknown" ? "" : " Set CONTEXT_TOKENS if the model's actual window is larger.");
+      (budget.source === "unknown" ? "" : " Set the model's window with /context window <tokens> if it is larger.");
     return error;
   }
 
@@ -637,21 +711,19 @@ This is the last reply allowed for this request (MAX_TOOL_ROUNDS). Do not reques
       // Balanced requests name the provider that answered.
       if (reply?.provider && isCurrent(current)) sink.activity(`Answered by ${reply.provider}`);
       return reply;
-    });
+    }, (error) => { throw adoptStatedLimit(error); });
   }
 
   // Warnings for a final (tool-free) reply: unverified changes, and signs that
   // a gateway is hiding native tool declarations from the model.
+  // Changes that ran but that nothing can check (a shell command, a saved
+  // memory) leave no warning: the task is Finished, not Verified.
   function reportFinalReply(turn, reply) {
-    const unresolved = turn.taskEvidence.unresolved();
-    if (unresolved.length) {
+    const open = openActions(turn.taskEvidence);
+    if (open.length) {
       turn.current.needsVerification = true;
-      turn.current.evidenceOutcome = taskOutcome(turn.taskEvidence);
-      ui.message("SYSTEM", turn.current.evidenceOutcome === 'Unknown'
-        ? "An action's effect is unknown. Inspect its target before retrying; do not automatically resubmit it."
-        : turn.current.evidenceOutcome === 'Blocked'
-          ? "An action failed or was not executed. Later successful calls do not resolve it."
-          : "A state-changing action has no verified postcondition. An inspection alone does not verify its expected value; check the result before relying on completion.");
+      const outcome = turn.current.evidenceOutcome = taskOutcome(turn.taskEvidence);
+      ui.message("SYSTEM", openActionsNotice(outcome, open));
     }
     if (turn.mode !== "native") return;
     if (looksLikeDetachedToolRefusal(reply.text)) {
@@ -666,7 +738,7 @@ This is the last reply allowed for this request (MAX_TOOL_ROUNDS). Do not reques
   // before any operation has run. Once per run, EDITH explains that it
   // performs the operations itself and lets the model answer again.
   function clarifyLocalAccess(turn, reply, round) {
-    if (turn.mode !== "bridge" || turn.clarifiedAccess || turn.ranTools || round >= turn.maxRounds()) return false;
+    if (turn.mode !== "bridge" || turn.clarifiedAccess || turn.ranTools || turn.finalRound || round >= turn.maxRounds()) return false;
     if (!looksLikeDetachedToolRefusal(reply.text)) return false;
     turn.clarifiedAccess = true;
     turn.history.push({
@@ -702,5 +774,5 @@ This is the last reply allowed for this request (MAX_TOOL_ROUNDS). Do not reques
     return true;
   }
 
-  Object.assign(ctx, { readRequestTunables, applyContextBudget, apiOptions, createRootTurn, runTurn, refreshTurnContext, runRounds, needsVerificationFollowUp, answerInvalidNativeCalls, applyPendingUpdate, toolRoundLimitError, buildTurnRequest, applyCompaction, summarizeForCompaction, requestReply, reportFinalReply, clarifyLocalAccess, retryAfterProtocolError });
+  Object.assign(ctx, { readRequestTunables, contextEndpoints, applyContextBudget, refreshContextBudget, apiOptions, createRootTurn, runTurn, refreshTurnContext, runRounds, needsVerificationFollowUp, answerInvalidNativeCalls, applyPendingUpdate, toolRoundLimitError, buildTurnRequest, applyCompaction, summarizeForCompaction, requestReply, reportFinalReply, clarifyLocalAccess, retryAfterProtocolError });
 }

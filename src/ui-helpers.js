@@ -45,6 +45,11 @@ function formatArgValue(value) {
   return truncateValue(JSON.stringify(value));
 }
 
+function colorDiffLines(text, color) {
+  return text.split("\n").map((line) => (line.startsWith("- ") ? color.red(line) : line.startsWith("+ ") ? color.green(line)
+    : line.startsWith("@@") ? color.dim(line) : line)).join("\n");
+}
+
 // edit_file's old_str/new_str are far more reviewable as a diff (real line
 // breaks, +/- markers) than as one long JSON string with \n escapes, which is
 // what a CONFIRM_TOOLS=1 approval most needs to get right.
@@ -53,6 +58,11 @@ function formatEditFileApproval(tool, color) {
   const oldStr = typeof args.old_str === "string" ? args.old_str : "";
   const newLines = args.new_str.split(/\r?\n/).map((line) => color.green(`+ ${line}`));
 
+  // A whole-file overwrite of an existing text file comes with the lines it
+  // removes and adds (approvalDetail, src/file-change-preview.js).
+  if (!oldStr && args.overwrite === true && typeof tool.approval_text === "string" && tool.approval_text) {
+    return `${color.bold(`edit_file: ${args.path}`)}\n(whole-file overwrite)\n\n${colorDiffLines(tool.approval_text, color)}`;
+  }
   if (!oldStr) {
     const kind = args.overwrite === true
       ? "whole-file overwrite; previous content not shown here"
@@ -166,8 +176,31 @@ function formatScriptApproval(tool, color) {
   return lines.join("\n");
 }
 
+// script_save with a path: the script text is not in the call, so the
+// approval says which file is being imported, what it would do, and how it
+// starts. tool.details comes from the scripts feature preflight; a save with
+// text has none and keeps the generic text.
+function formatScriptSaveApproval(tool, color) {
+  const details = tool?.details;
+  if (details?.kind !== "script_import") return formatGenericApproval(tool, color);
+  const args = tool?.args ?? {};
+  // File content is shown as plain text: control characters never reach a terminal.
+  const plain = (value) => String(value ?? "").replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, " ");
+  const lines = [color.bold(`Import into the script library: ${args.name}`), color.dim(`  from: ${plain(details.path)}`),
+    color.dim(`  ${details.lines} line${details.lines === 1 ? "" : "s"}, ${details.bytes} bytes, ${details.encoding}`)];
+  for (const key of ["description", "tags", "overwrite", "origin"]) {
+    if (args[key] !== undefined) lines.push(color.dim(`  ${key}: ${formatArgValue(args[key])}`));
+  }
+  for (const risk of details.risks ?? []) lines.push(color.yellow(`⚠ ${risk.label}${risk.reason ? ` — ${risk.reason}` : ""}`));
+  if (details.admin) lines.push(color.yellow(`Needs administrator rights${details.admin.length ? `: ${details.admin.slice(0, 3).join("; ")}` : ""}`));
+  lines.push("", plain(details.preview));
+  if (details.more_lines > 0) lines.push(color.dim(`... (${details.more_lines} more lines)`));
+  return lines.join("\n");
+}
+
 const TOOL_APPROVAL_FORMATTERS = {
   run_shell: formatShellApproval,
+  script_save: formatScriptSaveApproval,
   script_run: formatScriptApproval,
   script_test: formatScriptApproval,
   run_shell_elevated: formatShellApproval,

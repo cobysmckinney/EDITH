@@ -27,7 +27,13 @@ Run as administrator. Unpacks the desktop runtime under
 from Program Files can run it) and creates shortcuts for every user.
 
 .PARAMETER Remove
-Deletes the shortcuts this script created.
+Deletes the shortcuts this script created. In an installed copy (one the
+website installed: it has release.json and no .git), runs
+node src\main.js uninstall instead: it lists and asks, then also removes the
+desktop runtime it unpacked and the install folder. Your data is kept.
+
+.PARAMETER Data
+With -Remove in an installed copy: also deletes your data (~\.edith).
 
 .PARAMETER NoDeps
 Skips npm ci when node_modules is missing.
@@ -45,6 +51,7 @@ Folders for the shortcuts, separated by ";" (default: Desktop and Start Menu).
 param(
   [switch]$AllUsers,
   [switch]$Remove,
+  [switch]$Data,
   [switch]$NoDeps,
   [switch]$SkipRuntimeCheck,
   [string]$Node,
@@ -275,24 +282,27 @@ function Test-DesktopRuntime([string]$Repo, [string]$NodePath) {
 
 # A .lnk needs the WScript.Shell COM object, which Constrained Language Mode
 # refuses; a minimized .cmd launcher is the fallback.
-function New-EdithShortcut([string]$Folder, [string]$NodePath, [string]$MainJs) {
+# --detach: the Node console (minimized) closes once the desktop has started;
+# a failure to start is shown in a text file that opens for the user.
+function New-EdithShortcut([string]$Folder, [string]$NodePath, [string]$MainJs, [string]$IconPath) {
   New-Item -ItemType Directory -Force -Path $Folder | Out-Null
   $workingDirectory = if ($AllUsers) { '%USERPROFILE%' } else { $HOME }
   try {
     $shell = New-Object -ComObject WScript.Shell
     $link = $shell.CreateShortcut((Join-Path $Folder 'EDITH.lnk'))
     $link.TargetPath = $NodePath
-    $link.Arguments = "`"$MainJs`" desktop"
+    $link.Arguments = "`"$MainJs`" desktop --detach"
     $link.WorkingDirectory = $workingDirectory
-    # Minimized: the Node launcher console must stay open while EDITH runs.
+    # Minimized: the Node console shows only while the desktop starts.
     $link.WindowStyle = 7
-    $link.IconLocation = "$NodePath,0"
+    # EDITH's own icon, not node.exe's.
+    $link.IconLocation = "$IconPath,0"
     $link.Description = 'EDITH desktop (runs from source with Node.js)'
     $link.Save()
     return (Join-Path $Folder 'EDITH.lnk')
   } catch {
     $path = Join-Path $Folder 'EDITH.cmd'
-    $lines = @('@echo off', 'cd /d "%USERPROFILE%"', "start `"EDITH`" /min `"$NodePath`" `"$MainJs`" desktop")
+    $lines = @('@echo off', 'cd /d "%USERPROFILE%"', "start `"EDITH`" /min `"$NodePath`" `"$MainJs`" desktop --detach")
     Set-Content -LiteralPath $path -Value $lines -Encoding ASCII
     return $path
   }
@@ -309,10 +319,29 @@ function Remove-EdithShortcuts {
   if (-not $removed) { Write-Host '  No EDITH shortcuts were found.' -ForegroundColor DarkGray }
 }
 
+# A copy the website installed; a git checkout only ever loses its shortcuts.
+function Test-InstalledCopy([string]$Repo) {
+  return (Test-Path -LiteralPath (Join-Path $Repo 'release.json')) -and -not (Test-Path -LiteralPath (Join-Path $Repo '.git'))
+}
+
+# node src\main.js uninstall, in this console so it can ask. It runs from the
+# home folder: Windows cannot delete a folder a console is still in.
+function Invoke-Uninstall([string]$Repo) {
+  $nodePath = (Resolve-Path -LiteralPath (Find-Node)).Path
+  $arguments = @((Join-Path $Repo 'src\main.js'), 'uninstall')
+  if ($Data) { $arguments += '--data' }
+  Set-Location -LiteralPath $HOME
+  & $nodePath @arguments
+  exit $LASTEXITCODE
+}
+
 $Style = Get-ConsoleStyle
 $repo = Get-RepoFolder
 if ($AllUsers -and -not (Test-Elevated)) { Stop-Setup '-AllUsers needs an administrator PowerShell (Run as administrator).' }
-if ($Remove) { Remove-EdithShortcuts; exit 0 }
+if ($Remove) {
+  if ((Test-InstalledCopy $repo) -and -not $ShortcutDirectories) { Invoke-Uninstall $repo }
+  Remove-EdithShortcuts; exit 0
+}
 
 if (-not $Nested) { Write-Heading 'Setting up EDITH to run from this folder with Node.js' $repo }
 $nodePath = (Resolve-Path -LiteralPath (Find-Node)).Path
@@ -325,7 +354,8 @@ $runtimeReady = $true
 if (-not $SkipRuntimeCheck) { $runtimeReady = Test-DesktopRuntime $repo $nodePath }
 
 $mainJs = Join-Path $repo 'src\main.js'
-foreach ($folder in Get-ShortcutFolders) { Write-Done 'Shortcut' (New-EdithShortcut $folder $nodePath $mainJs) }
+$iconPath = Join-Path $repo 'src\desktop\icons\edith.ico'
+foreach ($folder in Get-ShortcutFolders) { Write-Done 'Shortcut' (New-EdithShortcut $folder $nodePath $mainJs $iconPath) }
 
 if (-not $runtimeReady) {
   if (-not $Nested) {
@@ -342,6 +372,6 @@ if (-not (Test-Path -LiteralPath (Join-Path $repo 'node_modules'))) {
 if (-not $Nested) {
   Write-Closing 'Green' 'EDITH is ready.' @(
     'Open it with the EDITH shortcut on the Desktop or in the Start Menu.',
-    "The shortcut runs: $nodePath `"$mainJs`" desktop",
+    "The shortcut runs: $nodePath `"$mainJs`" desktop --detach",
     'Remove it later with: powershell -ExecutionPolicy Bypass -File scripts\install-edith.ps1 -Remove')
 }

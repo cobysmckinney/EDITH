@@ -1,10 +1,11 @@
 // Feature module: recurring health checks with baselines (core in ../health.js).
 import {
   runHealthChecks, readBaseline, saveBaseline, diffResults, defineCustomCheck, healthCatalog, normalizeHealthJobOptions,
-  runScheduledHealth, selectChecks, DEFAULT_THRESHOLDS, NOTIFY_POLICIES, BASELINE_PATH,
+  runScheduledHealth, selectChecks, DEFAULT_THRESHOLDS, NOTIFY_POLICIES, BASELINE_PATH, baselinePathFor, hostBaselineNames,
+  normalizeHostEntries, LOCAL_HOST, MAX_JOB_HOST_ENTRIES,
 } from "../health.js";
 import { addJob } from "../schedule.js";
-import { remoteTargets, mapLimit, assessRemoteCommand } from "../remote.js";
+import { remoteTargets, mapLimit, assessRemoteCommand, connectScript } from "../remote.js";
 import { resolveTargets, readHosts, isLocalHostName } from "../hosts.js";
 
 const CHECKS_PARAM = { type: "array", items: { type: "string" }, maxItems: 50, description: "Check names from health_check_list. Default: all built-in and custom checks." };
@@ -21,11 +22,12 @@ function definition(name, description, properties = {}, required = []) {
 const definitions = [
   definition("health_check_run",
     "Run read-only health checks on this Windows machine and return status (ok/warn/fail/error/skipped), metrics and a message per check: disk space, memory/page file, CPU, uptime and pending reboot, last Windows Update, stopped automatic services, expiring certificates, critical/error events, time sync, local Administrators members, firewall, Defender, BitLocker, AD replication (domain controllers only), physical disk health, plus custom checks. Checks that need administrator rights are skipped with needs_admin. By default also reports changes against the saved baseline.",
-    { checks: CHECKS_PARAM, compare_baseline: { type: "boolean", description: "Compare with the baseline saved by health_baseline (default true; this machine only)." }, thresholds: THRESHOLDS_PARAM,
+    { checks: CHECKS_PARAM, compare_baseline: { type: "boolean", description: "Compare with the baseline saved by health_baseline for this machine or each host (default true)." }, thresholds: THRESHOLDS_PARAM,
       host: { type: "string", description: "Run the same read-only checks on an inventory host (WinRM) or every host with tag:<tag>; results per host. Default this machine. Custom checks follow run_remote's rules there: production hosts ask the user first." } }),
   definition("health_baseline",
-    "Run health checks and save the results as the known-good baseline (~/.edith/health/baseline.json). Later runs report drift against it: new failures, recoveries, admin group membership changes, newly stopped services, certificates newly in the expiry window. With checks, only those entries are updated.",
-    { checks: CHECKS_PARAM, thresholds: THRESHOLDS_PARAM }),
+    "Run health checks and save the results as the known-good baseline (~/.edith/health/baseline.json; with host, one per inventory host in ~/.edith/health/baselines). Later runs report drift against it: new failures, recoveries, admin group membership changes, newly stopped services, certificates newly in the expiry window. With checks, only those entries are updated.",
+    { checks: CHECKS_PARAM, thresholds: THRESHOLDS_PARAM,
+      host: { type: "string", description: "Save the baseline of an inventory host (WinRM), or of every host with tag:<tag>. Default this machine." } }),
   definition("health_check_define",
     "Define or replace a custom read-only health check: a PowerShell command plus an expectation. The command is parsed: one the safety classifier flags, or that uses a cmdlet or program not known to be read-only, .NET write methods or file redirection, is refused. Optionally schedule it right away.",
     {
@@ -54,28 +56,76 @@ const definitions = [
       notify: { type: "string", enum: NOTIFY_POLICIES, description: "When to show a notification (default changes)." },
       name: { type: "string", description: "Name shown in the schedule and notifications (default \"Health check\")." },
       thresholds: THRESHOLDS_PARAM,
+      hosts: { type: "array", items: { type: "string" }, maxItems: MAX_JOB_HOST_ENTRIES,
+        description: "Inventory hosts to check over WinRM: names and/or tag:<tag> (tags resolve at each run). Default this machine. Each host is compared with its own previous run and baseline; one report covers them all." },
     }, ["schedule"]),
 ];
 
-function describeOptions({ checks, notify }) {
-  return `Health checks (${checks ? checks.join(", ") : "all checks"}); notify on ${notify}. Runs directly without a model.`;
+function describeOptions({ checks, notify, hosts }) {
+  return `Health checks (${checks ? checks.join(", ") : "all checks"})${hosts ? ` on ${hosts.join(", ")}` : ""}; notify on ${notify}. Runs directly without a model.`;
 }
 
-function scheduleHealth({ name, schedule, checks, notify, thresholds }) {
-  const health = normalizeHealthJobOptions({ checks, notify, thresholds });
+// The hosts a scheduled job names, resolved now: this machine, inventory
+// hosts with their WinRM connection, or an error row. Each entry resolves on
+// its own, so a host removed from the inventory or an empty tag is one
+// failed row and the other hosts still run. `inventory` replaces hosts.json
+// (tests).
+export function healthJobTargets(entries, { inventory } = {}) {
+  const targets = [];
+  const add = (target) => { if (!targets.some((known) => known.name === target.name)) targets.push(target); };
+  let hosts = inventory;
+  for (const entry of entries ?? []) {
+    if (isLocalHostName(entry)) { add({ name: LOCAL_HOST }); continue; }
+    let matched;
+    try { hosts ??= readHosts(); matched = resolveTargets([entry], hosts); }
+    catch (error) { add({ name: entry, error: error.message }); continue; }
+    for (const host of matched) {
+      try { add({ name: host.name, remote: { name: host.name, connect: connectScript(host) } }); }
+      catch (error) { add({ name: host.name, error: error.message }); }
+    }
+  }
+  return targets;
+}
+
+// The entries a health_schedule call gives, checked against the inventory
+// now (an unknown name or a tag no host has is refused); tags still resolve
+// again at every run.
+function checkedHostEntries(hosts) {
+  if (hosts === undefined) return undefined;
+  const entries = normalizeHostEntries(hosts);
+  const remote = entries.filter((entry) => !isLocalHostName(entry));
+  if (remote.length) resolveTargets(remote);
+  return entries;
+}
+
+function scheduleHealth({ name, schedule, checks, notify, thresholds, hosts }) {
+  const health = normalizeHealthJobOptions({ checks, notify, thresholds, hosts: checkedHostEntries(hosts) });
   const job = addJob({ name: typeof name === "string" && name.trim() ? name : "Health check", schedule, prompt: describeOptions(health), kind: "health", health });
-  return { id: job.id, name: job.name, schedule: job.schedule, next_run_at: job.next_run_at, checks: health.checks ?? "all", notify: health.notify };
+  return { id: job.id, name: job.name, schedule: job.schedule, next_run_at: job.next_run_at, checks: health.checks ?? "all", notify: health.notify,
+    ...(health.hosts ? { hosts: health.hosts } : {}) };
+}
+
+// The comparison of a run with the baseline saved at `path`, for a result.
+function baselineComparison(run, path) {
+  let baseline;
+  try { baseline = readBaseline(path); } catch (error) { return { error: error.message }; }
+  if (!baseline) return null;
+  return { created_at: baseline.created_at, changes: diffResults(baseline.checks, run.results).map(({ check, type, message, added, removed }) => ({ check, type, message, added, removed })) };
 }
 
 // health_check_run on inventory hosts: the same checks run remotely
-// (Invoke-Command), a few hosts at a time, one result per host.
-async function healthOnHosts(targets, args, signal) {
+// (Invoke-Command), a few hosts at a time, one result per host, each
+// compared with that host's own baseline when one is saved.
+export async function healthOnHosts(targets, args, { signal, runChecks = runHealthChecks, baselineDir } = {}) {
   const results = await mapLimit(targets, 4, async (target) => {
     if (target.error) return { host: target.name, error: target.error };
-    try { return { host: target.name, ...(await runHealthChecks({ checks: args.checks, thresholds: args.thresholds, signal, remote: target.remote })) }; }
-    catch (error) { return { host: target.name, error: error.message }; }
+    try {
+      const run = await runChecks({ checks: args.checks, thresholds: args.thresholds, signal, ...(target.remote ? { remote: target.remote } : {}) });
+      const baseline = args.compare_baseline === false ? null : baselineComparison(run, baselinePathFor(target.remote ? target.name : LOCAL_HOST, baselineDir ? { directory: baselineDir } : {}));
+      return { host: target.name, ...run, ...(baseline ? { baseline } : {}) };
+    } catch (error) { return { host: target.name, error: error.message }; }
   });
-  return { hosts: results.length, results, note: "Baseline comparison applies to this machine only." };
+  return { hosts: results.length, results };
 }
 
 const refusal = (error) => ({ blocked: { error, not_executed: true } });
@@ -88,13 +138,17 @@ const refusal = (error) => ({ blocked: { error, not_executed: true } });
 // without a prompt, like host_facts and event_log_query.
 // `hosts`, `customChecks` and `parse` replace the inventory, checks.json and
 // PowerShell's parser (tests).
+// health_baseline takes `host` the same way, and health_schedule `hosts` (a
+// list): scheduling checks on production hosts asks like running them does.
 export async function assessHealthRun(args = {}, { headless = false, signal, hosts, customChecks, parse } = {}) {
-  if (args.host === undefined || args.host === null || args.host === "" || isLocalHostName(args.host)) return null;
+  const entries = (args.hosts !== undefined ? [].concat(args.hosts) : [args.host])
+    .filter((entry) => entry !== undefined && entry !== null && entry !== "" && !isLocalHostName(entry));
+  if (!entries.length) return null;
   let inventory, names, custom;
   try {
     inventory = hosts ?? readHosts();
     // Checks only run on WinRM hosts; the others report an error per host.
-    names = resolveTargets([args.host], inventory).filter((host) => host.transport === "winrm").map((host) => host.name);
+    names = resolveTargets(entries, inventory).filter((host) => host.transport === "winrm").map((host) => host.name);
     custom = selectChecks(args.checks, customChecks).custom;
   } catch (error) { return refusal(`Not executed: ${error.message}`); }
   if (!names.length || !custom.length) return null;
@@ -116,7 +170,7 @@ async function healthCheckRun(args = {}, { signal, headless } = {}) {
   if (args.host !== undefined) {
     let targets;
     try { targets = remoteTargets(args.host); } catch (error) { return { error: error.message }; }
-    if (targets.length !== 1 || targets[0].remote || targets[0].error) return healthOnHosts(targets, args, signal);
+    if (targets.length !== 1 || targets[0].remote || targets[0].error) return healthOnHosts(targets, args, { signal });
   }
   let run;
   try { run = await runHealthChecks({ checks: args.checks, thresholds: args.thresholds, signal }); }
@@ -131,14 +185,41 @@ async function healthCheckRun(args = {}, { signal, headless } = {}) {
   return result;
 }
 
-async function healthBaseline(args = {}, { signal } = {}) {
+// Saves one computer's run as its baseline (at `path`). Checks that could
+// not run are left out, so they keep what the baseline had.
+function savedBaselineResult(run, path) {
+  const usable = run.results.filter((result) => result.status !== "error");
+  if (!usable.length) return { error: "No check produced a usable result; the baseline was not changed.", results: run.results };
+  const baseline = saveBaseline({ ...run, results: usable }, path);
+  return { action: "baseline_saved", path, created_at: baseline.created_at, summary: run.summary, checks: usable.map((result) => `${result.name}: ${result.status}`),
+    ...(usable.length < run.results.length ? { not_saved: run.results.filter((result) => result.status === "error").map((result) => `${result.name}: ${result.message}`) } : {}) };
+}
+
+// health_baseline with host: each host's baseline is its own file.
+export async function hostBaselines(targets, args, { signal, runChecks = runHealthChecks, baselineDir } = {}) {
+  const results = await mapLimit(targets, 4, async (target) => {
+    if (target.error) return { host: target.name, error: target.error };
+    try {
+      const run = await runChecks({ checks: args.checks, thresholds: args.thresholds, signal, ...(target.remote ? { remote: target.remote } : {}) });
+      return { host: target.name, ...savedBaselineResult(run, baselinePathFor(target.remote ? target.name : LOCAL_HOST, baselineDir ? { directory: baselineDir } : {})) };
+    } catch (error) { return { host: target.name, error: error.message }; }
+  });
+  const saved = results.filter((result) => result.action === "baseline_saved").length;
+  return { action: saved ? "baselines_saved" : "baselines_not_saved", saved, hosts: results.length, results };
+}
+
+async function healthBaseline(args = {}, { signal, headless } = {}) {
+  // Defense in depth, as for health_check_run.
+  const assessment = await assessHealthRun(args, { headless: headless?.() === true, signal });
+  if (assessment?.blocked) return assessment.blocked;
+  if (args.host !== undefined) {
+    let targets;
+    try { targets = remoteTargets(args.host); } catch (error) { return { error: error.message }; }
+    if (targets.length !== 1 || targets[0].remote || targets[0].error) return hostBaselines(targets, args, { signal });
+  }
   try {
     const run = await runHealthChecks({ checks: args.checks, thresholds: args.thresholds, signal });
-    const usable = run.results.filter((result) => result.status !== "error");
-    if (!usable.length) return { error: "No check produced a usable result; the baseline was not changed.", results: run.results };
-    const baseline = saveBaseline({ ...run, results: usable });
-    return { action: "baseline_saved", path: BASELINE_PATH, created_at: baseline.created_at, summary: run.summary, checks: usable.map((result) => `${result.name}: ${result.status}`),
-      ...(usable.length < run.results.length ? { not_saved: run.results.filter((result) => result.status === "error").map((result) => `${result.name}: ${result.message}`) } : {}) };
+    return savedBaselineResult(run, BASELINE_PATH);
   } catch (error) { return { error: error.message }; }
 }
 
@@ -158,7 +239,9 @@ async function healthCheckDefine(args = {}, { signal } = {}) {
 function healthCheckList() {
   let baseline = null;
   try { baseline = readBaseline(); } catch {}
-  return { checks: healthCatalog(), thresholds: DEFAULT_THRESHOLDS, baseline: baseline ? { created_at: baseline.created_at, checks: Object.keys(baseline.checks) } : null };
+  const hostBaselineList = hostBaselineNames();
+  return { checks: healthCatalog(), thresholds: DEFAULT_THRESHOLDS, baseline: baseline ? { created_at: baseline.created_at, checks: Object.keys(baseline.checks) } : null,
+    ...(hostBaselineList.length ? { host_baselines: hostBaselineList } : {}) };
 }
 
 function healthSchedule(args = {}) {
@@ -167,9 +250,12 @@ function healthSchedule(args = {}) {
 }
 
 // Scheduled health jobs (kind "health") run their checks in the scheduler
-// directly: no agent, no model request (see jobKinds in ./index.js).
+// directly: no agent, no model request (see jobKinds in ./index.js). A job
+// with hosts reaches them over WinRM with the inventory's stored
+// credentials; its checks are the same read-only ones (custom checks are
+// tested again as read-only when they run).
 async function runHealthJob(job, { writeOutput } = {}) {
-  const { outcome, markdown, notify, health } = await runScheduledHealth(job, { writeOutput });
+  const { outcome, markdown, notify, health } = await runScheduledHealth(job, { writeOutput, resolveHosts: (entries) => healthJobTargets(entries) });
   const counts = Object.entries(health.summary).filter(([, count]) => count).map(([status, count]) => `${count} ${status}`).join(", ");
   return { outcome, reply: markdown, notify, summary: [counts, ...health.change_lines].join("\n"), result: { health } };
 }
@@ -182,11 +268,17 @@ export function healthJobSummary(health) {
   for (const status of ["ok", "warn", "fail", "error", "skipped"]) summary[status] = Number.isSafeInteger(health.summary?.[status]) ? health.summary[status] : 0;
   return { at: typeof health.at === "string" ? health.at : null, summary, changes: Number.isSafeInteger(health.changes) ? health.changes : 0,
     change_lines: Array.isArray(health.change_lines) ? health.change_lines.filter((line) => typeof line === "string").slice(0, 5).map((line) => line.slice(0, 200)) : [],
-    report_path: typeof health.report_path === "string" ? health.report_path : null };
+    report_path: typeof health.report_path === "string" ? health.report_path : null,
+    ...(Number.isSafeInteger(health.hosts?.total) ? { hosts: { total: health.hosts.total, unreachable: Number.isSafeInteger(health.hosts.unreachable) ? health.hosts.unreachable : 0 } } : {}) };
 }
 
 export default {
   name: "health",
+  present: {
+    health_check_run: { label: "Running health checks" }, health_baseline: { label: "Saving health baseline" },
+    health_check_define: { label: "Defining health check" }, health_check_list: { label: "Listing health checks" },
+    health_schedule: { label: "Scheduling health checks" },
+  },
   platforms: ["win32"],
   definitions,
   readOnly: ["health_check_run", "health_check_list"],
@@ -203,7 +295,7 @@ export default {
     health_check_list: healthCheckList,
     health_schedule: healthSchedule,
   },
-  assess: { health_check_run: assessHealthRun },
+  assess: { health_check_run: assessHealthRun, health_baseline: assessHealthRun, health_schedule: assessHealthRun },
   jobKinds: {
     health: {
       label: "Health check",

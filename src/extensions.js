@@ -131,14 +131,14 @@ export async function loadCustomTools() {
         }
         const effect = toolDef.effect ?? "mutating";
         if (!["read-only", "mutating"].includes(effect)) throw new Error(`Invalid effect for ${name}: use read-only or mutating.`);
-        const description = fn.description || "Custom user tool in ~/.edith/tools";
+        const description = typeof fn.description === "string" ? fn.description.trim() : "";
+        if (!description) throw new Error(`${name} has no description: say what it does and when to use it.`);
         const parameters = fn.parameters || { type: "object", properties: {}, additionalProperties: true };
         validateToolSchema(parameters);
-        const execute = typeof toolDef.execute === "function"
-          ? toolDef.execute
-          : typeof mod.execute === "function"
-            ? mod.execute
-            : () => ({ error: "Custom tool does not implement execute(args)." });
+        const execute = typeof toolDef.execute === "function" ? toolDef.execute
+          : typeof mod.execute === "function" ? mod.execute : null;
+        // Reported now, at load, instead of as a tool that can only fail.
+        if (!execute) throw new Error(`${name} has no execute(args, context) function.`);
 
         names.add(name);
         customTools.push({
@@ -168,4 +168,18 @@ export async function loadCustomTools() {
     }
   } catch {}
   return customTools;
+}
+
+// One warning line per tool file that failed to load ("" when none). The
+// caller shows the lines again only when this text changes, so a typo saved
+// mid-conversation is reported once, and again once it is fixed and broken.
+export function customToolLoadWarnings(tools = []) {
+  return tools.filter((tool) => tool.error)
+    .map((tool) => `Custom tool ${tool.filename} did not load: ${String(tool.error).replace(/\s+/g, " ").slice(0, 300)}`);
+}
+
+// What Settings lists for each tool file: plain fields, never the module.
+export function customToolsView(tools = []) {
+  return tools.map((tool) => ({ name: tool.error ? "" : tool.name, file: tool.filename,
+    effect: tool.error ? "" : tool.effect, error: tool.error ? String(tool.error).slice(0, 300) : "" }));
 }

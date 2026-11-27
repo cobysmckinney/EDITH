@@ -27,7 +27,19 @@ export const HEALTH_DIR = join(CONFIG_DIR, "health");
 export const BASELINE_PATH = join(HEALTH_DIR, "baseline.json");
 export const CUSTOM_CHECKS_PATH = join(HEALTH_DIR, "checks.json");
 export const HISTORY_DIR = join(HEALTH_DIR, "history");
+// Baselines of inventory hosts, one file per host (this machine keeps BASELINE_PATH).
+export const HOST_BASELINES_DIR = join(HEALTH_DIR, "baselines");
 export const HISTORY_RETENTION_DAYS = 90;
+export const LOCAL_HOST = "localhost";
+// Inventory host names (src/hosts.js HOST_NAME_PATTERN).
+const HOST_KEY_PATTERN = /^[a-z0-9][a-z0-9_-]{0,62}$/;
+// A job lists at most this many entries (names or tag:<tag>)...
+export const MAX_JOB_HOST_ENTRIES = 50;
+// ...and checks at most this many hosts, a few at a time, so a run with
+// slow or unreachable hosts (each batch may take BATCH_TIMEOUT_MS) still
+// finishes well inside the scheduler's job timeout (35 minutes).
+export const MAX_JOB_HOSTS = 30;
+const HOST_CONCURRENCY = 5;
 const MAX_RUNS_PER_HISTORY_FILE = 500;
 const MAX_ITEMS = 50;
 const MAX_CUSTOM_CHECKS = 50;
@@ -691,6 +703,23 @@ export function readBaseline(path = BASELINE_PATH) {
   return data && typeof data === "object" && data.checks && typeof data.checks === "object" ? data : null;
 }
 
+// Where a host's baseline is kept: this machine (LOCAL_HOST) keeps the
+// original baseline.json, an inventory host baselines/<host>.json.
+export function baselinePathFor(host = LOCAL_HOST, { directory = HOST_BASELINES_DIR, localPath = BASELINE_PATH } = {}) {
+  const key = String(host ?? LOCAL_HOST).trim().toLowerCase();
+  if (key === LOCAL_HOST) return localPath;
+  if (!HOST_KEY_PATTERN.test(key)) throw new Error(`Invalid host name ${String(host).slice(0, 80)}.`);
+  return join(directory, `${key}.json`);
+}
+
+// The inventory hosts that have a saved baseline.
+export function hostBaselineNames(directory = HOST_BASELINES_DIR) {
+  try {
+    return readdirSync(directory).filter((name) => name.endsWith(".json")).map((name) => name.slice(0, -5))
+      .filter((name) => HOST_KEY_PATTERN.test(name) && name !== LOCAL_HOST).sort();
+  } catch { return []; }
+}
+
 // Saves results as the baseline. A partial run updates only those checks.
 export function saveBaseline(run, path = BASELINE_PATH) {
   const existing = readBaseline(path);
@@ -732,11 +761,16 @@ export function appendHistory(entry, { directory = HISTORY_DIR, now = new Date()
   return path;
 }
 
-export function lastHistoryRun(jobId, { directory = HISTORY_DIR, maxFiles = 100 } = {}) {
+// The job's newest run. host: the newest run on that host of a job with
+// hosts (entries of a job without hosts have no host). withResults skips
+// runs where the host could not be checked.
+export function lastHistoryRun(jobId, { directory = HISTORY_DIR, maxFiles = 100, host, withResults = false } = {}) {
+  const matches = (run) => run?.job_id === jobId && (host === undefined ? run.host === undefined : run.host === host)
+    && (!withResults || (run.results && typeof run.results === "object"));
   for (const name of historyFiles(directory).reverse().slice(0, maxFiles)) {
     let data;
     try { data = readJson(join(directory, name), null); } catch { continue; }
-    const match = asArray(data?.runs).filter((run) => run?.job_id === jobId).at(-1);
+    const match = asArray(data?.runs).filter(matches).at(-1);
     if (match) return match;
   }
   return null;
@@ -746,11 +780,27 @@ export function lastHistoryRun(jobId, { directory = HISTORY_DIR, maxFiles = 100 
 // Scheduled health jobs
 // ---------------------------------------------------------------------------
 
-export function normalizeHealthJobOptions({ checks, notify = "changes", thresholds } = {}) {
+// A job's hosts as stored: lowercase names and tag:<tag> entries, without
+// repeats. Whether they exist is checked when the job is scheduled; tags
+// resolve again at every run.
+export function normalizeHostEntries(hosts) {
+  if (!Array.isArray(hosts) || !hosts.length || hosts.length > MAX_JOB_HOST_ENTRIES) {
+    throw new Error(`hosts must list 1-${MAX_JOB_HOST_ENTRIES} host names or tag:<tag> entries.`);
+  }
+  const entries = [];
+  for (const raw of hosts) {
+    const entry = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+    if (!entry || entry.length > 255 || entry === "tag:") throw new Error("hosts must list host names or tag:<tag> entries.");
+    if (!entries.includes(entry)) entries.push(entry);
+  }
+  return entries;
+}
+
+export function normalizeHealthJobOptions({ checks, notify = "changes", thresholds, hosts } = {}) {
   if (!NOTIFY_POLICIES.includes(notify)) throw new Error(`notify must be one of ${NOTIFY_POLICIES.join(", ")}.`);
   if (checks !== undefined) selectChecks(checks);
   resolveThresholds(thresholds);
-  return { checks: checks ?? null, notify, ...(thresholds ? { thresholds } : {}) };
+  return { checks: checks ?? null, notify, ...(thresholds ? { thresholds } : {}), ...(hosts !== undefined ? { hosts: normalizeHostEntries(hosts) } : {}) };
 }
 
 export function shouldNotify(policy, { summary, changes }) {
@@ -769,24 +819,47 @@ export function notificationText({ summary, changes }) {
   return `${head}${detail}`.slice(0, 480);
 }
 
-export function reportMarkdown({ job, run, changes, baselineChanges, reference }) {
-  const lines = [`# Health check${job ? `: ${job.name}` : ""}`, "", `- Computer: ${run.computer}`, `- Time: ${run.at}`,
+// One computer's part of a report: its facts, changes and checks, with
+// section headings at `level` (## in a one-computer report).
+function runReportLines({ run, changes, baselineChanges, reference }, level = "##") {
+  const lines = [`- Computer: ${run.computer}`, `- Time: ${run.at}`,
     `- Administrator: ${run.is_admin === null ? "unknown" : run.is_admin ? "yes" : "no"}`, `- Summary: ${summaryLine(run.summary)}`,
-    `- Compared with: ${reference}`, "", "## Changes", ""];
+    `- Compared with: ${reference}`, "", `${level} Changes`, ""];
   lines.push(...(changes.length ? changes.map((change) => `- ${change.message}`) : ["- none"]));
-  if (baselineChanges) lines.push("", "## Differences from baseline", "", ...(baselineChanges.length ? baselineChanges.map((change) => `- ${change.message}`) : ["- none"]));
-  lines.push("", "## Checks", "");
+  if (baselineChanges) lines.push("", `${level} Differences from baseline`, "", ...(baselineChanges.length ? baselineChanges.map((change) => `- ${change.message}`) : ["- none"]));
+  lines.push("", `${level} Checks`, "");
   for (const result of run.results) {
     lines.push(`- **${result.name}**: ${result.status}${result.needs_admin ? " (needs admin)" : ""}: ${result.message}`);
     if (result.metrics && Object.keys(result.metrics).length) lines.push(`  - metrics: \`${JSON.stringify(result.metrics).slice(0, 1_500)}\``);
+  }
+  return lines;
+}
+
+export function reportMarkdown({ job, run, changes, baselineChanges, reference }) {
+  const lines = [`# Health check${job ? `: ${job.name}` : ""}`, "", ...runReportLines({ run, changes, baselineChanges, reference })];
+  return `${lines.join("\n")}\n`;
+}
+
+// A report of a job with hosts: a section per host, in the job's order.
+export function hostsReportMarkdown({ job, at, summary, sections }) {
+  const unreachable = sections.filter((section) => section.error).length;
+  const lines = [`# Health check${job ? `: ${job.name}` : ""}`, "", `- Time: ${at}`,
+    `- Hosts: ${sections.length}${unreachable ? ` (${unreachable} could not be checked)` : ""}`, `- Summary: ${summaryLine(summary)}`];
+  for (const section of sections) {
+    lines.push("", `## ${section.host}`, "");
+    if (section.error) lines.push(`- Could not be checked: ${section.error}`);
+    else lines.push(...runReportLines(section, "###"));
   }
   return `${lines.join("\n")}\n`;
 }
 
 // Runs one scheduled health job: checks, comparison with the job's previous
 // run (else the baseline), report file, history entry and notify decision.
-export async function runScheduledHealth(job, { runChecks = runHealthChecks, writeOutput, historyDir = HISTORY_DIR, baselinePath = BASELINE_PATH, now = () => new Date() } = {}) {
+// A job with hosts runs per host instead (runScheduledHealthOnHosts); its
+// resolveHosts option says how to reach them.
+export async function runScheduledHealth(job, { runChecks = runHealthChecks, writeOutput, historyDir = HISTORY_DIR, baselinePath = BASELINE_PATH, now = () => new Date(), ...hostOptions } = {}) {
   const options = job.health ?? {};
+  if (Array.isArray(options.hosts)) return runScheduledHealthOnHosts(job, { runChecks, writeOutput, historyDir, localBaselinePath: baselinePath, now, ...hostOptions });
   const run = await runChecks({ checks: options.checks ?? undefined, thresholds: options.thresholds });
   const previous = lastHistoryRun(job.id, { directory: historyDir });
   let baseline = null;
@@ -808,5 +881,112 @@ export async function runScheduledHealth(job, { runChecks = runHealthChecks, wri
   return {
     outcome: ranAny ? "Finished" : "Needs attention", run, changes, baselineChanges, markdown, health,
     notify: shouldNotify(policy, { summary: run.summary, changes }) ? notificationText({ summary: run.summary, changes }) : null,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Scheduled health jobs on inventory hosts
+// ---------------------------------------------------------------------------
+
+// Runs `task` for each item with at most `limit` at once, results in order.
+async function eachLimited(items, limit, task) {
+  const results = new Array(items.length);
+  let next = 0;
+  const worker = async () => { while (next < items.length) { const index = next++; results[index] = await task(items[index]); } };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
+}
+
+// A host's history of a job with hosts: a folder of its own under
+// history/hosts, so a job with many hosts never crowds the runs of other
+// jobs out of the bounded day files. An entry that names no host (an empty
+// tag, a removed host's misspelling) gets a folder starting with "_", which
+// no host name can.
+export function hostHistoryDir(host, historyDir = HISTORY_DIR) {
+  const key = String(host ?? "").trim().toLowerCase();
+  const folder = HOST_KEY_PATTERN.test(key) ? key : `_${key.replace(/[^a-z0-9_-]+/g, "-").slice(0, 60)}`;
+  return join(historyDir, "hosts", folder);
+}
+
+// One host's checks. A host that cannot be reached at all (every check
+// failed to run, for example WinRM refused the connection) is reported as
+// not checked, like one whose target could not be resolved.
+async function checkHost(target, { options, runChecks }) {
+  if (target.error) return { host: target.name, error: String(target.error) };
+  try {
+    const run = await runChecks({ checks: options.checks ?? undefined, thresholds: options.thresholds, ...(target.remote ? { remote: target.remote } : {}) });
+    if (run.results.length && run.results.every((result) => result.status === "error")) return { host: target.name, error: run.results[0].message };
+    return { host: target.name, run };
+  } catch (error) { return { host: target.name, error: error.message }; }
+}
+
+// What changed on one host since its previous run, else its baseline.
+function compareHost(checked, { job, historyDir, baselineDir, localBaselinePath }) {
+  const { host } = checked;
+  const directory = hostHistoryDir(host, historyDir);
+  const last = lastHistoryRun(job.id, { directory, host });
+  if (checked.error) {
+    const changes = last?.error ? [] : [{ check: "host", type: "host_unreachable", message: `could not be checked (${checked.error})` }];
+    return { ...checked, changes };
+  }
+  const previous = last?.results ? last : lastHistoryRun(job.id, { directory, host, withResults: true });
+  let baseline = null;
+  try { baseline = readBaseline(baselinePathFor(host, { directory: baselineDir, localPath: localBaselinePath })); } catch { baseline = null; }
+  const reference = previous?.results ?? baseline?.checks ?? {};
+  const changes = [
+    ...(last?.error ? [{ check: "host", type: "host_reachable", message: "could be checked again" }] : []),
+    ...diffResults(reference, checked.run.results),
+  ];
+  return {
+    ...checked, changes, baselineChanges: baseline && previous ? diffResults(baseline.checks, checked.run.results) : null,
+    reference: previous ? `previous run (${previous.at})` : baseline ? `baseline (${baseline.created_at})` : "nothing (first run)",
+  };
+}
+
+// Runs a scheduled health job with hosts: each host is checked (a few at a
+// time), compared with its own previous run or baseline and recorded in the
+// history under its name; one report has a section per host and one
+// notification covers them all. A host that cannot be resolved or reached
+// is one failed row and the others are still reported.
+// resolveHosts(entries) returns [{ name, remote?, error? }] (the health
+// feature resolves the inventory; tests pass their own).
+export async function runScheduledHealthOnHosts(job, {
+  resolveHosts, runChecks = runHealthChecks, writeOutput, historyDir = HISTORY_DIR, baselineDir = HOST_BASELINES_DIR,
+  localBaselinePath = BASELINE_PATH, now = () => new Date(),
+} = {}) {
+  const options = job.health ?? {};
+  if (typeof resolveHosts !== "function") throw new Error("Health checks on inventory hosts are not available here.");
+  const targets = (await resolveHosts(options.hosts)).map((target, index) => (index < MAX_JOB_HOSTS || target.error ? target
+    : { name: target.name, error: `not checked: one health job checks at most ${MAX_JOB_HOSTS} hosts; split the hosts between jobs` }));
+  const checked = await eachLimited(targets, HOST_CONCURRENCY, (target) => checkHost(target, { options, runChecks }));
+  const sections = checked.map((section) => compareHost(section, { job, historyDir, baselineDir, localBaselinePath }));
+  const at = now().toISOString();
+  const summary = Object.fromEntries(STATUSES.map((status) => [status, 0]));
+  for (const section of sections) {
+    if (section.error) summary.error += 1;
+    else for (const status of STATUSES) summary[status] += section.run.summary[status] ?? 0;
+  }
+  const changes = sections.flatMap((section) => section.changes.map((change) => ({ ...change, host: section.host, message: `${section.host}: ${change.message}` })));
+  const markdown = hostsReportMarkdown({ job, at, summary, sections });
+  let reportPath = null;
+  if (writeOutput) {
+    try { reportPath = writeOutput({ kind: "health-report", text: markdown, extension: "md" }).path; } catch { reportPath = null; }
+  }
+  for (const section of sections) {
+    const entry = { at: section.run?.at ?? at, job_id: job.id, job_name: job.name, host: section.host,
+      changes: section.changes.map(({ check, type, message }) => ({ check, type, message })) };
+    appendHistory(section.error ? { ...entry, error: section.error.slice(0, 300) }
+      : { ...entry, summary: section.run.summary, results: compactResults(section.run.results) }, { directory: hostHistoryDir(section.host, historyDir), now: now() });
+  }
+  const unreachable = sections.filter((section) => section.error).length;
+  const health = { at, summary, changes: changes.length, change_lines: changes.slice(0, 5).map((change) => change.message.slice(0, 200)), report_path: reportPath,
+    hosts: { total: sections.length, unreachable } };
+  const policy = options.notify ?? "changes";
+  const ranAny = sections.some((section) => section.run?.results.some((result) => result.status !== "error"));
+  // A host that could not be checked counts as a failure for notify: failures.
+  const notify = shouldNotify(policy, { summary, changes }) || (policy === "failures" && unreachable > 0);
+  return {
+    outcome: ranAny ? "Finished" : "Needs attention", sections, changes, markdown, health,
+    notify: notify ? notificationText({ summary, changes }) : null,
   };
 }

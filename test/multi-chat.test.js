@@ -186,7 +186,9 @@ test("the working-chat limit is enforced and global settings wait for every chat
   const third = await newChat(manager);
   const runs = [manager.submit(first, "hold one").done, manager.submit(second, "hold two").done];
   await until(() => manager.workingCount() === 2, "two working");
-  assert.throws(() => manager.submit(third, "one more"), /2 chats are already working/);
+  assert.throws(() => manager.submit(third, "one more"), /2 chats are already working.*Settings, General changes the limit/);
+  // The question asked on close names the chats with a task, by title only.
+  assert.deepEqual(manager.runningTasks().map(({ id, waiting }) => [id, waiting]), [[first, false], [second, false]]);
   assert.throws(() => manager.submit(first, "again"), /Finish or stop the current task in this chat/);
   assert.throws(() => manager.assertNoneWorking(), /every chat/);
   // A model change typed in an idle chat is refused while others work.

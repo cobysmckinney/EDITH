@@ -19,8 +19,16 @@ export function installRecovery(ctx) {
 
   function sessionState(messages = ctx.conversation) {
     return { messages, model: ctx.currentModel(), toolMode: ctx.toolMode, conversationId: ctx.conversationId, plan: ctx.plan, activeSkills: [...activeSkills],
-      taskEvidence: ctx.activeTaskEvidence?.snapshot() ?? null, taskUpdate: ctx.latestTaskUpdate, taskWorkspace: ctx.taskWorkspace, ...featureSessionFields(ctx.featureStates), toolGroups: ctx.getActiveToolGroups?.() ?? [], approvalMode: ctx.approvalMode, taskNotes: ctx.taskNotes,
-      directory: ctx.workspace.directory };
+      taskEvidence: ctx.activeTaskEvidence?.snapshot() ?? null, taskUpdate: ctx.latestTaskUpdate, taskWorkspace: ctx.taskWorkspace, openTask: ctx.openTask, ...featureSessionFields(ctx.featureStates), toolGroups: ctx.getActiveToolGroups?.() ?? [], approvalMode: ctx.approvalMode, taskNotes: ctx.taskNotes,
+      directory: ctx.workspace.directory, ...conversationDetails() };
+  }
+
+  // What the user decided about the conversation: the name they gave it
+  // (null: named after its first message) and whether History keeps it
+  // (Keep). Both belong to the conversation: /resume restores them, /new
+  // clears them.
+  function conversationDetails() {
+    return { kept: ctx.conversationKept === true, ...(ctx.conversationTitle ? { title: ctx.conversationTitle, customTitle: true } : {}) };
   }
 
   function restoreTaskState(saved = {}) {
@@ -40,7 +48,11 @@ export function installRecovery(ctx) {
     if ("approvalMode" in saved) ctx.approvalMode = ["ask", "auto", "plan"].includes(saved.approvalMode) ? saved.approvalMode : null;
     // A note about a changed working folder belonged to the old conversation.
     ctx.directoryNote = "";
+    ctx.conversationTitle = saved.customTitle === true && typeof saved.title === "string" ? saved.title : null;
+    ctx.conversationKept = saved.kept === true;
     ui.setPlan?.(ctx.plan);
+    // Whether the next plain message continues the saved task (none after /new).
+    ctx.restoreOpenTask?.(saved);
   }
 
   function checkpointFailed(err) {
@@ -97,11 +109,12 @@ export function installRecovery(ctx) {
   // then: an unchanged conversation is not saved a second time, and a host
   // knows which session reopens it (reopenSessionId).
   let kept = null;
+  const detailsKey = () => JSON.stringify(conversationDetails());
   function noteConversationSaved(id) {
-    kept = id ? { id, conversationId: ctx.conversationId, count: ctx.conversation.length, last: ctx.conversation.at(-1) } : null;
+    kept = id ? { id, conversationId: ctx.conversationId, count: ctx.conversation.length, last: ctx.conversation.at(-1), details: detailsKey() } : null;
   }
   const keptSave = () => (kept?.conversationId === ctx.conversationId && sessionExists(kept.id) ? kept : null);
-  const unchangedSince = (save) => save.count === ctx.conversation.length && save.last === ctx.conversation.at(-1);
+  const unchangedSince = (save) => save.count === ctx.conversation.length && save.last === ctx.conversation.at(-1) && save.details === detailsKey();
 
   // Keeps an idle conversation findable after its chat closes: a fresh
   // recovery checkpoint when recovery is enabled, otherwise a manual save.
@@ -115,10 +128,22 @@ export function installRecovery(ctx) {
     const save = keptSave();
     if (save && unchangedSince(save)) return save.id;
     try {
-      const { id } = saveSession(sessionState());
+      // An automatic save: a later one of the same conversation replaces it
+      // (src/sessions.js removeRedundantCopies), a save the user made stays.
+      const { id } = saveSession(sessionState(), { automatic: true });
       noteConversationSaved(id);
       return id;
     } catch (err) { ui.activity(`Conversation not saved: ${err.message}`, "warning"); return null; }
+  }
+
+  // Names the conversation (title: a name, or null for its first message) or
+  // keeps it in History (kept: boolean), and saves it at once when it is idle
+  // so History shows the change; a running task's next checkpoint carries it.
+  // Returns the session it was saved as, or null.
+  function updateConversation({ title, kept: keep } = {}) {
+    if (title !== undefined) ctx.conversationTitle = title;
+    if (keep !== undefined) ctx.conversationKept = keep === true;
+    return persistConversation();
   }
 
   // The saved session a host reopens this conversation from: its recovery
@@ -130,5 +155,5 @@ export function installRecovery(ctx) {
     return save && !readTunables().tunables.recoveryEnabled ? save.id : ctx.recoveryId;
   }
 
-  Object.assign(ctx, { persistConversation, noteConversationSaved, reopenSessionId, releaseCheckpoint, sessionState, restoreTaskState, checkpoint, checkpointAsync, checkpointTools });
+  Object.assign(ctx, { persistConversation, updateConversation, noteConversationSaved, reopenSessionId, releaseCheckpoint, sessionState, restoreTaskState, checkpoint, checkpointAsync, checkpointTools });
 }

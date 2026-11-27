@@ -38,7 +38,7 @@ async function main() {
   const ui = createReplUI();
   const agent = createAgent(ui);
   const { startScheduler, sendRunNotification } = await import("./scheduler.js");
-  const scheduler = startScheduler({ notify: sendRunNotification, onEvent: ({ type, job, result }) => ui.activity(type === "started"
+  const scheduler = startScheduler({ notify: sendRunNotification, role: "terminal", onEvent: ({ type, job, result }) => ui.activity(type === "started"
     ? `Scheduled task started: ${job.name}` : `Scheduled task ${job.name}: ${result.outcome}${result.sessionId ? ` (session ${result.sessionId})` : ""}`) });
   // Periodic work of features, such as keeping the Microsoft 365 sign-in fresh.
   const stopBackground = (await import("./features/index.js")).startFeatureBackground();
@@ -86,13 +86,37 @@ export function start() {
   });
 }
 
-// Headless scheduler: runs scheduled tasks until stopped (for a login item,
-// systemd user service or Task Scheduler entry).
-async function runSchedulerDaemon() {
+// How often a background scheduler started by "Run when EDITH is closed"
+// checks that the switch is still on.
+const SIGN_IN_CHECK_MS = 30_000;
+
+// --detach: starts the scheduler as a hidden process of its own and returns
+// (the sign-in entry on Windows uses it, so no console window stays open).
+// The same launcher is run again, so the active release is the one started.
+async function detachScheduler(options) {
+  const [{ spawn }, { homedir }] = await Promise.all([import("node:child_process"), import("node:os")]);
+  const child = spawn(process.execPath, [process.argv[1], "scheduler", ...options.filter((option) => option === "--sign-in")],
+    { detached: true, stdio: "ignore", windowsHide: true, cwd: homedir() });
+  child.unref();
+}
+
+// Headless scheduler: runs scheduled tasks until stopped. Started by the
+// desktop's "Run when EDITH is closed" switch (with --sign-in), or by hand
+// (npm start scheduler, a systemd user service). options: argv after the mode.
+async function runSchedulerDaemon(options = []) {
+  if (options.includes("--detach")) return detachScheduler(options);
   installCrashReporting();
-  const { startScheduler, schedulerStatus, sendRunNotification } = await import("./scheduler.js");
   const log = (text) => console.log(`${new Date().toISOString()}  ${text}`);
-  const scheduler = startScheduler({ keepAlive: true, notify: sendRunNotification, onEvent: ({ type, job, result }) =>
+  const signIn = options.includes("--sign-in");
+  const daemon = await import("./scheduler-daemon.js");
+  // The switch was turned off since this entry was written: nothing to run.
+  if (signIn && !daemon.backgroundWanted()) { log("Run when EDITH is closed is off; exiting."); return; }
+  if (!daemon.claimDaemon()) {
+    log(`Another EDITH background scheduler (pid ${daemon.runningDaemon()?.pid}) is already running; exiting.`);
+    return;
+  }
+  const { startScheduler, schedulerStatus, sendRunNotification } = await import("./scheduler.js");
+  const scheduler = startScheduler({ keepAlive: true, notify: sendRunNotification, role: "background", onEvent: ({ type, job, result }) =>
     log(type === "started" ? `started ${job.id} ${job.name}` : `finished ${job.id} ${job.name}: ${result.outcome}${result.runRecord ? ` (${result.runRecord})` : ""}`) });
   await scheduler.tick();
   const status = schedulerStatus();
@@ -100,7 +124,13 @@ async function runSchedulerDaemon() {
     ? `EDITH scheduler blocked: ${status.reason} Keeps checking; Ctrl+C stops it.`
     : `Another EDITH process (pid ${status.pid}) runs scheduled tasks; this daemon takes over if that process exits.`);
   const stopBackground = (await import("./features/index.js")).startFeatureBackground();
-  const stop = () => { scheduler.stop(); stopBackground(); process.exit(0); };
+  const stop = () => { scheduler.stop(); stopBackground(); daemon.releaseDaemon(); process.exit(0); };
+  // Turned off from Settings: stop between runs, never in the middle of one.
+  if (signIn) {
+    setInterval(() => {
+      if (!daemon.backgroundWanted() && !scheduler.running) { log("Run when EDITH is closed was turned off; exiting."); stop(); }
+    }, SIGN_IN_CHECK_MS);
+  }
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
 }
@@ -132,13 +162,19 @@ const printVersion = () => import("./cli-usage.js").then(({ versionText }) => co
 // launcher (src/main.js) started, so in an updated install `check`, `debug`
 // and `--version` speak for the active release, not the install folder's copy.
 const MODES = {
-  scheduler: () => runSchedulerDaemon().catch((error) => { console.error(`EDITH scheduler: ${error.message}`); process.exitCode = 1; }),
+  // node src/main.js scheduler [--detach] [--sign-in]
+  scheduler: (argv) => runSchedulerDaemon(argv.slice(3)).catch((error) => { console.error(`EDITH scheduler: ${error.message}`); process.exitCode = 1; }),
   "run-job": runJob,
   desktop: () => import("./desktop/launch.js").then(({ launchDesktop }) => launchDesktop()).catch(failed),
   // node src/main.js check [--runtime-dir <folder>] [--every-percent]
   check: (argv) => import("./desktop/launch.js").then(({ runRuntimeCheck }) => runRuntimeCheck(argv.slice(3))).catch(failed),
   // node src/main.js debug [--list|--latest|--read [file]|--run|--print]
   debug: (argv) => import("./debug.js").then(({ runDebugCli, reportDebugFailure }) => runDebugCli(argv.slice(3)).catch(reportDebugFailure)).catch(failed),
+  // node src/main.js export <folder> [--with-keys] / import <folder> [--replace]
+  export: (argv) => import("./data-transfer.js").then(({ runTransferCli }) => runTransferCli("export", argv.slice(3))).catch(failed),
+  import: (argv) => import("./data-transfer.js").then(({ runTransferCli }) => runTransferCli("import", argv.slice(3))).catch(failed),
+  // node src/main.js uninstall [--data] [--yes] (installed copies only)
+  uninstall: (argv) => import("./update/uninstall.js").then(({ runUninstallCli }) => runUninstallCli(argv.slice(3))).catch(failed),
   version: printVersion, "--version": printVersion, "-v": printVersion,
   help: printHelp, "--help": printHelp, "-h": printHelp,
 };

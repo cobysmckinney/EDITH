@@ -445,15 +445,16 @@ test("Always allow in a chat saves a rule for that folder: the same command runs
   assert.equal(other.result.denied, true);
 });
 
-test("a command whose scripts cannot be recorded runs once on Always allow, and the user is told no rule was saved", async () => {
+test("a command whose scripts cannot be recorded is not offered Always allow, and the prompt says why", async () => {
   const command = windows ? "$tool = 'cmd'; & $tool /c echo ran" : "echo ran; ls ./*.sh 2>/dev/null || true";
   writeFileSync(CONFIG_PATH, `${baseConfig}CONFIRM_TOOLS=1\n`);
-  const { ui, result } = await runShell({ command }, "always");
+  const { ui, result } = await runShell({ command }, true);
   assert.equal(ui.approvals.length, 1);
+  assert.equal(ui.approvals[0].options.allowAlways, false);
+  assert.equal(ui.approvals[0].options.alwaysScope, undefined);
+  assert.match(ui.approvals[0].options.alwaysUnavailable, /^the command runs a file whose content cannot be recorded/);
   assert.match(result.stdout, /ran/);
   assert.equal(existsSync(APPROVALS_PATH), false);
-  const notice = ui.events.find((event) => event[0] === "message" && /rule was not saved/.test(String(event[2])));
-  assert.match(String(notice?.[2]), /applied once, but the rule was not saved: the command runs a file whose content cannot be recorded/);
 });
 
 test("a block rule placed after an allow rule stops the call, and the user is told once why", async () => {

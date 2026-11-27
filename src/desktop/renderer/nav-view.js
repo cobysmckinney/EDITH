@@ -8,6 +8,7 @@ export const NAV_PAGES = [
   { id: 'schedule', label: 'Schedule', icon: 'clock' },
   { id: 'skills', label: 'Skills', icon: 'layers' },
   { id: 'scripts', label: 'Scripts', icon: 'code', pack: 'windowsAdmin' },
+  { id: 'changes', label: 'Changes', icon: 'shield', pack: 'windowsAdmin' },
   { id: 'memory', label: 'Memory', icon: 'memory' },
   { id: 'usage', label: 'Usage', icon: 'chart' },
   { id: 'help', label: 'Help', icon: 'help' },

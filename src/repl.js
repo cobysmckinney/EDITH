@@ -7,11 +7,13 @@ import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { Writable } from "node:stream";
 import { workspaceAgentsPath } from "./paths.js";
+import { APPROVALS_PATH } from "./constants.js";
 import { terminalText, formatToolApproval, createColorizer } from "./ui-helpers.js";
 import { createTerminalScreen, restoreOnExit } from "./terminal-screen.js";
 import { createMarkdownRenderer } from "./terminal-markdown.js";
 import { createCommandPicker } from "./command-picker.js";
 import { completeCommand, compactLine, describeTool, elapsedLabel, welcomeLines } from "./repl-style.js";
+import { toolStepSummary } from "./tool-presentation.js";
 import { isToolFailure } from "./tool-results.js";
 
 const ROLE_COLORS = {
@@ -397,7 +399,7 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
         ui.message("ERROR", `${label}\n${result.error || `Exit ${result.exit_code}: ${result.stderr || "command failed"}`}`);
       } else if (result?.action === "agent_report") {
         out(color.dim(`${indent}${result.status === "complete" ? "✓" : "•"} ${label} · ${result.status}`));
-      } else if (activityVisible) out(color.dim(`${indent}✓ ${label}`));
+      } else if (activityVisible) out(color.dim(`${indent}✓ ${label} · ${compactLine(toolStepSummary(tool, result), 80)}`));
       for (const warning of result?.warnings || []) out(color.yellow(`  ${compactLine(warning, 200)}`));
     },
 
@@ -514,7 +516,8 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
     },
 
     // Resolves true (once), "always" (and remember a rule) or false.
-    async confirmTool(tool, { signal, allowAlways = false } = {}) {
+    // alwaysScope says what "a" saves; alwaysUnavailable why it is not offered.
+    async confirmTool(tool, { signal, allowAlways = false, alwaysScope, alwaysUnavailable } = {}) {
       // readLine is the single gatekeeper: piped input is honored even
       // after EOF, and null (closed, drained) denies. At a keyboard only
       // what is typed after the request is shown can answer it.
@@ -528,6 +531,11 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
         ? "Runs as Administrator (elevated, UAC); not a sandbox."
         : "Runs with your privileges; not a sandbox.";
       out(`\n${heading}\n${formatToolApproval(tool, { color })}\n\n${privileges}`);
+      if (allowAlways && typeof alwaysScope === "string" && alwaysScope) {
+        out(color.dim(`  a = always: skips this prompt from now on for ${alwaysScope}. Remove it in ${APPROVALS_PATH}.`));
+      } else if (typeof alwaysUnavailable === "string" && alwaysUnavailable) {
+        out(color.dim(`  Always allow is not offered: ${alwaysUnavailable}`));
+      }
       if (hasDraft() && !await settleDraft(signal)) return false;
       for (;;) {
         const shownAt = now();
@@ -551,6 +559,27 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
       const answer = await (secret ? readFresh(promptText, { secret }) : readLine(promptText));
       if (answer === null) throw new Error(options.cancelMessage || "Cancelled.");
       return answer || (secret ? options.initial || "" : "");
+    },
+
+    // ask_user (src/agent/ask-user.js): the question, its numbered choices,
+    // then one line: a number picks a choice, other text is the answer, and
+    // an empty line leaves it unanswered. Resolves the answer or null.
+    async askUser({ question, options = [], signal } = {}) {
+      if (signal?.aborted) return null;
+      out(`\n${color.bold("EDITH asks:")} ${terminalText(question)}`);
+      options.forEach((option, index) => out(`  ${index + 1}. ${terminalText(option)}`));
+      if (hasDraft() && !await settleDraft(signal)) return null;
+      const answer = await readLine(options.length ? "  Answer (a number or your own words; Enter skips) › " : "  Answer (Enter skips) › ",
+        { signal, fresh: true, commands: false });
+      const text = answer?.trim();
+      if (!text) return null;
+      const index = /^\d+$/.test(text) ? Number(text) - 1 : -1;
+      return options[index] ?? text;
+    },
+
+    // The unfinished task the next message continues: one line once the run ends.
+    setContinuation(value) {
+      if (value?.objective) out(color.dim(`  Your next message continues "${compactLine(terminalText(value.objective), 60)}" (${terminalText(value.outcome)}). /task new starts a new task instead.`));
     },
 
     // Secure credential prompt for a remote host: the password is read with

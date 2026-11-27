@@ -77,7 +77,10 @@
   tool for fixing the desktop app, not a primary interface. EDITH runs from
   source with Node.js: no packaged installer or .exe. scripts/install-edith.sh
   and scripts/install-edith.ps1 (Windows; also checks the desktop runtime
-  starts) only create shortcuts that run `node src/main.js desktop`.
+  starts) only create shortcuts that run `node src/main.js desktop`; their
+  remove option runs `node src/main.js uninstall` (src/update/uninstall.js)
+  in an installed copy, which keeps ~/.edith unless asked and never touches
+  Node.js or a git checkout.
 - Releases are distributed from https://agent.ascii.computer/content/ (one
   tree for both channels; see site/README.md). Never install anything from it without verifying the
   Ed25519 signature on the manifest (channels/<channel>.json, or latest.json
@@ -93,6 +96,10 @@
   The chat's turn is the root frame; subagents (delegate_task,
   src/agent/subagents.js, profiles in src/subagents/) are child frames of the
   same engine. Add behavior as frame policy; never a second agent loop.
+  `ask_user` (src/agent/ask-user.js) asks within the turn through the chat's
+  prompt queue; subagents never get it, and unattended runs get "not
+  answered" at once, never a wait. Time waiting on the user does not count
+  against the request's time budget (src/agent/request.js).
 - Everything a bot does shows in the chat with that bot. The report of each
   unattended run is placed in that chat's conversation (agent.postMessage,
   src/agent/host-posts.js; src/bots.js records which runs it was given), and

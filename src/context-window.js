@@ -1,6 +1,7 @@
 // Context-window awareness: how many tokens the model in use can take, and the
 // request budget in characters (the MAX_CONTEXT_CHARS equivalent) that
 // follows from it. Sources, strongest first:
+//   0. the window saved for the provider's model (src/providers.js windows);
 //   1. CONTEXT_TOKENS, set by the user;
 //   2. an explicit MAX_CONTEXT_CHARS (the older character budget);
 //   3. the window the endpoint's model listing reports (OpenRouter
@@ -96,14 +97,17 @@ export function windowBudgetChars(windowTokens, { charsPerToken = null, maxToken
 }
 
 // The budget for a request: { chars, tokens, source }. source is one of
-// "CONTEXT_TOKENS", "MAX_CONTEXT_CHARS", "runtime" (a local model runtime,
-// which keeps the character default), "detected" (the model listing),
-// "provider" (a vendor's own API) or "unknown".
+// "model" (saved for this provider's model: Settings, /context window, or a
+// limit the server stated), "CONTEXT_TOKENS", "MAX_CONTEXT_CHARS", "runtime"
+// (a local model runtime, which keeps the character default), "detected"
+// (the model listing), "provider" (a vendor's own API) or "unknown".
+//   configured: the window saved for the request's endpoint(s), or null.
 //   detected: { tokens, source } from the window detector, or null.
-export function resolveContextBudget(tunables, { detected = null, charsPerToken = null, runtime = "api" } = {}) {
+export function resolveContextBudget(tunables, { configured = null, detected = null, charsPerToken = null, runtime = "api" } = {}) {
   const fromWindow = (tokens, source) => ({
     chars: windowBudgetChars(tokens, { charsPerToken, maxTokens: tunables.maxTokens }), tokens, source,
   });
+  if (runtime === "api" && configured) return fromWindow(configured, "model");
   if (tunables.contextTokens) return fromWindow(tunables.contextTokens, "CONTEXT_TOKENS");
   if (tunables.maxContextCharsExplicit) return { chars: tunables.maxContextChars, tokens: null, source: "MAX_CONTEXT_CHARS" };
   if (runtime !== "api") return { chars: DEFAULT_MAX_CONTEXT_CHARS, tokens: null, source: "runtime" };
@@ -115,13 +119,14 @@ export function describeContextBudget(budget, model = "") {
   const chars = `${budget.chars.toLocaleString("en-US")} characters per request`;
   const tokens = budget.tokens ? `${budget.tokens.toLocaleString("en-US")} tokens` : "";
   switch (budget.source) {
+    case "model": return `Context window ${tokens}${model ? ` for ${model}` : ""} (saved for this model in its provider); ${chars}.`;
     case "CONTEXT_TOKENS": return `Context window ${tokens} (CONTEXT_TOKENS); ${chars}.`;
     case "MAX_CONTEXT_CHARS": return `Request budget ${chars} (MAX_CONTEXT_CHARS).`;
     case "runtime": return `Request budget ${chars} (local model runtime default).`;
     case "detected": return `Context window ${tokens}${model ? ` for ${model}` : ""} (reported by the endpoint); ${chars}.`;
     case "provider": return `Context window ${tokens}${model ? ` for ${model}` : ""} (assumed for this provider's API); ${chars}.`;
     default: return `Context window unknown${model ? ` for ${model}` : ""}; assuming ${tokens} (${chars}). ` +
-      "Set CONTEXT_TOKENS to the server's context length to use more.";
+      "Set the model's window with /context window <tokens>, or in Settings → Models, to use more.";
   }
 }
 

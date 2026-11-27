@@ -77,6 +77,9 @@ export async function adminSessionTool(args = {}, context = {}) {
 
 export default {
   name: "elevation",
+  present: {
+    run_shell_elevated: { label: "Running as Administrator" }, admin_session: { label: "Checking admin session" },
+  },
   platforms: ["win32"],
   group: {
     id: "admin",

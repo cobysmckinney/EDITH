@@ -11,7 +11,7 @@ import {
   normalizeConfigValue, normalizeToolMode, guidanceSharingEnabled, ensureExtensionDirs,
 } from "../config.js";
 import { changeModel } from "../api.js";
-import { readBuiltInSkills, readUserSkills, loadCustomTools } from "../extensions.js";
+import { readBuiltInSkills, readUserSkills, loadCustomTools, customToolLoadWarnings } from "../extensions.js";
 import { TOOL_REGISTRY } from "../tools.js";
 import { workspaceAgentsPath } from "../paths.js";
 import { updateActiveProvider, findProvider, providerConfigValues, providerToolMode, sameEndpoint, keyNeededMessage } from "../providers.js";
@@ -46,6 +46,7 @@ export function installSettings(ctx) {
     if (ctx.closed) return;
     ctx.userSkills = skills;
     ctx.userTools = tools;
+    reportCustomToolErrors(tools);
     refreshSubagents();
     // Scheduled runs without computer permission never see those tools.
     const excluded = new Set(dependencies.excludeTools ?? []);
@@ -59,12 +60,22 @@ export function installSettings(ctx) {
     ].filter((definition) => !excluded.has(definition.function.name));
     ctx.combinedToolRegistry = leaseComputerTools(ctx, { ...TOOL_REGISTRY, ...bindFeatureHandlers(ctx.featureStates, ctx.agentId, { ui, headless: () => dependencies?.headless === true || ui.headless === true,
       taskId: () => ctx.activeTaskEvidence?.taskId ?? null }), ...agentToolHandlers,
-      load_tools: (args) => ctx.loadToolsHandler(args), propose_plan: (args, context) => ctx.proposePlan(args, context) });
+      load_tools: (args) => ctx.loadToolsHandler(args), propose_plan: (args, context) => ctx.proposePlan(args, context),
+      ask_user: (args, context) => ctx.askUser(args, context) });
     for (const tool of ctx.userTools) {
       if (!tool.error) {
         ctx.combinedToolRegistry[tool.name] = tool.execute;
       }
     }
+  }
+
+  // A tool file in ~/.edith/tools that fails to load is left out of the
+  // model's tools; each one is reported once per change, like subagents.
+  function reportCustomToolErrors(tools) {
+    const warnings = customToolLoadWarnings(tools);
+    const notice = warnings.join("\n");
+    if (notice && notice !== ctx.customToolWarnings) for (const warning of warnings) ui.activity(warning, "warning");
+    ctx.customToolWarnings = notice;
   }
 
   // Personal subagents in ~/.edith/subagents, with the overrides from

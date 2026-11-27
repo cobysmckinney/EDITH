@@ -2,36 +2,17 @@ import { recordDiagnostic } from '../diagnostics.js';
 import { formatToolApproval } from '../ui-helpers.js';
 import { describeTool } from '../repl-style.js';
 import { DESKTOP_COMMAND_DETAILS } from '../agent/command-catalog.js';
-import { toolResultDetail, isToolFailure } from '../tool-results.js';
+import { isToolFailure } from '../tool-results.js';
+import { toolStepSummary, toolStepDetail } from '../tool-presentation.js';
 import { createProgressThrottle, cleanProgressText } from './step-progress.js';
 import { MAX_SIDE_QUESTION_CHARS } from '../agent/side-question.js';
+import { MAX_QUESTION_CHARS, MAX_ASK_OPTIONS } from '../agent/ask-user.js';
 import { activityFields } from './activity-event.js';
 import { createFileRecord } from './turn-files.js';
-
-const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-const firstLine = (text) => String(text ?? '').split(/\r?\n/).find((line) => line.trim())?.trim().slice(0, 200) ?? '';
 
 // A subagent's report counts as a failed step when it failed or was stopped.
 export function stepFailed(result) {
   return isToolFailure(result) || (result?.action === 'agent_report' && ['failed', 'stopped'].includes(result.status));
-}
-
-// One line for a step row. Failures lead with the error or stderr, since that
-// is what explains them. A subagent's row shows its status and summary.
-function stepSummary(result, failed) {
-  if (result?.action === 'agent_report') {
-    const detail = firstLine(result.summary) || firstLine(result.gaps?.[0]);
-    return detail ? `${result.status} · ${detail}` : String(result.status ?? 'done');
-  }
-  if (failed) {
-    if (result?.error) return firstLine(result.error);
-    return `exit ${result.exit_code} · ${firstLine(result.stderr) || firstLine(result.stdout) || 'command failed'}`;
-  }
-  if (typeof result?.exit_code === 'number') return firstLine(result.stdout) || 'exit 0';
-  if (Array.isArray(result?.files)) return count(result.files.length, 'entry', 'entries');
-  if (Array.isArray(result?.matches)) return count(result.matches.length, 'match', 'matches');
-  if (typeof result?.total_lines === 'number') return count(result.total_lines, 'line', 'lines');
-  return typeof result?.action === 'string' ? result.action.replaceAll('_', ' ') : 'done';
 }
 
 // Command-safety findings as plain, bounded strings: { category, label, reason }.
@@ -100,6 +81,8 @@ export function createDesktopUI(send, onClose = () => {}) {
   let queuedFollowUp = null;
   // Files the replies of this chat wrote (src/desktop/turn-files.js).
   const files = createFileRecord();
+  // The unfinished task the next message continues, or null (setContinuation).
+  let continuation = null;
   const flushAppends = () => {
     clearTimeout(appendTimer); appendTimer = null;
     const batch = appendBuffer, side = sideBuffer;
@@ -146,6 +129,9 @@ export function createDesktopUI(send, onClose = () => {}) {
     get viewMode() { return viewMode; },
     get collapsed() { return collapsed; },
     get prompting() { return pending !== null; },
+    // First-run setup happens in Settings, Models (the provider form with
+    // its service presets and connection check), not in prompt cards.
+    setupInSettings: true,
     // meta.model is this chat's own model when it has one.
     setMeta(value) { meta = value; emit('meta', { meta, model: value?.model || process.env.MODEL || '' }); },
     setState(value, running = false) { phase = value; busy = running; emit('state', { phase, busy }); },
@@ -202,7 +188,7 @@ export function createDesktopUI(send, onClose = () => {}) {
       emit('side', { id, phase: type, ...(type === 'start' ? { question: String(question ?? '').slice(0, MAX_SIDE_QUESTION_CHARS) } : {}),
         ...(type === 'error' ? { text: String(text ?? '').slice(0, 1000) } : {}) });
     },
-    reset() { ui.cancelModal(); viewMode = 'splash'; collapsed = true; queuedFollowUp = null; files.clear(); emit('reset'); },
+    reset() { ui.cancelModal(); viewMode = 'splash'; collapsed = true; queuedFollowUp = null; continuation = null; files.clear(); emit('reset'); },
     notice(title, text) { ui.message(title, text); return Promise.resolve(false); },
     // /help and /docs [topic]: the desktop shows its Help page instead of
     // posting the manual into the conversation. topic: a name from the
@@ -254,6 +240,25 @@ export function createDesktopUI(send, onClose = () => {}) {
       if (answer === null) throw new Error(options.cancelMessage || 'Cancelled.');
       return answer || options.initial || '';
     },
+    // ask_user (src/agent/ask-user.js): a question card with its choices and
+    // a line for a typed answer. Resolves the answer text, or null when the
+    // card was dismissed (or the task stopped).
+    async askUser({ question, options = [], signal } = {}) {
+      if (signal?.aborted) return null;
+      const cancel = () => ui.cancelModal();
+      signal?.addEventListener('abort', cancel, { once: true });
+      try {
+        const items = (Array.isArray(options) ? options : []).slice(0, MAX_ASK_OPTIONS).map(label => ({ key: String(label).slice(0, 200), label: String(label).slice(0, 200) }));
+        return await request('question', { title: 'EDITH asks', label: String(question ?? '').slice(0, MAX_QUESTION_CHARS), items });
+      } finally { signal?.removeEventListener('abort', cancel); }
+    },
+    // The unfinished task the next plain message continues ({ objective,
+    // outcome }), or null: the chip over the message box.
+    setContinuation(value) {
+      continuation = value && typeof value.objective === 'string'
+        ? { objective: value.objective.slice(0, 200), outcome: String(value.outcome ?? '').slice(0, 40) } : null;
+      emit('continuation', { continuation });
+    },
     pickModel(models) { return request('choice', { title: 'Choose a model', items: models.map(value => ({ key: value, label: value })) }); },
     pickSetting(items) { return request('choice', { title: 'Settings', items }); },
     async editGuidance(initial, save) {
@@ -269,7 +274,9 @@ export function createDesktopUI(send, onClose = () => {}) {
     // "Always allow". targets (run_remote) lists the target hosts.
     // agent: the subagent asking, shown on the card.
     // plan: a plan-mode proposal (propose_plan); the card shows the plan.
-    async confirmTool(tool, { signal, allowAlways = false, risk, elevated = false, targets, agent, plan = false } = {}) {
+    // alwaysScope: what "Always allow" saves, shown with it; alwaysUnavailable:
+    // why it is not offered for this call.
+    async confirmTool(tool, { signal, allowAlways = false, alwaysScope, alwaysUnavailable, risk, elevated = false, targets, agent, plan = false } = {}) {
       if (signal?.aborted) return false;
       const cancel = () => ui.cancelModal();
       signal?.addEventListener('abort', cancel, { once: true });
@@ -281,6 +288,8 @@ export function createDesktopUI(send, onClose = () => {}) {
         const answer = await request('confirm', { title: admin ? 'Run as Administrator?' : 'Allow this action?', label: formatToolApproval(tool), allowAlways,
           tool: String(tool?.name ?? ''), description: describeApproval(tool), ...(findings.length ? { risk: { findings } } : {}),
           ...(admin ? { elevated: true } : {}), ...(hosts ? { targets: hosts } : {}),
+          ...(allowAlways && typeof alwaysScope === 'string' && alwaysScope ? { alwaysScope: alwaysScope.slice(0, 2_000) } : {}),
+          ...(!allowAlways && !admin && typeof alwaysUnavailable === 'string' && alwaysUnavailable ? { alwaysUnavailable: alwaysUnavailable.slice(0, 500) } : {}),
           ...(typeof (agent ?? tool?.agent) === 'string' ? { agent: String(agent ?? tool.agent).slice(0, 40) } : {}),
           ...(plan === true ? { plan: true, title: 'Approve this plan?', planText: String(tool?.approval_text ?? '').slice(0, 20_000) } : {}) });
         return answer === 'approve' ? true : answer === 'always' && allowAlways ? 'always' : false;
@@ -300,8 +309,8 @@ export function createDesktopUI(send, onClose = () => {}) {
       const step = steps.get(tool) ?? startStep(tool, nested);
       steps.delete(tool);
       progress.drop(step.id);
-      emit('step-finish', { id: step.id, ok: !failed, summary: stepSummary(result, failed),
-        detail: toolResultDetail(result), duration_ms: Date.now() - step.startedAt });
+      emit('step-finish', { id: step.id, ok: !failed, summary: toolStepSummary(tool, result, failed),
+        detail: toolStepDetail(tool, result), duration_ms: Date.now() - step.startedAt });
       for (const warning of result?.warnings || []) ui.activity(warning, 'warning');
     },
     // Output a running tool produced so far: a chunk to append to its row.
@@ -324,6 +333,7 @@ export function createDesktopUI(send, onClose = () => {}) {
       // Steps and text of a run in progress belong to a turn in the new page.
       if (busy) emit('run-start');
       if (busy && queuedFollowUp !== null) emit('follow-up', { status: 'queued', text: queuedFollowUp });
+      if (continuation) emit('continuation', { continuation });
       if (pending) emit('prompt', pending.event);
     },
     close() { if (closed) return; ui.cancelModal(); flushAppends(); progress.clear(); closed = true; onClose(); },

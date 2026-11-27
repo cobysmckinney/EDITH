@@ -63,10 +63,13 @@ run_step() {
 
 usage() {
   cat <<'EOF'
-Usage: bash scripts/install-edith.sh [--remove] [--no-deps]
+Usage: bash scripts/install-edith.sh [--remove [--data]] [--no-deps]
 
 Creates shortcuts that run EDITH's desktop app with Node.js from this folder.
-  --remove   Delete the shortcuts this script created.
+  --remove   Delete the shortcuts this script created. In an installed copy
+             (release.json, no .git) this runs "node src/main.js uninstall",
+             which also removes the edith command and the install folder.
+  --data     With --remove in an installed copy: also delete ~/.edith.
   --no-deps  Don't run "npm ci" when node_modules is missing.
 Environment overrides (mainly for tests):
   EDITH_NODE            Path to node (default: node on PATH, then the standard install folder)
@@ -75,11 +78,13 @@ EOF
 }
 
 remove=0
+data=0
 install_deps=1
 for arg in "$@"; do
   case $arg in
     -h|--help) usage; exit 0 ;;
     --remove) remove=1 ;;
+    --data) data=1 ;;
     --no-deps) install_deps=0 ;;
     *) fail "Unknown option: $arg (use --help)" ;;
   esac
@@ -117,16 +122,6 @@ if [[ $platform == windows ]]; then
   done
 fi
 
-if (( remove )); then
-  removed=0
-  for dir in "${shortcut_dirs[@]}"; do
-    target=$dir/$(shortcut_name)
-    if [[ -f $target ]]; then rm -f -- "$target"; step 'Removed' "$target"; removed=1; fi
-  done
-  (( removed )) || printf '  %sNo EDITH shortcuts were found.%s\n' "$dim" "$reset"
-  exit 0
-fi
-
 find_node() {
   if [[ -n ${EDITH_NODE:-} ]]; then printf '%s' "$EDITH_NODE"; return; fi
   if command -v node >/dev/null 2>&1; then command -v node; return; fi
@@ -136,6 +131,23 @@ find_node() {
   done
   return 1
 }
+
+if (( remove )); then
+  # An installed copy is removed whole; it asks first and keeps ~/.edith.
+  if [[ -f $repo/release.json && ! -e $repo/.git && -z ${EDITH_SHORTCUT_DIRS:-} ]]; then
+    node=$(find_node) || fail 'Node.js was not found. Set EDITH_NODE to node, or run: node src/main.js uninstall'
+    cd -- "${HOME:?HOME must be set}"
+    if (( data )); then exec "$node" "$repo/src/main.js" uninstall --data; fi
+    exec "$node" "$repo/src/main.js" uninstall
+  fi
+  removed=0
+  for dir in "${shortcut_dirs[@]}"; do
+    target=$dir/$(shortcut_name)
+    if [[ -f $target ]]; then rm -f -- "$target"; step 'Removed' "$target"; removed=1; fi
+  done
+  (( removed )) || printf '  %sNo EDITH shortcuts were found.%s\n' "$dim" "$reset"
+  exit 0
+fi
 
 node=$(find_node) || fail 'Node.js 22.13+ was not found. Install it or set EDITH_NODE to node.exe.'
 [[ -x $node ]] || fail "Node.js is not executable: $node"
@@ -159,6 +171,10 @@ fi
 
 node_native=$(to_native "$node")
 main_native=$(to_native "$repo/src/main.js")
+# EDITH's own icon, not node's: the .ico for a Windows shortcut, the PNG for
+# a Linux menu entry.
+icon_ico_native=$(to_native "$repo/src/desktop/icons/edith.ico")
+icon_png=$repo/src/desktop/icons/edith.png
 # Start in the home folder so shell commands and scratch files don't land in
 # the source tree.
 home_native=$(to_native "${HOME:?HOME must be set}")
@@ -168,9 +184,10 @@ write_windows_shortcut() {
   path_native=$(cygpath -w "$1")
   # Values travel through environment variables, so paths with quotes or
   # spaces never need PowerShell escaping. WindowStyle 7 keeps the Node
-  # launcher's console minimized; it must stay open while EDITH runs.
-  EDITH_LNK=$path_native EDITH_TARGET=$node_native EDITH_ARGS="\"$main_native\" desktop" \
-  EDITH_CWD=$home_native EDITH_ICON="$node_native,0" \
+  # launcher's console minimized; with --detach it closes once the desktop
+  # has started.
+  EDITH_LNK=$path_native EDITH_TARGET=$node_native EDITH_ARGS="\"$main_native\" desktop --detach" \
+  EDITH_CWD=$home_native EDITH_ICON="$icon_ico_native,0" \
     powershell.exe -NoProfile -NonInteractive -Command '
       $shell = New-Object -ComObject WScript.Shell
       $link = $shell.CreateShortcut($env:EDITH_LNK)
@@ -203,7 +220,7 @@ Name=EDITH
 Comment=Personal and workflow assistant (runs from source with Node.js)
 Exec=$runtime$(desktop_quote "$node") $(desktop_quote "$repo/src/main.js") desktop
 Path=$HOME
-Icon=utilities-terminal
+Icon=$icon_png
 Terminal=false
 Categories=Utility;
 EOF
@@ -223,6 +240,6 @@ if [[ $platform == linux ]] && command -v update-desktop-database >/dev/null 2>&
 fi
 if [[ -z $nested ]]; then
   printf '\n  %sEDITH is ready.%s\n  %s\n  %s\n\n' "$green" "$reset" \
-    "The shortcut runs: $node_native \"$main_native\" desktop" \
+    "The shortcut runs: $node_native \"$main_native\" desktop$([[ $platform == windows ]] && printf ' --detach')" \
     'Remove it later with: bash scripts/install-edith.sh --remove'
 fi

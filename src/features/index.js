@@ -70,9 +70,11 @@
 //                turn is { userText, skills } (the current message, the chat's skills).
 //                Turn notes go at the end of the request, never in its cached prefix.
 //   parameters:  { toolName: { property: schema } }, optional. Extra optional
-//                parameters for a built-in tool's definition (the batch
-//                ledger's edit_file batch_link); the feature's dispatch hooks
-//                give them meaning.
+//                parameters for another tool's definition (the batch
+//                ledger's batch_link on edit_file, browser, graph_request);
+//                the feature's dispatch hooks give them meaning. The tool's
+//                own preflight, assess, approval detail and handler get the
+//                arguments without them (ownToolArgs).
 //   dispatch:    optional hooks that bind any tool call (including built-in
 //                ones) to the feature's state around dispatch. Each `ctx` is
 //                { state, featureStates, taskId, signal }; a hook that returns
@@ -132,6 +134,12 @@
 //                fields for the run's result), keep(result) returns the
 //                bounded fields stored on the job entry, evidence is the run
 //                record's evidence line and label names the job in errors.
+//   present:     { toolName: { label, target?, summary?, detail? } }, optional.
+//                How the feature's tool calls read in the step rows, the
+//                terminal and the activity line (src/tool-presentation.js):
+//                label is text or (args) => text, target(args) the text after
+//                it, summary(result, args) one line, detail(result, args) the
+//                expanded plain text. Plain text only, never HTML.
 //   background(): optional. Periodic work that belongs to no chat (Microsoft
 //                365 keeps its sign-in fresh). The long-lived EDITH processes
 //                (desktop, terminal, scheduler daemon) call it once after
@@ -153,8 +161,10 @@ import bots from "./bots.js";
 import browser from "./browser.js";
 import msgraph from "./msgraph.js";
 import skillEdit from "./skill-edit.js";
+import documents from "./documents.js";
 import { loadWindowsAdminPack } from "./windows-admin.js";
 import { declareInteractiveWebRoute } from "../web-routing.js";
+import { declareToolPresentations } from "../tool-presentation.js";
 
 const admin = await loadWindowsAdminPack();
 
@@ -162,7 +172,7 @@ const admin = await loadWindowsAdminPack();
 // is first: its "batch" group keeps its place at the top of the catalog.
 // New features go last, so the tools before them keep their place.
 const ALL_FEATURES = [batchLedger, shellSession, admin.scriptCheck, admin.health, admin.windowsEvents, admin.changes, learning,
-  admin.scripts, admin.elevation, admin.remoteHosts, bots, browser, msgraph, skillEdit].filter(Boolean);
+  admin.scripts, admin.elevation, admin.remoteHosts, bots, browser, msgraph, skillEdit, documents].filter(Boolean);
 
 // Whether a feature declaration supports a platform (see `platforms` above).
 export function supportsPlatform(feature, platform = process.platform) {
@@ -184,6 +194,11 @@ export function featureList() { return FEATURES; }
 
 // Core wording about interactive web pages follows the feature that owns them.
 declareInteractiveWebRoute(FEATURES.find((feature) => feature.webRoute)?.webRoute ?? null);
+
+// How each feature's tool calls read (see `present` above). Declared for every
+// feature imported here, even one unavailable in this process: a label is
+// plain metadata, and a saved conversation may show that feature's steps.
+for (const feature of ALL_FEATURES) declareToolPresentations(feature.present);
 
 // Runs a feature action (see `actions` above) on this chat's state of the
 // feature that declares it; undefined when no loaded feature does.
@@ -333,6 +348,18 @@ export function withFeatureParameters(definitions) {
   });
 }
 
+// A call's arguments as the tool's own code sees them: without the
+// parameters features added to its definition (see `parameters` above), which
+// belong to those features' dispatch hooks. The same object when it has none.
+export function ownToolArgs(name, args) {
+  if (!args || typeof args !== "object") return args;
+  const added = FEATURES.flatMap((feature) => Object.keys(feature.parameters?.[name] ?? {})).filter((key) => Object.hasOwn(args, key));
+  if (!added.length) return args;
+  const own = { ...args };
+  for (const key of added) delete own[key];
+  return own;
+}
+
 // --- Dispatch hooks (see `dispatch` above) ---------------------------------
 // context: { signal, taskId }. Each helper calls every feature's hook in
 // FEATURES order and stops at the first refusal.
@@ -421,7 +448,7 @@ export function restoreFeatureSessionFields(states = {}, saved = {}, taskId) {
 export function featurePreflight(tool, context = {}) {
   for (const feature of FEATURES) {
     const preflight = feature.preflight?.[tool?.name];
-    if (typeof preflight === "function") return preflight(tool.args ?? {}, context);
+    if (typeof preflight === "function") return preflight(ownToolArgs(tool.name, tool.args ?? {}), context);
   }
   return null;
 }
@@ -445,7 +472,7 @@ export function featureToolLocation(states = {}, tool) {
 export async function assessFeatureTool(tool, options = {}) {
   for (const feature of FEATURES) {
     const assess = feature.assess?.[tool?.name];
-    if (assess) return assess(tool.args ?? {}, options);
+    if (assess) return assess(ownToolArgs(tool.name, tool.args ?? {}), options);
   }
   return null;
 }

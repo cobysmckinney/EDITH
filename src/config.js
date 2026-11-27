@@ -389,6 +389,9 @@ export function readTunables(config = readSavedConfig()) {
     // a scheduled task running. The EDITH_KEEP_AWAKE environment variable
     // overrides the saved KEEP_AWAKE value. The display may still turn off/lock.
     keepAwake: parseOptionalBoolean("KEEP_AWAKE", process.env.EDITH_KEEP_AWAKE ?? config.KEEP_AWAKE, true, warnings),
+    // The desktop flashes the taskbar and notifies when a chat finishes or
+    // needs an answer while EDITH is not in front (src/desktop/attention.js).
+    notifyChats: parseOptionalBoolean("NOTIFY_CHATS", config.NOTIFY_CHATS, true, warnings),
   };
   // A saved MAX_CONTEXT_CHARS that parsed is the user's own budget and wins
   // over a detected or assumed context window (src/context-window.js).

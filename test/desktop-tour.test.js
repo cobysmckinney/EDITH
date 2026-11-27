@@ -72,7 +72,7 @@ test("the sidebar foot keeps a few icons and puts the other sections under More"
   assert.deepEqual(everywhere.more.map(page => page.id), ["schedule", "skills", "memory", "usage", "help"]);
   assert.deepEqual(navLayout(undefined), everywhere);
   const windows = navLayout({ windowsAdmin: true });
-  assert.deepEqual(windows.more.map(page => page.id), ["schedule", "skills", "scripts", "memory", "usage", "help"]);
+  assert.deepEqual(windows.more.map(page => page.id), ["schedule", "skills", "scripts", "changes", "memory", "usage", "help"]);
   assert.deepEqual([...windows.pinned, ...windows.more].map(page => page.id).sort(), NAV_PAGES.map(page => page.id).sort());
 });
 

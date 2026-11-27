@@ -35,6 +35,7 @@ const paths = {
   save: <><path d="M5 4h12l3 3v13H4V4h1Z" /><path d="M8 4v6h8V4M8 20v-7h8v7" /></>,
   copy: <><rect x="8.5" y="8" width="10.5" height="12" rx="2" /><path d="M5 15.5V6a2 2 0 0 1 2-2h8" /></>,
   help: <><circle cx="12" cy="12" r="8" /><path d="M9.6 9.6a2.5 2.5 0 1 1 3.4 2.3c-.6.3-1 .8-1 1.5v.4M12 16.6h.01" /></>,
+  pin: <><path d="M9 4h6l-1 6 3 3H7l3-3-1-6Z" /><path d="M12 13v7" /></>,
 };
 
 export function Icon({ name, size = 18 }) {

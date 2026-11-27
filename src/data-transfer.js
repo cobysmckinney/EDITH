@@ -1,0 +1,297 @@
+// Moving EDITH's data to another computer: node src/main.js export <folder>
+// and import <folder> (also Settings, Storage and updates).
+//
+// The export is a plain folder (no archive format): edith-export.json, which
+// says what it holds, and edith-data/ with a fixed allowlist of ~/.edith
+// entries. Everything else stays: what is bound to this computer or account
+// (the Microsoft 365 sign-in, host credentials, the browser profile with its
+// cookies and site data), connections.json (never read), API keys unless
+// asked for, and what is derived, bulky or this process's own state.
+//
+// Import copies those entries into ~/.edith. It refuses while EDITH runs and,
+// unless --replace is given, when any of them already holds data here; with
+// --replace the data it replaces is moved aside, not deleted.
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { currentRelease } from "./update/release.js";
+import { installRoot } from "./update/versions.js";
+import { listProcesses, recordedEdithProcesses, scannedEdithProcesses, runtimeCacheDirectory } from "./update/uninstall.js";
+
+export const MANIFEST_NAME = "edith-export.json";
+export const DATA_FOLDER = "edith-data";
+const FORMAT = "edith-export";
+
+// A setting whose name says it holds a secret (API_KEY, SEARCH_API_KEY, ...).
+const SECRET_SETTING = /(KEY|TOKEN|SECRET|PASSWORD)$/i;
+
+function stripConfigKeys(text) {
+  const removed = [];
+  const lines = text.split(/\r?\n/).filter((line) => {
+    const match = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=/.exec(line);
+    if (match && SECRET_SETTING.test(match[1])) { removed.push(match[1]); return false; }
+    return true;
+  });
+  return { text: lines.join("\n"), removed };
+}
+
+function stripProviderKeys(text) {
+  const saved = JSON.parse(text);
+  const removed = [];
+  for (const provider of Array.isArray(saved?.providers) ? saved.providers : []) {
+    if (provider && typeof provider.apiKey === "string" && provider.apiKey) { provider.apiKey = ""; removed.push(String(provider.name ?? provider.id ?? "provider")); }
+  }
+  return { text: `${JSON.stringify(saved, null, 2)}\n`, removed };
+}
+
+// What moves, in ~/.edith. `keys` marks a file whose secrets are removed
+// unless the user asks for them.
+export const CATEGORIES = Object.freeze([
+  { id: "memory", path: "memory", label: "Memories" },
+  { id: "skills", path: "skills", label: "Skills, with their history" },
+  { id: "learning", path: "learning", label: "Skill versions and learning records" },
+  { id: "tools", path: "tools", label: "Custom tools" },
+  { id: "subagents", path: "subagents", label: "Personal subagents" },
+  { id: "scripts", path: "scripts", label: "Script library" },
+  { id: "sessions", path: "sessions", label: "Saved and recovered conversations" },
+  { id: "schedule", path: "schedule.json", label: "Scheduled tasks and bots" },
+  { id: "bots", path: "bots", label: "Bot notebooks" },
+  { id: "runs", path: "schedule-runs", label: "Run reports" },
+  { id: "approvals", path: "approvals.json", label: "Permission rules" },
+  { id: "usage", path: "usage.json", label: "Usage totals" },
+  { id: "hosts", path: "hosts.json", label: "Remote host inventory (no credentials)" },
+  { id: "notes", path: "notes.md", label: "Notes" },
+  { id: "config", path: "config", label: "Settings", keys: stripConfigKeys },
+  { id: "providers", path: "providers.json", label: "Model providers", keys: stripProviderKeys },
+].map(Object.freeze));
+
+// Said with every export and import: what is not in an export, and why.
+export const NOT_MOVED = Object.freeze([
+  "the Microsoft 365 sign-in (encrypted for this Windows account on this computer): sign in again in Settings, Connections",
+  "EDITH's browser profile, with its sign-ins, cookies and site data: sign in to those sites again in the Browser panel",
+  "remote host credentials (encrypted for this account): store them again with host_credential_set",
+  "connections.json, the retired connector's tokens, which EDITH never reads",
+  "the event log, debug packs, the search index, downloads, attachments, generated files, update downloads and the dictation model",
+  "health baselines and change records, which describe this computer",
+  "locks, background-process records, the open-chat list and the tour state",
+]);
+
+const SKIPPED_FILE = /\.(lock|tmp)$/i;
+
+// Files under a path, for copying: [{ relative, size }]. Links are skipped:
+// an export never follows one out of ~/.edith.
+function listFiles(path, relative = "") {
+  let stats;
+  try { stats = lstatSync(path); } catch { return []; }
+  if (stats.isSymbolicLink()) return [];
+  if (stats.isFile()) return SKIPPED_FILE.test(path) ? [] : [{ relative, size: stats.size }];
+  if (!stats.isDirectory()) return [];
+  return readdirSync(path).sort().flatMap((name) => listFiles(join(path, name), relative ? join(relative, name) : name));
+}
+
+const holdsData = (path) => listFiles(path).length > 0;
+
+function copyTree(from, to) {
+  let stats;
+  try { stats = lstatSync(from); } catch { return; }
+  if (stats.isSymbolicLink()) return;
+  if (stats.isFile()) {
+    if (SKIPPED_FILE.test(from)) return;
+    mkdirSync(dirname(to), { recursive: true, mode: 0o700 });
+    copyFileSync(from, to);
+    return;
+  }
+  if (!stats.isDirectory()) return;
+  mkdirSync(to, { recursive: true, mode: 0o700 });
+  for (const name of readdirSync(from)) copyTree(join(from, name), join(to, name));
+}
+
+const edithFolder = (home) => join(home, ".edith");
+
+function folderIsEmpty(folder) {
+  try { return readdirSync(folder).length === 0; } catch (error) { return error.code === "ENOENT"; }
+}
+
+// Writes an export of home's ~/.edith into folder (new or empty). Returns
+// { folder, manifest, removedKeys }.
+export function exportData(folder, { home = homedir(), withKeys = false, version = currentRelease(installRoot(fileURLToPath(new URL("../", import.meta.url)))).version, now = new Date() } = {}) {
+  if (typeof folder !== "string" || !folder.trim()) throw new Error("Name a folder to export to.");
+  const target = resolve(folder);
+  const source = edithFolder(home);
+  if (!existsSync(source)) throw new Error(`There is no EDITH data to export (${source} does not exist).`);
+  if (target === source || target.startsWith(join(source, ""))) throw new Error("Export to a folder outside your EDITH data folder.");
+  if (!folderIsEmpty(target)) throw new Error(`${target} is not empty. Choose a new or empty folder.`);
+  mkdirSync(join(target, DATA_FOLDER), { recursive: true, mode: 0o700 });
+  const included = [], removedKeys = [];
+  for (const category of CATEGORIES) {
+    const from = join(source, category.path);
+    const files = listFiles(from);
+    if (!files.length) continue;
+    const to = join(target, DATA_FOLDER, category.path);
+    if (category.keys && !withKeys) {
+      let stripped;
+      // A file that cannot be read cannot have its keys removed: it stays here.
+      try { stripped = category.keys(readFileSync(from, "utf8")); } catch { removedKeys.push(`${category.label}: not exported (the file could not be read)`); continue; }
+      const { text, removed } = stripped;
+      writeFileSync(to, text, { mode: 0o600 });
+      removedKeys.push(...removed.map((name) => `${category.label}: ${name}`));
+    } else copyTree(from, to);
+    included.push({ id: category.id, path: category.path, files: files.length, bytes: files.reduce((sum, file) => sum + file.size, 0) });
+  }
+  const manifest = { format: FORMAT, version: 1, edith: version, created_at: now.toISOString(), keys_included: withKeys === true,
+    categories: included, not_moved: [...NOT_MOVED, ...(withKeys ? [] : ["API keys: enter them again in Settings, Models"])] };
+  writeFileSync(join(target, MANIFEST_NAME), `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o600 });
+  return { folder: target, manifest, removedKeys };
+}
+
+// The export's manifest, checked. Categories are taken from the known list
+// by id, so a manifest can never name a path of its own.
+export function readExport(folder) {
+  const source = resolve(String(folder ?? ""));
+  let manifest;
+  try { manifest = JSON.parse(readFileSync(join(source, MANIFEST_NAME), "utf8")); }
+  catch { throw new Error(`${source} is not an EDITH export (it has no readable ${MANIFEST_NAME}).`); }
+  if (manifest?.format !== FORMAT || manifest.version !== 1 || !Array.isArray(manifest.categories)) throw new Error(`${source} holds an export this version of EDITH cannot read.`);
+  const ids = new Set(manifest.categories.map((entry) => entry?.id));
+  const categories = CATEGORIES.filter((category) => ids.has(category.id) && existsSync(join(source, DATA_FOLDER, category.path)));
+  return { folder: source, manifest, categories, keysIncluded: manifest.keys_included === true,
+    createdAt: typeof manifest.created_at === "string" ? manifest.created_at.slice(0, 40) : "", edith: typeof manifest.edith === "string" ? manifest.edith.slice(0, 40) : "" };
+}
+
+// What importing would do here: each category with whether data is already there.
+export function previewImport(folder, { home = homedir() } = {}) {
+  const exported = readExport(folder);
+  const target = edithFolder(home);
+  const categories = exported.categories.map((category) => ({ id: category.id, label: category.label, path: category.path,
+    conflict: holdsData(join(target, category.path)) }));
+  return { ...exported, categories };
+}
+
+// Scheduled tasks whose working folder does not exist on this computer.
+function missingJobFolders(home) {
+  let jobs = [];
+  try { jobs = JSON.parse(readFileSync(join(edithFolder(home), "schedule.json"), "utf8")); } catch { return []; }
+  const list = Array.isArray(jobs) ? jobs : Array.isArray(jobs?.jobs) ? jobs.jobs : [];
+  return list.filter((job) => typeof job?.workspace === "string" && job.workspace && !existsSync(job.workspace))
+    .map((job) => `${String(job.name ?? job.id).slice(0, 80)} (${job.workspace.slice(0, 200)})`);
+}
+
+// What the user has to do again after an import.
+function redoList(imported, keysIncluded, home) {
+  const ids = new Set(imported.map((category) => category.id));
+  const redo = [];
+  if (!keysIncluded && (ids.has("config") || ids.has("providers"))) redo.push("Enter your API keys again in Settings, Models (the export did not include them).");
+  redo.push("Sign in to Microsoft 365 again in Settings, Connections, if you used it.");
+  redo.push("Sign in again to the websites you used in EDITH's browser.");
+  if (ids.has("hosts")) redo.push("Store remote host credentials again (host_credential_set); they never leave the computer they were saved on.");
+  for (const job of missingJobFolders(home)) redo.push(`Scheduled task ${job}: that folder does not exist here; edit or recreate the task.`);
+  redo.push("Download the dictation model again in Settings if you used dictation.");
+  return redo;
+}
+
+// Imports folder into home's ~/.edith. Throws, changing nothing, when data is
+// already there and replace is not set. Returns { imported, backup, redo }.
+export function importData(folder, { home = homedir(), replace = false, now = new Date() } = {}) {
+  const preview = previewImport(folder, { home });
+  if (!preview.categories.length) throw new Error(`${preview.folder} holds nothing to import.`);
+  const conflicts = preview.categories.filter((category) => category.conflict);
+  if (conflicts.length && !replace) {
+    throw Object.assign(new Error(`EDITH already has data here for: ${conflicts.map((category) => category.label).join(", ")}. Nothing was imported. ` +
+      "Run the import again with --replace to replace it (what it replaces is moved aside, not deleted)."), { conflicts });
+  }
+  const target = edithFolder(home);
+  mkdirSync(target, { recursive: true, mode: 0o700 });
+  const backup = conflicts.length ? join(target, `import-backup-${now.toISOString().replace(/[:.]/g, "-")}`) : null;
+  for (const category of conflicts) {
+    mkdirSync(dirname(join(backup, category.path)), { recursive: true, mode: 0o700 });
+    renameSync(join(target, category.path), join(backup, category.path));
+  }
+  for (const category of preview.categories) copyTree(join(preview.folder, DATA_FOLDER, category.path), join(target, category.path));
+  return { imported: preview.categories, backup, redo: redoList(preview.categories, preview.keysIncluded, home) };
+}
+
+// EDITH processes that would race an import: [{ pid, what }].
+function runningEdith(home) {
+  const root = installRoot(fileURLToPath(new URL("../", import.meta.url)));
+  const selfPids = new Set([process.pid, process.ppid]);
+  return [...recordedEdithProcesses({ root, home, selfPids }),
+    ...scannedEdithProcesses(listProcesses(), { root, runtimeDirectory: runtimeCacheDirectory(), selfPids })];
+}
+
+export const TRANSFER_USAGE = [
+  "Usage: node src/main.js export <folder> [--with-keys]",
+  "       node src/main.js import <folder> [--replace]",
+  "",
+  "export copies your memories, skills, tools, subagents, scripts, conversations, schedule, bots,",
+  "permission rules, usage totals, host inventory and settings into a new or empty folder.",
+  "  --with-keys  also copy your API keys. They are saved there in plain text: keep the folder private.",
+  "import copies an export into ~/.edith on this computer. Close EDITH first.",
+  "  --replace    replace data EDITH already has here (it is moved aside into ~/.edith/import-backup-*)",
+].join("\n");
+
+const formatSize = (bytes) => (bytes >= 1_048_576 ? `${(bytes / 1_048_576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
+
+// options (tests): home, write, running.
+export function runTransfer(mode, args = [], options = {}) {
+  const write = options.write ?? ((text) => process.stdout.write(`${text}\n`));
+  const home = options.home ?? homedir();
+  const flags = new Set(mode === "export" ? ["--with-keys"] : ["--replace"]);
+  const folder = args.find((arg) => !arg.startsWith("--"));
+  const unknown = args.find((arg) => arg.startsWith("--") && !flags.has(arg));
+  if (!folder || unknown || args.filter((arg) => !arg.startsWith("--")).length > 1) { write(TRANSFER_USAGE); return 2; }
+  try {
+    if (mode === "export") {
+      const withKeys = args.includes("--with-keys");
+      const { folder: written, manifest, removedKeys } = exportData(folder, { home, withKeys });
+      write([`Exported to ${written}:`, ...manifest.categories.map((entry) => `  ${CATEGORIES.find((category) => category.id === entry.id).label}  (${entry.files} ${entry.files === 1 ? "file" : "files"}, ${formatSize(entry.bytes)})`),
+        "", withKeys ? "API keys are included, in plain text. Keep this folder private and delete it once imported."
+          : `API keys were left out${removedKeys.length ? ` (${removedKeys.join(", ")})` : ""}. Add --with-keys to include them.`,
+        "", "Not in the export:", ...manifest.not_moved.map((line) => `  ${line}`)].join("\n"));
+      return 0;
+    }
+    const running = options.running ?? runningEdith(home);
+    if (running.length) {
+      write(`EDITH is running (${running.slice(0, 3).map(({ what, pid }) => `${what}, pid ${pid}`).join("; ")}). Close it, and let chats finishing in the background end, then import again. Nothing was imported.`);
+      return 1;
+    }
+    const { imported, backup, redo } = importData(folder, { home, replace: args.includes("--replace") });
+    write([`Imported into ${edithFolder(home)}:`, ...imported.map((category) => `  ${category.label}`),
+      ...(backup ? ["", `What it replaced was moved to ${backup}.`] : []),
+      "", "Still to do on this computer:", ...redo.map((line) => `  ${line}`)].join("\n"));
+    return 0;
+  } catch (error) {
+    write(error.message);
+    return 1;
+  }
+}
+
+// Settings, Storage and updates. The folders come from dialogs in the main
+// process; these return plain views.
+
+// Exports into a new folder inside parent ("EDITH export 2026-11-27").
+export function exportForDesktop(parent, withKeys, { home = homedir(), now = new Date() } = {}) {
+  if (typeof parent !== "string" || typeof withKeys !== "boolean") throw new Error("Invalid export.");
+  const stem = join(parent, `EDITH export ${now.toISOString().slice(0, 10)}`);
+  let folder = stem;
+  for (let index = 2; existsSync(folder); index++) folder = `${stem} (${index})`;
+  const { manifest, removedKeys } = exportData(folder, { home, withKeys, now });
+  return { folder, keysIncluded: withKeys, removedKeys: removedKeys.length,
+    categories: manifest.categories.map((entry) => ({ label: CATEGORIES.find((category) => category.id === entry.id).label, files: entry.files })),
+    notMoved: manifest.not_moved };
+}
+
+// What importing a chosen export would do, and the command that does it
+// once EDITH is closed (import refuses while EDITH runs).
+export function importPreviewForDesktop(folder, { home = homedir() } = {}) {
+  const preview = previewImport(folder, { home });
+  const main = join(installRoot(fileURLToPath(new URL("../", import.meta.url))), "src", "main.js");
+  const replace = preview.categories.some((category) => category.conflict);
+  return { folder: preview.folder, createdAt: preview.createdAt, edith: preview.edith, keysIncluded: preview.keysIncluded,
+    categories: preview.categories.map(({ label, conflict }) => ({ label, conflict })),
+    command: `node "${main}" import "${preview.folder}"${replace ? " --replace" : ""}`, notMoved: [...NOT_MOVED] };
+}
+
+export function runTransferCli(mode, args) {
+  process.exitCode = runTransfer(mode, args);
+}

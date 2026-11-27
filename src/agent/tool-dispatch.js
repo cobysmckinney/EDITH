@@ -8,17 +8,18 @@
 // its history, toolset, signal, UI sink and policy, so a subagent's calls go
 // through exactly the same approval, evidence and recovery rules as EDITH's.
 import { MAX_PARALLEL_TOOLS, APPROVALS_PATH } from "../constants.js";
-import { isReadOnlyTool } from "../tool-definitions.js";
+import { isReadOnlyTool, TOOL_DEFINITIONS } from "../tool-definitions.js";
 import { boundToolResult, toolOperationKey, toolResultFingerprint, awaitWithSignal, isToolFailure } from "../tool-results.js";
 import { toolResultMessage } from "../protocol.js";
+import { toolStepSummary } from "../tool-presentation.js";
 import { imageMessageForComputerResult } from "../vision.js";
 import { MAX_IMAGE_BYTES } from "../image-format.js";
 import { recordDiagnostic } from "../diagnostics.js";
-import { loadApprovalRules, decideApproval, addApprovalRule, alwaysAllowRule, describeRule, preflightShell, deniedEverywhere } from "../approvals.js";
+import { loadApprovalRules, decideApproval, addApprovalRule, alwaysAllowOffer, describeRule, preflightShell, deniedEverywhere } from "../approvals.js";
 import { reportIncident } from "../incidents.js";
 import { workspaceDirectory } from "../workspace.js";
 import { featurePreflight, featureToolLocation, assessFeatureTool, prepareFeatureCall, bindFeatureCall, checkFeatureCall, notifyFeatureEvidence, featureResultImage,
-  FEATURE_UNRECORDED_TOOLS } from "../features/index.js";
+  FEATURE_UNRECORDED_TOOLS, ownToolArgs } from "../features/index.js";
 import { imageMessageForFile } from "../agent-tools.js";
 
 export const DELEGATE_TOOL_NAME = "delegate_task";
@@ -66,19 +67,12 @@ export function groupToolBatches(tools, definitions) {
   return batches;
 }
 
-export function summarizeToolResult(result = {}) {
+// The activity line for a finished call: its error, or the same one-line
+// summary its step row shows (src/tool-presentation.js).
+export function summarizeToolResult(result = {}, tool = null) {
   result ??= {};
   if (result.error) return result.error;
-  if (result.action) return result.action;
-  if (Array.isArray(result.files)) return `${result.files.length} entries`;
-  if (typeof result.exit_code === "number") {
-    const status = result.exit_code === 0 ? "exit 0" : `exit ${result.exit_code}`;
-    const firstLine = String(result.stdout || result.stderr || "")
-      .split(/\r?\n/)
-      .find((line) => line.trim());
-    return firstLine ? `${status} | ${firstLine.trim().slice(0, 160)}` : status;
-  }
-  return "Completed";
+  return toolStepSummary(tool, result, isToolFailure(result));
 }
 
 export const yieldToEventLoop = () => new Promise((resolve) => setImmediate(resolve));
@@ -114,7 +108,7 @@ async function approvalRequest(tool, definition, risk, context) {
   const request = risk ? { ...tool, risk } : tool;
   if (typeof definition?.approvalDetail !== "function") return request;
   try {
-    const detail = await definition.approvalDetail(tool.args ?? {}, context);
+    const detail = await definition.approvalDetail(ownToolArgs(tool.name, tool.args ?? {}), context);
     // No detail for this call: the tool's usual approval text.
     if (!detail) return request;
     const findings = [...(risk?.findings ?? []), ...(detail?.risk?.findings ?? [])];
@@ -155,10 +149,12 @@ const updateRejection = () => ({ error: 'Not executed: task update received befo
 // own effects. The delegation itself is never an action in the task record.
 // Presenting a plan changes nothing either; once approved the chat leaves
 // plan mode, so its definition (and read-only effect) is gone by the time it
-// is recorded. A feature keeps a tool of its own out of the record with
-// `evidence: false` on the definition (src/features/index.js).
+// is recorded. A built-in or feature tool keeps itself out of the record with
+// `evidence: false` on its definition (ask_user; src/features/index.js).
+const UNRECORDED_TOOLS = new Set([...FEATURE_UNRECORDED_TOOLS,
+  ...TOOL_DEFINITIONS.filter((definition) => definition.evidence === false).map((definition) => definition.function.name)]);
 const recordsEvidence = (tool) => tool.name !== "save_skill" && tool.name !== DELEGATE_TOOL_NAME && tool.name !== "propose_plan" &&
-  !FEATURE_UNRECORDED_TOOLS.has(tool.name);
+  !UNRECORDED_TOOLS.has(tool.name);
 // Non-consecutive loop detection (detectRepetition).
 const CYCLE_WINDOW = 12;
 const CYCLE_REPEATS = 5;
@@ -276,13 +272,21 @@ export function installToolDispatch(ctx) {
         ...(elevated ? { elevated: true } : {}), ...(targets ? { targets } : {}), ...(turn.agent ? { agent: turn.agent.label } : {}) };
       const allowAlways = tool.name !== "save_skill" && definition?.approval !== "always" && source !== "always"
         && !policy && !(targets && risk) && !elevated;
-      const approved = await confirmSerially(request, { ...context, allowAlways, ...(request.risk ? { risk: request.risk } : {}),
+      // What "Always allow" saves is worked out before asking, so the prompt
+      // states its scope and the rule saved is the one described. When no
+      // rule can be saved the prompt says why instead of offering it.
+      const offer = allowAlways ? alwaysAllowOffer(tool, { folder, location }) : null;
+      const always = offer?.rule ? { allowAlways: true, alwaysScope: offer.scope }
+        : { allowAlways: false, ...(offer?.unavailable ? { alwaysUnavailable: offer.unavailable } : {}) };
+      const approved = await confirmSerially(request, { ...context, ...always, ...(request.risk ? { risk: request.risk } : {}),
         ...(elevated ? { elevated: true } : {}), ...(targets ? { targets } : {}), ...(turn.agent ? { agent: turn.agent.label } : {}) });
       checkTurn(turn);
-      if (approved === "always" && allowAlways) {
+      if (approved === "always" && offer?.rule) {
         try {
-          const rule = addApprovalRule(alwaysAllowRule(tool, { folder }));
+          const rule = addApprovalRule(offer.rule);
           sink.activity(`Approval rule added to ${APPROVALS_PATH}: ${describeRule(rule)}`);
+          ctx.ui.message("SYSTEM", `Saved an approval rule: this prompt is skipped from now on for ${offer.scope}. `
+            + `Change or remove it in Settings, Permissions (${APPROVALS_PATH}).`);
         } catch (err) { ctx.ui.message("SYSTEM", `The approval was applied once, but the rule was not saved: ${err.message}`); }
       } else if (approved !== true) {
         return { error: "User denied this operation; nothing executed. Do not retry without new user direction.", denied: true };
@@ -304,7 +308,8 @@ export function installToolDispatch(ctx) {
         hookContext({ signal: context.signal, actionId: actionIds.get(tool) ?? null }));
       if (featureRefusal) return featureRefusal;
       onDispatch();
-      return handler(tool.args, context);
+      // Parameters a feature added (a batch_link) are its hooks', not the tool's.
+      return handler(ownToolArgs(tool.name, tool.args), context);
     }), context.signal);
     if (tool.name === "save_skill" && result?.action === "skill_saved") ctx.skillAuthoringName = "";
     return result;
@@ -427,9 +432,9 @@ export function installToolDispatch(ctx) {
     // Always close the step, even after /stop, so no UI step keeps spinning;
     // a cancelled result carries its own stopped/not-executed status.
     sink.toolFinished(tool, result);
-    if (!turn.signal.aborted) sink.activity(summarizeToolResult(result), "detail");
+    if (!turn.signal.aborted) sink.activity(summarizeToolResult(result, tool), "detail");
     const failed = isToolFailure(result);
-    ctx.recordToolCall?.(turn, tool, result, failed, failed ? summarizeToolResult(result) : "");
+    ctx.recordToolCall?.(turn, tool, result, failed, failed ? summarizeToolResult(result, tool) : "");
     turn.onToolOutcome?.(tool, result, failed);
     detectRepetition(turn, tool, result, failed);
     if (tool.name === "computer") queueObservationImage(turn, tool, result);

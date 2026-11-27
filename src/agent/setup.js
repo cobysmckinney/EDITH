@@ -2,11 +2,46 @@
 // values are not already configured, and save them.
 import { runtimeKind } from "../model-runtimes/common.js";
 import { CONFIG_PATH } from "../constants.js";
-import { readSavedConfig, saveConfig, normalizeToolMode, promptConfigValue } from "../config.js";
+import { readSavedConfig, saveConfig, normalizeToolMode, normalizeConfigValue, promptConfigValue } from "../config.js";
 import { fetchAvailableModels } from "../api.js";
 import { sameEndpoint } from "../providers.js";
+import { checkProvider } from "../provider-check.js";
+import { explainRequestFailure } from "../request-failure.js";
+import { PROVIDER_PRESETS, DEFAULT_TOOL_MODE, PLACEHOLDER_KEY, findPreset, presetForUrl } from "../provider-presets.js";
 
 const DEFAULT_API_URL = "https://api.openai.com/v1";
+const SERVICE_NAMES = PROVIDER_PRESETS.map((preset) => preset.id).join(", ");
+
+// A setup that belongs in Settings (the desktop: the provider form with its
+// presets and connection check) ends here; the window then asks for it.
+function setupElsewhere() {
+  return Object.assign(new Error("Add a model provider in Settings, Models, to start."), { setupInSettings: true });
+}
+
+// The base URL, or a service name (openai, openrouter, ...) for its URL.
+async function askApiUrl(ui, defaultUrl) {
+  for (;;) {
+    const answer = (await ui.ask(`API base URL (without /chat/completions), or a service: ${SERVICE_NAMES} [default: ${defaultUrl}]`, false,
+      { title: "EDITH Setup (1/3)", initial: defaultUrl })).trim() || defaultUrl;
+    try { return normalizeConfigValue("API_URL", findPreset(answer.toLowerCase())?.apiUrl ?? answer); }
+    catch (error) { ui.message("SETUP", error.message); }
+  }
+}
+
+// The tool mode: a configured one is kept; otherwise the connection check
+// decides (native when a native tool call gets through), else the default.
+async function chooseToolMode(ui, config, configured, check) {
+  if (configured) return normalizeToolMode(configured);
+  ui.setState("Checking the connection and tool calls", true);
+  try {
+    const result = await check({ kind: "api", apiUrl: config.API_URL, apiKey: config.API_KEY, model: config.MODEL });
+    ui.message("SETUP", result.message);
+    if (result.toolMode) return result.toolMode;
+  } catch (error) {
+    ui.activity(`Connection check: ${error.message}`, "warning");
+  }
+  return findPreset(presetForUrl(config.API_URL))?.toolMode ?? DEFAULT_TOOL_MODE;
+}
 
 async function pickRuntimeKind(ui, saved) {
   const configured = process.env.MODEL_RUNTIME || saved.MODEL_RUNTIME;
@@ -44,20 +79,18 @@ async function setupLocalRuntime(ui, saved, kind) {
   if (!model) {
     model = await promptConfigValue(ui, "MODEL", "Model ID (use Codex model IDs or Claude aliases such as sonnet)");
   }
-  const values = { MODEL_RUNTIME: kind, MODEL: model, TOOL_MODE: "bridge" };
+  const values = { MODEL_RUNTIME: kind, MODEL: model, TOOL_MODE: "bridge" }; // local sign-ins always use the bridge
   saveConfig(values);
   Object.assign(process.env, values);
   return values;
 }
 
-async function setupApiRuntime(ui, saved) {
+async function setupApiRuntime(ui, saved, { check }) {
   const config = { MODEL_RUNTIME: "api" };
 
   const configuredUrl = process.env.API_URL?.trim() || saved.API_URL || "";
   const defaultUrl = configuredUrl || DEFAULT_API_URL;
-  config.API_URL = await promptConfigValue(ui, "API_URL", `API base URL (without /chat/completions) [default: ${defaultUrl}]`, {
-    askOptions: { title: "EDITH Setup (1/3)", initial: defaultUrl }, fallback: defaultUrl,
-  });
+  config.API_URL = await askApiUrl(ui, defaultUrl);
   process.env.API_URL = config.API_URL;
 
   // A key that is already configured was entered for the configured address.
@@ -67,14 +100,16 @@ async function setupApiRuntime(ui, saved) {
     ui.message("SETUP", "This address differs from the configured one, so it needs its own API key. The configured key is not sent to it.");
   }
   const environmentKey = keyKept ? process.env.API_KEY?.trim() || "" : "";
-  config.API_KEY = environmentKey || (keyKept && saved.API_KEY) || await promptConfigValue(ui, "API_KEY", "API key (masked here; saved in plaintext on disk)", {
-    secret: true, askOptions: { title: "EDITH Setup (2/3)" }, emptyMessage: "API key cannot be empty.",
-  });
+  const keyless = findPreset(presetForUrl(config.API_URL))?.keyless === true;
+  config.API_KEY = environmentKey || (keyKept && saved.API_KEY) || await promptConfigValue(ui, "API_KEY",
+    keyless ? "API key (this local server needs none: press Enter)" : "API key (masked here; saved in plaintext on disk)", {
+      secret: true, askOptions: { title: "EDITH Setup (2/3)" }, ...(keyless ? { fallback: PLACEHOLDER_KEY } : { emptyMessage: "API key cannot be empty." }),
+    });
   process.env.API_KEY = config.API_KEY;
 
   let model = process.env.MODEL?.trim() || saved.MODEL || "";
   if (!model) {
-    model = await pickListedModel(ui, { state: "Fetching models for setup", notice: (error) => `Auto model listing notice: ${error.message}`,
+    model = await pickListedModel(ui, { state: "Fetching models for setup", notice: (error) => `Model listing: ${explainRequestFailure(error, { apiUrl: config.API_URL, apiKey: config.API_KEY })}`,
       url: config.API_URL, key: config.API_KEY, timeoutMs: 8000, kind: "api" });
   }
   if (!model) {
@@ -85,7 +120,7 @@ async function setupApiRuntime(ui, saved) {
   config.MODEL = model;
   process.env.MODEL = model;
 
-  config.TOOL_MODE = normalizeToolMode(process.env.TOOL_MODE?.trim() || saved.TOOL_MODE || "bridge");
+  config.TOOL_MODE = await chooseToolMode(ui, config, process.env.TOOL_MODE?.trim() || saved.TOOL_MODE, check);
 
   // An environment-supplied key stays in the environment, never on disk.
   const { API_KEY: _key, ...persisted } = config;
@@ -95,8 +130,10 @@ async function setupApiRuntime(ui, saved) {
   return config;
 }
 
-export async function interactiveSetup(ui) {
+//   check: the connection check (src/provider-check.js; tests pass their own).
+export async function interactiveSetup(ui, { check = checkProvider } = {}) {
+  if (ui.setupInSettings) throw setupElsewhere();
   const saved = readSavedConfig();
   const kind = await pickRuntimeKind(ui, saved);
-  return kind === "api" ? setupApiRuntime(ui, saved) : setupLocalRuntime(ui, saved, kind);
+  return kind === "api" ? setupApiRuntime(ui, saved, { check }) : setupLocalRuntime(ui, saved, kind);
 }
