@@ -27,10 +27,12 @@ const definition = {
       "Work in EDITH's own browser, built into the desktop app. It keeps the user's sign-ins, and the user can open the Browser panel " +
       "to watch a tab or take over (sign in, pass a CAPTCHA). Use it for websites instead of the user's browser. " +
       "Flow: open a url (returns a tab id); snapshot the tab (an outline in which each control has a ref such as [e12]); act on a ref with " +
-      "click, type, select or press; read the result (url, navigated, now, dialog) and snapshot again only when you need new refs. " +
+      "click, type, select or press; read the result (url, navigated, now, dialog, downloads) and snapshot again only when you need new refs. " +
+      "Operations marked + take snapshot: true to return the new outline with the result, saving a round. " +
       "For a form, fill enters all its fields in one call with one approval: text, native dropdowns and checkboxes. Every field is " +
       "checked first, and a ref or option that does not fit refuses the whole call. It submits only when you give submit_ref. " +
-      "Refs belong to one page: after a navigation take a new snapshot. read returns the page's text, paged. screenshot shows the page; " +
+      "Refs belong to one page: after a navigation take a new snapshot. read returns the page's text, paged, or with a ref only that " +
+      "table, main or dialog; format table returns a table's rows. screenshot shows the page; " +
       "click by x, y only at a point from a screenshot. Reuse your tab with navigate; open another only to keep two sites side by side, " +
       "and close tabs you opened when you are done (tabs the user opened are theirs to close). " +
       `Operations: ${browserOperationGuide()}.`,
@@ -69,14 +71,19 @@ const definition = {
         double: { type: "boolean", description: "click: double-click." },
         delta_y: { type: "number", description: "scroll: CSS pixels, positive is down. With a ref, scrolls the pane around it." },
         delta_x: { type: "number" },
-        query: { type: "string", description: "snapshot: only the lines containing this text." },
+        snapshot: { type: "boolean", description: "Operations marked +: true adds the page's outline after the action (page)." },
+        query: { type: "string", description: "snapshot (or snapshot: true): only the lines containing this text." },
+        links: { type: "boolean", description: "snapshot (or snapshot: true), read table: give each link's web address." },
+        format: { type: "string", enum: ["text", "table"], description: "read: table, with a table's ref, returns its columns and rows; offset counts rows." },
+        save: { type: "boolean", description: "read table: also save the whole table as a CSV file and return its path." },
         offset: { type: "integer", minimum: 0, description: "snapshot, read: continue from next_offset." },
         max_items: { type: "integer", minimum: 1, maximum: MAX_SNAPSHOT_ITEMS, description: "snapshot: lines per page (default 150)." },
         max_chars: { type: "integer", minimum: 1, maximum: MAX_READ_CHARS, description: "read: characters per page (default 12000)." },
         files: { type: "array", items: { type: "string" }, description: "upload: absolute paths of existing files for an <input type=file> ref." },
         url_contains: { type: "string", description: "wait_for: part of the address to wait for." },
         settled: { type: "boolean", description: "wait_for: true waits until the page has loaded and stopped changing." },
-        timeout_ms: { type: "integer", minimum: 1, maximum: MAX_WAIT_MS, description: "wait_for: time limit (default 5000)." },
+        download: { type: "boolean", description: "wait_for: true waits until this tab's newest download ends; the result has its path." },
+        timeout_ms: { type: "integer", minimum: 1, maximum: MAX_WAIT_MS, description: `wait_for: time limit (default 5000; ${MAX_WAIT_MS} for download).` },
         accept: { type: "boolean", description: "dialog: true for OK, false for Cancel." },
       },
       required: ["operation"],

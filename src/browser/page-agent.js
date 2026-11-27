@@ -30,7 +30,16 @@ export function pageAgent(request) {
     number: "spinbutton", search: "searchbox", file: "file input" };
   // The ARIA roles whose state is aria-checked.
   const CHECK_ROLES = new Set(["checkbox", "radio", "switch", "menuitemcheckbox", "menuitemradio"]);
-  const NATIVE_CONTROLS ="a[href],button,input,select,textarea,summary,[role],[contenteditable='true'],[contenteditable=''],[tabindex]";
+  const NATIVE_CONTROLS = "a[href],button,input,select,textarea,summary,[role],[contenteditable='true'],[contenteditable=''],[tabindex]";
+  // links: a link's line in the outline also gives its address.
+  const SHOW_LINKS = request?.links === true;
+  const LINK_CHARS = 300;
+  // A table as read: cells are clipped here, and a table this long is cut.
+  const CELL_CHARS = 2_000;
+  const MAX_TABLE_ROWS = 20_000;
+  const MAX_TABLE_CHARS = 4_000_000;
+  const TABLE_ROLES = "[role=table],[role=grid],[role=treegrid]";
+  const CELL_ROLES = "[role=cell],[role=gridcell],[role=columnheader],[role=rowheader]";
 
   const clean = (text) => String(text ?? "").replace(/\s+/g, " ").trim();
   const clip = (text, limit) => (text.length > limit ? `${text.slice(0, limit - 1)}…` : text);
@@ -163,11 +172,23 @@ export function pageAgent(request) {
     return ariaValue === null ? null : ariaValue;
   }
 
+  // Where a link goes, as an absolute web address; "" for anything else
+  // (a javascript: or mailto: link, an element that is not a link).
+  function linkAddress(element) {
+    if (element.tagName !== "A" || !element.hasAttribute("href")) return "";
+    try {
+      const url = new URL(element.getAttribute("href"), element.ownerDocument?.baseURI || location.href);
+      return url.protocol === "http:" || url.protocol === "https:" ? url.href : "";
+    } catch { return ""; }
+  }
+
   function describe(element) {
     const role = roleOf(element);
     const parts = [`[${refFor(element)}]`, role];
     const name = clip(accessibleName(element), NAME_CHARS);
     if (name) parts.push(quote(name));
+    const address = SHOW_LINKS ? linkAddress(element) : "";
+    if (address) parts.push(`href=${quote(clip(address, LINK_CHARS))}`);
     const value = valueOf(element);
     if (value !== null && value !== undefined) parts.push(`value=${quote(clip(clean(value), NAME_CHARS))}`);
     if (element.tagName === "INPUT" && (element.type === "checkbox" || element.type === "radio")) parts.push(element.checked ? "checked" : "unchecked");
@@ -188,6 +209,129 @@ export function pageAgent(request) {
 
   function frameDocument(frame) {
     try { return frame.contentDocument?.body ? frame.contentDocument : null; } catch { return null; }
+  }
+
+  // --- Tables and regions: parts of a page that read can be scoped to -------
+
+  const roleName = (element) => clean(element.getAttribute("role")).split(" ")[0];
+  const span = (cell) => Math.max(1, Math.min(Number(cell.getAttribute("colspan")) || 1, 100));
+
+  // A table's own rows, in document order (not those of a table inside it).
+  function tableRows(table, native) {
+    if (native) return [...table.querySelectorAll("tr")].filter((row) => row.closest("table") === table);
+    return [...table.querySelectorAll("[role=row]")].filter((row) => row.closest(TABLE_ROLES) === table);
+  }
+
+  function rowCells(row, native) {
+    if (native) return [...row.childNodes].filter((node) => node.nodeType === 1 && (node.tagName === "TD" || node.tagName === "TH"));
+    return [...row.querySelectorAll(CELL_ROLES)].filter((cell) => cell.closest("[role=row]") === row);
+  }
+
+  const isHeaderCell = (cell) => cell.tagName === "TH" || roleName(cell) === "columnheader";
+  const isHeaderRow = (row, cells) => row.parentElement?.tagName === "THEAD" || (cells.length > 0 && cells.every(isHeaderCell));
+
+  // "native" or "aria" for a table that holds data; null for anything else,
+  // a table used only to lay out the page among them.
+  function dataTable(element, tag) {
+    const role = roleName(element);
+    if (role === "presentation" || role === "none") return null;
+    if (tag !== "TABLE") return role === "table" || role === "grid" || role === "treegrid" ? "aria" : null;
+    if (role || element.querySelector("caption,th,thead")) return "native";
+    if (element.querySelector("table")) return null;
+    const rows = tableRows(element, true);
+    return rows.length >= 2 && rows.some((row) => rowCells(row, true).length >= 2) ? "native" : null;
+  }
+
+  function tableCaption(table) {
+    const explicit = clean(table.getAttribute("aria-label")) || labelledBy(table);
+    if (explicit) return explicit;
+    return clean([...table.childNodes].find((node) => node.tagName === "CAPTION")?.textContent);
+  }
+
+  // The rows the page has drawn, and those it says it has (aria-rowcount:
+  // a long grid draws only the rows in view).
+  function tableSize(table, native) {
+    const rows = tableRows(table, native);
+    let header = 0, columns = 0;
+    rows.forEach((row, index) => {
+      const cells = rowCells(row, native);
+      if (index < 50) columns = Math.max(columns, cells.reduce((sum, cell) => sum + span(cell), 0));
+      if (isHeaderRow(row, cells)) header++;
+    });
+    const declared = Number(table.getAttribute("aria-rowcount"));
+    return { rows: rows.length - header, columns, ...(declared > rows.length ? { declared: declared - header } : {}) };
+  }
+
+  // The line of a part of the page that read can be scoped to (a data table,
+  // the main region, an open dialog), with a ref; null for anything else.
+  function containerLine(element, tag) {
+    const role = roleName(element);
+    const named = (kind, name) => `[${refFor(element)}] ${kind}${name ? ` ${quote(clip(name, NAME_CHARS))}` : ""}`;
+    const label = () => clean(element.getAttribute("aria-label")) || labelledBy(element);
+    if (tag === "MAIN" || role === "main") return named("main", label());
+    if (tag === "DIALOG" || role === "dialog" || role === "alertdialog") return named("dialog", label() || clean(element.querySelector("h1,h2,h3,h4,h5,h6")?.textContent));
+    const kind = dataTable(element, tag);
+    if (!kind) return null;
+    const { rows, columns, declared } = tableSize(element, kind === "native");
+    const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
+    return `${named("table", tableCaption(element))} ${plural(rows, "row")}${declared ? ` shown of ${declared}` : ""} x ${plural(columns, "column")}`;
+  }
+
+  // A cell's text as the user sees it, with what its fields hold (a password
+  // stays hidden) and, with links, where its links go.
+  function cellText(cell, links) {
+    let text = "", budget = OWN_TEXT_NODES;
+    const collect = (parent) => {
+      for (const child of (parent.shadowRoot ?? parent).childNodes) {
+        if (--budget < 0) return;
+        if (child.nodeType === 3) { text += child.nodeValue; continue; }
+        if (child.nodeType !== 1 || SKIPPED.has(child.tagName) || isHidden(child)) continue;
+        const tag = child.tagName;
+        if (tag === "INPUT" && (child.type === "checkbox" || child.type === "radio")) { text += child.checked ? " [x] " : " [ ] "; continue; }
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
+          text += ` ${valueOf(child) ?? (["button", "submit", "reset"].includes(child.type) ? child.value : "")} `;
+          continue;
+        }
+        const apart = tag === "BR" || BLOCKS.has(tag);
+        if (apart) text += " ";
+        collect(child);
+        if (apart) text += " ";
+        const address = links ? linkAddress(child) : "";
+        if (address) text += ` (${clip(address, LINK_CHARS)}) `;
+      }
+    };
+    collect(cell);
+    return clip(clean(text), CELL_CHARS);
+  }
+
+  // A table's columns (its first header row) and rows, every cell's text in
+  // full up to CELL_CHARS; a colspan cell leaves empty cells after it. Only
+  // the rows the page has drawn: `rendered` says when it may hold more.
+  function readTable({ ref, links = false }) {
+    const element = resolve(ref);
+    const tag = element.tagName.toUpperCase();
+    const kind = dataTable(element, tag) ?? (tag === "TABLE" ? "native" : null);
+    if (!kind) throw new Error(`Ref ${ref} is not a table. Use the ref of a table line from a snapshot, or read without format.`);
+    const native = kind === "native";
+    let columns = null, chars = 0, truncated = false;
+    const rows = [];
+    for (const row of tableRows(element, native)) {
+      if (isHidden(row)) continue;
+      const cells = rowCells(row, native);
+      if (!cells.length) continue;
+      const texts = cells.flatMap((cell) => [cellText(cell, links), ...Array(span(cell) - 1).fill("")]);
+      if (isHeaderRow(row, cells)) { columns ??= texts; continue; }
+      chars += texts.reduce((sum, text) => sum + text.length + 3, 2);
+      if (rows.length >= MAX_TABLE_ROWS || chars > MAX_TABLE_CHARS) { truncated = true; break; }
+      rows.push(texts);
+    }
+    const { declared } = tableSize(element, native);
+    const role = roleName(element);
+    return {
+      ...pageInfo(), table: containerLine(element, tag) ?? `[${refFor(element)}] table`, columns, rows,
+      ...(truncated ? { truncated: true } : {}),
+      ...(declared || !native || role === "grid" || role === "treegrid" ? { rendered: true } : {}),
+    };
   }
 
   // The page as outline lines, in document order.
@@ -277,6 +421,8 @@ export function pageAgent(request) {
         return;
       }
       if (tag === "SVG" || tag === "CANVAS" || tag === "VIDEO" || tag === "AUDIO" || tag === "OBJECT" || tag === "EMBED") return;
+      const container = containerLine(element, tag);
+      if (container) emit(container);
       const block = BLOCKS.has(tag);
       if (block) flush();
       if (element.shadowRoot) walkChildren(element.shadowRoot);
@@ -637,7 +783,7 @@ export function pageAgent(request) {
     return { files: [...(element.files ?? [])].map((file) => clip(file.name, 200)) };
   }
 
-  const methods = { snapshot, read, locate, focusField, focusRef, fieldValue, chooseOptions, inspectFill, scroll, waitState, fileInput, fileNames, describeRef, pageInfo };
+  const methods = { snapshot, read, readTable, locate, focusField, focusRef, fieldValue, chooseOptions, inspectFill, scroll, waitState, fileInput, fileNames, describeRef, pageInfo };
   const method = methods[request?.method];
   if (!method) throw new Error(`Unknown page method: ${request?.method}`);
   const result = method(request);

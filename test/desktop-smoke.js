@@ -45,7 +45,31 @@ const SITE_WINDOWS = `<!doctype html><html><head><title>Smoke windows</title></h
 // The first page of a tab that a page opened says what its first script found.
 const SITE_FIRST = `<!doctype html><title>First</title><script>document.title = 'First page: print '
   + (String(window.print).includes('[native code]') ? 'native' : 'replaced') + ', file picker ' + typeof window.showOpenFilePicker;</script>`;
-const SITE_PAGES = { '/site/orders': SITE_ORDERS, '/site/windows': SITE_WINDOWS, '/site/first': SITE_FIRST };
+// A form EDITH fills in one call; Save shows what arrived.
+const SITE_FILL = `<!doctype html><html><head><title>Smoke profile</title></head><body><main><form id="f">
+<label for="n">Full name</label> <input id="n" value="Old name">
+<label for="p">Password</label> <input id="p" type="password">
+<label for="c">Country</label> <select id="c"><option value="">Choose</option><option value="ca">Canada</option><option value="fr">France</option></select>
+<label><input id="s" type="checkbox"> Subscribe</label>
+<button type="submit">Save</button></form><p id="out"></p></main>
+<script>let trusted = null; n.addEventListener('input', event => { trusted = event.isTrusted; });
+f.addEventListener('submit', event => { event.preventDefault(); out.textContent = 'Saved ' + n.value + ', ' + p.value.length + ' characters, ' + c.value + ', ' + (s.checked ? 'subscribed' : 'not subscribed') + ', ' + (trusted ? 'trusted' : 'untrusted'); });</script>
+</body></html>`;
+// A table of invoices whose links are downloads, one of them slow.
+const SITE_INVOICES = `<!doctype html><title>Smoke invoices</title><h1>Invoices</h1><table aria-label="Invoices">
+<tr><th>Invoice</th><th>File</th></tr><tr><td>INV-1</td><td><a href="/site/report.csv">report.csv</a></td></tr>
+<tr><td>INV-2</td><td><a href="/site/slow.bin">slow.bin</a></td></tr></table>`;
+const SITE_PAGES = { '/site/orders': SITE_ORDERS, '/site/windows': SITE_WINDOWS, '/site/first': SITE_FIRST, '/site/fill': SITE_FILL, '/site/invoices': SITE_INVOICES };
+// Files the invoice page's links download; slow.bin ends when the test
+// calls finishSlowDownload().
+let finishSlowDownload = () => {};
+function siteDownload(request, response) {
+  const name = request.url === '/site/report.csv' ? 'report.csv' : 'slow.bin';
+  response.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Disposition': `attachment; filename="${name}"` });
+  if (name === 'report.csv') { response.end('Invoice,Amount\n1,10\n'); return; }
+  response.write('first part ');
+  finishSlowDownload = () => response.end('last part');
+}
 
 const toolCall = (response, id, name, args) => sse(response,
   { choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id, type: 'function', function: { name, arguments: JSON.stringify(args) } }] } }] },
@@ -92,6 +116,7 @@ const sse = (response, ...chunks) => {
 };
 
 function fakeProvider(request, response, body) {
+  if (request.url === '/site/report.csv' || request.url === '/site/slow.bin') { siteDownload(request, response); return; }
   if (request.url.startsWith('/site/')) {
     response.writeHead(200, { 'Content-Type': 'text/html' });
     response.end(SITE_PAGES[request.url.split('?')[0]] ?? SITE_FORM);
@@ -477,6 +502,46 @@ try {
       assert.equal(await chosen(), 'Chose chosen-report.txt', 'the field gets the file the user chose');
       assert.deepEqual(fileWindows[0], [true, ['openFile']], "the user chooses in EDITH's own file window, over the main window");
     } finally { dialog.showOpenDialog = systemFileWindow; }
+
+    // A whole form in one call and one approval; the outline with an
+    // action's result; a table with its links; the downloads a click started.
+    mkdirSync(join(fixture, 'Downloads'));
+    app.setPath('downloads', join(fixture, 'Downloads'));
+    const profile = await edith('open', { url: `${site}/site/fill`, snapshot: true });
+    assert.match(profile.page?.content ?? '', /\[e\d+\] main\n/, `open returns the outline when asked: ${JSON.stringify(profile).slice(0, 300)}`);
+    const refIn = (content, label) => new RegExp(`\\[(e\\d+)\\] ${label}`).exec(content)?.[1];
+    const formFields = [{ ref: refIn(profile.page.content, 'textbox "Full name"'), text: 'Grace Hopper' }, { ref: refIn(profile.page.content, 'textbox "Password"'), text: 'hunter22' },
+      { ref: refIn(profile.page.content, 'combobox "Country"'), options: ['Canada'] }, { ref: refIn(profile.page.content, 'checkbox "Subscribe"'), checked: true }];
+    const fillCall = { tab: profile.tab, fields: formFields, submit_ref: refIn(profile.page.content, 'button "Save"') };
+    const fillPrompt = await browserHost().describe('fill', fillCall);
+    assert.match(fillPrompt, /^Fill in 4 fields:\n1\. Set .*"Full name".* to "Grace Hopper"\n2\. Set .*"Password".* to 8 characters, not shown \(a password\)\n3\. Choose "Canada" in .*\n4\. Check .*"Subscribe".*\nThen click .*"Save"\nPage: Smoke profile/);
+    assert.equal(fillPrompt.includes('hunter22'), false, 'the approval never shows a password');
+    const filled = await edith('fill', fillCall);
+    assert.equal(filled.ok, true, JSON.stringify(filled));
+    assert.deepEqual(filled.filled.map(field => Object.keys(field).filter(key => key !== 'ref')[0]), ['field_holds', 'field_holds', 'selected', 'checked']);
+    assert.equal(filled.filled[1].field_holds, '8 hidden characters');
+    assert.equal(JSON.stringify(filled).includes('hunter22'), false, 'the result never returns a password');
+    assert.equal(await tabContents(`${site}/site/fill`).executeJavaScript("document.getElementById('out').textContent"), 'Saved Grace Hopper, 8 characters, ca, subscribed, trusted');
+    const invoices = await edith('navigate', { tab: profile.tab, url: `${site}/site/invoices`, snapshot: true, links: true });
+    assert.match(invoices.page.content, /\[e\d+\] table "Invoices" 2 rows x 2 columns/);
+    assert.ok(invoices.page.content.includes(`link "report.csv" href="${site}/site/report.csv"`), invoices.page.content);
+    const invoiceTable = await edith('read', { tab: profile.tab, ref: refIn(invoices.page.content, 'table'), format: 'table', links: true });
+    assert.deepEqual([invoiceTable.columns, invoiceTable.rows[0]], [['Invoice', 'File'], ['INV-1', `report.csv (${site}/site/report.csv)`]]);
+    const report = await edith('click', { tab: profile.tab, ref: refIn(invoices.page.content, 'link "report.csv"') });
+    assert.equal(report.downloads?.[0]?.name, 'report.csv', `the click says it started a download: ${JSON.stringify(report)}`);
+    const reportDone = await edith('wait_for', { tab: profile.tab, download: true });
+    assert.deepEqual([reportDone.satisfied, reportDone.download.name, reportDone.download.state], [true, 'report.csv', 'completed']);
+    assert.equal(readFileSync(reportDone.download.path, 'utf8'), 'Invoice,Amount\n1,10\n');
+    assert.match(reportDone.note, /extract_document/);
+    const slow = await edith('click', { tab: profile.tab, ref: refIn(invoices.page.content, 'link "slow.bin"') });
+    assert.deepEqual([slow.downloads?.[0]?.name, slow.downloads?.[0]?.state, slow.downloads?.[0]?.path], ['slow.bin', 'progressing', undefined], JSON.stringify(slow));
+    assert.match(slow.downloads_note, /wait_for with download: true/);
+    const stillGoing = await edith('wait_for', { tab: profile.tab, download: true, timeout_ms: 300 });
+    assert.deepEqual([stillGoing.timed_out, stillGoing.download.state], [true, 'progressing']);
+    finishSlowDownload();
+    const slowDone = await edith('wait_for', { tab: profile.tab, download: true });
+    assert.deepEqual([slowDone.satisfied, slowDone.download.state], [true, 'completed']);
+    assert.equal(readFileSync(slowDone.download.path, 'utf8'), 'first part last part');
     // The profile is recorded as this process's, and its screenshots are in a folder of its own.
     assert.equal(JSON.parse(readFileSync(join(fixture, '.edith', 'browser.owner'), 'utf8')).pid, process.pid);
     assert.equal(readdirSync(os.tmpdir()).filter(name => name.startsWith(`edith-browser-pages-${process.pid}-`)).length, 1);

@@ -13,6 +13,7 @@ import { pageAgentCall } from "../browser/page-agent.js";
 import { pageDialogScript, frameWindowScript, parseDialogRequest, dialogResponse, DIALOG_URL_PATTERN, PRINT_REQUEST } from "../browser/page-dialogs.js";
 import { parseKey } from "../browser/operations.js";
 import { fillQuestion, fillRefusal, fillStopMessage } from "../browser/fill-form.js";
+import { tableResult } from "../browser/page-table.js";
 
 const COMMAND_TIMEOUT_MS = 10_000;
 const LOAD_TIMEOUT_MS = 20_000;
@@ -22,6 +23,8 @@ const POLL_MS = 250;
 const DEFAULT_WAIT_MS = 5_000;
 // The pause after each field of a fill, in which the page reacts to it.
 const FILL_STEP_MS = 30;
+// How long a clicked checkbox may take to show its new state.
+const CHECK_WAIT_MS = 1_000;
 const WORLD_NAME = "edith-browser";
 // PNG screenshots above this are sent as JPEG instead.
 const MAX_PNG_BYTES = 3_500_000;
@@ -84,8 +87,9 @@ function evaluationError(details) {
 // certificate choice), so that nothing here waits for a load meanwhile;
 // onPageRequest(request) is called when the page asks for what would open a
 // system window: { kind: "print" }, or { kind: "file_chooser", multiple,
-// setFiles(paths) } for a file field (setFiles gives the field its files).
-export function createPageDriver(webContents, { isDisplayed = () => true, saveImage, onDialogChange = () => {}, waitingForUser = () => false, onPageRequest = () => {} } = {}) {
+// setFiles(paths) } for a file field (setFiles gives the field its files);
+// saveTable(csv) stores a table read with save and returns its path.
+export function createPageDriver(webContents, { isDisplayed = () => true, saveImage, saveTable, onDialogChange = () => {}, waitingForUser = () => false, onPageRequest = () => {} } = {}) {
   const debug = webContents.debugger;
   const dialogToken = randomBytes(12).toString("hex");
   let worldContextId = null;
@@ -245,11 +249,15 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
 
   // Resolves when the promise does, or with { dialog } when a page dialog
   // opens first (a click on "Delete" that asks "Are you sure?").
+  // The work goes on after a dialog opens; if it then fails, nobody waits
+  // for it any more, and its failure is not left unhandled.
   function untilDialog(promise) {
+    const settled = promise.then((value) => ({ value }));
+    settled.catch(() => {});
     if (dialog) return Promise.resolve({ dialog });
     let waiter;
     const opened = new Promise((resolve) => { waiter = () => resolve({ dialog }); dialogWaiters.push(waiter); });
-    return Promise.race([promise.then((value) => ({ value })), opened]).finally(() => { dialogWaiters = dialogWaiters.filter((item) => item !== waiter); });
+    return Promise.race([settled, opened]).finally(() => { dialogWaiters = dialogWaiters.filter((item) => item !== waiter); });
   }
 
   // A tab that is not on screen can stop drawing frames after input (its
@@ -353,8 +361,13 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
     if (found.refused) throw new PageRefusal(found.refused);
     beforeSend();
     await mouseClick(found.x, found.y, {}, signal);
-    await sleep(FILL_STEP_MS, signal);
-    const now = await state();
+    // Some pages show the new state a moment after the click.
+    let now;
+    for (const deadline = Date.now() + CHECK_WAIT_MS; ;) {
+      await sleep(FILL_STEP_MS, signal);
+      now = await state();
+      if (now.checked === checked || !now.target || Date.now() >= deadline) break;
+    }
     if (now.checked !== checked) throw new Error(now.target ? `It was clicked and still shows as ${checked ? "not checked" : "checked"}.` : "It was clicked, and is not on the page any more.");
     return { checked };
   }
@@ -416,14 +429,17 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
   }
 
   const operations = {
-    async snapshot({ query, offset, max_items: maxItems }) {
+    async snapshot({ query, offset, max_items: maxItems, links }) {
       await nudge();
-      return { ok: true, ...(await evaluate("snapshot", { query, offset, maxItems })) };
+      return { ok: true, ...(await evaluate("snapshot", { query, offset, maxItems, links })) };
     },
 
-    async read({ ref, offset, max_chars: maxChars }) {
+    async read({ ref, offset, max_chars: maxChars, format, save, links }) {
+      if (format === "table" && save && typeof saveTable !== "function") throw new PageRefusal("Saving a table is not available here.");
       await nudge();
-      return { ok: true, ...(await evaluate("read", { ref, offset, maxChars })) };
+      if (format !== "table") return { ok: true, ...(await evaluate("read", { ref, offset, maxChars })) };
+      const table = await evaluate("readTable", { ref, links });
+      return { ok: true, ...tableResult(table, { offset, maxChars, saveCsv: save ? saveTable : null }) };
     },
 
     async screenshot() {
@@ -599,6 +615,26 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
     try { return await inspectFill(fields, submitRef); } catch { return null; }
   }
 
+  // An action's result with the page's outline as it left it, when that was
+  // asked for (view: { snapshot, query, links }). Not while a dialog is open
+  // or the page is still loading: the outline would be of a page in passing.
+  async function withOutline(result, view) {
+    if (view?.snapshot !== true || !result || result.tab_closed || (result.ok !== true && !result.filled)) return result;
+    const skipped = dialog ? "the page is showing a dialog; answer it first" : result.loading ? "the page is still loading; use wait_for, then snapshot" : null;
+    if (skipped) return { ...result, page_note: `No outline: ${skipped}.` };
+    try {
+      await nudge();
+      const { items, total_items: totalItems, next_offset: nextOffset, page_truncated: truncated, content } = await evaluate("snapshot", { query: view.query, links: view.links });
+      return { ...result, page: { items, total_items: totalItems, ...(nextOffset !== undefined ? { next_offset: nextOffset } : {}), ...(truncated ? { page_truncated: true } : {}), content } };
+    } catch (error) {
+      if (tabClosed()) return result;
+      return { ...result, page_note: `No outline: ${error.message}` };
+    }
+  }
+
+  // The arguments of an action, apart from those that ask for the outline.
+  const outlineView = ({ snapshot, query, links, ...rest }) => ({ view: { snapshot, query, links }, rest });
+
   // Carries out one operation. A tab that closes under it ends the operation
   // with what is known: nothing was sent, or it is not known whether the
   // page received what was being sent. (A tab that closes after its input
@@ -620,9 +656,15 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
     // from the start, also in tabs only the user browses.
     prepare: () => attach(),
     has: (name) => Object.hasOwn(operations, name),
-    run: (name, args, signal) => carryOut(() => operations[name](args, signal), signal),
-    navigate: (url, signal) => carryOut(() => navigate(url, signal), signal),
-    travel: (direction, signal) => carryOut(() => travel(direction, signal), signal),
+    run(name, args, signal) {
+      // Validation lets query and links go with an action only beside snapshot.
+      if (args.snapshot === undefined) return carryOut(() => operations[name](args, signal), signal);
+      const { view, rest } = outlineView(args);
+      return carryOut(async () => withOutline(await operations[name](rest, signal), view), signal);
+    },
+    // view: { snapshot, query, links }, for the outline of where it ends up.
+    navigate: (url, signal, view) => carryOut(async () => withOutline(await navigate(url, signal), view), signal),
+    travel: (direction, signal, view) => carryOut(async () => withOutline(await travel(direction, signal), view), signal),
     location,
     pendingDialog: () => (dialog ? { ...dialog } : null),
     dispose() { try { if (debug.isAttached()) debug.detach(); } catch { /* already gone */ } },

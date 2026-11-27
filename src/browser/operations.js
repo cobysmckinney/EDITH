@@ -12,28 +12,32 @@ import { isRecord } from "../is-record.js";
 const OBSERVE = new Set(["status", "tabs", "snapshot", "read", "screenshot", "scroll", "wait_for", "downloads", "show"]);
 
 const operation = (fields, required = []) => ({ fields, required });
+// An action that can return the page's outline with its result (snapshot:
+// true, optionally only the lines with query, with links' addresses).
+const OUTLINED = { snapshot: "boolean", query: "query", links: "boolean" };
+const acting = (fields, required) => operation({ ...fields, ...OUTLINED }, required);
 const CATALOG = {
   status: operation({}),
   tabs: operation({}),
-  open: operation({ url: "url" }, ["url"]),
-  navigate: operation({ tab: "tab", url: "url" }, ["tab", "url"]),
-  back: operation({ tab: "tab" }, ["tab"]),
-  forward: operation({ tab: "tab" }, ["tab"]),
-  reload: operation({ tab: "tab" }, ["tab"]),
+  open: acting({ url: "url" }, ["url"]),
+  navigate: acting({ tab: "tab", url: "url" }, ["tab", "url"]),
+  back: acting({ tab: "tab" }, ["tab"]),
+  forward: acting({ tab: "tab" }, ["tab"]),
+  reload: acting({ tab: "tab" }, ["tab"]),
   close_tab: operation({ tab: "tab" }, ["tab"]),
   show: operation({ tab: "tab" }, ["tab"]),
-  snapshot: operation({ tab: "tab", query: "query", offset: "uint", max_items: "uint" }, ["tab"]),
-  read: operation({ tab: "tab", ref: "ref", offset: "uint", max_chars: "uint" }, ["tab"]),
+  snapshot: operation({ tab: "tab", query: "query", offset: "uint", max_items: "uint", links: "boolean" }, ["tab"]),
+  read: operation({ tab: "tab", ref: "ref", offset: "uint", max_chars: "uint", format: "read_format", save: "boolean", links: "boolean" }, ["tab"]),
   screenshot: operation({ tab: "tab" }, ["tab"]),
-  click: operation({ tab: "tab", ref: "ref", x: "coordinate", y: "coordinate", button: "button", double: "boolean" }, ["tab"]),
-  type: operation({ tab: "tab", ref: "ref", text: "text", replace: "boolean", submit: "boolean" }, ["tab", "ref", "text"]),
-  press: operation({ tab: "tab", key: "key", ref: "ref" }, ["tab", "key"]),
-  select: operation({ tab: "tab", ref: "ref", options: "options" }, ["tab", "ref", "options"]),
-  fill: operation({ tab: "tab", fields: "fields", submit_ref: "ref" }, ["tab", "fields"]),
+  click: acting({ tab: "tab", ref: "ref", x: "coordinate", y: "coordinate", button: "button", double: "boolean" }, ["tab"]),
+  type: acting({ tab: "tab", ref: "ref", text: "text", replace: "boolean", submit: "boolean" }, ["tab", "ref", "text"]),
+  press: acting({ tab: "tab", key: "key", ref: "ref" }, ["tab", "key"]),
+  select: acting({ tab: "tab", ref: "ref", options: "options" }, ["tab", "ref", "options"]),
+  fill: acting({ tab: "tab", fields: "fields", submit_ref: "ref" }, ["tab", "fields"]),
   scroll: operation({ tab: "tab", ref: "ref", delta_x: "delta", delta_y: "delta" }, ["tab"]),
   upload: operation({ tab: "tab", ref: "ref", files: "files" }, ["tab", "ref", "files"]),
-  wait_for: operation({ tab: "tab", text: "query", url_contains: "query", settled: "boolean", timeout_ms: "uint" }, ["tab"]),
-  dialog: operation({ tab: "tab", accept: "boolean", text: "text" }, ["tab", "accept"]),
+  wait_for: acting({ tab: "tab", text: "query", url_contains: "query", settled: "boolean", download: "boolean", timeout_ms: "uint" }, ["tab"]),
+  dialog: acting({ tab: "tab", accept: "boolean", text: "text" }, ["tab", "accept"]),
   downloads: operation({}),
 };
 
@@ -88,6 +92,7 @@ const KINDS = {
   coordinate: (value) => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 100_000,
   delta: (value) => typeof value === "number" && Number.isFinite(value) && Math.abs(value) <= MAX_SCROLL_DELTA,
   boolean: (value) => typeof value === "boolean",
+  read_format: (value) => value === "text" || value === "table",
   button: (value) => ["left", "right", "middle"].includes(value),
   options: (value) => Array.isArray(value) && value.length >= 1 && value.length <= 50
     && value.every((option) => typeof option === "string" && option.length <= 500),
@@ -156,11 +161,19 @@ function checkOperationRules(name, args) {
   if (name === "read" && args.max_chars !== undefined && (args.max_chars < 1 || args.max_chars > MAX_READ_CHARS)) {
     throw new Error(`read max_chars must be 1-${MAX_READ_CHARS}.`);
   }
+  if (name === "read") {
+    if (args.format !== "table" && (args.save !== undefined || args.links !== undefined)) throw new Error('read: save and links go with format "table".');
+    if (args.format === "table" && args.ref === undefined) throw new Error('read with format "table" needs the ref of a table line from a snapshot.');
+  }
+  if (Object.hasOwn(CATALOG[name].fields, "snapshot") && args.snapshot !== true && (args.query !== undefined || args.links !== undefined)) {
+    throw new Error(`${name}: query and links go with snapshot: true.`);
+  }
   if (name === "wait_for") {
-    const conditions = [args.text !== undefined, args.url_contains !== undefined, args.settled !== undefined];
-    if (conditions.filter(Boolean).length !== 1 || args.settled === false) {
-      throw new Error("wait_for needs exactly one condition: text, url_contains or settled:true.");
+    const conditions = [args.text !== undefined, args.url_contains !== undefined, args.settled !== undefined, args.download !== undefined];
+    if (conditions.filter(Boolean).length !== 1 || args.settled === false || args.download === false) {
+      throw new Error("wait_for needs exactly one condition: text, url_contains, settled:true or download:true.");
     }
+    if (args.download && args.snapshot !== undefined) throw new Error("wait_for download does not take snapshot.");
     if (args.timeout_ms !== undefined && (args.timeout_ms < 1 || args.timeout_ms > MAX_WAIT_MS)) {
       throw new Error(`wait_for timeout_ms must be 1-${MAX_WAIT_MS}.`);
     }
@@ -191,8 +204,12 @@ export function validateBrowserCall(call) {
   return { operation: name, args };
 }
 
-// One line per operation for the tool description: name(fields).
+// One line per operation for the tool description: name(fields). An action
+// that can return the outline is marked + instead of listing those fields.
 export function browserOperationGuide() {
-  return Object.entries(CATALOG).map(([name, { fields, required }]) =>
-    `${name}(${Object.keys(fields).map((field) => (required.includes(field) ? field : `${field}?`)).join(", ")})`).join("; ");
+  return Object.entries(CATALOG).map(([name, { fields, required }]) => {
+    const outlined = name !== "snapshot" && Object.hasOwn(fields, "snapshot");
+    const shown = Object.keys(fields).filter((field) => !outlined || !Object.hasOwn(OUTLINED, field));
+    return `${name}(${shown.map((field) => (required.includes(field) ? field : `${field}?`)).join(", ")})${outlined ? "+" : ""}`;
+  }).join("; ");
 }
