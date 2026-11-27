@@ -38,12 +38,13 @@ export function installContextBudget(ctx) {
   function readRequestTunables() {
     const { tunables, warnings } = readTunables();
     applyContextBudget(tunables);
-    for (const warning of warnings) {
+    // Every problem in the config (MAX_TOOL_ROUNDS's too) is in warnings,
+    // shown once when it appears rather than on every request.
+    ctx.refreshLimits();
+    for (const warning of ctx.newConfigWarnings(warnings)) {
       ui.activity(`Configuration warning: ${warning}`, "warning");
       ui.message("SYSTEM", warning);
     }
-    const notice = ctx.refreshLimits();
-    if (notice) ui.message("SYSTEM", `Ignoring invalid MAX_TOOL_ROUNDS: ${notice}`);
     return tunables;
   }
 

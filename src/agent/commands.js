@@ -367,6 +367,7 @@ export function installCommands(ctx) {
     "/sessions": (argument, { command, quiet }) => ctx.sessionCommand(command, argument, { quiet }),
     "/resume": (argument, { command }) => ctx.sessionCommand(command, argument),
     "/settings": () => ctx.settingsCommand(),
+    "/config": (argument) => ctx.configCommand(argument),
     "/model": modelCommand,
     "/models": modelsCommand,
     "/skills": skillsCommand,

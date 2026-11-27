@@ -10,6 +10,7 @@ import { diagnosticEvents, failureKind, errorFingerprint, recordDiagnostic, RUN_
 import { readRecentEvents, eventLogSummary, eventLogWriting } from "./event-log.js";
 import { CONFIG_DIR, DEBUG_DIR } from "./constants.js";
 import { isEntryPoint } from "./entry-point.js";
+import { SETTINGS } from "./settings-registry.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
@@ -18,17 +19,13 @@ const MAX_SAVED_PACKS = 40;
 export const PACK_BEGIN = "-----BEGIN EDITH DEBUG PACK-----";
 export const PACK_END = "-----END EDITH DEBUG PACK-----";
 
-const NUMERIC_KEYS = ["CONFIRM_TOOLS", "RECOVERY_ENABLED", "MAX_TOOL_ROUNDS", "MAX_CONTEXT_CHARS", "KEEP_RECENT_MESSAGES",
-  "REQUEST_TIMEOUT_MS", "REQUEST_RETRIES", "MAX_TOKENS", "PROMPT_CACHING", "AGENTS_ENABLED", "STREAM_USAGE",
-  "CONTEXT_TOKENS", "SCHEDULER_ENABLED", "OLD_RESULT_CHARS", "MAX_WORKING_CHATS", "KEEP_AWAKE", "NOTIFY_CHATS"];
-const DECIMAL_KEYS = ["TEMPERATURE", "TOP_P"];
-const ENUM_KEYS = {
-  TOOL_MODE: ["native", "bridge"],
-  REASONING_EFFORT: ["minimal", "low", "medium", "high"],
-  COMPACTION: ["model", "deterministic"],
-  SEARCH_PROVIDER: ["duckduckgo", "brave", "tavily", "searxng"],
-  ON_CLOSE: ["ask", "background", "stop"],
-};
+// The settings a debug pack may show (safeForDiagnostics in
+// src/settings-registry.js), only when their value has the expected shape:
+// whole numbers and 0/1 switches, small decimals, and listed choices.
+const SAFE_SETTINGS = SETTINGS.filter((entry) => entry.safeForDiagnostics);
+const NUMERIC_KEYS = SAFE_SETTINGS.filter((entry) => entry.type === "integer" || entry.type === "boolean").map((entry) => entry.key);
+const DECIMAL_KEYS = SAFE_SETTINGS.filter((entry) => entry.type === "number").map((entry) => entry.key);
+const ENUM_KEYS = Object.fromEntries(SAFE_SETTINGS.filter((entry) => entry.type === "enum").map((entry) => [entry.key, entry.values]));
 
 export function safeConfig(text, env = {}) {
   const config = Object.fromEntries(String(text).split(/\r?\n/).flatMap((line) => {
