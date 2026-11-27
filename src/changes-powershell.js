@@ -2,11 +2,14 @@
 // and restore, and the elevation probe. Every
 // program receives its inputs as base64 JSON ($A), so paths and names need no
 // quoting, writes bulky state to files under the change record, and prints
-// one short JSON line: {"ok":true,"result":...} or {"ok":false,"error":"..."}.
+// one reply line (src/powershell-reply.js): {"ok":true,"result":...} or
+// {"ok":false,"error":"..."}.
 // Paths starting with @@ROOT@@ are relative to the program's own folder: on a
 // remote host the program runs as main.ps1 in a private temp folder that
 // holds its input files and collects its output files (src/changes.js).
 import { psEmbeddedText } from "./powershell-quote.js";
+import { psReplyStatement } from "./powershell-reply.js";
+import { PS_IS_ADMIN } from "./windows-probes.js";
 
 const PRELUDE = String.raw`
 $ErrorActionPreference = 'Stop'
@@ -16,7 +19,7 @@ $A = __ARGS__ | ConvertFrom-Json
 if ($A.args_file) { $A = [IO.File]::ReadAllText([string]$A.args_file, (New-Object Text.UTF8Encoding $false)) | ConvertFrom-Json }
 if ($PSScriptRoot) { foreach ($__p in @($A.PSObject.Properties)) { if ($__p.Value -is [string] -and $__p.Value.StartsWith('@@ROOT@@')) { $__p.Value = Join-Path $PSScriptRoot $__p.Value.Substring(8) } } }
 $Utf8 = New-Object Text.UTF8Encoding $false
-$Elevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+$Elevated = ${PS_IS_ADMIN}
 function Save-Json($Value, [string]$Path) { [IO.File]::WriteAllText($Path, (ConvertTo-Json -InputObject $Value -Depth 12 -Compress), $Utf8) }
 function Read-Json([string]$Path) { [IO.File]::ReadAllText($Path, $Utf8) | ConvertFrom-Json }
 function Quote-Arg([string]$Value) {
@@ -50,9 +53,9 @@ function ConvertTo-LiteralPattern([string]$Value) {
 const EPILOGUE = String.raw`
 try {
   $Result = & { __BODY__ }
-  [Console]::Out.Write('@@EDITH@@' + (ConvertTo-Json -InputObject @{ ok = $true; result = $Result } -Depth 8 -Compress))
+  ${psReplyStatement("@{ ok = $true; result = $Result }")}
 } catch {
-  [Console]::Out.Write('@@EDITH@@' + (ConvertTo-Json -InputObject @{ ok = $false; error = $_.Exception.Message } -Compress))
+  ${psReplyStatement("@{ ok = $false; error = $_.Exception.Message }")}
 }
 `;
 

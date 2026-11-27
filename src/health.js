@@ -19,6 +19,7 @@ import { replaceJsonStoreFile } from "./store-file.js";
 import { runPowerShellJson } from "./powershell-json.js";
 import { fetchEvents, groupEvents } from "./windows-events.js";
 import { readOnlyCommandProblem, powerShellReadOnlyProblem } from "./read-only-commands.js";
+import { PS_IS_ADMIN, pendingRebootReasons, LOCAL_ADMIN_MEMBERS } from "./windows-probes.js";
 
 export const HEALTH_DIR = join(CONFIG_DIR, "health");
 export const BASELINE_PATH = join(HEALTH_DIR, "baseline.json");
@@ -271,6 +272,9 @@ export function evaluateDiskHealth(data) {
 // ---------------------------------------------------------------------------
 
 const DOMAIN_ROLE = "[int](Get-CimInstance Win32_ComputerSystem).DomainRole";
+// The reasons uptime_reboot has always reported (stored in history and
+// baselines), one per source of the shared probe.
+const PENDING_REBOOT_LABELS = { component_based_servicing: "component_based_servicing", windows_update: "windows_update", pending_file_rename: "pending_file_rename" };
 const iso = (expression) => `$(if (${expression}) { ([datetime](${expression})).ToUniversalTime().ToString('o') } else { $null })`;
 
 export const BUILTIN_CHECKS = [
@@ -285,11 +289,7 @@ $pf = @(Get-CimInstance Win32_PageFileUsage -ErrorAction SilentlyContinue | ForE
 @{ samples = $samples; logical = [int](Get-CimInstance Win32_ComputerSystem).NumberOfLogicalProcessors }` },
   { name: "uptime_reboot", description: "Uptime and pending reboot (CBS, Windows Update, PendingFileRenameOperations).", evaluate: evaluateUptime,
     script: `$os = Get-CimInstance Win32_OperatingSystem
-$pending = @()
-if (Test-Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\RebootPending') { $pending += 'component_based_servicing' }
-if (Test-Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WindowsUpdate\\Auto Update\\RebootRequired') { $pending += 'windows_update' }
-$rename = (Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager' -Name PendingFileRenameOperations -ErrorAction SilentlyContinue).PendingFileRenameOperations
-if ($rename) { $pending += 'pending_file_rename' }
+$pending = ${pendingRebootReasons(PENDING_REBOOT_LABELS)}
 @{ last_boot = ${iso("$os.LastBootUpTime")}; pending = $pending }` },
   { name: "windows_update", description: "Last successful Windows Update installation (excluding Defender definitions) and days since.", evaluate: evaluateWindowsUpdate,
     script: `$any = $null; $quality = $null; $source = ''
@@ -332,13 +332,7 @@ if ($text -match 'Last Successful Sync Time:\\s*(.+)') { try { $last = ([datetim
 @{ exit = $code; text = $text.Substring(0, [Math]::Min($text.Length, 4000)); last_sync = $last }` },
   { name: "local_admins", description: "Members of the local Administrators group (for drift detection).", evaluate: evaluateLocalAdmins,
     script: `if (${DOMAIN_ROLE} -ge 4) { @{ not_applicable = 'Domain controllers have no local Administrators group; check Domain Admins instead.' } } else {
-  $sid = New-Object System.Security.Principal.SecurityIdentifier('S-1-5-32-544')
-  try { $members = @(Get-LocalGroupMember -SID $sid -ErrorAction Stop | ForEach-Object { [string]$_.Name }) }
-  catch {
-    $group = $sid.Translate([System.Security.Principal.NTAccount]).Value.Split('\\')[-1]
-    $members = @(([ADSI]("WinNT://$env:COMPUTERNAME/$group,group")).psbase.Invoke('Members') | ForEach-Object { ([string]$_.GetType().InvokeMember('ADsPath', 'GetProperty', $null, $_, $null)) -replace '^WinNT://', '' -replace '/', '\\' })
-  }
-  @{ members = $members }
+  @{ members = ${LOCAL_ADMIN_MEMBERS} }
 }` },
   { name: "firewall", description: "Windows Firewall profile state.", evaluate: evaluateFirewall,
     script: `@{ profiles = @(Get-NetFirewallProfile | ForEach-Object { @{ name = [string]$_.Name; enabled = [string]$_.Enabled; inbound = [string]$_.DefaultInboundAction; outbound = [string]$_.DefaultOutboundAction } }) }` },
@@ -565,7 +559,7 @@ function batchScript(checks) {
     "}",
   ].join("\n"));
   return [
-    "$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)",
+    `$isAdmin = ${PS_IS_ADMIN}`,
     "$results = @{}",
     ...blocks,
     "Write-EdithResult @{ is_admin = $isAdmin; checks = $results }",
