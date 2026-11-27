@@ -680,8 +680,9 @@ export async function runJobHere(jobId, { createAgent, notify } = {}) {
   }
   if (!jobExists(job.id)) return removedRunResult(sessionId);
   // The request's own outcome, as the terminal and the desktop chat show it
-  // (src/agent/request.js); a helper's partial report is already in it.
-  const outcome = ui.outcome ?? (errors.length ? "Needs attention" : "Finished");
+  // (src/agent/request.js); a helper's partial report is already in it. Only
+  // a run that never reported one is judged from its session.
+  const outcome = ui.outcome ?? (errors.length ? "Needs attention" : coverage?.partial ? "Partial" : "Finished");
   const reply = ui.finalReply ?? "";
   errors.push(...ui.errors);
   const runRecord = writeRunRecord(job, { started, finished: new Date().toISOString(), outcome, reply, errors, sessionId, evidence, coverage });

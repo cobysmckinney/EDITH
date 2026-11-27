@@ -342,16 +342,8 @@ export function installSubagents(ctx) {
 
   // delegate_task: runs one subagent to its report. Errors inside the child
   // become a failed or stopped report; only cancelling the request (or
-  // replacing the conversation) propagates. A delegation that ends without a
-  // complete report marks the request, whose outcome is then at best Partial
-  // (src/agent/request.js).
-  async function runSubagent(args, context, parent, parentTool) {
-    const result = await delegate(args, context, parent, parentTool);
-    if (result?.status !== "complete") parent.current.helpersPartial = true;
-    return result;
-  }
-
-  async function delegate(args = {}, _context, parent, parentTool) {
+  // replacing the conversation) propagates.
+  async function runSubagent(args = {}, _context, parent, parentTool) {
     if (!String(args.task ?? "").trim()) return { error: "delegate_task needs a task." };
     if (parent.depth >= MAX_SUBAGENT_DEPTH) return { error: "Subagents cannot delegate further.", not_executed: true };
     const profile = findProfile(profiles(), args.agent);

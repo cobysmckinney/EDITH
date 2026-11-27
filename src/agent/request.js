@@ -57,7 +57,7 @@ function capacityOutcome(evidence) {
 }
 
 // How a task turn ended, from its evidence. A subagent that did not report
-// complete leaves part of the task undone (src/agent/subagents.js). This is
+// complete leaves part of the task undone (src/agent/root-frame.js). This is
 // the one outcome the terminal, the desktop chat and a scheduled run's
 // report all show.
 function taskTurnOutcome(current, evidence) {
