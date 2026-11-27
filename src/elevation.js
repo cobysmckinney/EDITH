@@ -75,9 +75,9 @@ import { runPowerShellScript } from "./powershell-run.js";
 import { isScreenLocked } from "./screen-lock.js";
 import { recordDiagnostic } from "./diagnostics.js";
 import { readSavedConfig } from "./config.js";
+import { DEFAULT_ADMIN_IDLE_MINUTES, readSetting } from "./settings-registry.js";
 
-export const DEFAULT_ADMIN_IDLE_MINUTES = 15;
-const MAX_ADMIN_IDLE_MINUTES = 24 * 60;
+export { DEFAULT_ADMIN_IDLE_MINUTES };
 const UAC_ANSWER_TIMEOUT_MS = 5 * 60_000;
 const HELPER_EXIT_WAIT_MS = 5_000;
 const PID_POLL_MS = 250;
@@ -360,11 +360,7 @@ export async function launchElevatedHost({ config, token, pipeName, signal }) {
 export function adminIdleTimeoutMs() {
   if (testOverrides?.idleMs) return testOverrides.idleMs;
   let minutes = DEFAULT_ADMIN_IDLE_MINUTES;
-  try {
-    const raw = readSavedConfig().ADMIN_IDLE_MINUTES;
-    const value = Number(String(raw ?? "").trim());
-    if (raw !== undefined && Number.isInteger(value) && value >= 1) minutes = Math.min(value, MAX_ADMIN_IDLE_MINUTES);
-  } catch { /* default */ }
+  try { minutes = readSetting("ADMIN_IDLE_MINUTES", readSavedConfig()); } catch { /* default */ }
   return minutes * 60_000;
 }
 

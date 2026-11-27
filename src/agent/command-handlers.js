@@ -14,6 +14,7 @@ import { TOOL_DEFINITIONS } from "../tool-definitions.js";
 import { probeToolCalls, probeRequestOptions, probeDefinitions } from "../tool-probe.js";
 import { toolGroupOf, toolGroupStatusLines } from "../toolsets.js";
 import { saveConfig, saveGuidance, readTunables } from "../config.js";
+import { configCommandText } from "./config-command.js";
 import { fitRequestHistory, SUMMARY_PREFIX } from "../context.js";
 import { describeContextBudget } from "../context-window.js";
 import { buildRequestMessages } from "../protocol.js";
@@ -178,6 +179,16 @@ export function installCommandHandlers(ctx) {
       ...Object.entries(USAGE_PERIODS).map(([id, period]) => line(period.label, usageReport(id).totals)),
       "", ...notes,
     ].join("\n"));
+  }
+
+  // /config (src/agent/config-command.js). A saved change reaches this chat
+  // and the others the way a Settings change does.
+  function configCommand(argument) {
+    const text = configCommandText(argument, { busy: Boolean(ctx.operation), onSaved: (entry) => {
+      if (entry.key === "AGENTS_ENABLED") ctx.refreshGuidance();
+      ctx.settingsChanged?.();
+    } });
+    return display("Config", text);
   }
 
   async function debugCommand(argument) {
@@ -475,5 +486,5 @@ export function installCommandHandlers(ctx) {
     } catch (err) { return display("Attach", err.message); }
   }
 
-  Object.assign(ctx, { sessionCommand, schedulerRunnerText, scheduleListText, scheduleCommand, usageCommand, debugCommand, agentsCommand, settingsCommand, toolsStatusText, listModels, testTools, authorSkillCommand, learningSource, learnCommand, attachCommand });
+  Object.assign(ctx, { sessionCommand, schedulerRunnerText, scheduleListText, scheduleCommand, usageCommand, configCommand, debugCommand, agentsCommand, settingsCommand, toolsStatusText, listModels, testTools, authorSkillCommand, learningSource, learnCommand, attachCommand });
 }
