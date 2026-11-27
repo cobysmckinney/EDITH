@@ -186,7 +186,7 @@ export function installCommandHandlers(ctx) {
   function configCommand(argument) {
     const text = configCommandText(argument, { busy: Boolean(ctx.operation), onSaved: (entry) => {
       if (entry.key === "AGENTS_ENABLED") ctx.refreshGuidance();
-      ctx.settingsChanged?.();
+      ctx.settingsChanged();
     } });
     return display("Config", text);
   }
