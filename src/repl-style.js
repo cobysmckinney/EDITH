@@ -44,7 +44,7 @@ const TOOL_LABELS = {
   find_files: "Finding files", file_info: "Checking file", edit_file: "Editing",
   run_shell: "Running command", run_shell_elevated: "Running as Administrator", admin_session: "Checking admin session",
   delete_path: "Deleting", move_path: "Moving", copy_path: "Copying",
-  make_directory: "Creating folder", read_clipboard: "Reading clipboard",
+  make_directory: "Creating folder", write_document: "Saving document", read_clipboard: "Reading clipboard",
   write_clipboard: "Updating clipboard", notify: "Sending notification",
   web_search: "Searching the web", web_fetch: "Reading page", memory_save: "Remembering",
   memory_search: "Checking memory", memory_delete: "Forgetting", update_plan: "Updating plan", task_notes: "Taking notes",
