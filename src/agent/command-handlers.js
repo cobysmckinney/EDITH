@@ -367,8 +367,8 @@ export function installCommandHandlers(ctx) {
     const definitions = probeDefinitions();
     // The probe's history, fitted to the budget, in EDITH's request format.
     const probeMessages = (history, tools) => {
-      const build = (items) => buildRequestMessages(items, mode, "", false, [], definitions,
-        { "Tool approval": tunables.confirmTools ? "required" : "autonomous (no host confirmation)" });
+      const build = (items) => buildRequestMessages({ history: items, mode, guidance: "", guidanceEnabled: false, skills: [], toolDefinitions: definitions,
+        categories: { "Tool approval": tunables.confirmTools ? "required" : "autonomous (no host confirmation)" } });
       const compaction = fitRequestHistory(history, build, tools, tunables.maxContextChars, tunables.keepRecentMessages);
       if (compaction) history.splice(0, history.length, ...compaction.history);
       return build(history);

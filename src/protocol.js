@@ -321,17 +321,23 @@ function mapHistoryMessage(message, index, mode, currentUserIndex) {
 // for gateways that do not reliably expose that history to the model.
 // Merging instead of adding messages keeps strictly alternating roles for
 // gateways whose chat templates require it.
-export function buildRequestMessages(
+//   history, mode          the frame's messages and tool protocol
+//   guidance, guidanceEnabled  AGENTS.md text, and whether it is sent
+//   skills                 the skill index (a subagent has none)
+//   toolDefinitions        the tools this request offers
+//   categories             client context sections ("Tool approval", ...)
+//   promptCaching, turnState  cache markers; the step's time, plan, notes, ...
+export function buildRequestMessages({
   history,
   mode,
   guidance = "",
-  enabled = true,
+  guidanceEnabled: enabled = true,
   skills = [],
   toolDefinitions = TOOL_DEFINITIONS,
-  extraCategories = {},
+  categories: extraCategories = {},
   promptCaching = false,
   turnState = {},
-) {
+}) {
   let currentUserIndex = -1;
   for (let index = history.length - 1; index >= 0; index--) {
     if (isRealUserMessage(history[index])) {

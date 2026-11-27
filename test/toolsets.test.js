@@ -97,7 +97,7 @@ test("the default static prompt is much smaller than with every tool", needsHeal
   const skills = readBuiltInSkills();
   const size = (groups) => {
     const tools = providerToolDefinitions(toolsets.visibleToolDefinitions(TOOL_DEFINITIONS, groups));
-    return JSON.stringify(buildRequestMessages(history, "native", "", false, skills, TOOL_DEFINITIONS, {}, false, { toolGroups: groups })).length +
+    return JSON.stringify(buildRequestMessages({ history, mode: "native", guidance: "", guidanceEnabled: false, skills, toolDefinitions: TOOL_DEFINITIONS, categories: {}, promptCaching: false, turnState: { toolGroups: groups } })).length +
       JSON.stringify(tools).length;
   };
   const lean = size([]);

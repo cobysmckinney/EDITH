@@ -7,7 +7,7 @@
 //   applyCompaction(history, ...)   puts a compaction in place and reports it
 //   summarizeForCompaction(turn, d) the model's summary of dropped turns
 // A subagent brings its own request context (src/agent/subagents.js).
-import { compactHistory, exceedsStorage, shortenEarlierResults, workingSetBoundary, WORKING_RESULT_CHARS, measureRequest, summaryPrompt, SUMMARY_MAX_TOKENS } from "../context.js";
+import { compactHistory, exceedsStorage, leanResults, measureRequest, summaryPrompt, SUMMARY_MAX_TOKENS } from "../context.js";
 import { describeContextBudget } from "../context-window.js";
 import { buildRequestMessages, mergeConsecutiveUserMessages } from "../protocol.js";
 import { memorySnapshot, memoryChangesText } from "../memory.js";
@@ -73,15 +73,11 @@ export function installRequestBuilder(ctx) {
         ? ctx.latestTaskUpdate.text : null;
       const protectedItems = correction && !items.some(item => item.role === 'user' && item.content === correction)
         ? [...items, { role: 'user', content: correction }] : items;
-      // Earlier tasks' tool results go shortened (OLD_RESULT_CHARS), and so
-      // do this task's results outside its working set. OLD_RESULT_CHARS=0
-      // (send earlier results in full) turns both off.
-      const taskStart = protectedItems.indexOf(turn.startMessage);
-      const earlier = shortenEarlierResults(protectedItems, taskStart, tunables.oldResultChars);
-      const lean = tunables.oldResultChars
-        ? shortenEarlierResults(earlier, workingSetBoundary(earlier, taskStart), Math.max(tunables.oldResultChars, WORKING_RESULT_CHARS))
-        : earlier;
-      return buildRequestMessages(lean, mode, ctx.guidanceText, ctx.guidanceEnabled, ctx.userSkills, turn.toolset.definitions, categories, tunables.promptCaching, turnState);
+      // Earlier tasks' tool results go shortened, and so do this task's
+      // results outside its working set.
+      const lean = leanResults(protectedItems, protectedItems.indexOf(turn.startMessage), tunables);
+      return buildRequestMessages({ history: lean, mode, guidance: ctx.guidanceText, guidanceEnabled: ctx.guidanceEnabled, skills: ctx.userSkills,
+        toolDefinitions: turn.toolset.definitions, categories, promptCaching: tunables.promptCaching, turnState });
     };
     return { build };
   }
