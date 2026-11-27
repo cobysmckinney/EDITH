@@ -1,0 +1,52 @@
+// Tool result budgets (src/tool-results.js): what boundToolResult keeps when
+// it must shorten a result.
+
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs, {
+  mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync, realpathSync, linkSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+// A home directory with spaces gets its own 8.3 short name on Windows.
+const home = mkdtempSync(join(tmpdir(), "edith tool-results "));
+process.env.HOME = home; process.env.USERPROFILE = home;
+const workspace = join(home, "workspace");
+mkdirSync(workspace);
+process.chdir(workspace);
+const { boundToolResult } = await import("../src/tool-results.js");
+test.after(() => { process.chdir(tmpdir()); rmSync(home, { recursive: true, force: true, maxRetries: 5 }); });
+
+test("boundToolResult keeps the end of command streams it must shorten", () => {
+  const stdout = `${"a".repeat(50_000)}FINAL-ERROR`;
+  const bounded = boundToolResult({ exit_code: 1, stdout, stderr: "" }, 20_000);
+  assert.ok(bounded.stdout.startsWith("aaa"));
+  assert.ok(bounded.stdout.endsWith("FINAL-ERROR"));
+  assert.ok(JSON.stringify(bounded).length <= 20_000);
+});
+
+// 5. Character paging stays exact when the result budget shortens a page.
+test("boundToolResult corrects next_start for character-paged content", () => {
+  const content = '"'.repeat(50_000); // JSON escaping doubles the size.
+  const bounded = boundToolResult({ url: "https://x.test", content, truncated: true, next_start: 50_100, total_chars: 200_000,
+    note: "Returned characters 100-50100 of 200000." });
+  const start = 100;
+  assert.equal(bounded.next_start, start + bounded.content.length);
+  assert.match(bounded.note, new RegExp(`start ${bounded.next_start}\\b`));
+  const lastPage = boundToolResult({ content: '"'.repeat(50_000), total_chars: 50_000 });
+  assert.equal(lastPage.next_start, lastPage.content.length);
+});
+
+// 6. Big payload fields are shortened rather than dropped.
+test("boundToolResult shortens memories, text and items instead of omitting the result", () => {
+  const memories = Array.from({ length: 25 }, (_, i) => ({ name: `m${i}`, content: "z".repeat(8_000) }));
+  const bounded = boundToolResult({ count: 25, memories });
+  assert.equal(bounded.result_omitted, undefined);
+  assert.ok(bounded.memories.length > 0);
+  const clipboard = boundToolResult({ text: "c".repeat(100_000) });
+  assert.equal(clipboard.result_omitted, undefined);
+  assert.ok(clipboard.text.length > 0);
+  const items = boundToolResult({ items: Array.from({ length: 20 }, () => ({ text: "i".repeat(8_000) })), start: 3, has_more: false });
+  assert.equal(items.has_more, true);
+  assert.equal(items.next_start, 3 + items.items.length);
+});

@@ -7,6 +7,8 @@ import { createHash } from 'node:crypto';
 import { TOOL_REGISTRY } from '../src/tools.js';
 import { basicDocx, contentTypes, documentXml, docxZip, paragraph } from './fixtures/docx-package.js';
 const root = mkdtempSync(join(tmpdir(), 'edith-docx-'));
+// file() writes the documents of the tests that name their folder workspace.
+const workspace = root;
 test.after(() => rmSync(root, { recursive: true, force: true }));
 function source(name, bytes) { const path = join(root, name); writeFileSync(path, bytes); return path; }
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -95,4 +97,34 @@ test('DOCX section break inside a paragraph belongs to the preceding section', (
   const result = TOOL_REGISTRY.extract_document({ path: source('section.docx', basicDocx(body)) });
   assert.deepEqual(result.items, [{ section: 1, paragraph: 1, text: 'Before' },
     { section: 2, paragraph: 2, text: 'After' }]);
+});
+
+function file(name, content) {
+  const path = join(workspace, name);
+  writeFileSync(path, content);
+  return path;
+}
+
+// 3. Office-saved ZIP flags, data descriptors and common workbook parts.
+test("DOCX with Office general-purpose flags or data descriptors is extracted", () => {
+  const entries = { "[Content_Types].xml": contentTypes, "word/document.xml": documentXml(paragraph("Office saved")) };
+  for (const [name, options] of [["flags", { flags: 0x0006 }], ["descriptor", { descriptor: true }],
+    ["descriptor-unsigned", { descriptor: true, signature: false }], ["utf8", { flags: 0x0806 }]]) {
+    const result = TOOL_REGISTRY.extract_document({ path: file(`${name}.docx`, docxZip(entries, options)) });
+    assert.equal(result.error, undefined, `${name}: ${JSON.stringify(result)}`);
+    assert.equal(result.items[0].text, "Office saved");
+  }
+  const encrypted = TOOL_REGISTRY.extract_document({ path: file("encrypted.docx", docxZip(entries, { flags: 0x0001 })) });
+  assert.match(encrypted.error, /Malformed or unsafe/);
+});
+
+test("documents larger than 1 MB with media are extracted", () => {
+  const media = Buffer.alloc(3_000_000, 7);
+  const bytes = docxZip({ "[Content_Types].xml": contentTypes, "word/document.xml": documentXml(paragraph("Big file")), "word/media/image1.png": media }, { method: 0 });
+  assert.ok(bytes.length > 1_000_000);
+  const result = TOOL_REGISTRY.extract_document({ path: file("big.docx", bytes) });
+  assert.equal(result.error, undefined, JSON.stringify(result));
+  assert.equal(result.items[0].text, "Big file");
+  const bomb = docxZip({ "[Content_Types].xml": contentTypes, "word/document.xml": documentXml(paragraph("x") + " ".repeat(8_000_000)) });
+  assert.match(TOOL_REGISTRY.extract_document({ path: file("bomb.docx", bomb) }).error, /too large to read/);
 });

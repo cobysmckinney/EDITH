@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -10,6 +10,9 @@ import { readFileSync } from 'node:fs';
 import { zipParts } from '../src/ooxml-package.js';
 import { docxZip } from './fixtures/docx-package.js';
 const root = mkdtempSync(join(tmpdir(), 'edith-xlsx-'));
+// The moved tests name this folder workspace (file()) or fixture.
+const workspace = root;
+const fixture = root;
 test.after(() => rmSync(root, { recursive: true, force: true }));
 const XML = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -124,4 +127,82 @@ test('XLSX refuses external workbook relationships and cancellation without leak
   const cancelled = TOOL_REGISTRY.extract_document({ path: source('cancel.xlsx', xlsxZip()) }, { signal: abort.signal });
   assert.match(cancelled.error, /cancelled/);
   assert(!JSON.stringify(cancelled).includes('Hello'));
+});
+
+const XLSX_NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+
+const OFFICE_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+
+const PACKAGE_REL = "http://schemas.openxmlformats.org/package/2006/relationships";
+
+const CONTENT_TYPES = "http://schemas.openxmlformats.org/package/2006/content-types";
+
+function file(name, content) {
+  const path = join(workspace, name);
+  writeFileSync(path, content);
+  return path;
+}
+
+function excelLikeWorkbook({ drawing = false } = {}) {
+  const types = `<Types xmlns="${CONTENT_TYPES}"><Default Extension="xml" ContentType="application/xml"/>` +
+    '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+    '<Default Extension="bin" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.printerSettings"/>' +
+    '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
+    '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' +
+    '<Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>' +
+    '<Override PartName="/xl/calcChain.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.calcChain+xml"/></Types>';
+  return xlsxZip(['<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1"><f>1+1</f><v>2</v></c></row>'], {
+    "[Content_Types].xml": types,
+    "xl/workbook.xml": `<workbook xmlns="${XLSX_NS}" xmlns:r="${OFFICE_REL}"><sheets><sheet name="First" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_xlnm.Print_Area" localSheetId="0">First!$A$1:$B$1</definedName></definedNames></workbook>`,
+    "xl/_rels/workbook.xml.rels": `<Relationships xmlns="${PACKAGE_REL}"><Relationship Id="rId1" Type="${OFFICE_REL}/worksheet" Target="worksheets/sheet1.xml"/>` +
+      `<Relationship Id="rId2" Type="${OFFICE_REL}/sharedStrings" Target="sharedStrings.xml"/><Relationship Id="rId3" Type="${OFFICE_REL}/calcChain" Target="calcChain.xml"/></Relationships>`,
+    "xl/sharedStrings.xml": `<sst xmlns="${XLSX_NS}"><si><t>Shared text</t></si></sst>`,
+    "xl/calcChain.xml": `<calcChain xmlns="${XLSX_NS}"><c r="B1" i="1"/></calcChain>`,
+    "xl/printerSettings/printerSettings1.bin": Buffer.from([1, 2, 3, 0, 4]),
+    "xl/worksheets/_rels/sheet1.xml.rels": `<Relationships xmlns="${PACKAGE_REL}"><Relationship Id="rId1" Type="${OFFICE_REL}/printerSettings" Target="../printerSettings/printerSettings1.bin"/>` +
+      `<Relationship Id="rId2" Type="${OFFICE_REL}/hyperlink" Target="https://example.test/" TargetMode="External"/></Relationships>`,
+    ...(drawing ? { "xl/drawings/drawing1.xml": "<xdr:wsDr xmlns:xdr=\"urn:x\"/>" } : {}),
+  }, { flags: 0x0006 });
+}
+
+test("Excel-style XLSX with calcChain, printer settings, sheet rels and defined names is extracted", () => {
+  const result = TOOL_REGISTRY.extract_document({ path: file("excel.xlsx", excelLikeWorkbook()) });
+  assert.equal(result.error, undefined, JSON.stringify(result));
+  assert.equal(result.complete, true, JSON.stringify(result.warnings));
+  assert.deepEqual(result.items, [{ sheet: "First", row: 1, cells: { A: "Shared text", B: { formula: "1+1", cached_value: "2" } } }]);
+  const drawing = TOOL_REGISTRY.extract_document({ path: file("drawing.xlsx", excelLikeWorkbook({ drawing: true })) });
+  assert.equal(drawing.error, undefined, JSON.stringify(drawing));
+  assert.equal(drawing.complete, false);
+  assert.ok(drawing.warnings.some((warning) => /xl\/drawings\/drawing1\.xml/.test(warning)));
+  assert.deepEqual(Object.keys(drawing.items[0].cells), ["A", "B"]);
+});
+
+test("spreadsheets with filled-down formulas, phonetic readings and a trailing blank CSV line are read", () => {
+  const folder = join(fixture, "documents");
+  mkdirSync(folder, { recursive: true });
+  const main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+  const shared = join(folder, "shared.xlsx");
+  writeFileSync(shared, xlsxZip([
+    '<row r="1"><c r="A1"><v>1</v></c><c r="B1"><f t="shared" ref="B1:B2" si="0">A1*2</f><v>2</v></c></row>' +
+    '<row r="2"><c r="A2"><v>3</v></c><c r="B2"><f t="shared" si="0"/><v>6</v></c></row>',
+  ]));
+  const cells = TOOL_REGISTRY.extract_document({ path: shared });
+  assert.equal(cells.error, undefined);
+  const follower = cells.items.find((item) => item.row === 2).cells.B;
+  assert.equal(follower.cached_value, "6");
+  assert.match(follower.formula, /B1: A1\*2/);
+  assert.ok(cells.warnings.some((warning) => /Shared formulas/.test(warning)));
+
+  const phonetic = join(folder, "phonetic.xlsx");
+  writeFileSync(phonetic, xlsxZip(['<row r="1"><c r="A1" t="s"><v>0</v></c></row>'], {
+    "xl/sharedStrings.xml": `<sst xmlns="${main}"><si><t>東京</t><rPh sb="0" eb="2"><t>トウキョウ</t></rPh></si></sst>`,
+  }));
+  const reading = TOOL_REGISTRY.extract_document({ path: phonetic });
+  assert.equal(reading.items?.[0]?.cells.A, "東京", reading.error);
+
+  const csv = join(folder, "trailing.csv");
+  writeFileSync(csv, "a,b\r\n1,2\r\n\r\n");
+  const rows = TOOL_REGISTRY.extract_document({ path: csv });
+  assert.equal(rows.error, undefined);
+  assert.equal(rows.total_items, 1);
 });

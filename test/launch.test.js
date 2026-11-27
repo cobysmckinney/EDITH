@@ -8,7 +8,8 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFile
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { probeWindowsLaunch, relaunchCommand, resolveElectronExecutable } from '../src/desktop/launch.js';
+import { EventEmitter } from 'node:events';
+import { probeWindowsLaunch, relaunchCommand, resolveElectronExecutable, createGracefulStop } from '../src/desktop/launch.js';
 import { isEntryPoint } from '../src/entry-point.js';
 import { extractZip } from '../src/update/updater.js';
 import { windowsPowerShell, windowsSystemTool } from '../src/windows-system.js';
@@ -222,4 +223,39 @@ test('a powershell.exe planted in the folder EDITH was started in is not the one
   const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], { cwd: planted, env, encoding: 'utf8', timeout: 60_000, windowsHide: true });
   // The planted file is this Node.js, which would reject PowerShell's arguments and print nothing.
   assert.equal(JSON.parse(result.stdout)?.started, true, result.stderr);
+});
+
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function fakeChild() {
+  const child = new EventEmitter();
+  child.exitCode = null; child.signalCode = null; child.connected = true;
+  child.sent = []; child.kills = [];
+  child.send = (message) => child.sent.push(message);
+  child.kill = (signal) => { child.kills.push(signal); return true; };
+  return child;
+}
+
+test("Ctrl+C asks Electron to quit gracefully and only force-kills after a grace period or a second signal", async () => {
+  const quiet = { log: () => {} };
+  const child = fakeChild();
+  const windows = createGracefulStop(child, { ...quiet, platform: "win32", graceMs: 30 });
+  windows.stop("SIGINT");
+  assert.deepEqual(child.sent, [{ type: "edith:quit" }]);
+  assert.deepEqual(child.kills, [], "no immediate TerminateProcess on Windows");
+  await delay(60);
+  assert.deepEqual(child.kills, ["SIGKILL"], "a hung app is killed after the grace period");
+
+  const second = fakeChild();
+  const repeat = createGracefulStop(second, { ...quiet, platform: "win32", graceMs: 10_000 });
+  repeat.stop("SIGINT"); repeat.stop("SIGINT");
+  assert.deepEqual(second.kills, ["SIGKILL"], "a second Ctrl+C forces it");
+  repeat.dispose();
+
+  const posix = fakeChild();
+  const term = createGracefulStop(posix, { ...quiet, platform: "linux", graceMs: 10_000 });
+  term.stop("SIGTERM");
+  assert.deepEqual(posix.kills, ["SIGTERM"], "SIGTERM is forwarded where it is graceful");
+  posix.exitCode = 0;
+  term.dispose();
 });

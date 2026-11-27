@@ -4,7 +4,7 @@
 // so its links are checked through the same feature hooks the dispatcher calls.
 import test, { after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -24,6 +24,7 @@ const { TOOL_DEFINITIONS, isReadOnlyTool } = await import("../src/tool-definitio
 const features = await import("../src/features/index.js");
 const { accountBatch, validateBatch, createBatch } = await import("../src/features/batch-accounting.js");
 const ledgerFeature = (await import("../src/features/batch-ledger.js")).default;
+const { pathHasSymlink } = await import("../src/features/batch-ledger.js");
 mkdirSync(CONFIG_DIR);
 const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n";
 beforeEach(() => writeFileSync(CONFIG_PATH, baseConfig));
@@ -259,4 +260,15 @@ test("the data-entry skill names the batch ledger, and every built-in skill stil
   assert.match(skills.find((skill) => skill.name === "data-entry").content, /batch_link[\s\S]*batch_export/);
   assert.match(skills.find((skill) => skill.name === "ticket-triage").content, /batch tools/);
   assert.doesNotMatch(buildSkillsPromptContext(skills), /workflows omitted/);
+});
+
+// 22a. Symlink detection compares no strings (Windows case/8.3 names).
+test("symlink detection does not flag case or short-name differences", () => {
+  const path = join(workspace, "plain-output.txt");
+  assert.equal(pathHasSymlink(path), false);
+  if (process.platform === "win32") assert.equal(pathHasSymlink(path.toUpperCase()), false);
+  const link = join(workspace, "linked-output.txt");
+  try { symlinkSync(join(workspace, "real.txt"), link); } catch { return; }
+  assert.equal(pathHasSymlink(link), true);
+  assert.equal(existsSync(link), false);
 });

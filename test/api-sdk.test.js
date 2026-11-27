@@ -1,6 +1,6 @@
 import test, { beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { executeLlmCall, fetchAvailableModels } from '../src/api.js';
+import { executeLlmCall, fetchAvailableModels, streamDeadline } from '../src/api.js';
 import { readTunables } from '../src/config.js';
 import { createBalancer } from '../src/load-balancer.js';
 
@@ -210,4 +210,27 @@ test('model discovery uses SDK auth and the explicit setup endpoint; changes are
   assert.deepEqual(seen, [['https://setup.invalid/v1/models', 'Bearer setup-key'], ['https://changed.invalid/v1/models', 'Bearer changed-key']]);
   globalThis.fetch = async () => Response.json({ error: { message: 'Not supported' } }, { status: 404 });
   await assert.rejects(fetchAvailableModels(), /\/model <model-id>/);
+});
+
+// 8. The idle timeout restarts on progress; the overall cap still applies.
+test("stream deadline restarts on each chunk and still has an overall cap", async () => {
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  // Real timers: chunks come 40ms apart against a 200ms idle timeout, leaving
+  // room for a busy machine (CI, or the full suite) to delay a timer.
+  const active = streamDeadline(undefined, 200, 10_000);
+  for (let i = 0; i < 8; i++) { await wait(40); active.touch(); }
+  assert.equal(active.signal.aborted, false, "steady progress keeps the request alive past the idle timeout");
+  await wait(400);
+  assert.equal(active.signal.aborted, true);
+  assert.equal(active.signal.reason.name, "TimeoutError");
+  active.dispose();
+  const capped = streamDeadline(undefined, 200, 300);
+  for (let i = 0; i < 10; i++) { await wait(40); capped.touch(); }
+  assert.equal(capped.signal.aborted, true);
+  capped.dispose();
+  const user = new AbortController();
+  const cancelled = streamDeadline(user.signal, 10_000);
+  user.abort(new Error("user stop"));
+  assert.equal(cancelled.signal.reason.message, "user stop");
+  cancelled.dispose();
 });

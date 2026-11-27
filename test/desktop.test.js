@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createDesktopUI } from '../src/desktop/ui.js';
+import { createDesktopUI, APPEND_FLUSH_MS, riskFindings } from '../src/desktop/ui.js';
 import { diagnosticEvents } from '../src/diagnostics.js';
 import { createTelemetry } from '../src/telemetry.js';
 import { createResponseView } from '../src/ui-helpers.js';
@@ -416,4 +416,72 @@ test('tool diagnostics record the computer operation name', () => {
   telemetry.toolFinished(click, { ok: true }, 5);
   assert.equal(diagnosticEvents().at(-1).action, 'click');
   assert.equal(telemetry.snapshot().tool_timeline.at(-1).action, 'click');
+});
+
+test("desktop settings reject model IDs that a slash command would reject", () => {
+  assert.throws(() => desktopSettingsChanges({ model: "two words" }), /MODEL/);
+  assert.throws(() => desktopSettingsChanges({ model: "bad\tmodel" }), /MODEL/);
+});
+
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function desktopHarness() {
+  const events = [];
+  const ui = createDesktopUI((event) => events.push(structuredClone(event)));
+  return { ui, events };
+}
+
+test("streamed tokens are batched per entry and flushed before any other event", async () => {
+  const { ui, events } = desktopHarness();
+  const entry = ui.message("EDITH", "");
+  for (const token of ["a", "b", "c"]) ui.append(entry, token);
+  assert.deepEqual(events.map((event) => event.type), ["message"], "nothing is sent per token");
+  ui.activity("next");
+  assert.deepEqual(events.map((event) => event.type), ["message", "append", "activity"]);
+  assert.equal(events[1].text, "abc");
+  ui.append(entry, "d");
+  await delay(APPEND_FLUSH_MS * 4);
+  assert.deepEqual(events.at(-1), { type: "append", id: entry.id, text: "d" }, "a timer flushes the rest");
+  ui.append(entry, "e");
+  ui.close();
+  assert.equal(events.at(-1).text, "e", "closing flushes pending text");
+  assert.equal(entry.text, "abcde");
+});
+
+test("replay re-sends state, an open run and a pending prompt to a reloaded page", async () => {
+  const { ui, events } = desktopHarness();
+  ui.setMeta({ toolMode: "native" });
+  ui.setState("Reading files", true);
+  const approval = ui.confirmTool({ name: "test", args: {} });
+  events.length = 0;
+  ui.replay();
+  const types = events.map((event) => event.type);
+  assert.deepEqual(types, ["initialize", "meta", "reasoning-visible", "state", "message", "run-start", "prompt"]);
+  assert.deepEqual(events[3], { type: "state", phase: "Reading files", busy: true });
+  ui.answer(events.at(-1).id, "approve");
+  assert.equal(await approval, true);
+  assert.equal(types.includes("conversation") || types.includes("splash"), false);
+});
+
+test("the desktop UI forwards the risk findings, tool and description with a confirm prompt", async () => {
+  const events = [];
+  const ui = createDesktopUI((event) => events.push(structuredClone(event)));
+  const risk = { findings: [{ category: "destructive", label: "Deletes files recursively", reason: "whole trees", extra: { nested: true } }] };
+  const tool = { name: "run_shell", args: { command: "rm -rf ./build" }, risk };
+  const approval = ui.confirmTool(tool, { allowAlways: true, risk });
+  const prompt = events.at(-1);
+  assert.equal(prompt.kind, "confirm");
+  assert.equal(prompt.tool, "run_shell");
+  assert.equal(prompt.description, "Running command");
+  assert.deepEqual(prompt.risk, { findings: [{ category: "destructive", label: "Deletes files recursively", reason: "whole trees" }] });
+  assert.match(prompt.label, /Risky command: Deletes files recursively/, "the label still leads with the warning");
+  assert.equal(prompt.allowAlways, true);
+  ui.answer(prompt.id, null);
+  assert.equal(await approval, false);
+  const safe = ui.confirmTool({ name: "read_file", args: { filename: "a.md" } });
+  assert.equal(events.at(-1).risk, undefined);
+  ui.close();
+  assert.equal(await safe, false);
+  assert.deepEqual(riskFindings({ findings: "nope" }), []);
+  assert.equal(riskFindings({ findings: Array.from({ length: 50 }, () => ({ label: "x" })) }).length, 20);
 });

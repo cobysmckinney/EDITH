@@ -4,7 +4,7 @@
 // names.
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
-import fs, { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync, realpathSync } from "node:fs";
+import fs, { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync, realpathSync, linkSync, truncateSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join, basename } from "node:path";
@@ -22,8 +22,10 @@ process.chdir(workspace);
 
 const { CONFIG_DIR, CONFIG_PATH } = await import("../src/constants.js");
 const { atomicWriteFile } = await import("../src/file-writes.js");
-const { editFileTool, readFileTool } = await import("../src/tools.js");
-const { searchFilesTool, findFilesTool, deletePathTool, movePathTool, makeDirectoryTool } = await import("../src/file-tools.js");
+const constants = await import("../src/constants.js");
+const { editFileTool, readFileTool, TOOL_REGISTRY, READ_MAX_CHARS } = await import("../src/tools.js");
+const { boundToolResult } = await import("../src/tool-results.js");
+const { searchFilesTool, findFilesTool, deletePathTool, movePathTool, makeDirectoryTool, SEARCH_WORK_BUDGET_MS } = await import("../src/file-tools.js");
 const { describeProtection, namesDataStream, workspaceAgentsPath, agentsPathChain } = await import("../src/paths.js");
 const { boundedSearchFilesTool, boundedFindFilesTool } = await import("../src/search-worker.js");
 const { runInWorkspace } = await import("../src/workspace.js");
@@ -473,4 +475,159 @@ test("/agents shows and edits the guidance file the chat reads", async () => {
     await agent.submit("/agents path");
     assert.equal(ui.shown.at(-1), join(workspace, "AGENTS.md"));
   } finally { await agent.quit?.(); }
+});
+
+function file(name, content) {
+  const path = join(workspace, name);
+  writeFileSync(path, content);
+  return path;
+}
+
+function spyOn(t, name) {
+  const spy = t.mock.method(fs, name);
+  syncBuiltinESMExports();
+  return { spy, restore() { spy.mock.restore(); syncBuiltinESMExports(); } };
+}
+
+// 12. read_file pages fit the budget and report the exact next line.
+test("read_file pages below the result budget with exact next_start, and accepts path", () => {
+  const lines = Array.from({ length: 3_000 }, (_, i) => `line ${String(i + 1).padStart(5, "0")} ${"=".repeat(40)}\n`);
+  const path = file("long.txt", lines.join(""));
+  let start = 1;
+  let collected = "";
+  let pages = 0;
+  for (;;) {
+    const page = readFileTool({ path, start_line: start, max_lines: 20_000 });
+    pages++;
+    assert.ok(page.content.length <= READ_MAX_CHARS);
+    assert.ok(JSON.stringify(boundToolResult(page)).length <= constants.MAX_TOOL_RESULT_CHARS);
+    assert.equal(boundToolResult(page).content, page.content, "no second shortening");
+    collected += page.content;
+    if (!page.truncated) break;
+    assert.equal(page.next_start, start + page.returned_lines);
+    assert.match(page.note, new RegExp(`start_line ${page.next_start}\\.`));
+    start = page.next_start;
+  }
+  assert.ok(pages > 1);
+  assert.equal(collected, lines.join(""));
+  assert.equal(readFileTool({ filename: path, max_lines: 1 }).content, lines[0]);
+  const huge = readFileTool({ path: file("one-line.txt", "q".repeat(READ_MAX_CHARS + 10)) });
+  assert.equal(huge.returned_lines, 0);
+  assert.equal(huge.content.length, READ_MAX_CHARS);
+  assert.match(huge.note, /not complete/);
+  assert.equal(readFileTool({}).error, "read_file needs a path.");
+});
+
+test("read_file reuses its line index until the file changes", (t) => {
+  const path = file("cached.txt", "a\nb\n");
+  readFileTool({ path });
+  const reads = spyOn(t, "readFileSync");
+  try {
+    assert.equal(readFileTool({ path, start_line: 2 }).content, "b\n");
+    assert.equal(reads.spy.mock.callCount(), 0);
+  } finally { reads.restore(); }
+  writeFileSync(path, "a\nchanged and longer\n");
+  assert.equal(readFileTool({ path, start_line: 2 }).content, "changed and longer\n");
+});
+
+// 9 and 10. find_files runs in the worker; searches stop before the kill timer.
+test("find_files runs in the bounded worker and searches stop before the hard deadline", async () => {
+  mkdirSync(join(workspace, "found"), { recursive: true });
+  writeFileSync(join(workspace, "found", "target.md"), "x");
+  const viaWorker = await TOOL_REGISTRY.find_files({ path: workspace, pattern: "target.md" });
+  assert.deepEqual(viaWorker.files.map((path) => basename(path)), ["target.md"]);
+  assert.deepEqual(viaWorker, findFilesTool({ path: workspace, pattern: "target.md" }));
+  const controller = new AbortController(); controller.abort();
+  assert.match((await boundedFindFilesTool({ path: workspace, pattern: "*" }, { signal: controller.signal })).error, /cancelled/);
+  assert.ok(SEARCH_WORK_BUDGET_MS <= constants.DEFAULT_SEARCH_TIMEOUT_MS - 3_000);
+});
+
+// 11. The search privacy check still excludes hardlinked session files.
+test("search excludes hardlinked session files while scanning ordinary files", (t) => {
+  mkdirSync(constants.SESSION_DIR, { recursive: true });
+  const session = join(constants.SESSION_DIR, "linked.json");
+  writeFileSync(session, "PRIVATE-SESSION-TOKEN");
+  try { linkSync(session, join(workspace, "alias.json")); } catch { return t.skip("hard links unavailable"); }
+  writeFileSync(join(workspace, "public.json"), "PRIVATE-SESSION-TOKEN in public");
+  const result = searchFilesTool({ path: workspace, pattern: "PRIVATE-SESSION-TOKEN" });
+  assert.deepEqual(result.matches.map((match) => basename(match.file)), ["public.json"]);
+});
+
+// 17. Case-only renames and cross-volume moves.
+test("move_path allows a case-only rename of the same file", { skip: !windows && process.platform !== "darwin" }, () => {
+  const source = file("Report.txt", "data");
+  const destination = join(workspace, "report.txt");
+  const result = movePathTool({ source, destination });
+  assert.equal(result.action, "moved", JSON.stringify(result));
+  assert.ok(readdirSync(workspace).includes("report.txt"));
+  const other = file("other.txt", "x");
+  assert.match(movePathTool({ source: other, destination }).error, /already exists/);
+});
+
+test("move_path falls back to copy and delete across volumes", (t) => {
+  const source = join(workspace, "cross-src");
+  mkdirSync(join(source, "nested"), { recursive: true });
+  writeFileSync(join(source, "nested", "a.txt"), "payload");
+  const destination = join(workspace, "cross-dst");
+  const restore = mockFs(t, "renameSync", () => { const error = new Error("cross-device link not permitted"); error.code = "EXDEV"; throw error; });
+  let result;
+  try { result = movePathTool({ source, destination }); } finally { restore(); }
+  assert.equal(result.action, "moved", JSON.stringify(result));
+  assert.equal(readFileSync(join(destination, "nested", "a.txt"), "utf8"), "payload");
+  assert.equal(existsSync(source), false);
+});
+
+// 19. New files on filesystems without hard links.
+test("atomicWriteFile creates new files without hard links when linking is unsupported", (t) => {
+  const target = join(workspace, "fat32.txt");
+  const restore = mockFs(t, "linkSync", () => { const error = new Error("operation not permitted"); error.code = "EPERM"; throw error; });
+  try { atomicWriteFile(target, "on exfat"); } finally { restore(); }
+  assert.equal(readFileSync(target, "utf8"), "on exfat");
+  assert.deepEqual(readdirSync(workspace).filter((name) => name.includes(".edith-")), []);
+  assert.throws(() => atomicWriteFile(target, "again"), /EEXIST|exist/);
+});
+
+test("atomicWriteFile reports the original failure, not a cleanup error", (t) => {
+  const target = join(workspace, "masked.txt");
+  const restoreWrite = mockFs(t, "fsyncSync", () => { throw new Error("disk full"); });
+  const restoreUnlink = mockFs(t, "unlinkSync", () => { const error = new Error("cleanup denied"); error.code = "EACCES"; throw error; });
+  try {
+    assert.throws(() => atomicWriteFile(target, "x"), /disk full/);
+  } finally { restoreUnlink(); restoreWrite(); }
+  for (const name of readdirSync(workspace).filter((entry) => entry.includes(".edith-"))) rmSync(join(workspace, name));
+});
+
+// 16. Attachment notes point to extract_document.
+test("non-text attachment notes recommend extract_document for supported formats", () => {
+  const pdf = { name: "report.pdf", mime: "application/pdf", size: 10, path: "/x/report.pdf", kind: "file" };
+  const zip = { name: "bundle.zip", mime: "application/zip", size: 10, path: "/x/bundle.zip", kind: "file" };
+  const text = describeAttachments([pdf, zip]);
+  assert.match(text, /report\.pdf[\s\S]*extract_document/);
+  assert.doesNotMatch(text, /pdftotext/);
+});
+
+test("a pathological search regex can be cancelled without blocking the agent event loop", async () => {
+  const root = mkdtempSync(join(tmpdir(), "edith-search-worker-"));
+  try {
+    writeFileSync(join(root, "sample.txt"), `${"a".repeat(30_000)}!`);
+    const controller = new AbortController();
+    const started = Date.now();
+    const search = boundedSearchFilesTool({ path: root, pattern: "^(a+)+$" }, { signal: controller.signal });
+    setTimeout(() => controller.abort(), 100);
+    const result = await search;
+    assert.equal(result.complete, false);
+    assert.match(result.error, /cancelled/i);
+    assert.ok(Date.now() - started < 2_000);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("missing search roots and large paged reads report explicit limits", () => {
+  const root = mkdtempSync(join(tmpdir(), "edith-file-limits-"));
+  try {
+    assert.equal(searchFilesTool({ path: join(root, "missing"), pattern: "x" }).complete, false);
+    assert.equal(findFilesTool({ path: join(root, "missing"), pattern: "*" }).complete, false);
+    const huge = join(root, "huge.txt");
+    writeFileSync(huge, "x"); truncateSync(huge, 33_000_000);
+    assert.match(readFileTool({ filename: huge, max_lines: 1 }).error, /32 MB/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });

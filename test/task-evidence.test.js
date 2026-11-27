@@ -317,3 +317,21 @@ test('denied and unknown Cua actions cannot be verified by a later positive pred
     { ok: true, verified: true }, 'read-only');
   assert.deepEqual(ledger.actions.map(a => a.state), ['not_executed', 'outcome_unknown', 'outcome_unknown']);
 });
+
+// 5. Unknown untargeted actions block only the identical operation.
+test("an unknown run_shell outcome blocks only the same command, across restore", () => {
+  const evidence = createTaskEvidence("task-shell");
+  const action = evidence.begin("run_shell", { command: "slow-command" });
+  evidence.record("run_shell", { command: "slow-command" }, { timed_out: true, error: "timed out" }, "mutating", action.id);
+  assert.equal(evidence.unknownFor("run_shell", { command: "other-command" }), null);
+  assert.equal(evidence.unknownFor("run_shell", { command: "slow-command" })?.id, action.id);
+  const restored = createTaskEvidence("task-shell", evidence.snapshot());
+  assert.equal(restored.unknownFor("run_shell", { command: "other-command" }), null);
+  assert.equal(restored.unknownFor("run_shell", { command: "slow-command" })?.id, action.id);
+  assert(!JSON.stringify(evidence.snapshot()).includes("slow-command"), "only a digest of the arguments is stored");
+});
+
+test("legacy untargeted unknown records without a digest still block by name", () => {
+  const snapshot = { version: 1, taskId: "legacy", actions: [{ id: "legacy:1", name: "run_shell", target: null, state: "outcome_unknown", expectedRevision: null, observedAt: new Date().toISOString() }], observations: [] };
+  assert.equal(createTaskEvidence("legacy", snapshot).unknownFor("run_shell", { command: "anything" })?.id, "legacy:1");
+});

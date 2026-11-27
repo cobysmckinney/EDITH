@@ -20,7 +20,7 @@ for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1
 const { CONFIG_PATH, CONFIG_DIR, DEFAULT_MAX_CONTEXT_CHARS, MIN_CONTEXT_CHARS } = await import("../src/constants.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
-const { workingSetBoundary } = await import("../src/context.js");
+const { workingSetBoundary, fitRequestHistory, compactHistory, measureRequest, IMAGE_ALLOWANCE_CHARS } = await import("../src/context.js");
 const { modelContextWindow, contextWindowsFromListing, windowBudgetChars, resolveContextBudget, createWindowDetector, cloudProviderWindow, UNKNOWN_WINDOW_TOKENS } =
   await import("../src/context-window.js");
 mkdirSync(CONFIG_DIR, { recursive: true });
@@ -232,4 +232,55 @@ test("the context report breaks the request down without content and /context sh
   await agent.submit("/new");
   assert.equal(agent.contextSnapshot().request, null, "a new conversation starts its own meter");
   agent.quit();
+});
+
+const imagePart = (chars) => ({ type: "image_url", image_url: { url: `data:image/png;base64,${"A".repeat(chars)}`, detail: "high" } });
+
+// 3. An oversized active turn shortens its older tool results instead of failing.
+function activeTurn(resultChars) {
+  return [
+    { role: "user", content: "older task" }, { role: "assistant", content: "older answer" },
+    { role: "user", content: "current task" },
+    { role: "assistant", content: null, tool_calls: [{ id: "a", type: "function", function: { name: "read_file", arguments: "{}" } }] },
+    { role: "tool", tool_call_id: "a", content: JSON.stringify({ content: "x".repeat(resultChars) }) },
+    { role: "assistant", content: null, tool_calls: [{ id: "b", type: "function", function: { name: "read_file", arguments: "{}" } }] },
+    { role: "tool", tool_call_id: "b", content: JSON.stringify({ content: "y".repeat(resultChars) }) },
+  ];
+}
+
+// 1. Images are measured as a fixed allowance, never as base64 characters.
+test("image data URLs count as a fixed allowance and never force compaction", () => {
+  const history = [
+    { role: "user", content: "earlier" }, { role: "assistant", content: "earlier reply" },
+    { role: "user", content: [{ type: "text", text: "look" }, imagePart(500_000)] },
+  ];
+  const measured = measureRequest(history);
+  assert.equal(measured.images, 1);
+  assert(measured.chars < 1_000 + IMAGE_ALLOWANCE_CHARS, `measured ${measured.chars}`);
+  assert.equal(fitRequestHistory(history, (items) => items, null, 20_000, 1), null, "nothing is compacted to make room for an image");
+});
+
+test("an oversized active turn shortens older results, keeps pairing and the latest result", () => {
+  const history = activeTurn(40_000);
+  const fitted = fitRequestHistory(history, (items) => items, null, 60_000, 1);
+  assert(fitted.shortened >= 1);
+  const tools = fitted.history.filter((message) => message.role === "tool");
+  assert.deepEqual(tools.map((message) => message.tool_call_id), ["a", "b"]);
+  assert.equal(JSON.parse(tools[0].content).edith_truncated, true);
+  assert.match(JSON.parse(tools[0].content).note, /truncated/);
+  assert.equal(tools[1].content, history[6].content, "the most recent result stays intact");
+  assert(measureRequest(fitted.history).chars <= 60_000);
+});
+
+test("an active turn whose latest result alone is too large still fails without dropping it", () => {
+  assert.throws(() => fitRequestHistory(activeTurn(80_000), (items) => items, null, 60_000, 1), /single active turn/);
+});
+
+test("shortening alone does not ask the model to summarize", async () => {
+  let summarized = 0;
+  const history = activeTurn(40_000).slice(2);
+  const result = await compactHistory(history, (items) => items, null, 60_000, 1, async () => { summarized++; return "summary"; });
+  assert.equal(summarized, 0);
+  assert.equal(result.dropCount, 0);
+  assert.equal(result.history.length, history.length);
 });

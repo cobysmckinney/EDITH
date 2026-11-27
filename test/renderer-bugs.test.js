@@ -351,3 +351,49 @@ test("a chat hidden behind the browser that waits on the user is named, the show
   assert.equal(awaitingUserNotice([list[0]], A), null);
   assert.equal(awaitingUserNotice([], null), null);
 });
+
+test("EDITH does not take keyboard focus from someone who is typing", async () => {
+  const policy = await import("../src/desktop/renderer/focus-policy.js");
+  const field = (tagName, extra = {}) => ({ tagName, type: "", ...extra });
+  const NOW = 1_000_000;
+
+  // A prompt appears. Typing in a field that still works: focus stays there.
+  assert.equal(policy.promptFocus({ active: field("INPUT", { type: "url" }), lastKeyAt: NOW - 50, now: NOW }), "stay");
+  assert.equal(policy.promptFocus({ active: field("TEXTAREA"), lastKeyAt: 0, now: NOW }), "stay");
+  // The message box was just disabled under the user's hands: the card gets
+  // focus, where Space and Enter answer nothing.
+  assert.equal(policy.promptFocus({ active: field("TEXTAREA", { disabled: true }), lastKeyAt: NOW - 200, now: NOW }), "card");
+  assert.equal(policy.promptFocus({ active: field("BODY"), lastKeyAt: NOW - policy.TYPING_WINDOW_MS + 1, now: NOW }), "card");
+  // A default button that refuses (Deny on a risky action) may still get focus: a stray Enter denies.
+  assert.equal(policy.promptFocus({ active: field("TEXTAREA", { disabled: true }), lastKeyAt: NOW - 200, now: NOW, affirmative: false }), "button");
+  assert.equal(policy.promptFocus({ active: field("INPUT", { type: "url" }), lastKeyAt: NOW - 200, now: NOW, affirmative: false }), "stay");
+  // Nobody is typing: the prompt's default button, as before.
+  assert.equal(policy.promptFocus({ active: field("BODY"), lastKeyAt: NOW - policy.TYPING_WINDOW_MS, now: NOW }), "button");
+  assert.equal(policy.promptFocus({ active: null, lastKeyAt: 0, now: NOW }), "button");
+  assert.ok(policy.ARM_DELAY_MS >= 300, "Approve stays inert long enough to cover a key already on its way down");
+
+  // What counts as a field keystrokes go into.
+  for (const typing of [field("INPUT"), field("INPUT", { type: "search" }), field("INPUT", { type: "password" }), field("TEXTAREA"), field("SELECT"), field("DIV", { isContentEditable: true })]) {
+    assert.equal(policy.isTextEntry(typing), true, JSON.stringify(typing));
+  }
+  for (const other of [null, field("BODY"), field("BUTTON"), field("INPUT", { type: "checkbox" }), field("INPUT", { disabled: true }), field("TEXTAREA", { readOnly: true }), field("DIV")]) {
+    assert.equal(policy.isTextEntry(other), false, JSON.stringify(other));
+  }
+
+  // A finished reply offers the message box focus.
+  const composer = field("TEXTAREA");
+  assert.equal(policy.mayTakeFocus(null), true);
+  assert.equal(policy.mayTakeFocus(field("BODY")), true);
+  assert.equal(policy.mayTakeFocus(composer, { ownField: composer }), true);
+  assert.equal(policy.mayTakeFocus(field("INPUT", { type: "text" })), false, "a chat being renamed, the address bar");
+  assert.equal(policy.mayTakeFocus({ tagName: "BUTTON", closest: (selector) => (selector.includes("dialog") ? {} : null) }), false, "the tour card");
+  assert.equal(policy.mayTakeFocus({ tagName: "BUTTON", closest: () => null }), true);
+
+  // Only keys that type something count as typing.
+  const before = policy.lastTypedAt();
+  for (const key of ["Shift", "Control", "Alt", "Meta", "Tab", "Escape"]) policy.noteKey({ key, target: field("TEXTAREA") }, NOW);
+  policy.noteKey({ key: "Enter", target: field("BUTTON") }, NOW);
+  assert.equal(policy.lastTypedAt(), before);
+  policy.noteKey({ key: "a", target: field("TEXTAREA") }, NOW);
+  assert.equal(policy.lastTypedAt(), NOW);
+});

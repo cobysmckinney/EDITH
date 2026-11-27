@@ -434,3 +434,8 @@ test("check_script runs through the agent as a read-only tool", windowsOnly, asy
   assert.equal(result.ok, true);
   assert.equal(result.available, true);
 });
+
+test("a complete Windows PowerShell 5.1 parameter is not reported as a PowerShell 7-only one", { skip: process.platform !== "win32" }, async () => {
+  const result = await checkScript({ text: "$name = Split-Path $PSCommandPath -Leaf\nGet-ChildItem -Fo", target_version: "5.1" });
+  assert.deepEqual((result.compatibility ?? []).filter((issue) => /7-only/.test(issue.issue)), []);
+});
