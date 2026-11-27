@@ -97,7 +97,7 @@ export async function reviewBotChat(id, { callModel, signal }) {
   // A run or the user wrote the notebook while the model was thinking.
   if (readNotebook(id) !== notebook) return { status: "conflict" };
   let written;
-  try { written = writeNotebook(id, proposal.notebook); }
+  try { written = writeNotebook(id, proposal.notebook, { by: "review" }); }
   catch (error) { clearPendingChat(id, through); return { status: "rejected", reason: error.message }; }
   clearPendingChat(id, through);
   return written.changed ? { status: "updated", summary: proposal.summary, name: bot.name, version: notebookVersion(id) } : { status: "unchanged" };

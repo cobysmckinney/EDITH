@@ -1,0 +1,477 @@
+// Scheduled tasks and bots, from the user's side: running while EDITH is
+// closed (#227), changing a task in place, its run history and turning it
+// into a bot (#228), what a run's notification says and where the welcome
+// brief leads (#230), and a bot's notebook history (#232).
+import test, { after, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+const fixture = mkdtempSync(join(tmpdir(), "edith-bots-scheduling-"));
+const originalCwd = process.cwd();
+const originalEnv = { ...process.env };
+const home = join(fixture, "home");
+const workspace = join(fixture, "workspace");
+mkdirSync(home); mkdirSync(workspace);
+process.env.HOME = home; process.env.USERPROFILE = home;
+process.chdir(workspace);
+for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
+
+const { CONFIG_DIR, SCHEDULE_RUNS_DIR, BOTS_DIR } = await import("../src/constants.js");
+const schedule = await import("../src/schedule.js");
+const bots = await import("../src/bots.js");
+const scheduler = await import("../src/scheduler.js");
+const { createAgent } = await import("../src/agent.js");
+const { finishReply } = await import("../src/api.js");
+const data = await import("../src/desktop/data.js");
+const botsData = await import("../src/desktop/bots-data.js");
+const { default: botsFeature } = await import("../src/features/bots.js");
+const daemon = await import("../src/scheduler-daemon.js");
+const autostart = await import("../src/desktop/autostart.js");
+const view = await import("../src/desktop/renderer/schedule-view.js");
+const botsView = await import("../src/desktop/renderer/bots-view.js");
+
+after(() => {
+  process.chdir(originalCwd);
+  process.env = originalEnv;
+  rmSync(fixture, { recursive: true, force: true, maxRetries: 5 });
+});
+
+beforeEach(() => {
+  rmSync(CONFIG_DIR, { recursive: true, force: true });
+  bots.setActiveBotRun(null);
+});
+
+const final = (text) => finishReply({ role: "assistant", content: text }, "stop");
+const call = (name, args) => finishReply({ role: "assistant", content: null,
+  tool_calls: [{ id: `call-${name}`, type: "function", function: { name, arguments: JSON.stringify(args) } }] }, "tool_calls");
+
+function runScripted(id, api, notifications = []) {
+  return scheduler.runJobHere(id, {
+    createAgent: (ui, deps) => createAgent(ui, { ...deps, executeLlmCall: api, loadCustomTools: async () => [] }),
+    notify: async (args) => { notifications.push(args); },
+  });
+}
+
+function writeRun(id, started, outcome = "Finished", report = "Done.") {
+  const directory = join(SCHEDULE_RUNS_DIR, id);
+  mkdirSync(directory, { recursive: true });
+  writeFileSync(join(directory, `${started.replace(/[:.]/g, "-")}.md`),
+    `# Job\n\n- Started: ${started}\n- Finished: ${started}\n- Outcome: ${outcome}\n- Session: s-${started.slice(11, 13)}\n- Report length: ${report.length}\n\n## Report\n\n${report}\n`);
+}
+
+// --- #232: notebook history -------------------------------------------------------
+
+test("after five runs the notebook as it was before run 2 can be viewed and restored, and each run says what it changed", () => {
+  const bot = bots.createBot({ name: "Inbox", mission: "Triage the inbox." });
+  const starts = [1, 2, 3, 4, 5].map((day) => `2026-11-0${day}T08:00:00.000Z`);
+  starts.forEach((started, index) => {
+    writeRun(bot.id, started);
+    bots.setActiveBotRun(bot.id, { started });
+    const result = bots.writeNotebook(bot.id, `- Lesson ${index + 1}`, { by: "run", run: bots.activeBotRunStarted() });
+    assert.equal(result.version, index + 1);
+  });
+  bots.setActiveBotRun(null);
+  const history = bots.notebookHistory(bot.id);
+  assert.deepEqual(history.map((entry) => entry.version), [5, 4, 3, 2, 1]);
+  const beforeRun2 = history.find((entry) => entry.version === 1);
+  assert.equal(beforeRun2.text, "- Lesson 1");
+  assert.equal(beforeRun2.by, "run");
+  assert.equal(beforeRun2.run, starts[0]);
+  assert.equal(history[0].diff, "- - Lesson 4\n+ - Lesson 5");
+  assert.equal(beforeRun2.diff, "+ - Lesson 1", "the first version is compared with an empty notebook");
+  // Each run carries the version it wrote.
+  const runs = bots.recentRuns(bot.id);
+  assert.deepEqual(runs.map((run) => run.notebookVersion), [5, 4, 3, 2, 1]);
+  assert.match(bots.runReportPost(runs[0]).text, /Notebook changed \(version 5\)/);
+  assert.doesNotMatch(bots.runReportPost({ outcome: "Finished", report: "x" }).text, /Notebook changed/);
+  // Restore version 1 from the Bots page: a new version of its own.
+  const restored = botsData.botActionFromDesktop(bot.id, "restore-notebook-version", 1);
+  assert.equal(restored.bots[0].notebook, "- Lesson 1");
+  const latest = bots.notebookHistory(bot.id)[0];
+  assert.deepEqual([latest.version, latest.by, latest.from], [6, "restore", 1]);
+  // And the history view main sends.
+  assert.equal(botsData.notebookHistoryView(bot.id)[0].version, 6);
+  assert.throws(() => botsData.botActionFromDesktop(bot.id, "restore-notebook-version", "1"), /Invalid notebook version/);
+  assert.throws(() => bots.restoreNotebookVersion(bot.id, 99), /no longer kept/);
+});
+
+test("a real bot run records the notebook it wrote as that run's", async () => {
+  const bot = bots.createBot({ name: "Price watch", mission: "Report the widget price." });
+  let step = 0;
+  const result = await runScripted(bot.id, async () => (++step === 1
+    ? call("bot_notebook", { id: bot.id, notebook: "- Price is on the pricing page." }) : final("Widgets cost $4.")));
+  assert.equal(result.outcome, "Finished");
+  const [run] = bots.recentRuns(bot.id);
+  assert.equal(run.notebookVersion, 1);
+  const [entry] = bots.notebookHistory(bot.id);
+  assert.equal(entry.by, "run");
+  assert.equal(`${entry.run.replace(/[:.]/g, "-")}.md`, readdirSync(join(SCHEDULE_RUNS_DIR, bot.id)).find((name) => name.endsWith(".md")));
+  // A chat turn (no active run) is recorded as the chat's.
+  botsFeature.handlers.bot_notebook({ id: bot.id, notebook: "- Price is on the pricing page.\n- In dollars." }, {});
+  assert.equal(bots.notebookHistory(bot.id)[0].by, "chat");
+});
+
+test("history keeps the newest 30 versions, records a notebook from before it existed, and goes with the bot", () => {
+  const bot = bots.createBot({ name: "Keeper", mission: "Keep notes." });
+  // A notebook written before history was kept.
+  mkdirSync(BOTS_DIR, { recursive: true });
+  writeFileSync(join(BOTS_DIR, `${bot.id}.md`), "- Old lesson\n");
+  bots.writeNotebook(bot.id, "- New lesson", { by: "user" });
+  let history = bots.notebookHistory(bot.id);
+  assert.deepEqual(history.map((entry) => [entry.version, entry.by]), [[2, "user"], [1, "earlier"]]);
+  assert.equal(history[1].diff, null);
+  // Undo last change is a version too.
+  bots.restorePreviousNotebook(bot.id);
+  assert.deepEqual(bots.notebookHistory(bot.id)[0].by, "undo");
+  for (let index = 0; index < 35; index++) bots.writeNotebook(bot.id, `- Lesson ${index}`, { by: "review" });
+  history = bots.notebookHistory(bot.id);
+  assert.equal(history.length, bots.NOTEBOOK_VERSIONS_KEPT);
+  assert.equal(history[0].version, 38);
+  assert.equal(history.at(-1).diff, null, "the oldest kept version's predecessor is gone");
+  bots.deleteBot(bot.id);
+  assert.equal(existsSync(join(BOTS_DIR, `${bot.id}.history`)), false);
+});
+
+test("the Bots page labels who wrote a version and counts its changes", () => {
+  assert.equal(botsView.notebookAuthorText({ by: "restore", from: 3 }), "Restored version 3");
+  assert.equal(botsView.notebookAuthorText({ by: "run", run: "R" }, (iso) => `at ${iso}`), "Unattended run of at R");
+  assert.equal(botsView.diffCountText("  a\n- b\n+ c\n+ d"), "+2 −1");
+  assert.equal(botsView.diffCountText(null), "");
+});
+
+// --- #228: changing a task in place, its runs, and making it a bot -----------------
+
+test("a task's name, timing, instructions and computer switch change in place, keeping its id, runs and next run", () => {
+  const now = Date.parse("2026-11-27T10:00:00.000Z");
+  const task = schedule.addJob({ name: "Briefing", schedule: "every 1d", prompt: "Summarize my inbox." });
+  schedule.updateJobs((jobs) => jobs.map((job) => ({ ...job, runs: 4, next_run_at: "2026-11-28T08:00:00.000Z" })));
+  writeRun(task.id, "2026-11-26T08:00:00.000Z");
+  // A rename leaves the next run where it was.
+  let updated = schedule.updateJob(task.id, { name: "Morning briefing", schedule: "every 1d" }, undefined, now);
+  assert.deepEqual([updated.id, updated.name, updated.runs, updated.next_run_at], [task.id, "Morning briefing", 4, "2026-11-28T08:00:00.000Z"]);
+  // A new schedule moves it.
+  updated = schedule.updateJob(task.id, { schedule: "30 7 * * *", prompt: "Summarize my inbox and calendar.", allowComputer: true }, undefined, now);
+  assert.equal(updated.schedule, "30 7 * * *");
+  assert.notEqual(updated.next_run_at, "2026-11-28T08:00:00.000Z");
+  assert.equal(updated.prompt, "Summarize my inbox and calendar.");
+  assert.equal(updated.allow_computer, true);
+  // The same messages as on creation.
+  assert.throws(() => schedule.updateJob(task.id, { schedule: "every 1m" }), /at least 5 minutes/);
+  assert.throws(() => schedule.updateJob(task.id, { schedule: "at 2020-01-01 09:00" }), /never runs in the future/);
+  assert.throws(() => schedule.updateJob(task.id, { name: "  " }), /name is required/);
+  // A queued Run now survives a schedule change.
+  schedule.queueJobRun(task.id, undefined, now);
+  assert.equal(schedule.updateJob(task.id, { schedule: "every 2h" }, undefined, now + 1000).next_run_at, new Date(now).toISOString());
+  // From the desktop, with the payload checked.
+  const viewAfter = data.jobActionFromDesktop(task.id, "edit", { name: "Briefing", schedule: "every 2h", prompt: "Summarize.", allowComputer: false });
+  const job = viewAfter.jobs.find((entry) => entry.id === task.id);
+  assert.deepEqual([job.name, job.prompt, job.runs], ["Briefing", "Summarize.", 4]);
+  assert.equal(job.recentRuns.length, 1);
+  assert.equal(job.recentRuns[0].outcome, "Finished");
+  assert.equal(job.recentRuns[0].session, "s-08");
+  assert.throws(() => data.jobActionFromDesktop(task.id, "edit", { name: "x", schedule: 5 }), /Invalid scheduled task/);
+});
+
+test("a health check changes only its name and timing; a bot is changed as a bot", () => {
+  const health = schedule.addJob({ kind: "health", health: { checks: null, notify: "changes" }, name: "Health", schedule: "every 1d", prompt: "Health checks." });
+  const after = data.jobActionFromDesktop(health.id, "edit", { name: "Daily health", schedule: "every 2d" }).jobs.find((job) => job.id === health.id);
+  assert.deepEqual([after.name, after.schedule, after.prompt], ["Daily health", "every 2d", "Health checks."]);
+  assert.throws(() => data.jobActionFromDesktop(health.id, "make-bot"), /runs checks directly/);
+  const bot = bots.createBot({ name: "Bot", mission: "Do it." });
+  assert.throws(() => schedule.updateJob(bot.id, { name: "x" }), /is a bot/);
+  assert.match(schedule.updateScheduledTaskTool({ id: bot.id, name: "x" }).error, /bot_update/);
+});
+
+test("update_scheduled_task changes a task from chat, and unattended runs cannot use it", () => {
+  const task = schedule.addJob({ name: "Briefing", schedule: "0 8 * * *", prompt: "Summarize." });
+  const result = botsFeature.handlers.update_scheduled_task({ id: task.id, schedule: "30 7 * * *" }, {});
+  assert.equal(result.action, "task_updated");
+  assert.equal(schedule.findJob(task.id).schedule, "30 7 * * *");
+  assert.match(botsFeature.assess.update_scheduled_task({ id: task.id }, { headless: true }).blocked.error, /not available in unattended runs/);
+  assert.equal(botsFeature.assess.update_scheduled_task({ id: task.id }, { headless: false }), null);
+  assert.match(botsFeature.handlers.update_scheduled_task({ id: task.id, name: "x" }, { headless: () => true }).error, /not available/);
+  assert.equal(schedule.findJob(task.id).name, "Briefing");
+  assert.ok(botsFeature.definitions.some((definition) => definition.function.name === "update_scheduled_task"));
+  assert.match(schedule.updateScheduledTaskTool({ id: "nope" }).error, /No scheduled task/);
+});
+
+test("Make this a bot moves the task to Bots with its runs, and nothing is left on Schedule", async () => {
+  const task = schedule.addJob({ name: "Supplier check", schedule: "every 4h", prompt: "Check the supplier portal." });
+  writeRun(task.id, "2026-11-26T08:00:00.000Z", "Needs attention", "The portal asked for a new password.");
+  const { saveSession, listSessions } = await import("../src/sessions.js");
+  saveSession({ title: "[Scheduled] Supplier check", messages: [{ role: "user", content: "x" }] }, { scheduledJob: task.id });
+  assert.equal(botsData.withoutBotSessions(listSessions()).length, 1);
+  const result = data.jobActionFromDesktop(task.id, "make-bot");
+  assert.equal(result.bot, task.id);
+  assert.equal(result.jobs.some((job) => job.id === task.id), false);
+  const bot = botsData.botsView().bots.find((entry) => entry.id === task.id);
+  assert.equal(bot.mission, "Check the supplier portal.");
+  assert.equal(bot.recentRuns[0].outcome, "Needs attention");
+  assert.equal(bot.unreadReports, 1, "the bot's chat is owed the newest report");
+  assert.equal(botsData.withoutBotSessions(listSessions()).length, 0, "its saved runs leave History with it");
+  assert.throws(() => data.jobActionFromDesktop(task.id, "make-bot"), /no longer exists/);
+  assert.equal(view.canBecomeBot({ kind: "health" }), false);
+  assert.equal(view.canBecomeBot({ lastStatus: "running" }), false);
+  assert.equal(view.canBecomeBot({ lastStatus: "Finished" }), true);
+});
+
+test("a task's new results are marked until its row is opened", () => {
+  const task = schedule.addJob({ name: "Mail", schedule: "every 1h", prompt: "Check mail." });
+  assert.equal(data.scheduleView().jobs[0].newResults, 0);
+  writeRun(task.id, "2026-11-26T08:00:00.000Z");
+  assert.equal(data.scheduleView().jobs[0].newResults, 1);
+  assert.equal(data.jobActionFromDesktop(task.id, "seen").jobs[0].newResults, 0);
+  writeRun(task.id, "2026-11-26T09:00:00.000Z");
+  writeRun(task.id, "2026-11-26T10:00:00.000Z");
+  assert.equal(data.scheduleView().jobs[0].newResults, 2);
+  assert.equal(view.newResultsText({ newResults: 2 }), "2 new results");
+  assert.equal(view.newResultsText({ newResults: 1 }), "New result");
+  assert.equal(view.newResultsText({}), "");
+  assert.equal(data.overviewView().newResults, 1);
+});
+
+// --- #230: notifications and the welcome brief ------------------------------------
+
+test("a run that ends Needs attention says why in its notification, not 'inspect private session'", async () => {
+  const task = schedule.addJob({ name: "Portal", schedule: "every 4h", prompt: "Check the portal." });
+  const notifications = [];
+  const report = "## Summary\n\n**Could not sign in** to the supplier portal: the password expired. Everything else is done.";
+  const api = async () => final(report);
+  // A scripted run whose UI reports Needs attention.
+  const result = await scheduler.runJobHere(task.id, {
+    createAgent: (ui, deps) => {
+      const agent = createAgent(ui, { ...deps, executeLlmCall: api, loadCustomTools: async () => [] });
+      const submit = agent.submit.bind(agent);
+      agent.submit = async (text) => { await submit(text); ui.endRun("Needs attention"); };
+      return agent;
+    },
+    notify: async (args) => { notifications.push(args); },
+  });
+  assert.equal(result.outcome, "Needs attention");
+  assert.equal(notifications[0].message, "Needs attention: Could not sign in to the supplier portal: the password expired. Everything else is done.");
+  assert.doesNotMatch(notifications[0].message, /private session/);
+  assert.deepEqual(result.notice, { message: notifications[0].message });
+});
+
+test("notification text: the opening of the report, bounded, with helper coverage after it", () => {
+  assert.equal(scheduler.runNoticeMessage("Finished", "Widgets cost $4."), "Widgets cost $4.");
+  assert.equal(scheduler.runNoticeMessage("Failed", ""), "Failed.");
+  assert.equal(scheduler.runNoticeMessage("Partial", "Found 3 of 4 invoices.", { partial: true, gaps: 1 }), "Partial: Found 3 of 4 invoices. · Helpers partial (1 gap)");
+  const long = `${"word ".repeat(30)}end. ${"more ".repeat(60)}`;
+  const opening = scheduler.reportOpening(long);
+  assert.ok(opening.length <= 200, opening);
+  assert.ok(opening.endsWith("end."), opening);
+  assert.ok(scheduler.reportOpening("x".repeat(500)).length <= 200);
+  assert.equal(scheduler.reportOpening("- **Flagged** [two](https://example.com) mails"), "Flagged two mails");
+});
+
+test("with the desktop as owner, the run shows no notification of its own and the scheduler raises it with the job", async () => {
+  const task = schedule.addJob({ name: "Owner", schedule: "every 1h", prompt: "x" });
+  schedule.queueJobRun(task.id);
+  const seen = [];
+  const raised = [];
+  const runJob = async (job, options) => { seen.push(options.env ?? {}); return { outcome: "Finished", sessionId: "s9", runRecord: "r", notice: { message: "All done." } }; };
+  const owner = scheduler.startScheduler({ intervalMs: 60_000, runJob, ownerNotifies: true, role: "desktop", notify: async (args) => { raised.push(args); } });
+  try { await owner.tick(); } finally { owner.stop(); }
+  assert.equal(seen[0][scheduler.OWNER_NOTIFIES_ENV], "1");
+  assert.equal(raised.length, 1);
+  assert.equal(raised[0].message, "All done.");
+  assert.deepEqual(raised[0].job, { id: task.id, name: "Owner", kind: null });
+  assert.equal(raised[0].result.sessionId, "s9");
+  // Without ownerNotifies the run shows its own; the scheduler does not repeat it.
+  schedule.queueJobRun(task.id);
+  const plain = [];
+  const other = scheduler.startScheduler({ intervalMs: 60_000, runJob, notify: async (args) => { plain.push(args); } });
+  try { await other.tick(); } finally { other.stop(); }
+  assert.deepEqual(seen[1], {});
+  assert.deepEqual(plain, []);
+});
+
+test("the lock says which kind of process runs the scheduler", async () => {
+  let status = null;
+  const owner = scheduler.startScheduler({ intervalMs: 60_000, runJob: async () => ({ outcome: "Finished" }), role: "background" });
+  try { await owner.tick(); status = scheduler.schedulerStatus(); } finally { owner.stop(); }
+  assert.equal(status.running, true);
+  assert.equal(status.role, "background");
+});
+
+test("the welcome brief counts bots in next up and lists the runs since the user last looked", () => {
+  const now = Date.parse("2026-11-27T12:00:00.000Z");
+  const bot = bots.createBot({ name: "Inbox bot", mission: "Triage.", schedule: "every 1h" });
+  schedule.updateJobs((jobs) => jobs.map((job) => ({ ...job, next_run_at: "2026-11-27T13:00:00.000Z" })));
+  writeRun(bot.id, "2026-11-27T11:00:00.000Z", "Needs attention", "A client wrote.");
+  writeRun(bot.id, "2026-11-27T09:00:00.000Z", "Finished");
+  const overview = data.overviewView("2026-11-27T10:00:00.000Z", now);
+  assert.deepEqual(overview.next, { name: "Inbox bot", at: "2026-11-27T13:00:00.000Z", bot: true, id: bot.id });
+  assert.equal(overview.nextJob, null, "nextJob stays tasks-only for older renderers");
+  assert.deepEqual(overview.recentRuns, [{ jobId: bot.id, name: "Inbox bot", bot: true, outcome: "Needs attention", started: "2026-11-27T11:00:00.000Z", session: "s-11" }]);
+  assert.equal(JSON.stringify(overview).includes("A client wrote"), false, "no report text on the welcome screen");
+  // No time given: the last day; an invalid one is ignored.
+  assert.equal(data.overviewView(null, now).recentRuns.length, 2);
+  assert.equal(data.overviewView("yesterday", now).recentRuns.length, 2);
+});
+
+// --- #227: running while EDITH is closed ------------------------------------------
+
+test("the scheduler notice says which process runs tasks and what happens while EDITH is closed, without npm", () => {
+  const notices = [
+    view.schedulerNotice({ enabled: true, running: true, here: true }, { supported: true, enabled: false }),
+    view.schedulerNotice({ enabled: true, running: true, role: "background" }, { supported: true, enabled: true }),
+    view.schedulerNotice({ enabled: true }, { supported: true, enabled: true, switchedOffElsewhere: true }),
+    view.schedulerNotice({ enabled: false }),
+    view.schedulerNotice({ enabled: true, running: true }),
+  ].map((notice) => notice.text);
+  for (const text of notices) assert.doesNotMatch(text, /npm/);
+  assert.match(notices[0], /This window runs scheduled tasks[\s\S]*turn on Run when EDITH is closed/);
+  assert.match(notices[1], /background scheduler runs scheduled tasks, also while this window is open[\s\S]*starts when you sign in/);
+  assert.match(notices[2], /switched off in the system's startup apps/);
+  assert.match(notices[4], /Another EDITH window or terminal/);
+  assert.equal(view.offerBackground({ supported: true, enabled: false }, 1), true);
+  assert.equal(view.offerBackground({ supported: true, enabled: false }, 0), false);
+  assert.equal(view.offerBackground({ supported: false, enabled: false }, 3), false);
+  const storage = new Map();
+  const fake = { getItem: (key) => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) };
+  assert.equal(view.backgroundOfferDismissed(fake), false);
+  view.dismissBackgroundOffer(fake);
+  assert.equal(view.backgroundOfferDismissed(fake), true);
+});
+
+// A stand-in for reg.exe: a map of values, answering like `reg query`.
+function fakeRegistry() {
+  const values = new Map();
+  const calls = [];
+  const reg = async (args) => {
+    calls.push(args);
+    const [verb, key, , name] = args;
+    const id = `${key}|${name}`;
+    if (verb === "query") {
+      const value = values.get(id);
+      return value ? { ok: true, stdout: `\r\n${key}\r\n    ${name}    ${value.type}    ${value.data}\r\n\r\n` } : { ok: false, stdout: "" };
+    }
+    if (verb === "add") { values.set(id, { type: args[5], data: args[7] }); return { ok: true, stdout: "" }; }
+    if (verb === "delete") return { ok: values.delete(id), stdout: "" };
+    return { ok: false, stdout: "" };
+  };
+  return { reg, values, calls };
+}
+
+const RUN_KEY = String.raw`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`;
+const APPROVED_KEY = String.raw`HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run`;
+
+test("Windows: the switch writes a Run value that starts the install folder's launcher hidden, and removes it", async () => {
+  const registry = fakeRegistry();
+  const root = String.raw`C:\Users\Some One\EDITH`;
+  const start = autostart.createSignInStart({ platform: "win32", node: String.raw`C:\Program Files\nodejs\node.exe`, root, reg: registry.reg, home });
+  assert.deepEqual(await start.status(), { supported: true, enabled: false, running: false });
+  const enabled = await start.enable();
+  assert.deepEqual(enabled, { supported: true, enabled: true, running: false, current: true, switchedOffElsewhere: false });
+  const value = registry.values.get(`${RUN_KEY}|${autostart.ENTRY_NAME}`);
+  assert.equal(value.type, "REG_SZ");
+  assert.equal(value.data, String.raw`"C:\Program Files\nodejs\node.exe" "C:\Users\Some One\EDITH\src\main.js" scheduler --detach --sign-in`);
+  assert.doesNotMatch(value.data, /versions/, "it points at the launcher, not a versions/<commit> folder");
+  assert.equal(daemon.backgroundWanted(), true);
+  // Switched off in Task Manager's Startup apps.
+  registry.values.set(`${APPROVED_KEY}|${autostart.ENTRY_NAME}`, { type: "REG_BINARY", data: "030000000000000000000000" });
+  assert.equal((await start.status()).switchedOffElsewhere, true);
+  // Turning it on again here clears that.
+  await start.enable();
+  assert.equal((await start.status()).switchedOffElsewhere, false);
+  assert.deepEqual(await start.disable(), { supported: true, enabled: false, running: false });
+  assert.equal(registry.values.size, 0);
+  assert.equal(daemon.backgroundWanted(), false);
+});
+
+test("Windows: an entry left pointing elsewhere is rewritten while the switch is on, and never created when it is off", async () => {
+  const registry = fakeRegistry();
+  const start = autostart.createSignInStart({ platform: "win32", node: "C:\\node\\node.exe", root: "C:\\EDITH", reg: registry.reg, home });
+  registry.values.set(`${RUN_KEY}|${autostart.ENTRY_NAME}`, { type: "REG_SZ", data: "\"C:\\old\\node.exe\" \"C:\\Old\\src\\main.js\" scheduler" });
+  assert.equal(await start.repair(), false, "the switch is off: left alone");
+  daemon.setBackgroundWanted(true);
+  assert.equal((await start.status()).current, false);
+  assert.equal(await start.repair(), true);
+  assert.equal((await start.status()).current, true);
+  registry.values.clear();
+  assert.equal(await start.repair(), false, "no entry: none is created");
+  assert.equal(registry.values.size, 0);
+});
+
+test("without the Node.js the launcher started, the switch explains instead of writing", async () => {
+  const registry = fakeRegistry();
+  const start = autostart.createSignInStart({ platform: "win32", node: undefined, root: "C:\\EDITH", reg: registry.reg, home });
+  const status = await start.status();
+  assert.equal(status.supported, false);
+  assert.match(status.reason, /shortcut/);
+  await assert.rejects(start.enable(), /shortcut/);
+  const other = autostart.createSignInStart({ platform: "aix", node: "/n", root: "/r", home });
+  assert.equal((await other.status()).supported, false);
+});
+
+test("Linux and macOS: an autostart entry and a LaunchAgent that run the launcher", async () => {
+  const root = "/opt/edith $HOME";
+  const linux = autostart.createSignInStart({ platform: "linux", node: "/usr/bin/node", root, home });
+  await linux.enable();
+  const desktop = readFileSync(join(home, ".config", "autostart", "edith-scheduler.desktop"), "utf8");
+  assert.match(desktop, /^Exec="\/usr\/bin\/node" "\/opt\/edith \\\$HOME\/src\/main\.js" "scheduler" "--sign-in"$/m);
+  assert.match(desktop, /^Terminal=false$/m);
+  assert.equal((await linux.status()).current, true);
+  await linux.disable();
+  assert.equal(existsSync(join(home, ".config", "autostart", "edith-scheduler.desktop")), false);
+
+  const mac = autostart.createSignInStart({ platform: "darwin", node: "/usr/local/bin/node", root: "/Users/a&b/EDITH", home });
+  await mac.enable();
+  const plist = readFileSync(join(home, "Library", "LaunchAgents", "computer.ascii.edith.scheduler.plist"), "utf8");
+  assert.match(plist, /<string>\/Users\/a&amp;b\/EDITH\/src\/main\.js<\/string>/);
+  assert.match(plist, /<key>RunAtLoad<\/key>\s*<true\/>/);
+  assert.doesNotMatch(plist, /--detach/);
+  assert.equal((await mac.status()).current, true);
+  await mac.disable();
+  assert.equal((await mac.status()).enabled, false);
+});
+
+test("closing the window starts the background scheduler only when the switch is on and none runs", () => {
+  const spawned = [];
+  const spawnProcess = (executable, args, options) => { spawned.push({ executable, args, options }); return { unref() {}, on() {} }; };
+  const start = autostart.createSignInStart({ platform: "linux", node: "/usr/bin/node", root: "/opt/edith", home, spawnProcess });
+  assert.equal(start.startNow(), false, "off");
+  daemon.setBackgroundWanted(true);
+  assert.equal(start.startNow(), true);
+  assert.deepEqual(spawned[0].args, ["/opt/edith/src/main.js", "scheduler", "--sign-in"]);
+  assert.equal(spawned[0].options.detached, true);
+  assert.equal(spawned[0].options.windowsHide, true);
+  // One is already running (another live process holds the claim).
+  writeFileSync(daemon.DAEMON_LOCK_PATH, JSON.stringify({ pid: process.ppid, started: new Date().toISOString() }));
+  assert.equal(start.startNow(), false);
+  assert.equal(spawned.length, 1);
+});
+
+test("only one background scheduler runs at a time", () => {
+  mkdirSync(CONFIG_DIR, { recursive: true });
+  writeFileSync(daemon.DAEMON_LOCK_PATH, JSON.stringify({ pid: process.ppid }));
+  assert.equal(daemon.claimDaemon(), false, "a live one holds it");
+  writeFileSync(daemon.DAEMON_LOCK_PATH, JSON.stringify({ pid: 2147483646 }));
+  assert.equal(daemon.claimDaemon(), true, "a dead one's claim is taken over");
+  assert.equal(daemon.runningDaemon().pid, process.pid);
+  daemon.releaseDaemon();
+  assert.equal(existsSync(daemon.DAEMON_LOCK_PATH), false);
+});
+
+const MAIN = fileURLToPath(new URL("../src/main.js", import.meta.url));
+
+test("a sign-in start with the switch off exits at once and runs nothing", () => {
+  const result = spawnSync(process.execPath, [MAIN, "scheduler", "--sign-in"], { env: { ...process.env, HOME: home, USERPROFILE: home }, encoding: "utf8", timeout: 60_000 });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /Run when EDITH is closed is off; exiting\./);
+  assert.equal(existsSync(join(CONFIG_DIR, "scheduler.lock")), false);
+});
+
+test("a second background scheduler exits instead of waiting", () => {
+  mkdirSync(CONFIG_DIR, { recursive: true });
+  writeFileSync(daemon.DAEMON_LOCK_PATH, JSON.stringify({ pid: process.ppid }));
+  const result = spawnSync(process.execPath, [MAIN, "scheduler"], { env: { ...process.env, HOME: home, USERPROFILE: home }, encoding: "utf8", timeout: 60_000 });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /Another EDITH background scheduler \(pid \d+\) is already running; exiting\./);
+});
