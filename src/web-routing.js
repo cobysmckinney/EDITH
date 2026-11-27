@@ -1,8 +1,9 @@
 // Where web pages that need a sign-in or interaction go.
 //
-// EDITH's own browser (the `browser` feature) exists only in the desktop app.
-// There, websites belong to it; in the terminal and in scheduled runs the
-// computer tool on the user's own browser is the only route. Every text that
+// EDITH's own browser (the `browser` feature) exists only in the desktop app
+// and the scheduled runs it starts (src/browser/run-channel.js). There,
+// websites belong to it; in the terminal the computer tool on the user's own
+// browser is the only route. Every text that
 // tells the model which one to use asks this module, so the always-sent
 // prompt, the web_fetch wording and the built-in skills agree.
 //

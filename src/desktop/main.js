@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { createAgent } from '../agent.js';
 import { collectDebugPack, saveDebugPack, setDebugStateProvider } from '../debug.js';
 import { installCrashReporting, reportIncident, onIncidentSaved } from '../incidents.js';
-import { startScheduler, sendRunNotification } from '../scheduler.js';
+import { startScheduler, sendRunNotification, spawnJobProcess } from '../scheduler.js';
 import * as data from './data.js';
 import { windowsAdminAvailable } from '../features/windows-admin.js';
 import * as learning from './learning-data.js';
@@ -39,7 +39,8 @@ import { createConnectionsController } from './connections.js';
 import { startFeatureBackground } from '../features/index.js';
 import { trustSystemCertificates } from '../system-ca.js';
 import { createBrowserManager } from './browser-view.js';
-import { setBrowserHost } from '../browser/host.js';
+import { setBrowserHost, browserHost } from '../browser/host.js';
+import { browserRunServer } from '../browser/run-channel.js';
 import { createDictationController, microphonePermissions, workerEnvironment } from './dictation.js';
 import { WORKER_PATH as DICTATION_WORKER } from '../dictation/transcriber.js';
 
@@ -581,9 +582,11 @@ function installDictationHandlers() {
 // tool's host (the agent's side). Its pages never reach these handlers: only
 // the main window's own page passes `handle`.
 function installBrowserHandlers() {
-  browser = createBrowserManager({ profilePath: join(CONFIG_DIR, 'browser'), send: sendEvent });
+  browser = createBrowserManager({ profilePath: join(CONFIG_DIR, 'browser'), send: sendEvent,
+    // EDITH handed a tab to the user and waits: get their attention.
+    onHandoff: () => { if (window && !window.isDestroyed() && !window.isFocused()) window.flashFrame(true); } });
   browser.attachWindow(window);
-  setBrowserHost({ run: browser.run, describe: browser.describe });
+  setBrowserHost({ run: browser.run, describe: browser.describe, endRun: browser.endRun });
   app.on('before-quit', () => { setBrowserHost(null); browser.dispose(); });
   const tab = id => {
     if (typeof id !== 'string' || !/^t[1-9][0-9]{0,5}$/.test(id)) throw new Error('Invalid tab.');
@@ -620,6 +623,11 @@ function installBrowserHandlers() {
     if (typeof requestId !== 'string' || !/^c[1-9][0-9]{0,8}$/.test(requestId)) throw new Error('Invalid certificate request.');
     if (index !== null && !(Number.isSafeInteger(index) && index >= 0 && index < 50)) throw new Error('Invalid certificate choice.');
     return browser.user.chooseCertificate(tab(id), requestId, index);
+  });
+  // The user hands back a tab EDITH handed them: done, or "I can't do this".
+  handle('browser:handoff', (id, done) => {
+    if (typeof done !== 'boolean') throw new Error('Invalid hand-off answer.');
+    return browser.user.handoff(tab(id), done);
   });
   handle('browser:clear-data', () => browser.user.clearData());
   handle('browser:show-download', id => {
@@ -771,7 +779,9 @@ app.whenReady().then(async () => {
   window.webContents.session.setPermissionCheckHandler(permissions.check);
   window.on('focus', () => window.flashFrame(false));
   chats = createChats();
-  const scheduler = startScheduler({ notify: notifyRun, ownerNotifies: true, role: 'desktop', onEvent: ({ type, job, result, removed }) => {
+  // A run this app starts may use its browser (src/browser/run-channel.js).
+  const runJob = (job, options) => spawnJobProcess(job, { ...options, serve: browserRunServer(browserHost) });
+  const scheduler = startScheduler({ notify: notifyRun, ownerNotifies: true, role: 'desktop', runJob, onEvent: ({ type, job, result, removed }) => {
     globalActivity(type === 'started' ? `Scheduled task started: ${job.name}` : `Scheduled task ${job.name}: ${result.outcome}`);
     sendEvent({ type: 'schedule-changed' });
     if (type === 'finished') sendSessions();

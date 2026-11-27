@@ -492,3 +492,48 @@ test("a load held for the user's certificate is reported at once, not waited out
   controller.abort(new Error("Cancelled."));
   await assert.rejects(idle, /Cancelled/);
 });
+
+// --- Scheduled runs and the hand-off (#233, #234) ---------------------------
+
+test("show takes a reason and wait; the reason is short plain text", () => {
+  assert.deepEqual(validateBrowserCall({ operation: "show", tab: "t1", reason: "Sign in to the portal", wait: true }).args,
+    { tab: "t1", reason: "Sign in to the portal", wait: true });
+  assert.deepEqual(validateBrowserCall({ operation: "show", tab: "t1" }).args, { tab: "t1" });
+  for (const reason of ["", "   ", "x".repeat(operations.MAX_REASON_CHARS + 1), "line\nbreak", "bell\u0007", 12]) {
+    assert.throws(() => validateBrowserCall({ operation: "show", tab: "t1", reason }), /invalid reason/, JSON.stringify(reason));
+  }
+  assert.throws(() => validateBrowserCall({ operation: "show", tab: "t1", wait: "yes" }), /invalid wait/);
+  assert.throws(() => validateBrowserCall({ operation: "snapshot", tab: "t1", wait: true }), /unknown argument wait/);
+  assert.equal(browserOperationEffect("show"), "read-only", "handing a tab to the user changes nothing on the page");
+  assert.ok(definition.function.parameters.properties.reason && definition.function.parameters.properties.wait);
+});
+
+test("the browser tool tells the host when nobody is watching; scheduled runs have the tool", async () => {
+  const contexts = [];
+  setBrowserHost({ run: async (_operation, _args, context) => { contexts.push(context.unattended); return { ok: true }; } });
+  try {
+    await browserTool({ operation: "tabs" }, { headless: () => true });
+    await browserTool({ operation: "tabs" }, { headless: () => false });
+    await browserTool({ operation: "tabs" }, {});
+  } finally { setBrowserHost(null); }
+  assert.deepEqual(contexts, [true, false, false]);
+  // A scheduled run has the tool, which asks the desktop app that started
+  // it (src/browser/run-channel.js) or says that none did.
+  process.env.EDITH_SCHEDULED_CHILD = "1";
+  try { assert.equal(browserFeature.available(), true); }
+  finally { delete process.env.EDITH_SCHEDULED_CHILD; }
+  assert.equal(browserFeature.available(), false);
+});
+
+test("the panel's view of a tab handed to the user", () => {
+  const view = panel.browserViewOf({ tabs: [
+    { id: "t1", url: "https://portal.example/", handoff: { reason: "Sign in <b>now</b>", waiting: true } },
+    { id: "t2", url: "https://portal.example/", handoff: { reason: "x".repeat(300), waiting: "yes" } },
+    { id: "t3", url: "https://portal.example/", handoff: { waiting: true } },
+    { id: "t4", url: "https://portal.example/" },
+  ] });
+  assert.deepEqual(view.tabs[0].handoff, { reason: "Sign in <b>now</b>", waiting: true }, "the reason stays text; React renders it as text");
+  assert.deepEqual(view.tabs[1].handoff, { reason: "x".repeat(200), waiting: false });
+  assert.equal(view.tabs[2].handoff, null);
+  assert.equal(view.tabs[3].handoff, null);
+});

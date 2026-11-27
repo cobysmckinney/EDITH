@@ -25,7 +25,7 @@ const CATALOG = {
   forward: acting({ tab: "tab" }, ["tab"]),
   reload: acting({ tab: "tab" }, ["tab"]),
   close_tab: operation({ tab: "tab" }, ["tab"]),
-  show: operation({ tab: "tab" }, ["tab"]),
+  show: operation({ tab: "tab", reason: "reason", wait: "boolean" }, ["tab"]),
   snapshot: operation({ tab: "tab", query: "query", offset: "uint", max_items: "uint", links: "boolean" }, ["tab"]),
   read: operation({ tab: "tab", ref: "ref", offset: "uint", max_chars: "uint", format: "read_format", save: "boolean", links: "boolean" }, ["tab"]),
   screenshot: operation({ tab: "tab" }, ["tab"]),
@@ -45,6 +45,7 @@ export const MAX_SCROLL_DELTA = 20_000;
 export const MAX_WAIT_MS = 15_000;
 export const MAX_SNAPSHOT_ITEMS = 400;
 export const MAX_READ_CHARS = 40_000;
+export const MAX_REASON_CHARS = 200;
 export const MAX_FILL_FIELDS = 30;
 
 // Key names accepted by press: one key, optionally with modifiers
@@ -87,6 +88,8 @@ const KINDS = {
   url: (value) => isWebUrl(value) && value.length <= MAX_URL_CHARS,
   text: (value) => typeof value === "string" && value.length <= 16_000,
   query: (value) => typeof value === "string" && value.length > 0 && value.length <= 200,
+  // show: what EDITH needs the user to do, shown as plain text in the panel.
+  reason: (value) => typeof value === "string" && value.trim().length > 0 && value.length <= MAX_REASON_CHARS && !/[\u0000-\u001f\u007f]/.test(value),
   key: (value) => parseKey(value) !== null,
   uint: (value) => Number.isSafeInteger(value) && value >= 0,
   coordinate: (value) => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 100_000,
