@@ -1,6 +1,8 @@
 import { normalizeConfigValue, readTunables } from '../config.js';
 import { SEARCH_PROVIDERS } from '../web.js';
 import { readLearningConfig, LEARNING_MODES } from '../learning/state.js';
+import { normalizeMaxWorking, HARD_MAX_WORKING } from './chats.js';
+import { onCloseSetting, ON_CLOSE_CHOICES } from './close-prompt.js';
 
 const text = value => value === null || value === undefined ? '' : String(value);
 
@@ -27,11 +29,23 @@ export function desktopSettingsSnapshot(saved, env, agentsEnabled) {
     priceOutput: text(tunables.prices.output),
     schedulerEnabled: tunables.schedulerEnabled,
     learningMode: readLearningConfig(saved).mode,
+    // The desktop window's own behavior (no chat needs to be idle to change these).
+    maxWorkingChats: normalizeMaxWorking(saved.MAX_WORKING_CHATS),
+    keepAwake: tunables.keepAwake,
+    // EDITH_KEEP_AWAKE in the environment wins over the saved value.
+    keepAwakeFromEnvironment: env.EDITH_KEEP_AWAKE !== undefined,
+    notifyChats: tunables.notifyChats,
+    onClose: onCloseSetting(saved),
   };
 }
 
+// Settings that apply to the window and the chat list, not to a chat's
+// requests: saving them does not wait for chats to be idle.
+const WINDOW_KEYS = new Set(['MAX_WORKING_CHATS', 'KEEP_AWAKE', 'NOTIFY_CHATS', 'ON_CLOSE']);
+export const changesNeedIdleChats = changes => Object.keys(changes).some(key => !WINDOW_KEYS.has(key));
+
 const BOOLEAN_FIELDS = [['confirmTools', 'CONFIRM_TOOLS'], ['recoveryEnabled', 'RECOVERY_ENABLED'], ['agentsEnabled', 'AGENTS_ENABLED'],
-  ['streamUsage', 'STREAM_USAGE'], ['schedulerEnabled', 'SCHEDULER_ENABLED']];
+  ['streamUsage', 'STREAM_USAGE'], ['schedulerEnabled', 'SCHEDULER_ENABLED'], ['keepAwake', 'KEEP_AWAKE'], ['notifyChats', 'NOTIFY_CHATS']];
 // Optional numbers: an empty string clears the setting back to its default.
 const NUMBER_FIELDS = [
   ['contextTokens', 'CONTEXT_TOKENS', /^\d{4,7}$/, 'a whole number of tokens between 4000 and 2000000', value => value >= 4000 && value <= 2_000_000],
@@ -40,9 +54,9 @@ const NUMBER_FIELDS = [
   ['priceOutput', 'PRICE_OUTPUT_PER_MTOK', /^\d{1,5}(?:\.\d{1,6})?$/, 'a price in dollars', () => true],
 ];
 // Endpoint, key and tool mode are saved per provider, not here.
-const STRING_FIELDS = ['model', 'searchProvider', 'searchKey', 'searchUrl', 'compaction', 'learningMode',
+const STRING_FIELDS = ['model', 'searchProvider', 'searchKey', 'searchUrl', 'compaction', 'learningMode', 'onClose',
   ...NUMBER_FIELDS.map(([field]) => field)];
-const ALLOWED = new Set([...STRING_FIELDS, ...BOOLEAN_FIELDS.map(([field]) => field)]);
+const ALLOWED = new Set([...STRING_FIELDS, ...BOOLEAN_FIELDS.map(([field]) => field), 'maxWorkingChats']);
 
 export function desktopSettingsChanges(values) {
   if (!values || typeof values !== 'object' || Array.isArray(values) ||
@@ -69,6 +83,16 @@ export function desktopSettingsChanges(values) {
   if (values.learningMode !== undefined) {
     if (!LEARNING_MODES.includes(values.learningMode)) throw new Error('Choose how EDITH learns from your work.');
     changes.LEARNING = values.learningMode;
+  }
+  if (values.onClose !== undefined) {
+    if (!ON_CLOSE_CHOICES.includes(values.onClose)) throw new Error('Choose what closing the window does with working chats.');
+    changes.ON_CLOSE = values.onClose;
+  }
+  if (values.maxWorkingChats !== undefined) {
+    if (!Number.isInteger(values.maxWorkingChats) || values.maxWorkingChats < 1 || values.maxWorkingChats > HARD_MAX_WORKING) {
+      throw new Error(`Chats working at once must be a whole number from 1 to ${HARD_MAX_WORKING}.`);
+    }
+    changes.MAX_WORKING_CHATS = String(values.maxWorkingChats);
   }
   for (const [field, key, pattern, description, inRange] of NUMBER_FIELDS) {
     if (values[field] === undefined) continue;

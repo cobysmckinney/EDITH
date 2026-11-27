@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
-import { Sidebar } from './Sidebar.jsx';
+import { Sidebar, ShowSidebarButton } from './Sidebar.jsx';
 import { MORE_MENU } from './nav-view.js';
 import { ChatView } from './ChatView.jsx';
 import { SettingsPanel } from './SettingsPanel.jsx';
@@ -8,6 +8,7 @@ import { SchedulePage } from './SchedulePage.jsx';
 import { BotsPage } from './BotsPage.jsx';
 import { SkillsPage } from './SkillsPage.jsx';
 import { ScriptsPage } from './ScriptsPage.jsx';
+import { ChangesPage } from './ChangesPage.jsx';
 import { HistoryPage } from './HistoryPage.jsx';
 import { UsagePage } from './UsagePage.jsx';
 import { ActivityDrawer } from './ActivityDrawer.jsx';
@@ -18,7 +19,7 @@ import { WorkspacePrompt } from './Dialogs.jsx';
 import { Tour } from './Tour.jsx';
 import { startupTour } from './tour-steps.js';
 import { useLoader } from './ui.jsx';
-import { createStore, receiveEvents, hydrate, selectChat, localError, setReasoning, chatsNeedingSnapshot, markLearnedUndone, dismissSide, inputRestored, awaitingUserNotice } from './chat-store.js';
+import { createStore, receiveEvents, hydrate, selectChat, localError, setReasoning, chatsNeedingSnapshot, markLearnedUndone, dismissSide, inputRestored, awaitingUserNotice, waitingOnUser } from './chat-store.js';
 
 const api = window.edith;
 const SIDEBAR_KEY = 'edith.sidebarCollapsed';
@@ -167,6 +168,10 @@ function UpdateReadyBar({ view, onError }) {
   </div>;
 }
 
+const WELCOME_SINCE_KEY = 'edith.welcomeSince';
+function readWelcomeSince() { try { return localStorage.getItem(WELCOME_SINCE_KEY); } catch { return null; } }
+function writeWelcomeSince(value) { try { localStorage.setItem(WELCOME_SINCE_KEY, value); } catch { /* storage unavailable */ } }
+
 export function App() {
   const [store, dispatch] = useReducer(reducer, undefined, createStore);
   const [page, setPage] = useState('chat');
@@ -218,7 +223,18 @@ export function App() {
   const chat = selectedId ? store.chats[selectedId] : null;
   const summary = store.list.find(item => item.id === selectedId) ?? null;
   const refresh = store.scheduleVersion + store.runsFinished;
-  const { data: overview } = useLoader(api.overview, refresh);
+  // The welcome brief lists the runs since the user last left this window.
+  const [overviewSince, setOverviewSince] = useState(readWelcomeSince);
+  useEffect(() => {
+    const leave = () => writeWelcomeSince(new Date().toISOString());
+    const back = () => setOverviewSince(readWelcomeSince());
+    window.addEventListener('blur', leave);
+    window.addEventListener('beforeunload', leave);
+    window.addEventListener('focus', back);
+    return () => { window.removeEventListener('blur', leave); window.removeEventListener('beforeunload', leave); window.removeEventListener('focus', back); };
+  }, []);
+  const loadOverview = useCallback(() => api.overview(overviewSince), [overviewSince]);
+  const { data: overview } = useLoader(loadOverview, refresh);
   const { data: botsData, reload: reloadBots } = useLoader(api.bots.view, refresh);
 
   const report = useCallback(error => {
@@ -229,6 +245,8 @@ export function App() {
   const loadProviders = useCallback(() => api.providers().then(setProviders).catch(report), []);
 
   useChatEvents(dispatch);
+  // A notification was clicked: its chat is selected; show the chat page.
+  useEffect(() => { if (store.showChatRequest) openPage('chat'); }, [store.showChatRequest]);
   useSnapshots(store, dispatch);
   const start = useCallback(async () => {
     const { activeChatId } = await api.ready();
@@ -266,7 +284,9 @@ export function App() {
   const emptyOrdinaryChat = () => {
     const { chats, list, selectedChatId } = storeRef.current;
     const current = chats[selectedChatId];
-    const usable = current && !current.entries.length && !current.busy && !current.prompt && !list.find(item => item.id === selectedChatId)?.botId;
+    // A chat still opening its saved conversation (sessionId) is not empty.
+    const listed = list.find(item => item.id === selectedChatId);
+    const usable = current && !current.entries.length && !current.busy && !current.prompt && !listed?.botId && !listed?.sessionId;
     return usable ? current : null;
   };
   const newChat = useCallback(async () => {
@@ -333,6 +353,10 @@ export function App() {
     if (!chatId) { report(new Error('Finish or stop the running tasks first, then delete the conversation.')); return; }
     try { await api.chats.deleteSession(chatId, sessionId); await refreshSessions(); } catch (error) { report(error); }
   };
+  // History rows: a name, Keep, and words inside conversations.
+  const renameSaved = (sessionId, title) => api.renameSession(sessionId, title).then(refreshSessions).catch(report);
+  const keepSaved = (sessionId, kept) => api.keepSession(sessionId, kept).then(refreshSessions).catch(report);
+  const searchSaved = useCallback(query => api.searchSessions(query), []);
   const saveSettings = async values => {
     setSavingSettings(true); setSettingsError('');
     try {
@@ -376,10 +400,12 @@ export function App() {
     settle: (chatId, settled) => { api.chats.settle(chatId, settled).catch(report); },
     answer: (chatId, requestId, value) => { api.chats.answer(chatId, requestId, value).catch(report); },
     answerCredential: (chatId, requestId, value) => { api.chats.answerCredential(chatId, requestId, value).catch(report); },
-    save: chatId => api.chats.save(chatId).then(refreshSessions).catch(report),
+    keep: (chatId, kept) => api.chats.keep(chatId, kept).then(refreshSessions).catch(report),
     forceQuit: () => api.forceQuit().catch(report),
     attach: chatId => setAttachRequest({ chatId, nonce: Date.now() }),
     navigate, report, useModel: switchModel,
+    // A run on the welcome brief: the bot's chat, or the task's run.
+    openRun: run => (run.bot ? openBot(run.jobId) : run.session ? resume(run.session) : navigate('schedule')),
     // The chat with a bot: run the bot unattended, open its page, close the
     // chat. (runBot and showBots are defined below; they are called later.)
     runBot: botId => runBot(botId),
@@ -445,6 +471,13 @@ export function App() {
   const manageBot = useCallback(botId => showBots(botId), []);
   const newBot = useCallback(() => showBots('new'), []);
   const runBot = useCallback(botId => { api.bots.action(botId, 'run').then(reloadBots, report); }, []);
+  // A run's notification was clicked: that bot's chat, that task's run.
+  useEffect(() => api.chats.onEvent(event => {
+    if (event?.type !== 'open-run') return;
+    if (event.botId) openBot(event.botId);
+    else if (event.sessionId) resume(event.sessionId);
+    else navigate('schedule');
+  }), []);
   // A focus request applies to one visit of the Bots page.
   useEffect(() => { if (page !== 'bots') setBotFocus(null); }, [page]);
   const showMemory = useCallback(name => { setMemoryFocus({ name, nonce: Date.now() }); navigate('memory'); }, []);
@@ -473,18 +506,20 @@ export function App() {
       <UpdateReadyBar view={store.updateStatus} onError={report} />
       {page === 'chat' && (chat
         ? <ChatView key={chat.id} chat={chat} summary={summary} bot={shownBot} providers={providers} anyWorking={store.working > 0} overview={overview}
-          setupRequired={store.setupRequired} activityOpen={store.drawerOpen} browserOpen={browser.open} sidebarCollapsed={collapsed}
+          setupRequired={store.setupRequired} activityOpen={store.drawerOpen} browserOpen={browser.open} sidebarCollapsed={collapsed} waitingOnYou={waitingOnUser(store.list)}
           savedDraft={drafts.current.get(chat.id)} savedScroll={scrolls.current.get(chat.id)}
           composeRequest={composeRequest} attachRequest={attachRequest?.chatId === chat.id ? attachRequest.nonce : 0} actions={actions} />
         : <main className="chat chat-loading" aria-busy="true"><p className="page-note">Starting EDITH…</p></main>)}
-      {page !== 'chat' && collapsed && <button type="button" className="icon-button show-sidebar" onClick={() => setCollapsed(false)} aria-label="Show sidebar">☰</button>}
+      {page !== 'chat' && collapsed && <ShowSidebarButton className="icon-button show-sidebar" waiting={waitingOnUser(store.list)} onClick={() => setCollapsed(false)}>☰</ShowSidebarButton>}
       {page === 'memory' && <MemoryPage refresh={refresh} focus={memoryFocus} onError={report} onChanged={() => {}} onOpenSession={id => resume(id)} />}
       {page === 'bots' && <BotsPage refresh={refresh} focus={botFocus} onChanged={reloadBots} onError={report} onChat={openBot} onTeach={teachBot} onOpenSession={id => resume(id)} />}
-      {page === 'schedule' && <SchedulePage refresh={refresh} onError={report} onChanged={() => {}} onOpenSession={id => resume(id)} />}
+      {page === 'schedule' && <SchedulePage refresh={refresh} onError={report} onChanged={reloadBots} onOpenSession={id => resume(id)} onOpenBot={openBot} />}
       {page === 'skills' && <SkillsPage refresh={refresh} onError={report} onCompose={compose} />}
       {page === 'scripts' && overview?.featurePacks?.windowsAdmin === true && <ScriptsPage refresh={refresh} onError={report} onCompose={compose} />}
+      {page === 'changes' && overview?.featurePacks?.windowsAdmin === true && <ChangesPage refresh={refresh} onError={report} onCompose={compose} />}
       {page === 'usage' && <UsagePage refresh={refresh} />}
-      {page === 'history' && <HistoryPage sessions={store.sessions} openSessionIds={openSessionIds} onResume={id => resume(id)} onDelete={deleteSaved} />}
+      {page === 'history' && <HistoryPage sessions={store.sessions} openSessionIds={openSessionIds} onResume={id => resume(id)} onDelete={deleteSaved}
+        onRename={renameSaved} onKeep={keepSaved} onSearch={searchSaved} />}
       {page === 'settings' && <SettingsPanel initial={settings} tab={settingsTab} onTab={setSettingsTab} onSave={saveSettings} onError={report}
         onEditGuidance={() => { if (selectedId) { openPage('chat'); actions.submit(selectedId, '/agents edit').catch(report); } }}
         providers={providers} onProvidersChanged={setProviders} onUseModel={switchModel} onStartTour={startTour} saving={savingSettings} error={settingsError} />}

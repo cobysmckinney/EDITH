@@ -45,6 +45,11 @@ function formatArgValue(value) {
   return truncateValue(JSON.stringify(value));
 }
 
+function colorDiffLines(text, color) {
+  return text.split("\n").map((line) => (line.startsWith("- ") ? color.red(line) : line.startsWith("+ ") ? color.green(line)
+    : line.startsWith("@@") ? color.dim(line) : line)).join("\n");
+}
+
 // edit_file's old_str/new_str are far more reviewable as a diff (real line
 // breaks, +/- markers) than as one long JSON string with \n escapes, which is
 // what a CONFIRM_TOOLS=1 approval most needs to get right.
@@ -53,6 +58,11 @@ function formatEditFileApproval(tool, color) {
   const oldStr = typeof args.old_str === "string" ? args.old_str : "";
   const newLines = args.new_str.split(/\r?\n/).map((line) => color.green(`+ ${line}`));
 
+  // A whole-file overwrite of an existing text file comes with the lines it
+  // removes and adds (approvalDetail, src/file-change-preview.js).
+  if (!oldStr && args.overwrite === true && typeof tool.approval_text === "string" && tool.approval_text) {
+    return `${color.bold(`edit_file: ${args.path}`)}\n(whole-file overwrite)\n\n${colorDiffLines(tool.approval_text, color)}`;
+  }
   if (!oldStr) {
     const kind = args.overwrite === true
       ? "whole-file overwrite; previous content not shown here"

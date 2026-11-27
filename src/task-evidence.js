@@ -62,12 +62,49 @@ const fileTarget = value => typeof value === 'string' && value.length ? canonica
 const ACTION_STATES = new Set(['not_executed', 'failed', 'outcome_unknown', 'submitted', 'verified']);
 export class TaskEvidenceCapacityError extends Error {}
 
+// An unresolved action is one of three kinds:
+//   open        it failed, did not run, or its effect is unknown; or it ran
+//               and a host check could verify it but has not yet;
+//   unchecked   it ran successfully and nothing can verify it (a shell
+//               command, memory_save, notify, a custom tool, a delete or
+//               move): done, but not independently checked;
+// (verified actions are resolved). A change on screen (computer) stays open
+// until verified: verify_state can always check one. Only open actions keep
+// a task from finishing; unchecked ones never make it Verified.
+export const isUnchecked = action => action.state === 'submitted' && action.name !== 'computer' && !isVerifiable(action);
+export const openActions = evidence => evidence.unresolved().filter(action => !isUnchecked(action));
+export const uncheckedActions = evidence => evidence.unresolved().filter(isUnchecked);
+
 export function taskOutcome(evidence) {
-  const unresolved = evidence.unresolved();
-  if (unresolved.some(action => action.state === 'outcome_unknown')) return 'Unknown';
-  if (unresolved.some(action => action.state === 'failed' || action.state === 'not_executed')) return 'Blocked';
-  if (unresolved.length) return 'Partial';
+  const open = openActions(evidence);
+  if (open.some(action => action.state === 'outcome_unknown')) return 'Unknown';
+  if (open.some(action => action.state === 'failed' || action.state === 'not_executed')) return 'Blocked';
+  if (open.length) return 'Partial';
+  if (uncheckedActions(evidence).length) return 'Finished';
   return evidence.actions.some(action => action.state === 'verified') || evidence.snapshot?.().verifiedCount > 0 ? 'Verified' : 'Finished';
+}
+
+// What an action was, for the user: its tool and target, never its arguments.
+// A file is named by its file name; a command by its kind.
+export function describeAction(action) {
+  const target = typeof action?.target === 'string' ? action.target : '';
+  const name = String(action?.name ?? 'action');
+  if (name === 'run_shell') return 'a shell command';
+  if (FILE_MUTATIONS.has(name) && target) return `${name} on ${target.split(/[\\/]/).filter(Boolean).at(-1) ?? target}`;
+  if (name === 'computer') {
+    const place = target.startsWith('window:') ? ` in window ${target.slice(7, 40)}` : target.startsWith('browser:') ? ' in a browser tab'
+      : target === 'clipboard' ? ' on the clipboard' : '';
+    return `${action.operation ? `computer ${action.operation}` : 'a computer action'}${place}`;
+  }
+  return name;
+}
+
+// "a, b and 2 more": at most `limit` descriptions.
+export function describeActions(actions, limit = 3) {
+  const names = actions.slice(0, limit).map(describeAction);
+  const more = actions.length - names.length;
+  if (more > 0) return `${names.join(', ')} and ${more} more`;
+  return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0] ?? '';
 }
 
 // Report only host IDs/states. Targets, revisions and predicates remain in the

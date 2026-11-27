@@ -11,7 +11,9 @@ import { MEMORY_TOOL_DEFINITIONS } from "./memory.js";
 import { AGENT_TOOL_DEFINITIONS } from "./agent-tools.js";
 import { FEATURE_TOOL_DEFINITIONS, FEATURE_READ_ONLY_TOOLS, withFeatureParameters } from "./features/index.js";
 import { LOAD_TOOLS_DEFINITION, LOAD_TOOLS_NAME } from "./toolsets.js";
+import { ASK_USER_DEFINITION, ASK_USER_NAME } from "./agent/ask-user.js";
 import { sourceSkillApprovalText } from "./learning/from-source.js";
+import { overwriteApprovalDetail, deleteApprovalDetail } from "./file-change-preview.js";
 
 // A tool batch only runs concurrently when every call is read-only. Anything
 // that can change the filesystem or the machine stays serial and ordered.
@@ -34,6 +36,7 @@ export const READ_ONLY_TOOLS = new Set([
   "use_skill",
   "view_image",
   LOAD_TOOLS_NAME,
+  ASK_USER_NAME,
   ...FEATURE_READ_ONLY_TOOLS,
 ]);
 
@@ -128,9 +131,10 @@ export const TOOL_DEFINITIONS = withFeatureParameters([
     type: "function",
     function: {
       name: "extract_document",
-      description: "Read a local file or saved attachment as located items: text lines, CSV/TSV rows, PDF text-layer pages, DOCX paragraphs/table cells, XLSX rows ({sheet,row,cells by column}; formulas as {formula,cached_value}) or PPTX slide text/table cells/notes. Returns up to about 40,000 characters with SHA-256, warnings and a handle; if has_more, continue with read_document_excerpt. PDF: text only, no table positions or OCR; encrypted/malformed files are refused. XLSX formulas are not recalculated (cached values may be stale); number/date formats are not interpreted. Unsafe/unsupported OOXML parts are refused; PPTX layout and graphics are not extracted.",
+      description: "Read a local file or saved attachment as located items: text lines, CSV/TSV rows, PDF text-layer pages, DOCX paragraphs/table cells, XLSX rows ({sheet,row,cells by column}; formulas as {formula,cached_value}) or PPTX slide text/table cells/notes. Returns about 40,000 characters with SHA-256, warnings and a handle; if has_more, continue with read_document_excerpt. PDF: text layer only, no OCR. XLSX: cached formula values; formats not interpreted. Encrypted, malformed or unsafe files are refused; no PPTX layout or graphics.",
       parameters: { type: "object", properties: {
         path: { type: "string", description: "Local source path." },
+        query: { type: "string", description: "Find this text instead (any case): matches' locations, snippets and start indexes." },
         max_items: { type: "integer", minimum: 1, maximum: 10000, description: "Cap on items per page." },
       }, required: ["path"], additionalProperties: false },
     },
@@ -139,7 +143,7 @@ export const TOOL_DEFINITIONS = withFeatureParameters([
     type: "function",
     function: {
       name: "read_document_excerpt",
-      description: "Read the next page of items from an extract_document handle. Refuses a changed source or expired handle; read-only.",
+      description: "Read items from an extract_document handle, from start. Refuses a changed source or expired handle.",
       parameters: { type: "object", properties: {
         handle: { type: "string", description: "Handle from extract_document." },
         start: { type: "integer", minimum: 1, description: "1-based item index; pass next_start." },
@@ -219,6 +223,8 @@ export const TOOL_DEFINITIONS = withFeatureParameters([
   },
   {
     type: "function",
+    // A whole-file overwrite shows the lines it removes and adds.
+    approvalDetail: overwriteApprovalDetail,
     function: {
       name: "edit_file",
       description: "Change a local text file. old_str must match exactly once (include more surrounding text, or pass replace_all:true to change every match); empty old_str creates a new file only. Whole-file overwrite requires overwrite:true and the expected_revision from read_file. Pass expected_revision on exact edits too: without it only the matching text is checked. Files with one line-ending style keep it; mixed-ending files need exact text and use new_str verbatim. Writes keep mode, symlink targets and UTF-8/UTF-16 encoding with any byte order mark; multiply hardlinked and legacy ANSI files are refused.",
@@ -277,7 +283,7 @@ export const TOOL_DEFINITIONS = withFeatureParameters([
           },
           case_sensitive: {
             type: "boolean",
-            description: "Match case exactly. Defaults to false.",
+            description: "Match case exactly.",
           },
           include_skipped: { type: "boolean", description: "Also search the folders skipped by default." },
         },
@@ -313,7 +319,7 @@ export const TOOL_DEFINITIONS = withFeatureParameters([
           },
           include_directories: {
             type: "boolean",
-            description: "Also match directory names. Defaults to false.",
+            description: "Also match directory names.",
           },
           include_skipped: { type: "boolean", description: "Also enter the folders skipped by default." },
         },
@@ -342,6 +348,8 @@ export const TOOL_DEFINITIONS = withFeatureParameters([
   },
   {
     type: "function",
+    // A recursive delete says how many files and how much data it removes.
+    approvalDetail: deleteApprovalDetail,
     function: {
       name: "delete_path",
       description:
@@ -415,6 +423,8 @@ export const TOOL_DEFINITIONS = withFeatureParameters([
   ...webToolDefinitions(),
   ...MEMORY_TOOL_DEFINITIONS,
   ...AGENT_TOOL_DEFINITIONS,
+  // A question to the user mid-task (src/agent/ask-user.js).
+  ASK_USER_DEFINITION,
   // Adds on-demand tool groups (src/toolsets.js) to the conversation.
   LOAD_TOOLS_DEFINITION,
   computerDefinition,

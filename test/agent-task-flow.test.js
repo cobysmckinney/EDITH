@@ -1,0 +1,399 @@
+// The task flow of one chat: ask_user (a question that does not end the
+// task, #220), what counts as an unfinished task (#221), continuing one with
+// a plain message (#222), and the request's time budget (#224).
+import test, { after, beforeEach, mock } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const fixture = mkdtempSync(join(tmpdir(), "edith-task-flow-"));
+const originalCwd = process.cwd();
+const originalEnv = { ...process.env };
+const home = join(fixture, "home");
+const workspace = join(fixture, "workspace");
+mkdirSync(home); mkdirSync(workspace);
+process.env.HOME = home; process.env.USERPROFILE = home;
+process.chdir(workspace);
+for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
+const { CONFIG_PATH, CONFIG_DIR } = await import("../src/constants.js");
+const { createAgent } = await import("../src/agent.js");
+const { finishReply } = await import("../src/api.js");
+const { TOOL_DEFINITIONS } = await import("../src/tool-definitions.js");
+const { subagentDefinitions } = await import("../src/agent/subagents.js");
+const { BUILT_IN_SUBAGENTS } = await import("../src/subagents/profiles.js");
+const { normalizeQuestion, ASK_USER_NAME } = await import("../src/agent/ask-user.js");
+const { createRequestDeadline } = await import("../src/agent/request.js");
+const { createTaskEvidence, taskOutcome, openActions, uncheckedActions, describeAction } = await import("../src/task-evidence.js");
+const { validOpenTask } = await import("../src/agent/continuation.js");
+const { createDesktopUI } = await import("../src/desktop/ui.js");
+const { createHeadlessUI } = await import("../src/headless-ui.js");
+const { saveSession, loadSession } = await import("../src/sessions.js");
+const { readBuiltInSkills } = await import("../src/extensions.js");
+const { applyChatEvent, createChat } = await import("../src/desktop/renderer/chat-store.js");
+mkdirSync(CONFIG_DIR);
+
+const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\nRECOVERY_ENABLED=0\n";
+const config = (extra = "") => writeFileSync(CONFIG_PATH, baseConfig + extra);
+beforeEach(() => { config(); process.env.TOOL_MODE = "native"; });
+after(() => {
+  process.chdir(originalCwd);
+  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
+  Object.assign(process.env, originalEnv);
+  rmSync(fixture, { recursive: true, force: true });
+});
+
+function mockUi() {
+  const events = [];
+  const ui = { events, viewMode: "splash" };
+  for (const name of ["setMeta", "setState", "focusInput", "activity", "follow", "append", "cancelModal", "notice", "close", "showSplash", "setPlan"]) ui[name] = (...args) => { events.push([name, ...args]); };
+  ui.message = (...args) => { events.push(["message", ...args]); return {}; };
+  ui.enterConversation = () => { ui.viewMode = "conversation"; };
+  ui.reset = () => { ui.viewMode = "splash"; events.push(["reset"]); };
+  ui.confirmTool = async (tool) => { events.push(["approval", tool.name]); return true; };
+  ui.endRun = (outcome) => events.push(["endRun", outcome]);
+  ui.setContinuation = (value) => events.push(["continuation", value]);
+  return ui;
+}
+const final = (text = "done") => finishReply({ role: "assistant", content: text }, "stop");
+let callSerial = 0;
+function call(name, args = {}) {
+  return finishReply({ role: "assistant", content: null, tool_calls: [{ id: `call-${++callSerial}`, type: "function", function: { name, arguments: JSON.stringify(args) } }] }, "tool_calls");
+}
+function custom(name, execute, effect = "mutating") {
+  return { name, execute, definition: { type: "function", effect, function: { name, description: "Fixture operation", parameters: { type: "object", properties: {}, additionalProperties: false } } } };
+}
+async function agentWith(api, { tools = [], ui = mockUi(), deps = {} } = {}) {
+  const agent = createAgent(ui, { executeLlmCall: api, loadCustomTools: async () => tools, ...deps });
+  await agent.start();
+  return { agent, ui };
+}
+const toolResult = (agent, index = -1) => JSON.parse(agent.conversation.filter((message) => message.role === "tool").at(index).content);
+const endRuns = (ui) => ui.events.filter((event) => event[0] === "endRun").map((event) => event[1]);
+const skillName = readBuiltInSkills()[0].name;
+
+// ------------------------------------------------------------- ask_user --
+
+test("ask_user is a read-only core tool kept out of subagents and task evidence", () => {
+  const definition = TOOL_DEFINITIONS.find((item) => item.function.name === ASK_USER_NAME);
+  assert.equal(definition.effect, "read-only");
+  assert.equal(definition.evidence, false);
+  for (const profile of BUILT_IN_SUBAGENTS) {
+    assert(!subagentDefinitions(profile, TOOL_DEFINITIONS).definitions.some((item) => item.function?.name === ASK_USER_NAME), profile.name);
+  }
+  assert.deepEqual(normalizeQuestion({ question: "  Which one?  ", options: [" A ", "A", "", "B", 3, "C", "D", "E", "F", "G"] }),
+    { question: "Which one?", options: ["A", "B", "C", "D", "E", "F"] });
+});
+
+test("an answered question comes back as the call's result in the same request, plan and workflow intact", async () => {
+  let round = 0;
+  const asked = [];
+  const ui = mockUi();
+  ui.askUser = async ({ question, options }) => { asked.push({ question, options }); return "The second contact"; };
+  const { agent } = await agentWith(async () => {
+    round++;
+    if (round === 1) return call("update_plan", { items: [{ text: "Find the contact", status: "in_progress" }, { text: "Send the note", status: "pending" }] });
+    if (round === 2) return call("use_skill", { name: skillName });
+    if (round === 3) return call("ask_user", { question: "Which of the two contacts?", options: ["The first contact", "The second contact"] });
+    return final("Using the second contact.");
+  }, { ui });
+  await agent.submit("Email my contact");
+  const taskId = agent.sessionSnapshot().taskEvidence.taskId;
+  assert.deepEqual(asked, [{ question: "Which of the two contacts?", options: ["The first contact", "The second contact"] }]);
+  assert.deepEqual(toolResult(agent), { action: "answered", answered: true, answer: "The second contact" });
+  assert.equal(round, 4);
+  // One request: one run, one outcome.
+  assert.deepEqual(endRuns(ui), ["Finished"]);
+  const snapshot = agent.sessionSnapshot();
+  assert.equal(snapshot.taskEvidence.taskId, taskId);
+  assert.deepEqual(snapshot.plan.map((item) => item.text), ["Find the contact", "Send the note"]);
+  assert.deepEqual(snapshot.activeSkills, [skillName]);
+  // The answer is not task evidence.
+  assert.deepEqual(snapshot.taskEvidence.actions, []);
+  assert(ui.events.some((event) => event[0] === "setState" && event[1] === "Waiting for your answer"));
+});
+
+test("a dismissed question and an unattended run both return a non-error 'not answered' result", async () => {
+  let round = 0;
+  const ui = mockUi();
+  ui.askUser = async () => null;
+  const { agent } = await agentWith(async () => (++round === 1 ? call("ask_user", { question: "Which folder?" }) : final("Assumed Documents.")), { ui });
+  await agent.submit("Tidy a folder");
+  const dismissed = toolResult(agent);
+  assert.equal(dismissed.answered, false);
+  assert.equal(dismissed.error, undefined);
+  assert.match(dismissed.note, /closed the question/);
+  assert.deepEqual(endRuns(ui), ["Finished"]);
+
+  let headlessRound = 0;
+  const headless = createHeadlessUI();
+  let askedHeadless = false;
+  headless.askUser = async () => { askedHeadless = true; return "never"; };
+  const { agent: unattended } = await agentWith(async () => (++headlessRound === 1 ? call("ask_user", { question: "Which folder?" }) : final("Reported the gap.")),
+    { ui: headless, deps: { headless: true } });
+  await unattended.submit("Tidy a folder");
+  const nobody = toolResult(unattended);
+  assert.equal(nobody.answered, false);
+  assert.equal(nobody.error, undefined);
+  assert.match(nobody.note, /Nobody can answer/);
+  assert.equal(askedHeadless, false);
+  assert.equal(headless.outcome, "Finished");
+  await unattended.quit();
+});
+
+test("the desktop shows ask_user as a 'question' prompt answered through the existing answer path", async () => {
+  const sent = [];
+  const ui = createDesktopUI((event) => sent.push(event));
+  const answer = ui.askUser({ question: "Which one?", options: ["A", "B"] });
+  const prompt = sent.find((event) => event.type === "prompt");
+  assert.equal(prompt.kind, "question");
+  assert.equal(prompt.label, "Which one?");
+  assert.deepEqual(prompt.items, [{ key: "A", label: "A" }, { key: "B", label: "B" }]);
+  assert.equal(ui.prompting, true);
+  assert.equal(ui.answer(prompt.id, "B"), true);
+  assert.equal(await answer, "B");
+
+  const controller = new AbortController();
+  const stopped = ui.askUser({ question: "Still there?", signal: controller.signal });
+  controller.abort();
+  assert.equal(await stopped, null);
+  assert.equal(ui.prompting, false);
+  ui.close();
+});
+
+// ------------------------------------------------- unfinished tasks (#221) --
+
+function evidenceWith(...steps) {
+  const evidence = createTaskEvidence("task-221", null, "objective");
+  for (const [name, args, result] of steps) evidence.record(name, args, result, "mutating");
+  return evidence;
+}
+
+test("changes nothing can verify finish the task; failed, unknown and unread edits keep it open", () => {
+  const shell = evidenceWith(["run_shell", { command: "echo hi" }, { exit_code: 0, stdout: "hi" }], ["memory_save", { name: "x" }, { action: "memory_saved" }]);
+  assert.equal(taskOutcome(shell), "Finished");
+  assert.equal(openActions(shell).length, 0);
+  assert.deepEqual(uncheckedActions(shell).map(describeAction), ["a shell command", "memory_save"]);
+
+  const file = join(workspace, "report.txt");
+  const edited = evidenceWith(["edit_file", { path: file }, { revision: "a".repeat(64) }]);
+  assert.equal(taskOutcome(edited), "Partial");
+  assert.equal(describeAction(openActions(edited)[0]), "edit_file on report.txt");
+
+  assert.equal(taskOutcome(evidenceWith(["run_shell", { command: "x" }, { exit_code: 1 }])), "Blocked");
+  assert.equal(taskOutcome(evidenceWith(["run_shell", { command: "x" }, { outcome_unknown: true }])), "Unknown");
+  // A change on screen stays open until verify_state checks it.
+  assert.equal(taskOutcome(evidenceWith(["computer", { operation: "click", arguments: { window: "w1" } }, { ok: true }])), "Partial");
+});
+
+test("/task lists open actions by number, and /scope-drop takes a number or all", async () => {
+  let round = 0;
+  const ui = mockUi();
+  const tools = [custom("first_change", () => ({ outcome_unknown: true })), custom("second_change", () => ({ error: "refused" }))];
+  const { agent } = await agentWith(async () => (++round === 1 ? call("first_change") : round === 2 ? call("second_change") : final()), { tools, ui });
+  await agent.submit("Make two changes");
+  assert.deepEqual(endRuns(ui), ["Unknown"]);
+  assert(ui.events.some((event) => event[0] === "message" && /^Effect unknown: first_change\./.test(String(event[2]))));
+  await agent.submit("/task");
+  const listing = String(ui.events.filter((event) => event[0] === "message" && event[1] === "TASK").at(-1)[2]);
+  assert.match(listing, /1\. first_change \(effect unknown\)\n {2}2\. second_change \(failed\)/);
+  await agent.submit("/scope-drop 2");
+  assert.equal(agent.sessionSnapshot().taskEvidence.excludedActionIds.length, 1);
+  await agent.submit("/scope-drop all");
+  assert.equal(agent.sessionSnapshot().taskEvidence.excludedActionIds.length, 2);
+  await agent.submit("/scope-drop 9");
+  assert(ui.events.some((event) => event[0] === "message" && /Nothing changed/.test(String(event[2]))));
+});
+
+// ------------------------------------------------ continuation (#222) --
+
+test("after the round limit a plain message continues the task with its plan, workflow and id", async () => {
+  config("MAX_TOOL_ROUNDS=2\n");
+  let round = 0;
+  const ui = mockUi();
+  const { agent } = await agentWith(async (messages) => {
+    round++;
+    if (round === 1) return call("update_plan", { items: [{ text: "Step one", status: "in_progress" }, { text: "Step two", status: "pending" }, { text: "Step three", status: "pending" }] });
+    if (round === 2) return call("use_skill", { name: skillName });
+    if (round === 3) return call("task_notes", { action: "add", text: "still going" });
+    return final(JSON.stringify(messages).includes("go on") ? "Carried on." : "done");
+  }, { ui });
+  await agent.submit("A long task");
+  assert.deepEqual(endRuns(ui), ["Needs attention"]);
+  const before = agent.sessionSnapshot();
+  assert.deepEqual(ui.events.filter((event) => event[0] === "continuation").at(-1)[1], { objective: "A long task", outcome: "Needs attention" });
+  await agent.submit("go on");
+  const after = agent.sessionSnapshot();
+  assert.equal(after.taskEvidence.taskId, before.taskEvidence.taskId);
+  assert.equal(after.taskEvidence.objective, "A long task");
+  assert.deepEqual(after.plan.map((item) => item.text), ["Step one", "Step two", "Step three"]);
+  assert.deepEqual(after.activeSkills, [skillName]);
+  assert.equal(endRuns(ui).at(-1), "Finished");
+  // Finished: the next message starts a new task.
+  assert.equal(ui.events.filter((event) => event[0] === "continuation").at(-1)[1], null);
+  await agent.submit("Something else");
+  assert.notEqual(agent.sessionSnapshot().taskEvidence.taskId, before.taskEvidence.taskId);
+  assert.deepEqual(agent.sessionSnapshot().plan, []);
+});
+
+test("a stopped task continues with a plain message; /task new starts a new one instead", async () => {
+  let started = false;
+  const ui = mockUi();
+  const tools = [custom("slow_step", (_args, { signal }) => new Promise((resolve) => { started = true; signal.addEventListener("abort", () => resolve({ cancelled: true })); }), "read-only")];
+  let slow = true;
+  const { agent } = await agentWith(async () => (slow ? call("slow_step") : final()), { tools, ui });
+  async function submitAndStop(text) {
+    started = false;
+    const running = agent.submit(text);
+    while (!started) await new Promise((resolve) => setImmediate(resolve));
+    agent.cancel(false, "/stop");
+    await running;
+  }
+  await submitAndStop("Research the vendors");
+  assert.deepEqual(endRuns(ui), ["Stopped"]);
+  const taskId = agent.sessionSnapshot().taskEvidence.taskId;
+  assert.deepEqual(agent.sessionSnapshot().openTask, { taskId, outcome: "Stopped" });
+  // A plain message picks it up again, whatever its text says.
+  await submitAndStop("Something unrelated-sounding");
+  assert.equal(agent.sessionSnapshot().taskEvidence.taskId, taskId);
+  assert.equal(agent.sessionSnapshot().taskEvidence.objective, "Research the vendors");
+  // /task new: the next message starts a new task.
+  await agent.submit("/task new");
+  assert.equal(agent.sessionSnapshot().openTask, null);
+  slow = false;
+  await agent.submit("Continue, but about something else");
+  assert.notEqual(agent.sessionSnapshot().taskEvidence.taskId, taskId);
+});
+
+test("/continue works without an id, with the active id, and refuses another task's id", async () => {
+  let round = 0;
+  const seen = [];
+  const { agent, ui } = await agentWith(async (messages) => { round++; seen.push(JSON.stringify(messages.at(-1))); return final(); });
+  await agent.submit("First task");
+  const taskId = agent.sessionSnapshot().taskEvidence.taskId;
+  await agent.submit("/continue keep going");
+  assert.equal(agent.sessionSnapshot().taskEvidence.taskId, taskId);
+  assert.match(seen.at(-1), /keep going/);
+  await agent.submit(`/continue ${taskId} and then this`);
+  assert.equal(agent.sessionSnapshot().taskEvidence.taskId, taskId);
+  assert.match(seen.at(-1), /and then this/);
+  await agent.submit("/continue");
+  assert.match(seen.at(-1), /Continue\./);
+  const rounds = round;
+  await agent.submit("/continue 00000000-0000-4000-8000-000000000000 something");
+  assert.equal(round, rounds);
+  assert(ui.events.some((event) => event[0] === "message" && /not the active task's ID/.test(String(event[2]))));
+});
+
+test("the open task is saved with the session and only for its own task", () => {
+  assert.deepEqual(validOpenTask({ taskId: "t1", outcome: "Stopped" }, "t1"), { taskId: "t1", outcome: "Stopped" });
+  assert.equal(validOpenTask({ taskId: "t1", outcome: "Finished" }, "t1"), null);
+  assert.equal(validOpenTask({ taskId: "t1", outcome: "Stopped" }, "t2"), null);
+  const evidence = createTaskEvidence("open-task-session", null, "objective").snapshot();
+  const saved = saveSession({ messages: [{ role: "user", content: "objective" }], toolMode: "native", taskEvidence: evidence,
+    openTask: { taskId: "open-task-session", outcome: "Partial" } });
+  assert.deepEqual(loadSession(saved.id).openTask, { taskId: "open-task-session", outcome: "Partial" });
+  const other = saveSession({ messages: [{ role: "user", content: "objective" }], toolMode: "native", taskEvidence: evidence,
+    openTask: { taskId: "someone-else", outcome: "Partial" } });
+  assert.equal(loadSession(other.id).openTask, undefined);
+});
+
+test("the renderer keeps the continuation chip's state from its event", () => {
+  const chat = applyChatEvent(createChat("c1"), { type: "continuation", continuation: { objective: "Book the trip", outcome: "Stopped" } });
+  assert.deepEqual(chat.continuation, { objective: "Book the trip", outcome: "Stopped" });
+  assert.equal(applyChatEvent(chat, { type: "continuation", continuation: null }).continuation, null);
+});
+
+// ---------------------------------------------- request deadline (#224) --
+
+test("the deadline counts only working time, expires softly, then aborts after the grace", () => {
+  let clock = 0;
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const controller = new AbortController();
+    const deadline = createRequestDeadline(controller, 1000, { graceMs: 500, now: () => clock });
+    const advance = (ms) => { clock += ms; mock.timers.tick(ms); };
+    advance(600);
+    const release = deadline.hold();
+    advance(10_000);
+    assert.equal(deadline.expired, false, "time waiting on the user does not count");
+    release();
+    advance(399);
+    assert.equal(deadline.expired, false);
+    advance(1);
+    assert.equal(deadline.expired, true);
+    assert.equal(controller.signal.aborted, false, "expiry asks for a wrap-up first");
+    advance(499);
+    assert.equal(controller.signal.aborted, false);
+    advance(1);
+    assert.equal(controller.signal.aborted, true);
+    assert.equal(controller.signal.reason.name, "TimeoutError");
+  } finally { mock.timers.reset(); }
+});
+
+test("an approval that waits longer than the deadline does not end the request", async () => {
+  config("CONFIRM_TOOLS=1\nREQUEST_DEADLINE_MS=60000\n");
+  const ui = mockUi();
+  let approve;
+  ui.confirmTool = () => new Promise((resolve) => { approve = resolve; });
+  let round = 0, ran = 0;
+  const sent = [];
+  const { agent } = await agentWith(async (messages) => { sent.push(JSON.stringify(messages)); return ++round === 1 ? call("make_change") : final("Changed."); },
+    { tools: [custom("make_change", () => { ran++; return { ok: true }; })], ui });
+  mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  try {
+    const running = agent.submit("Change it");
+    while (!approve) await new Promise((resolve) => setImmediate(resolve));
+    mock.timers.tick(40 * 60_000);
+    approve(true);
+    await running;
+  } finally { mock.timers.reset(); }
+  assert.equal(ran, 1);
+  assert.deepEqual(endRuns(ui), ["Finished"]);
+  assert(!sent.some((text) => text.includes("time budget")));
+});
+
+test("a request past its deadline between rounds wraps up with a normal final reply", async () => {
+  config("REQUEST_DEADLINE_MS=60000\n");
+  const ui = mockUi();
+  let release;
+  const sent = [];
+  let round = 0;
+  const tools = [custom("long_read", () => new Promise((resolve) => { release = resolve; }), "read-only")];
+  const { agent } = await agentWith(async (messages, _onText, _signal, options) => {
+    sent.push({ text: JSON.stringify(messages), options });
+    return ++round === 1 ? call("long_read") : final("Here is what I found, and what remains.");
+  }, { tools, ui });
+  mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  try {
+    const running = agent.submit("Research for a long time");
+    while (!release) await new Promise((resolve) => setImmediate(resolve));
+    mock.timers.tick(61_000);
+    release({ ok: true, text: "findings" });
+    await running;
+  } finally { mock.timers.reset(); }
+  assert.equal(round, 2);
+  assert.match(sent[1].text, /used its time budget \(REQUEST_DEADLINE_MS\)/);
+  assert.equal(sent[1].options.toolChoice, "none");
+  assert.deepEqual(endRuns(ui), ["Finished"]);
+  assert(!ui.events.some((event) => event[0] === "message" && /ERROR/.test(event[1])));
+});
+
+test("a step that never returns is still ended by the hard backstop", async () => {
+  config("REQUEST_DEADLINE_MS=60000\n");
+  const ui = mockUi();
+  let started = false;
+  const tools = [custom("stuck", () => { started = true; return new Promise(() => {}); }, "read-only")];
+  const { agent } = await agentWith(async () => call("stuck"), { tools, ui });
+  mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  try {
+    const running = agent.submit("Do the stuck thing");
+    while (!started) await new Promise((resolve) => setImmediate(resolve));
+    mock.timers.tick(60_000);
+    await new Promise((resolve) => setImmediate(resolve));
+    mock.timers.tick(60_000);
+    await running;
+  } finally { mock.timers.reset(); }
+  assert.deepEqual(endRuns(ui), ["Stopped"]);
+  assert(ui.events.some((event) => event[0] === "message" && event[1] === "ERROR" && /deadline \(REQUEST_DEADLINE_MS\)/.test(String(event[2]))));
+});

@@ -15,7 +15,7 @@ export function browserViewOf(view) {
   const tabs = view.tabs.filter(tab => tab && typeof tab.id === 'string').map(tab => ({
     id: tab.id, title: String(tab.title ?? ''), url: String(tab.url ?? ''), loading: tab.loading === true,
     canGoBack: tab.canGoBack === true, canGoForward: tab.canGoForward === true, agent: tab.agent === true, crashed: tab.crashed === true,
-    dialog: dialogOf(tab.dialog), certificate: certificateOf(tab.certificate),
+    dialog: dialogOf(tab.dialog), certificate: certificateOf(tab.certificate), handoff: handoffOf(tab.handoff),
   }));
   const downloads = (Array.isArray(view.downloads) ? view.downloads : []).filter(item => item && typeof item.id === 'string').map(item => ({
     id: item.id, name: String(item.name ?? ''), state: String(item.state ?? ''), received: Number(item.received) || 0, total: Number(item.total) || 0,
@@ -28,6 +28,13 @@ export function browserViewOf(view) {
 function dialogOf(dialog) {
   if (!dialog || !['alert', 'confirm', 'prompt'].includes(dialog.type)) return null;
   return { type: dialog.type, message: String(dialog.message ?? ''), defaultText: String(dialog.default_text ?? '') };
+}
+
+// EDITH handed the tab to the user: what it needs (model text, shown as
+// plain text) and whether it waits for them to hand the tab back. Or null.
+function handoffOf(handoff) {
+  if (!handoff || typeof handoff.reason !== 'string') return null;
+  return { reason: handoff.reason.slice(0, 200), waiting: handoff.waiting === true };
 }
 
 // A site's request for a client certificate waiting for the user's choice,

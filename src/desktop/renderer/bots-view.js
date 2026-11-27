@@ -114,3 +114,28 @@ export function botSidebarView(bot, when = iso => iso, chat = null) {
   if (bot?.lastRunAt) return { tone: 'idle', sub: `Last ran ${when(bot.lastRunAt)}` };
   return { tone: 'idle', sub: bot?.schedule ? 'Not run yet' : 'On demand' };
 }
+
+// --- Notebook history ---------------------------------------------------------
+
+// Who wrote a notebook version, in words. when: formats an ISO time.
+export function notebookAuthorText(entry, when = iso => iso) {
+  switch (entry?.by) {
+    case 'run': return entry.run ? `Unattended run of ${when(entry.run)}` : 'Unattended run';
+    case 'chat': return 'The bot, in its chat';
+    case 'review': return 'Review of the chat';
+    case 'user': return 'You, on this page';
+    case 'undo': return 'Undo last change';
+    case 'restore': return Number.isSafeInteger(entry.from) ? `Restored version ${entry.from}` : 'Restored an earlier version';
+    case 'earlier': return 'Before history was kept';
+    default: return 'Unknown';
+  }
+}
+
+// "+3 −1" for a version's diff, or '' without one.
+export function diffCountText(diff) {
+  if (typeof diff !== 'string' || !diff) return '';
+  const lines = diff.split('\n');
+  const added = lines.filter(line => line.startsWith('+ ') || line === '+').length;
+  const removed = lines.filter(line => line.startsWith('- ') || line === '-').length;
+  return `+${added} −${removed}`;
+}

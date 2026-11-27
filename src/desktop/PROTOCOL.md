@@ -20,10 +20,13 @@ on `edith:<channel>` and the main process rejects requests from any other frame.
 
 1. Subscribe: `edith.chats.onEvent(cb)` (all events of all chats).
 2. `edith.ready()` -> `{ activeChatId }`. Restores the open-chat list saved in
-   `~/.edith/desktop-chats.json` (or creates one chat), starts the active chat
-   (first-run setup prompts appear in that chat), then the others. Restored chats
-   reopen their conversation with `/resume <sessionId>`. Calling `ready` again
-   (renderer reload, setup finished) is safe and re-sends `chats:status`.
+   `~/.edith/desktop-chats.json` (or creates one chat) and starts the active chat
+   only (first-run setup prompts appear in that chat). Every other chat shows its
+   saved title with `ready: false` and starts when it is first activated, sent to
+   (`submit` and the other chat methods wait for it), opened as a bot's chat or
+   handed a task another process finished. A chat reopens its conversation with
+   `/resume <sessionId>` when it starts. Calling `ready` again (renderer reload,
+   setup finished) is safe and re-sends `chats:status`.
 3. For each chat you show, `edith.chats.snapshot(chatId)` (or `activate`) gives
    its buffered events to rebuild the view (see Replay).
 
@@ -33,7 +36,7 @@ on `edith:<channel>` and the main process rejects requests from any other frame.
 | --- | --- | --- |
 | `list()` | `ChatsView` | Same payload as `chats:status`. |
 | `create({ title?, activate? = true })` | `ChatSummary` | Starts the agent once EDITH is configured. At most 24 open chats. |
-| `close(chatId)` | `{ closed, sessionId, activeChatId }` | Cancels work (bounded, 5 s), saves a recovery checkpoint (or a manual save when recovery is off), quits the agent. Closing the active chat activates the most recently used remaining chat (open ones first); closing the last chat opens a new one. |
+| `close(chatId)` | `{ closed, sessionId, activeChatId }` | Cancels work (bounded, 5 s), saves a recovery checkpoint (or, with recovery off, an automatic save that a later one of the same conversation replaces), quits the agent. Closing the active chat activates the most recently used remaining chat (open ones first); closing the last chat opens a new one. |
 | `rename(chatId, title)` | `ChatSummary` | Sets a custom title (kept across restarts). |
 | `settle(chatId, settled = true)` | `{ settled, activeChatId }` | Marks the chat's work complete (saved to History, shown under Settled) or reopens it. Settling the active chat activates the most recently used open chat (or keeps it active when there is none); no chat is created. Rejects while the chat works or has no conversation. Sending a message reopens a settled chat. |
 | `clearSettled()` | number | Closes every idle settled chat; their conversations stay in History. |
@@ -56,7 +59,8 @@ on `edith:<channel>` and the main process rejects requests from any other frame.
 | `dismissSide(chatId, id)` | `boolean` | The side answer's panel was closed: stops question `id` if it is still being answered (`true` when it was). |
 | `attachDialog(chatId)` / `attachFiles(chatId, files)` / `attachData(chatId, name, bytes)` | `[{ id, name, kind, size }]` | Staged per chat, at most 10 per message. Files attached in one call are staged together or not at all: when one cannot be attached (too large, a folder) or they do not all fit, the call rejects and stages nothing. |
 | `removeAttachment(chatId, id)` | `boolean` | |
-| `save(chatId)` | session id | `/save` in that chat (chat must be idle). Like `deleteSession`, it leaves a task paused on a usage limit waiting to continue. |
+| `save(chatId)` | session id | `/save` in that chat (chat must be idle): a new saved record, kept. Like `deleteSession`, it leaves a task paused on a usage limit waiting to continue. |
+| `keep(chatId, kept)` | `ChatSummary` | Keep (the header's pin): `true` exempts the chat's conversation from History's budget, `false` lets it go again (clearing every record of it). Saves the idle conversation at once; a running task's next checkpoint carries it. Rejects for a chat with no conversation. |
 | `resume(chatId, sessionId, here = false)` | `{ chatId }` | Resumes into that chat, replacing its conversation; if another chat already has the session open, activates that chat and returns its id instead. |
 | `deleteSession(chatId, sessionId)` | `true` | Deletes every record of the conversation, run as a command in that (idle) chat. A recovery record owned by another open chat cannot be deleted. |
 | `usage(chatId)` | usage view | That chat's session usage plus totals for the last 24 hours, 7, 30 and 90 days. |
@@ -97,24 +101,98 @@ memory for a chat that is open then.
 sessions of its runs while the bot exists; `openSession`/`resume` still open
 them by id (the Bots page's recent runs do).
 
+History (`window.edith`, all on History's rows, so never a bot's):
+
+| Method | Returns | Notes |
+| --- | --- | --- |
+| `sessions()` | rows | One per conversation, newest first: `{ id, ids, title, customTitle, savedAt, model, messageCount, recovery, workspace, directory, kept, bytes }`. `id` is its newest record, `ids` all of them. Every conversation stays until deleted, within History's budget (`historyStorage`): past it the oldest that are not kept are removed. |
+| `searchSessions(query)` | `{ results: [{ id, snippet }], pending }` | Conversations whose saved text holds every word of `query` (1 to 500 characters; a word of 4+ letters also matches as a prefix), best first, at most 20. `id` is a row's id; `snippet` is plain, redacted text: render it as text. Each call indexes a bounded number of changed sessions; `pending > 0` means older ones are not indexed yet and searching again includes more. |
+| `renameSession(id, title)` | `true` | Names the conversation (1 to 80 characters). A conversation open in a chat is renamed through that chat. Rejects when another EDITH process holds it. |
+| `keepSession(id, kept)` | `true` | Keep or let go, for every record of the conversation (through its chat when one has it open). Rejects when another EDITH process holds it. |
+| `historyStorage()` | `{ conversations, kept, bytes, limits: { conversations, bytes } }` | What History holds and its budget (Settings, Storage). A scheduled run's session takes space but is not a conversation. |
+
 Also on `edith.bots`: `view()` (bots with mission, notebook, recent runs and
-`unreadReports`), `create(fields)`, `action(id, action, payload)`. Loading the
-view gives every open, idle bot chat the reports it is still owed.
+`unreadReports`), `create(fields)`, `action(id, action, payload)`,
+`notebookHistory(id)`. Loading the view gives every open, idle bot chat the
+reports it is still owed.
+
+A bot's notebook keeps its last 30 versions. `notebookHistory(id)` resolves
+them newest first: `{ version, at, by, run, from, chars, diff, text }`, where
+`by` is `run` (an unattended run; `run` is its start time), `chat`,
+`review`, `user`, `undo`, `restore` (`from`: the version put back) or
+`earlier` (written before history was kept), and `diff` is a line diff
+("  ", "- ", "+ " lines) from the version before it, or null. Each of a
+bot's `recentRuns` has `notebookVersion`: the version that run wrote, or
+null. `action(id, 'restore-notebook-version', n)` makes version n current
+again (recorded as a new version). A run report placed in the bot's chat
+ends with a line saying the notebook changed, with its version.
+
+`schedule()` jobs (`JobView`) also carry `recentRuns` (as a bot's, without
+`notebookVersion`) and `newResults`: runs not looked at yet.
+`scheduleAction(id, action, payload)` takes `edit` (payload `{ name,
+schedule, prompt, allowComputer }`, checked as on creation; a health check
+takes `{ name, schedule }`; the id, run count and runs stay, and an
+unchanged schedule keeps the next run), `seen` (the row was expanded: its
+runs are no longer new) and `make-bot` (the task becomes a bot with the same
+id, runs and saved runs, which then leave `sessions()`; the view has `bot`:
+its id). Health checks cannot become bots. The `schedule()` and bots views
+also have `background`: `{ supported, enabled, running, current?,
+switchedOffElsewhere?, reason? }`, whether scheduled tasks and bots run
+while EDITH is closed (the sign-in entry; `autostart.status()` reads it
+again, `autostart.set(enabled)` takes a boolean, creates or removes the entry
+and resolves the new status). `scheduler.role` says which kind of process
+runs the scheduler: `desktop`, `terminal` or `background`.
+
+`overview(since)`: `next` `{ name, at, bot, id }` is the next task or bot to
+run; `recentRuns` the runs of tasks and bots that started after `since` (an
+ISO time the renderer keeps: when the window last lost focus; without it the
+last day), newest first, at most five, each `{ jobId, name, bot, outcome,
+started, session }`; `newResults` how many scheduled tasks have runs not
+looked at. `nextJob` (tasks only) is still sent for older renderers.
+
+While the desktop app runs the scheduler, it raises each run's notification
+itself; clicking one sends the global event `open-run` `{ jobId, botId,
+sessionId }`: the renderer opens that bot's chat (`botId`), else that
+task's run (`sessionId`), else the Schedule page.
 
 Global (not per chat) on `window.edith`: `sessions()`, `getSettings()`,
 `saveSettings(values)`, `providers()`, `saveProvider(fields)`, `deleteProvider(id)`,
 `enableProvider(id)`, `setBalancing(enabled)`, `refreshProviderCatalogs()`,
-`providerModels(id)`, `useModel(providerId, model, chatId)`, `usageReport(period)`,
+`providerModels(id)`, `checkProvider(fields)`, `useModel(providerId, model, chatId)`, `usageReport(period)`,
 `openExternal(url)`, `forceQuit()`, `debug()`,
 `openDebugFolder()`, `openFolder(name)`, `overview()`, `memories()`,
 `saveMemory(fields)`, `deleteMemory(name)`, `undoMemory(name, version)`, `schedule()`, `createScheduledTask(fields)`,
-`scheduleAction(id, action)`, `skills()`, `permissions()`, `addPermission(rule)`,
-`removePermission(index)`, `diagnostics()`, `learning.*` (see Learning loop) and
+`scheduleAction(id, action, payload)`, `autostart.status()`, `autostart.set(enabled)`, `skills()`, `permissions()`, `addPermission(rule)`,
+`removePermission(index)`, `movePermission(index, direction, id)`, `diagnostics()`, `learning.*` (see Learning loop) and
 the script library methods below. `useModel` with a `chatId` changes that chat's
 own provider and model, and only that chat must be idle; without one it changes
 the process-wide default. `edith.chats.routing(chatId)` and
 `edith.chats.context(chatId)` return the providers a chat's requests use and
 its context-window numbers.
+
+`checkProvider(fields)` checks a provider form's unsaved fields (`id`, `kind`,
+`name`, `apiUrl`, `apiKey`, `model`) before saving and resolves
+`{ reachable, auth, models, nativeTools, toolMode, kind, message }`:
+`reachable` is `true`, `false` or `"unknown"`, `auth` is `"ok"`, `"rejected"`
+or `"unknown"`, `models` is the provider's model list, `nativeTools` is
+`"pass"`, `"fail"` or `"unknown"` (checked only with a model: two small
+requests), `toolMode` the mode it suggests or `null`, `kind` the failure kind
+(`""` when none) and `message` the result in words. A blank key uses the
+saved provider's key only for the address it was saved for. Nothing returned
+contains a key; a newer check ends an older one. `saveProvider` also takes
+`contextTokens`: the context window of the form's model in tokens (`""` clears
+it), and each provider in `providers()` carries `windows`, `{ [modelId]: tokens }`.
+
+`permissions()`, `addPermission`, `removePermission` and `movePermission` return
+`{ rules, warnings, details, tools }`: `rules` as written in approvals.json,
+`details[i]` is `{ id, exactCommand }` for `rules[i]` (`exactCommand` is the
+command an exact rule stands for, else `null`), and `tools` the tool names a rule
+can name today (an unknown name gets a warning, not a refusal). `movePermission`
+moves an allow or ask rule `'up'` or `'down'` past the next allow or ask rule;
+block rules apply wherever they are and are not moved. `id` must be the listed
+`details[index].id`, so a move from an out-of-date list is refused. Rules added
+here get a dated `note` ("Added in Settings, YYYY-MM-DD"); "Always allow" adds
+"From an approval, YYYY-MM-DD". The renderer never writes a note itself.
 
 `memories()`, `saveMemory` and `deleteMemory` return every memory, newest first:
 `{ name, description, type, updated, content, provenance, project, application,
@@ -147,6 +225,7 @@ and cannot call any of this.
 | `focus()` | `true` | Gives the keyboard to the shown page. |
 | `answerDialog(tabId, accept, text = null)` | boolean | Answers the tab's waiting page dialog: OK (`true`) or Cancel, with a prompt's text (at most 2,000 characters). `false` when none is waiting. |
 | `chooseCertificate(tabId, requestId, index = null)` | boolean | Answers a site's request for a client certificate (a smart card's, or one installed on this computer): `index` is the chosen one's place in the request's `choices`, `null` continues without a certificate. `false` when that request is no longer waiting. Only the user answers; the browser tool cannot. |
+| `handoff(tabId, done)` | boolean | Hands back a tab EDITH handed to the user (`tab.handoff`): `done` `true` is "Done, continue", `false` is "I can't do this". `false` when no hand-off is waiting there. |
 | `clearData()` | `true` | Clears the browser's cookies, site data and cache, then reloads the tabs. |
 | `showDownload(downloadId)` | `true` | Shows a finished download in its folder. The renderer never sees or sends a path. |
 
@@ -156,9 +235,17 @@ Tab = { id, title, url, loading, canGoBack, canGoForward,
         agent,      // EDITH acted in this tab moments ago
         crashed,
         dialog,     // { type: 'alert'|'confirm'|'prompt', message, default_text? } waiting for an answer, or null
-        certificate } // a site waiting for the user's client certificate, or null:
+        certificate, // a site waiting for the user's client certificate, or null:
                     // { id, site, choices: [{ name, issuer, serial, expires, expired, uses: string[] }] }
+        handoff }   // EDITH handed this tab to the user, or null: { reason, waiting }.
+                    // reason is model text (at most 200 characters): render it as text.
+                    // waiting: EDITH holds its work (show with wait) until handoff() or
+                    // 10 minutes; otherwise it is a notice that goes when EDITH acts there.
 ```
+
+Tabs a scheduled or bot run opened (`src/browser/run-channel.js`) are listed
+here like any other, opened without raising the panel and closed when the run
+ends. The chats' browser tool does not see them, and the run sees only them.
 
 Tab ids match `/^t[1-9][0-9]{0,5}$/`, download ids `/^d[1-9][0-9]{0,8}$/`,
 certificate request ids `/^c[1-9][0-9]{0,8}$/`; all are checked in the preload
@@ -216,6 +303,25 @@ runs a script: "Ask EDITH to run" only prefills the composer with a
 
 `openFolder('scripts')` opens the library folder. `overview()` also reports
 `scripts` (the number of saved scripts).
+
+### Recorded changes (`window.edith`)
+
+The Changes page: EDITH's recorded system changes in `~/.edith/changes`
+(see `src/changes.js`), read by `src/desktop/changes-data.js`, which the main
+process imports only where the Windows admin pack is available; elsewhere the
+page is absent and every method rejects. Ids match `^CHG-\d{8}-\d{3,}$`; the
+preload rejects anything else and the main process validates again. The page
+only reads: "Ask EDITH to roll back" and "Ask EDITH to verify" prefill the
+composer with a `change_rollback` / `change_verify` request, and
+`change_rollback` always asks the user before it changes anything.
+
+| Method | Resolves to | Notes |
+| --- | --- | --- |
+| `changes()` | `{ changes, total, folder }` | Newest first (at most 1000): id, title, host, status, created_at, updated_at, targets (labels), requires_admin. |
+| `change(id)` | change detail | Reason, targets, full apply/verify/rollback scripts (`rollback` null when it is generated from the before snapshot; show as plain text only), snapshots, preview/apply/verify/rollback outcome, `diff` (before → after, at most 200 changes per target, values clipped to 2000 characters) or null, history, record_path, can_verify, can_rollback. |
+| `openChangeFolder(id)` | `true` | Opens that record's folder. |
+
+`openFolder('changes')` opens the folder of all records (Windows only).
 
 ### Updates (`window.edith.updates`)
 
@@ -325,6 +431,15 @@ tool mode and `meta` are refreshed). The same rule holds inside chats: `/model`,
 `Another chat is working...` while another chat works. Memory, schedule, skills
 and permissions can change at any time.
 
+The window's own settings save at any time, also while chats work:
+`maxWorkingChats` (1-16, `MAX_WORKING_CHATS`; raising it lets a refused chat
+start at once), `keepAwake` (`KEEP_AWAKE`, read at every 5 s check, so turning
+it off releases the wake lock; `keepAwakeFromEnvironment` is `true` when
+`EDITH_KEEP_AWAKE` overrides it), `notifyChats` (`NOTIFY_CHATS`, see Telling
+the user) and `onClose` (`'ask' | 'background' | 'stop'`, `ON_CLOSE`, see
+Closing the window). A request that also changes any other setting follows
+the rule above.
+
 ## Events
 
 All arrive on `onEvent`. Chat events carry `chatId` and `seq` (per chat,
@@ -339,6 +454,7 @@ batched per chat). Events without `chatId` are global.
   ChatsView = { chats: ChatSummary[], activeChatId, maxWorking, working, awaitingApproval }
   ChatSummary = { id, title, customTitle, status, phase, promptKind, outcome, unseen, active,
                   createdAt, lastActivity, sessionId, ready, admin, settled, settledAt,
+                  kept,         // History keeps its conversation (Keep)
                   background,   // true while another EDITH process finishes this chat's task
                   selection,    // the chat's own { providerId, model }, or null
                   botId }       // the bot this chat is with (see Bot chats), or null
@@ -353,13 +469,19 @@ batched per chat). Events without `chatId` are global.
   chat that finished while not active (`error` = outcome `Needs attention` or a
   failed start); `activate`/`markSeen` return it to `idle`. `working` counts
   working + awaiting chats. `sessionId` is the chat's current recovery record
-  (null until it has a conversation). The taskbar flashes when a chat starts
-  waiting while the window is in the background.
+  (null until it has a conversation); for a chat not started since launch
+  (`ready: false`, `status: 'idle'`) it is the session it will reopen.
+  Renaming a chat names its conversation too: History lists it under that name
+  after the chat closes and after a restart. See Telling the user for the taskbar
+  flash and notifications.
 - `sessions` `{ sessions }`: saved sessions changed (same as `sessions()`).
 - `schedule-changed`, `setup-required`, `activity` `{ text, level, at }` (scheduler,
   debug packs; the fields are those of the per-chat `activity` event).
 - `update-status` `{ view }`: the `UpdateView` changed (a check started or
   ended, download progress, a release became ready). See Updates.
+- `show-chat` `{ id }`: a notification about chat `id` was clicked; main
+  has activated it and brought the window forward. The renderer shows the
+  chat page on it.
 
 ### Per chat (`chatId`, `seq`)
 
@@ -376,8 +498,9 @@ batched per chat). Events without `chatId` are global.
 | `step-start` / `step-finish` | `{ id, label, parent?, agent? }` / `{ id, ok, summary, detail, duration_ms }`. A subagent's steps carry `parent` (the id of its `delegate_task` step, labelled `Subagent <name> · <task>`) and `agent` (the subagent's name): render them nested under that step. They never change the `state` line. A `delegate_task` step finishes with `summary` `<status> · <first line of its report>`; `ok` is false when the subagent failed or was stopped. |
 | `step-progress` | `{ id, text }` output a running step produced since the last event (`run_shell`, `run_shell_elevated`, `script_run`, `run_remote` over ssh; several hosts' lines start with `[host] `). At most one per step every 100 ms and at most 8,192 characters, ANSI sequences and control characters removed; the preload drops malformed ones. Append it to the step's live tail, keep the last 4,096 characters / 40 lines (`appendTail` in `step-progress.js`), render as plain text, and replace it with the result on `step-finish`. It is shown to the user only: never part of the model's history or diagnostics. A snapshot carries one combined `step-progress` per still-running step, after the other events. |
 | `plan` | `{ plan: [{ text, status }] }` |
+| `continuation` | `{ continuation: { objective, outcome } }` or `{ continuation: null }`: the unfinished task the chat's next message continues (`objective` at most 200 characters; `outcome` such as `Stopped`, `Needs attention`, `Partial`), or none when the next message starts a new task. While the chat is idle, show `Continuing: <objective>` above the message box with "Start a new task instead", which submits `/task new`. Replayed with the chat. |
 | `usage` | `{ text, sessionText }` |
-| `prompt` | `{ id, kind: 'confirm'|'input'|'choice'|'editor'|'credential', title, label?, items?, secret?, initial?, allowAlways?, ... }`. An approval's `risk` is rebuilt as bounded plain data, never passed through: `risk: { findings: [{ category, label, reason }] }`, present only when there are findings (at most 20 of them; 40, 200 and 500 characters per field). `agent` (at most 40 characters) names the subagent that asked: show it on the card ("Requested by the worker subagent"). `elevated: true` marks a command that runs as Administrator: show a prominent "Runs as Administrator" badge, default to Deny; such prompts never have `allowAlways`. Approvals that concern inventory hosts (`run_remote`; `script_run`, `health_check_run` and `health_baseline` with a host; `health_schedule` with hosts; `host_update` and `host_add` when they would take protection away) carry `targets: { count, hosts: [{ name, production, read_only }], reasons }`: show the count and hosts prominently; `reasons` (production hosts, fan-out, a host losing its read-only or production protection, a changed address or account) mean the approval can never be skipped and `allowAlways` is false. A plan-mode proposal is a `confirm` prompt with `plan: true` and `planText` (Markdown, at most 20,000 characters): render it as safe Markdown with "Approve and run" (`'approve'`) and "Keep planning" (`null`). `credential` prompts carry `{ host, address, title, label }` only; answer them with `answerCredential`. |
+| `prompt` | `{ id, kind: 'confirm'|'input'|'choice'|'editor'|'credential'|'question', title, label?, items?, secret?, initial?, allowAlways?, alwaysScope?, alwaysUnavailable?, ... }`. A `question` is EDITH asking the user mid-task (`ask_user`): `label` is the question (at most 2,000 characters) and `items` up to 6 choices `{ key, label }`. Show the choices and a line for a typed answer; answer with `answer(chatId, id, text)` (a choice's `key`, or the typed text) or `null` to skip. The task goes on either way. With `allowAlways`, `alwaysScope` (at most 2,000 characters) says what the rule "Always allow" saves covers, completing "skips this prompt from now on for ...": show it next to the button before the click. Without it, `alwaysUnavailable` (at most 500 characters) may say why no rule can be saved for this call. An approval's `risk` is rebuilt as bounded plain data, never passed through: `risk: { findings: [{ category, label, reason }] }`, present only when there are findings (at most 20 of them; 40, 200 and 500 characters per field). `agent` (at most 40 characters) names the subagent that asked: show it on the card ("Requested by the worker subagent"). `elevated: true` marks a command that runs as Administrator: show a prominent "Runs as Administrator" badge, default to Deny; such prompts never have `allowAlways`. Approvals that concern inventory hosts (`run_remote`; `script_run`, `health_check_run` and `health_baseline` with a host; `health_schedule` with hosts; `host_update` and `host_add` when they would take protection away) carry `targets: { count, hosts: [{ name, production, read_only }], reasons }`: show the count and hosts prominently; `reasons` (production hosts, fan-out, a host losing its read-only or production protection, a changed address or account) mean the approval can never be skipped and `allowAlways` is false. A plan-mode proposal is a `confirm` prompt with `plan: true` and `planText` (Markdown, at most 20,000 characters): render it as safe Markdown with "Approve and run" (`'approve'`) and "Keep planning" (`null`). `credential` prompts carry `{ host, address, title, label }` only; answer them with `answerCredential`. |
 | `dismiss-prompt` | `{ id }` |
 | `learned` | `{ notice: { id, kind, status, action, name, version, suggestionId, text } }` from the background learning loop, after `finished`. `kind`: `skill`, `memory`, `merge`, `archive`, `curator`, or `notebook` (a bot's notebook, updated from the chat with it: `name` is the bot's id, `version` identifies the notebook the update produced, View opens that bot on the Bots page and Undo is `bots.action(name, 'restore-notebook', version)`, which rejects once the notebook has changed again; the Bots page's own Undo last change sends no version and always undoes the last change); `status`: `applied` or `queued`. Show as text with View (Skills page) and, for an applied skill, Undo (`learning.undo(name, version)`). For `memory`, View opens the Memory page on `name` (a queued one is in its Suggested section), `action` is `created` or `updated`, and a `created` one carries a `version` for Undo (`undoMemory(name, version)`); a memory the loop rewrote in place has no Undo. |
 | `admin-session` | `{ active }` the chat's elevated session started (`true`) or ended (`false`); also reflected in `ChatSummary.admin` |
@@ -394,7 +517,7 @@ command list is sent once, at start) (consecutive `append`s merged; one-off hint
 events / ~3M characters; `truncated` means the oldest were dropped. What the
 dropped events left in effect still comes first, so a truncated snapshot
 rebuilds the same state: the latest `initialize`, `meta`, `state`, `plan`,
-`usage` and `reasoning-visible`; the `run-start` of a run whose `finished` was
+`usage`, `reasoning-visible` and `continuation`; the `run-start` of a run whose `finished` was
 not dropped (every step in a snapshot follows its `run-start`) and the
 `step-start` of its steps still running (at most 64); a `prompt` not yet
 dismissed; and a `follow-up` still `queued`. To switch
@@ -411,16 +534,40 @@ chat's events plus global ones. `edith.chats.show(chatId)` switches it (sends a
 
 ## Limits and process-wide resources
 
-- Working chats: `MAX_WORKING_CHATS` in `~/.edith/config` (default 4, 1-16).
+- Working chats: `MAX_WORKING_CHATS` in `~/.edith/config` (default 4, 1-16;
+  Settings, General). Submitting past it is refused with a message that says
+  so and names Settings, General.
 - Computer and clipboard tool calls from different chats run one at a time
   (`src/agent/computer-lease.js`); Cua authorization prompts appear in the chat
   whose call is running.
 - `/new` or `/resume` resets the Cua session only when no other chat is working.
 - `/exit` in any chat closes the app; `forceQuit()` stops every chat and exits.
 
+## Telling the user
+
+While the window is not in front (unfocused, minimized or hidden) or gone
+(chats finishing in the background), `src/desktop/attention.js` flashes the
+taskbar entry and raises one OS notification per chat per run when a chat
+starts waiting for an approval or answer, or its task ends. A notification
+carries the chat's title and how the task ended (`Finished.`, `Stopped: it
+needs your answer...`), never reply or prompt text. Clicking it brings the
+window forward on that chat (`show-chat`); with no window it opens EDITH
+again. Nothing fires while the window is focused; focusing it resets what was
+already told. Bots' unattended runs never reach it (the scheduler notifies
+for them). `notifyChats: false` turns all of it off. On Windows, Electron's
+notifications are used once a Start Menu shortcut carries EDITH's
+AppUserModelID (`src/desktop/app-identity.js`); until then the notification
+comes from `src/notify.js` and a click does nothing.
+
 ## Closing the window
 
-Closing the window (or `updates.restart()`) does not stop work.
+Closing the window while a chat has a task running asks what to do (a native
+message box naming the chats that wait on an approval): keep them working in
+the background, stop them and quit, or cancel. "Don't ask again" saves the
+answer as `ON_CLOSE` (Settings, General). `ON_CLOSE=stop` takes the quit path
+below (no background record is written). `updates.restart()`, Ctrl+C or the
+launcher's quit, and `forceQuit()` never ask: a restart keeps tasks working,
+the others stop them. Otherwise closing the window does not stop work.
 
 - No chat has a task running: every chat quits (bounded, 15 s), Cua shuts
   down and the process exits. A chat that only shows a prompt outside a task
