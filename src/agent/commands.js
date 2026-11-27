@@ -314,7 +314,7 @@ export function installCommands(ctx) {
     "/attach": (argument) => ctx.attachCommand(argument),
     "/schedule": (argument) => ctx.scheduleCommand(argument),
     "/usage": () => ctx.usageCommand(),
-    "/context": () => ctx.contextCommand(),
+    "/context": (argument) => ctx.contextCommand(argument),
     "/debug": (argument) => ctx.debugCommand(argument.toLowerCase()),
     "/thinking": thinkingCommand,
     "/status": () => ui.showStatus?.(),
