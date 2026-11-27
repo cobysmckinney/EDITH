@@ -2,10 +2,15 @@ import test from 'node:test';
 import { taskOutcome } from '../src/task-evidence.js';
 
 test('host outcome distinguishes verified effects, partial submissions, blockers and unknowns', () => {
-  const action = state => ({ id: `task:1`, state });
+  const action = (state, extra = { name: 'edit_file', expectedRevision: 'a'.repeat(64) }) => ({ id: `task:1`, state, ...extra });
   assert.equal(taskOutcome({ actions: [], unresolved: () => [] }), 'Finished');
   assert.equal(taskOutcome({ actions: [action('verified')], unresolved: () => [] }), 'Verified');
+  // Submitted and checkable (an edit with a revision), not yet checked.
   assert.equal(taskOutcome({ actions: [action('submitted')], unresolved: () => [action('submitted')] }), 'Partial');
+  // Submitted with no way to check it: done, never Verified.
+  const shell = action('submitted', { name: 'run_shell', expectedRevision: null });
+  assert.equal(taskOutcome({ actions: [shell], unresolved: () => [shell] }), 'Finished');
+  assert.equal(taskOutcome({ actions: [action('verified'), shell], unresolved: () => [shell] }), 'Finished');
   assert.equal(taskOutcome({ actions: [action('failed')], unresolved: () => [action('failed')] }), 'Blocked');
   assert.equal(taskOutcome({ actions: [action('outcome_unknown')], unresolved: () => [action('outcome_unknown')] }), 'Unknown');
 });
