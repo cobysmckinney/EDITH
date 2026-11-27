@@ -22,8 +22,8 @@ let quarantined = false;
 let closing = false;
 let driverReady = false;
 // Screenshots Cua returns, kept for one model request (src/image-store.js).
-const images = createImageStore({ kind: "cua-screens", file: "screen" });
-process.once("exit", () => images.dispose());
+const screenshots = createImageStore({ kind: "cua-screens", file: "screen" });
+process.once("exit", () => screenshots.dispose());
 // Earlier versions kept them in edith-cua-<mkdtemp's six characters>.
 const IMAGE_DIRECTORY_PATTERN = /^edith-cua-[A-Za-z0-9]{6}$/;
 const STALE_IMAGE_DIRECTORY_MS = 86_400_000;
@@ -195,7 +195,7 @@ async function withLiveSession(cua, kind, call) {
 async function driver() {
   if (!driverPromise) {
     pruneStaleImageDirectories();
-    images.prune();
+    screenshots.prune();
     process.env.CUA_DRIVER_RS_TELEMETRY_ENABLED = "false";
     process.env.CUA_DRIVER_RS_UPDATE_CHECK = "false";
     driverPromise = import("@trycua/cua-driver").then(async ({ CuaDriver, SessionPermissionMode, DriverAuthorizationAction }) => {
@@ -246,7 +246,7 @@ function saveImage(images) {
   const bytes = Buffer.from(item.dataBase64, "base64");
   const image = inspectImage(bytes);
   if (bytes.length > MAX_IMAGE_BYTES || !image || image.mime !== item.mimeType) return undefined;
-  const path = images.save(bytes, image.mime === "image/png" ? "png" : "jpg");
+  const path = screenshots.save(bytes, image.mime === "image/png" ? "png" : "jpg");
   return { path, mime_type: item.mimeType };
 }
 
@@ -550,7 +550,7 @@ async function discardDriver(cua) {
 }
 
 function removeImageDirectory() {
-  images.dispose();
+  screenshots.dispose();
 }
 
 // A quarantined driver is shut down and destroyed rather than given a new
