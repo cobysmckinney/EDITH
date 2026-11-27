@@ -55,11 +55,36 @@ const say = (response, text) => sse(response, { choices: [{ index: 0, delta: { c
 // The model's side of the browser checks: each step follows the result of
 // the one before (the tab id from open, a ref from the snapshot).
 let screenshotSeen = false;
+// A tab of the user's that the scheduled run must not see.
+let smokeOtherTab = 't1';
 function browserScript(messages, response, site) {
   const users = messages.filter(message => message.role === 'user').map(message => JSON.stringify(message.content ?? ''));
   const results = new Map(messages.filter(message => message.role === 'tool').map(message => [message.tool_call_id, String(message.content ?? '')]));
   const tabOf = id => /"tab":\s*"(t\d+)"/.exec(results.get(id) ?? '')?.[1];
   const refOf = (id, label) => new RegExp(`\\[(e\\d+)\\] ${label}`).exec(results.get(id) ?? '')?.[1];
+  // The newest request this script answers (EDITH adds messages of its own after it).
+  const lastUser = users.findLast(text => /Hand the browser to me|Portal run check|Use the browser/.test(text)) ?? '';
+  // EDITH hands a tab to the user for a sign-in and waits for it back.
+  if (lastUser.includes('Hand the browser to me')) {
+    if (!results.has('call_ho_open')) return toolCall(response, 'call_ho_open', 'browser', { operation: 'open', url: `${site}/site/login` });
+    if (!results.has('call_ho_show')) return toolCall(response, 'call_ho_show', 'browser', { operation: 'show', tab: tabOf('call_ho_open'), reason: 'Sign in to the smoke portal', wait: true });
+    const back = results.get('call_ho_show');
+    return say(response, `Handed back: ${/"handed_back":\s*true/.test(back)}; navigated: ${/"navigated":\s*true/.test(back)}; now ${/"url":\s*"([^"]+)"/.exec(back)?.[1]}.`);
+  }
+  // A scheduled run in the desktop's browser: the user's sign-in, its own tab only.
+  if (lastUser.includes('Portal run check')) {
+    if (!results.has('call_run_open')) return toolCall(response, 'call_run_open', 'browser', { operation: 'open', url: `${site}/site/account` });
+    const own = tabOf('call_run_open');
+    if (!results.has('call_run_tabs')) return toolCall(response, 'call_run_tabs', 'browser', { operation: 'tabs' });
+    if (!results.has('call_run_other')) return toolCall(response, 'call_run_other', 'browser', { operation: 'read', tab: smokeOtherTab });
+    if (!results.has('call_run_read')) return toolCall(response, 'call_run_read', 'browser', { operation: 'read', tab: own });
+    if (!results.has('call_run_show')) return toolCall(response, 'call_run_show', 'browser', { operation: 'show', tab: own, reason: 'Sign in', wait: true });
+    const account = /Signed in as (\w+)/.exec(results.get('call_run_read'))?.[0] ?? 'not signed in';
+    const listed = (results.get('call_run_tabs').match(/"tab":/g) ?? []).length;
+    const other = /There is no tab/.test(results.get('call_run_other')) ? 'hidden' : 'visible';
+    const show = /not_executed/.test(results.get('call_run_show')) && /unattended run/.test(results.get('call_run_show')) ? 'refused' : 'shown';
+    return say(response, `Run report: ${account}; tabs ${listed}; other tab ${other}; show ${show}.`);
+  }
   if (users.some(text => text.includes('Use the browser while it is closed'))) {
     if (!results.has('call_bh_open')) return toolCall(response, 'call_bh_open', 'browser', { operation: 'open', url: `${site}/site/orders` });
     if (!results.has('call_bh_read')) return toolCall(response, 'call_bh_read', 'browser', { operation: 'read', tab: tabOf('call_bh_open') });
@@ -92,6 +117,13 @@ const sse = (response, ...chunks) => {
 };
 
 function fakeProvider(request, response, body) {
+  if (request.url.startsWith('/site/login') || request.url.startsWith('/site/account')) {
+    const signIn = new URL(request.url, 'http://smoke').searchParams.get('user');
+    const user = request.url.startsWith('/site/login') ? signIn : /smoke_user=(\w+)/.exec(request.headers.cookie ?? '')?.[1];
+    response.writeHead(200, { 'Content-Type': 'text/html', ...(signIn ? { 'Set-Cookie': `smoke_user=${signIn}; Path=/` } : {}) });
+    response.end(`<!doctype html><title>Smoke account</title><p>${user ? `Signed in as ${user}` : 'Please sign in'}</p>`);
+    return;
+  }
   if (request.url.startsWith('/site/')) {
     response.writeHead(200, { 'Content-Type': 'text/html' });
     response.end(SITE_PAGES[request.url.split('?')[0]] ?? SITE_FORM);
@@ -197,7 +229,7 @@ writeFileSync(join(fixture, '.edith/scripts/Get-Smoke/meta.json'), JSON.stringif
   versions: [{ version: 1, at: '2026-09-20T10:00:00.000Z' }, { version: 2, at: '2026-09-21T10:00:00.000Z' }] }));
 // These are fixture settings, never inherited live credentials.
 for (const key of ['API_URL', 'API_KEY', 'MODEL', 'CONFIRM_TOOLS', 'MODEL_RUNTIME']) delete process.env[key];
-const timeout = setTimeout(() => { console.error('Desktop smoke test timed out'); app.exit(1); }, 120000);
+const timeout = setTimeout(() => { console.error('Desktop smoke test timed out'); app.exit(1); }, 180000);
 let result = 1;
 try {
   await import('../src/desktop/main.js');
@@ -485,6 +517,64 @@ try {
     await js("document.getElementById('browser-close').click()");
     await until("!document.getElementById('browser-panel') && getComputedStyle(document.getElementById('sidebar')).display !== 'none'");
     await js(`window.edith.chats.setMode(${JSON.stringify(browserChat)}, 'auto')`);
+
+    // EDITH hands a tab to the user and waits: the panel says what it needs,
+    // EDITH does nothing in the tab meanwhile, and "Done, continue" goes on
+    // with where the page is now.
+    await js("document.getElementById('browser-toggle').click()");
+    await until("document.querySelector('.app-shell').classList.contains('browser-open')");
+    await js("document.getElementById('input').focus()");
+    await send('Hand the browser to me');
+    await until("document.querySelector('.browser-handoff .browser-handoff-text')?.textContent === 'EDITH needs you: Sign in to the smoke portal'");
+    const handedTab = (await browserState()).tabs.find(tab => tab.handoff?.waiting)?.id;
+    assert.ok(handedTab, 'the tab says it is handed to the user');
+    assert.equal(await js("document.querySelector('.browser-tab.selected .browser-tab-alert')?.textContent"), '!');
+    assert.equal(await js("!!document.querySelector('.browser-agent-bar')"), false, 'no "EDITH is working" note while the user has the tab');
+    const meanwhile = await edith('snapshot', { tab: handedTab });
+    assert.equal(meanwhile.not_executed, true);
+    assert.match(meanwhile.error, /The user has this tab/);
+    // The banner is there in the solo layout too, where the chat is hidden.
+    window.setSize(820, 800);
+    await until("document.querySelector('.app-shell').classList.contains('browser-solo')");
+    assert.equal(await js("!!document.querySelector('.browser-handoff')?.offsetParent"), true);
+    await shot('browser-handoff');
+    window.setSize(1100, 800);
+    await until("!document.querySelector('.app-shell').classList.contains('browser-solo')");
+    // The user signs in, then hands the tab back.
+    const signedIn = `${site}/site/login?user=Ada`;
+    await js(`window.edith.browser.navigate(${JSON.stringify(handedTab)}, ${JSON.stringify(signedIn)})`);
+    await until(`window.edith.browser.state().then(state => state.tabs.some(tab => tab.url === ${JSON.stringify(signedIn)}))`);
+    await js("document.querySelector('.browser-handoff .primary-button').click()");
+    await until("!document.querySelector('.browser-handoff')");
+    await until(`(${answerText}).includes('Handed back')`);
+    assert.equal(await js(answerText), `Handed back: true; navigated: true; now ${signedIn}.`);
+    assert.equal(await js(`window.edith.browser.handoff(${JSON.stringify(handedTab)}, true)`), false, 'nothing waits there any more');
+    await until(idle);
+
+    // A scheduled run the desktop app starts works in this browser, in a tab
+    // of its own: it has the user's sign-in but not their tabs, its tab does
+    // not open the panel and closes when it ends, and nobody can take over
+    // for it. (The scheduler's own spawnJobProcess with the desktop's serve.)
+    await js("document.getElementById('browser-close').click()");
+    await until("!document.getElementById('browser-panel')");
+    const { spawnJobProcess } = await import('../src/scheduler.js');
+    const { browserRunServer } = await import('../src/browser/run-channel.js');
+    const { addJob, removeJob } = await import('../src/schedule.js');
+    const tabsBefore = (await browserState()).tabs.map(tab => tab.id);
+    smokeOtherTab = handedTab;
+    const portalJob = addJob({ name: 'Portal run check', schedule: 'every 1h', prompt: 'Portal run check: read the account page of the supplier website.', workspace: fixture });
+    // The run's process finds ~/.edith through its environment: the fixture's.
+    const homeVariables = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+    let running;
+    process.env.HOME = fixture; process.env.USERPROFILE = fixture;
+    try { running = spawnJobProcess(portalJob, { serve: browserRunServer(browserHost), timeoutMs: 90_000 }); }
+    finally { for (const [key, value] of Object.entries(homeVariables)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } }
+    const portalRun = await running;
+    removeJob(portalJob.id);
+    assert.equal(portalRun.reply, 'Run report: Signed in as Ada; tabs 1; other tab hidden; show refused.', JSON.stringify(portalRun));
+    assert.deepEqual((await browserState()).tabs.map(tab => tab.id), tabsBefore, "the run's tab closed when it ended; the other tabs are untouched");
+    assert.equal(await js("!!document.getElementById('browser-panel')"), false, "a run's tab does not open the panel");
+    for (const tab of (await browserState()).tabs) await js(`window.edith.browser.close(${JSON.stringify(tab.id)})`);
   }
 
   if (setupMode) {
