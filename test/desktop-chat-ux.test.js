@@ -1,0 +1,454 @@
+// The desktop's chat conveniences: the command menu and message recall
+// (#211), keyboard shortcuts and text size (#208), copying replies and the
+// right-click menu (#214), the files a reply wrote (#215) and Help (#219).
+import test, { after } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const fixture = mkdtempSync(join(tmpdir(), "edith-chat-ux-"));
+const originalCwd = process.cwd();
+const originalEnv = { ...process.env };
+const home = join(fixture, "home");
+const workspace = join(fixture, "workspace");
+mkdirSync(home); mkdirSync(workspace);
+process.env.HOME = home; process.env.USERPROFILE = home;
+process.chdir(workspace);
+for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
+delete process.env.MODEL_RUNTIME;
+const { CONFIG_PATH, CONFIG_DIR } = await import("../src/constants.js");
+mkdirSync(CONFIG_DIR, { recursive: true });
+writeFileSync(CONFIG_PATH, "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\nLEARNING=off\n");
+const { createAgent } = await import("../src/agent.js");
+const { finishReply } = await import("../src/api.js");
+const { COMMANDS, COMMAND_DETAILS, DESKTOP_COMMAND_DETAILS, HELP_TEXT } = await import("../src/agent/command-catalog.js");
+const { commandSuggestions, busyInputAction, sentMessages, recallStep } = await import("../src/desktop/renderer/composer-input.js");
+const { SHORTCUTS, shortcutFor, shortcutKeys, withShortcut, chatAfterShortcut, allowedWhileDictating } = await import("../src/desktop/shortcuts.js");
+const { nextZoomLevel, normalZoomLevel, scaleBounds, createZoomStore, zoomPercent, MIN_ZOOM_LEVEL, MAX_ZOOM_LEVEL } = await import("../src/desktop/zoom.js");
+const { contextMenuTemplate } = await import("../src/desktop/context-menu.js");
+const { filesFromResult, createFileRecord } = await import("../src/desktop/turn-files.js");
+const { createDesktopUI } = await import("../src/desktop/ui.js");
+const { createReplayBuffer } = await import("../src/desktop/chats.js");
+const { createChat, applyChatEvent, turnFilesView } = await import("../src/desktop/renderer/chat-store.js");
+const { replyMarkdown, conversationMarkdown } = await import("../src/desktop/renderer/copy-markdown.js");
+const { parseManual, sectionMarkdown, joinWrapped, helpTopics, helpTopic, findTopic, commandsTopic } = await import("../src/help-topics.js");
+const { shortcutsTopic, withShortcutsTopic } = await import("../src/desktop/renderer/help-view.js");
+const { FOLDERS } = await import("../src/desktop/data.js");
+const { demoHelpTopics, demoHelpTopic } = await import("../site/demo/backend.js");
+
+after(() => {
+  process.chdir(originalCwd);
+  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
+  Object.assign(process.env, originalEnv);
+  rmSync(fixture, { recursive: true, force: true });
+});
+
+const key = (k, mods = {}) => ({ key: k, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...mods });
+const ctrl = (k, mods = {}) => key(k, { ctrlKey: true, ...mods });
+const names = (list) => list.map((item) => item.command);
+
+// --- #211 The command menu and message recall ---------------------------------
+
+test("the desktop command list has every command, everyday ones first, terminal-only ones marked", () => {
+  assert.deepEqual(names(DESKTOP_COMMAND_DETAILS).sort(), names(COMMAND_DETAILS).sort(), "nothing is lost");
+  assert.equal(DESKTOP_COMMAND_DETAILS[0].command, "/new");
+  const marked = DESKTOP_COMMAND_DETAILS.filter((item) => item.desktop === false).map((item) => item.command);
+  for (const command of ["/update", "/attach", "/foreground", "/exit"]) assert(marked.includes(command), command);
+  // Subcommands follow their command.
+  const modeAt = names(DESKTOP_COMMAND_DETAILS).indexOf("/mode");
+  assert.deepEqual(names(DESKTOP_COMMAND_DETAILS).slice(modeAt, modeAt + 4), ["/mode", "/mode ask", "/mode auto", "/mode plan"]);
+  assert.ok(DESKTOP_COMMAND_DETAILS.every((item) => typeof item.usage === "string"));
+});
+
+test("typing / lists every desktop command, and more text finds commands by prefix, then by name or description", () => {
+  const all = commandSuggestions("/", DESKTOP_COMMAND_DETAILS, false);
+  const topLevel = COMMANDS.filter((entry) => entry.description && entry.desktop !== false).map((entry) => entry.name);
+  assert.deepEqual(names(all).sort(), topLevel.sort(), "every desktop command, no cap and no subcommands");
+  for (const hidden of ["/exit", "/update", "/attach", "/foreground"]) assert(!names(all).includes(hidden), hidden);
+  for (const everyday of ["/skills", "/mode", "/schedule", "/usage", "/context"]) assert(names(all).indexOf(everyday) < 12, `${everyday} is near the top`);
+  assert.equal(names(commandSuggestions("/sch", DESKTOP_COMMAND_DETAILS, false))[0], "/schedule");
+  assert.equal(names(commandSuggestions("/usage", DESKTOP_COMMAND_DETAILS, false))[0], "/usage");
+  assert(names(commandSuggestions("/token", DESKTOP_COMMAND_DETAILS, false)).includes("/usage"), "found by its description");
+  assert.deepEqual(names(commandSuggestions("/mode", DESKTOP_COMMAND_DETAILS, false)), ["/mode", "/mode ask", "/mode auto", "/mode plan", "/model", "/models"]);
+  assert.equal(commandSuggestions("/schedule", DESKTOP_COMMAND_DETAILS, false)[0].usage, "[list|pause|resume|run|remove] [id]", "usage travels with the entry");
+  assert.deepEqual(names(commandSuggestions("/", DESKTOP_COMMAND_DETAILS, true)).sort(), ["/btw", "/stop"], "while busy only /stop and /btw");
+  assert.deepEqual(commandSuggestions("/ex", DESKTOP_COMMAND_DETAILS, false).filter((item) => item.command === "/exit"), []);
+  // Hidden from the menu, still a command: refused while a task runs, not sent as a follow-up.
+  assert.equal(busyInputAction("/exit", DESKTOP_COMMAND_DETAILS), "refuse");
+});
+
+test("Up in an empty box recalls this chat's sent messages; Down goes forward; other text is left alone", () => {
+  const entries = [
+    { role: "YOU", text: "first" }, { role: "EDITH", text: "reply" },
+    { role: "YOU", text: "second\n\n📎 report.pdf\n📎 notes.txt" }, { role: "HISTORY", text: "resumed" }, { role: "YOU", text: "  " },
+  ];
+  const sent = sentMessages(entries);
+  assert.deepEqual(sent, ["first", "second", "resumed"], "attachment lines are not part of what was typed");
+  let step = recallStep({ key: "ArrowUp", text: "", sent, position: null });
+  assert.deepEqual(step, { position: 2, text: "resumed" });
+  step = recallStep({ key: "ArrowUp", text: step.text, sent, position: step.position });
+  assert.deepEqual(step, { position: 1, text: "second" });
+  assert.deepEqual(recallStep({ key: "ArrowDown", text: "second", sent, position: 1 }), { position: 2, text: "resumed" });
+  assert.deepEqual(recallStep({ key: "ArrowDown", text: "resumed", sent, position: 2 }), { position: null, text: "" }, "past the newest: the empty box");
+  assert.equal(recallStep({ key: "ArrowUp", text: "first", sent, position: 0 }), null, "nothing older");
+  assert.equal(recallStep({ key: "ArrowUp", text: "typed", sent, position: null }), null, "text present: the caret moves instead");
+  assert.equal(recallStep({ key: "ArrowUp", text: "second edited", sent, position: 1 }), null, "an edited recall is the user's text now");
+  assert.equal(recallStep({ key: "ArrowDown", text: "", sent, position: null }), null);
+  assert.equal(recallStep({ key: "ArrowUp", text: "", sent: [], position: null }), null);
+});
+
+// --- #208 Keyboard shortcuts and text size ------------------------------------
+
+test("every shortcut needs Ctrl (Cmd on a Mac); single keys, Alt and IME composition never act", () => {
+  for (const k of ["n", "b", "k", "/", ",", ".", "1", "Tab", "Enter", "Escape", "=", "F1", "y", "a", "d"]) {
+    assert.equal(shortcutFor(key(k)), null, `${k} alone`);
+    assert.equal(shortcutFor(key(k, { shiftKey: true })), null, `Shift+${k}`);
+  }
+  assert.equal(shortcutFor(ctrl("n", { altKey: true })), null, "AltGr (Ctrl+Alt) is typing, not a shortcut");
+  assert.equal(shortcutFor(ctrl("n", { isComposing: true })), null);
+  assert.equal(shortcutFor(ctrl("n"), { mac: true }), null, "Ctrl+N on a Mac is the text field's own key");
+  assert.equal(shortcutFor(ctrl("n", { metaKey: true })), null);
+  assert.deepEqual(shortcutFor(key("n", { metaKey: true }), { mac: true }), { id: "new-chat" });
+  assert.deepEqual(shortcutFor(ctrl("Tab"), { mac: true }), { id: "next-chat" }, "Ctrl+Tab stays Ctrl on a Mac");
+  // Nothing answers a request, and every action has a key.
+  for (const shortcut of SHORTCUTS) assert.doesNotMatch(`${shortcut.id} ${shortcut.label}`, /approve|deny|allow|answer/i);
+});
+
+test("each key press maps to its own shortcut", () => {
+  const cases = [
+    [ctrl("n"), "new-chat"], [ctrl("N", { shiftKey: true }), null], [ctrl("Tab"), "next-chat"], [ctrl("Tab", { shiftKey: true }), "previous-chat"],
+    [ctrl("j"), "focus-composer"], [ctrl("."), "stop"], [ctrl("b"), "toggle-sidebar"], [ctrl("B", { shiftKey: true }), "toggle-browser"],
+    [ctrl("k"), "history"], [ctrl(","), "settings"], [ctrl("/"), "shortcuts"], [ctrl("="), "zoom-in"], [ctrl("+", { shiftKey: true }), "zoom-in"],
+    [ctrl("-"), "zoom-out"], [ctrl("0"), "zoom-reset"], [ctrl("l"), null], [ctrl("w"), null], [ctrl("r"), null], [ctrl("c"), null], [ctrl("v"), null],
+  ];
+  for (const [event, id] of cases) assert.equal(shortcutFor(event)?.id ?? null, id, JSON.stringify(event));
+  assert.deepEqual(shortcutFor(ctrl("3", { code: "Digit3" })), { id: "chat-number", index: 2 });
+  assert.deepEqual(shortcutFor(ctrl("&", { code: "Digit1" })), { id: "chat-number", index: 0 }, "a layout whose digits need Shift");
+  assert.equal(shortcutFor(ctrl("0", { code: "Digit0" }))?.id, "zoom-reset");
+  // An Electron input event from a page in the browser panel reads the same.
+  assert.deepEqual(shortcutFor({ type: "keyDown", key: "B", code: "KeyB", control: true, shift: true, alt: false, meta: false }), { id: "toggle-browser" });
+  assert.equal(shortcutFor({ type: "keyDown", key: "l", control: true }), null, "Ctrl+L stays the browser's address bar");
+});
+
+test("shortcut keys read as the platform says them, in tooltips and the list", () => {
+  assert.equal(shortcutKeys("new-chat"), "Ctrl+N");
+  assert.equal(shortcutKeys("new-chat", { mac: true }), "Cmd+N");
+  assert.equal(shortcutKeys("next-chat", { mac: true }), "Ctrl+Tab");
+  assert.equal(withShortcut("New chat", "new-chat"), "New chat (Ctrl+N)");
+  assert.equal(withShortcut("Plain", "no-such-shortcut"), "Plain");
+  const topic = shortcutsTopic();
+  for (const shortcut of SHORTCUTS) assert(topic.markdown.includes(`| ${shortcut.keys} | ${shortcut.label} |`), shortcut.id);
+  assert(shortcutsTopic({ mac: true }).markdown.includes("| Cmd+N | New chat |"));
+  // While dictating only text size and the list act (switching would end the recording).
+  assert.equal(allowedWhileDictating("zoom-in"), true);
+  assert.equal(allowedWhileDictating("new-chat"), false);
+  assert.equal(allowedWhileDictating("stop"), false);
+});
+
+test("chat shortcuts move through the chats in sidebar order and wrap around", () => {
+  const ids = ["a", "b", "c"];
+  assert.equal(chatAfterShortcut(ids, "a", { step: 1 }), "b");
+  assert.equal(chatAfterShortcut(ids, "c", { step: 1 }), "a");
+  assert.equal(chatAfterShortcut(ids, "a", { step: -1 }), "c");
+  assert.equal(chatAfterShortcut(ids, null, { step: 1 }), "a", "from another page: the first");
+  assert.equal(chatAfterShortcut(ids, null, { step: -1 }), "c");
+  assert.equal(chatAfterShortcut(ids, "a", { index: 1 }), "b");
+  assert.equal(chatAfterShortcut(ids, "a", { index: 8 }), null, "no ninth chat");
+  assert.equal(chatAfterShortcut([], "a", { step: 1 }), null);
+});
+
+test("text size steps within bounds, is remembered, and scales the browser panel's area", () => {
+  assert.equal(nextZoomLevel(0, "in"), 0.5);
+  assert.equal(nextZoomLevel(0, "out"), -0.5);
+  assert.equal(nextZoomLevel(2.3, "reset"), 0);
+  assert.equal(nextZoomLevel(MAX_ZOOM_LEVEL, "in"), MAX_ZOOM_LEVEL);
+  assert.equal(nextZoomLevel(MIN_ZOOM_LEVEL, "out"), MIN_ZOOM_LEVEL);
+  assert.equal(nextZoomLevel(0.7, "in"), 1, "an off-grid level comes back to the grid");
+  assert.throws(() => nextZoomLevel(0, "sideways"), /Invalid/);
+  assert.equal(normalZoomLevel("2"), 0);
+  assert.equal(normalZoomLevel(99), MAX_ZOOM_LEVEL);
+  assert.equal(zoomPercent(0), 100);
+  assert.equal(zoomPercent(1), 120);
+  const path = join(fixture, "zoom.json");
+  const store = createZoomStore(path);
+  assert.equal(store.level(), 0);
+  store.save(1.5);
+  assert.equal(createZoomStore(path).level(), 1.5, "kept across launches");
+  writeFileSync(path, "not json");
+  assert.equal(createZoomStore(path).level(), 0, "a damaged file means the usual size");
+  assert.deepEqual(scaleBounds({ x: 100, y: 50, width: 400, height: 300 }, 1), { x: 100, y: 50, width: 400, height: 300 });
+  assert.deepEqual(scaleBounds({ x: 100, y: 50, width: 400, height: 300 }, 1.2), { x: 120, y: 60, width: 480, height: 360 });
+  assert.deepEqual(scaleBounds({ x: 10, y: 10, width: 101, height: 100 }, 1.44), { x: 14, y: 14, width: 146, height: 144 }, "edges round, not sizes");
+  assert.equal(scaleBounds(null, 1.2), null);
+});
+
+// --- #214 Copy and the right-click menu ---------------------------------------
+
+test("a reply copies as its answer's Markdown; a conversation as messages and answers without work", () => {
+  const turn = [
+    { id: 1, role: "THINKING", text: "hmm", turnId: "t" }, { id: 2, role: "EDITH", text: "Let me look.", turnId: "t" },
+    { id: 3, role: "STEP", label: "Reading · a.md", turnId: "t" }, { id: 4, role: "EDITH", text: "## Result\n\n- **one**\n- two", turnId: "t" },
+  ];
+  assert.equal(replyMarkdown(turn), "## Result\n\n- **one**\n- two", "interim text before a step is work, not answer");
+  assert.equal(replyMarkdown([{ id: 5, role: "STEP", label: "x" }]), "");
+  const groups = [
+    { entry: { id: 0, role: "YOU", text: "Compare **A** and B" } }, { turnId: "t", entries: turn },
+    { entry: { id: 9, role: "SYSTEM", text: "Stopped." } }, { entry: { id: 10, role: "RUN REPORT", text: "Nightly ran." } },
+    { entry: { id: 11, role: "EDITH", text: "Resumed reply" } },
+  ];
+  assert.equal(conversationMarkdown(groups, { author: "Scout" }),
+    "### You\n\nCompare **A** and B\n\n### Scout\n\n## Result\n\n- **one**\n- two\n\n### Run report\n\nNightly ran.\n\n### Scout\n\nResumed reply");
+  assert.equal(conversationMarkdown([]), "");
+});
+
+test("the right-click menu offers spelling, link, clipboard and selection items, and nothing that navigates", () => {
+  const done = [];
+  const actions = { replaceMisspelling: (word) => done.push(["replace", word]), addToDictionary: (word) => done.push(["add", word]), copyText: (text) => done.push(["copy", text]) };
+  const field = contextMenuTemplate({ isEditable: true, misspelledWord: "teh", dictionarySuggestions: ["the", "ten"], editFlags: { canCut: false, canCopy: false, canPaste: true, canSelectAll: true } }, actions);
+  assert.deepEqual(field.map((item) => item.label ?? item.type), ["the", "ten", "Add to dictionary", "separator", "Cut", "Copy", "Paste", "separator", "Select all"]);
+  assert.equal(field.find((item) => item.label === "Cut").enabled, false);
+  assert.equal(field.find((item) => item.label === "Paste").enabled, true);
+  field[0].click(); field[2].click();
+  assert.deepEqual(done, [["replace", "the"], ["add", "teh"]]);
+  const noSuggestions = contextMenuTemplate({ isEditable: true, misspelledWord: "qzx", dictionarySuggestions: [] }, actions);
+  assert.equal(noSuggestions[0].enabled, false);
+  const link = contextMenuTemplate({ linkURL: "https://example.com/a", selectionText: "" }, actions);
+  assert.deepEqual(link.map((item) => item.label), ["Copy link address"]);
+  link[0].click();
+  assert.deepEqual(done.at(-1), ["copy", "https://example.com/a"]);
+  assert.deepEqual(contextMenuTemplate({ selectionText: "some words" }, actions).map((item) => item.role), ["copy"]);
+  assert.deepEqual(contextMenuTemplate({ selectionText: "   " }, actions), []);
+  assert.deepEqual(contextMenuTemplate({}, actions), []);
+  assert.deepEqual(contextMenuTemplate({ misspelledWord: "teh", dictionarySuggestions: ["the"] }, actions), [], "spelling only where text can be typed");
+  const every = [...field, ...link];
+  for (const item of every) assert.doesNotMatch(String(item.label ?? item.role ?? item.type), /open|go to|navigate|back|forward|reload|inspect/i);
+});
+
+// --- #215 Files a reply wrote --------------------------------------------------
+
+test("tool results name the files they created, changed, moved, copied or saved", () => {
+  const file = join(workspace, "report.csv");
+  assert.deepEqual(filesFromResult({ path: file, action: "file_created" }), [{ path: file, kind: "created" }]);
+  assert.deepEqual(filesFromResult({ path: file, action: "modified" }), [{ path: file, kind: "changed" }]);
+  assert.deepEqual(filesFromResult({ source: "a", destination: file, action: "moved" }), [{ path: file, kind: "moved" }]);
+  assert.deepEqual(filesFromResult({ source: "a", destination: file, action: "copied" }), [{ path: file, kind: "copied" }]);
+  assert.deepEqual(filesFromResult({ saved_path: file, url: "https://example.com/r.pdf" }), [{ path: file, kind: "saved" }]);
+  assert.deepEqual(filesFromResult({ path: file, action: "unchanged" }), []);
+  assert.deepEqual(filesFromResult({ path: file, action: "file_created", error: "denied" }), [], "a failure wrote nothing");
+  assert.deepEqual(filesFromResult({ path: "relative/report.csv", action: "file_created" }), [], "only full paths");
+  assert.deepEqual(filesFromResult({ stdout: "wrote report.csv", exit_code: 0 }), []);
+  assert.deepEqual(filesFromResult(null), []);
+});
+
+test("a chat's file record gives each reply's files ids, bounded, and resolves only ids it gave", () => {
+  const record = createFileRecord({ maxPerRun: 2, maxRecorded: 3 });
+  const path = (name) => join(workspace, name);
+  record.startRun();
+  record.add({ path: path("a.txt"), action: "file_created" });
+  record.add({ path: path("a.txt"), action: "modified" });
+  record.add({ path: path("b.txt"), action: "modified" });
+  record.add({ path: path("c.txt"), action: "modified" });
+  const first = record.finishRun();
+  assert.deepEqual(first.files.map(({ name, kind }) => [name, kind]), [["a.txt", "created"], ["b.txt", "changed"]], "created, then changed, is created");
+  assert.equal(first.more, 1);
+  assert.equal(first.files[0].folder, workspace);
+  assert.equal(record.pathOf(first.files[0].id), path("a.txt"));
+  assert.equal(record.pathOf(999), null);
+  assert.equal(record.pathOf("1"), null);
+  record.startRun();
+  record.add({ path: path("d.txt"), action: "file_created" });
+  record.add({ path: path("e.txt"), action: "file_created" });
+  const second = record.finishRun();
+  assert.equal(record.pathOf(first.files[0].id), null, "the oldest is forgotten past the limit");
+  assert.equal(record.pathOf(second.files[1].id), path("e.txt"));
+  record.startRun();
+  assert.deepEqual(record.finishRun(), { files: [], more: 0 });
+  record.clear();
+  assert.equal(record.pathOf(second.files[1].id), null);
+});
+
+const final = (text = "done") => finishReply({ role: "assistant", content: text }, "stop");
+const callsWith = (...entries) => finishReply({ role: "assistant", content: null, tool_calls: entries.map(([name, args], index) => ({
+  id: `call-${index}-${Math.random().toString(36).slice(2)}`, type: "function", function: { name, arguments: JSON.stringify(args) } })) }, "tool_calls");
+
+test("a reply that writes a file sends it with the run, and only that chat's record resolves it (#215)", async () => {
+  const events = [];
+  const ui = createDesktopUI((event) => events.push(event));
+  const replies = [callsWith(["edit_file", { path: "summary.md", old_str: "", new_str: "# Summary\n" }]), final("Saved summary.md.")];
+  const agent = createAgent(ui, { executeLlmCall: async () => replies.shift(), loadCustomTools: async () => [] });
+  await agent.start();
+  await agent.submit("write a summary");
+  const filesAt = events.findIndex((event) => event.type === "turn-files");
+  assert(filesAt >= 0, "the run reports its files");
+  assert.equal(events.slice(filesAt + 1).find((event) => event.type === "finished")?.type, "finished", "files come before the run's end");
+  const [file] = events[filesAt].files;
+  assert.deepEqual({ name: file.name, kind: file.kind }, { name: "summary.md", kind: "created" });
+  assert.ok(!("path" in file), "the event carries no path");
+  assert.equal(ui.recordedFile(file.id), join(workspace, "summary.md"));
+  assert.ok(existsSync(ui.recordedFile(file.id)));
+  assert.equal(createDesktopUI(() => {}).recordedFile(file.id), null, "another chat's record does not know it");
+  // The store puts the files on the finished turn.
+  let chat = createChat("chat-aaaaaaaaaaaa");
+  for (const event of events) chat = applyChatEvent(chat, event, 1);
+  const turn = Object.values(chat.turns).at(-1);
+  assert.deepEqual(turn.files.files.map((item) => item.name), ["summary.md"]);
+  // The replay keeps it, so switching back shows the files again.
+  const buffer = createReplayBuffer();
+  events.forEach((event, index) => buffer.push({ ...event, chatId: "chat-aaaaaaaaaaaa", seq: index + 1 }));
+  assert(buffer.view().events.some((event) => event.type === "turn-files"));
+  agent.quit();
+});
+
+test("the renderer keeps turn files as bounded plain data", () => {
+  const view = turnFilesView({ files: [{ id: 1, name: "a.txt", folder: "C:\\x", kind: "created", path: "C:\\x\\a.txt" }, { id: "2", name: "b" }, { id: 3, name: "c", kind: "weird" }, null], more: 4 });
+  assert.deepEqual(view, { files: [{ id: 1, name: "a.txt", folder: "C:\\x", kind: "created" }, { id: 3, name: "c", folder: "", kind: "changed" }], more: 4 });
+  assert.equal(turnFilesView({ files: Array.from({ length: 30 }, (_, index) => ({ id: index + 1, name: `f${index}` })) }).files.length, 20);
+  let chat = applyChatEvent(createChat("chat-bbbbbbbbbbbb"), { type: "turn-files", files: [{ id: 1, name: "a" }] }, 1);
+  assert.deepEqual(chat.turns, {}, "outside a run it is ignored");
+  chat = applyChatEvent(applyChatEvent(chat, { type: "run-start", seq: 1 }, 1), { type: "turn-files", files: [] }, 2);
+  assert.equal(Object.values(chat.turns)[0].files, undefined, "an empty list adds nothing");
+});
+
+test("Settings, Storage lists Downloads and Outputs among EDITH's own folders", () => {
+  assert.equal(FOLDERS.downloads, join(CONFIG_DIR, "downloads"));
+  assert.equal(FOLDERS.outputs, join(CONFIG_DIR, "outputs"));
+  const settings = readFileSync(join(originalCwd, "src/desktop/renderer/SettingsPanel.jsx"), "utf8");
+  assert.match(settings, /\['downloads', 'Downloads'\], \['outputs', 'Outputs'\]/);
+});
+
+test("main reveals only recorded files and opens only the chat's own folder (#215)", () => {
+  const main = readFileSync(join(originalCwd, "src/desktop/main.js"), "utf8");
+  const reveal = main.slice(main.indexOf("handle('chats:reveal-file'"), main.indexOf("handle('chats:reveal-file'") + 700);
+  assert.match(reveal, /ui\.recordedFile\?\.\(fileId\)/, "the path comes from the chat's record");
+  assert.match(reveal, /shell\.showItemInFolder\(path\)/);
+  assert.doesNotMatch(reveal, /openPath|openExternal/, "a written file is never opened");
+  const folder = main.slice(main.indexOf("handle('chats:open-directory'"), main.indexOf("handle('chats:open-directory'") + 400);
+  assert.match(folder, /chats\.get\(chatId\)\.agent\.directory \|\| process\.cwd\(\)/);
+  const preload = readFileSync(join(originalCwd, "src/desktop/preload.cjs"), "utf8");
+  assert.match(preload, /revealFile: \(chatId, fileId\) => \(Number\.isSafeInteger\(fileId\)/);
+});
+
+// --- #219 Help ---------------------------------------------------------------
+
+const MANUAL = [
+  "EDITH(1)                         User Commands                        EDITH(1)", "",
+  "NAME", "       EDITH - agent", "",
+  "SCHEDULED TASKS", "       Tasks run on a schedule while EDITH is open.", "",
+  "       Moving a task", "           Edit its time on the Schedule page.", "",
+  "           example:", "               edith schedule run 3", "",
+  "BOTS", "       A bot keeps doing one job.", "",
+  "       Run now", "           Starts the bot. Its schedule stays.", "",
+  "MICROSOFT 365 (GRAPH)", "       Sign in from Settings.", "",
+  "SEE ALSO", "       node(1)", "",
+  "EDITH 5.2.2                      November 2026                        EDITH(1)",
+].join("\n");
+
+test("the manual splits into topics on its section headings, with terms as headings", () => {
+  const topics = parseManual(MANUAL);
+  assert.deepEqual(topics.map((topic) => [topic.id, topic.title]),
+    [["scheduled-tasks", "Scheduled tasks"], ["bots", "Bots"], ["microsoft-365-graph", "Microsoft 365 (Graph)"]], "NAME, SEE ALSO and the footer are left out");
+  assert.equal(topics[0].markdown, "Tasks run on a schedule while EDITH is open.\n\n### Moving a task\nEdit its time on the Schedule page.\n\nexample:\n```\nedith schedule run 3\n```");
+  assert.match(topics[1].raw, /^BOTS\n {7}A bot keeps doing one job\./);
+  assert.equal(sectionMarkdown(["       plain", "       text"]), "plain\ntext");
+  // Prose wrapped at about 80 columns reads as one paragraph; columns, list
+  // items and code keep their lines.
+  const long = "Restore idle history without running saved operations. --here explicitly";
+  assert.deepEqual(joinWrapped([long, "accepts a different workspace.", "", "Ctrl+N             New chat that is long enough to count",
+    "Ctrl+B             Show or hide", `${long}`, "- a list item", "```", `${long}`, "next code line", "```"]),
+  [`${long} accepts a different workspace.`, "", "Ctrl+N             New chat that is long enough to count", "Ctrl+B             Show or hide",
+    long, "- a list item", "```", long, "next code line", "```"]);
+});
+
+test("Help lists topics, narrows them to what mentions the words, and reads only listed topics", () => {
+  const path = join(fixture, "README");
+  writeFileSync(path, MANUAL);
+  const all = helpTopics("", { path });
+  assert.deepEqual(all.map((topic) => topic.id), ["commands", "scheduled-tasks", "bots", "microsoft-365-graph"]);
+  assert.deepEqual(all[1].headings, ["Moving a task"]);
+  const found = helpTopics("schedule", { path });
+  assert.deepEqual(found.map((topic) => topic.id), ["commands", "scheduled-tasks", "bots"]);
+  assert.deepEqual(found.find((topic) => topic.id === "commands").headings.filter((heading) => heading.startsWith("/schedule")).length, 1);
+  assert.deepEqual(found.find((topic) => topic.id === "bots").headings, ["Run now"], "the heading whose text mentions it");
+  assert.deepEqual(helpTopics("no such words anywhere", { path }), []);
+  assert.equal(helpTopic("bots", { path }).title, "Bots");
+  for (const bad of ["../README", "C:\\Windows\\win.ini", "BOTS", "", "nope", 7, null]) assert.throws(() => helpTopic(bad, { path }), /Unknown help topic/, String(bad));
+  assert.equal(findTopic("sched", { path })?.id, "scheduled-tasks");
+  assert.equal(findTopic("Bots", { path })?.id, "bots");
+  assert.equal(findTopic("zebra", { path }), null);
+  // Without a manual, Help still has the commands.
+  assert.deepEqual(helpTopics("", { path: join(fixture, "missing") }).map((topic) => topic.id), ["commands"]);
+});
+
+test("the commands topic leaves out terminal-only commands in the desktop, and the real manual parses", () => {
+  assert.doesNotMatch(commandsTopic().markdown, /### \/exit|### \/update/);
+  assert.match(commandsTopic({ desktop: false }).markdown, /### \/bye {2}\/exit {2}\/quit/);
+  const real = helpTopics("");
+  assert(real.length > 20, "the README has its sections");
+  assert(real.some((topic) => topic.id === "keyboard-shortcuts"));
+  const schedule = helpTopics("schedule");
+  assert(schedule.length < real.length && schedule.some((topic) => topic.id === "scheduled-tasks"));
+  assert.match(helpTopic("keyboard-shortcuts").markdown, /Ctrl\+N\s+New chat/, "the README lists the desktop shortcuts");
+});
+
+test("the Help page's shortcuts topic joins the list after the commands, when the search mentions it", () => {
+  const list = [{ id: "commands", title: "Commands", headings: [] }, { id: "bots", title: "Bots", headings: [] }];
+  assert.deepEqual(withShortcutsTopic(list).map((topic) => topic.id), ["commands", "shortcuts", "bots"]);
+  assert.deepEqual(withShortcutsTopic(list, "sidebar").map((topic) => topic.id), ["commands", "shortcuts", "bots"]);
+  assert.deepEqual(withShortcutsTopic(list, "zebra").map((topic) => topic.id), ["commands", "bots"]);
+  assert.deepEqual(withShortcutsTopic([], "").map((topic) => topic.id), ["shortcuts"]);
+});
+
+test("/help and /docs in the desktop open Help and add nothing to the conversation (#219)", async () => {
+  const events = [];
+  const ui = createDesktopUI((event) => events.push(event));
+  const agent = createAgent(ui, { executeLlmCall: async () => final(), loadCustomTools: async () => [] });
+  await agent.start();
+  const before = events.length;
+  await agent.submit("/help");
+  await agent.submit("/docs bots");
+  await agent.submit("/docs where are debug packs");
+  await agent.submit("/docs");
+  const after = events.slice(before);
+  assert.deepEqual(after.filter((event) => event.type === "open-help").map(({ topic, query }) => ({ topic, query })), [
+    { topic: "commands", query: "" }, { topic: "bots", query: "" }, { topic: null, query: "where are debug packs" }, { topic: null, query: "" },
+  ]);
+  assert.deepEqual(after.filter((event) => event.type === "message"), [], "no message joins the conversation");
+  // A replay does not reopen Help.
+  const buffer = createReplayBuffer();
+  after.forEach((event, index) => buffer.push({ ...event, chatId: "chat-aaaaaaaaaaaa", seq: index + 1 }));
+  assert(!buffer.view().events.some((event) => event.type === "open-help"));
+  agent.quit();
+});
+
+test("the terminal's /docs lists the topics and shows one; /help keeps its text", async () => {
+  const notices = [];
+  const ui = { viewMode: "splash" };
+  for (const name of ["setMeta", "setState", "focusInput", "activity", "follow", "append", "cancelModal", "close", "showSplash"]) ui[name] = () => {};
+  ui.message = () => ({});
+  ui.notice = (title, text) => { notices.push([title, text]); return Promise.resolve(false); };
+  ui.enterConversation = () => {}; ui.reset = () => {};
+  const agent = createAgent(ui, { executeLlmCall: async () => final(), loadCustomTools: async () => [] });
+  await agent.start();
+  await agent.submit("/docs");
+  const [title, index] = notices.at(-1);
+  assert.equal(title, "Docs");
+  assert.match(index, /Manual topics:/);
+  assert.match(index, /keyboard-shortcuts\s+Keyboard shortcuts/);
+  assert.ok(index.length < 10_000, "an index, not the whole manual");
+  await agent.submit("/docs keyboard");
+  assert.equal(notices.at(-1)[0], "Keyboard shortcuts");
+  assert.match(notices.at(-1)[1], /^KEYBOARD SHORTCUTS\n/);
+  await agent.submit("/docs zebra-giraffe");
+  assert.match(notices.at(-1)[1], /No topic matches "zebra-giraffe"/);
+  await agent.submit("/help");
+  assert.deepEqual(notices.at(-1), ["EDITH help", HELP_TEXT]);
+  agent.quit();
+});
+
+test("the website demo stubs the two Help methods", () => {
+  assert.deepEqual(demoHelpTopics("").map((topic) => topic.id), ["commands", "about-the-demo"]);
+  assert.deepEqual(demoHelpTopics("schedule").map((topic) => [topic.id, topic.headings]), [["commands", ["/schedule"]], ["about-the-demo", ["Scheduled tasks"]]]);
+  assert.equal(demoHelpTopic("commands").title, "Commands");
+  assert.throws(() => demoHelpTopic("../README"), /Unknown help topic/);
+});

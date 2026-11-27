@@ -40,7 +40,7 @@ const BACKGROUND_NOTES = {
 export const REPLAY_LIMITS = Object.freeze({ events: 5000, chars: 3_000_000 });
 // One-off view nudges that must not repeat when a chat is shown again. A side
 // answer (/btw) is not part of the conversation, so it is not replayed either.
-const TRANSIENT_EVENTS = new Set(["restore-input", "focus", "follow", "activity-visible", "side"]);
+const TRANSIENT_EVENTS = new Set(["restore-input", "focus", "follow", "activity-visible", "side", "open-help"]);
 
 export function normalizeMaxWorking(value) {
   const number = typeof value === "string" ? Number(value.trim()) : value;

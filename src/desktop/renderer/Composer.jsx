@@ -3,7 +3,7 @@ import { Icon } from './Icons.jsx';
 import { BRAND } from './brand.js';
 import { DictationButton } from './Dictation.jsx';
 import { insertDictation } from './dictation-recorder.js';
-import { BUSY_ATTACH_MESSAGE, BUSY_COMMAND_MESSAGE, EMPTY_SIDE_QUESTION_MESSAGE, STAGED_ATTACHMENTS_NOTE, busyInputAction, canSend, commandSuggestions, pasteAction, sideQuestion } from './composer-input.js';
+import { BUSY_ATTACH_MESSAGE, BUSY_COMMAND_MESSAGE, EMPTY_SIDE_QUESTION_MESSAGE, STAGED_ATTACHMENTS_NOTE, busyInputAction, canSend, commandSuggestions, pasteAction, recallStep, sideQuestion } from './composer-input.js';
 
 const api = window.edith;
 
@@ -67,7 +67,8 @@ export function folderName(path) {
 // folder dialog; this only asks for it.
 // ready: the chat has started (its meta arrived). disabled: a task is
 // running or a question is waiting, when the folder cannot change.
-export function FolderBar({ directory, ready, disabled, onPick, onClear }) {
+// onOpen: shows the folder (or the default workspace) in the file manager.
+export function FolderBar({ directory, ready, disabled, onPick, onClear, onOpen }) {
   if (!ready) return null;
   const locked = disabled ? ' Finish or stop the current task to change it.' : '';
   if (!directory) {
@@ -76,6 +77,8 @@ export function FolderBar({ directory, ready, disabled, onPick, onClear }) {
         title={`Choose a folder for EDITH to work in. Without one it works in its default workspace.${locked}`}>
         <Icon name="folder" size={14} /><span>Work in a folder…</span>
       </button>
+      {onOpen && <button id="folder-open" type="button" className="text-button small-button folder-open" onClick={onOpen}
+        title="Open the default workspace, where EDITH saves files when no folder is chosen">Open workspace</button>}
     </div>;
   }
   return <div className="folder-bar chosen">
@@ -85,15 +88,20 @@ export function FolderBar({ directory, ready, disabled, onPick, onClear }) {
     </button>
     <button id="folder-clear" type="button" className="icon-button folder-clear" onClick={onClear} disabled={disabled}
       aria-label="Stop working in this folder" title="Stop working in this folder (back to the default workspace)">×</button>
+    {onOpen && <button id="folder-open" type="button" className="text-button small-button folder-open" onClick={onOpen}
+      title={`Open ${directory} in the file manager`}>Open folder</button>}
   </div>;
 }
 
 // recipient: who the message goes to (a bot's name in the chat with that bot).
-export function Composer({ chatId, busy, waiting, commands, saved, onDraft, onSubmit, onUpdate, onSide, sideOpen = false, onCloseSide, onStop, onError, draft, attachRequest, inputRef, mode, onMode, foreground, onForeground, recipient = BRAND }) {
+// history: this chat's own sent messages, oldest first, for Up-arrow recall.
+export function Composer({ chatId, busy, waiting, commands, history = [], saved, onDraft, onSubmit, onUpdate, onSide, sideOpen = false, onCloseSide, onStop, onError, draft, attachRequest, inputRef, mode, onMode, foreground, onForeground, recipient = BRAND }) {
   const [text, setText] = useState(saved?.text ?? '');
   const [attachments, setAttachments] = useState(saved?.attachments ?? []);
   const [selected, setSelected] = useState(0);
   const [dragging, setDragging] = useState(false);
+  // Which sent message Up/Down shows in the box (null: the box's own text).
+  const recalled = useRef(null);
   const input = inputRef;
   useEffect(() => { onDraft({ text, attachments }); }, [text, attachments]);
   const addAttachments = promise => promise.then(added => setAttachments(previous => [...previous, ...added])).catch(onError);
@@ -124,6 +132,8 @@ export function Composer({ chatId, busy, waiting, commands, saved, onDraft, onSu
 
   // While a task runs only /stop and /btw apply, so only they are suggested.
   const suggestions = useMemo(() => commandSuggestions(text, commands, busy), [busy, commands, text]);
+  // The highlighted command stays in view while the arrows move through a long list.
+  useEffect(() => { document.getElementById(`suggestion-${selected}`)?.scrollIntoView?.({ block: 'nearest' }); }, [selected, suggestions.length]);
   const choose = index => { setText(`${suggestions[index].command} `); setSelected(0); input.current?.focus(); };
   const pasteFiles = event => {
     const files = Array.from(event.clipboardData?.files ?? []);
@@ -185,12 +195,27 @@ export function Composer({ chatId, busy, waiting, commands, saved, onDraft, onSu
       if (action === 'refuse') { onError(new Error(BUSY_COMMAND_MESSAGE)); return; }
     }
     const sent = attachments;
-    setText(''); setSelected(0); if (!busy) setAttachments([]);
+    setText(''); setSelected(0); recalled.current = null; if (!busy) setAttachments([]);
     const request = busy ? onUpdate(value) : onSubmit(value, sent.map(item => item.id));
     request.catch(error => { onError(error); setText(value); if (!busy) setAttachments(sent); });
   };
+  // Up in an empty box shows the previous message sent in this chat, Down the
+  // next; not while the box holds other text or more than one line.
+  const recall = event => {
+    if (suggestions.length || dictating || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return false;
+    if (text.includes('\n')) return false;
+    const step = recallStep({ key: event.key, text, sent: history, position: recalled.current });
+    if (!step) return false;
+    event.preventDefault();
+    recalled.current = step.position;
+    setText(step.text);
+    const field = input.current;
+    requestAnimationFrame(() => field?.setSelectionRange(step.text.length, step.text.length));
+    return true;
+  };
   const keyDown = event => {
     if (event.nativeEvent.isComposing) return;
+    if ((event.key === 'ArrowUp' || event.key === 'ArrowDown') && recall(event)) return;
     if (suggestions.length && ['ArrowDown', 'ArrowUp', 'Tab'].includes(event.key)) {
       event.preventDefault();
       if (event.key === 'Tab') choose(selected);
@@ -219,7 +244,7 @@ export function Composer({ chatId, busy, waiting, commands, saved, onDraft, onSu
     }}>
     {suggestions.length > 0 && <div id="suggestions" role="listbox" aria-label="Commands">
       {suggestions.map((item, index) => <button type="button" role="option" id={`suggestion-${index}`} aria-selected={index === selected} key={item.command} onClick={() => choose(index)}>
-        <strong>{item.command}</strong><span>{item.description}</span>
+        <strong>{item.command}</strong>{item.usage && <code className="suggestion-usage">{item.usage}</code>}<span>{item.description}</span>
       </button>)}
     </div>}
     <AttachmentChips attachments={attachments} note={busy ? STAGED_ATTACHMENTS_NOTE : ''} onRemove={removeAttachment} />
@@ -227,7 +252,7 @@ export function Composer({ chatId, busy, waiting, commands, saved, onDraft, onSu
       <button id="attach" type="button" className="icon-button attach-button" onClick={() => addAttachments(api.chats.attachDialog(chatId))}
         aria-label="Attach files" title="Attach files, or drop or paste them here" disabled={waiting || busy}><Icon name="clip" /></button>
       <textarea id="input" ref={input} rows={1} maxLength={100000} value={text}
-        onChange={event => { setText(event.target.value); setSelected(0); }} onKeyDown={keyDown} onPaste={pasteFiles}
+        onChange={event => { setText(event.target.value); setSelected(0); recalled.current = null; }} onKeyDown={keyDown} onPaste={pasteFiles}
         aria-label={inputLabel} aria-controls={suggestions.length ? 'suggestions' : undefined} aria-autocomplete="list"
         aria-activedescendant={suggestions.length ? `suggestion-${selected}` : undefined} placeholder={placeholder} disabled={waiting} readOnly={dictating} />
       <DictationButton disabled={waiting} field={input} onStart={dictation.start} onText={dictation.show} onEnd={dictation.end} onError={onError} />

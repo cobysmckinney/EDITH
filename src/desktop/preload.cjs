@@ -152,6 +152,11 @@ const chats = Object.freeze({
   // (null: the default workspace).
   pickDirectory: chatId => callChat('chats:pick-directory', chatId),
   clearDirectory: chatId => callChat('chats:clear-directory', chatId),
+  // Opens the chat's folder (or the default workspace) in the file manager.
+  openDirectory: chatId => callChat('chats:open-directory', chatId),
+  // Selects a file a reply wrote in the file manager. fileId comes from the
+  // reply's 'turn-files' event; main resolves the path, never this page.
+  revealFile: (chatId, fileId) => (Number.isSafeInteger(fileId) && fileId > 0 ? callChat('chats:reveal-file', chatId, fileId) : Promise.reject(new Error('Invalid file.'))),
   answer: (chatId, requestId, value) => callChat('chats:answer', chatId, requestId, value),
   // Secure credential prompt: { username, password } (strings) or null to
   // cancel. Resolves true/false only; nothing is echoed back.
@@ -219,6 +224,14 @@ contextBridge.exposeInMainWorld('edith', Object.freeze({
     status: () => invoke('autostart'),
     set: enabled => (typeof enabled === 'boolean' ? invoke('autostart-set', enabled) : Promise.reject(new Error('Invalid setting.'))),
   }),
+  // The Help page: the manual's topics (optionally searched), and one topic
+  // by an id from that list.
+  help: Object.freeze({
+    topics: (query = '') => (typeof query === 'string' && query.length <= 100 ? invoke('help:topics', query) : Promise.reject(new Error('Invalid help search.'))),
+    topic: id => (typeof id === 'string' && /^[a-z0-9-]{1,64}$/.test(id) ? invoke('help:topic', id) : Promise.reject(new Error('Unknown help topic.'))),
+  }),
+  // Text size: 'in', 'out' or 'reset'. Resolves { level, percent }.
+  zoom: direction => (['in', 'out', 'reset'].includes(direction) ? invoke('zoom', direction) : Promise.reject(new Error('Invalid text size change.'))),
   // Settings, Updates: status, check the release server (a newer release
   // downloads in the background), the channel, and restarting into it.
   updates: Object.freeze({

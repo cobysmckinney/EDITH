@@ -9,8 +9,9 @@ import {
 // description/usage: one-line picker text. help: the /help entry body.
 // helpUsage: the /help heading when it differs from `name usage`.
 // picker: extra picker-only entries (subcommands) listed after the command.
+// desktop: false for commands the desktop app has a control for instead.
 export const COMMANDS = [
-  { name: "/help", description: "Browse all commands", help: "Show this help." },
+  { name: "/help", description: "Browse all commands", help: "Show this help. In the desktop app, opens Help on the commands." },
   { name: "/new", description: "Start a fresh conversation", help:
     "Clear local conversation context and return to the EDITH splash screen.\n" +
     "Saved configuration, AGENTS.md, selected model, and workspace files remain." },
@@ -20,7 +21,7 @@ export const COMMANDS = [
     "actions) your next message continues it; /task new starts a new task instead." },
   { name: "/continue", description: "Continue the active task", usage: "[message]", help:
     "Continue the active task, finished or not, with its plan and obligations." },
-  { name: "/update", description: "Send a follow-up to a running task", usage: "<message>", help:
+  { name: "/update", desktop: false, description: "Send a follow-up to a running task", usage: "<message>", help:
     "Queue a follow-up for the running task. EDITH reads it before its next action or\n" +
     "final answer; prior effects cannot be undone. In the desktop app, just type while\n" +
     "a task runs." },
@@ -99,7 +100,7 @@ export const COMMANDS = [
     { command: "/mode auto", description: "Run changes without asking" },
     { command: "/mode plan", description: "Read-only: plan first, then run it on approval" },
   ] },
-  { name: "/foreground", description: "Let EDITH bring apps to the front", usage: "[on|off]", help:
+  { name: "/foreground", desktop: false, description: "Let EDITH bring apps to the front", usage: "[on|off]", help:
     "Foreground control lets the computer tool take focus: bring a window to the\n" +
     "front, launch an app, or deliver input in the foreground. It is off by default\n" +
     "so EDITH works alongside you; only you can turn it on (also the Foreground\n" +
@@ -144,7 +145,7 @@ export const COMMANDS = [
     "/tools new <name> writes a commented template there (never over a file)." },
   { name: "/activity", description: "Show or hide activity details", help:
     "Toggle diagnostic detail and show recent activity. Off by default." },
-  { name: "/attach", description: "Attach a file to your next message", usage: "<path>", helpUsage: "/attach <path> | /attach clear", help:
+  { name: "/attach", desktop: false, description: "Attach a file to your next message", usage: "<path>", helpUsage: "/attach <path> | /attach clear", help:
     "Attach a file to your next message. Text files are included directly, images\n" +
     "are shown to the model, and every file is copied into ~/.edith/attachments.\n" +
     "In the desktop app, use the paperclip, drag files in, or paste an image." },
@@ -174,8 +175,10 @@ export const COMMANDS = [
   { name: "/status", description: "See what EDITH is doing", help:
     "Show the current action, elapsed time, model, and tool mode." },
   { name: "/stop", description: "Stop the current task", help: "Cancel the active request." },
-  { name: "/docs", description: "Read the EDITH manual", help: "Open the documentation reader (README manual page)." },
-  { name: "/exit", aliases: ["/bye", "/quit"], description: "Leave EDITH", helpUsage: "/bye  /exit  /quit", help:
+  { name: "/docs", description: "Read the EDITH manual", usage: "[topic]", help:
+    "List the manual's topics, or show one (/docs bots). In the desktop app this\n" +
+    "opens the Help page, where topics and headings can be searched." },
+  { name: "/exit", desktop: false, aliases: ["/bye", "/quit"], description: "Leave EDITH", helpUsage: "/bye  /exit  /quit", help:
     "Exit EDITH. Ctrl+C stops a request, or quits when idle.\n" +
     "Ctrl+D on an empty prompt quits too." },
 ];
@@ -186,6 +189,21 @@ export const COMMAND_DETAILS = COMMANDS.flatMap((entry) => [
   ...(entry.description ? [{ command: entry.name, description: entry.description, usage: entry.usage ?? "" }] : []),
   ...(entry.picker ?? []).map(({ command, description, usage = "" }) => ({ command, description, usage })),
 ]);
+
+// The desktop's command menu: every entry, everyday commands first (the rest
+// keep catalog order), each subcommand right after its command. Commands the
+// desktop has a control for, and /exit, carry desktop: false; the menu leaves
+// them out, but the composer still knows them as commands.
+const DESKTOP_FIRST = ["/new", "/btw", "/mode", "/skills", "/learn", "/schedule", "/model", "/models", "/usage", "/context",
+  "/stop", "/help", "/docs", "/save", "/sessions", "/resume", "/status", "/thinking", "/activity"];
+const desktopRank = (entry) => { const rank = DESKTOP_FIRST.indexOf(entry.name); return rank < 0 ? DESKTOP_FIRST.length : rank; };
+export const DESKTOP_COMMAND_DETAILS = COMMANDS
+  .map((entry, index) => ({ entry, index }))
+  .sort((a, b) => desktopRank(a.entry) - desktopRank(b.entry) || a.index - b.index)
+  .flatMap(({ entry }) => [
+    ...(entry.description ? [{ command: entry.name, description: entry.description, usage: entry.usage ?? "" }] : []),
+    ...(entry.picker ?? []).map(({ command, description, usage = "" }) => ({ command, description, usage })),
+  ].map((detail) => (entry.desktop === false ? { ...detail, desktop: false } : detail)));
 
 function helpEntry(entry) {
   const heading = entry.helpUsage ?? (entry.usage ? `${entry.name} ${entry.usage}` : entry.name);

@@ -11,6 +11,7 @@ export const NAV_PAGES = [
   { id: 'changes', label: 'Changes', icon: 'shield', pack: 'windowsAdmin' },
   { id: 'memory', label: 'Memory', icon: 'memory' },
   { id: 'usage', label: 'Usage', icon: 'chart' },
+  { id: 'help', label: 'Help', icon: 'help' },
 ];
 
 // What a tour step's `reveal` names to have the More menu held open.

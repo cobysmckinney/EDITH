@@ -271,6 +271,23 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .message-notice .message-content { padding-left: 33px; color: var(--muted); font-size: 13px; }
 .message-reply .message-content { padding-left: 33px; font-size: 14.5px; }
 .message-error .message-content { color: var(--pomegranate); }
+/* Copy on a message or reply: shown while it is hovered or has focus. */
+.message-actions { display: flex; gap: 4px; margin-top: 4px; opacity: 0; transition: opacity .12s; }
+.message:hover > .message-actions, .turn:hover > .message-actions, .message-actions:focus-within { opacity: 1; }
+.message-reply > .message-actions, .message-notice > .message-actions, .turn > .message-actions { padding-left: 25px; }
+.message-user > .message-actions { justify-content: flex-end; margin: 4px -10px -8px 0; }
+.message-actions .small-button { height: 24px; padding: 0 8px; }
+@media (hover: none) { .message-actions { opacity: 1; } }
+/* The files a reply wrote, with Show in folder. */
+.reply-files { margin: 12px 0 0 33px; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
+.reply-files-head { display: flex; align-items: center; gap: 6px; margin: 0 0 4px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.reply-files ul { list-style: none; margin: 0; padding: 0; }
+.reply-file { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; }
+.reply-file-name { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-weight: 600; }
+.reply-file-kind { flex: none; color: var(--faint); font-size: 12px; }
+.reply-file-folder { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--faint); font-size: 12px; }
+.reply-file .small-button { flex: none; height: 26px; margin-left: auto; }
+.reply-files-more { margin: 4px 0 0; color: var(--faint); font-size: 12px; }
 /* Where a resumed conversation picks up. */
 .session-note { color: var(--faint); font-size: 12px; text-align: center; }
 .session-note p { margin: 0; }
@@ -470,6 +487,7 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .folder-name { flex: none; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-weight: 600; }
 .folder-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--faint); }
 .folder-clear { width: 24px; height: 24px; font-size: 15px; }
+.folder-open { flex: none; height: 26px; margin-left: 2px; font-size: 12px; }
 
 #composer { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid transparent; border-radius: 16px; background: var(--raised); }
 #composer:focus-within { border-color: var(--bronze); }
@@ -519,6 +537,7 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 #suggestions button { width: 100%; display: flex; gap: 16px; padding: 8px 10px; border-radius: 5px; text-align: left; font-size: 13px; }
 #suggestions button[aria-selected=true], #suggestions button:hover { background: var(--bronze-deep); }
 #suggestions button span { color: var(--muted); }
+#suggestions .suggestion-usage { margin-left: -10px; color: var(--faint); font-size: 12px; white-space: nowrap; }
 
 /* The side answer (/btw): slides up from the message box, over the end of
    the conversation, and is not part of it. */
@@ -1057,3 +1076,19 @@ dialog.workspace-prompt { position: relative; display: block; margin: 0; width: 
   .tour-card { border: 1px solid CanvasText; }
   .tour-spotlight { outline-color: Highlight; }
 }
+
+/* Help: topics beside the chosen one. */
+.help-layout { display: grid; grid-template-columns: minmax(170px, 230px) minmax(0, 1fr); gap: 24px; align-items: start; }
+.help-topics { position: sticky; top: 0; max-height: calc(100vh - 220px); overflow: auto; }
+.help-topics ul { list-style: none; margin: 0; padding: 0; }
+.help-topic { width: 100%; padding: 6px 10px; border-radius: var(--radius); color: var(--muted); font-size: 13px; text-align: left; }
+.help-topic:hover { background: var(--hover); color: var(--ink); }
+.help-topic[aria-current=page] { background: var(--bronze-deep); color: var(--ink); font-weight: 600; }
+.help-headings { margin: 0 0 6px 10px !important; border-left: 1px solid var(--line); }
+.help-headings button { width: 100%; padding: 3px 10px; color: var(--faint); font-size: 12px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.help-headings button:hover { color: var(--ink); }
+.help-article { min-width: 0; font-size: 14px; }
+.help-article:focus { outline: 0; }
+.help-title { margin: 0 0 12px; font-size: 20px; }
+.help-article h4 { margin: 18px 0 6px; scroll-margin-top: 12px; }
+@container (max-width: 620px) { .help-layout { grid-template-columns: 1fr; } .help-topics { position: static; max-height: 220px; } }

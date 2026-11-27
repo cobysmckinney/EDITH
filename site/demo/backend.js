@@ -17,6 +17,32 @@ export const SIDE_ANSWER = 'In EDITH, a side question is answered here from the 
   'and the answer never joins the conversation.\n\nThis demo replays recorded tasks, so it has no model to ask. ' +
   'Install EDITH and connect your own model to try it.';
 
+// The Help page's topics in the demo: a short stand-in for the manual the
+// app reads from its own README. Searched like the app's (title, headings, text).
+export const DEMO_HELP = [
+  { id: 'commands', title: 'Commands', markdown: [
+    '### /help', 'Opens this Help page on the commands.', '',
+    '### /docs [topic]', 'Opens Help on a topic, or searches it.', '',
+    '### /btw <question>', 'Ask a side question while EDITH works.', '',
+    '### /schedule', 'Manage scheduled tasks. Ask EDITH in plain words to schedule one.'].join('\n') },
+  { id: 'about-the-demo', title: 'About this demo', markdown: [
+    'This page replays tasks recorded from the real app. In EDITH, Help holds the whole manual: ' +
+    'the desktop, bots, scheduled tasks, Microsoft 365, approvals and every setting.', '',
+    '### Scheduled tasks', 'The Schedule page lists tasks with their next run and last report.'].join('\n') },
+];
+const helpHeadings = markdown => [...markdown.matchAll(/^### (.+)$/gm)].map(match => match[1]);
+export function demoHelpTopics(query = '') {
+  const needle = String(query).trim().toLowerCase();
+  return DEMO_HELP.filter(topic => !needle || `${topic.title} ${topic.markdown}`.toLowerCase().includes(needle))
+    .map(topic => ({ id: topic.id, title: topic.title, headings: helpHeadings(topic.markdown).filter(heading => !needle || heading.toLowerCase().includes(needle)
+      || topic.markdown.split(/^### /m).find(part => part.startsWith(heading))?.toLowerCase().includes(needle)) }));
+}
+export function demoHelpTopic(id) {
+  const topic = DEMO_HELP.find(item => item.id === id);
+  if (!topic) throw new Error('Unknown help topic.');
+  return { ...topic };
+}
+
 // Every timestamp in the recording, moved so the recording ends now.
 export function shiftDates(value, delta) {
   if (typeof value === 'string') return ISO_DATE.test(value) ? new Date(Date.parse(value) + delta).toISOString() : value;
@@ -400,6 +426,9 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
     // EDITH's browser is part of the desktop app: the demo's panel stays empty.
     browser: { state: value(() => ({ tabs: [], activeTabId: null, downloads: [] })), setBounds: value(() => true), focus: value(() => true) },
     openExternal: guarded(url => { openLink?.(url); return true; }),
+    help: { topics: guarded(query => demoHelpTopics(query)), topic: guarded(demoHelpTopic) },
+    // Text size works in the demo's page only by the browser's own zoom.
+    zoom: value(() => ({ level: 0, percent: 100 })),
     forceQuit: value(() => true),
   };
   return { api: readOnlyFallback(api), isWorking: () => [...chats.values()].some(chat => chat.play) };

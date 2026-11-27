@@ -1,12 +1,14 @@
 import { recordDiagnostic } from '../diagnostics.js';
 import { formatToolApproval } from '../ui-helpers.js';
-import { COMMAND_DETAILS, describeTool } from '../repl-style.js';
+import { describeTool } from '../repl-style.js';
+import { DESKTOP_COMMAND_DETAILS } from '../agent/command-catalog.js';
 import { isToolFailure } from '../tool-results.js';
 import { toolStepSummary, toolStepDetail } from '../tool-presentation.js';
 import { createProgressThrottle, cleanProgressText } from './step-progress.js';
 import { MAX_SIDE_QUESTION_CHARS } from '../agent/side-question.js';
 import { MAX_QUESTION_CHARS, MAX_ASK_OPTIONS } from '../agent/ask-user.js';
 import { activityFields } from './activity-event.js';
+import { createFileRecord } from './turn-files.js';
 
 // A subagent's report counts as a failed step when it failed or was stopped.
 export function stepFailed(result) {
@@ -77,6 +79,8 @@ export function createDesktopUI(send, onClose = () => {}) {
   let sideBuffer = null;
   // The follow-up waiting for the running task to read it, or null.
   let queuedFollowUp = null;
+  // Files the replies of this chat wrote (src/desktop/turn-files.js).
+  const files = createFileRecord();
   // The unfinished task the next message continues, or null (setContinuation).
   let continuation = null;
   const flushAppends = () => {
@@ -131,11 +135,19 @@ export function createDesktopUI(send, onClose = () => {}) {
     // meta.model is this chat's own model when it has one.
     setMeta(value) { meta = value; emit('meta', { meta, model: value?.model || process.env.MODEL || '' }); },
     setState(value, running = false) { phase = value; busy = running; emit('state', { phase, busy }); },
-    beginRun() { emit('run-start'); },
+    beginRun() { files.startRun(); emit('run-start'); },
     setUsage(usage) { emit('usage', { text: usage.text || '', sessionText: usage.sessionText || '' }); },
     setPlan(plan) { emit('plan', { plan: plan.map(({ text, status }) => ({ text, status })) }); },
     // A paused task (usage limit) still reads its queued follow-up when it continues.
-    endRun(outcome) { if (outcome !== 'Paused') queuedFollowUp = null; emit('finished', { outcome }); },
+    endRun(outcome) {
+      if (outcome !== 'Paused') queuedFollowUp = null;
+      // The files this reply wrote, shown under it with "Show in folder".
+      const written = files.finishRun();
+      if (written.files.length) emit('turn-files', written);
+      emit('finished', { outcome });
+    },
+    // The path behind a file id of a 'turn-files' event, or null.
+    recordedFile: (id) => files.pathOf(id),
     message(role, text) {
       const entry = { id: ++serial, role: String(role), text: String(text) };
       if (/ERROR/.test(entry.role)) recordDiagnostic('ui_error', { error: entry.text });
@@ -176,8 +188,17 @@ export function createDesktopUI(send, onClose = () => {}) {
       emit('side', { id, phase: type, ...(type === 'start' ? { question: String(question ?? '').slice(0, MAX_SIDE_QUESTION_CHARS) } : {}),
         ...(type === 'error' ? { text: String(text ?? '').slice(0, 1000) } : {}) });
     },
-    reset() { ui.cancelModal(); viewMode = 'splash'; collapsed = true; queuedFollowUp = null; continuation = null; emit('reset'); },
+    reset() { ui.cancelModal(); viewMode = 'splash'; collapsed = true; queuedFollowUp = null; continuation = null; files.clear(); emit('reset'); },
     notice(title, text) { ui.message(title, text); return Promise.resolve(false); },
+    // /help and /docs [topic]: the desktop shows its Help page instead of
+    // posting the manual into the conversation. topic: a name from the
+    // Help topic list, or null for the index.
+    // query: words to search for when no topic matched them.
+    openHelp(topic = null, query = '') {
+      emit('open-help', { topic: typeof topic === 'string' && /^[a-z0-9-]{1,64}$/.test(topic) ? topic : null,
+        query: typeof query === 'string' ? query.slice(0, 100) : '' });
+      return Promise.resolve(false);
+    },
     cancelModal() {
       if (!pending) return;
       const current = pending; pending = null;
@@ -284,6 +305,7 @@ export function createDesktopUI(send, onClose = () => {}) {
     },
     toolFinished(tool, result, nested) {
       const failed = stepFailed(result);
+      files.add(result);
       const step = steps.get(tool) ?? startStep(tool, nested);
       steps.delete(tool);
       progress.drop(step.id);
@@ -300,7 +322,7 @@ export function createDesktopUI(send, onClose = () => {}) {
     },
     // A notice from the background learning loop: plain, bounded fields only.
     learned(notice = {}) { emit('learned', { notice: learnedNotice(notice, ++serial) }); },
-    initialize() { emit('initialize', { commands: COMMAND_DETAILS }); },
+    initialize() { emit('initialize', { commands: DESKTOP_COMMAND_DETAILS }); },
     // A reloaded renderer starts empty: send it what it needs to carry on.
     replay() {
       ui.initialize();

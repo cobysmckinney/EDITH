@@ -82,8 +82,11 @@ function useContentSearch(query, onSearch) {
 
 // Saved conversations: resume, rename, keep or delete one, and search them
 // by title and by what was said in them.
-export function HistoryPage({ sessions, openSessionIds, onResume, onDelete, onRename, onKeep, onSearch }) {
+// focusSearch: changes when the search field should take the keyboard (Ctrl+K).
+export function HistoryPage({ sessions, openSessionIds, onResume, onDelete, onRename, onKeep, onSearch, focusSearch = 0 }) {
   const [query, setQuery] = useState('');
+  const search = useRef(null);
+  useEffect(() => { if (focusSearch) { search.current?.focus(); search.current?.select(); } }, [focusSearch]);
   const content = useContentSearch(query, onSearch);
   const groups = useMemo(() => groupHistory(searchRows(sessions, query, content)), [sessions, query, content]);
   const isOpen = item => (item.ids ?? [item.id]).some(id => openSessionIds.has(id));
@@ -92,7 +95,7 @@ export function HistoryPage({ sessions, openSessionIds, onResume, onDelete, onRe
     <PageHeader title="History" description="Every conversation stays here until you delete it. Kept ones are never removed to make room; past the limit in Settings, Storage, the oldest others go first. A bot's conversation and its runs are with the bot." />
     <div className="page-toolbar">
       <label className="session-search"><Icon name="search" size={15} />
-        <input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Search titles and conversations" aria-label="Search conversations" />
+        <input ref={search} type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Search titles and conversations" aria-label="Search conversations" />
       </label>
     </div>
     {searching && <p className="session-search-note" role="status">Older conversations are still being indexed ({content.pending} left); results will fill in.</p>}
