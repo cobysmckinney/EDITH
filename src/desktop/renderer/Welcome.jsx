@@ -2,9 +2,7 @@ import React from 'react';
 import { Icon } from './Icons.jsx';
 import { whenLabel } from './ui.jsx';
 import { BRAND } from './brand.js';
-import { runTone } from './bots-view.js';
-
-const RUN_TAG = { good: 'tag tag-sage', warn: 'tag tag-brass', bad: 'tag tag-rose' };
+import { outcomeTagClass } from './bots-view.js';
 
 // What ran since the user last left EDITH: each opens that bot's chat or
 // that task's run.
@@ -13,7 +11,7 @@ function RecentRuns({ runs, onOpenRun }) {
   return <div className="brief-runs" aria-label="Since you last looked">
     {runs.map(run => <button key={`${run.jobId}-${run.started}`} type="button" className="brief-row" onClick={() => onOpenRun?.(run)}>
       <Icon name={run.bot ? 'bot' : 'clock'} size={17} />
-      <span><strong>{run.name}</strong> <span className={RUN_TAG[runTone(run.outcome)] ?? 'tag'}>{run.outcome}</span></span>
+      <span><strong>{run.name}</strong> <span className={outcomeTagClass(run.outcome)}>{run.outcome}</span></span>
       <span>{whenLabel(run.started)}</span>
     </button>)}
   </div>;

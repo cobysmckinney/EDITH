@@ -249,6 +249,25 @@ test("a read-only subagent's change is refused before anyone is asked", async ()
   agent.quit();
 });
 
+test("a subagent's prompt has the shell section only with run_shell, and no output rendering", async () => {
+  const { api, sent } = router({
+    root: delegating(["delegate_task", { agent: "researcher", task: "Look something up" }], ["delegate_task", { agent: "worker", task: "Run the build" }]),
+    child: () => report({}),
+  });
+  const { agent } = await agentWith(api);
+  await agent.submit("Research and build");
+  const request = (name) => sent.find((entry) => entry.sub?.name === name).sub.text;
+  const conversation = JSON.stringify(sent.find((entry) => !entry.sub).messages);
+  assert.match(conversation, /SHELL ACCESS \(run_shell\)/);
+  assert.match(conversation, /OUTPUT RENDERING/);
+  // The researcher has no run_shell; the worker has every tool.
+  assert.doesNotMatch(request("researcher"), /SHELL ACCESS/);
+  assert.match(request("worker"), /SHELL ACCESS \(run_shell\)/);
+  for (const name of ["researcher", "worker"]) assert.doesNotMatch(request(name), /OUTPUT RENDERING/);
+  assert.equal(reports(agent).length, 2);
+  agent.quit();
+});
+
 test("a subagent's tool-call budget is enforced by the host", async () => {
   writeFileSync(join(workspace, "one.txt"), "1");
   writeFileSync(join(workspace, "two.txt"), "2");

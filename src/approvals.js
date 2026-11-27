@@ -15,7 +15,7 @@
 // written for "git status" must not also approve "git status; Remove-Item x".
 // Such commands fall through to the next rule or the default (ask), unless the
 // rule is an exact "always allow" for that very command.
-// Tools defined with alwaysConfirm (run_shell_elevated) ask for every call;
+// Tools defined with alwaysConfirm (running as Administrator) ask for every call;
 // only a deny rule changes that.
 // Commands that command-safety.js flags as risky (recursive deletes, registry
 // edits, download-and-run, desktop takeover...) always ask, even with
@@ -55,8 +55,22 @@ import { preflightShellCommand } from "./script-check.js";
 import { commandScripts, sameScripts, MISSING_SCRIPT, MAX_PINNED_SCRIPTS } from "./command-scripts.js";
 
 const DECISIONS = ["allow", "ask", "deny"];
-// Tools whose `command` is a shell command: parsed, classified and shown as one.
-const SHELL_COMMAND_TOOLS = new Set(["run_shell", "run_shell_elevated"]);
+// Tools whose `command` is a shell command run on this computer: parsed,
+// classified and shown as one. Tools whose `command` runs on other hosts:
+// "Always allow" saves that exact command. Feature tools join them with
+// shellCommand: "local" | "remote" on their definition, declared by
+// src/features/index.js.
+const SHELL_COMMAND_TOOLS = new Set(["run_shell"]);
+const REMOTE_COMMAND_TOOLS = new Set();
+
+export function declareCommandTools(definitions = []) {
+  for (const definition of definitions) {
+    const name = definition?.function?.name;
+    if (typeof name !== "string") continue;
+    if (definition.shellCommand === "local") SHELL_COMMAND_TOOLS.add(name);
+    else if (definition.shellCommand === "remote") REMOTE_COMMAND_TOOLS.add(name);
+  }
+}
 const PATH_FIELDS = ["path", "filename", "source", "destination", "cwd"];
 const RULE_FIELDS = new Set(["tool", "decision", "command", "path", "operation", "cwd", "scripts", "note"]);
 // Allow rules read from the file. Deny and ask rules are not limited: leaving
@@ -317,13 +331,14 @@ function exactAllowRule(rules, tool, scope) {
 // canonical folder it runs in (null when unknown), for alwaysAllowRule.
 // location: where a shell command without cwd starts when that is not the
 // workspace (see callScope).
-// alwaysConfirm (a tool definition flag, e.g. run_shell_elevated): every call
+// alwaysConfirm (a tool definition flag: running as Administrator): every call
 // asks; no CONFIRM_TOOLS setting, allow rule or exact rule skips it. A deny
 // rule still wins.
 //
 // Feature tools can add findings: parsedFindings from a feature preflight
-// (script_run: the saved script's risky operations) and toolFindings from a
-// feature assessment (run_remote); both ask like a risky run_shell command.
+// (a saved script's risky operations) and toolFindings from a feature
+// assessment (a command for other hosts); both ask like a risky run_shell
+// command.
 // policy ({ reasons }) always asks, whatever the rules or CONFIRM_TOOLS say;
 // only a deny rule still wins.
 export function decideApproval(tool, { readOnly, confirmTools, confirmToolsSkip = new Set(), approval, rules = [], shell, workspace, location, parsedFindings, toolFindings, policy, alwaysConfirm = false, learning = false }) {
@@ -337,7 +352,7 @@ export function decideApproval(tool, { readOnly, confirmTools, confirmToolsSkip 
   // saved, so its saves follow the chat's approval mode like any other
   // change (every earlier version of a skill stays in its history).
   if (tool.name === "save_skill" && !learning) return { decision: "ask", source: "builtin" };
-  // A definition with approval: "always" (change_apply, change_rollback) asks
+  // A definition with approval: "always" (applying a recorded change) asks
   // every time, even with CONFIRM_TOOLS=0 or an allow rule; only deny wins.
   if (approval === "always") return { decision: "ask", source: "builtin" };
   let risk = shellCommandRisk(tool, { shell, workspace, location, parsedFindings });
@@ -423,7 +438,7 @@ function pathAlwaysAllowRule(tool, workspace) {
 export function alwaysAllowRule(tool, { folder, workspace = workspaceDirectory() } = {}) {
   const args = tool.args ?? {};
   if (tool.name === "run_shell" && typeof args.command === "string") return shellAlwaysAllowRule(tool, folder === undefined ? callScope(tool, { workspace }).folder() : folder);
-  if (tool.name === "run_remote" && typeof args.command === "string") return { tool: tool.name, command: `^${escapeRegExp(args.command)}$`, decision: "allow" };
+  if (REMOTE_COMMAND_TOOLS.has(tool.name) && typeof args.command === "string") return { tool: tool.name, command: `^${escapeRegExp(args.command)}$`, decision: "allow" };
   if (typeof args.operation === "string" && args.operation) return { tool: tool.name, operation: args.operation, decision: "allow" };
   if (Object.hasOwn(PATH_RULE_SCOPES, tool.name)) return pathAlwaysAllowRule(tool, workspace);
   return { tool: tool.name, decision: "allow" };

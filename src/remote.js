@@ -28,7 +28,7 @@ import { credentialPath, credentialStamp } from "./credentials.js";
 import { runPowerShellJson } from "./powershell-json.js";
 import { psQuote, psEmbeddedText } from "./powershell-quote.js";
 import { recordDiagnostic } from "./diagnostics.js";
-import { sessionFor } from "./features/shell-session.js";
+import { chatPowerShellSession } from "./ps-session.js";
 
 export const DEFAULT_REMOTE_TIMEOUT_MS = 60_000;
 export const DEFAULT_PARALLEL = 8;
@@ -542,7 +542,7 @@ export async function runRemote(args = {}, { signal, state, winrm, ssh = runSsh,
 // The WinRM transport bound to a chat's persistent PowerShell session (the
 // same PSSession cache run_remote uses). `state` is the chat's shell-session
 // feature state.
-export const chatWinRm = createWinRmTransport({ sessionFor: (state) => (process.platform === "win32" && state ? sessionFor(state) : null) });
+export const chatWinRm = createWinRmTransport({ sessionFor: (state) => (process.platform === "win32" && state ? chatPowerShellSession(state) : null) });
 
 export const REMOTE_FILE_BUDGET_BYTES = 1_200_000;
 const FILE_LINE = "EDITH-FILE:";

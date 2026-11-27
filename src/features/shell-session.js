@@ -8,14 +8,15 @@
 // shell_session reset or a command that could not be stopped, is reset when
 // the conversation is reset (/new: a new conversation starts from a clean
 // shell), and is closed when the agent quits.
-import { PowerShellSession } from "../ps-session.js";
-import { workspaceDirectory } from "../workspace.js";
+import { chatPowerShellSession } from "../ps-session.js";
 import { runShellTool } from "../shell.js";
 
 const persistent = process.platform === "win32";
 
 export const SHELL_SESSION_TOOL_DEFINITION = {
   type: "function",
+  // The chat's session is the chat's: subagents never reset it.
+  subagents: false,
   function: {
     name: "shell_session",
     description:
@@ -36,10 +37,7 @@ export const SHELL_SESSION_TOOL_DEFINITION = {
 };
 
 // This chat's PowerShell session (also used by run_remote for cached PSSessions).
-export function sessionFor(state) {
-  state.session ??= new PowerShellSession({ cwd: workspaceDirectory() });
-  return state.session;
-}
+export const sessionFor = chatPowerShellSession;
 
 export async function runShellInSession(args = {}, context = {}) {
   const { fresh, ...shellArgs } = args ?? {};

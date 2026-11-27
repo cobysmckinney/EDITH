@@ -5,6 +5,7 @@ import { PageHeader, Field, Toggle, Empty, ConfirmButton, useLoader, whenLabel }
 import { schedulerNotice, scheduleLoadError, jobErrorText, isHealthJob, healthSummaryText, healthTone, healthChangeLines, healthOptionsText, newResultsText, canBecomeBot,
   offerBackground, backgroundOfferDismissed, dismissBackgroundOffer } from './schedule-view.js';
 import { RunItem } from './BotsPage.jsx';
+import { outcomeTagClass, runTone } from './bots-view.js';
 
 const api = window.edith;
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -149,7 +150,7 @@ function TaskEditor({ job = null, onSave, onCancel }) {
 function statusTag(job) {
   if (!job.enabled) return <span className="tag">Paused</span>;
   if (job.lastStatus === 'running') return <span className="tag tag-brass">Running</span>;
-  if (job.lastStatus && !['Finished', 'Needs verification'].includes(job.lastStatus)) return <span className="tag tag-rose">{job.lastStatus}</span>;
+  if (job.lastStatus && runTone(job.lastStatus) !== 'good') return <span className={outcomeTagClass(job.lastStatus)}>{job.lastStatus}</span>;
   return null;
 }
 

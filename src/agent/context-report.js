@@ -4,7 +4,7 @@
 // never message content, tool arguments or credentials.
 import { readTunables } from "../config.js";
 import { HOST_RESULT_PREFIX, measureRequest, WORKING_SET_ROUNDS } from "../context.js";
-import { describeContextBudget } from "../context-window.js";
+import { describeContextBudget, charsPerTokenEstimate } from "../context-window.js";
 import { formatTokens } from "../usage.js";
 import { endpointProvider, providerWindow, setProviderWindow, validWindowTokens, MIN_WINDOW_TOKENS, MAX_WINDOW_TOKENS } from "../providers.js";
 
@@ -42,7 +42,7 @@ export function installContextReport(ctx) {
   function contextReport() {
     const current = stats();
     const budget = current.request?.budget ?? ctx.applyContextBudget(readTunables().tunables);
-    const ratio = Math.min(usage.charsPerToken ?? 3.5, 4);
+    const ratio = charsPerTokenEstimate(usage.charsPerToken);
     const estimate = (chars) => Math.round(chars / ratio);
     let request = null;
     if (current.request) {

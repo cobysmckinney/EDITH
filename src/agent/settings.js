@@ -2,13 +2,14 @@
 // guidance, the tool-round limit, and model/tool-mode/provider changes.
 // Every model and tool-mode change goes through selectModel and setToolMode,
 // so the saved provider list stays in step.
-import { CONFIG_PATH, DEFAULT_MAX_TOOL_ROUNDS, HARD_MAX_TOOL_ROUNDS } from "../constants.js";
+import { CONFIG_PATH } from "../constants.js";
+import { parseSetting } from "../settings-registry.js";
 import { TOOL_DEFINITIONS, isReadOnlyTool } from "../tool-definitions.js";
 import { readSubagentProfiles, delegateTaskDefinition } from "../subagents/profiles.js";
 import { readSubagentSettings, applySubagentSettings } from "../subagents/settings.js";
 import {
   readSavedConfig, saveConfig, readAgentsContext, readWorkspaceGuidance, saveGuidance,
-  normalizeConfigValue, normalizeToolMode, guidanceSharingEnabled, ensureExtensionDirs,
+  normalizeConfigValue, normalizeToolMode, guidanceSharingEnabled, ensureExtensionDirs, freshConfigWarnings,
 } from "../config.js";
 import { changeModel } from "../api.js";
 import { readBuiltInSkills, readUserSkills, loadCustomTools, customToolLoadWarnings } from "../extensions.js";
@@ -20,19 +21,13 @@ import { bindFeatureHandlers } from "../features/index.js";
 
 export const OTHER_WORK_ACTIVE_MESSAGE = "Another chat is working. Wait for it or stop it before changing the model, provider or tool mode.";
 
+// MAX_TOOL_ROUNDS as the registry reads it (src/settings-registry.js);
+// throws with the reason when the value is not valid.
 export function normalizeMaxToolRounds(value) {
-  if (value === undefined || value === null || value === "") {
-    return DEFAULT_MAX_TOOL_ROUNDS;
-  }
-
-  const numeric = typeof value === "string" ? Number(value.trim()) : value;
-  if (!Number.isInteger(numeric) || numeric < 1) {
-    throw new Error(
-      `MAX_TOOL_ROUNDS must be a whole number of at least 1 (got ${JSON.stringify(value)}).`
-    );
-  }
-
-  return Math.min(numeric, HARD_MAX_TOOL_ROUNDS);
+  const warnings = [];
+  const rounds = parseSetting("MAX_TOOL_ROUNDS", value, { warnings });
+  if (warnings.length) throw new Error(warnings[0]);
+  return rounds;
 }
 
 export function installSettings(ctx) {
@@ -58,7 +53,7 @@ export function installSettings(ctx) {
       ...TOOL_DEFINITIONS.map((definition) => definition.function.name === delegate.function.name ? delegate : definition),
       ...ctx.userTools.filter((t) => !t.error).map((t) => t.definition),
     ].filter((definition) => !excluded.has(definition.function.name));
-    ctx.combinedToolRegistry = leaseComputerTools(ctx, { ...TOOL_REGISTRY, ...bindFeatureHandlers(ctx.featureStates, ctx.agentId, { ui, headless: () => dependencies?.headless === true || ui.headless === true,
+    ctx.combinedToolRegistry = leaseComputerTools(ctx, { ...TOOL_REGISTRY, ...bindFeatureHandlers(ctx.featureStates, ctx.agentId, { ui, headless: () => ctx.isHeadless(),
       taskId: () => ctx.activeTaskEvidence?.taskId ?? null }), ...agentToolHandlers,
       load_tools: (args) => ctx.loadToolsHandler(args), propose_plan: (args, context) => ctx.proposePlan(args, context),
       ask_user: (args, context) => ctx.askUser(args, context) });
@@ -102,16 +97,21 @@ export function installSettings(ctx) {
     ctx.publishMeta();
   }
 
-  // Re-read each request so editing ~/.edith/config takes effect without a restart.
+  // Re-read each request so editing ~/.edith/config takes effect without a
+  // restart. Returns the problem with the saved value ("" when none); the
+  // default is used then.
   function refreshLimits() {
-    try {
-      ctx.maxToolRounds = normalizeMaxToolRounds(readSavedConfig().MAX_TOOL_ROUNDS);
-      return "";
-    } catch (err) {
-      ctx.maxToolRounds = DEFAULT_MAX_TOOL_ROUNDS;
-      return err.message;
-    }
+    const warnings = [];
+    let saved;
+    try { saved = readSavedConfig().MAX_TOOL_ROUNDS; } catch (err) { warnings.push(err.message); }
+    ctx.maxToolRounds = parseSetting("MAX_TOOL_ROUNDS", saved, { warnings });
+    return warnings[0] ?? "";
   }
+
+  // The configuration warnings of a request that this chat has not shown
+  // yet: each problem is reported once, when it appears.
+  const shownConfigWarnings = {};
+  const newConfigWarnings = (warnings) => freshConfigWarnings(shownConfigWarnings, warnings);
 
   // Model, endpoint, key and tool mode live in process.env and are read by
   // every request, so they change only while no other agent is working.
@@ -278,5 +278,5 @@ export function installSettings(ctx) {
     settingsChanged();
   }
 
-  Object.assign(ctx, { refreshExtensions, refreshSubagents, refreshGuidance, refreshLimits, updateConfigValue, updateEndpoint, endpointNeedsKey, editAgents, setToolMode, selectModel, useProvider, useChatModel, currentModel, syncSettings, selectedProvider });
+  Object.assign(ctx, { refreshExtensions, refreshSubagents, refreshGuidance, refreshLimits, newConfigWarnings, settingsChanged, updateConfigValue, updateEndpoint, endpointNeedsKey, editAgents, setToolMode, selectModel, useProvider, useChatModel, currentModel, syncSettings, selectedProvider });
 }

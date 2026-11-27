@@ -6,7 +6,8 @@ import { readdirSync, readFileSync, writeFileSync, mkdirSync, renameSync, rmSync
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { listMemories, saveMemory, deleteMemory, MEMORY_TYPES } from '../memory.js';
-import { readJobs, addJob, setJobEnabled, queueJobRun, findJob, isBotJob, runReportText, updateJob } from '../schedule.js';
+import { readJobs, addJob, setJobEnabled, queueJobRun, findJob, isBotJob, updateJob } from '../schedule.js';
+import { lastRun, listRunStems, listRuns, runStartedOf } from '../run-records.js';
 import { recentRuns, botFromScheduledTask } from '../bots.js';
 import { schedulerStatus, removeScheduledJob } from '../scheduler.js';
 import { readBuiltInSkills, readUserSkills, loadCustomTools, customToolsView } from '../extensions.js';
@@ -22,6 +23,7 @@ import { undoLearnedMemory } from '../learning/memory-undo.js';
 import { listSessions } from '../sessions.js';
 import { recordDiagnostic } from '../diagnostics.js';
 import { windowsAdminAvailable } from '../features/windows-admin.js';
+import { featureJobKind } from '../features/index.js';
 import { SCHEDULE_RUNS_DIR, SKILLS_DIR, MEMORY_DIR, DEBUG_DIR, LOG_DIR, ATTACHMENTS_DIR, SUBAGENTS_DIR, SCRIPTS_DIR, TOOLS_DIR, CHANGES_DIR, DOWNLOADS_DIR } from '../constants.js';
 import { OUTPUT_DIR } from '../output-files.js';
 
@@ -80,15 +82,9 @@ export function deleteMemoryFromDesktop(name, sessions) {
   return memoriesView(sessions);
 }
 
-// The report section of the newest run record for a job.
+// The report of the newest run of a job.
 function lastReport(id) {
-  try {
-    const directory = join(SCHEDULE_RUNS_DIR, id);
-    const newest = readdirSync(directory).filter(name => name.endsWith('.md')).sort().at(-1);
-    if (!newest) return '';
-    const text = readFileSync(join(directory, newest), 'utf8');
-    return runReportText(text).slice(0, 1_500);
-  } catch { return ''; }
+  return (lastRun(id)?.report ?? '').slice(0, 1_500);
 }
 
 // --- New results of scheduled tasks ------------------------------------------
@@ -96,14 +92,12 @@ function lastReport(id) {
 // at (expanding the task's row); later runs are new. A task never looked at
 // has its newest run new, as a bot's chat is owed its newest report.
 
-const RUN_RECORD = /^(\d{4}-\d{2}-\d{2}T\d{2})-(\d{2})-(\d{2})-(\d{3})Z\.md$/;
-const runStartedFrom = name => name.replace(RUN_RECORD, '$1:$2:$3.$4Z');
 const STARTED = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const seenPath = id => join(SCHEDULE_RUNS_DIR, id, '.seen');
 
-function runRecordNames(id) {
-  try { return readdirSync(join(SCHEDULE_RUNS_DIR, id)).filter(name => RUN_RECORD.test(name)).sort(); }
-  catch { return []; }
+// The start times of a job's runs, oldest first (src/run-records.js).
+function runStarts(id) {
+  return listRunStems(id).map(runStartedOf).filter(Boolean).reverse();
 }
 
 function seenThrough(id) {
@@ -113,20 +107,20 @@ function seenThrough(id) {
 
 // How many runs of the task the user has not looked at yet.
 export function newResultCount(id) {
-  const names = runRecordNames(id);
+  const starts = runStarts(id);
   const through = seenThrough(id);
-  if (!through) return names.length ? 1 : 0;
-  return names.filter(name => runStartedFrom(name) > through).length;
+  if (!through) return starts.length ? 1 : 0;
+  return starts.filter(started => started > through).length;
 }
 
 // The user looked at the task's runs: every run so far is seen.
 function markResultsSeen(id) {
-  const newest = runRecordNames(id).at(-1);
+  const newest = runStarts(id).at(-1);
   if (!newest) return;
   const path = seenPath(id);
   const temporary = `${path}.${randomUUID()}.tmp`;
   mkdirSync(join(SCHEDULE_RUNS_DIR, id), { recursive: true, mode: 0o700 });
-  try { writeFileSync(temporary, `${runStartedFrom(newest)}\n`, { mode: 0o600, flag: 'wx' }); renameSync(temporary, path); }
+  try { writeFileSync(temporary, `${newest}\n`, { mode: 0o600, flag: 'wx' }); renameSync(temporary, path); }
   finally { rmSync(temporary, { force: true }); }
 }
 
@@ -140,15 +134,16 @@ function jobView(job) {
     enabled: job.enabled, allowComputer: Boolean(job.allow_computer), nextRunAt: job.next_run_at, lastRunAt: job.last_run_at,
     lastStatus: job.last_status, lastError: typeof job.last_error === 'string' ? job.last_error : null, lastSession: job.last_session ?? null, runs: job.runs ?? 0, lastReport: lastReport(job.id),
     recentRuns: taskRuns(job.id), newResults: newResultCount(job.id), createdAt: job.created_at ?? null,
-    ...(job.kind === 'health' ? { kind: 'health', health: healthOptionsView(job.health), lastHealth: job.last_health ?? null } : {}),
+    ...(job.kind ? directJobView(job) : {}),
   };
 }
 
-function healthOptionsView(options) {
-  const value = options && typeof options === 'object' ? options : {};
-  return { checks: Array.isArray(value.checks) ? value.checks.filter(name => typeof name === 'string') : null,
-    notify: ['changes', 'always', 'failures'].includes(value.notify) ? value.notify : 'changes',
-    ...(Array.isArray(value.hosts) ? { hosts: value.hosts.filter(name => typeof name === 'string').slice(0, 50) } : {}) };
+// A direct (model-free) job: its kind and what that kind's feature shows of
+// it (jobKinds[kind].view, src/features/index.js).
+function directJobView(job) {
+  let extra = {};
+  try { extra = featureJobKind(job.kind)?.view?.(job) ?? {}; } catch { /* the job still lists */ }
+  return { ...(extra && typeof extra === 'object' ? extra : {}), kind: job.kind };
 }
 
 // A corrupt or locked schedule file yields an empty job list plus an `error`
@@ -178,17 +173,18 @@ export function createJobFromDesktop(fields, workspace) {
 
 // action: pause | resume | remove | run | seen (the user looked at its runs) |
 // edit (payload: { name, schedule, prompt, allowComputer }, checked as on
-// creation; a health check takes name and schedule only) | make-bot (the
+// creation; a direct job, which runs without a model, takes name and
+// schedule only) | make-bot (the
 // task becomes a bot with the same id; the view's `bot` is its id).
 export function jobActionFromDesktop(id, action, payload = null) {
   if (!shortText(id, 40) || !findJob(id) || isBotJob(findJob(id))) throw new Error('That scheduled task no longer exists.');
   if (action === 'edit') {
-    const health = findJob(id).kind === 'health';
+    const direct = Boolean(findJob(id).kind);
     if (!record(payload) || !shortText(payload.name, 200) || !shortText(payload.schedule, 200) ||
-        (!health && (!shortText(payload.prompt, 8_000) || typeof payload.allowComputer !== 'boolean'))) {
+        (!direct && (!shortText(payload.prompt, 8_000) || typeof payload.allowComputer !== 'boolean'))) {
       throw new Error('Invalid scheduled task.');
     }
-    updateJob(id, health ? { name: payload.name, schedule: payload.schedule }
+    updateJob(id, direct ? { name: payload.name, schedule: payload.schedule }
       : { name: payload.name, schedule: payload.schedule, prompt: payload.prompt, allowComputer: payload.allowComputer });
     return scheduleView();
   }
@@ -294,19 +290,13 @@ const RUNS_SINCE_SHOWN = 5;
 
 // The runs of every task and bot that started after `since` (ISO time),
 // newest first, at most RUNS_SINCE_SHOWN: { jobId, name, bot, outcome,
-// started, session }. Only the record's header is used: no report text.
+// started, session }. No report text.
 function runsSince(jobs, since) {
   const runs = [];
   for (const job of jobs) {
-    for (const name of runRecordNames(job.id).slice(-RUNS_SINCE_SHOWN)) {
-      const started = runStartedFrom(name);
-      if (started <= since) continue;
-      let text = '';
-      try { text = readFileSync(join(SCHEDULE_RUNS_DIR, job.id, name), 'utf8').slice(0, 2_000); } catch { continue; }
-      const field = label => new RegExp(`^- ${label}: (.*)$`, 'm').exec(text)?.[1]?.trim() ?? null;
-      const session = field('Session');
-      runs.push({ jobId: job.id, name: job.name, bot: isBotJob(job), outcome: String(field('Outcome') ?? 'Unknown').slice(0, 40), started,
-        session: session && session !== 'not saved' ? session : null });
+    for (const run of listRuns(job.id, RUNS_SINCE_SHOWN)) {
+      if (!run.started || !STARTED.test(run.started) || run.started <= since) continue;
+      runs.push({ jobId: job.id, name: job.name, bot: isBotJob(job), outcome: run.outcome, started: run.started, session: run.session });
     }
   }
   return runs.sort((a, b) => b.started.localeCompare(a.started)).slice(0, RUNS_SINCE_SHOWN);

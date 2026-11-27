@@ -19,7 +19,9 @@ after(() => {
 const { usageLimitResetAt } = await import("../src/usage-limits.js");
 const { classifyCommand } = await import("../src/command-safety.js");
 const { bashReadOnlyProblem, parsedReadOnlyProblem, readOnlyCommandProblem } = await import("../src/read-only-commands.js");
-const { parseSchedule, runReportText } = await import("../src/schedule.js");
+const { parseSchedule } = await import("../src/schedule.js");
+const { parseLegacyRunRecord } = await import("../src/run-records.js");
+const runReportText = (text) => parseLegacyRunRecord(text).report;
 const { containsSecret, redactText } = await import("../src/learning/redact.js");
 const { rankSessions } = await import("../src/learning/session-index.js");
 const { skillsForConversation } = await import("../src/built-in-skills.js");

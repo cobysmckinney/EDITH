@@ -61,7 +61,7 @@ export function normalizeQuestion(args = {}) {
 
 export function installAskUser(ctx) {
   const { ui } = ctx;
-  const unattended = () => ctx.dependencies?.headless === true || ui.headless === true;
+  const unattended = () => ctx.isHeadless();
 
   // The UI's own question prompt, or its plain text prompt with the choices
   // listed. Resolves the answer text, or null when it was not answered.
