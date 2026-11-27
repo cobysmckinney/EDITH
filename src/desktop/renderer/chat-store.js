@@ -550,6 +550,9 @@ export function approvalView(prompt) {
     tool: text(prompt?.tool, 120), description: text(prompt?.description, 300), details, risky, findings, elevated, targets,
     agent,
     allowAlways: prompt?.allowAlways === true && !elevated, defaultAction: careful || elevated ? 'deny' : 'approve',
+    // What "Always allow" saves, or why it is not offered.
+    alwaysScope: prompt?.allowAlways === true && !elevated ? text(prompt?.alwaysScope, 2_000) : '',
+    alwaysUnavailable: prompt?.allowAlways === true || elevated ? '' : text(prompt?.alwaysUnavailable, 500),
     title: risky ? (elevated ? 'Risky action as Administrator: approve?' : 'Risky action: approve?')
       : text(prompt?.title, 200) || (elevated ? 'Run as Administrator?' : 'Allow this action?'),
   };

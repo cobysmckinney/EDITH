@@ -287,7 +287,7 @@ export function ChatView({ chat, summary, bot = null, providers, anyWorking, ove
         {empty && !busy && !waiting && (bot
           ? <BotWelcome bot={bot} onStart={text => setDraft({ text, nonce: Date.now() })} />
           : <Welcome overview={overview} onStart={text => setDraft({ text, nonce: Date.now() })}
-            onNavigate={actions.navigate} onAttach={() => actions.attach(chat.id)} />)}
+            onNavigate={actions.navigate} onAttach={() => actions.attach(chat.id)} onOpenRun={actions.openRun} />)}
         <Conversation groups={chat.groups} turns={chat.turns} currentTurn={chat.currentTurn} phase={chat.phase} phaseSince={chat.phaseSince} reasoning={chat.reasoning}
           onLearnedAction={onLearnedAction} author={bot?.name} />
         <QueuedFollowUp followUp={chat.followUp} reader={bot?.name} />
