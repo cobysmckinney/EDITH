@@ -75,7 +75,7 @@ Each bot has one chat: the conversation the user has with that bot.
 it the active chat: the chat already open for the bot, else a new chat that
 restores the bot's last conversation. It rejects for an unknown bot. The chat's
 agent is bound to the bot (it answers as the bot, from its mission, notebook
-and run reports; see BOTS in the README). Everything in the table above works
+and run reports; see docs/bots-and-schedules.md). Everything in the table above works
 on it by `chatId`, except `settle`, which rejects (close it instead: the bot
 keeps the conversation). `openSession`/`resume` of a conversation with a bot
 open that bot's chat. The renderer shows a bot's chat on the bot's row, not in
@@ -192,12 +192,12 @@ its context-window numbers.
 
 `help.topics(query = '')` lists the manual for the Help page: `[{ id, title,
 headings }]`, the commands first (from the command catalog, without the
-terminal-only ones), then the README's sections in order; `headings` are the
-terms inside a topic. With a `query` (at most 100 characters) only the topics
+terminal-only ones), then the files of docs/ in README.md's index order; `headings` are the
+`## ` headings of a file. With a `query` (at most 100 characters) only the topics
 whose title, headings or text mention it, each with the headings that (or whose
 text) do. `help.topic(id)` returns `{ id, title, markdown }` for an id from that
 list and rejects any other (`Unknown help topic.`); render `markdown` with the
-safe Markdown view. Only the program's own README is read. The keyboard
+safe Markdown view. Only the program's own docs folder is read. The keyboard
 shortcuts topic (`shortcuts`) is the renderer's own, from
 `src/desktop/shortcuts.js`.
 

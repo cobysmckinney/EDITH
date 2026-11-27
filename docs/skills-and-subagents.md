@@ -1,0 +1,86 @@
+# Skills and subagents
+
+## Skills
+
+A skill (workflow) is Markdown instructions EDITH follows for a kind of task. Seven ship with EDITH: computer-use, ticket-triage, browser-research, inbox-triage, data-entry, weekly-review and troubleshooting. Personal skills are files in `~/.edith/skills`. Browse them on the Skills page or with `/skills`, and start one with `/skills run <name> <task>`:
+
+```
+/skills run ticket-triage Review the unassigned queue; propose changes only.
+```
+
+Matching task words select the relevant built-in instructions; naming a workflow selects it too, and the model can load any workflow from the skill index with `use_skill`. Other workflows appear as short catalog entries to save context; personal skills too, until their names match the task or `/skills run` selects them. Selected skills get the prompt budget first. Built-in names are reserved: choose a different name for a personal variant. Skills are instructions for the model, not app integrations or enforced timers; give them your application, rubric and permitted changes.
+
+## Learning skills from your work
+
+EDITH learns from its own work. After a finished task with at least five tool calls, a correction from you, a skill whose steps failed and were then fixed, or "remember how to do this", one background model call (same provider and model, at most 2,000 output tokens) reviews a redacted record of the task and may create or update a skill in `~/.edith/skills` or save a memory.
+
+Learned skills carry their origin, version and usage counts in front matter; earlier versions stay in `~/.edith/skills/.history`. Skills containing secrets, approval bypasses or EDITH settings are rejected; built-in skills are never changed. `/skills undo <name>` restores a skill's previous version. `/skills curate` merges near-duplicate learned skills and archives those unused for 60 days in `~/.edith/skills/.archive` (nothing is deleted).
+
+`LEARNING` (auto, suggest or off) and the `LEARNING_*` keys in [Configuration](configuration.md#learning) set how much it learns. `session_search` lets EDITH recall earlier conversations by keyword (its index is in `~/.edith/index`, brought up to date at each search; a deleted or pruned session leaves it at once).
+
+## Learning from documents: /learn
+
+`/learn <what to learn from>` has EDITH learn from something and save it as skills, so it can do that work the way the source says:
+
+```
+/learn the SOPs in C:\Company\SOPs
+/learn https://docs.example.com/returns-policy, focus on refunds
+/learn how I just filed that expense report
+```
+
+The source is whatever you describe: a folder of SOPs or manuals, one document (text, PDF, Word, Excel, PowerPoint), a web page, a workflow you spell out, what was just done in the conversation, or attached files. There is no separate import step: `/learn` starts an ordinary task, and EDITH reads the source with its usual tools, one document at a time, and saves one skill per procedure (usually one per SOP) in `~/.edith/skills` with `save_skill`.
+
+Each skill has the built-in workflows' shape (When to use, Before starting, Procedure, Pitfalls, Verification), ends with the document it came from, and keeps the source's order, roles, thresholds and required approvals as steps where EDITH stops and asks; nothing the source does not say is added. EDITH then follows a learned skill whenever a task matches it.
+
+Saves follow the chat's approval mode: in ask mode every skill is shown first; in auto mode they are saved and listed in the report. Skills are saved only while the `/learn` task runs (`/continue` keeps it; any other message ends it); outside it, `save_skill` always asks. Learning a changed source again updates the same skills, and earlier versions stay in their history (`/skills undo <name>`). The background learning loop never rewrites a `/learn` skill (it may suggest a change for your review) and `/skills curate` never merges or archives one. In the desktop app, Skills, Learn from documents starts the command.
+
+## Teaching a skill: /author-skill
+
+`/author-skill <name> [description]` teaches EDITH a new skill by describing the task in conversation. EDITH asks follow-up questions (and may explore a live application or website itself) until it understands the task, then saves `~/.edith/skills/<name>.md` with `save_skill`, with your approval. Existing skills are never overwritten.
+
+## Subagents
+
+`delegate_task` hands a self-contained task to a subagent. A subagent is a second run of EDITH's engine inside the conversation's request: it has its own context (only the task and context EDITH writes for it), its own tools and budget, and it runs the same model loop, approvals, task evidence and protocol checks as EDITH itself. Only its report enters the conversation, so bulky reading and long tool sequences do not crowd it. Several `delegate_task` calls in one reply run at the same time (at most four).
+
+Built-in subagents:
+
+- **researcher**: read-only (web search and pages, local files and documents, saved memory). Every finding must cite a source it actually read; a finding without one is dropped and reported as a gap.
+- **verifier**: read-only, including observing the desktop. Independently checks claims or expected results and reports what it observed.
+- **worker**: can make changes with EDITH's tools (files, shell, browser and desktop). Every change is approved exactly as EDITH's own would be; the approval names the subagent that asked.
+
+A subagent finishes with `submit_report`: status (complete, partial or blocked), a summary, findings with sources, and gaps. EDITH checks the report before the conversation sees it: cited sources must be ones this subagent read, conflicting findings are flagged, and the list of changes comes from EDITH's own task evidence, never from the model. A report that ends without `submit_report`, past its budget, or after a failure is marked partial, stopped or failed.
+
+What EDITH enforces for every subagent:
+
+- its toolset: never `delegate_task`, `update_plan`, `task_notes`, `use_skill`, `ask_user`, memory writes, schedules, saved hosts, scripts, skills, the elevated shell or the batch ledger; `run_shell` runs one-off processes and never touches the chat's persistent session;
+- read-only access: a change is refused before anyone is asked;
+- its budget of replies and tool calls;
+- the desktop: one subagent at a time per request may use the computer and clipboard tools;
+- cancellation: `/stop` stops every subagent; `/update` stops them before their next step so EDITH can re-plan;
+- evidence: its changes are task actions like EDITH's own, so an unknown outcome still blocks a matching retry.
+
+### Personal subagents
+
+Personal subagents are Markdown files in `~/.edith/subagents/<name>.md` (lowercase name, at most 24 files):
+
+```
+---
+description: Drafts replies to customer emails
+tools: read_file, web_fetch      (read-only | all | tool names)
+access: read-only                (read-only | act; optional)
+model: gpt-5-mini                (optional)
+max_rounds: 12                   (optional, up to 60)
+max_tool_calls: 40               (optional, up to 200)
+---
+Instructions for the subagent.
+```
+
+Without `access`, a tool list that contains a tool able to change something makes the subagent able to act. A model is used only when a saved, enabled provider serves it; otherwise the chat's model runs the subagent. Built-in names are reserved. `/subagents` lists them all. In the desktop app, Settings, Subagents switches delegation or single subagents off and changes their model and budget (`~/.edith/subagents/settings.json`).
+
+## Project guidance (AGENTS.md)
+
+When it is on (`AGENTS_ENABLED`, `/agents on|off`), EDITH sends the AGENTS.md files from the workspace root down to the current folder before each request, with the closest one last. Use them for project architecture, formatting and task instructions. This is project guidance, not a replacement system prompt: the provider's own identity, policy and formatting instructions remain in force.
+
+A desktop chat that works in a chosen folder reads the guidance of that folder and the folders above it, and `/agents` shows and edits that folder's file. `/agents` edits only the current workspace's file; guidance from folders above is not copied into it. The model cannot write any AGENTS.md it is given: `edit_file`, `move_path` and `delete_path` refuse them. Change them with `/agents` or an editor.
+
+The old `~/.edith/notes.md` file is kept but no longer sent automatically; if it exists and AGENTS.md does not, Settings offers to import it.

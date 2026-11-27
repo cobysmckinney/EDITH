@@ -11,20 +11,10 @@ host:
 | `/install.mjs` | the part of the installer that verifies and installs | `site/public/` |
 | `/content/` | the release tree the installers and the app update from | `npm run release:ftp` |
 
-`/content/` is one content-addressed tree for both channels:
-
-```
-content/channels/stable.json(.sig)   signed manifest of the newest stable release
-content/channels/beta.json(.sig)     signed manifest of the newest beta release
-content/objects/<sha256>             every file of every release, named by content
-content/modules/<fp>-<os>-<arch>-<sha>.zip prebuilt node_modules, named by content
-content/electron/<archive>           the pinned desktop runtime
-content/latest.json(.sig), EDITH-*.zip   the format-1 release that copies older than 5.1 read
-```
-
-Both channels share `objects/`: promoting a beta to stable uploads one
-manifest, and switching channel in the app downloads only what differs. The
-app's default update address is `https://agent.ascii.computer/content/`
+`/content/` is one content-addressed tree for both channels; its layout, the
+release key and the release script are in
+[docs/maintaining.md](../docs/maintaining.md#releases). The app's default
+update address is `https://agent.ascii.computer/content/`
 (`src/update/updater.js`); `EDITH_UPDATE_URL` still overrides it.
 
 ## Deploying

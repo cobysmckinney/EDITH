@@ -1,0 +1,132 @@
+# Tools
+
+EDITH runs its tools on your computer with your own privileges. Commands are not sandboxed, and the path protections below are guards, not a sandbox: treat the shell and custom tools as code running as you. Whether a tool asks first is set by the chat's [approval mode](approvals.md).
+
+Some tool groups load only when a task needs them: "browser", "bots", "graph" and the Windows admin groups.
+
+## Files
+
+### read_file(path, start_line, max_lines)
+
+Reads and pages local text. Returns the SHA-256 revision of the complete raw file and its line endings (LF, CRLF, mixed, none), even on paged reads. Content keeps its original line terminators. While lines remain, `next_start` is the `start_line` of the next page. UTF-16 and windows-1252 files are read as text; a PDF or Office file gets a pointer to `extract_document`.
+
+### list_files(path, sort, start, max_items)
+
+Lists a folder: each entry's name, type (file, dir, link, other), `size_bytes` for files and modified time. `sort` is name (default), modified (newest first) or size (largest first). At most `max_items` entries are returned (200 by default, 500 at most); while more remain, `next_start` is the start of the next page.
+
+Results of the file tools name their file as `path`, always absolute. Every paged result (`read_file`, `list_files`, `extract_document`, `read_document_excerpt`, `web_fetch`) carries `next_start` while more remains: pass it back as that tool's `start`.
+
+### edit_file(path, old_str, new_str, expected_revision, overwrite)
+
+Exact-match edit; an ambiguous or absent match changes nothing. An empty `old_str` creates a new file. Replacing an existing whole file needs `overwrite=true` and the matching `expected_revision` from `read_file`. Exact edits accept `expected_revision` too; without it EDITH warns that unrelated stale changes cannot be detected.
+
+Files with uniform LF or CRLF endings keep their style; mixed-ending files need exact old text and keep the replacement verbatim. A UTF-8 byte order mark is kept; edits to windows-1252 files are refused rather than corrupting them. Writes go to a sibling temporary file that is then installed atomically; conflicts fail without truncating. Existing symlinks edit their target; dangling symlinks and files with several hard links are refused. POSIX mode and ownership are kept; Windows ACLs, extended attributes and security descriptors are not guaranteed to be. Revision checks reduce races, but are not an atomic compare-and-swap.
+
+### search_files, find_files, file_info
+
+Search text, find paths, or inspect metadata. Name matching supports exact names, wildcards and braces (`*.{js,ts}`). A missing or relative path means the chat's folder. Searches do not enter build, dependency and tool folders (.git, node_modules, dist, build, bin, obj, target, venv, coverage and similar); `search_files` also leaves out binary files and files over 4 MB. The result lists what was left out under `skipped` and is then not `complete`; `include_skipped: true` enters those folders. A file named as the path is searched up to 32 MB, and a file that cannot be searched is an error, not "no matches". EDITH's private configuration and session files are blocked from these tools.
+
+### make_directory, move_path, copy_path, delete_path
+
+`move_path` and `copy_path` never overwrite an existing destination. `copy_path` copies a file or a whole folder; it refuses EDITH's private files as a source, also inside a folder, and removes a folder copy that fails or is stopped. EDITH's own files and dangerous deletes or moves of a folder above them are refused. On Windows these tools and `edit_file` refuse a name with ":" after the drive (an NTFS alternate data stream such as `notes.txt:hidden`): it would change a file the name does not appear to mention.
+
+## Shell
+
+### run_shell(command, cwd, timeout_ms, fresh)
+
+Runs Windows PowerShell on Windows and bash on Linux and macOS, with your privileges, without a terminal and without profile scripts. The chat's folder is the starting directory.
+
+On Windows, the calls of one chat share one persistent PowerShell session. Variables, functions, imported modules, PSSessions and the location set by Set-Location or `cwd` carry over to later calls. A command therefore runs wherever an earlier one left the session: a relative path means relative to the session's current location, not the workspace. `fresh: true` runs one command in a separate one-off process instead. `/new` starts a new conversation with a clean session, and a command that could not be stopped restarts it; the result says so.
+
+On Linux and macOS every call is a new bash process, so directory changes and variables do not persist between calls. Chain related statements with `;` or pass `cwd`.
+
+Results include stdout, stderr and the process exit code, which is the shell's result: PowerShell keeps the last native program's exit code and escalates cmdlet errors. Native stderr alone does not mean failure. Output is cut at 60,000 characters per stream, keeping the head and the tail. `timeout_ms` defaults to 60000 and is capped at 300000. A timeout or Stop ends the process tree, but cannot prove every descendant died: inspect state before retrying. Before running a PowerShell command EDITH parses it and refuses one that would not parse.
+
+### shell_session(action)
+
+Windows only. `status` reports whether the chat's persistent PowerShell session is running, its location, PowerShell version, loaded modules, open PSSessions and age. `reset` ends it; the next `run_shell` call starts a clean session in the workspace.
+
+## Computer
+
+### computer(operation, arguments)
+
+Uses the pinned Cua SDK for graphical and browser actions on the desktop. Call `status`, then `list_windows`, then `get_window_state` with an exact window handle. The read-only `capability_profile`, `find_window_control`, `prepare_window_fill` and `read_window_table` need complete exact window observations; table paging needs a stable snapshot ID. Fill preparation never authorizes a write or guarantees the field stays empty. Act with `click`, `type_text`, `set_value`, `press_key` or `scroll`, then inspect the same target. Successful input means it was delivered, not that it took effect.
+
+Browser actions need exact Cua target and tab IDs, and browser binding may refuse for consent or lack of support: `browser_prepare`, `get_browser_state` (with a window handle it also lists that window's tabs), `browser_navigate`, `browser_click`, `browser_type`, `browser_scroll` (at a ref or viewport point, by CSS-pixel deltas), `browser_upload` (absolute paths of existing regular files, set on an `<input type=file>` ref without the file picker; checked before dispatch) and the read-only `browser_wait_for` (exactly one of `text`, `url_contains` or `settled: true`, at most 10 s plus one in-flight check; a timeout means "not observed", not absent). The pinned binding has no exact key-press, select-option, back/forward/reload, tab open/close or download operation, so EDITH offers none. For web work in the desktop app, EDITH's own [browser](#browser) is used instead.
+
+PNG and JPEG images up to 5 MB are sent for one model request, within the context budget. Background input is the default. Foreground delivery, `bring_to_front` and `launch_app` take focus, so they need foreground control, which only you can turn on, at any time and without a restart: the Foreground switch under the desktop message box, or `/foreground on` (`EDITH_CUA_FOREGROUND=1` turns it on at startup). It applies to every chat; `/foreground off` turns it back off. Unsupported background input is not retried in the foreground, and there is no automatic foreground fallback or atomic fill-if-empty. Browser profile attachment may ask for a separate trusted host authorization. Personal skills using the retired `action=observe`/`uia_action` syntax must be updated to the `operation`/`arguments` form. Saved sessions stay readable; old actions are never replayed.
+
+### read_clipboard, write_clipboard(text)
+
+Read or replace text on the clipboard through Cua. `write_clipboard` is limited to 4,000 characters; use `edit_file` for larger content.
+
+## Browser
+
+### browser(operation, ...)
+
+EDITH's own browser, built into the desktop app (tool group "browser"; not in the terminal). See [Desktop app](desktop.md#ediths-browser) for the panel.
+
+`open` returns a tab id; `snapshot` returns the page as an outline in which every control has a ref such as `[e12]`; `click`, `type`, `press`, `select` and `upload` act on a ref. Refs belong to one page: after a navigation a new snapshot is needed, and a stale ref is refused. Ref numbers are not reused within a tab, so a ref kept from an earlier page never names a control of a later one. A control inside another control (an item of a tree, the field of a combobox, a link in a clickable row) has its own ref. A click on a control that something covers (a cookie banner, a dialog) is refused with what covers it. `read` returns the page text in pages; `screenshot` sends the page as an image for one model request, and `click` by `x`, `y` takes a point from it. `wait_for` waits for text, part of the address, or the page to settle (at most 15 s; a timeout means "not seen", not absent). `navigate`, `back`, `forward`, `reload`, `close_tab`, `tabs` and `downloads` manage the tabs; `dialog` answers a page's alert, confirm or prompt.
+
+`show` brings a tab to your Browser panel, which EDITH uses to hand you a sign-in, a CAPTCHA or a verification code: `reason` (at most 200 characters) is shown in a banner over the tab, and `wait: true` holds the call until you press "Done, continue" or "I can't do this" (`handed_back` true or false, with where the page is now and `navigated`), or for 10 minutes (`timed_out`). Meanwhile EDITH does nothing in that tab. An unattended run cannot hand a tab to anyone: `show` is refused there with `not_executed`, and the run reports which site needs you instead.
+
+Every result says where the page is now; when an action closes its own tab (a sign-in window closes itself when it is done) the result says so, with the tabs still open. Looking (`snapshot`, `read`, `screenshot`, `scroll`, `wait_for`, `tabs`, `downloads`, `show`) never asks; in ask mode each change asks, described by the control and page it acts on rather than a bare ref. Input is delivered to the page itself, so it does not take your keyboard or mouse and works while the panel is closed.
+
+A scheduled or bot run started by the open desktop app uses the desktop's browser over the run's own channel: it sees and acts only on the tabs it opened, which close when the run ends, and they open without raising the panel. A run started without the desktop app gets `not_executed` saying so.
+
+What the browser keeps private: EDITH never reads the browser's cookies or stored site data and never returns what a password field holds; the model sees a page's content when EDITH reads that page. Sign-in cookies are stored in `~/.edith/browser` by Chromium without extra encryption: they are as private as the rest of your user profile. Camera, microphone, location and notification requests are refused. Dialogs raised inside another site's embedded frame are declined, as are dialogs on sites that forbid blocking requests. A page cannot open a window of the operating system. Printing from a page prints nothing, and a file field shows a file window only for your own click on it in the Browser panel; when EDITH's action made the page ask, no window opens, the result says so, and EDITH attaches files with `upload`. A client certificate is chosen only by you, in the panel. A tab belongs to whoever opened it, also when a page opened it: one that EDITH's click opened is EDITH's to close, one that your click opened is left to you. A new tab the page asked for and did not get (12 tabs is the most) is reported with the action's result. The newest 12 screenshots are kept, in a temporary folder of that EDITH process that is removed when EDITH closes.
+
+## Documents and batches
+
+### extract_document(path, max_items), read_document_excerpt(handle, start, offset, max_items)
+
+Read-only, bounded reading of text, CSV and TSV, the PDF text layer and strict subsets of DOCX, XLSX and PPTX, with the source hash and line, page, section, cell or slide locations. Handles belong to this EDITH process; excerpts recheck the source. A page holds up to about 40,000 characters of items (`max_items` is an optional cap) and gives `next_start` when more follows. A spreadsheet comes one row per item, `{sheet, row, cells}` with cells by column letter and formulas as `{formula, cached_value}`. The method and warnings are on the first page only. An item larger than a page (a very wide row) comes as slices of its JSON text (`item_json`); `next_offset` continues inside it, so nothing is cut off or skipped. Scanned PDFs have no OCR; graphics and unsupported Office structures are partial or refused, not invented. The PDF worker limits its V8 heap and time, not the process's total memory; file reads and ZIP inflation cannot be interrupted.
+
+### batch_begin, batch_interpret, batch_read, batch_report
+
+Exact accounting of CSV rows by ID (up to 100 rows, 20 per page); source and method revisions are rechecked. Counts keep proposed apart from applied and verified. A `batch_link` ties one `edit_file` (its exact file destination), browser or `graph_request` call to a proposed row under normal approval, receipt and read-back; uncertain writes are not retried. `batch_export` writes the results as a CSV file. This is not a graphical batch.
+
+## Notifications
+
+### notify(title, message)
+
+Shows a desktop notification: a Windows toast, notify-send on Linux, or osascript on macOS. Title and message are limited to 500 characters each.
+
+## Other tools
+
+- `web_search`, `web_fetch`, `memory_save`, `memory_search`, `memory_delete`, `update_plan`, `task_notes`, `use_skill`, `view_image`: see [Web, memory and plans](web-and-memory.md).
+- `delegate_task`, `save_skill`, `session_search`: see [Skills and subagents](skills-and-subagents.md).
+- `ask_user` asks you one question within the task; see [Desktop app](desktop.md#while-edith-works).
+- `bot_create`, `bot_list`, `bot_get`, `bot_update`, `bot_run`, `bot_notebook`, `bot_delete`, `schedule_task`, `list_scheduled_tasks`, `update_scheduled_task`, `cancel_scheduled_task` (tool group "bots"; unattended runs cannot change schedules): see [Bots and scheduled tasks](bots-and-schedules.md). `bot_notebook` needs no approval, like `memory_save`.
+- `graph_status`, `graph_sign_in`, `graph_sign_out`, `graph_request` (tool group "graph"): see [Microsoft 365](microsoft-365.md).
+
+## Windows admin pack
+
+Windows only; the tool groups load on demand: scripts (the script library and `check_script`), health (health checks, baselines and model-free scheduled health jobs), eventlog, changes (recorded, reversible system changes), admin (`run_shell_elevated`, whose Administrator session closes after `ADMIN_IDLE_MINUTES` unused) and hosts (inventory hosts, `run_remote`). On Linux and macOS the pack is not loaded: its groups, tools and the desktop Scripts page are absent, and a saved health job fails instead of running.
+
+## Bridge and native tool modes
+
+`TOOL_MODE` (or `/tools bridge|native`) sets how the model asks for tools. `/tools test` runs a read-only connection test.
+
+**Bridge mode** (the default, recommended): the model writes a machine-readable directive,
+
+```
+edith: tool_name({"arg": "val"})
+```
+
+and EDITH parses it, runs the tool locally, and returns the result as a user-role host-result message. The endpoint only has to pass the text through; it does not need to support function declarations. A reply may open with a short note and must end with its directives, one per line: read-only ones run together, state-changing ones run in the order written. The note streams to the conversation; the directives are hidden. Fenced or inline-code directives, empty `()` arguments and pretty-printed JSON are accepted. A directive in any other position is rejected with a correction the model retries within the same turn; nothing runs. The request explains that EDITH, on your computer, performs each operation, with a worked example, and repeats a short reminder at the end of every request. If the model still declines because it runs in the cloud before any operation has run, EDITH explains once more within the same turn and lets it answer again.
+
+**Native mode** uses the API's tool_calls and role=tool results, which the provider or proxy must support. Calls run one after another in the order returned, with a matching result for every accepted call even on cancellation. A call with invalid JSON or arguments that break the schema gets an error result the model can correct.
+
+In both modes, when a state-changing operation fails (or is denied), the rest of that reply's operations are not run and are reported as not executed, since they were planned on the assumption it succeeded. Host-only effect metadata is removed from all tool definitions sent to the provider.
+
+## Custom tools
+
+Custom tools are `.js` or `.mjs` modules in `~/.edith/tools`, loaded at startup. Each exports `default { name, description, parameters, execute, effect }`:
+
+- `effect` is optionally "read-only" or "mutating"; unspecified means it may change something. A read-only declaration is trusted, not enforced.
+- `execute(args, { signal, workspace, onOutput, requestId, generation })` should honor `signal` for cancellation; `workspace` is the chat's working folder (use it instead of `process.cwd()`), and `onOutput(text)` shows live progress in the step, for you only. Ignoring `signal` may allow side effects after EDITH stops waiting for the tool; late results cannot change replaced history or UI.
+- Names must be valid and unique, and not built-in or reserved names. A description and an `execute` function are required.
+- `parameters` use a bounded JSON Schema subset: explicit single types, properties, required, boolean additionalProperties, array items, enum, numeric bounds, string and item length bounds, and annotations. References, unions, compositions and unsupported keywords are rejected.
+
+A module that fails to load is left out of the model's tools and reported once as an Activity warning naming the file and the error; `/tools status` and Settings, Storage and updates, Custom tools list every file with its status. `/tools new <name>` writes a commented template (`<name>.mjs`) that loads as it is; it never overwrites a file. No package or dependency is needed to register a tool.

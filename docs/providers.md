@@ -1,0 +1,54 @@
+# Providers and models
+
+EDITH talks to models through the official `openai` JavaScript SDK, so it works with OpenAI and any OpenAI-compatible endpoint (OpenRouter, Open WebUI, vLLM, a gateway at work). It can also use a Codex or Claude Code sign-in on this computer. Credentials stay in EDITH's main process, outside the desktop window. The SDK handles HTTP and streaming; EDITH checks each reply and its tool calls before running anything.
+
+## Adding a provider
+
+Several endpoints can be saved, each with its own name, API key, tool mode and recent models: Settings, Model providers, Add a provider. Every provider needs a key; for a local server that needs none, enter any placeholder. Existing configurations (`API_URL`, `API_KEY`, `MODEL` in `~/.edith/config`) appear as one provider until another is added.
+
+Switching provider in a chat's model picker or in Settings writes its endpoint, key, model and tool mode to `~/.edith/config`, so the terminal and scheduled runs use the same choice. A gateway that needs the text bridge keeps it when you switch back to it.
+
+A saved key is only sent to the address it was saved for. Editing a provider with the key left blank keeps the key while the address (scheme, host, port and path) stays the same; any other address asks for its key again. `/settings` and first-run setup in the terminal follow the same rule.
+
+Providers are kept in `~/.edith/providers.json`. If that file cannot be read (a hand edit that broke the JSON), EDITH says so and leaves it alone until it is fixed or removed, and nothing can be saved meanwhile; it is never replaced with the provider from `~/.edith/config`. Entries EDITH cannot read (a mistyped one, or one saved by a newer version) are not shown and stay in the file.
+
+## Choosing a model per chat
+
+Each desktop chat has its own provider and model, chosen in that chat's model picker and kept across restarts. Switching needs only that chat to be idle; other chats keep theirs and may keep working. The latest choice is also the default for new chats, the terminal and scheduled runs. `/model` and `/tools` in a chat change that chat's model and its provider's tool mode.
+
+When EDITH cannot detect a model's context window, `/context window <tokens>` (or Settings, Models) saves it for that model on its provider; `CONTEXT_TOKENS` sets one for every model. See [Context and recovery](context-and-recovery.md).
+
+## Codex and Claude Code sign-ins
+
+In Settings, Model providers, Add a provider, choose Codex or Claude Code under Connection. No API endpoint or key is needed. Save the provider, use Browse to discover models, then pick a model in the chat's picker.
+
+- **Codex**: install the official Codex CLI on this computer and run `codex login` with ChatGPT. EDITH starts `codex app-server` over local stdio and asks it for the account and models. API-key-only Codex logins are not accepted for this connection. Codex keeps and refreshes its own tokens.
+- **Claude Code**: sign in with Claude Code on this computer. EDITH uses the pinned official Claude Agent SDK and its bundled runtime with that sign-in. What is available, and the usage limits, depend on the signed-in account.
+
+If EDITH cannot find the program, set `EDITH_CODEX_PATH` or `EDITH_CLAUDE_PATH` to its path (not a shell command). On Windows EDITH also resolves the standard npm Codex shim to its JavaScript entry point. In `~/.edith/config` (terminal and scheduled runs), `MODEL_RUNTIME=codex` or `MODEL_RUNTIME=claude` with `MODEL=<model-id>` selects them; first-run setup offers all three.
+
+EDITH keeps its own conversation, skills, approvals and tools with these runtimes. They use EDITH's checked text bridge; their own tools, inherited MCP servers and hooks are turned off. Each model call starts a fresh runtime session with EDITH's bounded history and real image attachments, which adds startup time and does not resume the vendor's own threads. Stop and request timeouts end the runtime EDITH started; an incomplete reply is not run. EDITH adds no retry loop around them. Temperature, top-p and max-token overrides must be cleared for these providers; reasoning effort is passed on where supported. Never paste subscription tokens into EDITH's API-key field.
+
+Protocol references: https://developers.openai.com/codex/app-server/ and https://code.claude.com/docs/en/agent-sdk/overview.
+
+## Load balancing
+
+Load balancing (Settings, Model providers) spreads the chosen model across every saved API provider that lists it. Each request goes to the provider expected to answer soonest: the fewest requests in flight (across all chats), weighted by how quickly it usually starts answering. A request's later tool rounds stay on the provider that answered.
+
+Rate-limit headers (OpenAI, Anthropic, OpenRouter) rest a provider before it returns 429, until its window resets. A failure rests it briefly (a 429 about 20 s or its retry-after, a server error 30 s), and a rejected key or unknown model for 10 minutes. A request the provider rejects as malformed (HTTP 400, 422) does not rest it, and saving a provider with a new key or endpoint, or re-enabling it, ends its rest.
+
+When a provider has not started answering within about three times its usual time (4 to 15 s), a second free provider is asked too and the first to start wins; the other request is cancelled (the provider may still bill its prompt). When every provider is resting, a request waits only until the first is free and says why (rate limited, server error, connection error). It never waits for a provider that rests because of its key, model or usage limit: when only those are left, one is asked at once and its error is shown.
+
+## Usage limits and paused tasks
+
+A provider's usage limit (a daily credit or token quota, out of credit, HTTP 402, or a 429 that says so; Codex and Claude Code report their plan limits) is told apart from a short rate limit. A short rate limit (a per-minute one, or a 429 that says no more than "limit reached") is only retried.
+
+A provider whose limit is used up is switched off until it resets: the time it gives ("Quota resets in 1h 38m", a reset time, a retry-after header). When it gives none, a daily, weekly or monthly cap keeps it off until the start of the next day, and anything else (out of credit, a quota that names no period) for an hour, after which EDITH asks it again. EDITH never retries on it before then. The request moves at once to another saved provider that serves the same model (balancing on or off), which does not use up `REQUEST_RETRIES`; if there is none, messages fail at once with the time it comes back. The picker and Settings show "off until"; Re-enable turns it back on early, and saving it with a new key or endpoint clears it.
+
+When every provider for the model is out and one resets within 12 hours, the task pauses instead of failing: the reply shows Paused and when EDITH will continue, and a minute after the reset it continues the same task by itself (as `/continue`, so recorded actions and unknown outcomes carry over and nothing that ran is replayed). Sending a message, any command, `/stop` or `/new` cancels the automatic continuation; there are at most three per task. Unattended scheduled runs never pause.
+
+## Spending fewer tokens
+
+Each model round re-sends the conversation, so long tasks spend most of their tokens on material they already read. `OLD_RESULT_CHARS` (default 3000) sends earlier tasks' tool results shortened; within the current task only the latest rounds of results are sent whole, and the saved history is never shortened. Delegating bulky reading to a researcher subagent keeps it out of the conversation altogether (see [Skills and subagents](skills-and-subagents.md#subagents)).
+
+`/usage` shows the tokens of the last request, the conversation, today and the last 7 and 30 days, with the cached share, and cost estimates when the `PRICE_*` keys are set. Daily totals are kept in `~/.edith/usage.json`.
