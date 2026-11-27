@@ -35,7 +35,7 @@ const BOUNDS_KEYS = ['x', 'y', 'width', 'height'];
 const validBounds = bounds => bounds === null || (bounds && typeof bounds === 'object'
   && BOUNDS_KEYS.every(key => Number.isSafeInteger(bounds[key]) && bounds[key] >= 0 && bounds[key] <= 20000));
 const browser = Object.freeze({
-  // { tabs: [{ id, title, url, loading, canGoBack, canGoForward, agent, crashed, dialog, certificate }], activeTabId, downloads }
+  // { tabs: [{ id, title, url, loading, canGoBack, canGoForward, agent, crashed, dialog, certificate, handoff }], activeTabId, downloads }
   state: () => invoke('browser:state'),
   // A new tab; an empty address opens a blank one. Resolves the tab id.
   open: (address = '') => (validAddress(address) ? invoke('browser:open', address) : Promise.reject(new Error('Invalid address.'))),
@@ -63,6 +63,9 @@ const browser = Object.freeze({
   chooseCertificate: (tabId, requestId, index = null) => (typeof requestId === 'string' && /^c[1-9][0-9]{0,8}$/.test(requestId)
     && (index === null || (Number.isSafeInteger(index) && index >= 0 && index < 50))
     ? callTab('browser:certificate', tabId, requestId, index) : Promise.reject(new Error('Invalid certificate choice.'))),
+  // Hands back a tab EDITH handed to the user: done (true) or "I can't do
+  // this" (false). Resolves false when no hand-off is waiting there.
+  handoff: (tabId, done) => (typeof done === 'boolean' ? callTab('browser:handoff', tabId, done) : Promise.reject(new Error('Invalid hand-off answer.'))),
   // Signs out of every site: clears the browser's cookies, site data and cache.
   clearData: () => invoke('browser:clear-data'),
   showDownload: id => (typeof id === 'string' && /^d[1-9][0-9]{0,8}$/.test(id) ? invoke('browser:show-download', id) : Promise.reject(new Error('Invalid download.'))),
@@ -208,7 +211,13 @@ contextBridge.exposeInMainWorld('edith', Object.freeze({
   openFolder: name => invoke('open-folder', name),
   // A link from a reply: opened in the system browser (http, https, mailto).
   openExternal: url => (typeof url === 'string' && url.length <= 2048 ? invoke('open-external', url) : Promise.reject(new Error('Invalid link.'))),
-  overview: () => invoke('overview'),
+  // since: when the welcome brief was last seen (ISO time); its runs since then are listed.
+  overview: (since = null) => invoke('overview', typeof since === 'string' && since.length <= 40 ? since : null),
+  // "Run scheduled tasks and bots when EDITH is closed": status, and on/off.
+  autostart: Object.freeze({
+    status: () => invoke('autostart'),
+    set: enabled => (typeof enabled === 'boolean' ? invoke('autostart-set', enabled) : Promise.reject(new Error('Invalid setting.'))),
+  }),
   // Settings, Updates: status, check the release server (a newer release
   // downloads in the background), the channel, and restarting into it.
   updates: Object.freeze({
@@ -257,13 +266,17 @@ contextBridge.exposeInMainWorld('edith', Object.freeze({
     ? invoke('memory-undo', name, version) : Promise.reject(new Error('Invalid memory.'))),
   schedule: () => invoke('schedule'),
   createScheduledTask: fields => invoke('schedule-create', fields),
-  scheduleAction: (id, action) => invoke('schedule-action', id, action),
+  // action payload: the task's fields for 'edit'; main re-validates them.
+  scheduleAction: (id, action, payload = null) => (typeof id === 'string' && typeof action === 'string'
+    ? invoke('schedule-action', id, action, payload) : Promise.reject(new Error('Invalid scheduled task action.'))),
   // Task bots. Ids, actions and fields are re-validated in main.
   bots: Object.freeze({
     view: () => invoke('bots'),
     create: fields => invoke('bot-create', fields),
     action: (id, action, payload = null) => (typeof id === 'string' && typeof action === 'string'
       ? invoke('bot-action', id, action, payload) : Promise.reject(new Error('Invalid bot action.'))),
+    // The bot's notebook versions, newest first, with diffs.
+    notebookHistory: id => (typeof id === 'string' && /^[a-f0-9]{8}$/.test(id) ? invoke('bot-notebook-history', id) : Promise.reject(new Error('Invalid bot.'))),
     // Shows the chat with a bot; resolves its ChatSummary.
     chat: id => (typeof id === 'string' && /^[a-f0-9]{8}$/.test(id) ? invoke('bot-chat', id) : Promise.reject(new Error('Invalid bot.'))),
   }),
@@ -296,6 +309,9 @@ contextBridge.exposeInMainWorld('edith', Object.freeze({
   permissions: () => invoke('permissions'),
   addPermission: rule => invoke('permission-add', rule),
   removePermission: index => invoke('permission-remove', index),
+  // Moves an allow or ask rule up or down; id is the rule's id as listed. Main re-validates.
+  movePermission: (index, direction, id) => (Number.isSafeInteger(index) && ['up', 'down'].includes(direction)
+    && typeof id === 'string' && /^[0-9a-f]{16}$/.test(id) ? invoke('permission-move', index, direction, id) : Promise.reject(new Error('Invalid rule move.'))),
   // Settings, Subagents. Main re-validates every field.
   subagents: Object.freeze({
     view: () => invoke('subagents'),
@@ -330,6 +346,7 @@ contextBridge.exposeInMainWorld('edith', Object.freeze({
   deleteProvider: id => invoke('provider-delete', id),
   enableProvider: id => invoke('provider-enable', id),
   providerModels: id => invoke('provider-models', id),
+  checkProvider: fields => invoke('provider-check', fields),
   setBalancing: enabled => invoke('provider-balance', enabled),
   refreshProviderCatalogs: () => invoke('provider-refresh-catalogs'),
   // With a chat id: that chat's model (and the default for new chats).

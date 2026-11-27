@@ -31,9 +31,9 @@ const BOT_CHAT_SETTLE = "A bot's chat stays with its bot. Close it instead; the 
 export const BACKGROUND_PHASE = "Finishing in the background";
 const BACKGROUND_BUSY = "This chat is finishing its task in the background. It opens here when the task ends; Stop ends it now.";
 const BACKGROUND_NOTES = {
-  needs_answer: "The task stopped because it needed your answer after EDITH's window closed. Send a message to continue it.",
-  stopped: "The task was stopped. Send a message to continue it.",
-  exited: "The background task ended without finishing (EDITH exited). The conversation is restored up to its last step; send a message to continue it.",
+  needs_answer: "The task stopped because it needed your answer after EDITH's window closed. Your next message continues it.",
+  stopped: "The task was stopped. Your next message continues it.",
+  exited: "The background task ended without finishing (EDITH exited). The conversation is restored up to its last step; your next message continues it.",
 };
 // Replay buffer per chat: enough to rebuild the view after a switch or a
 // renderer reload, bounded so a long-running chat cannot grow without limit.
@@ -81,7 +81,7 @@ function eventSize(event) {
 // run whose end was not trimmed, its steps still running, a prompt still
 // open and a follow-up still queued. Bounded: one event per kind and at most
 // MAX_CARRIED_STEPS running steps.
-const STATE_EVENTS = new Set(["initialize", "meta", "state", "plan", "usage", "reasoning-visible"]);
+const STATE_EVENTS = new Set(["initialize", "meta", "state", "plan", "usage", "reasoning-visible", "continuation"]);
 const MAX_CARRIED_STEPS = 64;
 function createCarriedState() {
   const kept = new Map();

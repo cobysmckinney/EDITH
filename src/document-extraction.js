@@ -9,6 +9,7 @@ import { parseDocx } from './docx-extraction.js';
 import { parseXlsx } from './xlsx-extraction.js';
 import { parsePptx } from './pptx-extraction.js';
 import { parsePdf } from './pdf-extraction.js';
+import { searchQuery, searchItems, searchNote } from './document-search.js';
 
 // Office files with images are often several MB; the ZIP reader's per-part
 // and total decompression limits remain the zip-bomb protection.
@@ -229,6 +230,30 @@ function openHandle(path, sha, format) {
   handles.set(handle, { path, sha, format });
   return handle;
 }
+// With a query, max_items caps the matches instead.
+const DEFAULT_MATCHES = 20;
+const matchCap = (value) => bound(value, DEFAULT_MATCHES, MAX_RECORDS, 'max_items');
+// A query's result: where the text occurs, instead of the first page. A
+// match's start is an item index the handle reads around with
+// read_document_excerpt.
+function searchPage(handle, path, sha, format, parsed, query, limit, checkTime) {
+  const { matches, total } = searchItems(parsed, query, { limit, pageChars: MAX_PAGE_CHARS, check: checkTime });
+  const complete = parsed.complete ?? true;
+  return { handle, path, source_sha256: sha, format, method: methods[format], ...(parsed.header ? { header: parsed.header } : {}),
+    query: query.text, complete, warnings: parsed.warnings ?? [], total_items: parsed.items.length,
+    matches, total_matches: total, note: searchNote(query.text, { shown: matches.length, total, complete }) };
+}
+// Checks a call's arguments before the file is read.
+function checkArguments(args) {
+  if (args.query === undefined) itemCap(args.max_items);
+  else { matchCap(args.max_items); searchQuery(args.query); }
+}
+// The first page or, with a query, the matches.
+function openedResult(args, path, sha, format, parsed, signal, deadline) {
+  const handle = openHandle(path, sha, format);
+  if (args.query === undefined) return firstPage(handle, path, sha, format, parsed, itemCap(args.max_items));
+  return searchPage(handle, path, sha, format, parsed, searchQuery(args.query), matchCap(args.max_items), () => check(signal, deadline));
+}
 export function extractDocument(args = {}, context = {}) {
   if (typeof args.path === 'string' && extname(args.path).toLowerCase() === '.pdf') return extractPdfDocument(args, context);
   try {
@@ -236,12 +261,12 @@ export function extractDocument(args = {}, context = {}) {
     const path = resolveAbsPath(args.path);
     const format = formats.get(extname(path).toLowerCase());
     if (!format) throw new Error('Unsupported document format; text, CSV, TSV, PDF, DOCX, XLSX and PPTX only.');
-    const count = itemCap(args.max_items);
+    checkArguments(args);
     const deadline = Date.now() + TIME_MS;
     const { bytes, sha } = load(path, context.signal, deadline);
     const parsed = cachedParse(sha, format, () => parse(bytes, format, context.signal, deadline));
     check(context.signal, deadline);
-    return firstPage(openHandle(path, sha, format), path, sha, format, parsed, count);
+    return openedResult(args, path, sha, format, parsed, context.signal, deadline);
   } catch (error) { return { error: error.message, complete: false, warnings: ['Extraction unavailable.'] }; }
 }
 export function readDocumentExcerpt(args = {}, context = {}) {
@@ -267,6 +292,7 @@ async function pdfResult(args, context, excerpt) {
     const path = entry?.path ?? resolveAbsPath(args.path);
     const start = excerpt ? bound(args.start, 1, MAX_RECORDS, 'start') : 1;
     const count = itemCap(args.max_items);
+    if (!excerpt) checkArguments(args);
     const deadline = Date.now() + PDF_TIME_MS;
     const { bytes, sha } = load(path, context.signal, deadline);
     if (excerpt && sha !== entry.sha) throw new Error('Source changed since extraction; extract again.');
@@ -274,7 +300,7 @@ async function pdfResult(args, context, excerpt) {
     if (excerpt && start > parsed.items.length + 1) throw new Error('Excerpt start is past the end.');
     check(context.signal, deadline);
     return excerpt ? laterPage(args.handle, path, sha, 'pdf', parsed, start, count, itemOffset(args.offset))
-      : firstPage(openHandle(path, sha, 'pdf'), path, sha, 'pdf', parsed, count);
+      : openedResult(args, path, sha, 'pdf', parsed, context.signal, deadline);
   } catch (error) {
     return { error: error.message, complete: false, warnings: [excerpt ? 'Excerpt unavailable.' : 'Extraction unavailable.'] };
   }

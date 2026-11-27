@@ -19,7 +19,7 @@ export function installRecovery(ctx) {
 
   function sessionState(messages = ctx.conversation) {
     return { messages, model: ctx.currentModel(), toolMode: ctx.toolMode, conversationId: ctx.conversationId, plan: ctx.plan, activeSkills: [...activeSkills],
-      taskEvidence: ctx.activeTaskEvidence?.snapshot() ?? null, taskUpdate: ctx.latestTaskUpdate, taskWorkspace: ctx.taskWorkspace, ...featureSessionFields(ctx.featureStates), toolGroups: ctx.getActiveToolGroups?.() ?? [], approvalMode: ctx.approvalMode, taskNotes: ctx.taskNotes,
+      taskEvidence: ctx.activeTaskEvidence?.snapshot() ?? null, taskUpdate: ctx.latestTaskUpdate, taskWorkspace: ctx.taskWorkspace, openTask: ctx.openTask, ...featureSessionFields(ctx.featureStates), toolGroups: ctx.getActiveToolGroups?.() ?? [], approvalMode: ctx.approvalMode, taskNotes: ctx.taskNotes,
       directory: ctx.workspace.directory, ...conversationDetails() };
   }
 
@@ -51,6 +51,8 @@ export function installRecovery(ctx) {
     ctx.conversationTitle = saved.customTitle === true && typeof saved.title === "string" ? saved.title : null;
     ctx.conversationKept = saved.kept === true;
     ui.setPlan?.(ctx.plan);
+    // Whether the next plain message continues the saved task (none after /new).
+    ctx.restoreOpenTask?.(saved);
   }
 
   function checkpointFailed(err) {
