@@ -364,6 +364,7 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
     overview: value(overview),
     providers: value(() => data.providers),
     providerModels: value(() => data.providerModels),
+    checkProvider: refuse,
     useModel: guarded(useModel),
     memories: value(() => data.memories),
     schedule: value(() => data.schedule),

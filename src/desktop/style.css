@@ -690,6 +690,12 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .model-choices { max-height: 170px; overflow: auto; padding: 4px; border-radius: var(--radius); background: var(--ground); }
 .model-choices button { display: block; width: 100%; padding: 7px 9px; border-radius: 5px; text-align: left; }
 .model-choices button:hover { background: var(--hover); }
+.model-choices button[aria-selected="true"] { background: var(--hover); font-weight: 600; }
+.model-choices-note { padding: 7px 9px; color: var(--faint); font-size: 12px; }
+.check-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px; }
+.check-row .check-result { flex: 1 1 260px; margin: 0; color: var(--faint); font-size: 13px; line-height: 1.45; }
+.check-row .check-result.form-ok { color: var(--patina); }
+.check-row .check-result.form-error { color: var(--pomegranate); }
 .setting-toggle { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 18px; cursor: pointer; }
 .toggle-copy strong { display: block; font-size: 13px; font-weight: 600; }
 .toggle-copy small { display: block; margin-top: 2px; color: var(--faint); font-size: 12px; }

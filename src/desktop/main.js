@@ -29,6 +29,7 @@ import { validateTaskCorrection, combineFollowUps, validateSideQuestion } from '
 import { setCuaExcludedPids, resetCuaSession, shutdownCua, setCuaForegroundAllowed } from '../computer/cua.js';
 import { providersView, saveProvider, deleteProvider, activateProvider, findProvider, readProviders, setProviderCatalog, setBalancing, enableProvider, providerConfigValues } from '../providers.js';
 import { routingView } from '../load-balancer.js';
+import { checkProviderFields } from '../provider-check.js';
 import { createChatManager, createChatListStore } from './chats.js';
 import { activityFields } from './activity-event.js';
 import { createUpdateController, updateDownloads } from './updates.js';
@@ -176,7 +177,8 @@ function installChatHandlers() {
         let chat;
         try { chat = chats.get(chats.activeChatId); } catch { return; }
         if (chat.ui.closed || window.isDestroyed()) return;
-        chat.ui.message('ERROR', error.message);
+        // Setup that belongs in Settings is not an error: the banner asks for it.
+        if (!error.setupInSettings) chat.ui.message('ERROR', error.message);
         chat.ui.setState('Setup incomplete');
         sendEvent({ type: 'setup-required' });
       },
@@ -371,7 +373,8 @@ function installSettingsHandlers() {
     return settingsSnapshot();
   });
   // Providers: the renderer sees names, endpoints and models, never keys.
-  const PROVIDER_FIELDS = new Set(['id', 'name', 'kind', 'apiUrl', 'apiKey', 'toolMode', 'model']);
+  // contextTokens: the chosen model's context window ('' clears it).
+  const PROVIDER_FIELDS = new Set(['id', 'name', 'kind', 'apiUrl', 'apiKey', 'toolMode', 'model', 'contextTokens']);
   const checkProviderId = id => {
     if (typeof id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(id)) throw new Error('Invalid provider.');
   };
@@ -411,6 +414,19 @@ function installSettingsHandlers() {
     const models = await listProviderModels(findProvider(id));
     setProviderCatalog(id, models);
     return models;
+  });
+  // Checks a provider's unsaved form fields: does the address answer, is the
+  // key accepted, which models are listed, do native tool calls work
+  // (src/provider-check.js). The key stays here; a newer check ends an older one.
+  let providerCheck = null;
+  handle('provider-check', async fields => {
+    if (!fields || typeof fields !== 'object' || Array.isArray(fields) || Object.keys(fields).some(key => !PROVIDER_FIELDS.has(key) || key === 'toolMode' || key === 'contextTokens') ||
+        Object.values(fields).some(value => typeof value !== 'string' || value.length > 4096)) throw new Error('Invalid provider.');
+    if (fields.id) checkProviderId(fields.id);
+    providerCheck?.abort(new DOMException('A newer connection check started.', 'AbortError'));
+    const controller = providerCheck = new AbortController();
+    try { return await checkProviderFields(fields, { signal: controller.signal }); }
+    finally { if (providerCheck === controller) providerCheck = null; }
   });
   // Load balancing: one model across every saved API provider that lists it.
   // Turning it on refreshes each provider's model list.
