@@ -177,6 +177,12 @@ function installCoreHelpers(ctx) {
     }
   }
 
+  // An unattended run (scheduled job, bot run, headless host): nobody can
+  // answer a prompt or a question.
+  function isHeadless() {
+    return ctx.dependencies?.headless === true || ui.headless === true;
+  }
+
   function display(title, text) {
     if (ui.viewMode === "splash") {
       return ui.notice(title, text);
@@ -194,7 +200,7 @@ function installCoreHelpers(ctx) {
     return undefined;
   }
 
-  Object.assign(ctx, { isCurrent, checkCurrent, display, followUp });
+  Object.assign(ctx, { isCurrent, checkCurrent, isHeadless, display, followUp });
 }
 
 export function createAgentContext(ui, dependencies = {}) {

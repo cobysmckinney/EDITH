@@ -173,7 +173,7 @@ export function installToolDispatch(ctx) {
   // Feature dispatch hooks (src/features/index.js) see the agent's feature
   // states and the active task.
   const hookContext = (extra) => ({ taskId: ctx.activeTaskEvidence?.taskId ?? null, ...extra });
-  const isHeadless = () => ctx.dependencies?.headless === true || ctx.ui.headless === true;
+  const isHeadless = () => ctx.isHeadless();
   const readOnly = (turn, tool) => isReadOnlyTool(tool.name, turn.toolset.definitions, tool.args);
   // Approval-file warnings are shown once, not on every call.
   const shownApprovalWarnings = new Set();

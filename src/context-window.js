@@ -18,6 +18,11 @@ const ASSUMED_CHARS_PER_TOKEN = 3.5;
 // A server that serves part of the prompt from its cache may report fewer
 // prompt tokens than it read, which inflates the measured ratio.
 const MAX_CHARS_PER_TOKEN = 4;
+// The ratio budgets and token estimates use: the measured one (usage.js)
+// up to that ceiling, or the assumed one.
+export function charsPerTokenEstimate(measured) {
+  return Math.min(measured ?? ASSUMED_CHARS_PER_TOKEN, MAX_CHARS_PER_TOKEN);
+}
 const OUTPUT_RESERVE_SHARE = 0.15;
 const MAX_OUTPUT_RESERVE = 16_000;
 const MIN_WINDOW = 1_024;
@@ -52,7 +57,12 @@ export function modelContextWindow(entry) {
   return null;
 }
 
-const modelKey = (model) => String(model ?? "").trim().toLowerCase().split("/").pop();
+// The name a model goes by without its vendor prefix, so "openai/gpt-5" on a
+// gateway and "gpt-5" on the vendor's own endpoint count as the same model.
+// (src/providers.js matches saved providers' models with it too.)
+export function modelKey(model) {
+  return String(model ?? "").trim().toLowerCase().split("/").pop();
+}
 
 // Model id -> window for the entries of a listing that report one.
 export function contextWindowsFromListing(entries) {
@@ -91,7 +101,7 @@ export function windowBudgetChars(windowTokens, { charsPerToken = null, maxToken
   const reserve = maxTokens
     ? Math.min(maxTokens, Math.floor(windowTokens / 2))
     : Math.min(Math.round(windowTokens * OUTPUT_RESERVE_SHARE), MAX_OUTPUT_RESERVE);
-  const ratio = Math.min(charsPerToken ?? ASSUMED_CHARS_PER_TOKEN, MAX_CHARS_PER_TOKEN);
+  const ratio = charsPerTokenEstimate(charsPerToken);
   const chars = Math.floor((windowTokens - reserve) * ratio);
   return Math.min(MAX_CONTEXT_CHARS_LIMIT, Math.max(MIN_CONTEXT_CHARS, chars));
 }

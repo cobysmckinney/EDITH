@@ -39,7 +39,7 @@
 // is createAgentContext). createAgent adds unregisterComputerUser itself,
 // after this check.
 export const AGENT_CONTRACT = Object.freeze({
-  "agent-state": ["callApi", "getModels", "publishUsage", "promptSerially", "confirmSerially", "isCurrent", "checkCurrent", "display", "followUp"],
+  "agent-state": ["callApi", "getModels", "publishUsage", "promptSerially", "confirmSerially", "isCurrent", "checkCurrent", "isHeadless", "display", "followUp"],
   directory: ["inWorkspace", "setDirectory", "restoreDirectory", "takeDirectoryNote"],
   recovery: ["persistConversation", "updateConversation", "noteConversationSaved", "reopenSessionId", "releaseCheckpoint", "sessionState",
     "restoreTaskState", "checkpoint", "checkpointAsync", "checkpointTools"],
