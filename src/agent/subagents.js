@@ -206,7 +206,7 @@ export function installSubagents(ctx) {
     // The child's whole history is one task: results outside its working set
     // go shortened, as in the conversation's own task (request-builder.js).
     return { build: (items) => buildRequestMessages({ history: leanResults(items, 0, tunables), mode, guidance: ctx.guidanceText, guidanceEnabled: ctx.guidanceEnabled,
-      skills: [], toolDefinitions: toolset.definitions, categories, promptCaching: tunables.promptCaching, turnState }) };
+      skills: [], toolDefinitions: toolset.definitions, categories, promptCaching: tunables.promptCaching, turnState, subagent: true }) };
   }
 
   // The child's decision points: stop on a task update, insist once on a
