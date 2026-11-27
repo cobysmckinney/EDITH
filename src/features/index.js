@@ -10,9 +10,30 @@
 //                unsupported platform (the embedded browser exists only in the
 //                desktop app). Checked once, when the process starts.
 //   definitions: tool definitions ({ type: "function", function: {...} }), optional.
-//                Host-only flags beside `function`: alwaysConfirm (every call asks the
-//                user, whatever CONFIRM_TOOLS or allow rules say; refused when unattended)
-//                and elevated (the approval prompt says it runs as Administrator).
+//                Host-only fields beside `function` (never sent to the model):
+//                alwaysConfirm: true  every call asks the user, whatever CONFIRM_TOOLS
+//                                     or allow rules say; refused when unattended.
+//                elevated: true       the approval prompt says it runs as Administrator.
+//                approval: "always"   every call asks (no Always allow); only a deny
+//                                     rule wins. "never": allowed unless a rule or a
+//                                     risk finding says otherwise.
+//                approvalDetail(args, context) → { approval_text, risk? } | null: the
+//                                     text an approval shows for this call (the change
+//                                     record behind an id); null keeps the usual text.
+//                formatApproval(request, color) → text: the approval text, built from
+//                                     the request the dispatcher asks with ({ name, args,
+//                                     risk, targets, details }: preflight details and
+//                                     assessment targets included). color is the
+//                                     terminal's colorizer (src/ui-helpers.js exports
+//                                     the shared risk and target lines).
+//                shellCommand: "local" the `command` argument is a shell command run on
+//                                     this computer: classified, parsed and approved like
+//                                     run_shell's (rules may name its folder and scripts),
+//                                     and shown like one.
+//                shellCommand: "remote" the `command` argument runs on other hosts:
+//                                     Always allow saves that exact command, on any host.
+//                subagents: false     subagents never get the tool (it changes EDITH
+//                                     itself: its configuration, hosts, scripts, bots).
 //                effect: (args) => "read-only" | "mutating" computes one call's effect
 //                from its arguments (a tool with looking and acting operations);
 //                such a tool is not listed in readOnly.
@@ -127,13 +148,19 @@
 //                operations the host calls on a chat's feature state without
 //                importing the feature (runFeatureAction), e.g. the desktop's
 //                "close admin session" button.
-//   jobKinds:    { kind: { run, keep, evidence, label } }, optional. Scheduled
-//                jobs of this kind run directly in the scheduler, with no agent
-//                or model: run(job, { writeOutput }) resolves to
+//   jobKinds:    { kind: { run, keep, evidence, label, listed?, view? } }, optional.
+//                Scheduled jobs of this kind run directly in the scheduler, with
+//                no agent or model: run(job, { writeOutput }) resolves to
 //                { outcome, reply, notify, summary, result } (result: extra
 //                fields for the run's result), keep(result) returns the
 //                bounded fields stored on the job entry, evidence is the run
 //                record's evidence line and label names the job in errors.
+//                A job's options (validated by the feature before it calls
+//                addJob) are stored under the kind's own name: job[kind].
+//                Only its name and schedule can be edited.
+//                listed(job): extra fields list_scheduled_tasks shows for it;
+//                view(job): extra fields of the desktop Schedule page's view.
+//                Both return plain, bounded data.
 //   present:     { toolName: { label, target?, summary?, detail? } }, optional.
 //                How the feature's tool calls read in the step rows, the
 //                terminal and the activity line (src/tool-presentation.js):
@@ -165,6 +192,9 @@ import documents from "./documents.js";
 import { loadWindowsAdminPack } from "./windows-admin.js";
 import { declareInteractiveWebRoute } from "../web-routing.js";
 import { declareToolPresentations } from "../tool-presentation.js";
+import { declareApprovalFormats } from "../ui-helpers.js";
+import { declareCommandTools } from "../approvals.js";
+import { declareJobKinds } from "../schedule.js";
 
 const admin = await loadWindowsAdminPack();
 
@@ -199,6 +229,15 @@ declareInteractiveWebRoute(FEATURES.find((feature) => feature.webRoute)?.webRout
 // feature imported here, even one unavailable in this process: a label is
 // plain metadata, and a saved conversation may show that feature's steps.
 for (const feature of ALL_FEATURES) declareToolPresentations(feature.present);
+
+// How the approvals of feature tools read and are decided (formatApproval and
+// shellCommand on their definitions), and what list_scheduled_tasks shows of
+// a direct job kind: core modules never name a feature tool or kind.
+for (const feature of ALL_FEATURES) {
+  declareApprovalFormats(feature.definitions ?? []);
+  declareCommandTools(feature.definitions ?? []);
+}
+for (const feature of FEATURES) declareJobKinds(feature.jobKinds);
 
 // Runs a feature action (see `actions` above) on this chat's state of the
 // feature that declares it; undefined when no loaded feature does.

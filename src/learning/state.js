@@ -5,32 +5,27 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { readSavedConfig } from "../config.js";
+import { LEARNING_MODES, readSetting } from "../settings-registry.js";
 import { LEARNING_DIR, atomicWrite } from "./skill-store.js";
 
-export const LEARNING_MODES = ["auto", "suggest", "off"];
+export { LEARNING_MODES };
 const STATE_PATH = join(LEARNING_DIR, "state.json");
 const QUEUE_PATH = join(LEARNING_DIR, "suggestions.json");
 export const MAX_SUGGESTIONS = 50;
-
-function integer(value, fallback, min, max) {
-  const number = Number(String(value ?? "").trim());
-  return value !== undefined && value !== "" && Number.isInteger(number) && number >= min && number <= max ? number : fallback;
-}
-const flag = (value, fallback) => (value === undefined || value === "" ? fallback : /^(?:1|true|yes|on)$/i.test(String(value).trim()));
 
 // LEARNING=auto|suggest|off, LEARNING_DAILY_LIMIT (reflections per day),
 // LEARNING_SCHEDULED (also reflect on scheduled runs), LEARNING_MIN_TOOL_CALLS,
 // LEARNING_NUDGE_EVERY (turns between memory nudges, 0 = never),
 // LEARNING_CURATE_WEEKLY (run the curator weekly in the background).
+// Defaults and ranges are in src/settings-registry.js.
 export function readLearningConfig(config = readSavedConfig()) {
-  const mode = String(config.LEARNING ?? "").trim().toLowerCase();
   return {
-    mode: LEARNING_MODES.includes(mode) ? mode : "auto",
-    dailyLimit: integer(config.LEARNING_DAILY_LIMIT, 20, 0, 500),
-    scheduled: flag(config.LEARNING_SCHEDULED, false),
-    minToolCalls: integer(config.LEARNING_MIN_TOOL_CALLS, 5, 1, 100),
-    nudgeEvery: integer(config.LEARNING_NUDGE_EVERY, 8, 0, 1000),
-    curateWeekly: flag(config.LEARNING_CURATE_WEEKLY, false),
+    mode: readSetting("LEARNING", config),
+    dailyLimit: readSetting("LEARNING_DAILY_LIMIT", config),
+    scheduled: readSetting("LEARNING_SCHEDULED", config),
+    minToolCalls: readSetting("LEARNING_MIN_TOOL_CALLS", config),
+    nudgeEvery: readSetting("LEARNING_NUDGE_EVERY", config),
+    curateWeekly: readSetting("LEARNING_CURATE_WEEKLY", config),
   };
 }
 

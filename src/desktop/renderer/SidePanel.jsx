@@ -1,18 +1,11 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { Markdown } from './Markdown.jsx';
 import { Spinner } from './Turn.jsx';
-import { copyText } from './clipboard.js';
+import { CopyButton } from './ui.jsx';
 import { BRAND } from './brand.js';
 
 // How long the panel takes to slide away; matches side-fall in style.css.
 export const SIDE_CLOSE_MS = 160;
-
-function CopyAnswer({ text }) {
-  const [label, setLabel] = useState('Copy');
-  const copy = () => copyText(text).then(() => setLabel('Copied'), () => setLabel('Copy failed'))
-    .finally(() => setTimeout(() => setLabel('Copy'), 1500));
-  return <button type="button" className="text-button small-button" onClick={copy}>{label}</button>;
-}
 
 // The answer to a side question (/btw): a panel that slides up from the
 // message box while the conversation carries on underneath. It is not part
@@ -38,7 +31,7 @@ export function SidePanel({ side, closing, onClose, author = BRAND }) {
     </div>
     <footer className="side-foot">
       <span>Not added to the conversation</span>
-      {side.text && !answering && <CopyAnswer text={side.text} />}
+      {side.text && !answering && <CopyButton text={side.text} />}
     </footer>
   </section>;
 }

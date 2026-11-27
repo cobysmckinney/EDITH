@@ -1,9 +1,8 @@
 // The one list of slash commands. The REPL picker, the desktop command menu,
 // /help and the agent's command table (src/agent/commands.js) all read it.
 // Pure data: no agent state, so UI modules can import it cheaply.
-import {
-  CONFIG_PATH, LEGACY_NOTES_PATH,
-} from "../constants.js";
+import { CONFIG_PATH, LEGACY_NOTES_PATH } from "../constants.js";
+import { SETTINGS, describeSettingRange, formatSettingValue } from "../settings-registry.js";
 
 // name: what the user types. aliases: other spellings with the same handler.
 // description/usage: one-line picker text. help: the /help entry body.
@@ -47,6 +46,14 @@ export const COMMANDS = [
     "Set RECOVERY_ENABLED=0 in ~/.edith/config to disable future checkpoints." },
   { name: "/settings", description: "Configure EDITH", help:
     "Open Settings. Change API URL, API key, model, tool mode, and AGENTS.md." },
+  { name: "/config", description: "Show or change a setting in ~/.edith/config", usage: "[all|<KEY> [value|default]]", help:
+    "Every setting in ~/.edith/config is known to EDITH. /config lists the ones that\n" +
+    "differ from their defaults and where each comes from (the file or the\n" +
+    "environment), plus any problem with the file, such as a misspelt key.\n" +
+    "/config all lists every setting. /config <KEY> explains one: what it does, its\n" +
+    "value, default and range. /config <KEY> <value> checks the value and saves it;\n" +
+    "/config <KEY> default removes it. Secrets are never shown and are set in\n" +
+    "Settings; the model, endpoint and key are set with /model and Settings, Models." },
   { name: "/model", description: "Show or change the active model", usage: "[model-id]", help:
     "Show or change the active model." },
   { name: "/models", description: "Browse available models", usage: "[filter]", help:
@@ -210,6 +217,24 @@ function helpEntry(entry) {
   return `${heading}\n${entry.help.split("\n").map((line) => `  ${line}`).join("\n")}`;
 }
 
+// The settings marked help in src/settings-registry.js: what each does, its
+// default and its range. /config lists the rest.
+function wrapHelp(text, indent) {
+  const lines = [];
+  let line = "";
+  for (const word of text.split(" ")) {
+    if (line && line.length + word.length + 1 > 76 - indent.length) { lines.push(line); line = word; } else line = line ? `${line} ${word}` : word;
+  }
+  if (line) lines.push(line);
+  return lines.map((part) => `${indent}${part}`).join("\n");
+}
+
+const CONFIG_TUNING = [
+  ...SETTINGS.filter((entry) => entry.help).map((entry) => `${entry.key}\n${wrapHelp(
+    `${entry.description} Default ${formatSettingValue(entry, entry.default)}; ${describeSettingRange(entry)}.`, "                   ")}`),
+  wrapHelp("Read from ~/.edith/config before each request; edits apply to the next one. /config lists every setting with its value and where it comes from, and changes one; /docs configuration describes every key.", ""),
+].join("\n");
+
 const HELP_REFERENCE = `DOCUMENTS AND BATCHES
   extract_document/read_document_excerpt read bounded text/CSV/TSV, PDF text
   layers, and strict DOCX/XLSX/PPTX subsets with source locations and warnings.
@@ -235,11 +260,9 @@ EXTENSIBILITY (~/.edith)
 ~/.edith/subagents/  Store <name>.md subagents: front matter (description, tools, access, model,
                    max_rounds, max_tool_calls) and instructions. See /subagents.
 
-CONFIGURATION
+CONFIG TUNING
 
-Every key of ${CONFIG_PATH} (MAX_TOOL_ROUNDS, REQUEST_DEADLINE_MS and the
-rest), with its default and range: /docs configuration. The file is re-read
-before every request.
+${CONFIG_TUNING}
 
 PROJECT GUIDANCE
 

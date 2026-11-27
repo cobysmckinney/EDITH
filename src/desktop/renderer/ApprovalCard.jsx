@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { approvalView } from './chat-store.js';
 import { Markdown } from './Markdown.jsx';
+import { SettingsLink } from './ui.jsx';
 import { ARM_DELAY_MS, lastTypedAt, promptFocus } from './focus-policy.js';
 
 // A question from the agent, shown inline in the chat that asked it: an
@@ -121,7 +122,7 @@ function ApprovalCard({ prompt, onAnswer }) {
     </ul>}
     {view.details && <pre id="prompt-label" className="prompt-details">{view.details}</pre>}
     {view.allowAlways && view.alwaysScope && <p id="always-scope" className="always-scope">
-      <strong>Always allow</strong> skips this prompt from now on for {view.alwaysScope}. You can remove the rule in Settings, Permissions.</p>}
+      <strong>Always allow</strong> skips this prompt from now on for {view.alwaysScope}. You can remove the rule in <SettingsLink tab="permissions" />.</p>}
     {view.alwaysUnavailable && <p id="always-scope" className="always-scope">Always allow is not offered: {view.alwaysUnavailable}</p>}
     <div className="prompt-actions">
       <button id="cancel" ref={denyRef} type="button" className={careful ? 'primary-button' : 'outline-button'} onClick={() => onAnswer(null)}>Deny</button>

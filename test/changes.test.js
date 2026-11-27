@@ -119,28 +119,43 @@ test("diff reports registry values, created keys and file hash changes", () => {
   assert.equal(changes.diffStates("file", null, { exists: false }).comparable, false);
 });
 
+// An argument as PowerShell's parser reports it (src/script-check.js), from
+// how it is written: "-x" is a parameter, "@x" a splat, a variable, an
+// expression or an array is not a constant, and quotes and escapes are gone.
+const parsedArgument = (text) => {
+  if (/^-[A-Za-z]/.test(text)) return { kind: "parameter", name: text.slice(1) };
+  if (text.startsWith("@")) return { kind: "splat", variable: text.slice(1) };
+  if (/[$,]/.test(text)) return { kind: "argument", value: text, constant: false };
+  return { kind: "argument", value: text.replace(/^'([^']*)'$/, "$1").replace(/[`"]/g, ""), constant: true };
+};
+const nativeItem = (name, args = []) => ({ kind: "application", name, elements: args.map(parsedArgument) });
+const cmdletItem = (name, extra = {}) => ({ kind: "cmdlet", name, elements: [], ...extra });
+
 test("preview classification blocks what ignores -WhatIf", () => {
   const cases = [
-    [{ kind: "native", name: "reg.exe", args: ["add", "HKLM\\X"] }, true],
-    [{ kind: "native", name: "reg.exe", args: ["'query'", "HKLM\\X"] }, false],
-    [{ kind: "native", name: "sc.exe", args: ["config", "Spooler", "start=", "disabled"] }, true],
-    [{ kind: "native", name: "sc.exe", args: ["qc", "Spooler"] }, false],
-    [{ kind: "native", name: "auditpol.exe", args: ["/set", "/subcategory:Logon"] }, true],
-    [{ kind: "native", name: "auditpol.exe", args: ["/get", "/category:*"] }, false],
-    [{ kind: "whatif", name: "Set-ItemProperty" }, false],
-    [{ kind: "whatif", name: "Set-ItemProperty", whatif_disabled: true }, true],
-    [{ kind: "cmdlet", name: "Get-ChildItem" }, false],
-    [{ kind: "cmdlet", name: "Write-Host" }, false],
-    [{ kind: "cmdlet", name: "Invoke-Expression" }, true],
+    [nativeItem("reg.exe", ["add", "HKLM\\X"]), true],
+    [nativeItem("reg.exe", ["'query'", "HKLM\\X"]), false],
+    [nativeItem("sc.exe", ["config", "Spooler", "start=", "disabled"]), true],
+    [nativeItem("sc.exe", ["qc", "Spooler"]), false],
+    [nativeItem("auditpol.exe", ["/set", "/subcategory:Logon"]), true],
+    [nativeItem("auditpol.exe", ["/get", "/category:*"]), false],
+    [cmdletItem("Set-ItemProperty", { whatif: true }), false],
+    [cmdletItem("Set-ItemProperty", { whatif: true, whatifDisabled: true }), true],
+    [cmdletItem("Get-ChildItem"), false],
+    [cmdletItem("Write-Host"), false],
+    [cmdletItem("Invoke-Expression"), true],
     [{ kind: "static_method", name: "WriteAllText" }, true],
     [{ kind: "static_method", name: "GetTempPath" }, false],
     [{ kind: "method", name: "SetValue" }, true],
     [{ kind: "method", name: "SetAccessRule" }, false],
     [{ kind: "method", name: "SetAccessControl" }, true],
     [{ kind: "whatif_override", name: "" }, true],
-    [{ kind: "redirect", name: "" }, true],
+    [{ kind: "redirect", name: "", target: "C:\\out.txt" }, true],
+    // Decision (src/read-only-commands.js): 2>$null writes no file.
+    [{ kind: "redirect", name: "", target: "$null" }, false],
     [{ kind: "dynamic", name: "" }, true],
     [{ kind: "unknown", name: "Set-Nothing" }, true],
+    [{ kind: "truncated", name: "" }, true],
   ];
   for (const [command, blocking] of cases) assert.equal(changes.classifyPreviewCommand(command).blocking, blocking, JSON.stringify(command));
 });
@@ -161,12 +176,12 @@ test("preview classification: a method call blocks unless it can only read, what
   assert.deepEqual(["OpenRead", "OpenBaseKey", "Format", "Combine", "IsNullOrEmpty"].map(stat), [false, false, false, false, false]);
   // ForEach-Object asks ShouldProcess before calling a method by name; it is
   // only trusted as a command that declares -WhatIf.
-  assert.equal(changes.classifyPreviewCommand({ kind: "whatif", name: "ForEach-Object", args: ["Stop"] }).blocking, false);
-  assert.equal(changes.classifyPreviewCommand({ kind: "cmdlet", name: "ForEach-Object", args: ["Stop"] }).blocking, true);
+  assert.equal(changes.classifyPreviewCommand(cmdletItem("ForEach-Object", { whatif: true, elements: [parsedArgument("Stop")] })).blocking, false);
+  assert.equal(changes.classifyPreviewCommand(cmdletItem("ForEach-Object", { elements: [parsedArgument("Stop")] })).blocking, true);
 });
 
 test("preview classification: a native command is read-only only when its arguments can be read as written", () => {
-  const blocking = (name, args) => changes.classifyPreviewCommand({ kind: "native", name, args }).blocking;
+  const blocking = (name, args) => changes.classifyPreviewCommand(nativeItem(name, args)).blocking;
   const cases = [
     ["icacls.exe", ["C:\\Data", "/t"], false],
     ["icacls.exe", ["C:\\Data", "/grant", "Everyone:F"], true],
@@ -230,10 +245,17 @@ async function planned(extra) {
 
 test("plan records the change under ~/.edith/changes and rejects syntax errors", { skip: skipWindows }, async () => {
   const key = newKey();
+  const { parseWorkerInfo } = await import("../src/script-check.js");
+  const parsesBefore = parseWorkerInfo().requests;
   const id = await planned({ title: "Record layout", reason: "test", targets: [{ type: "registry", path: key }],
     apply_script: `New-Item -Path '${key}' -Force | Out-Null`, verify_script: `if (Test-Path '${key}') { exit 0 } else { exit 1 }` });
+  // One parse per script gives the syntax check, the dry-run verdict and the script check.
+  assert.equal(parseWorkerInfo().requests - parsesBefore, 2);
   const dir = join(home, ".edith", "changes", id);
   const record = JSON.parse(readFileSync(join(dir, "change.json"), "utf8"));
+  assert.deepEqual(Object.keys(record.script_check).sort(), ["apply", "verify"]);
+  assert.equal(record.script_check.apply.ok, true);
+  assert.equal(record.analysis.previewable, true);
   assert.equal(record.status, "planned");
   assert.equal(record.host, "localhost");
   assert.equal(readFileSync(join(dir, "scripts", "apply.ps1"), "utf8"), `New-Item -Path '${key}' -Force | Out-Null`);

@@ -6,6 +6,7 @@ import { sharedGraphConnection, configuredCloud } from '../graph/connection.js';
 import { CLOUD_NAMES, cloudNamed, normalizeTenant } from '../graph/clouds.js';
 import { SIGN_IN_METHODS } from '../graph/session.js';
 import { describePermissions } from '../graph/permissions.js';
+import { isAdminConsentError } from '../graph/oauth.js';
 
 const SIGN_IN_FIELDS = new Set(['cloud', 'tenant', 'method', 'grantedOnly']);
 const text = (value, limit) => (typeof value === 'string' ? value.slice(0, limit) : '');
@@ -19,7 +20,7 @@ function httpsAddress(value) {
 // requires its administrator to approve permissions.
 function failureText(problem) {
   const message = problem?.message || 'The sign-in did not finish.';
-  const needsAdmin = /consent|admin|AADSTS(65001|90094|900941)/i.test(`${problem?.code ?? ''} ${message}`);
+  const needsAdmin = isAdminConsentError({ code: problem?.code, message });
   return needsAdmin ? `${message} If your organization requires an administrator's approval, try again with "Only permissions already approved" under More options.` : message;
 }
 

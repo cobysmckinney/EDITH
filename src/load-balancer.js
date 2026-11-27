@@ -239,7 +239,7 @@ export function recordUsageLimit(id, { now = new Date(), resetAt = null, disable
 function blockedError(provider, model) {
   return Object.assign(new Error(`${provider.name} reached its usage limit and is off until ${untilLabel(provider.disabledUntil)}. ` +
     `No other saved provider serves ${model || "this model"}. Choose another provider or model in the model picker, or re-enable ` +
-    `${provider.name} in Settings, Model providers.`), { usageLimit: true, resumeAt: new Date(provider.disabledUntil) });
+    `${provider.name} in Settings, Models.`), { usageLimit: true, resumeAt: new Date(provider.disabledUntil) });
 }
 
 // Providers this process switched off after a usage limit (see balancedLlmCall).
@@ -280,6 +280,6 @@ export async function balancedLlmCall(messages, onText, signal, options = {}, { 
     const resumeAt = resets.length ? new Date(Math.min(...resets.map((until) => until.getTime()))) : null;
     const others = limited.length > 1 ? ` (as did ${limited.length - 1} other provider${limited.length === 2 ? "" : "s"} for this model)` : "";
     throw Object.assign(new Error(`${last.name} reached its usage limit${others}${last.until ? `, so EDITH switched it off until ${untilLabel(last.until)}` : ""}. ` +
-      "Choose another provider in the model picker, or re-enable it in Settings, Model providers, if the limit was raised."), { cause: error, usageLimit: true, resumeAt });
+      "Choose another provider in the model picker, or re-enable it in Settings, Models, if the limit was raised."), { cause: error, usageLimit: true, resumeAt });
   }
 }

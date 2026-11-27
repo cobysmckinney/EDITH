@@ -20,6 +20,7 @@ for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1
 
 const { CONFIG_DIR, SCHEDULE_RUNS_DIR, BOTS_DIR } = await import("../src/constants.js");
 const schedule = await import("../src/schedule.js");
+const runRecordStore = await import("../src/run-records.js");
 const bots = await import("../src/bots.js");
 const { startScheduler, runJobHere, spawnJobProcess, stopJobRun } = await import("../src/scheduler.js");
 const { createAgent } = await import("../src/agent.js");
@@ -60,16 +61,20 @@ const runRecords = (id) => {
 const OWN_ERRORS = "Checked 3 mailboxes.\n\n## Errors\n\n- finance@ could not be opened\n- hr@ timed out";
 
 test("a run record says how long its reply is, so a reply ending with its own Errors list is read whole", () => {
-  const header = (reply) => `# Bot\n\n- Started: x\n- Outcome: Finished\n${schedule.reportLengthLine(reply)}\n\n## Report\n\n`;
-  assert.equal(schedule.runReportText(`${header(OWN_ERRORS)}${OWN_ERRORS}\n`), OWN_ERRORS);
+  // Records written before the .json existed are read from their Markdown.
+  const runReportText = (text) => runRecordStore.parseLegacyRunRecord(text).report;
+  const header = (reply) => `# Bot\n\n- Started: x\n- Outcome: Finished\n- Report length: ${reply.length}\n\n## Report\n\n`;
+  assert.equal(runReportText(`${header(OWN_ERRORS)}${OWN_ERRORS}\n`), OWN_ERRORS);
   // The host's own section after such a reply is still left out.
-  assert.equal(schedule.runReportText(`${header(OWN_ERRORS)}${OWN_ERRORS}\n\n## Errors\n\n- Session not saved: disk full\n`), OWN_ERRORS);
-  assert.equal(schedule.runReportText(`${header("Done.")}Done.\n\n## Errors\n\n- failed step\n`), "Done.");
+  assert.equal(runReportText(`${header(OWN_ERRORS)}${OWN_ERRORS}\n\n## Errors\n\n- Session not saved: disk full\n`), OWN_ERRORS);
+  assert.deepEqual(runRecordStore.parseLegacyRunRecord(`${header(OWN_ERRORS)}${OWN_ERRORS}\n\n## Errors\n\n- Session not saved: disk full\n`).errors, ["Session not saved: disk full"]);
+  assert.deepEqual(runRecordStore.parseLegacyRunRecord(`${header(OWN_ERRORS)}${OWN_ERRORS}\n`).errors, []);
+  assert.equal(runReportText(`${header("Done.")}Done.\n\n## Errors\n\n- failed step\n`), "Done.");
   // A stated length that does not fit the record (an edited file) is not trusted.
-  assert.equal(schedule.runReportText("# Bot\n\n- Report length: 3\n\n## Report\n\nDone and more.\n"), "Done and more.");
-  assert.equal(schedule.runReportText("# Bot\n\n- Report length: 900\n\n## Report\n\nDone.\n"), "Done.");
+  assert.equal(runReportText("# Bot\n\n- Report length: 3\n\n## Report\n\nDone and more.\n"), "Done and more.");
+  assert.equal(runReportText("# Bot\n\n- Report length: 900\n\n## Report\n\nDone.\n"), "Done.");
   // A line in the reply that looks like the header line is not the header.
-  assert.equal(schedule.runReportText("# Bot\n\n## Report\n\n- Report length: 2\n\nmore\n"), "- Report length: 2\n\nmore");
+  assert.equal(runReportText("# Bot\n\n## Report\n\n- Report length: 2\n\nmore\n"), "- Report length: 2\n\nmore");
 });
 
 test("a bot's reply that ends with its own Errors list reaches the chat, bot_get and the Schedule page whole", async () => {

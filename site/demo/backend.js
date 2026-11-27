@@ -352,7 +352,6 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
       }),
       activate: guarded(activate),
       snapshot: guarded(snapshot),
-      markSeen: guarded(chatId => { const chat = find(chatId); chat.unseen = false; if (chat.status === 'done') chat.status = 'idle'; emitStatus(); return true; }),
       openSession: refuse,
       submit: guarded(submit),
       cancel: guarded(stop),
@@ -387,8 +386,6 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
       context: value(() => data.context),
       routing: value(() => ({ ...data.routing, model })),
       onEvent: callback => { listeners.add(callback); return () => listeners.delete(callback); },
-      shown: () => activeChatId,
-      show: guarded(chatId => { activate(chatId); return true; }),
     },
     sessions: value(() => []),
     // History is empty in the demo: nothing to search, nothing stored.
@@ -429,6 +426,8 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
     help: { topics: guarded(query => demoHelpTopics(query)), topic: guarded(demoHelpTopic) },
     // Text size works in the demo's page only by the browser's own zoom.
     zoom: value(() => ({ level: 0, percent: 100 })),
+    // Dictation runs a speech model on the user's computer: not in a web page.
+    dictation: { status: value(() => ({ supported: false })) },
     forceQuit: value(() => true),
   };
   return { api: readOnlyFallback(api), isWorking: () => [...chats.values()].some(chat => chat.play) };

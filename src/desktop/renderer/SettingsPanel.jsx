@@ -9,20 +9,14 @@ import { DictationSettings } from './Dictation.jsx';
 import { CustomToolsSettings } from './CustomToolsSettings.jsx';
 import { DataTransferSettings } from './DataTransferSettings.jsx';
 import { LEARNING_MODE_LABELS } from './learning-view.js';
+import { SETTINGS_TABS } from './settings-tabs.js';
 
 const api = window.edith;
 
-// One tab per area; only the chosen one is shown. Every change saves as it
-// is made: toggles and choices at once, typed values when the field is left.
-export const SETTINGS_TABS = [
-  ['general', 'General', 'settings'],
-  ['models', 'Models', 'layers'],
-  ['subagents', 'Subagents', 'agents'],
-  ['connections', 'Connections', 'link'],
-  ['web', 'Web search', 'globe'],
-  ['permissions', 'Permissions', 'shield'],
-  ['system', 'Storage and updates', 'folder'],
-];
+// One tab per area (./settings-tabs.js); only the chosen one is shown. Every
+// change saves as it is made: toggles and choices at once, typed values when
+// the field is left.
+export { SETTINGS_TABS };
 
 function SettingsTabs({ tab, onTab }) {
   const select = id => () => onTab(id);

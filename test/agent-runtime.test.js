@@ -705,7 +705,7 @@ test("buildRequestMessages only restructures the static preamble into a cacheabl
   const history = [{ role: "user", content: "hello" }];
   const now = new Date("2026-09-25T21:03:00Z");
 
-  const withoutCaching = buildRequestMessages(history, "native", "", false, [], TOOL_DEFINITIONS, {}, undefined, { now });
+  const withoutCaching = buildRequestMessages({ history, mode: "native", guidance: "", guidanceEnabled: false, skills: [], toolDefinitions: TOOL_DEFINITIONS, categories: {}, promptCaching: undefined, turnState: { now } });
   assert.equal(withoutCaching.length, 1);
   const current = withoutCaching[0];
   assert.equal(typeof current.content, "string");
@@ -715,10 +715,10 @@ test("buildRequestMessages only restructures the static preamble into a cacheabl
 
   // Explicitly passing false must produce the exact same request shape as
   // omitting the argument (regression guard for the default path).
-  const explicitlyOff = buildRequestMessages(history, "native", "", false, [], TOOL_DEFINITIONS, {}, false, { now });
+  const explicitlyOff = buildRequestMessages({ history, mode: "native", guidance: "", guidanceEnabled: false, skills: [], toolDefinitions: TOOL_DEFINITIONS, categories: {}, promptCaching: false, turnState: { now } });
   assert.deepEqual(explicitlyOff, withoutCaching);
 
-  const withCaching = buildRequestMessages(history, "native", "", false, [], TOOL_DEFINITIONS, {}, true, { now });
+  const withCaching = buildRequestMessages({ history, mode: "native", guidance: "", guidanceEnabled: false, skills: [], toolDefinitions: TOOL_DEFINITIONS, categories: {}, promptCaching: true, turnState: { now } });
   const cachedCurrent = withCaching[0];
   assert.ok(Array.isArray(cachedCurrent.content));
   assert.equal(cachedCurrent.content.length, 2);
@@ -738,8 +738,8 @@ test("request prefix stays byte-identical across turns so provider prompt caches
   const skills = readBuiltInSkills();
   const turnOne = [{ role: "user", content: "Research the policy", sent_at: "2026-09-25T20:00:00Z" }, { role: "assistant", content: "Found it." }];
   const turnTwo = [...turnOne, { role: "user", content: "Now enter rows from this CSV into the CRM", sent_at: "2026-09-25T20:05:00Z" }];
-  const first = buildRequestMessages([...turnOne, { role: "user", content: "Thanks" }], "native", "", false, skills, TOOL_DEFINITIONS, {}, false, { now: new Date() });
-  const second = buildRequestMessages(turnTwo, "native", "", false, skills, TOOL_DEFINITIONS, {}, false, { now: new Date(Date.now() + 60_000) });
+  const first = buildRequestMessages({ history: [...turnOne, { role: "user", content: "Thanks" }], mode: "native", guidance: "", guidanceEnabled: false, skills, toolDefinitions: TOOL_DEFINITIONS, categories: {}, promptCaching: false, turnState: { now: new Date() } });
+  const second = buildRequestMessages({ history: turnTwo, mode: "native", guidance: "", guidanceEnabled: false, skills, toolDefinitions: TOOL_DEFINITIONS, categories: {}, promptCaching: false, turnState: { now: new Date(Date.now() + 60_000) } });
   assert.deepEqual(second.slice(0, 2), first.slice(0, 2));
   assert.match(second[0].content, /\[User message · sent /);
   assert.equal(second.every((message) => message.sent_at === undefined), true);
@@ -747,26 +747,26 @@ test("request prefix stays byte-identical across turns so provider prompt caches
 
 test("request context follows the current workflow and expands computer guidance after use", () => {
   const skills = readBuiltInSkills();
-  const switched = buildRequestMessages([
+  const switched = buildRequestMessages({ history: [
     { role: "user", content: "Research the policy" },
     { role: "assistant", content: "I found the policy." },
     { role: "user", content: "Now enter rows from this CSV into the CRM" },
-  ], "native", "", false, skills);
+  ], mode: "native", guidance: "", guidanceEnabled: false, skills: skills });
   const context = switched.at(-1).content;
   assert.match(context, /# Data entry and record transfer/);
   assert.doesNotMatch(context, /# Browser research/);
 
-  const afterComputer = buildRequestMessages([
+  const afterComputer = buildRequestMessages({ history: [
     { role: "user", content: "Continue" },
     { role: "assistant", tool_calls: [{ id: "c1", type: "function", function: { name: "computer", arguments: "{}" } }] },
     { role: "tool", tool_call_id: "c1", content: "observed" },
-  ], "native", "", false, skills);
+  ], mode: "native", guidance: "", guidanceEnabled: false, skills: skills });
   assert.equal(afterComputer.at(-1).role, "user");
   assert.match(afterComputer.at(-1).content, /# Computer use/);
 
-  const loaded = buildRequestMessages([{ role: "user", content: "Help me with a trip" }], "native", "", false,
-    [...skills, { name: "travel-booking", content: "# Travel booking\n\nDetailed private instructions." }], TOOL_DEFINITIONS, {}, false,
-    { activeSkills: ["travel-booking"] });
+  const loaded = buildRequestMessages({ history: [{ role: "user", content: "Help me with a trip" }], mode: "native", guidance: "", guidanceEnabled: false,
+    skills: [...skills, { name: "travel-booking", content: "# Travel booking\n\nDetailed private instructions." }], toolDefinitions: TOOL_DEFINITIONS, categories: {}, promptCaching: false,
+    turnState: { activeSkills: ["travel-booking"] } });
   assert.match(loaded.at(-1).content, /ACTIVE WORKFLOWS[\s\S]*Detailed private instructions/);
 });
 
@@ -1386,7 +1386,7 @@ test("an edit never read back is Partial and the note names the file; a failed c
 
 test('compaction preserves the exact applied correction rather than relying on an abbreviated note', async () => {
   const { readBuiltInSkills } = await import('../src/extensions.js');
-  const budget = JSON.stringify({ messages: buildRequestMessages([{ role: 'user', content: 'continue' }], 'native', '', false, readBuiltInSkills()), tools: visibleToolDefinitions(TOOL_DEFINITIONS, []) }).length + 20000;
+  const budget = JSON.stringify({ messages: buildRequestMessages({ history: [{ role: 'user', content: 'continue' }], mode: 'native', guidance: '', guidanceEnabled: false, skills: readBuiltInSkills() }), tools: visibleToolDefinitions(TOOL_DEFINITIONS, []) }).length + 20000;
   config(`MAX_CONTEXT_CHARS=${budget}\nKEEP_RECENT_MESSAGES=1\nCOMPACTION=deterministic\n`);
   const correction = 'Change target to ' + 'A'.repeat(650) + ' EXACT-END';
   const history = [{ role: 'user', content: 'Original' }, { role: 'user', content: correction }];
@@ -1409,7 +1409,7 @@ test("agent compacts completed turns before the next provider request and preser
   const { readBuiltInSkills } = await import("../src/extensions.js");
   // Sized from what a request sends (on-demand groups unloaded), so adding a
   // grouped tool does not widen the budget until the 55,000-character result fits.
-  const compactBudget = JSON.stringify({ messages: buildRequestMessages([{ role: "user", content: "Continue verification" }], "native", "", false, readBuiltInSkills()), tools: visibleToolDefinitions(TOOL_DEFINITIONS, []) }).length + 30000;
+  const compactBudget = JSON.stringify({ messages: buildRequestMessages({ history: [{ role: "user", content: "Continue verification" }], mode: "native", guidance: "", guidanceEnabled: false, skills: readBuiltInSkills() }), tools: visibleToolDefinitions(TOOL_DEFINITIONS, []) }).length + 30000;
   // Full earlier results, so this exercises compaction, not OLD_RESULT_CHARS.
   config("MAX_CONTEXT_CHARS=120000\nKEEP_RECENT_MESSAGES=1\nCOMPACTION=deterministic\nOLD_RESULT_CHARS=0\n");
   let count = 0;

@@ -325,9 +325,11 @@ const definitions = [
       output_path: { type: 'string', description: 'Where to write the .csv file; never the source CSV.' },
       overwrite: { type: 'boolean', description: 'Replace an existing file at output_path.' } },
     required: ['revision', 'output_path'] },
+// The ledger belongs to the conversation's task: subagents never get it
+// (subagents: false, src/features/index.js).
 ].map(({ name, description, properties, required }) => ({ type: 'function', function: {
   name, description, parameters: { type: 'object', properties, required, additionalProperties: false },
-} }));
+}, subagents: false }));
 
 // The batch_link a browser or Microsoft 365 call may carry.
 const actionLink = (what) => ({ type: "string", description: `Optional JSON {"revision","row_id"} naming one proposed batch row this ${what} carries out; its recorded outcome (applied, or unknown when it may not have happened) marks the row. Only on calls that change something. Does not grant approval.` });

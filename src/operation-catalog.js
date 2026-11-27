@@ -1,0 +1,100 @@
+// The validator behind each operation-based tool (the browser tool in
+// src/browser/operations.js, the computer tool in src/computer/operations.js).
+// A module gives its table of operations, its argument kinds and its
+// cross-field rules; every call is checked against them before anything is
+// dispatched. Messages start with the operation's name so a refusal says
+// which call it was about.
+import { lstatSync } from "node:fs";
+import { isAbsolute } from "node:path";
+import { isRecord } from "./is-record.js";
+
+// One entry of a table: its accepted fields (name -> argument kind) and
+// which of them must be present.
+export const operation = (fields, required = []) => ({ fields, required });
+
+// A JSON object as parsed from a tool call, not an instance of some class.
+export const isPlainRecord = (value) => isRecord(value) && Object.getPrototypeOf(value) === Object.prototype;
+
+// "a, b or c"
+function listChoices(choices) {
+  return choices.length < 2 ? choices.join("") : `${choices.slice(0, -1).join(", ")} or ${choices.at(-1)}`;
+}
+
+// operations: the table (name -> operation(...)). kinds: kind -> test of a
+// value. observing: the operations that only look. rules(name, args): the
+// checks that span fields or bound a range; it throws to refuse.
+// clipArgumentNames: how much of an unknown argument's name a message repeats.
+export function createOperationCatalog({ operations, kinds, observing, rules = () => {}, clipArgumentNames = Infinity }) {
+  for (const [name, { fields, required }] of Object.entries(operations)) {
+    for (const kind of Object.values(fields)) if (!Object.hasOwn(kinds, kind)) throw new Error(`${name}: unknown argument kind ${kind}.`);
+    for (const field of required) if (!Object.hasOwn(fields, field)) throw new Error(`${name}: required ${field} is not a field.`);
+  }
+  const names = Object.freeze(Object.keys(operations));
+  const has = (name) => typeof name === "string" && Object.hasOwn(operations, name);
+
+  // args: a plain object (the caller checks that, with its own message).
+  function check(name, args) {
+    const { fields, required } = operations[name];
+    for (const [field, value] of Object.entries(args)) {
+      // Own fields only: "constructor" or "__proto__" is an unknown argument.
+      const kind = Object.hasOwn(fields, field) ? fields[field] : undefined;
+      if (!kind) throw new Error(`${name}: unknown argument ${field.slice(0, clipArgumentNames)}.`);
+      if (!kinds[kind](value)) throw new Error(`${name}: invalid ${field}.`);
+    }
+    for (const field of required) {
+      if (!Object.hasOwn(args, field)) throw new Error(`${name}: missing ${field}.`);
+    }
+    rules(name, args);
+    return args;
+  }
+
+  // One line per operation for the tool description: name(field, field?).
+  // An optional field is marked ?, and its kind follows (field:kind) when
+  // showKind(kind) says so. fold: { fields, mark, applies(name, fields) }
+  // leaves out a group of fields some operations share and marks those
+  // operations instead.
+  function guide({ showKind = () => false, fold = null } = {}) {
+    return Object.entries(operations).map(([name, { fields, required }]) => {
+      const folded = Boolean(fold?.applies(name, fields));
+      const shown = Object.entries(fields).filter(([field]) => !folded || !Object.hasOwn(fold.fields, field));
+      const described = shown.map(([field, kind]) => `${field}${required.includes(field) ? "" : "?"}${showKind(kind) ? `:${kind}` : ""}`);
+      return `${name}(${described.join(", ")})${folded ? fold.mark : ""}`;
+    }).join("; ");
+  }
+
+  return {
+    names,
+    has,
+    fields: (name) => operations[name].fields,
+    effect: (name) => (observing.has(name) ? "read-only" : "mutating"),
+    check,
+    guide,
+  };
+}
+
+// Files a page is given (an upload). Local paths stay out of messages: a file
+// is named by its position only. A link is refused, not followed.
+export function checkLocalFiles(files, label) {
+  if (new Set(files).size !== files.length) throw new Error(`${label}: files must not repeat.`);
+  files.forEach((path, index) => {
+    if (!isAbsolute(path)) throw new Error(`${label}: file ${index + 1} must be an absolute path.`);
+    let stats;
+    try { stats = lstatSync(path); } catch { throw new Error(`${label}: file ${index + 1} does not exist or cannot be read.`); }
+    if (!stats.isFile()) throw new Error(`${label}: file ${index + 1} must be a regular file, not a folder or link.`);
+  });
+}
+
+// A wait names exactly one condition: one of `values` (present), or one of
+// `flags` set to true.
+export function checkWaitCondition(args, { label, values, flags }) {
+  const count = [...values, ...flags].filter((field) => args[field] !== undefined).length;
+  if (count !== 1 || flags.some((flag) => args[flag] === false)) {
+    throw new Error(`${label} needs exactly one condition: ${listChoices([...values, ...flags.map((flag) => `${flag}:true`)])}.`);
+  }
+}
+
+export function checkWaitTimeout(args, { label, maxMs }) {
+  if (args.timeout_ms !== undefined && (args.timeout_ms < 1 || args.timeout_ms > maxMs)) {
+    throw new Error(`${label} timeout_ms must be 1-${maxMs}.`);
+  }
+}

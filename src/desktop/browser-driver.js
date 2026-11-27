@@ -9,6 +9,7 @@
 // Takes the tab's webContents and nothing else from Electron, so it can be
 // exercised with a stand-in.
 import { randomBytes } from "node:crypto";
+import { abortableSleep as sleep } from "../abortable-sleep.js";
 import { pageAgentCall } from "../browser/page-agent.js";
 import { pageDialogScript, frameWindowScript, parseDialogRequest, dialogResponse, DIALOG_URL_PATTERN, PRINT_REQUEST } from "../browser/page-dialogs.js";
 import { parseKey } from "../browser/operations.js";
@@ -39,13 +40,6 @@ const KEY_CODES = {
 };
 
 export class PageRefusal extends Error {}
-
-const sleep = (ms, signal) => new Promise((resolve, reject) => {
-  if (signal?.aborted) { reject(signal.reason ?? new Error("Cancelled.")); return; }
-  const timer = setTimeout(() => { signal?.removeEventListener("abort", onAbort); resolve(); }, ms);
-  const onAbort = () => { clearTimeout(timer); reject(signal.reason ?? new Error("Cancelled.")); };
-  signal?.addEventListener("abort", onAbort, { once: true });
-});
 
 function withTimeout(promise, ms, message) {
   let timer;

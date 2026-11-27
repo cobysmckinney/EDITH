@@ -18,6 +18,7 @@ export const OBSOLETE_FILES = Object.freeze([
   "README",
   "scripts/apply-update.js",
   "src/agent/batch-tools.js",
+  "src/agent/context.js",
   "src/batch-accounting.js",
   "src/delegate.js",
   "src/desktop/dist/assets/index-B_wfpfqv.css",

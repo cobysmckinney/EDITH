@@ -853,9 +853,8 @@ try {
   dialog.showOpenDialog = async (_window, options) => { dialogRequests.push(options); return { canceled: dialogRequests.length === 1, filePaths: [projectFolder] }; };
   try {
     await until("!!document.getElementById('folder-pick') && !document.querySelector('.folder-bar.chosen')");
-    // The chat on screen. Not window.edith.chats.shown(): only ready() and
-    // show() set that, and after first-run setup New chat opens a second
-    // chat (the first one holds the setup messages) without either (#292).
+    // The chat on screen: after first-run setup New chat opens a second
+    // chat (the first one holds the setup messages) (#292).
     const folderChat = JSON.stringify(await selectedChat());
     // (The composer sits in its dock, which also anchors the side answer.)
     assert.equal(await js("document.querySelector('.chat-footer .folder-bar').nextElementSibling?.firstElementChild?.id"), 'composer', 'the folder bar sits just above the composer');

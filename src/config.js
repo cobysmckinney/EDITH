@@ -8,13 +8,9 @@ import { randomUUID } from "node:crypto";
 import {
   CONFIG_DIR, CONFIG_PATH, SESSION_DIR, LEGACY_NOTES_PATH,
   SKILLS_DIR, TOOLS_DIR, SUBAGENTS_DIR, MAX_GUIDANCE_CHARS, MAX_SKILLS_CHARS,
-  DEFAULT_MAX_CONTEXT_CHARS, MIN_CONTEXT_CHARS, MAX_CONTEXT_CHARS_LIMIT,
-  DEFAULT_KEEP_RECENT_MESSAGES, DEFAULT_OLD_RESULT_CHARS, MAX_TOOL_RESULT_CHARS, REASONING_EFFORTS,
-  MIN_TEMPERATURE, MAX_TEMPERATURE, MIN_TOP_P, MAX_TOP_P,
-  MIN_REQUEST_TIMEOUT_MS, MAX_REQUEST_TIMEOUT_MS, MAX_MAX_TOKENS,
-  DEFAULT_REQUEST_RETRIES, MAX_REQUEST_RETRIES, CHAT_TIMEOUT_MS,
-  MAX_AGENTS_FILES, MAX_AGENTS_TOTAL_CHARS, TOOL_NAME_PATTERN,
+  MAX_AGENTS_FILES, MAX_AGENTS_TOTAL_CHARS,
 } from "./constants.js";
+import { readSettings, readSetting, settingDefault, isOpenAiEndpoint, DEFAULT_REQUEST_DEADLINE_MS } from "./settings-registry.js";
 import { agentsPathChain, workspaceAgentsPath } from "./paths.js";
 import { workspaceDirectory } from "./workspace.js";
 
@@ -213,185 +209,98 @@ export function saveGuidance(text, expectedText, path = workspaceAgentsPath()) {
   return normalized;
 }
 
-export function guidanceSharingEnabled() {
-  const config = readSavedConfig();
-  const value = config.AGENTS_ENABLED ?? config.NOTES_ENABLED ?? "1";
-  if (value !== "0" && value !== "1") {
-    throw new Error("AGENTS_ENABLED in the config must be 1 or 0.");
-  }
-  return value === "1";
+// AGENTS_ENABLED (or its old name NOTES_ENABLED); an invalid value is
+// reported by readTunables and counts as the default, on.
+export function guidanceSharingEnabled(config = readSavedConfig()) {
+  return readSetting("AGENTS_ENABLED", config);
 }
 
 // ---------------------------------------------------------------------------
-// Tunable configuration. Every tunable is optional and every failure falls back
-// to a safe default with a warning instead of breaking the session, because
+// Tunable configuration. Every key is defined once in src/settings-registry.js
+// (type, default, range); every tunable is optional and every failure falls
+// back to that default with a warning instead of breaking the session, because
 // these values are edited by hand in ~/.edith/config.
 // ---------------------------------------------------------------------------
 
-function parseOptionalNumber(key, raw, { min, max, integer, fallback, warnings }) {
-  if (raw === undefined || raw === null || String(raw).trim() === "") return fallback;
+export { DEFAULT_REQUEST_DEADLINE_MS, isOpenAiEndpoint };
 
-  const numeric = Number(String(raw).trim());
-  const valid = Number.isFinite(numeric) && (!integer || Number.isInteger(numeric));
-
-  if (!valid) {
-    warnings.push(`${key} must be ${integer ? "a whole number" : "a number"}; got ${JSON.stringify(raw)}. Using ${fallback}.`);
-    return fallback;
-  }
-  if (numeric < min || numeric > max) {
-    warnings.push(`${key} must be between ${min} and ${max}; got ${numeric}. Using ${fallback}.`);
-    return fallback;
-  }
-  return numeric;
-}
-
-function parseOptionalEnum(key, raw, allowed, fallback, warnings) {
-  if (raw === undefined || raw === null || String(raw).trim() === "") return fallback;
-  const value = String(raw).trim().toLowerCase();
-  if (!allowed.includes(value)) {
-    warnings.push(`${key} must be one of ${allowed.join(", ")}; got ${JSON.stringify(raw)}. Using ${fallback}.`);
-    return fallback;
-  }
-  return value;
-}
-
-function parseOptionalBoolean(key, raw, fallback, warnings) {
-  if (raw === undefined || raw === null || String(raw).trim() === "") return fallback;
-  const value = String(raw).trim();
-  if (value !== "0" && value !== "1") {
-    warnings.push(`${key} must be 0 or 1; got ${JSON.stringify(raw)}. Using ${fallback ? "1" : "0"}.`);
-    return fallback;
-  }
-  return value === "1";
-}
-
-
-function parseToolNameSet(key, raw, warnings) {
-  if (raw === undefined || raw === null || String(raw).trim() === "") return new Set();
-  const names = String(raw).split(",").map((name) => name.trim()).filter(Boolean);
-  const valid = names.filter((name) => TOOL_NAME_PATTERN.test(name));
-  const invalid = names.filter((name) => !TOOL_NAME_PATTERN.test(name));
-  if (invalid.length) {
-    warnings.push(`${key} contains invalid tool name(s), ignored: ${invalid.join(", ")}.`);
-  }
-  return new Set(valid);
-}
-
-// Whole-request deadline (all model rounds and tools of one message).
-export const DEFAULT_REQUEST_DEADLINE_MS = 30 * 60 * 1000;
-const MIN_REQUEST_DEADLINE_MS = 60 * 1000;
-const MAX_REQUEST_DEADLINE_MS = 24 * 60 * 60 * 1000;
+const defaultOf = (key) => settingDefault(key, {}, {});
 
 export const DEFAULT_TUNABLES = {
-  maxContextChars: DEFAULT_MAX_CONTEXT_CHARS,
+  maxContextChars: defaultOf("MAX_CONTEXT_CHARS"),
   maxContextCharsExplicit: false,
-  keepRecentMessages: DEFAULT_KEEP_RECENT_MESSAGES,
-  oldResultChars: DEFAULT_OLD_RESULT_CHARS,
-  requestRetries: DEFAULT_REQUEST_RETRIES,
-  requestTimeoutMs: CHAT_TIMEOUT_MS,
-  requestDeadlineMs: DEFAULT_REQUEST_DEADLINE_MS,
-  temperature: null,
-  topP: null,
-  maxTokens: null,
-  reasoningEffort: null,
-  confirmTools: false,
+  keepRecentMessages: defaultOf("KEEP_RECENT_MESSAGES"),
+  oldResultChars: defaultOf("OLD_RESULT_CHARS"),
+  requestRetries: defaultOf("REQUEST_RETRIES"),
+  requestTimeoutMs: defaultOf("REQUEST_TIMEOUT_MS"),
+  requestDeadlineMs: defaultOf("REQUEST_DEADLINE_MS"),
+  temperature: defaultOf("TEMPERATURE"),
+  topP: defaultOf("TOP_P"),
+  maxTokens: defaultOf("MAX_TOKENS"),
+  reasoningEffort: defaultOf("REASONING_EFFORT"),
+  confirmTools: defaultOf("CONFIRM_TOOLS"),
   confirmToolsSkip: new Set(),
-  recoveryEnabled: true,
-  promptCaching: false,
+  recoveryEnabled: defaultOf("RECOVERY_ENABLED"),
+  promptCaching: defaultOf("PROMPT_CACHING"),
   streamUsage: false,
   streamUsageAuto: true,
-  contextTokens: null,
-  compaction: "model",
+  contextTokens: defaultOf("CONTEXT_TOKENS"),
+  compaction: defaultOf("COMPACTION"),
   prices: { input: null, cachedInput: null, output: null },
-  schedulerEnabled: true,
-  keepAwake: true,
+  schedulerEnabled: defaultOf("SCHEDULER_ENABLED"),
+  keepAwake: defaultOf("KEEP_AWAKE"),
 };
 
-// OpenAI documents stream_options; other gateways may reject it, so it is
-// only on by default there. Without a saved STREAM_USAGE the default is
-// decided for the endpoint each request goes to (tunables.streamUsageAuto,
-// applied in src/api.js); this value, for the default endpoint, is what
-// Settings shows.
-export function isOpenAiEndpoint(apiUrl) {
-  try { return new URL(apiUrl).hostname === "api.openai.com"; } catch { return false; }
-}
-
-function defaultStreamUsage(config) {
-  return isOpenAiEndpoint(process.env.API_URL || config.API_URL);
-}
-
-function parsePrice(key, raw, warnings) {
-  return parseOptionalNumber(key, raw, { min: 0, max: 10_000, integer: false, fallback: null, warnings });
-}
-
-// Reads and validates every optional tuning key in one place so the agent loop
-// has a single, already-clamped settings object to use for a request.
+// Reads and validates every key in one place so the agent loop has a single,
+// already-clamped settings object to use for a request. warnings lists every
+// problem in the file (invalid values, unknown keys with the nearest known
+// key), whichever part of EDITH reads that key.
 export function readTunables(config = readSavedConfig()) {
-  const warnings = [];
+  const { values, warnings } = readSettings(config, process.env);
   const tunables = {
-    maxContextChars: parseOptionalNumber("MAX_CONTEXT_CHARS", config.MAX_CONTEXT_CHARS, {
-      min: MIN_CONTEXT_CHARS, max: MAX_CONTEXT_CHARS_LIMIT, integer: true,
-      fallback: DEFAULT_MAX_CONTEXT_CHARS, warnings,
-    }),
-    keepRecentMessages: parseOptionalNumber("KEEP_RECENT_MESSAGES", config.KEEP_RECENT_MESSAGES, {
-      min: 1, max: 100, integer: true, fallback: DEFAULT_KEEP_RECENT_MESSAGES, warnings,
-    }),
+    maxContextChars: values.MAX_CONTEXT_CHARS,
+    keepRecentMessages: values.KEEP_RECENT_MESSAGES,
     // Tool results from earlier turns are sent shortened to this many
     // characters (0 sends them in full). The saved history keeps them whole.
-    oldResultChars: parseOptionalNumber("OLD_RESULT_CHARS", config.OLD_RESULT_CHARS, {
-      min: 0, max: MAX_TOOL_RESULT_CHARS, integer: true, fallback: DEFAULT_OLD_RESULT_CHARS, warnings,
-    }),
-    requestRetries: parseOptionalNumber("REQUEST_RETRIES", config.REQUEST_RETRIES, {
-      min: 0, max: MAX_REQUEST_RETRIES, integer: true, fallback: DEFAULT_REQUEST_RETRIES, warnings,
-    }),
-    requestTimeoutMs: parseOptionalNumber("REQUEST_TIMEOUT_MS", config.REQUEST_TIMEOUT_MS, {
-      min: MIN_REQUEST_TIMEOUT_MS, max: MAX_REQUEST_TIMEOUT_MS, integer: true,
-      fallback: CHAT_TIMEOUT_MS, warnings,
-    }),
-    requestDeadlineMs: parseOptionalNumber("REQUEST_DEADLINE_MS", config.REQUEST_DEADLINE_MS, {
-      min: MIN_REQUEST_DEADLINE_MS, max: MAX_REQUEST_DEADLINE_MS, integer: true,
-      fallback: DEFAULT_REQUEST_DEADLINE_MS, warnings,
-    }),
-    temperature: parseOptionalNumber("TEMPERATURE", config.TEMPERATURE, {
-      min: MIN_TEMPERATURE, max: MAX_TEMPERATURE, integer: false, fallback: null, warnings,
-    }),
-    topP: parseOptionalNumber("TOP_P", config.TOP_P, {
-      min: MIN_TOP_P, max: MAX_TOP_P, integer: false, fallback: null, warnings,
-    }),
-    maxTokens: parseOptionalNumber("MAX_TOKENS", config.MAX_TOKENS, {
-      min: 1, max: MAX_MAX_TOKENS, integer: true, fallback: null, warnings,
-    }),
-    reasoningEffort: parseOptionalEnum("REASONING_EFFORT", config.REASONING_EFFORT, REASONING_EFFORTS, null, warnings),
-    confirmTools: parseOptionalBoolean("CONFIRM_TOOLS", config.CONFIRM_TOOLS, false, warnings),
-    confirmToolsSkip: parseToolNameSet("CONFIRM_TOOLS_SKIP", config.CONFIRM_TOOLS_SKIP, warnings),
-    recoveryEnabled: parseOptionalBoolean("RECOVERY_ENABLED", config.RECOVERY_ENABLED, true, warnings),
+    oldResultChars: values.OLD_RESULT_CHARS,
+    requestRetries: values.REQUEST_RETRIES,
+    requestTimeoutMs: values.REQUEST_TIMEOUT_MS,
+    requestDeadlineMs: values.REQUEST_DEADLINE_MS,
+    temperature: values.TEMPERATURE,
+    topP: values.TOP_P,
+    maxTokens: values.MAX_TOKENS,
+    reasoningEffort: values.REASONING_EFFORT,
+    confirmTools: values.CONFIRM_TOOLS,
+    confirmToolsSkip: values.CONFIRM_TOOLS_SKIP,
+    recoveryEnabled: values.RECOVERY_ENABLED,
     // Off by default: marking the static preamble as cacheable only helps
     // against a provider/gateway that understands Anthropic-style
     // cache_control blocks, and could confuse one that does not, so it is
     // opt-in rather than auto-detected.
-    promptCaching: parseOptionalBoolean("PROMPT_CACHING", config.PROMPT_CACHING, false, warnings),
-    // Asks for token counts at the end of each streamed reply.
-    streamUsage: parseOptionalBoolean("STREAM_USAGE", config.STREAM_USAGE, defaultStreamUsage(config), warnings),
+    promptCaching: values.PROMPT_CACHING,
+    // Asks for token counts at the end of each streamed reply. Without a
+    // saved STREAM_USAGE the default is decided for the endpoint each request
+    // goes to (tunables.streamUsageAuto, applied in src/api.js); this value,
+    // for the default endpoint, is what Settings shows.
+    streamUsage: values.STREAM_USAGE,
     // A context window in tokens. When set, it replaces MAX_CONTEXT_CHARS
     // using the characters-per-token ratio measured from recent replies.
-    contextTokens: parseOptionalNumber("CONTEXT_TOKENS", config.CONTEXT_TOKENS, {
-      min: 4_000, max: 2_000_000, integer: true, fallback: null, warnings,
-    }),
-    compaction: parseOptionalEnum("COMPACTION", config.COMPACTION, ["model", "deterministic"], "model", warnings),
+    contextTokens: values.CONTEXT_TOKENS,
+    compaction: values.COMPACTION,
     // US dollars per million tokens, for cost estimates only.
     prices: {
-      input: parsePrice("PRICE_INPUT_PER_MTOK", config.PRICE_INPUT_PER_MTOK, warnings),
-      cachedInput: parsePrice("PRICE_CACHED_INPUT_PER_MTOK", config.PRICE_CACHED_INPUT_PER_MTOK, warnings),
-      output: parsePrice("PRICE_OUTPUT_PER_MTOK", config.PRICE_OUTPUT_PER_MTOK, warnings),
+      input: values.PRICE_INPUT_PER_MTOK,
+      cachedInput: values.PRICE_CACHED_INPUT_PER_MTOK,
+      output: values.PRICE_OUTPUT_PER_MTOK,
     },
-    schedulerEnabled: parseOptionalBoolean("SCHEDULER_ENABLED", config.SCHEDULER_ENABLED, true, warnings),
+    schedulerEnabled: values.SCHEDULER_ENABLED,
     // Keeps the PC from idle sleep while the desktop app has a chat working or
     // a scheduled task running. The EDITH_KEEP_AWAKE environment variable
     // overrides the saved KEEP_AWAKE value. The display may still turn off/lock.
-    keepAwake: parseOptionalBoolean("KEEP_AWAKE", process.env.EDITH_KEEP_AWAKE ?? config.KEEP_AWAKE, true, warnings),
+    keepAwake: values.KEEP_AWAKE,
     // The desktop flashes the taskbar and notifies when a chat finishes or
     // needs an answer while EDITH is not in front (src/desktop/attention.js).
-    notifyChats: parseOptionalBoolean("NOTIFY_CHATS", config.NOTIFY_CHATS, true, warnings),
+    notifyChats: values.NOTIFY_CHATS,
   };
   // A saved MAX_CONTEXT_CHARS that parsed is the user's own budget and wins
   // over a detected or assumed context window (src/context-window.js).
@@ -402,6 +311,15 @@ export function readTunables(config = readSavedConfig()) {
   tunables.streamUsageAuto = !["0", "1"].includes(String(config.STREAM_USAGE ?? "").trim());
 
   return { tunables, warnings, raw: config };
+}
+
+// The warnings of this read that the last one did not have: a problem in the
+// config is reported once, when it appears, not on every request. shown is
+// the caller's memory ({ warnings: Set }), updated here.
+export function freshConfigWarnings(shown, warnings) {
+  const previous = shown.warnings ?? new Set();
+  shown.warnings = new Set(warnings);
+  return warnings.filter((warning) => !previous.has(warning));
 }
 
 // ---------------------------------------------------------------------------

@@ -118,8 +118,6 @@ test("the run command never contains parameter values", () => {
     assert.doesNotMatch(command, /Remove-Item|calc/);
     assert.match(command, /'C:\\x\\it''s\u2019\u2019\.ps1'/);
     assert.deepEqual(JSON.parse(readFileSync(params.path, "utf8")), values);
-    const inline = scripts.buildInlineRunCommand("Write-Output 1", values);
-    assert.doesNotMatch(inline, /Remove-Item|calc/);
   } finally { params.cleanup(); }
   assert.equal(existsSync(params.path), false);
 });

@@ -4,6 +4,7 @@
 // everywhere.
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -90,6 +91,17 @@ test("every quote character PowerShell recognises is doubled, so a folder name c
   const hostile = "C:\\x\\a\u2019;Write-Output INJECTED;\u2018b";
   const line = buildSessionScript("Write-Output hi", hostile).split("\n").find((entry) => entry.startsWith("Set-Location"));
   assert.equal(line, `Set-Location -LiteralPath 'C:\\x\\a\u2019\u2019;Write-Output INJECTED;\u2018\u2018b'`);
+});
+
+test("embedded text reaches PowerShell unchanged, as letters, digits and + / = only", { skip: !windows }, async () => {
+  const { psEmbeddedText } = await import("../src/powershell-quote.js");
+  const text = "a'b’c\"d $(calc) `e\r\né\u{1F600}";
+  const expression = psEmbeddedText(text);
+  assert.match(expression, /FromBase64String\('[A-Za-z0-9+/=]*'\)/);
+  assert.doesNotMatch(expression, /calc/);
+  const script = `[Console]::OutputEncoding = New-Object Text.UTF8Encoding $false; [Console]::Out.Write(${expression})`;
+  const result = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { encoding: "utf8" });
+  assert.equal(result.stdout, text, result.stderr);
 });
 
 test("a folder named with a typographic quote works as cwd and runs nothing from its name", { skip: !windows }, async () => {

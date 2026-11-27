@@ -24,8 +24,11 @@ const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
 const { canonicalPath } = await import("../src/paths.js");
 const {
-  decideApproval, parseRules, alwaysAllowRule, addApprovalRule, loadApprovalRules, readApprovalRules, deniedEverywhere, describeRule, MAX_ALLOW_RULES,
+  decideApproval, parseRules, alwaysAllowRule, addApprovalRule, loadApprovalRules, readApprovalRules, deniedEverywhere, describeRule, MAX_ALLOW_RULES, declareCommandTools,
 } = await import("../src/approvals.js");
+// run_remote (Windows admin pack) declares its command as one for other hosts;
+// the rules for such a tool are checked on every platform.
+declareCommandTools([{ shellCommand: "remote", function: { name: "run_remote" } }]);
 const { commandScripts, MISSING_SCRIPT, MAX_PINNED_SCRIPTS } = await import("../src/command-scripts.js");
 
 mkdirSync(CONFIG_DIR);

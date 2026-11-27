@@ -355,7 +355,7 @@ test("bridge requests alternate roles, echo short arguments and carry one footer
   const results = ["a", "b"].map((filename) => toolResultMessage({ name: "read_file", args: { filename } }, { content: filename }, "bridge"));
   const history = [{ role: "user", content: "read both" },
     { role: "assistant", content: 'edith: read_file({"filename":"a"})\nedith: read_file({"filename":"b"})' }, ...results];
-  const messages = buildRequestMessages(history, "bridge");
+  const messages = buildRequestMessages({ history, mode: "bridge" });
   assert.deepEqual(messages.map((m) => m.role), ["user", "assistant", "user"]);
   const batch = messages[2].content;
   assert.equal(batch.match(/EDITH HOST RESULT/g).length, 2);
@@ -379,8 +379,8 @@ test("the final bridge message includes the catalog, actual task, results and at
     ]]) {
       const history = [...earlier, request, ...tail];
       const original = structuredClone(history);
-      const messages = buildRequestMessages(history, "bridge", "", false, [], undefined, {}, promptCaching,
-        { currentImages: [image] });
+      const messages = buildRequestMessages({ history, mode: "bridge", guidance: "", guidanceEnabled: false, skills: [], toolDefinitions: undefined, categories: {}, promptCaching,
+        turnState: { currentImages: [image] } });
       assert.doesNotMatch(JSON.stringify(messages[0]), /EDITH LOCAL CLIENT CONTEXT/);
       const current = messages.at(-1);
       assert.match(current.content[0].text, /^EDITH LOCAL CLIENT CONTEXT/);
@@ -411,7 +411,7 @@ test("native requests send reasoning back only within the current request's tool
     { role: "assistant", content: "", tool_calls: [call("b")], ...reasoning },
     { role: "tool", tool_call_id: "b", content: "{}" },
   ];
-  const assistants = buildRequestMessages(history, "native").filter((m) => m.role === "assistant");
+  const assistants = buildRequestMessages({ history, mode: "native" }).filter((m) => m.role === "assistant");
   assert.equal(assistants.length, 3);
   for (const earlier of assistants.slice(0, 2)) {
     assert.equal(earlier.reasoning_details, undefined);

@@ -1,8 +1,7 @@
 import React, { useCallback, useState } from 'react';
 import { Icon } from './Icons.jsx';
-import { useLoader, formatTokens, whenLabel } from './ui.jsx';
+import { useLoader, formatTokens, whenLabel, CopyButton, SettingsLink } from './ui.jsx';
 import { cachedPercent, clockLabel, contextSegments, entryParts, formatCost, logView } from './activity-view.js';
-import { copyText } from './clipboard.js';
 
 const api = window.edith;
 const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`;
@@ -63,7 +62,7 @@ function UsageSection({ chatId, refresh, onOpenUsage }) {
         {data.priced && <td>{formatCost(period.total.cost)}</td>}
       </tr>)}
     </tbody></table>
-    {!data.priced && <p className="drawer-note">Add token prices in Settings to see cost estimates.</p>}
+    {!data.priced && <p className="drawer-note">Add token prices in <SettingsLink tab="models" /> to see cost estimates.</p>}
   </section>;
 }
 
@@ -105,14 +104,11 @@ function LogSection({ entries, reasoning, onReasoningChange }) {
 // One saved pack: what it is, when, and its Copy and View contents actions.
 // Both read the pack by its listed name; the text is shown as plain text.
 function PackRow({ pack, viewing, onView, onError }) {
-  const [copied, setCopied] = useState(false);
-  const copy = () => api.debugPack(pack.name, 'file').then(copyText)
-    .then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }, onError);
   return <div className="pack-row">
     <span>{pack.trigger === 'incident' ? (pack.kind || 'problem').replaceAll('_', ' ') : 'Snapshot'}</span>
     <span className={`tag ${pack.trigger === 'incident' ? 'tag-rose' : ''}`}>{pack.trigger === 'incident' ? 'Automatic' : 'Manual'}</span>
     <span>{whenLabel(pack.modified)}</span>
-    <button type="button" className="text-button small-button" onClick={copy}>{copied ? 'Copied' : 'Copy'}</button>
+    <CopyButton text={() => api.debugPack(pack.name, 'file')} onError={onError} />
     <button type="button" className="text-button small-button" aria-pressed={viewing} onClick={onView}>View contents</button>
   </div>;
 }
@@ -140,7 +136,7 @@ function DiagnosticsBar({ refresh, onError }) {
         Debug packs<span className="tag">{packs.length}</span>
       </button>
       <span className="drawer-foot-space" />
-      <button id="debug-folder" type="button" className="text-button small-button" onClick={() => api.openDebugFolder().catch(onError)}><Icon name="folder" size={14} /> Open folder</button>
+      <button id="debug-folder" type="button" className="text-button small-button" onClick={() => api.openFolder('debug').catch(onError)}><Icon name="folder" size={14} /> Open folder</button>
       <button id="debug" type="button" className="outline-button small-button" onClick={snapshot}>Save snapshot</button>
     </div>
   </section>;

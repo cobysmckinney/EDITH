@@ -1,17 +1,16 @@
 // The ZIP container of an OOXML package (.docx, .xlsx): deflated members
 // with their CRC and sizes in the headers, no data descriptors, extra fields,
-// comments or ZIP64, so the strict readers in src/docx-extraction.js accept
+// comments or ZIP64, so the strict readers (src/ooxml-package.js) accept
 // what EDITH writes. Parts are given as { name: string | Buffer } in the
 // order they are stored.
 import { deflateRawSync, crc32 } from "node:zlib";
+import { MAX_PACKAGE_PARTS, isPackagePartName } from "../ooxml-package.js";
 
 const LOCAL_HEADER = 0x04034b50;
 const CENTRAL_HEADER = 0x02014b50;
 const END_OF_DIRECTORY = 0x06054b50;
 const VERSION = 20;
 const DEFLATE = 8;
-// The readers refuse more members than this, and so does the writer.
-const MAX_MEMBERS = 2_048;
 
 // MS-DOS date and time, local time, two-second resolution.
 function dosDateTime(date) {
@@ -58,12 +57,12 @@ function member(name, content, offset, stamp) {
 
 export function zipPackage(parts, { date = new Date() } = {}) {
   const entries = Object.entries(parts);
-  if (entries.length > MAX_MEMBERS) throw new Error(`A package holds at most ${MAX_MEMBERS} parts.`);
+  if (entries.length > MAX_PACKAGE_PARTS) throw new Error(`A package holds at most ${MAX_PACKAGE_PARTS} parts.`);
   const stamp = dosDateTime(date);
   const locals = [], central = [];
   let offset = 0;
   for (const [name, content] of entries) {
-    if (!/^[A-Za-z0-9_\[\]./-]+$/.test(name) || name.startsWith("/") || name.includes("..")) throw new Error(`Invalid package part name ${name}.`);
+    if (!isPackagePartName(name)) throw new Error(`Invalid package part name ${name}.`);
     const written = member(name, content, offset, stamp);
     locals.push(...written.bytes);
     central.push(...written.central);

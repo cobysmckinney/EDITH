@@ -9,6 +9,7 @@
 // notification instead of from a bot that failed overnight. It cannot extend
 // a sign-in an organization's policy has ended.
 import { readSavedConfig } from "../config.js";
+import { readSetting } from "../settings-registry.js";
 import { recordDiagnostic } from "../diagnostics.js";
 import { notifyExecute } from "../notify.js";
 import { DEFAULT_CLOUD, cloudNamed } from "./clouds.js";
@@ -21,10 +22,12 @@ export const REFRESH_INTERVAL_MS = 4 * 60 * 60_000;
 const FIRST_REFRESH_DELAY_MS = 60_000;
 const EXPIRED_NOTICE = "Your Microsoft 365 sign-in has expired. Open EDITH Settings, Connections, to sign in again.";
 
-// An optional setting: the environment first, then ~/.edith/config.
+// An optional setting: the environment first, then ~/.edith/config
+// (src/settings-registry.js).
 function setting(key) {
-  if (process.env[key]) return process.env[key];
-  try { return readSavedConfig()[key] || undefined; } catch { return undefined; }
+  let config = {};
+  try { config = readSavedConfig(); } catch { /* the environment only */ }
+  return readSetting(key, config) ?? undefined;
 }
 
 // The cloud a new sign-in starts with: GRAPH_CLOUD when it names one.

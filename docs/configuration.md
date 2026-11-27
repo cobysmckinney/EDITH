@@ -1,6 +1,8 @@
 # Configuration
 
-Most settings are in the desktop app's Settings. They are saved in `~/.edith/config` (on every platform, including Windows), one `KEY=value` per line; lines starting with `#` are comments. You can edit the file directly: EDITH re-reads the tuning, confirmation and recovery keys before every request, so a change applies to the next one without a restart. An invalid value is reported as a warning and the default is used.
+Most settings are in the desktop app's Settings. They are saved in `~/.edith/config` (on every platform, including Windows), one `KEY=value` per line; lines starting with `#` are comments. You can edit the file directly: EDITH re-reads the tuning, confirmation and recovery keys before every request, so a change applies to the next one without a restart.
+
+Every key is defined once in `src/settings-registry.js` (its type, default and range). `/config` lists the settings that are set and where each comes from (the file or the environment), `/config all` lists every one, `/config <KEY>` explains one and `/config <KEY> <value>` checks and saves it (`/config <KEY> default` removes it). Secrets are never shown there and are set in Settings; the model connection is set with `/model` and Settings, Models. A key EDITH does not know (a typo such as `MAX_TOOL_ROUND`) and a value it cannot use are reported once in the chat, naming the likely intended key; the default is used instead.
 
 A key can also come from the environment (`API_URL`, `API_KEY`, `MODEL` and the others). A value from the environment is used for that process only: an `API_KEY` given that way is never written to the file. Keys typed at a prompt or in Settings are saved in the file in plain text. Saved providers, with their own keys, are in `~/.edith/providers.json` (see [Providers and models](providers.md)).
 
