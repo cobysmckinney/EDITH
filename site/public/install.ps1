@@ -21,7 +21,7 @@
 # one and starts the next time EDITH does.
 # Everything is per user; no administrator rights are needed. Remove EDITH
 # (it asks first, and keeps your data in ~.edith) with:
-#   node "$env:LOCALAPPDATAProgramsEDITHsrcmain.js" uninstall
+#   node "$env:LOCALAPPDATA\Programs\EDITH\src\main.js" uninstall
 
 function Install-Edith {
   $ErrorActionPreference = 'Stop'
