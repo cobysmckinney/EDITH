@@ -1,7 +1,8 @@
 // Input routing: the slash-command table and submit(). Command names, help
 // and picker text come from command-catalog.js; this file maps each name to
 // its handler and checks at startup that the two lists agree.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
+import { allTopics, findTopic, MAX_HELP_QUERY_CHARS } from "../help-topics.js";
 import { README_PATH, SKILLS_DIR, SKILL_NAME_PATTERN, CONFIG_PATH, SUBAGENTS_DIR } from "../constants.js";
 import { findProfile, profileLine } from "../subagents/profiles.js";
 import { cuaForegroundAllowed, setCuaForegroundAllowed } from "../computer/cua.js";
@@ -142,15 +143,16 @@ export function installCommands(ctx) {
     return startTurn(match[2], offered, { linkedTaskId: match[1], userMessage: false });
   }
 
-  function docsCommand() {
-    try {
-      const docContent = existsSync(README_PATH)
-        ? readFileSync(README_PATH, "utf8")
-        : "Documentation file (README) not found in the workspace.";
-      return ui.notice("EDITH Manual", docContent);
-    } catch (err) {
-      return display("Docs", `Failed to load manual: ${err.message}`);
-    }
+  // /docs lists the manual's topics, /docs <topic> shows one. The desktop
+  // opens its Help page instead (on that topic, or searching for the words).
+  function docsCommand(argument) {
+    const topic = findTopic(argument, { desktop: Boolean(ui.openHelp) });
+    if (ui.openHelp) return ui.openHelp(topic?.id ?? null, topic ? "" : argument.slice(0, MAX_HELP_QUERY_CHARS));
+    if (!existsSync(README_PATH)) return display("Docs", "The manual (README) was not found next to the program.");
+    if (topic) return ui.notice(topic.title, topic.raw);
+    const index = allTopics({ desktop: false }).map((item) => `  ${item.id.padEnd(30)} ${item.title}`).join("\n");
+    const unknown = argument ? `No topic matches "${argument}".\n\n` : "";
+    return display("Docs", `${unknown}Manual topics:\n${index}\n\n/docs <topic> shows one (a name or its first letters).`);
   }
 
   function thinkingCommand() {
@@ -289,7 +291,7 @@ export function installCommands(ctx) {
   // name -> handler(argument, { raw, offered, command, quiet }). beforeReady
   // handlers also run while EDITH is still starting.
   const HANDLERS = {
-    "/help": () => ui.notice("EDITH help", HELP_TEXT),
+    "/help": () => (ui.openHelp ? ui.openHelp("commands") : ui.notice("EDITH help", HELP_TEXT)),
     "/new": newCommand,
     "/task": taskCommand,
     "/continue": continueCommand,
