@@ -4,7 +4,7 @@ EDITH talks to models through the official `openai` JavaScript SDK, so it works 
 
 ## Adding a provider
 
-Several endpoints can be saved, each with its own name, API key, tool mode and recent models: Settings, Model providers, Add a provider. Every provider needs a key; for a local server that needs none, enter any placeholder. Existing configurations (`API_URL`, `API_KEY`, `MODEL` in `~/.edith/config`) appear as one provider until another is added.
+Several endpoints can be saved, each with its own name, API key, tool mode and recent models: Settings, Models, Add a provider. Every provider needs a key; for a local server that needs none, enter any placeholder. Existing configurations (`API_URL`, `API_KEY`, `MODEL` in `~/.edith/config`) appear as one provider until another is added.
 
 Switching provider in a chat's model picker or in Settings writes its endpoint, key, model and tool mode to `~/.edith/config`, so the terminal and scheduled runs use the same choice. A gateway that needs the text bridge keeps it when you switch back to it.
 
@@ -20,7 +20,7 @@ When EDITH cannot detect a model's context window, `/context window <tokens>` (o
 
 ## Codex and Claude Code sign-ins
 
-In Settings, Model providers, Add a provider, choose Codex or Claude Code under Connection. No API endpoint or key is needed. Save the provider, use Browse to discover models, then pick a model in the chat's picker.
+In Settings, Models, Add a provider, choose Codex or Claude Code under Connection. No API endpoint or key is needed. Save the provider, use Browse to discover models, then pick a model in the chat's picker.
 
 - **Codex**: install the official Codex CLI on this computer and run `codex login` with ChatGPT. EDITH starts `codex app-server` over local stdio and asks it for the account and models. API-key-only Codex logins are not accepted for this connection. Codex keeps and refreshes its own tokens.
 - **Claude Code**: sign in with Claude Code on this computer. EDITH uses the pinned official Claude Agent SDK and its bundled runtime with that sign-in. What is available, and the usage limits, depend on the signed-in account.
@@ -33,7 +33,7 @@ Protocol references: https://developers.openai.com/codex/app-server/ and https:/
 
 ## Load balancing
 
-Load balancing (Settings, Model providers) spreads the chosen model across every saved API provider that lists it. Each request goes to the provider expected to answer soonest: the fewest requests in flight (across all chats), weighted by how quickly it usually starts answering. A request's later tool rounds stay on the provider that answered.
+Load balancing (Settings, Models) spreads the chosen model across every saved API provider that lists it. Each request goes to the provider expected to answer soonest: the fewest requests in flight (across all chats), weighted by how quickly it usually starts answering. A request's later tool rounds stay on the provider that answered.
 
 Rate-limit headers (OpenAI, Anthropic, OpenRouter) rest a provider before it returns 429, until its window resets. A failure rests it briefly (a 429 about 20 s or its retry-after, a server error 30 s), and a rejected key or unknown model for 10 minutes. A request the provider rejects as malformed (HTTP 400, 422) does not rest it, and saving a provider with a new key or endpoint, or re-enabling it, ends its rest.
 

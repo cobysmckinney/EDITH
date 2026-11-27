@@ -1,7 +1,8 @@
 // Writes the generated parts of docs/: docs/commands.md from the command
 // catalog (src/agent/command-catalog.js) and the key reference in
-// docs/configuration.md from src/config-keys.js. Nothing in them is written by
-// hand, so a command or key is described in exactly one place.
+// docs/configuration.md from the settings registry (src/settings-registry.js).
+// Nothing in them is written by hand, so a command or key is described in
+// exactly one place.
 //
 //   npm run docs:build            rewrite them
 //   npm run docs:build -- --check exit 1 when they are out of date
@@ -12,10 +13,10 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { COMMANDS } from "../src/agent/command-catalog.js";
-import { CONFIG_GROUPS, CONFIG_KEYS } from "../src/config-keys.js";
+import { SETTINGS, SETTING_GROUPS, describeSettingRange, formatSettingValue } from "../src/settings-registry.js";
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-export const BEGIN_MARK = "<!-- BEGIN GENERATED from src/config-keys.js by npm run docs:build; edit that file, not this part -->";
+export const BEGIN_MARK = "<!-- BEGIN GENERATED from src/settings-registry.js by npm run docs:build; edit that file, not this part -->";
 export const END_MARK = "<!-- END GENERATED -->";
 
 // A word holding <placeholder> goes in backticks, or Markdown reads it as HTML.
@@ -58,14 +59,41 @@ export function commandsMarkdown(commands = COMMANDS) {
 
 const cell = (text) => String(text || "none").replace(/\|/g, "\\|");
 
-// The key reference: a table of every key, then each key under its group.
-export function configurationReference(keys = CONFIG_KEYS, groups = CONFIG_GROUPS) {
+// A registry entry's default in words: "" when it has none.
+function defaultText(setting) {
+  if (setting.docsDefault) return setting.docsDefault;
+  if (typeof setting.default === "function") throw new Error(`${setting.key}: a computed default needs docsDefault in src/settings-registry.js.`);
+  return setting.default === null || setting.default === undefined ? "" : formatSettingValue(setting, setting.default);
+}
+
+// The settings registry as the reference lists it: [{ key, group, default,
+// values, settings (where the desktop app changes it), aliases, env, text }].
+export function settingDocs(settings = SETTINGS) {
+  return settings.map((setting) => ({
+    key: setting.key,
+    group: setting.group,
+    default: defaultText(setting),
+    values: setting.docsValues ?? describeSettingRange(setting),
+    settings: setting.changedIn ?? "",
+    aliases: setting.aliases ?? [],
+    env: setting.env ?? "",
+    text: [].concat(setting.docs ?? []),
+  }));
+}
+
+// The key reference: a table of every key, then each key under its group
+// (both in the order of groups).
+export function configurationReference(keys = settingDocs(), groups = SETTING_GROUPS) {
+  const ordered = groups.flatMap((group) => keys.filter((entry) => entry.group === group));
   const table = ["| Key | Default | Values |", "| --- | --- | --- |",
-    ...keys.map((entry) => `| ${entry.key} | ${cell(entry.default)} | ${cell(entry.values)} |`)];
+    ...ordered.map((entry) => `| ${entry.key} | ${cell(entry.default)} | ${cell(entry.values)} |`)];
   const sections = groups.filter((group) => keys.some((entry) => entry.group === group)).map((group) => [
     `## ${group}`,
     ...keys.filter((entry) => entry.group === group).map((entry) => {
-      const facts = [`Default: ${entry.default || "none"}`, `Values: ${entry.values}`, ...(entry.settings ? [`Changed in: ${entry.settings}`] : [])];
+      const facts = [`Default: ${entry.default || "none"}`, `Values: ${entry.values}`,
+        ...(entry.aliases?.length ? [`Old name, still read: ${entry.aliases.join(", ")}`] : []),
+        ...(entry.env ? [`Overridden by the environment variable ${entry.env}`] : []),
+        ...(entry.settings ? [`Changed in: ${entry.settings}`] : [])];
       return [`### ${entry.key}`, ...entry.text.map(codeWords), `*${facts.join(" · ")}*`].join("\n\n");
     }),
   ].join("\n\n"));

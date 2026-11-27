@@ -32,7 +32,7 @@ CI (`.github/workflows/ci.yml`) runs on pull requests: the suite on Linux, then 
 
 - **Renderer**: the React renderer in `src/desktop/renderer` is built with Vite into `src/desktop/dist`, which Electron loads directly, so the desktop never runs a development server. Commit the updated build with renderer changes: `npm run build`.
 - **Website demo**: `site/demo` bundles the same renderer with a stand-in backend into `site/public/demo`. After renderer changes run `npm run build:site`; after protocol or tool-output changes run `npm run site:record`, then `npm run build:site`. See [site/README.md](../site/README.md#the-live-demo).
-- **Docs**: [Commands](commands.md) is generated from the command catalog (`src/agent/command-catalog.js`) and the key reference in [Configuration](configuration.md) from `src/config-keys.js`. After changing either, run `npm run docs:build`. `test/docs.test.js` fails while they are out of date, and when the code reads a config key `src/config-keys.js` does not list.
+- **Docs**: [Commands](commands.md) is generated from the command catalog (`src/agent/command-catalog.js`) and the key reference in [Configuration](configuration.md) from the settings registry (`src/settings-registry.js`: each entry's `group` and `docs`). After changing either, run `npm run docs:build`. `test/docs.test.js` fails while they are out of date, when the code reads a config key the registry does not list, and when a setting has no docs.
 
 The manual is `README.md` and `docs/*.md`. The desktop Help page and the terminal's `/docs` read `docs/` (`src/help-topics.js`): each file is a topic, its `##` headings are what Help lists and searches, and the order is the one in `README.md`'s documentation index.
 

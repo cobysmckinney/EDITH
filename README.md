@@ -27,7 +27,7 @@ From a git checkout instead: `npm ci`, then `npm start desktop`. More in [Instal
 ## Your first chat
 
 1. Open EDITH from its shortcut (or `npm start desktop`). The first launch downloads the desktop runtime (about 158 MB) once.
-2. Set up a model provider when asked (later: Settings, Model providers, Add a provider). Either:
+2. Set up a model provider when asked (later: Settings, Models, Add a provider). Either:
    - **An API**: enter the endpoint's base URL without `/chat/completions` (for example `https://api.openai.com/v1`), your API key and a model. Any OpenAI-compatible endpoint works; for a local server that needs no key, enter any placeholder.
    - **Codex or Claude Code**: choose it under Connection. Sign in with `codex login` or Claude Code on this computer first; EDITH uses that sign-in and needs no key.
 3. Type what you want done in the message box and press Enter. For example:

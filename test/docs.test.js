@@ -1,14 +1,15 @@
 // The manual: README.md and docs/. The command and configuration references
 // are generated (scripts/build-docs.js) and must match their sources; every
-// config key the code reads must be documented, once.
+// config key the code reads must be in the settings registry
+// (src/settings-registry.js), which the configuration reference is built from.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { COMMANDS } from "../src/agent/command-catalog.js";
-import { CONFIG_KEYS, CONFIG_GROUPS } from "../src/config-keys.js";
+import { SETTINGS, SETTING_GROUPS } from "../src/settings-registry.js";
 import {
-  ROOT, BEGIN_MARK, END_MARK, staleDocs, commandsMarkdown, configurationReference, withConfigurationReference, helpMarkdown,
+  ROOT, BEGIN_MARK, END_MARK, staleDocs, commandsMarkdown, configurationReference, withConfigurationReference, helpMarkdown, settingDocs,
 } from "../scripts/build-docs.js";
 
 const read = (path) => readFileSync(join(ROOT, path), "utf8").replace(/\r\n/g, "\n");
@@ -22,8 +23,16 @@ test("a new command or config key makes the generated reference stale", () => {
   const extraCommand = [...COMMANDS, { name: "/zebra", description: "x", help: "Feeds the zebra." }];
   assert.notEqual(commandsMarkdown(extraCommand), read("docs/commands.md"));
   assert.match(commandsMarkdown(extraCommand), /## `\/zebra`\n\nFeeds the zebra\./);
-  const extraKey = [...CONFIG_KEYS, { key: "ZEBRA_MODE", group: "Learning", default: "", values: "0 or 1", settings: "", text: ["Zebras."] }];
-  assert.notEqual(withConfigurationReference(read("docs/configuration.md"), configurationReference(extraKey)), read("docs/configuration.md"));
+  const extraKey = settingDocs([...SETTINGS, { key: "ZEBRA_MODE", type: "boolean", default: false, group: "Learning", docs: "Zebras." }]);
+  const withZebra = withConfigurationReference(read("docs/configuration.md"), configurationReference(extraKey));
+  assert.notEqual(withZebra, read("docs/configuration.md"));
+  assert.match(withZebra, /\| ZEBRA_MODE \| 0 \| 1 or 0 \|/);
+  assert.match(withZebra, /### ZEBRA_MODE\n\nZebras\.\n\n\*Default: 0 · Values: 1 or 0\*/);
+  // The registry's facts: an older name, an environment override, the Settings tab.
+  const reference = configurationReference();
+  assert.match(reference, /### AGENTS_ENABLED\n[\s\S]*?Old name, still read: NOTES_ENABLED[\s\S]*?Changed in: Settings, General/);
+  assert.match(reference, /### KEEP_AWAKE\n[\s\S]*?Overridden by the environment variable EDITH_KEEP_AWAKE/);
+  assert.throws(() => settingDocs([{ key: "ZEBRA_MODE", type: "boolean", default: () => true, group: "Learning", docs: "Zebras." }]), /needs docsDefault/);
   // The text around the markers is kept; losing a marker is an error.
   const page = `# Configuration\n\nIntro.\n\n${BEGIN_MARK}\nold\n${END_MARK}\n\nAfter.\n`;
   assert.equal(withConfigurationReference(page, "NEW"), `# Configuration\n\nIntro.\n\n${BEGIN_MARK}\n\nNEW\n\n${END_MARK}\n\nAfter.\n`);
@@ -39,13 +48,15 @@ test("catalog help becomes Markdown: examples as code, placeholders in backticks
 });
 
 // Config keys the code reads: a property of a parsed config object
-// (config.KEY, saved.KEY, readSavedConfig().KEY ...), setting("KEY"), or a
-// key written with saveConfig({ KEY: ... }).
+// (config.KEY, saved.KEY, readSavedConfig().KEY ...), a registry lookup
+// (readSetting("KEY"), parseSetting("KEY", ...) ...), or a key written with
+// saveConfig({ KEY: ... }).
 const KEY_READS = [
   /\b(?:config|saved|raw|cfg|current|values|settings|readSavedConfig\(\))\??\.([A-Z][A-Z0-9_]{2,})\b/g,
-  /\bsetting\(\s*["']([A-Z][A-Z0-9_]+)["']/g,
+  /\b(?:setting|readSetting|parseSetting|settingDefinition|settingSource|settingDefault)\(\s*["']([A-Z][A-Z0-9_]+)["']/g,
   /\bsaveConfig\(\{\s*([A-Z][A-Z0-9_]+)\s*:/g,
 ];
+const REGISTRY = "settings-registry.js";
 function sourceFiles(dir) {
   return readdirSync(dir).flatMap((name) => {
     const path = join(dir, name);
@@ -55,30 +66,27 @@ function sourceFiles(dir) {
   });
 }
 
-test("every config key the code reads is in src/config-keys.js, and every listed key is read", () => {
+test("every config key the code reads is in the settings registry, and every setting is read", () => {
+  const files = sourceFiles(join(ROOT, "src")).filter((path) => !path.endsWith(REGISTRY));
   const read = new Map();
-  for (const path of sourceFiles(join(ROOT, "src"))) {
-    if (path.endsWith("config-keys.js")) continue;
+  for (const path of files) {
     const text = readFileSync(path, "utf8");
     for (const pattern of KEY_READS) for (const match of text.matchAll(pattern)) read.set(match[1], relative(ROOT, path));
   }
-  const listed = new Set(CONFIG_KEYS.map((entry) => entry.key));
+  const listed = new Set(SETTINGS.flatMap((entry) => [entry.key, ...(entry.aliases ?? [])]));
   const missing = [...read].filter(([key]) => !listed.has(key)).map(([key, path]) => `${key} (${path})`);
-  assert.deepEqual(missing, [], "add these keys to src/config-keys.js, then run npm run docs:build");
-  const source = sourceFiles(join(ROOT, "src")).filter((path) => !path.endsWith("config-keys.js")).map((path) => readFileSync(path, "utf8")).join("\n");
-  const unused = [...listed].filter((key) => !new RegExp(`\\b${key}\\b`).test(source));
-  assert.deepEqual(unused, [], "src/config-keys.js lists keys nothing reads");
+  assert.deepEqual(missing, [], "add these keys to src/settings-registry.js, then run npm run docs:build");
+  const source = files.map((path) => readFileSync(path, "utf8")).join("\n");
+  const unused = SETTINGS.map((entry) => entry.key).filter((key) => !new RegExp(`\\b${key}\\b`).test(source));
+  assert.deepEqual(unused, [], "src/settings-registry.js lists settings nothing reads");
 });
 
-test("the config key table is well formed", () => {
-  const seen = new Set();
-  for (const entry of CONFIG_KEYS) {
-    assert.match(entry.key, /^[A-Z][A-Z0-9_]+$/);
-    assert(!seen.has(entry.key), `${entry.key} is listed twice`);
-    seen.add(entry.key);
-    assert(CONFIG_GROUPS.includes(entry.group), `${entry.key}: unknown group ${entry.group}`);
-    assert(entry.values && entry.text.length && entry.text.every((paragraph) => paragraph.trim()), `${entry.key} needs values and text`);
+test("every setting is documented: a known group, its text, a default and values in words", () => {
+  for (const entry of settingDocs()) {
+    assert(SETTING_GROUPS.includes(entry.group), `${entry.key}: unknown group ${entry.group}`);
+    assert(entry.values && entry.text.length && entry.text.every((paragraph) => typeof paragraph === "string" && paragraph.trim()), `${entry.key} needs docs`);
   }
+  for (const group of SETTING_GROUPS) assert(SETTINGS.some((entry) => entry.group === group), `no setting is listed under ${group}`);
 });
 
 test("README.md indexes every docs file, and the manual's local links resolve", () => {

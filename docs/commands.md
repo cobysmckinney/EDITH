@@ -50,6 +50,10 @@ Restore idle history without running saved operations. --here explicitly accepts
 
 Open Settings. Change API URL, API key, model, tool mode, and AGENTS.md.
 
+## `/config [all|<KEY> [value|default]]`
+
+Every setting in ~/.edith/config is known to EDITH. /config lists the ones that differ from their defaults and where each comes from (the file or the environment), plus any problem with the file, such as a misspelt key. /config all lists every setting. /config `<KEY>` explains one: what it does, its value, default and range. /config `<KEY>` `<value>` checks the value and saves it; /config `<KEY>` default removes it. Secrets are never shown and are set in Settings; the model, endpoint and key are set with /model and Settings, Models.
+
 ## `/model [model-id]`
 
 Show or change the active model.
