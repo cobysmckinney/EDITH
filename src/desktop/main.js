@@ -662,6 +662,8 @@ function installDataHandlers() {
   handle('diagnostics', () => data.diagnosticsView());
   // A listed pack, by name: its plain-text summary or its file's text.
   handle('debug-pack', (name, view) => savedDebugPackText(name, view));
+  // Settings, Custom tools: a plain view of ~/.edith/tools.
+  handle('custom-tools', () => data.customToolsSettingsView());
   // Subagent overrides apply from each chat's next model round.
   handle('subagents', () => subagents.subagentsView());
   handle('subagents-save', settings => subagents.saveSubagentsFromDesktop(settings));

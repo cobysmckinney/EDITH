@@ -306,6 +306,7 @@ contextBridge.exposeInMainWorld('edith', Object.freeze({
   // A pack from diagnostics() by name: 'contents' (summary) or 'file' (its text).
   debugPack: (name, view) => (typeof name === 'string' && name.length <= 240 && (view === 'contents' || view === 'file')
     ? invoke('debug-pack', name, view) : Promise.reject(new Error('Invalid debug pack.'))),
+  customTools: () => invoke('custom-tools'),
   sessions: () => invoke('sessions'),
   saveSession: () => onShown('chats:save'),
   // Resumes into the shown chat, or switches to the chat that has it open.

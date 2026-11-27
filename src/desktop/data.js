@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { listMemories, saveMemory, deleteMemory, MEMORY_TYPES } from '../memory.js';
 import { readJobs, addJob, setJobEnabled, queueJobRun, findJob, isBotJob, runReportText } from '../schedule.js';
 import { schedulerStatus, removeScheduledJob } from '../scheduler.js';
-import { readBuiltInSkills, readUserSkills } from '../extensions.js';
+import { readBuiltInSkills, readUserSkills, loadCustomTools, customToolsView } from '../extensions.js';
 import { readApprovalRules, addApprovalRule, removeApprovalRule, parseRules } from '../approvals.js';
 import { usageReport, readUsageLedger, USAGE_PERIODS } from '../usage.js';
 import { listDebugPacks } from '../debug.js';
@@ -18,11 +18,11 @@ import { undoLearnedMemory } from '../learning/memory-undo.js';
 import { listSessions } from '../sessions.js';
 import { recordDiagnostic } from '../diagnostics.js';
 import { windowsAdminAvailable } from '../features/windows-admin.js';
-import { SCHEDULE_RUNS_DIR, SKILLS_DIR, MEMORY_DIR, DEBUG_DIR, LOG_DIR, ATTACHMENTS_DIR, SUBAGENTS_DIR, SCRIPTS_DIR } from '../constants.js';
+import { SCHEDULE_RUNS_DIR, SKILLS_DIR, MEMORY_DIR, DEBUG_DIR, LOG_DIR, ATTACHMENTS_DIR, SUBAGENTS_DIR, SCRIPTS_DIR, TOOLS_DIR } from '../constants.js';
 
 const shortText = (value, limit) => typeof value === 'string' && value.length <= limit;
 
-export const FOLDERS = { skills: SKILLS_DIR, memory: MEMORY_DIR, debug: DEBUG_DIR, logs: LOG_DIR, attachments: ATTACHMENTS_DIR, runs: SCHEDULE_RUNS_DIR, scripts: SCRIPTS_DIR, subagents: SUBAGENTS_DIR };
+export const FOLDERS = { skills: SKILLS_DIR, memory: MEMORY_DIR, debug: DEBUG_DIR, logs: LOG_DIR, attachments: ATTACHMENTS_DIR, runs: SCHEDULE_RUNS_DIR, scripts: SCRIPTS_DIR, subagents: SUBAGENTS_DIR, tools: TOOLS_DIR };
 
 // The conversation a memory was learned in: its newest saved record (the one
 // History lists and resumes) and title, or sessionId null when it is no
@@ -185,6 +185,12 @@ export function usageView(session) {
 export function usageReportView(period) {
   if (typeof period !== 'string' || !Object.hasOwn(USAGE_PERIODS, period)) throw new Error('Choose 24h, 7d, 30d or 90d.');
   return { ...usageReport(period), priced: pricesConfigured() };
+}
+
+// Settings, Custom tools: each file in ~/.edith/tools with its tool's name and
+// effect, or why it did not load. Plain fields only; the modules stay here.
+export async function customToolsSettingsView() {
+  return { tools: customToolsView(await loadCustomTools()), folder: TOOLS_DIR };
 }
 
 export function diagnosticsView() {

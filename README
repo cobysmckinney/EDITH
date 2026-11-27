@@ -1610,11 +1610,20 @@ TOOL EXECUTION PROTOCOLS
            Export default { name, description, parameters, execute, effect }.
            effect is optionally "read-only" or "mutating"; unspecified means
            potentially mutating. Read-only declarations are trusted metadata,
-           not enforcement. execute(args, { signal, requestId, generation })
-           should honor cancellation. Ignoring signal may allow external side
+           not enforcement. execute(args, { signal, workspace, onOutput,
+           requestId, generation }) should honor cancellation; workspace is
+           the chat's working folder (use it instead of process.cwd()), and
+           onOutput(text) shows live progress in the step, for the user only.
+           Ignoring signal may allow external side
            effects after EDITH stops awaiting the tool; late results cannot
            update replaced history or UI. Names must be valid and unique, not
-           built-in/prototype-reserved names. Invalid modules appear in /tools.
+           built-in/prototype-reserved names. A description and an execute
+           function are required. A module that fails to load is left out of
+           the model's tools and reported once as an Activity warning naming
+           the file and the error; /tools status and Settings, Storage and
+           updates, Custom tools list every file with its status.
+           /tools new <name> writes a commented template (<name>.mjs) that
+           loads as it is; it never overwrites a file.
            Parameters use a bounded JSON Schema subset: explicit single types,
            properties/required/boolean additionalProperties, array items,
            enum, numeric bounds, string/item length bounds, and annotations.

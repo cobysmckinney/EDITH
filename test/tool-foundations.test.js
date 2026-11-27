@@ -441,13 +441,13 @@ test("cloud-access refusals are recognized without flagging ordinary replies", (
 });
 
 test("custom registration rejects invalid/duplicate/builtin names and unsupported schemas", async () => {
-  const module = (name, extra = "") => `export default {name:${JSON.stringify(name)}, parameters:{type:"object",properties:{},additionalProperties:false},execute:()=>({ok:true})${extra}};`;
+  const module = (name, extra = "") => `export default {name:${JSON.stringify(name)}, description:"A test tool.", parameters:{type:"object",properties:{},additionalProperties:false},execute:()=>({ok:true})${extra}};`;
   const sources = {
     "01-valid.mjs": module("unique"), "02-duplicate.mjs": module("unique"),
     "03-collision.mjs": module("read_file"), "04-invalid.mjs": module("bad-name"),
     "05-read.mjs": module("custom_read", ',effect:"read-only"'),
     "06-effect.mjs": module("bad_effect", ',effect:"harmless"'),
-    "07-schema.mjs": 'export default {name:"bad_schema",parameters:{type:"object",oneOf:[]},execute(){}};',
+    "07-schema.mjs": 'export default {name:"bad_schema",description:"x",parameters:{type:"object",oneOf:[]},execute(){}};',
     "08-prototype.mjs": module("__proto__"), "09-empty-name.mjs": module(""), "10-null-name.mjs": module(null),
   };
   for (const [name, content] of Object.entries(sources)) writeFileSync(join(constants.TOOLS_DIR, name), content);
@@ -457,6 +457,49 @@ test("custom registration rejects invalid/duplicate/builtin names and unsupporte
   assert.equal(tools.find((tool) => tool.name === "unique").definition.effect, "mutating");
   assert.equal(tools.find((tool) => tool.name === "custom_read").definition.effect, "read-only");
   assert.ok(tools.find((tool) => tool.filename === "03-collision.mjs").error.includes("built-in"));
+});
+
+test("a custom tool without execute or a description is a load error, and each error is one warning line", async () => {
+  const { customToolLoadWarnings, customToolsView } = await import("../src/extensions.js");
+  for (const name of readdirSync(constants.TOOLS_DIR)) rmSync(join(constants.TOOLS_DIR, name), { force: true });
+  writeFileSync(join(constants.TOOLS_DIR, "no_execute.mjs"), 'export default { name: "no_execute", description: "Does nothing." };');
+  writeFileSync(join(constants.TOOLS_DIR, "no_description.mjs"), 'export default { name: "no_description", execute: () => ({}) };');
+  writeFileSync(join(constants.TOOLS_DIR, "typo.mjs"), 'export default { name: "typo", description: "x", execute() { return {} ;');
+  writeFileSync(join(constants.TOOLS_DIR, "fine.mjs"), 'export default { name: "fine", description: "Works.", effect: "read-only", execute: () => ({ ok: true }) };');
+  const tools = await loadCustomTools();
+  assert.match(tools.find((tool) => tool.filename === "no_execute.mjs").error, /no execute/);
+  assert.match(tools.find((tool) => tool.filename === "no_description.mjs").error, /no description/);
+  assert.ok(tools.find((tool) => tool.filename === "typo.mjs").error);
+  const warnings = customToolLoadWarnings(tools);
+  assert.equal(warnings.length, 3);
+  assert.ok(warnings.every((line) => /^Custom tool \S+\.mjs did not load: /.test(line) && !line.includes("\n")));
+  assert.deepEqual(customToolsView(tools).find((entry) => entry.file === "fine.mjs"), { name: "fine", file: "fine.mjs", effect: "read-only", error: "" });
+  const broken = customToolsView(tools).find((entry) => entry.file === "typo.mjs");
+  assert.equal(broken.name, ""); assert.ok(broken.error);
+  for (const name of readdirSync(constants.TOOLS_DIR)) rmSync(join(constants.TOOLS_DIR, name), { force: true });
+});
+
+test("/tools new writes a template that loads cleanly and never overwrites a file", async () => {
+  const { createCustomToolFile, customToolTemplate } = await import("../src/custom-tool-template.js");
+  const { path } = createCustomToolFile("foo");
+  assert.equal(path, join(constants.TOOLS_DIR, "foo.mjs"));
+  const tools = await loadCustomTools();
+  const foo = tools.find((tool) => tool.filename === "foo.mjs");
+  assert.equal(foo.error, undefined);
+  assert.equal(foo.name, "foo");
+  assert.equal(foo.effect, "read-only");
+  const progress = [];
+  const result = await foo.execute({ text: "hello" }, { signal: new AbortController().signal, workspace, onOutput: (text) => progress.push(text) });
+  assert.deepEqual(result, { ok: true, text: "hello", workspace });
+  assert.equal(progress.length, 1);
+  writeFileSync(path, "// mine\n");
+  assert.throws(() => createCustomToolFile("foo"), /already exists/);
+  assert.equal(readFileSync(path, "utf8"), "// mine\n");
+  assert.throws(() => createCustomToolFile("read_file"), /built-in/);
+  assert.throws(() => createCustomToolFile("../escape"), /Usage/);
+  assert.throws(() => createCustomToolFile(""), /Usage/);
+  assert.match(customToolTemplate("bar"), /workspace[\s\S]*onOutput/);
+  rmSync(path, { force: true });
 });
 
 test("safe creation, explicit overwrite and revisions including paged reads", () => {

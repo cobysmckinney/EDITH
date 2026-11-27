@@ -6,6 +6,7 @@ import { UpdatesSettings } from './UpdatesSettings.jsx';
 import { SubagentsSettings } from './SubagentsSettings.jsx';
 import { ConnectionsSettings } from './ConnectionsSettings.jsx';
 import { DictationSettings } from './Dictation.jsx';
+import { CustomToolsSettings } from './CustomToolsSettings.jsx';
 import { LEARNING_MODE_LABELS } from './learning-view.js';
 
 const api = window.edith;
@@ -244,7 +245,7 @@ export function SettingsPanel({ initial, tab, onTab, onSave, onEditGuidance, pro
         {id === 'subagents' && <SubagentsSettings providers={providers} onError={onError} />}
         {id === 'connections' && <ConnectionsSettings onError={onError} />}
         {id === 'permissions' && <Permissions onError={onError} />}
-        {id === 'system' && <><Storage onError={onError} /><UpdatesSettings onError={onError} onStartTour={onStartTour} /></>}
+        {id === 'system' && <><Storage onError={onError} /><CustomToolsSettings onError={onError} /><UpdatesSettings onError={onError} onStartTour={onStartTour} /></>}
         {['general', 'models', 'web'].includes(id) && (!settingsReady ? <p className="page-note">Loading settings…</p> : <>
           {id === 'general' && <GeneralSettings values={values} commit={commit} onEditGuidance={onEditGuidance} />}
           {id === 'models' && <ContextSettings values={values} saved={initial} commit={commit} />}

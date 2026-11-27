@@ -113,7 +113,10 @@ Global (not per chat) on `window.edith`: `sessions()`, `getSettings()`,
 the script library methods below. `debugPack` takes a pack's `name` from
 `diagnostics().packs` (never a path) and `view` `contents` (the plain-text
 summary `node src/main.js debug --read` prints) or `file` (the pack file's
-text, for Copy); both are plain text, never HTML. `useModel` with a `chatId` changes that chat's
+text, for Copy); both are plain text, never HTML. `customTools()` returns
+`{ tools: [{ name, file, effect, error }], folder }` for the files in
+~/.edith/tools (`name` and `effect` empty when `error` says why the file did not
+load); `openFolder('tools')` opens that folder. The renderer never writes it. `useModel` with a `chatId` changes that chat's
 own provider and model, and only that chat must be idle; without one it changes
 the process-wide default. `edith.chats.routing(chatId)` and
 `edith.chats.context(chatId)` return the providers a chat's requests use and

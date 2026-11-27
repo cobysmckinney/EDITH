@@ -383,6 +383,8 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
     permissions: value(() => data.permissions),
     // The demo saves no debug packs, so there is none to read or copy.
     debugPack: refuse,
+    // No custom tools in the demo's recorded runs.
+    customTools: value(() => ({ tools: [], folder: '~/.edith/tools' })),
     subagents: { view: value(() => data.subagents) },
     // EDITH's browser is part of the desktop app: the demo's panel stays empty.
     browser: { state: value(() => ({ tabs: [], activeTabId: null, downloads: [] })), setBounds: value(() => true), focus: value(() => true) },

@@ -124,7 +124,7 @@ export const COMMANDS = [
   { name: "/agents", aliases: ["/notes"], description: "Manage workspace instructions", helpUsage: "/agents [status|edit|on|off|path]", help:
     "Inspect or manage the current workspace AGENTS.md.\n" +
     "/notes remains as a compatibility alias and points here." },
-  { name: "/tools", description: "Inspect or configure tools", helpUsage: "/tools [status|bridge|native|test]", help:
+  { name: "/tools", description: "Inspect or configure tools", helpUsage: "/tools [status|bridge|native|test|new <name>]", help:
     "Inspect/change the host protocol or run a read-only connection test.\n" +
     "Bridge mode asks the EDITH client for local operations using machine-readable text;\n" +
     "it does not require the provider to attach filesystem functions to the model.\n" +
@@ -137,7 +137,8 @@ export const COMMANDS = [
     "snapshot IDs are required for table pages. Fill preparation is not a write\n" +
     "authorization or atomic fill-if-empty proof. Browser binding may refuse for\n" +
     "consent; no second graphical backend or automatic foreground fallback.\n" +
-    "Custom user tools located in ~/.edith/tools (*.js) are automatically loaded." },
+    "Custom user tools located in ~/.edith/tools (*.js) are automatically loaded;\n" +
+    "/tools new <name> writes a commented template there (never over a file)." },
   { name: "/activity", description: "Show or hide activity details", help:
     "Toggle diagnostic detail and show recent activity. Off by default." },
   { name: "/attach", description: "Attach a file to your next message", usage: "<path>", helpUsage: "/attach <path> | /attach clear", help:
@@ -206,6 +207,7 @@ EXTENSIBILITY (~/.edith)
 
 ~/.edith/skills/  Store .md/.txt skill files (e.g. refactor.md) to add reusable domain knowledge.
 ~/.edith/tools/   Store .js/.mjs tool modules exporting default { name, description, parameters, execute }.
+                   /tools new <name> writes a template; load errors show in Activity.
 ~/.edith/subagents/  Store <name>.md subagents: front matter (description, tools, access, model,
                    max_rounds, max_tool_calls) and instructions. See /subagents.
 

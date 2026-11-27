@@ -10,6 +10,7 @@ import { readBuiltInSkills } from "../extensions.js";
 import { createTaskEvidence } from "../task-evidence.js";
 import { MAX_ATTACHMENTS } from "../attachments.js";
 import { undoSkillChange } from "../learning/skill-store.js";
+import { createCustomToolFile } from "../custom-tool-template.js";
 import { COMMANDS, HELP_TEXT } from "./command-catalog.js";
 
 const MAX_TASK_TEXT_CHARS = 50000;
@@ -235,11 +236,23 @@ export function installCommands(ctx) {
     return ctx.startRequest({ kind: "models", state: "Fetching models", run: (current) => ctx.listModels(argument, current) });
   }
 
+  // /tools new <name>: a commented template in ~/.edith/tools, never over an existing file.
+  async function newToolCommand(name) {
+    try {
+      const { path } = createCustomToolFile(name);
+      await ctx.refreshExtensions();
+      const loaded = ctx.userTools.find((tool) => tool.path === path);
+      return display("Tools", `Created ${path}\nEdit its description, parameters and execute, then save; EDITH reloads it.` +
+        (loaded?.error ? `\nIt did not load: ${loaded.error}` : `\nLoaded as ${loaded?.name ?? name}.`));
+    } catch (err) { return display("Tools", err.message); }
+  }
+
   function toolsCommand(argument, { raw }) {
     const arg = argument.toLowerCase();
     if (!argument || arg === "status") return display("Tools", ctx.toolsStatusText());
+    if (arg === "new" || arg.startsWith("new ")) return newToolCommand(argument.slice(3).trim());
     if (!["native", "bridge", "text", "test"].includes(arg)) {
-      return display("Tools", "Usage: /tools [bridge|native|test|status]");
+      return display("Tools", "Usage: /tools [bridge|native|test|status|new <name>]");
     }
     if (ctx.refuseWhenBusy(raw, true)) return;
     if (arg === "test") return ctx.startRequest({ kind: "tool_test", state: "Testing tools", run: (current) => ctx.testTools(current) });
