@@ -2,11 +2,11 @@
 // (~/.edith/hosts/<name>/facts.json). No secrets live here: a host names its
 // credential by credential_ref only; the DPAPI-protected credential file is
 // handled by credentials.js in the main process.
-import { readFileSync, writeFileSync, mkdirSync, renameSync, rmSync, existsSync } from "node:fs";
+import { readFileSync, rmSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import { CONFIG_DIR } from "./constants.js";
+import { replaceJsonStoreFile } from "./store-file.js";
 
 export const HOSTS_PATH = join(CONFIG_DIR, "hosts.json");
 export const HOST_FACTS_DIR = join(CONFIG_DIR, "hosts");
@@ -111,12 +111,7 @@ export function readHosts(path = HOSTS_PATH) {
 }
 
 function writeHosts(hosts, path = HOSTS_PATH) {
-  mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
-  const temporary = `${path}.${randomUUID()}.tmp`;
-  try {
-    writeFileSync(temporary, `${JSON.stringify({ hosts }, null, 2)}\n`, { mode: 0o600, flag: "wx" });
-    renameSync(temporary, path);
-  } finally { rmSync(temporary, { force: true }); }
+  replaceJsonStoreFile(path, { hosts });
 }
 
 export function getHost(name, hosts = readHosts()) {
@@ -211,12 +206,7 @@ export function readFacts(name, root = HOST_FACTS_DIR) {
 
 function writeFacts(record, root = HOST_FACTS_DIR) {
   const path = factsPath(record.host, root);
-  mkdirSync(join(path, ".."), { recursive: true, mode: 0o700 });
-  const temporary = `${path}.${randomUUID()}.tmp`;
-  try {
-    writeFileSync(temporary, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600, flag: "wx" });
-    renameSync(temporary, path);
-  } finally { rmSync(temporary, { force: true }); }
+  replaceJsonStoreFile(path, record);
   return path;
 }
 

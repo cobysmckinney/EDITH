@@ -48,6 +48,11 @@ export function replaceStoreFile(path, text) {
   }
 }
 
+// A JSON state file written whole the same way, two-space indented.
+export function replaceJsonStoreFile(path, value) {
+  replaceStoreFile(path, `${JSON.stringify(value, null, 2)}\n`);
+}
+
 // Waiting for a lock: a holder is done within milliseconds, so a waiter first
 // keeps trying (LOCK_SPIN_MS), then rests (LOCK_REST_MS) and tries again. Only
 // trying between rests would rarely find the moment between two writes of a

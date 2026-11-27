@@ -159,6 +159,16 @@ test("replaceStoreFile writes private files and replaces the old content whole",
   assert.deepEqual(leftovers(), []);
 });
 
+test("replaceJsonStoreFile (hosts, health, change records, approvals) leaves nothing behind when the rename fails", async () => {
+  const { replaceJsonStoreFile } = await import("../src/store-file.js");
+  const target = join(CONFIG_DIR, "state.json");
+  replaceJsonStoreFile(target, { hosts: [{ name: "web01" }] });
+  assert.equal(readFileSync(target, "utf8"), '{\n  "hosts": [\n    {\n      "name": "web01"\n    }\n  ]\n}\n');
+  withRename(() => { throw busy("ENOSPC"); }, () => assert.throws(() => replaceJsonStoreFile(target, { hosts: [] }), /ENOSPC/));
+  assert.deepEqual(JSON.parse(readFileSync(target, "utf8")), { hosts: [{ name: "web01" }] });
+  assert.deepEqual(leftovers(), []);
+});
+
 // --- A providers.json that cannot be read (#79) ------------------------------
 
 const everyChange = [

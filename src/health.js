@@ -11,11 +11,11 @@
 //   controller. Skipped is never a failure.
 //   items: stable identities (members, stopped services, expiring certs...)
 //   compared against the baseline/previous run to report drift.
-import { readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync, renameSync } from "node:fs";
-import { join, dirname } from "node:path";
+import { readFileSync, readdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { hostname } from "node:os";
-import { randomUUID } from "node:crypto";
 import { CONFIG_DIR } from "./constants.js";
+import { replaceJsonStoreFile } from "./store-file.js";
 import { runPowerShellJson } from "./powershell-json.js";
 import { fetchEvents, groupEvents } from "./windows-events.js";
 import { readOnlyCommandProblem, powerShellReadOnlyProblem } from "./read-only-commands.js";
@@ -487,14 +487,7 @@ function readJson(path, fallback) {
   try { return JSON.parse(text); } catch { throw new Error(`${path} is not valid JSON; fix or remove it.`); }
 }
 
-function writeJson(path, value) {
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const temporary = `${path}.${randomUUID()}.tmp`;
-  try {
-    writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600, flag: "wx" });
-    renameSync(temporary, path);
-  } catch (error) { rmSync(temporary, { force: true }); throw error; }
-}
+const writeJson = replaceJsonStoreFile;
 
 export function readCustomChecks(path = CUSTOM_CHECKS_PATH) {
   const data = readJson(path, { checks: [] });

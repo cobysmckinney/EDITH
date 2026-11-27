@@ -29,7 +29,7 @@
 //   folder (bounded, REMOTE_FILE_BUDGET_BYTES per target), and rollback sends
 //   them back. read_only hosts refuse apply/rollback; production hosts are
 //   shown prominently in the approval.
-import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { basename, join, win32 } from "node:path";
 import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
@@ -43,6 +43,7 @@ import { classifyCommand, describeRisk, isSystemPath } from "./command-safety.js
 import { preflightShellCommand, parsePowerShell } from "./script-check.js";
 import { commandProblem, memberCallProblem, redirectionProblem, readOnlyCommandProblem, READ_ONLY_PARSE } from "./read-only-commands.js";
 import { writeOutputFile } from "./output-files.js";
+import { replaceJsonStoreFile } from "./store-file.js";
 import { recordDiagnostic } from "./diagnostics.js";
 import { snapshotProgram, restoreProgram, ELEVATION_PROGRAM } from "./changes-powershell.js";
 import { runElevated } from "./elevation.js";
@@ -515,10 +516,7 @@ export function loadRecord(id) {
 
 function saveRecord(record) {
   record.updated_at = nowIso();
-  const path = join(recordDir(record.id), "change.json");
-  const temporary = `${path}.${randomUUID()}.tmp`;
-  writeFileSync(temporary, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 });
-  renameSync(temporary, path);
+  replaceJsonStoreFile(join(recordDir(record.id), "change.json"), record);
 }
 
 function addHistory(record, event, extra = {}) {

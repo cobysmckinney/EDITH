@@ -42,11 +42,12 @@
 // covers that one path. Every rule "Always allow" saves carries a note with
 // its origin and date; the approval states the rule's scope before the click
 // (alwaysAllowOffer).
-import { readFileSync, statSync, writeFileSync, renameSync, mkdirSync } from "node:fs";
-import { dirname, join, isAbsolute, parse, resolve } from "node:path";
-import { randomUUID, createHash } from "node:crypto";
+import { readFileSync, statSync } from "node:fs";
+import { join, isAbsolute, parse, resolve } from "node:path";
+import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { APPROVALS_PATH } from "./constants.js";
+import { replaceJsonStoreFile } from "./store-file.js";
 import { resolveAbsPath, canonicalPath, wildcardToRegExp } from "./paths.js";
 import { workspaceDirectory } from "./workspace.js";
 import { classifyCommand, defaultShell } from "./command-safety.js";
@@ -483,10 +484,7 @@ function replacedBy(existing, rule) {
 
 // Replaces the file in one step: a reader sees the old rules or the new ones.
 function writeRules(path, current, rules) {
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const temporary = `${path}.${randomUUID()}.tmp`;
-  writeFileSync(temporary, `${JSON.stringify({ ...current, rules }, null, 2)}\n`, { mode: 0o600, flag: "wx" });
-  renameSync(temporary, path);
+  replaceJsonStoreFile(path, { ...current, rules });
 }
 
 export function addApprovalRule(rule, path = APPROVALS_PATH) {
