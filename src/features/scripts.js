@@ -17,6 +17,7 @@ import { runRemoteScript, assessRemoteCommand } from "../remote.js";
 import { resolveTargets } from "../hosts.js";
 import { writeOutputFile } from "../output-files.js";
 import { commonTarget } from "../tool-presentation.js";
+import { formatArgValue, formatGenericApproval, formatRiskLines, formatTargetLines } from "../ui-helpers.js";
 
 function definition(name, description, properties = {}, required = []) {
   return { type: "function", function: { name, description, parameters: { type: "object", properties, required, additionalProperties: false } } };
@@ -79,6 +80,63 @@ const definitions = [
     { name: NAME, path: { type: "string", description: "Target .ps1 path or an existing folder." },
       overwrite: { type: "boolean", description: "Replace an existing file." } }, ["name", "path"]),
 ];
+
+// script_run / script_test: tool.details comes from the preflight below
+// (script version, bound parameters, admin needs, local edits). Parameter
+// values are shown as JSON literals: exactly the data passed.
+function formatScriptApproval(tool, color) {
+  const args = tool?.args ?? {};
+  const details = tool?.details ?? {};
+  const risk = formatRiskLines(tool?.risk, color);
+  const version = details.version ? ` v${details.version}` : "";
+  const headline = tool?.name === "script_test" ? `Test saved script: ${args.name}${version} (Pester tests may run it)` : `Run saved script: ${args.name}${version}`;
+  const targets = formatTargetLines(tool?.targets, color);
+  const lines = [...targets, ...risk, ...(risk.length || targets.length ? [""] : []), color.bold(headline)];
+  if (tool?.name === "script_run") {
+    const parameters = Object.entries(details.parameters ?? args.parameters ?? {});
+    if (!parameters.length) lines.push(color.dim("  (no parameters)"));
+    for (const [name, value] of parameters) lines.push(color.dim(`  -${name} ${formatArgValue(JSON.stringify(value))}`));
+    if (args.host || details.host) lines.push(color.dim(`  host: ${args.host || details.host}`));
+    if (args.fresh === true) lines.push(color.dim("  in a fresh one-off PowerShell process"));
+  }
+  if (tool?.name === "script_test" && details.tests_file) lines.push(color.dim(`  Pester runs tests/${details.tests_file}; its risks are listed with the script's`));
+  if (details.admin) lines.push(color.yellow(`Needs administrator rights${details.admin.length ? `: ${details.admin.slice(0, 3).join("; ")}` : ""}`));
+  if (details.modified) lines.push(color.yellow(color.bold("⚠ script.ps1 was changed outside EDITH after it was saved")));
+  return lines.join("\n");
+}
+
+// script_save with a path: the script text is not in the call, so the
+// approval says which file is being imported, what it would do, and how it
+// starts. tool.details comes from the preflight below; a save with text has
+// none and keeps the generic text.
+function formatScriptSaveApproval(tool, color) {
+  const details = tool?.details;
+  if (details?.kind !== "script_import") return formatGenericApproval(tool, color);
+  const args = tool?.args ?? {};
+  // File content is shown as plain text: control characters never reach a terminal.
+  const plain = (value) => String(value ?? "").replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, " ");
+  const lines = [color.bold(`Import into the script library: ${args.name}`), color.dim(`  from: ${plain(details.path)}`),
+    color.dim(`  ${details.lines} line${details.lines === 1 ? "" : "s"}, ${details.bytes} bytes, ${details.encoding}`)];
+  for (const key of ["description", "tags", "overwrite", "origin"]) {
+    if (args[key] !== undefined) lines.push(color.dim(`  ${key}: ${formatArgValue(args[key])}`));
+  }
+  for (const risk of details.risks ?? []) lines.push(color.yellow(`⚠ ${risk.label}${risk.reason ? ` — ${risk.reason}` : ""}`));
+  if (details.admin) lines.push(color.yellow(`Needs administrator rights${details.admin.length ? `: ${details.admin.slice(0, 3).join("; ")}` : ""}`));
+  lines.push("", plain(details.preview));
+  if (details.more_lines > 0) lines.push(color.dim(`... (${details.more_lines} more lines)`));
+  return lines.join("\n");
+}
+
+// Host-only definition fields (src/features/index.js): how an approval reads,
+// and the library changes subagents never make.
+const HOST_FIELDS = {
+  script_save: { formatApproval: formatScriptSaveApproval, subagents: false },
+  script_run: { formatApproval: formatScriptApproval },
+  script_test: { formatApproval: formatScriptApproval },
+  script_generate_tests: { subagents: false },
+  script_delete: { subagents: false },
+};
+for (const entry of definitions) Object.assign(entry, HOST_FIELDS[entry.function.name]);
 
 // ---------------------------------------------------------------------------
 // Remote hosts: script_run host runs the saved script on WinRM inventory

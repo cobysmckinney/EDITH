@@ -15,12 +15,13 @@ import {
   runElevated, elevatedSessionStatus, elevatedSessionLocation, closeElevatedSession, createElevationState, disposeElevationState,
 } from "../elevation.js";
 
-const windows = process.platform === "win32";
-
 export const RUN_SHELL_ELEVATED_DEFINITION = {
   type: "function",
   alwaysConfirm: true,
   elevated: true,
+  // Checked and shown like run_shell; subagents never run anything elevated.
+  shellCommand: "local",
+  subagents: false,
   function: {
     name: "run_shell_elevated",
     description:
@@ -45,6 +46,7 @@ export const RUN_SHELL_ELEVATED_DEFINITION = {
 
 export const ADMIN_SESSION_DEFINITION = {
   type: "function",
+  subagents: false,
   function: {
     name: "admin_session",
     description: "Inspect or close this chat's elevated (Administrator) PowerShell session used by run_shell_elevated. " +
@@ -87,19 +89,18 @@ export default {
     summary: "Load only after a command fails with \"Access is denied\" or needs elevation: runs commands in this chat's " +
       "elevated PowerShell session (one UAC prompt; every command asks approval). Explain why admin is needed first.",
   },
-  definitions: windows ? [RUN_SHELL_ELEVATED_DEFINITION, ADMIN_SESSION_DEFINITION] : [],
+  definitions: [RUN_SHELL_ELEVATED_DEFINITION, ADMIN_SESSION_DEFINITION],
   readOnly: [],
   handlers: { run_shell_elevated: runShellElevatedTool, admin_session: adminSessionTool },
   // The approval checks resolve an elevated command's relative paths in the
   // elevated session's current location.
   location: { run_shell_elevated: (args, { state }) => elevatedSessionLocation(state) },
-  guidance: windows
-    ? "Admin rights: prefer non-elevated commands. Only when a command fails with \"Access is denied\", \"requires elevation\" " +
+  guidance:
+    "Admin rights: prefer non-elevated commands. Only when a command fails with \"Access is denied\", \"requires elevation\" " +
       "or a similar admin-rights error (or the task cannot work without admin rights), first tell the user in a sentence or two " +
       "why administrator rights are needed, then use run_shell_elevated (each call is approved by the user; the first also " +
       "shows a UAC prompt). Never use Start-Process -Verb RunAs in run_shell. If elevation is declined, do not retry; " +
-      "close the session with admin_session {action: \"close\"} when the admin work is done."
-    : "",
+      "close the session with admin_session {action: \"close\"} when the admin work is done.",
   createState: ({ agentId, ui } = {}) => createElevationState({ agentId, ui }),
   resetState: (state) => closeElevatedSession(state, "reset"),
   // An elevated session opened in the chat's previous folder ends too.

@@ -60,6 +60,8 @@ const definitions = [
         description: "Inventory hosts to check over WinRM: names and/or tag:<tag> (tags resolve at each run). Default this machine. Each host is compared with its own previous run and baseline; one report covers them all." },
     }, ["schedule"]),
 ];
+// Subagents never change EDITH's baselines, checks or schedules (src/features/index.js).
+for (const entry of definitions) if (["health_baseline", "health_check_define", "health_schedule"].includes(entry.function.name)) entry.subagents = false;
 
 function describeOptions({ checks, notify, hosts }) {
   return `Health checks (${checks ? checks.join(", ") : "all checks"})${hosts ? ` on ${hosts.join(", ")}` : ""}; notify on ${notify}. Runs directly without a model.`;
@@ -272,6 +274,14 @@ export function healthJobSummary(health) {
     ...(Number.isSafeInteger(health.hosts?.total) ? { hosts: { total: health.hosts.total, unreachable: Number.isSafeInteger(health.hosts.unreachable) ? health.hosts.unreachable : 0 } } : {}) };
 }
 
+// A health job's options as the desktop Schedule page shows them.
+function healthOptionsView(options) {
+  const value = options && typeof options === "object" ? options : {};
+  return { checks: Array.isArray(value.checks) ? value.checks.filter((name) => typeof name === "string") : null,
+    notify: ["changes", "always", "failures"].includes(value.notify) ? value.notify : "changes",
+    ...(Array.isArray(value.hosts) ? { hosts: value.hosts.filter((name) => typeof name === "string").slice(0, 50) } : {}) };
+}
+
 export default {
   name: "health",
   present: {
@@ -302,6 +312,8 @@ export default {
       evidence: "health check job (no model; results from read-only checks)",
       run: runHealthJob,
       keep: (result) => ({ last_health: healthJobSummary(result?.health) }),
+      listed: (job) => (job.last_health ? { last_health: { summary: job.last_health.summary, changes: job.last_health.changes } } : {}),
+      view: (job) => ({ health: healthOptionsView(job.health), lastHealth: job.last_health ?? null }),
     },
   },
   guidance: "System health: use health_check_run for questions about this machine's health (disk, memory, updates, reboot, services, certificates, events, time, firewall, Defender, BitLocker, disks); offer health_baseline to record a known-good state and health_schedule for ongoing monitoring (runs without a model).",

@@ -63,6 +63,8 @@ const definitions = [
     ["id", "notebook"], { approval: "never", evidence: false }),
   definition("bot_delete", "Delete a bot with its notebook and run records. Its chat and saved run conversations move to History. Confirm with the user first.", ID, ["id"]),
 ];
+// Subagents never create, change, run or delete bots (src/features/index.js).
+for (const entry of definitions) if (entry.function.name !== "bot_list" && entry.function.name !== "bot_get") entry.subagents = false;
 
 const refuse = (error) => ({ blocked: { error, not_executed: true } });
 

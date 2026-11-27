@@ -30,6 +30,7 @@ import { psQuote } from "./powershell-quote.js";
 import { recordDiagnostic } from "./diagnostics.js";
 import { shellLabel } from "./constants.js";
 import { shellEnvironment } from "./shell-environment.js";
+import { workspaceDirectory } from "./workspace.js";
 import {
   POWERSHELL_EXECUTABLE, STOPPED_EARLY_MESSAGE, createShellCapture, fullOutputHeader, normalizeShellTimeout,
   liveShellOutput, resolveShellCwd, runShellTool, validateShellCommand,
@@ -497,6 +498,15 @@ async function runOneOffAfterStartFailure(err, args, signal, onOutput) {
   result.session = "one-off";
   result.note = [result.note, `The persistent PowerShell session could not start (${err.message}); this command ran in a one-off process, so state does not persist.`].filter(Boolean).join(" ");
   return result;
+}
+
+// A chat's persistent PowerShell session, kept on `state` (the chat's
+// shell-session feature state) and started in the chat's folder on first
+// use. run_shell runs in it on Windows, and remote work caches its
+// PSSessions there (src/remote.js).
+export function chatPowerShellSession(state) {
+  state.session ??= new PowerShellSession({ cwd: workspaceDirectory() });
+  return state.session;
 }
 
 export class PowerShellSession {

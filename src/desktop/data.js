@@ -22,6 +22,7 @@ import { undoLearnedMemory } from '../learning/memory-undo.js';
 import { listSessions } from '../sessions.js';
 import { recordDiagnostic } from '../diagnostics.js';
 import { windowsAdminAvailable } from '../features/windows-admin.js';
+import { featureJobKind } from '../features/index.js';
 import { SCHEDULE_RUNS_DIR, SKILLS_DIR, MEMORY_DIR, DEBUG_DIR, LOG_DIR, ATTACHMENTS_DIR, SUBAGENTS_DIR, SCRIPTS_DIR, TOOLS_DIR, CHANGES_DIR, DOWNLOADS_DIR } from '../constants.js';
 import { OUTPUT_DIR } from '../output-files.js';
 
@@ -140,15 +141,16 @@ function jobView(job) {
     enabled: job.enabled, allowComputer: Boolean(job.allow_computer), nextRunAt: job.next_run_at, lastRunAt: job.last_run_at,
     lastStatus: job.last_status, lastError: typeof job.last_error === 'string' ? job.last_error : null, lastSession: job.last_session ?? null, runs: job.runs ?? 0, lastReport: lastReport(job.id),
     recentRuns: taskRuns(job.id), newResults: newResultCount(job.id), createdAt: job.created_at ?? null,
-    ...(job.kind === 'health' ? { kind: 'health', health: healthOptionsView(job.health), lastHealth: job.last_health ?? null } : {}),
+    ...(job.kind ? directJobView(job) : {}),
   };
 }
 
-function healthOptionsView(options) {
-  const value = options && typeof options === 'object' ? options : {};
-  return { checks: Array.isArray(value.checks) ? value.checks.filter(name => typeof name === 'string') : null,
-    notify: ['changes', 'always', 'failures'].includes(value.notify) ? value.notify : 'changes',
-    ...(Array.isArray(value.hosts) ? { hosts: value.hosts.filter(name => typeof name === 'string').slice(0, 50) } : {}) };
+// A direct (model-free) job: its kind and what that kind's feature shows of
+// it (jobKinds[kind].view, src/features/index.js).
+function directJobView(job) {
+  let extra = {};
+  try { extra = featureJobKind(job.kind)?.view?.(job) ?? {}; } catch { /* the job still lists */ }
+  return { ...(extra && typeof extra === 'object' ? extra : {}), kind: job.kind };
 }
 
 // A corrupt or locked schedule file yields an empty job list plus an `error`
@@ -178,17 +180,18 @@ export function createJobFromDesktop(fields, workspace) {
 
 // action: pause | resume | remove | run | seen (the user looked at its runs) |
 // edit (payload: { name, schedule, prompt, allowComputer }, checked as on
-// creation; a health check takes name and schedule only) | make-bot (the
+// creation; a direct job, which runs without a model, takes name and
+// schedule only) | make-bot (the
 // task becomes a bot with the same id; the view's `bot` is its id).
 export function jobActionFromDesktop(id, action, payload = null) {
   if (!shortText(id, 40) || !findJob(id) || isBotJob(findJob(id))) throw new Error('That scheduled task no longer exists.');
   if (action === 'edit') {
-    const health = findJob(id).kind === 'health';
+    const direct = Boolean(findJob(id).kind);
     if (!record(payload) || !shortText(payload.name, 200) || !shortText(payload.schedule, 200) ||
-        (!health && (!shortText(payload.prompt, 8_000) || typeof payload.allowComputer !== 'boolean'))) {
+        (!direct && (!shortText(payload.prompt, 8_000) || typeof payload.allowComputer !== 'boolean'))) {
       throw new Error('Invalid scheduled task.');
     }
-    updateJob(id, health ? { name: payload.name, schedule: payload.schedule }
+    updateJob(id, direct ? { name: payload.name, schedule: payload.schedule }
       : { name: payload.name, schedule: payload.schedule, prompt: payload.prompt, allowComputer: payload.allowComputer });
     return scheduleView();
   }

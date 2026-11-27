@@ -41,25 +41,24 @@ const MAX_TASK_CHARS = 20_000;
 // Subagents work on the task, never on EDITH itself: no changes to EDITH's
 // configuration, memory, skills, schedules, saved hosts or scripts, or this
 // conversation's plan and workflows; nothing elevated; no further delegation;
-// no batch ledger (it belongs to the conversation's task).
+// no batch ledger (it belongs to the conversation's task). These are the
+// built-in tools left out; a feature leaves out its own with subagents: false
+// on the definition (src/features/index.js).
 export const SUBAGENT_EXCLUDED_TOOLS = new Set([
-  "delegate_task", "update_plan", "task_notes", "use_skill", "save_skill", "update_skill", "propose_plan", "ask_user",
+  "delegate_task", "update_plan", "task_notes", "use_skill", "save_skill", "propose_plan", "ask_user",
   "memory_save", "memory_delete",
-  "schedule_task", "cancel_scheduled_task", "health_schedule", "health_check_define", "health_baseline",
-  "bot_create", "bot_update", "bot_run", "bot_notebook", "bot_delete",
-  "shell_session", "run_shell_elevated", "admin_session",
-  "host_add", "host_update", "host_remove", "host_credential_set", "host_note",
-  "script_save", "script_delete", "script_generate_tests",
-  "batch_begin", "batch_interpret", "batch_read", "batch_report", "batch_export",
 ]);
 
 const nameOf = (definition) => definition.function?.name;
+
+// Whether a subagent may be given this tool definition.
+export const availableToSubagents = (definition) => definition?.subagents !== false && !SUBAGENT_EXCLUDED_TOOLS.has(nameOf(definition));
 
 // The definitions a profile's subagent may call, from the conversation's
 // current ones, plus submit_report. Returns { definitions, groups, missing }:
 // groups are tool groups to start loaded (a listed tool's group).
 export function subagentDefinitions(profile, rootDefinitions) {
-  const available = rootDefinitions.filter((definition) => !SUBAGENT_EXCLUDED_TOOLS.has(nameOf(definition)));
+  const available = rootDefinitions.filter(availableToSubagents);
   let chosen;
   let missing = [];
   if (profile.tools === "all") chosen = available;
