@@ -48,10 +48,10 @@ async function until(condition, label = "condition") {
 
 let run = 0;
 // One "process": a chat manager with its own registry identity (pid).
-async function processWith(reply, { pid, alive, directory, listPath, tools = [] }) {
+async function processWith(reply, { pid, alive, directory, listPath, tools = [], onRun }) {
   const events = [];
   const manager = createChatManager({
-    createAgent, send: (event) => events.push(event), store: createChatListStore(listPath), backgroundPollMs: 20,
+    createAgent, send: (event) => events.push(event), store: createChatListStore(listPath), backgroundPollMs: 20, onRun,
     background: createBackgroundRegistry({ directory, pid, startedAt: Date.now(), alive }),
     agentDependencies: { executeLlmCall: (messages, _onText, signal) => reply(messages, signal), loadCustomTools: async () => tools },
   });
@@ -147,7 +147,8 @@ test("a background task that needs an approval stops instead of waiting for a wi
     return final("ok");
   };
   try {
-    const old = await processWith(reply, { ...env, pid: 1001, tools: [tool] });
+    const runs = [];
+    const old = await processWith(reply, { ...env, pid: 1001, tools: [tool], onRun: (event) => runs.push(event) });
     old.manager.submit(old.first, "write it");
     await until(() => summaryOf(old.manager, old.first).status === "working", "task running");
     let done = false;
@@ -155,6 +156,10 @@ test("a background task that needs an approval stops instead of waiting for a wi
     gate.resolve();
     await until(() => done, "the task stopping at its approval");
     assert.deepEqual(ran, [], "nothing that needed approval ran");
+    // The user is told once, when the stopped task has been saved: its title and why, no conversation text.
+    const ended = runs.filter((event) => event.type === "finished");
+    assert.equal(ended.length, 1);
+    assert.deepEqual({ ...ended[0], title: typeof ended[0].title }, { type: "finished", chatId: old.first, title: "string", outcome: "Stopped", background: true, reason: "needs_answer" });
     const fresh = await processWith(reply, { ...env, pid: 1002, tools: [tool] });
     await until(() => fresh.events.some((event) => event.chatId === old.first && event.type === "message" && /needed your answer/.test(event.entry.text)), "approval note");
     await fresh.manager.quitAll({ timeoutMs: 2000 });

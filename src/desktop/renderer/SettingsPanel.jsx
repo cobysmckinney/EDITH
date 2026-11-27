@@ -96,12 +96,37 @@ function GeneralSettings({ values, commit, onEditGuidance }) {
         <button type="button" className="outline-button small-button" onClick={onEditGuidance}><Icon name="pencil" size={14} /> Edit</button>
       </SettingRow>
     </SettingsGroup>
+    {values.maxWorkingChats !== undefined && <WindowSettings values={values} commit={commit} />}
     <SettingsGroup title="Scheduled tasks">
       <Toggle label="Run scheduled tasks and bots" description="Turn off to pause them all, also while EDITH is closed."
         checked={values.schedulerEnabled} onChange={value => commit({ schedulerEnabled: value })} />
       <BackgroundToggle />
     </SettingsGroup>
   </>;
+}
+
+const MAX_WORKING_CHOICES = Array.from({ length: 16 }, (_, index) => index + 1);
+const ON_CLOSE_LABELS = { ask: 'Ask each time', background: 'Keep them working in the background', stop: 'Stop them and quit' };
+
+// The window and its chats: these also change while chats are working.
+function WindowSettings({ values, commit }) {
+  return <SettingsGroup title="Working chats">
+    <SettingRow label="Chats working at once" description="How many chats may run a task at the same time. Each one uses the model and may use the computer.">
+      <select value={values.maxWorkingChats} onChange={event => commit({ maxWorkingChats: Number(event.target.value) })} aria-label="Chats working at once">
+        {MAX_WORKING_CHOICES.map(count => <option key={count} value={count}>{count}</option>)}
+      </select>
+    </SettingRow>
+    <SettingRow label="Closing the window while chats work" description="In the background they finish without a window, and EDITH closes when the last one ends.">
+      <select value={values.onClose} onChange={event => commit({ onClose: event.target.value })} aria-label="Closing the window while chats work">
+        {Object.entries(ON_CLOSE_LABELS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+      </select>
+    </SettingRow>
+    <Toggle label="Tell me when a chat finishes or needs me" description="While EDITH is not in front: flashes the taskbar and shows a notification with the chat's name."
+      checked={values.notifyChats} onChange={value => commit({ notifyChats: value })} />
+    <Toggle label="Keep the PC awake while chats work" disabled={values.keepAwakeFromEnvironment}
+      description={values.keepAwakeFromEnvironment ? 'Set by EDITH_KEEP_AWAKE in the environment EDITH was started with.' : 'Stops idle sleep while a chat or scheduled task works. The screen may still turn off and lock.'}
+      checked={values.keepAwake} onChange={value => commit({ keepAwake: value })} />
+  </SettingsGroup>;
 }
 
 function ContextSettings({ values, saved, commit }) {

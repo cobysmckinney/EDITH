@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, dialog, Menu, shell, powerMonitor, powerSaveBlocker, net, utilityProcess, Notification } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, Menu, shell, powerMonitor, powerSaveBlocker, net, utilityProcess, Notification, screen } from 'electron';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
@@ -17,7 +17,7 @@ import { stageAttachmentsFromPaths, stageAttachmentFromBytes, MAX_ATTACHMENTS, M
 import { listSessions, loadSession, groupSessionsByConversation } from '../sessions.js';
 import { installHistoryHandlers } from './history.js';
 import { createLaunchTimings } from './launch-timings.js';
-import { saveConfig, readSavedConfig, guidanceSharingEnabled } from '../config.js';
+import { saveConfig, readSavedConfig, readTunables, guidanceSharingEnabled } from '../config.js';
 import { CONFIG_DIR, OPEN_CHATS_PATH, PACKAGE_ROOT } from '../constants.js';
 import { recordDiagnostic } from '../diagnostics.js';
 import { flushEventLog } from '../event-log.js';
@@ -26,7 +26,7 @@ import { installRoot } from '../update/versions.js';
 import { createBackgroundRegistry } from './background.js';
 import { prepareElectronRuntime, pruneElectronRuntimes, relaunchCommand } from './launch.js';
 import { fetchAvailableModels, loadModelSdk } from '../api.js';
-import { desktopSettingsSnapshot, desktopSettingsChanges } from './settings.js';
+import { desktopSettingsSnapshot, desktopSettingsChanges, changesNeedIdleChats } from './settings.js';
 import { sameFile } from '../paths.js';
 import { validateTaskCorrection, combineFollowUps, validateSideQuestion } from './task-update.js';
 import { setCuaExcludedPids, resetCuaSession, shutdownCua, setCuaForegroundAllowed } from '../computer/cua.js';
@@ -45,6 +45,11 @@ import { setBrowserHost, browserHost } from '../browser/host.js';
 import { browserRunServer } from '../browser/run-channel.js';
 import { createDictationController, microphonePermissions, workerEnvironment } from './dictation.js';
 import { WORKER_PATH as DICTATION_WORKER } from '../dictation/transcriber.js';
+import { createAttentionNotifier } from './attention.js';
+import { closePromptOptions, closePromptAnswer, onCloseSetting } from './close-prompt.js';
+import { createWindowStateStore } from './window-state.js';
+import { APP_USER_MODEL_ID, ICON_PNG, stableIconPath, refreshShortcuts, relaunchCommandLine } from './app-identity.js';
+import { notifyExecute } from '../notify.js';
 
 // Company root certificates from the Windows store, for HTTPS on work networks
 // (model APIs and updates), as a browser would trust them.
@@ -53,6 +58,10 @@ import { installPowerAwareness } from '../desktop-power.js';
 import { disposeScriptCheck } from '../script-check.js';
 
 const page = new URL('./dist/index.html', import.meta.url).href;
+// The app icon (scripts/make-icon.js draws it): Windows takes the .ico, with
+// a size for each scaling; Linux and the macOS dock take the PNG. Without it
+// the window and taskbar show the Electron runtime's own icon.
+const appIcon = fileURLToPath(new URL(`./icons/edith.${process.platform === 'win32' ? 'ico' : 'png'}`, import.meta.url));
 // inBackground: the window closed while chats were working; they finish
 // here, then EDITH exits. stopEverything: a quit that must not leave work
 // running (Ctrl+C, the launcher, Force quit).
@@ -98,10 +107,11 @@ const withBackground = async view => ({ ...view, background: await backgroundSta
 // A run's notification, raised here while this window runs the scheduler, so
 // that a click brings EDITH forward on that bot's chat or that task's run
 // (the 'open-run' event). Where the system cannot show it, the run's own
-// kind of notification is shown instead, without the click.
+// kind of notification is shown instead, without the click: also on Windows
+// while no Start Menu shortcut carries EDITH's ID (nativeNotifications).
 const shownNotices = new Set();
 async function notifyRun({ title, message, job, result }) {
-  if (!Notification.isSupported()) return sendRunNotification({ title, message });
+  if (!nativeNotifications || !Notification.isSupported()) return sendRunNotification({ title, message });
   const notice = new Notification({ title, body: message });
   shownNotices.add(notice);
   const forget = () => shownNotices.delete(notice);
@@ -165,20 +175,54 @@ function configuredMaxWorking() {
   try { return readSavedConfig().MAX_WORKING_CHATS; } catch { return undefined; }
 }
 
-// Flashes the taskbar entry when a chat starts waiting for an answer while
-// EDITH is in the background.
-function createApprovalNotifier() {
-  let waiting = 0;
-  return view => {
-    if (view.awaitingApproval > waiting && window && !window.isDestroyed() && !window.isFocused()) window.flashFrame(true);
-    waiting = view.awaitingApproval;
-  };
+// Windows: EDITH's identity for the taskbar, pins and notifications, set
+// before any window exists (src/desktop/app-identity.js).
+if (process.platform === 'win32') app.setAppUserModelId(APP_USER_MODEL_ID);
+// Whether Windows will show Electron's notifications: only once a Start Menu
+// shortcut carries EDITH's ID (set in installAppIdentity).
+let nativeNotifications = process.platform !== 'win32';
+
+// A notification was clicked: bring the window forward on that chat. With
+// no window (chats finishing after it closed), open EDITH again.
+function showChat(chatId) {
+  if (!window || window.isDestroyed()) {
+    if (process.env.EDITH_NODE) spawn(...relaunchCommand({ node: process.env.EDITH_NODE, root: installRoot(PACKAGE_ROOT) })).unref();
+    return;
+  }
+  if (window.isMinimized()) window.restore();
+  window.show();
+  window.focus();
+  try { chats.activate(chatId); sendEvent({ type: 'show-chat', id: chatId }); } catch { /* the chat was closed */ }
 }
 
 // Content-free launch timings (./launch-timings.js): this process started,
 // the window was shown, the renderer asked for its chats, the shown chat is ready.
 const markLaunch = createLaunchTimings();
 markLaunch('main_started');
+
+// One OS notification: a chat's title and how its task ended, nothing more.
+const shownNotifications = new Set();
+function raiseNotification({ title, body, chatId }) {
+  if (!nativeNotifications || !Notification.isSupported()) { notifyExecute({ title, message: body }).catch(() => {}); return; }
+  const notice = new Notification({ title, body, icon: ICON_PNG });
+  // Kept referenced until it is gone, so its click still arrives.
+  shownNotifications.add(notice);
+  const forget = () => shownNotifications.delete(notice);
+  notice.on('click', () => { forget(); showChat(chatId); });
+  notice.on('close', forget);
+  notice.on('failed', () => { forget(); notifyExecute({ title, message: body }).catch(() => {}); });
+  notice.show();
+}
+
+// Flashes the taskbar entry and notifies when a chat finishes or needs the
+// user while EDITH is not in front (Settings, General can turn it off).
+const attention = createAttentionNotifier({
+  attending: () => Boolean(window && !window.isDestroyed() && window.isVisible() && !window.isMinimized() && window.isFocused()),
+  flash: () => { if (window && !window.isDestroyed()) window.flashFrame(true); },
+  notify: notice => { raiseNotification(notice); recordDiagnostic('desktop_notification', { outcome: 'shown' }); },
+  enabled: () => readTunables().tunables.notifyChats !== false,
+  windowless: () => inBackground,
+});
 
 function createChats() {
   const manager = createChatManager({
@@ -189,7 +233,8 @@ function createChats() {
     resetComputer: resetCuaSession, shutdownComputer: shutdownCua, setForeground: setCuaForegroundAllowed,
     onExitRequest: () => { if (!closing && window && !window.isDestroyed()) window.close(); },
     onSessionsChanged: () => sendSessions(),
-    onStatus: createApprovalNotifier(),
+    onStatus: view => attention.status(view),
+    onRun: event => attention.run(event),
     // A report placed in a bot's chat no longer waits: the bots view changed.
     bots: { ...bots.botChatDirectory, reported(id, started) { bots.botChatDirectory.reported(id, started); sendEvent({ type: 'schedule-changed' }); } },
     // New chats start on the default: the provider and model last chosen.
@@ -418,8 +463,11 @@ function installSettingsHandlers() {
   handle('get-settings', settingsSnapshot);
   // Endpoint, key and tool mode belong to providers (provider-save/use-model).
   handle('save-settings', async values => {
-    assertIdle({ requireReady: false });
     const changes = desktopSettingsChanges(values);
+    // The window's own settings (chats at once, keep awake, notifications,
+    // closing) also change while chats work: raising the limit is how a
+    // chat that was refused starts.
+    if (changesNeedIdleChats(changes)) assertIdle({ requireReady: false });
     if (!Object.keys(changes).length) return settingsSnapshot();
     saveConfig(changes);
     if (changes.MODEL && chats.configured) await chats.command(settingsChat().id, `/model ${changes.MODEL}`);
@@ -761,12 +809,54 @@ function installDataHandlers() {
   handle('subagent-delete', name => subagents.deleteSubagentFromDesktop(name));
 }
 
+// Windows: the taskbar pin starts EDITH again (node, this install's
+// launcher), with EDITH's icon; the current user's EDITH shortcuts get the
+// ID and icon (so Windows shows EDITH's notifications). Best effort.
+function installAppIdentity() {
+  if (process.platform !== 'win32') return;
+  const launcherRoot = installRoot(PACKAGE_ROOT);
+  const icon = stableIconPath({ launcherRoot, configDir: CONFIG_DIR });
+  try {
+    window.setAppDetails({ appId: APP_USER_MODEL_ID, ...(icon ? { appIconPath: icon, appIconIndex: 0 } : {}),
+      ...(process.env.EDITH_NODE ? { relaunchCommand: relaunchCommandLine({ node: process.env.EDITH_NODE, root: launcherRoot }), relaunchDisplayName: 'EDITH' } : {}) });
+  } catch (error) { recordDiagnostic('desktop_identity_failed', { phase: 'app_details', error }); }
+  const roaming = process.env.APPDATA ? join(process.env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs') : null;
+  const common = process.env.ProgramData ? join(process.env.ProgramData, 'Microsoft', 'Windows', 'Start Menu', 'Programs') : null;
+  try {
+    const startMenu = roaming ? [roaming] : [];
+    const { registered, updated } = refreshShortcuts({ shell, folders: [app.getPath('desktop'), ...startMenu], startMenuFolders: startMenu,
+      otherFolders: common ? [common] : [], launcherRoot, icon });
+    nativeNotifications = registered;
+    recordDiagnostic('desktop_identity', { outcome: registered ? 'registered' : 'unregistered', count: updated });
+  } catch (error) { recordDiagnostic('desktop_identity_failed', { phase: 'shortcuts', error }); }
+}
+
+// Closing the window while chats work: ask, unless the answer was saved
+// (Settings, General) or the close must not ask (quitting, restarting into
+// an update). Resolves "background", "stop" or null (cancelled).
+async function closeChoice() {
+  if (stopEverything) return 'stop';
+  if (relaunchRequested || !chats.anyTaskRunning()) return 'background';
+  let saved = 'ask';
+  try { saved = onCloseSetting(readSavedConfig()); } catch { /* ask */ }
+  if (saved !== 'ask') return saved;
+  if (window.isMinimized()) window.restore();
+  const { choice, remember } = closePromptAnswer(await dialog.showMessageBox(window, closePromptOptions(chats.runningTasks())));
+  if (remember) { try { saveConfig({ ON_CLOSE: remember }); } catch { /* asks again next time */ } }
+  recordDiagnostic('desktop_close_choice', { outcome: choice ?? 'cancel', status: remember ? 'remembered' : 'once' });
+  return choice;
+}
+
 app.whenReady().then(async () => {
   if (!primaryInstance) return;
   Menu.setApplicationMenu(null);
+  app.dock?.setIcon(appIcon);
+  // The size and place it had when it last closed, if still on a display.
+  const windowState = createWindowStateStore(join(CONFIG_DIR, 'desktop-window.json'));
+  const { maximized, ...placement } = windowState.load(screen.getAllDisplays());
   window = new BrowserWindow({
-    width: 1100, height: 800, minWidth: 480, minHeight: 480, title: 'EDITH',
-    backgroundColor: '#161819', show: false,
+    ...placement, minWidth: 480, minHeight: 480, title: 'EDITH',
+    backgroundColor: '#161819', show: false, icon: appIcon,
     webPreferences: { preload: fileURLToPath(new URL('./preload.cjs', import.meta.url)),
       nodeIntegration: false, contextIsolation: true, sandbox: true, webviewTag: false },
   });
@@ -790,7 +880,12 @@ app.whenReady().then(async () => {
   const permissions = microphonePermissions({ contents: () => window?.webContents, page, allowed: () => Boolean(dictation?.installed()) });
   window.webContents.session.setPermissionRequestHandler(permissions.request);
   window.webContents.session.setPermissionCheckHandler(permissions.check);
-  window.on('focus', () => window.flashFrame(false));
+  window.on('focus', () => { window.flashFrame(false); attention.focused(); });
+  windowState.track(window);
+  window.on('close', () => windowState.saveNow(window));
+  // Windows is ending the session: nothing can finish in the background.
+  window.on('session-end', () => { stopEverything = true; });
+  installAppIdentity();
   chats = createChats();
   // A run this app starts may use its browser (src/browser/run-channel.js).
   const runJob = (job, options) => spawnJobProcess(job, { ...options, serve: browserRunServer(browserHost) });
@@ -840,7 +935,8 @@ app.whenReady().then(async () => {
     return true;
   });
   // Closing the window while chats work keeps them going without a window
-  // (also when restarting into an update); EDITH exits once they finish.
+  // when the user chooses so (closeChoice), and always when restarting into
+  // an update; EDITH exits once they finish.
   // Opening EDITH again shows them as finishing in the background.
   const continueInBackground = () => {
     inBackground = true;
@@ -855,10 +951,24 @@ app.whenReady().then(async () => {
     startNewWindow();
     window.destroy();
   };
+  let choosing = false;
   window.on('close', event => {
     if (closing) return;
     event.preventDefault();
+    // A quit (Ctrl+C, the launcher) does not wait for an open question.
+    if (stopEverything) { closeWindow('stop'); return; }
+    if (choosing) return;
+    choosing = true;
+    closeChoice().catch(() => 'background').then(choice => {
+      choosing = false;
+      if (choice && !closing && !window.isDestroyed()) closeWindow(choice);
+    });
+  });
+  // choice: "background" keeps chats with a task working without the
+  // window; "stop" stops them and quits.
+  const closeWindow = choice => {
     closing = true;
+    if (choice === 'stop') stopEverything = true;
     updates.dispose();
     // Only a task goes on without the window; an open picker or setup prompt does not.
     if (!stopEverything && chats.anyTaskRunning()) { continueInBackground(); return; }
@@ -868,9 +978,9 @@ app.whenReady().then(async () => {
     handOverScheduler();
     chats.quitAll({ timeoutMs: 15_000 }).then(finish, finish);
     startNewWindow();
-  });
+  };
   app.on('window-all-closed', () => { if (!inBackground) app.quit(); });
-  window.once('ready-to-show', () => { window.show(); markLaunch('window_shown'); });
+  window.once('ready-to-show', () => { if (maximized) window.maximize(); window.show(); markLaunch('window_shown'); });
   await window.loadURL(page);
   setCuaExcludedPids([window.webContents.getOSProcessId()]);
   // The model SDK loads now that the window is up, ahead of the first

@@ -155,8 +155,8 @@ DESKTOP EXPERIENCE
            desktop app. Scheduled tasks and bots the open desktop app runs use
            it too, in tabs of their own that close when the run ends; runs
            started by the terminal or the scheduler daemon do not have it.
-           Closing the window does not cancel work: chats that are working
-           keep going without a window (see "Closing EDITH while chats work"
+           Closing the window while chats work asks whether they keep going
+           without a window or stop (see "Closing EDITH while chats work"
            below). To stop a task, press Stop in its chat first. Computer and
            clipboard use the pinned Cua SDK on supported platforms.
            The React renderer is built with Vite. Its production files ship in
@@ -349,6 +349,29 @@ CONFIGURATION
            1 (default) lets EDITH run scheduled tasks and bots. 0 pauses
            them all, in every EDITH process.
 
+       MAX_WORKING_CHATS
+           How many desktop chats may run a task at once: default 4, range
+           1..16. Settings, General, Working chats; a change applies to the
+           next message without a restart, also while chats work.
+
+       KEEP_AWAKE
+           1 (default) keeps the PC from idle sleep while a desktop chat or a
+           scheduled task works; the display may still turn off and lock. 0
+           turns it off at once (Settings, General). EDITH_KEEP_AWAKE in the
+           environment overrides the saved value.
+
+       NOTIFY_CHATS
+           1 (default): while EDITH is not in front, the desktop flashes its
+           taskbar entry and shows a notification (the chat's name and how
+           its task ended, never its text) when a chat finishes or waits for
+           an approval or answer. Clicking it opens that chat. 0 turns it off.
+
+       ON_CLOSE
+           What closing the desktop window does while chats have tasks
+           running: ask (default; the question has "Don't ask again"),
+           background (they finish without a window) or stop (they stop and
+           EDITH quits). Restart to update always keeps them working.
+
        REQUEST_TIMEOUT_MS / REQUEST_RETRIES
            API timeout (default 300000ms, range 1000..900000) and transient
            failure retries (default 3, range 0..8). SDK automatic retries are
@@ -463,10 +486,16 @@ INSTALLING AND MOVING EDITH
            Runs npm ci if node_modules is missing, then creates an EDITH
            shortcut on the Desktop and in the Start Menu (Linux: the
            applications menu). The shortcut runs
-               node "<this folder>\src\main.js" desktop
-           starting in your home folder, so shell commands and scratch files
-           stay out of the source tree. The Node launcher console starts
-           minimized and must stay open while EDITH runs.
+               node "<this folder>\src\main.js" desktop --detach
+           (Linux: without --detach) starting in your home folder, so shell
+           commands and scratch files stay out of the source tree. With
+           --detach the minimized Node console closes once the desktop has
+           started; if it cannot start, the reason opens in a text file
+           (~/.edith/logs/desktop-launch-failed.txt). npm start desktop
+           stays attached to its terminal (Ctrl+C stops it). The shortcuts
+           carry EDITH's icon (src/desktop/icons). On Windows the desktop
+           also gives the current user's EDITH shortcuts its AppUserModelID,
+           so a taskbar pin starts EDITH again and its notifications show.
            --remove deletes the shortcuts; --no-deps skips npm ci. Set
            EDITH_NODE if node is not on PATH or in the standard Node.js
            install folder. Re-run after moving the EDITH folder.
@@ -558,7 +587,11 @@ INSTALLING AND MOVING EDITH
            HTTP. A server with only latest.json still updates stable (the
            whole zip).
        Closing EDITH while chats work (or restarting into an update):
-           Working chats keep going in that process without a window; idle
+           Closing the window asks first: keep them working in the
+           background, stop them and quit, or cancel ("Don't ask again"
+           saves the answer as ON_CLOSE; Settings, General changes it).
+           Restart to update does not ask. In the background, working
+           chats keep going in that process without a window; idle
            ones close at once. EDITH exits when the last one finishes. The
            next window (an update, or EDITH opened again) shows them as
            "Finishing in the background" and opens each conversation when its

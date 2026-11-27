@@ -214,6 +214,9 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .nav-menu-item[aria-current=page] { color: var(--ink); font-weight: 600; }
 .nav-menu-item[aria-current=page] svg { color: var(--bronze); }
 .show-sidebar { position: absolute; top: 10px; left: 10px; z-index: 3; }
+/* How many chats wait on you, on a "Show sidebar" button while the sidebar is hidden. */
+.icon-button.has-badge:not(.show-sidebar) { position: relative; }
+.sidebar-badge { position: absolute; top: -5px; right: -7px; min-width: 16px; height: 16px; padding: 0 4px; font-size: 10px; pointer-events: none; }
 
 /* Chat */
 .chat { flex: 1; min-height: 0; display: flex; flex-direction: column; }

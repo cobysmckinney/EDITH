@@ -159,6 +159,10 @@ fi
 
 node_native=$(to_native "$node")
 main_native=$(to_native "$repo/src/main.js")
+# EDITH's own icon, not node's: the .ico for a Windows shortcut, the PNG for
+# a Linux menu entry.
+icon_ico_native=$(to_native "$repo/src/desktop/icons/edith.ico")
+icon_png=$repo/src/desktop/icons/edith.png
 # Start in the home folder so shell commands and scratch files don't land in
 # the source tree.
 home_native=$(to_native "${HOME:?HOME must be set}")
@@ -168,9 +172,10 @@ write_windows_shortcut() {
   path_native=$(cygpath -w "$1")
   # Values travel through environment variables, so paths with quotes or
   # spaces never need PowerShell escaping. WindowStyle 7 keeps the Node
-  # launcher's console minimized; it must stay open while EDITH runs.
-  EDITH_LNK=$path_native EDITH_TARGET=$node_native EDITH_ARGS="\"$main_native\" desktop" \
-  EDITH_CWD=$home_native EDITH_ICON="$node_native,0" \
+  # launcher's console minimized; with --detach it closes once the desktop
+  # has started.
+  EDITH_LNK=$path_native EDITH_TARGET=$node_native EDITH_ARGS="\"$main_native\" desktop --detach" \
+  EDITH_CWD=$home_native EDITH_ICON="$icon_ico_native,0" \
     powershell.exe -NoProfile -NonInteractive -Command '
       $shell = New-Object -ComObject WScript.Shell
       $link = $shell.CreateShortcut($env:EDITH_LNK)
@@ -203,7 +208,7 @@ Name=EDITH
 Comment=Personal and workflow assistant (runs from source with Node.js)
 Exec=$runtime$(desktop_quote "$node") $(desktop_quote "$repo/src/main.js") desktop
 Path=$HOME
-Icon=utilities-terminal
+Icon=$icon_png
 Terminal=false
 Categories=Utility;
 EOF
@@ -223,6 +228,6 @@ if [[ $platform == linux ]] && command -v update-desktop-database >/dev/null 2>&
 fi
 if [[ -z $nested ]]; then
   printf '\n  %sEDITH is ready.%s\n  %s\n  %s\n\n' "$green" "$reset" \
-    "The shortcut runs: $node_native \"$main_native\" desktop" \
+    "The shortcut runs: $node_native \"$main_native\" desktop$([[ $platform == windows ]] && printf ' --detach')" \
     'Remove it later with: bash scripts/install-edith.sh --remove'
 fi

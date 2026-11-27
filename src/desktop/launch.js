@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { LOG_DIR } from '../constants.js';
 import { recordDiagnostic } from '../diagnostics.js';
 import { LAUNCHED_AT_ENV } from './launch-timings.js';
 import { isEntryPoint } from '../entry-point.js';
@@ -523,24 +524,85 @@ export function createGracefulStop(child, { platform = process.platform, graceMs
   return { stop, dispose: () => clearTimeout(timer) };
 }
 
-export async function launchDesktop(entrypoint = fileURLToPath(new URL('./main.js', import.meta.url))) {
+// --detach (the shortcut's mode): once the runtime is ready (a first-run
+// download shows its progress in the console first), the desktop starts on
+// its own and this process exits, so no console stays open. A failure then
+// has no console to be read in, so it is also shown in a text file opened
+// for the user (showDetachedFailure).
+export const DETACH_FLAG = '--detach';
+
+export async function launchDesktop(entrypoint = fileURLToPath(new URL('./main.js', import.meta.url)),
+  { args = process.argv.slice(3), showFailure = showDetachedFailure } = {}) {
   // When the launcher started: the desktop's launch timings count from here.
   const launchedAt = Date.now();
-  const executable = await resolveElectronExecutable({ report: createProgressReporter() });
+  const detach = args.includes(DETACH_FLAG);
+  const electronArgs = [entrypoint, ...args.filter(arg => arg !== DETACH_FLAG)];
+  if (!detach) return launchAttached(electronArgs, { launchedAt });
+  try { await launchDetached(electronArgs, { launchedAt }); }
+  catch (error) { showFailure(error); throw error; }
+}
+
+// The environment the desktop runs with.
+function desktopEnvironment(launchedAt = Date.now()) {
   const env = { ...process.env, [LAUNCHED_AT_ENV]: String(launchedAt) };
   delete env.ELECTRON_RUN_AS_NODE;
   // The updater (src/update) runs with this Node.js; inside Electron,
   // process.execPath is the Electron runtime.
   env.EDITH_NODE = process.execPath;
-  const failed = error => {
+  return env;
+}
+
+function launchFailure(executable) {
+  return error => {
     const described = describeLaunchFailure(executable, error);
     recordDiagnostic('desktop_launch_failed', { status: String(error.code ?? 'error'), exit_code: described.windowsCode });
     return described;
   };
+}
+
+// Started on its own (no console, no IPC channel to this process); resolves
+// once Windows (or the OS) has started it.
+async function launchDetached(electronArgs, { spawnChild = spawn, launchedAt } = {}) {
+  const executable = await resolveElectronExecutable({ report: createProgressReporter() });
+  const failed = launchFailure(executable);
+  let child;
+  try { child = spawnChild(executable, electronArgs, { detached: true, stdio: 'ignore', env: desktopEnvironment(launchedAt) }); }
+  catch (error) { throw failed(error); }
+  await new Promise((resolveSpawn, reject) => {
+    child.once('spawn', resolveSpawn);
+    child.once('error', error => reject(failed(error)));
+  });
+  child.unref();
+}
+
+// Where a detached launch leaves its failure for the user.
+export const LAUNCH_FAILURE_PATH = join(LOG_DIR, 'desktop-launch-failed.txt');
+
+// Writes the explanation to a text file and opens it (Notepad on Windows),
+// so it stays on screen until the user closes it. Best effort: the console
+// line written by the caller stands when this cannot open anything.
+export function showDetachedFailure(error, { path = LAUNCH_FAILURE_PATH, platform = process.platform, spawnChild = spawn, now = new Date() } = {}) {
+  const lines = ['EDITH could not start.', '', String(error?.message ?? error), '', `(${now.toISOString()}) This file is ${path}`, ''];
+  // Notepad needs Windows line ends, also in the message's own lines.
+  const text = lines.join('\n').replace(/\r?\n/g, platform === 'win32' ? '\r\n' : '\n');
+  try {
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    writeFileSync(path, text, { mode: 0o600 });
+    const [file, args] = platform === 'win32' ? [windowsSystemTool('notepad.exe'), [path]] : [platform === 'darwin' ? 'open' : 'xdg-open', [path]];
+    const viewer = spawnChild(file, args, { detached: true, stdio: 'ignore' });
+    viewer.on?.('error', () => {});
+    viewer.unref?.();
+    return path;
+  } catch { return null; }
+}
+
+async function launchAttached(electronArgs, { launchedAt } = {}) {
+  const executable = await resolveElectronExecutable({ report: createProgressReporter() });
+  const failed = launchFailure(executable);
   // Windows refusing the file throws here, synchronously, rather than
   // emitting 'error' on the child.
   let child;
-  try { child = spawn(executable, [entrypoint, ...process.argv.slice(3)], { stdio: ['inherit', 'inherit', 'inherit', 'ipc'], env }); }
+  try { child = spawn(executable, electronArgs, { stdio: ['inherit', 'inherit', 'inherit', 'ipc'], env: desktopEnvironment(launchedAt) }); }
   catch (error) { throw failed(error); }
   const graceful = createGracefulStop(child);
   const onSigint = () => graceful.stop('SIGINT');
@@ -567,9 +629,10 @@ function existingDirectory(read) {
 // What "Restart to update" spawns: the install folder's launcher, in the
 // folder this EDITH was started in. That folder is the workspace, and saved
 // chats only restore into the workspace they were saved in. The home folder
-// stands in when it is gone.
+// stands in when it is gone. Detached: the launcher exits once the window
+// starts.
 export function relaunchCommand({ node, root, cwd = () => process.cwd() }) {
-  return [node, [join(root, 'src', 'main.js'), 'desktop'],
+  return [node, [join(root, 'src', 'main.js'), 'desktop', DETACH_FLAG],
     { detached: true, stdio: 'ignore', windowsHide: true, cwd: existingDirectory(cwd) ?? homedir() }];
 }
 
@@ -580,7 +643,7 @@ export function relaunchCommand({ node, root, cwd = () => process.cwd() }) {
 // node src/desktop/launch.js [entrypoint]
 //   Starts the desktop app (the smoke test passes its own entrypoint).
 async function runCli(args) {
-  if (args[0] !== '--check') return launchDesktop(args[0] ? resolve(args[0]) : undefined);
+  if (args[0] !== '--check') return launchDesktop(args[0] ? resolve(args[0]) : undefined, { args: args.slice(1) });
   return runRuntimeCheck(args.slice(1));
 }
 

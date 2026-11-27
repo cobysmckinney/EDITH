@@ -42,6 +42,7 @@ export function createStore() {
     maxWorking: 0, working: 0, awaitingApproval: 0,
     sessions: [], setupRequired: false, scheduleVersion: 0, runsFinished: 0, updateStatus: null,
     globalActivity: [], drawerOpen: false, activitySerial: 0,
+    showChatRequest: 0,   // counts 'show-chat' events: the window shows the chat page
   };
 }
 
@@ -343,6 +344,8 @@ export function receiveEvent(store, event, now = Date.now()) {
     case 'schedule-changed': return { ...store, scheduleVersion: store.scheduleVersion + 1 };
     case 'update-status': return event.view && typeof event.view === 'object' ? { ...store, updateStatus: event.view } : store;
     case 'activity': return addGlobalActivity(store, event, now);
+    // A notification about this chat was clicked.
+    case 'show-chat': return store.chats[event.id] ? { ...store, selectedChatId: event.id, showChatRequest: store.showChatRequest + 1 } : store;
     default: return store;
   }
 }
@@ -565,6 +568,10 @@ const needsAttention = (summary) => Object.hasOwn(ATTENTION_ORDER, summary.statu
 // Newest first.
 const byNewest = (a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0);
 const byUrgency = (a, b) => (ATTENTION_ORDER[a.status] - ATTENTION_ORDER[b.status]) || byNewest(a, b);
+
+// How many open chats wait on the user (the sidebar's Needs attention, and
+// bots' chats with something new), for the "Show sidebar" buttons.
+export const waitingOnUser = (list) => list.filter((summary) => !summary.settled && needsAttention(summary)).length;
 
 // The sidebar's chat sections: Needs attention (waiting on the user), Working
 // (running), Open (the other open chats, newest first), then Settled (most
