@@ -23,6 +23,8 @@ export function createChat(id) {
     activity: [], reasoning: false,
     // A follow-up sent while the task runs, until EDITH reads it: { text }.
     followUp: null,
+    // The unfinished task the next message continues: { objective, outcome }.
+    continuation: null,
     // The side question (/btw) and its answer, shown in a panel over the
     // message box: { id, question, text, status, error }. Not conversation.
     side: null,
@@ -229,6 +231,8 @@ export function applyChatEvent(chat, event, now = Date.now(), replay = false) {
     case 'step-progress': return progressStep(chat, event);
     case 'step-finish': return finishStep(chat, event, now);
     case 'plan': return { ...chat, plan: Array.isArray(event.plan) ? event.plan : [] };
+    case 'continuation': return { ...chat, continuation: typeof event.continuation?.objective === 'string'
+      ? { objective: event.continuation.objective, outcome: String(event.continuation.outcome ?? '') } : null };
     case 'usage': return { ...setTurnUsage(chat, event.text), sessionUsage: String(event.sessionText ?? '') };
     case 'activity': return addActivity(chat, activityEntry(`activity-${chat.id}-${event.seq ?? now}`, event, now));
     case 'clear-activity': return { ...chat, activity: [] };

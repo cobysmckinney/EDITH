@@ -11,6 +11,7 @@ import { MEMORY_TOOL_DEFINITIONS } from "./memory.js";
 import { AGENT_TOOL_DEFINITIONS } from "./agent-tools.js";
 import { FEATURE_TOOL_DEFINITIONS, FEATURE_READ_ONLY_TOOLS, withFeatureParameters } from "./features/index.js";
 import { LOAD_TOOLS_DEFINITION, LOAD_TOOLS_NAME } from "./toolsets.js";
+import { ASK_USER_DEFINITION, ASK_USER_NAME } from "./agent/ask-user.js";
 import { sourceSkillApprovalText } from "./learning/from-source.js";
 import { overwriteApprovalDetail, deleteApprovalDetail } from "./file-change-preview.js";
 
@@ -35,6 +36,7 @@ export const READ_ONLY_TOOLS = new Set([
   "use_skill",
   "view_image",
   LOAD_TOOLS_NAME,
+  ASK_USER_NAME,
   ...FEATURE_READ_ONLY_TOOLS,
 ]);
 
@@ -280,7 +282,7 @@ export const TOOL_DEFINITIONS = withFeatureParameters([
           },
           case_sensitive: {
             type: "boolean",
-            description: "Match case exactly. Defaults to false.",
+            description: "Match case exactly.",
           },
           include_skipped: { type: "boolean", description: "Also search the folders skipped by default." },
         },
@@ -316,7 +318,7 @@ export const TOOL_DEFINITIONS = withFeatureParameters([
           },
           include_directories: {
             type: "boolean",
-            description: "Also match directory names. Defaults to false.",
+            description: "Also match directory names.",
           },
           include_skipped: { type: "boolean", description: "Also enter the folders skipped by default." },
         },
@@ -420,6 +422,8 @@ export const TOOL_DEFINITIONS = withFeatureParameters([
   ...webToolDefinitions(),
   ...MEMORY_TOOL_DEFINITIONS,
   ...AGENT_TOOL_DEFINITIONS,
+  // A question to the user mid-task (src/agent/ask-user.js).
+  ASK_USER_DEFINITION,
   // Adds on-demand tool groups (src/toolsets.js) to the conversation.
   LOAD_TOOLS_DEFINITION,
   computerDefinition,

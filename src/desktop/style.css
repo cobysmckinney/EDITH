@@ -385,6 +385,8 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .choices { display: flex; flex-direction: column; gap: 4px; margin-top: 12px; }
 .choice { width: 100%; padding: 10px 14px; border: 1px solid transparent; border-radius: var(--radius); background: var(--raised); text-align: left; }
 .choice:hover, .choice:focus-visible { background: var(--hover); border-color: var(--bronze); }
+/* A question from EDITH mid-task (ask_user): the question reads as text, not a caption. */
+.ask-card .prompt-head p.ask-question { color: var(--ink); font-size: 14px; }
 .approval-risky { border-color: var(--pomegranate); border-left-color: var(--pomegranate); background: linear-gradient(var(--pomegranate-deep), var(--pomegranate-deep)) top / 100% 4px no-repeat, var(--panel); }
 .approval-risky .prompt-icon { background: var(--pomegranate); color: var(--marble-ink); }
 .approval-risky h2 { color: var(--pomegranate); }
@@ -448,6 +450,11 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .plan-blocked .plan-mark { color: var(--pomegranate); }
 .status-line { padding: 0 4px 6px; color: var(--bronze); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .force-quit { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 6px 2px; color: var(--muted); font-size: 13px; }
+
+/* The unfinished task the next message continues, just above the message box. */
+.continuing-chip { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 0 4px 6px; color: var(--muted); font-size: 12px; }
+.continuing-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.continuing-chip .link-button { flex-shrink: 0; padding: 0; border: 0; background: none; color: var(--bronze); font-size: 12px; text-decoration: underline; cursor: pointer; }
 
 /* The chat's working folder, just above the message box. */
 .folder-bar { display: flex; align-items: center; gap: 2px; min-width: 0; padding: 0 4px 6px; }

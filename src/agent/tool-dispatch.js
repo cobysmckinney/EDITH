@@ -8,7 +8,7 @@
 // its history, toolset, signal, UI sink and policy, so a subagent's calls go
 // through exactly the same approval, evidence and recovery rules as EDITH's.
 import { MAX_PARALLEL_TOOLS, APPROVALS_PATH } from "../constants.js";
-import { isReadOnlyTool } from "../tool-definitions.js";
+import { isReadOnlyTool, TOOL_DEFINITIONS } from "../tool-definitions.js";
 import { boundToolResult, toolOperationKey, toolResultFingerprint, awaitWithSignal, isToolFailure } from "../tool-results.js";
 import { toolResultMessage } from "../protocol.js";
 import { imageMessageForComputerResult } from "../vision.js";
@@ -155,10 +155,12 @@ const updateRejection = () => ({ error: 'Not executed: task update received befo
 // own effects. The delegation itself is never an action in the task record.
 // Presenting a plan changes nothing either; once approved the chat leaves
 // plan mode, so its definition (and read-only effect) is gone by the time it
-// is recorded. A feature keeps a tool of its own out of the record with
-// `evidence: false` on the definition (src/features/index.js).
+// is recorded. A built-in or feature tool keeps itself out of the record with
+// `evidence: false` on its definition (ask_user; src/features/index.js).
+const UNRECORDED_TOOLS = new Set([...FEATURE_UNRECORDED_TOOLS,
+  ...TOOL_DEFINITIONS.filter((definition) => definition.evidence === false).map((definition) => definition.function.name)]);
 const recordsEvidence = (tool) => tool.name !== "save_skill" && tool.name !== DELEGATE_TOOL_NAME && tool.name !== "propose_plan" &&
-  !FEATURE_UNRECORDED_TOOLS.has(tool.name);
+  !UNRECORDED_TOOLS.has(tool.name);
 // Non-consecutive loop detection (detectRepetition).
 const CYCLE_WINDOW = 12;
 const CYCLE_REPEATS = 5;
