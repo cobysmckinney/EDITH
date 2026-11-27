@@ -29,7 +29,7 @@ Write fields only after the user accepts a rubric.
 4. Decide category, priority and owner using the rubric. Cite the ticket facts behind each choice. When a decision hinges on missing information, propose a request-for-info comment instead of guessing. Done when every ticket has a disposition and a one-line reason.
 5. Write only authorized updates. Just before writing, confirm the ticket ID on screen and the current values; someone else may have changed them. Change only the intended fields and preserve the rest. Read existing comments before posting to avoid duplicates.
 6. Read back. Reload the ticket and confirm the saved values on the same ticket ID. A successful click or toast is not proof. If read-back fails, mark the result uncertain and inspect before any retry; never blindly resubmit.
-7. Continue through the batch. For batches over about 10, keep the ledger in a workspace file when authorized.
+7. Continue through the batch. When the tickets come as a CSV file with stable ticket IDs (up to 100), use the batch ledger (load_tools batch): propose a disposition per ticket (label such as "P2 network"), defer the rest, put batch_link {"revision","row_id"} on the one browser or graph_request call that saves each disposition, and batch_export the results for the user. Otherwise, for batches over about 10, keep the ledger in a workspace file when authorized.
 
 ## Ledger
 

@@ -70,9 +70,11 @@
 //                turn is { userText, skills } (the current message, the chat's skills).
 //                Turn notes go at the end of the request, never in its cached prefix.
 //   parameters:  { toolName: { property: schema } }, optional. Extra optional
-//                parameters for a built-in tool's definition (the batch
-//                ledger's edit_file batch_link); the feature's dispatch hooks
-//                give them meaning.
+//                parameters for another tool's definition (the batch
+//                ledger's batch_link on edit_file, browser, graph_request);
+//                the feature's dispatch hooks give them meaning. The tool's
+//                own preflight, assess, approval detail and handler get the
+//                arguments without them (ownToolArgs).
 //   dispatch:    optional hooks that bind any tool call (including built-in
 //                ones) to the feature's state around dispatch. Each `ctx` is
 //                { state, featureStates, taskId, signal }; a hook that returns
@@ -333,6 +335,18 @@ export function withFeatureParameters(definitions) {
   });
 }
 
+// A call's arguments as the tool's own code sees them: without the
+// parameters features added to its definition (see `parameters` above), which
+// belong to those features' dispatch hooks. The same object when it has none.
+export function ownToolArgs(name, args) {
+  if (!args || typeof args !== "object") return args;
+  const added = FEATURES.flatMap((feature) => Object.keys(feature.parameters?.[name] ?? {})).filter((key) => Object.hasOwn(args, key));
+  if (!added.length) return args;
+  const own = { ...args };
+  for (const key of added) delete own[key];
+  return own;
+}
+
 // --- Dispatch hooks (see `dispatch` above) ---------------------------------
 // context: { signal, taskId }. Each helper calls every feature's hook in
 // FEATURES order and stops at the first refusal.
@@ -421,7 +435,7 @@ export function restoreFeatureSessionFields(states = {}, saved = {}, taskId) {
 export function featurePreflight(tool, context = {}) {
   for (const feature of FEATURES) {
     const preflight = feature.preflight?.[tool?.name];
-    if (typeof preflight === "function") return preflight(tool.args ?? {}, context);
+    if (typeof preflight === "function") return preflight(ownToolArgs(tool.name, tool.args ?? {}), context);
   }
   return null;
 }
@@ -445,7 +459,7 @@ export function featureToolLocation(states = {}, tool) {
 export async function assessFeatureTool(tool, options = {}) {
   for (const feature of FEATURES) {
     const assess = feature.assess?.[tool?.name];
-    if (assess) return assess(tool.args ?? {}, options);
+    if (assess) return assess(ownToolArgs(tool.name, tool.args ?? {}), options);
   }
   return null;
 }

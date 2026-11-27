@@ -18,7 +18,7 @@ import { loadApprovalRules, decideApproval, addApprovalRule, alwaysAllowRule, de
 import { reportIncident } from "../incidents.js";
 import { workspaceDirectory } from "../workspace.js";
 import { featurePreflight, featureToolLocation, assessFeatureTool, prepareFeatureCall, bindFeatureCall, checkFeatureCall, notifyFeatureEvidence, featureResultImage,
-  FEATURE_UNRECORDED_TOOLS } from "../features/index.js";
+  FEATURE_UNRECORDED_TOOLS, ownToolArgs } from "../features/index.js";
 import { imageMessageForFile } from "../agent-tools.js";
 
 export const DELEGATE_TOOL_NAME = "delegate_task";
@@ -114,7 +114,7 @@ async function approvalRequest(tool, definition, risk, context) {
   const request = risk ? { ...tool, risk } : tool;
   if (typeof definition?.approvalDetail !== "function") return request;
   try {
-    const detail = await definition.approvalDetail(tool.args ?? {}, context);
+    const detail = await definition.approvalDetail(ownToolArgs(tool.name, tool.args ?? {}), context);
     // No detail for this call: the tool's usual approval text.
     if (!detail) return request;
     const findings = [...(risk?.findings ?? []), ...(detail?.risk?.findings ?? [])];
@@ -304,7 +304,8 @@ export function installToolDispatch(ctx) {
         hookContext({ signal: context.signal, actionId: actionIds.get(tool) ?? null }));
       if (featureRefusal) return featureRefusal;
       onDispatch();
-      return handler(tool.args, context);
+      // Parameters a feature added (a batch_link) are its hooks', not the tool's.
+      return handler(ownToolArgs(tool.name, tool.args), context);
     }), context.signal);
     if (tool.name === "save_skill" && result?.action === "skill_saved") ctx.skillAuthoringName = "";
     return result;

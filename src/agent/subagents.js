@@ -50,7 +50,7 @@ export const SUBAGENT_EXCLUDED_TOOLS = new Set([
   "shell_session", "run_shell_elevated", "admin_session",
   "host_add", "host_update", "host_remove", "host_credential_set", "host_note",
   "script_save", "script_delete", "script_generate_tests",
-  "batch_begin", "batch_interpret", "batch_read", "batch_report",
+  "batch_begin", "batch_interpret", "batch_read", "batch_report", "batch_export",
 ]);
 
 const nameOf = (definition) => definition.function?.name;
