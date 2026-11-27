@@ -73,7 +73,7 @@ export function installLearningHook(ctx) {
   function requestFinished(request, current, outcome) {
     // A /learn task writes its skills itself; a continuation of it (/continue
     // is an ordinary turn) is not reviewed for more.
-    const info = request.kind === "turn" && !ctx.learningSource?.() ? turnInfo(current) : null;
+    const info = request.kind === "turn" && !ctx.learningSource() ? turnInfo(current) : null;
     if (!info) return;
     notifyRequestFinished(ctx.featureStates, ctx.agentId, { ...baseEvent(), kind: request.kind, outcome, info });
   }

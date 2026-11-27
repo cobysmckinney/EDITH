@@ -82,7 +82,7 @@ export function installRootFrame(ctx) {
       storage: SESSION_LIMITS,
       policy: rootPolicy,
       // Plan mode refuses changes before anyone is asked (src/agent/modes.js).
-      admit: (tool) => ctx.admitInMode?.(tool, turn) ?? null,
+      admit: (tool) => ctx.admitInMode(tool, turn),
     };
     return turn;
   }

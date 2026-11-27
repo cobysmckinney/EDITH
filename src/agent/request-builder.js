@@ -41,7 +41,7 @@ export function installRequestBuilder(ctx) {
     const notes = { ...turn.notes };
     // A /learn task (and a /continue of it) carries its standards here, where
     // compaction of a long run cannot drop them.
-    const learningSource = ctx.learningSource?.();
+    const learningSource = ctx.learningSource();
     if (learningSource) notes[LEARN_NOTE_TITLE] = learnStandards(learningSource);
     if (ctx.latestTaskUpdate?.taskId === ctx.activeTaskEvidence?.taskId && ctx.latestTaskUpdate.status === 'applied') {
       notes['Task correction (continuation note)'] = `An update was applied. Current correction: ${ctx.latestTaskUpdate.text.slice(0, 500)}${ctx.latestTaskUpdate.text.length > 500 ? ' [note abbreviated; consult saved task history before acting]' : ''}. Do not replay earlier proposed actions.`;
@@ -53,10 +53,10 @@ export function installRequestBuilder(ctx) {
   // turn state, and a builder that protects an applied task correction.
   function rootRequestContext(turn) {
     const { mode, tunables } = turn;
-    const confirm = ctx.confirmTools?.(tunables) ?? tunables.confirmTools;
+    const confirm = ctx.confirmTools(tunables);
     const memory = conversationMemory();
     const categories = { "Tool approval": confirm ? "required" : "autonomous (no host confirmation)",
-      "Approval mode": ctx.modeNote?.(tunables) ?? "",
+      "Approval mode": ctx.modeNote(tunables) ?? "",
       ...(ctx.resumeNotice ? { "Resumed history": ctx.resumeNotice } : {}) };
     categories.Memory = "Saved memories about the user (read one with memory_search):\n" + memory.index;
     Object.assign(categories, featureContextCategories());
@@ -140,7 +140,7 @@ export function installRequestBuilder(ctx) {
         turn.sink.activity("Screenshot omitted because the complete request exceeded MAX_CONTEXT_CHARS; text results remain available.", "warning");
       }
     }
-    ctx.recordContextRequest?.(turn, build, measuredTools, measured.chars);
+    ctx.recordContextRequest(turn, build, measuredTools, measured.chars);
     // Images cost tokens unrelated to their characters, so only text-only
     // requests calibrate the characters-per-token ratio.
     return { messages, providerTools, textChars: images ? null : measured.chars };
@@ -150,7 +150,7 @@ export function installRequestBuilder(ctx) {
     history.splice(0, history.length, ...compaction.history);
     // The prefix changed anyway: take a fresh memory index with it.
     ctx.memorySnapshot = null;
-    if (compaction.dropCount) ctx.noteCompaction?.();
+    if (compaction.dropCount) ctx.noteCompaction();
     if (compaction.forStorage) ui.activity("The saved conversation was nearing its size limit, so earlier turns were compacted to keep it saving.");
     if (compaction.summaryError) ui.activity(`Model summary failed; used the deterministic record instead: ${compaction.summaryError.message}`, "warning");
     if (compaction.shortened) ui.activity(`Shortened ${compaction.shortened} earlier tool results in the current task to fit MAX_CONTEXT_CHARS.`);

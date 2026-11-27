@@ -92,7 +92,7 @@ export function installToolGroups(ctx) {
     if (root?.groups !== ctx.activeToolGroups) {
       root = createToolset({
         // Plan mode adds propose_plan (src/agent/modes.js).
-        getDefinitions: () => ctx.modeDefinitions?.(ctx.combinedToolDefinitions) ?? ctx.combinedToolDefinitions,
+        getDefinitions: () => ctx.modeDefinitions(ctx.combinedToolDefinitions),
         getRegistry: () => ctx.combinedToolRegistry,
         groups: ctx.activeToolGroups,
         onLoaded: (added) => ui.activity(`Tool groups loaded: ${added.join(", ")}`),

@@ -197,7 +197,7 @@ export function installSubagents(ctx) {
     const { mode, tunables, toolset } = child;
     const categories = {
       "Tool approval": child.agent.readOnly ? "read-only subagent (changes are refused by the host)"
-        : (ctx.confirmTools?.(tunables) ?? tunables.confirmTools) ? "required" : "autonomous (no host confirmation)",
+        : ctx.confirmTools(tunables) ? "required" : "autonomous (no host confirmation)",
       ...(toolset.definitions.some((definition) => nameOf(definition) === "memory_search")
         ? { Memory: "Saved memories about the user (read one with memory_search):\n" + memoryIndexText() } : {}),
       ...featureContextCategories(),
@@ -258,7 +258,7 @@ export function installSubagents(ctx) {
     return (tool) => {
       const { agent, current } = child;
       // Switching the chat to plan mode stops a subagent's changes too.
-      const planned = ctx.admitInMode?.(tool, child);
+      const planned = ctx.admitInMode(tool, child);
       if (planned) return planned;
       if (agent.readOnly && !isReadOnlyTool(tool.name, child.toolset.definitions, tool.args)) {
         return { error: `Not executed: the ${agent.label} subagent is read-only. Report what needs changing as a gap instead.`, not_executed: true, denied: true };

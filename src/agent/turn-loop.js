@@ -163,7 +163,7 @@ export function installTurnLoop(ctx) {
     const model = turn.modelName ?? ctx.currentModel();
     const recorded = usage.record(reply.usage, { prices: turn.tunables.prices, requestChars: turn.modelName ? null : textChars, model });
     if (!recorded) return;
-    ctx.recordPromptTokens?.(turn, recorded);
+    ctx.recordPromptTokens(turn, recorded);
     publishUsage();
   }
 

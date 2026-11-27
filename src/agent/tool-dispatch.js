@@ -198,7 +198,7 @@ export function installToolDispatch(ctx) {
       authorizedSkillName: ctx.skillAuthoringName, conversationId: ctx.conversationId,
       // What a running /learn task learns from ("" otherwise): save_skill
       // then takes the skills the model names.
-      learningSource: ctx.learningSource?.() ?? "",
+      learningSource: ctx.learningSource() ?? "",
       // Where relative paths start: the chat's folder, else the directory
       // EDITH was started from. Custom tools read it instead of process.cwd().
       workspace: workspaceDirectory(),
@@ -238,7 +238,7 @@ export function installToolDispatch(ctx) {
       return assessment.blocked;
     }
     const { decision, source, risk, policy, folder, overrides } = decideApproval(tool, {
-      readOnly: readOnly(turn, tool), confirmTools: ctx.confirmTools?.(tunables) ?? tunables.confirmTools,
+      readOnly: readOnly(turn, tool), confirmTools: ctx.confirmTools(tunables),
       confirmToolsSkip: tunables.confirmToolsSkip, approval: definition?.approval, rules: approvalRules.rules,
       parsedFindings: preflight?.findings, toolFindings: assessment?.findings, policy: assessment?.policy,
       alwaysConfirm: definition?.alwaysConfirm === true, location, learning: Boolean(context.learningSource),
@@ -434,7 +434,7 @@ export function installToolDispatch(ctx) {
     sink.toolFinished(tool, result);
     if (!turn.signal.aborted) sink.activity(summarizeToolResult(result, tool), "detail");
     const failed = isToolFailure(result);
-    ctx.recordToolCall?.(turn, tool, result, failed, failed ? summarizeToolResult(result, tool) : "");
+    ctx.recordToolCall(turn, tool, result, failed, failed ? summarizeToolResult(result, tool) : "");
     turn.onToolOutcome?.(tool, result, failed);
     detectRepetition(turn, tool, result, failed);
     if (tool.name === "computer") queueObservationImage(turn, tool, result);

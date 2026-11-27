@@ -53,9 +53,39 @@ import { installCommands } from "./agent/commands.js";
 import { installLifecycle } from "./agent/lifecycle.js";
 import { installLearningHook } from "./agent/learning-hook.js";
 import { installSideQuestion } from "./agent/side-question.js";
+import { assertAgentContract } from "./agent/agent-contract.js";
 import { runFeatureAction } from "./features/index.js";
 
 export { interactiveSetup, pathHasSymlink, normalizeMaxToolRounds, toolLocation, groupToolBatches, summarizeToolResult };
+
+// The agent modules, by the name AGENT_CONTRACT lists their functions under
+// (src/agent/agent-contract.js). Each installs its shared functions onto
+// ctx; they reach one another through ctx only when they run, so the order
+// is the documented one, not a requirement.
+export const AGENT_MODULES = Object.freeze([
+  ["directory", installDirectory],
+  ["recovery", installRecovery],
+  ["host-posts", installHostPosts],
+  ["settings", installSettings],
+  ["tool-groups", installToolGroups],
+  ["tool-dispatch", installToolDispatch],
+  ["learning-hook", installLearningHook],
+  ["context-budget", installContextBudget],
+  ["request-builder", installRequestBuilder],
+  ["turn-loop", installTurnLoop],
+  ["root-frame", installRootFrame],
+  ["context-report", installContextReport],
+  ["subagents", installSubagents],
+  ["quota-pause", installQuotaPause],
+  ["modes", installModes],
+  ["ask-user", installAskUser],
+  ["continuation", installContinuation],
+  ["command-handlers", installCommandHandlers],
+  ["request", installRequests],
+  ["side-question", installSideQuestion],
+  ["commands", installCommands],
+  ["lifecycle", installLifecycle],
+].map(([name, install]) => Object.freeze({ name, install })));
 
 // Content-free agent state for debug packs (counts and timings only).
 function debugState(ctx) {
@@ -88,28 +118,9 @@ function connectDiagnostics(ctx) {
 //   onSettingsChanged()     called after this agent changed global settings
 export function createAgent(ui, dependencies = {}) {
   const ctx = createAgentContext(ui, dependencies);
-  installDirectory(ctx);
-  installRecovery(ctx);
-  installHostPosts(ctx);
-  installSettings(ctx);
-  installToolGroups(ctx);
-  installToolDispatch(ctx);
-  installLearningHook(ctx);
-  installContextBudget(ctx);
-  installRequestBuilder(ctx);
-  installTurnLoop(ctx);
-  installRootFrame(ctx);
-  installContextReport(ctx);
-  installSubagents(ctx);
-  installQuotaPause(ctx);
-  installModes(ctx);
-  installAskUser(ctx);
-  installContinuation(ctx);
-  installCommandHandlers(ctx);
-  installRequests(ctx);
-  installSideQuestion(ctx);
-  installCommands(ctx);
-  installLifecycle(ctx);
+  for (const { install } of AGENT_MODULES) install(ctx);
+  // A module left out, or a function renamed on one side, fails here.
+  assertAgentContract(ctx);
   // Cua authorization reaches this agent's serial approval prompt while it
   // holds the computer lease (src/agent/computer-lease.js).
   ctx.unregisterComputerUser = registerComputerUser(ctx);

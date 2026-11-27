@@ -428,7 +428,7 @@ export function installCommands(ctx) {
     // in History) leaves it waiting.
     // A side question (/btw) does not act on the task either.
     const leavesTask = isCommand && (command === "/stop" || command === "/btw");
-    if (!leavesTask && options.housekeeping !== true && ctx.cancelPendingResume?.()) ui.activity("Automatic continuation cancelled.");
+    if (!leavesTask && options.housekeeping !== true && ctx.cancelPendingResume()) ui.activity("Automatic continuation cancelled.");
     // quiet: asked by a host button outside this conversation (see sessionCommand).
     const request = { raw, offered, command, quiet: options.housekeeping === true };
     if (handler?.beforeReady) return handler(argument, request);

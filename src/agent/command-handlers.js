@@ -81,7 +81,7 @@ export function installCommandHandlers(ctx) {
       // be orphaned by the swap below and leave the chat busy for good.
       if (ctx.operation) throw new Error("A request started while the session was loading. Nothing changed; use /stop, then /resume again.");
       ctx.releaseCheckpoint();
-      ctx.cancelSideQuestion?.();
+      ctx.cancelSideQuestion();
       ctx.generation++;
       ctx.conversation = restored;
       ctx.restoreTaskState(saved);
@@ -108,7 +108,7 @@ export function installCommandHandlers(ctx) {
       ctx.publishMeta();
       // ui.reset() cleared the plan and the unfinished task that restoreTaskState published.
       ui.setPlan?.(ctx.plan);
-      ctx.publishContinuation?.();
+      ctx.publishContinuation();
       // The reader sees the conversation and one short line; the caution
       // about saved requests (ctx.resumeNotice) is for the model.
       for (const entry of historyEntries(ctx.conversation, { bridge: ctx.toolMode === "bridge" })) ui.message(entry.role, entry.text);
