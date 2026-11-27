@@ -26,7 +26,7 @@ import { killProcessTree as killTree } from "./process-tree.js";
 import { createServer } from "node:net";
 import { randomBytes } from "node:crypto";
 import { StringDecoder } from "node:string_decoder";
-import { psQuote } from "./powershell-quote.js";
+import { psQuote, psEmbeddedText } from "./powershell-quote.js";
 import { recordDiagnostic } from "./diagnostics.js";
 import { shellLabel } from "./constants.js";
 import { shellEnvironment } from "./shell-environment.js";
@@ -308,7 +308,6 @@ const HOST_LOADER = "iex ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64S
 // loop around the command catches a break or continue that has no loop of its
 // own (see STOPPED_EARLY_MESSAGE in shell.js).
 export function buildSessionScript(command, cwd) {
-  const encoded = Buffer.from(String(command), "utf8").toString("base64");
   return [
     "$ProgressPreference = 'SilentlyContinue'",
     "$ErrorActionPreference = 'Stop'",
@@ -317,7 +316,7 @@ export function buildSessionScript(command, cwd) {
     "try {",
     ...(cwd ? [`Set-Location -LiteralPath ${psQuote(cwd)}`] : []),
     "try { [Environment]::CurrentDirectory = $ExecutionContext.SessionState.Path.CurrentFileSystemLocation.ProviderPath } catch { }",
-    `  $__edith_text = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encoded}'))`,
+    `  $__edith_text = ${psEmbeddedText(command)}`,
     "  try { $__edith_block = [ScriptBlock]::Create($__edith_text + [Environment]::NewLine + [Environment]::NewLine + '$__edith_ok = $?') }",
     "  catch { $__edith_parse = $_.Exception; while ($null -ne $__edith_parse.InnerException) { $__edith_parse = $__edith_parse.InnerException }; throw $__edith_parse }",
     "  $global:__edith_done = $false",

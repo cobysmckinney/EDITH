@@ -18,8 +18,7 @@ after(() => {
 
 const { usageLimitResetAt } = await import("../src/usage-limits.js");
 const { classifyCommand } = await import("../src/command-safety.js");
-const { bashReadOnlyProblem, parsedReadOnlyProblem } = await import("../src/remote.js");
-const { readOnlyCommandProblem } = await import("../src/health.js");
+const { bashReadOnlyProblem, parsedReadOnlyProblem, readOnlyCommandProblem } = await import("../src/read-only-commands.js");
 const { parseSchedule } = await import("../src/schedule.js");
 const { parseLegacyRunRecord } = await import("../src/run-records.js");
 const runReportText = (text) => parseLegacyRunRecord(text).report;

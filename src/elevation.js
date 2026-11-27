@@ -70,7 +70,7 @@ import { PassThrough } from "node:stream";
 import { randomBytes } from "node:crypto";
 import { PowerShellSession, SESSION_HOST_SCRIPT, PIPE_PREFIX, listen, killProcessTree } from "./ps-session.js";
 import { workspaceDirectory } from "./workspace.js";
-import { psQuote } from "./powershell-quote.js";
+import { psQuote, psEmbeddedText } from "./powershell-quote.js";
 import { runPowerShellScript } from "./powershell-run.js";
 import { isScreenLocked } from "./screen-lock.js";
 import { recordDiagnostic } from "./diagnostics.js";
@@ -118,7 +118,6 @@ const count = (outcome, extra = {}) => {
 
 // ---- launch ----------------------------------------------------------------
 
-const quotePs = psQuote;
 
 // The helper's loader: runs elevated, connects to the control pipe, checks the
 // pipe server is EDITH, authenticates and runs the host script it receives.
@@ -126,13 +125,13 @@ export function buildHelperLoader({ pipeName, token, serverPid }) {
   return [
     "$ErrorActionPreference = 'Stop'",
     "$edithUtf8 = New-Object System.Text.UTF8Encoding $false",
-    `$edithPipe = New-Object System.IO.Pipes.NamedPipeClientStream('.', ${quotePs(pipeName)}, [System.IO.Pipes.PipeDirection]::InOut, [System.IO.Pipes.PipeOptions]::Asynchronous)`,
+    `$edithPipe = New-Object System.IO.Pipes.NamedPipeClientStream('.', ${psQuote(pipeName)}, [System.IO.Pipes.PipeDirection]::InOut, [System.IO.Pipes.PipeOptions]::Asynchronous)`,
     "$edithPipe.Connect(15000)",
     "Add-Type -Namespace EdithElevation -Name NativePipe -MemberDefinition '[DllImport(\"kernel32.dll\", SetLastError = true)] public static extern bool GetNamedPipeServerProcessId(IntPtr pipe, out uint serverProcessId);'",
     "$edithServerPid = [uint32]0",
     "$edithServerOk = [EdithElevation.NativePipe]::GetNamedPipeServerProcessId($edithPipe.SafePipeHandle.DangerousGetHandle(), [ref]$edithServerPid)",
     `if (-not $edithServerOk -or $edithServerPid -ne ${Number(serverPid)}) { [Console]::Error.WriteLine('EDITH helper: the pipe server is not EDITH; stopping.'); $edithPipe.Dispose(); exit 3 }`,
-    `$edithHello = $edithUtf8.GetBytes(${quotePs(token)} + [char]10)`,
+    `$edithHello = $edithUtf8.GetBytes(${psQuote(token)} + [char]10)`,
     "$edithPipe.Write($edithHello, 0, $edithHello.Length)",
     "$edithPipe.Flush()",
     "$edithReader = New-Object System.IO.StreamReader($edithPipe, $edithUtf8)",
@@ -146,8 +145,7 @@ export function buildHelperLoader({ pipeName, token, serverPid }) {
 // stderr connected to EDITH's output pipes. Everything variable is hex or
 // base64, so nothing in it is special to cmd.
 export function buildHelperArguments({ pipeName, token, serverPid, outName, errName }) {
-  const loader = Buffer.from(buildHelperLoader({ pipeName, token, serverPid }), "utf8").toString("base64");
-  const command = `iex ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${loader}')))`;
+  const command = `iex (${psEmbeddedText(buildHelperLoader({ pipeName, token, serverPid }))})`;
   const powershell = `"${POWERSHELL_PATH()}" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ${command}`;
   return `/d /s /c "${powershell} <NUL 1>${PIPE_PREFIX}${outName} 2>${PIPE_PREFIX}${errName}"`;
 }
@@ -158,13 +156,13 @@ async function startProcessElevated({ file, args, signal }) {
   const script = [
     "$ErrorActionPreference = 'Stop'",
     "try {",
-    `  $p = Start-Process -FilePath ${quotePs(file)} -ArgumentList ${quotePs(args)} -Verb RunAs -WindowStyle Hidden -PassThru`,
-    `  [Console]::Out.Write(${quotePs(LAUNCH_MARK)} + (ConvertTo-Json -Compress -InputObject @{ ok = $true; pid = $p.Id }))`,
+    `  $p = Start-Process -FilePath ${psQuote(file)} -ArgumentList ${psQuote(args)} -Verb RunAs -WindowStyle Hidden -PassThru`,
+    `  [Console]::Out.Write(${psQuote(LAUNCH_MARK)} + (ConvertTo-Json -Compress -InputObject @{ ok = $true; pid = $p.Id }))`,
     "} catch {",
     "  $e = $_.Exception; $code = 0",
     "  while ($null -ne $e -and -not ($e -is [ComponentModel.Win32Exception])) { $e = $e.InnerException }",
     "  if ($null -ne $e) { $code = $e.NativeErrorCode }",
-    `  [Console]::Out.Write(${quotePs(LAUNCH_MARK)} + (ConvertTo-Json -Compress -InputObject @{ ok = $false; code = $code; message = $_.Exception.Message }))`,
+    `  [Console]::Out.Write(${psQuote(LAUNCH_MARK)} + (ConvertTo-Json -Compress -InputObject @{ ok = $false; code = $code; message = $_.Exception.Message }))`,
     "}",
   ].join("\n");
   const result = await runPowerShellScript(script, UAC_ANSWER_TIMEOUT_MS, signal);
