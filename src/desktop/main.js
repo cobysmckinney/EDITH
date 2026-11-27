@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, dialog, Menu, shell, powerMonitor, powerSaveBlocker, net } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, Menu, shell, powerMonitor, powerSaveBlocker, net, utilityProcess } from 'electron';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
@@ -38,6 +38,8 @@ import { startFeatureBackground } from '../features/index.js';
 import { trustSystemCertificates } from '../system-ca.js';
 import { createBrowserManager } from './browser-view.js';
 import { setBrowserHost } from '../browser/host.js';
+import { createDictationController, microphonePermissions, workerEnvironment } from './dictation.js';
+import { WORKER_PATH as DICTATION_WORKER } from '../dictation/transcriber.js';
 
 // Company root certificates from the Windows store, for HTTPS on work networks
 // (model APIs and updates), as a browser would trust them.
@@ -49,7 +51,7 @@ const page = new URL('./dist/index.html', import.meta.url).href;
 // inBackground: the window closed while chats were working; they finish
 // here, then EDITH exits. stopEverything: a quit that must not leave work
 // running (Ctrl+C, the launcher, Force quit).
-let window, chats, updates, browser, closing = false, inBackground = false, stopEverything = false, relaunchRequested = false;
+let window, chats, updates, browser, dictation, closing = false, inBackground = false, stopEverything = false, relaunchRequested = false;
 function handle(name, handler) {
   ipcMain.handle(`edith:${name}`, (event, ...args) => {
     if (event.sender !== window?.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== page) {
@@ -498,6 +500,26 @@ function installConnectionHandlers() {
   handle('connection-refresh', () => connections.refresh());
 }
 
+// Dictation (the composer's microphone): the model download in Settings and
+// transcribing recordings. The speech model runs in a utility process, so
+// its native code and memory stay out of this one. Main re-checks the audio.
+function forkDictationWorker() {
+  const child = utilityProcess.fork(DICTATION_WORKER, [], { serviceName: 'EDITH dictation', stdio: 'ignore', env: workerEnvironment() });
+  return { send: message => child.postMessage(message), onMessage: handler => child.on('message', handler),
+    onExit: handler => child.on('exit', handler), kill: () => child.kill() };
+}
+function installDictationHandlers() {
+  const downloads = updateDownloads({ transport: { fetchImpl: (url, init) => net.fetch(String(url), init), followsRedirects: true } });
+  dictation = createDictationController({ downloads, fork: forkDictationWorker });
+  handle('dictation-status', () => dictation.view());
+  handle('dictation-download', () => dictation.download());
+  handle('dictation-cancel', () => dictation.cancel());
+  handle('dictation-remove', () => dictation.remove());
+  handle('dictation-prepare', () => dictation.prepare());
+  handle('dictation-transcribe', samples => dictation.transcribe(samples));
+  app.on('will-quit', () => dictation.dispose());
+}
+
 // EDITH's own browser: the Browser panel (the user's side) and the browser
 // tool's host (the agent's side). Its pages never reach these handlers: only
 // the main window's own page passes `handle`.
@@ -670,8 +692,10 @@ app.whenReady().then(async () => {
       .catch(error => reportIncident('renderer_reload_failed', { error, phase: 'desktop' }));
   });
   window.webContents.on('will-navigate', event => event.preventDefault());
-  window.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
-  window.webContents.session.setPermissionCheckHandler(() => false);
+  // Only the microphone, for dictation; every other permission is refused.
+  const permissions = microphonePermissions({ contents: () => window?.webContents, page, allowed: () => Boolean(dictation?.installed()) });
+  window.webContents.session.setPermissionRequestHandler(permissions.request);
+  window.webContents.session.setPermissionCheckHandler(permissions.check);
   window.on('focus', () => window.flashFrame(false));
   chats = createChats();
   const scheduler = startScheduler({ notify: sendRunNotification, onEvent: ({ type, job, result, removed }) => {
@@ -703,6 +727,7 @@ app.whenReady().then(async () => {
   installConnectionHandlers();
   installDataHandlers();
   installBrowserHandlers();
+  installDictationHandlers();
   // Offered when a stop does not finish: release the scheduler lock and every
   // chat's checkpoint (agent.quit does that first, synchronously), then exit
   // without waiting on the stuck work.

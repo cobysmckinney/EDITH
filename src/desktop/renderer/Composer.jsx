@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { BRAND } from './brand.js';
+import { DictationButton } from './Dictation.jsx';
+import { insertDictation } from './dictation-recorder.js';
 import { BUSY_ATTACH_MESSAGE, BUSY_COMMAND_MESSAGE, EMPTY_SIDE_QUESTION_MESSAGE, STAGED_ATTACHMENTS_NOTE, busyInputAction, canSend, commandSuggestions, pasteAction, sideQuestion } from './composer-input.js';
 
 const api = window.edith;
@@ -133,6 +135,17 @@ export function Composer({ chatId, busy, waiting, commands, saved, onDraft, onSu
       addAttachments(file.arrayBuffer().then(buffer => api.chats.attachData(chatId, file.name || 'pasted-image.png', new Uint8Array(buffer))).then(item => [item]));
     }
   };
+  // Dictated words go where the cursor is (or replace the selection).
+  const insertDictated = words => {
+    const field = input.current;
+    let caret = null;
+    setText(current => {
+      const result = insertDictation(current, field?.selectionStart, field?.selectionEnd, words);
+      caret = result.caret;
+      return result.text;
+    });
+    requestAnimationFrame(() => { if (caret === null || !field) return; field.focus(); field.setSelectionRange(caret, caret); });
+  };
   // A side question leaves the task and any staged attachments as they are.
   const askAside = (value, question) => {
     if (!question) { onError(new Error(EMPTY_SIDE_QUESTION_MESSAGE)); return; }
@@ -196,6 +209,7 @@ export function Composer({ chatId, busy, waiting, commands, saved, onDraft, onSu
         onChange={event => { setText(event.target.value); setSelected(0); }} onKeyDown={keyDown} onPaste={pasteFiles}
         aria-label={inputLabel} aria-controls={suggestions.length ? 'suggestions' : undefined} aria-autocomplete="list"
         aria-activedescendant={suggestions.length ? `suggestion-${selected}` : undefined} placeholder={placeholder} disabled={waiting} />
+      <DictationButton disabled={waiting} onText={insertDictated} onError={onError} />
       <button id="send" className="send-button" type="submit" aria-label="Send message" hidden={busy} disabled={!text.trim() && !attachments.length}><Icon name="arrow" /></button>
       <button id="update-task" className="send-button update-button" type="submit" hidden={!busy} disabled={!text.trim()}
         aria-label={aside ? 'Ask the side question' : 'Send follow-up'}

@@ -38,6 +38,14 @@
   them or let the browser tool answer, never send one without asking, and
   never give the model a certificate's details. The card's PIN is asked by
   the operating system in its own window and never passes through EDITH.
+- Dictation (the composer's microphone) runs Parakeet Unified English 0.6B on
+  this computer through sherpa-onnx-node, in an Electron utility process
+  (src/dictation/worker.js), never in the main process. The model is a
+  download the user starts, pinned by SHA-256 in
+  src/dictation/parakeet-model.json and served from the release tree's
+  models/<id>/. The window gets the microphone only while the model is
+  installed, only for audio; audio and transcripts never leave the machine
+  or reach diagnostics.
 - `run_shell` uses Windows PowerShell on Windows and bash on Linux/macOS.
 - Electron is the desktop UI runtime. `npm start desktop` opens the app;
   `npm start` keeps the readline interface. Both share the same agent and tools.

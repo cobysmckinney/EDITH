@@ -32,7 +32,8 @@
     "@trycua/cua-driver": "0.28.2",
     "openai": "7.23.0",
     "pdfjs-dist": "6.3.289",
-    "saxes": "6.0.0"
+    "saxes": "6.0.0",
+    "sherpa-onnx-node": "2.0.3"
   },
   "devDependencies": {
     "react": "19.2.4",
