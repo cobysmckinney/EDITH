@@ -19,8 +19,9 @@
 # Run again where EDITH is installed, it brings that copy up to date the way
 # Settings, Updates does: the newer release is downloaded beside the installed
 # one and starts the next time EDITH does.
-# Everything is per user; no administrator rights are needed. Remove EDITH by
-# deleting its folder and shortcuts.
+# Everything is per user; no administrator rights are needed. Remove EDITH
+# (it asks first, and keeps your data in ~.edith) with:
+#   node "$env:LOCALAPPDATAProgramsEDITHsrcmain.js" uninstall
 
 function Install-Edith {
   $ErrorActionPreference = 'Stop'

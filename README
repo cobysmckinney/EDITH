@@ -443,6 +443,22 @@ INSTALLING AND MOVING EDITH
            EDITH_NODE if node is not on PATH or in the standard Node.js
            install folder. Re-run after moving the EDITH folder.
 
+       Uninstalling an installed copy (the website's installers):
+       node src/main.js uninstall [--data] [--yes]   (edith uninstall)
+           Lists what it found, with sizes, and asks once, then removes the
+           shortcuts or applications-menu entry that run this copy, the edith
+           command, the unpacked desktop runtime (%LOCALAPPDATA%/edith-electron,
+           shared by every EDITH on the computer and downloaded again when
+           needed) and the install folder. ~/.edith is kept unless --data is
+           given. Node.js is never touched. A runtime under Program Files
+           (-AllUsers) and all-users shortcuts are listed as needing an
+           administrator. It refuses in a git checkout, and while EDITH runs
+           (the app, chats finishing in the background, the terminal or the
+           scheduler). install-edith.ps1 -Remove [-Data] and install-edith.sh
+           --remove [--data] run it in an installed copy. Electron's own cache
+           (%APPDATA%/Electron) is left in place, since other Electron apps run
+           from source may share it.
+
        Vendored bundle — for transferring to the work computer:
        npm run release:vendored   (npm run bundle remains an alias)
            Writes release/vendored/EDITH-<version>-vendored-<commit>.zip from the last commit and

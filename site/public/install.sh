@@ -9,7 +9,8 @@
 #
 # Run it again to update: a newer release is downloaded beside the installed
 # one and starts the next time EDITH does. Without EDITH_CHANNEL an installed
-# copy keeps the channel it follows.
+# copy keeps the channel it follows. Remove it (it asks first, and keeps your
+# data in ~/.edith) with: edith uninstall
 #
 # It needs Node.js 22.13 or newer, then downloads install.mjs from this site
 # and runs it: it checks the release's Ed25519 signature and every file's

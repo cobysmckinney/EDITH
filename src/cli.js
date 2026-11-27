@@ -139,6 +139,8 @@ const MODES = {
   check: (argv) => import("./desktop/launch.js").then(({ runRuntimeCheck }) => runRuntimeCheck(argv.slice(3))).catch(failed),
   // node src/main.js debug [--list|--latest|--read [file]|--run|--print]
   debug: (argv) => import("./debug.js").then(({ runDebugCli, reportDebugFailure }) => runDebugCli(argv.slice(3)).catch(reportDebugFailure)).catch(failed),
+  // node src/main.js uninstall [--data] [--yes] (installed copies only)
+  uninstall: (argv) => import("./update/uninstall.js").then(({ runUninstallCli }) => runUninstallCli(argv.slice(3))).catch(failed),
   version: printVersion, "--version": printVersion, "-v": printVersion,
   help: printHelp, "--help": printHelp, "-h": printHelp,
 };

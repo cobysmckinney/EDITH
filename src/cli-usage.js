@@ -16,6 +16,7 @@ export const USAGE = [
   "  check                  unpack the desktop runtime and test that it starts",
   "  debug                  save a debug pack: metadata only, for reporting a problem",
   "  debug --read [file]    show what a debug pack holds (debug --help lists every option)",
+  "  uninstall [--data]     remove this installed copy; --data also deletes ~/.edith",
   "  --version              the version, commit, channel and kind of copy",
   "  --help                 this text",
 ].join("\n");

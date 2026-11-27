@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -154,4 +154,39 @@ test('the Windows installer refuses an all-users install without administrator r
   assert.equal(result.status, 1);
   assert.match(result.stdout, /administrator/);
   assert.ok(!existsSync(join(tmpdir(), 'edith-never-created')));
+});
+
+// A stand-in installed copy (release.json, no .git) holding the real scripts
+// and a src/main.js that records how it was started.
+function fakeInstalledCopy(t) {
+  const root = mkdtempSync(join(tmpdir(), 'edith installed '));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, 'scripts')); mkdirSync(join(root, 'src'));
+  copyFileSync(ps1, join(root, 'scripts', 'install-edith.ps1'));
+  copyFileSync(script, join(root, 'scripts', 'install-edith.sh'));
+  writeFileSync(join(root, 'release.json'), '{}\n');
+  writeFileSync(join(root, 'package.json'), '{}\n');
+  writeFileSync(join(root, 'src', 'main.js'), "import { writeFileSync } from 'node:fs';\n" +
+    "writeFileSync(new URL('../started.json', import.meta.url), JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd() }));\n");
+  return root;
+}
+
+test('in an installed copy, install-edith.ps1 -Remove runs node src/main.js uninstall', { skip: process.platform !== 'win32' }, (t) => {
+  const root = fakeInstalledCopy(t);
+  const result = spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(root, 'scripts', 'install-edith.ps1'),
+    '-Node', process.execPath, '-Remove', '-Data'], { encoding: 'utf8', cwd: root });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const started = JSON.parse(readFileSync(join(root, 'started.json'), 'utf8'));
+  assert.deepEqual(started.args, ['uninstall', '--data']);
+  assert.ok(!started.cwd.toLowerCase().startsWith(root.toLowerCase()), 'it runs from outside the folder it removes');
+});
+
+test('in an installed copy, install-edith.sh --remove runs node src/main.js uninstall', { skip: !supported }, (t) => {
+  const root = fakeInstalledCopy(t);
+  const toBash = (path) => path.replaceAll('\\', '/');
+  const env = { ...process.env, EDITH_NODE: toBash(process.execPath) };
+  delete env.EDITH_SHORTCUT_DIRS;
+  const result = spawnSync('bash', [toBash(join(root, 'scripts', 'install-edith.sh')), '--remove'], { encoding: 'utf8', env, cwd: root });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.deepEqual(JSON.parse(readFileSync(join(root, 'started.json'), 'utf8')).args, ['uninstall']);
 });
