@@ -9,6 +9,7 @@ import { TOOL_DEFINITIONS, providerToolDefinitions } from "./tool-definitions.js
 import { normalizeToolMode, normalizeConfigValue, saveConfig, isOpenAiEndpoint } from "./config.js";
 import { isUsageLimitError } from "./usage-limits.js";
 import { requestSignal } from "./request-signal.js";
+import { classifyRequestFailure, describeRequestFailure, redactKey } from "./request-failure.js";
 
 export { requestSignal };
 
@@ -352,13 +353,24 @@ function createClient(apiUrl, apiKey, timeoutMs) {
   });
 }
 
-function apiError(error, mode) {
+// A failed request in words (src/request-failure.js): which provider, what
+// happened and what to do. failureKind and statedLimit travel with it; the
+// provider's own text stays only in the cause.
+//   target: { name, apiUrl, model } of the endpoint that failed.
+//   usageLimit: the provider reported its usage limit (src/usage-limits.js).
+function apiError(error, mode, target = {}, { usageLimit = false } = {}) {
   if (!isSdkError(error, "APIError")) return error;
-  const hint = mode === "native" && [400, 422, 501].includes(error.status)
+  const failure = usageLimit ? { ...classifyRequestFailure(error), kind: "usage_limit" } : classifyRequestFailure(error);
+  const hint = mode === "native" && [400, 422, 501].includes(error.status) && failure.kind !== "context_overflow"
     ? " Check that the gateway forwards tools/tool_choice and tool-role messages. For gateways that hide provider tools, select /tools bridge."
     : "";
-  const result = new Error(`API Error: ${error.message}${hint}`, { cause: error });
+  const named = { name: target.name, apiUrl: target.apiUrl || OPENAI_API_URL, model: target.model };
+  const result = new Error(`${redactKey(describeRequestFailure(failure, error, named), target.apiKey)}${hint}`, { cause: error });
   result.status = error.status;
+  result.failureKind = failure.kind;
+  if (failure.limit) result.statedLimit = failure.limit;
+  // Which endpoint failed (never its key): a stated limit is saved for it.
+  result.endpoint = { id: target.id ?? null, name: target.name ?? "", apiUrl: named.apiUrl, model: target.model ?? "" };
   return result;
 }
 
@@ -589,7 +601,7 @@ export async function executeLlmCall(messages, onText = () => {}, signal, option
       const untried = targets.some((other) => !tried.has(other));
       const movable = balanced && (limited || isProviderSpecificStatus(error.status)) && untried;
       if ((!retryable && !movable) || emitted || (attempt >= maxRetries && !(limited && movable))) {
-        throw limited ? Object.assign(apiError(error, mode), { usageLimit: true }) : apiError(error, mode);
+        throw limited ? Object.assign(apiError(error, mode, failed, { usageLimit: true }), { usageLimit: true }) : apiError(error, mode, failed);
       }
       const next = pickTarget(targets, tried, balancer);
       if (!(limited && movable)) attempt++;
@@ -633,11 +645,11 @@ export async function fetchAvailableModels(signal, apiUrl = process.env.API_URL,
   } catch (error) {
     const reason = combinedSignal.aborted ? combinedSignal.reason : error;
     if (reason.name === "TimeoutError" || isSdkError(error, "APIConnectionTimeoutError")) {
-      throw new Error("Model listing timed out. You can still use /model <model-id>.");
+      throw Object.assign(new Error("Model listing timed out. You can still use /model <model-id>."), { failureKind: "timeout" });
     }
     if (combinedSignal.aborted) throw reason;
     if ([404, 405, 501].includes(error.status)) {
-      throw new Error(`Model listing is unavailable (HTTP ${error.status}). Use /model <model-id> to switch manually.`);
+      throw Object.assign(new Error(`Model listing is unavailable (HTTP ${error.status}). Use /model <model-id> to switch manually.`), { status: error.status, failureKind: "not_found" });
     }
     throw error;
   }
