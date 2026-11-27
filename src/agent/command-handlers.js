@@ -68,7 +68,7 @@ export function installCommandHandlers(ctx) {
       if (readTunables().tunables.recoveryEnabled) {
         (dependencies.saveRecovery ?? saveRecovery)({ messages: restored, model: ctx.currentModel(), toolMode: saved.toolMode,
           conversationId: saved.conversationId, plan: saved.plan, activeSkills: saved.activeSkills,
-          taskEvidence: saved.taskEvidence, taskUpdate: saved.taskUpdate, taskWorkspace: saved.taskWorkspace, ...pickFeatureSessionFields(saved),
+          taskEvidence: saved.taskEvidence, taskUpdate: saved.taskUpdate, taskWorkspace: saved.taskWorkspace, openTask: saved.openTask, ...pickFeatureSessionFields(saved),
           toolGroups: saved.toolGroups, approvalMode: saved.approvalMode, taskNotes: saved.taskNotes, directory: saved.directory }, nextRecoveryId, recoveryOwner);
       }
       await ctx.computerSession.reset();
@@ -101,8 +101,9 @@ export function installCommandHandlers(ctx) {
       ui.reset();
       ui.enterConversation();
       ctx.publishMeta();
-      // ui.reset() cleared the plan that restoreTaskState published.
+      // ui.reset() cleared the plan and the unfinished task that restoreTaskState published.
       ui.setPlan?.(ctx.plan);
+      ctx.publishContinuation?.();
       // The reader sees the conversation and one short line; the caution
       // about saved requests (ctx.resumeNotice) is for the model.
       for (const entry of historyEntries(ctx.conversation, { bridge: ctx.toolMode === "bridge" })) ui.message(entry.role, entry.text);

@@ -186,7 +186,7 @@ test('Cua evidence resumes as unresolved metadata and never replays a saved nati
   assert.equal(current.taskEvidence.actions[0].id, action.id);
   assert.equal(current.taskEvidence.actions[0].state, 'outcome_unknown');
   assert.equal(current.taskEvidence.observations[0].actionId, action.id);
-  assert(ui.events.some(e => e[0] === 'message' && /effect is unknown/.test(String(e[2]))));
+  assert(ui.events.some(e => e[0] === 'message' && /^Effect unknown: /.test(String(e[2]))));
   agent.quit();
 });
 

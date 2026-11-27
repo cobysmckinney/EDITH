@@ -65,7 +65,11 @@ export function installHostPosts(ctx) {
     const from = unansweredPostsStart(ctx.conversation);
     const keepFrom = Math.max(from, ctx.conversation.length - 2 * (MAX_UNANSWERED_POSTS - 1));
     const next = [...ctx.conversation.slice(0, from), ...ctx.conversation.slice(keepFrom), ...post];
-    if (!ctx.checkpoint(readTunables().tunables, next)) return false;
+    // A reply to the post is a new task, not the continuation of an earlier one.
+    const openTask = ctx.openTask;
+    ctx.openTask = null;
+    if (!ctx.checkpoint(readTunables().tunables, next)) { ctx.openTask = openTask; return false; }
+    ctx.publishContinuation?.();
     // In place: the conversation stays the same array for everything that holds it.
     ctx.conversation.splice(from, keepFrom - from);
     ctx.conversation.push(...post);

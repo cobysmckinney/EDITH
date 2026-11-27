@@ -607,21 +607,45 @@ test("a scheduled run uses a headless agent without computer tools and saves a s
   assert.deepEqual(notifications, [{ title: "EDITH · Price check", message: "Widgets cost $4, down from $5." }]);
 });
 
-test('scheduled partial run records host receipt IDs without model-provided status', async () => {
+// A change nothing can verify (a custom tool's) is done, not "Partial": the
+// run notifies with its report. The private run record still lists the
+// receipt as submitted, never as verified.
+test('a scheduled run whose only change cannot be verified finishes and notifies with its report', async () => {
   const { addJob } = await import('../src/schedule.js');
   const { runJobHere } = await import('../src/scheduler.js');
   const job = addJob({ name: 'Receipt fixture', schedule: 'every 6h', prompt: 'Submit once.' });
   let calls = 0, writes = 0;
+  const notifications = [];
   const result = await runJobHere(job.id, {
     createAgent: (ui, deps) => createAgent(ui, { ...deps,
       executeLlmCall: async () => ++calls === 1 ? finishReply({ role: 'assistant', content: null,
         tool_calls: [{ id: 'fixture-call', type: 'function', function: { name: 'fixture_submit', arguments: '{}' } }] }, 'tool_calls') : final('All done.'),
       loadCustomTools: async () => [custom('fixture_submit', () => { writes++; return { ok: true }; }, 'mutating')],
     }),
+    notify: async (note) => { notifications.push(note); },
   });
   assert.equal(writes, 1);
-  assert.equal(result.outcome, 'Partial');
-  assert.match(readFileSync(result.runRecord, 'utf8'), /- Outcome: Partial[\s\S]*- Evidence: task [^;]+; verified 0; unresolved [^ ]+ \(submitted\)/);
+  assert.equal(result.outcome, 'Finished');
+  assert.match(readFileSync(result.runRecord, 'utf8'), /- Outcome: Finished[\s\S]*- Evidence: task [^;]+; verified 0; unresolved [^ ]+ \(submitted\)/);
+  assert.deepEqual(notifications, [{ title: 'EDITH · Receipt fixture', message: 'All done.' }]);
+});
+
+test('a scheduled run with a failed change is Blocked and notifies without its report', async () => {
+  const { addJob } = await import('../src/schedule.js');
+  const { runJobHere } = await import('../src/scheduler.js');
+  const job = addJob({ name: 'Failing fixture', schedule: 'every 6h', prompt: 'Submit once.' });
+  let calls = 0;
+  const notifications = [];
+  const result = await runJobHere(job.id, {
+    createAgent: (ui, deps) => createAgent(ui, { ...deps,
+      executeLlmCall: async () => ++calls === 1 ? finishReply({ role: 'assistant', content: null,
+        tool_calls: [{ id: 'fixture-call', type: 'function', function: { name: 'fixture_submit', arguments: '{}' } }] }, 'tool_calls') : final('All done.'),
+      loadCustomTools: async () => [custom('fixture_submit', () => ({ error: 'refused by fixture' }), 'mutating')],
+    }),
+    notify: async (note) => { notifications.push(note); },
+  });
+  assert.equal(result.outcome, 'Blocked');
+  assert.deepEqual(notifications, [{ title: 'EDITH · Failing fixture', message: 'Blocked; inspect private session' }]);
 });
 
 test('stopping an active scheduler retains ownership until the partial job settles', async () => {
