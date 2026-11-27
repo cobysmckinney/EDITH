@@ -14,6 +14,8 @@ import * as bots from './bots-data.js';
 import * as subagents from './subagents-data.js';
 import { stageAttachmentsFromPaths, stageAttachmentFromBytes, MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES } from '../attachments.js';
 import { listSessions, loadSession, groupSessionsByConversation } from '../sessions.js';
+import { installHistoryHandlers } from './history.js';
+import { createLaunchTimings } from './launch-timings.js';
 import { saveConfig, readSavedConfig, guidanceSharingEnabled } from '../config.js';
 import { CONFIG_DIR, OPEN_CHATS_PATH, PACKAGE_ROOT } from '../constants.js';
 import { recordDiagnostic } from '../diagnostics.js';
@@ -130,6 +132,11 @@ function createApprovalNotifier() {
   };
 }
 
+// Content-free launch timings (./launch-timings.js): this process started,
+// the window was shown, the renderer asked for its chats, the shown chat is ready.
+const markLaunch = createLaunchTimings();
+markLaunch('main_started');
+
 function createChats() {
   const manager = createChatManager({
     createAgent, send: sendEvent,
@@ -155,8 +162,11 @@ function createChats() {
   return manager;
 }
 
-const groupedSessions = sessions => groupSessionsByConversation(sessions).map(({ id, ids, title, savedAt, model, messageCount, recovery, workspace }) =>
-  ({ id, ids, title, savedAt, model, messageCount, recovery, workspace }));
+// bytes: what the conversation takes on disk, every record of it together.
+// kept: History's budget never removes it. customTitle: the title is a name
+// the user gave it. directory: the folder it worked in, when one was chosen.
+const groupedSessions = sessions => groupSessionsByConversation(sessions).map(({ id, ids, title, customTitle, savedAt, model, messageCount, recovery, workspace, directory, kept, bytes }) =>
+  ({ id, ids, title, customTitle: customTitle === true, savedAt, model, messageCount, recovery, workspace, directory: directory ?? null, kept, bytes }));
 // History. A bot's chat and the sessions of its runs are left out: they are
 // reached from the bot.
 const sessionList = () => groupedSessions(bots.withoutBotSessions(listSessions()));
@@ -170,8 +180,9 @@ const checkSessionId = id => {
 // the chat id first; the manager validates it (format and existence).
 function installChatHandlers() {
   handle('ready', () => {
+    markLaunch('renderer_ready');
     const activeChatId = chats.start({
-      onReady: () => sendSessions(),
+      onReady: () => { markLaunch('active_chat_ready'); sendSessions(); },
       onSetupRequired: error => {
         let chat;
         try { chat = chats.get(chats.activeChatId); } catch { return; }
@@ -300,6 +311,8 @@ function installAttachmentHandlers() {
 // which must be idle; a session already open in another chat is focused there.
 function installSessionHandlers() {
   handle('sessions', sessionList);
+  // Search inside conversations, rename, Keep and the budget (./history.js).
+  installHistoryHandlers({ handle, chats, sessionList, sendSessions, checkSessionId });
   handle('chats:save', async chatId => {
     // Every session counts here: a save made in a bot's chat is not in History.
     const before = new Set(everySession().map(item => item.id));
@@ -768,7 +781,7 @@ app.whenReady().then(async () => {
     startNewWindow();
   });
   app.on('window-all-closed', () => { if (!inBackground) app.quit(); });
-  window.once('ready-to-show', () => window.show());
+  window.once('ready-to-show', () => { window.show(); markLaunch('window_shown'); });
   await window.loadURL(page);
   setCuaExcludedPids([window.webContents.getOSProcessId()]);
   // The model SDK loads now that the window is up, ahead of the first

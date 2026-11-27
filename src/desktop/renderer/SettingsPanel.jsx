@@ -201,7 +201,24 @@ function Storage({ onError }) {
       {FOLDERS.map(([name, label]) => <button key={name} type="button" className="outline-button small-button" onClick={() => open(name)}><Icon name="folder" size={14} /> {label}</button>)}
     </div>
     {data && <p className="settings-empty">Event log: {logSize}, kept for 30 days. Debug packs: {data.packs.length} saved; EDITH adds one whenever something goes wrong.</p>}
+    <HistoryBudget />
   </SettingsGroup>;
+}
+
+const megabytes = bytes => (bytes >= 1_000_000_000
+  ? `${(bytes / 1_000_000_000).toLocaleString(undefined, { maximumFractionDigits: 1 })} GB`
+  : `${(bytes / 1_000_000).toLocaleString(undefined, { maximumFractionDigits: bytes < 10_000_000 ? 1 : 0 })} MB`);
+
+// History's budget: what it holds and the limits past which the oldest
+// conversations that are not kept are removed.
+function HistoryBudget() {
+  const { data } = useLoader(api.historyStorage);
+  if (!data) return null;
+  const { conversations, kept, bytes, limits } = data;
+  return <p id="history-budget" className="settings-empty">
+    History: {conversations.toLocaleString()} of {limits.conversations.toLocaleString()} conversations ({kept.toLocaleString()} kept), {megabytes(bytes)} of {megabytes(limits.bytes)}.
+    {' '}Every conversation stays until you delete it; past either limit the oldest that are not kept are removed. Kept ones never are.
+  </p>;
 }
 
 function SaveStatus({ saving, error, saved }) {

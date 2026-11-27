@@ -109,7 +109,12 @@ const { readdirSync, existsSync } = await import("node:fs");
 const sessionFiles = () => (existsSync(SESSION_DIR) ? readdirSync(SESSION_DIR).filter((name) => name.endsWith(".json")) : []);
 const conversationText = (manager, id) => JSON.stringify(manager.get(id).agent.conversation);
 const notFound = (events) => events.filter((event) => event.type === "message" && /could not be found/.test(event.entry.text));
-const settledDown = (manager) => manager.list().chats.every((chat) => chat.ready && chat.status !== "working");
+// Every chat opened and done working. Only the shown chat starts at launch
+// (#261): the others are opened here as a click on each would.
+const settledDown = (manager) => {
+  for (const chat of manager.list().chats) if (!chat.ready) manager.whenStarted(chat.id).catch(() => {});
+  return manager.list().chats.every((chat) => chat.ready && chat.status !== "working");
+};
 // A reply held until the test lets it go.
 function deferred() { let resolve; const promise = new Promise((r) => { resolve = r; }); gates.push(resolve); return { promise, resolve }; }
 function abortable(promise, signal) {
@@ -263,6 +268,141 @@ test("a chat that only shows a picker is not background work when the window clo
 
 
 // --- A background record whose process is gone (#165) --------------------------
+
+// --- Only the shown chat starts at launch (#261) --------------------------------
+
+// createAgent that counts agent.start() and /resume, as a launch would run them.
+function countingAgents() {
+  const counts = { starts: 0, resumes: [] };
+  const make = (ui, dependencies) => {
+    const agent = createAgent(ui, dependencies);
+    const { start, submit } = agent;
+    agent.start = () => { counts.starts++; return start(); };
+    agent.submit = (text, options) => { if (String(text).startsWith("/resume ")) counts.resumes.push(text); return submit(text, options); };
+    return agent;
+  };
+  return { counts, make };
+}
+
+test("only the shown chat starts at launch; the others open their conversation when needed (#261)", async () => {
+  const { listPath } = setup();
+  const { sessionTitle, savedSessionInfo, loadSession } = await import("../src/sessions.js");
+  const old = await started(listPath);
+  await old.manager.submit(old.first, "remember alpha").done;
+  const ids = [old.first];
+  for (const word of ["beta", "gamma", "delta"]) {
+    const id = old.manager.create().id;
+    await old.manager.whenStarted(id);
+    await old.manager.submit(id, `remember ${word}`).done;
+    ids.push(id);
+  }
+  old.manager.activate(ids[1]);
+  await old.manager.quitAll({ timeoutMs: 2000 });
+  const saved = new Map(readList(listPath).chats.map((chat) => [chat.id, chat.sessionId]));
+
+  const { counts, make } = countingAgents();
+  const next = await started(listPath, { createAgent: make });
+  assert.equal(next.first, ids[1], "the window opens on the chat it showed");
+  await until(() => next.manager.get(ids[1]).agent.conversation.length > 0, "the shown chat's conversation");
+  assert.equal(counts.starts, 1, "one agent.start()");
+  assert.deepEqual(counts.resumes, [`/resume ${saved.get(ids[1])}`], "one /resume");
+  const summaries = next.manager.list().chats;
+  for (const id of [ids[0], ids[2], ids[3]]) {
+    const summary = summaries.find((chat) => chat.id === id);
+    assert.equal(summary.ready, false, "not opened yet");
+    assert.equal(summary.status, "idle");
+    assert.equal(summary.sessionId, saved.get(id), "it names the conversation it will reopen");
+    assert.match(summary.title, /^remember /, "with its saved title");
+  }
+
+  // Renaming a chat not opened yet names its saved conversation at once.
+  next.manager.rename(ids[3], "Q3 vendor review");
+  assert.equal(savedSessionInfo(saved.get(ids[3])).title, "Q3 vendor review");
+  assert.equal(counts.starts, 1);
+
+  // History opening such a chat's conversation focuses that chat; nothing is duplicated.
+  const opened = await next.manager.openSession(saved.get(ids[2]));
+  assert.equal(opened.id, ids[2]);
+  assert.equal(next.manager.list().chats.length, 4);
+  assert.equal(next.manager.chatWithSession("not-a-session", { conversationId: savedSessionInfo(saved.get(ids[0])).conversationId })?.id, ids[0],
+    "a chat not opened yet is found by its conversation too");
+  await until(() => next.manager.get(ids[2]).agent.conversation.length > 0, "the opened chat's conversation");
+  assert.match(conversationText(next.manager, ids[2]), /remember gamma/);
+  assert.equal(counts.starts, 2);
+
+  // Sending to a chat starts it first.
+  await next.manager.whenStarted(ids[0]);
+  next.manager.submit(ids[0], "and more");
+  await until(() => /and more/.test(conversationText(next.manager, ids[0])) && !next.manager.get(ids[0]).agent.busy, "the reply");
+  assert.match(conversationText(next.manager, ids[0]), /remember alpha/);
+
+  // The renamed chat keeps its name when it opens, and its conversation is saved under it.
+  next.manager.activate(ids[3]);
+  await until(() => next.manager.get(ids[3]).agent.conversation.length > 0, "the renamed chat's conversation");
+  assert.equal(next.manager.get(ids[3]).agent.conversationTitle, "Q3 vendor review");
+  const { sessionId } = await next.manager.close(ids[3]);
+  const record = loadSession(sessionId);
+  assert.equal(record.title, "Q3 vendor review");
+  assert.notEqual(record.title, sessionTitle(record.messages));
+  assert.deepEqual(notFound(next.events), []);
+  await next.manager.quitAll({ timeoutMs: 2000 });
+});
+
+test("a bot's chat restored at launch is given its owed run reports when it is opened (#261)", async () => {
+  const { listPath } = setup();
+  const botId = "abcdef12";
+  // The run ends while EDITH is closed: only the next window owes its report.
+  let runs = [];
+  const bots = { find: (id) => (id === botId ? { id, name: "Inbox bot" } : null), session: () => null,
+    reports: () => ({ runs, earlier: 0 }), post: (run) => ({ note: "Unattended run", text: run.report }), reported: () => {} };
+  const old = await started(listPath, { bots });
+  old.manager.openBot(botId);
+  old.manager.activate(old.first);
+  await old.manager.submit(old.first, "an ordinary chat").done;
+  await old.manager.quitAll({ timeoutMs: 2000 });
+
+  runs = [{ started: "2026-11-20T08:00:00.000Z", outcome: "Finished", report: "Inbox triaged: 4 replies drafted." }];
+  const { counts, make } = countingAgents();
+  const next = await started(listPath, { bots, createAgent: make });
+  const botChat = next.manager.list().chats.find((chat) => chat.botId === botId);
+  assert.equal(botChat.ready, false, "the bot's chat is not started at launch");
+  assert.equal(counts.starts, 1);
+  next.manager.openBot(botId);
+  await until(() => /Inbox triaged/.test(conversationText(next.manager, botChat.id)), "the owed report placed in the bot's chat");
+  assert.equal(counts.starts, 2);
+  await next.manager.quitAll({ timeoutMs: 2000 });
+});
+
+test("a chat's name and Keep are saved with its conversation at once and survive a restart, recovery on or off (#209, #210)", async () => {
+  const { loadSession, listSessions, groupSessionsByConversation } = await import("../src/sessions.js");
+  for (const recovery of ["1", "0"]) {
+    config(`RECOVERY_ENABLED=${recovery}\n`);
+    const { listPath } = setup();
+    const old = await started(listPath);
+    await old.manager.submit(old.first, "can you help me with something").done;
+    old.manager.rename(old.first, "Q3 vendor review");
+    const named = loadSession(old.manager.get(old.first).agent.reopenSessionId);
+    assert.deepEqual([named.title, named.customTitle], ["Q3 vendor review", true], `named at once (recovery ${recovery})`);
+    assert.equal(old.manager.keep(old.first, true).kept, true);
+    assert.equal(loadSession(old.manager.get(old.first).agent.reopenSessionId).kept, true);
+    assert.throws(() => old.manager.keep(old.first, "yes"), /Invalid keep/);
+    const empty = old.manager.create().id;
+    await old.manager.whenStarted(empty);
+    assert.throws(() => old.manager.keep(empty, true), /no conversation to keep/);
+    await old.manager.close(empty);
+    await old.manager.quitAll({ timeoutMs: 2000 });
+    const row = groupSessionsByConversation(listSessions()).find((item) => item.ids.includes(readList(listPath).chats[0].sessionId));
+    assert.deepEqual([row.title, row.kept], ["Q3 vendor review", true], "History lists it under its name, kept");
+
+    const next = await started(listPath);
+    await until(() => next.manager.get(old.first).agent.conversation.length > 0, "the conversation reopened");
+    assert.equal(next.manager.get(old.first).agent.conversationTitle, "Q3 vendor review");
+    const summary = next.manager.list().chats.find((chat) => chat.id === old.first);
+    assert.deepEqual([summary.title, summary.kept], ["Q3 vendor review", true]);
+    await next.manager.quitAll({ timeoutMs: 2000 });
+  }
+  config();
+});
 
 test("a background record that stops being refreshed is taken as dead although its PID answers (#165)", async () => {
   const { listPath, directory } = setup();

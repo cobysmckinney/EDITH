@@ -6,6 +6,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { recordDiagnostic } from '../diagnostics.js';
+import { LAUNCHED_AT_ENV } from './launch-timings.js';
 import { isEntryPoint } from '../entry-point.js';
 import { downloadRelease } from '../update/updater.js';
 import { windowsPowerShell, windowsSystemTool } from '../windows-system.js';
@@ -523,8 +524,10 @@ export function createGracefulStop(child, { platform = process.platform, graceMs
 }
 
 export async function launchDesktop(entrypoint = fileURLToPath(new URL('./main.js', import.meta.url))) {
+  // When the launcher started: the desktop's launch timings count from here.
+  const launchedAt = Date.now();
   const executable = await resolveElectronExecutable({ report: createProgressReporter() });
-  const env = { ...process.env };
+  const env = { ...process.env, [LAUNCHED_AT_ENV]: String(launchedAt) };
   delete env.ELECTRON_RUN_AS_NODE;
   // The updater (src/update) runs with this Node.js; inside Electron,
   // process.execPath is the Electron runtime.

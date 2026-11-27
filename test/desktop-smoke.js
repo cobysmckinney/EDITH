@@ -611,9 +611,10 @@ try {
   await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))");
   await until("!document.querySelector('.model-menu')");
 
-  // Sessions: save, clear the chat, resume from History, delete.
-  await js("document.getElementById('save-conversation').click()");
-  await until("window.edith.sessions().then(items => items.length === 1)");
+  // Sessions: keep, clear the chat, resume from History, rename, delete.
+  await js("document.getElementById('keep-conversation').click()");
+  await until("window.edith.sessions().then(items => items.length === 1 && items[0].kept === true)");
+  await until("document.getElementById('keep-conversation').getAttribute('aria-pressed') === 'true'");
   await fill('#input', '/new'); await js("document.getElementById('composer').requestSubmit()");
   await until("document.querySelectorAll('#messages .turn, #messages .message-user').length === 0");
   await js("document.getElementById('nav-history').click()");
@@ -625,6 +626,14 @@ try {
   await fill('.session-search input', '');
   await until("document.querySelectorAll('.session-row').length === 1");
   await shot('history');
+  assert.ok(await js("!!document.querySelector('.session-group[aria-label=Kept] .session-keep.kept')"), 'the kept conversation is listed first, pinned');
+  // Renaming a row names the conversation.
+  await js("document.querySelector('.session-row .session-action').click()");
+  await until("!!document.querySelector('.session-rename')");
+  await fill('.session-rename', 'Smoke renamed');
+  await js("document.querySelector('.session-rename').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))");
+  await until("window.edith.sessions().then(items => items[0]?.title === 'Smoke renamed')");
+  await until("document.querySelector('.session-row .session-title')?.textContent === 'Smoke renamed'");
   await js("document.querySelector('.session-row .session-open').click()");
   await until("!!document.getElementById('messages') && document.getElementById('messages').textContent.includes('Hello') && document.getElementById('messages').textContent.includes('Conversation resumed')");
   await js("document.getElementById('nav-history').click()");

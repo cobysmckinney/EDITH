@@ -134,9 +134,10 @@ function useRouting(chatId, selection, providers) {
 
 // bot: the chat is the one with this bot (it never settles: it stays with the bot).
 function ChatHeader({ title, summary, bot, busy, usage, providers, activityOpen, browserOpen, sidebarCollapsed,
-  onShowSidebar, onUseModel, onManageModels, onSave, onSettle, onToggleActivity, onToggleBrowser, onStop, onCloseAdmin, onError }) {
+  onShowSidebar, onUseModel, onManageModels, onKeep, onSettle, onToggleActivity, onToggleBrowser, onStop, onCloseAdmin, onError }) {
   const status = chatStatusView(summary);
   const settled = summary?.settled === true;
+  const kept = summary?.kept === true;
   const routing = useRouting(summary?.id, summary?.selection, providers);
   return <header className="chat-header">
     {sidebarCollapsed && <button type="button" className="icon-button" onClick={onShowSidebar} aria-label="Show sidebar" title="Show sidebar"><Icon name="panel" size={17} /></button>}
@@ -158,7 +159,9 @@ function ChatHeader({ title, summary, bot, busy, usage, providers, activityOpen,
         onClick={() => onSettle(!settled)} title={settled ? 'Move this chat back to Chats' : 'Mark the work complete and move on to a new chat'}>
         <Icon name={settled ? 'back' : 'check'} size={14} /> {settled ? 'Reopen' : 'Settle'}
       </button>}
-      <button id="save-conversation" type="button" className="icon-button" onClick={onSave} disabled={busy} aria-label="Save conversation" title="Save conversation"><Icon name="save" size={16} /></button>
+      {!bot && <button id="keep-conversation" type="button" className={`icon-button keep-button${kept ? ' kept' : ''}`} onClick={() => onKeep(!kept)} disabled={busy || !summary?.sessionId}
+        aria-pressed={kept} aria-label={kept ? 'Stop keeping this conversation' : 'Keep this conversation'}
+        title={kept ? 'Kept: History never removes this conversation to make room. Click to stop keeping it.' : 'Keep: History never removes this conversation to make room'}><Icon name="pin" size={16} /></button>}
       <button id="browser-toggle" type="button" className="icon-button" onClick={onToggleBrowser} aria-pressed={browserOpen === true}
         aria-label="Browser" title="EDITH's browser: watch it work on a site, or sign in yourself"><Icon name="globe" size={16} /></button>
       <button id="activity-toggle" type="button" className="icon-button" onClick={onToggleActivity} aria-expanded={activityOpen} aria-controls="activity"
@@ -261,7 +264,7 @@ export function ChatView({ chat, summary, bot = null, providers, anyWorking, ove
   return <section className="chat" aria-labelledby="chat-title">
     <ChatHeader title={title} summary={summary} bot={bot} busy={busy} usage={chat.sessionUsage} providers={providers}
       activityOpen={activityOpen} browserOpen={browserOpen} sidebarCollapsed={sidebarCollapsed} onShowSidebar={actions.showSidebar} onUseModel={actions.useModel}
-      onManageModels={() => actions.navigate('settings', 'models')} onSave={() => actions.save(chat.id)} onSettle={value => actions.settle(chat.id, value)} onToggleActivity={actions.toggleActivity} onToggleBrowser={actions.toggleBrowser}
+      onManageModels={() => actions.navigate('settings', 'models')} onKeep={value => actions.keep(chat.id, value)} onSettle={value => actions.settle(chat.id, value)} onToggleActivity={actions.toggleActivity} onToggleBrowser={actions.toggleBrowser}
       onStop={() => actions.stop(chat.id)} onCloseAdmin={() => actions.closeAdmin(chat.id)} onError={actions.report} />
     {bot && <BotBar bot={bot} onRun={() => actions.runBot(bot.id)} onManage={() => actions.manageBot(bot.id)} onClose={() => actions.closeChat(chat.id)} />}
     <div id="conversation" ref={conversation} onScroll={onScroll} tabIndex={-1} aria-label="Conversation">

@@ -266,7 +266,9 @@ export function App() {
   const emptyOrdinaryChat = () => {
     const { chats, list, selectedChatId } = storeRef.current;
     const current = chats[selectedChatId];
-    const usable = current && !current.entries.length && !current.busy && !current.prompt && !list.find(item => item.id === selectedChatId)?.botId;
+    // A chat still opening its saved conversation (sessionId) is not empty.
+    const listed = list.find(item => item.id === selectedChatId);
+    const usable = current && !current.entries.length && !current.busy && !current.prompt && !listed?.botId && !listed?.sessionId;
     return usable ? current : null;
   };
   const newChat = useCallback(async () => {
@@ -333,6 +335,10 @@ export function App() {
     if (!chatId) { report(new Error('Finish or stop the running tasks first, then delete the conversation.')); return; }
     try { await api.chats.deleteSession(chatId, sessionId); await refreshSessions(); } catch (error) { report(error); }
   };
+  // History rows: a name, Keep, and words inside conversations.
+  const renameSaved = (sessionId, title) => api.renameSession(sessionId, title).then(refreshSessions).catch(report);
+  const keepSaved = (sessionId, kept) => api.keepSession(sessionId, kept).then(refreshSessions).catch(report);
+  const searchSaved = useCallback(query => api.searchSessions(query), []);
   const saveSettings = async values => {
     setSavingSettings(true); setSettingsError('');
     try {
@@ -376,7 +382,7 @@ export function App() {
     settle: (chatId, settled) => { api.chats.settle(chatId, settled).catch(report); },
     answer: (chatId, requestId, value) => { api.chats.answer(chatId, requestId, value).catch(report); },
     answerCredential: (chatId, requestId, value) => { api.chats.answerCredential(chatId, requestId, value).catch(report); },
-    save: chatId => api.chats.save(chatId).then(refreshSessions).catch(report),
+    keep: (chatId, kept) => api.chats.keep(chatId, kept).then(refreshSessions).catch(report),
     forceQuit: () => api.forceQuit().catch(report),
     attach: chatId => setAttachRequest({ chatId, nonce: Date.now() }),
     navigate, report, useModel: switchModel,
@@ -484,7 +490,8 @@ export function App() {
       {page === 'skills' && <SkillsPage refresh={refresh} onError={report} onCompose={compose} />}
       {page === 'scripts' && overview?.featurePacks?.windowsAdmin === true && <ScriptsPage refresh={refresh} onError={report} onCompose={compose} />}
       {page === 'usage' && <UsagePage refresh={refresh} />}
-      {page === 'history' && <HistoryPage sessions={store.sessions} openSessionIds={openSessionIds} onResume={id => resume(id)} onDelete={deleteSaved} />}
+      {page === 'history' && <HistoryPage sessions={store.sessions} openSessionIds={openSessionIds} onResume={id => resume(id)} onDelete={deleteSaved}
+        onRename={renameSaved} onKeep={keepSaved} onSearch={searchSaved} />}
       {page === 'settings' && <SettingsPanel initial={settings} tab={settingsTab} onTab={setSettingsTab} onSave={saveSettings} onError={report}
         onEditGuidance={() => { if (selectedId) { openPage('chat'); actions.submit(selectedId, '/agents edit').catch(report); } }}
         providers={providers} onProvidersChanged={setProviders} onUseModel={switchModel} onStartTour={startTour} saving={savingSettings} error={settingsError} />}

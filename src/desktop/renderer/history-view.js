@@ -1,0 +1,65 @@
+// What History shows of saved conversations: their groups (kept ones first,
+// then by period), each row's details and date, and the rows a search finds
+// (title matches at once, words inside conversations from the main process).
+// No React here, so it can be tested on its own.
+
+export const KEPT_GROUP = 'Kept';
+
+const startOfDay = date => new Date(date.getFullYear(), date.getMonth(), date.getDate());
+// Weeks start on Monday.
+const startOfWeek = date => { const day = startOfDay(date); day.setDate(day.getDate() - ((day.getDay() + 6) % 7)); return day; };
+
+// Today, Yesterday, This week, This month, then the month and year.
+export function periodOf(savedAt, now = new Date()) {
+  const value = new Date(savedAt);
+  if (Number.isNaN(value.getTime())) return 'Earlier';
+  const today = startOfDay(now);
+  const yesterday = new Date(today); yesterday.setDate(today.getDate() - 1);
+  if (value >= today) return 'Today';
+  if (value >= yesterday) return 'Yesterday';
+  if (value >= startOfWeek(now)) return 'This week';
+  if (value.getFullYear() === now.getFullYear() && value.getMonth() === now.getMonth()) return 'This month';
+  return value.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+}
+
+// [{ name, items }]: kept conversations first, then each period in the
+// order the (newest-first) items reach it. Empty groups are left out.
+export function groupHistory(items, now = new Date()) {
+  const groups = new Map();
+  const add = (name, item) => { if (!groups.has(name)) groups.set(name, []); groups.get(name).push(item); };
+  const kept = items.filter(item => item.kept);
+  if (kept.length) groups.set(KEPT_GROUP, kept);
+  for (const item of items) if (!item.kept) add(periodOf(item.savedAt, now), item);
+  return [...groups].map(([name, entries]) => ({ name, items: entries }));
+}
+
+// Month and day; the year too when it is not this year's.
+export function rowDate(savedAt, now = new Date()) {
+  const value = new Date(savedAt);
+  if (Number.isNaN(value.getTime())) return '';
+  return value.toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...(value.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {}) });
+}
+
+const lastPart = path => String(path ?? '').replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? '';
+
+// The folder it worked in (the chosen folder, else the workspace), its
+// model and its length, as short texts. Missing ones are left out.
+export function rowDetails(item) {
+  const details = [];
+  const folder = lastPart(item.directory || item.workspace);
+  if (folder) details.push(folder);
+  if (item.model) details.push(item.model);
+  if (Number.isInteger(item.messageCount)) details.push(`${item.messageCount} ${item.messageCount === 1 ? 'message' : 'messages'}`);
+  return details;
+}
+
+// The rows a search shows: titles that contain the query (at once), then
+// conversations whose words match (content: the main process's results for
+// this query), each with its snippet. Rows keep History's order.
+export function searchRows(items, query, content = null) {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return items;
+  const snippets = new Map((content?.query === query ? content.results : []).map(result => [result.id, result.snippet]));
+  return items.filter(item => (item.title || '').toLowerCase().includes(needle) || snippets.has(item.id))
+    .map(item => (snippets.get(item.id) ? { ...item, snippet: snippets.get(item.id) } : item));
+}
