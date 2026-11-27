@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { createAgent } from '../agent.js';
 import { collectDebugPack, saveDebugPack, savedDebugPackText, setDebugStateProvider } from '../debug.js';
 import { installCrashReporting, reportIncident, onIncidentSaved } from '../incidents.js';
+import { keepRunningOnUncaughtErrors } from './uncaught-errors.js';
 import { startScheduler, sendRunNotification, spawnJobProcess } from '../scheduler.js';
 import * as data from './data.js';
 import { windowsAdminAvailable } from '../features/windows-admin.js';
@@ -153,6 +154,9 @@ app.on('second-instance', () => {
 });
 
 installCrashReporting();
+// Without this, Electron answers an uncaught error with a modal box that
+// stops the main process until someone dismisses it (#342).
+keepRunningOnUncaughtErrors();
 app.on('child-process-gone', (_event, details) => {
   if (details.reason !== 'clean-exit') reportIncident('child_process_gone', { error: `${details.type} ${details.reason}`, phase: 'desktop' });
 });
