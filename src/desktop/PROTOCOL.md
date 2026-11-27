@@ -322,6 +322,15 @@ tool mode and `meta` are refreshed). The same rule holds inside chats: `/model`,
 `Another chat is working...` while another chat works. Memory, schedule, skills
 and permissions can change at any time.
 
+The window's own settings save at any time, also while chats work:
+`maxWorkingChats` (1-16, `MAX_WORKING_CHATS`; raising it lets a refused chat
+start at once), `keepAwake` (`KEEP_AWAKE`, read at every 5 s check, so turning
+it off releases the wake lock; `keepAwakeFromEnvironment` is `true` when
+`EDITH_KEEP_AWAKE` overrides it), `notifyChats` (`NOTIFY_CHATS`, see Telling
+the user) and `onClose` (`'ask' | 'background' | 'stop'`, `ON_CLOSE`, see
+Closing the window). A request that also changes any other setting follows
+the rule above.
+
 ## Events
 
 All arrive on `onEvent`. Chat events carry `chatId` and `seq` (per chat,
@@ -350,13 +359,16 @@ batched per chat). Events without `chatId` are global.
   chat that finished while not active (`error` = outcome `Needs attention` or a
   failed start); `activate`/`markSeen` return it to `idle`. `working` counts
   working + awaiting chats. `sessionId` is the chat's current recovery record
-  (null until it has a conversation). The taskbar flashes when a chat starts
-  waiting while the window is in the background.
+  (null until it has a conversation). See Telling the user for the taskbar
+  flash and notifications.
 - `sessions` `{ sessions }`: saved sessions changed (same as `sessions()`).
 - `schedule-changed`, `setup-required`, `activity` `{ text, level, at }` (scheduler,
   debug packs; the fields are those of the per-chat `activity` event).
 - `update-status` `{ view }`: the `UpdateView` changed (a check started or
   ended, download progress, a release became ready). See Updates.
+- `show-chat` `{ id }`: a notification about chat `id` was clicked; main
+  has activated it and brought the window forward. The renderer shows the
+  chat page on it.
 
 ### Per chat (`chatId`, `seq`)
 
@@ -408,16 +420,40 @@ chat's events plus global ones. `edith.chats.show(chatId)` switches it (sends a
 
 ## Limits and process-wide resources
 
-- Working chats: `MAX_WORKING_CHATS` in `~/.edith/config` (default 4, 1-16).
+- Working chats: `MAX_WORKING_CHATS` in `~/.edith/config` (default 4, 1-16;
+  Settings, General). Submitting past it is refused with a message that says
+  so and names Settings, General.
 - Computer and clipboard tool calls from different chats run one at a time
   (`src/agent/computer-lease.js`); Cua authorization prompts appear in the chat
   whose call is running.
 - `/new` or `/resume` resets the Cua session only when no other chat is working.
 - `/exit` in any chat closes the app; `forceQuit()` stops every chat and exits.
 
+## Telling the user
+
+While the window is not in front (unfocused, minimized or hidden) or gone
+(chats finishing in the background), `src/desktop/attention.js` flashes the
+taskbar entry and raises one OS notification per chat per run when a chat
+starts waiting for an approval or answer, or its task ends. A notification
+carries the chat's title and how the task ended (`Finished.`, `Stopped: it
+needs your answer...`), never reply or prompt text. Clicking it brings the
+window forward on that chat (`show-chat`); with no window it opens EDITH
+again. Nothing fires while the window is focused; focusing it resets what was
+already told. Bots' unattended runs never reach it (the scheduler notifies
+for them). `notifyChats: false` turns all of it off. On Windows, Electron's
+notifications are used once a Start Menu shortcut carries EDITH's
+AppUserModelID (`src/desktop/app-identity.js`); until then the notification
+comes from `src/notify.js` and a click does nothing.
+
 ## Closing the window
 
-Closing the window (or `updates.restart()`) does not stop work.
+Closing the window while a chat has a task running asks what to do (a native
+message box naming the chats that wait on an approval): keep them working in
+the background, stop them and quit, or cancel. "Don't ask again" saves the
+answer as `ON_CLOSE` (Settings, General). `ON_CLOSE=stop` takes the quit path
+below (no background record is written). `updates.restart()`, Ctrl+C or the
+launcher's quit, and `forceQuit()` never ask: a restart keeps tasks working,
+the others stop them. Otherwise closing the window does not stop work.
 
 - No chat has a task running: every chat quits (bounded, 15 s), Cua shuts
   down and the process exits. A chat that only shows a prompt outside a task

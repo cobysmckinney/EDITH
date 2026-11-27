@@ -12,6 +12,7 @@ import { SidePanel, SIDE_CLOSE_MS } from './SidePanel.jsx';
 import { BRAND } from './brand.js';
 import { chatStatusView, chatTitle, canSettle, pendingRestore } from './chat-store.js';
 import { mayTakeFocus } from './focus-policy.js';
+import { ShowSidebarButton } from './Sidebar.jsx';
 import { findAnchor, scrollToAnchor, followsAfterScroll } from './scroll-anchor.js';
 
 const PLAN_MARKS = { pending: '○', in_progress: '◐', done: '✓', blocked: '!' };
@@ -133,13 +134,13 @@ function useRouting(chatId, selection, providers) {
 }
 
 // bot: the chat is the one with this bot (it never settles: it stays with the bot).
-function ChatHeader({ title, summary, bot, busy, usage, providers, activityOpen, browserOpen, sidebarCollapsed,
+function ChatHeader({ title, summary, bot, busy, usage, providers, activityOpen, browserOpen, sidebarCollapsed, waitingOnYou,
   onShowSidebar, onUseModel, onManageModels, onSave, onSettle, onToggleActivity, onToggleBrowser, onStop, onCloseAdmin, onError }) {
   const status = chatStatusView(summary);
   const settled = summary?.settled === true;
   const routing = useRouting(summary?.id, summary?.selection, providers);
   return <header className="chat-header">
-    {sidebarCollapsed && <button type="button" className="icon-button" onClick={onShowSidebar} aria-label="Show sidebar" title="Show sidebar"><Icon name="panel" size={17} /></button>}
+    {sidebarCollapsed && <ShowSidebarButton waiting={waitingOnYou} onClick={onShowSidebar}><Icon name="panel" size={17} /></ShowSidebarButton>}
     <div className="chat-heading">
       {bot && <span className="chat-heading-bot" title="A chat with one of your bots"><Icon name="bot" size={17} /></span>}
       <h1 id="chat-title">{title}</h1>
@@ -169,7 +170,7 @@ function ChatHeader({ title, summary, bot, busy, usage, providers, activityOpen,
 }
 
 // bot: set when this is the chat with one of the user's bots (bots view entry).
-export function ChatView({ chat, summary, bot = null, providers, anyWorking, overview, setupRequired, activityOpen, browserOpen, sidebarCollapsed, savedDraft, savedScroll,
+export function ChatView({ chat, summary, bot = null, providers, anyWorking, overview, setupRequired, activityOpen, browserOpen, sidebarCollapsed, waitingOnYou = 0, savedDraft, savedScroll,
   composeRequest, attachRequest, actions }) {
   const conversation = useRef(null);
   const input = useRef(null);
@@ -260,7 +261,7 @@ export function ChatView({ chat, summary, bot = null, providers, anyWorking, ove
 
   return <section className="chat" aria-labelledby="chat-title">
     <ChatHeader title={title} summary={summary} bot={bot} busy={busy} usage={chat.sessionUsage} providers={providers}
-      activityOpen={activityOpen} browserOpen={browserOpen} sidebarCollapsed={sidebarCollapsed} onShowSidebar={actions.showSidebar} onUseModel={actions.useModel}
+      activityOpen={activityOpen} browserOpen={browserOpen} sidebarCollapsed={sidebarCollapsed} waitingOnYou={waitingOnYou} onShowSidebar={actions.showSidebar} onUseModel={actions.useModel}
       onManageModels={() => actions.navigate('settings', 'models')} onSave={() => actions.save(chat.id)} onSettle={value => actions.settle(chat.id, value)} onToggleActivity={actions.toggleActivity} onToggleBrowser={actions.toggleBrowser}
       onStop={() => actions.stop(chat.id)} onCloseAdmin={() => actions.closeAdmin(chat.id)} onError={actions.report} />
     {bot && <BotBar bot={bot} onRun={() => actions.runBot(bot.id)} onManage={() => actions.manageBot(bot.id)} onClose={() => actions.closeChat(chat.id)} />}

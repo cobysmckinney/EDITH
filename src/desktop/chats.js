@@ -4,9 +4,9 @@
 // number. Independent of Electron so it can be tested with mock agents.
 // The IPC protocol built on this is described in PROTOCOL.md.
 import { randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, writeFileSync, unlinkSync } from "node:fs";
-import { dirname } from "node:path";
+import { readFileSync } from "node:fs";
 import { createDesktopUI } from "./ui.js";
+import { writeJsonAtomic } from "./json-file.js";
 import { appendTail } from "./step-progress.js";
 import { loadSession, sessionTitle } from "../sessions.js";
 import { sameFile } from "../paths.js";
@@ -183,12 +183,7 @@ export function createChatListStore(path) {
       return { activeChatId, chats };
     },
     save(data) {
-      mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-      const temporary = `${path}.${process.pid}.tmp`;
-      try {
-        writeFileSync(temporary, JSON.stringify({ version: 1, ...data }), { encoding: "utf8", mode: 0o600 });
-        renameSync(temporary, path);
-      } finally { try { unlinkSync(temporary); } catch { /* renamed */ } }
+      writeJsonAtomic(path, { version: 1, ...data });
     },
   };
 }
@@ -218,6 +213,10 @@ async function waitUntil(condition, ms, interval = 25) {
 //   onExitRequest()                /exit in any chat (closes the app)
 //   onSessionsChanged()            saved sessions may have changed
 //   onStatus(summary)              after every chats:status event
+//   onRun(event)                   a chat's task started or ended (src/desktop/attention.js):
+//                                  { type: "start", chatId } or { type: "finished", chatId,
+//                                  title, outcome, background, reason }; titles and
+//                                  outcomes only, never conversation text
 //   background                     src/desktop/background.js registry: chats
 //                                  that keep working after the window closes
 //   backgroundPollMs               how often background records are read
@@ -231,7 +230,7 @@ export function createChatManager(options) {
   const {
     createAgent, send, createUI = createDesktopUI, store = null, agentDependencies = {},
     resetComputer = async () => {}, shutdownComputer = async () => {}, setForeground: applyForeground = () => false, onExitRequest = () => {},
-    onSessionsChanged = () => {}, onStatus = () => {}, replayLimits = REPLAY_LIMITS, now = Date.now, defaultSelection = () => null,
+    onSessionsChanged = () => {}, onStatus = () => {}, onRun = () => {}, replayLimits = REPLAY_LIMITS, now = Date.now, defaultSelection = () => null,
     background = null, backgroundPollMs = 1500, bots = null,
   } = options;
   const chats = new Map();
@@ -251,6 +250,8 @@ export function createChatManager(options) {
   const maxWorking = () => knownMaxWorking ?? readMaxWorking();
   const isWorking = (chat) => Boolean(chat.agent?.busy || chat.submitting);
   const workingCount = () => [...chats.values()].filter(isWorking).length;
+  // The chat's own listeners must not break the chat.
+  const reportRun = (event) => { try { onRun(event); } catch { /* a notice is best effort */ } };
   // Content-free: an action name and counts of open and working chats.
   const recordChat = (action) => recordDiagnostic("desktop_chat", { action, count: chats.size, items: workingCount() });
   const othersWorking = (chat) => [...chats.values()].some((other) => other !== chat && isWorking(other));
@@ -349,12 +350,16 @@ export function createChatManager(options) {
         break;
       case "dismiss-prompt": if (!chat.ui.prompting) chat.promptKind = null; break;
       case "admin-session": chat.admin = event.active === true; break;
-      case "run-start": chat.unseen = false; chat.lastOutcome = null; chat.lastActivity = now(); break;
+      case "run-start": chat.unseen = false; chat.lastOutcome = null; chat.lastActivity = now(); reportRun({ type: "start", chatId: chat.id }); break;
       case "finished":
         chat.lastOutcome = event.outcome;
         chat.unseen = chat.id !== activeChatId;
         chat.lastActivity = now();
         persistList();
+        // A task finishing without a window is reported once it is saved (finishInBackground).
+        if (!draining?.entries.has(chat.id)) {
+          reportRun({ type: "finished", chatId: chat.id, title: titleOf(chat), outcome: event.outcome, background: false, reason: null });
+        }
         break;
       default: return;
     }
@@ -601,7 +606,7 @@ export function createChatManager(options) {
     const limit = readMaxWorking();
     if (workingCount() >= limit) {
       recordChat("limit_reached");
-      throw new Error(`${limit} chats are already working, the most allowed at once. Wait for one to finish or stop one, then send again.`);
+      throw new Error(`${limit} chats are already working, the most allowed at once. Wait for one to finish or stop one, then send again. Settings, General changes the limit.`);
     }
   }
 
@@ -998,6 +1003,13 @@ export function createChatManager(options) {
     return [...chats.values()].some((chat) => !chat.background && !chat.closing && hasTask(chat));
   }
 
+  // The chats anyTaskRunning counts, for the question asked on close:
+  // [{ id, title, waiting }], waiting when the task waits on the user.
+  function runningTasks() {
+    return [...chats.values()].filter((chat) => !chat.background && !chat.closing && hasTask(chat))
+      .map((chat) => ({ id: chat.id, title: titleOf(chat), waiting: Boolean(chat.ui.prompting) }));
+  }
+
   // Global settings (model, provider, endpoint, tool mode) change only while
   // no chat is working; they then apply to every chat.
   function assertNoneWorking() {
@@ -1073,6 +1085,7 @@ export function createChatManager(options) {
     await bounded(chat.agent.quit(), 5000);
     entry.done = true;
     publishDrain();
+    reportRun({ type: "finished", chatId: chat.id, title: titleOf(chat), outcome: chat.lastOutcome, background: true, reason: entry.reason });
   }
 
   // Also the heartbeat: every write gives the record a new `beat`, which is
@@ -1191,7 +1204,7 @@ export function createChatManager(options) {
     get(chatId) { return get(chatId); },
     list, start, create, snapshot, whenStarted, activate, markSeen, rename, submit, settle, clearSettled, setModel, command, updateTask, sideQuestion, dismissSide, cancel, answer, answerCredential, close, closeAdmin, setMode, setDirectory, setForeground,
     openSession, chatWithSession, openBot, closeBot, forgetMissingBots, botRunFinished, deliverBotReports, sessionBot, anyWorking, anyTaskRunning, assertNoneWorking, settingsChat, afterSettingsChange, quitAll, debugState, emitStatus,
-    workingCount, drain,
+    workingCount, drain, runningTasks,
     get draining() { return Boolean(draining); },
   };
 }

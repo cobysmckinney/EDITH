@@ -44,8 +44,10 @@ function idleLockState(powerMonitor, platform) {
   return state === "active" || state === "idle" ? false : null;
 }
 
+// keepAwake: a boolean, or a function read at every check (the default reads
+// the saved setting, so Settings applies without a restart).
 export function installPowerAwareness({ powerMonitor, powerSaveBlocker, isBusy, onLockChange = () => {},
-  keepAwake = keepAwakeSetting(), pollMs = DEFAULT_POLL_MS, platform = process.platform } = {}) {
+  keepAwake = keepAwakeSetting, pollMs = DEFAULT_POLL_MS, platform = process.platform } = {}) {
   let blockerId = null;
   let disposed = false;
   let locked = null;
@@ -74,10 +76,13 @@ export function installPowerAwareness({ powerMonitor, powerSaveBlocker, isBusy, 
     recordDiagnostic("keep_awake", { outcome: "stopped" });
   }
 
-  // Starts or stops the blocker to match isBusy(); safe to call any time.
+  const wanted = () => { try { return typeof keepAwake === "function" ? keepAwake() !== false : Boolean(keepAwake); } catch { return true; } };
+
+  // Starts or stops the blocker to match isBusy() and the setting; safe to
+  // call any time. Turning keep-awake off releases a blocker in use.
   function notifyBusyChanged() {
-    if (disposed || !keepAwake || !powerSaveBlocker) return;
-    const busy = safeBusy(isBusy);
+    if (disposed || !powerSaveBlocker) return;
+    const busy = wanted() && safeBusy(isBusy);
     if (busy && blockerId === null) startBlocker();
     else if (!busy && blockerId !== null) stopBlocker();
   }

@@ -35,10 +35,10 @@ export function PageHeader({ title, description, children }) {
   </header>;
 }
 
-export function Toggle({ label, description, checked, onChange, id }) {
+export function Toggle({ label, description, checked, onChange, id, disabled = false }) {
   return <label className="setting-toggle" htmlFor={id}>
     <span className="toggle-copy"><strong>{label}</strong>{description && <small>{description}</small>}</span>
-    <input id={id} type="checkbox" checked={checked} onChange={event => onChange(event.target.checked)} />
+    <input id={id} type="checkbox" checked={checked} disabled={disabled} onChange={event => onChange(event.target.checked)} />
     <span className="toggle-track" aria-hidden="true" />
   </label>;
 }

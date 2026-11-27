@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
-import { Sidebar } from './Sidebar.jsx';
+import { Sidebar, ShowSidebarButton } from './Sidebar.jsx';
 import { MORE_MENU } from './nav-view.js';
 import { ChatView } from './ChatView.jsx';
 import { SettingsPanel } from './SettingsPanel.jsx';
@@ -18,7 +18,7 @@ import { WorkspacePrompt } from './Dialogs.jsx';
 import { Tour } from './Tour.jsx';
 import { startupTour } from './tour-steps.js';
 import { useLoader } from './ui.jsx';
-import { createStore, receiveEvents, hydrate, selectChat, localError, setReasoning, chatsNeedingSnapshot, markLearnedUndone, dismissSide, inputRestored, awaitingUserNotice } from './chat-store.js';
+import { createStore, receiveEvents, hydrate, selectChat, localError, setReasoning, chatsNeedingSnapshot, markLearnedUndone, dismissSide, inputRestored, awaitingUserNotice, waitingOnUser } from './chat-store.js';
 
 const api = window.edith;
 const SIDEBAR_KEY = 'edith.sidebarCollapsed';
@@ -229,6 +229,8 @@ export function App() {
   const loadProviders = useCallback(() => api.providers().then(setProviders).catch(report), []);
 
   useChatEvents(dispatch);
+  // A notification was clicked: its chat is selected; show the chat page.
+  useEffect(() => { if (store.showChatRequest) openPage('chat'); }, [store.showChatRequest]);
   useSnapshots(store, dispatch);
   const start = useCallback(async () => {
     const { activeChatId } = await api.ready();
@@ -473,11 +475,11 @@ export function App() {
       <UpdateReadyBar view={store.updateStatus} onError={report} />
       {page === 'chat' && (chat
         ? <ChatView key={chat.id} chat={chat} summary={summary} bot={shownBot} providers={providers} anyWorking={store.working > 0} overview={overview}
-          setupRequired={store.setupRequired} activityOpen={store.drawerOpen} browserOpen={browser.open} sidebarCollapsed={collapsed}
+          setupRequired={store.setupRequired} activityOpen={store.drawerOpen} browserOpen={browser.open} sidebarCollapsed={collapsed} waitingOnYou={waitingOnUser(store.list)}
           savedDraft={drafts.current.get(chat.id)} savedScroll={scrolls.current.get(chat.id)}
           composeRequest={composeRequest} attachRequest={attachRequest?.chatId === chat.id ? attachRequest.nonce : 0} actions={actions} />
         : <main className="chat chat-loading" aria-busy="true"><p className="page-note">Starting EDITH…</p></main>)}
-      {page !== 'chat' && collapsed && <button type="button" className="icon-button show-sidebar" onClick={() => setCollapsed(false)} aria-label="Show sidebar">☰</button>}
+      {page !== 'chat' && collapsed && <ShowSidebarButton className="icon-button show-sidebar" waiting={waitingOnUser(store.list)} onClick={() => setCollapsed(false)}>☰</ShowSidebarButton>}
       {page === 'memory' && <MemoryPage refresh={refresh} focus={memoryFocus} onError={report} onChanged={() => {}} onOpenSession={id => resume(id)} />}
       {page === 'bots' && <BotsPage refresh={refresh} focus={botFocus} onChanged={reloadBots} onError={report} onChat={openBot} onTeach={teachBot} onOpenSession={id => resume(id)} />}
       {page === 'schedule' && <SchedulePage refresh={refresh} onError={report} onChanged={() => {}} onOpenSession={id => resume(id)} />}
