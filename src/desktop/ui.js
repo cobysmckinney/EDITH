@@ -248,7 +248,9 @@ export function createDesktopUI(send, onClose = () => {}) {
     // "Always allow". targets (run_remote) lists the target hosts.
     // agent: the subagent asking, shown on the card.
     // plan: a plan-mode proposal (propose_plan); the card shows the plan.
-    async confirmTool(tool, { signal, allowAlways = false, risk, elevated = false, targets, agent, plan = false } = {}) {
+    // alwaysScope: what "Always allow" saves, shown with it; alwaysUnavailable:
+    // why it is not offered for this call.
+    async confirmTool(tool, { signal, allowAlways = false, alwaysScope, alwaysUnavailable, risk, elevated = false, targets, agent, plan = false } = {}) {
       if (signal?.aborted) return false;
       const cancel = () => ui.cancelModal();
       signal?.addEventListener('abort', cancel, { once: true });
@@ -260,6 +262,8 @@ export function createDesktopUI(send, onClose = () => {}) {
         const answer = await request('confirm', { title: admin ? 'Run as Administrator?' : 'Allow this action?', label: formatToolApproval(tool), allowAlways,
           tool: String(tool?.name ?? ''), description: describeApproval(tool), ...(findings.length ? { risk: { findings } } : {}),
           ...(admin ? { elevated: true } : {}), ...(hosts ? { targets: hosts } : {}),
+          ...(allowAlways && typeof alwaysScope === 'string' && alwaysScope ? { alwaysScope: alwaysScope.slice(0, 2_000) } : {}),
+          ...(!allowAlways && !admin && typeof alwaysUnavailable === 'string' && alwaysUnavailable ? { alwaysUnavailable: alwaysUnavailable.slice(0, 500) } : {}),
           ...(typeof (agent ?? tool?.agent) === 'string' ? { agent: String(agent ?? tool.agent).slice(0, 40) } : {}),
           ...(plan === true ? { plan: true, title: 'Approve this plan?', planText: String(tool?.approval_text ?? '').slice(0, 20_000) } : {}) });
         return answer === 'approve' ? true : answer === 'always' && allowAlways ? 'always' : false;

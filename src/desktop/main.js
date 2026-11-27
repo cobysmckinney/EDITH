@@ -715,6 +715,7 @@ function installDataHandlers() {
   handle('permissions', () => data.permissionsView());
   handle('permission-add', rule => data.addPermissionFromDesktop(rule));
   handle('permission-remove', index => data.removePermissionFromDesktop(index));
+  handle('permission-move', (index, direction, id) => data.movePermissionFromDesktop(index, direction, id));
   handle('diagnostics', () => data.diagnosticsView());
   // Subagent overrides apply from each chat's next model round.
   handle('subagents', () => subagents.subagentsView());

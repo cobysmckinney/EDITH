@@ -304,6 +304,9 @@ contextBridge.exposeInMainWorld('edith', Object.freeze({
   permissions: () => invoke('permissions'),
   addPermission: rule => invoke('permission-add', rule),
   removePermission: index => invoke('permission-remove', index),
+  // Moves an allow or ask rule up or down; id is the rule's id as listed. Main re-validates.
+  movePermission: (index, direction, id) => (Number.isSafeInteger(index) && ['up', 'down'].includes(direction)
+    && typeof id === 'string' && /^[0-9a-f]{16}$/.test(id) ? invoke('permission-move', index, direction, id) : Promise.reject(new Error('Invalid rule move.'))),
   // Settings, Subagents. Main re-validates every field.
   subagents: Object.freeze({
     view: () => invoke('subagents'),

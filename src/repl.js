@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { Writable } from "node:stream";
 import { workspaceAgentsPath } from "./paths.js";
+import { APPROVALS_PATH } from "./constants.js";
 import { terminalText, formatToolApproval, createColorizer } from "./ui-helpers.js";
 import { createTerminalScreen, restoreOnExit } from "./terminal-screen.js";
 import { createMarkdownRenderer } from "./terminal-markdown.js";
@@ -514,7 +515,8 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
     },
 
     // Resolves true (once), "always" (and remember a rule) or false.
-    async confirmTool(tool, { signal, allowAlways = false } = {}) {
+    // alwaysScope says what "a" saves; alwaysUnavailable why it is not offered.
+    async confirmTool(tool, { signal, allowAlways = false, alwaysScope, alwaysUnavailable } = {}) {
       // readLine is the single gatekeeper: piped input is honored even
       // after EOF, and null (closed, drained) denies. At a keyboard only
       // what is typed after the request is shown can answer it.
@@ -528,6 +530,11 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
         ? "Runs as Administrator (elevated, UAC); not a sandbox."
         : "Runs with your privileges; not a sandbox.";
       out(`\n${heading}\n${formatToolApproval(tool, { color })}\n\n${privileges}`);
+      if (allowAlways && typeof alwaysScope === "string" && alwaysScope) {
+        out(color.dim(`  a = always: skips this prompt from now on for ${alwaysScope}. Remove it in ${APPROVALS_PATH}.`));
+      } else if (typeof alwaysUnavailable === "string" && alwaysUnavailable) {
+        out(color.dim(`  Always allow is not offered: ${alwaysUnavailable}`));
+      }
       if (hasDraft() && !await settleDraft(signal)) return false;
       for (;;) {
         const shownAt = now();
