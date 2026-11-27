@@ -107,6 +107,13 @@ function fakeProvider(request, response, body) {
   const lastText = typeof lastUser === 'string' ? lastUser : JSON.stringify(lastUser ?? '');
   const answeredTool = messages.some(message => message.role === 'tool' && message.tool_call_id === 'call_risky');
   if (browserScript(messages, response, `http://${request.headers.host}`) !== false) return;
+  // A reply that writes a file, listed under it with Show in folder (#215).
+  if (lastText.includes('Write the summary file')) {
+    if (!messages.some(message => message.role === 'tool' && message.tool_call_id === 'call_write')) {
+      toolCall(response, 'call_write', 'edit_file', { path: 'smoke-summary.md', old_str: '', new_str: '# Summary\n' });
+    } else say(response, 'Saved **smoke-summary.md**.');
+    return;
+  }
   if (lastText.includes('Wait for cancellation') && !answeredTool) {
     response.writeHead(200, { 'Content-Type': 'text/event-stream' });
     response.write(': waiting\n\n');
@@ -248,6 +255,90 @@ try {
   const answerText = "lastTurn().querySelector('.answer')?.textContent ?? ''";
   const idle = "document.getElementById('stop')?.hidden === true && document.getElementById('status')?.textContent === ''";
 
+  // The command menu and message recall (#211), shortcuts and text size
+  // (#208), Copy (#214), a reply's files (#215) and Help (#219), in the shown
+  // chat (chatId). Nothing here opens the file manager.
+  async function checkChatConveniences(chatId) {
+    const key = (target, init) => js(`${target}.dispatchEvent(new KeyboardEvent('keydown', ${JSON.stringify({ bubbles: true, cancelable: true, ...init })}))`);
+    const messages = () => js("document.querySelectorAll('#messages .message, #messages .turn').length");
+    // Every desktop command, scrollable; terminal-only ones are not offered.
+    await fill('#input', '/');
+    await until("document.querySelectorAll('#suggestions [role=option]').length > 25");
+    assert.equal(await js("[...document.querySelectorAll('#suggestions strong')].some(node => node.textContent === '/exit')"), false);
+    assert.equal(await js("getComputedStyle(document.getElementById('suggestions')).overflowY"), 'auto');
+    await fill('#input', '/sch');
+    await until("document.querySelector('#suggestions strong')?.textContent === '/schedule'");
+    assert.match(await js("document.querySelector('#suggestions .suggestion-usage')?.textContent ?? ''"), /list\|pause/);
+    await fill('#input', '');
+    // A reply that writes a file lists it; Copy copies the reply's Markdown.
+    await send('Write the summary file');
+    for (let i = 0; i < 1200 && !(await js(idle)); i++) {
+      if (await js("document.getElementById('confirm')?.getAttribute('aria-disabled') === 'false'")) await js("document.getElementById('confirm').click()");
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    await until("(lastTurn().querySelector('.reply-file-name')?.textContent ?? '') === 'smoke-summary.md'");
+    assert.equal(await js("lastTurn().querySelector('.reply-file-kind').textContent"), 'Created');
+    // Written in the chat's folder: the row says which, and the file is there.
+    const written = join(await js("lastTurn().querySelector('.reply-file-folder').textContent"), 'smoke-summary.md');
+    assert.equal(existsSync(written), true, written);
+    await shot('reply-files');
+    rmSync(written, { force: true });
+    // The user's clipboard is restored afterwards, and its contents are never printed.
+    const savedClipboard = await clipboard.readText();
+    const clipboardBecomes = async (check) => {
+      for (let i = 0; i < 40; i++) { if (check(await clipboard.readText())) return true; await new Promise(resolve => setTimeout(resolve, 50)); }
+      return false;
+    };
+    try {
+      await clipboard.writeText('');
+      window.focus(); window.webContents.focus();
+      await window.webContents.executeJavaScript("lastTurn().querySelector('.message-actions button').click()", true);
+      // The answer (after the file step the fixture model sends its usual
+      // reply) copies as its Markdown source, not the rendered text.
+      const lines = text => text.replace(/\r\n/g, '\n');
+      assert.ok(await clipboardBecomes(text => lines(text).startsWith('## Ready\n\nA **clean** reply with [the docs](https://example.com/docs)')), 'a reply copies as its Markdown');
+      await window.webContents.executeJavaScript("document.getElementById('copy-conversation').click()", true);
+      assert.ok(await clipboardBecomes(text => lines(text).includes('### You\n\nWrite the summary file\n\n### EDITH\n\n## Ready\n\nA **clean** reply')),
+        'the conversation copies as Markdown, without the work steps');
+    } finally { if (typeof savedClipboard === 'string') await clipboard.writeText(savedClipboard); }
+    // Show in folder takes only an id this chat recorded.
+    assert.match(await js(`window.edith.chats.revealFile(${JSON.stringify(chatId)}, 987654).then(() => 'revealed', error => error.message)`), /not one this chat recorded/);
+    assert.equal(await js("!!document.getElementById('folder-open')"), true, 'the folder bar opens its folder');
+    // Up in the empty box brings back the message sent before.
+    await fill('#input', '');
+    await key("document.getElementById('input')", { key: 'ArrowUp' });
+    await until("document.getElementById('input').value === 'Write the summary file'");
+    await fill('#input', '');
+    // /help opens Help and adds nothing to the conversation; typing narrows it.
+    const before = await messages();
+    await send('/help '); // the space closes the command menu, so Enter sends
+    await until("document.querySelector('.help-article .help-title')?.textContent === 'Commands'");
+    const everything = await js("document.querySelectorAll('.help-topic').length");
+    assert(everything > 20, `Help lists the manual's topics (${everything})`);
+    await fill('.help-page input[type=search]', 'schedule');
+    await until(`document.querySelectorAll('.help-topic').length < ${everything} && [...document.querySelectorAll('.help-topic')].some(node => node.textContent === 'Scheduled tasks')`);
+    assert.equal(await js("document.querySelector('.help-article').innerHTML.includes('<script')"), false);
+    await shot('help');
+    // Ctrl+/ shows the shortcuts; Ctrl+K opens History with its search focused.
+    await key('window', { key: '/', ctrlKey: true });
+    await until("document.querySelector('.help-article .help-title')?.textContent === 'Keyboard shortcuts'");
+    await key('window', { key: 'k', ctrlKey: true });
+    await until("document.activeElement?.getAttribute('aria-label') === 'Search conversations'");
+    await js(`${chatItem(chatId)}.querySelector('.chat-open').click()`);
+    await until("!!document.getElementById('conversation')");
+    assert.equal(await messages(), before, '/help added nothing to the conversation');
+    // Text size: steps, is remembered, and is not a single key.
+    await key('window', { key: '=', ctrlKey: true });
+    await until("document.querySelector('.toast')?.textContent.includes('Text size 110%')");
+    assert.equal(window.webContents.getZoomLevel(), 0.5);
+    assert.equal(JSON.parse(readFileSync(join(fixture, '.edith/desktop-zoom.json'), 'utf8')).zoomLevel, 0.5);
+    await key('window', { key: '0', ctrlKey: true });
+    await until("document.querySelector('.toast')?.textContent.includes('Text size 100%')");
+    assert.equal(window.webContents.getZoomLevel(), 0);
+    await key('window', { key: '=' });
+    assert.equal(window.webContents.getZoomLevel(), 0, 'no single key acts');
+  }
+
   // EDITH's browser: the panel beside the chat, the user's own browsing in
   // it, and the browser tool working in the same tabs, shown or not.
   async function checkBrowser() {
@@ -295,6 +386,18 @@ try {
     assert.equal(window.contentView.children.length, 1, 'the shown tab is a view in the window');
     const stage = await js("(() => { const rect = document.getElementById('browser-stage').getBoundingClientRect(); return { x: Math.round(rect.left), y: Math.round(rect.top), width: Math.floor(rect.width), height: Math.floor(rect.height) }; })()");
     assert.deepEqual(window.contentView.children[0].getBounds(), stage, 'the page covers exactly the stage');
+    // Larger text (#208): the page still lines up with its panel.
+    await js("window.edith.zoom('in')");
+    const zoomedStage = () => js("(() => { const rect = document.getElementById('browser-stage').getBoundingClientRect(); return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom }; })()");
+    const lined = async () => {
+      const css = await zoomedStage(), view = window.contentView.children[0].getBounds(), factor = window.webContents.getZoomFactor();
+      return Math.abs(view.x - css.left * factor) <= 2 && Math.abs(view.y - css.top * factor) <= 2
+        && Math.abs(view.x + view.width - css.right * factor) <= 2 && Math.abs(view.y + view.height - css.bottom * factor) <= 2;
+    };
+    for (let i = 0; i < 200 && !(await lined()); i++) await new Promise(resolve => setTimeout(resolve, 25));
+    assert.equal(await lined(), true, 'with larger text the page still covers the stage');
+    await js("window.edith.zoom('reset')");
+    for (let i = 0; i < 200 && !(await lined()); i++) await new Promise(resolve => setTimeout(resolve, 25));
     const page = tabContents(`${site}/site/form`);
     assert.ok(page, 'the tab loaded the page');
     // A page in the browser gets no bridge, no Node, and a plain browser identity.
@@ -832,7 +935,7 @@ try {
   // focus, closes on Escape and marks its button while one of them shows.
   await openMoreMenu();
   assert.equal(await js("[...document.querySelectorAll('#nav-menu [role=menuitem]')].map(item => item.textContent).join('|')"),
-    process.platform === 'win32' ? 'Schedule|Skills|Scripts|Memory|Usage' : 'Schedule|Skills|Memory|Usage');
+    process.platform === 'win32' ? 'Schedule|Skills|Scripts|Memory|Usage|Help' : 'Schedule|Skills|Memory|Usage|Help');
   assert.equal(await js("document.activeElement?.id"), 'nav-schedule', 'the menu takes focus');
   await shot('more-menu');
   await js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
@@ -1035,6 +1138,7 @@ try {
   await until("![...document.querySelectorAll('.provider-row .tag-rose')].some(tag => tag.textContent.startsWith('Usage limit'))");
   await js(`${chatItem(settledChat)}.querySelector('.chat-open').click()`);
   await until("!!document.getElementById('conversation')");
+  await checkChatConveniences(settledChat);
   await checkBrowser();
   window.setSize(520, 650);
   await new Promise(resolve => setTimeout(resolve, 150));

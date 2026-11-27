@@ -100,7 +100,10 @@ DESKTOP EXPERIENCE
            the next message: it lists each provider's recent models, loads a
            provider's full list on request, and accepts a typed model ID.
            The composer stays at the bottom. Enter sends, Shift+Enter adds a line.
-           Type / for command suggestions; arrows select, Tab/Enter inserts.
+           Type / for the commands, everyday ones first, each with what it
+           takes; typing narrows them ("/sch", or a word from a description),
+           arrows select, Tab/Enter inserts. Up in an empty message box brings
+           back the message you sent before in that chat; Down goes forward.
            "Work in a folder…" just above the composer chooses a folder for
            that chat. EDITH then works there: relative paths, run_shell,
            the model's workspace and AGENTS.md guidance all use the folder.
@@ -110,6 +113,19 @@ DESKTOP EXPERIENCE
            across restarts, /new and with the saved conversation, and it can
            change only while the chat is idle. Changing it ends the chat's
            shell session, so the next command starts in the new folder.
+           Open folder (Open workspace without a chosen folder) shows that
+           folder in the file manager. A reply whose tools created, changed,
+           moved, copied or downloaded files lists them under the answer, with
+           Show in folder, which selects the file in the file manager (it never
+           opens the file).
+           Copy under a reply, a run report or your own message copies its
+           Markdown; Copy conversation in the chat header copies your messages
+           and the answers (not the work steps). Right-click in the window for
+           Cut, Copy, Paste and Select all, spelling suggestions on a misspelled
+           word in the message box, and Copy link address on a link.
+           Help (under More, or /help and /docs) shows the commands, the
+           keyboard shortcuts and this manual by topic; type to narrow the
+           topics and headings.
            Responses render headings, lists, emphasis and code as safe text.
            New chat and Settings are available in the sidebar. Stop cancels a task.
            While EDITH works, its reply shows the work as it happens: a
@@ -1111,7 +1127,8 @@ COMMANDS
        Interactive commands can be entered at the input prompt:
 
        /help
-           Display full help and keyboard shortcut reference.
+           Display full help and keyboard shortcut reference. In the desktop
+           app, opens the Help page on the commands.
 
        /new
            Clear active conversation history and return to the splash screen.
@@ -1311,8 +1328,9 @@ COMMANDS
            Show or hide model reasoning (THINKING blocks) in the transcript.
            Reasoning is hidden by default.
 
-       /docs
-           Open the documentation reader (the README manual page).
+       /docs [topic]
+           List the manual's topics, or show one (/docs bots). In the desktop
+           app, opens the Help page on that topic, or searching for the words.
 
        /stop
            Cancel the active generation or tool execution.
@@ -1321,6 +1339,26 @@ COMMANDS
            Exit EDITH cleanly.
 
 KEYBOARD SHORTCUTS
+       In the desktop app (Cmd instead of Ctrl on a Mac, except for Ctrl+Tab).
+       Each works anywhere in the window, also while a page in the browser
+       panel has the keyboard; none approves or denies a request. Help lists
+       them too.
+
+           Ctrl+N             New chat
+           Ctrl+Tab           Next chat in the sidebar (Ctrl+Shift+Tab: previous)
+           Ctrl+1 ... Ctrl+9  The first ... ninth chat in the sidebar
+           Ctrl+J             Go to the message box
+           Ctrl+.             Stop the shown chat's task
+           Ctrl+B             Show or hide the sidebar
+           Ctrl+Shift+B       Open or close the browser panel
+           Ctrl+K             Search saved conversations (History)
+           Ctrl+,             Settings
+           Ctrl+/             The list of shortcuts (Help)
+           Ctrl+= / Ctrl+-    Larger or smaller text (kept across launches)
+           Ctrl+0             Text at its usual size
+
+       In the terminal:
+
        Enter
            Send the current prompt. An empty line is ignored.
 
