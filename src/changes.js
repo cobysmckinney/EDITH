@@ -877,13 +877,14 @@ function readDiff(id) {
   try { return JSON.parse(readFileSync(join(recordDir(id), "diff.json"), "utf8")); } catch { return null; }
 }
 
-// Diff for a tool result: values clipped, at most 30 changes per target.
-function boundedDiff(diff) {
+// Diff for a tool result: values clipped, at most 30 changes per target (the
+// desktop's Changes page asks for wider bounds).
+function boundedDiff(diff, { changes = 30, chars = 200 } = {}) {
   return {
     count: diff.count,
     targets: diff.targets.map((target) => ({
       label: target.label, comparable: target.comparable, changes: target.changes.length,
-      details: target.changes.slice(0, 30).map((change) => ({ ...change, before: change.before === null ? null : clip(change.before), after: change.after === null ? null : clip(change.after) })),
+      details: target.changes.slice(0, changes).map((change) => ({ ...change, before: change.before === null ? null : clip(change.before, chars), after: change.after === null ? null : clip(change.after, chars) })),
     })),
   };
 }
@@ -1356,6 +1357,47 @@ function describeRecord(record) {
     ...(record.verify ? { verify: record.verify } : {}), ...(record.rollback ? { rollback: record.rollback } : {}),
     ...(diff ? { diff: boundedDiff(diff) } : {}),
     history: record.history.slice(-30), record_path: recordDir(record.id),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// The desktop Changes page (src/desktop/changes-data.js): read from the record
+// folders only. Nothing here runs PowerShell, and nothing here changes a
+// record; verify and roll back stay change_verify / change_rollback calls the
+// user approves in a chat.
+
+const MAX_LISTED = 1000;
+
+// Every record, newest first: what changed, where, and its status.
+export function changesListView() {
+  const records = listRecords().sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+  return {
+    total: records.length, folder: changesDir(),
+    changes: records.slice(0, MAX_LISTED).map((record) => ({
+      id: record.id, title: String(record.title ?? ""), host: record.host || "localhost", status: record.status,
+      created_at: record.created_at, updated_at: record.updated_at,
+      targets: (record.targets ?? []).map((target) => target.label), requires_admin: Boolean(record.requires_admin),
+    })),
+  };
+}
+
+// One record in full for the page: its scripts as written (each at most
+// MAX_SCRIPT_CHARS), the before -> after diff with wider bounds than a tool
+// result, its whole history, and which requests the page may offer.
+export function changeDetailView(id) {
+  const record = loadRecord(id);
+  const diff = readDiff(record.id);
+  return {
+    ...describeRecord(record),
+    host: record.host || "localhost",
+    scripts: {
+      apply: readScript(record.id, "apply"), verify: readScript(record.id, "verify"),
+      rollback: record.scripts?.rollback ? readScript(record.id, "rollback") : null,
+    },
+    diff: diff ? { ...boundedDiff(diff, { changes: 200, chars: 2000 }), from: diff.from, to: diff.to, at: diff.at } : null,
+    history: record.history.slice(),
+    can_verify: record.status !== "planned",
+    can_rollback: ROLLBACKABLE.has(record.status),
   };
 }
 

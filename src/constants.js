@@ -17,6 +17,8 @@ export const TOOLS_DIR = join(CONFIG_DIR, "tools");
 export const SUBAGENTS_DIR = join(CONFIG_DIR, "subagents");
 // The Windows admin pack's script library (src/scripts.js).
 export const SCRIPTS_DIR = join(CONFIG_DIR, "scripts");
+// The Windows admin pack's recorded changes (src/changes.js changesDir()).
+export const CHANGES_DIR = join(CONFIG_DIR, "changes");
 export const SCRATCH_DIR = join(CONFIG_DIR, "scratch");
 export const LOG_DIR = join(CONFIG_DIR, "logs");
 export const DEBUG_DIR = join(CONFIG_DIR, "debug");

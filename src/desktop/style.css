@@ -672,6 +672,10 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .script-params th { color: var(--faint); font-weight: 500; }
 .script-risks { margin: 8px 0; padding-left: 18px; color: var(--pomegranate); font-size: 13px; }
 .script-versions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 14px; font-size: 13px; }
+/* Changes page (reuses the Scripts page's badges, filters and code blocks) */
+.change-targets, .change-outcome { margin: 6px 0; padding-left: 18px; font-size: 13px; overflow-wrap: anywhere; }
+.change-outcome { color: var(--muted); }
+.change-history { max-height: 240px; }
 .empty { padding: 40px 6px; color: var(--muted); max-width: 32em; }
 .empty strong { display: block; margin-bottom: 4px; color: var(--ink); font-size: 15px; }
 
