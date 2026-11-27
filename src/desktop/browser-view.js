@@ -605,8 +605,10 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
 
   // The downloads that began while an operation in `tab` ran; they count as
   // that tab's for wait_for download, also those a window it opened started.
+  // Only the tab's own caller's (the same run, or the chats): another run's
+  // downloads are not this one's to see.
   function downloadsSince(known, tab) {
-    const started = downloads.filter((entry) => !known.has(entry.id));
+    const started = downloads.filter((entry) => !known.has(entry.id) && (entry.run ?? null) === (tab.run ?? null));
     for (const entry of started) entry.via = tab.id;
     if (!started.length) return {};
     const note = downloadNote(started);
