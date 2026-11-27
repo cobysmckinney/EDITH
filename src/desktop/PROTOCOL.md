@@ -47,6 +47,8 @@ on `edith:<channel>` and the main process rejects requests from any other frame.
 | `setMode(chatId, mode)` | `mode` | The chat's approval mode: `'ask'`, `'auto'` or `'plan'` (validated in the preload and main). Allowed while the chat works. The current mode is `meta.approvalMode`. |
 | `pickDirectory(chatId)` | path or `null` | Shows a folder dialog in the main process and makes the chosen folder the chat's working folder: its relative paths, `run_shell`, approvals' workspace, the model's `Workspace` and AGENTS.md guidance use it (`src/workspace.js`). The renderer never supplies a path. Resolves the folder now in use; a cancelled dialog changes nothing. Rejects while the chat works or awaits an answer. The folder is `meta.directory`, is saved with the open-chat list and the conversation, and survives `/new`. Changing it ends the chat's shell (and Administrator) session. |
 | `clearDirectory(chatId)` | `null` | Back to the default workspace (the directory EDITH was started from). Same rules as `pickDirectory`. |
+| `openDirectory(chatId)` | `true` | Opens the chat's folder (`meta.directory`), or the default workspace without one, in the file manager. The folder is the chat's own; the renderer sends none. Rejects when it no longer exists. |
+| `revealFile(chatId, fileId)` | `true` | "Show in folder" for a file a reply wrote: selects it in the file manager (`shell.showItemInFolder`), never opens it. `fileId` is an id from that chat's `turn-files` events; main looks the path up in the chat's own record. Rejects any id the chat did not record (`That file is not one this chat recorded.`) and a file that is gone. |
 | `closeAdmin(chatId)` | `boolean` | Ends that chat's elevated (Administrator) PowerShell session (`true` if one was running). The header's "Admin session ×" button. |
 | `answer(chatId, requestId, value)` | `boolean` | `value`: `null` (dismiss/deny), or a string. Confirm prompts take `'approve'`, `'always'` (when `allowAlways`), anything else denies. `false` if that prompt is no longer pending. |
 | `answerCredential(chatId, requestId, value)` | `boolean` | Answers a `credential` prompt only. `value`: `{ username, password }` (strings, at most 256 / 1024 characters, no other keys) or `null` (cancel). Validated in the preload, in main and in the chat UI; the password stays in the main process (stored with DPAPI) and is never echoed back in any event. `answer()` cannot answer a credential prompt, and this cannot answer any other prompt. |
@@ -116,6 +118,28 @@ the process-wide default. `edith.chats.routing(chatId)` and
 `edith.chats.context(chatId)` return the providers a chat's requests use and
 its context-window numbers.
 
+`openFolder(name)` opens one of EDITH's own folders by name: `skills`,
+`memory`, `debug`, `logs`, `attachments`, `runs`, `scripts`, `subagents`,
+`downloads` (documents `web_fetch` saved) and `outputs` (full outputs of long
+commands).
+
+`help.topics(query = '')` lists the manual for the Help page: `[{ id, title,
+headings }]`, the commands first (from the command catalog, without the
+terminal-only ones), then the README's sections in order; `headings` are the
+terms inside a topic. With a `query` (at most 100 characters) only the topics
+whose title, headings or text mention it, each with the headings that (or whose
+text) do. `help.topic(id)` returns `{ id, title, markdown }` for an id from that
+list and rejects any other (`Unknown help topic.`); render `markdown` with the
+safe Markdown view. Only the program's own README is read. The keyboard
+shortcuts topic (`shortcuts`) is the renderer's own, from
+`src/desktop/shortcuts.js`.
+
+`zoom(direction)` changes the window's text size: `in`, `out` or `reset`, in
+steps of half a zoom level between -2 and 3. Resolves `{ level, percent }`. The
+level is kept in `~/.edith/desktop-zoom.json` and applied whenever the page
+loads; the browser panel's area (`browser.setBounds`, in page pixels) is
+scaled by it in main, so the page still lines up with the panel.
+
 `memories()`, `saveMemory` and `deleteMemory` return every memory, newest first:
 `{ name, description, type, updated, content, provenance, project, application,
 observedAt, status, replaces, replacedBy, learnedFrom }`. `provenance` is
@@ -177,7 +201,11 @@ Global events: `browser-state` `{ view }` whenever tabs, loading, titles,
 dialogs, certificate requests or downloads change; `browser-show` `{ tab, requested }` when EDITH
 opened a page (`requested: false`; open the panel unless the user closed it)
 or asks the user to look at a tab (`requested: true`; always open it);
-`browser-focus-address` when Ctrl+L was pressed in a page.
+`browser-focus-address` when Ctrl+L was pressed in a page; `app-shortcut`
+`{ action, index? }` when one of the app's own shortcuts was pressed while a
+page had the keyboard (`action` is an id from `src/desktop/shortcuts.js`,
+`index` 0-8 for Ctrl+1..9). The app's page has the keyboard by then; run the
+action as if the key had been pressed there.
 
 The agent's side of the browser is the `browser` tool (`src/features/browser.js`),
 whose steps arrive as ordinary `step-start`/`step-finish` events.
@@ -362,7 +390,7 @@ batched per chat). Events without `chatId` are global.
 
 | type | payload |
 | --- | --- |
-| `initialize` | `{ commands }` (slash command list) |
+| `initialize` | `{ commands: [{ command, description, usage, desktop? }] }` the slash commands, everyday ones first, each subcommand after its command. `desktop: false` marks one the app has a control for (or `/exit`): leave it out of the command menu, but still treat it as a command (while a task runs it is refused, not sent as a follow-up). |
 | `meta` | `{ meta: { guidanceEnabled, toolMode, approvalMode, skillCount? }, model }`. `approvalMode`: `ask`, `auto` or `plan`. `foreground`: whether the computer tool may take focus (process-wide). `directory`: the folder the chat works in (a full path), or `null` for the default workspace; show it as plain text. |
 | `state` | `{ phase, busy }` live status line |
 | `run-start` / `finished` | `finished: { outcome }` e.g. `Finished`, `Stopped`, `Needs attention`, `Verified`, `Partial`, `Paused` (out of quota; the task continues by itself after the reset, see the following SYSTEM message) |
@@ -374,6 +402,8 @@ batched per chat). Events without `chatId` are global.
 | `step-progress` | `{ id, text }` output a running step produced since the last event (`run_shell`, `run_shell_elevated`, `script_run`, `run_remote` over ssh; several hosts' lines start with `[host] `). At most one per step every 100 ms and at most 8,192 characters, ANSI sequences and control characters removed; the preload drops malformed ones. Append it to the step's live tail, keep the last 4,096 characters / 40 lines (`appendTail` in `step-progress.js`), render as plain text, and replace it with the result on `step-finish`. It is shown to the user only: never part of the model's history or diagnostics. A snapshot carries one combined `step-progress` per still-running step, after the other events. |
 | `plan` | `{ plan: [{ text, status }] }` |
 | `usage` | `{ text, sessionText }` |
+| `turn-files` | `{ files: [{ id, name, folder, kind }], more }` just before a run's `finished`, when its tools reported files they wrote. `kind`: `created`, `changed`, `moved`, `copied` or `saved` (a document `web_fetch` or Graph downloaded). At most 20 files; `more` counts the rest. List them under the finished reply as plain text with "Show in folder" (`revealFile(chatId, id)`); the paths stay in the main process. |
+| `open-help` | `{ topic, query }` `/help` or `/docs [topic]` was typed: show the Help page on `topic` (an id from `help.topics()`, or `null`) and search for `query` (`''` when a topic matched). Nothing is added to the conversation. Not replayed. |
 | `prompt` | `{ id, kind: 'confirm'|'input'|'choice'|'editor'|'credential', title, label?, items?, secret?, initial?, allowAlways?, ... }`. An approval's `risk` is rebuilt as bounded plain data, never passed through: `risk: { findings: [{ category, label, reason }] }`, present only when there are findings (at most 20 of them; 40, 200 and 500 characters per field). `agent` (at most 40 characters) names the subagent that asked: show it on the card ("Requested by the worker subagent"). `elevated: true` marks a command that runs as Administrator: show a prominent "Runs as Administrator" badge, default to Deny; such prompts never have `allowAlways`. Approvals that concern inventory hosts (`run_remote`; `script_run` and `health_check_run` with a host; `host_update` and `host_add` when they would take protection away) carry `targets: { count, hosts: [{ name, production, read_only }], reasons }`: show the count and hosts prominently; `reasons` (production hosts, fan-out, a host losing its read-only or production protection, a changed address or account) mean the approval can never be skipped and `allowAlways` is false. A plan-mode proposal is a `confirm` prompt with `plan: true` and `planText` (Markdown, at most 20,000 characters): render it as safe Markdown with "Approve and run" (`'approve'`) and "Keep planning" (`null`). `credential` prompts carry `{ host, address, title, label }` only; answer them with `answerCredential`. |
 | `dismiss-prompt` | `{ id }` |
 | `learned` | `{ notice: { id, kind, status, action, name, version, suggestionId, text } }` from the background learning loop, after `finished`. `kind`: `skill`, `memory`, `merge`, `archive`, `curator`, or `notebook` (a bot's notebook, updated from the chat with it: `name` is the bot's id, `version` identifies the notebook the update produced, View opens that bot on the Bots page and Undo is `bots.action(name, 'restore-notebook', version)`, which rejects once the notebook has changed again; the Bots page's own Undo last change sends no version and always undoes the last change); `status`: `applied` or `queued`. Show as text with View (Skills page) and, for an applied skill, Undo (`learning.undo(name, version)`). For `memory`, View opens the Memory page on `name` (a queued one is in its Suggested section), `action` is `created` or `updated`, and a `created` one carries a `version` for Undo (`undoMemory(name, version)`); a memory the loop rewrote in place has no Undo. |
@@ -387,7 +417,7 @@ batched per chat). Events without `chatId` are global.
 `Snapshot = { chatId, seq, events, truncated }`: the chat's buffered events since
 its last `reset`, oldest first, preceded by the chat's `initialize` event (its
 command list is sent once, at start) (consecutive `append`s merged; one-off hints
-`restore-input`, `focus`, `follow`, `activity-visible` and `side` answers omitted). Bounded to 5000
+`restore-input`, `focus`, `follow`, `activity-visible`, `open-help` and `side` answers omitted). Bounded to 5000
 events / ~3M characters; `truncated` means the oldest were dropped. What the
 dropped events left in effect still comes first, so a truncated snapshot
 rebuilds the same state: the latest `initialize`, `meta`, `state`, `plan`,

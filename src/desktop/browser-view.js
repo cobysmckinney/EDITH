@@ -22,6 +22,7 @@ import { claimProfile, refreshProfileClaim, releaseProfile, PROFILE_REFRESH_MS, 
 import { browserUserAgent, addressToUrl, safeFileName, uniquePath } from "../browser/addresses.js";
 import { certificateChoices, certificateSite, certificateWaitNote, CERTIFICATE_REQUEST_ID, MAX_CERTIFICATE_CHOICES } from "../browser/client-certificates.js";
 import { recordDiagnostic } from "../diagnostics.js";
+import { shortcutFor } from "./shortcuts.js";
 
 export const HOLDER_SIZE = Object.freeze({ width: 1280, height: 800 });
 export const MAX_TABS = 12;
@@ -319,6 +320,14 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       return true;
     }
     if (command && key === "w") { closeTab(tab.id); return true; }
+    // The app's own shortcuts (src/desktop/shortcuts.js) work here too: the
+    // app's page gets the keyboard and runs the action.
+    const app = shortcutFor(input, { mac: process.platform === "darwin" });
+    if (app) {
+      if (mainUsable()) mainWindow.webContents.focus();
+      send({ type: "app-shortcut", action: app.id, ...(app.index !== undefined ? { index: app.index } : {}) });
+      return true;
+    }
     return false;
   }
 

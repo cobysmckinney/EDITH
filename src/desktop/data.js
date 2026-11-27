@@ -18,11 +18,14 @@ import { undoLearnedMemory } from '../learning/memory-undo.js';
 import { listSessions } from '../sessions.js';
 import { recordDiagnostic } from '../diagnostics.js';
 import { windowsAdminAvailable } from '../features/windows-admin.js';
-import { SCHEDULE_RUNS_DIR, SKILLS_DIR, MEMORY_DIR, DEBUG_DIR, LOG_DIR, ATTACHMENTS_DIR, SUBAGENTS_DIR, SCRIPTS_DIR } from '../constants.js';
+import { SCHEDULE_RUNS_DIR, SKILLS_DIR, MEMORY_DIR, DEBUG_DIR, LOG_DIR, ATTACHMENTS_DIR, SUBAGENTS_DIR, SCRIPTS_DIR, DOWNLOADS_DIR } from '../constants.js';
+import { OUTPUT_DIR } from '../output-files.js';
 
 const shortText = (value, limit) => typeof value === 'string' && value.length <= limit;
 
-export const FOLDERS = { skills: SKILLS_DIR, memory: MEMORY_DIR, debug: DEBUG_DIR, logs: LOG_DIR, attachments: ATTACHMENTS_DIR, runs: SCHEDULE_RUNS_DIR, scripts: SCRIPTS_DIR, subagents: SUBAGENTS_DIR };
+export const FOLDERS = { skills: SKILLS_DIR, memory: MEMORY_DIR, debug: DEBUG_DIR, logs: LOG_DIR, attachments: ATTACHMENTS_DIR, runs: SCHEDULE_RUNS_DIR, scripts: SCRIPTS_DIR, subagents: SUBAGENTS_DIR,
+  // Documents web_fetch saved, and full outputs of long commands.
+  downloads: DOWNLOADS_DIR, outputs: OUTPUT_DIR };
 
 // The conversation a memory was learned in: its newest saved record (the one
 // History lists and resumes) and title, or sessionId null when it is no

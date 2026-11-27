@@ -1,7 +1,7 @@
-import { app, BrowserWindow, ipcMain, dialog, Menu, shell, powerMonitor, powerSaveBlocker, net, utilityProcess } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, Menu, shell, clipboard, powerMonitor, powerSaveBlocker, net, utilityProcess } from 'electron';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { createAgent } from '../agent.js';
 import { collectDebugPack, saveDebugPack, setDebugStateProvider } from '../debug.js';
@@ -40,6 +40,10 @@ import { createBrowserManager } from './browser-view.js';
 import { setBrowserHost } from '../browser/host.js';
 import { createDictationController, microphonePermissions, workerEnvironment } from './dictation.js';
 import { WORKER_PATH as DICTATION_WORKER } from '../dictation/transcriber.js';
+import { isExistingDirectory } from '../workspace.js';
+import { helpTopics, helpTopic, MAX_HELP_QUERY_CHARS } from '../help-topics.js';
+import { createZoomStore, nextZoomLevel, scaleBounds, zoomPercent } from './zoom.js';
+import { contextMenuTemplate } from './context-menu.js';
 
 // Company root certificates from the Windows store, for HTTPS on work networks
 // (model APIs and updates), as a browser would trust them.
@@ -230,6 +234,26 @@ function installChatHandlers() {
     return chats.setDirectory(chatId, filePaths[0]);
   });
   handle('chats:clear-directory', chatId => chats.setDirectory(chatId, null));
+  // The folder bar's Open folder: the chat's folder (or the default workspace)
+  // in the file manager. The folder is the chat's own, never one from the renderer.
+  handle('chats:open-directory', async chatId => {
+    const folder = chats.get(chatId).agent.directory || process.cwd();
+    if (!isExistingDirectory(folder)) throw new Error('That folder is no longer there.');
+    const problem = await shell.openPath(folder);
+    if (problem) throw new Error(problem);
+    return true;
+  });
+  // "Show in folder" under a reply: selects a file that reply wrote. The
+  // renderer names it by the id from the reply's 'turn-files' event; the path
+  // comes from the chat's own record, and it is shown, never opened.
+  handle('chats:reveal-file', (chatId, fileId) => {
+    if (!Number.isSafeInteger(fileId) || fileId < 1) throw new Error('Invalid file.');
+    const path = chats.get(chatId).ui.recordedFile?.(fileId);
+    if (!path) throw new Error('That file is not one this chat recorded.');
+    if (!existsSync(path)) throw new Error('That file is no longer there. It may have been moved or deleted.');
+    shell.showItemInFolder(path);
+    return true;
+  });
   // Secure credential prompt: { username, password } strings or null. The
   // value is validated here and in the chat UI and never sent back.
   handle('chats:answer-credential', (chatId, id, value) => {
@@ -536,15 +560,18 @@ function installBrowserHandlers() {
     if (typeof text !== 'string' || text.length > 4096) throw new Error('Invalid address.');
     return text;
   };
-  // The panel's area must lie inside the window's own content.
-  const bounds = value => {
-    if (value === null) return null;
+  // The panel's area must lie inside the window's own content. The panel
+  // measures in page pixels, which the text size (zoom) scales.
+  const bounds = input => {
+    if (input === null) return null;
     const keys = ['x', 'y', 'width', 'height'];
-    if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length !== keys.length ||
-        keys.some(key => !Number.isSafeInteger(value[key]) || value[key] < 0)) throw new Error('Invalid browser bounds.');
+    if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).length !== keys.length ||
+        keys.some(key => !Number.isSafeInteger(input[key]) || input[key] < 0)) throw new Error('Invalid browser bounds.');
+    const value = scaleBounds(input, window.webContents.getZoomFactor());
     const [contentWidth, contentHeight] = window.getContentSize();
-    if (value.x + value.width > contentWidth || value.y + value.height > contentHeight) throw new Error('Invalid browser bounds.');
-    return value;
+    // Rounding at a zoom level may reach one pixel past the edge.
+    if (value.x + value.width > contentWidth + 1 || value.y + value.height > contentHeight + 1) throw new Error('Invalid browser bounds.');
+    return { ...value, width: Math.min(value.width, contentWidth - value.x), height: Math.min(value.height, contentHeight - value.y) };
   };
   handle('browser:state', () => browser.user.state());
   handle('browser:open', (text = '') => browser.user.open(address(text)));
@@ -601,6 +628,13 @@ function installDataHandlers() {
     await shell.openExternal(parsed.href);
     return true;
   });
+  // Help: the manual's topics (with a search), and one topic by a name from
+  // that list. Only the program's own README is read (src/help-topics.js).
+  handle('help:topics', (query = '') => {
+    if (typeof query !== 'string' || query.length > MAX_HELP_QUERY_CHARS) throw new Error('Invalid help search.');
+    return helpTopics(query);
+  });
+  handle('help:topic', id => helpTopic(id));
   handle('overview', async () => ({ ...data.overviewView(), ...(windowsAdminAvailable() ? (await scriptsData()).scriptsOverview() : {}) }));
   handle('usage-report', period => data.usageReportView(period));
   // A memory's "learned in" conversation is one History can open: not a bot's.
@@ -667,6 +701,33 @@ function installDataHandlers() {
   handle('subagent-delete', name => subagents.deleteSubagentFromDesktop(name));
 }
 
+// Text size (Ctrl+= / Ctrl+- / Ctrl+0): the window's zoom level, remembered
+// in ~/.edith/desktop-zoom.json and applied whenever the page loads.
+function installZoomHandlers() {
+  const zoom = createZoomStore(join(CONFIG_DIR, 'desktop-zoom.json'));
+  window.webContents.on('did-finish-load', () => { if (!window.isDestroyed()) window.webContents.setZoomLevel(zoom.level()); });
+  handle('zoom', direction => {
+    if (!['in', 'out', 'reset'].includes(direction)) throw new Error('Invalid text size change.');
+    const level = zoom.save(nextZoomLevel(window.webContents.getZoomLevel(), direction));
+    window.webContents.setZoomLevel(level);
+    return { level, percent: zoomPercent(level) };
+  });
+}
+
+// Right-click in the app's own page (EDITH's browser pages are other
+// contents and keep their rules): copy, paste, spelling suggestions and Copy
+// link address (src/desktop/context-menu.js). Nothing in it navigates.
+function installContextMenu() {
+  window.webContents.on('context-menu', (_event, params) => {
+    const template = contextMenuTemplate(params, {
+      replaceMisspelling: word => window.webContents.replaceMisspelling(word),
+      addToDictionary: word => window.webContents.session.addWordToSpellCheckerDictionary(word),
+      copyText: text => clipboard.writeText(text),
+    });
+    if (template.length) Menu.buildFromTemplate(template).popup({ window });
+  });
+}
+
 app.whenReady().then(async () => {
   if (!primaryInstance) return;
   Menu.setApplicationMenu(null);
@@ -728,6 +789,8 @@ app.whenReady().then(async () => {
   installDataHandlers();
   installBrowserHandlers();
   installDictationHandlers();
+  installZoomHandlers();
+  installContextMenu();
   // Offered when a stop does not finish: release the scheduler lock and every
   // chat's checkpoint (agent.quit does that first, synchronously), then exit
   // without waiting on the stuck work.
