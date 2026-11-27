@@ -11,11 +11,10 @@ import { applyProposal } from "./apply.js";
 import { recordSkillUse } from "./skill-store.js";
 import { runCurator } from "./curator.js";
 import { listMemories } from "../memory.js";
+import { isCompleted, isFailure } from "../outcomes.js";
 
 export const REFLECTION_MAX_TOKENS = 2_000;
 const WEEK_MS = 7 * 86_400_000;
-const SUCCESS = new Set(["Finished", "Verified", "Partial"]);
-const FAILURE = new Set(["Blocked", "Unknown", "Needs attention"]);
 
 // Every reflection or curator pass in this process, so tests and shutdown
 // can wait for background work.
@@ -31,8 +30,8 @@ function track(promise) {
 // one whose task failed, or whose steps failed and were never fixed, as a
 // failure. Stopped tasks say nothing about the skill.
 function skillOutcome(info) {
-  if (FAILURE.has(info.outcome)) return false;
-  if (!SUCCESS.has(info.outcome)) return null;
+  if (isFailure(info.outcome)) return false;
+  if (!isCompleted(info.outcome)) return null;
   const failed = workCalls(info.toolLog).filter((call) => call.failed).length;
   return failed > resolvedFailures(info.toolLog).length ? false : true;
 }

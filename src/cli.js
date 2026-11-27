@@ -4,6 +4,7 @@
 import { recordDiagnostic } from "./diagnostics.js";
 import { installCrashReporting, reportIncident } from "./incidents.js";
 import { trustSystemCertificates } from "./system-ca.js";
+import { isSuccess } from "./outcomes.js";
 
 // Company root certificates from the Windows store, for HTTPS on work networks.
 trustSystemCertificates();
@@ -143,7 +144,8 @@ function failed(error) {
 function runJob(argv) {
   installCrashReporting();
   return import("./scheduler.js").then(({ runJobCli }) => runJobCli(argv[3])).then((result) => {
-    process.exitCode = result.outcome === "Finished" ? 0 : 1;
+    // Finished or Verified: the run went as planned.
+    process.exitCode = isSuccess(result.outcome) ? 0 : 1;
   }).catch((error) => {
     reportIncident("scheduled_job_crashed", { error, phase: "run-job" });
     console.error(`EDITH job: ${error.message}`);
