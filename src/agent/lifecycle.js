@@ -14,9 +14,9 @@ export function installLifecycle(ctx) {
 
   function quit() {
     if (quitPromise) return quitPromise;
-    ctx.cancelPendingResume?.();
-    ctx.cancelSideQuestion?.();
-    ctx.stopForegroundUpdates?.();
+    ctx.cancelPendingResume();
+    ctx.cancelSideQuestion();
+    ctx.stopForegroundUpdates();
     ctx.releaseCheckpoint();
     ctx.closed = true;
     ctx.operation?.controller.abort(new DOMException("EDITH is closing.", "AbortError"));
@@ -39,8 +39,8 @@ export function installLifecycle(ctx) {
   }
 
   async function newConversation() {
-    ctx.cancelPendingResume?.();
-    ctx.cancelSideQuestion?.();
+    ctx.cancelPendingResume();
+    ctx.cancelSideQuestion();
     ctx.skillAuthoringName = "";
     ctx.skillLearning = null;
     ctx.releaseCheckpoint();
@@ -80,7 +80,7 @@ export function installLifecycle(ctx) {
       ui.cancelModal();
       ui.setState("Stopping", true);
       ui.activity(`Request ${ctx.operation.id}: stop requested via ${source}`);
-    } else if (ctx.cancelPendingResume?.()) {
+    } else if (ctx.cancelPendingResume()) {
       // Idle, with a paused task waiting: /stop cancels its continuation.
       ui.message("SYSTEM", "The paused task will not continue automatically. Send a message when you want to go on.");
     } else if (quitWhenIdle) {

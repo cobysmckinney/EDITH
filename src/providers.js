@@ -12,6 +12,7 @@ import { isRecord } from "./is-record.js";
 import { DEFAULT_TOOL_MODE } from "./provider-presets.js";
 
 import { runtimeKind } from "./model-runtimes/common.js";
+import { modelKey } from "./context-window.js";
 
 const MAX_PROVIDERS = 20;
 const MAX_RECENT_MODELS = 12;
@@ -195,11 +196,8 @@ function replaceProvider(state, updated) {
   return { ...state, providers: state.providers.map((entry) => entry.id === updated.id ? updated : entry) };
 }
 
-// The name a model goes by without its vendor prefix, so "openai/gpt-5" on a
-// gateway and "gpt-5" on the vendor's own endpoint count as the same model.
-export function modelKey(model) {
-  return String(model ?? "").trim().toLowerCase().split("/").pop();
-}
+// The name a model goes by without its vendor prefix (src/context-window.js).
+export { modelKey };
 
 // This provider's own ID for the model, or null when it does not list it.
 export function matchModel(provider, model) {

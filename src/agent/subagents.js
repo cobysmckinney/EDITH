@@ -22,7 +22,7 @@
 import { isReadOnlyTool } from "../tool-definitions.js";
 import { createAgentToolHandlers } from "../agent-tools.js";
 import { buildRequestMessages, toolResultMessage } from "../protocol.js";
-import { CLIENT_NOTE_PREFIX, measureRequest, shrinkToolResults, shortenEarlierResults, workingSetBoundary, WORKING_RESULT_CHARS } from "../context.js";
+import { CLIENT_NOTE_PREFIX, measureRequest, shrinkToolResults, leanResults } from "../context.js";
 import { memoryIndexText } from "../memory.js";
 import { featureContextCategories } from "../features/index.js";
 import { readProviders, matchModel, providerToolMode, isProviderDisabled } from "../providers.js";
@@ -197,17 +197,16 @@ export function installSubagents(ctx) {
     const { mode, tunables, toolset } = child;
     const categories = {
       "Tool approval": child.agent.readOnly ? "read-only subagent (changes are refused by the host)"
-        : (ctx.confirmTools?.(tunables) ?? tunables.confirmTools) ? "required" : "autonomous (no host confirmation)",
+        : ctx.confirmTools(tunables) ? "required" : "autonomous (no host confirmation)",
       ...(toolset.definitions.some((definition) => nameOf(definition) === "memory_search")
         ? { Memory: "Saved memories about the user (read one with memory_search):\n" + memoryIndexText() } : {}),
       ...featureContextCategories(),
     };
     const turnState = { now: new Date(), plan: [], activeSkills: [], currentImages: [], toolGroups: toolset.activeGroups() };
     // The child's whole history is one task: results outside its working set
-    // go shortened, as in the conversation's own task (turn-loop.js).
-    const lean = (items) => tunables.oldResultChars
-      ? shortenEarlierResults(items, workingSetBoundary(items, 0), Math.max(tunables.oldResultChars, WORKING_RESULT_CHARS)) : items;
-    return { build: (items) => buildRequestMessages(lean(items), mode, ctx.guidanceText, ctx.guidanceEnabled, [], toolset.definitions, categories, tunables.promptCaching, turnState) };
+    // go shortened, as in the conversation's own task (request-builder.js).
+    return { build: (items) => buildRequestMessages({ history: leanResults(items, 0, tunables), mode, guidance: ctx.guidanceText, guidanceEnabled: ctx.guidanceEnabled,
+      skills: [], toolDefinitions: toolset.definitions, categories, promptCaching: tunables.promptCaching, turnState, subagent: true }) };
   }
 
   // The child's decision points: stop on a task update, insist once on a
@@ -258,7 +257,7 @@ export function installSubagents(ctx) {
     return (tool) => {
       const { agent, current } = child;
       // Switching the chat to plan mode stops a subagent's changes too.
-      const planned = ctx.admitInMode?.(tool, child);
+      const planned = ctx.admitInMode(tool, child);
       if (planned) return planned;
       if (agent.readOnly && !isReadOnlyTool(tool.name, child.toolset.definitions, tool.args)) {
         return { error: `Not executed: the ${agent.label} subagent is read-only. Report what needs changing as a gap instead.`, not_executed: true, denied: true };
