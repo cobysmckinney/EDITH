@@ -245,10 +245,17 @@ async function planned(extra) {
 
 test("plan records the change under ~/.edith/changes and rejects syntax errors", { skip: skipWindows }, async () => {
   const key = newKey();
+  const { parseWorkerInfo } = await import("../src/script-check.js");
+  const parsesBefore = parseWorkerInfo().requests;
   const id = await planned({ title: "Record layout", reason: "test", targets: [{ type: "registry", path: key }],
     apply_script: `New-Item -Path '${key}' -Force | Out-Null`, verify_script: `if (Test-Path '${key}') { exit 0 } else { exit 1 }` });
+  // One parse per script gives the syntax check, the dry-run verdict and the script check.
+  assert.equal(parseWorkerInfo().requests - parsesBefore, 2);
   const dir = join(home, ".edith", "changes", id);
   const record = JSON.parse(readFileSync(join(dir, "change.json"), "utf8"));
+  assert.deepEqual(Object.keys(record.script_check).sort(), ["apply", "verify"]);
+  assert.equal(record.script_check.apply.ok, true);
+  assert.equal(record.analysis.previewable, true);
   assert.equal(record.status, "planned");
   assert.equal(record.host, "localhost");
   assert.equal(readFileSync(join(dir, "scripts", "apply.ps1"), "utf8"), `New-Item -Path '${key}' -Force | Out-Null`);

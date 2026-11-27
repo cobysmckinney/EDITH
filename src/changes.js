@@ -40,7 +40,7 @@ import { CONFIG_DIR, MAX_SHELL_TIMEOUT_MS } from "./constants.js";
 import { runPowerShellScript } from "./powershell-run.js";
 import { POWERSHELL_EXECUTABLE, powerShellArguments, encodePowerShellCommand } from "./shell.js";
 import { classifyCommand, describeRisk, isSystemPath } from "./command-safety.js";
-import { preflightShellCommand, parsePowerShell } from "./script-check.js";
+import { preflightShellCommand, parsePowerShell, scriptReport, SCRIPT_REPORT_PARSE } from "./script-check.js";
 import { commandProblem, memberCallProblem, redirectionProblem, readOnlyCommandProblem, READ_ONLY_PARSE } from "./read-only-commands.js";
 import { writeOutputFile } from "./output-files.js";
 import { replaceJsonStoreFile } from "./store-file.js";
@@ -554,36 +554,27 @@ async function changeOperation(args, work) {
 // ---------------------------------------------------------------------------
 // Script checks
 
-async function externalScriptCheck(scripts) {
-  let checker;
-  try { ({ checkScript: checker } = await import("./script-check.js")); } catch { return null; }
-  if (typeof checker !== "function") return null;
-  const results = {};
-  for (const [name, script] of Object.entries(scripts)) {
-    if (!script) continue;
-    try { results[name] = await checker({ text: script, target_version: "5.1" }); }
-    catch (error) { results[name] = { error: error.message }; }
-  }
-  return results;
-}
-
-const externalCheckFailed = (result) => result && typeof result === "object" && (result.ok === false || result.valid === false);
-
-// Parses scripts with PowerShell's own parser (the shared parse worker); for
-// names in classify, also with what preview needs: resolved commands, which
-// of them declare -WhatIf, method calls and redirections.
+// Parses each script once with PowerShell's own parser (the shared parse
+// worker): its syntax errors, its check_script report (check) and, for names
+// in classify, what preview needs (which commands declare -WhatIf, method
+// calls and redirections).
 async function analyzeScripts(scripts, classify = [], signal) {
   const result = {};
-  for (const [name, script] of Object.entries(scripts)) {
+  for (const [name, value] of Object.entries(scripts)) {
+    const script = String(value ?? "");
     let parsed;
     try {
-      parsed = await parsePowerShell(String(script ?? ""), { signal, timeoutMs: 60_000, ...(classify.includes(name) ? { resolveTypes: true, ...READ_ONLY_PARSE } : {}) });
+      parsed = await parsePowerShell(script, { ...SCRIPT_REPORT_PARSE, signal, ...(classify.includes(name) ? READ_ONLY_PARSE : {}) });
     } catch (error) { return { error: `Could not parse the scripts: ${error.message}` }; }
     if (!parsed.available) return { error: `Could not parse the scripts: ${parsed.reason}` };
-    result[name] = { parse_errors: parsed.errors.map((error) => `line ${error.line}: ${error.message}`), parsed };
+    result[name] = { parse_errors: parsed.errors.map((error) => `line ${error.line}: ${error.message}`), parsed,
+      ...(script ? { check: scriptReport(parsed, { text: script }) } : {}) };
   }
   return { result };
 }
+
+// The check_script reports of the scripts analyzeScripts parsed, by name.
+const scriptChecks = (analysis) => Object.fromEntries(Object.entries(analysis.result).filter(([, item]) => item.check).map(([name, item]) => [name, item.check]));
 
 function scriptRisk(script) {
   return script ? classifyCommand(script, { shell: "powershell" }).findings : [];
@@ -602,8 +593,8 @@ export async function planChange(args = {}, { agentId, signal } = {}) {
   const dryRun = previewAnalysis(analysis.result.apply?.parsed, scripts.apply);
   const parseErrors = Object.entries(analysis.result).flatMap(([name, item]) => (item.parse_errors ?? []).map((message) => `${name}_script ${message}`));
   if (parseErrors.length) return { error: "The scripts have PowerShell syntax errors; nothing was recorded.", parse_errors: parseErrors };
-  const scriptCheck = await externalScriptCheck(scripts);
-  const failedChecks = Object.entries(scriptCheck ?? {}).filter(([, result]) => externalCheckFailed(result)).map(([name]) => name);
+  const scriptCheck = scriptChecks(analysis);
+  const failedChecks = Object.entries(scriptCheck).filter(([, result]) => result.ok === false).map(([name]) => name);
   if (failedChecks.length) return { error: `Script check failed for ${failedChecks.join(", ")}; nothing was recorded.`, script_check: scriptCheck };
 
   const id = reserveId();
@@ -1044,7 +1035,7 @@ export async function previewChange(args = {}, context = {}) {
     const dryRun = previewAnalysis(analysis.result.apply?.parsed, apply);
     const { blocking, nativeCommands, whatIfCapable } = dryRun;
     record.analysis = storedAnalysis(dryRun);
-    const scriptCheck = await externalScriptCheck({ apply });
+    const scriptCheck = scriptChecks(analysis);
     const note = "Preview is best effort: it relies on each cmdlet's own -WhatIf support. Native commands (reg.exe, sc.exe, secedit, auditpol, netsh, dism...) and .NET method calls never honor -WhatIf.";
     if (blocking.length) {
       record.preview = { at: nowIso(), executed: false, blocking: blocking.length };

@@ -82,7 +82,7 @@ class ParseTimeout extends Error {
 
 const worker = {
   child: null, ready: false, buffer: "", nextId: 1, queue: [], inFlight: null,
-  crashes: [], unavailableUntil: 0, unavailableReason: "", pid: null,
+  crashes: [], unavailableUntil: 0, unavailableReason: "", pid: null, requests: 0,
 };
 
 function loaderCommand() {
@@ -214,6 +214,7 @@ function sendRequest(payload, { timeoutMs, signal }) {
   return new Promise((resolvePromise, reject) => {
     if (signal?.aborted) { reject(signal.reason ?? new DOMException("Aborted", "AbortError")); return; }
     const request = { id: worker.nextId++, settled: false, done: resolvePromise, signal };
+    worker.requests += 1;
     request.payload = { ...payload, id: request.id };
     request.timer = setTimeout(() => {
       if (worker.inFlight === request) {
@@ -254,7 +255,7 @@ export function disposeScriptCheck() {
 
 // For tests and diagnostics.
 export function parseWorkerInfo() {
-  return { running: Boolean(worker.child), ready: worker.ready, pid: worker.pid, queued: worker.queue.length };
+  return { running: Boolean(worker.child), ready: worker.ready, pid: worker.pid, queued: worker.queue.length, requests: worker.requests };
 }
 
 process.once("exit", () => { try { worker.child?.kill(); } catch {} });
@@ -557,8 +558,18 @@ export async function checkScript(args = {}, { signal, cwd = workspaceDirectory(
   const target = args.target_version === undefined || args.target_version === null || args.target_version === "" ? "5.1" : String(args.target_version);
   if (!["5.1", "7"].includes(target)) throw new Error('check_script target_version must be "5.1" or "7".');
   const { text, source } = readScriptInput(args);
+  const parsed = await parsePowerShell(text, { ...SCRIPT_REPORT_PARSE, signal });
+  return scriptReport(parsed, { text, source, target, cwd, workspace });
+}
+
+// What checkScript's report needs from parsePowerShell; a caller that parses
+// a script for its own reasons (change_plan) adds these options and builds
+// the report from that one parse.
+export const SCRIPT_REPORT_PARSE = Object.freeze({ timeoutMs: CHECK_TIMEOUT_MS, resolveTypes: true, analyzer: true });
+
+// The check_script report of a script from its parse (above).
+export function scriptReport(parsed, { text, source = "text", target = "5.1", cwd = workspaceDirectory(), workspace = cwd } = {}) {
   const regex = classifyCommand(text, { shell: "powershell", cwd, workspace }).findings;
-  const parsed = await parsePowerShell(text, { timeoutMs: CHECK_TIMEOUT_MS, signal, resolveTypes: true, analyzer: true });
   if (!parsed.available) {
     return { ok: false, available: false, reason: parsed.reason, target_version: target, source, risks: regex,
       summary: `PowerShell parser unavailable (${parsed.reason}); only the pattern-based risk check ran${regex.length ? `: ${regex.map((risk) => risk.label).join("; ")}` : " and found nothing risky"}.` };
