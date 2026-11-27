@@ -87,9 +87,15 @@ DESKTOP EXPERIENCE
            providers, behavior, connections such as Microsoft 365, web
            search, context and cost, scheduling, permission rules and
            storage folders). Saved
-           conversations are listed below, with search; scheduled runs are
-           marked with a clock. A resumed conversation is listed once, however
-           many recovery records continue it; deleting it removes them all.
+           conversations are listed below, kept ones first, then by period,
+           each with its folder, model and length; scheduled runs are marked
+           with a clock. Search matches titles at once and, a moment later,
+           words inside conversations, with a snippet of where they appear. A
+           row can be renamed (renaming a chat names its conversation too),
+           kept (the pin) or deleted. A resumed conversation is listed once,
+           however many recovery records continue it; deleting it removes
+           them all. Only the chat on screen starts at launch; the others
+           open their conversation when you first show or use them.
            An empty conversation greets you with the date and a short brief:
            the next scheduled task, what EDITH remembers and the workflows
            ready, plus starters that fill the composer.
@@ -142,8 +148,13 @@ DESKTOP EXPERIENCE
            working in them out of sight. A page's own alert, confirm or
            prompt appears in the panel, for you or EDITH to answer. Downloads
            go to your Downloads folder. Browser options has "Clear browsing
-           data", which signs you out of every site. The browser exists only
-           in the desktop app: the terminal and scheduled runs do not have it.
+           data", which signs you out of every site. When EDITH needs you in
+           a tab (a sign-in, a CAPTCHA, a code) it shows the tab with a banner
+           saying what it needs and waits; press "Done, continue" when you
+           have done it, or "I can't do this". The browser exists only in the
+           desktop app. Scheduled tasks and bots the open desktop app runs use
+           it too, in tabs of their own that close when the run ends; runs
+           started by the terminal or the scheduler daemon do not have it.
            Closing the window while chats work asks whether they keep going
            without a window or stop (see "Closing EDITH while chats work"
            below). To stop a task, press Stop in its chat first. Computer and
@@ -174,6 +185,16 @@ TERMINAL EXPERIENCE
        are hidden by default. Errors, driver warnings and approvals stay visible.
        Each request ends with a compact time/action summary; "Finished" means
        the request ended, not independent verification of the user's task.
+       A change nothing can check (a shell command, a saved memory, a
+       notification) does not make a task "Partial"; only a change that
+       failed, did not run, has an unknown effect, or could be checked and
+       was not (an edit never read back, a click never verified) does, and
+       the note then names it by tool and target.
+       When EDITH needs one fact from you mid-task it asks with ask_user: a
+       question card in the desktop app (the chat shows "Needs your answer"),
+       a question line in the terminal. Your answer goes back into the same
+       task; skipping it lets EDITH proceed on a stated assumption. Scheduled
+       and bot runs, and subagents, are never asked: nobody could answer.
 
        Type / to open a command picker with descriptions and argument hints.
        Keep typing to filter, use Up/Down to browse, and Tab or Enter to insert.
@@ -181,13 +202,16 @@ TERMINAL EXPERIENCE
        Outside the picker, Up/Down recalls input in this session;
        secret input is never kept in that history. /stop and Ctrl+C interrupt
        the active request immediately; /status, /activity and /thinking also
-       work while busy. /task, /update <task-id> <message> and /btw <question>
+       work while busy. /task, /update <message> and /btw <question>
        also work while busy. An update is a follow-up for the running task: it
        is queued, then applied before the next proposed action or final
        reply, but cannot undo dispatched effects. /btw asks a side question
        that is answered without interrupting the task. Ordinary text entered
-       while busy queues for a new task; use /continue <task-id> <message>
-       to link a later follow-up. Cancellation does not guarantee rollback
+       while busy waits for the next message. When a task did not finish
+       (stopped, round limit or time budget, an error, a usage-limit pause,
+       or open actions), your next message continues it: same task, plan and
+       loaded workflow. /task new starts a new task instead; after a
+       Finished task a message starts a new one. Cancellation does not guarantee rollback
        or termination of an already-dispatched computer action; inspect
        uncertain effects.
 
@@ -238,7 +262,11 @@ CONFIGURATION
            calls. The value is re-read from this file before every request, so
            no restart is needed. An unparsable value is reported and the
            default is used.
-           Each request also has a 30-minute wall-clock deadline. Three identical
+           Each request also has a 30-minute time budget (REQUEST_DEADLINE_MS).
+           Time spent waiting for you (an approval, a plan, a question) does
+           not count. When it is used up EDITH finishes the step it is on and
+           writes a wrap-up of what was done and what remains; only a step
+           still running 5 minutes later is stopped. Three identical
            operations returning the same result stop the turn as a no-progress loop.
 
        CONFIRM_TOOLS
@@ -318,8 +346,8 @@ CONFIGURATION
            estimates in /usage and the desktop. Estimates only.
 
        SCHEDULER_ENABLED
-           1 (default) lets an open EDITH run scheduled tasks. 0 leaves them
-           to npm start scheduler, or pauses them.
+           1 (default) lets EDITH run scheduled tasks and bots. 0 pauses
+           them all, in every EDITH process.
 
        MAX_WORKING_CHATS
            How many desktop chats may run a task at once: default 4, range
@@ -622,9 +650,9 @@ WEB, MEMORY AND PLANS
        text is marked as untrusted data.
 
        Sites that need a sign-in or interaction go to EDITH's own browser
-       (the browser tool) in the desktop app, and to the computer tool on
-       the user's browser in the terminal and in scheduled runs, which have
-       no embedded browser. The instructions sent with every request, the
+       (the browser tool) in the desktop app and in the scheduled runs it
+       starts, and to the computer tool on the user's browser in the
+       terminal, which has no embedded browser. The instructions sent with every request, the
        web_fetch description and the built-in skills name whichever of the
        two the process has. In the desktop app a message about website work
        (browser, website, web page, web app, Gmail, "sign in to ...") loads
@@ -989,9 +1017,19 @@ SCHEDULED TASKS
        least 5 minutes) or once ("at 2026-09-26 09:00"). Jobs are stored in
        ~/.edith/schedule.json with the workspace they were created in.
 
-       Jobs run while EDITH is open (terminal or desktop), or headless with
-       npm start scheduler, for example from a login item or a systemd user
-       service. A lock file prevents a second active runner. After a crash,
+       Jobs run while EDITH is open (terminal or desktop). To run them while
+       it is closed, turn on "Run scheduled tasks and bots when EDITH is
+       closed" (Settings, General; off by default). It adds a per-user
+       sign-in entry that starts the headless scheduler (node src/main.js
+       scheduler --sign-in) hidden: a value under HKCU\...\CurrentVersion\Run
+       on Windows, ~/.config/autostart/edith-scheduler.desktop on Linux,
+       ~/Library/LaunchAgents/computer.ascii.edith.scheduler.plist on macOS
+       (from the next sign-in). It runs the install folder's launcher, so it
+       keeps working after updates, and closing the window starts it too.
+       Turning it off removes the entry; a background scheduler still running
+       stops between runs. npm start scheduler runs the same scheduler by
+       hand (for a systemd user service, say); only one background scheduler
+       runs at a time. A lock file prevents a second active runner. After a crash,
        a stale lock blocks the scheduler: inspect orphaned children and
        uncertain effects before manually clearing it. A claimed slot is not
        replayed on restart; external writes have no exactly-once guarantee.
@@ -1005,7 +1043,13 @@ SCHEDULED TASKS
        and announced with a desktop notification. A run that ends without
        reporting (timed out, crashed, failed to start, or interrupted when
        its scheduler stopped) is logged and announced by the scheduler
-       instead, with its outcome and what to check. /schedule lists, pauses,
+       instead, with its outcome and what to check. A notification gives the
+       outcome and the opening of the report (at most 200 characters); while
+       the desktop app runs the scheduler it raises them itself, and clicking
+       one opens that bot's chat or that task's run. A task can be changed in
+       place (Edit on the Schedule page, or update_scheduled_task) without
+       losing its runs; its row lists its recent runs and marks new ones, and
+       "Make this a bot" turns a task into a bot with the same id and runs. /schedule lists, pauses,
        resumes, runs or removes jobs. Run now on a paused task (on the
        Schedule page, or /schedule run) runs it that once and leaves it
        paused; only Resume puts it back on its schedule. Removing a task
@@ -1027,7 +1071,12 @@ BOTS
        ends by rewriting the notebook with bot_notebook (at most 8000
        characters; text that looks like a password, token or key is
        refused). The previous notebook version is kept, and Undo last change
-       on the Bots page swaps back to it. You can edit the notebook directly.
+       on the Bots page swaps back to it. The last 30 versions are kept in
+       ~/.edith/bots/<id>.history with who wrote each (a run, the chat, the
+       chat review, you, undo or restore): History on the Bots page shows
+       each version's line diff and restores any of them, and each of the
+       bot's recent runs says whether it changed the notebook, with its diff.
+       Deleting a bot deletes its history. You can edit the notebook directly.
 
        Every bot has its own chat. Click a bot in the sidebar (or Chat on
        the Bots page) to talk to it: ask what it found on its last run,
@@ -1093,7 +1142,7 @@ BOTS
        A bot has one chat and keeps its conversation: closing the chat
        (the × beside Notebook and settings) and opening the bot again
        continues where you left off, also after a restart. The newest
-       conversation of each bot is exempt from recovery pruning. A bot's
+       conversation of each bot is exempt from History's budget. A bot's
        chat is not settled, and it is not listed among the other chats.
        Deleting a bot closes its chat; its conversation and the saved
        sessions of its runs then appear in History as ordinary ones. A
@@ -1151,13 +1200,21 @@ COMMANDS
            Workspace files and configuration are preserved.
 
        /task
-           Show active task ID, update status and unresolved action IDs.
+           Show the active task, its update status and its open actions,
+           numbered for /scope-drop, and whether your next message continues
+           it.
 
-       /continue <task-id> <message>
-           Explicitly link a follow-up to that task; ordinary messages start
-           a new task even if they say "continue". Saved actions are not replayed.
+       /task new
+           Make your next message start a new task instead of continuing an
+           unfinished one.
 
-       /update <task-id> <message>
+       /continue [message]
+           Continue the active task, finished or not (without a message:
+           "Continue."). The task id may still be given first. EDITH decides
+           whether a plain message continues a task from how the task ended,
+           never from what the message says. Saved actions are not replayed.
+
+       /update <message>
            Send a follow-up to the active running task. It is queued and read
            before later actions/final reply; dispatched effects cannot be
            undone. In the desktop app, text typed while a task runs is sent
@@ -1173,9 +1230,10 @@ COMMANDS
            slides up from the message box (Esc or × closes it, which also
            stops a question still being answered); the terminal prints it.
 
-       /scope-drop <action-id>
-           Exclude an outstanding action from completion scope without erasing
-           its receipt or permitting an uncertain mutation retry.
+       /scope-drop <number|all>
+           Stop counting an open action (its number in /task, or all of
+           them; an exact action id also works) without erasing its receipt
+           or permitting an uncertain mutation retry.
 
        /save-workflow
            Preview a generic file-update candidate after verified read-back
@@ -1183,12 +1241,13 @@ COMMANDS
            field-verified.
 
        /save
-           Save the idle conversation. Prints its ID and private file path.
+           Save the idle conversation and keep it (see History's budget
+           under CONTEXT AND RECOVERY). Prints its ID and private file path.
 
        /sessions [delete <id> [<id> ...]]
            List saved conversations and recovery checkpoints with workspace,
-           model and tool mode, or delete records by their exact IDs. Nothing
-           is deleted unless every named record can be.
+           model and tool mode ([kept] marks a kept one), or delete records by
+           their exact IDs. Nothing is deleted unless every named record can be.
 
        /resume <id> [--here]
            Restore idle history without sending a provider request or running
@@ -1505,8 +1564,12 @@ TOOL EXECUTION PROTOCOLS
 
        browser(operation, ...)
            EDITH's own browser, built into the desktop app (tool group
-           "browser", loaded on demand; not available in the terminal or in
-           scheduled runs). open returns a tab id; snapshot returns the page
+           "browser", loaded on demand; not available in the terminal).
+           A scheduled or bot run started by the open desktop app uses the
+           desktop's browser over the run's own IPC channel: it sees and acts
+           only on the tabs it opened, which close when the run ends, and
+           they open without raising the panel. A run started without the
+           desktop app gets not_executed saying so. open returns a tab id; snapshot returns the page
            as an outline in which every control has a ref such as [e12];
            click, type, press, select and upload act on a ref. Refs belong to
            one page: after a navigation a new snapshot is needed, and a stale
@@ -1523,7 +1586,14 @@ TOOL EXECUTION PROTOCOLS
            navigate, back, forward, reload, close_tab, tabs and downloads
            manage the tabs; dialog answers a page's alert, confirm or prompt;
            show brings a tab to your Browser panel, which EDITH uses to hand
-           you a sign-in, a CAPTCHA or a verification code. Every result
+           you a sign-in, a CAPTCHA or a verification code: reason (at most
+           200 characters) is shown in a banner over the tab, and wait: true
+           holds the call until you press "Done, continue" or "I can't do
+           this" (handed_back true or false, with where the page is now and
+           navigated), or for 10 minutes (timed_out). Meanwhile EDITH does
+           nothing in that tab. An unattended run cannot hand a tab to
+           anyone: show is refused there with not_executed, and the run
+           reports which site needs you instead of waiting. Every result
            says where the page is now; when an action closes its own tab
            (a sign-in window closes itself when it is done) the result says
            so, with the tabs still open. Looking (snapshot, read, screenshot,
@@ -1592,7 +1662,8 @@ TOOL EXECUTION PROTOCOLS
 
        bot_create / bot_list / bot_get / bot_update / bot_run /
        bot_notebook / bot_delete, schedule_task / list_scheduled_tasks /
-       cancel_scheduled_task (tool group "bots", loaded on demand)
+       update_scheduled_task / cancel_scheduled_task (tool group "bots",
+       loaded on demand; unattended runs cannot change schedules)
            See BOTS and SCHEDULED TASKS. bot_notebook needs no approval, like memory_save.
 
        graph_status / graph_sign_in / graph_sign_out / graph_request
@@ -1683,16 +1754,28 @@ CONTEXT AND RECOVERY
        reclaimed, so simultaneous resumes cannot overwrite one another. A
        checkpoint owned by another live/unknown instance cannot be resumed or
        deleted. Liveness checks are conservative: PID reuse, permission failures
-       or unknown ownership retain old records. The newest 10 safely INACTIVE
-       recovery records are kept, plus live/unknown-owner records; retention may
-       exceed 10 when ownership cannot safely be established. The record an
-       open desktop chat reopens from, and the newest conversation of a bot's
-       chat, are kept besides those 10 however old they are. A scheduled or
-       bot run is kept as its own scheduled session and leaves no recovery
-       record. Release/startup/
-       checkpoints recheck ownership and prune older inactive records. Recognized
-       temporary files from dead writers are cleaned too; live/unknown writers
-       are retained. Manual saves are never auto-deleted and are capped at 60. Each file is limited to 8000000 bytes/5000 messages.
+       or unknown ownership retain old records.
+
+       Every conversation with a message is kept until you delete it, within
+       one budget: 1,000 conversations and 1 GB of session files (Settings,
+       Storage shows both and what is in use). Past either limit, the oldest
+       conversations that may go are removed, whole, until both hold again.
+       Never removed to make room: a kept conversation (the pin in History or
+       in a chat's header, or /save), the record an open desktop chat reopens
+       from, the newest conversation of a bot's chat, and records a
+       live/unknown owner holds. A save made before Keep existed counts as
+       kept. A scheduled or bot run is kept as its own scheduled session
+       (pruned per job, not counted as a conversation) and leaves no
+       recovery record. Startup and release recheck ownership before removing
+       anything. A record EDITH wrote by itself (a closed checkpoint, or an
+       automatic save made when a chat closes with recovery off) is also
+       removed once a newer record of the same conversation holds all of it;
+       a save you made stays. Recognized temporary files from dead writers are
+       cleaned too; live/unknown writers are retained. What History lists is
+       stored in ~/.edith/index/session-list.json, so a listing reads only
+       the session files that changed; it holds titles and task state like
+       the sessions themselves and loses an entry when its session goes. Each
+       file is limited to 8000000 bytes/5000 messages.
        Invalid/oversized/unpaired sessions are refused, not truncated; corrupt
        files are omitted from the list, not automatically deleted.
 

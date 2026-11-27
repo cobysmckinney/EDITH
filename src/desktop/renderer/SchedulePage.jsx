@@ -2,7 +2,9 @@ import React, { useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { Markdown } from './Markdown.jsx';
 import { PageHeader, Field, Toggle, Empty, ConfirmButton, useLoader, whenLabel } from './ui.jsx';
-import { schedulerNotice, scheduleLoadError, jobErrorText, isHealthJob, healthSummaryText, healthTone, healthChangeLines, healthOptionsText } from './schedule-view.js';
+import { schedulerNotice, scheduleLoadError, jobErrorText, isHealthJob, healthSummaryText, healthTone, healthChangeLines, healthOptionsText, newResultsText, canBecomeBot,
+  offerBackground, backgroundOfferDismissed, dismissBackgroundOffer } from './schedule-view.js';
+import { RunItem } from './BotsPage.jsx';
 
 const api = window.edith;
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -68,6 +70,9 @@ export function whenFromSchedule(spec) {
   return { ...DEFAULT_WHEN, kind: 'cron', cron: spec };
 }
 
+// The scheduler line under the Schedule and Bots lists (Bots renames it).
+export { SchedulerLine };
+
 // The schedule controls shared by the Schedule and Bots editors.
 export function WhenFields({ form, change, allowManual = false }) {
   return <>
@@ -103,34 +108,40 @@ export function WhenFields({ form, change, allowManual = false }) {
   </>;
 }
 
-function TaskEditor({ onCreate, onCancel }) {
-  const [form, setForm] = useState({ name: '', ...DEFAULT_WHEN, prompt: '', allowComputer: false });
+// job: the task to change, or null for a new one. A health check offers
+// only its name and timing.
+function TaskEditor({ job = null, onSave, onCancel }) {
+  const [form, setForm] = useState(() => (job
+    ? { name: job.name, ...whenFromSchedule(job.schedule), prompt: job.prompt ?? '', allowComputer: Boolean(job.allowComputer) }
+    : { name: '', ...DEFAULT_WHEN, prompt: '', allowComputer: false }));
   const [error, setError] = useState('');
+  const health = isHealthJob(job);
   const change = (key, value) => setForm(previous => ({ ...previous, [key]: value }));
   const schedule = scheduleFrom(form);
   const submit = event => {
     event.preventDefault();
-    onCreate({ name: form.name, schedule, prompt: form.prompt, allowComputer: form.allowComputer }).catch(problem => setError(problem.message));
+    onSave(health ? { name: form.name, schedule } : { name: form.name, schedule, prompt: form.prompt, allowComputer: form.allowComputer })
+      .catch(problem => setError(problem.message));
   };
   return <form className="editor" onSubmit={submit}>
-    <h2>New scheduled task</h2>
+    <h2>{job ? `Edit ${job.name}` : 'New scheduled task'}</h2>
     <div className="editor-grid">
       <Field label="Name" hint="Shown in notifications and in your conversations list.">
         <input value={form.name} onChange={event => change('name', event.target.value)} maxLength={80} required autoFocus placeholder="Morning inbox summary" />
       </Field>
       <WhenFields form={form} change={change} />
-      <div className="wide"><Field label="Instructions" hint="Runs as a new conversation with nobody watching, so say exactly what to do and what to report.">
+      {!health && <><div className="wide"><Field label="Instructions" hint="Runs as a new conversation with nobody watching, so say exactly what to do and what to report.">
         <textarea rows={4} value={form.prompt} onChange={event => change('prompt', event.target.value)} maxLength={8000} required
           placeholder="Check my unread email and list anything that needs a reply today, with who it's from." />
       </Field></div>
       <div className="wide"><Toggle label="Allow computer use" checked={form.allowComputer} onChange={value => change('allowComputer', value)}
-        description="Lets the run use apps and signed-in websites on this computer. Leave off for web research and files." /></div>
+        description="Lets the run use apps and signed-in websites on this computer. Leave off for web research and files." /></div></>}
     </div>
-    {schedule && <p className="page-note">{describeSchedule(schedule)}, in this workspace.</p>}
+    {schedule && <p className="page-note">{describeSchedule(schedule)}{job ? '.' : ', in this workspace.'}</p>}
     {error && <p className="form-error" role="alert">{error}</p>}
     <div className="editor-actions">
       <button type="button" className="outline-button" onClick={onCancel}>Cancel</button>
-      <button type="submit" className="primary-button">Schedule task</button>
+      <button type="submit" className="primary-button">{job ? 'Save task' : 'Schedule task'}</button>
     </div>
   </form>;
 }
@@ -144,16 +155,22 @@ function statusTag(job) {
 
 const HEALTH_TAG = { ok: 'tag tag-sage', warn: 'tag tag-brass', fail: 'tag tag-rose' };
 
-function TaskRow({ job, onAction, onOpenSession }) {
+function TaskRow({ job, onAction, onOpenSession, onEdit, onMakeBot }) {
   const [open, setOpen] = useState(false);
+  const fresh = newResultsText(job);
+  // Expanding the row is looking at its runs: they are no longer new.
+  const toggle = () => setOpen(value => {
+    if (!value && job.newResults > 0) onAction(job.id, 'seen');
+    return !value;
+  });
   const failure = jobErrorText(job);
   const health = isHealthJob(job);
   const healthSummary = healthSummaryText(job);
   const changes = healthChangeLines(job);
   return <div className="row">
-    <button type="button" className="row-head" aria-expanded={open} onClick={() => setOpen(value => !value)}>
+    <button type="button" className="row-head" aria-expanded={open} onClick={toggle}>
       <div className="row-main">
-        <div className="row-title"><span>{job.name}</span>{statusTag(job)}{health && <span className={HEALTH_TAG[healthTone(job)] ?? 'tag'}>Health check</span>}{job.allowComputer && <span className="tag tag-brass">Computer</span>}</div>
+        <div className="row-title"><span>{job.name}</span>{statusTag(job)}{fresh && <span className="tag tag-sage">{fresh}</span>}{health && <span className={HEALTH_TAG[healthTone(job)] ?? 'tag'}>Health check</span>}{job.allowComputer && <span className="tag tag-brass">Computer</span>}</div>
         <div className="row-sub">{describeSchedule(job.schedule)}{healthSummary && ` · Last: ${healthSummary}`}</div>
         {failure && <div className="row-error">{failure}</div>}
       </div>
@@ -167,42 +184,62 @@ function TaskRow({ job, onAction, onOpenSession }) {
         <dt>Runs</dt><dd>{job.runs}</dd>
         <dt>Workspace</dt><dd>{job.workspace}</dd>
       </dl>
-      {job.lastReport && <div className="report"><Markdown text={job.lastReport} /></div>}
+      {Array.isArray(job.recentRuns) && job.recentRuns.length > 0
+        ? <section className="bot-section"><h3>Recent runs</h3>
+          <ul className="bot-runs">{job.recentRuns.map((run, index) => <RunItem key={run.started ?? index} run={run} onOpenSession={onOpenSession} />)}</ul></section>
+        : job.lastReport && <div className="report"><Markdown text={job.lastReport} /></div>}
       <div className="row-actions">
         <button type="button" className="outline-button small-button" onClick={() => onAction(job.id, 'run')}><Icon name="play" size={14} /> Run now</button>
         <button type="button" className="outline-button small-button" onClick={() => onAction(job.id, job.enabled ? 'pause' : 'resume')}>
           <Icon name={job.enabled ? 'pause' : 'play'} size={14} /> {job.enabled ? 'Pause' : 'Resume'}
         </button>
+        <button type="button" className="outline-button small-button" onClick={() => onEdit(job)}><Icon name="pencil" size={14} /> Edit</button>
         {job.lastSession && <button type="button" className="outline-button small-button" onClick={() => onOpenSession(job.lastSession)}>Open last run</button>}
+        {canBecomeBot(job) && <ConfirmButton confirmLabel="Confirm: make it a bot" onConfirm={() => onMakeBot(job.id)}
+          className="outline-button small-button">Make this a bot</ConfirmButton>}
         <ConfirmButton confirmLabel="Confirm delete" onConfirm={() => onAction(job.id, 'remove')}>Delete</ConfirmButton>
       </div>
     </div>}
   </div>;
 }
 
-function SchedulerLine({ scheduler }) {
-  const notice = schedulerNotice(scheduler);
-  if (notice.tone === 'warning') return <p className="page-warning" role="status">{notice.text}</p>;
-  return <p className="page-note">{notice.text}</p>;
+function SchedulerLine({ scheduler, background, count = 0, rename = text => text }) {
+  const notice = schedulerNotice(scheduler, background);
+  const [offered, setOffered] = useState(() => offerBackground(background, count) && !backgroundOfferDismissed());
+  const [error, setError] = useState('');
+  const close = () => { dismissBackgroundOffer(); setOffered(false); };
+  const turnOn = () => api.autostart.set(true).then(close, problem => setError(problem.message));
+  return <>
+    {notice.tone === 'warning' ? <p className="page-warning" role="status">{rename(notice.text)}</p> : <p className="page-note">{rename(notice.text)}</p>}
+    {offered && offerBackground(background, count) && <div className="background-offer" role="status">
+      <span>{rename('Run scheduled tasks when EDITH is closed? EDITH then starts a background scheduler when you sign in.')}</span>
+      <button type="button" className="primary-button small-button" onClick={turnOn}>Turn on</button>
+      <button type="button" className="outline-button small-button" onClick={close}>Not now</button>
+      {error && <span className="form-error" role="alert">{error}</span>}
+    </div>}
+  </>;
 }
 
-export function SchedulePage({ refresh, onError, onChanged, onOpenSession }) {
+export function SchedulePage({ refresh, onError, onChanged, onOpenSession, onOpenBot }) {
   const { data, error, setData } = useLoader(api.schedule, refresh);
-  const [creating, setCreating] = useState(false);
-  const create = fields => api.createScheduledTask(fields).then(next => { setData(next); setCreating(false); onChanged(); });
+  const [editing, setEditing] = useState(null); // null | 'new' | job
+  const save = fields => (editing === 'new' ? api.createScheduledTask(fields) : api.scheduleAction(editing.id, 'edit', fields))
+    .then(next => { setData(next); setEditing(null); onChanged(); });
   const loadError = scheduleLoadError(data);
   const jobs = Array.isArray(data?.jobs) ? data.jobs : [];
   const act = (id, action) => api.scheduleAction(id, action).then(next => { setData(next); onChanged(); }).catch(onError);
+  // The task is a bot now: its chat opens, with its past runs on the Bots page.
+  const makeBot = id => api.scheduleAction(id, 'make-bot').then(next => { setData(next); onChanged(); onOpenBot?.(next.bot ?? id); }).catch(onError);
   return <main className="page" aria-label="Schedule">
     <PageHeader title="Schedule" description="Tasks EDITH runs on its own, once or on repeat, and reports back on.">
-      <button className="primary-button" onClick={() => setCreating(true)}><Icon name="plus" size={16} /> New task</button>
+      <button className="primary-button" onClick={() => setEditing('new')}><Icon name="plus" size={16} /> New task</button>
     </PageHeader>
-    {creating && <TaskEditor onCreate={create} onCancel={() => setCreating(false)} />}
+    {editing && <TaskEditor key={editing === 'new' ? 'new' : editing.id} job={editing === 'new' ? null : editing} onSave={save} onCancel={() => setEditing(null)} />}
     {error && <p className="load-error">{error}</p>}
     {loadError && <p className="load-error" role="alert">{loadError}</p>}
     {data && (jobs.length
-      ? <div className="rows">{jobs.map(job => <TaskRow key={job.id} job={job} onAction={act} onOpenSession={onOpenSession} />)}</div>
+      ? <div className="rows">{jobs.map(job => <TaskRow key={job.id} job={job} onAction={act} onOpenSession={onOpenSession} onEdit={setEditing} onMakeBot={makeBot} />)}</div>
       : !loadError && <Empty title="Nothing scheduled">Add a task here, or ask in a conversation: "every weekday at 8, summarize my unread email."</Empty>)}
-    {data && <SchedulerLine scheduler={data.scheduler} />}
+    {data && <SchedulerLine scheduler={data.scheduler} background={data.background} count={jobs.length} />}
   </main>;
 }

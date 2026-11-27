@@ -23,6 +23,8 @@ export function createChat(id) {
     activity: [], reasoning: false,
     // A follow-up sent while the task runs, until EDITH reads it: { text }.
     followUp: null,
+    // The unfinished task the next message continues: { objective, outcome }.
+    continuation: null,
     // The side question (/btw) and its answer, shown in a panel over the
     // message box: { id, question, text, status, error }. Not conversation.
     side: null,
@@ -230,6 +232,8 @@ export function applyChatEvent(chat, event, now = Date.now(), replay = false) {
     case 'step-progress': return progressStep(chat, event);
     case 'step-finish': return finishStep(chat, event, now);
     case 'plan': return { ...chat, plan: Array.isArray(event.plan) ? event.plan : [] };
+    case 'continuation': return { ...chat, continuation: typeof event.continuation?.objective === 'string'
+      ? { objective: event.continuation.objective, outcome: String(event.continuation.outcome ?? '') } : null };
     case 'usage': return { ...setTurnUsage(chat, event.text), sessionUsage: String(event.sessionText ?? '') };
     case 'activity': return addActivity(chat, activityEntry(`activity-${chat.id}-${event.seq ?? now}`, event, now));
     case 'clear-activity': return { ...chat, activity: [] };
@@ -549,6 +553,9 @@ export function approvalView(prompt) {
     tool: text(prompt?.tool, 120), description: text(prompt?.description, 300), details, risky, findings, elevated, targets,
     agent,
     allowAlways: prompt?.allowAlways === true && !elevated, defaultAction: careful || elevated ? 'deny' : 'approve',
+    // What "Always allow" saves, or why it is not offered.
+    alwaysScope: prompt?.allowAlways === true && !elevated ? text(prompt?.alwaysScope, 2_000) : '',
+    alwaysUnavailable: prompt?.allowAlways === true || elevated ? '' : text(prompt?.alwaysUnavailable, 500),
     title: risky ? (elevated ? 'Risky action as Administrator: approve?' : 'Risky action: approve?')
       : text(prompt?.title, 200) || (elevated ? 'Run as Administrator?' : 'Allow this action?'),
   };

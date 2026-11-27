@@ -400,7 +400,7 @@ function screenLockedResult(operation) {
     ? ` ${lockedRefusals} desktop actions have been refused while locked; stop trying desktop actions in this request.` : "";
   return { error: "The user's screen is locked, so desktop windows cannot be seen or controlled. Nothing was done. " +
     "Do not retry desktop actions while locked. Continue with shell, file, web and browser operations, finish everything " +
-    "else, and tell the user which steps need the unlocked desktop (they can unlock and send /continue)." + repeat,
+    "else, and tell the user which steps need the unlocked desktop (they can unlock and send a message to continue)." + repeat,
   source: "cua", operation, not_executed: true, screen_locked: true, diagnostic: "screen_locked" };
 }
 

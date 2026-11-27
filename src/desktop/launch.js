@@ -7,6 +7,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { LOG_DIR } from '../constants.js';
 import { recordDiagnostic } from '../diagnostics.js';
+import { LAUNCHED_AT_ENV } from './launch-timings.js';
 import { isEntryPoint } from '../entry-point.js';
 import { downloadRelease } from '../update/updater.js';
 import { windowsPowerShell, windowsSystemTool } from '../windows-system.js';
@@ -532,16 +533,18 @@ export const DETACH_FLAG = '--detach';
 
 export async function launchDesktop(entrypoint = fileURLToPath(new URL('./main.js', import.meta.url)),
   { args = process.argv.slice(3), showFailure = showDetachedFailure } = {}) {
+  // When the launcher started: the desktop's launch timings count from here.
+  const launchedAt = Date.now();
   const detach = args.includes(DETACH_FLAG);
   const electronArgs = [entrypoint, ...args.filter(arg => arg !== DETACH_FLAG)];
-  if (!detach) return launchAttached(electronArgs);
-  try { await launchDetached(electronArgs); }
+  if (!detach) return launchAttached(electronArgs, { launchedAt });
+  try { await launchDetached(electronArgs, { launchedAt }); }
   catch (error) { showFailure(error); throw error; }
 }
 
 // The environment the desktop runs with.
-function desktopEnvironment() {
-  const env = { ...process.env };
+function desktopEnvironment(launchedAt = Date.now()) {
+  const env = { ...process.env, [LAUNCHED_AT_ENV]: String(launchedAt) };
   delete env.ELECTRON_RUN_AS_NODE;
   // The updater (src/update) runs with this Node.js; inside Electron,
   // process.execPath is the Electron runtime.
@@ -559,11 +562,11 @@ function launchFailure(executable) {
 
 // Started on its own (no console, no IPC channel to this process); resolves
 // once Windows (or the OS) has started it.
-async function launchDetached(electronArgs, { spawnChild = spawn } = {}) {
+async function launchDetached(electronArgs, { spawnChild = spawn, launchedAt } = {}) {
   const executable = await resolveElectronExecutable({ report: createProgressReporter() });
   const failed = launchFailure(executable);
   let child;
-  try { child = spawnChild(executable, electronArgs, { detached: true, stdio: 'ignore', env: desktopEnvironment() }); }
+  try { child = spawnChild(executable, electronArgs, { detached: true, stdio: 'ignore', env: desktopEnvironment(launchedAt) }); }
   catch (error) { throw failed(error); }
   await new Promise((resolveSpawn, reject) => {
     child.once('spawn', resolveSpawn);
@@ -593,13 +596,13 @@ export function showDetachedFailure(error, { path = LAUNCH_FAILURE_PATH, platfor
   } catch { return null; }
 }
 
-async function launchAttached(electronArgs) {
+async function launchAttached(electronArgs, { launchedAt } = {}) {
   const executable = await resolveElectronExecutable({ report: createProgressReporter() });
   const failed = launchFailure(executable);
   // Windows refusing the file throws here, synchronously, rather than
   // emitting 'error' on the child.
   let child;
-  try { child = spawn(executable, electronArgs, { stdio: ['inherit', 'inherit', 'inherit', 'ipc'], env: desktopEnvironment() }); }
+  try { child = spawn(executable, electronArgs, { stdio: ['inherit', 'inherit', 'inherit', 'ipc'], env: desktopEnvironment(launchedAt) }); }
   catch (error) { throw failed(error); }
   const graceful = createGracefulStop(child);
   const onSigint = () => graceful.stop('SIGINT');

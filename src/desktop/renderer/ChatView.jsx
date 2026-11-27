@@ -107,6 +107,16 @@ function QueuedFollowUp({ followUp, reader = BRAND }) {
   </div>;
 }
 
+// The unfinished task the next message continues, over the message box, with
+// a way to start a new task instead (/task new).
+function ContinuingChip({ continuation, onNewTask }) {
+  if (!continuation) return null;
+  return <div className="continuing-chip" role="status">
+    <span className="continuing-text" title={continuation.objective}>Continuing: {continuation.objective}</span>
+    <button type="button" className="link-button" onClick={onNewTask}>Start a new task instead</button>
+  </div>;
+}
+
 // Runs `effect` when `value` changes after mount (not for the value the view
 // mounted with: those hints were for an earlier showing of the chat, except
 // a message-box refill nobody was shown, which the view takes as it mounts).
@@ -135,9 +145,10 @@ function useRouting(chatId, selection, providers) {
 
 // bot: the chat is the one with this bot (it never settles: it stays with the bot).
 function ChatHeader({ title, summary, bot, busy, usage, providers, activityOpen, browserOpen, sidebarCollapsed, waitingOnYou,
-  onShowSidebar, onUseModel, onManageModels, onSave, onSettle, onToggleActivity, onToggleBrowser, onStop, onCloseAdmin, onError }) {
+  onShowSidebar, onUseModel, onManageModels, onKeep, onSettle, onToggleActivity, onToggleBrowser, onStop, onCloseAdmin, onError }) {
   const status = chatStatusView(summary);
   const settled = summary?.settled === true;
+  const kept = summary?.kept === true;
   const routing = useRouting(summary?.id, summary?.selection, providers);
   return <header className="chat-header">
     {sidebarCollapsed && <ShowSidebarButton waiting={waitingOnYou} onClick={onShowSidebar}><Icon name="panel" size={17} /></ShowSidebarButton>}
@@ -159,7 +170,9 @@ function ChatHeader({ title, summary, bot, busy, usage, providers, activityOpen,
         onClick={() => onSettle(!settled)} title={settled ? 'Move this chat back to Chats' : 'Mark the work complete and move on to a new chat'}>
         <Icon name={settled ? 'back' : 'check'} size={14} /> {settled ? 'Reopen' : 'Settle'}
       </button>}
-      <button id="save-conversation" type="button" className="icon-button" onClick={onSave} disabled={busy} aria-label="Save conversation" title="Save conversation"><Icon name="save" size={16} /></button>
+      {!bot && <button id="keep-conversation" type="button" className={`icon-button keep-button${kept ? ' kept' : ''}`} onClick={() => onKeep(!kept)} disabled={busy || !summary?.sessionId}
+        aria-pressed={kept} aria-label={kept ? 'Stop keeping this conversation' : 'Keep this conversation'}
+        title={kept ? 'Kept: History never removes this conversation to make room. Click to stop keeping it.' : 'Keep: History never removes this conversation to make room'}><Icon name="pin" size={16} /></button>}
       <button id="browser-toggle" type="button" className="icon-button" onClick={onToggleBrowser} aria-pressed={browserOpen === true}
         aria-label="Browser" title="EDITH's browser: watch it work on a site, or sign in yourself"><Icon name="globe" size={16} /></button>
       <button id="activity-toggle" type="button" className="icon-button" onClick={onToggleActivity} aria-expanded={activityOpen} aria-controls="activity"
@@ -262,7 +275,7 @@ export function ChatView({ chat, summary, bot = null, providers, anyWorking, ove
   return <section className="chat" aria-labelledby="chat-title">
     <ChatHeader title={title} summary={summary} bot={bot} busy={busy} usage={chat.sessionUsage} providers={providers}
       activityOpen={activityOpen} browserOpen={browserOpen} sidebarCollapsed={sidebarCollapsed} waitingOnYou={waitingOnYou} onShowSidebar={actions.showSidebar} onUseModel={actions.useModel}
-      onManageModels={() => actions.navigate('settings', 'models')} onSave={() => actions.save(chat.id)} onSettle={value => actions.settle(chat.id, value)} onToggleActivity={actions.toggleActivity} onToggleBrowser={actions.toggleBrowser}
+      onManageModels={() => actions.navigate('settings', 'models')} onKeep={value => actions.keep(chat.id, value)} onSettle={value => actions.settle(chat.id, value)} onToggleActivity={actions.toggleActivity} onToggleBrowser={actions.toggleBrowser}
       onStop={() => actions.stop(chat.id)} onCloseAdmin={() => actions.closeAdmin(chat.id)} onError={actions.report} />
     {bot && <BotBar bot={bot} onRun={() => actions.runBot(bot.id)} onManage={() => actions.manageBot(bot.id)} onClose={() => actions.closeChat(chat.id)} />}
     <div id="conversation" ref={conversation} onScroll={onScroll} tabIndex={-1} aria-label="Conversation">
@@ -278,7 +291,7 @@ export function ChatView({ chat, summary, bot = null, providers, anyWorking, ove
         {empty && !busy && !waiting && (bot
           ? <BotWelcome bot={bot} onStart={text => setDraft({ text, nonce: Date.now() })} />
           : <Welcome overview={overview} onStart={text => setDraft({ text, nonce: Date.now() })}
-            onNavigate={actions.navigate} onAttach={() => actions.attach(chat.id)} />)}
+            onNavigate={actions.navigate} onAttach={() => actions.attach(chat.id)} onOpenRun={actions.openRun} />)}
         <Conversation groups={chat.groups} turns={chat.turns} currentTurn={chat.currentTurn} phase={chat.phase} phaseSince={chat.phaseSince} reasoning={chat.reasoning}
           onLearnedAction={onLearnedAction} author={bot?.name} />
         <QueuedFollowUp followUp={chat.followUp} reader={bot?.name} />
@@ -291,6 +304,7 @@ export function ChatView({ chat, summary, bot = null, providers, anyWorking, ove
       <PlanPanel plan={chat.plan} />
       <StuckStop phase={chat.phase} busy={busy} onForceQuit={actions.forceQuit} />
       <div id="status" role="status" aria-live="polite" className={activeTurn || !phaseText ? 'sr-only' : 'status-line'}>{phaseText}</div>
+      {!busy && !waiting && <ContinuingChip continuation={chat.continuation} onNewTask={() => actions.submit(chat.id, '/task new', [])} />}
       <FolderBar directory={chat.meta?.directory} ready={Boolean(chat.meta)} disabled={busy || waiting}
         onPick={() => actions.pickDirectory(chat.id)} onClear={() => actions.clearDirectory(chat.id)} />
       <div className="composer-dock">

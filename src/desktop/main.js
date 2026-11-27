@@ -6,14 +6,17 @@ import { join } from 'node:path';
 import { createAgent } from '../agent.js';
 import { collectDebugPack, saveDebugPack, setDebugStateProvider } from '../debug.js';
 import { installCrashReporting, reportIncident, onIncidentSaved } from '../incidents.js';
-import { startScheduler, sendRunNotification } from '../scheduler.js';
+import { startScheduler, sendRunNotification, spawnJobProcess } from '../scheduler.js';
 import * as data from './data.js';
 import { windowsAdminAvailable } from '../features/windows-admin.js';
 import * as learning from './learning-data.js';
 import * as bots from './bots-data.js';
 import * as subagents from './subagents-data.js';
+import { createSignInStart } from './autostart.js';
 import { stageAttachmentsFromPaths, stageAttachmentFromBytes, MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES } from '../attachments.js';
 import { listSessions, loadSession, groupSessionsByConversation } from '../sessions.js';
+import { installHistoryHandlers } from './history.js';
+import { createLaunchTimings } from './launch-timings.js';
 import { saveConfig, readSavedConfig, readTunables, guidanceSharingEnabled } from '../config.js';
 import { CONFIG_DIR, OPEN_CHATS_PATH, PACKAGE_ROOT } from '../constants.js';
 import { recordDiagnostic } from '../diagnostics.js';
@@ -29,6 +32,7 @@ import { validateTaskCorrection, combineFollowUps, validateSideQuestion } from '
 import { setCuaExcludedPids, resetCuaSession, shutdownCua, setCuaForegroundAllowed } from '../computer/cua.js';
 import { providersView, saveProvider, deleteProvider, activateProvider, findProvider, readProviders, setProviderCatalog, setBalancing, enableProvider, providerConfigValues } from '../providers.js';
 import { routingView } from '../load-balancer.js';
+import { checkProviderFields } from '../provider-check.js';
 import { createChatManager, createChatListStore } from './chats.js';
 import { activityFields } from './activity-event.js';
 import { createUpdateController, updateDownloads } from './updates.js';
@@ -37,7 +41,8 @@ import { createConnectionsController } from './connections.js';
 import { startFeatureBackground } from '../features/index.js';
 import { trustSystemCertificates } from '../system-ca.js';
 import { createBrowserManager } from './browser-view.js';
-import { setBrowserHost } from '../browser/host.js';
+import { setBrowserHost, browserHost } from '../browser/host.js';
+import { browserRunServer } from '../browser/run-channel.js';
 import { createDictationController, microphonePermissions, workerEnvironment } from './dictation.js';
 import { WORKER_PATH as DICTATION_WORKER } from '../dictation/transcriber.js';
 import { createAttentionNotifier } from './attention.js';
@@ -83,6 +88,46 @@ function sendEvent(event) {
 }
 // Events that belong to no chat (scheduler, incidents, debug packs).
 const globalActivity = (text, level) => sendEvent({ type: 'activity', ...activityFields(text, level) });
+
+// "Run when EDITH is closed" (src/desktop/autostart.js): the sign-in entry
+// runs the install folder's launcher, so it survives updates. Its status is
+// read from the system at most every STATUS_TTL_MS (the Schedule and Bots
+// views show it) and again after every change.
+const signInStart = createSignInStart({ root: installRoot(PACKAGE_ROOT) });
+const STATUS_TTL_MS = 30_000;
+let signInStatus = null;
+function backgroundStatus({ fresh = false } = {}) {
+  if (fresh || !signInStatus || Date.now() - signInStatus.at > STATUS_TTL_MS) {
+    signInStatus = { at: Date.now(), value: signInStart.status().catch(() => ({ supported: false, enabled: false, running: false, reason: 'Could not be read.' })) };
+  }
+  return signInStatus.value;
+}
+const withBackground = async view => ({ ...view, background: await backgroundStatus() });
+
+// A run's notification, raised here while this window runs the scheduler, so
+// that a click brings EDITH forward on that bot's chat or that task's run
+// (the 'open-run' event). Where the system cannot show it, the run's own
+// kind of notification is shown instead, without the click.
+const shownNotices = new Set();
+async function notifyRun({ title, message, job, result }) {
+  if (!Notification.isSupported()) return sendRunNotification({ title, message });
+  const notice = new Notification({ title, body: message });
+  shownNotices.add(notice);
+  const forget = () => shownNotices.delete(notice);
+  notice.on('click', () => {
+    forget();
+    if (!window || window.isDestroyed()) return;
+    if (window.isMinimized()) window.restore();
+    window.show();
+    window.focus();
+    const bot = job?.kind === 'bot' && bots.validBotId(job.id);
+    sendEvent({ type: 'open-run', jobId: job?.id ?? null, botId: bot ? job.id : null, sessionId: bot ? null : result?.sessionId ?? null });
+  });
+  notice.on('close', forget);
+  notice.on('failed', () => { forget(); sendRunNotification({ title, message }).catch(() => {}); });
+  notice.show();
+  return { ok: true };
+}
 
 // A second EDITH desktop would run its own agent and scheduler against the
 // same ~/.edith state; it quits and the existing window comes forward.
@@ -149,6 +194,11 @@ function showChat(chatId) {
   try { chats.activate(chatId); sendEvent({ type: 'show-chat', id: chatId }); } catch { /* the chat was closed */ }
 }
 
+// Content-free launch timings (./launch-timings.js): this process started,
+// the window was shown, the renderer asked for its chats, the shown chat is ready.
+const markLaunch = createLaunchTimings();
+markLaunch('main_started');
+
 // One OS notification: a chat's title and how its task ended, nothing more.
 const shownNotifications = new Set();
 function raiseNotification({ title, body, chatId }) {
@@ -199,8 +249,11 @@ function createChats() {
   return manager;
 }
 
-const groupedSessions = sessions => groupSessionsByConversation(sessions).map(({ id, ids, title, savedAt, model, messageCount, recovery, workspace }) =>
-  ({ id, ids, title, savedAt, model, messageCount, recovery, workspace }));
+// bytes: what the conversation takes on disk, every record of it together.
+// kept: History's budget never removes it. customTitle: the title is a name
+// the user gave it. directory: the folder it worked in, when one was chosen.
+const groupedSessions = sessions => groupSessionsByConversation(sessions).map(({ id, ids, title, customTitle, savedAt, model, messageCount, recovery, workspace, directory, kept, bytes }) =>
+  ({ id, ids, title, customTitle: customTitle === true, savedAt, model, messageCount, recovery, workspace, directory: directory ?? null, kept, bytes }));
 // History. A bot's chat and the sessions of its runs are left out: they are
 // reached from the bot.
 const sessionList = () => groupedSessions(bots.withoutBotSessions(listSessions()));
@@ -214,13 +267,15 @@ const checkSessionId = id => {
 // the chat id first; the manager validates it (format and existence).
 function installChatHandlers() {
   handle('ready', () => {
+    markLaunch('renderer_ready');
     const activeChatId = chats.start({
-      onReady: () => sendSessions(),
+      onReady: () => { markLaunch('active_chat_ready'); sendSessions(); },
       onSetupRequired: error => {
         let chat;
         try { chat = chats.get(chats.activeChatId); } catch { return; }
         if (chat.ui.closed || window.isDestroyed()) return;
-        chat.ui.message('ERROR', error.message);
+        // Setup that belongs in Settings is not an error: the banner asks for it.
+        if (!error.setupInSettings) chat.ui.message('ERROR', error.message);
         chat.ui.setState('Setup incomplete');
         sendEvent({ type: 'setup-required' });
       },
@@ -344,6 +399,8 @@ function installAttachmentHandlers() {
 // which must be idle; a session already open in another chat is focused there.
 function installSessionHandlers() {
   handle('sessions', sessionList);
+  // Search inside conversations, rename, Keep and the budget (./history.js).
+  installHistoryHandlers({ handle, chats, sessionList, sendSessions, checkSessionId });
   handle('chats:save', async chatId => {
     // Every session counts here: a save made in a bot's chat is not in History.
     const before = new Set(everySession().map(item => item.id));
@@ -418,7 +475,8 @@ function installSettingsHandlers() {
     return settingsSnapshot();
   });
   // Providers: the renderer sees names, endpoints and models, never keys.
-  const PROVIDER_FIELDS = new Set(['id', 'name', 'kind', 'apiUrl', 'apiKey', 'toolMode', 'model']);
+  // contextTokens: the chosen model's context window ('' clears it).
+  const PROVIDER_FIELDS = new Set(['id', 'name', 'kind', 'apiUrl', 'apiKey', 'toolMode', 'model', 'contextTokens']);
   const checkProviderId = id => {
     if (typeof id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(id)) throw new Error('Invalid provider.');
   };
@@ -458,6 +516,19 @@ function installSettingsHandlers() {
     const models = await listProviderModels(findProvider(id));
     setProviderCatalog(id, models);
     return models;
+  });
+  // Checks a provider's unsaved form fields: does the address answer, is the
+  // key accepted, which models are listed, do native tool calls work
+  // (src/provider-check.js). The key stays here; a newer check ends an older one.
+  let providerCheck = null;
+  handle('provider-check', async fields => {
+    if (!fields || typeof fields !== 'object' || Array.isArray(fields) || Object.keys(fields).some(key => !PROVIDER_FIELDS.has(key) || key === 'toolMode' || key === 'contextTokens') ||
+        Object.values(fields).some(value => typeof value !== 'string' || value.length > 4096)) throw new Error('Invalid provider.');
+    if (fields.id) checkProviderId(fields.id);
+    providerCheck?.abort(new DOMException('A newer connection check started.', 'AbortError'));
+    const controller = providerCheck = new AbortController();
+    try { return await checkProviderFields(fields, { signal: controller.signal }); }
+    finally { if (providerCheck === controller) providerCheck = null; }
   });
   // Load balancing: one model across every saved API provider that lists it.
   // Turning it on refreshes each provider's model list.
@@ -571,9 +642,11 @@ function installDictationHandlers() {
 // tool's host (the agent's side). Its pages never reach these handlers: only
 // the main window's own page passes `handle`.
 function installBrowserHandlers() {
-  browser = createBrowserManager({ profilePath: join(CONFIG_DIR, 'browser'), send: sendEvent });
+  browser = createBrowserManager({ profilePath: join(CONFIG_DIR, 'browser'), send: sendEvent,
+    // EDITH handed a tab to the user and waits: get their attention.
+    onHandoff: () => { if (window && !window.isDestroyed() && !window.isFocused()) window.flashFrame(true); } });
   browser.attachWindow(window);
-  setBrowserHost({ run: browser.run, describe: browser.describe });
+  setBrowserHost({ run: browser.run, describe: browser.describe, endRun: browser.endRun });
   app.on('before-quit', () => { setBrowserHost(null); browser.dispose(); });
   const tab = id => {
     if (typeof id !== 'string' || !/^t[1-9][0-9]{0,5}$/.test(id)) throw new Error('Invalid tab.');
@@ -610,6 +683,11 @@ function installBrowserHandlers() {
     if (typeof requestId !== 'string' || !/^c[1-9][0-9]{0,8}$/.test(requestId)) throw new Error('Invalid certificate request.');
     if (index !== null && !(Number.isSafeInteger(index) && index >= 0 && index < 50)) throw new Error('Invalid certificate choice.');
     return browser.user.chooseCertificate(tab(id), requestId, index);
+  });
+  // The user hands back a tab EDITH handed them: done, or "I can't do this".
+  handle('browser:handoff', (id, done) => {
+    if (typeof done !== 'boolean') throw new Error('Invalid hand-off answer.');
+    return browser.user.handoff(tab(id), done);
   });
   handle('browser:clear-data', () => browser.user.clearData());
   handle('browser:show-download', id => {
@@ -648,7 +726,16 @@ function installDataHandlers() {
     await shell.openExternal(parsed.href);
     return true;
   });
-  handle('overview', async () => ({ ...data.overviewView(), ...(windowsAdminAvailable() ? (await scriptsData()).scriptsOverview() : {}) }));
+  // since: when the renderer last showed the welcome brief (data.overviewView checks it).
+  handle('overview', async since => ({ ...data.overviewView(since), ...(windowsAdminAvailable() ? (await scriptsData()).scriptsOverview() : {}) }));
+  // "Run when EDITH is closed": the renderer sends only a boolean.
+  handle('autostart', () => backgroundStatus({ fresh: true }));
+  handle('autostart-set', async enabled => {
+    if (typeof enabled !== 'boolean') throw new Error('Invalid setting.');
+    await (enabled ? signInStart.enable() : signInStart.disable());
+    sendEvent({ type: 'schedule-changed' });
+    return backgroundStatus({ fresh: true });
+  });
   handle('usage-report', period => data.usageReportView(period));
   // A memory's "learned in" conversation is one History can open: not a bot's.
   const openableSessions = () => bots.withoutBotSessions(listSessions());
@@ -656,24 +743,30 @@ function installDataHandlers() {
   handle('memory-save', fields => data.saveMemoryFromDesktop(fields, openableSessions()));
   handle('memory-delete', name => data.deleteMemoryFromDesktop(name, openableSessions()));
   handle('memory-undo', (name, version) => data.undoLearnedMemoryFromDesktop(name, version));
-  handle('schedule', () => data.scheduleView());
-  handle('schedule-create', fields => data.createJobFromDesktop(fields, process.cwd()));
-  handle('schedule-action', (id, action) => data.jobActionFromDesktop(id, action));
+  handle('schedule', () => withBackground(data.scheduleView()));
+  handle('schedule-create', fields => withBackground(data.createJobFromDesktop(fields, process.cwd())));
+  handle('schedule-action', async (id, action, payload = null) => {
+    const view = data.jobActionFromDesktop(id, action, payload);
+    // The task is a bot now: its runs leave History with it.
+    if (action === 'make-bot') sendSessions();
+    return withBackground(view);
+  });
   // A bot deleted from a chat (bot_delete) leaves its own chat an ordinary
   // one, with its conversation back in History. Open bot chats are given any
   // run report they are still owed.
   handle('bots', () => {
     if (chats.forgetMissingBots()) sendSessions();
     chats.deliverBotReports();
-    return bots.botsView();
+    return withBackground(bots.botsView());
   });
-  handle('bot-create', fields => bots.createBotFromDesktop(fields, process.cwd()));
+  handle('bot-create', fields => withBackground(bots.createBotFromDesktop(fields, process.cwd())));
+  handle('bot-notebook-history', id => bots.notebookHistoryView(id));
   handle('bot-action', async (id, action, payload) => {
     // Deleting a bot closes its chat first; its conversations move to History.
     if (action === 'remove' && bots.validBotId(id)) await chats.closeBot(id);
     const view = bots.botActionFromDesktop(id, action, payload);
     if (action === 'remove') sendSessions();
-    return view;
+    return withBackground(view);
   });
   // Shows the chat with a bot (its last conversation, or a new one).
   handle('bot-chat', id => { const chat = chats.openBot(id); sendSessions(); return chat; });
@@ -706,6 +799,7 @@ function installDataHandlers() {
   handle('permissions', () => data.permissionsView());
   handle('permission-add', rule => data.addPermissionFromDesktop(rule));
   handle('permission-remove', index => data.removePermissionFromDesktop(index));
+  handle('permission-move', (index, direction, id) => data.movePermissionFromDesktop(index, direction, id));
   handle('diagnostics', () => data.diagnosticsView());
   // Subagent overrides apply from each chat's next model round.
   handle('subagents', () => subagents.subagentsView());
@@ -792,7 +886,9 @@ app.whenReady().then(async () => {
   window.on('session-end', () => { stopEverything = true; });
   installAppIdentity();
   chats = createChats();
-  const scheduler = startScheduler({ notify: sendRunNotification, onEvent: ({ type, job, result, removed }) => {
+  // A run this app starts may use its browser (src/browser/run-channel.js).
+  const runJob = (job, options) => spawnJobProcess(job, { ...options, serve: browserRunServer(browserHost) });
+  const scheduler = startScheduler({ notify: notifyRun, ownerNotifies: true, role: 'desktop', runJob, onEvent: ({ type, job, result, removed }) => {
     globalActivity(type === 'started' ? `Scheduled task started: ${job.name}` : `Scheduled task ${job.name}: ${result.outcome}`);
     sendEvent({ type: 'schedule-changed' });
     if (type === 'finished') sendSessions();
@@ -804,6 +900,10 @@ app.whenReady().then(async () => {
     }
   } });
   app.on('before-quit', () => scheduler.stop());
+  // With "Run when EDITH is closed" on, the background scheduler takes over
+  // when this window goes; an entry left pointing elsewhere is fixed now.
+  const handOverScheduler = () => { try { signInStart.startNow(); } catch (error) { recordDiagnostic('background_scheduler_start_failed', { phase: 'desktop', error }); } };
+  signInStart.repair().catch(() => {});
   // Keep the PC from idle-sleeping while work runs; desktop actions pause while the screen is locked.
   const power = installPowerAwareness({ powerMonitor, powerSaveBlocker,
     isBusy: () => chats.anyWorking() || scheduler.running,
@@ -840,6 +940,7 @@ app.whenReady().then(async () => {
   const continueInBackground = () => {
     inBackground = true;
     scheduler.stop();
+    handOverScheduler();
     // Another window may now start and take over the scheduler and updates.
     app.releaseSingleInstanceLock();
     const count = chats.drain({ onDone: () => app.quit() });
@@ -873,11 +974,12 @@ app.whenReady().then(async () => {
     // The browser's hidden window goes first, so closing this one ends EDITH.
     const finish = () => { browser.dispose(); if (!window.isDestroyed()) window.destroy(); };
     scheduler.stop();
+    handOverScheduler();
     chats.quitAll({ timeoutMs: 15_000 }).then(finish, finish);
     startNewWindow();
   };
   app.on('window-all-closed', () => { if (!inBackground) app.quit(); });
-  window.once('ready-to-show', () => { if (maximized) window.maximize(); window.show(); });
+  window.once('ready-to-show', () => { if (maximized) window.maximize(); window.show(); markLaunch('window_shown'); });
   await window.loadURL(page);
   setCuaExcludedPids([window.webContents.getOSProcessId()]);
   // The model SDK loads now that the window is up, ahead of the first

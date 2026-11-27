@@ -1,0 +1,213 @@
+// "Run scheduled tasks and bots when EDITH is closed": a per-user sign-in
+// entry that starts the background scheduler (src/scheduler-daemon.js,
+// `node src/main.js scheduler --sign-in`) hidden. Off by default. It is one
+// more shortcut, like the ones the installers create: it runs the install
+// folder's launcher with this computer's Node.js, so it keeps working across
+// updates (the launcher starts the active release) and installs nothing.
+//
+//   Windows  a value under HKCU\Software\Microsoft\Windows\CurrentVersion\Run
+//            (written with reg.exe, which Constrained Language Mode allows);
+//            it starts node with --detach, so no console window stays open.
+//            Task Manager's Startup apps can switch it off too; that shows.
+//   Linux    an XDG autostart entry, ~/.config/autostart/edith-scheduler.desktop
+//   macOS    a LaunchAgent, ~/Library/LaunchAgents/<label>.plist (from the
+//            next sign-in; EDITH does not load it into launchd itself)
+//
+// The renderer sends only a boolean; every path and command is built here.
+import { execFile, spawn } from "node:child_process";
+import { readFileSync, writeFileSync, mkdirSync, rmSync, renameSync } from "node:fs";
+import { join, dirname, win32, posix } from "node:path";
+import { homedir } from "node:os";
+import { randomUUID } from "node:crypto";
+import { backgroundWanted, setBackgroundWanted, runningDaemon } from "../scheduler-daemon.js";
+
+export const ENTRY_NAME = "EDITH scheduler";
+const RUN_KEY = String.raw`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`;
+const APPROVED_KEY = String.raw`HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run`;
+const LAUNCH_AGENT_LABEL = "computer.ascii.edith.scheduler";
+const NO_NODE = "Start EDITH from its shortcut (node src/main.js desktop) to use this; EDITH then knows which Node.js to start it with.";
+
+// The command the entry runs: [executable, ...arguments].
+export function signInCommand({ node, root, platform = process.platform }) {
+  const joinPath = platform === "win32" ? win32.join : posix.join;
+  return [node, joinPath(root, "src", "main.js"), "scheduler", ...(platform === "win32" ? ["--detach"] : []), "--sign-in"];
+}
+
+// --- Windows: the Run key ------------------------------------------------------
+
+// A Windows command line for the Run value. Paths cannot contain quotes.
+export const windowsCommandLine = (command) => command.map((part) => (/[\s"]/.test(part) ? `"${part}"` : part)).join(" ");
+
+function runReg(args) {
+  const reg = join(process.env.SystemRoot || "C:\\Windows", "System32", "reg.exe");
+  return new Promise((resolve) => {
+    execFile(reg, args, { windowsHide: true, timeout: 15_000 }, (error, stdout) => resolve({ ok: !error, stdout: String(stdout ?? "") }));
+  });
+}
+
+// The data of one registry value from `reg query` output, or null.
+export function registryValue(stdout, name) {
+  for (const line of String(stdout ?? "").split(/\r?\n/)) {
+    const match = /^\s{2,}(.+?)\s{2,}(REG_[A-Z_]+)\s{2,}(.*)$/.exec(line) ?? /^\s{2,}(.+?)\s{2,}(REG_[A-Z_]+)\s*$/.exec(line);
+    if (match && match[1] === name) return { type: match[2], data: (match[3] ?? "").trim() };
+  }
+  return null;
+}
+
+function windowsEntry({ reg = runReg, name = ENTRY_NAME }) {
+  return {
+    async read() {
+      const value = registryValue((await reg(["query", RUN_KEY, "/v", name])).stdout, name);
+      if (!value) return null;
+      // Task Manager's Startup apps records "disabled" here: first byte odd.
+      const approved = registryValue((await reg(["query", APPROVED_KEY, "/v", name])).stdout, name);
+      const switchedOff = approved?.type === "REG_BINARY" && /^[0-9A-F]{2}/i.test(approved.data) && (parseInt(approved.data.slice(0, 2), 16) & 1) === 1;
+      return { command: value.data, switchedOffElsewhere: switchedOff };
+    },
+    async write(command) {
+      if (!(await reg(["add", RUN_KEY, "/v", name, "/t", "REG_SZ", "/d", windowsCommandLine(command), "/f"])).ok) {
+        throw new Error("Windows did not let EDITH add its sign-in entry (HKCU Run key).");
+      }
+      // Switched off in Task Manager earlier: turning it on here means on.
+      await reg(["delete", APPROVED_KEY, "/v", name, "/f"]);
+    },
+    async remove() {
+      await reg(["delete", RUN_KEY, "/v", name, "/f"]);
+      await reg(["delete", APPROVED_KEY, "/v", name, "/f"]);
+      if (await this.read()) throw new Error("Windows did not let EDITH remove its sign-in entry (HKCU Run key).");
+    },
+    expected: windowsCommandLine,
+  };
+}
+
+// --- Files: Linux autostart and macOS LaunchAgents ------------------------------
+
+function writeFileAtomically(path, text) {
+  mkdirSync(dirname(path), { recursive: true });
+  const temporary = `${path}.${randomUUID()}.tmp`;
+  try { writeFileSync(temporary, text, { mode: 0o644, flag: "wx" }); renameSync(temporary, path); }
+  finally { rmSync(temporary, { force: true }); }
+}
+
+function readFileOrNull(path) {
+  try { return readFileSync(path, "utf8"); } catch { return null; }
+}
+
+// An Exec= argument (Desktop Entry Specification): quoted, with ", `, $
+// and \ escaped, and % doubled.
+const desktopArgument = (part) => `"${part.replace(/[\\"`$]/g, (character) => `\\${character}`).replace(/%/g, "%%")}"`;
+
+export function desktopEntryText(command) {
+  return ["[Desktop Entry]", "Type=Application", `Name=${ENTRY_NAME}`,
+    "Comment=Runs EDITH's scheduled tasks and bots while EDITH is closed",
+    `Exec=${command.map(desktopArgument).join(" ")}`, "Terminal=false", "NoDisplay=true", "X-GNOME-Autostart-enabled=true", ""].join("\n");
+}
+
+function linuxEntry({ home }) {
+  const base = process.env.XDG_CONFIG_HOME && process.env.XDG_CONFIG_HOME.startsWith("/") ? process.env.XDG_CONFIG_HOME : join(home, ".config");
+  const path = join(base, "autostart", "edith-scheduler.desktop");
+  return {
+    path,
+    async read() {
+      const text = readFileOrNull(path);
+      if (text === null) return null;
+      return { command: /^Exec=(.*)$/m.exec(text)?.[1] ?? "", switchedOffElsewhere: /^(Hidden=true|X-GNOME-Autostart-enabled=false)$/m.test(text) };
+    },
+    async write(command) { writeFileAtomically(path, desktopEntryText(command)); },
+    async remove() { rmSync(path, { force: true }); },
+    expected: (command) => command.map(desktopArgument).join(" "),
+  };
+}
+
+const xml = (text) => String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+export function launchAgentText(command, home) {
+  return ['<?xml version="1.0" encoding="UTF-8"?>',
+    '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+    '<plist version="1.0">', "<dict>",
+    "  <key>Label</key>", `  <string>${LAUNCH_AGENT_LABEL}</string>`,
+    "  <key>ProgramArguments</key>", "  <array>", ...command.map((part) => `    <string>${xml(part)}</string>`), "  </array>",
+    "  <key>WorkingDirectory</key>", `  <string>${xml(home)}</string>`,
+    "  <key>RunAtLoad</key>", "  <true/>",
+    "  <key>ProcessType</key>", "  <string>Background</string>",
+    "</dict>", "</plist>", ""].join("\n");
+}
+
+function macEntry({ home }) {
+  const path = join(home, "Library", "LaunchAgents", `${LAUNCH_AGENT_LABEL}.plist`);
+  return {
+    path,
+    async read() {
+      const text = readFileOrNull(path);
+      if (text === null) return null;
+      const parts = [...(/<key>ProgramArguments<\/key>\s*<array>([\s\S]*?)<\/array>/.exec(text)?.[1] ?? "").matchAll(/<string>([\s\S]*?)<\/string>/g)].map((match) => match[1]);
+      return { command: parts.join("\n"), switchedOffElsewhere: false };
+    },
+    async write(command) { writeFileAtomically(path, launchAgentText(command, home)); },
+    async remove() { rmSync(path, { force: true }); },
+    expected: (command) => command.map(xml).join("\n"),
+  };
+}
+
+// --- The switch ---------------------------------------------------------------------
+
+// options: platform, node (this computer's Node.js: EDITH_NODE, set by the
+// launcher), root (the install folder, not a versions/<commit> one), home,
+// reg (Windows registry runner, for tests), spawn (for tests).
+export function createSignInStart({ platform = process.platform, node = process.env.EDITH_NODE, root, home = homedir(), reg, entryName = ENTRY_NAME, spawnProcess = spawn } = {}) {
+  const entry = platform === "win32" ? windowsEntry({ reg, name: entryName }) : platform === "linux" ? linuxEntry({ home }) : platform === "darwin" ? macEntry({ home }) : null;
+  const command = node && root ? signInCommand({ node, root, platform }) : null;
+
+  // { supported, enabled, reason?, current?, switchedOffElsewhere?, running }
+  // enabled: the entry exists. current: it runs this install's launcher with
+  // this Node.js. running: a background scheduler is running now.
+  async function status() {
+    const running = Boolean(runningDaemon());
+    if (!entry) return { supported: false, enabled: false, reason: "Not available on this operating system.", running };
+    const found = await entry.read();
+    const base = { supported: Boolean(command), enabled: Boolean(found), running,
+      ...(found ? { current: Boolean(command) && found.command === entry.expected(command), switchedOffElsewhere: found.switchedOffElsewhere } : {}) };
+    return command ? base : { ...base, reason: NO_NODE };
+  }
+
+  async function enable() {
+    if (!entry) throw new Error("Not available on this operating system.");
+    if (!command) throw new Error(NO_NODE);
+    setBackgroundWanted(true);
+    await entry.write(command);
+    return status();
+  }
+
+  // The entry goes, and a background scheduler it started stops by itself
+  // once it is between runs (src/cli.js).
+  async function disable() {
+    setBackgroundWanted(false);
+    if (entry) await entry.remove();
+    return status();
+  }
+
+  // The window is closing with the switch on: start the background scheduler
+  // now rather than at the next sign-in. It takes over the scheduler lock once
+  // this window lets it go. Nothing starts when one is already running.
+  function startNow() {
+    if (!command || !backgroundWanted() || runningDaemon()) return false;
+    const [executable, ...args] = command;
+    const child = spawnProcess(executable, args, { detached: true, stdio: "ignore", windowsHide: true, cwd: home });
+    child.on?.("error", () => {});
+    child.unref?.();
+    return true;
+  }
+
+  // At startup: an entry that points elsewhere (Node.js moved, or an
+  // older install folder) is rewritten for this install, while the switch is
+  // on. Never creates an entry the user did not turn on.
+  async function repair() {
+    if (!entry || !command || !backgroundWanted()) return false;
+    const found = await entry.read();
+    if (!found || found.command === entry.expected(command)) return false;
+    await entry.write(command);
+    return true;
+  }
+
+  return { status, enable, disable, startNow, repair, paths: entry?.path ? { entry: entry.path } : {} };
+}

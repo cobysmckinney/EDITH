@@ -68,7 +68,7 @@ export function installQuotaPause(ctx) {
   // The notice shown with the error when a task pauses.
   function pauseNotice(at) {
     return `EDITH paused this task and will continue it automatically at ${untilLabel(at.toISOString())}, ` +
-      "when the usage limit resets. Send a message or /stop to cancel that.";
+      "when the usage limit resets. A message from you continues it now instead; /stop cancels the automatic continuation.";
   }
 
   Object.assign(ctx, { pauseForQuota, cancelPendingResume, pauseNotice });
