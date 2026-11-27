@@ -4,7 +4,7 @@ import { Markdown } from './Markdown.jsx';
 import { PageHeader, Field, Toggle, Empty, ConfirmButton, useLoader, whenLabel } from './ui.jsx';
 import { WhenFields, SchedulerLine } from './SchedulePage.jsx';
 import { scheduleLoadError, DEFAULT_WHEN, scheduleFrom, whenFromSchedule, describeSchedule } from './schedule-view.js';
-import { botStatus, runTone, botScheduleText, waitingReportsText, notebookAuthorText, diffCountText } from './bots-view.js';
+import { botStatus, outcomeTagClass, botScheduleText, waitingReportsText, notebookAuthorText, diffCountText } from './bots-view.js';
 import { diffLines } from './learning-view.js';
 
 const api = window.edith;
@@ -128,22 +128,22 @@ function Notebook({ bot, limits, onAction }) {
   </section>;
 }
 
-const RUN_TAG = { good: 'tag tag-sage', warn: 'tag tag-brass', bad: 'tag tag-rose' };
-
 // bot: the bot whose run this is, for the notebook change it made (a
 // scheduled task's runs have none).
 export function RunItem({ run, bot = null, onOpenSession }) {
   const [open, setOpen] = useState(false);
   const [changes, setChanges] = useState(false);
   const changed = Boolean(bot) && Number.isSafeInteger(run.notebookVersion);
+  const errors = Array.isArray(run.errors) ? run.errors.filter(error => typeof error === 'string' && error) : [];
   return <li className="bot-run">
-    <button type="button" className="bot-run-head" aria-expanded={open} onClick={() => setOpen(value => !value)} disabled={!run.report && !run.session && !changed}>
-      <span className={RUN_TAG[runTone(run.outcome)] ?? 'tag'}>{run.outcome}</span>
+    <button type="button" className="bot-run-head" aria-expanded={open} onClick={() => setOpen(value => !value)} disabled={!run.report && !run.session && !changed && !errors.length}>
+      <span className={outcomeTagClass(run.outcome)}>{run.outcome}</span>
       <span>{run.started ? whenLabel(run.started) : 'Unknown time'}</span>
       {changed && <span className="tag tag-sage">Notebook changed</span>}
     </button>
     {open && <div className="bot-run-body">
       {run.report && <div className="report"><Markdown text={run.report} /></div>}
+      {errors.length > 0 && <div className="bot-run-errors"><h4>Errors</h4><ul>{errors.map((error, index) => <li key={index}>{error}</li>)}</ul></div>}
       {changed && (changes
         ? <RunNotebookChange bot={bot} version={run.notebookVersion} />
         : <button type="button" className="outline-button small-button" onClick={() => setChanges(true)}>View notebook changes</button>)}

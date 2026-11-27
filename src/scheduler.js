@@ -10,8 +10,10 @@ import { join, dirname, basename } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
-import { CONFIG_DIR, SCHEDULE_RUNS_DIR } from "./constants.js";
-import { readJobs, updateJobs, nextRunAfter, findJob, removeJob, isBotJob, reportLengthLine } from "./schedule.js";
+import { CONFIG_DIR } from "./constants.js";
+import { readJobs, updateJobs, nextRunAfter, findJob, removeJob, isBotJob } from "./schedule.js";
+import { writeRunRecord, runRecordSince } from "./run-records.js";
+import { isSuccess, isCompleted } from "./outcomes.js";
 import { readTunables } from "./config.js";
 import { recordDiagnostic } from "./diagnostics.js";
 import { reportIncident } from "./incidents.js";
@@ -27,7 +29,6 @@ const JOB_TIMEOUT_MS = 35 * 60 * 1000;
 const BACKGROUND_SETTLE_MS = 5 * 60 * 1000;
 const RESULT_MARGIN_MS = 60 * 1000;
 const RESULT_MARKER = "EDITH_JOB_RESULT ";
-const RUNS_KEPT_PER_JOB = 50;
 const SESSIONS_KEPT_PER_JOB = 5;
 const DEFAULT_OWNER = randomUUID();
 const RECLAIM_MARKER_MAX_AGE_MS = 86_400_000;
@@ -328,18 +329,9 @@ export function dueJobs(now = Date.now()) {
 // puts a bot's run in the chat with that bot (src/bots.js).
 // ---------------------------------------------------------------------------
 
-const runRecordName = (started) => `${started.replace(/[:.]/g, "-")}.md`;
-
 // The record the run that started at `started` (ISO time) left itself, or
-// null. A job has one run at a time and each record is named after the time
-// its run began, so a record from then on is that run's.
-function ownRunRecord(job, started) {
-  const directory = join(SCHEDULE_RUNS_DIR, job.id);
-  try {
-    const name = readdirSync(directory).filter((entry) => entry.endsWith(".md") && entry >= runRecordName(started)).sort().at(-1);
-    return name ? join(directory, name) : null;
-  } catch { return null; }
-}
+// null (src/run-records.js).
+const ownRunRecord = (job, started) => runRecordSince(job.id, started);
 
 // What the scheduler says in place of the report the run never gave.
 function silentRunNote(outcome, error) {
@@ -397,7 +389,7 @@ export function runNoticeMessage(outcome, reply, coverage = null) {
   const opening = reportOpening(reply);
   const helpers = coverage ? ` · Helpers ${coverage.partial ? "partial" : "complete"}${coverage.gaps ? ` (${coverage.gaps} ${coverage.gaps === 1 ? "gap" : "gaps"})` : ""}` : "";
   // A run that went as planned speaks for itself; any other leads with how it ended.
-  const lead = ["Finished", "Verified"].includes(outcome) && opening ? opening : `${outcome}${opening ? `: ${opening}` : "."}`;
+  const lead = isSuccess(outcome) && opening ? opening : `${outcome}${opening ? `: ${opening}` : "."}`;
   return `${lead}${helpers}`.slice(0, 480);
 }
 
@@ -462,8 +454,8 @@ export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob
       const runRecord = await reportSilentRun(job, { started: new Date(started).toISOString(), outcome: result.outcome, error: result.error }, notify);
       if (runRecord) result = { ...result, runRecord };
     }
-    recordDiagnostic("scheduled_job_finished", { job: job.id, outcome: String(result.outcome).replace(/\s+/g, "_").toLowerCase(), ok: ["Finished", "Verified"].includes(result.outcome) });
-    if (!["Finished", "Verified", "Partial"].includes(result.outcome)) {
+    recordDiagnostic("scheduled_job_finished", { job: job.id, outcome: String(result.outcome).replace(/\s+/g, "_").toLowerCase(), ok: isSuccess(result.outcome) });
+    if (!isCompleted(result.outcome)) {
       reportIncident("scheduled_job_failed", { error: result.error || result.outcome, phase: "scheduler" });
     }
     onEvent({ type: "finished", job, result });
@@ -533,12 +525,6 @@ async function runPrompt(job) {
     job.prompt;
 }
 
-function pruneOldRuns(directory) {
-  let names;
-  try { names = readdirSync(directory).filter((name) => name.endsWith(".md")).sort(); } catch { return; }
-  for (const name of names.slice(0, Math.max(0, names.length - RUNS_KEPT_PER_JOB))) rmSync(join(directory, name), { force: true });
-}
-
 // Preserve source refs in the private session, not notifications or diagnostics.
 function helperCoverage(messages = []) {
   const results = [];
@@ -560,26 +546,6 @@ function helperCoverage(messages = []) {
     gaps: results.reduce((n, value) => n + count(value, 'gaps'), 0),
     artifacts: results.reduce((n, value) => n + count(value, 'artifacts') + count(value, 'findings'), 0),
     changes: results.reduce((n, value) => n + count(value, 'changes'), 0) };
-}
-
-function writeRunRecord(job, record) {
-  const directory = join(SCHEDULE_RUNS_DIR, job.id);
-  mkdirSync(directory, { recursive: true, mode: 0o700 });
-  const path = join(directory, `${record.started.replace(/[:.]/g, "-")}.md`);
-  const reply = record.reply || "(no reply)";
-  writeFileSync(path, [
-    `# ${job.name}`, "",
-    `- Started: ${record.started}`, `- Finished: ${record.finished}`, `- Outcome: ${record.outcome}`,
-    `- Session: ${record.sessionId ?? "not saved"}`, `- Workspace: ${record.workspace ?? process.cwd()}`,
-    `- Evidence: ${record.evidence ?? 'unavailable'}`,
-    ...(record.coverage ? [`- Subagent coverage: ${record.coverage.partial ? 'partial' : 'complete'}; gaps ${record.coverage.gaps}; sources ${record.coverage.artifacts}; changes ${record.coverage.changes} (private session refs; tool results only)`] : []),
-    // Read back by runReportText (schedule.js) to find where the reply ends.
-    reportLengthLine(reply), "",
-    "## Report", "", reply,
-    ...(record.errors.length ? ["", "## Errors", "", ...record.errors.map((error) => `- ${error}`)] : []), "",
-  ].join("\n"), { mode: 0o600 });
-  pruneOldRuns(directory);
-  return path;
 }
 
 async function saveRunSession(agent, job) {
@@ -639,7 +605,7 @@ export async function runDirectJobHere(job, { notify, kind } = {}) {
   }
   const runRecord = writeRunRecord(job, { started, finished: new Date().toISOString(), outcome, reply, errors, sessionId: null,
     evidence: definition?.evidence ?? "direct job (no model)" });
-  recordDiagnostic(`${String(job.kind).replace(/[^a-z0-9]/gi, "_").slice(0, 24)}_job_finished`, { job: job.id, ok: outcome === "Finished", phase: "run-job" });
+  recordDiagnostic(`${String(job.kind).replace(/[^a-z0-9]/gi, "_").slice(0, 24)}_job_finished`, { job: job.id, ok: isSuccess(outcome), phase: "run-job" });
   if (notify && message) {
     try { await notify({ title: noticeTitle(job), message }); } catch {}
   }
@@ -714,7 +680,7 @@ export async function runJobHere(jobId, { createAgent, notify } = {}) {
   }
   if (!jobExists(job.id)) return removedRunResult(sessionId);
   const statedOutcome = ui.outcome ?? (errors.length ? "Needs attention" : "Finished");
-  const outcome = coverage?.partial && ["Finished", "Verified"].includes(statedOutcome) ? "Partial" : statedOutcome;
+  const outcome = coverage?.partial && isSuccess(statedOutcome) ? "Partial" : statedOutcome;
   const reply = ui.finalReply ?? "";
   errors.push(...ui.errors);
   const runRecord = writeRunRecord(job, { started, finished: new Date().toISOString(), outcome, reply, errors, sessionId, evidence, coverage });

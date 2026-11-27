@@ -8,6 +8,7 @@ import { createDesktopUI } from "./ui.js";
 import { loadSession as loadSavedSession, sessionTitle, savedSessionInfo, updateSavedConversation } from "../sessions.js";
 import { sameFile } from "../paths.js";
 import { recordDiagnostic } from "../diagnostics.js";
+import { DEFAULT_MAX_WORKING, HARD_MAX_WORKING, parseSetting } from "../settings-registry.js";
 import { CHAT_ID_PATTERN, SESSION_ID_PATTERN, BOT_ID_PATTERN } from "./ids.js";
 import { createReplayBuffer, REPLAY_LIMITS } from "./chats/replay-buffer.js";
 import { createChatListStore, validSelection, MAX_OPEN_CHATS, MAX_TITLE_CHARS, NEW_CHAT_TITLE } from "./chats/chat-list-store.js";
@@ -17,17 +18,16 @@ import { NEEDS_ATTENTION, bounded } from "./chats/shared.js";
 
 // The pieces that live in ./chats/ are exported from here too.
 export { CHAT_ID_PATTERN, SESSION_ID_PATTERN, BOT_ID_PATTERN, createReplayBuffer, REPLAY_LIMITS, createChatListStore, validSelection, MAX_OPEN_CHATS, MAX_TITLE_CHARS };
-export const DEFAULT_MAX_WORKING = 4;
-export const HARD_MAX_WORKING = 16;
+export { DEFAULT_MAX_WORKING, HARD_MAX_WORKING };
 export const STATUSES = Object.freeze(["idle", "working", "awaiting_approval", "error", "done"]);
 const BOT_CHAT_SETTLE = "A bot's chat stays with its bot. Close it instead; the bot keeps the conversation.";
 export const BACKGROUND_PHASE = "Finishing in the background";
 const BACKGROUND_BUSY = "This chat is finishing its task in the background. It opens here when the task ends; Stop ends it now.";
 
+// MAX_WORKING_CHATS as the settings registry reads it: the default when
+// missing or invalid, at most HARD_MAX_WORKING.
 export function normalizeMaxWorking(value) {
-  const number = typeof value === "string" ? Number(value.trim()) : value;
-  if (value === undefined || value === null || value === "" || !Number.isInteger(number) || number < 1) return DEFAULT_MAX_WORKING;
-  return Math.min(number, HARD_MAX_WORKING);
+  return parseSetting("MAX_WORKING_CHATS", value);
 }
 
 export function newChatId() {

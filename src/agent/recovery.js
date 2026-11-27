@@ -19,7 +19,7 @@ export function installRecovery(ctx) {
 
   function sessionState(messages = ctx.conversation) {
     return { messages, model: ctx.currentModel(), toolMode: ctx.toolMode, conversationId: ctx.conversationId, plan: ctx.plan, activeSkills: [...activeSkills],
-      taskEvidence: ctx.activeTaskEvidence?.snapshot() ?? null, taskUpdate: ctx.latestTaskUpdate, taskWorkspace: ctx.taskWorkspace, openTask: ctx.openTask, ...featureSessionFields(ctx.featureStates), toolGroups: ctx.getActiveToolGroups?.() ?? [], approvalMode: ctx.approvalMode, taskNotes: ctx.taskNotes,
+      taskEvidence: ctx.activeTaskEvidence?.snapshot() ?? null, taskUpdate: ctx.latestTaskUpdate, taskWorkspace: ctx.taskWorkspace, openTask: ctx.openTask, ...featureSessionFields(ctx.featureStates), toolGroups: ctx.getActiveToolGroups(), approvalMode: ctx.approvalMode, taskNotes: ctx.taskNotes,
       directory: ctx.workspace.directory, ...conversationDetails() };
   }
 
@@ -43,7 +43,7 @@ export function installRecovery(ctx) {
     ctx.taskNotes = normalizeTaskNotes(saved.taskNotes);
     ctx.latestTaskUpdate = saved.taskUpdate ?? null;
     // Loaded tool groups belong to the conversation: kept on resume, cleared on /new.
-    ctx.setToolGroups?.(saved.toolGroups ?? []);
+    ctx.setToolGroups(saved.toolGroups ?? []);
     // A resumed conversation gets its saved mode; /new keeps the chat's mode.
     if ("approvalMode" in saved) ctx.approvalMode = ["ask", "auto", "plan"].includes(saved.approvalMode) ? saved.approvalMode : null;
     // A note about a changed working folder belonged to the old conversation.
@@ -52,7 +52,7 @@ export function installRecovery(ctx) {
     ctx.conversationKept = saved.kept === true;
     ui.setPlan?.(ctx.plan);
     // Whether the next plain message continues the saved task (none after /new).
-    ctx.restoreOpenTask?.(saved);
+    ctx.restoreOpenTask(saved);
   }
 
   function checkpointFailed(err) {

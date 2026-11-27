@@ -702,6 +702,9 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .bot-run-head:disabled { cursor: default; }
 .bot-run-body { padding: 0 6px 8px; display: grid; gap: 8px; justify-items: start; }
 .bot-run-body .report { margin-top: 4px; justify-self: stretch; }
+.bot-run-errors { justify-self: stretch; }
+.bot-run-errors h4 { margin: 0 0 4px; font-size: 12px; font-weight: 600; color: var(--pomegranate); }
+.bot-run-errors ul { margin: 0; padding-left: 18px; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* Scripts page */
 .script-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }

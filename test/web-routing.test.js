@@ -141,8 +141,8 @@ test("the request sends the computer-use summary, not its full text, for a websi
   const skills = readBuiltInSkills();
   const full = /Work alongside the user, not instead of them/;
   const text = (messages) => JSON.stringify(messages);
-  assert.match(text(buildRequestMessages(history, "native", "", true, skills, TOOL_DEFINITIONS, {}, false, { now: new Date() })), full);
-  const desktop = withOwnBrowser(() => buildRequestMessages(history, "native", "", true, skills, withBrowserTool, {}, false, { now: new Date() }));
+  assert.match(text(buildRequestMessages({ history, mode: "native", guidance: "", guidanceEnabled: true, skills, toolDefinitions: TOOL_DEFINITIONS, categories: {}, promptCaching: false, turnState: { now: new Date() } })), full);
+  const desktop = withOwnBrowser(() => buildRequestMessages({ history, mode: "native", guidance: "", guidanceEnabled: true, skills, toolDefinitions: withBrowserTool, categories: {}, promptCaching: false, turnState: { now: new Date() } }));
   assert.doesNotMatch(text(desktop), full);
 });
 

@@ -6,6 +6,7 @@ import { readFileSync, statSync } from "node:fs";
 import { basename, extname, isAbsolute, relative } from "node:path";
 import { ATTACHMENTS_DIR, DOWNLOADS_DIR } from "../constants.js";
 import { requestSignal } from "../request-signal.js";
+import { readLimited, networkReason } from "../http-body.js";
 import { resolveAbsPath, canonicalPath, isPrivateConfigFile, isProtectedPath } from "../paths.js";
 import { OUTPUT_DIR, writeOutputFile } from "../output-files.js";
 import { MAX_DOCUMENT_BYTES, dispositionFilename, documentExtension, saveDocument } from "../web-downloads.js";
@@ -163,21 +164,6 @@ function refusedTimeZone(response, { json, text }, request) {
 
 // --- Reading the answer -----------------------------------------------------
 
-async function readLimited(response, limit) {
-  const reader = response.body?.getReader();
-  if (!reader) return { bytes: Buffer.alloc(0), truncated: false };
-  const chunks = [];
-  let size = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.length;
-    if (size > limit) { await reader.cancel(); return { bytes: Buffer.concat(chunks), truncated: true }; }
-    chunks.push(value);
-  }
-  return { bytes: Buffer.concat(chunks), truncated: false };
-}
-
 const mediaType = (response) => (response.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
 const isJson = (type) => type === "application/json" || type.endsWith("+json");
 const isText = (type) => type.startsWith("text/") || type === "application/xml" || type.endsWith("+xml");
@@ -334,13 +320,6 @@ function successResult(response, answer, { effect, url, saveOutput, saveDownload
 }
 
 // --- Sending ----------------------------------------------------------------
-
-// A DOMException (the timeout's error, an abort) carries a legacy numeric
-// `code`; its name is what says what happened.
-function networkReason(error) {
-  const code = error?.cause?.code ?? (typeof error?.code === "string" ? error.code : undefined);
-  return String(code ?? error?.name ?? "network error").slice(0, 80);
-}
 
 // fetch rejects with a TypeError carrying a cause, or with the timeout's error.
 function isNetworkFailure(error) {

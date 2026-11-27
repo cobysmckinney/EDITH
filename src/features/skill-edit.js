@@ -59,6 +59,8 @@ const definition = {
   },
   // Reading is read-only; an update is a change (approval mode, evidence).
   effect: (args) => (updates(args) ? "mutating" : "read-only"),
+  // Subagents never change the user's skills.
+  subagents: false,
   approvalDetail,
 };
 

@@ -21,7 +21,7 @@ const { default: botsFeature } = await import("../src/features/bots.js");
 const { startScheduler, runJobHere } = await import("../src/scheduler.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
-const { SUBAGENT_EXCLUDED_TOOLS } = await import("../src/agent/subagents.js");
+const { availableToSubagents } = await import("../src/agent/subagents.js");
 const { TOOL_DEFINITIONS } = await import("../src/tool-definitions.js");
 const { toolGroupOf } = await import("../src/toolsets.js");
 const botsData = await import("../src/desktop/bots-data.js");
@@ -206,7 +206,9 @@ test("bot tools are an on-demand group, notebook writes skip approval, and subag
   assert.equal(TOOL_DEFINITIONS.find((definition) => definition.function.name === "bot_notebook").approval, "never");
   assert.equal(TOOL_DEFINITIONS.find((definition) => definition.function.name === "bot_list").effect, "read-only");
   assert.equal(TOOL_DEFINITIONS.find((definition) => definition.function.name === "bot_create").effect, "mutating");
-  for (const name of ["bot_create", "bot_update", "bot_run", "bot_notebook", "bot_delete"]) assert.ok(SUBAGENT_EXCLUDED_TOOLS.has(name), name);
+  const definitionOf = (name) => TOOL_DEFINITIONS.find((definition) => definition.function.name === name);
+  for (const name of ["bot_create", "bot_update", "bot_run", "bot_notebook", "bot_delete"]) assert.equal(availableToSubagents(definitionOf(name)), false, name);
+  for (const name of ["bot_list", "bot_get"]) assert.equal(availableToSubagents(definitionOf(name)), true, name);
 });
 
 test("tool handlers create, list, update, run and delete bots", () => {

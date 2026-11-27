@@ -26,10 +26,11 @@ import { killProcessTree as killTree } from "./process-tree.js";
 import { createServer } from "node:net";
 import { randomBytes } from "node:crypto";
 import { StringDecoder } from "node:string_decoder";
-import { psQuote } from "./powershell-quote.js";
+import { psQuote, psEmbeddedText } from "./powershell-quote.js";
 import { recordDiagnostic } from "./diagnostics.js";
 import { shellLabel } from "./constants.js";
 import { shellEnvironment } from "./shell-environment.js";
+import { workspaceDirectory } from "./workspace.js";
 import {
   POWERSHELL_EXECUTABLE, STOPPED_EARLY_MESSAGE, createShellCapture, fullOutputHeader, normalizeShellTimeout,
   liveShellOutput, resolveShellCwd, runShellTool, validateShellCommand,
@@ -307,7 +308,6 @@ const HOST_LOADER = "iex ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64S
 // loop around the command catches a break or continue that has no loop of its
 // own (see STOPPED_EARLY_MESSAGE in shell.js).
 export function buildSessionScript(command, cwd) {
-  const encoded = Buffer.from(String(command), "utf8").toString("base64");
   return [
     "$ProgressPreference = 'SilentlyContinue'",
     "$ErrorActionPreference = 'Stop'",
@@ -316,7 +316,7 @@ export function buildSessionScript(command, cwd) {
     "try {",
     ...(cwd ? [`Set-Location -LiteralPath ${psQuote(cwd)}`] : []),
     "try { [Environment]::CurrentDirectory = $ExecutionContext.SessionState.Path.CurrentFileSystemLocation.ProviderPath } catch { }",
-    `  $__edith_text = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encoded}'))`,
+    `  $__edith_text = ${psEmbeddedText(command)}`,
     "  try { $__edith_block = [ScriptBlock]::Create($__edith_text + [Environment]::NewLine + [Environment]::NewLine + '$__edith_ok = $?') }",
     "  catch { $__edith_parse = $_.Exception; while ($null -ne $__edith_parse.InnerException) { $__edith_parse = $__edith_parse.InnerException }; throw $__edith_parse }",
     "  $global:__edith_done = $false",
@@ -497,6 +497,15 @@ async function runOneOffAfterStartFailure(err, args, signal, onOutput) {
   result.session = "one-off";
   result.note = [result.note, `The persistent PowerShell session could not start (${err.message}); this command ran in a one-off process, so state does not persist.`].filter(Boolean).join(" ");
   return result;
+}
+
+// A chat's persistent PowerShell session, kept on `state` (the chat's
+// shell-session feature state) and started in the chat's folder on first
+// use. run_shell runs in it on Windows, and remote work caches its
+// PSSessions there (src/remote.js).
+export function chatPowerShellSession(state) {
+  state.session ??= new PowerShellSession({ cwd: workspaceDirectory() });
+  return state.session;
 }
 
 export class PowerShellSession {

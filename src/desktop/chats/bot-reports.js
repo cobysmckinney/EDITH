@@ -15,10 +15,10 @@
 //   now()              the clock
 //   persistList(), emitStatus()
 import { NEEDS_ATTENTION } from "./shared.js";
+import { isSuccess } from "../../outcomes.js";
 
 const RUN_REPORT_ROLE = "RUN REPORT";
 const MAX_UNRECORDED_RUNS = 3;
-const GOOD_RUN_OUTCOMES = new Set(["Finished", "Verified"]);
 
 export function createBotReports({ chats, bots, botChat, isWorking, isQuitting, activeChatId, now, persistList, emitStatus }) {
   const idleBotChat = (chat) => Boolean(chat?.botId) && !isQuitting() && !chat.closing && !chat.background && !chat.starting &&
@@ -55,7 +55,7 @@ export function createBotReports({ chats, bots, botChat, isWorking, isQuitting, 
       try { bots.reported?.(chat.botId, run.started); } catch { /* reportedRuns covers this chat */ }
     }
     if (!placed) return 0;
-    chat.lastOutcome = GOOD_RUN_OUTCOMES.has(outcome) ? null : NEEDS_ATTENTION;
+    chat.lastOutcome = isSuccess(outcome) ? null : NEEDS_ATTENTION;
     chat.unseen = chat.id !== activeChatId();
     chat.lastActivity = now();
     persistList();

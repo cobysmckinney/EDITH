@@ -1,4 +1,5 @@
 // Pure view logic for the Schedule page, kept out of JSX so it can be tested in Node.
+import { isFailure } from '../../outcomes.js';
 
 // --- A schedule's text and the When fields (Schedule and Bots editors) ----------
 
@@ -67,7 +68,6 @@ export function whenFromSchedule(spec) {
 
 // --- The Schedule page -------------------------------------------------------
 
-const ERROR_STATUSES = new Set(['Failed', 'Interrupted']);
 const OFFER_KEY = 'edith.backgroundOffer';
 
 // The offer is made once: dismissing it (or turning it on) keeps it away.
@@ -125,7 +125,7 @@ export function scheduleLoadError(view) {
 
 // The reason a job's last run failed or was interrupted, if any.
 export function jobErrorText(job) {
-  if (!job || !ERROR_STATUSES.has(job.lastStatus)) return '';
+  if (!job || typeof job.lastStatus !== 'string' || job.lastStatus === 'running' || !isFailure(job.lastStatus)) return '';
   return text(job.lastError);
 }
 

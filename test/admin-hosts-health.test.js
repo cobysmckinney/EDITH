@@ -14,7 +14,7 @@ const home = join(root, "home");
 mkdirSync(home, { recursive: true });
 const realEnv = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
 process.env.HOME = home; process.env.USERPROFILE = home;
-const { parsedReadOnlyProblem, readOnlyCommandProblem, powerShellReadOnlyProblem } = await import("../src/powershell-read-only.js");
+const { parsedReadOnlyProblem, readOnlyCommandProblem, powerShellReadOnlyProblem } = await import("../src/read-only-commands.js");
 const { parsePowerShell, disposeScriptCheck } = await import("../src/script-check.js");
 const hosts = await import("../src/hosts.js");
 const health = await import("../src/health.js");

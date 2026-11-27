@@ -2,16 +2,13 @@
 // validation every call passes before anything is dispatched. Independent of
 // Electron: the desktop's driver (src/desktop/browser-driver.js) carries
 // them out.
-import { lstatSync } from "node:fs";
-import { isAbsolute } from "node:path";
-import { isRecord } from "../is-record.js";
+import { createOperationCatalog, operation, isPlainRecord, checkLocalFiles, checkWaitCondition, checkWaitTimeout } from "../operation-catalog.js";
 
 // Operations that only look (scrolling moves the view, nothing more; show
 // brings a tab to the user's panel). Everything else can change a page or
 // the tabs.
 const OBSERVE = new Set(["status", "tabs", "snapshot", "read", "screenshot", "scroll", "wait_for", "downloads", "show"]);
 
-const operation = (fields, required = []) => ({ fields, required });
 // An action that can return the page's outline with its result (snapshot:
 // true, optionally only the lines with query, with links' addresses).
 const OUTLINED = { snapshot: "boolean", query: "query", links: "boolean" };
@@ -108,24 +105,6 @@ const KINDS = {
 // The value a field of a fill may carry, and its kind. Exactly one per field.
 const FILL_VALUES = { text: "text", options: "options", checked: "boolean" };
 
-export const BROWSER_OPERATIONS = Object.freeze(Object.keys(CATALOG));
-export const BROWSER_OBSERVING_OPERATIONS = OBSERVE;
-
-export function browserOperationEffect(name) {
-  return OBSERVE.has(name) ? "read-only" : "mutating";
-}
-
-// Local paths stay out of messages: a file is named by its position only.
-function checkUploadFiles(files) {
-  if (new Set(files).size !== files.length) throw new Error("upload: files must not repeat.");
-  files.forEach((path, index) => {
-    if (!isAbsolute(path)) throw new Error(`upload: file ${index + 1} must be an absolute path.`);
-    let stats;
-    try { stats = lstatSync(path); } catch { throw new Error(`upload: file ${index + 1} does not exist or cannot be read.`); }
-    if (!stats.isFile()) throw new Error(`upload: file ${index + 1} must be a regular file, not a folder or link.`);
-  });
-}
-
 // fill: every field names its control once and carries exactly one value.
 // The control to click afterwards is not one of them.
 function checkFillFields(fields, submitRef) {
@@ -133,7 +112,7 @@ function checkFillFields(fields, submitRef) {
   const refs = new Set();
   fields.forEach((field, index) => {
     const where = `fill: field ${index + 1}`;
-    if (!isRecord(field) || Object.getPrototypeOf(field) !== Object.prototype) throw new Error(`${where} must be an object with a ref and one of text, options or checked.`);
+    if (!isPlainRecord(field)) throw new Error(`${where} must be an object with a ref and one of text, options or checked.`);
     const { ref, replace, ...values } = field;
     if (!KINDS.ref(ref)) throw new Error(`${where} needs a ref from a snapshot.`);
     if (refs.has(ref)) throw new Error(`${where} repeats ref ${ref}; a control is filled once.`);
@@ -172,47 +151,34 @@ function checkOperationRules(name, args) {
     throw new Error(`${name}: query and links go with snapshot: true.`);
   }
   if (name === "wait_for") {
-    const conditions = [args.text !== undefined, args.url_contains !== undefined, args.settled !== undefined, args.download !== undefined];
-    if (conditions.filter(Boolean).length !== 1 || args.settled === false || args.download === false) {
-      throw new Error("wait_for needs exactly one condition: text, url_contains, settled:true or download:true.");
-    }
+    checkWaitCondition(args, { label: "wait_for", values: ["text", "url_contains"], flags: ["settled", "download"] });
     if (args.download && args.snapshot !== undefined) throw new Error("wait_for download does not take snapshot.");
-    if (args.timeout_ms !== undefined && (args.timeout_ms < 1 || args.timeout_ms > MAX_WAIT_MS)) {
-      throw new Error(`wait_for timeout_ms must be 1-${MAX_WAIT_MS}.`);
-    }
+    checkWaitTimeout(args, { label: "wait_for", maxMs: MAX_WAIT_MS });
   }
   if (name === "dialog" && args.text !== undefined && args.text.length > 2_000) throw new Error("dialog text is limited to 2,000 characters.");
-  if (name === "upload") checkUploadFiles(args.files);
+  if (name === "upload") checkLocalFiles(args.files, "upload");
   if (name === "fill") checkFillFields(args.fields, args.submit_ref);
 }
+
+const catalog = createOperationCatalog({ operations: CATALOG, kinds: KINDS, observing: OBSERVE, rules: checkOperationRules, clipArgumentNames: 40 });
+
+export const BROWSER_OPERATIONS = catalog.names;
+export const BROWSER_OBSERVING_OPERATIONS = OBSERVE;
+export const browserOperationEffect = catalog.effect;
 
 // The arguments of one call, checked. `call` is the tool's flat argument
 // object ({ operation, tab, ref, ... }); returns { operation, args }.
 export function validateBrowserCall(call) {
-  if (!isRecord(call) || Object.getPrototypeOf(call) !== Object.prototype) throw new Error("Browser arguments must be a JSON object.");
+  if (!isPlainRecord(call)) throw new Error("Browser arguments must be a JSON object.");
   const { operation: name, ...args } = call;
-  if (typeof name !== "string" || !Object.hasOwn(CATALOG, name)) {
+  if (!catalog.has(name)) {
     throw new Error(`Unsupported browser operation: ${typeof name === "string" ? name.slice(0, 40) : "(none)"}. Use one of: ${BROWSER_OPERATIONS.join(", ")}.`);
   }
-  const { fields, required } = CATALOG[name];
-  for (const [field, value] of Object.entries(args)) {
-    const kind = fields[field];
-    if (!kind) throw new Error(`${name}: unknown argument ${field.slice(0, 40)}.`);
-    if (!KINDS[kind](value)) throw new Error(`${name}: invalid ${field}.`);
-  }
-  for (const field of required) {
-    if (!Object.hasOwn(args, field)) throw new Error(`${name}: missing ${field}.`);
-  }
-  checkOperationRules(name, args);
-  return { operation: name, args };
+  return { operation: name, args: catalog.check(name, args) };
 }
 
-// One line per operation for the tool description: name(fields). An action
-// that can return the outline is marked + instead of listing those fields.
+// One line per operation for the tool description. An action that can
+// return the outline is marked + instead of listing those fields.
 export function browserOperationGuide() {
-  return Object.entries(CATALOG).map(([name, { fields, required }]) => {
-    const outlined = name !== "snapshot" && Object.hasOwn(fields, "snapshot");
-    const shown = Object.keys(fields).filter((field) => !outlined || !Object.hasOwn(OUTLINED, field));
-    return `${name}(${shown.map((field) => (required.includes(field) ? field : `${field}?`)).join(", ")})${outlined ? "+" : ""}`;
-  }).join("; ");
+  return catalog.guide({ fold: { fields: OUTLINED, mark: "+", applies: (name, fields) => name !== "snapshot" && Object.hasOwn(fields, "snapshot") } });
 }

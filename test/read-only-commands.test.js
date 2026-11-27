@@ -1,0 +1,177 @@
+// The admin pack's one read-only test (src/read-only-commands.js), as its
+// three callers reach it: custom health checks, run_remote on a read-only
+// host and change_preview. Every case the earlier per-caller tables were
+// tested with runs through it here, together with the commands those tables
+// judged differently; each such case says what was decided. Nothing reaches
+// a remote host and no command runs: commands are only parsed.
+import test, { after } from "node:test";
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const windows = process.platform === "win32";
+const root = mkdtempSync(join(tmpdir(), "edith-read-only-commands-"));
+const home = join(root, "home");
+mkdirSync(home, { recursive: true });
+const realEnv = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+process.env.HOME = home; process.env.USERPROFILE = home;
+const readOnly = await import("../src/read-only-commands.js");
+const { disposeScriptCheck } = await import("../src/script-check.js");
+const health = await import("../src/health.js");
+const remote = await import("../src/remote.js");
+const changes = await import("../src/changes.js");
+const hosts = await import("../src/hosts.js");
+for (const [key, value] of Object.entries(realEnv)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+
+after(() => {
+  disposeScriptCheck();
+  rmSync(root, { recursive: true, force: true });
+});
+
+// An argument as PowerShell's parser reports it: "-x" is a parameter, "@x" a
+// splat, a variable, an expression or an array is not a constant.
+const element = (text) => {
+  if (/^-[A-Za-z]/.test(text)) return { kind: "parameter", name: text.slice(1) };
+  if (text.startsWith("@")) return { kind: "splat", variable: text.slice(1) };
+  if (/^[$({]|,/.test(text)) return { kind: "argument", value: text, constant: false };
+  return { kind: "argument", value: text, constant: true };
+};
+const isCmdlet = (name) => /^[a-z]+-[a-z]/i.test(name) && !/[\\/.]/.test(name);
+const parsedCommand = (name, args) => ({ name, resolved: name, kind: isCmdlet(name) ? "cmdlet" : "application", elements: args.map(element) });
+
+// The parsed verdict of one command as each caller reaches it: the health
+// checks and run_remote through parsedReadOnlyProblem, change_preview
+// through classifyPreviewCommand (for a command that does not honor -WhatIf).
+function verdicts(name, args) {
+  const command = parsedCommand(name, args);
+  return {
+    remote: readOnly.parsedReadOnlyProblem({ commands: [command], dynamic: [] }, "") === null,
+    preview: changes.classifyPreviewCommand(command).blocking === false,
+  };
+}
+
+// [command, ...arguments, read-only?]
+const PARSED_CASES = [
+  // From the run_remote and health tests: cmdlets by their verb.
+  ...[["Close-SmbSession", "-Force"], ["Close-SmbOpenFile", "-Force"], ["Use-WindowsUnattend", "-Online"], ["Hide-VirtualDisk"], ["Show-VirtualDisk"],
+    ["Open-NetGPO"], ["Request-Certificate"], ["Debug-Process"], ["Enter-PSSession", "web01"], ["Convert-VHD"], ["Receive-Job"],
+    ["Purge-Cache"], ["Kill-Session"], ["Do-Cleanup"], ["ssh-keygen", "-t", "rsa"], ["docker-compose", "up"],
+    ["Stop-Service", "Spooler"], ["Start-Service", "Spooler"], ["Invoke-Expression", "x"], ["Tee-Object", "out.txt"]].map((words) => [...words, false]),
+  ...[["Get-Service", "W3SVC"], ["Get-ChildItem", "C:\\Logs", "-Recurse", "-Force"], ["Get-ChildItem", "-Rec"], ["Test-Path", "C:\\x"],
+    ["Test-NetConnection", "web01", "-Port", "443"], ["Test-ComputerSecureChannel"], ["Test-ComputerSecureChannel", "-Server", "dc01"],
+    ["Measure-Object"], ["Select-Object", "-First", "5"], ["Where-Object", "Status", "-eq", "Running"], ["ForEach-Object", "Name"],
+    ["Sort-Object", "Name", "-Descending"], ["Group-Object", "Status"], ["Compare-Object", "$a", "$b"], ["ConvertTo-Json", "-Depth", "4"],
+    ["ConvertFrom-Json"], ["Resolve-DnsName", "web01"], ["Find-Module", "Pester"], ["Search-ADAccount", "-LockedOut"],
+    ["Write-Output", "ok"], ["Out-String"], ["Format-Table", "-AutoSize"], ["Join-Path", "C:\\a", "b"], ["Split-Path", "C:\\a\\b", "-Leaf"],
+    ["Start-Sleep", "-Seconds", "1"], ["Write-Error", "bad"], ["Get-Content", "app.log", "-Delimiter", ";"],
+    ["Get-ChildItem", "-r"], ["Get-ChildItem", "-Re"], ["Get-Thing", "-Fi"], ["Get-ADUser", "-ResultSetSize", "5"],
+    ["Test-NetConnection", "-RemotePort", "443"], ["Test-Connection", "web01", "-Delay", "2"]].map((words) => [...words, true]),
+  ...[["Test-ComputerSecureChannel", "-Repair"], ["Test-ComputerSecureChannel", "-Rep"], ["Test-ComputerSecureChannel", "-R"],
+    ["Test-ComputerSecureChannel", "-repair"], ["Test-Something", "-Fix"], ["Get-Thing", "-Remediate"], ["Get-Thing", "-Reset"],
+    ["Get-Thing", "-Remove"], ["Get-Thing", "-Rem"], ["Get-Thing", "-Delete"], ["Get-Thing", "-Purge"], ["Test-Thing", "-Restart"], ["Get-Thing", "-Kill"],
+    ["Test-ComputerSecureChannel", "@p"], ["Get-WinEvent", "@query"]].map((words) => [...words, false]),
+  // From the run_remote and health tests: native programs.
+  ...[["ipconfig", "/all", "$x"], ["ipconfig", "$x"], ["ipconfig", "@a"], ["dcdiag", "$f"], ["dcdiag", "/test:dns", "@more"],
+    ["sort", "$o", "out.txt"], ["nltest", "/dsgetdc:corp", "$y"], ["w32tm", "/query", "$z"],
+    ["w32tm", "/resync"], ["w32tm", "/config", "/update"], ["w32tm", "/register"], ["w32tm", "/unregister"], ["w32tm", "/debug", "/disable"],
+    ["w32tm", "/query", "/resync"], ["w32tm", "/query", "/status", "/config"], ["w32tm"],
+    ["ipconfig", "/release"], ["ipconfig", "/flushdns"], ["arp", "-d", "*"], ["nbtstat", "-R"], ["dcdiag", "/test:dns", "/fix"], ["sort", "/o", "out.txt"],
+    ["nltest", "/dsgetdc:corp", "/sc_reset:corp"], ["nltest", "/dclist:corp", "/sc_change_pwd:corp"], ["ipconfig", "/all", "/release"],
+    ["nbtstat", "-n", "-R"], ["repadmin", "/showrepl", "/syncall"], ["arp", "-a", "-d"]].map((words) => [...words, false]),
+  ...[["ping", "$server"], ["hostname"], ["whoami", "/groups"], ["nslookup", "$name"], ["findstr", "/i", "$pattern", "app.log"],
+    ["w32tm", "/query", "/status"], ["w32tm", "/query", "/source"], ["w32tm", "/query", "/peers", "/verbose"],
+    ["w32tm", "/query", "/computer:dc01", "/status"], ["w32tm", "/tz"], ["w32tm", "/monitor", "/domain:corp"],
+    ["w32tm", "/stripchart", "/computer:time.windows.com", "/samples:3", "/dataonly"], ["w32tm.exe", "/query", "/status"],
+    ["ipconfig", "/all"], ["ipconfig"], ["arp", "-a"], ["nbtstat", "-n"], ["dcdiag", "/test:dns"], ["klist"],
+    ["nltest", "/dsgetdc:corp", "/force"], ["nltest", "/sc_query:corp", "/server:dc01"], ["repadmin", "/showrepl", "dc01", "/csv"],
+    ["repadmin", "/replsummary", "/errorsonly"], ["query", "user", "/server:rds01"], ["arp", "-a", "-v"]].map((words) => [...words, true]),
+  // From the change_preview tests.
+  ...[["reg.exe", "add", "HKLM\\X"], ["sc.exe", "config", "Spooler", "start=", "disabled"], ["auditpol.exe", "/set", "/subcategory:Logon"],
+    ["icacls.exe", "C:\\Data", "/grant", "Everyone:F"], ["icacls.exe", "C:\\Data", "$rights"], ["icacls.exe", "C:\\Data", "@more"],
+    ["icacls.exe", "--%", "C:\\Data /grant Everyone:F"], ["icacls.exe", "C:\\Data", "-grant", "Everyone:F"],
+    ["gpresult.exe", "/h", "report.html"], ["gpresult.exe", "$mode", "report.html"], ["gpresult.exe", "/r,/h", "report.html"], ["gpresult.exe", "-h", "report.html"],
+    ["netsh.exe", "advfirewall", "$verb", "show"], ["dism.exe", "/online", "/get-features", "$(more)"],
+    ["reg.exe", "$verb", "HKLM\\X"], ["reg.exe", "--%", "add HKLM\\X /f"]].map((words) => [...words, false]),
+  ...[["reg.exe", "query", "HKLM\\X"], ["sc.exe", "qc", "Spooler"], ["auditpol.exe", "/get", "/category:*"], ["icacls.exe", "C:\\Data", "/t"],
+    ["gpresult.exe", "/r"], ["netsh.exe", "advfirewall", "firewall", "show", "rule", "name=all"], ["dism.exe", "/online", "/get-features"],
+    ["reg.exe", "query", "$key", "/s"], ["sc.exe", "query", "$name"], ["findstr.exe", "$pattern", "$file"]].map((words) => [...words, true]),
+];
+
+// Commands the earlier tables judged differently, with what was decided
+// (src/read-only-commands.js says why next to each entry).
+const DECIDED_CASES = [
+  // change_preview accepted these programs; run_remote did not know them.
+  ["reg", "query", "HKLM\\SOFTWARE", "/s", true], ["sc", "query", "Spooler", true], ["auditpol", "/list", "/subcategory:*", true],
+  ["bcdedit", "/enum", true], ["bcdedit", true], ["netsh", "int", "ip", "show", "config", true], ["dism", "/online", "/get-packages", "/format:table", true],
+  // ... now read under the stricter of the two ways of reading arguments.
+  ["auditpol", "/get", "/category:*", "/set", false], ["auditpol", "/get", "@more", false], ["bcdedit", "/enum", "/set", false],
+  ["gpresult", "/f", false], ["gpresult", "/x", "out.xml", false], ["netsh", "exec", "C:\\x.txt", "show", false], ["netsh", "-r", "dc01", "advfirewall", "show", false],
+  // run_remote accepted these programs; change_preview did not know them.
+  ["ping", "web01", true], ["nslookup", "web01", true], ["netstat", "-ano", true], ["tasklist", "/svc", true], ["repadmin", "/showrepl", true], ["nltest", "/dsgetdc:corp", true],
+  // ipconfig: change_preview's rule, the stricter.
+  ["ipconfig", "/allcompartments", false], ["ipconfig", "/all", "extra", false],
+  // A program outside System32 could be anything.
+  ["C:\\Tools\\ping.exe", "web01", false], [".\\ipconfig.exe", "/all", false], ["C:\\Windows\\System32\\ipconfig.exe", "/all", true],
+  // ForEach-Object given a member name reads a property or calls a method.
+  ["ForEach-Object", "Stop", false], ["ForEach-Object", "-MemberName", "Kill", false], ["ForEach-Object", "Status", true],
+  ["ForEach-Object", "{ $_.Name }", true], ["ForEach-Object", "Name", "-ArgumentList", "1", false], ["ForEach-Object", "$member", false],
+  // Cmdlets: the location and variable cmdlets, display and data import.
+  ["Set-Location", "C:\\Windows", true], ["Push-Location", "C:\\x", true], ["Convert-Path", ".", true], ["Out-Host", true], ["New-Guid", true],
+  ["Import-Csv", "users.csv", true], ["Import-PowerShellDataFile", "a.psd1", true], ["Import-Clixml", "objects.xml", false],
+  ["Format-Volume", "-DriveLetter", "D", false], ["Trace-Command", "-Name", "x", "-FilePath", "C:\\t.txt", false], ["Wait-Job", "1", false], ["Join-String", false],
+];
+
+test("one verdict per parsed command for run_remote, the health checks and change_preview", () => {
+  for (const words of [...PARSED_CASES, ...DECIDED_CASES]) {
+    const expected = words.at(-1);
+    const [name, ...args] = words.slice(0, -1);
+    assert.deepEqual(verdicts(name, args), { remote: expected, preview: expected }, words.slice(0, -1).join(" "));
+  }
+});
+
+test("method calls and redirections: one rule for every caller", () => {
+  const parsed = (extra) => ({ commands: [], dynamic: [], ...extra });
+  for (const [name, isStatic, expected] of [["Stop", false, false], ["Kill", false, false], ["Add", false, false], ["Format", false, false], ["ForEach", false, false],
+    ["ToShortDateString", false, false], ["ToString", false, true], ["GetValue", false, true], ["SetAccessRule", false, true], ["SetAccessControl", false, false],
+    ["WriteAllText", true, false], ["Create", true, false], ["OpenWrite", true, false], ["GetTempPath", true, true], ["OpenRead", true, true], ["Combine", true, true]]) {
+    const member = { name, static: isStatic };
+    assert.equal(readOnly.parsedReadOnlyProblem(parsed({ members: [member] }), "") === null, expected, name);
+    assert.equal(changes.classifyPreviewCommand({ kind: isStatic ? "static_method" : "method", name }).blocking === false, expected, name);
+  }
+  for (const [target, expected] of [["$null", true], ["$NULL", true], ["C:\\out.txt", false], ["out.txt", false], ["$path", false]]) {
+    assert.equal(readOnly.parsedReadOnlyProblem(parsed({ redirects: [{ target }] }), "") === null, expected, target);
+    assert.equal(changes.classifyPreviewCommand({ kind: "redirect", target }).blocking === false, expected, target);
+  }
+  assert.match(readOnly.parsedReadOnlyProblem(parsed({ truncated: true }), ""), /too long to check/);
+});
+
+// [command, read-only?] through each caller's own entry point and
+// PowerShell's real parser.
+const COMMAND_TABLE = [
+  ["Get-Service W3SVC | Select-Object Status", true], ["Write-Output ok", true], ["Get-Process 2>$null", true],
+  ["Get-Service | ForEach-Object { $_.Name }", true], ["Get-Service | % Name", true], ["(Get-Date).ToString('o')", true],
+  ["ipconfig /all", true], ["ping web01", true], ["w32tm /query /status", true], ["repadmin /replsummary", true], ["nltest /dsgetdc:corp", true],
+  ["reg query HKLM\\SOFTWARE\\Microsoft /s", true], ["sc.exe qc Spooler", true], ["auditpol /get /category:*", true],
+  ["netsh advfirewall firewall show rule name=all", true], ["dism /online /get-features", true], ["gpresult /r", true], ["bcdedit /enum", true],
+  ["icacls C:\\Data /t", true], ["Set-Location C:\\Windows; Get-ChildItem", true], ["Import-Csv C:\\data\\users.csv | Select-Object -First 5", true],
+  ["ipconfig /release", false], ["ipconfig /allcompartments", false], ["reg add HKLM\\SOFTWARE\\X /f", false], ["sc.exe config Spooler start= disabled", false],
+  ["netsh exec C:\\x.txt show", false], ["gpresult /h C:\\r.html", false], ["icacls C:\\Data /grant Everyone:F", false],
+  ["C:\\Tools\\ping.exe web01", false], ["Get-Service Spooler | % Stop", false], ["Get-Service | % { $_.Stop() }", false],
+  ["Stop-Service Spooler", false], ["Get-Process > C:\\temp\\p.txt", false], ["Test-ComputerSecureChannel -Repair", false],
+  ["Format-Volume -DriveLetter D", false], ["Import-Clixml C:\\x.xml", false], ["$q = @{ LogName = 'System' }; Get-WinEvent @q", false],
+  ["(Get-Date).ToShortDateString()", false], ["Write-Output 'Stop-Service'", false], ["& $command", false],
+];
+
+test("the same command gets the same read-only verdict in a health check, on a read-only host and in change_preview", { skip: !windows, timeout: 600_000 }, async () => {
+  const readOnlyHost = [hosts.normalizeHost({ name: "dc01", address: "dc01.corp.example", read_only: true })];
+  for (const [command, expected] of COMMAND_TABLE) {
+    const check = await health.customCheckProblem(command);
+    const assessment = await remote.assessRemoteCommand({ hosts: ["dc01"], command }, { hosts: readOnlyHost });
+    const dryRun = await changes.analyzePreview(command, { whatIf: false });
+    assert.equal(dryRun.error, undefined, command);
+    const got = { health: check === null, run_remote: !assessment.blocked, change_preview: dryRun.blocking.length === 0 };
+    assert.deepEqual(got, { health: expected, run_remote: expected, change_preview: expected },
+      `${command}: ${check ?? ""} | ${assessment.blocked?.error ?? ""} | ${JSON.stringify(dryRun.blocking)}`);
+  }
+});

@@ -15,6 +15,7 @@ import { dirname, join, resolve, sep } from "node:path";
 export const OBSOLETE_FILES = Object.freeze([
   "scripts/apply-update.js",
   "src/agent/batch-tools.js",
+  "src/agent/context.js",
   "src/batch-accounting.js",
   "src/delegate.js",
   "src/desktop/dist/assets/index-B_wfpfqv.css",

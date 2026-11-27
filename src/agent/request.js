@@ -4,6 +4,7 @@
 import { readTunables } from "../config.js";
 import { taskOutcome, TaskEvidenceCapacityError } from "../task-evidence.js";
 import { reportIncident } from "../incidents.js";
+import { isSuccess } from "../outcomes.js";
 
 // How long a step may still run once the deadline has passed before the
 // request is aborted (a tool or model call that never returns).
@@ -53,7 +54,7 @@ export function createRequestDeadline(controller, deadlineMs, { graceMs = Math.m
 // A task whose record is full could not take its next step: never Finished.
 function capacityOutcome(evidence) {
   const outcome = taskOutcome(evidence);
-  return outcome === "Finished" || outcome === "Verified" ? "Partial" : outcome;
+  return isSuccess(outcome) ? "Partial" : outcome;
 }
 
 export function installRequests(ctx) {
@@ -138,7 +139,7 @@ export function installRequests(ctx) {
     } catch (err) {
       // Out of quota everywhere with a known reset: the task pauses and
       // continues by itself then, instead of needing attention.
-      const pausedUntil = !controller.signal.aborted && isCurrent(current) ? ctx.pauseForQuota?.(err, request) ?? null : null;
+      const pausedUntil = !controller.signal.aborted && isCurrent(current) ? ctx.pauseForQuota(err, request) ?? null : null;
       outcome = controller.signal.aborted ? "Stopped" : pausedUntil ? "Paused" : err instanceof TaskEvidenceCapacityError && ctx.activeTaskEvidence
         ? capacityOutcome(ctx.activeTaskEvidence) : "Needs attention";
       failure = err;
@@ -148,7 +149,7 @@ export function installRequests(ctx) {
       telemetry.requestFinished(outcome, failure);
       if (isCurrent(current)) {
         // Whether the chat's next plain message continues this task.
-        if (request.taskTurn || current.turn) ctx.noteTaskOutcome?.(outcome);
+        if (request.taskTurn || current.turn) ctx.noteTaskOutcome(outcome);
         if (request.checkpointAfter) ctx.checkpoint(current.tunables ?? readTunables().tunables);
         ctx.operation = null;
         ui.setState("Ready");
@@ -156,7 +157,7 @@ export function installRequests(ctx) {
         ui.focusInput();
       }
       // Background work after the request (the learning loop); never awaited.
-      try { ctx.requestFinished?.(request, current, outcome); } catch { /* best effort */ }
+      try { ctx.requestFinished(request, current, outcome); } catch { /* best effort */ }
     }
   }
 

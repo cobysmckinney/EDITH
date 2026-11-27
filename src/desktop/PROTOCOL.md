@@ -123,11 +123,15 @@ them newest first: `{ version, at, by, run, from, chars, diff, text }`, where
 `by` is `run` (an unattended run; `run` is its start time), `chat`,
 `review`, `user`, `undo`, `restore` (`from`: the version put back) or
 `earlier` (written before history was kept), and `diff` is a line diff
-("  ", "- ", "+ " lines) from the version before it, or null. Each of a
-bot's `recentRuns` has `notebookVersion`: the version that run wrote, or
-null. `action(id, 'restore-notebook-version', n)` makes version n current
-again (recorded as a new version). A run report placed in the bot's chat
-ends with a line saying the notebook changed, with its version.
+("  ", "- ", "+ " lines) from the version before it, or null. A bot's
+`recentRuns` are newest first, each `{ started, finished, outcome,
+session, report, errors, notebookVersion }`: `report` is the run's reply
+('' when it gave none), `errors` the list EDITH recorded for the run
+(src/run-records.js), and `notebookVersion` the version that run wrote, or
+null. The tag colour of an `outcome` comes from src/outcomes.js.
+`action(id, 'restore-notebook-version', n)` makes version n current again
+(recorded as a new version). A run report placed in the bot's chat ends
+with a line saying the notebook changed, with its version.
 
 `schedule()` jobs (`JobView`) also carry `recentRuns` (as a bot's, without
 `notebookVersion`) and `newResults`: runs not looked at yet.
