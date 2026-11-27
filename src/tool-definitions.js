@@ -128,9 +128,10 @@ export const TOOL_DEFINITIONS = withFeatureParameters([
     type: "function",
     function: {
       name: "extract_document",
-      description: "Read a local file or saved attachment as located items: text lines, CSV/TSV rows, PDF text-layer pages, DOCX paragraphs/table cells, XLSX rows ({sheet,row,cells by column}; formulas as {formula,cached_value}) or PPTX slide text/table cells/notes. Returns up to about 40,000 characters with SHA-256, warnings and a handle; if has_more, continue with read_document_excerpt. PDF: text only, no table positions or OCR; encrypted/malformed files are refused. XLSX formulas are not recalculated (cached values may be stale); number/date formats are not interpreted. Unsafe/unsupported OOXML parts are refused; PPTX layout and graphics are not extracted.",
+      description: "Read a local file or saved attachment as located items: text lines, CSV/TSV rows, PDF text-layer pages, DOCX paragraphs/table cells, XLSX rows ({sheet,row,cells by column}; formulas as {formula,cached_value}) or PPTX slide text/table cells/notes. Returns about 40,000 characters with SHA-256, warnings and a handle; if has_more, continue with read_document_excerpt. PDF: text layer only, no OCR. XLSX: cached formula values; formats not interpreted. Encrypted, malformed or unsafe files are refused; no PPTX layout or graphics.",
       parameters: { type: "object", properties: {
         path: { type: "string", description: "Local source path." },
+        query: { type: "string", description: "Find this text instead (any case): matches' locations, snippets and start indexes." },
         max_items: { type: "integer", minimum: 1, maximum: 10000, description: "Cap on items per page." },
       }, required: ["path"], additionalProperties: false },
     },
@@ -139,7 +140,7 @@ export const TOOL_DEFINITIONS = withFeatureParameters([
     type: "function",
     function: {
       name: "read_document_excerpt",
-      description: "Read the next page of items from an extract_document handle. Refuses a changed source or expired handle; read-only.",
+      description: "Read items from an extract_document handle, from start. Refuses a changed source or expired handle.",
       parameters: { type: "object", properties: {
         handle: { type: "string", description: "Handle from extract_document." },
         start: { type: "integer", minimum: 1, description: "1-based item index; pass next_start." },
