@@ -15,6 +15,7 @@ import { createCommandPicker } from "./command-picker.js";
 import { completeCommand, compactLine, describeTool, elapsedLabel, welcomeLines } from "./repl-style.js";
 import { toolStepSummary } from "./tool-presentation.js";
 import { isToolFailure } from "./tool-results.js";
+import { outcomeTone } from "./outcomes.js";
 
 const ROLE_COLORS = {
   YOU: "bold",
@@ -42,6 +43,9 @@ export function editorCommand(env = process.env, platform = process.platform) {
 // down cannot approve what has not been read. The desktop app waits as long
 // (ARM_DELAY_MS in src/desktop/renderer/focus-policy.js).
 const APPROVAL_ARM_DELAY_MS = 600;
+
+// Outcomes that ended with something left or wrong stand out (src/outcomes.js).
+const OUTCOME_TINTS = { warn: "yellow", bad: "red" };
 
 // Plain readline replacement for the old Blessed TUI. One prompt, streaming
 // stdout, slash commands, y/N confirms, and a transient command picker.
@@ -377,7 +381,10 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout, n
 
     endRun(outcome = "Finished") {
       if (!run) return;
-      out(color.dim(`  ${outcome} · ${elapsedLabel(Date.now() - run.started)} · ${run.steps} actions${run.errors ? ` · ${run.errors} tool errors` : ""}${usageText ? ` · ${usageText}` : ""}`));
+      // The outcome word is coloured by its tone, as the desktop colours its badge.
+      const tint = OUTCOME_TINTS[outcomeTone(outcome)];
+      const details = ` · ${elapsedLabel(Date.now() - run.started)} · ${run.steps} actions${run.errors ? ` · ${run.errors} tool errors` : ""}${usageText ? ` · ${usageText}` : ""}`;
+      out(`  ${tint ? color[tint](outcome) : color.dim(outcome)}${color.dim(details)}`);
       run = null;
     },
 

@@ -495,7 +495,9 @@ export function foldSummary(entries, turn) {
   if (failed) parts.push(`${failed} failed`);
   if (stopped) parts.push(`${stopped} stopped`);
   if (turn.usage) parts.push(turn.usage);
-  return { text: parts.join(' · '), steps: steps.length, failed, stopped, attention: failed > 0 || turn.outcome === 'Needs attention' };
+  // A failed step, or an outcome that failed or did not end properly.
+  const attention = failed > 0 || (Boolean(turn.outcome) && outcomeTone(turn.outcome) === 'bad');
+  return { text: parts.join(' · '), steps: steps.length, failed, stopped, attention };
 }
 
 // The live status line of a running turn: what EDITH is doing right now.
