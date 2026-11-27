@@ -138,6 +138,7 @@ const CORE = {
   use_skill: { label: "Loading workflow", target: (args) => commonTarget(args) || args.name },
   save_skill: { label: "Saving skill", target: (args) => commonTarget(args) || args.name },
   view_image: { label: "Viewing image" },
+  ask_user: { label: "Asking you", target: () => "" },
   load_tools: {
     label: "Loading tools", target: (args) => (Array.isArray(args.groups) ? args.groups.join(", ") : ""),
     summary: (result) => (Array.isArray(result.loaded) ? (result.loaded.length ? `loaded ${count(result.loaded.length, "group", "groups")}` : "already loaded") : ""),

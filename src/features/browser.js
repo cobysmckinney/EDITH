@@ -117,7 +117,7 @@ definition.approvalDetail = approvalDetail;
 const BROWSER_LABELS = {
   status: "Checking browser", tabs: "Listing tabs", open: "Opening page", navigate: "Opening page", back: "Going back",
   forward: "Going forward", reload: "Reloading page", close_tab: "Closing tab", show: "Showing tab", snapshot: "Reading page",
-  read: "Reading page text", screenshot: "Looking at page", click: "Clicking on page", type: "Typing on page",
+  read: "Reading page text", screenshot: "Looking at page", click: "Clicking on page", type: "Typing on page", fill: "Filling in form",
   press: "Pressing key", select: "Choosing option", scroll: "Scrolling page", upload: "Attaching files",
   wait_for: "Waiting for page", dialog: "Answering page dialog", downloads: "Checking downloads",
 };

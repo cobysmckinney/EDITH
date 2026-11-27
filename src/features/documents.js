@@ -229,6 +229,8 @@ export default {
   },
   definitions: [definition],
   handlers: { [TOOL]: writeDocument },
+  // How its steps read (src/tool-presentation.js).
+  present: { [TOOL]: { label: "Saving document" } },
   preflight: { [TOOL]: preflight },
   requiredGroups: (_state, turn) => (OFFICE_FILE_CUE.test(turn?.userText ?? "") ? ["documents"] : []),
 };

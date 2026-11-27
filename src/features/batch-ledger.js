@@ -338,6 +338,7 @@ export default {
   present: {
     batch_begin: { label: "Starting batch ledger" }, batch_interpret: { label: "Interpreting batch rows" },
     batch_read: { label: "Reading batch ledger" }, batch_report: { label: "Reporting batch progress" },
+    batch_export: { label: "Exporting batch results" },
   },
   definitions,
   readOnly: ['batch_begin', 'batch_interpret', 'batch_read', 'batch_report'],
