@@ -96,7 +96,8 @@ export function healthOptionsText(job) {
   if (!isHealthJob(job)) return '';
   const checks = Array.isArray(job.health?.checks) && job.health.checks.length ? job.health.checks.join(', ') : 'all checks';
   const notify = { changes: 'when something changes', always: 'after every run', failures: 'when a check fails' }[job.health?.notify] ?? 'when something changes';
-  return `Checks: ${checks}. Notifies ${notify}. Runs directly, without a model.`;
+  const hosts = Array.isArray(job.health?.hosts) && job.health.hosts.length ? ` Hosts: ${job.health.hosts.join(', ')}.` : '';
+  return `Checks: ${checks}.${hosts} Notifies ${notify}. Runs directly, without a model.`;
 }
 
 // "New result" or "3 new results" for runs of a task not looked at yet

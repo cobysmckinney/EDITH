@@ -804,6 +804,18 @@ function installDataHandlers() {
     });
     return canceled || !filePath ? null : scripts.exportScriptFromDesktop(name, filePath);
   });
+  // Import: the file is chosen in an open dialog shown here. The renderer gets
+  // what the file holds and a one-time token; it never supplies a path.
+  handle('script-import-choose', async () => {
+    const scripts = await scriptsData();
+    const { canceled, filePaths } = await dialog.showOpenDialog(window, {
+      title: 'Import a PowerShell script', buttonLabel: 'Review', properties: ['openFile'],
+      filters: [{ name: 'PowerShell script', extensions: ['ps1'] }],
+    });
+    return canceled || !filePaths[0] ? null : scripts.previewScriptImport(filePaths[0]);
+  });
+  handle('script-import', async (token, fields) => (await scriptsData()).importScriptFromDesktop(token, fields));
+  handle('script-restore', async (name, version) => (await scriptsData()).restoreScriptFromDesktop(name, version));
   // Recorded changes (Windows admin pack): read-only, refused elsewhere.
   handle('changes', async () => (await changesData()).changesView());
   handle('change', async id => (await changesData()).changeView(id));

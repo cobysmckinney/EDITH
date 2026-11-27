@@ -307,6 +307,13 @@ contextBridge.exposeInMainWorld('edith', Object.freeze({
     ? invoke('script', name, version) : Promise.reject(new Error('Invalid script.'))),
   deleteScript: name => (validScriptName(name) ? invoke('script-delete', name) : Promise.reject(new Error('Invalid script.'))),
   exportScript: name => (validScriptName(name) ? invoke('script-export', name) : Promise.reject(new Error('Invalid script.'))),
+  // Import: main shows the open dialog and keeps the path; the form sends back the token it was given.
+  chooseScriptImport: () => invoke('script-import-choose'),
+  importScript: (token, { name, description, overwrite } = {}) => (typeof token === 'string' && /^[0-9a-f]{32}$/.test(token) && validScriptName(name)
+    && typeof description === 'string' && description.length <= 2000
+    ? invoke('script-import', token, { name, description, overwrite: overwrite === true }) : Promise.reject(new Error('Invalid import.'))),
+  restoreScript: (name, version) => (validScriptName(name) && Number.isInteger(version) && version >= 1
+    ? invoke('script-restore', name, version) : Promise.reject(new Error('Invalid script.'))),
   // Recorded changes: list and show only. Verify and roll back are chat requests.
   changes: () => invoke('changes'),
   change: id => (typeof id === 'string' && CHANGE_ID.test(id) ? invoke('change', id) : Promise.reject(new Error('Invalid change.'))),

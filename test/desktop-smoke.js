@@ -1173,6 +1173,30 @@ try {
     await js("[...document.querySelectorAll('main[aria-label=Scripts] button')].find(button => button.textContent.startsWith('Changes from')).click()");
     await until("document.querySelector('main[aria-label=Scripts] .diff-add')?.textContent.includes('v2')");
     await shot('scripts');
+    // Restore: the shown earlier version is saved as the next one.
+    await js("(() => { const select = document.querySelector('main[aria-label=Scripts] select[aria-label=Version]'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, '1'); select.dispatchEvent(new Event('change', { bubbles: true })); })()");
+    await until("document.querySelector('main[aria-label=Scripts] .script-code')?.getAttribute('aria-label') === 'Get-Smoke version 1'");
+    await js("[...document.querySelectorAll('main[aria-label=Scripts] button')].find(button => button.textContent === 'Restore this version').click()");
+    await until("document.querySelector('main[aria-label=Scripts] .row-body [role=status]')?.textContent === 'Version 1 is current again, saved as version 3.'");
+    assert.equal(JSON.parse(readFileSync(join(fixture, '.edith/scripts/Get-Smoke/meta.json'), 'utf8')).versions.at(-1).restored_from, 1);
+    // Import: the file comes from the open dialog shown by the main process.
+    const importFile = join(fixture, 'Import-Smoke.ps1');
+    writeFileSync(importFile, Buffer.from('\ufeffparam([string]$Name = "<i>x</i>")\r\nWrite-Output $Name\r\n', 'utf16le'));
+    const importDialogs = [];
+    const systemOpenDialog = dialog.showOpenDialog;
+    dialog.showOpenDialog = async (owner, options) => { importDialogs.push([owner === window, options.filters]); return { canceled: false, filePaths: [importFile] }; };
+    try {
+      await js("[...document.querySelectorAll('main[aria-label=Scripts] button')].find(button => button.textContent.includes('Import')).click()");
+      await until("document.querySelector('form[aria-label=\"Import a script\"] .script-code code')?.textContent.includes('<i>x</i>')");
+    } finally { dialog.showOpenDialog = systemOpenDialog; }
+    assert.deepEqual(importDialogs, [[true, [{ name: 'PowerShell script', extensions: ['ps1'] }]]]);
+    assert.equal(await js("document.querySelector('form[aria-label=\"Import a script\"] input').value"), 'Import-Smoke');
+    assert.match(await js("document.querySelector('form[aria-label=\"Import a script\"] .page-note').textContent"), /UTF-16 LE with BOM/);
+    await fill('form[aria-label="Import a script"] textarea', 'Echoes a name.');
+    await js("document.querySelector('form[aria-label=\"Import a script\"] button[type=submit]').click()");
+    await until("document.querySelector('main[aria-label=Scripts] > .form-ok')?.textContent.startsWith('Imported Import-Smoke as version 1')");
+    await until("[...document.querySelectorAll('main[aria-label=Scripts] .row-title')].some(title => title.textContent.includes('Import-Smoke'))");
+    assert.equal(JSON.parse(readFileSync(join(fixture, '.edith/scripts/Import-Smoke/meta.json'), 'utf8')).origin, 'user');
     await js("[...document.querySelectorAll('main[aria-label=Scripts] button')].find(button => button.textContent === 'Ask EDITH to run').click()");
     await until("document.getElementById('input')?.value.includes('Get-Smoke with script_run')");
     await js("(() => { const input = document.getElementById('input'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, ''); input.dispatchEvent(new Event('input', { bubbles: true })); })()");

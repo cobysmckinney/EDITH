@@ -144,7 +144,8 @@ function jobView(job) {
 function healthOptionsView(options) {
   const value = options && typeof options === 'object' ? options : {};
   return { checks: Array.isArray(value.checks) ? value.checks.filter(name => typeof name === 'string') : null,
-    notify: ['changes', 'always', 'failures'].includes(value.notify) ? value.notify : 'changes' };
+    notify: ['changes', 'always', 'failures'].includes(value.notify) ? value.notify : 'changes',
+    ...(Array.isArray(value.hosts) ? { hosts: value.hosts.filter(name => typeof name === 'string').slice(0, 50) } : {}) };
 }
 
 // A corrupt or locked schedule file yields an empty job list plus an `error`
