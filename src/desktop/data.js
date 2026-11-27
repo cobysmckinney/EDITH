@@ -2,7 +2,7 @@
 // diagnostics), kept apart from Electron so it can be tested directly. Every
 // write validates its input here; the renderer is never trusted.
 import { isRecord as record } from '../is-record.js';
-import { readFileSync, writeFileSync, mkdirSync, renameSync, rmSync } from 'node:fs';
+import { readdirSync, readFileSync, writeFileSync, mkdirSync, renameSync, rmSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { listMemories, saveMemory, deleteMemory, MEMORY_TYPES } from '../memory.js';
