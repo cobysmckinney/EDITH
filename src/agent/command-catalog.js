@@ -14,12 +14,13 @@ export const COMMANDS = [
   { name: "/new", description: "Start a fresh conversation", help:
     "Clear local conversation context and return to the EDITH splash screen.\n" +
     "Saved configuration, AGENTS.md, selected model, and workspace files remain." },
-  { name: "/task", description: "Show the current task ID and update status", help:
-    "Show active task ID, objective, and unresolved action IDs. Ordinary messages\n" +
-    "start a new task without inheriting earlier obligations." },
-  { name: "/continue", description: "Continue the active task", usage: "<task-id> <message>", help:
-    "Explicitly link a follow-up to the active task and its obligations." },
-  { name: "/update", description: "Send a follow-up to a running task", usage: "<task-id> <message>", help:
+  { name: "/task", description: "Show the current task and its open actions", helpUsage: "/task [new]", help:
+    "Show the active task, its objective and its open actions (numbered for\n" +
+    "/scope-drop). After an unfinished task (stopped, a limit, an error, open\n" +
+    "actions) your next message continues it; /task new starts a new task instead." },
+  { name: "/continue", description: "Continue the active task", usage: "[message]", help:
+    "Continue the active task, finished or not, with its plan and obligations." },
+  { name: "/update", description: "Send a follow-up to a running task", usage: "<message>", help:
     "Queue a follow-up for the running task. EDITH reads it before its next action or\n" +
     "final answer; prior effects cannot be undone. In the desktop app, just type while\n" +
     "a task runs." },
@@ -27,9 +28,9 @@ export const COMMANDS = [
     "Ask a quick side question. EDITH answers from the conversation so far, without\n" +
     "tools, while the running task keeps going. The answer is shown beside the\n" +
     "conversation and is not added to it." },
-  { name: "/scope-drop", description: "Remove an unresolved obligation", usage: "<action-id>", help:
-    "Remove an action from completion scope, retaining its historical outcome\n" +
-    "and unknown-effect retry protection." },
+  { name: "/scope-drop", description: "Stop counting an open action", usage: "<number|all>", help:
+    "Remove an open action (its number in /task, or all) from completion scope,\n" +
+    "retaining its historical outcome and unknown-effect retry protection." },
   { name: "/save", description: "Save this conversation", help:
     "Save the idle conversation privately in ~/.edith/sessions." },
   { name: "/sessions", description: "Browse saved conversations", helpUsage: "/sessions [delete <id> [<id> ...]]", help:
@@ -214,8 +215,9 @@ CONFIG TUNING
 MAX_TOOL_ROUNDS=N  Maximum host tool rounds per request (default ${DEFAULT_MAX_TOOL_ROUNDS},
                    hard cap ${HARD_MAX_TOOL_ROUNDS}). Raise for long agentic sessions.
                    Edit ~/.edith/config directly; it is re-read on every request.
-REQUEST_DEADLINE_MS=N  Whole-request deadline in milliseconds (default 1800000,
-                   30 minutes; 60000 to 86400000).
+REQUEST_DEADLINE_MS=N  Time budget per request in milliseconds (default 1800000,
+                   30 minutes; 60000 to 86400000). Waiting for you does not
+                   count; when it is used up EDITH wraps up after its step.
 
 PROJECT GUIDANCE
 

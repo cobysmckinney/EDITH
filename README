@@ -174,6 +174,16 @@ TERMINAL EXPERIENCE
        are hidden by default. Errors, driver warnings and approvals stay visible.
        Each request ends with a compact time/action summary; "Finished" means
        the request ended, not independent verification of the user's task.
+       A change nothing can check (a shell command, a saved memory, a
+       notification) does not make a task "Partial"; only a change that
+       failed, did not run, has an unknown effect, or could be checked and
+       was not (an edit never read back, a click never verified) does, and
+       the note then names it by tool and target.
+       When EDITH needs one fact from you mid-task it asks with ask_user: a
+       question card in the desktop app (the chat shows "Needs your answer"),
+       a question line in the terminal. Your answer goes back into the same
+       task; skipping it lets EDITH proceed on a stated assumption. Scheduled
+       and bot runs, and subagents, are never asked: nobody could answer.
 
        Type / to open a command picker with descriptions and argument hints.
        Keep typing to filter, use Up/Down to browse, and Tab or Enter to insert.
@@ -181,13 +191,16 @@ TERMINAL EXPERIENCE
        Outside the picker, Up/Down recalls input in this session;
        secret input is never kept in that history. /stop and Ctrl+C interrupt
        the active request immediately; /status, /activity and /thinking also
-       work while busy. /task, /update <task-id> <message> and /btw <question>
+       work while busy. /task, /update <message> and /btw <question>
        also work while busy. An update is a follow-up for the running task: it
        is queued, then applied before the next proposed action or final
        reply, but cannot undo dispatched effects. /btw asks a side question
        that is answered without interrupting the task. Ordinary text entered
-       while busy queues for a new task; use /continue <task-id> <message>
-       to link a later follow-up. Cancellation does not guarantee rollback
+       while busy waits for the next message. When a task did not finish
+       (stopped, round limit or time budget, an error, a usage-limit pause,
+       or open actions), your next message continues it: same task, plan and
+       loaded workflow. /task new starts a new task instead; after a
+       Finished task a message starts a new one. Cancellation does not guarantee rollback
        or termination of an already-dispatched computer action; inspect
        uncertain effects.
 
@@ -238,7 +251,11 @@ CONFIGURATION
            calls. The value is re-read from this file before every request, so
            no restart is needed. An unparsable value is reported and the
            default is used.
-           Each request also has a 30-minute wall-clock deadline. Three identical
+           Each request also has a 30-minute time budget (REQUEST_DEADLINE_MS).
+           Time spent waiting for you (an approval, a plan, a question) does
+           not count. When it is used up EDITH finishes the step it is on and
+           writes a wrap-up of what was done and what remains; only a step
+           still running 5 minutes later is stopped. Three identical
            operations returning the same result stop the turn as a no-progress loop.
 
        CONFIRM_TOOLS
@@ -1118,13 +1135,21 @@ COMMANDS
            Workspace files and configuration are preserved.
 
        /task
-           Show active task ID, update status and unresolved action IDs.
+           Show the active task, its update status and its open actions,
+           numbered for /scope-drop, and whether your next message continues
+           it.
 
-       /continue <task-id> <message>
-           Explicitly link a follow-up to that task; ordinary messages start
-           a new task even if they say "continue". Saved actions are not replayed.
+       /task new
+           Make your next message start a new task instead of continuing an
+           unfinished one.
 
-       /update <task-id> <message>
+       /continue [message]
+           Continue the active task, finished or not (without a message:
+           "Continue."). The task id may still be given first. EDITH decides
+           whether a plain message continues a task from how the task ended,
+           never from what the message says. Saved actions are not replayed.
+
+       /update <message>
            Send a follow-up to the active running task. It is queued and read
            before later actions/final reply; dispatched effects cannot be
            undone. In the desktop app, text typed while a task runs is sent
@@ -1140,9 +1165,10 @@ COMMANDS
            slides up from the message box (Esc or × closes it, which also
            stops a question still being answered); the terminal prints it.
 
-       /scope-drop <action-id>
-           Exclude an outstanding action from completion scope without erasing
-           its receipt or permitting an uncertain mutation retry.
+       /scope-drop <number|all>
+           Stop counting an open action (its number in /task, or all of
+           them; an exact action id also works) without erasing its receipt
+           or permitting an uncertain mutation retry.
 
        /save-workflow
            Preview a generic file-update candidate after verified read-back
