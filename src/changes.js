@@ -40,10 +40,11 @@ import { CONFIG_DIR, MAX_SHELL_TIMEOUT_MS } from "./constants.js";
 import { runPowerShellScript } from "./powershell-run.js";
 import { POWERSHELL_EXECUTABLE, powerShellArguments, encodePowerShellCommand } from "./shell.js";
 import { classifyCommand, describeRisk, isSystemPath } from "./command-safety.js";
-import { preflightShellCommand } from "./script-check.js";
+import { preflightShellCommand, parsePowerShell } from "./script-check.js";
+import { commandProblem, memberCallProblem, redirectionProblem, readOnlyCommandProblem, READ_ONLY_PARSE } from "./read-only-commands.js";
 import { writeOutputFile } from "./output-files.js";
 import { recordDiagnostic } from "./diagnostics.js";
-import { snapshotProgram, restoreProgram, analyzeProgram, ELEVATION_PROGRAM } from "./changes-powershell.js";
+import { snapshotProgram, restoreProgram, ELEVATION_PROGRAM } from "./changes-powershell.js";
 import { runElevated } from "./elevation.js";
 import { getHost, isLocalHostName } from "./hosts.js";
 import { runRemoteChild, winRmTarget, chatWinRm, assessRemoteCommand, REMOTE_FILE_BUDGET_BYTES } from "./remote.js";
@@ -570,17 +571,20 @@ async function externalScriptCheck(scripts) {
 
 const externalCheckFailed = (result) => result && typeof result === "object" && (result.ok === false || result.valid === false);
 
-// Parses scripts with PowerShell's own parser; for names in classify, also
-// lists every command, method call and redirection.
+// Parses scripts with PowerShell's own parser (the shared parse worker); for
+// names in classify, also with what preview needs: resolved commands, which
+// of them declare -WhatIf, method calls and redirections.
 async function analyzeScripts(scripts, classify = [], signal) {
-  const outPath = join(tmpdir(), `edith-change-analysis-${randomUUID()}.json`);
-  try {
-    const reply = await runProgramWithArgsFile(analyzeProgram, { scripts, classify, out_path: outPath }, { timeoutMs: 60_000, signal });
-    if (!reply.ok) return { error: `Could not parse the scripts: ${reply.error}` };
-    return { result: JSON.parse(readFileSync(outPath, "utf8").replace(/^\uFEFF/, "")) };
-  } catch (error) {
-    return { error: `Could not parse the scripts: ${error.message}` };
-  } finally { rmSync(outPath, { force: true }); }
+  const result = {};
+  for (const [name, script] of Object.entries(scripts)) {
+    let parsed;
+    try {
+      parsed = await parsePowerShell(String(script ?? ""), { signal, timeoutMs: 60_000, ...(classify.includes(name) ? { resolveTypes: true, ...READ_ONLY_PARSE } : {}) });
+    } catch (error) { return { error: `Could not parse the scripts: ${error.message}` }; }
+    if (!parsed.available) return { error: `Could not parse the scripts: ${parsed.reason}` };
+    result[name] = { parse_errors: parsed.errors.map((error) => `line ${error.line}: ${error.message}`), parsed };
+  }
+  return { result };
 }
 
 function scriptRisk(script) {
@@ -597,7 +601,7 @@ export async function planChange(args = {}, { agentId, signal } = {}) {
   const scripts = Object.fromEntries(Object.entries(plan.scripts).filter(([, value]) => value));
   const analysis = await analyzeScripts(scripts, ["apply"], signal);
   if (analysis.error) return { error: analysis.error };
-  const dryRun = previewAnalysis(analysis.result.apply?.commands);
+  const dryRun = previewAnalysis(analysis.result.apply?.parsed, scripts.apply);
   const parseErrors = Object.entries(analysis.result).flatMap(([name, item]) => (item.parse_errors ?? []).map((message) => `${name}_script ${message}`));
   if (parseErrors.length) return { error: "The scripts have PowerShell syntax errors; nothing was recorded.", parse_errors: parseErrors };
   const scriptCheck = await externalScriptCheck(scripts);
@@ -931,113 +935,84 @@ function saveOutputFile(kind, runs) {
 
 // ---------------------------------------------------------------------------
 // change_preview: -WhatIf where PowerShell honors it, refusal otherwise.
+//
+// Whether a part of the script changes anything is the admin pack's one
+// read-only test (src/read-only-commands.js), the same that run_remote and
+// the health checks use. Preview adds its -WhatIf dimension on top: a
+// command that declares -WhatIf runs as a dry run, unless the script
+// switches that off.
 
-// ForEach-Object is not here: it declares -WhatIf (kind "whatif") and asks
-// ShouldProcess before it calls a method by name (ForEach-Object Stop).
-const READ_ONLY_VERBS = new Set(["get", "test", "find", "search", "select", "measure", "compare", "convertfrom", "convertto", "format", "where", "sort", "group", "join", "split", "resolve", "trace", "wait", "watch"]);
-const READ_ONLY_CMDLETS = new Set([
-  "write-host", "write-output", "write-verbose", "write-warning", "write-debug", "write-information", "write-error", "write-progress",
-  "out-null", "out-string", "out-host", "out-default", "start-sleep", "new-object", "new-timespan", "new-guid",
-  "import-module", "import-csv", "import-clixml", "import-powershelldatafile", "import-localizeddata",
-]);
-// A static call names its .NET type, where these verbs reliably mean a write.
-const MUTATING_STATIC = /^(Set|Write|Delete|Create|Remove|Add|Save|Kill|Start|Stop|Copy|Move|Replace|Append|Commit|Install|Uninstall|Register|Unregister|Invoke|Exec|Run|Shell|Put|Post|Send|Download|Upload|Extract|Change|Modify|Update|Grant|Revoke|Reset|Restart|Shutdown|Terminate|Exit|FailFast|Enable|Disable|Rename|Clear|Import|Encrypt|Decrypt|Purge|Flush|Open(?!Read|Text|BaseKey|RemoteBaseKey))/i;
-// An instance call does not say what it is called on, and the same name
-// that is harmless on a list changes the system on an ADSI, WMI or COM
-// object (Add, Remove, Run, Exec, Terminate, RegWrite, DownloadFile,
-// Format...). So every instance method blocks a preview except these, which
-// only read or compute whatever the object is.
-const PURE_INSTANCE_METHODS = new Set([
-  "tostring", "tolower", "toupper", "tolowerinvariant", "toupperinvariant", "tochararray", "toarray", "trim", "trimstart", "trimend",
-  "split", "substring", "startswith", "endswith", "contains", "containskey", "containsvalue", "indexof", "lastindexof", "padleft", "padright",
-  "equals", "compareto", "gettype", "gethashcode", "getenumerator", "hasflag", "ismatch", "match", "matches", "where", "getstring", "getbytes",
-  "adddays", "addhours", "addminutes", "addseconds", "addmilliseconds", "addmonths", "addyears", "touniversaltime", "tolocaltime", "tofiletime",
-  "getvalue", "getvaluenames", "getvaluekind", "getsubkeynames", "opensubkey", "getfiles", "getdirectories", "getfilesysteminfos",
-  "getaccesscontrol", "getaccessrules", "getauditrules", "getowner", "getgroup", "getsecuritydescriptorsddlform", "translate", "isinrole", "dispose",
-]);
-// Edits of a security descriptor held in memory (from Get-Acl); writing it
-// back is Set-Acl, which honors -WhatIf, or SetAccessControl, which blocks.
-const IN_MEMORY_ACL = new Set([
-  "addaccessrule", "setaccessrule", "resetaccessrule", "removeaccessrule", "removeaccessruleall", "removeaccessrulespecific", "modifyaccessrule", "purgeaccessrules",
-  "addauditrule", "setauditrule", "removeauditrule", "removeauditruleall", "removeauditrulespecific", "purgeauditrules",
-  "setaccessruleprotection", "setauditruleprotection", "setowner", "setgroup", "setsecuritydescriptorsddlform", "setsecuritydescriptorbinaryform",
-]);
-const SC_READ = new Set(["query", "queryex", "qc", "qdescription", "qfailure", "qfailureflag", "qsidtype", "qprivs", "qtriggerinfo", "qpreferrednode", "qmanagedaccount", "qprotection", "sdshow", "getdisplayname", "getkeyname", "enumdepend", "showsid"]);
-// Native commands that only report, whatever their arguments.
-const READ_ONLY_NATIVES = new Set(["whoami", "hostname", "where", "findstr", "systeminfo"]);
-
-// An argument EDITH can read as it will be passed: a single-quoted string,
-// or a bare or double-quoted word with nothing PowerShell fills in or
-// rewrites at run time (a variable, a subexpression, a splat, an array, an
-// escape, quotes inside the word). "--%" is not one either: what follows it
-// is passed on unparsed.
-function literalArgument(argument) {
-  const text = String(argument ?? "");
-  if (/^'[^']*'$/.test(text)) return true;
-  const word = /^"[^"]*"$/.test(text) ? text.slice(1, -1) : text;
-  return word !== "--%" && !word.startsWith("@") && !/['"$`(){},]/.test(word);
-}
-
-// Whether this use of a native command only reads, decided from the
-// arguments as written. reg, sc, auditpol and bcdedit are read-only by their
-// first word, whatever follows. The others are judged on every argument, so
-// one that is not literal (it could become /grant, /h, set...) means "no".
-function readOnlyNative(name, args) {
-  if (READ_ONLY_NATIVES.has(name)) return true;
-  const literal = (args ?? []).every(literalArgument);
-  const a = (args ?? []).map((arg) => String(arg).replace(/^['"]|['"]$/g, "").toLowerCase());
-  const flags = a.filter((arg) => /^[/-]/.test(arg)).map((arg) => `/${arg.slice(1)}`);
-  switch (name) {
-    case "reg": return a[0] === "query";
-    case "sc": return SC_READ.has(a[0]);
-    case "auditpol": return /^\/(get|list)/.test(a[0] ?? "");
-    case "bcdedit": return a.length === 0 || a[0] === "/enum";
-    case "ipconfig": return a.every((arg) => arg === "/all" || arg === "/displaydns");
-    case "netsh": return literal && a.includes("show") && !a.some((arg) => /^(set|add|delete|reset|dump|install|uninstall)$/.test(arg));
-    case "icacls": return literal && a.length > 0 && flags.every((arg) => /^\/(t|c|l|q)$/.test(arg));
-    case "dism": return literal && flags.some((arg) => arg.startsWith("/get-")) && flags.every((arg) => /^\/(online|english|get-|format:|featurename:|packagename:|capabilityname:|image:)/.test(arg));
-    case "gpresult": return literal && !flags.some((arg) => /^\/(h|x)$/.test(arg));
-    default: return false;
+// The parts of a parsed apply script (parsePowerShell with resolveTypes and
+// READ_ONLY_PARSE) that preview judges: every command, method call, file
+// redirection and -WhatIf override, each with its line and text.
+function previewItems(parsed, script = "") {
+  const items = [];
+  for (const command of parsed?.commands ?? []) {
+    const source = Number.isInteger(command.start) && Number.isInteger(command.end) ? script.slice(command.start, command.end) : "";
+    items.push({ ...command, name: command.resolved ?? command.name ?? "", kind: command.kind ?? "unknown", source });
   }
+  for (const member of parsed?.members ?? []) items.push({ line: member.line, text: member.text, name: member.name, kind: member.static ? "static_method" : "method" });
+  for (const redirect of parsed?.redirects ?? []) items.push({ line: redirect.line, text: redirect.text, target: redirect.target, kind: "redirect" });
+  for (const override of parsed?.whatifOverrides ?? []) items.push({ line: override.line, text: override.text, name: "", kind: "whatif_override" });
+  if (parsed?.truncated) items.push({ line: 0, text: "(the rest of the script)", name: "", kind: "truncated" });
+  return items;
 }
 
-// One parsed command -> { blocking, whatif, reason }.
-export function classifyPreviewCommand(command) {
-  const name = String(command.name ?? "");
-  const lower = name.toLowerCase().replace(/\.exe$/, "");
-  const verb = lower.includes("-") ? lower.split("-")[0] : "";
-  switch (command.kind) {
+// What keeps a command from being read-only: the parsed test, then its text
+// (the safety classifier and the verbs and methods named in it; redirection
+// is an item of its own).
+function readOnlyCommandReason(item) {
+  const parsed = commandProblem(item);
+  if (parsed) return parsed;
+  const text = item.source ? readOnlyCommandProblem(item.source, "", { redirection: false }) : null;
+  return text ? text.replace(/^Refused: /, "").trim() : null;
+}
+
+// One item of previewItems -> { blocking, whatif, native, reason }.
+export function classifyPreviewCommand(item) {
+  const name = String(item.name ?? "");
+  switch (item.kind) {
     case "dynamic": return { blocking: true, reason: "the command name is computed at run time, so EDITH cannot tell whether it honors -WhatIf" };
-    case "unknown": return { blocking: true, reason: `"${name}" was not found on this machine, so EDITH cannot tell whether it honors -WhatIf` };
-    case "script_function": return { blocking: false, reason: "function defined in the script (its body is checked too)" };
-    case "native": return readOnlyNative(lower, command.args)
-      ? { blocking: false, reason: "read-only use of a native command" }
-      : { blocking: true, native: true, reason: `${name} is a native command; native commands ignore -WhatIf and would really run` };
-    case "whatif": return command.whatif_disabled
-      ? { blocking: true, reason: "sets -WhatIf itself, which overrides the preview" }
-      : { blocking: false, whatif: true, reason: "honors -WhatIf" };
-    case "cmdlet": return READ_ONLY_CMDLETS.has(lower) || READ_ONLY_VERBS.has(verb)
-      ? { blocking: false, reason: "read-only cmdlet" }
-      : { blocking: true, reason: `${name} has no -WhatIf support, so it would really run` };
-    case "static_method": return MUTATING_STATIC.test(name)
+    // Decision: a command this machine does not have (repadmin without the
+    // RSAT tools, a module installed only on the host) gets the read-only
+    // verdict by its name, as run_remote gives it; anything else blocks.
+    case "unknown": return readOnlyCommandReason(item)
+      ? { blocking: true, reason: `"${name}" was not found on this machine, so EDITH cannot tell whether it honors -WhatIf` }
+      : { blocking: false, reason: "not found on this machine, but read-only by its name" };
+    case "script-function": return { blocking: false, reason: "function defined in the script (its body is checked too)" };
+    case "whatif_override": return { blocking: true, reason: "sets -WhatIf or $WhatIfPreference itself, which could switch the dry run off" };
+    case "truncated": return { blocking: true, reason: "the script has more parts than EDITH can check" };
+    case "redirect": return redirectionProblem(item)
+      ? { blocking: true, reason: "output redirection writes a file even under -WhatIf" }
+      : { blocking: false, reason: "redirection to $null writes nothing" };
+    case "static_method": return memberCallProblem({ name, static: true })
       ? { blocking: true, reason: ".NET method calls ignore -WhatIf" }
       : { blocking: false, reason: "read-only .NET call" };
-    case "method": return PURE_INSTANCE_METHODS.has(lower) || IN_MEMORY_ACL.has(lower)
-      ? { blocking: false, reason: "method that only reads or computes in memory" }
-      : { blocking: true, reason: `method calls ignore -WhatIf, and the script does not say what .${name}() is called on` };
-    case "whatif_override": return { blocking: true, reason: "sets -WhatIf or $WhatIfPreference itself, which could switch the dry run off" };
-    case "redirect": return { blocking: true, reason: "output redirection writes a file even under -WhatIf" };
-    default: return { blocking: true, reason: "unrecognized construct" };
+    case "method": return memberCallProblem({ name, static: false })
+      ? { blocking: true, reason: `method calls ignore -WhatIf, and the script does not say what .${name}() is called on` }
+      : { blocking: false, reason: "method that only reads or computes in memory" };
+    default: break;
   }
+  if (item.whatif) {
+    return item.whatifDisabled
+      ? { blocking: true, reason: "sets -WhatIf itself, which overrides the preview" }
+      : { blocking: false, whatif: true, reason: "honors -WhatIf" };
+  }
+  const native = item.kind === "application" || item.kind === "script";
+  const problem = readOnlyCommandReason(item);
+  if (!problem) return { blocking: false, reason: native ? "read-only use of a native command" : "read-only cmdlet" };
+  return native
+    ? { blocking: true, native: true, reason: `${name} is a native command; native commands ignore -WhatIf and would really run (${problem})` }
+    : { blocking: true, reason: `${name} has no -WhatIf support, so it would really run (${problem})` };
 }
 
-// What a dry run of an apply script would meet, from the analyzer's list of
-// its commands: the parts that would really run under -WhatIf (blocking, as
-// { line, command, reason }), the native commands among them, and the
-// commands that honor -WhatIf. change_plan stores the verdict and
-// change_preview decides on it again before it runs anything.
-function previewAnalysis(commands = []) {
-  const classified = commands.map((command) => ({ ...command, ...classifyPreviewCommand(command) }));
+// What a dry run of an apply script would meet, from its parse: the parts
+// that would really run under -WhatIf (blocking, as { line, command, reason }),
+// the native commands among them, and the commands that honor -WhatIf.
+// change_plan stores the verdict and change_preview decides on it again
+// before it runs anything.
+function previewAnalysis(parsed, script, { whatIf = true } = {}) {
+  const classified = previewItems(parsed, script).map((item) => ({ ...item, ...classifyPreviewCommand(whatIf ? item : { ...item, whatif: false }) }));
   const item = (command) => ({ line: command.line, command: command.text, reason: command.reason });
   const blocking = classified.filter((command) => command.blocking);
   return {
@@ -1045,6 +1020,15 @@ function previewAnalysis(commands = []) {
     nativeCommands: [...new Set(blocking.filter((command) => command.native).map((command) => command.name))],
     whatIfCapable: classified.filter((command) => command.whatif).map(item),
   };
+}
+
+// The dry-run verdict of a script as change_plan and change_preview reach
+// it. whatIf: false judges it as if no command honored -WhatIf, which is the
+// read-only verdict run_remote and the health checks give (tests compare them).
+export async function analyzePreview(script, { signal, whatIf = true } = {}) {
+  const analysis = await analyzeScripts({ apply: script }, ["apply"], signal);
+  if (analysis.error) return { error: analysis.error };
+  return previewAnalysis(analysis.result.apply.parsed, script, { whatIf });
 }
 
 // The verdict kept in the record (record.analysis). Records planned before
@@ -1059,7 +1043,7 @@ export async function previewChange(args = {}, context = {}) {
     const apply = readScript(record.id, "apply");
     const analysis = await analyzeScripts({ apply }, ["apply"], signal);
     if (analysis.error) return { error: analysis.error };
-    const dryRun = previewAnalysis(analysis.result.apply?.commands);
+    const dryRun = previewAnalysis(analysis.result.apply?.parsed, apply);
     const { blocking, nativeCommands, whatIfCapable } = dryRun;
     record.analysis = storedAnalysis(dryRun);
     const scriptCheck = await externalScriptCheck({ apply });

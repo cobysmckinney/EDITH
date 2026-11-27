@@ -262,13 +262,13 @@ process.once("exit", () => { try { worker.child?.kill(); } catch {} });
 // ---------------------------------------------------------------------------
 // Parsing
 
-export async function parsePowerShell(text, { timeoutMs = DEFAULT_TIMEOUT_MS, signal, resolveTypes = false, analyzer = false, scriptInfo = false } = {}) {
+export async function parsePowerShell(text, { timeoutMs = DEFAULT_TIMEOUT_MS, signal, resolveTypes = false, analyzer = false, scriptInfo = false, readOnly = false } = {}) {
   if (options.platform !== "win32") return { available: false, reason: "PowerShell parsing is only available on Windows." };
   if (typeof text !== "string") return { available: false, reason: "No script text." };
   if (text.length > MAX_SCRIPT_CHARS) return { available: false, reason: `Script is larger than ${MAX_SCRIPT_CHARS} characters.` };
   const started = Date.now();
   const payload = { textB64: Buffer.from(text, "utf8").toString("base64"), resolveTypes: Boolean(resolveTypes), analyzer: Boolean(analyzer),
-    scriptInfo: Boolean(scriptInfo) };
+    scriptInfo: Boolean(scriptInfo), readOnly: Boolean(readOnly), ...(resolveTypes && process.env.PSModulePath ? { modulePath: process.env.PSModulePath } : {}) };
   const outcome = await sendRequest(payload, { timeoutMs, signal });
   const elapsedMs = Date.now() - started;
   if (outcome.timeout) {
@@ -298,6 +298,7 @@ function normalizeParse(result = {}) {
     modules: list(result.modules), dynamic: list(result.dynamic), types: list(result.types),
     requires: { ...(result.requires ?? {}), modules: list(result.requires?.modules), editions: list(result.requires?.editions) },
     scriptBlocks: result.scriptBlocks ?? { count: 0, maxDepth: 0 }, truncated: Boolean(result.truncated),
+    ...(result.members !== undefined ? { members: list(result.members), redirects: list(result.redirects), whatifOverrides: list(result.whatifOverrides) } : {}),
     ...(result.analyzer ? { analyzer: { ...result.analyzer, diagnostics: list(result.analyzer.diagnostics) } } : {}),
     ...(result.parameters !== undefined ? {
       parameters: list(result.parameters).map((parameter) => ({ ...parameter, aliases: list(parameter.aliases),

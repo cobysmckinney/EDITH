@@ -20,7 +20,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { classifyCommand, classifyParsedCommands } from "./command-safety.js";
 import { parsePowerShell, formatParseErrors } from "./script-check.js";
-import { readOnlyCommandProblem, parsedReadOnlyProblem, bashReadOnlyProblem } from "./read-only-commands.js";
+import { readOnlyCommandProblem, parsedReadOnlyProblem, bashReadOnlyProblem, READ_ONLY_PARSE } from "./read-only-commands.js";
 import { encodePowerShellCommand, validateShellCommand } from "./shell.js";
 import { MAX_SHELL_TIMEOUT_MS } from "./constants.js";
 import { isValidAddress, resolveTargets, readHosts, isLocalHostName } from "./hosts.js";
@@ -90,7 +90,7 @@ export async function assessRemoteCommand(args = {}, { headless = false, signal,
   const suffix = "Only read-only commands may run here.";
   if (shells.has("powershell")) {
     let parsed = null;
-    try { parsed = await parse(command, { signal }); } catch (error) { if (signal?.aborted) throw error; }
+    try { parsed = await parse(command, { signal, ...READ_ONLY_PARSE }); } catch (error) { if (signal?.aborted) throw error; }
     if (parsed?.available && !parsed.ok) {
       return refuse(`Not executed: the PowerShell command has ${parsed.errors.length} syntax error${parsed.errors.length === 1 ? "" : "s"} (${formatParseErrors(parsed.errors).join("; ")}). Fix the syntax and try again; remote hosts run Windows PowerShell 5.1 syntax.`);
     }

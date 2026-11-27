@@ -1,5 +1,5 @@
 // PowerShell programs for safe changes (src/changes.js): per-target snapshot
-// and restore, elevation probe, and script parsing for plan/preview. Every
+// and restore, and the elevation probe. Every
 // program receives its inputs as base64 JSON ($A), so paths and names need no
 // quoting, writes bulky state to files under the change record, and prints
 // one short JSON line: {"ok":true,"result":...} or {"ok":false,"error":"..."}.
@@ -662,78 +662,3 @@ export function restoreProgram(type, args) {
 }
 
 export const ELEVATION_PROGRAM = buildProgram("return [bool]$Elevated", {});
-
-// ---------------------------------------------------------------------------
-// Script analysis: PowerShell's own parser reports syntax errors, and for
-// preview every command, method call and redirection with what it resolves
-// to, so src/changes.js can tell which ones would ignore -WhatIf.
-
-const ANALYZE_HELPERS = String.raw`
-function Get-ScriptCommands($Ast) {
-  $defined = @{}
-  foreach ($f in $Ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) { $defined[$f.Name] = $true }
-  $short = { param($t) $t = [string]$t; if ($t.Length -gt 200) { $t.Substring(0, 200) + '...' } else { $t } }
-  # -WhatIf as PowerShell accepts it: the name, a prefix of it, or the alias -wi.
-  $whatIfName = '^(wi|wh(a(t(i(f)?)?)?)?)$'
-  foreach ($c in $Ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true)) {
-    $name = $c.GetCommandName()
-    $line = $c.Extent.StartLineNumber
-    $text = & $short $c.Extent.Text
-    $argv = [string[]]@($c.CommandElements | Select-Object -Skip 1 | ForEach-Object { $_.Extent.Text })
-    $whatIfOff = @($c.CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.CommandParameterAst] -and $_.ParameterName -match $whatIfName -and $_.Argument -and $_.Argument.Extent.Text -notmatch '^(\$true|1)$' }).Count -gt 0
-    if (-not $name) { [pscustomobject]@{ line = $line; text = $text; name = ''; kind = 'dynamic'; args = $argv; whatif_disabled = $whatIfOff }; continue }
-    if ($defined.ContainsKey($name)) { [pscustomobject]@{ line = $line; text = $text; name = $name; kind = 'script_function'; args = $argv; whatif_disabled = $whatIfOff }; continue }
-    $info = $null
-    try { $info = Get-Command -Name $name -ErrorAction SilentlyContinue | Select-Object -First 1 } catch {}
-    if ($info -and $info.CommandType -eq 'Alias') { $info = $info.ResolvedCommand }
-    $kind = 'unknown'
-    if ($info) {
-      if ([string]$info.CommandType -in 'Application', 'ExternalScript') { $kind = 'native' }
-      else {
-        $kind = 'cmdlet'
-        try { if ($info.Parameters -and $info.Parameters.ContainsKey('WhatIf')) { $kind = 'whatif' } } catch {}
-      }
-    }
-    [pscustomobject]@{ line = $line; text = $text; name = $(if ($info) { [string]$info.Name } else { $name }); kind = $kind; args = $argv; whatif_disabled = $whatIfOff }
-  }
-  foreach ($m in $Ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] }, $true)) {
-    [pscustomobject]@{ line = $m.Extent.StartLineNumber; text = (& $short $m.Extent.Text); name = [string]$m.Member.Extent.Text; kind = $(if ($m.Static) { 'static_method' } else { 'method' }); args = @(); whatif_disabled = $false }
-  }
-  foreach ($r in $Ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FileRedirectionAst] }, $true)) {
-    [pscustomobject]@{ line = $r.Extent.StartLineNumber; text = (& $short $r.Extent.Text); name = ''; kind = 'redirect'; args = @(); whatif_disabled = $false }
-  }
-  # What can switch the dry run off without a visible -WhatIf:$false: an
-  # assignment to $WhatIfPreference or $PSDefaultParameterValues (or to a
-  # WhatIf entry of any table), and a hashtable with a WhatIf key (splatted).
-  foreach ($a in $Ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] }, $true)) {
-    if ($a.Left.Extent.Text -match 'WhatIf|PSDefaultParameterValues') {
-      [pscustomobject]@{ line = $a.Extent.StartLineNumber; text = (& $short $a.Extent.Text); name = ''; kind = 'whatif_override'; args = @(); whatif_disabled = $false }
-    }
-  }
-  foreach ($h in $Ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.HashtableAst] }, $true)) {
-    foreach ($pair in $h.KeyValuePairs) {
-      if (([string]$pair.Item1.Extent.Text).Trim([char]39, [char]34) -match $whatIfName) {
-        [pscustomobject]@{ line = $pair.Item1.Extent.StartLineNumber; text = (& $short $h.Extent.Text); name = ''; kind = 'whatif_override'; args = @(); whatif_disabled = $false }
-      }
-    }
-  }
-}
-`;
-
-const ANALYZE = String.raw`
-$out = @{}
-foreach ($entry in $A.scripts.PSObject.Properties) {
-  $tokens = $null; $errors = $null
-  $ast = [System.Management.Automation.Language.Parser]::ParseInput([string]$entry.Value, [ref]$tokens, [ref]$errors)
-  $item = @{ parse_errors = [string[]]@($errors | ForEach-Object { "line $($_.Extent.StartLineNumber): $($_.Message)" }) }
-  if (@($A.classify) -contains $entry.Name) { $item.commands = @(Get-ScriptCommands $ast) }
-  $out[$entry.Name] = $item
-}
-Save-Json $out $A.out_path
-return @{ saved = $true }
-`;
-
-// args: { scripts: {name: text}, classify: [names], out_path }, usually via args_file.
-export function analyzeProgram(args) {
-  return buildProgram(ANALYZE, args, ANALYZE_HELPERS);
-}
