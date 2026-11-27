@@ -17,7 +17,9 @@ const skills = [{
   example: "Inspect the current application and describe its visible state.",
 }, ...workflows.map(([name, description, example]) => ({
   name, description, example,
-  content: readFileSync(new URL(`./skills/${name}.md`, import.meta.url), "utf8"),
+  // A Windows checkout or a release built from one (git archive with
+  // core.autocrlf) has CRLF here; the skill budget counts characters.
+  content: readFileSync(new URL(`./skills/${name}.md`, import.meta.url), "utf8").replace(/\r\n?/g, "\n"),
 }))].map((skill) => ({ ...skill, builtIn: true, filename: "<built-in>", path: "<built-in>" }));
 
 // Where EDITH has its own browser, websites are not this skill's work.
