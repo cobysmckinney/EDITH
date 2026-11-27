@@ -69,7 +69,7 @@ export function installHostPosts(ctx) {
     const openTask = ctx.openTask;
     ctx.openTask = null;
     if (!ctx.checkpoint(readTunables().tunables, next)) { ctx.openTask = openTask; return false; }
-    ctx.publishContinuation?.();
+    ctx.publishContinuation();
     // In place: the conversation stays the same array for everything that holds it.
     ctx.conversation.splice(from, keepFrom - from);
     ctx.conversation.push(...post);

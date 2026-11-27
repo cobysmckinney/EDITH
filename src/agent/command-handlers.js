@@ -82,7 +82,7 @@ export function installCommandHandlers(ctx) {
       // be orphaned by the swap below and leave the chat busy for good.
       if (ctx.operation) throw new Error("A request started while the session was loading. Nothing changed; use /stop, then /resume again.");
       ctx.releaseCheckpoint();
-      ctx.cancelSideQuestion?.();
+      ctx.cancelSideQuestion();
       ctx.generation++;
       ctx.conversation = restored;
       ctx.restoreTaskState(saved);
@@ -109,7 +109,7 @@ export function installCommandHandlers(ctx) {
       ctx.publishMeta();
       // ui.reset() cleared the plan and the unfinished task that restoreTaskState published.
       ui.setPlan?.(ctx.plan);
-      ctx.publishContinuation?.();
+      ctx.publishContinuation();
       // The reader sees the conversation and one short line; the caution
       // about saved requests (ctx.resumeNotice) is for the model.
       for (const entry of historyEntries(ctx.conversation, { bridge: ctx.toolMode === "bridge" })) ui.message(entry.role, entry.text);
@@ -378,8 +378,8 @@ export function installCommandHandlers(ctx) {
     const definitions = probeDefinitions();
     // The probe's history, fitted to the budget, in EDITH's request format.
     const probeMessages = (history, tools) => {
-      const build = (items) => buildRequestMessages(items, mode, "", false, [], definitions,
-        { "Tool approval": tunables.confirmTools ? "required" : "autonomous (no host confirmation)" });
+      const build = (items) => buildRequestMessages({ history: items, mode, guidance: "", guidanceEnabled: false, skills: [], toolDefinitions: definitions,
+        categories: { "Tool approval": tunables.confirmTools ? "required" : "autonomous (no host confirmation)" } });
       const compaction = fitRequestHistory(history, build, tools, tunables.maxContextChars, tunables.keepRecentMessages);
       if (compaction) history.splice(0, history.length, ...compaction.history);
       return build(history);

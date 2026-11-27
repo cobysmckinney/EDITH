@@ -517,3 +517,15 @@ export function shortenEarlierResults(items, boundary, limit) {
   });
   return changed ? shortened : items;
 }
+
+// The tool results a request sends shortened: earlier tasks' (before
+// taskStart) to OLD_RESULT_CHARS, and the current task's outside its working
+// set to at least WORKING_RESULT_CHARS. OLD_RESULT_CHARS=0 (send earlier
+// results in full) turns both off. A subagent's history is one task
+// (taskStart 0).
+export function leanResults(items, taskStart, { oldResultChars }) {
+  const earlier = shortenEarlierResults(items, taskStart, oldResultChars);
+  return oldResultChars
+    ? shortenEarlierResults(earlier, workingSetBoundary(earlier, taskStart), Math.max(oldResultChars, WORKING_RESULT_CHARS))
+    : earlier;
+}

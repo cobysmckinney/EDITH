@@ -288,14 +288,6 @@ export function setJobEnabled(id, enabled, path = SCHEDULE_PATH, now = Date.now(
   return found;
 }
 
-const REPORT_HEADING = "\n## Report\n";
-const ERRORS_HEADING = "\n## Errors\n";
-
-// The header line of a run record that says how long the reply is. The reply
-// may end with an "## Errors" list of its own, which looks exactly like the
-// one scheduler.js adds after it; the length tells them apart.
-export const reportLengthLine = (reply) => `- Report length: ${String(reply).length}`;
-
 // Run now: queues one run, which the scheduler starts on its next check. The
 // scheduler only starts enabled jobs, so a paused job is enabled for this one
 // run and marked to pause again as it starts (markStarted in scheduler.js);
@@ -309,35 +301,6 @@ export function queueJobRun(id, path = SCHEDULE_PATH, now = Date.now()) {
   }), path);
   if (!queued) throw new Error(`No scheduled task with id ${id}.`);
   return queued;
-}
-
-// The reply, cut out by the length its record states; null when the record
-// states none (records written before the line existed) or does not fit it.
-function reportOfStatedLength(header, body) {
-  const stated = /^- Report length: (\d+)$/m.exec(header)?.[1];
-  if (stated === undefined || !body.startsWith("\n")) return null;
-  const end = 1 + Number(stated);
-  const rest = body.slice(end);
-  if (body.length < end || !(rest === "" || rest === "\n" || rest.startsWith(`\n${ERRORS_HEADING}`))) return null;
-  return body.slice(1, end);
-}
-
-// The reply part of a run record (scheduler.js writes "## Report", the reply,
-// then an optional "## Errors" list). The reply may contain those headings
-// itself, so only the record's own first and last sections count. A record
-// without a stated length is read as before: a last "## Errors" section made
-// only of bullets is taken to be the host's.
-export function runReportText(text) {
-  const record = String(text ?? "");
-  const start = record.indexOf(REPORT_HEADING);
-  if (start < 0) return "";
-  let body = record.slice(start + REPORT_HEADING.length);
-  const exact = reportOfStatedLength(record.slice(0, start), body);
-  if (exact !== null) return exact.trim();
-  const errors = body.lastIndexOf(ERRORS_HEADING);
-  const hostList = errors >= 0 && body.slice(errors + ERRORS_HEADING.length).split("\n").every((line) => !line.trim() || line.startsWith("- "));
-  if (hostList) body = body.slice(0, errors);
-  return body.trim();
 }
 
 export function describeJob(job) {
