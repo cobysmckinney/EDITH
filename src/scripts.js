@@ -681,21 +681,6 @@ export function buildRunCommand(scriptPath, paramsPath) {
   ].join("\n");
 }
 
-// The same for a host that cannot read local files: the script text and the
-// parameters travel base64-encoded (letters, digits, + / = only).
-export function buildInlineRunCommand(scriptText, values) {
-  const encode = (text) => Buffer.from(text, "utf8").toString("base64");
-  return [
-    "& {",
-    `  $edithScript = [scriptblock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encode(scriptText)}')))`,
-    `  $edithParamsJson = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encode(JSON.stringify(values))}'))`,
-    "  $edithParams = @{}",
-    "  foreach ($edithProperty in @((ConvertFrom-Json -InputObject $edithParamsJson).PSObject.Properties)) { $edithParams[$edithProperty.Name] = $edithProperty.Value }",
-    "  & $edithScript @edithParams",
-    "}",
-  ].join("\n");
-}
-
 // Writes the parameter values to a private temp file; returns its path and a
 // cleanup function.
 export function writeParamsFile(values) {

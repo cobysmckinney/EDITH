@@ -26,7 +26,7 @@ import { MAX_SHELL_TIMEOUT_MS } from "./constants.js";
 import { isValidAddress, resolveTargets, readHosts, isLocalHostName } from "./hosts.js";
 import { credentialPath, credentialStamp } from "./credentials.js";
 import { runPowerShellJson } from "./powershell-json.js";
-import { psQuote } from "./powershell-quote.js";
+import { psQuote, psEmbeddedText } from "./powershell-quote.js";
 import { recordDiagnostic } from "./diagnostics.js";
 import { sessionFor } from "./features/shell-session.js";
 
@@ -129,8 +129,6 @@ export async function assessRemoteCommand(args = {}, { headless = false, signal,
 // ---------------------------------------------------------------------------
 // WinRM (persistent session)
 
-const toBase64 = (text) => Buffer.from(String(text), "utf8").toString("base64");
-const decode = (base64) => `[System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${base64}'))`;
 
 // Runs on the remote host: the command's output as text, exit code and
 // whether errors were written. ErrorActionPreference Continue keeps the
@@ -159,7 +157,7 @@ if ($LASTEXITCODE) { $__code = [int]$LASTEXITCODE } elseif ($__fatal) { $__code 
 // secrets: credential files are referenced by path.
 export function buildWinRmScript(spec) {
   return String.raw`
-$__spec = ${decode(toBase64(JSON.stringify(spec)))} | ConvertFrom-Json
+$__spec = ${psEmbeddedText(JSON.stringify(spec))} | ConvertFrom-Json
 $__utf8 = New-Object System.Text.UTF8Encoding $false
 if ($null -eq $global:EdithRemoteSessions) { $global:EdithRemoteSessions = @{} }
 if ($null -eq $global:EdithRemoteSessionKeys) { $global:EdithRemoteSessionKeys = @{} }
@@ -216,7 +214,7 @@ try {
       }
     }
   }
-  $__block = [scriptblock]::Create(${decode(toBase64(REMOTE_COMMAND_BLOCK))})
+  $__block = [scriptblock]::Create(${psEmbeddedText(REMOTE_COMMAND_BLOCK)})
   $__queue = New-Object System.Collections.Queue
   foreach ($__h in @($__spec.hosts)) { if (-not $__results[[string]$__h.name].error) { $__queue.Enqueue($__h) } }
   $__timeout = [double]$__spec.timeout_ms

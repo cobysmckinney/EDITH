@@ -14,7 +14,6 @@ import { existsSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { CONFIG_DIR } from "./constants.js";
 import { CREDENTIAL_REF_PATTERN } from "./hosts.js";
-import { psQuote } from "./powershell-quote.js";
 import { ACL_FUNCTION, asciiJson, runWithStdin } from "./protected-store.js";
 
 export const CREDENTIALS_DIR = join(CONFIG_DIR, "credentials");
@@ -108,10 +107,3 @@ export function removeCredential(ref, directory = CREDENTIALS_DIR) {
   return existed;
 }
 
-// PowerShell that loads the credential into $variable inside the calling
-// script, by path only. The caller never writes the variable to output.
-export function credentialLoadScript(ref, variable = "edithCredential", directory = CREDENTIALS_DIR) {
-  const path = credentialPath(ref, directory);
-  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(variable)) throw new Error("Invalid variable name.");
-  return `$${variable} = Import-Clixml -LiteralPath ${psQuote(path)}`;
-}

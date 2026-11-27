@@ -6,12 +6,13 @@
 // Paths starting with @@ROOT@@ are relative to the program's own folder: on a
 // remote host the program runs as main.ps1 in a private temp folder that
 // holds its input files and collects its output files (src/changes.js).
+import { psEmbeddedText } from "./powershell-quote.js";
 
 const PRELUDE = String.raw`
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch {}
-$A = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('__ARGS__')) | ConvertFrom-Json
+$A = __ARGS__ | ConvertFrom-Json
 if ($A.args_file) { $A = [IO.File]::ReadAllText([string]$A.args_file, (New-Object Text.UTF8Encoding $false)) | ConvertFrom-Json }
 if ($PSScriptRoot) { foreach ($__p in @($A.PSObject.Properties)) { if ($__p.Value -is [string] -and $__p.Value.StartsWith('@@ROOT@@')) { $__p.Value = Join-Path $PSScriptRoot $__p.Value.Substring(8) } } }
 $Utf8 = New-Object Text.UTF8Encoding $false
@@ -56,8 +57,7 @@ try {
 `;
 
 export function buildProgram(body, args, helpers = "") {
-  const encoded = Buffer.from(JSON.stringify(args ?? {}), "utf8").toString("base64");
-  return PRELUDE.replace("__ARGS__", () => encoded) + helpers + EPILOGUE.replace("__BODY__", () => body);
+  return PRELUDE.replace("__ARGS__", () => psEmbeddedText(JSON.stringify(args ?? {}))) + helpers + EPILOGUE.replace("__BODY__", () => body);
 }
 
 // ---------------------------------------------------------------------------
