@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { Icon } from './Icons.jsx';
 import { copyText } from './clipboard.js';
 import { settingsPointer } from './settings-tabs.js';
 import { readStoredFlag, writeStoredFlag } from './stored-flag.js';
@@ -149,17 +150,49 @@ export function SettingsLink({ tab }) {
   return <button type="button" className="settings-link" onClick={() => navigate?.('settings', tab)}>{settingsPointer(tab)}</button>;
 }
 
-// Two clicks: the first arms the button, the second confirms.
-export function ConfirmButton({ children, confirmLabel, onConfirm, className = 'danger-button small-button' }) {
+// Two clicks: the first arms the button, the second confirms. Armed, it
+// shows confirmLabel and has the class "armed". label and title: for a
+// button whose children are only an icon.
+export function ConfirmButton({ children, confirmLabel, onConfirm, className = 'danger-button small-button', label, title }) {
   const [armed, setArmed] = useState(false);
   useEffect(() => {
     if (!armed) return undefined;
     const timer = setTimeout(() => setArmed(false), 4000);
     return () => clearTimeout(timer);
   }, [armed]);
-  return <button type="button" className={className} onClick={() => (armed ? (setArmed(false), onConfirm()) : setArmed(true))}>
+  return <button type="button" className={armed ? `${className} armed` : className} aria-label={armed ? undefined : label} title={title}
+    onClick={() => (armed ? (setArmed(false), onConfirm()) : setArmed(true))}>
     {armed ? confirmLabel : children}
   </button>;
+}
+
+// A search box with its magnifier. inputRef: to focus it (Ctrl+K).
+export function SearchField({ value, onChange, label, placeholder, maxLength, inputRef }) {
+  return <label className="search-field"><Icon name="search" size={15} />
+    <input ref={inputRef} type="search" value={value} onChange={event => onChange(event.target.value)} maxLength={maxLength}
+      placeholder={placeholder} aria-label={label} />
+  </label>;
+}
+
+// A list row whose head opens and closes it. title: the row title's
+// contents; sub: the lines under it; meta: the note on the right (left out
+// when undefined); children: the body, shown while open; footer: shown under
+// it, open or closed. onOpen: called as the row opens. focused: a nonce;
+// each new one opens the row and brings it into view. Other props (data-*)
+// go to the row.
+export function ExpandableRow({ title, sub, meta, children, footer, onOpen, focused, ...rest }) {
+  const [open, setOpen] = useState(false);
+  const row = useRef(null);
+  useEffect(() => { if (focused) { setOpen(true); row.current?.scrollIntoView?.({ block: 'nearest' }); } }, [focused]);
+  const toggle = () => { if (!open) onOpen?.(); setOpen(!open); };
+  const body = open && children;
+  return <div className="row" ref={row} {...rest}>
+    <button type="button" className="row-head" aria-expanded={open} onClick={toggle}>
+      <div className="row-main"><div className="row-title">{title}</div>{sub}</div>
+      {meta !== undefined && <div className="row-meta">{meta}</div>}
+    </button>
+    {(body || footer) && <div className="row-body">{body}{footer}</div>}
+  </div>;
 }
 
 const relative = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });

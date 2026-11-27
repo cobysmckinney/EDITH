@@ -403,6 +403,7 @@ test("finished health jobs keep a bounded last result for the Schedule page", { 
   const jobView = { kind: "health", lastHealth: stored.last_health, health: { checks: ["uptime_reboot"], notify: "changes" } };
   assert.equal(view.healthSummaryText(jobView), "5 ok, 1 warn, 1 fail, 2 skipped · 2 changes");
   assert.equal(view.healthTone(jobView), "fail");
+  assert.equal(view.healthTagClass(jobView), "tag tag-rose");
   assert.deepEqual(view.healthChangeLines(jobView), ["disk_space: ok → fail"]);
   assert.match(view.healthOptionsText(jobView), /uptime_reboot.*when something changes.*without a model/);
   assert.equal(view.healthSummaryText({ kind: "prompt" }), "");

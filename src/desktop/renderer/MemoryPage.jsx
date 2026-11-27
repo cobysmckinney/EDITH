@@ -1,6 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Icon } from './Icons.jsx';
-import { PageHeader, Field, Empty, ConfirmButton, useLoader, whenLabel } from './ui.jsx';
+import { PageHeader, Field, Empty, ConfirmButton, ExpandableRow, SearchField, useLoader, whenLabel } from './ui.jsx';
 import { provenanceTag, scopeTags, splitMemories, memoryFacts, matchesMemory } from './memory-view.js';
 
 const api = window.edith;
@@ -48,57 +48,46 @@ function MemoryEditor({ memory, onSave, onCancel }) {
   </form>;
 }
 
+// An open memory's text, facts and actions.
+function MemoryDetails({ memory, memories, onEdit, onDelete, onOpenSession }) {
+  const facts = memoryFacts(memory, memories, whenLabel);
+  return <>
+    <p className="row-text">{memory.content}</p>
+    {facts.length > 0 && <dl className="row-facts">{facts.map(([label, text]) => <React.Fragment key={label}><dt>{label}</dt><dd>{text}</dd></React.Fragment>)}</dl>}
+    <div className="row-actions">
+      <button type="button" className="outline-button small-button" onClick={() => onEdit(memory)}><Icon name="pencil" size={14} /> Edit</button>
+      {memory.learnedFrom?.sessionId && <button type="button" className="outline-button small-button" onClick={() => onOpenSession(memory.learnedFrom.sessionId)}>Open the conversation</button>}
+      <ConfirmButton confirmLabel="Confirm: forget this" onConfirm={() => onDelete(memory.name)}>Forget</ConfirmButton>
+    </div>
+  </>;
+}
+
 // focused: a nonce when the page was opened on this memory (View on its chat notice).
 function MemoryRow({ memory, memories, focused, onEdit, onDelete, onOpenSession }) {
-  const [open, setOpen] = useState(false);
-  const row = useRef(null);
-  useEffect(() => { if (focused) { setOpen(true); row.current?.scrollIntoView?.({ block: 'nearest' }); } }, [focused]);
   const origin = provenanceTag(memory);
-  const facts = open ? memoryFacts(memory, memories, whenLabel) : [];
-  return <div className="row" ref={row}>
-    <button type="button" className="row-head" aria-expanded={open} onClick={() => setOpen(value => !value)}>
-      <div className="row-main">
-        <div className="row-title">
-          <span>{memory.description || memory.name}</span><span className="tag">{typeLabel(memory.type)}</span>
-          {origin && <span className={`tag ${origin.tone}`}>{origin.label}</span>}
-          {scopeTags(memory).map(label => <span className="tag" key={label}>{label}</span>)}
-        </div>
-        <div className="row-sub row-preview">{memory.content}</div>
-      </div>
-      <div className="row-meta">{whenLabel(memory.updated)}</div>
-    </button>
-    {open && <div className="row-body">
-      <p className="row-text">{memory.content}</p>
-      {facts.length > 0 && <dl className="row-facts">{facts.map(([label, text]) => <React.Fragment key={label}><dt>{label}</dt><dd>{text}</dd></React.Fragment>)}</dl>}
-      <div className="row-actions">
-        <button type="button" className="outline-button small-button" onClick={() => onEdit(memory)}><Icon name="pencil" size={14} /> Edit</button>
-        {memory.learnedFrom?.sessionId && <button type="button" className="outline-button small-button" onClick={() => onOpenSession(memory.learnedFrom.sessionId)}>Open the conversation</button>}
-        <ConfirmButton confirmLabel="Confirm: forget this" onConfirm={() => onDelete(memory.name)}>Forget</ConfirmButton>
-      </div>
-    </div>}
-  </div>;
+  return <ExpandableRow focused={focused} meta={whenLabel(memory.updated)}
+    title={<>
+      <span>{memory.description || memory.name}</span><span className="tag">{typeLabel(memory.type)}</span>
+      {origin && <span className={`tag ${origin.tone}`}>{origin.label}</span>}
+      {scopeTags(memory).map(label => <span className="tag" key={label}>{label}</span>)}
+    </>}
+    sub={<div className="row-sub row-preview">{memory.content}</div>}>
+    <MemoryDetails memory={memory} memories={memories} onEdit={onEdit} onDelete={onDelete} onOpenSession={onOpenSession} />
+  </ExpandableRow>;
 }
 
 // A memory EDITH proposes while learning is set to "suggest": nothing is saved until approved.
 function SuggestedMemory({ item, onDecide }) {
-  const [open, setOpen] = useState(false);
-  return <div className="row">
-    <button type="button" className="row-head" aria-expanded={open} onClick={() => setOpen(value => !value)}>
-      <div className="row-main">
-        <div className="row-title"><span>{item.title || item.name}</span><span className="tag tag-brass">Suggested</span></div>
-        <div className="row-sub row-preview">{item.preview}</div>
-      </div>
-      <div className="row-meta">{whenLabel(item.createdAt)}</div>
-    </button>
-    <div className="row-body">
-      {open && <p className="row-text">{item.preview}</p>}
-      {open && item.reason && <dl className="row-facts"><dt>Why</dt><dd>{item.reason}</dd></dl>}
-      <div className="row-actions">
-        <button type="button" className="primary-button small-button" onClick={() => onDecide(item.id, 'approve')}>Remember this</button>
-        <button type="button" className="text-button small-button" onClick={() => onDecide(item.id, 'reject')}>Reject</button>
-      </div>
-    </div>
-  </div>;
+  return <ExpandableRow meta={whenLabel(item.createdAt)}
+    title={<><span>{item.title || item.name}</span><span className="tag tag-brass">Suggested</span></>}
+    sub={<div className="row-sub row-preview">{item.preview}</div>}
+    footer={<div className="row-actions">
+      <button type="button" className="primary-button small-button" onClick={() => onDecide(item.id, 'approve')}>Remember this</button>
+      <button type="button" className="text-button small-button" onClick={() => onDecide(item.id, 'reject')}>Reject</button>
+    </div>}>
+    <p className="row-text">{item.preview}</p>
+    {item.reason && <dl className="row-facts"><dt>Why</dt><dd>{item.reason}</dd></dl>}
+  </ExpandableRow>;
 }
 
 // focus: { name, nonce } opens the page on one memory. onOpenSession(id) resumes a saved conversation.
@@ -133,7 +122,7 @@ export function MemoryPage({ refresh, focus, onError, onChanged, onOpenSession }
       <h2 className="section-title">Remembered</h2>
     </section>}
     {data && data.length > 0 && <div className="page-toolbar">
-      <input className="search-field" type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Search memories" aria-label="Search memories" />
+      <SearchField value={query} onChange={setQuery} placeholder="Search memories" label="Search memories" />
       <div className="segmented" role="group" aria-label="Kind">
         {[['all', 'All'], ...MEMORY_TYPES].map(([id, label]) => <button key={id} type="button" aria-pressed={type === id} onClick={() => setType(id)}>{label}</button>)}
       </div>

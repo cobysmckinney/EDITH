@@ -1,34 +1,34 @@
 // Pure view logic for the Bots page, kept out of JSX so it can be tested in Node.
 import { outcomeTone } from '../../outcomes.js';
+import { outcomeTagClass, toneTagClass, RUNNING_TAG, PAUSED_TAG } from './outcome-tags.js';
+import { filterByWords } from './search-view.js';
 
 // The tone of a run outcome: good, warn, bad or stopped (src/outcomes.js).
 export const runTone = outcome => outcomeTone(outcome);
 
-const OUTCOME_TAG = { good: 'tag tag-sage', warn: 'tag tag-brass', bad: 'tag tag-rose', stopped: 'tag' };
-
-// The tag class an outcome is shown with, the same on every page.
-export function outcomeTagClass(outcome) {
-  return OUTCOME_TAG[runTone(outcome)] ?? 'tag';
-}
-
 // The row tag for a bot ({ label, className, error? }), or null when idle and healthy.
 export function botStatus(bot) {
   if (!bot || typeof bot !== 'object') return null;
-  if (bot.lastStatus === 'running') return { label: 'Running', className: 'tag tag-brass' };
-  if (!bot.enabled) return { label: 'Paused', className: 'tag' };
+  if (bot.lastStatus === 'running') return { label: 'Running', className: RUNNING_TAG };
+  if (!bot.enabled) return { label: 'Paused', className: PAUSED_TAG };
   const tone = bot.lastStatus ? runTone(bot.lastStatus) : 'good';
   if (tone === 'bad') {
     const error = typeof bot.lastError === 'string' && bot.lastError.trim() ? bot.lastError.trim() : '';
     return { label: bot.lastStatus, className: outcomeTagClass(bot.lastStatus), ...(error ? { error } : {}) };
   }
   if (tone !== 'good') return { label: bot.lastStatus, className: outcomeTagClass(bot.lastStatus) };
-  if (bot.nextRunAt && !bot.schedule) return { label: 'Queued', className: 'tag tag-sage' };
+  if (bot.nextRunAt && !bot.schedule) return { label: 'Queued', className: toneTagClass('good') };
   return null;
 }
 
 // "Weekdays at 8:00 AM" or "On demand".
 export function botScheduleText(bot, describe = spec => spec) {
   return bot?.schedule ? describe(bot.schedule) : 'On demand';
+}
+
+// The bots the Bots page's search keeps: by name, mission and when they run.
+export function filterBots(bots, query, describe = spec => spec) {
+  return filterByWords(bots, query, bot => [bot?.name, bot?.mission, botScheduleText(bot, describe)]);
 }
 
 // --- A bot's chat ------------------------------------------------------------

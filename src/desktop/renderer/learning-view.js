@@ -1,4 +1,5 @@
 // Pure view helpers for learned skills on the Skills page (tested in Node).
+import { filterByWords } from './search-view.js';
 
 export const LEARNING_MODE_LABELS = {
   auto: 'Learn automatically (you can undo)',
@@ -63,4 +64,9 @@ export function skillStatsText(skill, locale = undefined) {
   const last = Date.parse(stats.lastUsed ?? stats.last_used ?? '');
   if (Number.isFinite(last)) parts.push(`last used ${new Date(last).toLocaleDateString(locale, { month: 'short', day: 'numeric' })}`);
   return parts.join(' · ');
+}
+
+// The skills the Skills page's search keeps: by name, description, example and steps.
+export function filterSkills(skills, query) {
+  return filterByWords(skills, query, skill => [skill?.name, skill?.description, skill?.example, skill?.content]);
 }

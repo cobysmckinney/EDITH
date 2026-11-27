@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Icon } from './Icons.jsx';
-import { PageHeader, Empty, ConfirmButton, Field, useLoader, whenLabel } from './ui.jsx';
+import { PageHeader, Empty, ConfirmButton, ExpandableRow, Field, SearchField, useLoader, whenLabel } from './ui.jsx';
 import {
   filterScripts, allTags, scriptBadges, runRequestText, runStatsText, diffLineKind, importFileLine, importedNotice, restoredNotice,
   SCRIPT_NAME_INPUT_PATTERN,
@@ -99,7 +99,7 @@ function ScriptDetail({ name, onCompose, onDeleted, onChanged, onError }) {
     api.script(name, version ?? undefined).then(value => { if (live) setDetail(value); }, onError);
     return () => { live = false; };
   }, [name, version, onError]);
-  if (!detail) return <div className="row-body"><p className="page-note">Loading…</p></div>;
+  if (!detail) return <p className="page-note">Loading…</p>;
   const exportScript = () => api.exportScript(name).then(result => { if (result) setNotice(`Exported to ${result.path}`); }, onError);
   const remove = () => api.deleteScript(name).then(onDeleted, onError);
   // Saves the shown earlier version as the next version; nothing is removed.
@@ -110,7 +110,7 @@ function ScriptDetail({ name, onCompose, onDeleted, onChanged, onError }) {
     setVersion(null);
     onChanged();
   }, onError);
-  return <div className="row-body">
+  return <>
     <p className="page-note">{detail.description}</p>
     <p className="page-note">{runStatsText(detail, whenLabel)} · version {detail.version} of {detail.current_version} · {detail.origin === 'user' ? 'written by you' : detail.origin === 'learned' ? 'learned' : 'saved by EDITH'}</p>
     {detail.modified_outside_edith && <p className="load-error">script.ps1 was changed outside EDITH after it was saved.</p>}
@@ -137,21 +137,17 @@ function ScriptDetail({ name, onCompose, onDeleted, onChanged, onError }) {
       <button type="button" className="outline-button small-button" onClick={exportScript}>Export…</button>
       <ConfirmButton confirmLabel="Delete? Click again" onConfirm={remove}>Delete</ConfirmButton>
     </div>
-  </div>;
+  </>;
 }
 
 function ScriptRow({ script, onCompose, onDeleted, onChanged, onError }) {
-  const [open, setOpen] = useState(false);
-  return <div className="row">
-    <button type="button" className="row-head" aria-expanded={open} onClick={() => setOpen(value => !value)}>
-      <div className="row-main">
-        <div className="row-title"><span>{script.name}</span> <span className="script-version">v{script.version}</span> <Badges script={script} /></div>
-        <div className="row-sub">{script.description}</div>
-        <div className="row-sub">{runStatsText(script, whenLabel)}{script.tags?.length ? ` · ${script.tags.join(', ')}` : ''}</div>
-      </div>
-    </button>
-    {open && <ScriptDetail name={script.name} onCompose={onCompose} onDeleted={onDeleted} onChanged={onChanged} onError={onError} />}
-  </div>;
+  return <ExpandableRow title={<><span>{script.name}</span> <span className="script-version">v{script.version}</span> <Badges script={script} /></>}
+    sub={<>
+      <div className="row-sub">{script.description}</div>
+      <div className="row-sub">{runStatsText(script, whenLabel)}{script.tags?.length ? ` · ${script.tags.join(', ')}` : ''}</div>
+    </>}>
+    <ScriptDetail name={script.name} onCompose={onCompose} onDeleted={onDeleted} onChanged={onChanged} onError={onError} />
+  </ExpandableRow>;
 }
 
 export function ScriptsPage({ refresh, onError, onCompose }) {
@@ -176,8 +172,7 @@ export function ScriptsPage({ refresh, onError, onCompose }) {
     {data && (scripts.length
       ? <>
         <div className="script-filters">
-          <input type="search" className="script-search" placeholder="Search scripts" aria-label="Search scripts" value={query} maxLength={200}
-            onChange={event => setQuery(event.target.value)} />
+          <SearchField value={query} onChange={setQuery} maxLength={200} placeholder="Search scripts" label="Search scripts" />
           {tags.length > 0 && <select aria-label="Filter by tag" value={tag} onChange={event => setTag(event.target.value)}>
             <option value="">All tags</option>
             {tags.map(value => <option key={value} value={value}>{value}</option>)}

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
-import { MODE_LABEL, providerOff, offUntilLabel, useDismiss } from './ui.jsx';
+import { MODE_LABEL, providerOff, offUntilLabel, useDismiss, SearchField } from './ui.jsx';
 
 const api = window.edith;
 
@@ -86,9 +86,7 @@ export function ModelPicker({ view, selection, routing, busy, onUse, onManage, o
       <Icon name="chevron" size={14} />
     </button>
     {open && <div className="model-menu" role="dialog" aria-label="Choose a model">
-      <label className="model-search"><Icon name="search" size={14} />
-        <input ref={search} type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Find a model, or type its ID" aria-label="Find a model" />
-      </label>
+      <SearchField inputRef={search} value={query} onChange={setQuery} placeholder="Find a model, or type its ID" label="Find a model" />
       <p className="model-balance-note">For this chat only; other chats keep theirs. New chats start with your latest choice.
         {view.balance?.enabled ? ' Load balancing is on: the model is shared across every provider that lists it.' : ''}</p>
       <div className="model-groups">

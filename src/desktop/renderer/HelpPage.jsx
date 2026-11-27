@@ -1,7 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Icon } from './Icons.jsx';
 import { Markdown } from './Markdown.jsx';
-import { PageHeader } from './ui.jsx';
+import { PageHeader, SearchField } from './ui.jsx';
 import { IS_MAC } from './app-shortcuts.js';
 import { SHORTCUTS_TOPIC_ID, shortcutsTopic, withShortcutsTopic } from './help-view.js';
 
@@ -54,10 +53,7 @@ export function HelpPage({ request, onError }) {
   return <main className="page help-page" aria-label="Help">
     <PageHeader title="Help" description="The EDITH manual: commands, keyboard shortcuts and how each part works. Type to find a topic." />
     <div className="page-toolbar">
-      <label className="session-search"><Icon name="search" size={15} />
-        <input ref={search} type="search" value={query} onChange={event => setQuery(event.target.value)} maxLength={100}
-          placeholder="Search Help (for example: schedule)" aria-label="Search Help" />
-      </label>
+      <SearchField inputRef={search} value={query} onChange={setQuery} maxLength={100} placeholder="Search Help (for example: schedule)" label="Search Help" />
     </div>
     <div className="help-layout">
       <nav className="help-topics" aria-label="Help topics">
