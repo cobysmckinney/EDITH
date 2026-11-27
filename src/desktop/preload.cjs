@@ -7,6 +7,7 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 const CHAT_ID = /^chat-[0-9a-f]{12}$/;
 const SCRIPT_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const MAX_SIDE_QUESTION_CHARS = 4000;
+const MAX_DICTATION_SAMPLES = 16000 * 300;
 const validScriptName = name => typeof name === 'string' && SCRIPT_NAME.test(name);
 const invoke = (channel, ...args) => ipcRenderer.invoke(`edith:${channel}`, ...args);
 // A sign-in request from Settings, Connections: a cloud, optionally a tenant,
@@ -223,6 +224,19 @@ contextBridge.exposeInMainWorld('edith', Object.freeze({
     cancelSignIn: () => invoke('connection-cancel'),
     signOut: () => invoke('connection-sign-out'),
     refresh: () => invoke('connection-refresh'),
+  }),
+  // Dictation: the speech model's one-time download (poll status() while its
+  // phase is 'downloading') and transcribing a recording of 16 kHz mono
+  // samples on this computer. Main re-checks the samples.
+  dictation: Object.freeze({
+    status: () => invoke('dictation-status'),
+    download: () => invoke('dictation-download'),
+    cancel: () => invoke('dictation-cancel'),
+    remove: () => invoke('dictation-remove'),
+    // A recording started: main loads the model while the user speaks.
+    prepare: () => invoke('dictation-prepare'),
+    transcribe: samples => (samples instanceof Float32Array && samples.length > 0 && samples.length <= MAX_DICTATION_SAMPLES
+      ? invoke('dictation-transcribe', samples) : Promise.reject(new Error('Invalid recording.'))),
   }),
   // The feature tour: which release's tour was seen; markSeen() records the
   // installed release (main picks the version, the renderer cannot).

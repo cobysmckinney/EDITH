@@ -1,0 +1,20 @@
+{
+  "id": "parakeet-unified-en-0.6b-int8",
+  "name": "Parakeet Unified English 0.6B",
+  "source": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-unified-en-0.6b-int8-non-streaming.tar.bz2",
+  "license": "Licensed by NVIDIA Corporation under the NVIDIA Open Model License",
+  "licenseUrl": "https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/",
+  "sampleRate": 16000,
+  "roles": {
+    "encoder": "encoder.int8.onnx",
+    "decoder": "decoder.int8.onnx",
+    "joiner": "joiner.int8.onnx",
+    "tokens": "tokens.txt"
+  },
+  "files": [
+    { "file": "encoder.int8.onnx", "size": 654040552, "sha256": "6716910b7a0833997fec7a410494c995d70124001a0e9b66d6370d6aced577e0" },
+    { "file": "decoder.int8.onnx", "size": 7257753, "sha256": "a5e223392c90e75f8144cdb5eb95af7625db389e39edef2bd1a9c872b3298fe6" },
+    { "file": "joiner.int8.onnx", "size": 1735860, "sha256": "869f43f7d24595c55581ad3bf249a935fb8a71389fbdaa7504b9f46f93140f8a" },
+    { "file": "tokens.txt", "size": 8952, "sha256": "dc0b4584ab2e4ddbf888425c076c61b736e7356a015250db7d307e6f1a8188ff" }
+  ]
+}

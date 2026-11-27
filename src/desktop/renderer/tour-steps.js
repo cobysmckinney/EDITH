@@ -50,6 +50,8 @@ export const TOUR_STEPS = [
     body: 'A running step now shows its output as it arrives. Expand it to follow along; when the step ends, its result takes the place of the live output.' },
   { id: 'sidebar', since: '5.2.0', newsOnly: true, area: 'sidebar', target: '#sidebar', title: 'A calmer sidebar',
     body: 'Your bots sit at the top, then chats grouped by what they need: Needs attention, Working, Open and Settled. The other sections are at the foot.' },
+  { id: 'dictation', since: '5.4.0', newsOnly: true, area: 'chat', target: '#dictate', title: 'Dictate instead of typing',
+    body: 'Click the microphone beside Send, speak, and click again: your words appear where the cursor is, punctuated. Speech is turned into text on this computer and never leaves it. The first time, EDITH downloads the speech model once (about 660 MB).' },
   { id: 'more-menu', since: '5.3.0', newsOnly: true, area: 'sidebar', reveal: 'more', target: '#nav-menu', title: 'Fewer icons in the sidebar',
     body: 'The browser, History and Settings keep their icons at the foot of the sidebar. The other sections, such as Schedule, Skills, Memory and Usage, are now in the More menu beside them.' },
   { id: 'chat-folder', since: '5.3.0', newsOnly: true, area: 'chat', target: '#folder-pick', title: 'A folder for each chat',

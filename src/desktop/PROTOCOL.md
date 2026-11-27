@@ -279,6 +279,31 @@ sign-in (the address is https or empty; the page opens it with
 sign-in lives only in memory. `refreshedAt` is when this process last
 renewed the sign-in; main renews it every `refreshHours` on its own.
 
+### Dictation (`window.edith.dictation`)
+
+The composer's microphone and Settings, General, Dictation
+(`src/desktop/dictation.js` over `src/dictation/`). Speech becomes text on
+this computer with Parakeet Unified English 0.6B (sherpa-onnx, in a utility
+process); audio and text never leave it, and diagnostics keep only lengths
+and timings. The window may use the microphone only while the model is
+installed, only from EDITH's own page and only for audio; every other
+permission (camera, screen, notifications, ...) is refused.
+
+| Method | Resolves to | Notes |
+| --- | --- | --- |
+| `status()` | `DictationView` | Poll it (the page uses 500 ms) while `phase` is `downloading`. |
+| `download()` | `DictationView` | Starts the one-time model download (files pinned by size and SHA-256 in `src/dictation/parakeet-model.json`, from the release server's `models/<id>/`) and resolves at once. |
+| `cancel()` | `DictationView` | Stops a download; files already verified are kept for the next try. |
+| `remove()` | `DictationView` | Deletes the model from `~/.edith/models`. Refused while it downloads or transcribes. |
+| `prepare()` | `boolean` | A recording started: loads the model while the user speaks. False when it is not installed. |
+| `transcribe(samples)` | `string` | `samples`: a `Float32Array` of 16 kHz mono audio, 0.2 s to 5 min, values within ±1.5; checked by the preload and again in main. The text, trimmed (empty when nothing was heard). |
+
+`DictationView`: `{ supported, installed, phase, progress, error, transcribing, model: { name, license, licenseUrl, size }, sampleRate, maxSeconds }`.
+`supported` is false where npm did not install sherpa-onnx's package for
+this platform; the composer then shows no microphone (nor does the website
+demo, which has no `dictation`). `phase` is `idle`, `downloading` (with
+`progress: { received, total }`) or `error` (with `error`).
+
 ### Settings while chats work
 
 Model, provider, endpoint, key and tool mode are process-wide. `saveSettings`,

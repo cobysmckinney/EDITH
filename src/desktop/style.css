@@ -476,6 +476,18 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 #input { flex: 1; min-width: 0; min-height: 40px; max-height: 200px; padding: 9px 2px; border: 0; background: transparent; resize: none; outline: 0; line-height: 1.5; }
 #input:focus-visible { outline: 0; }
 .attach-button { height: 40px; width: 34px; }
+/* Dictation: the microphone beside Send. While recording it turns
+   pomegranate and its ring follows the voice (--level, 0..1). */
+.dictation { position: relative; display: flex; align-items: center; gap: 4px; }
+.dictate-button { height: 40px; width: 34px; }
+.dictate-button.recording { color: var(--pomegranate); background: var(--pomegranate-deep); box-shadow: 0 0 0 calc(1px + var(--level, 0) * 5px) var(--pomegranate-deep); transition: box-shadow .12s; }
+.dictation-time { color: var(--pomegranate); font-size: 12px; font-variant-numeric: tabular-nums; }
+.dictation-offer { position: absolute; bottom: calc(100% + 14px); right: -48px; width: min(340px, calc(100vw - 48px)); padding: 14px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--raised); box-shadow: 0 16px 36px var(--shadow); z-index: 3; }
+.dictation-setup { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; font-size: 13px; }
+.dictation-setup a { color: var(--bronze); }
+.dictation-setup .form-error { margin-top: 0; }
+.dictation-progress { display: flex; align-items: center; gap: 10px; width: 100%; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.dictation-progress progress { flex: 1; min-width: 80px; accent-color: var(--bronze); }
 .send-button { width: 38px; height: 38px; flex: 0 0 38px; display: grid; place-items: center; margin-bottom: 1px; border-radius: 10px; background: var(--marble); color: var(--marble-ink); }
 .send-button:hover:not(:disabled) { background: var(--marble-bright); }
 .update-button { width: auto; flex: 0 0 auto; padding: 0 12px; font-weight: 600; white-space: nowrap; }

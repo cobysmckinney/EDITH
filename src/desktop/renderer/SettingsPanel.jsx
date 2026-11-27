@@ -5,6 +5,7 @@ import { ProvidersSettings } from './ProvidersSettings.jsx';
 import { UpdatesSettings } from './UpdatesSettings.jsx';
 import { SubagentsSettings } from './SubagentsSettings.jsx';
 import { ConnectionsSettings } from './ConnectionsSettings.jsx';
+import { DictationSettings } from './Dictation.jsx';
 import { LEARNING_MODE_LABELS } from './learning-view.js';
 
 const api = window.edith;
@@ -249,6 +250,7 @@ export function SettingsPanel({ initial, tab, onTab, onSave, onEditGuidance, pro
           {id === 'models' && <ContextSettings values={values} saved={initial} commit={commit} />}
           {id === 'web' && <WebSettings values={values} saved={initial} commit={commit} />}
         </>)}
+        {id === 'general' && settingsReady && <DictationSettings onError={onError} />}
       </div>
     </div>
   </main>;
