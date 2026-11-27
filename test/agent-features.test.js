@@ -20,6 +20,8 @@ const { decideApproval, parseRules, alwaysAllowRule, globToRegExp, loadApprovalR
 const { canonicalPath } = await import("../src/paths.js");
 // The folder an "always allow" rule for a shell command is tied to.
 const ruleFolder = canonicalPath(workspace).replace(/\\/g, "/");
+// The local day a rule saved now is dated with.
+const today = () => { const now = new Date(); return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`; };
 mkdirSync(CONFIG_DIR);
 const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n";
 function config(extra = "") { writeFileSync(CONFIG_PATH, baseConfig + extra); }
@@ -105,7 +107,8 @@ test("a deny rule blocks a tool even in autonomous mode, and 'always' saves a na
   assert.deepEqual(ui.events.find((event) => event[0] === "approval"), ["approval", "run_shell", true]);
   assert.equal(toolResults(second)[0].exit_code, 0);
   const saved = JSON.parse(readFileSync(APPROVALS_PATH, "utf8"));
-  assert.deepEqual(saved.rules, [{ tool: "run_shell", command: "^echo edith-approval$", cwd: ruleFolder, scripts: {}, decision: "allow" }]);
+  assert.deepEqual(saved.rules, [{ tool: "run_shell", command: "^echo edith-approval$", cwd: ruleFolder, scripts: {}, decision: "allow",
+    note: `From an approval, ${today()}` }]);
   assert.equal(loadApprovalRules().rules.length, 1);
   second.quit();
 });
@@ -711,7 +714,9 @@ test("desktop data layer validates writes from the renderer for memory, schedule
   data.jobActionFromDesktop(job.id, "remove");
 
   const permissions = data.addPermissionFromDesktop({ tool: "run_shell", command: "^ls$", decision: "allow", path: "" });
-  assert.deepEqual(permissions.rules.at(0), { tool: "run_shell", command: "^ls$", decision: "allow" });
+  assert.deepEqual(permissions.rules.at(0), { tool: "run_shell", command: "^ls$", decision: "allow", note: `Added in Settings, ${today()}` });
+  assert.equal(permissions.details.at(0).exactCommand, "ls");
+  assert.ok(permissions.tools.includes("run_shell") && permissions.tools.includes("edit_file"));
   assert.throws(() => data.addPermissionFromDesktop({ tool: "run_shell", decision: "sometimes" }), /decision/);
   assert.throws(() => data.addPermissionFromDesktop({ tool: "x", decision: "allow", evil: "1" }), /Invalid approval rule/);
   assert.equal(data.removePermissionFromDesktop(0).rules.length, 0);

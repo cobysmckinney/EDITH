@@ -120,9 +120,13 @@ function ApprovalCard({ prompt, onAnswer }) {
       </li>)}
     </ul>}
     {view.details && <pre id="prompt-label" className="prompt-details">{view.details}</pre>}
+    {view.allowAlways && view.alwaysScope && <p id="always-scope" className="always-scope">
+      <strong>Always allow</strong> skips this prompt from now on for {view.alwaysScope}. You can remove the rule in Settings, Permissions.</p>}
+    {view.alwaysUnavailable && <p id="always-scope" className="always-scope">Always allow is not offered: {view.alwaysUnavailable}</p>}
     <div className="prompt-actions">
       <button id="cancel" ref={denyRef} type="button" className={careful ? 'primary-button' : 'outline-button'} onClick={() => onAnswer(null)}>Deny</button>
       {view.allowAlways && <button id="always" type="button" className="outline-button" aria-disabled={!armed} onClick={() => affirm('always')}
+        aria-describedby={view.alwaysScope ? 'always-scope' : undefined}
         title="Saves a rule you can remove in Settings, Permissions">Always allow</button>}
       <button id="confirm" ref={approveRef} type="button" className={careful ? 'danger-button' : 'primary-button'} aria-disabled={!armed} onClick={() => affirm('approve')}>
         {view.elevated ? 'Run as Administrator' : view.risky ? 'Approve anyway' : 'Approve'}

@@ -8,7 +8,9 @@ import { listMemories, saveMemory, deleteMemory, MEMORY_TYPES } from '../memory.
 import { readJobs, addJob, setJobEnabled, queueJobRun, findJob, isBotJob, runReportText } from '../schedule.js';
 import { schedulerStatus, removeScheduledJob } from '../scheduler.js';
 import { readBuiltInSkills, readUserSkills } from '../extensions.js';
-import { readApprovalRules, addApprovalRule, removeApprovalRule, parseRules } from '../approvals.js';
+import { readApprovalRules, addApprovalRule, removeApprovalRule, moveApprovalRule, parseRules, ruleNote } from '../approvals.js';
+import { TOOL_DEFINITIONS } from '../tool-definitions.js';
+import { PROPOSE_PLAN_NAME } from '../agent/modes.js';
 import { usageReport, readUsageLedger, USAGE_PERIODS } from '../usage.js';
 import { listDebugPacks } from '../debug.js';
 import { eventLogSummary } from '../event-log.js';
@@ -18,7 +20,7 @@ import { undoLearnedMemory } from '../learning/memory-undo.js';
 import { listSessions } from '../sessions.js';
 import { recordDiagnostic } from '../diagnostics.js';
 import { windowsAdminAvailable } from '../features/windows-admin.js';
-import { SCHEDULE_RUNS_DIR, SKILLS_DIR, MEMORY_DIR, DEBUG_DIR, LOG_DIR, ATTACHMENTS_DIR, SUBAGENTS_DIR, SCRIPTS_DIR } from '../constants.js';
+import { SCHEDULE_RUNS_DIR, SKILLS_DIR, MEMORY_DIR, DEBUG_DIR, LOG_DIR, ATTACHMENTS_DIR, SUBAGENTS_DIR, SCRIPTS_DIR, TOOLS_DIR } from '../constants.js';
 
 const shortText = (value, limit) => typeof value === 'string' && value.length <= limit;
 
@@ -146,8 +148,21 @@ export function skillsView() {
   }));
 }
 
+// The tool names a rule can name today: the built-in and feature tools, and
+// a personal tool for each file in ~/.edith/tools (named after its file; the
+// module is not loaded here, so a tool that names itself otherwise is missed
+// and only draws a warning).
+export function knownToolNames() {
+  let personal = [];
+  try {
+    personal = readdirSync(TOOLS_DIR, { withFileTypes: true }).filter(entry => entry.isFile() && /\.m?js$/i.test(entry.name))
+      .map(entry => entry.name.replace(/\.m?js$/i, ''));
+  } catch {}
+  return [...new Set([...TOOL_DEFINITIONS.map(definition => definition.function.name), PROPOSE_PLAN_NAME, ...personal])].sort();
+}
+
 export function permissionsView() {
-  return readApprovalRules();
+  return { ...readApprovalRules(), tools: knownToolNames() };
 }
 
 const RULE_FIELDS = ['tool', 'decision', 'command', 'path', 'operation'];
@@ -158,13 +173,23 @@ export function addPermissionFromDesktop(rule) {
   const clean = Object.fromEntries(Object.entries(rule).filter(([, value]) => value.trim() !== '').map(([key, value]) => [key, value.trim()]));
   const { warnings } = parseRules({ rules: [clean] });
   if (warnings.length) throw new Error(warnings[0].replace(/^approvals\.json rule 1 ignored: /, ''));
-  addApprovalRule(clean);
-  return readApprovalRules();
+  addApprovalRule({ ...clean, note: ruleNote('Added in Settings') });
+  return permissionsView();
 }
 
 export function removePermissionFromDesktop(index) {
   removeApprovalRule(index);
-  return readApprovalRules();
+  return permissionsView();
+}
+
+// index, direction (up or down) and the rule's id as listed; a list that is
+// out of date is refused by moveApprovalRule.
+export function movePermissionFromDesktop(index, direction, id) {
+  if (!Number.isSafeInteger(index) || !['up', 'down'].includes(direction) || typeof id !== 'string' || !/^[0-9a-f]{16}$/.test(id)) {
+    throw new Error('Invalid rule move.');
+  }
+  moveApprovalRule(index, direction, id);
+  return permissionsView();
 }
 
 function pricesConfigured() {
