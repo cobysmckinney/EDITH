@@ -3,7 +3,7 @@ import { Icon } from './Icons.jsx';
 import { Markdown } from './Markdown.jsx';
 import { Meander } from './Welcome.jsx';
 import { whenLabel } from './ui.jsx';
-import { describeSchedule } from './SchedulePage.jsx';
+import { describeSchedule } from './schedule-view.js';
 import { botStatus, runTone, botScheduleText, botChatStarters, latestReport } from './bots-view.js';
 
 // The pieces a chat shows when it is the chat with a bot: a strip under the

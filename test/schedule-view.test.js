@@ -1,6 +1,48 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { schedulerNotice, scheduleLoadError, jobErrorText } from "../src/desktop/renderer/schedule-view.js";
+import { schedulerNotice, scheduleLoadError, jobErrorText, describeSchedule, scheduleFrom, whenFromSchedule, DEFAULT_WHEN, DAYS } from "../src/desktop/renderer/schedule-view.js";
+
+// --- A schedule's text and the When fields (#263) ------------------------------
+
+const clock = (hour, minute) => new Date(2000, 0, 1, hour, minute).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+
+test("a schedule's text survives the When fields: text -> form -> text", () => {
+  for (const spec of ["0 8 * * 1-5", "30 7 * * *", "5 21 * * 0", "0 9 * * 6", "every 2h", "every 15m", "every 1d", "at 2026-12-01 09:05", "*/5 * * * *", "0 8 1 * *"]) {
+    assert.equal(scheduleFrom(whenFromSchedule(spec)), spec, spec);
+  }
+  // Other spellings come back in the form's own.
+  assert.equal(scheduleFrom(whenFromSchedule("every 15 M")), "every 15m");
+  assert.equal(scheduleFrom(whenFromSchedule("once 2026-12-01T9:05")), "at 2026-12-01 09:05");
+  assert.equal(scheduleFrom(whenFromSchedule(null)), null, "only when I run it");
+  assert.equal(scheduleFrom(whenFromSchedule("")), null);
+});
+
+test("the When fields' form for a schedule text", () => {
+  assert.deepEqual(whenFromSchedule(null), { ...DEFAULT_WHEN, kind: "manual" });
+  assert.deepEqual(whenFromSchedule("5 7 * * 1-5"), { ...DEFAULT_WHEN, kind: "weekdays", time: "07:05" });
+  assert.deepEqual(whenFromSchedule("0 18 * * 3"), { ...DEFAULT_WHEN, kind: "weekly", time: "18:00", day: "3" });
+  assert.deepEqual(whenFromSchedule("every 3h"), { ...DEFAULT_WHEN, kind: "interval", every: "3", unit: "h" });
+  assert.deepEqual(whenFromSchedule("at 2027-01-02 8:30"), { ...DEFAULT_WHEN, kind: "once", at: "2027-01-02T08:30" });
+  assert.deepEqual(whenFromSchedule("0 0 1 1 *"), { ...DEFAULT_WHEN, kind: "cron", cron: "0 0 1 1 *" });
+  // A new form: weekdays at 08:00; an empty one-off date is not a schedule yet.
+  assert.equal(scheduleFrom(DEFAULT_WHEN), "0 8 * * 1-5");
+  assert.equal(scheduleFrom({ ...DEFAULT_WHEN, kind: "once", at: "" }), "");
+  assert.equal(scheduleFrom({ ...DEFAULT_WHEN, kind: "daily", time: "" }), "0 8 * * *", "no time means 08:00");
+  assert.equal(scheduleFrom({ ...DEFAULT_WHEN, kind: "cron", cron: "  0 6 * * *  " }), "0 6 * * *");
+});
+
+test("a schedule in words", () => {
+  assert.equal(describeSchedule("every 1h"), "Every hour");
+  assert.equal(describeSchedule("every 2h"), "Every 2 hours");
+  assert.equal(describeSchedule("every 15m"), "Every 15 minutes");
+  assert.equal(describeSchedule("every 1d"), "Every day");
+  assert.equal(describeSchedule("0 8 * * *"), `Every day at ${clock(8, 0)}`);
+  assert.equal(describeSchedule("30 7 * * 1-5"), `Weekdays at ${clock(7, 30)}`);
+  assert.equal(describeSchedule("0 9 * * 2"), `Tuesdays at ${clock(9, 0)}`);
+  assert.equal(DAYS[2], "Tuesday");
+  assert.match(describeSchedule("at 2026-12-01 09:05"), /^Once, /);
+  assert.equal(describeSchedule("0 0 1 1 *"), "0 0 1 1 *", "anything else shows as written");
+});
 
 test("blocked scheduler shows a warning with its reason instead of the default note", () => {
   const notice = schedulerNotice({ enabled: true, running: false, blocked: true, reason: "another scheduler holds the lock" });

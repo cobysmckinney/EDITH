@@ -1,15 +1,7 @@
-import React, { memo, useState } from 'react';
+import React, { memo } from 'react';
 import { Markdown } from './Markdown.jsx';
 import { BRAND, BRAND_INITIAL } from './brand.js';
-import { copyText } from './clipboard.js';
-
-// Copies text from a user click and says so for a moment.
-export function CopyButton({ text, label = 'Copy', title }) {
-  const [state, setState] = useState(label);
-  const copy = () => copyText(text).then(() => setState('Copied'), () => setState('Copy failed'))
-    .finally(() => setTimeout(() => setState(label), 1500));
-  return <button type="button" className="text-button small-button" onClick={copy} title={title}>{state}</button>;
-}
+import { CopyButton } from './ui.jsx';
 
 // A message's own actions (Copy), shown when it is hovered or focused.
 export function MessageActions({ text, label = 'Copy', title = 'Copy as Markdown' }) {

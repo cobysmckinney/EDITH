@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
-import { MODE_LABEL, providerOff, offUntilLabel } from './ui.jsx';
+import { MODE_LABEL, providerOff, offUntilLabel, useDismiss } from './ui.jsx';
 
 const api = window.edith;
 
@@ -53,12 +53,9 @@ export function ModelPicker({ view, selection, routing, busy, onUse, onManage, o
   useEffect(() => {
     if (!open) return undefined;
     search.current?.focus();
-    const close = event => { if (!root.current?.contains(event.target)) setOpen(false); };
-    const escape = event => { if (event.key === 'Escape') setOpen(false); };
-    document.addEventListener('mousedown', close);
-    document.addEventListener('keydown', escape);
-    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', escape); };
+    return undefined;
   }, [open]);
+  useDismiss(open, root, () => setOpen(false), { escape: true });
 
   const load = id => {
     setLoaded(previous => ({ ...previous, [id]: 'loading' }));

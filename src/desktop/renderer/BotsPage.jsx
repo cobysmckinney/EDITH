@@ -2,8 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { Markdown } from './Markdown.jsx';
 import { PageHeader, Field, Toggle, Empty, ConfirmButton, useLoader, whenLabel } from './ui.jsx';
-import { WhenFields, DEFAULT_WHEN, scheduleFrom, whenFromSchedule, describeSchedule, SchedulerLine } from './SchedulePage.jsx';
-import { scheduleLoadError } from './schedule-view.js';
+import { WhenFields, SchedulerLine } from './SchedulePage.jsx';
+import { scheduleLoadError, DEFAULT_WHEN, scheduleFrom, whenFromSchedule, describeSchedule } from './schedule-view.js';
 import { botStatus, runTone, botScheduleText, waitingReportsText, notebookAuthorText, diffCountText } from './bots-view.js';
 import { diffLines } from './learning-view.js';
 

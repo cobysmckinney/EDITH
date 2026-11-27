@@ -15,6 +15,7 @@ import { mayTakeFocus } from './focus-policy.js';
 import { sentMessages } from './composer-input.js';
 import { conversationMarkdown } from './copy-markdown.js';
 import { copyText } from './clipboard.js';
+import { useCopied } from './ui.jsx';
 import { withShortcut } from '../shortcuts.js';
 import { IS_MAC } from './app-shortcuts.js';
 import { ShowSidebarButton } from './Sidebar.jsx';
@@ -191,11 +192,11 @@ function ChatHeader({ title, summary, bot, busy, usage, providers, activityOpen,
 
 // Copy conversation: the user's messages and the answers, as Markdown.
 function CopyConversation({ text, onError }) {
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useCopied();
   const copy = () => {
     const value = text();
     if (!value) { onError(new Error('There is nothing in this conversation to copy yet.')); return; }
-    copyText(value).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }, onError);
+    copyText(value).then(() => setCopied('Copied'), onError);
   };
   return <button id="copy-conversation" type="button" className="icon-button" onClick={copy}
     aria-label={copied ? 'Conversation copied' : 'Copy conversation'} title="Copy the conversation as Markdown (your messages and the answers)">

@@ -1,4 +1,7 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { copyText } from './clipboard.js';
+import { settingsPointer } from './settings-tabs.js';
+import { readStoredFlag, writeStoredFlag } from './stored-flag.js';
 
 // Small pieces shared by the pages.
 
@@ -26,6 +29,37 @@ export function useLoader(fetcher, refresh) {
   ), [fetcher]);
   useEffect(() => { reload(); }, [reload, refresh]);
   return { ...state, reload, setData: data => setState({ data, error: '' }) };
+}
+
+// An on/off state remembered across launches (./stored-flag.js).
+export function useStoredFlag(key, fallback) {
+  const [value, setValue] = useState(() => readStoredFlag(key, fallback));
+  useEffect(() => { writeStoredFlag(key, value); }, [value]);
+  return [value, setValue];
+}
+
+// Calls poll every ms while active (a download, a sign-in in progress).
+export function usePoll(active, poll, ms) {
+  useEffect(() => {
+    if (!active) return undefined;
+    const timer = setInterval(poll, ms);
+    return () => clearInterval(timer);
+  }, [active, poll, ms]);
+}
+
+// While active: a press outside ref's element calls onClose, and with
+// escape, so does the Escape key anywhere.
+export function useDismiss(active, ref, onClose, { escape = false } = {}) {
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    if (!active) return undefined;
+    const outside = event => { if (!ref.current?.contains(event.target)) close.current(); };
+    const key = event => { if (event.key === 'Escape') close.current(); };
+    document.addEventListener('mousedown', outside);
+    if (escape) document.addEventListener('keydown', key);
+    return () => { document.removeEventListener('mousedown', outside); document.removeEventListener('keydown', key); };
+  }, [active, escape]);
 }
 
 export function PageHeader({ title, description, children }) {
@@ -77,6 +111,42 @@ export function Field({ label, hint, children }) {
 
 export function Empty({ title, children }) {
   return <div className="empty"><strong>{title}</strong>{children}</div>;
+}
+
+// What a copy button shows after a click ('Copied', 'Copy failed'), or null:
+// back to null after resetMs, or never with resetMs null.
+export function useCopied(resetMs = 1500) {
+  const [shown, setShown] = useState(null);
+  useEffect(() => {
+    if (shown === null || resetMs === null) return undefined;
+    const timer = setTimeout(() => setShown(null), resetMs);
+    return () => clearTimeout(timer);
+  }, [shown, resetMs]);
+  return [shown, setShown];
+}
+
+// Copies text from a user click and says so for a moment. text: a string,
+// or a function giving one (or a promise of one). A failure shows "Copy
+// failed", or goes to onError when there is one.
+export function CopyButton({ text, label = 'Copy', title, className = 'text-button small-button', onError, resetMs = 1500 }) {
+  const [shown, setShown] = useCopied(resetMs);
+  const copy = () => {
+    let copying;
+    try {
+      const value = typeof text === 'function' ? text() : text;
+      copying = typeof value?.then === 'function' ? value.then(copyText) : copyText(value);
+    } catch (error) { copying = Promise.reject(error); }
+    copying.then(() => setShown('Copied'), error => (onError ? onError(error) : setShown('Copy failed')));
+  };
+  return <button type="button" className={className} onClick={copy} title={title}>{shown ?? label}</button>;
+}
+
+// A link to a Settings tab, by its id: "Settings, Models". It opens there
+// through the app's navigate (NavigationContext, provided by App.jsx).
+export const NavigationContext = createContext(null);
+export function SettingsLink({ tab }) {
+  const navigate = useContext(NavigationContext);
+  return <button type="button" className="settings-link" onClick={() => navigate?.('settings', tab)}>{settingsPointer(tab)}</button>;
 }
 
 // Two clicks: the first arms the button, the second confirms.

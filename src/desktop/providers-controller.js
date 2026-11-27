@@ -120,7 +120,7 @@ export function createProvidersController({ chats, store = providerStore, listMo
     const global = chatId === undefined || !chats.configured;
     if (global) assertIdle({ requireReady: false });
     const saved = store.findProvider(id);
-    if ((!saved.kind || saved.kind === "api") && !saved.apiKey) throw new Error(`${saved.name} has no saved API key. Add one in Settings, Providers.`);
+    if ((!saved.kind || saved.kind === "api") && !saved.apiKey) throw new Error(`${saved.name} has no saved API key. Add one in Settings, Models.`);
     if (global) {
       settingsChat().agent.useProvider(store.activateProvider(id, model.trim()));
       chats.afterSettingsChange();

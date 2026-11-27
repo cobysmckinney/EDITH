@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { Icon } from './Icons.jsx';
-import { SettingsGroup, Toggle } from './ui.jsx';
-import { copyText } from './clipboard.js';
+import { SettingsGroup, Toggle, CopyButton, SettingsLink } from './ui.jsx';
 
 const api = window.edith;
 
@@ -13,10 +12,10 @@ export function DataTransferSettings({ onError }) {
   const [withKeys, setWithKeys] = useState(false);
   const [exported, setExported] = useState(null);
   const [preview, setPreview] = useState(null);
-  const [copied, setCopied] = useState(false);
+  // Each preview gets its own Copy button (it says Copied until the next one).
+  const [previews, setPreviews] = useState(0);
   const runExport = () => api.dataExport(withKeys).then(result => { if (result) { setExported(result); setPreview(null); } }, onError);
-  const runPreview = () => api.dataImportPreview().then(result => { if (result) { setPreview(result); setExported(null); setCopied(false); } }, onError);
-  const copy = () => copyText(preview.command).then(() => setCopied(true), onError);
+  const runPreview = () => api.dataImportPreview().then(result => { if (result) { setPreview(result); setExported(null); setPreviews(count => count + 1); } }, onError);
   return <SettingsGroup id="settings-transfer" title="Move to another computer"
     description="Export copies your memories, skills, custom tools, subagents, scripts, conversations, schedule, bots, permission rules, usage totals and settings into a folder. Import it with EDITH on the other computer."
     action={<span className="folder-list">
@@ -35,9 +34,9 @@ export function DataTransferSettings({ onError }) {
       <ul>{preview.categories.map(category => <li key={category.label}>{category.label}{category.conflict && <span className="tag tag-rose">replaces data here</span>}</li>)}</ul>
       <p className="settings-empty">Close EDITH (and let chats finishing in the background end), then run this in a terminal:</p>
       <div className="transfer-command"><code>{preview.command}</code>
-        <button type="button" className="text-button small-button" onClick={copy}>{copied ? 'Copied' : 'Copy'}</button></div>
+        <CopyButton key={previews} text={preview.command} onError={onError} resetMs={null} /></div>
       {preview.categories.some(category => category.conflict) && <p className="settings-empty">With --replace, the data it replaces is moved to ~/.edith/import-backup-…, not deleted.</p>}
-      <p className="settings-empty">Afterwards: {preview.keysIncluded ? '' : 'enter your API keys again in Settings, Models; '}sign in to Microsoft 365 and to websites in EDITH's browser again. Not in an export: {preview.notMoved.join('; ')}.</p>
+      <p className="settings-empty">Afterwards: {preview.keysIncluded ? '' : <>enter your API keys again in <SettingsLink tab="models" />; </>}sign in to Microsoft 365 and to websites in EDITH's browser again. Not in an export: {preview.notMoved.join('; ')}.</p>
     </div>}
   </SettingsGroup>;
 }

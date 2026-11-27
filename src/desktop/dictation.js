@@ -97,7 +97,7 @@ export function createDictationController({ manifest = readModelManifest(), dire
   // keep only its length and timing, and nothing for a draft: the preview of
   // an utterance still being spoken, decoded again when it ends.
   async function transcribe(samples, { draft = false } = {}) {
-    if (!installed()) throw new Error('Download the dictation model first (Settings, Dictation).');
+    if (!installed()) throw new Error('Download the dictation model first (Settings, General).');
     transcriber ??= transcriberFor({ paths: modelPaths(manifest, directory), fork });
     const started = Date.now();
     transcribing++;

@@ -22,7 +22,8 @@ import { Splash } from './Splash.jsx';
 import { WorkspacePrompt } from './Dialogs.jsx';
 import { Tour } from './Tour.jsx';
 import { startupTour } from './tour-steps.js';
-import { useLoader } from './ui.jsx';
+import { useLoader, NavigationContext } from './ui.jsx';
+import { readStoredFlag as readFlag, writeStoredFlag as writeFlag } from './stored-flag.js';
 import { createStore, receiveEvents, hydrate, selectChat, localError, setReasoning, chatsNeedingSnapshot, markLearnedUndone, dismissSide, inputRestored, awaitingUserNotice, sidebarSections, waitingOnUser } from './chat-store.js';
 
 const api = window.edith;
@@ -31,8 +32,6 @@ const NARROW = '(max-width: 760px)';
 const BROWSER_OPEN_KEY = 'edith.browserOpen';
 // '0' once the user closes the panel: EDITH opening a page then no longer opens it.
 const BROWSER_FOLLOW_KEY = 'edith.browserFollow';
-const readFlag = (key, fallback) => { try { const saved = localStorage.getItem(key); return saved === null ? fallback : saved === '1'; } catch { return fallback; } };
-const writeFlag = (key, value) => { try { localStorage.setItem(key, value ? '1' : '0'); } catch { /* storage unavailable */ } };
 const TOAST_MS = 6000;
 
 function reducer(store, action) {
@@ -52,11 +51,7 @@ function reducer(store, action) {
 }
 
 function readCollapsed() {
-  try {
-    const saved = localStorage.getItem(SIDEBAR_KEY);
-    if (saved !== null) return saved === '1';
-  } catch { /* storage unavailable */ }
-  return window.matchMedia?.(NARROW).matches ?? false;
+  return readFlag(SIDEBAR_KEY, null) ?? window.matchMedia?.(NARROW).matches ?? false;
 }
 
 // Subscribes to every chat's events. Streamed text is batched to at most one
@@ -276,7 +271,7 @@ export function App() {
     const timer = setTimeout(() => setToast(''), TOAST_MS);
     return () => clearTimeout(timer);
   }, [toast]);
-  useEffect(() => { try { localStorage.setItem(SIDEBAR_KEY, collapsed ? '1' : '0'); } catch { /* storage unavailable */ } }, [collapsed]);
+  useEffect(() => { writeFlag(SIDEBAR_KEY, collapsed); }, [collapsed]);
 
   const closeSidebarIfNarrow = () => { if (window.matchMedia?.(NARROW).matches) setCollapsed(true); };
   const select = useCallback(chatId => {
@@ -537,7 +532,7 @@ export function App() {
   const browserSolo = isBrowserSolo(browser, browserFits);
   // A request for approval is in the chat, which solo mode hides: the panel says so.
   const hiddenRequest = useMemo(() => (browserSolo ? awaitingUserNotice(store.list, selectedId, sidebarBots) : null), [browserSolo, store.list, selectedId, sidebarBots]);
-  return <div className={`app-shell${collapsed ? ' sidebar-collapsed' : ''}${browser.open ? ' browser-open' : ''}${browserSolo ? ' browser-solo' : ''}`}>
+  return <NavigationContext.Provider value={navigate}><div className={`app-shell${collapsed ? ' sidebar-collapsed' : ''}${browser.open ? ' browser-open' : ''}${browserSolo ? ' browser-solo' : ''}`}>
     <a className="skip-link" href="#input" onClick={event => { event.preventDefault(); document.getElementById('input')?.focus(); }}>Skip to message box</a>
     <Sidebar list={store.list} selectedChatId={selectedId} page={page} bots={sidebarBots} featurePacks={overview?.featurePacks}
       collapsed={collapsed} onToggle={toggleSidebar} onNewChat={newChat} onSelect={select} browserOpen={browser.open} onToggleBrowser={browser.toggle}
@@ -576,5 +571,5 @@ export function App() {
     <Splash ready={launched} version={store.updateStatus?.current?.version} onGone={() => setSplashGone(true)} />
     {workspacePromptId && <WorkspacePrompt onCancel={() => setWorkspacePromptId(null)} onResumeHere={() => resume(workspacePromptId, true)} />}
     {tour && page === 'chat' && <Tour tour={tour} onStep={tourStep} onClose={closeTour} />}
-  </div>;
+  </div></NavigationContext.Provider>;
 }
