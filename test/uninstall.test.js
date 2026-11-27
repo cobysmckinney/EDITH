@@ -130,3 +130,18 @@ test("launcher matching: a shortcut must run this copy's src/main.js", () => {
   assert.deepEqual(scannedEdithProcesses(processes, { root, selfPids: new Set([1]) }), []);
   assert.equal(sizeLabel(5 * 1_048_576), "5 MB");
 });
+
+test("a real Windows .lnk that runs this copy is found through the shortcut object", { skip: process.platform !== "win32" }, async () => {
+  const { findShortcuts } = await import("../src/update/uninstall.js");
+  const { spawnSync } = await import("node:child_process");
+  const fixture = installed();
+  const folder = join(fixture.base, "Links");
+  mkdirSync(folder);
+  const make = (name, main) => spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+    "$l = (New-Object -ComObject WScript.Shell).CreateShortcut($env:EDITH_LNK); $l.TargetPath = $env:EDITH_NODE; $l.Arguments = $env:EDITH_ARGS; $l.Save()"],
+  { encoding: "utf8", env: { ...process.env, EDITH_LNK: join(folder, name), EDITH_NODE: process.execPath, EDITH_ARGS: `"${main}" desktop` } });
+  assert.equal(make("EDITH.lnk", join(fixture.root, "src", "main.js")).status, 0);
+  assert.deepEqual(findShortcuts(fixture.root, { folders: [{ folder, admin: false }] }).map((entry) => entry.path), [join(folder, "EDITH.lnk")]);
+  assert.equal(make("EDITH.lnk", join(fixture.base, "other", "src", "main.js")).status, 0);
+  assert.deepEqual(findShortcuts(fixture.root, { folders: [{ folder, admin: false }] }), []);
+});
