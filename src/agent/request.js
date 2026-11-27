@@ -4,6 +4,7 @@
 import { readTunables } from "../config.js";
 import { taskOutcome, TaskEvidenceCapacityError } from "../task-evidence.js";
 import { reportIncident } from "../incidents.js";
+import { isSuccess } from "../outcomes.js";
 
 // How long a step may still run once the deadline has passed before the
 // request is aborted (a tool or model call that never returns).
@@ -53,7 +54,7 @@ export function createRequestDeadline(controller, deadlineMs, { graceMs = Math.m
 // A task whose record is full could not take its next step: never Finished.
 function capacityOutcome(evidence) {
   const outcome = taskOutcome(evidence);
-  return outcome === "Finished" || outcome === "Verified" ? "Partial" : outcome;
+  return isSuccess(outcome) ? "Partial" : outcome;
 }
 
 export function installRequests(ctx) {

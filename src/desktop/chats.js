@@ -13,6 +13,7 @@ import { sameFile } from "../paths.js";
 import { recordDiagnostic } from "../diagnostics.js";
 import { HEARTBEAT_MS } from "./background.js";
 import { normalizeDirectory } from "../workspace.js";
+import { isSuccess } from "../outcomes.js";
 
 export const CHAT_ID_PATTERN = /^chat-[0-9a-f]{12}$/;
 export const SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$/;
@@ -26,7 +27,6 @@ const NEEDS_ATTENTION = "Needs attention";
 const NEW_CHAT_TITLE = "New chat";
 const RUN_REPORT_ROLE = "RUN REPORT";
 const MAX_UNRECORDED_RUNS = 3;
-const GOOD_RUN_OUTCOMES = new Set(["Finished", "Verified"]);
 const BOT_CHAT_SETTLE = "A bot's chat stays with its bot. Close it instead; the bot keeps the conversation.";
 export const BACKGROUND_PHASE = "Finishing in the background";
 const BACKGROUND_BUSY = "This chat is finishing its task in the background. It opens here when the task ends; Stop ends it now.";
@@ -1036,7 +1036,7 @@ export function createChatManager(options) {
       try { bots.reported?.(chat.botId, run.started); } catch { /* reportedRuns covers this chat */ }
     }
     if (!placed) return 0;
-    chat.lastOutcome = GOOD_RUN_OUTCOMES.has(outcome) ? null : NEEDS_ATTENTION;
+    chat.lastOutcome = isSuccess(outcome) ? null : NEEDS_ATTENTION;
     chat.unseen = chat.id !== activeChatId;
     chat.lastActivity = now();
     persistList();

@@ -1,14 +1,14 @@
 // Pure view logic for the Bots page, kept out of JSX so it can be tested in Node.
+import { outcomeTone } from '../../outcomes.js';
 
-const GOOD = new Set(['Finished', 'Verified']);
-const WARN = new Set(['Partial', 'Needs verification', 'Needs attention']);
-const ERROR_STATUSES = new Set(['Failed', 'Interrupted', 'Timed out', 'Crashed', 'Failed to start']);
+// The tone of a run outcome: good, warn, bad or stopped (src/outcomes.js).
+export const runTone = outcome => outcomeTone(outcome);
 
-// The tone of a run outcome: good, warn or bad.
-export function runTone(outcome) {
-  if (GOOD.has(outcome)) return 'good';
-  if (WARN.has(outcome)) return 'warn';
-  return 'bad';
+const OUTCOME_TAG = { good: 'tag tag-sage', warn: 'tag tag-brass', bad: 'tag tag-rose', stopped: 'tag' };
+
+// The tag class an outcome is shown with, the same on every page.
+export function outcomeTagClass(outcome) {
+  return OUTCOME_TAG[runTone(outcome)] ?? 'tag';
 }
 
 // The row tag for a bot ({ label, className, error? }), or null when idle and healthy.
@@ -16,11 +16,12 @@ export function botStatus(bot) {
   if (!bot || typeof bot !== 'object') return null;
   if (bot.lastStatus === 'running') return { label: 'Running', className: 'tag tag-brass' };
   if (!bot.enabled) return { label: 'Paused', className: 'tag' };
-  if (bot.lastStatus && ERROR_STATUSES.has(bot.lastStatus)) {
+  const tone = bot.lastStatus ? runTone(bot.lastStatus) : 'good';
+  if (tone === 'bad') {
     const error = typeof bot.lastError === 'string' && bot.lastError.trim() ? bot.lastError.trim() : '';
-    return { label: bot.lastStatus, className: 'tag tag-rose', ...(error ? { error } : {}) };
+    return { label: bot.lastStatus, className: outcomeTagClass(bot.lastStatus), ...(error ? { error } : {}) };
   }
-  if (bot.lastStatus && WARN.has(bot.lastStatus)) return { label: bot.lastStatus, className: 'tag tag-brass' };
+  if (tone !== 'good') return { label: bot.lastStatus, className: outcomeTagClass(bot.lastStatus) };
   if (bot.nextRunAt && !bot.schedule) return { label: 'Queued', className: 'tag tag-sage' };
   return null;
 }
