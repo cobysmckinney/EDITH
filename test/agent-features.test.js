@@ -633,7 +633,7 @@ test('a scheduled run whose only change cannot be verified finishes and notifies
   assert.deepEqual(notifications, [{ title: 'EDITH · Receipt fixture', message: 'All done.' }]);
 });
 
-test('a scheduled run with a failed change is Blocked and notifies without its report', async () => {
+test('a scheduled run with a failed change is Blocked and its notification leads with that', async () => {
   const { addJob } = await import('../src/schedule.js');
   const { runJobHere } = await import('../src/scheduler.js');
   const job = addJob({ name: 'Failing fixture', schedule: 'every 6h', prompt: 'Submit once.' });
@@ -648,7 +648,7 @@ test('a scheduled run with a failed change is Blocked and notifies without its r
     notify: async (note) => { notifications.push(note); },
   });
   assert.equal(result.outcome, 'Blocked');
-  assert.deepEqual(notifications, [{ title: 'EDITH · Failing fixture', message: 'Blocked; inspect private session' }]);
+  assert.deepEqual(notifications, [{ title: 'EDITH · Failing fixture', message: 'Blocked: All done.' }]);
 });
 
 test('stopping an active scheduler retains ownership until the partial job settles', async () => {
