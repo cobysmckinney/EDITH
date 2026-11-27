@@ -128,8 +128,10 @@ export function changesFrom(evidence, actionIds) {
 // The report EDITH receives.
 //   outcome: { submission } (submit_report args), { prose } (a final reply
 //   without submit_report), or { stopped | failed: reason }.
-//   run: { profile, observed, changes, stats }
-export function buildReport(outcome, { profile, observed, changes, stats }) {
+//   run: { profile, observed, changes, blockedRetries, stats }; blockedRetries:
+//   its changes the host refused because a matching earlier change has an
+//   unknown effect (src/agent/tool-dispatch.js).
+export function buildReport(outcome, { profile, observed, changes, blockedRetries = 0, stats }) {
   const gaps = [];
   let status;
   let summary;
@@ -155,6 +157,9 @@ export function buildReport(outcome, { profile, observed, changes, stats }) {
   // Effects the host could not confirm keep the task from being complete.
   const unsettled = changes.filter((change) => change.state !== "verified" && change.state !== "submitted");
   if (unsettled.length) gaps.push(`${unsettled.length} change${unsettled.length === 1 ? "" : "s"} by this subagent failed, did not run, or had an unknown outcome.`);
+  if (blockedRetries > 0) {
+    gaps.push(`${blockedRetries} change${blockedRetries === 1 ? " was" : "s were"} not run: a matching earlier change has an unknown effect. Inspect its target before retrying.`);
+  }
   if (status === "complete" && gaps.length) status = "partial";
   if (!summary && !findings.length && !gaps.length) gaps.push("No result returned.");
   return {
