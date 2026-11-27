@@ -42,6 +42,13 @@ export function isSuccess(outcome) {
   return outcomeTone(outcome) === "good";
 }
 
+// The outcome of a run that went as planned but left part of the task
+// undone (a helper's report was not complete, the task's record was full):
+// Partial. Any other outcome is kept.
+export function partialOutcome(outcome) {
+  return isSuccess(outcome) ? "Partial" : outcome;
+}
+
 // The run failed or did not end properly.
 export function isFailure(outcome) {
   return outcomeTone(outcome) === "bad";

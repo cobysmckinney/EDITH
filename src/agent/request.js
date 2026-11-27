@@ -4,7 +4,7 @@
 import { readTunables } from "../config.js";
 import { taskOutcome, TaskEvidenceCapacityError } from "../task-evidence.js";
 import { reportIncident } from "../incidents.js";
-import { isSuccess } from "../outcomes.js";
+import { partialOutcome } from "../outcomes.js";
 
 // How long a step may still run once the deadline has passed before the
 // request is aborted (a tool or model call that never returns).
@@ -53,8 +53,16 @@ export function createRequestDeadline(controller, deadlineMs, { graceMs = Math.m
 
 // A task whose record is full could not take its next step: never Finished.
 function capacityOutcome(evidence) {
-  const outcome = taskOutcome(evidence);
-  return isSuccess(outcome) ? "Partial" : outcome;
+  return partialOutcome(taskOutcome(evidence));
+}
+
+// How a task turn ended, from its evidence. A subagent that did not report
+// complete leaves part of the task undone (src/agent/root-frame.js). This is
+// the one outcome the terminal, the desktop chat and a scheduled run's
+// report all show.
+function taskTurnOutcome(current, evidence) {
+  const outcome = current.needsVerification ? current.evidenceOutcome : taskOutcome(evidence);
+  return current.helpersPartial ? partialOutcome(outcome) : outcome;
 }
 
 export function installRequests(ctx) {
@@ -133,7 +141,7 @@ export function installRequests(ctx) {
     try {
       await request.run(current);
       if (isCurrent(current)) {
-        if (request.taskTurn) outcome = current.needsVerification ? current.evidenceOutcome : taskOutcome(ctx.activeTaskEvidence);
+        if (request.taskTurn) outcome = taskTurnOutcome(current, ctx.activeTaskEvidence);
         ui.activity(`Request ${current.id} finished in ${((Date.now() - current.startedAt) / 1000).toFixed(1)}s`);
       }
     } catch (err) {

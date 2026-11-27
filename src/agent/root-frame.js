@@ -15,7 +15,7 @@ import { createResponseView, createThinkingView } from "../ui-helpers.js";
 import { createTaskEvidence, taskOutcome, isVerifiable, openActions, describeActions } from "../task-evidence.js";
 import { describeAttachments, attachmentRecord, imagePartsFor } from "../attachments.js";
 import { featureRequiredGroups, restoreFeatureSessionFields } from "../features/index.js";
-import { toolLocation, summarizeToolResult } from "./tool-dispatch.js";
+import { toolLocation, summarizeToolResult, DELEGATE_TOOL_NAME } from "./tool-dispatch.js";
 import { frameState } from "./turn-loop.js";
 
 // The final reply's note on what is still open, naming each action by tool
@@ -74,6 +74,11 @@ export function installRootFrame(ctx) {
       sink: rootSink(signal),
       taskEvidence: ctx.activeTaskEvidence,
       maxRounds: () => ctx.maxToolRounds,
+      // A delegation that did not end with a complete report, for whatever
+      // reason, leaves the task at best Partial (src/agent/request.js).
+      onToolOutcome(tool, result) {
+        if (tool.name === DELEGATE_TOOL_NAME && result?.status !== "complete") current.helpersPartial = true;
+      },
       checkpointTools: (history, tools, resultStart, nextIndex) => ctx.checkpointTools(turn.tunables, history, tools, resultStart, nextIndex, mode),
       views: { response: () => createResponseView(ui, mode === "bridge"), thinking: () => createThinkingView(ui) },
       requestContext: () => ctx.rootRequestContext(turn),

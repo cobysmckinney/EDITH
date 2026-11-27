@@ -14,7 +14,8 @@ import { createReplayBuffer, REPLAY_LIMITS } from "./chats/replay-buffer.js";
 import { createChatListStore, validSelection, MAX_OPEN_CHATS, MAX_TITLE_CHARS, NEW_CHAT_TITLE } from "./chats/chat-list-store.js";
 import { createBotReports } from "./chats/bot-reports.js";
 import { createBackgroundHandoff, BACKGROUND_NOTES } from "./chats/background-handoff.js";
-import { NEEDS_ATTENTION, bounded } from "./chats/shared.js";
+import { bounded } from "./chats/shared.js";
+import { isFailure } from "../outcomes.js";
 
 // The pieces that live in ./chats/ are exported from here too.
 export { CHAT_ID_PATTERN, SESSION_ID_PATTERN, BOT_ID_PATTERN, createReplayBuffer, REPLAY_LIMITS, createChatListStore, validSelection, MAX_OPEN_CHATS, MAX_TITLE_CHARS };
@@ -117,7 +118,8 @@ export function createChatManager(options) {
     if (chat.ui.prompting) return "awaiting_approval";
     if (isWorking(chat) || chat.starting) return "working";
     if (chat.startError) return "error";
-    if (chat.unseen) return chat.lastOutcome === NEEDS_ATTENTION ? "error" : "done";
+    // Any outcome that failed or did not end properly (src/outcomes.js).
+    if (chat.unseen) return chat.lastOutcome && isFailure(chat.lastOutcome) ? "error" : "done";
     return "idle";
   }
 

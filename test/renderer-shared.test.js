@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { SETTINGS_TABS, settingsPointer } from "../src/desktop/renderer/settings-tabs.js";
 import { readStoredFlag, writeStoredFlag } from "../src/desktop/renderer/stored-flag.js";
 import { filterByWords, searchWords } from "../src/desktop/renderer/search-view.js";
-import { toneTagClass, outcomeTagClass, RUNNING_TAG, PAUSED_TAG } from "../src/desktop/renderer/outcome-tags.js";
+import { toneTagClass, outcomeTagClass, outcomeBadgeTone, RUNNING_TAG, PAUSED_TAG } from "../src/desktop/renderer/outcome-tags.js";
 import { filterSkills } from "../src/desktop/renderer/learning-view.js";
 import { filterJobs, healthTagClass } from "../src/desktop/renderer/schedule-view.js";
 import { filterBots, botStatus } from "../src/desktop/renderer/bots-view.js";
@@ -128,10 +128,16 @@ test("every page tags an outcome from one map", () => {
   assert.equal(healthTagClass(health({ ok: 3, warn: 1 })), "tag tag-brass");
   assert.equal(healthTagClass(health({ ok: 3, error: 1 })), "tag tag-rose");
   assert.equal(healthTagClass({ kind: "prompt" }), "tag");
-  // No page keeps its own map from a tone to a tag colour.
+  assert.equal(outcomeBadgeTone("Finished"), "done");
+  assert.equal(outcomeBadgeTone("Partial"), "warning");
+  assert.equal(outcomeBadgeTone("Stopped"), "stopped");
+  assert.equal(outcomeBadgeTone("Something new"), "error", "the chat badge follows the same tone");
+  // No page keeps its own map from a tone to a tag colour or a badge style.
   const folder = join(root, "src/desktop/renderer");
   for (const file of readdirSync(folder).filter((name) => /\.jsx?$/.test(name) && name !== "outcome-tags.js")) {
-    assert.doesNotMatch(readFileSync(join(folder, file), "utf8"), /\b(good|ok|fail|bad):\s*'tag\b/, file);
+    const text = readFileSync(join(folder, file), "utf8");
+    assert.doesNotMatch(text, /\b(good|ok|fail|bad):\s*'tag\b/, file);
+    assert.doesNotMatch(text, /\b(good|warn|bad):\s*'(done|warning|error)'/, file);
   }
 });
 

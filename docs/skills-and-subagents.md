@@ -48,7 +48,7 @@ Built-in subagents:
 - **verifier**: read-only, including observing the desktop. Independently checks claims or expected results and reports what it observed.
 - **worker**: can make changes with EDITH's tools (files, shell, browser and desktop). Every change is approved exactly as EDITH's own would be; the approval names the subagent that asked.
 
-A subagent finishes with `submit_report`: status (complete, partial or blocked), a summary, findings with sources, and gaps. EDITH checks the report before the conversation sees it: cited sources must be ones this subagent read, conflicting findings are flagged, and the list of changes comes from EDITH's own task evidence, never from the model. A report that ends without `submit_report`, past its budget, or after a failure is marked partial, stopped or failed.
+A subagent finishes with `submit_report`: status (complete, partial or blocked), a summary, findings with sources, and gaps. EDITH checks the report before the conversation sees it: cited sources must be ones this subagent read, conflicting findings are flagged, and the list of changes comes from EDITH's own task evidence, never from the model. A report that ends without `submit_report`, past its budget (its replies, its tool calls or the request's time budget), or after a failure is marked partial, stopped or failed; one with a change EDITH refused because a matching earlier change has an unknown effect is partial. A task with a report that is not complete ends Partial at best, the same in the terminal, the desktop chat and a scheduled run's report.
 
 What EDITH enforces for every subagent:
 

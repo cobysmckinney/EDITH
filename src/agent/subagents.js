@@ -247,6 +247,9 @@ export function installSubagents(ctx) {
       },
       acceptsLastCalls: (tools) => tools.length === 1 && tools[0].name === SUBMIT_REPORT_NAME,
       roundLimitError: limitError,
+      // The request's time budget is shared: a subagent still asking for
+      // tools when it runs out is stopped, like one out of replies.
+      deadlineError: () => Object.assign(new Error(`The ${child.agent.label} subagent was stopped: the request used its time budget before it reported.`), { subagentStop: true }),
     };
   }
 
@@ -302,6 +305,8 @@ export function installSubagents(ctx) {
       observed: new Set(),
       downloads: new Map(),
       stats: { rounds: 0, tool_calls: 0 },
+      // Its changes refused because a matching earlier one has an unknown effect.
+      blockedRetries: 0,
       maxRounds: () => profile.maxRounds,
       // Before a child dispatches, the conversation's recovery record is
       // saved again: there the delegate_task call is already marked in
@@ -329,6 +334,7 @@ export function installSubagents(ctx) {
       onReply: () => { child.stats.rounds++; },
       onToolOutcome(tool, result, failed) {
         if (!failed) for (const ref of readSources(tool, result, child.downloads)) child.observed.add(ref);
+        if (result?.blocked_by_unknown) child.blockedRetries++;
       },
     });
     return child;
@@ -360,7 +366,8 @@ export function installSubagents(ctx) {
       if (parent.current.desktopHolder === child) parent.current.desktopHolder = null;
     }
     const stats = { rounds: child.stats.rounds, tool_calls: child.stats.tool_calls, duration_ms: Date.now() - started };
-    const report = buildReport(outcome, { profile, observed: child.observed, changes: changesFrom(child.taskEvidence, child.ownActions), stats });
+    const report = buildReport(outcome, { profile, observed: child.observed, changes: changesFrom(child.taskEvidence, child.ownActions),
+      blockedRetries: child.blockedRetries, stats });
     recordDiagnostic("subagent_finished", { kind: profile.builtIn ? profile.name : "custom", outcome: report.status,
       rounds: stats.rounds, tool_calls: stats.tool_calls, duration_ms: stats.duration_ms, depth: child.depth });
     child.sink.activity(`Finished (${report.status}) after ${stats.rounds} replies and ${stats.tool_calls} tool calls`);
