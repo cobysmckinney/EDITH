@@ -85,6 +85,67 @@ test("uploads name existing regular files by absolute path, and never echo a pat
   }
 });
 
+test("a fill names each control once, with exactly one value, before anything is entered", () => {
+  const fields = [{ ref: "e1", text: "Ada", replace: false }, { ref: "e2", options: ["Canada"] }, { ref: "e3", checked: true }];
+  assert.deepEqual(validateBrowserCall({ operation: "fill", tab: "t1", fields, submit_ref: "e9" }).args, { tab: "t1", fields, submit_ref: "e9" });
+  const many = Array.from({ length: operations.MAX_FILL_FIELDS + 1 }, (_, index) => ({ ref: `e${index + 1}`, text: "x" }));
+  for (const [call, problem] of [
+    [{ fields: [] }, /fill takes 1-30 fields/],
+    [{ fields: many }, /fill takes 1-30 fields/],
+    [{ fields: "e1=Ada" }, /invalid fields/],
+    [{ fields: ["e1"] }, /field 1 must be an object/],
+    [{ fields: [{ text: "Ada" }] }, /field 1 needs a ref/],
+    [{ fields: [{ ref: "e1", text: "a" }, { ref: "e1", text: "b" }] }, /field 2 repeats ref e1/],
+    [{ fields: [{ ref: "e1" }] }, /exactly one of text, options or checked/],
+    [{ fields: [{ ref: "e1", text: "a", checked: true }] }, /exactly one of text, options or checked/],
+    [{ fields: [{ ref: "e1", value: "a" }] }, /exactly one of text, options or checked/],
+    [{ fields: [{ ref: "e1", options: [] }] }, /field 1: invalid options/],
+    [{ fields: [{ ref: "e1", checked: "yes" }] }, /field 1: invalid checked/],
+    [{ fields: [{ ref: "e1", text: "x".repeat(16_001) }] }, /field 1: invalid text/],
+    [{ fields: [{ ref: "e1", options: ["a"], replace: true }] }, /replace .* goes with text only/],
+    [{ fields: [{ ref: "e1", text: "a" }], submit_ref: "e1" }, /submit_ref is the control to click after the fields/],
+    [{ fields: [{ ref: "e1", text: "a" }], submit_ref: "Save" }, /invalid submit_ref/],
+  ]) assert.throws(() => validateBrowserCall({ operation: "fill", tab: "t1", ...call }), problem, JSON.stringify(call).slice(0, 80));
+  assert.equal(browserOperationEffect("fill"), "mutating");
+});
+
+test("an action can return the new outline; tables and downloads are asked for exactly", () => {
+  assert.deepEqual(validateBrowserCall({ operation: "open", url: "https://example.com/", snapshot: true, query: "Sign in", links: true }).args,
+    { url: "https://example.com/", snapshot: true, query: "Sign in", links: true });
+  for (const operation of ["navigate", "back", "forward", "reload", "click", "type", "press", "select", "fill", "dialog", "wait_for"]) {
+    assert.match(operations.browserOperationGuide(), new RegExp(`(^|; )${operation}\\([^)]*\\)\\+`), operation);
+  }
+  assert.match(operations.browserOperationGuide(), /snapshot\(tab, query\?, offset\?, max_items\?, links\?\);/);
+  assert.match(operations.browserOperationGuide(), /screenshot\(tab\);/, "an operation that looks is not marked");
+  assert.deepEqual(validateBrowserCall({ operation: "read", tab: "t1", ref: "e4", format: "table", save: true, links: true, offset: 40 }).args,
+    { tab: "t1", ref: "e4", format: "table", save: true, links: true, offset: 40 });
+  assert.deepEqual(validateBrowserCall({ operation: "wait_for", tab: "t1", download: true, timeout_ms: 15_000 }).args, { tab: "t1", download: true, timeout_ms: 15_000 });
+  for (const [call, problem] of [
+    [{ operation: "click", tab: "t1", ref: "e1", query: "Save" }, /query and links go with snapshot: true/],
+    [{ operation: "click", tab: "t1", ref: "e1", snapshot: false, links: true }, /query and links go with snapshot: true/],
+    [{ operation: "click", tab: "t1", ref: "e1", snapshot: "yes" }, /invalid snapshot/],
+    [{ operation: "scroll", tab: "t1", delta_y: 10, snapshot: true }, /unknown argument snapshot/],
+    [{ operation: "read", tab: "t1", format: "table" }, /needs the ref of a table/],
+    [{ operation: "read", tab: "t1", ref: "e1", format: "csv" }, /invalid format/],
+    [{ operation: "read", tab: "t1", ref: "e1", save: true }, /save and links go with format "table"/],
+    [{ operation: "read", tab: "t1", links: true }, /save and links go with format "table"/],
+    [{ operation: "wait_for", tab: "t1", download: false }, /exactly one condition/],
+    [{ operation: "wait_for", tab: "t1", download: true, text: "Done" }, /exactly one condition/],
+    [{ operation: "wait_for", tab: "t1", download: true, snapshot: true }, /download does not take snapshot/],
+  ]) assert.throws(() => validateBrowserCall(call), problem, JSON.stringify(call));
+});
+
+test("a table page holds at least one row, and its CSV quotes what needs quoting", async () => {
+  const { tablePage, tableCsv } = await import("../src/browser/page-table.js");
+  const rows = [["a", "x".repeat(50)], ["b", "y"], ["c", "z"]];
+  assert.deepEqual(tablePage(rows, { maxChars: 10 }), { rows: [rows[0]], total_rows: 3, offset: 0, next_offset: 1 });
+  assert.deepEqual(tablePage(rows, { offset: 1, maxChars: 1_000 }), { rows: rows.slice(1), total_rows: 3, offset: 1 });
+  assert.deepEqual(tablePage(rows, { offset: 9 }), { rows: [], total_rows: 3, offset: 9 });
+  assert.equal(tableCsv({ columns: ["Name", "Note"], rows: [["Smith, Ada", 'said "hi"'], ["Line\nbreak", " padded"]] }),
+    'Name,Note\r\n"Smith, Ada","said ""hi"""\r\n"Line\nbreak"," padded"\r\n');
+  assert.equal(tableCsv({ columns: null, rows: [["1"]] }), "1\r\n");
+});
+
 test("looking is read-only; anything that can change a page or the tabs is not", () => {
   for (const name of ["status", "tabs", "snapshot", "read", "screenshot", "scroll", "wait_for", "downloads", "show"]) assert.equal(browserOperationEffect(name), "read-only", name);
   for (const name of ["open", "navigate", "back", "forward", "reload", "close_tab", "click", "type", "press", "select", "upload", "dialog"]) assert.equal(browserOperationEffect(name), "mutating", name);

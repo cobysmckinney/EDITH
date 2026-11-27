@@ -192,11 +192,11 @@ test("base guidance and the computer skill tell the model to work alongside the 
   const context = buildRuntimeContext("native", "", false, [], TOOL_DEFINITIONS, {});
   assert.match(context, /work alongside the user/i);
   assert.match(context, /Never launch, open or focus apps/);
-  assert.match(context, /stop and ask the user/);
+  assert.match(context, /ask the user with ask_user/);
   assert.match(context, /flags as risky/);
   assert.match(COMPUTER_SKILL_TEXT, /Work alongside the user, not instead of them/);
   assert.match(COMPUTER_SKILL_TEXT, /SendKeys/);
-  assert.match(COMPUTER_SKILL_TEXT, /stop and ask the user/);
+  assert.match(COMPUTER_SKILL_TEXT, /ask the user with ask_user/);
   assert.match(COMPUTER_SKILL_SUMMARY, /Never launch, focus or send input to apps through run_shell/);
 });
 

@@ -167,6 +167,10 @@ function UpdateReadyBar({ view, onError }) {
   </div>;
 }
 
+const WELCOME_SINCE_KEY = 'edith.welcomeSince';
+function readWelcomeSince() { try { return localStorage.getItem(WELCOME_SINCE_KEY); } catch { return null; } }
+function writeWelcomeSince(value) { try { localStorage.setItem(WELCOME_SINCE_KEY, value); } catch { /* storage unavailable */ } }
+
 export function App() {
   const [store, dispatch] = useReducer(reducer, undefined, createStore);
   const [page, setPage] = useState('chat');
@@ -218,7 +222,18 @@ export function App() {
   const chat = selectedId ? store.chats[selectedId] : null;
   const summary = store.list.find(item => item.id === selectedId) ?? null;
   const refresh = store.scheduleVersion + store.runsFinished;
-  const { data: overview } = useLoader(api.overview, refresh);
+  // The welcome brief lists the runs since the user last left this window.
+  const [overviewSince, setOverviewSince] = useState(readWelcomeSince);
+  useEffect(() => {
+    const leave = () => writeWelcomeSince(new Date().toISOString());
+    const back = () => setOverviewSince(readWelcomeSince());
+    window.addEventListener('blur', leave);
+    window.addEventListener('beforeunload', leave);
+    window.addEventListener('focus', back);
+    return () => { window.removeEventListener('blur', leave); window.removeEventListener('beforeunload', leave); window.removeEventListener('focus', back); };
+  }, []);
+  const loadOverview = useCallback(() => api.overview(overviewSince), [overviewSince]);
+  const { data: overview } = useLoader(loadOverview, refresh);
   const { data: botsData, reload: reloadBots } = useLoader(api.bots.view, refresh);
 
   const report = useCallback(error => {
@@ -380,6 +395,8 @@ export function App() {
     forceQuit: () => api.forceQuit().catch(report),
     attach: chatId => setAttachRequest({ chatId, nonce: Date.now() }),
     navigate, report, useModel: switchModel,
+    // A run on the welcome brief: the bot's chat, or the task's run.
+    openRun: run => (run.bot ? openBot(run.jobId) : run.session ? resume(run.session) : navigate('schedule')),
     // The chat with a bot: run the bot unattended, open its page, close the
     // chat. (runBot and showBots are defined below; they are called later.)
     runBot: botId => runBot(botId),
@@ -445,6 +462,13 @@ export function App() {
   const manageBot = useCallback(botId => showBots(botId), []);
   const newBot = useCallback(() => showBots('new'), []);
   const runBot = useCallback(botId => { api.bots.action(botId, 'run').then(reloadBots, report); }, []);
+  // A run's notification was clicked: that bot's chat, that task's run.
+  useEffect(() => api.chats.onEvent(event => {
+    if (event?.type !== 'open-run') return;
+    if (event.botId) openBot(event.botId);
+    else if (event.sessionId) resume(event.sessionId);
+    else navigate('schedule');
+  }), []);
   // A focus request applies to one visit of the Bots page.
   useEffect(() => { if (page !== 'bots') setBotFocus(null); }, [page]);
   const showMemory = useCallback(name => { setMemoryFocus({ name, nonce: Date.now() }); navigate('memory'); }, []);
@@ -480,7 +504,7 @@ export function App() {
       {page !== 'chat' && collapsed && <button type="button" className="icon-button show-sidebar" onClick={() => setCollapsed(false)} aria-label="Show sidebar">☰</button>}
       {page === 'memory' && <MemoryPage refresh={refresh} focus={memoryFocus} onError={report} onChanged={() => {}} onOpenSession={id => resume(id)} />}
       {page === 'bots' && <BotsPage refresh={refresh} focus={botFocus} onChanged={reloadBots} onError={report} onChat={openBot} onTeach={teachBot} onOpenSession={id => resume(id)} />}
-      {page === 'schedule' && <SchedulePage refresh={refresh} onError={report} onChanged={() => {}} onOpenSession={id => resume(id)} />}
+      {page === 'schedule' && <SchedulePage refresh={refresh} onError={report} onChanged={reloadBots} onOpenSession={id => resume(id)} onOpenBot={openBot} />}
       {page === 'skills' && <SkillsPage refresh={refresh} onError={report} onCompose={compose} />}
       {page === 'scripts' && overview?.featurePacks?.windowsAdmin === true && <ScriptsPage refresh={refresh} onError={report} onCompose={compose} />}
       {page === 'usage' && <UsagePage refresh={refresh} />}

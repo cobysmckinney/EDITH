@@ -112,17 +112,21 @@ function reclaimStaleLock(path, stale) {
   return true;
 }
 
-function createLock(path, owner) {
+// Who may hold the lock, as schedulerStatus reports it.
+const SCHEDULER_ROLES = new Set(["desktop", "terminal", "background"]);
+
+function createLock(path, owner, role = null) {
   try {
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-    writeFileSync(path, JSON.stringify({ pid: process.pid, owner, started: new Date().toISOString(), process_started: PROCESS_STARTED_AT }),
+    writeFileSync(path, JSON.stringify({ pid: process.pid, owner, started: new Date().toISOString(), process_started: PROCESS_STARTED_AT,
+      ...(SCHEDULER_ROLES.has(role) ? { role } : {}) }),
       { mode: 0o600, flag: "wx" });
     return readLock(path).owner === owner;
   } catch { return false; }
 }
 
 // Returns true when this process holds the lock afterwards.
-export function acquireSchedulerLock(path = LOCK_PATH, owner = DEFAULT_OWNER) {
+export function acquireSchedulerLock(path = LOCK_PATH, owner = DEFAULT_OWNER, role = null) {
   let current = null;
   try { current = readLock(path); }
   catch (error) { if (error.code !== "ENOENT") return false; } // Unreadable or mid-write: not ours to touch.
@@ -130,7 +134,7 @@ export function acquireSchedulerLock(path = LOCK_PATH, owner = DEFAULT_OWNER) {
     if (current.pid === process.pid && current.owner === owner) return true;
     if (lockOwnerAlive(current) || !reclaimStaleLock(path, current)) return false;
   }
-  const acquired = createLock(path, owner);
+  const acquired = createLock(path, owner, role);
   if (acquired) pruneReclaimMarkers(path);
   return acquired;
 }
@@ -150,7 +154,9 @@ function blockedReason(lock) {
   return `The previous scheduler (pid ${lock.pid}) exited without releasing its lock. EDITH reclaims it on its next check and marks any task it was running as interrupted, without re-running it.`;
 }
 
-// { running, blocked, reason? , pid?, self?, since? }
+// { running, blocked, reason? , pid?, self?, since?, role? } where role is
+// "desktop", "terminal" or "background" (the sign-in daemon), when the
+// holder stated it.
 export function schedulerStatus(path = LOCK_PATH) {
   let lock;
   try { lock = readLock(path); }
@@ -158,7 +164,10 @@ export function schedulerStatus(path = LOCK_PATH) {
     if (error.code === "ENOENT") return { running: false, blocked: false };
     return { running: false, blocked: true, reason: "The scheduler lock file is unreadable. Check that no EDITH scheduler is running, then delete ~/.edith/scheduler.lock." };
   }
-  if (lockOwnerAlive(lock)) return { running: true, blocked: false, pid: lock.pid, self: lock.pid === process.pid, since: lock.started };
+  if (lockOwnerAlive(lock)) {
+    return { running: true, blocked: false, pid: lock.pid, self: lock.pid === process.pid, since: lock.started,
+      ...(SCHEDULER_ROLES.has(lock.role) ? { role: lock.role } : {}) };
+  }
   return { running: false, blocked: true, pid: lock.pid, reason: blockedReason(lock) };
 }
 
@@ -184,15 +193,17 @@ function parseJobResult(stdout) {
 
 // Launches one job in a child process and resolves with its result. Under
 // Electron, ELECTRON_RUN_AS_NODE makes the same executable behave as Node.
+// env: more variables for the run (OWNER_NOTIFIES_ENV when the scheduler's
+// owner raises the run's notification itself).
 // serve(child): the owner serves the run over its IPC channel (the desktop's
 // browser, src/browser/run-channel.js); only such a run is told it may ask.
-export function spawnJobProcess(job, { onSpawn = () => {}, timeoutMs = JOB_TIMEOUT_MS, serve = null } = {}) {
+export function spawnJobProcess(job, { onSpawn = () => {}, timeoutMs = JOB_TIMEOUT_MS, env = {}, serve = null } = {}) {
   return new Promise((resolve) => {
     const cwd = job.workspace && existsSync(job.workspace) ? job.workspace : homedir();
-    const { [BROWSER_CHANNEL_ENV]: _inherited, ...env } = process.env;
+    const { [BROWSER_CHANNEL_ENV]: _inherited, ...runEnv } = { ...process.env, ...env };
     const offers = serve ? { [BROWSER_CHANNEL_ENV]: "1" } : {};
     const child = spawn(process.execPath, [MAIN_PATH, "run-job", job.id], {
-      cwd, env: { ...env, ...offers, ELECTRON_RUN_AS_NODE: "1", EDITH_SCHEDULED_CHILD: "1" }, stdio: ["ignore", "pipe", "pipe", "ipc"],
+      cwd, env: { ...runEnv, ...offers, ELECTRON_RUN_AS_NODE: "1", EDITH_SCHEDULED_CHILD: "1" }, stdio: ["ignore", "pipe", "pipe", "ipc"],
       windowsHide: true, detached: process.platform !== "win32",
     });
     if (child.pid) {
@@ -356,10 +367,44 @@ async function reportSilentRun(job, run, notify) {
       errors: run.error ? [String(run.error)] : [], sessionId: null, workspace: job.workspace });
   } catch (error) { recordDiagnostic("scheduled_run_record_failed", { job: job.id, phase: "scheduler", error }); }
   if (notify) {
-    try { await notify({ title: `EDITH · ${job.name}`.slice(0, 200), message: `${run.outcome}. ${note}`.slice(0, 480) }); } catch {}
+    try { await notify({ title: noticeTitle(job), message: `${run.outcome}. ${note}`.slice(0, 480), job: noticeJob(job), result: { outcome: run.outcome, runRecord: path } }); } catch {}
   }
   return path;
 }
+
+// What a run's notification says. A notification is seen outside EDITH (on
+// the lock screen, in the notification centre), so it carries the outcome
+// and only the opening of the report: its first sentences, at most
+// NOTICE_REPORT_CHARS, without Markdown. The report asks runs to lead with
+// what needs the user's attention, so that is what a failure shows. Subagent
+// coverage, when a run used helpers, follows it.
+const NOTICE_REPORT_CHARS = 200;
+const noticeTitle = (job) => `EDITH · ${job.name}`.slice(0, 200);
+const noticeJob = (job) => ({ id: job.id, name: job.name, kind: job.kind ?? null });
+
+export function reportOpening(reply, limit = NOTICE_REPORT_CHARS) {
+  const paragraph = String(reply ?? "").split(/\n\s*\n/).map((part) => part
+    .replace(/^\s{0,3}#{1,6}\s.*$/gm, "").replace(/^\s*[-*+]\s+/gm, "").replace(/[*_`]+/g, "")
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\s+/g, " ").trim()).find(Boolean) ?? "";
+  if (paragraph.length <= limit) return paragraph;
+  const cut = paragraph.slice(0, limit);
+  const sentence = cut.search(/[.!?](?=\s[^.!?]*$)/);
+  if (sentence > limit / 3) return cut.slice(0, sentence + 1);
+  return `${cut.slice(0, cut.lastIndexOf(" ") > limit / 2 ? cut.lastIndexOf(" ") : limit - 1).trimEnd()}…`;
+}
+
+export function runNoticeMessage(outcome, reply, coverage = null) {
+  const opening = reportOpening(reply);
+  const helpers = coverage ? ` · Helpers ${coverage.partial ? "partial" : "complete"}${coverage.gaps ? ` (${coverage.gaps} ${coverage.gaps === 1 ? "gap" : "gaps"})` : ""}` : "";
+  // A run that went as planned speaks for itself; any other leads with how it ended.
+  const lead = ["Finished", "Verified"].includes(outcome) && opening ? opening : `${outcome}${opening ? `: ${opening}` : "."}`;
+  return `${lead}${helpers}`.slice(0, 480);
+}
+
+// Set by a scheduler whose owner raises run notifications itself (the
+// desktop app, so a click opens the run): the run then returns its
+// notification in its result instead of showing it.
+export const OWNER_NOTIFIES_ENV = "EDITH_OWNER_NOTIFIES";
 
 // The desktop notification of a run, for startScheduler's `notify`.
 export async function sendRunNotification(args) {
@@ -368,9 +413,13 @@ export async function sendRunNotification(args) {
 
 // The in-process loop. onEvent receives { type: "started"|"finished", job, result };
 // a "finished" event has removed: true when the job was removed while it ran.
-// notify({ title, message }) announces a run that could not announce itself
-// (sendRunNotification in the apps; without it such a run is only recorded).
-export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob = spawnJobProcess, keepAlive = false, notify = null } = {}) {
+// notify({ title, message, job, result }) announces a run that could not
+// announce itself (sendRunNotification in the apps; without it such a run is
+// only recorded). ownerNotifies: every run's notification goes through
+// notify (the desktop app's, which a click opens); runs then show none.
+// role: who runs the scheduler ("desktop", "terminal" or "background"),
+// stated in the lock for schedulerStatus.
+export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob = spawnJobProcess, keepAlive = false, notify = null, ownerNotifies = false, role = null } = {}) {
   let running = false;
   let stopped = false;
   const owner = randomUUID();
@@ -396,7 +445,7 @@ export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob
     recordDiagnostic("scheduled_job_started", { job: job.id });
     onEvent({ type: "started", job });
     let result;
-    try { result = await runJob(job, { onSpawn: (pid) => recordChildProcess(job, pid) }); }
+    try { result = await runJob(job, { onSpawn: (pid) => recordChildProcess(job, pid), ...(ownerNotifies && notify ? { env: { [OWNER_NOTIFIES_ENV]: "1" } } : {}) }); }
     catch (error) { result = { outcome: "Failed to start", error: error.message }; }
     // The job was removed while it ran, and its process stopped with it
     // (removeScheduledJob): nothing is left to finish, record or announce.
@@ -406,6 +455,9 @@ export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob
       return;
     }
     finishJob(job, result, await keptFields(job, result));
+    if (ownerNotifies && notify && result.notice?.message) {
+      try { await notify({ title: noticeTitle(job), message: String(result.notice.message).slice(0, 480), job: noticeJob(job), result }); } catch {}
+    }
     if (!result.runRecord) {
       const runRecord = await reportSilentRun(job, { started: new Date(started).toISOString(), outcome: result.outcome, error: result.error }, notify);
       if (runRecord) result = { ...result, runRecord };
@@ -431,7 +483,7 @@ export function startScheduler({ onEvent = () => {}, intervalMs = 30_000, runJob
 
   async function tick() {
     if (running || stopped) return;
-    if (!readTunables().tunables.schedulerEnabled || !acquireSchedulerLock(LOCK_PATH, owner)) return;
+    if (!readTunables().tunables.schedulerEnabled || !acquireSchedulerLock(LOCK_PATH, owner, role)) return;
     running = true;
     try {
       await reportInterruptedRuns();
@@ -589,9 +641,10 @@ export async function runDirectJobHere(job, { notify, kind } = {}) {
     evidence: definition?.evidence ?? "direct job (no model)" });
   recordDiagnostic(`${String(job.kind).replace(/[^a-z0-9]/gi, "_").slice(0, 24)}_job_finished`, { job: job.id, ok: outcome === "Finished", phase: "run-job" });
   if (notify && message) {
-    try { await notify({ title: `EDITH · ${job.name}`.slice(0, 200), message }); } catch {}
+    try { await notify({ title: noticeTitle(job), message }); } catch {}
   }
-  return { ...extra, outcome, sessionId: null, runRecord, reply: (summary ?? reply).slice(0, 2_000), error: errors[0] };
+  return { ...extra, outcome, sessionId: null, runRecord, reply: (summary ?? reply).slice(0, 2_000), error: errors[0],
+    ...(message ? { notice: { message: String(message).slice(0, 480) } } : {}) };
 }
 
 // With LEARNING_SCHEDULED=1 a run starts a learning review as its task ends,
@@ -629,7 +682,7 @@ export async function runJobHere(jobId, { createAgent, notify } = {}) {
   let startedAgent = false;
   // The bot being run may write its own notebook, and nothing else (features/bots.js).
   const bots = isBotJob(job) ? await import("./bots.js") : null;
-  bots?.setActiveBotRun(job.id);
+  bots?.setActiveBotRun(job.id, { started });
   // The run is shown what the bot's chat said since its notebook was last
   // updated; that is settled once the run has rewritten the notebook.
   const chatTakenIn = bots?.handOffPendingChat(job.id);
@@ -665,12 +718,11 @@ export async function runJobHere(jobId, { createAgent, notify } = {}) {
   const reply = ui.finalReply ?? "";
   errors.push(...ui.errors);
   const runRecord = writeRunRecord(job, { started, finished: new Date().toISOString(), outcome, reply, errors, sessionId, evidence, coverage });
+  const message = runNoticeMessage(outcome, reply || (errors[0] ?? ""), coverage);
   if (notify) {
-    const summary = coverage ? `${outcome} · helper ${coverage.partial ? 'partial' : 'complete'} (${coverage.gaps} gaps); inspect private session` :
-      (["Finished", "Verified"].includes(outcome) ? reply.replace(/\s+/g, " ").trim() : `${outcome}; inspect private session`);
-    try { await notify({ title: `EDITH · ${job.name}`.slice(0, 200), message: (summary || outcome).slice(0, 480) }); } catch {}
+    try { await notify({ title: noticeTitle(job), message }); } catch {}
   }
-  return { outcome, sessionId, runRecord, reply: reply.slice(0, 2_000), error: errors[0] };
+  return { outcome, sessionId, runRecord, reply: reply.slice(0, 2_000), error: errors[0], notice: { message } };
 }
 
 async function useOwnersBrowser() {
@@ -685,7 +737,8 @@ async function useOwnersBrowser() {
 export async function runJobCli(jobId) {
   const disarm = process.env.EDITH_SCHEDULED_CHILD === '1' ? installScheduledJobFence() : null;
   try {
-    const notify = sendRunNotification;
+    // The scheduler's owner may raise this run's notification itself.
+    const notify = process.env[OWNER_NOTIFIES_ENV] === "1" ? null : sendRunNotification;
     // Direct jobs (health checks) never load the agent (and so never reach a model).
     const job = findJob(jobId);
     // The run's browser tool asks the desktop app that started it, or says

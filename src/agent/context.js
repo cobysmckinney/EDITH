@@ -74,21 +74,25 @@ function initialState() {
   };
 }
 
-// Read-only tools run concurrently and each may need approval. One prompt
-// at a time: the desktop replaces an open prompt (recorded as a denial)
-// and the REPL would route an answer to the wrong prompt.
-function createSerialConfirmation(ui) {
-  let approvalQueue = Promise.resolve();
-  return function confirmSerially(tool, options) {
-    const { signal } = options;
-    const answer = approvalQueue.then(() => {
+// Read-only tools run concurrently and each may need approval (or ask the
+// user a question, ask_user). One prompt at a time: the desktop replaces an
+// open prompt (recorded as a denial) and the REPL would route an answer to
+// the wrong prompt. While a prompt is open the request's deadline is held:
+// time spent waiting on the user does not count (src/agent/request.js).
+function createSerialPrompts(ctx, ui) {
+  let promptQueue = Promise.resolve();
+  function promptSerially(show, { signal } = {}) {
+    const answer = promptQueue.then(async () => {
       signal?.throwIfAborted();
-      return ui.confirmTool(tool, options);
+      const release = ctx.operation?.deadline?.hold() ?? (() => {});
+      try { return await show(); } finally { release(); }
     });
     const settled = signal ? awaitWithSignal(answer, signal) : answer;
-    approvalQueue = settled.catch(() => {});
+    promptQueue = settled.catch(() => {});
     return settled;
-  };
+  }
+  const confirmSerially = (tool, options) => promptSerially(() => ui.confirmTool(tool, options), options);
+  return { promptSerially, confirmSerially };
 }
 
 // Context windows the endpoints' model listings report, shared by every chat
@@ -126,7 +130,7 @@ function createServices(ctx, ui, dependencies) {
     // Feature dispatch hooks: claims and pre-dispatch refusals per call.
     featureClaims: new WeakMap(),
     featureRefusals: new WeakMap(),
-    confirmSerially: createSerialConfirmation(ui),
+    ...createSerialPrompts(ctx, ui),
     agentToolHandlers: createAgentHandlers(ctx, ui),
   };
 }

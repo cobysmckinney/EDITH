@@ -153,6 +153,7 @@ import bots from "./bots.js";
 import browser from "./browser.js";
 import msgraph from "./msgraph.js";
 import skillEdit from "./skill-edit.js";
+import documents from "./documents.js";
 import { loadWindowsAdminPack } from "./windows-admin.js";
 import { declareInteractiveWebRoute } from "../web-routing.js";
 
@@ -162,7 +163,7 @@ const admin = await loadWindowsAdminPack();
 // is first: its "batch" group keeps its place at the top of the catalog.
 // New features go last, so the tools before them keep their place.
 const ALL_FEATURES = [batchLedger, shellSession, admin.scriptCheck, admin.health, admin.windowsEvents, admin.changes, learning,
-  admin.scripts, admin.elevation, admin.remoteHosts, bots, browser, msgraph, skillEdit].filter(Boolean);
+  admin.scripts, admin.elevation, admin.remoteHosts, bots, browser, msgraph, skillEdit, documents].filter(Boolean);
 
 // Whether a feature declaration supports a platform (see `platforms` above).
 export function supportsPlatform(feature, platform = process.platform) {

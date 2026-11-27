@@ -478,6 +478,30 @@ test("a subagent's own model is used only when a saved, enabled provider serves 
   assert.equal(resolveSubagentModel(null, () => providers), null);
 });
 
+test("a subagent on its own model is budgeted for that model's window, not the chat's", async (t) => {
+  const { PROVIDERS_PATH } = await import("../src/constants.js");
+  const { saveProvider } = await import("../src/providers.js");
+  t.after(() => rmSync(PROVIDERS_PATH, { force: true }));
+  saveProvider({ name: "Chat", apiUrl: "https://fixture.invalid/v1", apiKey: "fixture-not-a-secret", toolMode: "native", model: "fixture", contextTokens: "200000" });
+  saveProvider({ name: "Small", apiUrl: "https://small.invalid/v1", apiKey: "small-fixture", toolMode: "native", model: "small-model", contextTokens: "65536" });
+  saveSubagentSettings({ enabled: true, profiles: { worker: { model: "small-model" } } });
+  const budgets = [];
+  const { api } = router({
+    root: delegating(["delegate_task", { agent: "worker", task: "Summarize" }]),
+    child: () => report({ summary: "Summarized." }),
+  });
+  const recording = async (messages, onText, signal, options) => {
+    budgets.push([subagentOf(messages)?.name ?? "chat", options.tuning.contextBudget?.source, options.tuning.contextBudget?.tokens]);
+    return api(messages, onText, signal, options);
+  };
+  const ui = mockUi();
+  const agent = createAgent(ui, { executeLlmCall: recording, loadCustomTools: async () => [], contextWindows: { known: () => null, refresh: async () => false } });
+  await agent.start();
+  await agent.submit("Delegate a summary");
+  assert.deepEqual(budgets[0], ["chat", "model", 200_000]);
+  assert.deepEqual(budgets.find(([who]) => who === "worker"), ["worker", "model", 65_536]);
+});
+
 // ---------------------------------------------------------------- desktop --
 
 test("desktop events nest a subagent's steps under its delegation without touching the status line", async () => {

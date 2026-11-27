@@ -309,6 +309,9 @@ test("a follow-up is accepted for a task that continued by itself after a usage-
   assert.equal(chat.agent.busy, false);
   assert.throws(() => manager.updateTask(chatId, "none", "too late"), /No in-flight task update/, "an idle chat still has nothing to update");
   // The continuation is started by the agent itself, not through the manager.
+  // Its timer is unref'd (a pending resume never keeps EDITH running), so
+  // poll: awaiting the promise alone would leave the test an empty event loop.
+  await until(() => requests >= 2, "automatic continuation");
   await entered.promise;
   assert.equal(chat.agent.busy, true);
   assert.equal(chat.submitting, false);
