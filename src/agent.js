@@ -142,6 +142,12 @@ export function createAgent(ui, dependencies = {}) {
     debugState: () => debugState(ctx),
     syncSettings: ctx.syncSettings,
     persistConversation: ctx.persistConversation,
+    // The name the user gave this conversation (null: none) and whether
+    // History keeps it; updateConversation({ title, kept }) changes either and
+    // saves the idle conversation (src/agent/recovery.js).
+    get conversationTitle() { return ctx.conversationTitle; },
+    get kept() { return ctx.conversationKept === true; },
+    updateConversation: (changes) => ctx.updateConversation(changes),
     // Places a message in the idle conversation for the user to read
     // ({ label, note, text }, src/agent/host-posts.js). false while busy.
     postMessage: (post) => ctx.postMessage(post),

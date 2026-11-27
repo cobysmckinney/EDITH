@@ -31,15 +31,17 @@ export const COMMANDS = [
     "Remove an action from completion scope, retaining its historical outcome\n" +
     "and unknown-effect retry protection." },
   { name: "/save", description: "Save this conversation", help:
-    "Save the idle conversation privately in ~/.edith/sessions." },
+    "Save the idle conversation privately in ~/.edith/sessions and keep it:\n" +
+    "History never removes a kept conversation to stay within its budget." },
   { name: "/sessions", description: "Browse saved conversations", helpUsage: "/sessions [delete <id> [<id> ...]]", help:
-    "List manual saves and recovery checkpoints, or delete a saved record." },
+    "List saved conversations and recovery checkpoints, or delete a saved record." },
   { name: "/resume", description: "Continue a saved conversation", usage: "<id> [--here]", help:
     "Restore idle history without running saved operations. --here explicitly accepts\n" +
     "a different workspace; current endpoint/model stay unchanged. Inspect uncertain\n" +
     "tool outcomes before continuing. Tool mode is restored for this conversation.\n" +
-    "Automatic atomic recovery is on by default at tool/turn boundaries; newest 10\n" +
-    "inactive recovery records are retained, plus live/unknown-owner records.\n" +
+    "Automatic atomic recovery is on by default at tool/turn boundaries. Every\n" +
+    "conversation is kept until you delete it, within History's budget (the\n" +
+    "oldest conversations not kept go first; /save keeps one).\n" +
     "Set RECOVERY_ENABLED=0 in ~/.edith/config to disable future checkpoints." },
   { name: "/settings", description: "Configure EDITH", help:
     "Open Settings. Change API URL, API key, model, tool mode, and AGENTS.md." },

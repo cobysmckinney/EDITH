@@ -719,18 +719,22 @@ test("the newest conversation of each bot's chat survives recovery pruning and i
   raw("recovery-bot-old", day(1), bot.id);
   raw("recovery-bot-new", day(2), bot.id);
   raw("recovery-gone", day(3), gone.id);
-  for (let index = 0; index < sessions.MAX_RECOVERY_FILES; index++) raw(`recovery-plain-${index}`, day(10 + index), null);
+  // History's budget, here ten conversations: thirteen are saved.
+  const limits = { conversations: 10, bytes: Number.MAX_SAFE_INTEGER };
+  for (let index = 0; index < limits.conversations; index++) raw(`recovery-plain-${index}`, day(10 + index), null);
   assert.equal(botsData.botChatSession(bot.id), "recovery-bot-new");
   assert.equal(botsData.botChatDirectory.session(bot.id), "recovery-bot-new");
   assert.deepEqual(botsData.botChatDirectory.find(bot.id), { id: bot.id, name: "Keeper" });
   assert.equal(botsData.botChatDirectory.find("ffffffff"), null);
   assert.equal(botsData.botChatDirectory.find("../x"), null);
   bots.deleteBot(gone.id);
-  sessions.pruneRecoverySessions();
+  sessions.pruneRecoverySessions({ limits });
   assert.ok(existsSync(sessions.sessionPath("recovery-bot-new")), "the bot's last conversation is kept");
   assert.ok(!existsSync(sessions.sessionPath("recovery-bot-old")), "an earlier conversation is pruned like any other");
   assert.ok(!existsSync(sessions.sessionPath("recovery-gone")), "a deleted bot's conversation is pruned like any other");
-  assert.equal(sessions.listSessions().filter((entry) => entry.id.startsWith("recovery-plain-")).length, sessions.MAX_RECOVERY_FILES);
+  // The bot's kept conversation counts, so the oldest ordinary one went too.
+  assert.equal(sessions.listSessions().filter((entry) => entry.id.startsWith("recovery-plain-")).length, limits.conversations - 1);
+  assert.ok(!existsSync(sessions.sessionPath("recovery-plain-0")));
   assert.equal(botsData.botChatSession("ffffffff"), null);
 });
 

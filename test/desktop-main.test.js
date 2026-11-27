@@ -503,8 +503,9 @@ test("sessions removed by pruning leave the session index too (#190)", () => {
   rmSync(indexPath, { force: true });
   // Scheduled runs: only the newest of a job are kept.
   const runs = ["first", "second", "third"].map((word) => sessions.saveSession(conversation(`Scheduled digest ${word}unique`), { scheduledJob: "job12345" }).id);
-  // Recovery records nobody uses: only the newest MAX_RECOVERY_FILES are kept.
-  const records = Array.from({ length: sessions.MAX_RECOVERY_FILES + 2 }, (_, index) => {
+  // Conversations past History's budget (here 10): the oldest that are not kept go.
+  const budget = { conversations: 10, bytes: Number.MAX_SAFE_INTEGER };
+  const records = Array.from({ length: budget.conversations + 2 }, (_, index) => {
     const id = `recovery-${sessions.makeSessionId(new Date(Date.UTC(2026, 0, 1, 0, 0, index)))}`;
     sessions.saveRecovery(conversation(`Recovered topic number${index}unique`), id, "owner-token");
     sessions.releaseRecovery(id, "owner-token");
@@ -515,11 +516,11 @@ test("sessions removed by pruning leave the session index too (#190)", () => {
   assert.ok(runs.every((id) => before.includes(id)));
 
   sessions.pruneScheduledSessions("job12345", 1);
-  sessions.pruneRecoverySessions({ openChats: new Set() });
+  sessions.pruneRecoverySessions({ openChats: new Set(), limits: budget });
   const left = sessionFiles().map((name) => name.slice(0, -5)).sort();
   assert.ok(left.length < before.length, "pruning removed sessions");
   assert.deepEqual(indexedIds().sort(), left, "the index lists exactly the sessions still on disk");
   assert.doesNotMatch(indexText(), /firstunique|secondunique/);
   assert.equal(left.includes(runs[2]), true);
-  assert.equal(records.filter((id) => left.includes(id)).length, sessions.MAX_RECOVERY_FILES);
+  assert.deepEqual(records.filter((id) => left.includes(id)), records.slice(2), "the two oldest went");
 });
