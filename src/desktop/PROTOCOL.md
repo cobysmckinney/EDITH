@@ -13,7 +13,8 @@ on `edith:<channel>` and the main process rejects requests from any other frame.
   `That chat is closed.`, a malformed one with `Invalid chat.`
 - `requestId` (prompts): a safe integer, unique **within one chat only**. Always
   answer by `(chatId, requestId)`.
-- `sessionId`: a saved session or recovery record id (`/^[A-Za-z0-9_-]{1,96}$/`).
+- `sessionId`: a saved session or recovery record id (`/^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$/`,
+  the session store's own pattern; `src/desktop/ids.js`).
 - Text input: at most 100,000 characters. Chat names: 1 to 80 characters.
 
 ## Startup
@@ -42,7 +43,6 @@ on `edith:<channel>` and the main process rejects requests from any other frame.
 | `clearSettled()` | number | Closes every idle settled chat; their conversations stay in History. |
 | `activate(chatId)` | `Snapshot` | Marks the chat shown (clears `done`/unseen) and returns its snapshot. |
 | `snapshot(chatId)` | `Snapshot` | Without changing the active chat. |
-| `markSeen(chatId)` | `true` | Clears unseen `done`/`error`. |
 | `openSession(sessionId, here = false)` | `ChatSummary` | Opens a saved conversation in a new chat, or activates the chat that already has it open. `here` resumes a session from another workspace in this one (otherwise rejects with `...different workspace...`). |
 | `submit(chatId, text, attachmentIds = [])` | `undefined` | Starts a turn or slash command in that chat; resolves once accepted (not when finished; watch events). Rejects when the chat is busy or awaiting an answer, or when `maxWorking` chats are already working: `N chats are already working, the most allowed at once...`. |
 | `cancel(chatId)` | `true` | Stop button: dismisses that chat's prompt and cancels its request only. |
@@ -166,7 +166,7 @@ Global (not per chat) on `window.edith`: `sessions()`, `getSettings()`,
 `enableProvider(id)`, `setBalancing(enabled)`, `refreshProviderCatalogs()`,
 `providerModels(id)`, `checkProvider(fields)`, `useModel(providerId, model, chatId)`, `usageReport(period)`,
 `openExternal(url)`, `forceQuit()`, `debug()`,
-`openDebugFolder()`, `openFolder(name)`, `overview()`, `memories()`,
+`openFolder(name)`, `overview()`, `memories()`,
 `saveMemory(fields)`, `deleteMemory(name)`, `undoMemory(name, version)`, `schedule()`, `createScheduledTask(fields)`,
 `scheduleAction(id, action, payload)`, `autostart.status()`, `autostart.set(enabled)`, `skills()`, `permissions()`, `addPermission(rule)`,
 `removePermission(index)`, `movePermission(index, direction, id)`, `diagnostics()`, `debugPack(name, view)`, `learning.*` (see Learning loop) and
@@ -512,7 +512,7 @@ batched per chat). Events without `chatId` are global.
   button (`closeAdmin`).
   `awaitingApproval` is the badge count. `done`/`error` are unseen results of a
   chat that finished while not active (`error` = outcome `Needs attention` or a
-  failed start); `activate`/`markSeen` return it to `idle`. `working` counts
+  failed start); `activate` returns it to `idle`. `working` counts
   working + awaiting chats. `sessionId` is the chat's current recovery record
   (null until it has a conversation); for a chat not started since launch
   (`ready: false`, `status: 'idle'`) it is the session it will reopen.
@@ -569,15 +569,7 @@ not dropped (every step in a snapshot follows its `run-start`) and the
 `step-start` of its steps still running (at most 64); a `prompt` not yet
 dismissed; and a `follow-up` still `queued`. To switch
 views without gaps: buffer live events for the chat, apply the snapshot, then
-apply buffered events with `seq > snapshot.seq` (the preload's `show()` does this).
-
-## Older single-chat API
-
-The top-level `window.edith.submit/stop/answer/taskState/updateTask/attach*/
-saveSession/resumeSession/deleteSession/usage/onEvent/ready` act on the chat the
-window shows (`edith.chats.shown()`), and `onEvent` there only delivers that
-chat's events plus global ones. `edith.chats.show(chatId)` switches it (sends a
-`reset` followed by the snapshot). The renderer uses `edith.chats.*` directly.
+apply buffered events with `seq > snapshot.seq` (the renderer's chat store does this).
 
 ## Limits and process-wide resources
 

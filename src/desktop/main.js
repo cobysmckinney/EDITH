@@ -14,7 +14,7 @@ import * as bots from './bots-data.js';
 import * as subagents from './subagents-data.js';
 import { createSignInStart } from './autostart.js';
 import { stageAttachmentsFromPaths, stageAttachmentFromBytes, MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES } from '../attachments.js';
-import { listSessions, loadSession, groupSessionsByConversation } from '../sessions.js';
+import { listSessions, groupSessionsByConversation } from '../sessions.js';
 import { installHistoryHandlers } from './history.js';
 import { createLaunchTimings } from './launch-timings.js';
 import { saveConfig, readSavedConfig, readTunables, guidanceSharingEnabled } from '../config.js';
@@ -25,19 +25,19 @@ import { flushLedger } from '../usage.js';
 import { installRoot } from '../update/versions.js';
 import { createBackgroundRegistry } from './background.js';
 import { prepareElectronRuntime, pruneElectronRuntimes, relaunchCommand } from './launch.js';
-import { fetchAvailableModels, loadModelSdk } from '../api.js';
+import { loadModelSdk } from '../api.js';
 import { desktopSettingsSnapshot, desktopSettingsChanges, changesNeedIdleChats } from './settings.js';
-import { sameFile } from '../paths.js';
 import { validateTaskCorrection, combineFollowUps, validateSideQuestion } from './task-update.js';
 import { setCuaExcludedPids, resetCuaSession, shutdownCua, setCuaForegroundAllowed } from '../computer/cua.js';
-import { providersView, saveProvider, deleteProvider, activateProvider, findProvider, readProviders, setProviderCatalog, setBalancing, enableProvider, providerConfigValues } from '../providers.js';
+import { readProviders } from '../providers.js';
 import { routingView } from '../load-balancer.js';
-import { checkProviderFields } from '../provider-check.js';
 import { createChatManager, createChatListStore } from './chats.js';
+import { SESSION_ID_PATTERN } from './ids.js';
 import { activityFields } from './activity-event.js';
 import { createUpdateController, updateDownloads } from './updates.js';
 import { createTourStore } from './tour.js';
 import { createConnectionsController } from './connections.js';
+import { createProvidersController } from './providers-controller.js';
 import { startFeatureBackground } from '../features/index.js';
 import { trustSystemCertificates } from '../system-ca.js';
 import { createBrowserManager } from './browser-view.js';
@@ -244,6 +244,8 @@ function createChats() {
     resetComputer: resetCuaSession, shutdownComputer: shutdownCua, setForeground: setCuaForegroundAllowed,
     onExitRequest: () => { if (!closing && window && !window.isDestroyed()) window.close(); },
     onSessionsChanged: () => sendSessions(),
+    // Save and Delete find their conversations here (History's grouping).
+    conversations: { all: () => everySession(), history: () => sessionList() },
     onStatus: view => attention.status(view),
     onRun: event => attention.run(event),
     // A report placed in a bot's chat no longer waits: the bots view changed.
@@ -272,7 +274,7 @@ const sessionList = () => groupedSessions(bots.withoutBotSessions(listSessions()
 const everySession = () => groupedSessions(listSessions());
 const sendSessions = () => sendEvent({ type: 'sessions', sessions: sessionList() });
 const checkSessionId = id => {
-  if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,96}$/.test(id)) throw new Error('Invalid session ID.');
+  if (typeof id !== 'string' || !SESSION_ID_PATTERN.test(id)) throw new Error('Invalid session ID.');
 };
 
 // Chat lifecycle, input, approvals and per-chat views. Every handler takes
@@ -308,7 +310,6 @@ function installChatHandlers() {
   handle('chats:clear-settled', async () => { const closed = await chats.clearSettled(); sendSessions(); return closed; });
   handle('chats:activate', chatId => chats.activate(chatId));
   handle('chats:snapshot', chatId => chats.snapshot(chatId));
-  handle('chats:mark-seen', chatId => chats.markSeen(chatId));
   handle('chats:open-session', async (id, here = false) => { checkSessionId(id); const chat = await chats.openSession(id, { here }); sendSessions(); return chat; });
   handle('chats:submit', async (chatId, text, attachmentIds = []) => {
     await chats.whenStarted(chatId);
@@ -433,43 +434,10 @@ function installSessionHandlers() {
   handle('sessions', sessionList);
   // Search inside conversations, rename, Keep and the budget (./history.js).
   installHistoryHandlers({ handle, chats, sessionList, sendSessions, checkSessionId });
-  handle('chats:save', async chatId => {
-    // Every session counts here: a save made in a bot's chat is not in History.
-    const before = new Set(everySession().map(item => item.id));
-    await chats.command(chatId, '/save', { housekeeping: true });
-    const saved = everySession().find(item => !before.has(item.id));
-    sendSessions();
-    if (!saved) throw new Error('The conversation was not saved. See the message in the conversation for details.');
-    return saved.id;
-  });
-  handle('chats:resume', async (chatId, id, here = false) => {
-    const chat = chats.get(chatId); checkSessionId(id);
-    if (typeof here !== 'boolean') throw new Error('Invalid resume option.');
-    const saved = loadSession(id);
-    const open = chats.chatWithSession(id, saved);
-    if (open && open !== chat) { chats.activate(open.id); return { chatId: open.id }; }
-    const foreign = !saved.workspace || !sameFile(saved.workspace, process.cwd());
-    if (!here && foreign) {
-      throw new Error('This session belongs to a different workspace. Choose Resume here to continue it in the current workspace.');
-    }
-    // A conversation with a bot continues in that bot's chat, not this one.
-    if (!foreign && chats.sessionBot(saved)) { const botChat = await chats.openSession(id); sendSessions(); return { chatId: botChat.id }; }
-    const previousConversation = chat.agent.conversation;
-    await chats.command(chatId, `/resume ${id}${here ? ' --here' : ''}`);
-    if (chat.agent.conversation === previousConversation) throw new Error('The session was not resumed. See the conversation for details.');
-    sendSessions(); return { chatId };
-  });
-  // Deleting a conversation removes every record of it: the manual save and
-  // the recovery record that continued it.
-  handle('sessions:delete', async (chatId, id) => {
-    checkSessionId(id);
-    const ids = sessionList().find(item => item.ids.includes(id))?.ids ?? [id];
-    await chats.command(chatId, `/sessions delete ${ids.join(' ')}`, { housekeeping: true });
-    if (sessionList().some(item => item.ids.some(existing => ids.includes(existing)))) {
-      throw new Error('The conversation was not deleted. See the conversation for details.');
-    }
-    sendSessions(); return true;
-  });
+  // The rules are the chat manager's (resumeInto, saveConversation, deleteConversation).
+  handle('chats:save', chatId => chats.saveConversation(chatId));
+  handle('chats:resume', (chatId, id, here = false) => chats.resumeInto(chatId, id, { here }));
+  handle('sessions:delete', (chatId, id) => chats.deleteConversation(chatId, id));
 }
 
 // Model, provider, endpoint and tool mode are process-wide: they change only
@@ -506,102 +474,17 @@ function installSettingsHandlers() {
     chats.afterSettingsChange();
     return settingsSnapshot();
   });
-  // Providers: the renderer sees names, endpoints and models, never keys.
-  // contextTokens: the chosen model's context window ('' clears it).
-  const PROVIDER_FIELDS = new Set(['id', 'name', 'kind', 'apiUrl', 'apiKey', 'toolMode', 'model', 'contextTokens']);
-  const checkProviderId = id => {
-    if (typeof id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(id)) throw new Error('Invalid provider.');
-  };
-  const checkModelId = model => {
-    if (typeof model !== 'string' || !model.trim() || model.length > 200) throw new Error('Choose a model.');
-  };
-  handle('providers', () => providersView());
-  handle('provider-save', fields => {
-    if (!fields || typeof fields !== 'object' || Array.isArray(fields) || Object.keys(fields).some(key => !PROVIDER_FIELDS.has(key)) ||
-        Object.values(fields).some(value => typeof value !== 'string' || value.length > 4096)) throw new Error('Invalid provider.');
-    if (fields.id) checkProviderId(fields.id);
-    const { active } = providersView();
-    if (fields.id === active) {
-      assertIdle({ requireReady: false });
-      if (fields.kind && fields.kind !== (findProvider(active).kind || 'api') && !fields.model?.trim()) {
-        throw new Error('Choose a model when changing the active provider’s connection type.');
-      }
-    }
-    const saved = saveProvider(fields);
-    // Edits to the provider in use (endpoint, key, tool mode) apply at once.
-    if (saved.id === active && process.env.MODEL) {
-      settingsChat().agent.useProvider({ ...saved, model: fields.model || process.env.MODEL });
-    }
-    // Chats on this provider re-read its tool mode, whether or not it is the
-    // default; a chat on a deleted provider falls back to the default.
-    chats.afterSettingsChange();
-    return providersView();
-  });
-  handle('provider-delete', id => { checkProviderId(id); deleteProvider(id); chats.afterSettingsChange(); return providersView(); });
-  // A provider switched off after a usage limit, back on before the next day.
-  handle('provider-enable', id => { checkProviderId(id); enableProvider(id); chats.afterSettingsChange(); return providersView(); });
-  const listProviderModels = async provider =>
-    (await fetchAvailableModels(null, provider.apiUrl, provider.apiKey, 15000, provider.kind ?? 'api')).filter(value => typeof value === 'string' && value.length <= 200).slice(0, 500);
-  // A listed catalog is kept so load balancing knows which providers serve a model.
-  handle('provider-models', async id => {
-    checkProviderId(id);
-    const models = await listProviderModels(findProvider(id));
-    setProviderCatalog(id, models);
-    return models;
-  });
-  // Checks a provider's unsaved form fields: does the address answer, is the
-  // key accepted, which models are listed, do native tool calls work
-  // (src/provider-check.js). The key stays here; a newer check ends an older one.
-  let providerCheck = null;
-  handle('provider-check', async fields => {
-    if (!fields || typeof fields !== 'object' || Array.isArray(fields) || Object.keys(fields).some(key => !PROVIDER_FIELDS.has(key) || key === 'toolMode' || key === 'contextTokens') ||
-        Object.values(fields).some(value => typeof value !== 'string' || value.length > 4096)) throw new Error('Invalid provider.');
-    if (fields.id) checkProviderId(fields.id);
-    providerCheck?.abort(new DOMException('A newer connection check started.', 'AbortError'));
-    const controller = providerCheck = new AbortController();
-    try { return await checkProviderFields(fields, { signal: controller.signal }); }
-    finally { if (providerCheck === controller) providerCheck = null; }
-  });
-  // Load balancing: one model across every saved API provider that lists it.
-  // Turning it on refreshes each provider's model list.
-  handle('provider-balance', async enabled => {
-    if (typeof enabled !== 'boolean') throw new Error('Invalid setting.');
-    setBalancing(enabled);
-    return enabled ? refreshCatalogs() : { view: providersView(), failed: [] };
-  });
-  handle('provider-refresh-catalogs', () => refreshCatalogs());
-  async function refreshCatalogs() {
-    const listed = readProviders().providers.filter(provider => (provider.kind ?? 'api') === 'api' && provider.apiKey);
-    const results = await Promise.allSettled(listed.map(listProviderModels));
-    const failed = [];
-    results.forEach((result, index) => {
-      if (result.status === 'fulfilled') setProviderCatalog(listed[index].id, result.value);
-      else failed.push(listed[index].name);
-    });
-    return { view: providersView(), failed };
-  }
-  // Switches provider and model together, from the chat picker or Settings.
-  // With a chat: that chat's provider and model (other chats keep theirs and
-  // may keep working), which also becomes the default for new chats, the
-  // terminal and scheduled runs. Without one (first-run setup): the default.
-  handle('use-model', (id, model, chatId) => {
-    checkProviderId(id); checkModelId(model);
-    const global = chatId === undefined || !chats.configured;
-    if (global) assertIdle({ requireReady: false });
-    const saved = findProvider(id);
-    if ((!saved.kind || saved.kind === 'api') && !saved.apiKey) throw new Error(`${saved.name} has no saved API key. Add one in Settings, Providers.`);
-    if (global) {
-      settingsChat().agent.useProvider(activateProvider(id, model.trim()));
-      chats.afterSettingsChange();
-      return providersView();
-    }
-    chats.setModel(chatId, { providerId: id, model: model.trim() });
-    const values = providerConfigValues(activateProvider(id, model.trim()));
-    saveConfig(values);
-    Object.assign(process.env, values);
-    chats.afterSettingsChange();
-    return providersView();
-  });
+  // Providers, load balancing and the model in use (./providers-controller.js).
+  const providers = createProvidersController({ chats });
+  handle('providers', () => providers.view());
+  handle('provider-save', fields => providers.save(fields));
+  handle('provider-delete', id => providers.remove(id));
+  handle('provider-enable', id => providers.enable(id));
+  handle('provider-models', id => providers.models(id));
+  handle('provider-check', fields => providers.check(fields));
+  handle('provider-balance', enabled => providers.setBalancing(enabled));
+  handle('provider-refresh-catalogs', () => providers.refreshCatalogs());
+  handle('use-model', (id, model, chatId) => providers.useModel(id, model, chatId));
 }
 
 // Starts the active release in a new window, then closes this one: chats
@@ -749,7 +632,6 @@ function installDataHandlers() {
     if (problem) throw new Error(problem);
     return true;
   };
-  handle('open-debug-folder', () => openFolder('debug'));
   handle('open-folder', openFolder);
   // Links in replies open in the system browser; only web and mail links.
   handle('open-external', async url => {

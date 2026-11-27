@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
-import { PageHeader, Empty } from './ui.jsx';
+import { PageHeader, Empty, SettingsLink } from './ui.jsx';
 import { groupHistory, rowDate, rowDetails, searchRows } from './history-view.js';
 
 const SCHEDULED_PREFIX = '[Scheduled] ';
@@ -92,7 +92,7 @@ export function HistoryPage({ sessions, openSessionIds, onResume, onDelete, onRe
   const isOpen = item => (item.ids ?? [item.id]).some(id => openSessionIds.has(id));
   const searching = query.trim() && content?.query === query && content.pending > 0;
   return <main className="page" aria-label="History">
-    <PageHeader title="History" description="Every conversation stays here until you delete it. Kept ones are never removed to make room; past the limit in Settings, Storage, the oldest others go first. A bot's conversation and its runs are with the bot." />
+    <PageHeader title="History" description={<>Every conversation stays here until you delete it. Kept ones are never removed to make room; past the limit in <SettingsLink tab="system" />, the oldest others go first. A bot's conversation and its runs are with the bot.</>} />
     <div className="page-toolbar">
       <label className="session-search"><Icon name="search" size={15} />
         <input ref={search} type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Search titles and conversations" aria-label="Search conversations" />

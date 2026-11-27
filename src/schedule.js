@@ -313,7 +313,7 @@ export function scheduleTaskTool(args = {}) {
   try {
     const job = addJob({ name: args.name, schedule: args.schedule, prompt: args.prompt, allowComputer: args.allow_computer });
     return { action: "task_scheduled", id: job.id, name: job.name, schedule: job.schedule, next_run_at: job.next_run_at,
-      note: "Runs while EDITH is open, or while it is closed when Settings, Scheduled tasks has \"Run when EDITH is closed\" on. Results are saved as sessions and announced with a notification." };
+      note: "Runs while EDITH is open, or while it is closed when Settings, General has \"Run scheduled tasks and bots when EDITH is closed\" on. Results are saved as sessions and announced with a notification." };
   } catch (error) { return { error: error.message }; }
 }
 

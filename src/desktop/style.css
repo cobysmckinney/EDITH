@@ -102,6 +102,9 @@ h1, h2, h3, p { margin: 0; }
 .icon-button:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
 .text-button { display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 10px; border-radius: var(--radius); color: var(--muted); font-size: 13px; }
 .text-button:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
+/* A pointer to a Settings tab inside running text (SettingsLink): reads as a link. */
+.settings-link { display: inline; padding: 0; border: 0; background: none; color: var(--patina); font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.settings-link:hover { color: var(--ink); }
 .primary-button, .outline-button, .danger-button {
   display: inline-flex; align-items: center; justify-content: center; gap: 7px;
   height: 36px; padding: 0 15px; border-radius: var(--radius); font-size: 13px; font-weight: 600; white-space: nowrap;

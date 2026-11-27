@@ -4,43 +4,25 @@
 // number. Independent of Electron so it can be tested with mock agents.
 // The IPC protocol built on this is described in PROTOCOL.md.
 import { randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { createDesktopUI } from "./ui.js";
-import { writeJsonAtomic } from "./json-file.js";
-import { appendTail } from "./step-progress.js";
-import { loadSession, sessionTitle, savedSessionInfo, updateSavedConversation } from "../sessions.js";
+import { loadSession as loadSavedSession, sessionTitle, savedSessionInfo, updateSavedConversation } from "../sessions.js";
 import { sameFile } from "../paths.js";
 import { recordDiagnostic } from "../diagnostics.js";
-import { HEARTBEAT_MS } from "./background.js";
-import { normalizeDirectory } from "../workspace.js";
 import { DEFAULT_MAX_WORKING, HARD_MAX_WORKING, parseSetting } from "../settings-registry.js";
-import { isSuccess } from "../outcomes.js";
+import { CHAT_ID_PATTERN, SESSION_ID_PATTERN, BOT_ID_PATTERN } from "./ids.js";
+import { createReplayBuffer, REPLAY_LIMITS } from "./chats/replay-buffer.js";
+import { createChatListStore, validSelection, MAX_OPEN_CHATS, MAX_TITLE_CHARS, NEW_CHAT_TITLE } from "./chats/chat-list-store.js";
+import { createBotReports } from "./chats/bot-reports.js";
+import { createBackgroundHandoff, BACKGROUND_NOTES } from "./chats/background-handoff.js";
+import { NEEDS_ATTENTION, bounded } from "./chats/shared.js";
 
-export const CHAT_ID_PATTERN = /^chat-[0-9a-f]{12}$/;
-export const SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$/;
-export const BOT_ID_PATTERN = /^[a-f0-9]{8}$/;
+// The pieces that live in ./chats/ are exported from here too.
+export { CHAT_ID_PATTERN, SESSION_ID_PATTERN, BOT_ID_PATTERN, createReplayBuffer, REPLAY_LIMITS, createChatListStore, validSelection, MAX_OPEN_CHATS, MAX_TITLE_CHARS };
 export { DEFAULT_MAX_WORKING, HARD_MAX_WORKING };
-export const MAX_OPEN_CHATS = 24;
-export const MAX_TITLE_CHARS = 80;
 export const STATUSES = Object.freeze(["idle", "working", "awaiting_approval", "error", "done"]);
-const NEEDS_ATTENTION = "Needs attention";
-const NEW_CHAT_TITLE = "New chat";
-const RUN_REPORT_ROLE = "RUN REPORT";
-const MAX_UNRECORDED_RUNS = 3;
 const BOT_CHAT_SETTLE = "A bot's chat stays with its bot. Close it instead; the bot keeps the conversation.";
 export const BACKGROUND_PHASE = "Finishing in the background";
 const BACKGROUND_BUSY = "This chat is finishing its task in the background. It opens here when the task ends; Stop ends it now.";
-const BACKGROUND_NOTES = {
-  needs_answer: "The task stopped because it needed your answer after EDITH's window closed. Your next message continues it.",
-  stopped: "The task was stopped. Your next message continues it.",
-  exited: "The background task ended without finishing (EDITH exited). The conversation is restored up to its last step; your next message continues it.",
-};
-// Replay buffer per chat: enough to rebuild the view after a switch or a
-// renderer reload, bounded so a long-running chat cannot grow without limit.
-export const REPLAY_LIMITS = Object.freeze({ events: 5000, chars: 3_000_000 });
-// One-off view nudges that must not repeat when a chat is shown again. A side
-// answer (/btw) is not part of the conversation, so it is not replayed either.
-const TRANSIENT_EVENTS = new Set(["restore-input", "focus", "follow", "activity-visible", "side", "open-help"]);
 
 // MAX_WORKING_CHATS as the settings registry reads it: the default when
 // missing or invalid, at most HARD_MAX_WORKING.
@@ -52,146 +34,11 @@ export function newChatId() {
   return `chat-${randomBytes(6).toString("hex")}`;
 }
 
-// A chat's own provider and model, as saved in the open-chat list.
-const PROVIDER_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,39}$/;
-export function validSelection(value) {
-  if (!value || typeof value !== "object" || !PROVIDER_ID_PATTERN.test(value.providerId ?? "")) return null;
-  const model = typeof value.model === "string" ? value.model.trim() : "";
-  return model && model.length <= 200 && !/[\s\x00-\x1f\x7f]/.test(model) ? { providerId: value.providerId, model } : null;
-}
-
 function cleanTitle(value) {
   if (typeof value !== "string") throw new Error("Enter a chat name.");
   const title = value.replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim();
   if (!title || title.length > MAX_TITLE_CHARS) throw new Error(`Enter a chat name of 1 to ${MAX_TITLE_CHARS} characters.`);
   return title;
-}
-
-// Rough size of an event for the replay budget.
-function eventSize(event) {
-  if (event.type === "append") return event.text.length;
-  if (event.type === "message") return event.entry.text.length + 64;
-  if (event.type === "step-finish") return String(event.detail ?? "").length + String(event.summary ?? "").length + 64;
-  return 128;
-}
-
-// What the events trimmed from a replay buffer left in effect, so a trimmed
-// snapshot still starts from the chat's real state: the latest of each state
-// event (the command list and meta are sent once, at start), the start of a
-// run whose end was not trimmed, its steps still running, a prompt still
-// open and a follow-up still queued. Bounded: one event per kind and at most
-// MAX_CARRIED_STEPS running steps.
-const STATE_EVENTS = new Set(["initialize", "meta", "state", "plan", "usage", "reasoning-visible", "continuation"]);
-const MAX_CARRIED_STEPS = 64;
-function createCarriedState() {
-  const kept = new Map();
-  const stepKeys = () => [...kept.keys()].filter((key) => key.startsWith("step:"));
-  const forget = (keys) => { for (const key of keys) kept.delete(key); };
-  return {
-    // An event left the buffer: it may replace or end what is kept.
-    trimmed(event) {
-      switch (event.type) {
-        case "run-start": case "prompt": kept.set(event.type, event); break;
-        case "dismiss-prompt": if (kept.get("prompt")?.id === event.id) kept.delete("prompt"); break;
-        case "follow-up": if (event.status === "queued") kept.set(event.type, event); else kept.delete(event.type); break;
-        case "step-start":
-          kept.set(`step:${event.id}`, event);
-          forget(stepKeys().slice(0, -MAX_CARRIED_STEPS));
-          break;
-        case "step-finish": kept.delete(`step:${event.id}`); break;
-        case "finished":
-          // The run is over: its start and steps are history. A paused task
-          // continues by itself and still reads its queued follow-up.
-          forget(["run-start", ...stepKeys(), ...(event.outcome === "Paused" ? [] : ["follow-up"])]);
-          break;
-        default: if (STATE_EVENTS.has(event.type)) kept.set(event.type, event);
-      }
-    },
-    // The conversation was replaced: only the command list still applies.
-    reset() { forget([...kept.keys()].filter((key) => key !== "initialize")); },
-    // Oldest first; every one is older than the events still in the buffer.
-    events: () => [...kept.values()].sort((a, b) => a.seq - b.seq),
-  };
-}
-
-// A running step's live output is kept apart from the event list, as one
-// bounded tail per step, so a chatty command cannot push the conversation
-// out of the replay budget. It is dropped when the step finishes.
-export function createReplayBuffer(limits = REPLAY_LIMITS) {
-  let events = [], chars = 0, truncated = false;
-  const live = new Map();
-  const carried = createCarriedState();
-  const dropOldest = () => {
-    const event = events.shift();
-    chars -= eventSize(event);
-    carried.trimmed(event);
-    truncated = true;
-  };
-  return {
-    push(event) {
-      if (TRANSIENT_EVENTS.has(event.type)) return;
-      if (event.type === "step-progress") {
-        live.set(event.id, { ...event, text: appendTail(live.get(event.id)?.text ?? "", event.text) });
-        return;
-      }
-      if (event.type === "step-finish") live.delete(event.id);
-      if (event.type === "finished") live.clear();
-      if (event.type === "reset") {
-        // The command list is sent once, when the chat starts. A /resume
-        // right after must not lose it for a view that hydrates later.
-        events = events.filter((earlier) => earlier.type === "initialize").slice(-1);
-        carried.reset();
-        chars = events.reduce((sum, earlier) => sum + eventSize(earlier), 0);
-        truncated = false;
-        live.clear();
-      }
-      const last = events.at(-1);
-      // Consecutive streamed text for one entry is stored as one event.
-      if (event.type === "append" && last?.type === "append" && last.id === event.id) {
-        events[events.length - 1] = { ...last, text: last.text + event.text, seq: event.seq };
-      } else events.push(event);
-      chars += eventSize(event);
-      while (events.length > 1 && (events.length > limits.events || chars > limits.chars)) dropOldest();
-    },
-    view: () => ({ events: [...carried.events(), ...events, ...live.values()], truncated }),
-  };
-}
-
-// Persists the open-chat list (ids, titles, session ids, working folders) so a restarted
-// EDITH shows the same chats. Conversation content stays in the sessions.
-export function createChatListStore(path) {
-  return {
-    load() {
-      let data;
-      try { data = JSON.parse(readFileSync(path, "utf8")); }
-      catch (err) { if (err.code === "ENOENT") return null; return null; }
-      if (!data || data.version !== 1 || !Array.isArray(data.chats)) return null;
-      const chats = data.chats.slice(0, MAX_OPEN_CHATS).filter((entry) => entry && CHAT_ID_PATTERN.test(entry.id))
-        .map((entry) => ({
-          id: entry.id,
-          title: typeof entry.title === "string" ? entry.title.slice(0, MAX_TITLE_CHARS) : NEW_CHAT_TITLE,
-          customTitle: entry.customTitle === true,
-          sessionId: typeof entry.sessionId === "string" && SESSION_ID_PATTERN.test(entry.sessionId) ? entry.sessionId : null,
-          settled: entry.settled === true,
-          selection: validSelection(entry.selection),
-          botId: typeof entry.botId === "string" && BOT_ID_PATTERN.test(entry.botId) ? entry.botId : null,
-          settledAt: entry.settled === true && Number.isFinite(entry.settledAt) ? entry.settledAt : null,
-          // The folder the chat works in, or null (the default workspace).
-          directory: normalizeDirectory(entry.directory),
-        }));
-      const activeChatId = chats.some((entry) => entry.id === data.activeChatId) ? data.activeChatId : chats[0]?.id ?? null;
-      return { activeChatId, chats };
-    },
-    save(data) {
-      writeJsonAtomic(path, { version: 1, ...data });
-    },
-  };
-}
-
-function bounded(promise, ms) {
-  let timer;
-  const timeout = new Promise((resolve) => { timer = setTimeout(resolve, ms); timer.unref?.(); });
-  return Promise.race([Promise.resolve(promise).catch(() => {}), timeout]).finally(() => clearTimeout(timer));
 }
 
 async function waitUntil(condition, ms, interval = 25) {
@@ -226,6 +73,9 @@ async function waitUntil(condition, ms, interval = 25) {
 //                                  reports(id) -> { runs, earlier }: run reports the bot's chat is owed
 //                                  post(run) -> { note, text }: a report as it is placed in the chat
 //                                  reported(id, started): the chat was given that run's report
+//   loadSession(id)                reads a saved session (src/sessions.js loadSession)
+//   conversations                  saved conversations, grouped as History groups them
+//                                  ({ id, ids }): all() every one, history() those History lists
 //
 // Only the shown chat starts at launch. Every other chat shows its saved
 // title and starts (agent.start(), then /resume of its conversation) when it
@@ -236,16 +86,10 @@ export function createChatManager(options) {
     createAgent, send, createUI = createDesktopUI, store = null, agentDependencies = {},
     resetComputer = async () => {}, shutdownComputer = async () => {}, setForeground: applyForeground = () => false, onExitRequest = () => {},
     onSessionsChanged = () => {}, onStatus = () => {}, onRun = () => {}, replayLimits = REPLAY_LIMITS, now = Date.now, defaultSelection = () => null,
-    background = null, backgroundPollMs = 1500, bots = null,
+    background = null, backgroundPollMs = 1500, bots = null, loadSession = loadSavedSession, conversations = { all: () => [], history: () => [] },
   } = options;
   const chats = new Map();
   let activeChatId = null, configured = false, quitting = false, restored = false, lastStatusKey = "";
-  // draining: this process finishes chats after its window closed.
-  // watching: this window waits for chats another process finishes.
-  // consumed: processes whose results this window took; their records are
-  // removed once they exit, so a later start does not apply them again.
-  let draining = null, watchTimer = null;
-  const consumed = new Set();
 
   // The limit is read (from ~/.edith/config, in the desktop) when a message is
   // sent and after a settings change; status events reuse that value instead
@@ -356,7 +200,7 @@ export function createChatManager(options) {
       case "prompt":
         chat.promptKind = event.kind;
         // Nobody can answer once the window is gone.
-        if (draining?.entries.has(chat.id)) queueMicrotask(() => stopInBackground(chat, "needs_answer"));
+        if (handoffs.drainingChat(chat.id)) queueMicrotask(() => handoffs.stopInBackground(chat, "needs_answer"));
         break;
       case "dismiss-prompt": if (!chat.ui.prompting) chat.promptKind = null; break;
       case "admin-session": chat.admin = event.active === true; break;
@@ -367,7 +211,7 @@ export function createChatManager(options) {
         chat.lastActivity = now();
         persistList();
         // A task finishing without a window is reported once it is saved (finishInBackground).
-        if (!draining?.entries.has(chat.id)) {
+        if (!handoffs.drainingChat(chat.id)) {
           reportRun({ type: "finished", chatId: chat.id, title: titleOf(chat), outcome: event.outcome, background: false, reason: null });
         }
         break;
@@ -489,7 +333,7 @@ export function createChatManager(options) {
       chat.startPromise = null;
       chat.startError = error.message;
       throw error;
-    }).finally(() => { chat.starting = false; deliverRunReports(chat); emitStatus(); });
+    }).finally(() => { chat.starting = false; reports.deliverRunReports(chat); emitStatus(); });
     return chat.startPromise;
   }
 
@@ -550,23 +394,23 @@ export function createChatManager(options) {
     const finishing = new Map(records.flatMap((record) => record.chats.map((entry) => [entry.id, { ...entry, pid: record.pid, alive: record.alive }])));
     for (const entry of saved?.chats ?? []) {
       const handoff = finishing.get(entry.id);
-      if (handoff?.alive) consumed.add(handoff.pid);
+      if (handoff?.alive) handoffs.consume(handoff.pid);
       const ended = handoff && !(handoff.alive && !handoff.done);
       try {
         // The saved list's id is the chat's recovery record, which a task
         // keeps; the record's id covers a chat saved without one, and a task
         // that ended names the session it was saved as (handoffSession).
         const chat = createChat({ id: entry.id, title: entry.title, customTitle: entry.customTitle,
-          restoreSessionId: ended ? handoffSession(handoff, entry.sessionId) : entry.sessionId ?? handoff?.sessionId ?? null,
+          restoreSessionId: ended ? handoffs.handoffSession(handoff, entry.sessionId) : entry.sessionId ?? handoff?.sessionId ?? null,
           settled: entry.settled, settledAt: entry.settledAt, selection: entry.selection, backgroundOwner: handoff?.alive && !handoff.done ? handoff.pid : null,
           directory: entry.directory,
           // A bot deleted since leaves an ordinary chat with its conversation.
           botId: entry.botId && bots?.find(entry.botId) ? entry.botId : null });
-        if (handoff && !chat.background) noteHandoff(chat, handoff);
+        if (handoff && !chat.background) handoffs.noteHandoff(chat, handoff);
       } catch { /* Skip an entry that cannot be restored. */ }
     }
     for (const record of records) if (!record.alive) background.remove(record.pid);
-    watchBackground();
+    handoffs.watchBackground();
     activeChatId = chats.has(saved?.activeChatId) ? saved.activeChatId : chats.keys().next().value ?? null;
     if (!activeChatId) activeChatId = createChat().id;
     // The handoffs above were noted before the active chat was known. The
@@ -611,13 +455,6 @@ export function createChatManager(options) {
     persistList();
     emitStatus();
     return snapshot(chat.id);
-  }
-
-  function markSeen(chatId) {
-    const chat = get(chatId);
-    chat.unseen = false;
-    emitStatus();
-    return true;
   }
 
   // The chat's name is also its conversation's: a started chat saves it with
@@ -737,7 +574,7 @@ export function createChatManager(options) {
       chat.submitting = false;
       chat.lastActivity = now();
       // Run reports that arrived while the chat worked.
-      deliverRunReports(chat);
+      reports.deliverRunReports(chat);
       nameConversation(chat);
       persistList();
       emitStatus();
@@ -920,21 +757,36 @@ export function createChatManager(options) {
     return chat.restoringConversation.conversationId;
   }
 
-  // Opens a saved conversation in a new chat, or focuses the chat that
-  // already has it open.
-  async function openSession(sessionId, { here = false } = {}) {
+  function checkSessionRequest(sessionId, here) {
     if (typeof sessionId !== "string" || !SESSION_ID_PATTERN.test(sessionId)) throw new Error("Invalid session ID.");
     if (typeof here !== "boolean") throw new Error("Invalid resume option.");
-    if (!configured) throw new Error("Finish setup first.");
-    const saved = loadSession(sessionId);
+  }
+
+  // Where a saved session opens, for History's Open (openSession) and a
+  // chat's Resume (resumeInto) alike: { open } the chat already showing it
+  // (other than `current`, the chat resuming); else, without `here`, a
+  // session from another workspace is refused; else { bot } the bot whose
+  // chat a conversation with that bot continues in, or null.
+  function resumeRoute(sessionId, saved, { here, current = null }) {
     const open = chatWithSession(sessionId, saved);
-    if (open) { activate(open.id); return summary(open); }
+    if (open && open !== current) return { open };
     const foreign = !saved.workspace || !sameFile(saved.workspace, process.cwd());
     if (!here && foreign) {
       throw new Error("This session belongs to a different workspace. Choose Resume here to continue it in the current workspace.");
     }
+    return { open: null, bot: foreign ? null : sessionBot(saved) };
+  }
+
+  // Opens a saved conversation in a new chat, or focuses the chat that
+  // already has it open.
+  async function openSession(sessionId, { here = false } = {}) {
+    checkSessionRequest(sessionId, here);
+    if (!configured) throw new Error("Finish setup first.");
+    const saved = loadSession(sessionId);
+    const route = resumeRoute(sessionId, saved, { here });
+    if (route.open) { activate(route.open.id); return summary(route.open); }
     // A conversation with a bot opens in that bot's chat.
-    if (!foreign && sessionBot(saved)) return openBot(saved.botChat, { sessionId });
+    if (route.bot) return openBot(saved.botChat, { sessionId });
     const chat = createChat();
     try {
       await ensureStarted(chat);
@@ -948,6 +800,48 @@ export function createChatManager(options) {
     persistList();
     emitStatus();
     return summary(chat);
+  }
+
+  // Resumes a saved session into a chat, replacing its conversation; a
+  // session open in another chat activates that chat instead. Resolves
+  // { chatId }: the chat that shows it.
+  async function resumeInto(chatId, sessionId, { here = false } = {}) {
+    const chat = get(chatId);
+    checkSessionRequest(sessionId, here);
+    const saved = loadSession(sessionId);
+    const route = resumeRoute(sessionId, saved, { here, current: chat });
+    if (route.open) { activate(route.open.id); return { chatId: route.open.id }; }
+    // A conversation with a bot continues in that bot's chat, not this one.
+    if (route.bot) { const botChat = await openSession(sessionId); onSessionsChanged(); return { chatId: botChat.id }; }
+    const previousConversation = chat.agent.conversation;
+    await command(chatId, `/resume ${sessionId}${here ? " --here" : ""}`);
+    if (chat.agent.conversation === previousConversation) throw new Error("The session was not resumed. See the conversation for details.");
+    onSessionsChanged();
+    return { chatId };
+  }
+
+  // Save: /save in the (idle) chat. Resolves the new saved session's id.
+  async function saveConversation(chatId) {
+    // Every conversation counts here: a save made in a bot's chat is not in History.
+    const before = new Set(conversations.all().map((item) => item.id));
+    await command(chatId, "/save", { housekeeping: true });
+    const saved = conversations.all().find((item) => !before.has(item.id));
+    onSessionsChanged();
+    if (!saved) throw new Error("The conversation was not saved. See the message in the conversation for details.");
+    return saved.id;
+  }
+
+  // Deleting a conversation removes every record of it: the manual save and
+  // the recovery record that continued it. Runs as a command in the (idle) chat.
+  async function deleteConversation(chatId, sessionId) {
+    checkSessionRequest(sessionId, false);
+    const ids = conversations.history().find((item) => item.ids.includes(sessionId))?.ids ?? [sessionId];
+    await command(chatId, `/sessions delete ${ids.join(" ")}`, { housekeeping: true });
+    if (conversations.history().some((item) => item.ids.some((existing) => ids.includes(existing)))) {
+      throw new Error("The conversation was not deleted. See the conversation for details.");
+    }
+    onSessionsChanged();
+    return true;
   }
 
   // --- Bot chats --------------------------------------------------------------
@@ -975,7 +869,7 @@ export function createChatManager(options) {
     chat.title = String(bot.name).slice(0, MAX_TITLE_CHARS);
     activeChatId = chat.id;
     chat.unseen = false;
-    deliverRunReports(chat);
+    reports.deliverRunReports(chat);
     persistList();
     emitStatus();
     return summary(chat);
@@ -993,76 +887,6 @@ export function createChatManager(options) {
     for (const chat of orphaned) bindBot(chat, null);
     if (orphaned.length) { persistList(); emitStatus(true); }
     return orphaned.length;
-  }
-
-  // --- Run reports ------------------------------------------------------------
-  // The report of every unattended run of a bot is placed in the chat with
-  // that bot, as part of its conversation (agent.postMessage), so it is still
-  // there after the chat closes or EDITH restarts. src/bots.js records which
-  // runs the chat was given; a run that ends while the chat is closed is
-  // reported when the chat next opens.
-
-  const idleBotChat = (chat) => Boolean(chat?.botId) && !quitting && !chat.closing && !chat.background && !chat.starting &&
-    // A conversation that could not be restored yet is not replaced by a report.
-    !chat.restoreSessionId && Boolean(chat.agent?.ready) && !isWorking(chat) && !chat.ui.prompting;
-
-  function postRunReport(chat, run) {
-    try { return chat.agent.postMessage?.({ label: RUN_REPORT_ROLE, ...bots.post(run) }) === true; }
-    catch { return false; }
-  }
-
-  // Places the reports the bot's chat is owed, oldest first: the runs it was
-  // not given yet, then runs that ended without a run record. Does nothing
-  // while the chat is busy or starting; every later call tries again.
-  // Returns how many reports were placed.
-  function deliverRunReports(chat) {
-    if (!idleBotChat(chat) || typeof bots?.post !== "function") return 0;
-    let owed = null;
-    try { owed = bots.reports?.(chat.botId) ?? null; } catch { /* the next call tries again */ }
-    const recorded = (owed?.runs ?? []).filter((run) => !chat.reportedRuns.has(run.started));
-    const runs = [...recorded, ...chat.unrecordedRuns];
-    if (!runs.length) return 0;
-    if (recorded.length && owed.earlier > 0) {
-      chat.ui.message("SYSTEM", `${owed.earlier} earlier ${owed.earlier === 1 ? "run is" : "runs are"} not shown here. Their reports are under Notebook and settings.`);
-    }
-    let placed = 0, outcome = null;
-    for (const run of runs) {
-      if (!postRunReport(chat, run)) break;
-      placed++;
-      outcome = String(run.outcome ?? "");
-      if (!run.started) { chat.unrecordedRuns.shift(); continue; }
-      // Remembered here as well: a failed write must not repeat the report.
-      chat.reportedRuns.add(run.started);
-      try { bots.reported?.(chat.botId, run.started); } catch { /* reportedRuns covers this chat */ }
-    }
-    if (!placed) return 0;
-    chat.lastOutcome = isSuccess(outcome) ? null : NEEDS_ATTENTION;
-    chat.unseen = chat.id !== activeChatId;
-    chat.lastActivity = now();
-    persistList();
-    emitStatus();
-    return placed;
-  }
-
-  // Every open bot chat that is idle is given the reports it is owed (a run
-  // another EDITH process finished raises no event here).
-  function deliverBotReports() {
-    let placed = 0;
-    for (const chat of [...chats.values()]) placed += deliverRunReports(chat);
-    return placed;
-  }
-
-  // An unattended run of a bot ended. recorded: it left a run record; a run
-  // that crashed or timed out leaves none, so its outcome is kept for the
-  // open chat. Returns whether the bot's chat is open: its report is placed
-  // there now, or as soon as the chat is idle. With the chat closed, the
-  // report waits for the chat to open.
-  function botRunFinished(botId, { outcome, report, recorded = true } = {}) {
-    const chat = botChat(botId);
-    if (!chat) return false;
-    if (!recorded) chat.unrecordedRuns = [...chat.unrecordedRuns, { outcome, report }].slice(-MAX_UNRECORDED_RUNS);
-    deliverRunReports(chat);
-    return true;
   }
 
   function anyWorking() {
@@ -1128,160 +952,27 @@ export function createChatManager(options) {
     await bounded(shutdownComputer(), Math.max(0, deadline - Date.now()));
   }
 
-  // --- Background work ------------------------------------------------------
-  // After the window closes (or EDITH restarts into an update), chats that
-  // have a task (hasTask) keep going in this process; the others quit at
-  // once. Each finished chat is saved, released (its recovery record can then
-  // be resumed elsewhere) and reported to the registry; a newer window opens it.
-
-  const working = (chat) => isWorking(chat) || chat.ui.prompting;
-
-  // Ends a background task that cannot go on: it needs an answer, or a
-  // window asked to stop it.
-  function stopInBackground(chat, reason) {
-    const entry = draining?.entries.get(chat.id);
-    if (!entry || entry.done) return;
-    // A reason is what the next window tells the user about a task that was
-    // cut short. A command that only asked something (no request in flight)
-    // ends with its prompt and leaves nothing to tell.
-    if (chat.agent.busy) entry.reason ??= reason;
-    chat.ui.cancelModal();
-    chat.agent.cancel(false, reason === "needs_answer" ? "EDITH closed (needs an answer)" : "another window");
-  }
-
-  async function finishInBackground(chat) {
-    const entry = draining.entries.get(chat.id);
-    if (entry.finishing) return;
-    entry.finishing = true;
-    // A chat without a conversation has no session: the recovery id recorded
-    // when the window closed was never written.
-    if (!chat.agent.conversation.length) entry.sessionId = null;
-    else {
-      try { entry.sessionId = chat.agent.persistConversation?.() ?? entry.sessionId; } catch { /* the last checkpoint stands */ }
-    }
-    await bounded(chat.agent.quit(), 5000);
-    entry.done = true;
-    publishDrain();
-    reportRun({ type: "finished", chatId: chat.id, title: titleOf(chat), outcome: chat.lastOutcome, background: true, reason: entry.reason });
-  }
-
-  // Also the heartbeat: every write gives the record a new `beat`, which is
-  // how a window tells this process from another one that got its PID.
-  function publishDrain() {
-    draining.publishedAt = now();
-    try { background?.publish([...draining.entries.values()].map(({ id, sessionId, done, reason }) => ({ id, sessionId, done, reason }))); }
-    catch { /* the next window then restores the last saved list */ }
-  }
-
-  async function checkDrain() {
-    for (const id of background?.stopRequests() ?? []) {
-      const chat = chats.get(id);
-      if (chat) stopInBackground(chat, "stopped");
-    }
-    for (const entry of draining.entries.values()) {
-      const chat = chats.get(entry.id);
-      if (!entry.done && !entry.finishing && chat && !working(chat)) finishInBackground(chat).catch(() => {});
-    }
-    if (!draining.finished && now() - draining.publishedAt >= draining.heartbeatMs) publishDrain();
-    if (draining.finished || [...draining.entries.values()].some((entry) => !entry.done)) return;
-    draining.finished = true;
-    clearInterval(draining.timer);
-    recordChat("background_done");
-    await bounded(shutdownComputer(), 5000);
-    draining.onDone();
-  }
-
-  // Keeps chats with a task running without a window. onDone runs once every
-  // one has finished (at once when there is none). Returns how many continue.
-  function drain({ onDone = () => {}, pollMs = 1000, heartbeatMs = HEARTBEAT_MS } = {}) {
-    if (draining) return draining.entries.size;
-    keepIdleConversations();
-    persistList();
-    quitting = true;
-    clearInterval(watchTimer);
-    draining = { entries: new Map(), onDone, timer: null, finished: false, heartbeatMs, publishedAt: 0 };
-    for (const chat of chats.values()) {
-      if (!chat.background && !chat.closing && hasTask(chat)) {
-        draining.entries.set(chat.id, { id: chat.id, sessionId: chat.agent.recoveryId ?? null, done: false, reason: null, finishing: false });
-      } else bounded(chat.agent.quit(), 5000);
-    }
-    recordChat("background_start");
-    publishDrain();
-    for (const chat of chats.values()) if (draining.entries.has(chat.id) && chat.ui.prompting) stopInBackground(chat, "needs_answer");
-    draining.timer = setInterval(() => { checkDrain().catch(() => {}); }, pollMs);
-    checkDrain().catch(() => {});
-    return draining.entries.size;
-  }
-
-  function sessionLoads(id) {
-    try { loadSession(id); return true; } catch { return false; }
-  }
-
-  // The session a chat reopens from once its task ended in another process:
-  // the one that process saved last when it can be read, else the open-chat
-  // list's. They differ with recovery off: the list was written when the
-  // window closed, the conversation was saved when the task ended.
-  function handoffSession(handoff, listed) {
-    if (handoff?.sessionId && handoff.sessionId !== listed && sessionLoads(handoff.sessionId)) return handoff.sessionId;
-    return listed ?? handoff?.sessionId ?? null;
-  }
-
-  // What a finished (or ended) background task leaves for the next start.
-  function noteHandoff(chat, handoff) {
-    chat.backgroundNote = handoff.reason && BACKGROUND_NOTES[handoff.reason] ? handoff.reason : !handoff.done ? "exited" : null;
-    chat.unseen = chat.id !== activeChatId;
-    chat.lastOutcome = chat.backgroundNote && chat.backgroundNote !== "stopped" ? NEEDS_ATTENTION : null;
-  }
-
-  // This window: open each chat another process finished.
-  function checkBackground() {
-    const records = background.others();
-    for (const chat of chats.values()) {
-      if (!chat.background || chat.closing) continue;
-      const record = records.find((item) => item.pid === chat.background.pid);
-      const entry = record?.chats.find((item) => item.id === chat.id);
-      if (record?.alive && entry && !entry.done) continue;
-      chat.background = null;
-      if (record?.alive) consumed.add(record.pid);
-      chat.restoreSessionId = handoffSession(entry, chat.restoreSessionId);
-      noteHandoff(chat, entry ? { ...entry, done: entry.done } : { done: false });
-      chat.lastActivity = now();
-      if (chat.agent.ready) run(chat, () => restoreConversation(chat));
-      else if (configured) ensureStarted(chat).catch(() => {});
-      persistList();
-    }
-    for (const pid of consumed) {
-      const record = records.find((item) => item.pid === pid);
-      const waiting = [...chats.values()].some((chat) => chat.background?.pid === pid);
-      if (!record || (!record.alive && !waiting)) { if (record) background.remove(pid); consumed.delete(pid); }
-    }
-    for (const record of records) {
-      const waiting = [...chats.values()].some((chat) => chat.background?.pid === record.pid);
-      if (!record.alive && !waiting) background.remove(record.pid);
-    }
-    emitStatus();
-    if (!watching()) { clearInterval(watchTimer); watchTimer = null; }
-  }
-
-  const watching = () => consumed.size > 0 || [...chats.values()].some((chat) => chat.background);
-
-  function watchBackground() {
-    if (watchTimer || !background || !watching()) return;
-    watchTimer = setInterval(() => { try { checkBackground(); } catch { /* next poll */ } }, backgroundPollMs);
-    watchTimer.unref?.();
-  }
-
   function debugState() {
     return { max_working: maxWorking(), chats: [...chats.values()].map((chat) => ({ status: statusOf(chat), ...chat.agent.debugState?.() })) };
   }
+
+  const reports = createBotReports({
+    chats, bots, botChat, isWorking, isQuitting: () => quitting, activeChatId: () => activeChatId, now, persistList, emitStatus,
+  });
+  const handoffs = createBackgroundHandoff({
+    chats, background, pollMs: backgroundPollMs, now, loadSession, isWorking, hasTask, titleOf, reportRun, recordChat,
+    persistList, emitStatus, keepIdleConversations, shutdownComputer, ensureStarted, run, restoreConversation,
+    isConfigured: () => configured, activeChatId: () => activeChatId, markQuitting: () => { quitting = true; },
+  });
 
   return {
     get activeChatId() { return activeChatId; },
     get configured() { return configured; },
     get(chatId) { return get(chatId); },
-    list, start, create, snapshot, whenStarted, activate, markSeen, rename, keep, submit, settle, clearSettled, setModel, command, updateTask, sideQuestion, dismissSide, cancel, answer, answerCredential, close, closeAdmin, setMode, setDirectory, setForeground,
-    openSession, chatWithSession, openBot, closeBot, forgetMissingBots, botRunFinished, deliverBotReports, sessionBot, anyWorking, anyTaskRunning, assertNoneWorking, settingsChat, afterSettingsChange, quitAll, debugState, emitStatus,
-    workingCount, drain, runningTasks,
-    get draining() { return Boolean(draining); },
+    list, start, create, snapshot, whenStarted, activate, rename, keep, submit, settle, clearSettled, setModel, command, updateTask, sideQuestion, dismissSide, cancel, answer, answerCredential, close, closeAdmin, setMode, setDirectory, setForeground,
+    openSession, resumeInto, saveConversation, deleteConversation, chatWithSession, openBot, closeBot, forgetMissingBots,
+    botRunFinished: reports.botRunFinished, deliverBotReports: reports.deliverBotReports, sessionBot, anyWorking, anyTaskRunning, assertNoneWorking, settingsChat, afterSettingsChange, quitAll, debugState, emitStatus,
+    workingCount, drain: handoffs.drain, runningTasks,
+    get draining() { return handoffs.draining; },
   };
 }

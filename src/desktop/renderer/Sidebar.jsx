@@ -3,7 +3,7 @@ import { Icon } from './Icons.jsx';
 import { BRAND } from './brand.js';
 import { chatStatusView, chatTitle, relativeTime, canSettle, sidebarSections } from './chat-store.js';
 import { botSidebarView, botChatOf, botChatsWaiting, chatsWithoutBots } from './bots-view.js';
-import { whenLabel } from './ui.jsx';
+import { whenLabel, useStoredFlag, useDismiss } from './ui.jsx';
 import { navLayout, menuIndexAfterKey } from './nav-view.js';
 import { withShortcut } from '../shortcuts.js';
 import { IS_MAC } from './app-shortcuts.js';
@@ -92,11 +92,7 @@ const ChatItem = memo(function ChatItem({ summary, selected, now, onSelect, onRe
 });
 
 // Whether a folding group is open, remembered across launches.
-function useRememberedOpen(storageKey, openByDefault) {
-  const [open, setOpen] = useState(() => { try { const saved = localStorage.getItem(storageKey); return saved === null ? openByDefault : saved === '1'; } catch { return openByDefault; } });
-  useEffect(() => { try { localStorage.setItem(storageKey, open ? '1' : '0'); } catch { /* storage unavailable */ } }, [open]);
-  return [open, setOpen];
-}
+const useRememberedOpen = useStoredFlag;
 
 // A sidebar section that folds away under its heading. `urgent` shows the
 // count as a badge (chats waiting on you) instead of a quiet number.
@@ -178,10 +174,8 @@ function MoreMenu({ pages, page, revealed, onNavigate }) {
     if (!open) return undefined;
     const all = items();
     (all.find(item => item.getAttribute('aria-current') === 'page') ?? all[0])?.focus();
-    const outside = event => { if (!root.current?.contains(event.target)) setOpen(false); };
-    document.addEventListener('mousedown', outside);
-    return () => document.removeEventListener('mousedown', outside);
   }, [open]);
+  useDismiss(open, root, () => setOpen(false));
   const onKeyDown = event => {
     if (!open) return;
     if (event.key === 'Escape') { event.preventDefault(); setOpen(false); trigger.current?.focus(); return; }

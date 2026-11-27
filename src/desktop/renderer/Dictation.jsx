@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
-import { ConfirmButton, SettingRow, SettingsGroup, Toggle } from './ui.jsx';
+import { ConfirmButton, SettingRow, SettingsGroup, Toggle, usePoll } from './ui.jsx';
 import { levelHeight, startRecording } from './dictation-recorder.js';
 import { createDictationStream } from './dictation-stream.js';
 import { cleanDictation } from './dictation-text.js';
@@ -18,11 +18,7 @@ export function useDictationStatus(onError) {
   const [view, setView] = useState(null);
   const refresh = useCallback(() => (api.dictation ? api.dictation.status().then(setView, onError) : Promise.resolve()), [onError]);
   useEffect(() => { refresh(); }, [refresh]);
-  useEffect(() => {
-    if (view?.phase !== 'downloading') return undefined;
-    const timer = setInterval(refresh, POLL_MS);
-    return () => clearInterval(timer);
-  }, [view?.phase, refresh]);
+  usePoll(view?.phase === 'downloading', refresh, POLL_MS);
   const act = action => () => api.dictation[action]().then(setView, error => { onError(error); refresh(); });
   return { view: view?.supported ? view : null, download: act('download'), cancel: act('cancel'), remove: act('remove') };
 }

@@ -23,7 +23,8 @@ import { normalizeDirectory } from './workspace.js';
 import { forgetIndexedSessions } from './learning/session-index-store.js';
 import { readStoredListing, writeStoredListing } from './session-listing-store.js';
 
-const SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$/;
+// The desktop checks session ids with this too (src/desktop/ids.js).
+export const SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$/;
 const JOB_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 // The file-name prefix lets a job find its runs from a directory listing.
 const SCHEDULED_PREFIX = "scheduled-";

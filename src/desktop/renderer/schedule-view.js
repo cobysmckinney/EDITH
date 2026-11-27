@@ -1,6 +1,73 @@
 // Pure view logic for the Schedule page, kept out of JSX so it can be tested in Node.
 import { isFailure } from '../../outcomes.js';
 
+// --- A schedule's text and the When fields (Schedule and Bots editors) ----------
+
+export const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+function clock(hour, minute) {
+  return new Date(2000, 0, 1, Number(hour), Number(minute)).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+}
+
+// A schedule in words, for the common shapes; anything else shows as written.
+export function describeSchedule(spec) {
+  const every = /^every (\d+) ?([mhd])/i.exec(spec);
+  if (every) {
+    const count = Number(every[1]);
+    const unit = { m: 'minute', h: 'hour', d: 'day' }[every[2].toLowerCase()];
+    return count === 1 ? `Every ${unit}` : `Every ${count} ${unit}s`;
+  }
+  const once = /^(?:at|once) (\d{4}-\d{2}-\d{2})[T ](\d{1,2}):(\d{2})$/i.exec(spec);
+  if (once) {
+    const [year, month, day] = once[1].split('-').map(Number);
+    return `Once, ${new Date(year, month - 1, day, Number(once[2]), Number(once[3])).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`;
+  }
+  const cron = /^(\d{1,2}) (\d{1,2}) \* \* (\*|1-5|[0-6])$/.exec(spec);
+  if (cron) {
+    const time = clock(cron[2], cron[1]);
+    if (cron[3] === '*') return `Every day at ${time}`;
+    if (cron[3] === '1-5') return `Weekdays at ${time}`;
+    return `${DAYS[Number(cron[3])]}s at ${time}`;
+  }
+  return spec;
+}
+
+// The schedule text for the When fields; null for "only when I run it".
+export function scheduleFrom(form) {
+  const [hour, minute] = (form.time || '08:00').split(':').map(Number);
+  switch (form.kind) {
+    case 'manual': return null;
+    case 'weekdays': return `${minute} ${hour} * * 1-5`;
+    case 'daily': return `${minute} ${hour} * * *`;
+    case 'weekly': return `${minute} ${hour} * * ${form.day}`;
+    case 'interval': return `every ${form.every}${form.unit}`;
+    case 'once': return form.at ? `at ${form.at.replace('T', ' ')}` : '';
+    default: return form.cron.trim();
+  }
+}
+
+export const DEFAULT_WHEN = { kind: 'weekdays', time: '08:00', day: '1', every: '2', unit: 'h', at: '', cron: '' };
+
+// When-fields form state for an existing schedule text (null: manual).
+export function whenFromSchedule(spec) {
+  if (!spec) return { ...DEFAULT_WHEN, kind: 'manual' };
+  const pad = value => String(value).padStart(2, '0');
+  const every = /^every (\d+) ?([mhd])/i.exec(spec);
+  if (every) return { ...DEFAULT_WHEN, kind: 'interval', every: every[1], unit: every[2].toLowerCase() };
+  const cron = /^(\d{1,2}) (\d{1,2}) \* \* (\*|1-5|[0-6])$/.exec(spec);
+  if (cron) {
+    const time = `${pad(cron[2])}:${pad(cron[1])}`;
+    if (cron[3] === '*') return { ...DEFAULT_WHEN, kind: 'daily', time };
+    if (cron[3] === '1-5') return { ...DEFAULT_WHEN, kind: 'weekdays', time };
+    return { ...DEFAULT_WHEN, kind: 'weekly', time, day: cron[3] };
+  }
+  const once = /^(?:at|once) (\d{4}-\d{2}-\d{2})[T ](\d{1,2}):(\d{2})$/i.exec(spec);
+  if (once) return { ...DEFAULT_WHEN, kind: 'once', at: `${once[1]}T${pad(once[2])}:${once[3]}` };
+  return { ...DEFAULT_WHEN, kind: 'cron', cron: spec };
+}
+
+// --- The Schedule page -------------------------------------------------------
+
 const OFFER_KEY = 'edith.backgroundOffer';
 
 // The offer is made once: dismissing it (or turning it on) keeps it away.
