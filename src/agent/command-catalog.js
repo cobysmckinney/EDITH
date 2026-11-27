@@ -2,7 +2,7 @@
 // /help and the agent's command table (src/agent/commands.js) all read it.
 // Pure data: no agent state, so UI modules can import it cheaply.
 import {
-  CONFIG_PATH, LEGACY_NOTES_PATH, DEFAULT_MAX_TOOL_ROUNDS, HARD_MAX_TOOL_ROUNDS,
+  CONFIG_PATH, LEGACY_NOTES_PATH,
 } from "../constants.js";
 
 // name: what the user types. aliases: other spellings with the same handler.
@@ -235,14 +235,11 @@ EXTENSIBILITY (~/.edith)
 ~/.edith/subagents/  Store <name>.md subagents: front matter (description, tools, access, model,
                    max_rounds, max_tool_calls) and instructions. See /subagents.
 
-CONFIG TUNING
+CONFIGURATION
 
-MAX_TOOL_ROUNDS=N  Maximum host tool rounds per request (default ${DEFAULT_MAX_TOOL_ROUNDS},
-                   hard cap ${HARD_MAX_TOOL_ROUNDS}). Raise for long agentic sessions.
-                   Edit ~/.edith/config directly; it is re-read on every request.
-REQUEST_DEADLINE_MS=N  Time budget per request in milliseconds (default 1800000,
-                   30 minutes; 60000 to 86400000). Waiting for you does not
-                   count; when it is used up EDITH wraps up after its step.
+Every key of ${CONFIG_PATH} (MAX_TOOL_ROUNDS, REQUEST_DEADLINE_MS and the
+rest), with its default and range: /docs configuration. The file is re-read
+before every request.
 
 PROJECT GUIDANCE
 
