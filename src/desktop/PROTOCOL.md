@@ -98,8 +98,48 @@ sessions of its runs while the bot exists; `openSession`/`resume` still open
 them by id (the Bots page's recent runs do).
 
 Also on `edith.bots`: `view()` (bots with mission, notebook, recent runs and
-`unreadReports`), `create(fields)`, `action(id, action, payload)`. Loading the
-view gives every open, idle bot chat the reports it is still owed.
+`unreadReports`), `create(fields)`, `action(id, action, payload)`,
+`notebookHistory(id)`. Loading the view gives every open, idle bot chat the
+reports it is still owed.
+
+A bot's notebook keeps its last 30 versions. `notebookHistory(id)` resolves
+them newest first: `{ version, at, by, run, from, chars, diff, text }`, where
+`by` is `run` (an unattended run; `run` is its start time), `chat`,
+`review`, `user`, `undo`, `restore` (`from`: the version put back) or
+`earlier` (written before history was kept), and `diff` is a line diff
+("  ", "- ", "+ " lines) from the version before it, or null. Each of a
+bot's `recentRuns` has `notebookVersion`: the version that run wrote, or
+null. `action(id, 'restore-notebook-version', n)` makes version n current
+again (recorded as a new version). A run report placed in the bot's chat
+ends with a line saying the notebook changed, with its version.
+
+`schedule()` jobs (`JobView`) also carry `recentRuns` (as a bot's, without
+`notebookVersion`) and `newResults`: runs not looked at yet.
+`scheduleAction(id, action, payload)` takes `edit` (payload `{ name,
+schedule, prompt, allowComputer }`, checked as on creation; a health check
+takes `{ name, schedule }`; the id, run count and runs stay, and an
+unchanged schedule keeps the next run), `seen` (the row was expanded: its
+runs are no longer new) and `make-bot` (the task becomes a bot with the same
+id, runs and saved runs, which then leave `sessions()`; the view has `bot`:
+its id). Health checks cannot become bots. The `schedule()` and bots views
+also have `background`: `{ supported, enabled, running, current?,
+switchedOffElsewhere?, reason? }`, whether scheduled tasks and bots run
+while EDITH is closed (the sign-in entry; `autostart.status()` reads it
+again, `autostart.set(enabled)` takes a boolean, creates or removes the entry
+and resolves the new status). `scheduler.role` says which kind of process
+runs the scheduler: `desktop`, `terminal` or `background`.
+
+`overview(since)`: `next` `{ name, at, bot, id }` is the next task or bot to
+run; `recentRuns` the runs of tasks and bots that started after `since` (an
+ISO time the renderer keeps: when the window last lost focus; without it the
+last day), newest first, at most five, each `{ jobId, name, bot, outcome,
+started, session }`; `newResults` how many scheduled tasks have runs not
+looked at. `nextJob` (tasks only) is still sent for older renderers.
+
+While the desktop app runs the scheduler, it raises each run's notification
+itself; clicking one sends the global event `open-run` `{ jobId, botId,
+sessionId }`: the renderer opens that bot's chat (`botId`), else that
+task's run (`sessionId`), else the Schedule page.
 
 Global (not per chat) on `window.edith`: `sessions()`, `getSettings()`,
 `saveSettings(values)`, `providers()`, `saveProvider(fields)`, `deleteProvider(id)`,
@@ -108,7 +148,7 @@ Global (not per chat) on `window.edith`: `sessions()`, `getSettings()`,
 `openExternal(url)`, `forceQuit()`, `debug()`,
 `openDebugFolder()`, `openFolder(name)`, `overview()`, `memories()`,
 `saveMemory(fields)`, `deleteMemory(name)`, `undoMemory(name, version)`, `schedule()`, `createScheduledTask(fields)`,
-`scheduleAction(id, action)`, `skills()`, `permissions()`, `addPermission(rule)`,
+`scheduleAction(id, action, payload)`, `autostart.status()`, `autostart.set(enabled)`, `skills()`, `permissions()`, `addPermission(rule)`,
 `removePermission(index)`, `diagnostics()`, `learning.*` (see Learning loop) and
 the script library methods below. `useModel` with a `chatId` changes that chat's
 own provider and model, and only that chat must be idle; without one it changes
