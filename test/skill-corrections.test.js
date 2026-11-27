@@ -28,7 +28,7 @@ const { learningView, sourceFromDesktop, editFromDesktop, suggestionFromDesktop 
 const { default: skillEditFeature } = await import("../src/features/skill-edit.js");
 const toolsets = await import("../src/toolsets.js");
 const { TOOL_DEFINITIONS, isReadOnlyTool } = await import("../src/tool-definitions.js");
-const { SUBAGENT_EXCLUDED_TOOLS } = await import("../src/agent/subagents.js");
+const { availableToSubagents } = await import("../src/agent/subagents.js");
 const { readBuiltInSkills, readUserSkills } = await import("../src/extensions.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
@@ -313,7 +313,7 @@ test("update_skill is on demand, read-only when it only reads, and kept from sub
   assert.match(toolsets.toolGroupCatalog(TOOL_DEFINITIONS, []), /^- skills: Personal skills\. .*Tools: update_skill\.$/m);
   assert.equal(isReadOnlyTool("update_skill", TOOL_DEFINITIONS, { name: "send-invoice" }), true);
   assert.equal(isReadOnlyTool("update_skill", TOOL_DEFINITIONS, { name: "send-invoice", content: "x", version: 1 }), false);
-  assert.equal(SUBAGENT_EXCLUDED_TOOLS.has("update_skill"), true);
+  assert.equal(availableToSubagents(TOOL_DEFINITIONS.find((definition) => definition.function.name === "update_skill")), false);
   assert.equal(describeTool({ name: "update_skill", args: { name: "send-invoice" } }), "Reading skill · send-invoice");
   assert.equal(describeTool({ name: "update_skill", args: { name: "send-invoice", content: "# X", version: 1 } }), "Updating skill · send-invoice");
 

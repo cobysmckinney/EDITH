@@ -13,12 +13,13 @@ import { sameFile } from "../paths.js";
 import { recordDiagnostic } from "../diagnostics.js";
 import { HEARTBEAT_MS } from "./background.js";
 import { normalizeDirectory } from "../workspace.js";
+import { DEFAULT_MAX_WORKING, HARD_MAX_WORKING, parseSetting } from "../settings-registry.js";
+import { isSuccess } from "../outcomes.js";
 
 export const CHAT_ID_PATTERN = /^chat-[0-9a-f]{12}$/;
 export const SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$/;
 export const BOT_ID_PATTERN = /^[a-f0-9]{8}$/;
-export const DEFAULT_MAX_WORKING = 4;
-export const HARD_MAX_WORKING = 16;
+export { DEFAULT_MAX_WORKING, HARD_MAX_WORKING };
 export const MAX_OPEN_CHATS = 24;
 export const MAX_TITLE_CHARS = 80;
 export const STATUSES = Object.freeze(["idle", "working", "awaiting_approval", "error", "done"]);
@@ -26,7 +27,6 @@ const NEEDS_ATTENTION = "Needs attention";
 const NEW_CHAT_TITLE = "New chat";
 const RUN_REPORT_ROLE = "RUN REPORT";
 const MAX_UNRECORDED_RUNS = 3;
-const GOOD_RUN_OUTCOMES = new Set(["Finished", "Verified"]);
 const BOT_CHAT_SETTLE = "A bot's chat stays with its bot. Close it instead; the bot keeps the conversation.";
 export const BACKGROUND_PHASE = "Finishing in the background";
 const BACKGROUND_BUSY = "This chat is finishing its task in the background. It opens here when the task ends; Stop ends it now.";
@@ -42,10 +42,10 @@ export const REPLAY_LIMITS = Object.freeze({ events: 5000, chars: 3_000_000 });
 // answer (/btw) is not part of the conversation, so it is not replayed either.
 const TRANSIENT_EVENTS = new Set(["restore-input", "focus", "follow", "activity-visible", "side", "open-help"]);
 
+// MAX_WORKING_CHATS as the settings registry reads it: the default when
+// missing or invalid, at most HARD_MAX_WORKING.
 export function normalizeMaxWorking(value) {
-  const number = typeof value === "string" ? Number(value.trim()) : value;
-  if (value === undefined || value === null || value === "" || !Number.isInteger(number) || number < 1) return DEFAULT_MAX_WORKING;
-  return Math.min(number, HARD_MAX_WORKING);
+  return parseSetting("MAX_WORKING_CHATS", value);
 }
 
 export function newChatId() {
@@ -1036,7 +1036,7 @@ export function createChatManager(options) {
       try { bots.reported?.(chat.botId, run.started); } catch { /* reportedRuns covers this chat */ }
     }
     if (!placed) return 0;
-    chat.lastOutcome = GOOD_RUN_OUTCOMES.has(outcome) ? null : NEEDS_ATTENTION;
+    chat.lastOutcome = isSuccess(outcome) ? null : NEEDS_ATTENTION;
     chat.unseen = chat.id !== activeChatId;
     chat.lastActivity = now();
     persistList();

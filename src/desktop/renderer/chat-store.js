@@ -6,6 +6,7 @@
 import { TURN_ROLES, groupByTurn, settleRunningSteps, appendCapped, splitTurn, formatElapsed } from './turns.js';
 import { appendTail, LIVE_TAIL_CHARS } from '../step-progress.js';
 import { activityEntry } from './activity-view.js';
+import { outcomeTone } from '../../outcomes.js';
 
 export const ACTIVITY_LIMIT = 200;
 // Live events that arrive for a chat before its snapshot do: kept, bounded.
@@ -470,14 +471,12 @@ export function turnDuration(turn, entries) {
   return Number.isFinite(turn.finishedAt) ? turn.finishedAt - turn.startedAt : null;
 }
 
-const OUTCOME_TONES = {
-  Finished: 'done', Verified: 'done', Partial: 'warning', 'Needs attention': 'error', 'Needs verification': 'warning',
-  Stopped: 'stopped', Failed: 'error', Interrupted: 'error', Paused: 'warning',
-};
+// The chat's names for the tones of src/outcomes.js.
+const OUTCOME_TONES = { good: 'done', warn: 'warning', bad: 'error', stopped: 'stopped' };
 
 export function outcomeView(outcome) {
   if (!outcome || outcome === 'Finished') return null;
-  return { label: String(outcome), tone: OUTCOME_TONES[outcome] ?? 'warning' };
+  return { label: String(outcome), tone: OUTCOME_TONES[outcomeTone(outcome)] };
 }
 
 // The one line a finished turn folds into: "6 steps · 41s · 1 failed".

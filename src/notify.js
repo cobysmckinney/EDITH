@@ -10,15 +10,12 @@
 
 import { execFile } from "node:child_process";
 import { runPowerShellScript } from "./powershell-run.js";
+import { psEmbeddedText } from "./powershell-quote.js";
 
 export const NOTIFY_TOOL_NAME = "notify";
 
 const MAX_FIELD_CHARS = 500;
 const APP_ID = String.raw`{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe`;
-
-function toBase64(text) {
-  return Buffer.from(text, "utf8").toString("base64");
-}
 
 function runQuietly(file, args, signal) {
   return new Promise((resolve) => {
@@ -51,8 +48,8 @@ export async function notifyExecute(args = {}, context = {}) {
   const script = [
     "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType=WindowsRuntime] | Out-Null",
     "[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType=WindowsRuntime] | Out-Null",
-    `$title = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String("${toBase64(title)}"))`,
-    `$message = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String("${toBase64(message)}"))`,
+    `$title = ${psEmbeddedText(title)}`,
+    `$message = ${psEmbeddedText(message)}`,
     "$xml = New-Object Windows.Data.Xml.Dom.XmlDocument",
     "$toastXml = '<toast><visual><binding template=\"ToastGeneric\"><text></text><text></text></binding></visual></toast>'",
     "$xml.LoadXml($toastXml)",

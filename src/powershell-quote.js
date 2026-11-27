@@ -10,3 +10,11 @@ const SINGLE_QUOTES = /['‘’‚‛]/g;
 export function psQuote(text) {
   return `'${String(text).replace(SINGLE_QUOTES, "$&$&")}'`;
 }
+
+// A PowerShell expression whose value is text: its UTF-8 bytes travel as
+// base64 (letters, digits, + / =, nothing special to PowerShell or cmd) and
+// are decoded where the script runs. Base64 is transport encoding, not
+// encryption.
+export function psEmbeddedText(text) {
+  return `[System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${Buffer.from(String(text), "utf8").toString("base64")}'))`;
+}

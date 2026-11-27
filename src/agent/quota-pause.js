@@ -26,7 +26,7 @@ export function installQuotaPause(ctx) {
   let pending = null;
   let resuming = false;
   const resumes = new Map();
-  const headless = () => ctx.dependencies?.headless === true || ui.headless === true;
+  const headless = () => ctx.isHeadless();
 
   // Returns the time the task will continue, or null when it will not pause.
   function pauseForQuota(error, request, now = Date.now()) {

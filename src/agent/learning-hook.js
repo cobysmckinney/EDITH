@@ -66,14 +66,14 @@ export function installLearningHook(ctx) {
   }
 
   function baseEvent() {
-    return { conversationId: ctx.conversationId, skills: ctx.userSkills, headless: ctx.dependencies?.headless === true || ui.headless === true,
+    return { conversationId: ctx.conversationId, skills: ctx.userSkills, headless: ctx.isHeadless(),
       callModel, notify, activity: (text, level) => { if (!ctx.closed) ui.activity(text, level); } };
   }
 
   function requestFinished(request, current, outcome) {
     // A /learn task writes its skills itself; a continuation of it (/continue
     // is an ordinary turn) is not reviewed for more.
-    const info = request.kind === "turn" && !ctx.learningSource?.() ? turnInfo(current) : null;
+    const info = request.kind === "turn" && !ctx.learningSource() ? turnInfo(current) : null;
     if (!info) return;
     notifyRequestFinished(ctx.featureStates, ctx.agentId, { ...baseEvent(), kind: request.kind, outcome, info });
   }

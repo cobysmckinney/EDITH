@@ -5,11 +5,12 @@
 //   stop        stop them and quit
 // "Restart to update" never asks: its chats always finish in the background.
 
-export const ON_CLOSE_CHOICES = Object.freeze(["ask", "background", "stop"]);
+import { ON_CLOSE_CHOICES, readSetting } from "../settings-registry.js";
+
+export { ON_CLOSE_CHOICES };
 
 export function onCloseSetting(saved = {}) {
-  const value = String(saved.ON_CLOSE ?? "").trim().toLowerCase();
-  return ON_CLOSE_CHOICES.includes(value) ? value : "ask";
+  return readSetting("ON_CLOSE", saved);
 }
 
 const BUTTONS = ["Keep them working in the background", "Stop them and quit", "Cancel"];
