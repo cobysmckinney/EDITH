@@ -25,7 +25,8 @@ const bots = await import("../src/bots.js");
 const data = await import("../src/desktop/data.js");
 const botsData = await import("../src/desktop/bots-data.js");
 const { runDirectJobHere } = await import("../src/scheduler.js");
-const { botStatus, outcomeTagClass, runTone } = await import("../src/desktop/renderer/bots-view.js");
+const { botStatus, runTone } = await import("../src/desktop/renderer/bots-view.js");
+const { outcomeTagClass } = await import("../src/desktop/renderer/outcome-tags.js");
 const { jobErrorText } = await import("../src/desktop/renderer/schedule-view.js");
 const { outcomeView } = await import("../src/desktop/renderer/chat-store.js");
 

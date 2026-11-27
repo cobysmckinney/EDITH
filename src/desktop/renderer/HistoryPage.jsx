@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
-import { PageHeader, Empty, SettingsLink } from './ui.jsx';
+import { PageHeader, Empty, SettingsLink, ConfirmButton, SearchField } from './ui.jsx';
 import { groupHistory, rowDate, rowDetails, searchRows } from './history-view.js';
 
 const SCHEDULED_PREFIX = '[Scheduled] ';
@@ -24,7 +24,6 @@ function RenameField({ title, onDone }) {
 }
 
 function SessionRow({ item, open, onResume, onDelete, onRename, onKeep }) {
-  const [confirming, setConfirming] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const scheduled = item.title?.startsWith(SCHEDULED_PREFIX);
   const title = (scheduled ? item.title.slice(SCHEDULED_PREFIX.length) : item.title) || 'Untitled conversation';
@@ -51,14 +50,8 @@ function SessionRow({ item, open, onResume, onDelete, onRename, onKeep }) {
     <button type="button" className="session-action icon-button" aria-label={`Rename ${title}`} title="Rename" onClick={() => setRenaming(true)}>
       <Icon name="pencil" size={14} />
     </button>
-    <button type="button" className="session-delete session-action icon-button" aria-label={`Delete ${title}`} title="Delete conversation" onClick={() => setConfirming(true)}>
-      <Icon name="trash" size={14} />
-    </button>
-    {confirming && <div className="delete-confirm" role="alertdialog" aria-label="Delete conversation">
-      <span>Delete this saved conversation?</span>
-      <div><button type="button" onClick={() => setConfirming(false)}>Cancel</button>
-        <button type="button" onClick={() => { setConfirming(false); onDelete(item.id); }}>Delete</button></div>
-    </div>}
+    <ConfirmButton className="session-delete session-action icon-button" label={`Delete ${title}`} title="Delete conversation"
+      confirmLabel="Confirm delete" onConfirm={() => onDelete(item.id)}><Icon name="trash" size={14} /></ConfirmButton>
   </li>;
 }
 
@@ -94,9 +87,7 @@ export function HistoryPage({ sessions, openSessionIds, onResume, onDelete, onRe
   return <main className="page" aria-label="History">
     <PageHeader title="History" description={<>Every conversation stays here until you delete it. Kept ones are never removed to make room; past the limit in <SettingsLink tab="system" />, the oldest others go first. A bot's conversation and its runs are with the bot.</>} />
     <div className="page-toolbar">
-      <label className="session-search"><Icon name="search" size={15} />
-        <input ref={search} type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Search titles and conversations" aria-label="Search conversations" />
-      </label>
+      <SearchField inputRef={search} value={query} onChange={setQuery} placeholder="Search titles and conversations" label="Search conversations" />
     </div>
     {searching && <p className="session-search-note" role="status">Older conversations are still being indexed ({content.pending} left); results will fill in.</p>}
     {groups.map(group => <section key={group.name} className="session-group" aria-label={group.name}>

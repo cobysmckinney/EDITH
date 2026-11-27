@@ -2,7 +2,7 @@ import React from 'react';
 import { Icon } from './Icons.jsx';
 import { whenLabel } from './ui.jsx';
 import { BRAND } from './brand.js';
-import { outcomeTagClass } from './bots-view.js';
+import { outcomeTagClass } from './outcome-tags.js';
 
 // What ran since the user last left EDITH: each opens that bot's chat or
 // that task's run.

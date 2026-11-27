@@ -951,11 +951,11 @@ try {
   await until("document.querySelectorAll('#messages .turn, #messages .message-user').length === 0");
   await js("document.getElementById('nav-history').click()");
   await until("document.querySelectorAll('.session-row').length === 1");
-  await fill('.session-search input', 'Hello');
+  await fill('main[aria-label=History] .search-field input', 'Hello');
   assert.equal(await js("document.querySelectorAll('.session-row').length"), 1);
-  await fill('.session-search input', 'No matching session');
+  await fill('main[aria-label=History] .search-field input', 'No matching session');
   assert.equal(await js("document.querySelectorAll('.session-row').length"), 0);
-  await fill('.session-search input', '');
+  await fill('main[aria-label=History] .search-field input', '');
   await until("document.querySelectorAll('.session-row').length === 1");
   await shot('history');
   assert.ok(await js("!!document.querySelector('.session-group[aria-label=Kept] .session-keep.kept')"), 'the kept conversation is listed first, pinned');
@@ -970,9 +970,11 @@ try {
   await until("!!document.getElementById('messages') && document.getElementById('messages').textContent.includes('Hello') && document.getElementById('messages').textContent.includes('Conversation resumed')");
   await js("document.getElementById('nav-history').click()");
   await until("!!document.querySelector('.session-row .session-delete')");
+  // Delete asks first, as on every page: the first click arms the button.
   await js("document.querySelector('.session-row .session-delete').click()");
-  await until("!!document.querySelector('.delete-confirm')");
-  await js("document.querySelector('.delete-confirm button:last-child').click()");
+  await until("document.querySelector('.session-row .session-delete')?.classList.contains('armed')");
+  assert.equal(await js("document.querySelectorAll('.session-row').length"), 1, 'one click does not delete');
+  await js("document.querySelector('.session-row .session-delete.armed').click()");
   await until("document.querySelectorAll('.session-row').length === 0");
   await js("document.querySelector('.chat-item .chat-open').click()");
   await until("!!document.getElementById('conversation')");
@@ -1215,9 +1217,20 @@ try {
   await until("!!document.querySelector('.editor')");
   // Bots live on their own page, not in the schedule list.
   assert.equal(await js("document.querySelectorAll('main[aria-label=Schedule] .row').length"), 1);
+  // The list can be searched, like every list page.
+  await fill('main[aria-label=Schedule] .search-field input', 'no task is called this');
+  await until("document.querySelectorAll('main[aria-label=Schedule] .row').length === 0 && document.querySelector('main[aria-label=Schedule] .empty')?.textContent.startsWith('Nothing matches')");
+  await fill('main[aria-label=Schedule] .search-field input', '');
+  await until("document.querySelectorAll('main[aria-label=Schedule] .row').length === 1");
   await shot('schedule');
   await js("document.getElementById('nav-bots').click()");
   await until("document.querySelector('main[aria-label=Bots] .row-sub')?.textContent.startsWith('On demand · 3 runs')");
+  const botRows = await js("document.querySelectorAll('main[aria-label=Bots] .row').length");
+  assert.ok(botRows > 1, 'the fixture has more than one bot');
+  await fill('main[aria-label=Bots] .search-field input', 'supplier portal');
+  await until("[...document.querySelectorAll('main[aria-label=Bots] .row-title > span:first-child')].map(node => node.textContent).join() === 'Supplier portal bot'");
+  await fill('main[aria-label=Bots] .search-field input', '');
+  await until(`document.querySelectorAll('main[aria-label=Bots] .row').length === ${botRows}`);
   await js("document.querySelector('main[aria-label=Bots] .row-head').click()");
   await until("document.querySelector('main[aria-label=Bots] .report')?.textContent.includes('Orders tab')");
   assert.equal(await js("!!document.querySelector('main[aria-label=Bots] .report b')"), false);
@@ -1269,6 +1282,10 @@ try {
   await openFromMore('skills');
   await until("document.querySelectorAll('main[aria-label=Skills] .row').length >= 6");
   await shot('skills');
+  await fill('main[aria-label=Skills] .search-field input', 'smoke-steps');
+  await until("[...document.querySelectorAll('main[aria-label=Skills] .row-title > span:first-child')].map(node => node.textContent).join() === 'smoke-steps'");
+  await fill('main[aria-label=Skills] .search-field input', '');
+  await until("document.querySelectorAll('main[aria-label=Skills] .row').length >= 6");
   // A personal skill is corrected in the app: main refuses an unsafe edit,
   // a saved one is version 2 with its change in History, and the changed
   // text shows as text.

@@ -1,5 +1,7 @@
 // Pure view logic for the Schedule page, kept out of JSX so it can be tested in Node.
 import { isFailure } from '../../outcomes.js';
+import { toneTagClass } from './outcome-tags.js';
+import { filterByWords } from './search-view.js';
 
 // --- A schedule's text and the When fields (Schedule and Bots editors) ----------
 
@@ -154,6 +156,12 @@ export function healthTone(job) {
   return 'ok';
 }
 
+// The tag class of a health job's row tag, from healthTone.
+const HEALTH_TONES = { ok: 'good', warn: 'warn', fail: 'bad' };
+export function healthTagClass(job) {
+  return toneTagClass(HEALTH_TONES[healthTone(job)]);
+}
+
 export function healthChangeLines(job) {
   const lines = isHealthJob(job) ? job.lastHealth?.change_lines : null;
   return Array.isArray(lines) ? lines.filter(line => typeof line === 'string' && line.trim()).slice(0, 5) : [];
@@ -178,4 +186,9 @@ export function newResultsText(job) {
 // model (not a health check), not running now.
 export function canBecomeBot(job) {
   return Boolean(job) && !job.kind && job.lastStatus !== 'running';
+}
+
+// The tasks the Schedule page's search keeps: by name, what it does and when it runs.
+export function filterJobs(jobs, query) {
+  return filterByWords(jobs, query, job => [job?.name, isHealthJob(job) ? healthOptionsText(job) : job?.prompt, job?.schedule ? describeSchedule(job.schedule) : '']);
 }

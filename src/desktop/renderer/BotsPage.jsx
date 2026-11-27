@@ -1,10 +1,11 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { Markdown } from './Markdown.jsx';
-import { PageHeader, Field, Toggle, Empty, ConfirmButton, useLoader, whenLabel } from './ui.jsx';
+import { PageHeader, Field, Toggle, Empty, ConfirmButton, ExpandableRow, SearchField, useLoader, whenLabel } from './ui.jsx';
 import { WhenFields, SchedulerLine } from './SchedulePage.jsx';
 import { scheduleLoadError, DEFAULT_WHEN, scheduleFrom, whenFromSchedule, describeSchedule } from './schedule-view.js';
-import { botStatus, outcomeTagClass, botScheduleText, waitingReportsText, notebookAuthorText, diffCountText } from './bots-view.js';
+import { botStatus, botScheduleText, filterBots, waitingReportsText, notebookAuthorText, diffCountText } from './bots-view.js';
+import { outcomeTagClass } from './outcome-tags.js';
 import { diffLines } from './learning-view.js';
 
 const api = window.edith;
@@ -154,59 +155,54 @@ export function RunItem({ run, bot = null, onOpenSession }) {
 }
 
 function BotRow({ bot, limits, focused, onAction, onNotebookAction, onEdit, onChat, onTeach, onOpenSession }) {
-  const [open, setOpen] = useState(false);
-  const row = useRef(null);
-  // Opened from the sidebar: expand this bot and bring it into view.
-  useEffect(() => { if (focused) { setOpen(true); row.current?.scrollIntoView?.({ block: 'nearest' }); } }, [focused]);
   const status = botStatus(bot);
-  return <div className="row" ref={row} data-bot-id={bot.id}>
-    <button type="button" className="row-head" aria-expanded={open} onClick={() => setOpen(value => !value)}>
-      <div className="row-main">
-        <div className="row-title"><span>{bot.name}</span>{status && <span className={status.className}>{status.label}</span>}
-          {waitingReportsText(bot) && <span className="tag tag-sage" title="Open the chat with this bot to read it">{waitingReportsText(bot)}</span>}
-          {bot.allowComputer && <span className="tag tag-brass">Computer</span>}</div>
-        <div className="row-sub">{botScheduleText(bot, describeSchedule)} · {bot.runs === 1 ? '1 run' : `${bot.runs} runs`}{bot.notebook ? ' · has notebook' : ''}</div>
-        {status?.error && <div className="row-error">{status.error}</div>}
-      </div>
-      <div className="row-meta">{bot.enabled && bot.nextRunAt ? `Next ${whenLabel(bot.nextRunAt)}` : bot.lastRunAt ? `Last ${whenLabel(bot.lastRunAt)}` : 'Not run yet'}</div>
-    </button>
-    {open && <div className="row-body">
-      <section className="bot-section">
-        <h3>Mission</h3>
-        <p className="row-text">{bot.mission}</p>
-      </section>
-      <Notebook bot={bot} limits={limits} onAction={onNotebookAction} />
-      <section className="bot-section">
-        <h3>Recent runs</h3>
-        {bot.recentRuns.length
-          ? <ul className="bot-runs">{bot.recentRuns.map((run, index) => <RunItem key={run.started ?? index} run={run} bot={bot} onOpenSession={onOpenSession} />)}</ul>
-          : <p className="row-text">No runs yet.</p>}
-      </section>
-      <dl className="row-facts"><dt>Workspace</dt><dd>{bot.workspace}</dd></dl>
-      <div className="row-actions">
-        <button type="button" className="primary-button small-button" onClick={() => onChat(bot.id)}
-          title="Talk to this bot: ask what it found, correct it, or have it do the task while you watch"><Icon name="chat" size={14} /> Chat</button>
-        <button type="button" className="outline-button small-button" onClick={() => onAction(bot.id, 'run')} disabled={bot.lastStatus === 'running'}>
-          <Icon name="play" size={14} /> Run now</button>
-        <button type="button" className="outline-button small-button" onClick={() => onTeach(bot)}
-          title="Opens the chat with this bot, ready to do its task with you watching"><Icon name="bot" size={14} /> Teach in chat</button>
-        <button type="button" className="outline-button small-button" onClick={() => onEdit(bot)}><Icon name="pencil" size={14} /> Edit</button>
-        <button type="button" className="outline-button small-button" onClick={() => onAction(bot.id, bot.enabled ? 'pause' : 'resume')}>
-          <Icon name={bot.enabled ? 'pause' : 'play'} size={14} /> {bot.enabled ? 'Pause' : 'Resume'}
-        </button>
-        <ConfirmButton confirmLabel="Confirm delete" onConfirm={() => onAction(bot.id, 'remove')}>Delete</ConfirmButton>
-      </div>
-    </div>}
-  </div>;
+  // focused: opened from the sidebar, so the row expands and comes into view.
+  return <ExpandableRow focused={focused} data-bot-id={bot.id}
+    title={<><span>{bot.name}</span>{status && <span className={status.className}>{status.label}</span>}
+      {waitingReportsText(bot) && <span className="tag tag-sage" title="Open the chat with this bot to read it">{waitingReportsText(bot)}</span>}
+      {bot.allowComputer && <span className="tag tag-brass">Computer</span>}</>}
+    sub={<>
+      <div className="row-sub">{botScheduleText(bot, describeSchedule)} · {bot.runs === 1 ? '1 run' : `${bot.runs} runs`}{bot.notebook ? ' · has notebook' : ''}</div>
+      {status?.error && <div className="row-error">{status.error}</div>}
+    </>}
+    meta={bot.enabled && bot.nextRunAt ? `Next ${whenLabel(bot.nextRunAt)}` : bot.lastRunAt ? `Last ${whenLabel(bot.lastRunAt)}` : 'Not run yet'}>
+    <section className="bot-section">
+      <h3>Mission</h3>
+      <p className="row-text">{bot.mission}</p>
+    </section>
+    <Notebook bot={bot} limits={limits} onAction={onNotebookAction} />
+    <section className="bot-section">
+      <h3>Recent runs</h3>
+      {bot.recentRuns.length
+        ? <ul className="bot-runs">{bot.recentRuns.map((run, index) => <RunItem key={run.started ?? index} run={run} bot={bot} onOpenSession={onOpenSession} />)}</ul>
+        : <p className="row-text">No runs yet.</p>}
+    </section>
+    <dl className="row-facts"><dt>Workspace</dt><dd>{bot.workspace}</dd></dl>
+    <div className="row-actions">
+      <button type="button" className="primary-button small-button" onClick={() => onChat(bot.id)}
+        title="Talk to this bot: ask what it found, correct it, or have it do the task while you watch"><Icon name="chat" size={14} /> Chat</button>
+      <button type="button" className="outline-button small-button" onClick={() => onAction(bot.id, 'run')} disabled={bot.lastStatus === 'running'}>
+        <Icon name="play" size={14} /> Run now</button>
+      <button type="button" className="outline-button small-button" onClick={() => onTeach(bot)}
+        title="Opens the chat with this bot, ready to do its task with you watching"><Icon name="bot" size={14} /> Teach in chat</button>
+      <button type="button" className="outline-button small-button" onClick={() => onEdit(bot)}><Icon name="pencil" size={14} /> Edit</button>
+      <button type="button" className="outline-button small-button" onClick={() => onAction(bot.id, bot.enabled ? 'pause' : 'resume')}>
+        <Icon name={bot.enabled ? 'pause' : 'play'} size={14} /> {bot.enabled ? 'Pause' : 'Resume'}
+      </button>
+      <ConfirmButton confirmLabel="Confirm delete" onConfirm={() => onAction(bot.id, 'remove')}>Delete</ConfirmButton>
+    </div>
+  </ExpandableRow>;
 }
 
 export function BotsPage({ refresh, focus, onChanged, onError, onChat, onTeach, onOpenSession }) {
   const { data, error, setData } = useLoader(api.bots.view, refresh);
   const [editing, setEditing] = useState(null); // null | 'new' | bot
-  // "New bot" in the sidebar opens the editor.
-  useEffect(() => { if (focus?.target === 'new') setEditing('new'); }, [focus?.nonce]);
+  const [query, setQuery] = useState('');
+  // "New bot" in the sidebar opens the editor; a bot opened from it is shown even if a search would hide it.
+  useEffect(() => { if (focus?.target === 'new') setEditing('new'); else if (focus?.target) setQuery(''); }, [focus?.nonce]);
   const loadError = scheduleLoadError(data);
   const bots = Array.isArray(data?.bots) ? data.bots : [];
+  const shown = filterBots(bots, query, describeSchedule);
   const save = fields => (editing === 'new' ? api.bots.create(fields) : api.bots.action(editing.id, 'edit', fields))
     .then(next => { setData(next); setEditing(null); onChanged?.(); });
   const act = (id, action, payload) => api.bots.action(id, action, payload).then(next => { setData(next); onChanged?.(); }, problem => { onError(problem); throw problem; });
@@ -218,9 +214,14 @@ export function BotsPage({ refresh, focus, onChanged, onError, onChat, onTeach, 
     {editing && <BotEditor key={editing === 'new' ? 'new' : editing.id} bot={editing === 'new' ? null : editing} limits={data?.limits} onSave={save} onCancel={() => setEditing(null)} />}
     {error && <p className="load-error">{error}</p>}
     {loadError && <p className="load-error" role="alert">{loadError}</p>}
+    {bots.length > 0 && <div className="page-toolbar">
+      <SearchField value={query} onChange={setQuery} placeholder="Search bots" label="Search bots" />
+    </div>}
     {data && (bots.length
-      ? <div className="rows">{bots.map(bot => <BotRow key={bot.id} bot={bot} limits={data.limits} onAction={quietAct} onNotebookAction={act}
-          focused={focus?.target === bot.id ? focus.nonce : 0} onEdit={setEditing} onChat={onChat} onTeach={onTeach} onOpenSession={onOpenSession} />)}</div>
+      ? (shown.length
+        ? <div className="rows">{shown.map(bot => <BotRow key={bot.id} bot={bot} limits={data.limits} onAction={quietAct} onNotebookAction={act}
+            focused={focus?.target === bot.id ? focus.nonce : 0} onEdit={setEditing} onChat={onChat} onTeach={onTeach} onOpenSession={onOpenSession} />)}</div>
+        : <Empty title="Nothing matches">Try other words.</Empty>)
       : !loadError && <Empty title="No bots yet">Create one here, or ask in a chat: "make a bot that checks my inbox every weekday at 8 and tells me what needs a reply."</Empty>)}
     {data && <SchedulerLine scheduler={data.scheduler} background={data.background} count={bots.length}
       rename={text => text.replace(/Scheduled tasks/g, 'Bots and scheduled tasks')} />}

@@ -4,7 +4,8 @@ import { Markdown } from './Markdown.jsx';
 import { Meander } from './Welcome.jsx';
 import { whenLabel } from './ui.jsx';
 import { describeSchedule } from './schedule-view.js';
-import { botStatus, outcomeTagClass, botScheduleText, botChatStarters, latestReport } from './bots-view.js';
+import { botStatus, botScheduleText, botChatStarters, latestReport } from './bots-view.js';
+import { outcomeTagClass } from './outcome-tags.js';
 
 // The pieces a chat shows when it is the chat with a bot: a strip under the
 // header saying what the bot is and does next, and the intro of an empty one.
