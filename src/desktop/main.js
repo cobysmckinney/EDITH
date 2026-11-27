@@ -516,7 +516,7 @@ function installDictationHandlers() {
   handle('dictation-cancel', () => dictation.cancel());
   handle('dictation-remove', () => dictation.remove());
   handle('dictation-prepare', () => dictation.prepare());
-  handle('dictation-transcribe', samples => dictation.transcribe(samples));
+  handle('dictation-transcribe', (samples, options) => dictation.transcribe(samples, { draft: options?.draft === true }));
   app.on('will-quit', () => dictation.dispose());
 }
 

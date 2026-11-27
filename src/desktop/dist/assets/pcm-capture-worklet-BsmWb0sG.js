@@ -1,9 +1,9 @@
 // Runs on the audio thread while the user dictates: collects the
 // microphone's mono samples (the AudioContext already resamples to 16 kHz)
-// and posts them to the page in quarter-second chunks, with the chunk's
-// loudness for the level meter. 'flush' posts what is left, marked flushed.
+// and posts them to the page every tenth of a second, with the chunk's
+// loudness for the waveform. 'flush' posts what is left, marked flushed.
 // It produces no sound.
-const CHUNK_FRAMES = 4000;
+const CHUNK_FRAMES = 1600;
 
 class PcmCapture extends AudioWorkletProcessor {
   constructor() {

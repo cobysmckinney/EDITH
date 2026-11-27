@@ -93,15 +93,17 @@ export function createDictationController({ manifest = readModelManifest(), dire
     return true;
   }
 
-  // The text of one recording. Diagnostics keep only its length and timing.
-  async function transcribe(samples) {
+  // The text of one recording (an utterance of live dictation). Diagnostics
+  // keep only its length and timing, and nothing for a draft: the preview of
+  // an utterance still being spoken, decoded again when it ends.
+  async function transcribe(samples, { draft = false } = {}) {
     if (!installed()) throw new Error('Download the dictation model first (Settings, Dictation).');
     transcriber ??= transcriberFor({ paths: modelPaths(manifest, directory), fork });
     const started = Date.now();
     transcribing++;
     try {
       const text = await transcriber.transcribe(samples);
-      recordDiagnostic('dictation', { phase: 'transcribe', ok: true, duration_ms: Date.now() - started,
+      if (!draft) recordDiagnostic('dictation', { phase: 'transcribe', ok: true, duration_ms: Date.now() - started,
         count: Math.round(samples.length / SAMPLE_RATE), chars: text.length });
       return text;
     } catch (error) {

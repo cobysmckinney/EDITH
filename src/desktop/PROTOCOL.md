@@ -296,7 +296,14 @@ permission (camera, screen, notifications, ...) is refused.
 | `cancel()` | `DictationView` | Stops a download; files already verified are kept for the next try. |
 | `remove()` | `DictationView` | Deletes the model from `~/.edith/models`. Refused while it downloads or transcribes. |
 | `prepare()` | `boolean` | A recording started: loads the model while the user speaks. False when it is not installed. |
-| `transcribe(samples)` | `string` | `samples`: a `Float32Array` of 16 kHz mono audio, 0.2 s to 5 min, values within ±1.5; checked by the preload and again in main. The text, trimmed (empty when nothing was heard). |
+| `transcribe(samples, { draft })` | `string` | `samples`: a `Float32Array` of 16 kHz mono audio, 0.2 s to 5 min, values within ±1.5; checked by the preload and again in main. The text, trimmed (empty when nothing was heard). `draft: true` marks a live preview of an utterance still being spoken: it is not recorded in diagnostics. |
+
+The page dictates live (`renderer/dictation-stream.js`): it splits the
+microphone's audio into utterances at short pauses, sends drafts of the one
+being spoken and each finished one once more for its final text, one
+request at a time. Filler sounds (um, uh, ...) are removed in the page, and
+the microphone, filler and pause choices live in the window's own storage
+(`renderer/dictation-prefs.js`); main never sees them.
 
 `DictationView`: `{ supported, installed, phase, progress, error, transcribing, model: { name, license, licenseUrl, size }, sampleRate, maxSeconds }`.
 `supported` is false where npm did not install sherpa-onnx's package for
