@@ -5,8 +5,10 @@
 //   settings.js         extensions, AGENTS.md guidance, model/tool-mode changes
 //   tool-groups.js      on-demand tool groups loaded in this conversation
 //   tool-dispatch.js    approval, dispatch and outcome recording for tool calls
-//   turn-loop.js        the engine's model-round loop over a frame, and the
-//                       conversation's own (root) turn
+//   context-budget.js   the request budget from the model's context window
+//   request-builder.js  a frame's requests: messages, memory index, compaction
+//   turn-loop.js        the engine's model-round loop over a frame
+//   root-frame.js       the conversation's own (root) frame and its policy
 //   subagents.js        delegate_task: child frames of the same engine
 //   quota-pause.js      pause a task on a usage limit; continue it at the reset
 //   modes.js            approval modes (ask, auto, plan) and propose_plan
@@ -35,7 +37,10 @@ import { pathHasSymlink } from "./features/batch-ledger.js";
 import { installSettings, normalizeMaxToolRounds } from "./agent/settings.js";
 import { installToolGroups } from "./agent/tool-groups.js";
 import { installToolDispatch, toolLocation, groupToolBatches, summarizeToolResult } from "./agent/tool-dispatch.js";
+import { installContextBudget } from "./agent/context-budget.js";
+import { installRequestBuilder } from "./agent/request-builder.js";
 import { installTurnLoop } from "./agent/turn-loop.js";
+import { installRootFrame } from "./agent/root-frame.js";
 import { installContextReport } from "./agent/context-report.js";
 import { installSubagents } from "./agent/subagents.js";
 import { installQuotaPause } from "./agent/quota-pause.js";
@@ -90,7 +95,10 @@ export function createAgent(ui, dependencies = {}) {
   installToolGroups(ctx);
   installToolDispatch(ctx);
   installLearningHook(ctx);
+  installContextBudget(ctx);
+  installRequestBuilder(ctx);
   installTurnLoop(ctx);
+  installRootFrame(ctx);
   installContextReport(ctx);
   installSubagents(ctx);
   installQuotaPause(ctx);
