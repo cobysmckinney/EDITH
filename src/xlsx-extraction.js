@@ -1,16 +1,15 @@
-// Read-only strict XLSX subset; shared ZIP inflation and namespace-aware XML limits.
-import { zipParts, parseXml, ExtractionLimit, grouped } from './docx-extraction.js';
+// Read-only strict XLSX subset: cells of the workbook's worksheets. The
+// package (ZIP, XML, relationships, content types) is read by src/ooxml-package.js.
+import { zipParts, parseXml, readRelationships, readContentTypes, unreadParts, createWarnings, ExtractionLimit, grouped, firstFive,
+  PACKAGE_RELATIONSHIPS_NS, RELATIONSHIPS_NS as R, MAX_ITEMS, MAX_ITEM_CHARS } from './ooxml-package.js';
 const S = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
-const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
-const P = 'http://schemas.openxmlformats.org/package/2006/relationships';
-const T = 'http://schemas.openxmlformats.org/package/2006/content-types';
 const M = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml';
 const W = 'application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml';
 const O = 'application/vnd.openxmlformats-officedocument.';
 const inertParts = new Map([
   ['xl/styles.xml', [`${R}/styles`, `${O}spreadsheetml.styles+xml`]],
   ['xl/theme/theme1.xml', [`${R}/theme`, `${O}theme+xml`]],
-  ['docProps/core.xml', ['http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties', 'application/vnd.openxmlformats-package.core-properties+xml']],
+  ['docProps/core.xml', [`${PACKAGE_RELATIONSHIPS_NS}/metadata/core-properties`, 'application/vnd.openxmlformats-package.core-properties+xml']],
   ['docProps/app.xml', [`${R}/extended-properties`, `${O}extended-properties+xml`]],
 ]);
 const CORE_PARTS = new Set(['[Content_Types].xml', '_rels/.rels', 'xl/workbook.xml', 'xl/_rels/workbook.xml.rels', 'xl/sharedStrings.xml']);
@@ -29,11 +28,14 @@ const attr = (tag, name) => tag.attributes[name]?.value;
 const local = (tag, uri) => tag.uri === uri ? tag.local : '';
 // Each limit bounds what one workbook can make EDITH hold or do. Going over
 // one is reported by name; none of them means the workbook is damaged.
-// MAX_CELLS bounds the result: a larger workbook is cut off there and
-// reported as partial, not refused. The shared string table has to be read
-// whole (any cell may name any entry); its XML is already bounded by the ZIP
-// reader's limit for one part, and MAX_SHARED_STRINGS bounds its entries.
-const MAX_CELLS = 10_000, MAX_TEXT = 8_000, MAX_SHEETS = 32, MAX_SHARED_STRINGS = 200_000;
+// MAX_CELLS (the shared item limit) bounds the result: a larger workbook is
+// cut off there and reported as partial, not refused. The shared string
+// table has to be read whole (any cell may name any entry); its XML is
+// already bounded by the ZIP reader's limit for one part, and
+// MAX_SHARED_STRINGS bounds its entries.
+const MAX_CELLS = MAX_ITEMS, MAX_TEXT = MAX_ITEM_CHARS, MAX_SHARED_STRINGS = 200_000;
+// write_document writes no more sheets than this (src/documents/xlsx-writer.js).
+export const MAX_SHEETS = 32;
 const overLimit = message => { throw new Error(message); };
 // Thrown (it is not an error) to stop reading a sheet when MAX_CELLS is
 // reached. range: the extent that sheet declares for itself, if any.
@@ -45,20 +47,6 @@ function xmlRead(xml, open, text, close, check) {
     text(value) { text?.(value, stack.at(-1), stack.length); },
     close(tag) { close?.(tag, stack.at(-1), stack.length); stack.pop(); },
   }, check, 'XLSX');
-}
-function relationships(xml, check) {
-  const result = new Map(); let root = false;
-  xmlRead(xml, (tag, parent, depth) => {
-    if (depth === 1) { if (local(tag, P) !== 'Relationships') fail(); root = true; }
-    else if (depth === 2) {
-      if (parent !== 'Relationships' || local(tag, P) !== 'Relationship') fail();
-      const id = attr(tag, 'Id'), type = attr(tag, 'Type'), target = attr(tag, 'Target');
-      if (!id || !type || !target || attr(tag, 'TargetMode') || result.has(id)) fail();
-      result.set(id, { type, target });
-    } else fail();
-  }, null, null, check);
-  if (!root) fail();
-  return result;
 }
 function sharedStrings(xml, check) {
   // phonetic: inside <rPh>, a reading aid (furigana) that is not cell text.
@@ -161,7 +149,6 @@ function parseSheet(xml, name, index, shared, items, warnings, check) {
   if (!root || inData || cell) fail();
   if (!count) warnings.add(`Empty sheet ${index}; no extractable cells.`);
 }
-const firstFive = names => `${names.slice(0, 5).join(', ')}${names.length > 5 ? ` and ${names.length - 5} more` : ''}`;
 // last: the last cell extracted; stopped: the sheet being read at the limit;
 // unread: the names of the sheets after it.
 function cellLimitWarning(last, stopped, unread) {
@@ -169,45 +156,30 @@ function cellLimitWarning(last, stopped, unread) {
   return `Cell limit reached: only the first ${grouped(MAX_CELLS)} cells were extracted, ending at ${last.address} of sheet ${last.sheet_index} (${last.sheet}). ` +
     `The rest of sheet ${stopped.index} (${stopped.name})${stopped.range ? `, whose declared range is ${stopped.range},` : ''}${later} omitted.`;
 }
-// Unknown parts are never read. Inert ones are skipped (with a warning when
-// they may hold content such as charts or comments); linking or active parts
-// (VBA is refused by zipParts) fail closed.
+// Unknown parts are never read (src/ooxml-package.js, unreadParts). Inert
+// ones are skipped (with a warning when they may hold content such as charts
+// or comments); linking or active parts (VBA is refused by zipParts) fail closed.
 function skippedParts(names) {
-  const skipped = [];
-  for (const name of names) {
-    if (CORE_PARTS.has(name) || inertParts.has(name) || SHEET_PART.test(name)) continue;
-    if (DENIED_PART.test(name)) fail();
-    if (!SILENT_PARTS.some(pattern => pattern.test(name))) skipped.push(name);
-  }
-  return skipped;
+  return unreadParts(names, { known: name => CORE_PARTS.has(name) || inertParts.has(name) || SHEET_PART.test(name),
+    refused: name => DENIED_PART.test(name), silent: SILENT_PARTS, refuse: fail });
 }
 export function parseXlsx(bytes, check) {
   const zip = zipParts(bytes, check, 'XLSX');
   const skipped = skippedParts(zip.names);
   const names = new Set(zip.names);
-  let main = false; const declared = new Map();
-  xmlRead(zip.read('[Content_Types].xml'), (tag, parent, depth) => {
-    const n = local(tag, T);
-    if (depth === 1) { if (n !== 'Types') fail(); main = true; }
-    else if (depth === 2 && parent === 'Types' && n === 'Override') {
-      const part = attr(tag, 'PartName'), type = attr(tag, 'ContentType');
-      if (!part?.startsWith('/') || declared.has(part) || !names.has(part.slice(1))) fail();
-      declared.set(part, type);
-    } else if (depth === 2 && n === 'Default' && attr(tag, 'Extension') && attr(tag, 'ContentType')) {
-      // Defaults (xml, rels, bin, png...) are inert; the workbook and sheets require explicit overrides.
-    } else fail();
-  }, null, null, check);
-  if (!main || declared.get('/xl/workbook.xml') !== M) fail();
-  const rootRels = relationships(zip.read('_rels/.rels'), check);
+  // Defaults (xml, rels, bin, png...) are inert; the workbook and sheets require explicit overrides.
+  const { overrides: declared } = readContentTypes(zip.read('[Content_Types].xml'), names, check, 'XLSX', { overrideTypes: false });
+  if (declared.get('xl/workbook.xml') !== M) fail();
+  const rootRels = readRelationships(zip.read('_rels/.rels'), check, 'XLSX');
   if (![...rootRels.values()].some(r => r.type === `${R}/officeDocument` && r.target === 'xl/workbook.xml')) fail();
-  const rels = relationships(zip.read('xl/_rels/workbook.xml.rels'), check);
+  const rels = readRelationships(zip.read('xl/_rels/workbook.xml.rels'), check, 'XLSX');
   const inertReferenced = new Set();
   for (const [path, [type, contentType]] of inertParts) {
     const source = path.startsWith('docProps/') ? rootRels : rels;
     const target = path.startsWith('docProps/') ? path : path.slice(3);
     const matches = [...source.values()].filter(r => r.type === type && r.target === target);
     if (matches.length > 1 || (names.has(path) !== (matches.length === 1)) ||
-        (names.has(path) && declared.get(`/${path}`) !== contentType)) fail();
+        (names.has(path) && declared.get(path) !== contentType)) fail();
     if (matches.length) {
       // Parse inert XML for well-formedness/DTD and bounds; do not render its contents.
       xmlRead(zip.read(path), null, null, null, check);
@@ -232,7 +204,8 @@ export function parseXlsx(bytes, check) {
   }, null, null, check);
   if (!root || !sheets.length) fail();
   const shared = names.has('xl/sharedStrings.xml') ? sharedStrings(zip.read('xl/sharedStrings.xml'), check) : [];
-  const items = [], warnings = new Set(); const referenced = new Set();
+  const items = [], warnings = createWarnings(); const referenced = new Set();
+  const omitted = { incomplete: true };
   // stopped: the sheet being read when the cell limit was reached; the
   // sheets after it are checked like the others but not read (unread).
   let stopped = null, sheetsLeftOut = false; const unread = [];
@@ -240,30 +213,30 @@ export function parseXlsx(bytes, check) {
     check();
     const rel = rels.get(sheet.id);
     if (rel && /\/(chartsheet|dialogsheet)$/.test(rel.type)) {
-      warnings.add(`Chart or dialog sheet ${i + 1} (${sheet.name}) omitted; it has no cells.`);
+      warnings.add(`Chart or dialog sheet ${i + 1} (${sheet.name}) omitted; it has no cells.`, omitted);
       continue;
     }
     if (!rel || rel.type !== `${R}/worksheet` || !/^(?:\/xl\/worksheets\/|worksheets\/)sheet[1-9][0-9]*\.xml$/.test(rel.target)) fail();
     const path = rel.target.startsWith('/xl/') ? rel.target.slice(1) : `xl/${rel.target}`;
-    if (referenced.has(path) || declared.get(`/${path}`) !== W) fail();
+    if (referenced.has(path) || declared.get(path) !== W) fail();
     referenced.add(path);
     if (stopped) { unread.push(sheet.name); continue; }
     try { parseSheet(zip.read(path), sheet.name, i + 1, shared, items, warnings, check); }
     catch (reason) {
       // A sheet too large to read costs that sheet, not the whole workbook.
-      if (reason instanceof ExtractionLimit) warnings.add(`Sheet ${i + 1} (${sheet.name}) omitted: ${reason.message}`);
+      if (reason instanceof ExtractionLimit) warnings.add(`Sheet ${i + 1} (${sheet.name}) omitted: ${reason.message}`, omitted);
       else if (reason instanceof CellLimit) stopped = { index: i + 1, name: sheet.name, range: reason.range };
       else throw reason;
       sheetsLeftOut = true;
     }
   }
-  if (stopped) warnings.add(cellLimitWarning(items.at(-1), stopped, unread));
+  if (stopped) warnings.add(cellLimitWarning(items.at(-1), stopped, unread), omitted);
   if (zip.names.some(n => SHEET_PART.test(n) && !referenced.has(n))) fail();
   if ([...rels.entries()].some(([id, r]) => r.type === `${R}/worksheet` && !sheets.some(s => s.id === id))) fail();
   if (skipped.length) {
-    warnings.add(`Workbook parts not extracted (charts, drawings, comments or other unsupported content) omitted: ${skipped.slice(0, 5).join(', ')}${skipped.length > 5 ? ` and ${skipped.length - 5} more` : ''}.`);
+    warnings.add(`Workbook parts not extracted (charts, drawings, comments or other unsupported content) omitted: ${firstFive(skipped)}.`, omitted);
   }
   if (!items.length && !sheetsLeftOut) warnings.add('No extractable content.');
   warnings.add('Cell formatting and date interpretation are not extracted; numeric values remain lexical strings.');
-  return { items, header: null, complete: ![...warnings].some(w => /omitted/i.test(w)), warnings: [...warnings] };
+  return { items, header: null, complete: warnings.complete, warnings: warnings.list() };
 }

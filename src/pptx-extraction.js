@@ -1,14 +1,16 @@
-// Strict read-only PPTX subset: exact slide relationships, bounded text and notes.
-import { zipParts, parseXml, grouped } from './docx-extraction.js';
+// Strict read-only PPTX subset: exact slide relationships, bounded text and
+// notes. The package (ZIP, XML, relationships, content types) is read by
+// src/ooxml-package.js.
+import { zipParts, parseXml, readRelationships, readContentTypes, unreadParts, createWarnings, grouped, firstFive,
+  PACKAGE_RELATIONSHIPS_NS as PR, RELATIONSHIPS_NS as R, MAX_ITEMS, MAX_ITEM_CHARS as MAX_TEXT } from './ooxml-package.js';
 // Going over one of these is reported by name; it does not mean the deck is damaged.
-const MAX_ITEMS = 10_000, MAX_TEXT = 8_000, MAX_SLIDES = 256;
+const MAX_SLIDES = 256;
 const P = 'http://schemas.openxmlformats.org/presentationml/2006/main';
 const A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
-const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
-const PR = 'http://schemas.openxmlformats.org/package/2006/relationships';
-const CT = 'http://schemas.openxmlformats.org/package/2006/content-types';
 const MC = 'http://schemas.openxmlformats.org/markup-compatibility/2006';
 const BASE = 'application/vnd.openxmlformats-officedocument.presentationml.';
+// A warning that says something was left out.
+const OMITTED = { incomplete: true };
 const fail = () => { throw new Error('Malformed or unsafe PPTX package.'); };
 const unsupported = () => { throw new Error('Unsupported PPTX package parts or relationships; no content extracted.'); };
 // What PowerPoint itself adds to an ordinary deck, and how each is treated.
@@ -45,47 +47,14 @@ function walk(xml, check, open, text, close) {
     close(tag) { close?.(tag, stack); stack.pop(); },
   }, check, 'PPTX');
 }
-const HYPERLINK = `${R}/hyperlink`;
 // Hyperlinks (web addresses, other slides, ppaction jumps) are never followed;
-// their visible text is extracted like any other run.
-function relationships(xml, check) {
-  const rels = new Map(); let root = false;
-  walk(xml, check, (tag, stack) => {
-    if (!stack.length) { if (tag.uri !== PR || tag.local !== 'Relationships') fail(); root = true; }
-    else if (stack.length === 1 && tag.uri === PR && tag.local === 'Relationship') {
-      const id = attr(tag, 'Id'), type = attr(tag, 'Type'), target = attr(tag, 'Target');
-      if (!id || !type || target === undefined || rels.has(id)) fail();
-      if (type === HYPERLINK) { rels.set(id, { type, target, hyperlink: true }); return; }
-      if (!target || attr(tag, 'TargetMode') || /[:\\?#]/.test(target) || target.startsWith('/')) fail();
-      rels.set(id, { type, target });
-    } else fail();
-  });
-  if (!root) fail();
-  return rels;
-}
+// their visible text is extracted like any other run. Every other target is
+// a relative path inside the package.
+const relationships = (xml, check) => readRelationships(xml, check, 'PPTX', { hyperlinks: true, strictTargets: true });
 const DEFAULT_TYPES = { png: 'image/png', jpeg: 'image/jpeg', jpg: 'image/jpeg', xml: 'application/xml',
   rels: 'application/vnd.openxmlformats-package.relationships+xml' };
-function contentTypes(xml, names, check) {
-  const types = new Map(); let root = false; const defaults = new Map();
-  walk(xml, check, (tag, stack) => {
-    if (!stack.length) { if (tag.uri !== CT || tag.local !== 'Types') fail(); root = true; }
-    else if (stack.length === 1 && tag.uri === CT && tag.local === 'Override') {
-      const part = attr(tag, 'PartName'), type = attr(tag, 'ContentType');
-      if (!part?.startsWith('/') || !names.has(part.slice(1)) || !type || types.has(part.slice(1))) fail();
-      types.set(part.slice(1), type);
-    } else if (stack.length === 1 && tag.uri === CT && tag.local === 'Default') {
-      // A default only declares a type for an extension (emf, gif, bin...);
-      // each part is still judged by its own name. The types this reader
-      // relies on must be the expected ones.
-      const ext = attr(tag, 'Extension')?.toLowerCase(), type = attr(tag, 'ContentType');
-      if (!/^[a-z0-9]+$/.test(ext ?? '') || !type || defaults.has(ext)) fail();
-      if (DEFAULT_TYPES[ext] && type !== DEFAULT_TYPES[ext]) fail();
-      defaults.set(ext, type);
-    } else fail();
-  });
-  if (!root) fail();
-  return { types, defaults };
-}
+// The types this reader relies on must be the expected ones.
+const contentTypes = (xml, names, check) => readContentTypes(xml, names, check, 'PPTX', { strictDefaults: true, knownDefaults: DEFAULT_TYPES });
 function extractPart(xml, kind, slide, slideId, items, warnings, check) {
   let root = false, shape = 0, table = 0, row = 0, cell = 0, paragraph = 0, capture = false, value = '';
   const frames = [];
@@ -95,7 +64,7 @@ function extractPart(xml, kind, slide, slideId, items, warnings, check) {
     if (!stack.length) { if (tag.uri !== P || tag.local !== expected) fail(); root = true; }
     if (notRead([tag.uri, tag.local]) || stack.some(notRead)) return;
     if (tag.uri === MC && tag.local === 'AlternateContent' && stack.some(([uri, name]) => uri === P && name === 'spTree')) {
-      warnings.add('Content that needs a newer PowerPoint feature (an equation, ink, a 3D model or similar) omitted; the fallback saved for older versions is extracted.');
+      warnings.add('Content that needs a newer PowerPoint feature (an equation, ink, a 3D model or similar) omitted; the fallback saved for older versions is extracted.', OMITTED);
     }
     // A shape is a child of the shape tree, also when alternate content wraps it.
     if (n === 'sp' && stack.findLast(([uri]) => uri !== MC)?.[1] === 'spTree') { shape++; paragraph = 0; }
@@ -109,7 +78,7 @@ function extractPart(xml, kind, slide, slideId, items, warnings, check) {
       stack.some(([uri, name]) => uri === A && name === 'tc'))) capture = true;
     // A line break inside a paragraph (Shift+Enter) separates its words.
     if (n === 'a:br' && value && stack.some(([uri, name]) => uri === A && name === 'p')) value += '\n';
-    if (n === 'pic' || n === 'blip') warnings.add('Images omitted; inspect original slides.');
+    if (n === 'pic' || n === 'blip') warnings.add('Images omitted; inspect original slides.', OMITTED);
     if (tag.local === 'hlinkClick' || tag.local === 'hlinkHover') warnings.add('Hyperlink targets are not extracted; their link text is kept.');
 
     if (n === 'oleObj' || n === 'contentPart' || n === 'externalData') fail();
@@ -131,7 +100,7 @@ function extractPart(xml, kind, slide, slideId, items, warnings, check) {
       value = '';
     }
     if (tag.uri === A && tag.local === 't') capture = false;
-    if (tag.uri === P && tag.local === 'graphicFrame' && !frames.pop()) warnings.add('Charts and unsupported graphics omitted.');
+    if (tag.uri === P && tag.local === 'graphicFrame' && !frames.pop()) warnings.add('Charts and unsupported graphics omitted.', OMITTED);
   });
   if (!root) fail();
 }
@@ -189,7 +158,7 @@ function resolveTarget(source, target) {
   return segments.join('/');
 }
 function packageGraph(zip, names, content, check) {
-  const { types, defaults } = content;
+  const { overrides: types, defaults } = content;
   const seen = new Set(), edges = new Map(), referenced = new Map();
   // Names of extensions found that are not known to be inert.
   const extensions = new Set();
@@ -260,20 +229,19 @@ function packageGraph(zip, names, content, check) {
     }
   };
   visit(null);
-  const skipped = [];
-  for (const name of names) {
+  const skipped = unreadParts(names, {
     // A picture is never read, referenced or not; the caller warns that pictures are left out.
-    if (name === '[Content_Types].xml' || seen.has(name) || ['image', 'thumbnail'].includes(kind(name))) continue;
+    known: name => name === '[Content_Types].xml' || seen.has(name) || ['image', 'thumbnail'].includes(kind(name)),
     // A slide, layout or other part this reader extracts that nothing refers to, or a refused part.
-    if (kind(name) || DENIED_PART.test(name)) unsupported();
-    if (!SILENT_PARTS.some(pattern => pattern.test(name))) skipped.push(name.length > 80 ? `${name.slice(0, 80)}...` : name);
-  }
+    refused: name => Boolean(kind(name)) || DENIED_PART.test(name), silent: SILENT_PARTS, refuse: unsupported,
+  }).map(name => (name.length > 80 ? `${name.slice(0, 80)}...` : name));
   return { edges, skipped, extensions: [...extensions] };
 }
 export function parsePptx(bytes, check) {
   const zip = zipParts(bytes, check, 'PPTX'), names = new Set(zip.names);
-  const { types, defaults } = contentTypes(zip.read('[Content_Types].xml'), names, check);
-  const { edges: graph, skipped, extensions } = packageGraph(zip, names, { types, defaults }, check);
+  const content = contentTypes(zip.read('[Content_Types].xml'), names, check);
+  const types = content.overrides;
+  const { edges: graph, skipped, extensions } = packageGraph(zip, names, content, check);
   const rootRels = graph.get('');
   if ([...rootRels.values()].filter(r => r.type === `${R}/officeDocument` && r.part === 'ppt/presentation.xml').length !== 1) fail();
   const rels = graph.get('ppt/presentation.xml') ?? new Map();
@@ -291,14 +259,14 @@ export function parsePptx(bytes, check) {
     if (tag.local === 'custShowLst') fail();
   });
   if (!root || !list || slides.length !== [...rels.values()].filter(r => r.type === `${R}/slide`).length) fail();
-  const items = [], warnings = new Set(), used = new Set(), emptySlides = [];
+  const items = [], warnings = createWarnings(), used = new Set(), emptySlides = [];
   if ([...names].some(n => ['slideLayout', 'slideMaster', 'notesMaster', 'handoutMaster', 'theme', 'presProps', 'viewProps', 'tableStyles', 'core', 'app', 'thumbnail'].includes(kind(n))))
-    warnings.add('Presentation layouts, masters, themes and metadata are omitted; formatting and inherited text are not extracted.');
-  if ([...names].some(n => kind(n) === 'image')) warnings.add('Images omitted; inspect original slides.');
+    warnings.add('Presentation layouts, masters, themes and metadata are omitted; formatting and inherited text are not extracted.', OMITTED);
+  if ([...names].some(n => kind(n) === 'image')) warnings.add('Images omitted; inspect original slides.', OMITTED);
   if (skipped.length) {
-    warnings.add(`Presentation parts not extracted (comments, charts, diagrams, media or other unsupported content) omitted: ${skipped.slice(0, 5).join(', ')}${skipped.length > 5 ? ` and ${skipped.length - 5} more` : ''}.`);
+    warnings.add(`Presentation parts not extracted (comments, charts, diagrams, media or other unsupported content) omitted: ${firstFive(skipped)}.`, OMITTED);
   }
-  if (extensions.length) warnings.add(`PowerPoint extension data omitted: ${extensions.slice(0, 5).join(', ')}${extensions.length > 5 ? ` and ${extensions.length - 5} more` : ''}.`);
+  if (extensions.length) warnings.add(`PowerPoint extension data omitted: ${firstFive(extensions)}.`, OMITTED);
   for (const [index, entry] of slides.entries()) {
     check();
     const rel = rels.get(entry.rid);
@@ -325,5 +293,5 @@ export function parsePptx(bytes, check) {
   if (emptySlides.length) warnings.add(`Empty slide${emptySlides.length === 1 ? '' : 's'} ${emptySlides.slice(0, 20).join(', ')}${emptySlides.length > 20 ? ` and ${emptySlides.length - 20} more` : ''}; no extractable slide text.`);
   if (!items.length) warnings.add('No extractable content.');
   warnings.add('Slide visual order, layout formatting, animations, hidden state and speaker attribution are not inferred.');
-  return { items, header: null, complete: ![...warnings].some(w => /omitted/i.test(w)), warnings: [...warnings] };
+  return { items, header: null, complete: warnings.complete, warnings: warnings.list() };
 }
