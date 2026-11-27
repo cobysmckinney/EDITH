@@ -132,10 +132,14 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
   function overview() {
     const upcoming = data.schedule.jobs.filter(job => job.enabled && job.nextRunAt && !job.kind)
       .sort((a, b) => Date.parse(a.nextRunAt) - Date.parse(b.nextRunAt))[0];
+    const next = upcoming ? { name: upcoming.name, at: upcoming.nextRunAt, bot: false, id: upcoming.id ?? null } : null;
     // The Scripts page (Windows admin pack) has no recorded data: keep it hidden.
     return { ...data.overview, featurePacks: {}, memories: data.memories.length, jobs: data.schedule.jobs.filter(job => job.kind !== 'bot').length,
-      nextJob: upcoming ? { name: upcoming.name, at: upcoming.nextRunAt } : null };
+      nextJob: upcoming ? { name: upcoming.name, at: upcoming.nextRunAt } : null, next, recentRuns: [], newResults: 0 };
   }
+
+  // The demo runs nothing while it is closed: there is no sign-in entry to make.
+  const background = { supported: false, enabled: false, running: false, reason: 'Not available in the demo.' };
 
   // Plays recorded events from `index`, keeping their rhythm. Stops at a
   // prompt until it is answered.
@@ -367,8 +371,9 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
     checkProvider: refuse,
     useModel: guarded(useModel),
     memories: value(() => data.memories),
-    schedule: value(() => data.schedule),
-    bots: { view: value(() => data.bots), create: refuse, action: refuse, chat: guarded(openBotChat) },
+    schedule: value(() => ({ ...data.schedule, background })),
+    autostart: { status: value(() => background), set: refuse },
+    bots: { view: value(() => ({ ...data.bots, background })), create: refuse, action: refuse, chat: guarded(openBotChat), notebookHistory: value(() => []) },
     skills: value(() => data.skills),
     learning: { view: value(() => data.learning), history: value(() => []) },
     usageReport: guarded(period => data[`usage-${period}`] ?? data['usage-7d']),

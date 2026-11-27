@@ -34,9 +34,17 @@
 // it runs no script file, and one without cwd never skips a risk prompt: it
 // cannot be shown where it was approved. Whatever cannot be established (the
 // folder, the files) means the rule does not cover the call, and it asks.
+//
+// "Always allow" on a file change (edit_file, make_directory, delete_path,
+// move_path, copy_path) inside the chat's folder saves a rule for that folder
+// and everything below it: { "tool": "edit_file", "path": "c:/users/me/project/**" }.
+// Outside it, or when the folder is a drive root or the home folder, the rule
+// covers that one path. Every rule "Always allow" saves carries a note with
+// its origin and date; the approval states the rule's scope before the click
+// (alwaysAllowOffer).
 import { readFileSync, statSync, writeFileSync, renameSync, mkdirSync } from "node:fs";
 import { dirname, join, isAbsolute, parse, resolve } from "node:path";
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { APPROVALS_PATH } from "./constants.js";
 import { resolveAbsPath, canonicalPath, wildcardToRegExp } from "./paths.js";
@@ -56,7 +64,7 @@ export const MAX_ALLOW_RULES = 500;
 // Rule problems listed one by one; the rest are counted.
 const MAX_RULE_WARNINGS = 20;
 
-let cache = { mtimeMs: -1, rules: [], warnings: [] };
+let cache = { stamp: "", rules: [], warnings: [] };
 
 function expandHome(pattern) {
   return pattern === "~" || pattern.startsWith("~/") ? join(homedir(), pattern.slice(1)) : pattern;
@@ -155,14 +163,19 @@ export function parseRules(value) {
   return { rules, warnings };
 }
 
+// Size and file id change with a reorder (each write is a new file renamed
+// into place) even when two writes share a modification time.
 export function loadApprovalRules(path = APPROVALS_PATH) {
-  let mtimeMs;
-  try { mtimeMs = statSync(path).mtimeMs; } catch { return { rules: [], warnings: [] }; }
-  if (cache.path === path && cache.mtimeMs === mtimeMs) return cache;
+  let stamp;
+  try {
+    const stats = statSync(path);
+    stamp = `${stats.mtimeMs}:${stats.size}:${stats.ino}`;
+  } catch { return { rules: [], warnings: [] }; }
+  if (cache.path === path && cache.stamp === stamp) return cache;
   let parsed;
   try { parsed = parseRules(JSON.parse(readFileSync(path, "utf8"))); }
   catch (error) { parsed = { rules: [], warnings: [`approvals.json could not be read: ${error.message}`] }; }
-  cache = { path, mtimeMs, ...parsed };
+  cache = { path, stamp, ...parsed };
   return cache;
 }
 
@@ -357,30 +370,123 @@ function shellAlwaysAllowRule(tool, folder) {
   return { tool: tool.name, command: `^${escapeRegExp(tool.args.command)}$`, cwd: folder, scripts, decision: "allow" };
 }
 
+// File tools whose "always allow" is tied to a folder or a path, and how the
+// scope of such a rule is said on the approval.
+const PATH_RULE_SCOPES = {
+  edit_file: { folder: (where) => `edits to any file in ${where} and its subfolders`, path: (where) => `edits to ${where} only` },
+  make_directory: { folder: (where) => `new folders anywhere in ${where}`, path: (where) => `creating the folder ${where}` },
+  delete_path: { folder: (where) => `deletes of anything in ${where} and its subfolders`, path: (where) => `deleting ${where} only` },
+  move_path: { folder: (where) => `moves within ${where} and its subfolders`, path: (where) => `moves of ${where} only` },
+  copy_path: { folder: (where) => `copies within ${where} and its subfolders`, path: (where) => `copies of ${where} only` },
+};
+
+const samePath = (a, b) => (process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b);
+
+// True when path (canonical, slashes) is below folder.
+function insideFolder(path, folder) {
+  const prefix = folder.endsWith("/") ? folder : `${folder}/`;
+  return process.platform === "win32" ? path.toLowerCase().startsWith(prefix.toLowerCase()) : path.startsWith(prefix);
+}
+
+// A folder too broad to stand for "the chat's folder": a drive or share
+// root, the home folder, or a folder above it.
+function broadFolder(folder) {
+  if (parse(folder).root === folder || /^\/\/[^/]+\/[^/]+\/?$/.test(folder)) return true;
+  const home = toSlashes(canonicalPath(homedir()));
+  return samePath(folder, home) || insideFolder(home, folder);
+}
+
+// A path as a rule glob that matches only itself (or, rarely, a name that
+// differs only where the path has * or ?).
+const literalGlob = (path) => path.replace(/[*?]/g, "?");
+
+// The chat's folder and everything below it when every path the call names
+// is there; else the one path it names. workspace: the chat's folder.
+function pathAlwaysAllowRule(tool, workspace) {
+  const paths = toolPaths(tool.args ?? {});
+  if (!paths.length) throw new Error("the call names no path.");
+  const folder = toSlashes(canonicalPath(workspace));
+  if (!broadFolder(folder) && paths.every((path) => insideFolder(path, folder))) {
+    return { tool: tool.name, path: `${literalGlob(folder)}/**`, decision: "allow" };
+  }
+  if (paths.length === 1) return { tool: tool.name, path: literalGlob(paths[0]), decision: "allow" };
+  throw new Error("it reaches outside this chat's folder, and one rule cannot name both of its paths. A rule for more can be added in Settings, Permissions.");
+}
+
 // The narrowest useful rule for "always allow": one exact shell command in
-// one folder, one operation of a tool that has them (computer, browser), one
-// path for deletes and moves, else the whole tool.
+// one folder, one operation of a tool that has them (computer, browser), the
+// chat's folder (or one path) for file changes, else the whole tool.
 // folder: where a shell command runs, as decideApproval reported it; when
 // left out it is worked out from the cwd argument and the workspace.
-export function alwaysAllowRule(tool, { folder } = {}) {
+// workspace: the chat's folder.
+export function alwaysAllowRule(tool, { folder, workspace = workspaceDirectory() } = {}) {
   const args = tool.args ?? {};
-  if (tool.name === "run_shell" && typeof args.command === "string") return shellAlwaysAllowRule(tool, folder === undefined ? callScope(tool).folder() : folder);
+  if (tool.name === "run_shell" && typeof args.command === "string") return shellAlwaysAllowRule(tool, folder === undefined ? callScope(tool, { workspace }).folder() : folder);
   if (tool.name === "run_remote" && typeof args.command === "string") return { tool: tool.name, command: `^${escapeRegExp(args.command)}$`, decision: "allow" };
   if (typeof args.operation === "string" && args.operation) return { tool: tool.name, operation: args.operation, decision: "allow" };
-  if (["delete_path", "move_path"].includes(tool.name)) {
-    const paths = toolPaths(args);
-    if (paths.length === 1) return { tool: tool.name, path: paths[0].replace(/[*?]/g, "?"), decision: "allow" };
-  }
+  if (Object.hasOwn(PATH_RULE_SCOPES, tool.name)) return pathAlwaysAllowRule(tool, workspace);
   return { tool: tool.name, decision: "allow" };
 }
 
-// An existing rule the new one takes the place of: the same rule, or the rule
-// saved earlier for the same command in the same folder (its script files
-// have changed since, so it covers nothing any more).
+// The date a rule was added, in the user's local day.
+export function ruleNote(origin, now = new Date()) {
+  const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((part, index) => String(part).padStart(index ? 2 : 4, "0")).join("-");
+  return `${origin}, ${day}`;
+}
+
+// In words, what a rule from alwaysAllowRule lets run without asking: it
+// completes "skips this prompt from now on for ...". Paths are shown as the
+// call names them, not in the rule's canonical (lower-case) form.
+function alwaysAllowScope(tool, rule, { location, workspace }) {
+  const args = tool.args ?? {};
+  if (rule.command !== undefined && rule.cwd !== undefined) {
+    const files = Object.values(rule.scripts ?? {}).filter((hash) => hash !== MISSING_SCRIPT).length;
+    const unchanged = files === 1 ? " and the script file it runs is unchanged" : files ? ` and the ${files} script files it runs are unchanged` : "";
+    return `this exact command when it runs in ${shellCommandCwd(args, workspace, location)}${unchanged}`;
+  }
+  if (rule.command !== undefined) return "this exact command, on any host";
+  if (rule.operation !== undefined) return `every ${tool.name} ${rule.operation} action, whatever its target`;
+  if (rule.path !== undefined) {
+    const words = PATH_RULE_SCOPES[tool.name];
+    if (rule.path.endsWith("/**")) return words.folder(resolve(workspace));
+    const field = PATH_FIELDS.find((name) => typeof args[name] === "string" && args[name]);
+    return words.path(resolveAbsPath(args[field]));
+  }
+  return `every ${tool.name} call, whatever its arguments`;
+}
+
+// What "Always allow" on this approval would save, worked out before asking
+// so the prompt can state it: { rule, scope } with the rule exactly as it
+// will be saved (dated note included), or { unavailable } with why no rule
+// can be saved for this call. folder and location: as decideApproval was given
+// and reported them for a shell command.
+export function alwaysAllowOffer(tool, { folder, location, workspace = workspaceDirectory(), now = new Date() } = {}) {
+  let rule;
+  try { rule = alwaysAllowRule(tool, { folder, workspace }); } catch (error) { return { unavailable: error.message }; }
+  return { rule: { ...rule, note: ruleNote("From an approval", now) }, scope: alwaysAllowScope(tool, rule, { location, workspace }) };
+}
+
+const withoutNote = (rule) => {
+  if (!rule || typeof rule !== "object") return rule;
+  const { note, ...rest } = rule;
+  return rest;
+};
+
+// An existing rule the new one takes the place of: the same rule (whatever
+// its note says), or the rule saved earlier for the same command in the same
+// folder (its script files have changed since, so it covers nothing any more).
 function replacedBy(existing, rule) {
-  if (JSON.stringify(existing) === JSON.stringify(rule)) return true;
+  if (JSON.stringify(withoutNote(existing)) === JSON.stringify(withoutNote(rule))) return true;
   return rule.cwd !== undefined && rule.command !== undefined && Boolean(existing) && typeof existing === "object"
     && ["tool", "decision", "command", "cwd", "path", "operation"].every((field) => existing[field] === rule[field]);
+}
+
+// Replaces the file in one step: a reader sees the old rules or the new ones.
+function writeRules(path, current, rules) {
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  const temporary = `${path}.${randomUUID()}.tmp`;
+  writeFileSync(temporary, `${JSON.stringify({ ...current, rules }, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+  renameSync(temporary, path);
 }
 
 export function addApprovalRule(rule, path = APPROVALS_PATH) {
@@ -393,11 +499,7 @@ export function addApprovalRule(rule, path = APPROVALS_PATH) {
   if (rule.decision === "allow" && kept.filter((existing) => existing?.decision === "allow").length >= MAX_ALLOW_RULES) {
     throw new Error(`approvals.json already has ${MAX_ALLOW_RULES} allow rules, the most that are read. Remove ones you no longer need in Settings, Permissions.`);
   }
-  const rules = [rule, ...kept];
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const temporary = `${path}.${randomUUID()}.tmp`;
-  writeFileSync(temporary, `${JSON.stringify({ ...current, rules }, null, 2)}\n`, { mode: 0o600, flag: "wx" });
-  renameSync(temporary, path);
+  writeRules(path, current, [rule, ...kept]);
   return rule;
 }
 
@@ -412,13 +514,30 @@ export function describeRule(rule) {
   return parts.join(", ");
 }
 
-// The rules as written in approvals.json, for display and editing.
+// The command an exact rule ("^" + escaped text + "$", as "Always allow"
+// saves it) stands for, or null for any other pattern.
+export function exactCommandText(pattern) {
+  if (typeof pattern !== "string" || pattern.length < 2 || !pattern.startsWith("^") || !pattern.endsWith("$")) return null;
+  const text = pattern.slice(1, -1).replace(/\\([.*+?^${}()|[\]\\])/g, "$1");
+  return `^${escapeRegExp(text)}$` === pattern ? text : null;
+}
+
+// Identifies one rule's content, so a change made from a list that is out of
+// date (the file changed since) is refused rather than applied to another rule.
+export function ruleId(rule) {
+  return createHash("sha256").update(JSON.stringify(rule) ?? "null").digest("hex").slice(0, 16);
+}
+
+// The rules as written in approvals.json, for display and editing, with each
+// rule's id and, for an exact command rule, the command itself.
 export function readApprovalRules(path = APPROVALS_PATH) {
   try {
     const data = JSON.parse(readFileSync(path, "utf8"));
-    return { rules: Array.isArray(data.rules) ? data.rules : [], warnings: parseRules(data).warnings };
+    const rules = Array.isArray(data.rules) ? data.rules : [];
+    return { rules, warnings: parseRules(data).warnings,
+      details: rules.map((rule) => ({ id: ruleId(rule), exactCommand: exactCommandText(rule?.command) })) };
   } catch (error) {
-    return { rules: [], warnings: error.code === "ENOENT" ? [] : [`approvals.json could not be read: ${error.message}`] };
+    return { rules: [], details: [], warnings: error.code === "ENOENT" ? [] : [`approvals.json could not be read: ${error.message}`] };
   }
 }
 
@@ -428,8 +547,29 @@ export function removeApprovalRule(index, path = APPROVALS_PATH) {
     throw new Error("That approval rule no longer exists.");
   }
   const rules = current.rules.filter((_, position) => position !== index);
-  const temporary = `${path}.${randomUUID()}.tmp`;
-  writeFileSync(temporary, `${JSON.stringify({ ...current, rules }, null, 2)}\n`, { mode: 0o600, flag: "wx" });
-  renameSync(temporary, path);
+  writeRules(path, current, rules);
+  return rules;
+}
+
+// Allow and ask rules are checked in order; a block rule applies wherever it is.
+const ORDERED_DECISIONS = new Set(["allow", "ask"]);
+
+// Moves an allow or ask rule one place up or down among the allow and ask
+// rules, past any block rules between them (those stay where they are: their
+// place changes nothing). id: the rule's ruleId as listed.
+export function moveApprovalRule(index, direction, id, path = APPROVALS_PATH) {
+  const current = JSON.parse(readFileSync(path, "utf8"));
+  const rules = Array.isArray(current.rules) ? [...current.rules] : null;
+  if (!rules || !Number.isInteger(index) || index < 0 || index >= rules.length || ruleId(rules[index]) !== id) {
+    throw new Error("That approval rule changed or no longer exists. Look at the list again.");
+  }
+  const step = { up: -1, down: 1 }[direction];
+  if (!step) throw new Error("A rule moves up or down.");
+  if (!ORDERED_DECISIONS.has(rules[index]?.decision)) throw new Error("A block rule applies wherever it is in the list; its place changes nothing.");
+  let other = index + step;
+  while (other >= 0 && other < rules.length && !ORDERED_DECISIONS.has(rules[other]?.decision)) other += step;
+  if (other < 0 || other >= rules.length) throw new Error(`That rule is already the ${step < 0 ? "first" : "last"} allow or ask rule.`);
+  [rules[index], rules[other]] = [rules[other], rules[index]];
+  writeRules(path, current, rules);
   return rules;
 }

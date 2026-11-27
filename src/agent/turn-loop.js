@@ -28,7 +28,7 @@ import { buildRequestMessages, prepareToolCalls, looksLikeDetachedToolRefusal, B
 import { createResponseView, createThinkingView } from "../ui-helpers.js";
 import { memorySnapshot, memoryChangesText } from "../memory.js";
 import { featureContextCategories } from "../features/index.js";
-import { createTaskEvidence, taskOutcome, isVerifiable } from "../task-evidence.js";
+import { createTaskEvidence, taskOutcome, isVerifiable, openActions, describeActions } from "../task-evidence.js";
 import { describeAttachments, attachmentRecord, imagePartsFor } from "../attachments.js";
 import { yieldToEventLoop, toolLocation, summarizeToolResult } from "./tool-dispatch.js";
 import { cappedTuning } from "./output-cap.js";
@@ -36,6 +36,20 @@ import { featureTurnNotes, featureRequiredGroups, restoreFeatureSessionFields } 
 import { LEARN_NOTE_TITLE, learnStandards } from "../learning/from-source.js";
 
 const MAX_PROTOCOL_RETRIES = 3;
+
+// The final reply's note on what is still open, naming each action by tool
+// and target (never its arguments).
+export function openActionsNotice(outcome, open) {
+  const pick = (states) => open.filter((action) => states.includes(action.state));
+  if (outcome === "Unknown") {
+    return `Effect unknown: ${describeActions(pick(["outcome_unknown"]))}. Look at it before trying again; EDITH will not repeat it automatically.`;
+  }
+  if (outcome === "Blocked") {
+    return `Failed or did not run: ${describeActions(pick(["failed", "not_executed"]))}. Later steps that succeeded do not make up for it.`;
+  }
+  return `Not checked yet: ${describeActions(open)}. Read the result back before relying on it.`;
+}
+
 // What a saved session may hold (src/sessions.js). The root frame compacts
 // before its history gets there (frame.storage).
 const SESSION_LIMITS = Object.freeze({ maxBytes: MAX_SESSION_BYTES, maxMessages: MAX_SESSION_MESSAGES });
@@ -240,6 +254,10 @@ export function installTurnLoop(ctx) {
     }
     if (linkedTaskId && !ctx.taskWorkspace) ctx.taskWorkspace = { taskId: linkedTaskId, plan: [], methods: [] };
     if (!linkedTaskId) ctx.latestTaskUpdate = null;
+    // Until the request ends (src/agent/continuation.js) the task counts as
+    // unfinished, so a checkpoint taken meanwhile reopens it that way after
+    // EDITH exits mid-task.
+    ctx.openTask = { taskId: ctx.activeTaskEvidence.taskId, outcome: "Needs attention" };
     current.tunables = readRequestTunables();
     const turn = Object.assign(createRootTurn(current), {
       currentImages: imagePartsFor(attachments),
@@ -318,11 +336,14 @@ export function installTurnLoop(ctx) {
       reportFinalReply(turn, reply);
       return { done: true };
     },
-    // The last allowed reply: ask for a wrap-up instead of more tool calls,
-    // so the work so far reaches the user instead of a bare limit error.
-    onLastRound(turn) {
+    // The last allowed reply (the round limit, or the time budget used up):
+    // ask for a wrap-up instead of more tool calls, so the work so far
+    // reaches the user instead of a bare limit error.
+    onLastRound(turn, reason = "rounds") {
+      const limit = reason === "deadline" ? "This request has used its time budget (REQUEST_DEADLINE_MS)."
+        : "This is the last reply allowed for this request (MAX_TOOL_ROUNDS).";
       turn.history.push({ role: "user", content: `${CLIENT_NOTE_PREFIX}
-This is the last reply allowed for this request (MAX_TOOL_ROUNDS). Do not request any tools. Tell the user what was done and found, and what remains; they can send another message to continue.` });
+${limit} Do not request any tools. Tell the user what was done and found, and what remains; a plain message from them continues this task.` });
       return turn.mode === "native" ? { toolChoice: "none" } : {};
     },
     roundLimitError: () => toolRoundLimitError(),
@@ -341,8 +362,13 @@ This is the last reply allowed for this request (MAX_TOOL_ROUNDS). Do not reques
 
       try {
         sink.setState("Waiting for response", true);
-        if (round > 0 && round === turn.maxRounds() && !turn.lastRoundOptions) {
-          turn.lastRoundOptions = policy.onLastRound?.(turn) ?? {};
+        // The last reply: the round limit, or the request's time budget used
+        // up (checked between rounds, so no step is cut off). Either way the
+        // frame's policy asks for a wrap-up instead of more tool calls.
+        if (round > 0 && !turn.lastRoundOptions && (round === turn.maxRounds() || current.deadline?.expired)) {
+          turn.finalRound = round === turn.maxRounds() ? "rounds" : "deadline";
+          if (turn.finalRound === "deadline") sink.activity(`The request used its ${current.deadline.minutes}-minute time budget (REQUEST_DEADLINE_MS); asking for a wrap-up.`, "warning");
+          turn.lastRoundOptions = policy.onLastRound?.(turn, turn.finalRound) ?? {};
         }
         const { messages, providerTools, textChars } = await buildTurnRequest(turn);
         const requestedAt = Date.now();
@@ -357,7 +383,9 @@ This is the last reply allowed for this request (MAX_TOOL_ROUNDS). Do not reques
         }
         const tools = prepareToolCalls(reply, turn.mode, turn.toolset.definitions, { collectInvalid: turn.mode === "native" });
         telemetry.replyReceived({ round, durationMs: Date.now() - requestedAt, chars: reply.text.length, toolCalls: tools.length, usage: reply.usage });
-        if (tools.length && round === turn.maxRounds() && !policy.acceptsLastCalls?.(tools)) throw policy.roundLimitError(turn);
+        if (tools.length && (round === turn.maxRounds() || turn.finalRound) && !policy.acceptsLastCalls?.(tools)) {
+          throw turn.finalRound === "deadline" ? deadlineError(current) : policy.roundLimitError(turn);
+        }
         if (tools.length) await yieldToEventLoop();
         checkTurn(turn);
         if (policy.interrupt?.(turn, round, "calls")) {
@@ -429,9 +457,9 @@ This is the last reply allowed for this request (MAX_TOOL_ROUNDS). Do not reques
   // write with a revision, or a Cua action with expect). Shell commands,
   // memory_save, notify and custom tools have no verification path.
   function needsVerificationFollowUp(turn, round) {
-    if (turn.verificationFollowUp || turn.observedSinceMutation || round >= ctx.maxToolRounds - 1) return false;
-    const unresolved = turn.taskEvidence.unresolved();
-    return unresolved.length > 0 && unresolved.every((action) => action.state === 'submitted') && unresolved.some(isVerifiable);
+    if (turn.verificationFollowUp || turn.observedSinceMutation || turn.finalRound || round >= ctx.maxToolRounds - 1) return false;
+    const open = openActions(turn.taskEvidence);
+    return open.length > 0 && open.every((action) => action.state === 'submitted') && open.some(isVerifiable);
   }
 
   // Native calls with malformed JSON or schema violations: the reply is kept
@@ -446,6 +474,7 @@ This is the last reply allowed for this request (MAX_TOOL_ROUNDS). Do not reques
     }
     turn.protocolRetries++;
     const problem = tools.find((tool) => tool.invalid).invalid;
+    if (turn.finalRound === "deadline") throw deadlineError(turn.current);
     if (round >= turn.maxRounds()) throw turn.policy.roundLimitError(turn);
     if (turn.protocolRetries > MAX_PROTOCOL_RETRIES) {
       throw new Error(`${problem}\nStopped after ${MAX_PROTOCOL_RETRIES} consecutive malformed tool calls. Send another message to continue.`);
@@ -477,7 +506,13 @@ This is the last reply allowed for this request (MAX_TOOL_ROUNDS). Do not reques
   }
 
   function updateBudgetError() {
-    return new Error('Task update applied, but the tool-round budget is exhausted. Continue with /continue before further action.');
+    return new Error('Task update applied, but the tool-round budget is exhausted. Send a message to continue this task.');
+  }
+
+  // The wrap-up after the time budget still asked for tools.
+  function deadlineError(current) {
+    return new Error(`Stopped: the request used its ${current.deadline?.minutes ?? ""}-minute time budget (REQUEST_DEADLINE_MS in ${CONFIG_PATH}) ` +
+      "and the model still asked for tools instead of wrapping up. Nothing more ran. Send a message to continue this task.");
   }
 
   function toolRoundLimitError() {
@@ -681,16 +716,14 @@ This is the last reply allowed for this request (MAX_TOOL_ROUNDS). Do not reques
 
   // Warnings for a final (tool-free) reply: unverified changes, and signs that
   // a gateway is hiding native tool declarations from the model.
+  // Changes that ran but that nothing can check (a shell command, a saved
+  // memory) leave no warning: the task is Finished, not Verified.
   function reportFinalReply(turn, reply) {
-    const unresolved = turn.taskEvidence.unresolved();
-    if (unresolved.length) {
+    const open = openActions(turn.taskEvidence);
+    if (open.length) {
       turn.current.needsVerification = true;
-      turn.current.evidenceOutcome = taskOutcome(turn.taskEvidence);
-      ui.message("SYSTEM", turn.current.evidenceOutcome === 'Unknown'
-        ? "An action's effect is unknown. Inspect its target before retrying; do not automatically resubmit it."
-        : turn.current.evidenceOutcome === 'Blocked'
-          ? "An action failed or was not executed. Later successful calls do not resolve it."
-          : "A state-changing action has no verified postcondition. An inspection alone does not verify its expected value; check the result before relying on completion.");
+      const outcome = turn.current.evidenceOutcome = taskOutcome(turn.taskEvidence);
+      ui.message("SYSTEM", openActionsNotice(outcome, open));
     }
     if (turn.mode !== "native") return;
     if (looksLikeDetachedToolRefusal(reply.text)) {
@@ -705,7 +738,7 @@ This is the last reply allowed for this request (MAX_TOOL_ROUNDS). Do not reques
   // before any operation has run. Once per run, EDITH explains that it
   // performs the operations itself and lets the model answer again.
   function clarifyLocalAccess(turn, reply, round) {
-    if (turn.mode !== "bridge" || turn.clarifiedAccess || turn.ranTools || round >= turn.maxRounds()) return false;
+    if (turn.mode !== "bridge" || turn.clarifiedAccess || turn.ranTools || turn.finalRound || round >= turn.maxRounds()) return false;
     if (!looksLikeDetachedToolRefusal(reply.text)) return false;
     turn.clarifiedAccess = true;
     turn.history.push({

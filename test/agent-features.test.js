@@ -20,6 +20,8 @@ const { decideApproval, parseRules, alwaysAllowRule, globToRegExp, loadApprovalR
 const { canonicalPath } = await import("../src/paths.js");
 // The folder an "always allow" rule for a shell command is tied to.
 const ruleFolder = canonicalPath(workspace).replace(/\\/g, "/");
+// The local day a rule saved now is dated with.
+const today = () => { const now = new Date(); return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`; };
 mkdirSync(CONFIG_DIR);
 const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n";
 function config(extra = "") { writeFileSync(CONFIG_PATH, baseConfig + extra); }
@@ -105,7 +107,8 @@ test("a deny rule blocks a tool even in autonomous mode, and 'always' saves a na
   assert.deepEqual(ui.events.find((event) => event[0] === "approval"), ["approval", "run_shell", true]);
   assert.equal(toolResults(second)[0].exit_code, 0);
   const saved = JSON.parse(readFileSync(APPROVALS_PATH, "utf8"));
-  assert.deepEqual(saved.rules, [{ tool: "run_shell", command: "^echo edith-approval$", cwd: ruleFolder, scripts: {}, decision: "allow" }]);
+  assert.deepEqual(saved.rules, [{ tool: "run_shell", command: "^echo edith-approval$", cwd: ruleFolder, scripts: {}, decision: "allow",
+    note: `From an approval, ${today()}` }]);
   assert.equal(loadApprovalRules().rules.length, 1);
   second.quit();
 });
@@ -607,21 +610,45 @@ test("a scheduled run uses a headless agent without computer tools and saves a s
   assert.deepEqual(notifications, [{ title: "EDITH · Price check", message: "Widgets cost $4, down from $5." }]);
 });
 
-test('scheduled partial run records host receipt IDs without model-provided status', async () => {
+// A change nothing can verify (a custom tool's) is done, not "Partial": the
+// run notifies with its report. The private run record still lists the
+// receipt as submitted, never as verified.
+test('a scheduled run whose only change cannot be verified finishes and notifies with its report', async () => {
   const { addJob } = await import('../src/schedule.js');
   const { runJobHere } = await import('../src/scheduler.js');
   const job = addJob({ name: 'Receipt fixture', schedule: 'every 6h', prompt: 'Submit once.' });
   let calls = 0, writes = 0;
+  const notifications = [];
   const result = await runJobHere(job.id, {
     createAgent: (ui, deps) => createAgent(ui, { ...deps,
       executeLlmCall: async () => ++calls === 1 ? finishReply({ role: 'assistant', content: null,
         tool_calls: [{ id: 'fixture-call', type: 'function', function: { name: 'fixture_submit', arguments: '{}' } }] }, 'tool_calls') : final('All done.'),
       loadCustomTools: async () => [custom('fixture_submit', () => { writes++; return { ok: true }; }, 'mutating')],
     }),
+    notify: async (note) => { notifications.push(note); },
   });
   assert.equal(writes, 1);
-  assert.equal(result.outcome, 'Partial');
-  assert.match(readFileSync(result.runRecord, 'utf8'), /- Outcome: Partial[\s\S]*- Evidence: task [^;]+; verified 0; unresolved [^ ]+ \(submitted\)/);
+  assert.equal(result.outcome, 'Finished');
+  assert.match(readFileSync(result.runRecord, 'utf8'), /- Outcome: Finished[\s\S]*- Evidence: task [^;]+; verified 0; unresolved [^ ]+ \(submitted\)/);
+  assert.deepEqual(notifications, [{ title: 'EDITH · Receipt fixture', message: 'All done.' }]);
+});
+
+test('a scheduled run with a failed change is Blocked and its notification leads with that', async () => {
+  const { addJob } = await import('../src/schedule.js');
+  const { runJobHere } = await import('../src/scheduler.js');
+  const job = addJob({ name: 'Failing fixture', schedule: 'every 6h', prompt: 'Submit once.' });
+  let calls = 0;
+  const notifications = [];
+  const result = await runJobHere(job.id, {
+    createAgent: (ui, deps) => createAgent(ui, { ...deps,
+      executeLlmCall: async () => ++calls === 1 ? finishReply({ role: 'assistant', content: null,
+        tool_calls: [{ id: 'fixture-call', type: 'function', function: { name: 'fixture_submit', arguments: '{}' } }] }, 'tool_calls') : final('All done.'),
+      loadCustomTools: async () => [custom('fixture_submit', () => ({ error: 'refused by fixture' }), 'mutating')],
+    }),
+    notify: async (note) => { notifications.push(note); },
+  });
+  assert.equal(result.outcome, 'Blocked');
+  assert.deepEqual(notifications, [{ title: 'EDITH · Failing fixture', message: 'Blocked: All done.' }]);
 });
 
 test('stopping an active scheduler retains ownership until the partial job settles', async () => {
@@ -711,7 +738,9 @@ test("desktop data layer validates writes from the renderer for memory, schedule
   data.jobActionFromDesktop(job.id, "remove");
 
   const permissions = data.addPermissionFromDesktop({ tool: "run_shell", command: "^ls$", decision: "allow", path: "" });
-  assert.deepEqual(permissions.rules.at(0), { tool: "run_shell", command: "^ls$", decision: "allow" });
+  assert.deepEqual(permissions.rules.at(0), { tool: "run_shell", command: "^ls$", decision: "allow", note: `Added in Settings, ${today()}` });
+  assert.equal(permissions.details.at(0).exactCommand, "ls");
+  assert.ok(permissions.tools.includes("run_shell") && permissions.tools.includes("edit_file"));
   assert.throws(() => data.addPermissionFromDesktop({ tool: "run_shell", decision: "sometimes" }), /decision/);
   assert.throws(() => data.addPermissionFromDesktop({ tool: "x", decision: "allow", evil: "1" }), /Invalid approval rule/);
   assert.equal(data.removePermissionFromDesktop(0).rules.length, 0);

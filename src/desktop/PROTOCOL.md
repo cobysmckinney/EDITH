@@ -98,8 +98,48 @@ sessions of its runs while the bot exists; `openSession`/`resume` still open
 them by id (the Bots page's recent runs do).
 
 Also on `edith.bots`: `view()` (bots with mission, notebook, recent runs and
-`unreadReports`), `create(fields)`, `action(id, action, payload)`. Loading the
-view gives every open, idle bot chat the reports it is still owed.
+`unreadReports`), `create(fields)`, `action(id, action, payload)`,
+`notebookHistory(id)`. Loading the view gives every open, idle bot chat the
+reports it is still owed.
+
+A bot's notebook keeps its last 30 versions. `notebookHistory(id)` resolves
+them newest first: `{ version, at, by, run, from, chars, diff, text }`, where
+`by` is `run` (an unattended run; `run` is its start time), `chat`,
+`review`, `user`, `undo`, `restore` (`from`: the version put back) or
+`earlier` (written before history was kept), and `diff` is a line diff
+("  ", "- ", "+ " lines) from the version before it, or null. Each of a
+bot's `recentRuns` has `notebookVersion`: the version that run wrote, or
+null. `action(id, 'restore-notebook-version', n)` makes version n current
+again (recorded as a new version). A run report placed in the bot's chat
+ends with a line saying the notebook changed, with its version.
+
+`schedule()` jobs (`JobView`) also carry `recentRuns` (as a bot's, without
+`notebookVersion`) and `newResults`: runs not looked at yet.
+`scheduleAction(id, action, payload)` takes `edit` (payload `{ name,
+schedule, prompt, allowComputer }`, checked as on creation; a health check
+takes `{ name, schedule }`; the id, run count and runs stay, and an
+unchanged schedule keeps the next run), `seen` (the row was expanded: its
+runs are no longer new) and `make-bot` (the task becomes a bot with the same
+id, runs and saved runs, which then leave `sessions()`; the view has `bot`:
+its id). Health checks cannot become bots. The `schedule()` and bots views
+also have `background`: `{ supported, enabled, running, current?,
+switchedOffElsewhere?, reason? }`, whether scheduled tasks and bots run
+while EDITH is closed (the sign-in entry; `autostart.status()` reads it
+again, `autostart.set(enabled)` takes a boolean, creates or removes the entry
+and resolves the new status). `scheduler.role` says which kind of process
+runs the scheduler: `desktop`, `terminal` or `background`.
+
+`overview(since)`: `next` `{ name, at, bot, id }` is the next task or bot to
+run; `recentRuns` the runs of tasks and bots that started after `since` (an
+ISO time the renderer keeps: when the window last lost focus; without it the
+last day), newest first, at most five, each `{ jobId, name, bot, outcome,
+started, session }`; `newResults` how many scheduled tasks have runs not
+looked at. `nextJob` (tasks only) is still sent for older renderers.
+
+While the desktop app runs the scheduler, it raises each run's notification
+itself; clicking one sends the global event `open-run` `{ jobId, botId,
+sessionId }`: the renderer opens that bot's chat (`botId`), else that
+task's run (`sessionId`), else the Schedule page.
 
 Global (not per chat) on `window.edith`: `sessions()`, `getSettings()`,
 `saveSettings(values)`, `providers()`, `saveProvider(fields)`, `deleteProvider(id)`,
@@ -108,8 +148,8 @@ Global (not per chat) on `window.edith`: `sessions()`, `getSettings()`,
 `openExternal(url)`, `forceQuit()`, `debug()`,
 `openDebugFolder()`, `openFolder(name)`, `overview()`, `memories()`,
 `saveMemory(fields)`, `deleteMemory(name)`, `undoMemory(name, version)`, `schedule()`, `createScheduledTask(fields)`,
-`scheduleAction(id, action)`, `skills()`, `permissions()`, `addPermission(rule)`,
-`removePermission(index)`, `diagnostics()`, `learning.*` (see Learning loop) and
+`scheduleAction(id, action, payload)`, `autostart.status()`, `autostart.set(enabled)`, `skills()`, `permissions()`, `addPermission(rule)`,
+`removePermission(index)`, `movePermission(index, direction, id)`, `diagnostics()`, `learning.*` (see Learning loop) and
 the script library methods below. `useModel` with a `chatId` changes that chat's
 own provider and model, and only that chat must be idle; without one it changes
 the process-wide default. `edith.chats.routing(chatId)` and
@@ -128,6 +168,17 @@ saved provider's key only for the address it was saved for. Nothing returned
 contains a key; a newer check ends an older one. `saveProvider` also takes
 `contextTokens`: the context window of the form's model in tokens (`""` clears
 it), and each provider in `providers()` carries `windows`, `{ [modelId]: tokens }`.
+
+`permissions()`, `addPermission`, `removePermission` and `movePermission` return
+`{ rules, warnings, details, tools }`: `rules` as written in approvals.json,
+`details[i]` is `{ id, exactCommand }` for `rules[i]` (`exactCommand` is the
+command an exact rule stands for, else `null`), and `tools` the tool names a rule
+can name today (an unknown name gets a warning, not a refusal). `movePermission`
+moves an allow or ask rule `'up'` or `'down'` past the next allow or ask rule;
+block rules apply wherever they are and are not moved. `id` must be the listed
+`details[index].id`, so a move from an out-of-date list is refused. Rules added
+here get a dated `note` ("Added in Settings, YYYY-MM-DD"); "Always allow" adds
+"From an approval, YYYY-MM-DD". The renderer never writes a note itself.
 
 `memories()`, `saveMemory` and `deleteMemory` return every memory, newest first:
 `{ name, description, type, updated, content, provenance, project, application,
@@ -386,8 +437,9 @@ batched per chat). Events without `chatId` are global.
 | `step-start` / `step-finish` | `{ id, label, parent?, agent? }` / `{ id, ok, summary, detail, duration_ms }`. A subagent's steps carry `parent` (the id of its `delegate_task` step, labelled `Subagent <name> · <task>`) and `agent` (the subagent's name): render them nested under that step. They never change the `state` line. A `delegate_task` step finishes with `summary` `<status> · <first line of its report>`; `ok` is false when the subagent failed or was stopped. |
 | `step-progress` | `{ id, text }` output a running step produced since the last event (`run_shell`, `run_shell_elevated`, `script_run`, `run_remote` over ssh; several hosts' lines start with `[host] `). At most one per step every 100 ms and at most 8,192 characters, ANSI sequences and control characters removed; the preload drops malformed ones. Append it to the step's live tail, keep the last 4,096 characters / 40 lines (`appendTail` in `step-progress.js`), render as plain text, and replace it with the result on `step-finish`. It is shown to the user only: never part of the model's history or diagnostics. A snapshot carries one combined `step-progress` per still-running step, after the other events. |
 | `plan` | `{ plan: [{ text, status }] }` |
+| `continuation` | `{ continuation: { objective, outcome } }` or `{ continuation: null }`: the unfinished task the chat's next message continues (`objective` at most 200 characters; `outcome` such as `Stopped`, `Needs attention`, `Partial`), or none when the next message starts a new task. While the chat is idle, show `Continuing: <objective>` above the message box with "Start a new task instead", which submits `/task new`. Replayed with the chat. |
 | `usage` | `{ text, sessionText }` |
-| `prompt` | `{ id, kind: 'confirm'|'input'|'choice'|'editor'|'credential', title, label?, items?, secret?, initial?, allowAlways?, ... }`. An approval's `risk` is rebuilt as bounded plain data, never passed through: `risk: { findings: [{ category, label, reason }] }`, present only when there are findings (at most 20 of them; 40, 200 and 500 characters per field). `agent` (at most 40 characters) names the subagent that asked: show it on the card ("Requested by the worker subagent"). `elevated: true` marks a command that runs as Administrator: show a prominent "Runs as Administrator" badge, default to Deny; such prompts never have `allowAlways`. Approvals that concern inventory hosts (`run_remote`; `script_run` and `health_check_run` with a host; `host_update` and `host_add` when they would take protection away) carry `targets: { count, hosts: [{ name, production, read_only }], reasons }`: show the count and hosts prominently; `reasons` (production hosts, fan-out, a host losing its read-only or production protection, a changed address or account) mean the approval can never be skipped and `allowAlways` is false. A plan-mode proposal is a `confirm` prompt with `plan: true` and `planText` (Markdown, at most 20,000 characters): render it as safe Markdown with "Approve and run" (`'approve'`) and "Keep planning" (`null`). `credential` prompts carry `{ host, address, title, label }` only; answer them with `answerCredential`. |
+| `prompt` | `{ id, kind: 'confirm'|'input'|'choice'|'editor'|'credential'|'question', title, label?, items?, secret?, initial?, allowAlways?, alwaysScope?, alwaysUnavailable?, ... }`. A `question` is EDITH asking the user mid-task (`ask_user`): `label` is the question (at most 2,000 characters) and `items` up to 6 choices `{ key, label }`. Show the choices and a line for a typed answer; answer with `answer(chatId, id, text)` (a choice's `key`, or the typed text) or `null` to skip. The task goes on either way. With `allowAlways`, `alwaysScope` (at most 2,000 characters) says what the rule "Always allow" saves covers, completing "skips this prompt from now on for ...": show it next to the button before the click. Without it, `alwaysUnavailable` (at most 500 characters) may say why no rule can be saved for this call. An approval's `risk` is rebuilt as bounded plain data, never passed through: `risk: { findings: [{ category, label, reason }] }`, present only when there are findings (at most 20 of them; 40, 200 and 500 characters per field). `agent` (at most 40 characters) names the subagent that asked: show it on the card ("Requested by the worker subagent"). `elevated: true` marks a command that runs as Administrator: show a prominent "Runs as Administrator" badge, default to Deny; such prompts never have `allowAlways`. Approvals that concern inventory hosts (`run_remote`; `script_run` and `health_check_run` with a host; `host_update` and `host_add` when they would take protection away) carry `targets: { count, hosts: [{ name, production, read_only }], reasons }`: show the count and hosts prominently; `reasons` (production hosts, fan-out, a host losing its read-only or production protection, a changed address or account) mean the approval can never be skipped and `allowAlways` is false. A plan-mode proposal is a `confirm` prompt with `plan: true` and `planText` (Markdown, at most 20,000 characters): render it as safe Markdown with "Approve and run" (`'approve'`) and "Keep planning" (`null`). `credential` prompts carry `{ host, address, title, label }` only; answer them with `answerCredential`. |
 | `dismiss-prompt` | `{ id }` |
 | `learned` | `{ notice: { id, kind, status, action, name, version, suggestionId, text } }` from the background learning loop, after `finished`. `kind`: `skill`, `memory`, `merge`, `archive`, `curator`, or `notebook` (a bot's notebook, updated from the chat with it: `name` is the bot's id, `version` identifies the notebook the update produced, View opens that bot on the Bots page and Undo is `bots.action(name, 'restore-notebook', version)`, which rejects once the notebook has changed again; the Bots page's own Undo last change sends no version and always undoes the last change); `status`: `applied` or `queued`. Show as text with View (Skills page) and, for an applied skill, Undo (`learning.undo(name, version)`). For `memory`, View opens the Memory page on `name` (a queued one is in its Suggested section), `action` is `created` or `updated`, and a `created` one carries a `version` for Undo (`undoMemory(name, version)`); a memory the loop rewrote in place has no Undo. |
 | `admin-session` | `{ active }` the chat's elevated session started (`true`) or ended (`false`); also reflected in `ChatSummary.admin` |
@@ -404,7 +456,7 @@ command list is sent once, at start) (consecutive `append`s merged; one-off hint
 events / ~3M characters; `truncated` means the oldest were dropped. What the
 dropped events left in effect still comes first, so a truncated snapshot
 rebuilds the same state: the latest `initialize`, `meta`, `state`, `plan`,
-`usage` and `reasoning-visible`; the `run-start` of a run whose `finished` was
+`usage`, `reasoning-visible` and `continuation`; the `run-start` of a run whose `finished` was
 not dropped (every step in a snapshot follows its `run-start`) and the
 `step-start` of its steps still running (at most 64); a `prompt` not yet
 dismissed; and a `follow-up` still `queued`. To switch

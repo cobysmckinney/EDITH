@@ -7,13 +7,16 @@ import { findProfile, profileLine } from "../subagents/profiles.js";
 import { cuaForegroundAllowed, setCuaForegroundAllowed } from "../computer/cua.js";
 import { readTunables } from "../config.js";
 import { readBuiltInSkills } from "../extensions.js";
-import { createTaskEvidence } from "../task-evidence.js";
+import { createTaskEvidence, openActions, uncheckedActions, describeAction } from "../task-evidence.js";
 import { MAX_ATTACHMENTS } from "../attachments.js";
 import { undoSkillChange } from "../learning/skill-store.js";
 import { COMMANDS, HELP_TEXT } from "./command-catalog.js";
 
 const MAX_TASK_TEXT_CHARS = 50000;
-const LINKED_MESSAGE_PATTERN = /^(\S+)\s+([\s\S]+)$/;
+// A task id as EDITH makes them (randomUUID).
+const TASK_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// What /continue sends when it is given no message.
+const CONTINUE_TEXT = "Continue.";
 
 // Splits "/name rest" into a lower-cased command word and its argument.
 function parseInput(input) {
@@ -28,27 +31,39 @@ function parseInput(input) {
 export function installCommands(ctx) {
   const { ui, display } = ctx;
 
+  // "[<task-id>] <message>" for the active task: the id is optional (the
+  // active task), and a task id that is not the active one is refused.
+  // Returns { message } or { error }.
+  function activeTaskMessage(argument) {
+    const taskId = ctx.activeTaskEvidence?.taskId;
+    const [first = "", ...rest] = argument.trim().split(/(\s+)/);
+    if (taskId && first === taskId) return { message: rest.join("").trim() };
+    if (TASK_ID_PATTERN.test(first)) return { error: "That is not the active task's ID." };
+    return { message: argument.trim() };
+  }
+
   // A correction to the running task, applied before its next action.
   function updateCommand(argument) {
-    const match = LINKED_MESSAGE_PATTERN.exec(argument);
-    if (!ctx.operation || !ctx.activeTaskEvidence || !match || match[1] !== ctx.activeTaskEvidence.taskId ||
-        !match[2].trim() || match[2].length > MAX_TASK_TEXT_CHARS || ctx.operation.controller.signal.aborted) {
-      return display('Task', 'Update requires a running task, its exact ID, and a message of at most 50000 characters. Nothing queued.');
+    const { message, error } = activeTaskMessage(argument);
+    if (!ctx.operation || !ctx.activeTaskEvidence || error || !message || message.length > MAX_TASK_TEXT_CHARS ||
+        ctx.operation.controller.signal.aborted) {
+      return display('Task', 'Update requires a running task and a message of at most 50000 characters: /update <message>. Nothing queued.');
     }
+    const taskId = ctx.activeTaskEvidence.taskId;
     const previousUpdate = ctx.latestTaskUpdate;
     const previousPending = ctx.operation.pendingUpdate;
     const previousRevision = ctx.operation.steeringRevision;
     ctx.operation.steeringRevision = (previousRevision ?? 0) + 1;
-    ctx.operation.pendingUpdate = { taskId: match[1], text: match[2], status: 'received' };
-    ctx.latestTaskUpdate = { taskId: match[1], text: match[2], status: 'received' };
+    ctx.operation.pendingUpdate = { taskId, text: message, status: 'received' };
+    ctx.latestTaskUpdate = { taskId, text: message, status: 'received' };
     if (!ctx.checkpoint(ctx.operation.tunables ?? readTunables().tunables)) {
       ctx.operation.pendingUpdate = previousPending;
       ctx.operation.steeringRevision = previousRevision;
       ctx.latestTaskUpdate = previousUpdate;
       return display('Task', 'Your follow-up was not saved, so it was not queued. Try again.');
     }
-    ui.activity(`Follow-up queued for task ${match[1]}: applied before another action or the final reply. Effects already dispatched are not undone.`);
-    return ctx.followUp('queued', match[2]);
+    ui.activity(`Follow-up queued for task ${taskId}: applied before another action or the final reply. Effects already dispatched are not undone.`);
+    return ctx.followUp('queued', message);
   }
 
   function newCommand(argument) {
@@ -56,10 +71,32 @@ export function installCommands(ctx) {
     return ctx.newConversation();
   }
 
+  // The active task's open actions, numbered as /scope-drop takes them.
+  const STATE_LABELS = { outcome_unknown: "effect unknown", failed: "failed", not_executed: "did not run", submitted: "not checked yet" };
+  const listActions = (actions) => actions.map((action, index) => `  ${index + 1}. ${describeAction(action)} (${STATE_LABELS[action.state] ?? action.state})`).join("\n");
+
   function taskCommand(argument) {
-    if (argument) return display("Task", "Usage: /task");
+    if (argument.trim().toLowerCase() === "new") return newTaskCommand();
+    if (argument) return display("Task", "Usage: /task  or  /task new");
     const task = ctx.activeTaskEvidence;
-    return display("Task", task ? `Active task: ${task.taskId}\nObjective: ${task.objective ?? '(legacy task; objective not recorded)'}\nUpdate: ${ctx.latestTaskUpdate?.taskId === task.taskId ? ctx.latestTaskUpdate.status : 'none'}\nUnresolved: ${task.unresolved().map(action => `${action.id} (${action.state})`).join(', ') || 'none'}\nUse /update ${task.taskId} <message> during a run; /continue ${task.taskId} <message> after it; a normal message starts a new task.` : "No active task. A normal message starts one.");
+    if (!task) return display("Task", "No active task. A message starts one.");
+    const open = openActions(task);
+    const unchecked = uncheckedActions(task);
+    const next = ctx.operation ? "/update <message> corrects it before its next step."
+      : ctx.continuableTaskId() ? "Your next message continues this task; /task new starts a new task instead."
+        : "Your next message starts a new task; /continue <message> continues this one.";
+    return display("Task", `Active task: ${task.taskId}\nObjective: ${task.objective ?? '(legacy task; objective not recorded)'}\n` +
+      `Update: ${ctx.latestTaskUpdate?.taskId === task.taskId ? ctx.latestTaskUpdate.status : 'none'}\n` +
+      `Open: ${open.length ? `\n${listActions(open)}\n/scope-drop <number> or /scope-drop all stops counting them.` : 'none'}\n` +
+      (unchecked.length ? `Done, not independently checked: ${unchecked.map(describeAction).join(', ')}\n` : "") + next);
+  }
+
+  // /task new: the next message starts a new task instead of continuing this one.
+  function newTaskCommand() {
+    if (ctx.operation) return display("Busy", "Stop the current request before starting a new task.");
+    const closed = ctx.closeOpenTask();
+    ctx.checkpoint(readTunables().tunables);
+    return display("Task", closed ? "Your next message starts a new task." : "No unfinished task: your next message starts a new task anyway.");
   }
 
   // The chat's approval mode (src/agent/modes.js). Allowed while working.
@@ -108,15 +145,30 @@ export function installCommands(ctx) {
       `/subagents show <name>   Read a subagent's role and tools\nPersonal subagents: ${SUBAGENTS_DIR}${warnings}`);
   }
 
+  // The open actions /scope-drop names: a number from /task, "all", or an
+  // exact action id. Returns the actions, or null when nothing matches.
+  function droppedActions(argument) {
+    const task = ctx.activeTaskEvidence;
+    if (!task || !argument) return null;
+    const open = openActions(task);
+    if (argument.toLowerCase() === "all") return open.length ? open : null;
+    if (/^\d+$/.test(argument)) return open[Number(argument) - 1] ? [open[Number(argument) - 1]] : null;
+    const action = task.unresolved().find((item) => item.id === argument);
+    return action ? [action] : null;
+  }
+
   function scopeDropCommand(argument) {
     if (ctx.operation) return display("Busy", "Stop the current request before changing scope.");
-    const previous = ctx.activeTaskEvidence?.snapshot();
-    if (!ctx.activeTaskEvidence?.exclude(argument)) return display("Scope", "Unknown, verified, or already excluded action ID in the active task. Nothing changed.");
+    const actions = droppedActions(argument.trim());
+    if (!actions) return display("Scope", "Name an open action of the active task by its number in /task, or all. Nothing changed.");
+    const previous = ctx.activeTaskEvidence.snapshot();
+    for (const action of actions) ctx.activeTaskEvidence.exclude(action.id);
     if (!ctx.checkpoint(readTunables().tunables)) {
       ctx.activeTaskEvidence = createTaskEvidence(previous.taskId, previous);
-      return display("Scope", "Scope change was not saved; the action remains an obligation.");
+      return display("Scope", "Scope change was not saved; the actions remain open.");
     }
-    return display("Scope", `Action ${argument} removed from this task's completion obligations. Its historical outcome remains recorded; unknown effects still block automatic retry.`);
+    return display("Scope", `No longer counted as open: ${actions.map(describeAction).join(", ")}. What happened is still recorded; ` +
+      "an action whose effect is unknown still is not repeated automatically.");
   }
 
   // Runs text as a turn. linkedTaskId continues the active task (/continue);
@@ -132,14 +184,14 @@ export function installCommands(ctx) {
     });
   }
 
+  // /continue [<task-id>] [message]: continues the active task, finished or
+  // not. Without a message it says "Continue.".
   function continueCommand(argument, { raw, offered }) {
-    const match = LINKED_MESSAGE_PATTERN.exec(argument);
-    if (!match || !ctx.activeTaskEvidence || match[1] !== ctx.activeTaskEvidence.taskId) {
-      return display("Task", `Specify the active task ID and follow-up text: /continue ${ctx.activeTaskEvidence?.taskId ?? '<task-id>'} <message>. Nothing executed.`);
-    }
-    if (match[2].length > MAX_TASK_TEXT_CHARS) return display("Task", "Follow-up message exceeds the 50000-character limit; nothing executed.");
+    const { message, error } = activeTaskMessage(argument);
+    if (!ctx.activeTaskEvidence || error) return display("Task", `${error ? `${error} ` : "There is no task to continue. "}Nothing executed.`);
+    if (message.length > MAX_TASK_TEXT_CHARS) return display("Task", "Follow-up message exceeds the 50000-character limit; nothing executed.");
     if (ctx.refuseWhenBusy(raw, true)) return;
-    return startTurn(match[2], offered, { linkedTaskId: match[1], userMessage: false });
+    return startTurn(message || CONTINUE_TEXT, offered, { linkedTaskId: ctx.activeTaskEvidence.taskId, userMessage: false });
   }
 
   function docsCommand() {
@@ -343,7 +395,8 @@ export function installCommands(ctx) {
     if (input.length > MAX_TASK_TEXT_CHARS) {
       return display("Task", "Objective exceeds the 50000-character task metadata limit. Split the request into smaller explicitly linked steps; nothing was sent or executed.");
     }
-    return startTurn(input, offered, { userMessage: true });
+    // An unfinished task (the host's own record of how it ended) continues.
+    return startTurn(input, offered, { userMessage: true, linkedTaskId: ctx.continuableTaskId() });
   }
 
   // options.attachments: files already stored by storeAttachment*.
