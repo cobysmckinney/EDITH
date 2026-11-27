@@ -81,6 +81,8 @@ const say = (response, text) => sse(response, { choices: [{ index: 0, delta: { c
 let screenshotSeen = false;
 // A tab of the user's that the scheduled run must not see.
 let smokeOtherTab = 't1';
+// The file the "Write the summary file" reply creates: an absolute path.
+let summaryPath = '';
 function browserScript(messages, response, site) {
   const users = messages.filter(message => message.role === 'user').map(message => JSON.stringify(message.content ?? ''));
   const results = new Map(messages.filter(message => message.role === 'tool').map(message => [message.tool_call_id, String(message.content ?? '')]));
@@ -172,9 +174,10 @@ function fakeProvider(request, response, body) {
   }
   if (browserScript(messages, response, `http://${request.headers.host}`) !== false) return;
   // A reply that writes a file, listed under it with Show in folder (#215).
+  // The path is absolute, inside the chat's folder (#342).
   if (lastText.includes('Write the summary file')) {
     if (!messages.some(message => message.role === 'tool' && message.tool_call_id === 'call_write')) {
-      toolCall(response, 'call_write', 'edit_file', { path: 'smoke-summary.md', old_str: '', new_str: '# Summary\n' });
+      toolCall(response, 'call_write', 'edit_file', { path: summaryPath, old_str: '', new_str: '# Summary\n' });
     } else say(response, 'Saved **smoke-summary.md**.');
     return;
   }
@@ -292,6 +295,23 @@ try {
   const errors = [];
   window.webContents.on('console-message', (_event, level, message) => { if (level >= 3) errors.push(message); });
   const js = code => window.webContents.executeJavaScript(code);
+  // An error nothing caught in the main process (this script's fake provider
+  // included) ends the run at once with that error, rather than as a step
+  // that never finishes. One thrown on purpose shows the app keeps working:
+  // Electron's own handler would stop the main process with a modal box (#342).
+  let expectedUncaught = null;
+  process.on('uncaughtExceptionMonitor', error => {
+    if (error === expectedUncaught) { expectedUncaught = 'seen'; return; }
+    console.error('Uncaught error in the main process during the desktop smoke test:', error);
+    app.exit(1);
+  });
+  assert.ok(process.listenerCount('uncaughtException') > 0, 'the desktop handles uncaught errors itself');
+  expectedUncaught = new Error('Thrown on purpose by the desktop smoke test');
+  const thrown = expectedUncaught;
+  setTimeout(() => { throw thrown; }, 0);
+  await new Promise(resolve => setTimeout(resolve, 50));
+  assert.equal(expectedUncaught, 'seen');
+  assert.equal(await js('1 + 1'), 2, 'the window still answers after an uncaught error');
   const fill = (selector, value) => js(`(() => {
     const field = document.querySelector(${JSON.stringify(selector)});
     const setter = Object.getOwnPropertyDescriptor(field.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, 'value').set;
@@ -348,6 +368,15 @@ try {
     assert.match(await js("document.querySelector('#suggestions .suggestion-usage')?.textContent ?? ''"), /list\|pause/);
     await fill('#input', '');
     // A reply that writes a file lists it; Copy copies the reply's Markdown.
+    // The chat works in a folder of the stand-in home, and the model names
+    // the file by its absolute path there (#342).
+    const notesFolder = join(fixture, 'Smoke notes');
+    mkdirSync(notesFolder, { recursive: true });
+    const realOpenDialog = dialog.showOpenDialog;
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [notesFolder] });
+    try { assert.equal(await js(`window.edith.chats.pickDirectory(${JSON.stringify(chatId)})`), notesFolder); }
+    finally { dialog.showOpenDialog = realOpenDialog; }
+    summaryPath = join(notesFolder, 'smoke-summary.md');
     await send('Write the summary file');
     for (let i = 0; i < 1200 && !(await js(idle)); i++) {
       if (await js("document.getElementById('confirm')?.getAttribute('aria-disabled') === 'false'")) await js("document.getElementById('confirm').click()");
@@ -357,9 +386,11 @@ try {
     assert.equal(await js("lastTurn().querySelector('.reply-file-kind').textContent"), 'Created');
     // Written in the chat's folder: the row says which, and the file is there.
     const written = join(await js("lastTurn().querySelector('.reply-file-folder').textContent"), 'smoke-summary.md');
-    assert.equal(existsSync(written), true, written);
+    assert.equal(written, summaryPath);
+    assert.equal(readFileSync(written, 'utf8'), '# Summary\n');
     await shot('reply-files');
     rmSync(written, { force: true });
+    assert.equal(await js(`window.edith.chats.clearDirectory(${JSON.stringify(chatId)})`), null);
     // The user's clipboard is restored afterwards, and its contents are never printed.
     const savedClipboard = await clipboard.readText();
     const clipboardBecomes = async (check) => {
