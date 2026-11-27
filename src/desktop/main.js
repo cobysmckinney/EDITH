@@ -107,10 +107,11 @@ const withBackground = async view => ({ ...view, background: await backgroundSta
 // A run's notification, raised here while this window runs the scheduler, so
 // that a click brings EDITH forward on that bot's chat or that task's run
 // (the 'open-run' event). Where the system cannot show it, the run's own
-// kind of notification is shown instead, without the click.
+// kind of notification is shown instead, without the click: also on Windows
+// while no Start Menu shortcut carries EDITH's ID (nativeNotifications).
 const shownNotices = new Set();
 async function notifyRun({ title, message, job, result }) {
-  if (!Notification.isSupported()) return sendRunNotification({ title, message });
+  if (!nativeNotifications || !Notification.isSupported()) return sendRunNotification({ title, message });
   const notice = new Notification({ title, body: message });
   shownNotices.add(notice);
   const forget = () => shownNotices.delete(notice);
