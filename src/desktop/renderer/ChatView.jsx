@@ -20,6 +20,7 @@ import { withShortcut } from '../shortcuts.js';
 import { IS_MAC } from './app-shortcuts.js';
 import { ShowSidebarButton } from './Sidebar.jsx';
 import { findAnchor, scrollToAnchor, followsAfterScroll } from './scroll-anchor.js';
+import { searchWords, bestMatch, revealMatch, highlightFor } from './history-search.js';
 
 const PLAN_MARKS = { pending: '○', in_progress: '◐', done: '✓', blocked: '!' };
 // After Stop, how long to wait before offering to force quit.
@@ -135,6 +136,39 @@ function useChange(value, effect) {
   }, [value]);
 }
 
+// A chat opened from History's search scrolls to the message with the most
+// of the searched words and highlights them for a while. A resumed
+// conversation arrives a moment after its chat opens, so this waits for the
+// messages to stop arriving (and gives up after REVEAL_WAIT_MS).
+const REVEAL_SETTLE_MS = 150;
+const REVEAL_WAIT_MS = 10_000;
+const REVEAL_HIGHLIGHT_MS = 6_000;
+function useSearchReveal(request, groups, conversation, { onReveal, onDone }) {
+  useEffect(() => {
+    if (!request) return undefined;
+    const expire = setTimeout(() => onDone(request.nonce), REVEAL_WAIT_MS);
+    return () => clearTimeout(expire);
+  }, [request]);
+  useEffect(() => {
+    if (!request) return undefined;
+    const timer = setTimeout(() => {
+      const scroller = conversation.current;
+      const list = scroller?.querySelector('#messages');
+      if (!list?.children.length) return;
+      const words = searchWords(request.query);
+      const index = bestMatch([...list.children].map(item => item.textContent), words);
+      onDone(request.nonce);
+      if (index < 0) return;
+      onReveal();
+      const shown = revealMatch(scroller, list, index, words);
+      if (!shown) return;
+      requestAnimationFrame(() => requestAnimationFrame(shown.release));
+      highlightFor(shown.ranges, REVEAL_HIGHLIGHT_MS);
+    }, REVEAL_SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [request, groups]);
+}
+
 // Which providers this chat's requests use (balancing, a provider off after
 // a usage limit), refreshed when its model or the provider list changes.
 function useRouting(chatId, selection, providers) {
@@ -205,7 +239,7 @@ function CopyConversation({ text, onError }) {
 
 // bot: set when this is the chat with one of the user's bots (bots view entry).
 export function ChatView({ chat, summary, bot = null, providers, overview, setupRequired, activityOpen, browserOpen, sidebarCollapsed, waitingOnYou = 0, savedDraft, savedScroll,
-  composeRequest, attachRequest, actions }) {
+  composeRequest, attachRequest, revealRequest = null, actions }) {
   const conversation = useRef(null);
   const input = useRef(null);
   const following = useRef(savedScroll?.following ?? true);
@@ -282,6 +316,10 @@ export function ChatView({ chat, summary, bot = null, providers, overview, setup
   // another field the user is in (a chat being renamed, the address bar).
   useChange(chat.focusRequest, () => { if (mayTakeFocus(document.activeElement, { ownField: input.current })) input.current?.focus(); });
   useChange(chat.followRequest, () => { following.current = true; setAtBottom(true); });
+  useSearchReveal(revealRequest, chat.groups, conversation, {
+    onReveal: () => { following.current = false; setAtBottom(false); },
+    onDone: nonce => actions.consumeReveal(nonce),
+  });
 
   const onScroll = event => {
     const node = event.currentTarget;
