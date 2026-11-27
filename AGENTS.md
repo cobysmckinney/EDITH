@@ -93,9 +93,12 @@
   next window.
 - One agent engine: src/agent/turn-loop.js runs a frame (history, toolset,
   signal, UI sink, policy) and src/agent/tool-dispatch.js dispatches its calls.
-  The chat's turn is the root frame; subagents (delegate_task,
-  src/agent/subagents.js, profiles in src/subagents/) are child frames of the
-  same engine. Add behavior as frame policy; never a second agent loop.
+  The chat's turn is the root frame (src/agent/root-frame.js); subagents
+  (delegate_task, src/agent/subagents.js, profiles in src/subagents/) are
+  child frames of the same engine. Add behavior as frame policy; never a
+  second agent loop. Agent modules share functions through `ctx`; list each
+  in src/agent/agent-contract.js (createAgent refuses to start without one)
+  and call them without `?.`.
   `ask_user` (src/agent/ask-user.js) asks within the turn through the chat's
   prompt queue; subagents never get it, and unattended runs get "not
   answered" at once, never a wait. Time waiting on the user does not count
