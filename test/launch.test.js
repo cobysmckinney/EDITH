@@ -25,7 +25,8 @@ test('"Restart to update" starts the new window in the folder EDITH was started 
   const workspace = folder(t);
   const [file, args, options] = relaunchCommand({ node: '/usr/bin/node', root: join('/opt', 'edith'), cwd: () => workspace });
   assert.equal(file, '/usr/bin/node');
-  assert.deepEqual(args, [join('/opt', 'edith', 'src', 'main.js'), 'desktop']);
+  // Detached: the launcher exits once the window has started.
+  assert.deepEqual(args, [join('/opt', 'edith', 'src', 'main.js'), 'desktop', '--detach']);
   assert.deepEqual(options, { detached: true, stdio: 'ignore', windowsHide: true, cwd: workspace });
 });
 

@@ -275,6 +275,8 @@ function Test-DesktopRuntime([string]$Repo, [string]$NodePath) {
 
 # A .lnk needs the WScript.Shell COM object, which Constrained Language Mode
 # refuses; a minimized .cmd launcher is the fallback.
+# --detach: the Node console (minimized) closes once the desktop has started;
+# a failure to start is shown in a text file that opens for the user.
 function New-EdithShortcut([string]$Folder, [string]$NodePath, [string]$MainJs, [string]$IconPath) {
   New-Item -ItemType Directory -Force -Path $Folder | Out-Null
   $workingDirectory = if ($AllUsers) { '%USERPROFILE%' } else { $HOME }
@@ -282,9 +284,9 @@ function New-EdithShortcut([string]$Folder, [string]$NodePath, [string]$MainJs, 
     $shell = New-Object -ComObject WScript.Shell
     $link = $shell.CreateShortcut((Join-Path $Folder 'EDITH.lnk'))
     $link.TargetPath = $NodePath
-    $link.Arguments = "`"$MainJs`" desktop"
+    $link.Arguments = "`"$MainJs`" desktop --detach"
     $link.WorkingDirectory = $workingDirectory
-    # Minimized: the Node launcher console must stay open while EDITH runs.
+    # Minimized: the Node console shows only while the desktop starts.
     $link.WindowStyle = 7
     # EDITH's own icon, not node.exe's.
     $link.IconLocation = "$IconPath,0"
@@ -293,7 +295,7 @@ function New-EdithShortcut([string]$Folder, [string]$NodePath, [string]$MainJs, 
     return (Join-Path $Folder 'EDITH.lnk')
   } catch {
     $path = Join-Path $Folder 'EDITH.cmd'
-    $lines = @('@echo off', 'cd /d "%USERPROFILE%"', "start `"EDITH`" /min `"$NodePath`" `"$MainJs`" desktop")
+    $lines = @('@echo off', 'cd /d "%USERPROFILE%"', "start `"EDITH`" /min `"$NodePath`" `"$MainJs`" desktop --detach")
     Set-Content -LiteralPath $path -Value $lines -Encoding ASCII
     return $path
   }
@@ -344,6 +346,6 @@ if (-not (Test-Path -LiteralPath (Join-Path $repo 'node_modules'))) {
 if (-not $Nested) {
   Write-Closing 'Green' 'EDITH is ready.' @(
     'Open it with the EDITH shortcut on the Desktop or in the Start Menu.',
-    "The shortcut runs: $nodePath `"$mainJs`" desktop",
+    "The shortcut runs: $nodePath `"$mainJs`" desktop --detach",
     'Remove it later with: powershell -ExecutionPolicy Bypass -File scripts\install-edith.ps1 -Remove')
 }

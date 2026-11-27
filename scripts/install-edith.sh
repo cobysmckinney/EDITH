@@ -172,8 +172,9 @@ write_windows_shortcut() {
   path_native=$(cygpath -w "$1")
   # Values travel through environment variables, so paths with quotes or
   # spaces never need PowerShell escaping. WindowStyle 7 keeps the Node
-  # launcher's console minimized; it must stay open while EDITH runs.
-  EDITH_LNK=$path_native EDITH_TARGET=$node_native EDITH_ARGS="\"$main_native\" desktop" \
+  # launcher's console minimized; with --detach it closes once the desktop
+  # has started.
+  EDITH_LNK=$path_native EDITH_TARGET=$node_native EDITH_ARGS="\"$main_native\" desktop --detach" \
   EDITH_CWD=$home_native EDITH_ICON="$icon_ico_native,0" \
     powershell.exe -NoProfile -NonInteractive -Command '
       $shell = New-Object -ComObject WScript.Shell
@@ -227,6 +228,6 @@ if [[ $platform == linux ]] && command -v update-desktop-database >/dev/null 2>&
 fi
 if [[ -z $nested ]]; then
   printf '\n  %sEDITH is ready.%s\n  %s\n  %s\n\n' "$green" "$reset" \
-    "The shortcut runs: $node_native \"$main_native\" desktop" \
+    "The shortcut runs: $node_native \"$main_native\" desktop$([[ $platform == windows ]] && printf ' --detach')" \
     'Remove it later with: bash scripts/install-edith.sh --remove'
 fi

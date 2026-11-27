@@ -47,7 +47,7 @@ test('installer creates a Node.js shortcut for the desktop app and removes it ag
   if (process.platform === 'win32') {
     const link = readWindowsShortcut(join(dirs[0], name));
     assert.equal(link.target.toLowerCase(), process.execPath.toLowerCase());
-    assert.equal(link.args, `"${mainJs}" desktop`);
+    assert.equal(link.args, `"${mainJs}" desktop --detach`);
     assert.equal(link.style, 7);
     assert.equal(link.icon.toLowerCase(), `${icon('ico')},0`.toLowerCase(), "EDITH's icon, not node.exe's");
     assert.ok(existsSync(icon('ico')));
@@ -115,7 +115,8 @@ test('the Windows installer creates and removes the Node.js shortcuts', { skip: 
   for (const dir of dirs) assert.ok(existsSync(join(dir, 'EDITH.lnk')), `missing EDITH.lnk in ${dir}`);
   const link = readWindowsShortcut(join(dirs[0], 'EDITH.lnk'));
   assert.equal(link.target.toLowerCase(), process.execPath.toLowerCase());
-  assert.equal(link.args, `"${mainJs}" desktop`);
+  // Still node running this folder's src\main.js; --detach closes the console once the desktop is up.
+  assert.equal(link.args, `"${mainJs}" desktop --detach`);
   assert.equal(link.style, 7);
   assert.equal(link.icon.toLowerCase(), `${icon('ico')},0`.toLowerCase(), "EDITH's icon, not node.exe's");
   assert.ok(!link.cwd.toLowerCase().startsWith(fileURLToPath(new URL('..', import.meta.url)).toLowerCase().replace(/\$/, '')),
