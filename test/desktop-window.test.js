@@ -1,0 +1,358 @@
+// The desktop window's behavior around the OS: telling the user when a chat
+// needs them, the question asked on close, the window's saved place, EDITH's
+// own icon and taskbar identity, the detached launch, and the window settings.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createAttentionNotifier, outcomeText } from "../src/desktop/attention.js";
+import { closePromptOptions, closePromptAnswer, onCloseSetting } from "../src/desktop/close-prompt.js";
+import { windowPlacement, createWindowStateStore, DEFAULT_SIZE } from "../src/desktop/window-state.js";
+import { writeJsonAtomic, readJsonFile } from "../src/desktop/json-file.js";
+import {
+  APP_USER_MODEL_ID, ICON_ICO, startsThisInstall, shortcutUpdate, refreshShortcuts, quoteWindowsArgument, relaunchCommandLine, stableIconPath,
+} from "../src/desktop/app-identity.js";
+import { showDetachedFailure, DETACH_FLAG } from "../src/desktop/launch.js";
+import { desktopSettingsChanges, desktopSettingsSnapshot, changesNeedIdleChats } from "../src/desktop/settings.js";
+import { installPowerAwareness } from "../src/desktop-power.js";
+import { createStore, receiveEvents, waitingOnUser } from "../src/desktop/renderer/chat-store.js";
+
+function folder(t) {
+  const path = mkdtempSync(join(tmpdir(), "edith-window-"));
+  t.after(() => rmSync(path, { recursive: true, force: true }));
+  return path;
+}
+
+// --- Telling the user (#212) ---------------------------------------------------
+
+function notifier({ attending = false, enabled = true, windowless = false } = {}) {
+  const state = { attending, enabled, windowless, flashes: 0, notices: [] };
+  const attention = createAttentionNotifier({
+    attending: () => state.attending, flash: () => { state.flashes++; }, notify: (notice) => state.notices.push(notice),
+    enabled: () => state.enabled, windowless: () => state.windowless,
+  });
+  return { attention, state };
+}
+const view = (...chats) => ({ chats: chats.map(([id, status, title = `Chat ${id}`, promptKind = null]) => ({ id, status, title, promptKind })) });
+
+test("a task that ends while EDITH is not in front flashes the taskbar and notifies once, with the title and outcome only", () => {
+  const { attention, state } = notifier();
+  attention.run({ type: "start", chatId: "chat-a" });
+  attention.run({ type: "finished", chatId: "chat-a", title: "Book the flights", outcome: "Finished", background: false });
+  assert.equal(state.flashes, 1);
+  assert.deepEqual(state.notices, [{ title: "Book the flights", body: "Finished.", chatId: "chat-a" }]);
+  // The next run is told about again.
+  attention.run({ type: "start", chatId: "chat-a" });
+  attention.run({ type: "finished", chatId: "chat-a", title: "Book the flights", outcome: "Needs attention", background: false });
+  assert.equal(state.notices.length, 2);
+  assert.match(state.notices[1].body, /problem/);
+});
+
+test("a chat that starts waiting for an approval while unfocused notifies as well as flashes, once per run", () => {
+  const { attention, state } = notifier();
+  attention.status(view(["chat-a", "working"]));
+  attention.status(view(["chat-a", "awaiting_approval", "Pay the invoice", "confirm"]));
+  assert.equal(state.flashes, 1);
+  assert.deepEqual(state.notices, [{ title: "Pay the invoice", body: "Needs your approval.", chatId: "chat-a" }]);
+  // Still waiting (another status event): nothing new.
+  attention.status(view(["chat-a", "awaiting_approval", "Pay the invoice", "confirm"]));
+  assert.equal(state.notices.length, 1);
+  // Its run then ends while the user is still away: no second notification for the run.
+  attention.run({ type: "finished", chatId: "chat-a", title: "Pay the invoice", outcome: "Stopped", background: false });
+  assert.equal(state.notices.length, 1);
+  assert.equal(state.flashes, 2);
+  // A question rather than an approval.
+  attention.status(view(["chat-b", "awaiting_approval", "Plan", "choice"]));
+  assert.equal(state.notices.at(-1).body, "Needs your answer.");
+});
+
+test("nothing fires while the window is focused, and focusing it resets what was told", () => {
+  const { attention, state } = notifier({ attending: true });
+  attention.status(view(["chat-a", "awaiting_approval"]));
+  attention.run({ type: "finished", chatId: "chat-a", title: "x", outcome: "Finished", background: false });
+  assert.equal(state.flashes, 0);
+  assert.deepEqual(state.notices, []);
+  state.attending = false;
+  attention.status(view(["chat-a", "working"]));
+  attention.status(view(["chat-a", "awaiting_approval"]));
+  assert.equal(state.notices.length, 1);
+  attention.focused();
+  attention.status(view(["chat-a", "working"]));
+  attention.status(view(["chat-a", "awaiting_approval"]));
+  assert.equal(state.notices.length, 2, "after the user came back, a new wait is told again");
+});
+
+test("the setting turns all of it off", () => {
+  const { attention, state } = notifier({ enabled: false });
+  attention.status(view(["chat-a", "awaiting_approval"]));
+  attention.run({ type: "finished", chatId: "chat-a", title: "x", outcome: "Finished", background: false });
+  attention.run({ type: "finished", chatId: "chat-b", title: "y", outcome: "Finished", background: true });
+  assert.equal(state.flashes, 0);
+  assert.deepEqual(state.notices, []);
+});
+
+test("chats finishing without a window notify when each ends, including a stop for an answer; prompts there do not", () => {
+  const { attention, state } = notifier({ windowless: true });
+  attention.status(view(["chat-a", "awaiting_approval"]));
+  assert.deepEqual(state.notices, [], "a prompt without a window stops the task; its end is what is told");
+  attention.run({ type: "finished", chatId: "chat-a", title: "Fill the form", outcome: "Stopped", background: true, reason: "needs_answer" });
+  attention.run({ type: "finished", chatId: "chat-b", title: "Report", outcome: "Verified", background: true, reason: null });
+  assert.equal(state.flashes, 0, "no window to flash");
+  assert.deepEqual(state.notices.map((notice) => notice.body), ["Stopped: it needs your answer. Open EDITH to continue.", "Finished."]);
+});
+
+test("outcome text names how a task ended and nothing else", () => {
+  for (const outcome of ["Finished", "Verified", "Stopped", "Paused", "Needs attention", "Partial", "Blocked", "Unknown", null]) {
+    assert.ok(outcomeText(outcome).length < 100, String(outcome));
+  }
+  assert.equal(outcomeText("Something else entirely and very long ".repeat(4)).length <= 48, true);
+  assert.equal(outcomeText("Finished", "stopped"), "Stopped.");
+});
+
+test("a listener that throws does not break the notifier", () => {
+  const attention = createAttentionNotifier({ attending: () => { throw new Error("gone"); }, flash: () => { throw new Error("x"); }, notify: () => { throw new Error("y"); } });
+  attention.status(view(["chat-a", "awaiting_approval"]));
+  attention.run({ type: "finished", chatId: "chat-a", title: "x", outcome: "Finished" });
+});
+
+test("the renderer counts chats that wait on the user and follows a clicked notification", () => {
+  const list = [
+    { id: "chat-000000000001", status: "awaiting_approval" }, { id: "chat-000000000002", status: "done" },
+    { id: "chat-000000000003", status: "error" }, { id: "chat-000000000004", status: "working" },
+    { id: "chat-000000000005", status: "done", settled: true }, { id: "chat-000000000006", status: "idle" },
+  ];
+  assert.equal(waitingOnUser(list), 3);
+  let store = receiveEvents(createStore(), [{ type: "chats:status", chats: list.map((item) => ({ ...item, title: "t" })), activeChatId: list[0].id }]);
+  assert.equal(store.showChatRequest, 0);
+  store = receiveEvents(store, [{ type: "show-chat", id: "chat-000000000003" }]);
+  assert.equal(store.selectedChatId, "chat-000000000003");
+  assert.equal(store.showChatRequest, 1);
+  assert.equal(receiveEvents(store, [{ type: "show-chat", id: "chat-0000000000ff" }]), store, "an unknown chat changes nothing");
+});
+
+// --- The question asked on close (#213) ----------------------------------------
+
+test("closing with working chats asks three ways and names the chats that wait on the user", () => {
+  const options = closePromptOptions([{ id: "a", title: "Research vendors", waiting: false }, { id: "b", title: "Send the report", waiting: true }]);
+  assert.equal(options.message, "2 chats are still working.");
+  assert.deepEqual(options.buttons, ["Keep them working in the background", "Stop them and quit", "Cancel"]);
+  assert.equal(options.cancelId, 2);
+  assert.match(options.checkboxLabel, /Don't ask again/);
+  assert.match(options.detail, /waiting for your approval or answer, so it stops instead of continuing:\n {2}• Send the report/);
+  assert.doesNotMatch(options.detail, /Research vendors/);
+  assert.equal(closePromptOptions([{ title: "x", waiting: false }]).message, "A chat is still working.");
+  const many = closePromptOptions(Array.from({ length: 7 }, (_, index) => ({ title: `c${index}`, waiting: true }))).detail;
+  assert.match(many, /and 2 more/);
+});
+
+test("the answer maps to a choice, and Don't ask again remembers only a real choice", () => {
+  assert.deepEqual(closePromptAnswer({ response: 0, checkboxChecked: false }), { choice: "background", remember: null });
+  assert.deepEqual(closePromptAnswer({ response: 1, checkboxChecked: true }), { choice: "stop", remember: "stop" });
+  assert.deepEqual(closePromptAnswer({ response: 2, checkboxChecked: true }), { choice: null, remember: null });
+  assert.deepEqual(closePromptAnswer({}), { choice: null, remember: null });
+  assert.equal(onCloseSetting({}), "ask");
+  assert.equal(onCloseSetting({ ON_CLOSE: " Stop " }), "stop");
+  assert.equal(onCloseSetting({ ON_CLOSE: "explode" }), "ask");
+});
+
+// --- The window's place (#216) -------------------------------------------------
+
+const primary = { workArea: { x: 0, y: 0, width: 1920, height: 1040 } };
+const right = { workArea: { x: 1920, y: 0, width: 2560, height: 1400 } };
+
+test("a saved size, place and maximized state are used while they are on a display", () => {
+  const saved = { bounds: { x: 2000, y: 100, width: 1500, height: 900 }, maximized: true };
+  assert.deepEqual(windowPlacement(saved, [primary, right]), { x: 2000, y: 100, width: 1500, height: 900, maximized: true });
+  assert.deepEqual(windowPlacement(null, [primary]), { ...DEFAULT_SIZE, maximized: false });
+  assert.deepEqual(windowPlacement({ bounds: { x: 1, y: 2, width: 10, height: 10 } }, [primary]), { ...DEFAULT_SIZE, maximized: false }, "below the minimum size");
+});
+
+test("a window saved on a monitor that is gone opens where the system puts it, at a size that fits", () => {
+  const saved = { bounds: { x: 2000, y: 100, width: 2400, height: 1300 }, maximized: false };
+  const placement = windowPlacement(saved, [primary]);
+  assert.equal(placement.x, undefined);
+  assert.equal(placement.y, undefined);
+  assert.deepEqual([placement.width, placement.height], [1920, 1040]);
+  // Only a sliver of the title bar on screen is not reachable either.
+  assert.equal(windowPlacement({ bounds: { x: 1900, y: 100, width: 800, height: 600 } }, [primary]).x, undefined);
+  assert.equal(windowPlacement({ bounds: { x: 100, y: -500, width: 800, height: 600 } }, [primary]).x, undefined);
+});
+
+function fakeWindow(bounds, maximized = false) {
+  const listeners = {};
+  return {
+    destroyed: false, bounds, maximized,
+    on(event, handler) { (listeners[event] ??= []).push(handler); },
+    emit(event) { for (const handler of listeners[event] ?? []) handler(); },
+    isDestroyed() { return this.destroyed; }, getNormalBounds() { return this.bounds; }, isMaximized() { return this.maximized; },
+  };
+}
+
+test("the window's place is saved after it moves and when it closes, and read back", async (t) => {
+  const path = join(folder(t), "desktop-window.json");
+  const store = createWindowStateStore(path, { delayMs: 10 });
+  const window = fakeWindow({ x: 50, y: 60, width: 1300, height: 850 });
+  store.track(window);
+  window.emit("move");
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.deepEqual(readJsonFile(path), { version: 1, bounds: { x: 50, y: 60, width: 1300, height: 850 }, maximized: false });
+  window.maximized = true;
+  store.saveNow(window);
+  assert.deepEqual(store.load([primary]), { x: 50, y: 60, width: 1300, height: 850, maximized: true });
+  assert.doesNotMatch(readFileSync(path, "utf8"), /[a-z]{12,}/i, "numbers only");
+  window.destroyed = true;
+  store.saveNow(window);
+});
+
+test("the desktop's small stores share one atomic JSON writer", (t) => {
+  const path = join(folder(t), "nested", "state.json");
+  writeJsonAtomic(path, { a: 1 });
+  assert.deepEqual(readJsonFile(path), { a: 1 });
+  assert.equal(readJsonFile(join(folder(t), "missing.json")), null);
+  for (const file of ["../src/desktop/tour.js", "../src/desktop/chats.js", "../src/desktop/window-state.js"]) {
+    const source = readFileSync(new URL(file, import.meta.url), "utf8");
+    assert.match(source, /writeJsonAtomic/, file);
+    assert.doesNotMatch(source, /renameSync/, file);
+  }
+});
+
+// --- EDITH's own icon and taskbar identity (#218) ------------------------------
+
+const root = join("C:", "Tools", "EDITH");
+const mainJs = join(root, "src", "main.js");
+const node = join("C:", "Program Files", "nodejs", "node.exe");
+
+test("only a shortcut that runs node with this install's src/main.js desktop is EDITH's", () => {
+  assert.equal(startsThisInstall({ target: node, args: `"${mainJs}" desktop` }, root), true);
+  assert.equal(startsThisInstall({ target: node, args: `"${mainJs.toUpperCase()}" desktop --detach` }, root), true);
+  assert.equal(startsThisInstall({ target: node, args: `"${mainJs}" scheduler` }, root), false);
+  assert.equal(startsThisInstall({ target: node, args: `"${join("C:", "Other", "src", "main.js")}" desktop` }, root), false);
+  assert.equal(startsThisInstall({ target: join("C:", "evil.exe"), args: `"${mainJs}" desktop` }, root), false);
+  assert.equal(startsThisInstall({ target: node, args: `"${mainJs}" desktop --detach & calc` }, root), false);
+});
+
+test("an EDITH shortcut gets the ID, the icon and --detach, and still starts node with this install", () => {
+  const icon = join(root, "src", "desktop", "icons", "edith.ico");
+  const update = shortcutUpdate({ target: node, args: `"${mainJs}" desktop`, icon: node }, { launcherRoot: root, icon });
+  assert.deepEqual(update, { args: `${quoteWindowsArgument(mainJs)} desktop --detach`, appUserModelId: APP_USER_MODEL_ID, icon, iconIndex: 0 });
+  assert.equal(update.target, undefined, "the target is never changed");
+  assert.equal(shortcutUpdate({ target: node, args: `"${mainJs}" desktop --detach`, icon, appUserModelId: APP_USER_MODEL_ID }, { launcherRoot: root, icon }), null);
+  assert.equal(shortcutUpdate({ target: node, args: "other.js", icon }, { launcherRoot: root, icon }), null);
+});
+
+test("refreshing shortcuts updates the user's EDITH shortcuts and reports a registered Start Menu one", (t) => {
+  const base = folder(t);
+  const desktop = join(base, "Desktop"), menu = join(base, "Programs"), common = join(base, "Common");
+  const links = {
+    [join(desktop, "EDITH.lnk")]: { target: node, args: `"${mainJs}" desktop` },
+    [join(menu, "EDITH.lnk")]: { target: node, args: `"${mainJs}" desktop` },
+  };
+  const writes = [];
+  const shell = {
+    readShortcutLink: (path) => { if (!links[path]) throw new Error("missing"); return links[path]; },
+    writeShortcutLink: (path, operation, options) => { writes.push([path, operation, options]); links[path] = { ...links[path], ...options }; return true; },
+  };
+  // refreshShortcuts only reads shortcuts that exist on disk.
+  for (const directory of [desktop, menu, common]) mkdirSync(directory, { recursive: true });
+  for (const path of Object.keys(links)) writeFileSync(path, "");
+  const icon = join(root, "edith.ico");
+  const result = refreshShortcuts({ shell, folders: [desktop, menu], startMenuFolders: [menu], otherFolders: [common], launcherRoot: root, icon });
+  assert.deepEqual(result, { registered: true, updated: 2 });
+  assert.ok(writes.every(([, operation, options]) => operation === "update" && options.target === undefined));
+  assert.deepEqual(refreshShortcuts({ shell, folders: [desktop], startMenuFolders: [menu], launcherRoot: root, icon }), { registered: false, updated: 0 },
+    "a Desktop shortcut alone does not make notifications show");
+});
+
+test("a taskbar pin relaunches node with this install's launcher, detached", () => {
+  assert.equal(relaunchCommandLine({ node, root }), `"${node}" ${quoteWindowsArgument(mainJs)} desktop ${DETACH_FLAG}`);
+  assert.equal(quoteWindowsArgument("plain"), "plain");
+  assert.equal(quoteWindowsArgument('C:\\a b\\'), '"C:\\a b\\\\"');
+  assert.equal(quoteWindowsArgument('say "hi"'), '"say \\"hi\\""');
+});
+
+test("the shortcut icon is the launcher folder's copy, else a copy in ~/.edith that outlasts releases", (t) => {
+  const base = folder(t);
+  const configDir = join(base, "config");
+  mkdirSync(configDir);
+  const copy = stableIconPath({ launcherRoot: join(base, "old-install"), configDir });
+  assert.equal(copy, join(configDir, "edith.ico"));
+  assert.deepEqual(readFileSync(copy), readFileSync(ICON_ICO));
+  const launcher = join(base, "install");
+  mkdirSync(join(launcher, "src", "desktop", "icons"), { recursive: true });
+  writeFileSync(join(launcher, "src", "desktop", "icons", "edith.ico"), readFileSync(ICON_ICO));
+  assert.equal(stableIconPath({ launcherRoot: launcher, configDir }), join(launcher, "src", "desktop", "icons", "edith.ico"));
+});
+
+test("the icon files are a real ICO and PNG", () => {
+  const ico = readFileSync(ICON_ICO);
+  assert.deepEqual([ico.readUInt16LE(0), ico.readUInt16LE(2)], [0, 1]);
+  assert.ok(ico.readUInt16LE(4) >= 4, "several sizes");
+  const png = readFileSync(new URL("../src/desktop/icons/edith.png", import.meta.url));
+  assert.equal(png.subarray(1, 4).toString("ascii"), "PNG");
+});
+
+test("a detached launch that fails leaves its explanation in a file opened for the user", (t) => {
+  const path = join(folder(t), "logs", "desktop-launch-failed.txt");
+  const spawned = [];
+  const spawnChild = (file, args, options) => { spawned.push([file, args, options]); return { on() {}, unref() {} }; };
+  const shown = showDetachedFailure(new Error("Could not start the desktop runtime (UNKNOWN).\nWindows says: blocked by group policy"),
+    { path, platform: "win32", spawnChild, now: new Date("2026-11-30T09:00:00Z") });
+  assert.equal(shown, path);
+  const text = readFileSync(path, "utf8");
+  assert.match(text, /^EDITH could not start\.\r\n\r\nCould not start the desktop runtime \(UNKNOWN\)\.\r\nWindows says: blocked by group policy\r\n/);
+  assert.match(spawned[0][0], /System32[\\/]notepad\.exe$/i);
+  assert.deepEqual(spawned[0][1], [path]);
+  assert.equal(spawned[0][2].detached, true);
+  // Nothing can be opened: the caller's console line stands.
+  assert.equal(showDetachedFailure(new Error("x"), { path, platform: "linux", spawnChild: () => { throw new Error("no xdg-open"); } }), null);
+  assert.ok(existsSync(path));
+});
+
+// --- Window settings (#217) ----------------------------------------------------
+
+test("chats working at once, keep awake, notifications and closing are in Settings", () => {
+  const saved = process.env.EDITH_KEEP_AWAKE;
+  delete process.env.EDITH_KEEP_AWAKE;
+  try {
+    const snapshot = desktopSettingsSnapshot({ MAX_WORKING_CHATS: "7", KEEP_AWAKE: "0", NOTIFY_CHATS: "0", ON_CLOSE: "background" }, {}, true);
+    assert.deepEqual([snapshot.maxWorkingChats, snapshot.keepAwake, snapshot.keepAwakeFromEnvironment, snapshot.notifyChats, snapshot.onClose], [7, false, false, false, "background"]);
+    const defaults = desktopSettingsSnapshot({}, {}, true);
+    assert.deepEqual([defaults.maxWorkingChats, defaults.keepAwake, defaults.notifyChats, defaults.onClose], [4, true, true, "ask"]);
+    process.env.EDITH_KEEP_AWAKE = "1";
+    const overridden = desktopSettingsSnapshot({ KEEP_AWAKE: "0" }, process.env, true);
+    assert.deepEqual([overridden.keepAwake, overridden.keepAwakeFromEnvironment], [true, true]);
+  } finally {
+    if (saved === undefined) delete process.env.EDITH_KEEP_AWAKE; else process.env.EDITH_KEEP_AWAKE = saved;
+  }
+  assert.deepEqual(desktopSettingsChanges({ maxWorkingChats: 12, keepAwake: false, notifyChats: true, onClose: "stop" }),
+    { MAX_WORKING_CHATS: "12", KEEP_AWAKE: "0", NOTIFY_CHATS: "1", ON_CLOSE: "stop" });
+  for (const bad of [0, 17, 2.5, "8"]) assert.throws(() => desktopSettingsChanges({ maxWorkingChats: bad }), /1 to 16/);
+  assert.throws(() => desktopSettingsChanges({ onClose: "later" }), /closing the window/);
+  assert.throws(() => desktopSettingsChanges({ keepAwake: "yes" }), /Invalid keepAwake/);
+});
+
+test("the window's own settings save while chats work; any other setting still waits", () => {
+  assert.equal(changesNeedIdleChats({ MAX_WORKING_CHATS: "8", KEEP_AWAKE: "0", NOTIFY_CHATS: "1", ON_CLOSE: "ask" }), false);
+  assert.equal(changesNeedIdleChats({ MAX_WORKING_CHATS: "8", MODEL: "other" }), true);
+  assert.equal(changesNeedIdleChats({ SCHEDULER_ENABLED: "0" }), true);
+});
+
+test("turning keep-awake off releases the wake lock at the next check, without a restart", async (t) => {
+  let keepAwake = true;
+  const started = new Set();
+  let next = 0;
+  const powerSaveBlocker = {
+    start: () => { started.add(++next); return next; }, stop: (id) => started.delete(id), isStarted: (id) => started.has(id),
+  };
+  const power = installPowerAwareness({ powerSaveBlocker, isBusy: () => true, keepAwake: () => keepAwake, pollMs: 10, platform: "linux" });
+  t.after(() => power.dispose());
+  assert.equal(power.keepingAwake, true);
+  keepAwake = false;
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.equal(power.keepingAwake, false);
+  assert.equal(started.size, 0);
+  keepAwake = true;
+  power.notifyBusyChanged();
+  assert.equal(power.keepingAwake, true);
+});

@@ -96,6 +96,10 @@
   The chat's turn is the root frame; subagents (delegate_task,
   src/agent/subagents.js, profiles in src/subagents/) are child frames of the
   same engine. Add behavior as frame policy; never a second agent loop.
+  `ask_user` (src/agent/ask-user.js) asks within the turn through the chat's
+  prompt queue; subagents never get it, and unattended runs get "not
+  answered" at once, never a wait. Time waiting on the user does not count
+  against the request's time budget (src/agent/request.js).
 - Everything a bot does shows in the chat with that bot. The report of each
   unattended run is placed in that chat's conversation (agent.postMessage,
   src/agent/host-posts.js; src/bots.js records which runs it was given), and

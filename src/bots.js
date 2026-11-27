@@ -9,7 +9,9 @@
 // ~/.edith/bots/<id>.md: what earlier runs learned about doing the task
 // (where things are, steps that worked, pitfalls, the user's corrections,
 // and where the last run left off). Every run reads it and ends by rewriting
-// it with bot_notebook. The previous version is kept for one-step undo.
+// it with bot_notebook. The previous version is kept for one-step undo, and
+// every version (the last NOTEBOOK_VERSIONS_KEPT) in ~/.edith/bots/<id>.history
+// with who wrote it, for its diffs and Restore.
 //
 // Each bot also has a chat (botChatBrief below): the user talks to the bot
 // about its work, corrects it, or has it do the task while they watch. The
@@ -19,9 +21,11 @@ import { join } from "node:path";
 import { randomUUID, createHash } from "node:crypto";
 import { workspaceDirectory } from "./workspace.js";
 import { BOTS_DIR, SCHEDULE_RUNS_DIR } from "./constants.js";
-import { readJobs, updateJobs, addJob, findJob, queueJobRun, parseSchedule, isOnDemand, isBotJob, nextRunAfter, runReportText } from "./schedule.js";
+import { readJobs, updateJobs, addJob, findJob, queueJobRun, parseSchedule, isOnDemand, isBotJob, nextRunAfter, runReportText, convertJobToBot } from "./schedule.js";
 import { removeScheduledJob } from "./scheduler.js";
 import { containsSecret, redactText } from "./learning/redact.js";
+import { lineDiff } from "./learning/skill-file.js";
+import { recordDiagnostic } from "./diagnostics.js";
 
 export const MAX_NOTEBOOK_CHARS = 8_000;
 export const MAX_MISSION_CHARS = 8_000;
@@ -30,10 +34,17 @@ const RECENT_RUNS_IN_PROMPT = 3;
 const RUN_SUMMARY_CHARS = 240;
 const ID_PATTERN = /^[a-f0-9]{8}$/;
 
-// The bot this process is running unattended, if any (one job per process).
+// The bot this process is running unattended, if any (one job per process),
+// and when that run started (its run record's name): the notebook it writes
+// is recorded as that run's.
 let activeBotRun = null;
-export function setActiveBotRun(id) { activeBotRun = id ?? null; }
+let activeRunStarted = null;
+export function setActiveBotRun(id, { started = null } = {}) {
+  activeBotRun = id ?? null;
+  activeRunStarted = activeBotRun && RUN_STARTED.test(started ?? "") ? started : null;
+}
 export function getActiveBotRun() { return activeBotRun; }
+export function activeBotRunStarted() { return activeRunStarted; }
 
 function checkId(id) {
   if (typeof id !== "string" || !ID_PATTERN.test(id)) throw new Error("Invalid bot id.");
@@ -44,6 +55,7 @@ const pendingChatPath = (id) => join(BOTS_DIR, `${checkId(id)}.chat.json`);
 const notebookPath = (id) => join(BOTS_DIR, `${checkId(id)}.md`);
 const previousNotebookPath = (id) => join(BOTS_DIR, `${checkId(id)}.previous.md`);
 const reportedPath = (id) => join(BOTS_DIR, `${checkId(id)}.reported`);
+const historyDirectory = (id) => join(BOTS_DIR, `${checkId(id)}.history`);
 
 export function listBots() {
   return readJobs().filter(isBotJob);
@@ -63,6 +75,14 @@ function requireBot(id) {
 export function createBot({ name, mission, schedule, allowComputer = false, workspace = workspaceDirectory() }) {
   if (listBots().length >= MAX_BOTS) throw new Error(`At most ${MAX_BOTS} bots.`);
   return addJob({ kind: "bot", name, schedule, prompt: mission, allowComputer, workspace });
+}
+
+// A scheduled task becomes a bot ("Make this a bot"): the same job, so its
+// id, runs and their records carry over. Its chat is owed its newest run's
+// report, as a new bot's is. Returns the bot.
+export function botFromScheduledTask(id) {
+  checkId(id);
+  return convertJobToBot(id, { maxBots: MAX_BOTS });
 }
 
 // changes: { name?, mission?, schedule?, allowComputer?, enabled? }. A
@@ -125,6 +145,7 @@ export function deleteBot(id) {
   rmSync(previousNotebookPath(id), { force: true });
   rmSync(pendingChatPath(id), { force: true });
   rmSync(reportedPath(id), { force: true });
+  rmSync(historyDirectory(id), { recursive: true, force: true });
   rmSync(join(SCHEDULE_RUNS_DIR, id), { recursive: true, force: true });
   return removed;
 }
@@ -192,15 +213,140 @@ function storeNotebook(path, text) {
 // that undoing a bot's first notebook gives back an empty one.
 const keepPreviousNotebook = (id, text) => atomicWrite(previousNotebookPath(id), text ? `${text}\n` : "");
 
-// Replaces the notebook, keeping the version it replaces for undo.
-export function writeNotebook(id, text) {
+// ---------------------------------------------------------------------------
+// Notebook history: ~/.edith/bots/<id>.history/<n>.md holds version n of the
+// notebook, the text it had after its nth recorded change, under a one-line
+// header saying who wrote it. Numbers only grow; the newest
+// NOTEBOOK_VERSIONS_KEPT are kept. A notebook written before history existed
+// is recorded as version 1 ("earlier") the first time it changes.
+// ---------------------------------------------------------------------------
+
+export const NOTEBOOK_VERSIONS_KEPT = 30;
+// Who wrote a version: an unattended run (with its start time), a turn of
+// the bot's chat, the chat review, the user on the Bots page, Undo last
+// change, Restore of an earlier version (with its number), or "earlier".
+export const NOTEBOOK_AUTHORS = Object.freeze(["run", "chat", "review", "user", "undo", "restore", "earlier"]);
+const VERSION_FILE = /^([1-9][0-9]{0,8})\.md$/;
+const VERSION_HEADER = /^<!-- edith-notebook (\{.*\}) -->\n/;
+
+function checkAuthor(author) {
+  const by = NOTEBOOK_AUTHORS.includes(author?.by) ? author.by : "chat";
+  const entry = { by };
+  if (by === "run" && RUN_STARTED.test(author?.run ?? "")) entry.run = author.run;
+  if (by === "restore" && Number.isSafeInteger(author?.from) && author.from > 0) entry.from = author.from;
+  return entry;
+}
+
+// The stored version numbers, oldest first.
+function versionNumbers(id) {
+  try { return readdirSync(historyDirectory(id)).map((name) => VERSION_FILE.exec(name)?.[1]).filter(Boolean).map(Number).sort((a, b) => a - b); }
+  catch { return []; }
+}
+
+// One stored version: { version, at, by, run?, from?, text }, or null.
+function readVersion(id, version) {
+  let stored;
+  try { stored = readFileSync(join(historyDirectory(id), `${version}.md`), "utf8"); } catch { return null; }
+  const header = VERSION_HEADER.exec(stored);
+  let meta = {};
+  try { meta = header ? JSON.parse(header[1]) : {}; } catch { /* the text is still the version */ }
+  const author = checkAuthor(meta);
+  const at = typeof meta.at === "string" && !Number.isNaN(Date.parse(meta.at)) ? meta.at : null;
+  return { version, at, ...author, text: (header ? stored.slice(header[0].length) : stored).trim() };
+}
+
+function writeVersion(id, version, author, text, at) {
+  mkdirSync(historyDirectory(id), { recursive: true, mode: 0o700 });
+  const path = join(historyDirectory(id), `${version}.md`);
+  const temporary = `${path}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(temporary, `<!-- edith-notebook ${JSON.stringify({ at, ...author })} -->\n${text}\n`, { encoding: "utf8", mode: 0o600, flag: "wx" });
+    renameSync(temporary, path);
+  } finally { rmSync(temporary, { force: true }); }
+}
+
+function pruneVersions(id, numbers) {
+  for (const version of numbers.slice(0, Math.max(0, numbers.length - NOTEBOOK_VERSIONS_KEPT))) {
+    rmSync(join(historyDirectory(id), `${version}.md`), { force: true });
+  }
+}
+
+// Records the notebook a change produced. before: the text it replaced.
+// History is a record beside the notebook: failing to write it never undoes
+// or fails the change itself (no notebook text reaches diagnostics).
+function recordNotebookVersion(id, before, after, author, now = Date.now()) {
+  try {
+    const numbers = versionNumbers(id);
+    if (!numbers.length && before) {
+      let at = new Date(now).toISOString();
+      try { at = statSync(notebookPath(id)).mtime.toISOString(); } catch { /* now, then */ }
+      writeVersion(id, 1, { by: "earlier" }, before, at);
+      numbers.push(1);
+    }
+    const version = (numbers.at(-1) ?? 0) + 1;
+    writeVersion(id, version, checkAuthor(author), after, new Date(now).toISOString());
+    pruneVersions(id, [...numbers, version]);
+    return version;
+  } catch (error) {
+    recordDiagnostic("bot_notebook_history_failed", { phase: "bots", error });
+    return null;
+  }
+}
+
+// A line diff of two notebooks; an empty one has no lines at all.
+function notebookDiff(before, after) {
+  if (!before || !after) return (before || after).split(/\r?\n/).map((line) => `${before ? "-" : "+"} ${line}`).join("\n");
+  return lineDiff(before, after);
+}
+
+// The kept versions, newest first: { version, at, by, run?, from?, chars,
+// diff } where diff is a line diff from the version before it (null for the
+// oldest kept one, whose predecessor is gone, and for "earlier"). The text
+// itself is in `text`.
+export function notebookHistory(id) {
+  requireBot(id);
+  const versions = versionNumbers(id).map((version) => readVersion(id, version)).filter(Boolean);
+  return versions.map((entry, index) => {
+    const before = index > 0 && versions[index - 1].version === entry.version - 1 ? versions[index - 1].text
+      : entry.version === 1 && entry.by !== "earlier" ? "" : null;
+    return { ...entry, chars: entry.text.length, diff: before === null ? null : notebookDiff(before, entry.text) };
+  }).reverse();
+}
+
+// Which version each run wrote: { [run start time]: version } (the newest
+// version a run wrote, when it wrote several).
+export function notebookVersionsByRun(id) {
+  const byRun = {};
+  for (const version of versionNumbers(id)) {
+    const entry = readVersion(id, version);
+    if (entry?.by === "run" && entry.run) byRun[entry.run] = version;
+  }
+  return byRun;
+}
+
+// Replaces the notebook, keeping the version it replaces for undo and the
+// new one in the history. author: { by, run? } (NOTEBOOK_AUTHORS).
+export function writeNotebook(id, text, author = { by: "chat" }) {
   requireBot(id);
   const notebook = validateNotebook(text);
   const current = readNotebook(id);
   if (current === notebook) return { changed: false, chars: notebook.length };
   keepPreviousNotebook(id, current);
   storeNotebook(notebookPath(id), notebook);
-  return { changed: true, chars: notebook.length };
+  const version = recordNotebookVersion(id, current, notebook, author);
+  return { changed: true, chars: notebook.length, ...(version ? { version } : {}) };
+}
+
+// Puts back version n of the history as the current notebook. It is a new
+// change of its own (Undo last change can take it back), recorded as a
+// restore of n. Returns the notebook text.
+export function restoreNotebookVersion(id, version) {
+  requireBot(id);
+  if (!Number.isSafeInteger(version) || version < 1) throw new Error("Invalid notebook version.");
+  const entry = readVersion(id, version);
+  if (!entry) throw new Error(`Version ${version} of the notebook is no longer kept.`);
+  writeNotebook(id, entry.text, { by: "restore", from: version });
+  return readNotebook(id);
 }
 
 // Swaps the notebook with its previous version (so undo can be undone).
@@ -219,6 +365,7 @@ export function restorePreviousNotebook(id, { expect = null } = {}) {
   const current = readNotebook(id);
   storeNotebook(notebookPath(id), previous);
   keepPreviousNotebook(id, current);
+  if (previous !== current) recordNotebookVersion(id, current, previous, { by: "undo" });
   return readNotebook(id);
 }
 
@@ -245,9 +392,19 @@ function readRun(id, name) {
   } catch { return null; }
 }
 
-// The newest runs, newest first. An unreadable record is skipped.
+// The newest runs, newest first. An unreadable record is skipped. A bot's
+// run that changed its notebook carries notebookVersion: the version it
+// wrote (notebookHistory has its diff).
 export function recentRuns(id, limit = 10) {
-  return runRecordNames(id).slice(0, limit).map((name) => readRun(id, name)).filter(Boolean);
+  let written = {};
+  try { if (isBotJob(findJob(checkId(id)))) written = notebookVersionsByRun(id); } catch { /* runs without it */ }
+  return runRecordNames(id).slice(0, limit).map((name) => withNotebookVersion(readRun(id, name), written)).filter(Boolean);
+}
+
+function withNotebookVersion(run, written) {
+  if (!run) return run;
+  const version = run.started ? written[run.started] : undefined;
+  return { ...run, notebookVersion: version ?? null };
 }
 
 const oneLine = (text, limit) => {
@@ -303,8 +460,10 @@ export function unreportedRunCount(id) {
 // left out (they stay in the bot's run history).
 export function unreportedRuns(id) {
   const names = unreportedNames(id);
+  const written = notebookVersionsByRun(id);
   const runs = names.slice(0, MAX_REPORTS_AT_ONCE).reverse()
-    .map((name) => ({ ...(readRun(id, name) ?? { outcome: "Unknown", report: "" }), started: runStarted(name) }));
+    .map((name) => ({ ...(readRun(id, name) ?? { outcome: "Unknown", report: "" }), started: runStarted(name) }))
+    .map((run) => withNotebookVersion(run, written));
   return { runs, earlier: Math.max(0, names.length - MAX_REPORTS_AT_ONCE) };
 }
 
@@ -323,10 +482,12 @@ export function runReportPost(run = {}) {
   const outcome = String(run.outcome ?? "Finished").replace(/\s+/g, " ").trim().slice(0, 40) || "Finished";
   const when = RUN_STARTED.test(run.started ?? "") ? new Date(run.started).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "";
   const body = String(run.report ?? "").trim().slice(0, RUN_REPORT_CHARS);
+  const notebook = Number.isSafeInteger(run.notebookVersion) && run.notebookVersion > 0
+    ? `\n\n_Notebook changed (version ${run.notebookVersion}). The bot's Recent runs on the Bots page show what changed._` : "";
   return {
     note: `Your unattended run${when ? ` that started ${when}` : ""} ended: ${outcome}. EDITH placed the report it left in this chat, ` +
       "as your next message, for the user to read. Nothing was asked; do not reply to this note.",
-    text: `**Unattended run: ${outcome}**${when ? ` · ${when}` : ""}\n\n${body || "The run left no report."}`,
+    text: `**Unattended run: ${outcome}**${when ? ` · ${when}` : ""}\n\n${body || "The run left no report."}${notebook}`,
   };
 }
 

@@ -13,10 +13,10 @@
 // queued and, once the chat goes quiet, reviewed into the bot's notebook.
 import {
   listBots, findBot, createBot, updateBot, queueBotRun, deleteBot, readNotebook, writeNotebook,
-  recentRuns, getActiveBotRun, botChatBrief, recordChatExchange, pendingChat, MAX_NOTEBOOK_CHARS,
+  recentRuns, getActiveBotRun, activeBotRunStarted, botChatBrief, recordChatExchange, pendingChat, MAX_NOTEBOOK_CHARS,
 } from "../bots.js";
 import { createChatReviewer } from "../bot-chat-review.js";
-import { SCHEDULE_TOOL_DEFINITIONS, scheduleTaskTool, listScheduledTasksTool, cancelScheduledTaskTool } from "../schedule.js";
+import { SCHEDULE_TOOL_DEFINITIONS, scheduleTaskTool, listScheduledTasksTool, cancelScheduledTaskTool, updateScheduledTaskTool } from "../schedule.js";
 import { removeScheduledJob } from "../scheduler.js";
 
 const SCHEDULE_HELP = "Local time. Cron \"minute hour day month weekday\" (\"0 8 * * 1-5\" = weekdays 8:00), " +
@@ -78,6 +78,8 @@ function assessUnattended(name, args, { headless } = {}) {
 }
 
 const MANAGING_TOOLS = ["bot_create", "bot_update", "bot_run", "bot_delete", "bot_notebook"];
+// Unattended runs do not change schedules either.
+const UNATTENDED_REFUSED = [...MANAGING_TOOLS, "update_scheduled_task"];
 
 function botSummary(bot) {
   const notebook = readNotebook(bot.id);
@@ -105,7 +107,7 @@ const handlers = {
   bot_create: guarded((args) => {
     const bot = createBot({ name: args.name, mission: args.mission, schedule: args.schedule, allowComputer: args.allow_computer === true });
     return { action: "bot_created", ...botSummary(bot),
-      note: "Runs while EDITH is open or `npm start scheduler` is running. Offer to teach it now in this chat, or run it with bot_run." };
+      note: "Runs while EDITH is open, or while it is closed when Settings has \"Run when EDITH is closed\" on. Offer to teach it now in this chat, or run it with bot_run." };
   }),
   bot_list: guarded(() => {
     const bots = listBots().map(botSummary);
@@ -126,11 +128,13 @@ const handlers = {
     requireBot(args.id);
     const bot = queueBotRun(args.id);
     return { action: "bot_queued", id: bot.id, name: bot.name,
-      note: "Starts within a minute while a scheduler is running (the desktop app or `npm start scheduler`). Its report is announced with a notification and placed in the chat with this bot." };
+      note: "Starts within a minute while EDITH is open, or while it is closed when \"Run when EDITH is closed\" is on. Its report is announced with a notification and placed in the chat with this bot." };
   }),
   bot_notebook: guarded((args) => {
     requireBot(args.id);
-    const result = writeNotebook(args.id, args.notebook);
+    // A bot run writes its own notebook as that run; anything else is a chat turn.
+    const run = getActiveBotRun() === args.id ? activeBotRunStarted() : null;
+    const result = writeNotebook(args.id, args.notebook, run ? { by: "run", run } : { by: "chat" });
     return { action: result.changed ? "notebook_saved" : "notebook_unchanged", id: args.id, chars: result.chars };
   }),
   bot_delete: guarded((args) => {
@@ -235,8 +239,9 @@ export default {
   readOnly: ["bot_list", "bot_get", "list_scheduled_tasks"],
   handlers: { ...handlers, schedule_task: scheduleTaskTool, list_scheduled_tasks: listScheduledTasksTool,
     // Cancelling a task also stops its run in progress.
-    cancel_scheduled_task: (args) => cancelScheduledTaskTool(args, removeScheduledJob) },
-  assess: Object.fromEntries(MANAGING_TOOLS.map((name) => [name, (args, options) => assessUnattended(name, args, options)])),
+    cancel_scheduled_task: (args) => cancelScheduledTaskTool(args, removeScheduledJob),
+    update_scheduled_task: (args, context = {}) => (assessUnattended("update_scheduled_task", args, { headless: context.headless?.() === true })?.blocked ?? updateScheduledTaskTool(args)) },
+  assess: Object.fromEntries(UNATTENDED_REFUSED.map((name) => [name, (args, options) => assessUnattended(name, args, options)])),
   context: botsContext,
   guidance: "Bots: when the user wants a task done repeatedly or kept up over time, offer a bot (bot_create) instead of a " +
     "one-off schedule (schedule_task); confirm the mission and schedule with the user first. When the user corrects how a bot works or teaches it in chat, " +

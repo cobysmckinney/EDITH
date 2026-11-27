@@ -7,7 +7,12 @@ const started = Date.now();
 // several runs on the same day can be told apart.
 export const RUN_ID = randomUUID().slice(0, 8);
 
+// A model request's failure carries its kind (src/request-failure.js); that
+// identifier is kept as it is, never the provider's text.
+const REQUEST_FAILURE_KIND = /^[a-z][a-z_]{2,39}$/;
+
 export function failureKind(error) {
+  if (typeof error?.failureKind === "string" && REQUEST_FAILURE_KIND.test(error.failureKind)) return error.failureKind;
   const text = String(error?.message ?? error ?? "");
   for (const [code, pattern] of [
     ["npm_missing", /npm is missing/i],

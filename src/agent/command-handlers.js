@@ -10,12 +10,13 @@ import {
   CONFIG_PATH, LEGACY_NOTES_PATH, SKILLS_DIR, DEFAULT_MAX_TOOL_ROUNDS, HARD_MAX_TOOL_ROUNDS,
   SHELL_TOOL_NAME, SHELL_DESCRIPTION, DEFAULT_SHELL_TIMEOUT_MS, MAX_SHELL_TIMEOUT_MS, LOG_DIR, DEBUG_DIR,
 } from "../constants.js";
-import { TOOL_DEFINITIONS, providerToolDefinitions } from "../tool-definitions.js";
+import { TOOL_DEFINITIONS } from "../tool-definitions.js";
+import { probeToolCalls, probeRequestOptions, probeDefinitions } from "../tool-probe.js";
 import { toolGroupOf, toolGroupStatusLines } from "../toolsets.js";
 import { saveConfig, saveGuidance, readTunables } from "../config.js";
 import { fitRequestHistory, SUMMARY_PREFIX } from "../context.js";
 import { describeContextBudget } from "../context-window.js";
-import { buildRequestMessages, prepareToolCalls, toolResultMessage } from "../protocol.js";
+import { buildRequestMessages } from "../protocol.js";
 import { collectDebugPack, saveDebugPack, listDebugPacks } from "../debug.js";
 import { formatUsage, usageReport, USAGE_PERIODS } from "../usage.js";
 import { SHELL_HEAD_CHARS, SHELL_TAIL_CHARS } from "../shell.js";
@@ -35,7 +36,10 @@ export function installCommandHandlers(ctx) {
     try {
       if (command === "/save") {
         if (argument) throw new Error("Usage: /save");
-        const saved = saveSession(ctx.sessionState());
+        // A save the user asks for keeps the conversation (Keep): History's
+        // budget never removes it, and its later records are kept too.
+        ctx.conversationKept = true;
+        const saved = saveSession({ ...ctx.sessionState(), kept: true });
         ui.activity(`Conversation saved to ${saved.file}`);
         return display("Sessions", `Conversation saved as ${saved.id}.`);
       }
@@ -52,7 +56,7 @@ export function installCommandHandlers(ctx) {
         if (argument) throw new Error("Usage: /sessions [delete <id> [<id> ...]]");
         const entries = listSessions();
         return display("Sessions", entries.length ? entries.map((entry) =>
-          `${entry.id}${entry.recovery ? " [recovery]" : ""}\n  ${entry.title} | ${entry.model} | ${entry.toolMode}\n  ${entry.workspace} | ${entry.messageCount} messages`).join("\n\n") + "\n\n/resume <id> | /sessions delete <id>" : "No saved sessions. Use /save after a turn.");
+          `${entry.id}${entry.kept ? " [kept]" : ""}${entry.recovery ? " [recovery]" : ""}\n  ${entry.title} | ${entry.model} | ${entry.toolMode}\n  ${entry.workspace} | ${entry.messageCount} messages`).join("\n\n") + "\n\n/resume <id> | /sessions delete <id>" : "No saved sessions. Use /save after a turn.");
       }
       const parts = argument.split(/\s+/);
       if (!parts[0] || parts.length > 2 || (parts.length === 2 && parts[1] !== "--here")) throw new Error("Usage: /resume <id> [--here]");
@@ -68,8 +72,9 @@ export function installCommandHandlers(ctx) {
       if (readTunables().tunables.recoveryEnabled) {
         (dependencies.saveRecovery ?? saveRecovery)({ messages: restored, model: ctx.currentModel(), toolMode: saved.toolMode,
           conversationId: saved.conversationId, plan: saved.plan, activeSkills: saved.activeSkills,
-          taskEvidence: saved.taskEvidence, taskUpdate: saved.taskUpdate, taskWorkspace: saved.taskWorkspace, ...pickFeatureSessionFields(saved),
-          toolGroups: saved.toolGroups, approvalMode: saved.approvalMode, taskNotes: saved.taskNotes, directory: saved.directory }, nextRecoveryId, recoveryOwner);
+          taskEvidence: saved.taskEvidence, taskUpdate: saved.taskUpdate, taskWorkspace: saved.taskWorkspace, openTask: saved.openTask, ...pickFeatureSessionFields(saved),
+          toolGroups: saved.toolGroups, approvalMode: saved.approvalMode, taskNotes: saved.taskNotes, directory: saved.directory,
+          ...(saved.customTitle === true ? { title: saved.title, customTitle: true } : {}), kept: saved.kept === true }, nextRecoveryId, recoveryOwner);
       }
       await ctx.computerSession.reset();
       // A request that started while the desktop session was resetting would
@@ -101,8 +106,9 @@ export function installCommandHandlers(ctx) {
       ui.reset();
       ui.enterConversation();
       ctx.publishMeta();
-      // ui.reset() cleared the plan that restoreTaskState published.
+      // ui.reset() cleared the plan and the unfinished task that restoreTaskState published.
       ui.setPlan?.(ctx.plan);
+      ctx.publishContinuation?.();
       // The reader sees the conversation and one short line; the caution
       // about saved requests (ctx.resumeNotice) is for the model.
       for (const entry of historyEntries(ctx.conversation, { bridge: ctx.toolMode === "bridge" })) ui.message(entry.role, entry.text);
@@ -327,7 +333,7 @@ export function installCommandHandlers(ctx) {
       `Skills (built in, plus ~/.edith/skills): ${ctx.userSkills.length ? ctx.userSkills.map((s) => s.name).join(", ") : "none installed"}\n\n` +
       "EDITH sends no competing system/developer prompt. Runtime environment, skills, " +
       "and AGENTS.md are supplied as user-level context.\n\n" +
-      "Bridge mode (recommended for this gateway): the model emits machine-readable " +
+      "Bridge mode: the model emits machine-readable " +
       "edith: tool_name({JSON}) requests, and EDITH executes them locally.\n\n" +
       "Native mode: EDITH sends OpenAI-style tools/tool_choice and expects tool_calls.\n\n" +
       "/tools bridge | /tools native | /tools test | /skills"
@@ -356,50 +362,41 @@ export function installCommandHandlers(ctx) {
 
   async function testTools(current) {
     const mode = ctx.toolMode;
-    const history = [{
-      role: "user",
-      content: "Check the EDITH tool connection: request list_files with path '.' exactly once. This is a read-only integration test. Do not request any other function or path.",
-    }];
     const tunables = ctx.readRequestTunables();
-    const definitions = TOOL_DEFINITIONS.filter((tool) => tool.function.name === "list_files");
     const options = ctx.apiOptions(current, tunables);
-    if (mode === "native") {
-      options.tools = providerToolDefinitions(definitions);
-      options.toolChoice = { type: "function", function: { name: "list_files" } };
-    }
-    const probeMessages = () => {
+    const definitions = probeDefinitions();
+    // The probe's history, fitted to the budget, in EDITH's request format.
+    const probeMessages = (history, tools) => {
       const build = (items) => buildRequestMessages(items, mode, "", false, [], definitions,
         { "Tool approval": tunables.confirmTools ? "required" : "autonomous (no host confirmation)" });
-      const compaction = fitRequestHistory(history, build, options.tools, tunables.maxContextChars, tunables.keepRecentMessages);
+      const compaction = fitRequestHistory(history, build, tools, tunables.maxContextChars, tunables.keepRecentMessages);
       if (compaction) history.splice(0, history.length, ...compaction.history);
       return build(history);
     };
-    const reply = await callApi(probeMessages(), () => {}, current.controller.signal, options);
-    checkCurrent(current);
-    const calls = prepareToolCalls(reply, mode);
-    if (calls.length !== 1 || calls[0].name !== "list_files" || calls[0].args.path !== ".") {
+    const send = async (history, step) => {
+      const stepOptions = { ...options, ...probeRequestOptions(mode, step) };
+      const reply = await callApi(probeMessages(history, stepOptions.tools), () => {}, current.controller.signal, stepOptions);
+      checkCurrent(current);
+      return reply;
+    };
+    const execute = async (call) => {
+      const result = await ctx.dispatchTool(call, ctx.createRootTurn(current, { tunables: { ...tunables, confirmTools: false } }));
+      checkCurrent(current);
+      if (!result.error) ui.activity("Tool check: list_files ran. Checking tool-result round trip.");
+      return result;
+    };
+    const probe = await probeToolCalls({ mode, send, execute });
+    if (!probe.ok && probe.step === "call") {
+      const { reply } = probe;
       return display("Tool check", "The endpoint did not return the requested list_files('.') call. Nothing executed.\n\n" + (reply.text ? `Reply:\n${reply.text.slice(0, 1200)}\n\n` : "") + "This cannot distinguish a gateway that dropped the tool definition from a model that declined it.");
     }
-    const result = await ctx.dispatchTool(calls[0], ctx.createRootTurn(current, { tunables: { ...tunables, confirmTools: false } }));
-    checkCurrent(current);
-    if (result.error) {
-      throw new Error(`Tool invocation received, but the local listing failed: ${result.error}`);
+    if (!probe.ok && probe.step === "execute") {
+      throw new Error(`Tool invocation received, but the local listing failed: ${probe.error}`);
     }
-    history.push(reply.message, toolResultMessage(calls[0], result, mode));
-    ui.activity("Tool check: list_files ran. Checking tool-result round trip.");
-    const continuationOptions = mode === "native" ? { ...options, toolChoice: "none" } : options;
-    if (mode === "bridge") {
-      history.push({
-        role: "user",
-        content: "The EDITH host bridge test is complete. Briefly acknowledge the result; request no further host operations.",
-      });
-    }
-    const answer = await callApi(probeMessages(), () => {}, current.controller.signal, continuationOptions);
-    checkCurrent(current);
-    if (prepareToolCalls(answer, mode).length || !answer.text.trim()) {
+    if (!probe.ok) {
       throw new Error("The listing worked, but the tool-result round trip did not return final text.");
     }
-    return display("Tool check", `Passed (${mode}). The endpoint requested list_files, EDITH listed ${result.files.length} entries, and the endpoint accepted the result.\n\nReply:\n${answer.text.slice(0, 1200)}`);
+    return display("Tool check", `Passed (${mode}). The endpoint requested list_files, EDITH listed ${probe.result.files.length} entries, and the endpoint accepted the result.\n\nReply:\n${probe.answer.text.slice(0, 1200)}`);
   }
 
   async function authorSkillCommand(argument, current) {

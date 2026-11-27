@@ -60,7 +60,8 @@ export function installSettings(ctx) {
     ].filter((definition) => !excluded.has(definition.function.name));
     ctx.combinedToolRegistry = leaseComputerTools(ctx, { ...TOOL_REGISTRY, ...bindFeatureHandlers(ctx.featureStates, ctx.agentId, { ui, headless: () => dependencies?.headless === true || ui.headless === true,
       taskId: () => ctx.activeTaskEvidence?.taskId ?? null }), ...agentToolHandlers,
-      load_tools: (args) => ctx.loadToolsHandler(args), propose_plan: (args, context) => ctx.proposePlan(args, context) });
+      load_tools: (args) => ctx.loadToolsHandler(args), propose_plan: (args, context) => ctx.proposePlan(args, context),
+      ask_user: (args, context) => ctx.askUser(args, context) });
     for (const tool of ctx.userTools) {
       if (!tool.error) {
         ctx.combinedToolRegistry[tool.name] = tool.execute;

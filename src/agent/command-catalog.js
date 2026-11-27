@@ -14,12 +14,13 @@ export const COMMANDS = [
   { name: "/new", description: "Start a fresh conversation", help:
     "Clear local conversation context and return to the EDITH splash screen.\n" +
     "Saved configuration, AGENTS.md, selected model, and workspace files remain." },
-  { name: "/task", description: "Show the current task ID and update status", help:
-    "Show active task ID, objective, and unresolved action IDs. Ordinary messages\n" +
-    "start a new task without inheriting earlier obligations." },
-  { name: "/continue", description: "Continue the active task", usage: "<task-id> <message>", help:
-    "Explicitly link a follow-up to the active task and its obligations." },
-  { name: "/update", description: "Send a follow-up to a running task", usage: "<task-id> <message>", help:
+  { name: "/task", description: "Show the current task and its open actions", helpUsage: "/task [new]", help:
+    "Show the active task, its objective and its open actions (numbered for\n" +
+    "/scope-drop). After an unfinished task (stopped, a limit, an error, open\n" +
+    "actions) your next message continues it; /task new starts a new task instead." },
+  { name: "/continue", description: "Continue the active task", usage: "[message]", help:
+    "Continue the active task, finished or not, with its plan and obligations." },
+  { name: "/update", description: "Send a follow-up to a running task", usage: "<message>", help:
     "Queue a follow-up for the running task. EDITH reads it before its next action or\n" +
     "final answer; prior effects cannot be undone. In the desktop app, just type while\n" +
     "a task runs." },
@@ -27,19 +28,21 @@ export const COMMANDS = [
     "Ask a quick side question. EDITH answers from the conversation so far, without\n" +
     "tools, while the running task keeps going. The answer is shown beside the\n" +
     "conversation and is not added to it." },
-  { name: "/scope-drop", description: "Remove an unresolved obligation", usage: "<action-id>", help:
-    "Remove an action from completion scope, retaining its historical outcome\n" +
-    "and unknown-effect retry protection." },
+  { name: "/scope-drop", description: "Stop counting an open action", usage: "<number|all>", help:
+    "Remove an open action (its number in /task, or all) from completion scope,\n" +
+    "retaining its historical outcome and unknown-effect retry protection." },
   { name: "/save", description: "Save this conversation", help:
-    "Save the idle conversation privately in ~/.edith/sessions." },
+    "Save the idle conversation privately in ~/.edith/sessions and keep it:\n" +
+    "History never removes a kept conversation to stay within its budget." },
   { name: "/sessions", description: "Browse saved conversations", helpUsage: "/sessions [delete <id> [<id> ...]]", help:
-    "List manual saves and recovery checkpoints, or delete a saved record." },
+    "List saved conversations and recovery checkpoints, or delete a saved record." },
   { name: "/resume", description: "Continue a saved conversation", usage: "<id> [--here]", help:
     "Restore idle history without running saved operations. --here explicitly accepts\n" +
     "a different workspace; current endpoint/model stay unchanged. Inspect uncertain\n" +
     "tool outcomes before continuing. Tool mode is restored for this conversation.\n" +
-    "Automatic atomic recovery is on by default at tool/turn boundaries; newest 10\n" +
-    "inactive recovery records are retained, plus live/unknown-owner records.\n" +
+    "Automatic atomic recovery is on by default at tool/turn boundaries. Every\n" +
+    "conversation is kept until you delete it, within History's budget (the\n" +
+    "oldest conversations not kept go first; /save keeps one).\n" +
     "Set RECOVERY_ENABLED=0 in ~/.edith/config to disable future checkpoints." },
   { name: "/settings", description: "Configure EDITH", help:
     "Open Settings. Change API URL, API key, model, tool mode, and AGENTS.md." },
@@ -157,11 +160,12 @@ export const COMMANDS = [
   { name: "/usage", description: "Show token usage and cost", help:
     "Token counts (and cost estimates when PRICE_* is set) for the last request,\n" +
     "this conversation, today and recent days. Totals are kept in ~/.edith/usage.json." },
-  { name: "/context", description: "Show how full the context window is", help:
+  { name: "/context", description: "Show how full the context window is", usage: "[window <tokens>|window clear]", help:
     "The model's context window and where it comes from, how much of the request\n" +
     "budget the conversation uses (instructions and tools, conversation, tool\n" +
-    "results), and how often older turns were compacted. Set CONTEXT_TOKENS to\n" +
-    "the model's window when EDITH cannot detect it." },
+    "results), and how often older turns were compacted. /context window <tokens>\n" +
+    "saves the window of this chat's model on its provider when EDITH cannot\n" +
+    "detect it (also in Settings, Models); CONTEXT_TOKENS sets one for every model." },
   { name: "/debug", description: "List saved debug packs", usage: "[save]", help:
     "List debug packs saved in ~/.edith/debug, or take a snapshot now. EDITH saves\n" +
     "one automatically whenever a request, tool or the app itself fails." },
@@ -194,8 +198,10 @@ const HELP_REFERENCE = `DOCUMENTS AND BATCHES
   Handles are process-local; OCR is unavailable and unsupported content is
   partial or refused. PDF worker time/V8 limits do not cap total process RSS.
   batch_begin/interpret/read/report account for at most 100 exact CSV IDs,
-  20 per page. Optional edit_file batch_link applies only to exact file
-  destinations under normal approval and read-back; proposals are not writes.
+  20 per page; after batch_begin the others need only its revision. A
+  batch_link ties one edit_file (exact file destination), browser or
+  graph_request call to a proposed row under normal approval; proposals are
+  not writes. batch_export writes the results as a CSV file.
 
 KEYS
 
@@ -216,8 +222,9 @@ CONFIG TUNING
 MAX_TOOL_ROUNDS=N  Maximum host tool rounds per request (default ${DEFAULT_MAX_TOOL_ROUNDS},
                    hard cap ${HARD_MAX_TOOL_ROUNDS}). Raise for long agentic sessions.
                    Edit ~/.edith/config directly; it is re-read on every request.
-REQUEST_DEADLINE_MS=N  Whole-request deadline in milliseconds (default 1800000,
-                   30 minutes; 60000 to 86400000).
+REQUEST_DEADLINE_MS=N  Time budget per request in milliseconds (default 1800000,
+                   30 minutes; 60000 to 86400000). Waiting for you does not
+                   count; when it is used up EDITH wraps up after its step.
 
 PROJECT GUIDANCE
 

@@ -160,6 +160,38 @@ export function searchSessions(query, limit = 5) {
     ...(pending ? { pending, pending_note: `${pending} older sessions are not indexed yet; search again to include them.` } : {}) };
 }
 
+// History's search (the desktop): the conversations whose saved text holds
+// every word of the query, best first, each with one redacted snippet.
+// group(id) names the History row a session belongs to, or null for one
+// History does not list (a bot's chat or runs); sessions of one row count
+// once. Each call indexes at most maxReindex changed sessions, so a search
+// over a large history does not hold the thread for long; pending says how
+// many are left for the next call.
+export const HISTORY_SEARCH_LIMIT = 20;
+export const HISTORY_REINDEX_PER_SEARCH = 25;
+export function searchConversations(query, { group = (id) => id, limit = HISTORY_SEARCH_LIMIT, maxReindex = HISTORY_REINDEX_PER_SEARCH } = {}) {
+  if (typeof query !== "string" || !query.trim() || query.length > 500) throw new Error("Search for 1 to 500 characters.");
+  const { index, pending } = refreshSessionIndex({ maxReindex });
+  const terms = [...new Set(tokenize(query))];
+  if (!terms.length) return { results: [], pending };
+  const scores = new Map(rankSessions(index, query).map(({ id, score }) => [id, score]));
+  const holds = (doc, term) => Object.hasOwn(doc.tf, term) || Object.keys(doc.tf).some((word) => termMatches(term, word));
+  const found = Object.entries(index.docs)
+    .filter(([, doc]) => !doc.invalid && terms.every((term) => holds(doc, term)))
+    .map(([id, doc]) => ({ id, doc, score: scores.get(id) ?? 0 }))
+    .sort((x, y) => y.score - x.score || String(y.doc.savedAt).localeCompare(String(x.doc.savedAt)));
+  const results = [];
+  const seen = new Set();
+  for (const { id } of found) {
+    const row = group(id);
+    if (!row || seen.has(row)) continue;
+    seen.add(row);
+    results.push({ id: row, snippet: snippets(id, query, 1)[0]?.text ?? "" });
+    if (results.length >= limit) break;
+  }
+  return { results, pending };
+}
+
 // session_read: an excerpt of one saved session's messages, redacted and
 // bounded. Tool results are shortened to a summary line. Starts at offset
 // (a message index), else a little before the first message matching query,

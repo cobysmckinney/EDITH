@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 const script = fileURLToPath(new URL('../scripts/install-edith.sh', import.meta.url));
 const mainJs = fileURLToPath(new URL('../src/main.js', import.meta.url));
+const icon = (extension) => fileURLToPath(new URL(`../src/desktop/icons/edith.${extension}`, import.meta.url));
 const bash = spawnSync('bash', ['--version']).status === 0;
 const supported = bash && ['win32', 'linux'].includes(process.platform);
 
@@ -23,7 +24,7 @@ function run(args, dirs, extra = {}) {
 function readWindowsShortcut(path) {
   const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
     '$l=(New-Object -ComObject WScript.Shell).CreateShortcut($env:EDITH_LNK); ' +
-    '[Console]::Out.Write((@{target=$l.TargetPath;args=$l.Arguments;cwd=$l.WorkingDirectory;style=$l.WindowStyle} | ConvertTo-Json -Compress))'],
+    '[Console]::Out.Write((@{target=$l.TargetPath;args=$l.Arguments;cwd=$l.WorkingDirectory;style=$l.WindowStyle;icon=$l.IconLocation} | ConvertTo-Json -Compress))'],
   { encoding: 'utf8', env: { ...process.env, EDITH_LNK: path } });
   assert.equal(result.status, 0, result.stderr);
   return JSON.parse(result.stdout);
@@ -46,14 +47,18 @@ test('installer creates a Node.js shortcut for the desktop app and removes it ag
   if (process.platform === 'win32') {
     const link = readWindowsShortcut(join(dirs[0], name));
     assert.equal(link.target.toLowerCase(), process.execPath.toLowerCase());
-    assert.equal(link.args, `"${mainJs}" desktop`);
+    assert.equal(link.args, `"${mainJs}" desktop --detach`);
     assert.equal(link.style, 7);
+    assert.equal(link.icon.toLowerCase(), `${icon('ico')},0`.toLowerCase(), "EDITH's icon, not node.exe's");
+    assert.ok(existsSync(icon('ico')));
     assert.ok(!link.cwd.toLowerCase().startsWith(fileURLToPath(new URL('..', import.meta.url)).toLowerCase().replace(/\\$/, '')),
       'shortcut must not start inside the source tree');
   } else {
     const entry = readFileSync(join(dirs[0], name), 'utf8');
     assert.match(entry, /^Exec=".*node.*" ".*src\/main\.js" desktop$/m);
     assert.match(entry, /^Terminal=false$/m);
+    assert.ok(entry.split('\n').includes(`Icon=${icon('png')}`), "EDITH's icon");
+    assert.ok(existsSync(icon('png')));
   }
 
   const removed = run(['--remove'], dirs);
@@ -110,8 +115,10 @@ test('the Windows installer creates and removes the Node.js shortcuts', { skip: 
   for (const dir of dirs) assert.ok(existsSync(join(dir, 'EDITH.lnk')), `missing EDITH.lnk in ${dir}`);
   const link = readWindowsShortcut(join(dirs[0], 'EDITH.lnk'));
   assert.equal(link.target.toLowerCase(), process.execPath.toLowerCase());
-  assert.equal(link.args, `"${mainJs}" desktop`);
+  // Still node running this folder's src\main.js; --detach closes the console once the desktop is up.
+  assert.equal(link.args, `"${mainJs}" desktop --detach`);
   assert.equal(link.style, 7);
+  assert.equal(link.icon.toLowerCase(), `${icon('ico')},0`.toLowerCase(), "EDITH's icon, not node.exe's");
   assert.ok(!link.cwd.toLowerCase().startsWith(fileURLToPath(new URL('..', import.meta.url)).toLowerCase().replace(/\$/, '')),
     'shortcut must not start inside the source tree');
 

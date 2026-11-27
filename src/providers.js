@@ -9,6 +9,7 @@ import { PROVIDERS_PATH } from "./constants.js";
 import { replaceStoreFile, withStoreLock } from "./store-file.js";
 import { readSavedConfig, normalizeConfigValue, normalizeToolMode } from "./config.js";
 import { isRecord } from "./is-record.js";
+import { DEFAULT_TOOL_MODE } from "./provider-presets.js";
 
 import { runtimeKind } from "./model-runtimes/common.js";
 
@@ -60,6 +61,26 @@ function cleanModels(models) {
   return [...new Set(valid)].slice(0, MAX_RECENT_MODELS);
 }
 
+// Context windows the user set (or a server stated in an overflow error)
+// for this provider's models, in tokens: { [modelId]: tokens }.
+const MAX_WINDOWS = 50;
+export const MIN_WINDOW_TOKENS = 1_024;
+export const MAX_WINDOW_TOKENS = 10_000_000;
+
+export function validWindowTokens(value) {
+  const number = typeof value === "string" && /^\s*\d[\d,_]*\s*$/.test(value) ? Number(value.replace(/[\s,_]/g, "")) : value;
+  return Number.isInteger(number) && number >= MIN_WINDOW_TOKENS && number <= MAX_WINDOW_TOKENS ? number : null;
+}
+
+function cleanWindows(windows) {
+  if (!isRecord(windows)) return {};
+  const entries = Object.entries(windows)
+    .filter(([model, tokens]) => model.length > 0 && model.length <= 200 && !/[\s\x00-\x1f\x7f]/.test(model) && Number.isInteger(validWindowTokens(tokens)))
+    .map(([model, tokens]) => [model, validWindowTokens(tokens)])
+    .slice(0, MAX_WINDOWS);
+  return Object.fromEntries(entries);
+}
+
 function cleanCatalog(models) {
   if (!Array.isArray(models)) return [];
   const valid = models.filter((model) => typeof model === "string" && model.length > 0 && model.length <= 200 && !/[\s\x00-\x1f\x7f]/.test(model));
@@ -84,14 +105,14 @@ function validProvider(entry) {
   try {
     const kind = runtimeKind(entry.kind ?? 'api');
     if (kind !== 'api') return { id: entry.id, kind, name: cleanName(entry.name || (kind === 'codex' ? 'Codex' : 'Claude Code'), ''),
-      apiUrl: '', apiKey: '', toolMode: 'bridge', models: cleanModels(entry.models), catalog: [], ...disabledFields(entry) };
+      apiUrl: '', apiKey: '', toolMode: 'bridge', models: cleanModels(entry.models), catalog: [], windows: {}, ...disabledFields(entry) };
     const apiUrl = normalizeConfigValue("API_URL", String(entry.apiUrl ?? ""));
     if (!apiUrl) return null;
     return {
       id: entry.id, kind, name: cleanName(entry.name, apiUrl), apiUrl,
       apiKey: typeof entry.apiKey === "string" ? entry.apiKey : "",
-      toolMode: normalizeToolMode(entry.toolMode ?? "bridge"), models: cleanModels(entry.models),
-      catalog: cleanCatalog(entry.catalog), ...disabledFields(entry),
+      toolMode: normalizeToolMode(entry.toolMode ?? DEFAULT_TOOL_MODE), models: cleanModels(entry.models),
+      catalog: cleanCatalog(entry.catalog), windows: cleanWindows(entry.windows), ...disabledFields(entry),
     };
   } catch { return null; }
 }
@@ -101,7 +122,7 @@ function providerFromConfig(config) {
   if (config.MODEL_RUNTIME && config.MODEL_RUNTIME !== 'api') return validProvider({ id: 'default', kind: config.MODEL_RUNTIME, models: config.MODEL ? [config.MODEL] : [] });
   if (!config.API_URL) return null;
   return validProvider({ id: "default", name: hostName(config.API_URL), apiUrl: config.API_URL, apiKey: config.API_KEY ?? "",
-    toolMode: config.TOOL_MODE ?? "bridge", models: config.MODEL ? [config.MODEL] : [] });
+    toolMode: config.TOOL_MODE ?? DEFAULT_TOOL_MODE, models: config.MODEL ? [config.MODEL] : [] });
 }
 
 // What providers.json holds, or null when there is no such file. A file that
@@ -249,13 +270,28 @@ function editedProvider(fields, state) {
   return {
     id: existing?.id ?? `p-${randomUUID().slice(0, 8)}`, kind,
     name: cleanName(fields.name || (kind === 'codex' ? 'Codex' : kind === 'claude' ? 'Claude Code' : ''), apiUrl), apiUrl, apiKey,
-    toolMode: kind === 'api' ? normalizeToolMode(fields.toolMode ?? existing?.toolMode ?? 'bridge') : 'bridge',
+    toolMode: kind === 'api' ? normalizeToolMode(fields.toolMode ?? existing?.toolMode ?? DEFAULT_TOOL_MODE) : 'bridge',
     models: cleanModels([...(fields.model ? [fields.model] : []), ...(existing?.kind === kind ? existing.models : [])]),
     // A catalog belongs to one endpoint; a changed endpoint lists models again.
     catalog: existing?.kind === kind && existing.apiUrl === apiUrl ? existing.catalog : [],
+    windows: editedWindows(fields, existing, kind, apiUrl),
     // A usage limit belongs to the account: a new endpoint or key clears it.
     ...(existing?.kind === kind && existing.apiUrl === apiUrl && existing.apiKey === apiKey ? disabledFields(existing) : {}),
   };
+}
+
+// The windows a saved edit keeps: the server's (same address), with the
+// edited model's window set or cleared when the form sent contextTokens.
+function editedWindows(fields, existing, kind, apiUrl) {
+  if (kind !== "api") return {};
+  const windows = existing?.kind === kind && sameEndpoint(existing.apiUrl, apiUrl) ? { ...existing.windows } : {};
+  if (typeof fields.contextTokens !== "string") return windows;
+  const model = String(fields.model ?? "").trim() || existing?.models[0] || "";
+  if (!model) return windows;
+  if (!fields.contextTokens.trim()) { delete windows[model]; return windows; }
+  const tokens = validWindowTokens(fields.contextTokens);
+  if (!tokens) throw new Error(`Enter the context window in tokens, between ${MIN_WINDOW_TOKENS.toLocaleString("en-US")} and ${MAX_WINDOW_TOKENS.toLocaleString("en-US")}, or leave it blank.`);
+  return cleanWindows({ ...windows, [model]: tokens });
 }
 
 // Adds a provider, or updates one by id. A blank key keeps the saved key
@@ -338,6 +374,58 @@ function updateProvider(id, change, path) {
     return updated === provider ? null : replaceProvider(state, updated);
   });
   return updated;
+}
+
+// The window saved for one of a provider's models, or null.
+export function providerWindow(provider, model) {
+  const windows = provider?.windows ?? {};
+  if (!model) return null;
+  if (Number.isInteger(windows[model])) return windows[model];
+  const key = modelKey(model);
+  const match = Object.keys(windows).find((id) => modelKey(id) === key);
+  return match ? windows[match] : null;
+}
+
+// The provider an endpoint of a request belongs to: by id, else the active
+// provider or another one at the same address.
+export function endpointProvider(state, endpoint) {
+  return endpointProviders(state, endpoint)[0] ?? null;
+}
+
+// Every provider an endpoint may belong to, the likeliest first.
+function endpointProviders(state, endpoint) {
+  const providers = state?.providers ?? [];
+  if (endpoint?.id) return providers.filter((provider) => provider.id === endpoint.id);
+  const at = (provider) => (provider?.kind ?? "api") === "api" && sameEndpoint(provider.apiUrl, endpoint?.apiUrl);
+  const active = providers.find((provider) => provider.id === state?.active);
+  return [...(at(active) ? [active] : []), ...providers.filter((provider) => provider !== active && at(provider))];
+}
+
+// The smallest saved window of the endpoints' models, or null when any of
+// them has none (a balanced request may go to any of them). An endpoint
+// known only by its address takes the window any provider there saved.
+export function configuredWindow(state, endpoints) {
+  if (!endpoints?.length) return null;
+  let smallest = null;
+  for (const endpoint of endpoints) {
+    const tokens = endpointProviders(state, endpoint).map((provider) => providerWindow(provider, endpoint.model)).find(Boolean) ?? null;
+    if (!tokens) return null;
+    smallest = smallest === null ? tokens : Math.min(smallest, tokens);
+  }
+  return smallest;
+}
+
+// Saves the window of one of a provider's models; null clears it.
+export function setProviderWindow(id, model, tokens, path = PROVIDERS_PATH) {
+  const value = tokens === null ? null : validWindowTokens(tokens);
+  if (tokens !== null && !value) throw new Error(`A context window is between ${MIN_WINDOW_TOKENS.toLocaleString("en-US")} and ${MAX_WINDOW_TOKENS.toLocaleString("en-US")} tokens.`);
+  const modelId = normalizeConfigValue("MODEL", String(model ?? "").trim());
+  return updateProvider(id, (provider) => {
+    if ((provider.kind ?? "api") !== "api") throw new Error("A local sign-in runtime keeps its own context window.");
+    const windows = { ...provider.windows };
+    if (value === null) delete windows[modelId]; else windows[modelId] = value;
+    return { ...provider, windows };
+  }, path);
 }
 
 // Switches a provider off until `until` (a Date) after a usage limit.

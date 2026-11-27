@@ -11,6 +11,7 @@ export const USAGE = [
   "",
   "  (no mode)              the terminal interface",
   "  desktop                the desktop app",
+  "  desktop --detach       the desktop app, without keeping this console open",
   "  scheduler              run scheduled tasks until stopped",
   "  run-job <id>           run one scheduled task now",
   "  check                  unpack the desktop runtime and test that it starts",

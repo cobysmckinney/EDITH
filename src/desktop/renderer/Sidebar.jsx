@@ -6,6 +6,14 @@ import { botSidebarView, botChatOf, botChatsWaiting, chatsWithoutBots } from './
 import { whenLabel } from './ui.jsx';
 import { navLayout, menuIndexAfterKey } from './nav-view.js';
 
+// The button that brings a hidden sidebar back, with how many chats wait on the user.
+export function ShowSidebarButton({ waiting = 0, onClick, className = 'icon-button', children }) {
+  const label = waiting > 0 ? `Show sidebar: ${waiting} ${waiting === 1 ? 'chat waits' : 'chats wait'} on you` : 'Show sidebar';
+  return <button type="button" className={`${className}${waiting > 0 ? ' has-badge' : ''}`} onClick={onClick} aria-label={label} title={label}>
+    {children}{waiting > 0 && <span className="chat-badge sidebar-badge" aria-hidden="true">{waiting}</span>}
+  </button>;
+}
+
 function StatusIcon({ view }) {
   if (view.status === 'working') return <span className="chat-icon chat-icon-working" aria-hidden="true"><span className="spinner" /></span>;
   const glyph = { awaiting_approval: '!', done: '✓', error: '✗', settled: '✓' }[view.status];

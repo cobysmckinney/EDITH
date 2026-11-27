@@ -60,6 +60,24 @@ function TextSetting({ value, saved, onCommit, secret = false, ...input }) {
     onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); commit(); } }} />;
 }
 
+// "Run when EDITH is closed": a sign-in entry main creates or removes
+// (src/desktop/autostart.js). Its state is the system's, not a setting.
+function BackgroundToggle() {
+  const [status, setStatus] = useState(null);
+  const [error, setError] = useState('');
+  useEffect(() => { window.edith.autostart.status().then(setStatus, problem => setError(problem.message)); }, []);
+  const change = enabled => { setError(''); window.edith.autostart.set(enabled).then(setStatus, problem => setError(problem.message)); };
+  if (!status && !error) return null;
+  const note = !status ? '' : !status.supported ? status.reason || 'Not available here.'
+    : status.enabled && status.switchedOffElsewhere ? 'Switched off in the system\'s startup apps; turn it on there, or off and on here.'
+      : 'Starts a background scheduler when you sign in and when you close EDITH. Off: tasks and bots wait until EDITH is open.';
+  return <>
+    <Toggle label="Run scheduled tasks and bots when EDITH is closed" description={note}
+      checked={Boolean(status?.enabled)} onChange={change} />
+    {error && <p className="form-error" role="alert">{error}</p>}
+  </>;
+}
+
 function GeneralSettings({ values, commit, onEditGuidance }) {
   return <>
     <SettingsGroup title="Safety" description="Rules for individual tools are under Permissions.">
@@ -80,11 +98,37 @@ function GeneralSettings({ values, commit, onEditGuidance }) {
         <button type="button" className="outline-button small-button" onClick={onEditGuidance}><Icon name="pencil" size={14} /> Edit</button>
       </SettingRow>
     </SettingsGroup>
+    {values.maxWorkingChats !== undefined && <WindowSettings values={values} commit={commit} />}
     <SettingsGroup title="Scheduled tasks">
-      <Toggle label="Run scheduled tasks while EDITH is open" description="Turn off to leave them to npm start scheduler, or to pause them all."
+      <Toggle label="Run scheduled tasks and bots" description="Turn off to pause them all, also while EDITH is closed."
         checked={values.schedulerEnabled} onChange={value => commit({ schedulerEnabled: value })} />
+      <BackgroundToggle />
     </SettingsGroup>
   </>;
+}
+
+const MAX_WORKING_CHOICES = Array.from({ length: 16 }, (_, index) => index + 1);
+const ON_CLOSE_LABELS = { ask: 'Ask each time', background: 'Keep them working in the background', stop: 'Stop them and quit' };
+
+// The window and its chats: these also change while chats are working.
+function WindowSettings({ values, commit }) {
+  return <SettingsGroup title="Working chats">
+    <SettingRow label="Chats working at once" description="How many chats may run a task at the same time. Each one uses the model and may use the computer.">
+      <select value={values.maxWorkingChats} onChange={event => commit({ maxWorkingChats: Number(event.target.value) })} aria-label="Chats working at once">
+        {MAX_WORKING_CHOICES.map(count => <option key={count} value={count}>{count}</option>)}
+      </select>
+    </SettingRow>
+    <SettingRow label="Closing the window while chats work" description="In the background they finish without a window, and EDITH closes when the last one ends.">
+      <select value={values.onClose} onChange={event => commit({ onClose: event.target.value })} aria-label="Closing the window while chats work">
+        {Object.entries(ON_CLOSE_LABELS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+      </select>
+    </SettingRow>
+    <Toggle label="Tell me when a chat finishes or needs me" description="While EDITH is not in front: flashes the taskbar and shows a notification with the chat's name."
+      checked={values.notifyChats} onChange={value => commit({ notifyChats: value })} />
+    <Toggle label="Keep the PC awake while chats work" disabled={values.keepAwakeFromEnvironment}
+      description={values.keepAwakeFromEnvironment ? 'Set by EDITH_KEEP_AWAKE in the environment EDITH was started with.' : 'Stops idle sleep while a chat or scheduled task works. The screen may still turn off and lock.'}
+      checked={values.keepAwake} onChange={value => commit({ keepAwake: value })} />
+  </SettingsGroup>;
 }
 
 function ContextSettings({ values, saved, commit }) {
@@ -141,7 +185,9 @@ const DECISIONS = [['allow', 'Allow'], ['ask', 'Ask first'], ['deny', 'Block']];
 const decisionTag = { allow: 'tag-sage', ask: 'tag-brass', deny: 'tag-rose' };
 const BLANK_RULE = { tool: '', decision: 'allow', command: '', path: '', operation: '' };
 
-function RuleForm({ onAdded, onCancel }) {
+// tools: the tool names EDITH knows now; a rule for another name is saved
+// but matches nothing until such a tool exists.
+function RuleForm({ tools, onAdded, onCancel }) {
   const [rule, setRule] = useState(BLANK_RULE);
   const [error, setError] = useState('');
   const change = (key, value) => setRule(previous => ({ ...previous, [key]: value }));
@@ -150,10 +196,14 @@ function RuleForm({ onAdded, onCancel }) {
     setError('');
     api.addPermission(rule).then(onAdded).catch(problem => setError(problem.message));
   };
+  const name = rule.tool.trim();
+  const unknown = Boolean(name) && name !== '*' && Array.isArray(tools) && tools.length > 0 && !tools.includes(name);
   return <form className="editor" onSubmit={add} aria-label="Add a rule">
     <h2>Add a rule</h2>
     <div className="rule-form">
-      <input value={rule.tool} onChange={event => change('tool', event.target.value)} placeholder="Tool, e.g. run_shell or *" aria-label="Tool" required />
+      <input value={rule.tool} onChange={event => change('tool', event.target.value)} placeholder="Tool, e.g. run_shell or *" aria-label="Tool" required
+        list="permission-tools" aria-describedby={unknown ? 'permission-tool-warning' : undefined} />
+      {Array.isArray(tools) && <datalist id="permission-tools">{tools.map(tool => <option key={tool} value={tool} />)}</datalist>}
       <select value={rule.decision} onChange={event => change('decision', event.target.value)} aria-label="Decision">
         {DECISIONS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
       </select>
@@ -161,6 +211,8 @@ function RuleForm({ onAdded, onCancel }) {
       <input className="wide" value={rule.command} onChange={event => change('command', event.target.value)} placeholder="Command pattern, e.g. ^git status$ (optional)" aria-label="Command pattern" />
       <input className="wide" value={rule.operation} onChange={event => change('operation', event.target.value)} placeholder="Computer or browser operation, e.g. click (optional)" aria-label="Computer or browser operation" />
     </div>
+    {unknown && <p id="permission-tool-warning" className="form-warning" role="status">
+      No tool is named {name} right now. The rule can be saved, but it matches nothing until a tool with that name exists.</p>}
     {error && <p className="form-error" role="alert">{error}</p>}
     <div className="editor-actions">
       <button type="button" className="text-button" onClick={onCancel}>Cancel</button>
@@ -169,24 +221,55 @@ function RuleForm({ onAdded, onCancel }) {
   </form>;
 }
 
+// One rule as it reads: an exact command rule ("Always allow") shows the
+// command itself, other command rules the pattern.
+function RuleRow({ item, detail, index, onRemove, onMove, first, last }) {
+  const scripts = item?.scripts && typeof item.scripts === 'object' ? Object.keys(item.scripts).length : 0;
+  return <div className="rule-row">
+    <div className="row-main">
+      <span className={`tag ${decisionTag[item?.decision] ?? ''}`}>{DECISIONS.find(([id]) => id === item?.decision)?.[1] ?? String(item?.decision ?? '')}</span>
+      <strong>{item?.tool === '*' ? 'Any tool' : String(item?.tool ?? '')}</strong>
+      {typeof item?.command === 'string' && (typeof detail?.exactCommand === 'string'
+        ? <code>exactly: {detail.exactCommand}</code> : <code>command matches {item.command}</code>)}
+      {typeof item?.path === 'string' && <code>path {item.path}</code>}
+      {typeof item?.operation === 'string' && <code>{item.operation}</code>}
+      {typeof item?.cwd === 'string' && <code>in {item.cwd}</code>}
+      {scripts > 0 && <span className="rule-note">while its {scripts === 1 ? 'script file is' : `${scripts} script files are`} unchanged</span>}
+      {typeof item?.note === 'string' && item.note && <span className="rule-note">{item.note}</span>}
+    </div>
+    {onMove && detail?.id && <div className="rule-order">
+      <button type="button" className="icon-button" disabled={first} onClick={() => onMove(index, 'up', detail.id)} aria-label="Move up" title="Move up">↑</button>
+      <button type="button" className="icon-button" disabled={last} onClick={() => onMove(index, 'down', detail.id)} aria-label="Move down" title="Move down">↓</button>
+    </div>}
+    <ConfirmButton className="text-button small-button" confirmLabel="Confirm remove" onConfirm={() => onRemove(index)}>Remove</ConfirmButton>
+  </div>;
+}
+
+// Block rules stop a matching call wherever they are in approvals.json, so
+// they are listed apart and have no order. Allow and ask rules are checked
+// from the top, first match deciding: they move up and down among themselves.
 function Permissions({ onError }) {
   const { data, setData } = useLoader(api.permissions);
   const [adding, setAdding] = useState(false);
   const remove = index => api.removePermission(index).then(setData).catch(onError);
+  const move = (index, direction, id) => api.movePermission(index, direction, id).then(setData).catch(onError);
+  const rules = (data?.rules ?? []).map((item, index) => ({ item, index, detail: data?.details?.[index] }));
+  const blocks = rules.filter(({ item }) => item?.decision === 'deny');
+  const ordered = rules.filter(({ item }) => ['allow', 'ask'].includes(item?.decision));
+  // Rules with no valid decision are ignored when calls are decided; they are listed so they can be removed.
+  const others = rules.filter(({ item }) => !['allow', 'ask', 'deny'].includes(item?.decision));
+  const row = ({ item, index, detail }, position, list) => <RuleRow key={`${index}-${JSON.stringify(item)}`} item={item} detail={detail} index={index}
+    onRemove={remove} onMove={list === ordered ? move : null} first={position === 0} last={position === list.length - 1} />;
   return <SettingsGroup id="settings-permissions" title="Rules"
-    description="The first matching rule wins. Block applies even when EDITH works without asking; Always allow in an approval adds a rule here."
+    description="Block rules stop a call wherever they are in the list, even when EDITH works without asking. Allow and ask rules are checked from the top and the first one that matches decides, so their order matters. A command flagged as risky still asks unless Always allow saved a rule for that exact command in that folder. Always allow in an approval adds a rule at the top."
     action={!adding && <button type="button" className="outline-button small-button" onClick={() => setAdding(true)}><Icon name="plus" size={14} /> Add a rule</button>}>
-    {adding && <RuleForm onAdded={next => { setData(next); setAdding(false); }} onCancel={() => setAdding(false)} />}
-    {data?.rules.length ? data.rules.map((item, index) => <div className="rule-row" key={`${index}-${JSON.stringify(item)}`}>
-      <div className="row-main">
-        <span className={`tag ${decisionTag[item.decision] ?? ''}`}>{DECISIONS.find(([id]) => id === item.decision)?.[1] ?? item.decision}</span>
-        <strong>{item.tool === '*' ? 'Any tool' : item.tool}</strong>
-        {item.command && <code>command matches {item.command}</code>}
-        {item.path && <code>path {item.path}</code>}
-        {item.operation && <code>{item.operation}</code>}
-      </div>
-      <ConfirmButton className="text-button small-button" confirmLabel="Confirm remove" onConfirm={() => remove(index)}>Remove</ConfirmButton>
-    </div>) : data && !adding && <p className="settings-empty">No rules yet. Without rules, Confirm actions (General) decides.</p>}
+    {adding && <RuleForm tools={data?.tools} onAdded={next => { setData(next); setAdding(false); }} onCancel={() => setAdding(false)} />}
+    {blocks.length > 0 && <p className="rule-section-head">Block: apply wherever they are</p>}
+    {blocks.map((entry, position) => row(entry, position, blocks))}
+    {ordered.length > 0 && <p className="rule-section-head">Allow and ask: checked from the top, the first match decides</p>}
+    {ordered.map((entry, position) => row(entry, position, ordered))}
+    {others.map((entry, position) => row(entry, position, others))}
+    {data && !rules.length && !adding && <p className="settings-empty">No rules yet. Without rules, Confirm actions (General) decides.</p>}
     {data?.warnings.map(warning => <p key={warning} className="form-error">{warning}</p>)}
   </SettingsGroup>;
 }
@@ -203,7 +286,24 @@ function Storage({ onError }) {
       {FOLDERS.map(([name, label]) => <button key={name} type="button" className="outline-button small-button" onClick={() => open(name)}><Icon name="folder" size={14} /> {label}</button>)}
     </div>
     {data && <p className="settings-empty">Event log: {logSize}, kept for 30 days. Debug packs: {data.packs.length} saved; EDITH adds one whenever something goes wrong.</p>}
+    <HistoryBudget />
   </SettingsGroup>;
+}
+
+const megabytes = bytes => (bytes >= 1_000_000_000
+  ? `${(bytes / 1_000_000_000).toLocaleString(undefined, { maximumFractionDigits: 1 })} GB`
+  : `${(bytes / 1_000_000).toLocaleString(undefined, { maximumFractionDigits: bytes < 10_000_000 ? 1 : 0 })} MB`);
+
+// History's budget: what it holds and the limits past which the oldest
+// conversations that are not kept are removed.
+function HistoryBudget() {
+  const { data } = useLoader(api.historyStorage);
+  if (!data) return null;
+  const { conversations, kept, bytes, limits } = data;
+  return <p id="history-budget" className="settings-empty">
+    History: {conversations.toLocaleString()} of {limits.conversations.toLocaleString()} conversations ({kept.toLocaleString()} kept), {megabytes(bytes)} of {megabytes(limits.bytes)}.
+    {' '}Every conversation stays until you delete it; past either limit the oldest that are not kept are removed. Kept ones never are.
+  </p>;
 }
 
 function SaveStatus({ saving, error, saved }) {

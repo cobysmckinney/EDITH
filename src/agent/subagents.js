@@ -43,14 +43,14 @@ const MAX_TASK_CHARS = 20_000;
 // conversation's plan and workflows; nothing elevated; no further delegation;
 // no batch ledger (it belongs to the conversation's task).
 export const SUBAGENT_EXCLUDED_TOOLS = new Set([
-  "delegate_task", "update_plan", "task_notes", "use_skill", "save_skill", "update_skill", "propose_plan",
+  "delegate_task", "update_plan", "task_notes", "use_skill", "save_skill", "update_skill", "propose_plan", "ask_user",
   "memory_save", "memory_delete",
   "schedule_task", "cancel_scheduled_task", "health_schedule", "health_check_define", "health_baseline",
   "bot_create", "bot_update", "bot_run", "bot_notebook", "bot_delete",
   "shell_session", "run_shell_elevated", "admin_session",
   "host_add", "host_update", "host_remove", "host_credential_set", "host_note",
   "script_save", "script_delete", "script_generate_tests",
-  "batch_begin", "batch_interpret", "batch_read", "batch_report",
+  "batch_begin", "batch_interpret", "batch_read", "batch_report", "batch_export",
 ]);
 
 const nameOf = (definition) => definition.function?.name;
@@ -295,7 +295,8 @@ export function installSubagents(ctx) {
       history: [{ role: "user", content: briefing(profile, taskText(args), { mode }), sent_at: new Date().toISOString() }],
       mode,
       signal,
-      tunables: parent.tunables,
+      // A subagent on its own model gets that model's budget (runSubagent).
+      tunables: model?.selection ? { ...parent.tunables } : parent.tunables,
       sink,
       taskEvidence: parent.taskEvidence,
       toolLog: parent.toolLog ?? [],
@@ -350,6 +351,7 @@ export function installSubagents(ctx) {
     child.sink.activity(`Started: ${String(args.task).replace(/\s+/g, " ").slice(0, 120)}`);
     let outcome;
     try {
+      if (child.apiOverrides?.selection) await ctx.refreshContextBudget(child, child.apiOverrides.selection);
       const result = await ctx.runRounds(child);
       outcome = result ?? { failed: "The subagent ended without a result." };
     } catch (error) {

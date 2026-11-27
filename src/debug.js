@@ -20,13 +20,14 @@ export const PACK_END = "-----END EDITH DEBUG PACK-----";
 
 const NUMERIC_KEYS = ["CONFIRM_TOOLS", "RECOVERY_ENABLED", "MAX_TOOL_ROUNDS", "MAX_CONTEXT_CHARS", "KEEP_RECENT_MESSAGES",
   "REQUEST_TIMEOUT_MS", "REQUEST_RETRIES", "MAX_TOKENS", "PROMPT_CACHING", "AGENTS_ENABLED", "STREAM_USAGE",
-  "CONTEXT_TOKENS", "SCHEDULER_ENABLED", "OLD_RESULT_CHARS"];
+  "CONTEXT_TOKENS", "SCHEDULER_ENABLED", "OLD_RESULT_CHARS", "MAX_WORKING_CHATS", "KEEP_AWAKE", "NOTIFY_CHATS"];
 const DECIMAL_KEYS = ["TEMPERATURE", "TOP_P"];
 const ENUM_KEYS = {
   TOOL_MODE: ["native", "bridge"],
   REASONING_EFFORT: ["minimal", "low", "medium", "high"],
   COMPACTION: ["model", "deterministic"],
   SEARCH_PROVIDER: ["duckduckgo", "brave", "tavily", "searxng"],
+  ON_CLOSE: ["ask", "background", "stop"],
 };
 
 export function safeConfig(text, env = {}) {

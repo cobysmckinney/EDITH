@@ -1,22 +1,101 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { Field, ConfirmButton, Toggle, SettingsGroup, MODE_LABEL, providerOff, offUntilLabel } from './ui.jsx';
+import { PROVIDER_PRESETS, OTHER_PRESET, DEFAULT_TOOL_MODE, PLACEHOLDER_KEY, findPreset, presetForUrl } from '../../provider-presets.js';
 
 const api = window.edith;
-const BLANK = { kind: 'api', name: '', apiUrl: '', apiKey: '', toolMode: 'native', model: '' };
+const FIRST_PRESET = PROVIDER_PRESETS[0];
+const BLANK = { kind: 'api', service: FIRST_PRESET.id, name: '', apiUrl: FIRST_PRESET.apiUrl, apiKey: '', toolMode: FIRST_PRESET.toolMode, model: '', contextTokens: '' };
+const SHOWN_MODELS = 200;
+
+// The form's values for a saved provider, or a new one.
+function initialValues(provider) {
+  if (!provider) return BLANK;
+  const model = provider.models[0] ?? '';
+  return { ...BLANK, ...provider, service: (provider.kind ?? 'api') === 'api' ? presetForUrl(provider.apiUrl) : OTHER_PRESET,
+    apiKey: '', model, contextTokens: windowOf(provider, model) };
+}
+
+function windowOf(provider, model) {
+  const tokens = provider?.windows?.[model];
+  return Number.isInteger(tokens) ? String(tokens) : '';
+}
+
+// What the connection check found, in one line.
+function CheckResult({ check }) {
+  if (!check) return null;
+  if (check.running) return <p className="check-result" role="status">{check.running}</p>;
+  const failed = check.error || check.reachable === false || check.auth === 'rejected';
+  return <p className={failed ? 'form-error check-result' : 'form-ok check-result'} role={failed ? 'alert' : 'status'}>{check.error || check.message}</p>;
+}
+
+// The models a check listed, filtered by what the model field holds.
+function ModelChoices({ models, filter, onPick }) {
+  const needle = filter.trim().toLowerCase();
+  const matching = needle ? models.filter(model => model.toLowerCase().includes(needle)) : models;
+  if (!models.length) return null;
+  return <div className="model-choices" role="listbox" aria-label="Available models">
+    {matching.slice(0, SHOWN_MODELS).map(model => <button key={model} type="button" role="option" aria-selected={model === filter} onClick={() => onPick(model)}>{model}</button>)}
+    {!matching.length && <p className="model-choices-note">No listed model matches. You can still use this ID.</p>}
+    {matching.length > SHOWN_MODELS && <p className="model-choices-note">{matching.length - SHOWN_MODELS} more: type to narrow the list.</p>}
+  </div>;
+}
 
 function ProviderEditor({ provider, onSaved, onCancel, useAfterSave }) {
-  const [values, setValues] = useState(provider ? { ...BLANK, ...provider, apiKey: '', model: provider.models[0] ?? '' } : BLANK);
+  const [values, setValues] = useState(() => initialValues(provider));
   const [models, setModels] = useState(null);
+  const [check, setCheck] = useState(null);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const checks = useRef(0);
+  const preset = values.kind === 'api' ? findPreset(values.service) : null;
   const change = (key, value) => setValues(previous => ({ ...previous, [key]: value }));
-  const browse = () => api.providerModels(provider.id).then(setModels, problem => setError(problem.message));
+  // Address, key or service changed: what an earlier check found no longer applies.
+  const changeConnection = (key, value) => { change(key, value); setCheck(null); setModels(null); };
+  const chooseService = service => {
+    const next = findPreset(service);
+    setValues(previous => ({ ...previous, service, apiUrl: next ? next.apiUrl : previous.service === OTHER_PRESET ? previous.apiUrl : '',
+      toolMode: next ? next.toolMode : DEFAULT_TOOL_MODE, model: '', contextTokens: '' }));
+    setCheck(null); setModels(null);
+  };
+  const chooseKind = kind => {
+    setValues(previous => ({ ...previous, kind, model: '', apiKey: '', contextTokens: '', toolMode: kind === 'api' ? (findPreset(previous.service)?.toolMode ?? DEFAULT_TOOL_MODE) : 'bridge' }));
+    setCheck(null); setModels(null);
+  };
+  // A keyless local server is sent a placeholder; a saved key is kept by leaving it blank.
+  const keyToSend = () => values.apiKey.trim() || (preset?.keyless && !provider?.keyConfigured ? PLACEHOLDER_KEY : '');
+  const connectionFields = model => {
+    const fields = { kind: values.kind, name: values.name || preset?.name || '', model: model ?? '' };
+    if (values.kind === 'api') Object.assign(fields, { apiUrl: values.apiUrl, apiKey: keyToSend() });
+    if (provider) fields.id = provider.id;
+    return fields;
+  };
+  // Lists the models (and, with a model, tries a native tool call). The
+  // newest check wins; an older one's answer is dropped.
+  const runCheck = async (model = values.model.trim()) => {
+    const number = ++checks.current;
+    setCheck({ running: model && values.kind === 'api' ? `Checking the connection and tool calls with ${model}…` : 'Checking the connection…' });
+    try {
+      const result = await api.checkProvider(connectionFields(model));
+      if (number !== checks.current) return;
+      setCheck(result);
+      if (result.models.length) setModels(result.models);
+      if (result.toolMode) change('toolMode', result.toolMode);
+    } catch (problem) {
+      if (number === checks.current) setCheck({ error: problem.message });
+    }
+  };
+  const pickModel = model => {
+    setValues(previous => ({ ...previous, model, contextTokens: windowOf(provider, model) }));
+    setModels(null);
+    if (values.kind === 'api') runCheck(model);
+  };
   const submit = async event => {
     event.preventDefault();
     setError(''); setSaving(true);
     try {
-      const fields = { kind: values.kind, name: values.name, apiUrl: values.apiUrl, apiKey: values.apiKey, toolMode: values.toolMode, model: values.model.trim() };
+      const fields = { kind: values.kind, name: values.name || preset?.name || '', apiUrl: values.apiUrl, apiKey: keyToSend(), toolMode: values.toolMode, model: values.model.trim() };
+      if (values.kind === 'api') fields.contextTokens = values.contextTokens.trim();
       if (provider) fields.id = provider.id;
       if (!fields.model) delete fields.model;
       const view = await api.saveProvider(fields);
@@ -25,41 +104,57 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave }) {
     } catch (problem) { setError(problem.message); }
     finally { setSaving(false); }
   };
+  const checking = Boolean(check?.running);
+  const nativeNote = check?.nativeTools === 'pass' ? 'The check found native tool calls work.' : check?.nativeTools === 'fail' ? 'The check found native tool calls do not get through.' : '';
   return <form className="editor" onSubmit={submit} aria-label={provider ? `Edit ${provider.name}` : 'Add a provider'}>
     <h2>{provider ? `Edit ${provider.name}` : 'Add a provider'}</h2>
     <div className="editor-grid">
       <Field label="Connection">
-        <select value={values.kind} onChange={event => setValues(previous => ({ ...previous, kind: event.target.value, model: '', apiKey: '', toolMode: event.target.value === 'api' ? 'native' : 'bridge' }))}>
+        <select value={values.kind} onChange={event => chooseKind(event.target.value)}>
           <option value="api">API endpoint and key</option><option value="codex">Codex — local ChatGPT sign-in</option><option value="claude">Claude Code — local sign-in</option>
         </select>
       </Field>
-      {values.kind !== 'api' && <p className="wide">{values.kind === 'codex' ? 'Install Codex and run codex login on this computer.' : 'Sign in with Claude Code on this computer.'} EDITH uses that local sign-in. Save, then Browse to check available models. EDITH handles tool actions and permissions.</p>}
+      {values.kind === 'api' && <Field label="Service" hint={preset ? preset.keyHint : 'Any OpenAI-compatible server: enter its address and key.'}>
+        <select id="provider-service" value={values.service} onChange={event => chooseService(event.target.value)}>
+          {PROVIDER_PRESETS.map(entry => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
+          <option value={OTHER_PRESET}>Other (OpenAI-compatible)</option>
+        </select>
+      </Field>}
+      {values.kind !== 'api' && <p className="wide">{values.kind === 'codex' ? 'Install Codex and run codex login on this computer.' : 'Sign in with Claude Code on this computer.'} EDITH uses that local sign-in. Check the connection to list the available models. EDITH handles tool actions and permissions.</p>}
       <Field label="Name" hint="How it appears in the model picker.">
-        <input value={values.name} onChange={event => change('name', event.target.value)} placeholder="OpenRouter" />
+        <input value={values.name} onChange={event => change('name', event.target.value)} placeholder={preset?.name ?? (values.kind === 'api' ? 'My server' : '')} />
       </Field>
-      {values.kind === 'api' && <><Field label="Tool mode" hint="Text bridge for gateways that drop tool calls, such as Gemini Enterprise.">
+      {values.kind === 'api' && <>
+      {!preset && <div className="wide"><Field label="API endpoint" hint="OpenAI-compatible base URL, without /chat/completions. Most end in /v1.">
+        <input type="url" value={values.apiUrl} onChange={event => changeConnection('apiUrl', event.target.value)} placeholder="https://example.com/v1" required />
+      </Field></div>}
+      <div className="wide"><Field label="API key" hint={preset?.keyless ? 'Not needed for this local server; leave it blank.' : 'Kept in your .edith folder, readable only by you. For a local server that needs none, enter any placeholder.'}>
+        <input type="password" value={values.apiKey} onChange={event => changeConnection('apiKey', event.target.value)} autoComplete="off"
+          placeholder={provider?.keyConfigured ? 'Saved. Leave blank to keep it.' : preset?.keyless ? 'Not needed' : 'Paste the API key'} required={!provider?.keyConfigured && !preset?.keyless} />
+      </Field></div>
+      </>}
+      <div className="wide check-row">
+        <button type="button" className="outline-button" disabled={checking} onClick={() => runCheck()}>{checking ? 'Checking…' : 'Check connection'}</button>
+        <CheckResult check={check} />
+      </div>
+      <div className="field wide"><label htmlFor="provider-model">Model</label>
+        <div className="model-row">
+          <input id="provider-model" value={values.model} onChange={event => { change('model', event.target.value); change('contextTokens', windowOf(provider, event.target.value)); }}
+            placeholder={models ? 'Type to search the list' : 'Model ID'} autoComplete="off" />
+        </div>
+        {models && <ModelChoices models={models} filter={values.model} onPick={pickModel} />}
+        <small>{models ? 'Choose a model; EDITH then checks its tool calls.' : provider ? 'Added to this provider’s recent models. Check the connection to list its models.' : 'Check the connection to list the models, or type an ID.'}</small>
+      </div>
+      {values.kind === 'api' && <>
+      <Field label="Tool mode" hint={nativeNote || 'Text bridge works through any gateway; native function calling is faster where it gets through.'}>
         <select value={values.toolMode} onChange={event => change('toolMode', event.target.value)}>
           <option value="native">Native function calling</option><option value="bridge">Text bridge</option>
         </select>
       </Field>
-      <div className="wide"><Field label="API endpoint" hint="OpenAI-compatible base URL, without /chat/completions.">
-        <input type="url" value={values.apiUrl} onChange={event => change('apiUrl', event.target.value)} placeholder="https://openrouter.ai/api/v1" required />
-      </Field></div>
-      <div className="wide"><Field label="API key" hint="Kept in your .edith folder, readable only by you. For a local server that needs none, enter any placeholder.">
-        <input type="password" value={values.apiKey} onChange={event => change('apiKey', event.target.value)} autoComplete="off"
-          placeholder={provider?.keyConfigured ? 'Saved. Leave blank to keep it.' : 'Enter an API key'} required={!provider?.keyConfigured} />
-      </Field></div>
+      <Field label="Context window" hint="Tokens this model takes. Blank: what the server reports, else 32,000 assumed.">
+        <input inputMode="numeric" value={values.contextTokens} onChange={event => change('contextTokens', event.target.value)} placeholder="Detected" aria-label="Context window in tokens" />
+      </Field>
       </>}
-      <div className="field wide"><label htmlFor="provider-model">Model</label>
-        <div className="model-row">
-          <input id="provider-model" value={values.model} onChange={event => change('model', event.target.value)} placeholder="Model ID" />
-          {provider && values.kind === (provider.kind || 'api') && <button type="button" className="outline-button" onClick={browse}>Browse</button>}
-        </div>
-        {models && <div className="model-choices" role="listbox" aria-label="Available models">
-          {models.map(model => <button key={model} type="button" onClick={() => { change('model', model); setModels(null); }}>{model}</button>)}
-        </div>}
-        <small>{provider ? 'Added to this provider’s recent models.' : 'Save first to browse this provider’s models; you can also type an ID.'}</small>
-      </div>
     </div>
     {error && <p className="form-error" role="alert">{error}</p>}
     <div className="editor-actions">
