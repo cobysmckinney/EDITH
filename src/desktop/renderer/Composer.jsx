@@ -135,16 +135,36 @@ export function Composer({ chatId, busy, waiting, commands, saved, onDraft, onSu
       addAttachments(file.arrayBuffer().then(buffer => api.chats.attachData(chatId, file.name || 'pasted-image.png', new Uint8Array(buffer))).then(item => [item]));
     }
   };
-  // Dictated words go where the cursor is (or replace the selection).
-  const insertDictated = words => {
-    const field = input.current;
-    let caret = null;
-    setText(current => {
-      const result = insertDictation(current, field?.selectionStart, field?.selectionEnd, words);
-      caret = result.caret;
-      return result.text;
-    });
-    requestAnimationFrame(() => { if (caret === null || !field) return; field.focus(); field.setSelectionRange(caret, caret); });
+  // Dictated words go where the cursor was when dictation started (or
+  // replace the selection), and appear there while the user speaks. The
+  // message box is read-only meanwhile, so nothing typed is overwritten.
+  const dictationBase = useRef(null);
+  const [dictating, setDictating] = useState(false);
+  const dictation = {
+    start() {
+      const field = input.current;
+      const value = field?.value ?? text;
+      dictationBase.current = { text: value, start: field?.selectionStart ?? value.length, end: field?.selectionEnd ?? value.length };
+      setDictating(true);
+    },
+    show(words) {
+      const base = dictationBase.current;
+      if (!base) return;
+      setText(insertDictation(base.text, base.start, base.end, words).text);
+      const field = input.current;
+      if (field && base.end >= base.text.length) requestAnimationFrame(() => { field.scrollTop = field.scrollHeight; });
+    },
+    // words: the final text, or null when the recording was thrown away.
+    end(words) {
+      const base = dictationBase.current;
+      dictationBase.current = null;
+      setDictating(false);
+      if (!base) return;
+      const result = insertDictation(base.text, base.start, base.end, words ?? '');
+      setText(result.text);
+      const field = input.current;
+      requestAnimationFrame(() => { if (!field) return; field.focus(); field.setSelectionRange(result.caret, result.caret); });
+    },
   };
   // A side question leaves the task and any staged attachments as they are.
   const askAside = (value, question) => {
@@ -154,6 +174,7 @@ export function Composer({ chatId, busy, waiting, commands, saved, onDraft, onSu
   };
   const send = event => {
     event.preventDefault();
+    if (dictating) return;
     const value = text.trim();
     const question = sideQuestion(value);
     if (question !== null && !waiting) { askAside(value, question); return; }
@@ -185,7 +206,7 @@ export function Composer({ chatId, busy, waiting, commands, saved, onDraft, onSu
     }
   };
   const aside = sideQuestion(text) !== null;
-  const placeholder = waiting ? 'Answer the question above first' : busy ? 'Send a follow-up, or /btw to ask a side question' : `Message ${recipient}…  Type / for commands`;
+  const placeholder = dictating ? 'Listening… your words appear here as you speak' : waiting ? 'Answer the question above first' : busy ? 'Send a follow-up, or /btw to ask a side question' : `Message ${recipient}…  Type / for commands`;
   const inputLabel = aside ? 'Ask a side question' : busy ? 'Follow up on the running task' : `Message ${recipient}`;
 
   return <form id="composer" className={`composer${dragging ? ' dragging' : ''}${busy ? ' composer-busy' : ''}`} onSubmit={send} aria-label="Message composer"
@@ -208,10 +229,10 @@ export function Composer({ chatId, busy, waiting, commands, saved, onDraft, onSu
       <textarea id="input" ref={input} rows={1} maxLength={100000} value={text}
         onChange={event => { setText(event.target.value); setSelected(0); }} onKeyDown={keyDown} onPaste={pasteFiles}
         aria-label={inputLabel} aria-controls={suggestions.length ? 'suggestions' : undefined} aria-autocomplete="list"
-        aria-activedescendant={suggestions.length ? `suggestion-${selected}` : undefined} placeholder={placeholder} disabled={waiting} />
-      <DictationButton disabled={waiting} onText={insertDictated} onError={onError} />
-      <button id="send" className="send-button" type="submit" aria-label="Send message" hidden={busy} disabled={!text.trim() && !attachments.length}><Icon name="arrow" /></button>
-      <button id="update-task" className="send-button update-button" type="submit" hidden={!busy} disabled={!text.trim()}
+        aria-activedescendant={suggestions.length ? `suggestion-${selected}` : undefined} placeholder={placeholder} disabled={waiting} readOnly={dictating} />
+      <DictationButton disabled={waiting} field={input} onStart={dictation.start} onText={dictation.show} onEnd={dictation.end} onError={onError} />
+      <button id="send" className="send-button" type="submit" aria-label="Send message" hidden={busy} disabled={dictating || (!text.trim() && !attachments.length)}><Icon name="arrow" /></button>
+      <button id="update-task" className="send-button update-button" type="submit" hidden={!busy} disabled={dictating || !text.trim()}
         aria-label={aside ? 'Ask the side question' : 'Send follow-up'}
         title={aside ? `${recipient} answers beside the conversation while the task keeps running` : `${recipient} reads your follow-up before its next step`}>{aside ? 'Ask' : 'Follow up'}</button>
     </div>

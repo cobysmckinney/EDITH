@@ -1,7 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
-import { ConfirmButton, SettingsGroup } from './ui.jsx';
-import { startRecording } from './dictation-recorder.js';
+import { ConfirmButton, SettingRow, SettingsGroup, Toggle } from './ui.jsx';
+import { levelHeight, startRecording } from './dictation-recorder.js';
+import { createDictationStream } from './dictation-stream.js';
+import { cleanDictation } from './dictation-text.js';
+import { PAUSE_CHOICES, chooseMicrophone, listMicrophones, readDictationPrefs, writeDictationPrefs } from './dictation-prefs.js';
 
 const api = window.edith;
 const POLL_MS = 500;
@@ -48,52 +51,146 @@ export function DictationSetup({ view, onDownload, onCancel, onRemove }) {
   </div>;
 }
 
-// Settings, General: download or remove the model.
+// Settings, General: download or remove the model, and once it is
+// installed, the microphone, filler words and the pause that ends dictation.
 export function DictationSettings({ onError }) {
   const { view, download, cancel, remove } = useDictationStatus(onError);
   if (!view) return null;
   return <SettingsGroup id="settings-dictation" title="Dictation" description="The microphone button beside the message box.">
     <DictationSetup view={view} onDownload={download} onCancel={cancel} onRemove={remove} />
+    {view.installed && <DictationOptions />}
   </SettingsGroup>;
 }
 
-// The composer's microphone. Click to start, click again to stop and put
-// the words where the cursor is (onText); Escape throws the recording away.
+const pauseLabel = seconds => (seconds ? `After ${seconds} seconds of silence` : 'Never (click to stop)');
+
+// The microphones this computer has, kept current as they are plugged in.
+function useMicrophones() {
+  const [devices, setDevices] = useState({ defaultLabel: '', microphones: [] });
+  useEffect(() => {
+    const media = navigator.mediaDevices;
+    if (!media?.enumerateDevices) return undefined;
+    let live = true;
+    const refresh = () => media.enumerateDevices().then(list => { if (live) setDevices(listMicrophones(list)); }, () => {});
+    refresh();
+    media.addEventListener('devicechange', refresh);
+    return () => { live = false; media.removeEventListener('devicechange', refresh); };
+  }, []);
+  return devices;
+}
+
+function DictationOptions() {
+  const [prefs, setPrefs] = useState(readDictationPrefs);
+  const { defaultLabel, microphones } = useMicrophones();
+  const change = changes => setPrefs(writeDictationPrefs(changes));
+  const chosen = prefs.microphone ? chooseMicrophone(prefs.microphone, microphones) : null;
+  const selected = !chosen ? '' : chosen.id ?? 'missing';
+  const pick = id => {
+    const device = microphones.find(item => item.id === id);
+    change({ microphone: device ? { id: device.id, label: device.named ? device.label : '' } : null });
+  };
+  return <>
+    <SettingRow label="Microphone" description="Which microphone dictation listens to.">
+      <select value={selected} onChange={event => pick(event.target.value)} aria-label="Microphone">
+        <option value="">System default{defaultLabel ? ` (${defaultLabel})` : ''}</option>
+        {selected === 'missing' && <option value="missing" disabled>{prefs.microphone.label || 'The chosen microphone'} (not connected)</option>}
+        {microphones.map(device => <option key={device.id} value={device.id}>{device.label}</option>)}
+      </select>
+    </SettingRow>
+    <Toggle label="Remove filler words" description="Leave out um, uh, er and hmm. Words such as like or so are kept."
+      checked={prefs.removeFillers} onChange={value => change({ removeFillers: value })} />
+    <SettingRow label="Stop when I pause" description="Dictation ends by itself after this much silence.">
+      <select value={prefs.autoStopSeconds} onChange={event => change({ autoStopSeconds: Number(event.target.value) })} aria-label="Stop when I pause">
+        {PAUSE_CHOICES.map(seconds => <option key={seconds} value={seconds}>{pauseLabel(seconds)}</option>)}
+      </select>
+    </SettingRow>
+  </>;
+}
+
+const WAVE_BARS = 24;
+const silentWave = () => new Array(WAVE_BARS).fill(0);
+
+// The microphone's loudness over the last few seconds, newest on the right,
+// so the user can see it is picking them up.
+export function DictationWave({ levels }) {
+  return <span className="dictation-wave" aria-hidden="true">
+    {levels.map((level, index) => <i key={index} style={{ '--height': level.toFixed(2) }} />)}
+  </span>;
+}
+
+const notConnected = label => new Error(`${label || 'The microphone chosen in Settings'} is not connected, so EDITH is listening with the system default microphone.`);
+
+// The composer's microphone. Click to start: the words appear in the message
+// box while the user speaks (onStart, then onText with all the text so far).
+// Click again, press Enter, or pause (Settings, Dictation) to stop: onEnd
+// gets the final text. Escape throws the recording away: onEnd(null).
 // Before the model is downloaded, a click offers the download instead.
-export function DictationButton({ disabled, onText, onError }) {
+export function DictationButton({ disabled, field, onStart, onText, onEnd, onError }) {
   const { view, download, cancel } = useDictationStatus(onError);
-  const [phase, setPhase] = useState('idle'); // idle | starting | recording | transcribing
+  const [phase, setPhase] = useState('idle'); // idle | starting | recording | finishing
   const [offer, setOffer] = useState(false);
   const [seconds, setSeconds] = useState(0);
-  const [level, setLevel] = useState(0);
-  const recording = useRef(null);
+  const [levels, setLevels] = useState(silentWave);
+  const [pauseSeconds, setPauseSeconds] = useState(0);
+  const session = useRef(null); // { stream, recording, ending }
   const button = useRef(null);
   const mounted = useRef(true);
+  // The stream outlives a render; it always calls the latest props.
+  const props = useRef(null);
+  props.current = { onStart, onText, onEnd, onError };
 
   const finish = useCallback(async () => {
-    const active = recording.current;
-    if (!active) return;
-    recording.current = null;
-    setPhase('transcribing');
+    const active = session.current;
+    if (!active || active.ending) return;
+    active.ending = true;
+    setPhase('finishing');
+    let words = active.stream.text;
     try {
-      const samples = await active.stop();
-      if (samples.length) onText(await api.dictation.transcribe(samples));
-    } catch (error) { onError(error); }
+      await active.recording?.stop();
+      words = await active.stream.finish();
+    } catch (error) { props.current.onError(error); }
+    if (session.current !== active) return;
+    session.current = null;
+    if (!mounted.current) return;
+    props.current.onEnd(words);
     setPhase('idle');
-  }, [onText, onError]);
-  const discard = useCallback(() => { recording.current?.cancel(); recording.current = null; setPhase('idle'); }, []);
+  }, []);
+  const discard = useCallback(() => {
+    const active = session.current;
+    if (!active) return;
+    session.current = null;
+    active.recording?.cancel();
+    active.stream.cancel();
+    props.current.onEnd(null);
+    setPhase('idle');
+  }, []);
 
   // A chat switch or closed composer ends the recording without using it.
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; recording.current?.cancel(); }; }, []);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      const active = session.current;
+      session.current = null;
+      active?.recording?.cancel();
+      active?.stream.cancel();
+    };
+  }, []);
   useEffect(() => {
     if (phase !== 'recording') return undefined;
     const started = Date.now();
     setSeconds(0);
     const timer = setInterval(() => setSeconds((Date.now() - started) / 1000), 250);
-    const escape = event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); discard(); } };
-    window.addEventListener('keydown', escape, true);
-    return () => { clearInterval(timer); window.removeEventListener('keydown', escape, true); };
-  }, [phase, discard]);
+    const keys = event => {
+      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); discard(); }
+      // Enter in the message box stops dictating; it does not send.
+      else if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.target === field?.current) {
+        event.preventDefault(); event.stopPropagation(); finish();
+      }
+    };
+    window.addEventListener('keydown', keys, true);
+    return () => { clearInterval(timer); window.removeEventListener('keydown', keys, true); };
+  }, [phase, discard, finish, field]);
   useEffect(() => { if (view?.installed) setOffer(false); }, [view?.installed]);
   useEffect(() => {
     if (!offer) return undefined;
@@ -106,33 +203,62 @@ export function DictationButton({ disabled, onText, onError }) {
   const start = async () => {
     setPhase('starting');
     api.dictation.prepare().catch(() => {});
+    const prefs = readDictationPrefs();
+    const active = { stream: null, recording: null, ending: false };
+    const current = () => session.current === active;
+    active.stream = createDictationStream({
+      transcribe: (samples, options) => api.dictation.transcribe(samples, options),
+      clean: text => cleanDictation(text, prefs),
+      onText: words => { if (current()) props.current.onText(words); },
+      onPause: () => { if (current()) finish(); },
+      onError: error => { if (current()) props.current.onError(error); },
+      pauseSeconds: prefs.autoStopSeconds, maxSeconds: view.maxSeconds,
+    });
+    session.current = active;
+    setLevels(silentWave());
+    setPauseSeconds(prefs.autoStopSeconds);
+    props.current.onStart();
     try {
-      const started = await startRecording({ maxSeconds: view.maxSeconds, onLevel: setLevel, onLimit: finish });
+      const devices = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+      const choice = chooseMicrophone(prefs.microphone, listMicrophones(devices).microphones);
+      const recording = await startRecording({ deviceId: choice.id, maxSeconds: view.maxSeconds,
+        onAudio: samples => active.stream.push(samples),
+        onLevel: loudness => setLevels(previous => [...previous.slice(1), levelHeight(loudness)]),
+        onLimit: () => { if (current()) finish(); } });
       // Gone while the microphone was opening: release it at once.
-      if (!mounted.current) { started.cancel(); return; }
-      recording.current = started;
+      if (!mounted.current || !current()) { recording.cancel(); return; }
+      active.recording = recording;
       setPhase('recording');
-    } catch (error) { onError(error); setPhase('idle'); }
+      if (choice.missing || recording.fellBack) props.current.onError(notConnected(prefs.microphone?.label));
+    } catch (error) {
+      if (!current()) return;
+      session.current = null;
+      active.stream.cancel();
+      props.current.onEnd(null);
+      props.current.onError(error);
+      setPhase('idle');
+    }
   };
   const click = () => {
     if (!view.installed) { setOffer(open => !open); return; }
     if (phase === 'recording') finish();
     else if (phase === 'idle') start();
   };
-  const label = phase === 'recording' ? 'Stop dictating and insert the text' : phase === 'transcribing' ? 'Transcribing…' : 'Dictate';
-  const title = phase === 'recording' ? 'Click to insert what you said, or press Escape to discard it'
-    : view.installed ? 'Dictate: speak, then click again to insert the text' : 'Dictate (needs a one-time download)';
+  const recording = phase === 'recording';
+  const label = recording ? 'Stop dictating' : phase === 'finishing' ? 'Finishing the text…' : 'Dictate';
+  const title = recording ? `Click or press Enter to finish${pauseSeconds ? `, or pause for ${pauseSeconds} seconds` : ''}. Escape discards what you said.`
+    : view.installed ? 'Dictate: your words appear as you speak' : 'Dictate (needs a one-time download)';
 
   return <div className="dictation">
     {offer && <div className="dictation-offer" role="dialog" aria-label="Set up dictation">
       <DictationSetup view={view} onDownload={download} onCancel={cancel} />
     </div>}
-    {phase === 'recording' && <span className="dictation-time" aria-live="off">{clock(seconds)}</span>}
-    <button ref={button} id="dictate" type="button" className={`icon-button dictate-button${phase === 'recording' ? ' recording' : ''}`}
-      style={phase === 'recording' ? { '--level': level.toFixed(2) } : undefined}
-      onClick={click} aria-label={label} aria-pressed={phase === 'recording'} aria-expanded={view.installed ? undefined : offer}
-      title={title} disabled={(disabled && phase !== 'recording') || phase === 'starting' || phase === 'transcribing'}>
-      {phase === 'transcribing' || phase === 'starting' ? <span className="spinner" /> : <Icon name={phase === 'recording' ? 'stop' : 'mic'} />}
+    {recording && <DictationWave levels={levels} />}
+    {recording && <span className="dictation-time" aria-live="off">{clock(seconds)}</span>}
+    <button ref={button} id="dictate" type="button" className={`icon-button dictate-button${recording ? ' recording' : ''}`}
+      onClick={click} aria-label={label} aria-pressed={recording} aria-expanded={view.installed ? undefined : offer}
+      title={title} disabled={(disabled && !recording) || phase === 'starting' || phase === 'finishing'}>
+      {phase === 'finishing' || phase === 'starting' ? <span className="spinner" /> : <Icon name={recording ? 'stop' : 'mic'} />}
     </button>
   </div>;
 }

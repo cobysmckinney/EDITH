@@ -235,8 +235,10 @@ contextBridge.exposeInMainWorld('edith', Object.freeze({
     remove: () => invoke('dictation-remove'),
     // A recording started: main loads the model while the user speaks.
     prepare: () => invoke('dictation-prepare'),
-    transcribe: samples => (samples instanceof Float32Array && samples.length > 0 && samples.length <= MAX_DICTATION_SAMPLES
-      ? invoke('dictation-transcribe', samples) : Promise.reject(new Error('Invalid recording.'))),
+    // options.draft: a live preview of words still being spoken (dictation
+    // decodes the utterance again when it ends).
+    transcribe: (samples, options) => (samples instanceof Float32Array && samples.length > 0 && samples.length <= MAX_DICTATION_SAMPLES
+      ? invoke('dictation-transcribe', samples, { draft: options?.draft === true }) : Promise.reject(new Error('Invalid recording.'))),
   }),
   // The feature tour: which release's tour was seen; markSeen() records the
   // installed release (main picks the version, the renderer cannot).

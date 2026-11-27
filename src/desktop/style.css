@@ -477,11 +477,17 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 #input:focus-visible { outline: 0; }
 .attach-button { height: 40px; width: 34px; }
 /* Dictation: the microphone beside Send. While recording it turns
-   pomegranate and its ring follows the voice (--level, 0..1). */
-.dictation { position: relative; display: flex; align-items: center; gap: 4px; }
+   pomegranate, with a waveform of the microphone's loudness beside it
+   (each bar's --height, 0..1, newest on the right). */
+.dictation { position: relative; display: flex; align-items: center; gap: 6px; }
 .dictate-button { height: 40px; width: 34px; }
-.dictate-button.recording { color: var(--pomegranate); background: var(--pomegranate-deep); box-shadow: 0 0 0 calc(1px + var(--level, 0) * 5px) var(--pomegranate-deep); transition: box-shadow .12s; }
+.dictate-button.recording { color: var(--pomegranate); background: var(--pomegranate-deep); }
 .dictation-time { color: var(--pomegranate); font-size: 12px; font-variant-numeric: tabular-nums; }
+.dictation-wave { display: flex; align-items: center; gap: 2px; height: 24px; }
+.dictation-wave i { width: 2px; height: calc(2px + var(--height, 0) * 22px); border-radius: 1px; background: var(--pomegranate); opacity: calc(.45 + var(--height, 0) * .55); transition: height .09s linear; }
+@media (max-width: 560px) { .dictation-wave i:nth-child(-n+12) { display: none; } }
+@media (prefers-reduced-motion: reduce) { .dictation-wave i { transition: none; } }
+#input[readonly] { cursor: default; }
 .dictation-offer { position: absolute; bottom: calc(100% + 14px); right: -48px; width: min(340px, calc(100vw - 48px)); padding: 14px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--raised); box-shadow: 0 16px 36px var(--shadow); z-index: 3; }
 .dictation-setup { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; font-size: 13px; }
 .dictation-setup a { color: var(--bronze); }

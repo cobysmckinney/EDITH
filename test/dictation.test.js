@@ -8,7 +8,11 @@ import { fileURLToPath } from "node:url";
 import { downloadModel, modelBaseUrl, modelInstalled, modelPaths, modelSize, readModelManifest, removeModel, validateModelManifest } from "../src/dictation/model.js";
 import { createTranscriber, forkNodeWorker, MAX_SECONDS, SAMPLE_RATE, validateSamples } from "../src/dictation/transcriber.js";
 import { createDictationController, dictationSupported, microphonePermissions, workerEnvironment } from "../src/desktop/dictation.js";
-import { insertDictation, joinChunks } from "../src/desktop/renderer/dictation-recorder.js";
+import { insertDictation, levelHeight } from "../src/desktop/renderer/dictation-recorder.js";
+import { createDictationStream, createSpeechGate, joinChunks } from "../src/desktop/renderer/dictation-stream.js";
+import { cleanDictation, removeFillers } from "../src/desktop/renderer/dictation-text.js";
+import { DEFAULT_DICTATION_PREFS, chooseMicrophone, listMicrophones, normalizeDictationPrefs, readDictationPrefs, writeDictationPrefs } from "../src/desktop/renderer/dictation-prefs.js";
+import { diagnosticEvents } from "../src/diagnostics.js";
 
 const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
 const temp = () => mkdtempSync(join(tmpdir(), "edith-dictation-"));
@@ -233,4 +237,175 @@ test("on Linux and macOS the dictation process finds the addon's libraries throu
   assert.equal(workerEnvironment({ env: { DYLD_LIBRARY_PATH: "/x" }, platform: "darwin", arch: "arm64", resolve }).DYLD_LIBRARY_PATH, "/app/node_modules/sherpa-onnx-darwin-arm64:/x");
   const env = { A: "1" };
   assert.equal(workerEnvironment({ env, platform: "win32", arch: "x64", resolve }), env);
+});
+
+// Live dictation: synthetic "speech" and silence, fed in the recorder's
+// tenth-of-a-second chunks, with a stand-in for the model that names what
+// it was given. The speech is a tone in syllables: 0.2 s loud, then 0.05 s
+// much quieter, as a voice dips between words.
+const tone = (seconds, amplitude = 0.1) => {
+  const samples = new Float32Array(Math.round(SAMPLE_RATE * seconds));
+  for (let index = 0; index < samples.length; index++) {
+    const dip = index % 4000 >= 3200 ? 0.03 : 1;
+    samples[index] = dip * amplitude * Math.sin((2 * Math.PI * 220 * index) / SAMPLE_RATE);
+  }
+  return samples;
+};
+const near = (actual, expected, tolerance = 0.15) => Math.abs(actual - expected) <= tolerance;
+const quiet = seconds => new Float32Array(Math.round(SAMPLE_RATE * seconds));
+const audio = (...parts) => joinChunks(parts);
+const tick = () => new Promise(resolve => setImmediate(resolve));
+async function feed(stream, samples) {
+  for (let offset = 0; offset < samples.length; offset += 1600) { stream.push(samples.subarray(offset, offset + 1600)); await tick(); }
+}
+function liveDictation(options = {}) {
+  const calls = [], shown = [], errors = [];
+  let pauses = 0;
+  const stream = createDictationStream({
+    transcribe: async (samples, { draft }) => {
+      calls.push({ seconds: Number((samples.length / SAMPLE_RATE).toFixed(1)), draft });
+      if (options.fail?.(samples, draft)) throw new Error("decode failed");
+      return `${draft ? "draft" : "said"} ${(samples.length / SAMPLE_RATE).toFixed(1)}`;
+    },
+    onText: text => shown.push(text), onPause: () => { pauses++; }, onError: error => errors.push(error.message), ...options,
+  });
+  return { stream, calls, shown, errors, pauses: () => pauses };
+}
+
+test("live dictation shows drafts while the user speaks and the final text of each utterance after a pause", async () => {
+  const { stream, calls, shown } = liveDictation();
+  await feed(stream, audio(quiet(1), tone(2), quiet(1), tone(1), quiet(0.4)));
+  const text = await stream.finish();
+  assert.match(text, /^said \d\.\d said \d\.\d$/);
+  assert.ok(shown.some(value => value.startsWith("draft")), "a draft was shown before the first utterance ended");
+  assert.equal(shown.at(-1), text);
+  // Each utterance keeps about 0.3 s of silence on either side of the speech.
+  const finals = calls.filter(call => !call.draft).map(call => call.seconds);
+  assert.equal(finals.length, 2);
+  assert.ok(near(finals[0], 2.6) && near(finals[1], 1.6), finals.join());
+});
+
+test("a long silence after speech ends dictation once; silence before any speech does not", async () => {
+  const { stream, pauses } = liveDictation({ pauseSeconds: 2 });
+  await feed(stream, quiet(5));
+  assert.equal(pauses(), 0);
+  await feed(stream, audio(tone(1), quiet(1.5)));
+  assert.equal(pauses(), 0);
+  await feed(stream, quiet(1));
+  assert.equal(pauses(), 1);
+  await feed(stream, audio(tone(0.5), quiet(3)));
+  assert.equal(pauses(), 1);
+  const never = liveDictation({ pauseSeconds: 0 });
+  await feed(never.stream, audio(tone(1), quiet(12)));
+  assert.equal(never.pauses(), 0);
+});
+
+test("when no speech is ever detected the whole recording is transcribed, as before streaming", async () => {
+  const { stream, calls } = liveDictation();
+  await feed(stream, tone(1.5, 0.003));
+  assert.equal(await stream.finish(), "said 1.5");
+  assert.deepEqual(calls, [{ seconds: 1.5, draft: false }]);
+  const silent = liveDictation();
+  await feed(silent.stream, quiet(0.1));
+  assert.equal(await silent.stream.finish(), "");
+  assert.equal(silent.calls.length, 0);
+});
+
+test("an utterance without a pause is cut at its quietest moment, never past 20 seconds", async () => {
+  const { stream, calls } = liveDictation();
+  await feed(stream, audio(tone(16), quiet(0.06), tone(8)));
+  await stream.finish();
+  const finals = calls.filter(call => !call.draft).map(call => call.seconds);
+  assert.equal(finals.length, 2);
+  assert.ok(finals.every(seconds => seconds <= 20.3), finals.join());
+  assert.ok(near(finals[0], 16), `cut at the pause: ${finals[0]}`);
+});
+
+test("a discarded dictation shows nothing more; a failed decode keeps the draft and is reported once", async () => {
+  const discarded = liveDictation();
+  await feed(discarded.stream, tone(1.5));
+  const before = discarded.shown.length;
+  discarded.stream.cancel();
+  await feed(discarded.stream, audio(tone(1), quiet(1)));
+  assert.equal(await discarded.stream.finish(), "");
+  assert.equal(discarded.shown.length, before);
+
+  const failing = liveDictation({ fail: (_samples, draft) => !draft });
+  await feed(failing.stream, audio(tone(1.5), quiet(1), tone(1.5), quiet(1)));
+  const text = await failing.stream.finish();
+  assert.deepEqual(failing.errors, ["decode failed"]);
+  assert.match(text, /^draft \d\.\d draft \d\.\d$/);
+});
+
+test("the speech gate learns steady background noise but still hears a voice over it", () => {
+  const gate = createSpeechGate();
+  const frame = loudness => gate(loudness);
+  const noisy = Array.from({ length: 200 }, (_, index) => frame(0.012 + (index % 5) * 0.001));
+  assert.equal(noisy.slice(-50).some(Boolean), false, "a steady fan is not speech after a few seconds");
+  assert.equal(frame(0.08), true);
+  assert.equal(createSpeechGate()(0.002), false);
+});
+
+test("filler sounds are taken out with their commas; real words and the model's casing are kept", () => {
+  assert.equal(removeFillers("Um, so I think we should, uh, ship it."), "So I think we should ship it.");
+  assert.equal(removeFillers("I, uh, think so. Uhm, maybe tomorrow."), "I think so. Maybe tomorrow.");
+  assert.equal(removeFillers("It was like, hmm, fine. So, um"), "It was like fine. So");
+  assert.equal(removeFillers("Send it to Erm Smith? Er, no. Mm."), "Send it to Smith? No.");
+  assert.equal(removeFillers("The umbrella and the hummus."), "The umbrella and the hummus.");
+  assert.equal(removeFillers("Um."), "");
+  assert.equal(cleanDictation(" Um, hello. ", { removeFillers: false }), "Um, hello.");
+  assert.equal(cleanDictation(" Um, hello. "), "Hello.");
+});
+
+test("dictation preferences fall back to the defaults and keep only valid choices", () => {
+  const store = new Map();
+  const storage = { getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, value) };
+  assert.deepEqual(readDictationPrefs(storage), DEFAULT_DICTATION_PREFS);
+  writeDictationPrefs({ autoStopSeconds: 5, microphone: { id: "abc", label: "USB mic" } }, storage);
+  writeDictationPrefs({ removeFillers: false }, storage);
+  assert.deepEqual(readDictationPrefs(storage), { microphone: { id: "abc", label: "USB mic" }, removeFillers: false, autoStopSeconds: 5 });
+  assert.deepEqual(normalizeDictationPrefs({ autoStopSeconds: 7, removeFillers: "yes", microphone: { id: 3 } }), DEFAULT_DICTATION_PREFS);
+  store.set("edith.dictation", "{not json");
+  assert.deepEqual(readDictationPrefs(storage), DEFAULT_DICTATION_PREFS);
+  assert.deepEqual(readDictationPrefs({ getItem() { throw new Error("blocked"); } }), DEFAULT_DICTATION_PREFS);
+});
+
+test("microphones are listed without the default aliases and a saved one is found by id or name", () => {
+  const devices = [
+    { kind: "audioinput", deviceId: "default", label: "Default - Headset (USB)" },
+    { kind: "audioinput", deviceId: "communications", label: "Communications - Headset (USB)" },
+    { kind: "audioinput", deviceId: "a1", label: "Headset (USB)" },
+    { kind: "audioinput", deviceId: "b2", label: "" },
+    { kind: "audiooutput", deviceId: "c3", label: "Speakers" },
+  ];
+  const { defaultLabel, microphones } = listMicrophones(devices);
+  assert.equal(defaultLabel, "Headset (USB)");
+  assert.deepEqual(microphones, [{ id: "a1", label: "Headset (USB)", named: true }, { id: "b2", label: "Microphone 2", named: false }]);
+  assert.deepEqual(chooseMicrophone(null, microphones), { id: null, missing: false });
+  assert.deepEqual(chooseMicrophone({ id: "b2", label: "" }, microphones), { id: "b2", missing: false });
+  assert.deepEqual(chooseMicrophone({ id: "old", label: "Headset (USB)" }, microphones), { id: "a1", missing: false });
+  assert.deepEqual(chooseMicrophone({ id: "old", label: "Microphone 2" }, microphones), { id: null, missing: true });
+});
+
+test("the waveform rises with loudness on a decibel scale", () => {
+  assert.equal(levelHeight(0), 0);
+  assert.equal(levelHeight(0.0005), 0);
+  assert.ok(levelHeight(0.01) > 0.3 && levelHeight(0.01) < 0.5);
+  assert.equal(levelHeight(1), 1);
+});
+
+test("draft decodes are not written to diagnostics; final ones are", async () => {
+  const directory = temp();
+  try {
+    const { manifest, downloads } = fakeModel();
+    await downloadModel(manifest, { directory, baseUrl: "https://example.test/m/", downloads });
+    const controller = createDictationController({ manifest, directory, downloads, supported: true,
+      transcriberFor: () => ({ transcribe: async () => "words", dispose() {} }) });
+    const count = () => diagnosticEvents().filter(event => event.event === "dictation").length;
+    const before = count();
+    assert.equal(await controller.transcribe(recording(), { draft: true }), "words");
+    assert.equal(count(), before);
+    await controller.transcribe(recording());
+    assert.equal(count(), before + 1);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
 });
