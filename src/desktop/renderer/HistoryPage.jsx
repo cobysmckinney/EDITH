@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { PageHeader, Empty } from './ui.jsx';
 
@@ -37,8 +37,11 @@ function SessionRow({ item, open, onResume, onDelete }) {
 }
 
 // Saved conversations: resume one in a chat, or delete it.
-export function HistoryPage({ sessions, openSessionIds, onResume, onDelete }) {
+// focusSearch: changes when the search field should take the keyboard (Ctrl+K).
+export function HistoryPage({ sessions, openSessionIds, onResume, onDelete, focusSearch = 0 }) {
   const [query, setQuery] = useState('');
+  const search = useRef(null);
+  useEffect(() => { if (focusSearch) { search.current?.focus(); search.current?.select(); } }, [focusSearch]);
   const groups = useMemo(() => {
     const needle = query.trim().toLowerCase();
     const filtered = sessions.filter(item => (item.title || '').toLowerCase().includes(needle));
@@ -49,7 +52,7 @@ export function HistoryPage({ sessions, openSessionIds, onResume, onDelete }) {
     <PageHeader title="History" description="Saved and recovered conversations. Opening one continues it in a chat. A bot's conversation and its runs are with the bot." />
     <div className="page-toolbar">
       <label className="session-search"><Icon name="search" size={15} />
-        <input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Search conversations" aria-label="Search conversations" />
+        <input ref={search} type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Search conversations" aria-label="Search conversations" />
       </label>
     </div>
     {groups.map(group => group.items.length > 0 && <section key={group.name} className="session-group" aria-label={group.name}>

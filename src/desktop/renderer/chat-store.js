@@ -192,6 +192,26 @@ function applySide(chat, event) {
   return chat;
 }
 
+// The files a run wrote ('turn-files', just before it finishes): plain,
+// bounded display data. The ids name them for "Show in folder"; the paths
+// stay in the main process.
+const FILE_KINDS = new Set(['created', 'changed', 'moved', 'copied', 'saved']);
+export function turnFilesView(event) {
+  const files = (Array.isArray(event?.files) ? event.files : []).slice(0, 20)
+    .filter(file => file && Number.isSafeInteger(file.id) && file.id > 0 && typeof file.name === 'string' && file.name)
+    .map(file => ({ id: file.id, name: file.name.slice(0, 255), folder: typeof file.folder === 'string' ? file.folder.slice(0, 1024) : '',
+      kind: FILE_KINDS.has(file.kind) ? file.kind : 'changed' }));
+  return { files, more: Number.isSafeInteger(event?.more) && event.more > 0 ? event.more : 0 };
+}
+
+function setTurnFiles(chat, event) {
+  const id = chat.currentTurn;
+  if (!id) return chat;
+  const view = turnFilesView(event);
+  if (!view.files.length) return chat;
+  return { ...chat, turns: { ...chat.turns, [id]: { ...chat.turns[id], files: view } } };
+}
+
 function setTurnUsage(chat, text) {
   const id = chat.currentTurn;
   if (!id || !text) return chat;
@@ -230,6 +250,7 @@ export function applyChatEvent(chat, event, now = Date.now(), replay = false) {
     case 'step-finish': return finishStep(chat, event, now);
     case 'plan': return { ...chat, plan: Array.isArray(event.plan) ? event.plan : [] };
     case 'usage': return { ...setTurnUsage(chat, event.text), sessionUsage: String(event.sessionText ?? '') };
+    case 'turn-files': return setTurnFiles(chat, event);
     case 'activity': return addActivity(chat, activityEntry(`activity-${chat.id}-${event.seq ?? now}`, event, now));
     case 'clear-activity': return { ...chat, activity: [] };
     case 'reasoning-visible': return { ...chat, reasoning: Boolean(event.visible) };

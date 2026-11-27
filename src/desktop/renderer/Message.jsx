@@ -1,8 +1,23 @@
-import React, { memo } from 'react';
+import React, { memo, useState } from 'react';
 import { Markdown } from './Markdown.jsx';
 import { BRAND, BRAND_INITIAL } from './brand.js';
+import { copyText } from './clipboard.js';
 
 export { Markdown };
+
+// Copies text from a user click and says so for a moment.
+export function CopyButton({ text, label = 'Copy', title }) {
+  const [state, setState] = useState(label);
+  const copy = () => copyText(text).then(() => setState('Copied'), () => setState('Copy failed'))
+    .finally(() => setTimeout(() => setState(label), 1500));
+  return <button type="button" className="text-button small-button" onClick={copy} title={title}>{state}</button>;
+}
+
+// A message's own actions (Copy), shown when it is hovered or focused.
+export function MessageActions({ text, label = 'Copy', title = 'Copy as Markdown' }) {
+  if (!String(text ?? '').trim()) return null;
+  return <div className="message-actions"><CopyButton text={text} label={label} title={title} /></div>;
+}
 
 export function Author({ label, error = false, children }) {
   return <div className="message-author">
@@ -51,6 +66,7 @@ export const Message = memo(function Message({ entry, onLearnedAction, author })
   if (user) {
     return <article className="message message-user" aria-label="You">
       <Markdown text={entry.text} />
+      <MessageActions text={entry.text} />
     </article>;
   }
   // A reply outside a run is one from a resumed conversation: it reads like
@@ -59,5 +75,6 @@ export const Message = memo(function Message({ entry, onLearnedAction, author })
   return <article className={`message ${reply ? 'message-reply' : 'message-notice'}${error ? ' message-error' : ''}`} role={error ? 'alert' : undefined}>
     <Author error={error} label={(entry.role === 'EDITH' && author) || ROLE_LABELS[entry.role] || entry.role} />
     <Markdown text={entry.text} />
+    {(reply || entry.role === 'RUN REPORT') && <MessageActions text={entry.text} />}
   </article>;
 });

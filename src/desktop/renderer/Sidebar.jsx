@@ -5,6 +5,12 @@ import { chatStatusView, chatTitle, relativeTime, canSettle, sidebarSections } f
 import { botSidebarView, botChatOf, botChatsWaiting, chatsWithoutBots } from './bots-view.js';
 import { whenLabel } from './ui.jsx';
 import { navLayout, menuIndexAfterKey } from './nav-view.js';
+import { withShortcut } from '../shortcuts.js';
+import { IS_MAC } from './app-shortcuts.js';
+
+// Shortcut keys shown in the tooltips of the controls that have one.
+const SHORTCUT_OF = { history: 'history', settings: 'settings', help: 'shortcuts' };
+const tip = (title, id) => (id ? withShortcut(title, id, { mac: IS_MAC }) : title);
 
 function StatusIcon({ view }) {
   if (view.status === 'working') return <span className="chat-icon chat-icon-working" aria-hidden="true"><span className="spinner" /></span>;
@@ -196,13 +202,13 @@ function MoreMenu({ pages, page, revealed, onNavigate }) {
 function SectionNav({ page, featurePacks, browserOpen, revealMore, onNavigate, onToggleBrowser }) {
   const { pinned, more } = navLayout(featurePacks);
   const item = ({ id, label, icon }, domId = `nav-${id}`) => <button key={id} type="button" id={domId} className="nav-icon"
-    aria-current={page === id ? 'page' : undefined} aria-label={label} title={label} onClick={() => onNavigate(id)}>
+    aria-current={page === id ? 'page' : undefined} aria-label={label} title={tip(label, SHORTCUT_OF[id])} onClick={() => onNavigate(id)}>
     <Icon name={icon} size={17} />
   </button>;
   return <nav className="page-nav" aria-label="Sections">
     <div className="nav-icons">
       {/* Not a page: EDITH's browser opens as a panel beside whatever is shown. */}
-      <button type="button" id="nav-browser" className="nav-icon" aria-pressed={browserOpen} aria-label="Browser" title="Browser" onClick={onToggleBrowser}>
+      <button type="button" id="nav-browser" className="nav-icon" aria-pressed={browserOpen} aria-label="Browser" title={tip('Browser', 'toggle-browser')} onClick={onToggleBrowser}>
         <Icon name="globe" size={17} />
       </button>
       {pinned.map(entry => item(entry))}
@@ -221,9 +227,9 @@ export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, bots,
   return <aside id="sidebar" className={`sidebar${collapsed ? ' collapsed' : ''}`} aria-label="Chats and sections">
     <div className="sidebar-top">
       <span className="brand">{BRAND}</span>
-      <button type="button" className="icon-button" onClick={onToggle} aria-label="Hide sidebar" title="Hide sidebar"><Icon name="panel" size={17} /></button>
+      <button type="button" className="icon-button" onClick={onToggle} aria-label="Hide sidebar" title={tip('Hide sidebar', 'toggle-sidebar')}><Icon name="panel" size={17} /></button>
     </div>
-    <button id="new-chat" type="button" className="new-chat" onClick={onNewChat}><Icon name="plus" size={16} /> New chat</button>
+    <button id="new-chat" type="button" className="new-chat" onClick={onNewChat} title={tip('New chat', 'new-chat')}><Icon name="plus" size={16} /> New chat</button>
     <div className="sidebar-scroll">
       <BotsGroup bots={bots} list={list} selectedChatId={selectedChatId} page={page}
         onOpenBot={onOpenBot} onRunBot={onRunBot} onManageBot={onManageBot} onNewBot={onNewBot} onNavigate={onNavigate} />

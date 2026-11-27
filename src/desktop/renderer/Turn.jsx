@@ -1,9 +1,9 @@
 import React, { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { BRAND } from './brand.js';
 import { Icon } from './Icons.jsx';
-import { Author } from './Message.jsx';
+import { Author, CopyButton, MessageActions } from './Message.jsx';
 import { Markdown } from './Markdown.jsx';
-import { copyText } from './clipboard.js';
+import { replyMarkdown } from './copy-markdown.js';
 import { childSteps, formatElapsed, formatStepDuration, splitTurn, thinkingDuration } from './turns.js';
 import { foldSummary, liveLabel, outcomeView, outputPreview, stepParts } from './chat-store.js';
 
@@ -29,13 +29,6 @@ const Disclosure = ({ open }) => <span className={`disclosure${open ? ' open' : 
 
 const STEP_ICONS = { done: '✓', failed: '✗', stopped: '■' };
 const STEP_STATES = { running: 'Running', done: 'Done', failed: 'Failed', stopped: 'Stopped' };
-
-function CopyButton({ text, label = 'Copy' }) {
-  const [state, setState] = useState(label);
-  const copy = () => copyText(text).then(() => setState('Copied'), () => setState('Copy failed'))
-    .finally(() => setTimeout(() => setState(label), 1500));
-  return <button type="button" className="text-button small-button" onClick={copy}>{state}</button>;
-}
 
 // A step's output, collapsed to its first lines when long.
 function StepOutput({ text }) {
@@ -157,6 +150,26 @@ function Answer({ entries }) {
   return <div className="answer">{entries.map(entry => <Markdown key={entry.id} text={entry.text} />)}</div>;
 }
 
+const FILE_KINDS = { created: 'Created', changed: 'Changed', moved: 'Moved here', copied: 'Copied here', saved: 'Downloaded' };
+
+// The files a finished reply wrote, each with "Show in folder" (which only
+// selects it in the file manager; nothing is opened).
+function ReplyFiles({ files, onReveal }) {
+  if (!files?.files?.length) return null;
+  return <section className="reply-files" aria-label="Files from this reply">
+    <h3 className="reply-files-head"><Icon name="folder" size={14} /> Files</h3>
+    <ul>
+      {files.files.map(file => <li key={file.id} className="reply-file">
+        <span className="reply-file-name" title={file.folder ? `${file.name} in ${file.folder}` : file.name}>{file.name}</span>
+        <span className="reply-file-kind">{FILE_KINDS[file.kind] ?? ''}</span>
+        {file.folder && <span className="reply-file-folder">{file.folder}</span>}
+        {onReveal && <button type="button" className="text-button small-button" onClick={() => onReveal(file.id)} aria-label={`Show ${file.name} in its folder`}>Show in folder</button>}
+      </li>)}
+    </ul>
+    {files.more > 0 && <p className="reply-files-more">and {files.more} more</p>}
+  </section>;
+}
+
 function OutcomeBadge({ outcome }) {
   const view = outcomeView(outcome);
   return view ? <span className={`outcome outcome-${view.tone}`}>{view.label}</span> : null;
@@ -165,7 +178,8 @@ function OutcomeBadge({ outcome }) {
 // Memoized: only the active turn receives the changing phase, so a finished
 // turn re-renders only when its own entries or details change.
 // author: who replies (a bot's name in the chat with that bot).
-export const Turn = memo(function Turn({ entries, turn, phase, phaseSince, showReasoning, author = BRAND }) {
+// onRevealFile(id): "Show in folder" for a file the reply wrote.
+export const Turn = memo(function Turn({ entries, turn, phase, phaseSince, showReasoning, author = BRAND, onRevealFile }) {
   const active = !turn.finishedAt;
   const now = useNow(active);
   const [open, setOpen] = useState(false);
@@ -198,5 +212,7 @@ export const Turn = memo(function Turn({ entries, turn, phase, phaseSince, showR
       {open && <WorkList entries={entries} count={work.length} endAt={endAt} active={false} showReasoning={showReasoning} />}
     </div>}
     <Answer entries={answer} />
+    <ReplyFiles files={turn.files} onReveal={onRevealFile} />
+    <MessageActions text={replyMarkdown(entries)} />
   </article>;
 });

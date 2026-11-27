@@ -10,6 +10,10 @@ import { SkillsPage } from './SkillsPage.jsx';
 import { ScriptsPage } from './ScriptsPage.jsx';
 import { HistoryPage } from './HistoryPage.jsx';
 import { UsagePage } from './UsagePage.jsx';
+import { HelpPage } from './HelpPage.jsx';
+import { useAppShortcuts } from './app-shortcuts.js';
+import { chatAfterShortcut } from '../shortcuts.js';
+import { chatsWithoutBots } from './bots-view.js';
 import { ActivityDrawer } from './ActivityDrawer.jsx';
 import { BrowserPanel } from './BrowserPanel.jsx';
 import { EMPTY_BROWSER_VIEW, browserViewOf, fitsBesideChat, isBrowserSolo, panelShowingMain } from './browser-panel-view.js';
@@ -18,7 +22,7 @@ import { WorkspacePrompt } from './Dialogs.jsx';
 import { Tour } from './Tour.jsx';
 import { startupTour } from './tour-steps.js';
 import { useLoader } from './ui.jsx';
-import { createStore, receiveEvents, hydrate, selectChat, localError, setReasoning, chatsNeedingSnapshot, markLearnedUndone, dismissSide, inputRestored, awaitingUserNotice } from './chat-store.js';
+import { createStore, receiveEvents, hydrate, selectChat, localError, setReasoning, chatsNeedingSnapshot, markLearnedUndone, dismissSide, inputRestored, awaitingUserNotice, sidebarSections } from './chat-store.js';
 
 const api = window.edith;
 const SIDEBAR_KEY = 'edith.sidebarCollapsed';
@@ -184,6 +188,8 @@ export function App() {
   const [tourReveal, setTourReveal] = useState(null); // the menu the current tour step holds open
   const [botFocus, setBotFocus] = useState(null); // { target: bot id | 'new', nonce }
   const [memoryFocus, setMemoryFocus] = useState(null); // { name, nonce }: the Memory page, on one memory
+  const [helpRequest, setHelpRequest] = useState(null); // { topic, query, nonce }: the Help page, on a topic or search
+  const [historySearch, setHistorySearch] = useState(0); // changes when History's search should take the keyboard
   const [launched, setLaunched] = useState(false);
   const [splashGone, setSplashGone] = useState(false);
   const browser = useBrowserPanel();
@@ -372,6 +378,9 @@ export function App() {
     setForeground: allowed => { api.chats.setForeground(allowed).catch(report); },
     // The folder the chat works in; the main process shows the folder dialog.
     pickDirectory: chatId => { api.chats.pickDirectory(chatId).catch(report); },
+    openDirectory: chatId => { api.chats.openDirectory(chatId).catch(report); },
+    // "Show in folder" for a file a reply wrote (an id from its 'turn-files' event).
+    revealFile: (chatId, fileId) => { api.chats.revealFile(chatId, fileId).catch(report); },
     clearDirectory: chatId => { api.chats.clearDirectory(chatId).catch(report); },
     settle: (chatId, settled) => { api.chats.settle(chatId, settled).catch(report); },
     answer: (chatId, requestId, value) => { api.chats.answer(chatId, requestId, value).catch(report); },
@@ -448,6 +457,41 @@ export function App() {
   // A focus request applies to one visit of the Bots page.
   useEffect(() => { if (page !== 'bots') setBotFocus(null); }, [page]);
   const showMemory = useCallback(name => { setMemoryFocus({ name, nonce: Date.now() }); navigate('memory'); }, []);
+  // The Help page, on a topic (an id from its list) or searching for words.
+  const showHelp = useCallback((topic = null, query = '') => { setHelpRequest({ topic, query, nonce: Date.now() }); navigate('help'); }, []);
+  useEffect(() => { if (page !== 'help') setHelpRequest(null); }, [page]);
+  // /help and /docs in the shown chat open Help instead of filling the conversation.
+  useEffect(() => api.chats.onEvent(event => {
+    if (event?.type !== 'open-help' || event.chatId !== storeRef.current.selectedChatId) return;
+    showHelp(typeof event.topic === 'string' ? event.topic : null, typeof event.query === 'string' ? event.query.slice(0, 100) : '');
+  }), []);
+  // Keyboard shortcuts (src/desktop/shortcuts.js). The chats in sidebar order
+  // are the ones the user sees there: waiting, working, then open.
+  const sidebarChatIds = () => {
+    const { attention, working, open } = sidebarSections(chatsWithoutBots(storeRef.current.list, sidebarBots));
+    return [...attention, ...working, ...open].map(item => item.id);
+  };
+  const focusComposer = () => { openPage('chat'); requestAnimationFrame(() => document.getElementById('input')?.focus()); };
+  useAppShortcuts((id, index) => {
+    const goTo = target => { if (target) select(target); };
+    const current = pageRef.current === 'chat' ? storeRef.current.selectedChatId : null;
+    switch (id) {
+      case 'new-chat': newChat(); break;
+      case 'next-chat': goTo(chatAfterShortcut(sidebarChatIds(), current, { step: 1 })); break;
+      case 'previous-chat': goTo(chatAfterShortcut(sidebarChatIds(), current, { step: -1 })); break;
+      case 'chat-number': goTo(chatAfterShortcut(sidebarChatIds(), current, { index })); break;
+      case 'focus-composer': focusComposer(); break;
+      case 'stop': { const shown = storeRef.current.chats[storeRef.current.selectedChatId]; if (shown?.busy) actions.stop(shown.id); break; }
+      case 'toggle-sidebar': toggleSidebar(); break;
+      case 'toggle-browser': browser.toggle(); break;
+      case 'history': navigate('history'); setHistorySearch(Date.now()); break;
+      case 'settings': navigate('settings'); break;
+      case 'shortcuts': showHelp('shortcuts'); break;
+      case 'zoom-in': case 'zoom-out': case 'zoom-reset':
+        api.zoom(id.slice(5)).then(view => setToast(`Text size ${view.percent}%`), report); break;
+      default: break;
+    }
+  });
   useEffect(() => { if (page !== 'memory') setMemoryFocus(null); }, [page]);
   const openSessionIds = useMemo(() => new Set(store.list.map(item => item.sessionId).filter(Boolean)), [store.list]);
   const activity = useMemo(() => {
@@ -484,7 +528,8 @@ export function App() {
       {page === 'skills' && <SkillsPage refresh={refresh} onError={report} onCompose={compose} />}
       {page === 'scripts' && overview?.featurePacks?.windowsAdmin === true && <ScriptsPage refresh={refresh} onError={report} onCompose={compose} />}
       {page === 'usage' && <UsagePage refresh={refresh} />}
-      {page === 'history' && <HistoryPage sessions={store.sessions} openSessionIds={openSessionIds} onResume={id => resume(id)} onDelete={deleteSaved} />}
+      {page === 'history' && <HistoryPage sessions={store.sessions} openSessionIds={openSessionIds} onResume={id => resume(id)} onDelete={deleteSaved} focusSearch={historySearch} />}
+      {page === 'help' && <HelpPage request={helpRequest} onError={report} />}
       {page === 'settings' && <SettingsPanel initial={settings} tab={settingsTab} onTab={setSettingsTab} onSave={saveSettings} onError={report}
         onEditGuidance={() => { if (selectedId) { openPage('chat'); actions.submit(selectedId, '/agents edit').catch(report); } }}
         providers={providers} onProvidersChanged={setProviders} onUseModel={switchModel} onStartTour={startTour} saving={savingSettings} error={settingsError} />}
