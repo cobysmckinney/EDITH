@@ -7,11 +7,9 @@
 import { parseMarkdown, runsText } from "./markdown.js";
 import { zipPackage } from "./zip-writer.js";
 import { xmlText, xmlAttribute } from "./xml.js";
+import { CONTENT_TYPES_NS as CONTENT_TYPES, PACKAGE_RELATIONSHIPS_NS as PACKAGE_RELATIONSHIPS, RELATIONSHIPS_NS as RELATIONSHIPS } from "../ooxml-package.js";
 
 const WORD = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
-const RELATIONSHIPS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
-const PACKAGE_RELATIONSHIPS = "http://schemas.openxmlformats.org/package/2006/relationships";
-const CONTENT_TYPES = "http://schemas.openxmlformats.org/package/2006/content-types";
 const WORD_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml";
 const HEADER = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
 // US Letter with one-inch margins, in twentieths of a point.

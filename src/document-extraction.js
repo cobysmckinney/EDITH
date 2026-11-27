@@ -9,13 +9,13 @@ import { parseDocx } from './docx-extraction.js';
 import { parseXlsx } from './xlsx-extraction.js';
 import { parsePptx } from './pptx-extraction.js';
 import { parsePdf } from './pdf-extraction.js';
+import { MAX_ITEMS, MAX_ITEM_CHARS } from './ooxml-package.js';
 import { searchQuery, searchItems, searchNote } from './document-search.js';
 
 // Office files with images are often several MB; the ZIP reader's per-part
 // and total decompression limits remain the zip-bomb protection.
 const MAX_BYTES = 25_000_000;
-const MAX_RECORDS = 10_000;
-const MAX_ITEM_CHARS = 8_000;
+const MAX_RECORDS = MAX_ITEMS;
 // A page of items is at most this much JSON, like read_file's and web_fetch's
 // 40,000-character pages; the rest of the 60,000-character tool-result
 // budget is for the handle, hash, header and warnings.
@@ -134,8 +134,9 @@ function sheetRows(parsed) {
   }
   return { ...parsed, items: rows };
 }
+// A PDF is parsed in a worker: its result is a promise.
 function parse(bytes, format, signal, deadline) {
-  if (format === 'pdf') return parsePdf(bytes, () => check(signal, deadline));
+  if (format === 'pdf') return parsePdf(bytes, () => check(signal, deadline), signal, deadline);
   if (format === 'docx') return parseDocx(bytes, () => check(signal, deadline));
   if (format === 'xlsx') return sheetRows(parseXlsx(bytes, () => check(signal, deadline)));
   if (format === 'pptx') return parsePptx(bytes, () => check(signal, deadline));
@@ -254,56 +255,48 @@ function openedResult(args, path, sha, format, parsed, signal, deadline) {
   if (args.query === undefined) return firstPage(handle, path, sha, format, parsed, itemCap(args.max_items));
   return searchPage(handle, path, sha, format, parsed, searchQuery(args.query), matchCap(args.max_items), () => check(signal, deadline));
 }
-export function extractDocument(args = {}, context = {}) {
-  if (typeof args.path === 'string' && extname(args.path).toLowerCase() === '.pdf') return extractPdfDocument(args, context);
-  try {
-    if (typeof args.path !== 'string' || !args.path.trim()) throw new Error('extract_document needs a path.');
-    const path = resolveAbsPath(args.path);
-    const format = formats.get(extname(path).toLowerCase());
-    if (!format) throw new Error('Unsupported document format; text, CSV, TSV, PDF, DOCX, XLSX and PPTX only.');
-    checkArguments(args);
-    const deadline = Date.now() + TIME_MS;
-    const { bytes, sha } = load(path, context.signal, deadline);
-    const parsed = cachedParse(sha, format, () => parse(bytes, format, context.signal, deadline));
-    check(context.signal, deadline);
-    return openedResult(args, path, sha, format, parsed, context.signal, deadline);
-  } catch (error) { return { error: error.message, complete: false, warnings: ['Extraction unavailable.'] }; }
-}
-export function readDocumentExcerpt(args = {}, context = {}) {
-  if (handles.get(args.handle)?.format === 'pdf') return readPdfExcerpt(args, context);
-  try {
+// The document a call reads: a path to extract, or the handle of an earlier extraction.
+function documentOf(args, excerpt) {
+  if (excerpt) {
     const entry = handles.get(args.handle);
     if (!entry) throw new Error('Unknown or expired document handle; extract again.');
-    const start = bound(args.start, 1, MAX_RECORDS, 'start');
-    const count = itemCap(args.max_items);
-    const deadline = Date.now() + TIME_MS;
-    const { bytes, sha } = load(entry.path, context.signal, deadline);
-    if (sha !== entry.sha) throw new Error('Source changed since extraction; extract again.');
-    const data = cachedParse(sha, entry.format, () => parse(bytes, entry.format, context.signal, deadline));
-    if (start > data.items.length + 1) throw new Error('Excerpt start is past the end.');
-    check(context.signal, deadline);
-    return laterPage(args.handle, entry.path, sha, entry.format, data, start, count, itemOffset(args.offset));
-  } catch (error) { return { error: error.message, complete: false, warnings: ['Excerpt unavailable.'] }; }
+    return { path: entry.path, format: entry.format, sha: entry.sha };
+  }
+  if (typeof args.path !== 'string' || !args.path.trim()) throw new Error('extract_document needs a path.');
+  const path = resolveAbsPath(args.path);
+  const format = formats.get(extname(path).toLowerCase());
+  if (!format) throw new Error('Unsupported document format; text, CSV, TSV, PDF, DOCX, XLSX and PPTX only.');
+  return { path, format, sha: null };
 }
-
-async function pdfResult(args, context, excerpt) {
+const unavailable = (error, excerpt) => ({ error: error.message, complete: false, warnings: [excerpt ? 'Excerpt unavailable.' : 'Extraction unavailable.'] });
+// extract_document (excerpt false) or read_document_excerpt (true), for every
+// format. The result is a promise when the parse is one (PDF), else a value.
+function readDocument(args, context, excerpt) {
   try {
-    const entry = excerpt ? handles.get(args.handle) : null;
-    const path = entry?.path ?? resolveAbsPath(args.path);
+    const document = documentOf(args, excerpt);
     const start = excerpt ? bound(args.start, 1, MAX_RECORDS, 'start') : 1;
     const count = itemCap(args.max_items);
     if (!excerpt) checkArguments(args);
-    const deadline = Date.now() + PDF_TIME_MS;
-    const { bytes, sha } = load(path, context.signal, deadline);
-    if (excerpt && sha !== entry.sha) throw new Error('Source changed since extraction; extract again.');
-    const parsed = await cachedParse(sha, 'pdf', () => parsePdf(bytes, () => check(context.signal, deadline), context.signal, deadline));
-    if (excerpt && start > parsed.items.length + 1) throw new Error('Excerpt start is past the end.');
-    check(context.signal, deadline);
-    return excerpt ? laterPage(args.handle, path, sha, 'pdf', parsed, start, count, itemOffset(args.offset))
-      : openedResult(args, path, sha, 'pdf', parsed, context.signal, deadline);
-  } catch (error) {
-    return { error: error.message, complete: false, warnings: [excerpt ? 'Excerpt unavailable.' : 'Extraction unavailable.'] };
-  }
+    const deadline = Date.now() + (document.format === 'pdf' ? PDF_TIME_MS : TIME_MS);
+    const { bytes, sha } = load(document.path, context.signal, deadline);
+    if (excerpt && sha !== document.sha) throw new Error('Source changed since extraction; extract again.');
+    const finish = (parsed) => {
+      if (excerpt && start > parsed.items.length + 1) throw new Error('Excerpt start is past the end.');
+      check(context.signal, deadline);
+      return excerpt ? laterPage(args.handle, document.path, sha, document.format, parsed, start, count, itemOffset(args.offset))
+        : openedResult(args, document.path, sha, document.format, parsed, context.signal, deadline);
+    };
+    const parsed = cachedParse(sha, document.format, () => parse(bytes, document.format, context.signal, deadline));
+    if (typeof parsed?.then === 'function') return parsed.then(finish).catch((error) => unavailable(error, excerpt));
+    return finish(parsed);
+  } catch (error) { return unavailable(error, excerpt); }
 }
-function extractPdfDocument(args, context) { return pdfResult(args, context, false); }
-function readPdfExcerpt(args, context) { return pdfResult(args, context, true); }
+// A PDF's result is always a promise, its refusals too.
+const settled = (result, pdf) => (pdf ? Promise.resolve(result) : result);
+export function extractDocument(args = {}, context = {}) {
+  const pdf = typeof args.path === 'string' && extname(args.path).toLowerCase() === '.pdf';
+  return settled(readDocument(args, context, false), pdf);
+}
+export function readDocumentExcerpt(args = {}, context = {}) {
+  return settled(readDocument(args, context, true), handles.get(args.handle)?.format === 'pdf');
+}

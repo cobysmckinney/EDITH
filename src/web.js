@@ -9,6 +9,7 @@ import { readSavedConfig } from "./config.js";
 import { SEARCH_PROVIDERS, readSetting } from "./settings-registry.js";
 import { detectBom } from "./binary.js";
 import { requestSignal } from "./request-signal.js";
+import { readLimited } from "./http-body.js";
 import { assertPublicUrl } from "./web-guard.js";
 import { MAX_DOCUMENT_BYTES, documentExtension, saveDocument } from "./web-downloads.js";
 
@@ -359,26 +360,6 @@ function checkUrl(value) {
   if (!["http:", "https:"].includes(url.protocol)) throw new Error("Only http and https URLs can be fetched.");
   if (url.username || url.password) throw new Error("URLs with embedded credentials are not fetched.");
   return url;
-}
-
-async function readLimited(response, limit) {
-  const reader = response.body?.getReader();
-  if (!reader) return { bytes: Buffer.alloc(0), truncated: false };
-  const chunks = [];
-  let size = 0, truncated = false;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.length;
-    if (size > limit) {
-      chunks.push(value.subarray(0, value.length - (size - limit)));
-      truncated = true;
-      await reader.cancel();
-      break;
-    }
-    chunks.push(value);
-  }
-  return { bytes: Buffer.concat(chunks), truncated };
 }
 
 // Redirects are followed by hand so every hop is checked as a public
