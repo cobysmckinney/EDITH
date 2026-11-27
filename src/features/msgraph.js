@@ -64,6 +64,14 @@ function signInFailure(error) {
   };
 }
 
+// A graph_request step's target, "POST /me/messages/AAMkAGI2…/send": long
+// ids are shortened so the action at the end of the path stays visible.
+export function graphTarget(args = {}) {
+  const path = String(args.path ?? "").split("?")[0].replace(/^https?:\/\/[^/]+/i, "")
+    .split("/").map((part) => part.length > 24 ? `${part.slice(0, 8)}…` : part).join("/");
+  return `${String(args.method ?? "GET").toUpperCase()} ${path}`;
+}
+
 // The feature, built around the process's Microsoft 365 connection
 // (../graph/connection.js). Tests pass their own.
 export function createGraphFeature({ connection = sharedGraphConnection() } = {}) {
@@ -172,6 +180,10 @@ export function createGraphFeature({ connection = sharedGraphConnection() } = {}
 
   return {
     name: "msgraph",
+    present: {
+      graph_status: { label: "Checking Microsoft 365 sign-in" }, graph_sign_in: { label: "Signing in to Microsoft 365" },
+      graph_sign_out: { label: "Signing out of Microsoft 365" }, graph_request: { label: "Microsoft 365", target: graphTarget },
+    },
     group: {
       id: "graph",
       title: "Microsoft 365 (mail, calendar, contacts, tasks, files)",

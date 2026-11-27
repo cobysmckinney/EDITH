@@ -63,6 +63,10 @@ async function eventLogQuery(args = {}, { signal } = {}) {
 
 export default {
   name: "windows-events",
+  present: {
+    event_log_query: { label: "Reading event log", target: (args) => args.log || args.host || "" },
+    event_log_list: { label: "Listing event logs" },
+  },
   platforms: ["win32"],
   definitions,
   readOnly: ["event_log_query", "event_log_list"],

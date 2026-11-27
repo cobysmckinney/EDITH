@@ -227,6 +227,11 @@ const definitions = [
 
 export default {
   name: "batch-ledger",
+  // How its steps read (src/tool-presentation.js).
+  present: {
+    batch_begin: { label: "Starting batch ledger" }, batch_interpret: { label: "Interpreting batch rows" },
+    batch_read: { label: "Reading batch ledger" }, batch_report: { label: "Reporting batch progress" },
+  },
   definitions,
   readOnly: definitions.map(definition => definition.function.name),
   handlers,

@@ -11,6 +11,7 @@ import { MAX_PARALLEL_TOOLS, APPROVALS_PATH } from "../constants.js";
 import { isReadOnlyTool } from "../tool-definitions.js";
 import { boundToolResult, toolOperationKey, toolResultFingerprint, awaitWithSignal, isToolFailure } from "../tool-results.js";
 import { toolResultMessage } from "../protocol.js";
+import { toolStepSummary } from "../tool-presentation.js";
 import { imageMessageForComputerResult } from "../vision.js";
 import { MAX_IMAGE_BYTES } from "../image-format.js";
 import { recordDiagnostic } from "../diagnostics.js";
@@ -66,19 +67,12 @@ export function groupToolBatches(tools, definitions) {
   return batches;
 }
 
-export function summarizeToolResult(result = {}) {
+// The activity line for a finished call: its error, or the same one-line
+// summary its step row shows (src/tool-presentation.js).
+export function summarizeToolResult(result = {}, tool = null) {
   result ??= {};
   if (result.error) return result.error;
-  if (result.action) return result.action;
-  if (Array.isArray(result.files)) return `${result.files.length} entries`;
-  if (typeof result.exit_code === "number") {
-    const status = result.exit_code === 0 ? "exit 0" : `exit ${result.exit_code}`;
-    const firstLine = String(result.stdout || result.stderr || "")
-      .split(/\r?\n/)
-      .find((line) => line.trim());
-    return firstLine ? `${status} | ${firstLine.trim().slice(0, 160)}` : status;
-  }
-  return "Completed";
+  return toolStepSummary(tool, result, isToolFailure(result));
 }
 
 export const yieldToEventLoop = () => new Promise((resolve) => setImmediate(resolve));
@@ -427,9 +421,9 @@ export function installToolDispatch(ctx) {
     // Always close the step, even after /stop, so no UI step keeps spinning;
     // a cancelled result carries its own stopped/not-executed status.
     sink.toolFinished(tool, result);
-    if (!turn.signal.aborted) sink.activity(summarizeToolResult(result), "detail");
+    if (!turn.signal.aborted) sink.activity(summarizeToolResult(result, tool), "detail");
     const failed = isToolFailure(result);
-    ctx.recordToolCall?.(turn, tool, result, failed, failed ? summarizeToolResult(result) : "");
+    ctx.recordToolCall?.(turn, tool, result, failed, failed ? summarizeToolResult(result, tool) : "");
     turn.onToolOutcome?.(tool, result, failed);
     detectRepetition(turn, tool, result, failed);
     if (tool.name === "computer") queueObservationImage(turn, tool, result);

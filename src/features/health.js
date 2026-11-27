@@ -187,6 +187,11 @@ export function healthJobSummary(health) {
 
 export default {
   name: "health",
+  present: {
+    health_check_run: { label: "Running health checks" }, health_baseline: { label: "Saving health baseline" },
+    health_check_define: { label: "Defining health check" }, health_check_list: { label: "Listing health checks" },
+    health_schedule: { label: "Scheduling health checks" },
+  },
   platforms: ["win32"],
   definitions,
   readOnly: ["health_check_run", "health_check_list"],

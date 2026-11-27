@@ -1,35 +1,15 @@
 import { recordDiagnostic } from '../diagnostics.js';
 import { formatToolApproval } from '../ui-helpers.js';
 import { COMMAND_DETAILS, describeTool } from '../repl-style.js';
-import { toolResultDetail, isToolFailure } from '../tool-results.js';
+import { isToolFailure } from '../tool-results.js';
+import { toolStepSummary, toolStepDetail } from '../tool-presentation.js';
 import { createProgressThrottle, cleanProgressText } from './step-progress.js';
 import { MAX_SIDE_QUESTION_CHARS } from '../agent/side-question.js';
 import { activityFields } from './activity-event.js';
 
-const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-const firstLine = (text) => String(text ?? '').split(/\r?\n/).find((line) => line.trim())?.trim().slice(0, 200) ?? '';
-
 // A subagent's report counts as a failed step when it failed or was stopped.
 export function stepFailed(result) {
   return isToolFailure(result) || (result?.action === 'agent_report' && ['failed', 'stopped'].includes(result.status));
-}
-
-// One line for a step row. Failures lead with the error or stderr, since that
-// is what explains them. A subagent's row shows its status and summary.
-function stepSummary(result, failed) {
-  if (result?.action === 'agent_report') {
-    const detail = firstLine(result.summary) || firstLine(result.gaps?.[0]);
-    return detail ? `${result.status} · ${detail}` : String(result.status ?? 'done');
-  }
-  if (failed) {
-    if (result?.error) return firstLine(result.error);
-    return `exit ${result.exit_code} · ${firstLine(result.stderr) || firstLine(result.stdout) || 'command failed'}`;
-  }
-  if (typeof result?.exit_code === 'number') return firstLine(result.stdout) || 'exit 0';
-  if (Array.isArray(result?.files)) return count(result.files.length, 'entry', 'entries');
-  if (Array.isArray(result?.matches)) return count(result.matches.length, 'match', 'matches');
-  if (typeof result?.total_lines === 'number') return count(result.total_lines, 'line', 'lines');
-  return typeof result?.action === 'string' ? result.action.replaceAll('_', ' ') : 'done';
 }
 
 // Command-safety findings as plain, bounded strings: { category, label, reason }.
@@ -278,8 +258,8 @@ export function createDesktopUI(send, onClose = () => {}) {
       const step = steps.get(tool) ?? startStep(tool, nested);
       steps.delete(tool);
       progress.drop(step.id);
-      emit('step-finish', { id: step.id, ok: !failed, summary: stepSummary(result, failed),
-        detail: toolResultDetail(result), duration_ms: Date.now() - step.startedAt });
+      emit('step-finish', { id: step.id, ok: !failed, summary: toolStepSummary(tool, result, failed),
+        detail: toolStepDetail(tool, result), duration_ms: Date.now() - step.startedAt });
       for (const warning of result?.warnings || []) ui.activity(warning, 'warning');
     },
     // Output a running tool produced so far: a chunk to append to its row.

@@ -9,6 +9,7 @@ import {
   TARGET_TYPES, planChange, snapshotChange, previewChange, applyChange, verifyChange, rollbackChange, changeLog,
   applyApprovalDetail, rollbackApprovalDetail, scriptApprovalDetail, assessChangeTool,
 } from "../changes.js";
+import { commonTarget } from "../tool-presentation.js";
 
 // Approval-time checks: the risk of the model-written PowerShell that
 // snapshot, preview and verify run, running as Administrator through the
@@ -88,6 +89,14 @@ const definitions = [
 
 export const changesFeature = {
   name: "changes",
+  present: {
+    change_plan: { label: "Planning change" }, change_snapshot: { label: "Capturing change state", target: (args) => commonTarget(args) || args.id },
+    change_preview: { label: "Previewing change", target: (args) => commonTarget(args) || args.id },
+    change_apply: { label: "Applying change", target: (args) => commonTarget(args) || args.id },
+    change_verify: { label: "Verifying change", target: (args) => commonTarget(args) || args.id },
+    change_rollback: { label: "Rolling back change", target: (args) => commonTarget(args) || args.id },
+    change_log: { label: "Reading change log", target: (args) => commonTarget(args) || args.id || args.target },
+  },
   platforms: ["win32"],
   definitions,
   readOnly: ["change_log"],

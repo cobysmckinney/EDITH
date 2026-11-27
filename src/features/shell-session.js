@@ -87,6 +87,7 @@ async function closeSession(state) {
 
 export default {
   name: "shell-session",
+  present: { shell_session: { label: "Checking shell session" } },
   // Without a persistent session there is nothing to inspect or reset, so the
   // tool is not offered where every call is its own process.
   definitions: persistent ? [SHELL_SESSION_TOOL_DEFINITION] : [],

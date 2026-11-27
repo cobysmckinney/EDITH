@@ -35,6 +35,7 @@ async function handleCheckScript(args = {}, context = {}) {
 
 export default {
   name: "script-check",
+  present: { check_script: { label: "Checking script" } },
   platforms: ["win32"],
   definitions: [CHECK_SCRIPT_DEFINITION],
   readOnly: ["check_script"],

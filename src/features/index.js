@@ -132,6 +132,12 @@
 //                fields for the run's result), keep(result) returns the
 //                bounded fields stored on the job entry, evidence is the run
 //                record's evidence line and label names the job in errors.
+//   present:     { toolName: { label, target?, summary?, detail? } }, optional.
+//                How the feature's tool calls read in the step rows, the
+//                terminal and the activity line (src/tool-presentation.js):
+//                label is text or (args) => text, target(args) the text after
+//                it, summary(result, args) one line, detail(result, args) the
+//                expanded plain text. Plain text only, never HTML.
 //   background(): optional. Periodic work that belongs to no chat (Microsoft
 //                365 keeps its sign-in fresh). The long-lived EDITH processes
 //                (desktop, terminal, scheduler daemon) call it once after
@@ -155,6 +161,7 @@ import msgraph from "./msgraph.js";
 import skillEdit from "./skill-edit.js";
 import { loadWindowsAdminPack } from "./windows-admin.js";
 import { declareInteractiveWebRoute } from "../web-routing.js";
+import { declareToolPresentations } from "../tool-presentation.js";
 
 const admin = await loadWindowsAdminPack();
 
@@ -184,6 +191,11 @@ export function featureList() { return FEATURES; }
 
 // Core wording about interactive web pages follows the feature that owns them.
 declareInteractiveWebRoute(FEATURES.find((feature) => feature.webRoute)?.webRoute ?? null);
+
+// How each feature's tool calls read (see `present` above). Declared for every
+// feature imported here, even one unavailable in this process: a label is
+// plain metadata, and a saved conversation may show that feature's steps.
+for (const feature of ALL_FEATURES) declareToolPresentations(feature.present);
 
 // Runs a feature action (see `actions` above) on this chat's state of the
 // feature that declares it; undefined when no loaded feature does.

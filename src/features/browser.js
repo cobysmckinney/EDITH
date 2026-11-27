@@ -85,8 +85,19 @@ async function approvalDetail(args = {}) {
 }
 definition.approvalDetail = approvalDetail;
 
+// Step labels by operation. Typed text is never part of a label.
+const BROWSER_LABELS = {
+  status: "Checking browser", tabs: "Listing tabs", open: "Opening page", navigate: "Opening page", back: "Going back",
+  forward: "Going forward", reload: "Reloading page", close_tab: "Closing tab", show: "Showing tab", snapshot: "Reading page",
+  read: "Reading page text", screenshot: "Looking at page", click: "Clicking on page", type: "Typing on page",
+  press: "Pressing key", select: "Choosing option", scroll: "Scrolling page", upload: "Attaching files",
+  wait_for: "Waiting for page", dialog: "Answering page dialog", downloads: "Checking downloads",
+};
+
 export default {
   name: "browser",
+  // How its steps read, by operation (src/tool-presentation.js).
+  present: { [BROWSER_TOOL_NAME]: { label: (args) => BROWSER_LABELS[args.operation] || "Using browser" } },
   // Only the desktop app has the embedded browser.
   available: () => Boolean(process.versions.electron),
   definitions: [definition],
