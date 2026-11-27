@@ -9,7 +9,7 @@ const api = window.edith;
 const SEARCH_DELAY_MS = 150;
 
 // The manual, topic by topic: the commands, the keyboard shortcuts and the
-// sections of the README, rendered with the safe Markdown view (never raw
+// files of docs/, rendered with the safe Markdown view (never raw
 // HTML). Typing narrows the topics, and the headings that mention the words.
 // request: { topic, query, nonce } from /help, /docs or Ctrl+/; each new
 // nonce shows that topic or search.

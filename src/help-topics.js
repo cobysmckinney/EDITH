@@ -1,29 +1,22 @@
 // The manual as topics, for the desktop's Help page and the terminal's /docs.
-// The program's own README (a man page) is split on its section headings
-// (all-capital lines at the left margin); each section is one topic, and the
-// terms inside it (a short line followed by indented text) are its headings.
-// The commands topic comes from the command catalog. Only the program's own
-// README is read: a topic is asked for by an id from this list, never a path.
-import { readFileSync, statSync } from "node:fs";
-import { README_PATH } from "./constants.js";
+// The manual is the program's own docs/ folder: each docs/<id>.md file is one
+// topic, titled by its "# " heading, and its "## " headings are the topic's
+// headings. The topics follow the order of the documentation index in
+// README.md. The commands topic comes from the command catalog (docs/commands.md
+// is generated from the same catalog). Only the program's own docs folder is
+// read: a topic is asked for by an id from this list, never a path.
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { DOCS_DIR } from "./constants.js";
 import { COMMANDS } from "./agent/command-catalog.js";
 
 export const TOPIC_ID = /^[a-z0-9-]{1,64}$/;
 export const MAX_HELP_QUERY_CHARS = 100;
-const SECTION_HEADING = /^[A-Z][A-Z0-9 ,/&()'.:+-]*[A-Z0-9)]$/;
-// The man page's sections that say nothing a user looks up.
-const SKIPPED_SECTIONS = new Set(["NAME", "SEE ALSO"]);
-const TITLE_WORDS = { "agents.md": "AGENTS.md", "(graph)": "(Graph)", microsoft: "Microsoft", edith: "EDITH" };
+const DOC_FILE = /^([a-z0-9-]{1,64})\.md$/;
+// docs/commands.md repeats the catalog, which the commands topic shows.
+const GENERATED_TOPICS = new Set(["commands"]);
 
-const indentOf = (line) => line.length - line.trimStart().length;
 const slug = (text) => text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64) || "topic";
-
-// "DESKTOP EXPERIENCE" -> "Desktop experience".
-export function topicTitle(heading) {
-  const words = heading.toLowerCase().split(" ").map((word) => TITLE_WORDS[word] ?? word);
-  const title = words.join(" ");
-  return title.charAt(0).toUpperCase() + title.slice(1);
-}
 
 // Text wrapped by hand at about 80 columns reads as one paragraph: a line
 // joins the one before it when that one ran long and this one is not a list
@@ -46,60 +39,27 @@ export function joinWrapped(lines) {
   return out;
 }
 
-// One section's man-page text as Markdown: terms become "### term" headings,
-// text under them paragraphs, and deeper-indented lines code blocks.
-export function sectionMarkdown(lines) {
-  const out = [];
-  const blocks = [];
-  let block = [];
-  for (const line of lines) {
-    if (line.trim()) block.push(line);
-    else if (block.length) { blocks.push(block); block = []; }
-  }
-  if (block.length) blocks.push(block);
-  const base = Math.min(...lines.filter((line) => line.trim()).map(indentOf));
-  for (const lines of blocks) {
-    for (let index = 0; index < lines.length; index++) {
-      const line = lines[index];
-      const indent = indentOf(line) - base;
-      const next = lines[index + 1];
-      if (index === 0 && indent === 0 && next && indentOf(next) - base >= 4 && line.trim().length <= 100) {
-        out.push(`### ${line.trim()}`);
-        continue;
-      }
-      if (indent >= 6) {
-        const code = [];
-        while (index < lines.length && indentOf(lines[index]) - base >= 6) code.push(lines[index++]);
-        index--;
-        const strip = Math.min(...code.map(indentOf));
-        out.push("```", ...code.map((item) => item.slice(strip)), "```");
-        continue;
-      }
-      out.push(line.trim());
-    }
-    out.push("");
-  }
-  return joinWrapped(out).join("\n").trim();
-}
+const COMMENT = /<!--[\s\S]*?-->[ \t]*\n?/g;
+// A link to another page of the manual reads as its text: Help shows topics,
+// not files, and only web links open.
+const LOCAL_LINK = /\[([^\]\n]+)\]\((?![a-z][a-z0-9+.-]*:)[^()\s]*\)/gi;
 
-// [{ id, title, markdown, raw }] from the man page's text.
-export function parseManual(text) {
-  const sections = [];
-  let current = null;
-  for (const line of String(text).split(/\r?\n/)) {
-    if (SECTION_HEADING.test(line) && line === line.trimStart()) {
-      current = { heading: line.trim(), lines: [] };
-      sections.push(current);
-    } else if (current && !/^EDITH \S+ {2,}.*EDITH\(1\)$/.test(line)) current.lines.push(line);
-  }
-  const used = new Set();
-  return sections.filter((section) => !SKIPPED_SECTIONS.has(section.heading) && section.lines.some((line) => line.trim())).map((section) => {
-    let id = slug(section.heading);
-    for (let n = 2; used.has(id); n++) id = `${slug(section.heading).slice(0, 60)}-${n}`;
-    used.add(id);
-    return { id, title: topicTitle(section.heading), markdown: sectionMarkdown(section.lines),
-      raw: `${section.heading}\n${section.lines.join("\n").replace(/\s+$/, "")}` };
+// One docs file as a topic: { id, title, markdown, raw }. markdown is what
+// Help shows: the title line removed and every heading one level down, so the
+// file's "## " sections are the topic's "### " headings. raw is the file as
+// the terminal shows it, without comments.
+export function parseDoc(id, text) {
+  const raw = String(text).replace(/\r\n?/g, "\n").replace(COMMENT, "").trim();
+  const lines = raw.split("\n");
+  const titleAt = lines.findIndex((line) => /^# \S/.test(line));
+  const title = titleAt >= 0 ? lines[titleAt].slice(2).trim() : id;
+  let code = false;
+  const body = lines.filter((_, index) => index !== titleAt).map((line) => {
+    if (line.trimStart().startsWith("```")) code = !code;
+    else if (!code && /^#{2,5} /.test(line)) return `#${line}`;
+    return code ? line : line.replace(LOCAL_LINK, "$1");
   });
+  return { id, title, markdown: body.join("\n").trim(), raw };
 }
 
 // The commands topic: each command (the terminal-only ones only when asked)
@@ -124,20 +84,40 @@ function subsections(markdown) {
   return parts;
 }
 
+// The topic ids in the order of README.md's "## Documentation" index (links
+// to docs/<id>.md), then any other docs file alphabetically.
+function orderedIds(dir, ids) {
+  let index = "";
+  try { index = readFileSync(join(dir, "..", "README.md"), "utf8"); } catch { /* no index: alphabetical */ }
+  index = index.slice(Math.max(0, index.search(/^## Documentation\s*$/m)));
+  const listed = [...index.matchAll(/\]\(docs\/([a-z0-9-]{1,64})\.md[)#]/g)].map((match) => match[1]);
+  const known = new Set(ids);
+  const order = [...new Set(listed)].filter((id) => known.has(id));
+  return [...order, ...ids.filter((id) => !order.includes(id)).sort()];
+}
+
+function stampOf(path) {
+  try { return statSync(path).mtimeMs; } catch { return "missing"; }
+}
+
 let cache = null;
-function manualTopics(path) {
-  let stamp = "missing";
-  try { stamp = `${statSync(path).mtimeMs}`; } catch { /* no manual */ }
-  if (cache?.path === path && cache.stamp === stamp) return cache.topics;
-  let topics = [];
-  try { topics = parseManual(readFileSync(path, "utf8")); } catch { /* no manual: commands only */ }
-  cache = { path, stamp, topics };
+function manualTopics(dir) {
+  let names = [];
+  try { names = readdirSync(dir).filter((name) => DOC_FILE.test(name)); } catch { /* no manual: commands only */ }
+  const stamp = [stampOf(join(dir, "..", "README.md")), ...names.map((name) => `${name}:${stampOf(join(dir, name))}`)].join("|");
+  if (cache?.dir === dir && cache.stamp === stamp) return cache.topics;
+  const ids = names.map((name) => DOC_FILE.exec(name)[1]).filter((id) => !GENERATED_TOPICS.has(id));
+  const topics = [];
+  for (const id of orderedIds(dir, ids)) {
+    try { topics.push(parseDoc(id, readFileSync(join(dir, `${id}.md`), "utf8"))); } catch { /* unreadable: left out */ }
+  }
+  cache = { dir, stamp, topics };
   return topics;
 }
 
-// Every topic: the commands first, then the manual's sections in order.
-export function allTopics({ path = README_PATH, desktop = true } = {}) {
-  return [commandsTopic({ desktop }), ...manualTopics(path).filter((topic) => topic.id !== "commands")];
+// Every topic: the commands first, then the manual's files in index order.
+export function allTopics({ dir = DOCS_DIR, desktop = true } = {}) {
+  return [commandsTopic({ desktop }), ...manualTopics(dir)];
 }
 
 // The topic list: [{ id, title, headings }]. With a query, only the topics
@@ -166,12 +146,15 @@ export function helpTopic(id, options = {}) {
 }
 
 // The topic a typed name means (/docs schedule): an id, a title, or the
-// start of one. null when none does.
+// start of one; failing those, the topic with a heading that starts with it
+// (/docs keyboard finds the desktop topic's "Keyboard shortcuts"). null when
+// none does.
 export function findTopic(name, options = {}) {
   const wanted = String(name ?? "").trim().toLowerCase();
   if (!wanted) return null;
   const topics = allTopics(options);
   const wantedSlug = slug(wanted);
   return topics.find((topic) => topic.id === wantedSlug || topic.title.toLowerCase() === wanted)
-    ?? topics.find((topic) => topic.id.startsWith(wantedSlug) || topic.title.toLowerCase().startsWith(wanted)) ?? null;
+    ?? topics.find((topic) => topic.id.startsWith(wantedSlug) || topic.title.toLowerCase().startsWith(wanted))
+    ?? topics.find((topic) => subsections(topic.markdown).some((part) => part.heading.toLowerCase().startsWith(wanted))) ?? null;
 }

@@ -391,9 +391,9 @@ try {
     await send('/help '); // the space closes the command menu, so Enter sends
     await until("document.querySelector('.help-article .help-title')?.textContent === 'Commands'");
     const everything = await js("document.querySelectorAll('.help-topic').length");
-    assert(everything > 20, `Help lists the manual's topics (${everything})`);
-    await fill('.help-page input[type=search]', 'schedule');
-    await until(`document.querySelectorAll('.help-topic').length < ${everything} && [...document.querySelectorAll('.help-topic')].some(node => node.textContent === 'Scheduled tasks')`);
+    assert(everything > 12, `Help lists the manual's topics (${everything})`);
+    await fill('.help-page input[type=search]', 'notebook');
+    await until(`document.querySelectorAll('.help-topic').length < ${everything} && [...document.querySelectorAll('.help-topic')].some(node => node.textContent === 'Bots and scheduled tasks')`);
     assert.equal(await js("document.querySelector('.help-article').innerHTML.includes('<script')"), false);
     await shot('help');
     // Ctrl+/ shows the shortcuts; Ctrl+K opens History with its search focused.

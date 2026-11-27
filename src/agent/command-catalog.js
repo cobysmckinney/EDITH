@@ -232,7 +232,7 @@ function wrapHelp(text, indent) {
 const CONFIG_TUNING = [
   ...SETTINGS.filter((entry) => entry.help).map((entry) => `${entry.key}\n${wrapHelp(
     `${entry.description} Default ${formatSettingValue(entry, entry.default)}; ${describeSettingRange(entry)}.`, "                   ")}`),
-  wrapHelp("Read from ~/.edith/config before each request; edits apply to the next one. /config lists every setting with its value and where it comes from, and changes one.", ""),
+  wrapHelp("Read from ~/.edith/config before each request; edits apply to the next one. /config lists every setting with its value and where it comes from, and changes one; /docs configuration describes every key.", ""),
 ].join("\n");
 
 const HELP_REFERENCE = `DOCUMENTS AND BATCHES

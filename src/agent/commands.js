@@ -3,7 +3,7 @@
 // its handler and checks at startup that the two lists agree.
 import { existsSync } from "node:fs";
 import { allTopics, findTopic, MAX_HELP_QUERY_CHARS } from "../help-topics.js";
-import { README_PATH, SKILLS_DIR, SKILL_NAME_PATTERN, CONFIG_PATH, SUBAGENTS_DIR } from "../constants.js";
+import { DOCS_DIR, SKILLS_DIR, SKILL_NAME_PATTERN, CONFIG_PATH, SUBAGENTS_DIR } from "../constants.js";
 import { findProfile, profileLine } from "../subagents/profiles.js";
 import { cuaForegroundAllowed, setCuaForegroundAllowed } from "../computer/cua.js";
 import { readTunables } from "../config.js";
@@ -201,7 +201,7 @@ export function installCommands(ctx) {
   function docsCommand(argument) {
     const topic = findTopic(argument, { desktop: Boolean(ui.openHelp) });
     if (ui.openHelp) return ui.openHelp(topic?.id ?? null, topic ? "" : argument.slice(0, MAX_HELP_QUERY_CHARS));
-    if (!existsSync(README_PATH)) return display("Docs", "The manual (README) was not found next to the program.");
+    if (!existsSync(DOCS_DIR)) return display("Docs", "The manual (the docs folder) was not found next to the program.");
     if (topic) return ui.notice(topic.title, topic.raw);
     const index = allTopics({ desktop: false }).map((item) => `  ${item.id.padEnd(30)} ${item.title}`).join("\n");
     const unknown = argument ? `No topic matches "${argument}".\n\n` : "";

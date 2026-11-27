@@ -644,7 +644,7 @@ function installDataHandlers() {
     return true;
   });
   // Help: the manual's topics (with a search), and one topic by a name from
-  // that list. Only the program's own README is read (src/help-topics.js).
+  // that list. Only the program's own docs folder is read (src/help-topics.js).
   handle('help:topics', (query = '') => {
     if (typeof query !== 'string' || query.length > MAX_HELP_QUERY_CHARS) throw new Error('Invalid help search.');
     return helpTopics(query);

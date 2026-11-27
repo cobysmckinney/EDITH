@@ -18,7 +18,7 @@ export const SIDE_ANSWER = 'In EDITH, a side question is answered here from the 
   'Install EDITH and connect your own model to try it.';
 
 // The Help page's topics in the demo: a short stand-in for the manual the
-// app reads from its own README. Searched like the app's (title, headings, text).
+// app reads from its own docs folder. Searched like the app's (title, headings, text).
 export const DEMO_HELP = [
   { id: 'commands', title: 'Commands', markdown: [
     '### /help', 'Opens this Help page on the commands.', '',
