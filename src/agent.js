@@ -1,5 +1,5 @@
 // Public entry for the EDITH agent. createAgent wires the agent modules in
-// src/agent/ around one shared context object (src/agent/context.js):
+// src/agent/ around one shared context object (src/agent/agent-state.js):
 //   recovery.js         session snapshots and crash-recovery checkpoints
 //   host-posts.js       messages the host places in an idle conversation
 //   settings.js         extensions, AGENTS.md guidance, model/tool-mode changes
@@ -28,7 +28,7 @@ import { registerComputerUser } from "./agent/computer-lease.js";
 import { onIncidentSaved } from "./incidents.js";
 import { setDebugStateProvider } from "./debug.js";
 import { interactiveSetup } from "./agent/setup.js";
-import { createAgentContext } from "./agent/context.js";
+import { createAgentContext } from "./agent/agent-state.js";
 import { installDirectory } from "./agent/directory.js";
 import { installRecovery } from "./agent/recovery.js";
 import { installHostPosts } from "./agent/host-posts.js";
@@ -80,7 +80,7 @@ function connectDiagnostics(ctx) {
 
 // dependencies (all optional; tests and hosts override them):
 //   executeLlmCall, fetchAvailableModels, loadCustomTools, saveRecovery,
-//   runtimeSessions, excludeTools, headless  - see src/agent/context.js
+//   runtimeSessions, excludeTools, headless  - see src/agent/agent-state.js
 //   processHooks: false     do not claim process-wide debug/incident hooks
 //   computerSession         { reset(), shutdown() } for the shared Cua session
 //   otherWorkActive()       true while another agent in this process is working;
