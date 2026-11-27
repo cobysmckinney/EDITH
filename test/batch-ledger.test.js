@@ -251,3 +251,12 @@ test("a graph_request bound to a row that was not sent leaves the row free to re
   // The row ledger built by hand (no binding) is still a valid ledger.
   assert.equal(validateBatch(createBatch({ taskId: "t", methodVersion: "m", parameters: {}, source: [{ id: "a", content: "x" }] })).binding, undefined);
 });
+
+test("the data-entry skill names the batch ledger, and every built-in skill still fits the skill budget", async () => {
+  const { readBuiltInSkills } = await import("../src/built-in-skills.js");
+  const { buildSkillsPromptContext } = await import("../src/extensions.js");
+  const skills = readBuiltInSkills();
+  assert.match(skills.find((skill) => skill.name === "data-entry").content, /batch_link[\s\S]*batch_export/);
+  assert.match(skills.find((skill) => skill.name === "ticket-triage").content, /batch tools/);
+  assert.doesNotMatch(buildSkillsPromptContext(skills), /workflows omitted/);
+});
