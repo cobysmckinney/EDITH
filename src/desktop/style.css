@@ -649,6 +649,9 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .bot-section h3 { margin: 0 0 6px; font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--faint); }
 .bot-section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .bot-section-head .row-sub { margin: 0; }
+.bot-notebook-history { margin-top: 12px; }
+.bot-notebook-history h4 { margin: 0; font-size: 13px; }
+.background-offer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; font-size: 12px; color: var(--muted); }
 .bot-notebook-editor { width: 100%; font-family: var(--mono, ui-monospace, monospace); font-size: 13px; }
 .bot-runs { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .bot-run-head { display: flex; align-items: center; gap: 10px; width: 100%; padding: 4px 6px; border: 0; border-radius: 4px; background: none;

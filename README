@@ -318,8 +318,8 @@ CONFIGURATION
            estimates in /usage and the desktop. Estimates only.
 
        SCHEDULER_ENABLED
-           1 (default) lets an open EDITH run scheduled tasks. 0 leaves them
-           to npm start scheduler, or pauses them.
+           1 (default) lets EDITH run scheduled tasks and bots. 0 pauses
+           them all, in every EDITH process.
 
        REQUEST_TIMEOUT_MS / REQUEST_RETRIES
            API timeout (default 300000ms, range 1000..900000) and transient
@@ -956,9 +956,19 @@ SCHEDULED TASKS
        least 5 minutes) or once ("at 2026-09-26 09:00"). Jobs are stored in
        ~/.edith/schedule.json with the workspace they were created in.
 
-       Jobs run while EDITH is open (terminal or desktop), or headless with
-       npm start scheduler, for example from a login item or a systemd user
-       service. A lock file prevents a second active runner. After a crash,
+       Jobs run while EDITH is open (terminal or desktop). To run them while
+       it is closed, turn on "Run scheduled tasks and bots when EDITH is
+       closed" (Settings, General; off by default). It adds a per-user
+       sign-in entry that starts the headless scheduler (node src/main.js
+       scheduler --sign-in) hidden: a value under HKCU\...\CurrentVersion\Run
+       on Windows, ~/.config/autostart/edith-scheduler.desktop on Linux,
+       ~/Library/LaunchAgents/computer.ascii.edith.scheduler.plist on macOS
+       (from the next sign-in). It runs the install folder's launcher, so it
+       keeps working after updates, and closing the window starts it too.
+       Turning it off removes the entry; a background scheduler still running
+       stops between runs. npm start scheduler runs the same scheduler by
+       hand (for a systemd user service, say); only one background scheduler
+       runs at a time. A lock file prevents a second active runner. After a crash,
        a stale lock blocks the scheduler: inspect orphaned children and
        uncertain effects before manually clearing it. A claimed slot is not
        replayed on restart; external writes have no exactly-once guarantee.
@@ -972,7 +982,13 @@ SCHEDULED TASKS
        and announced with a desktop notification. A run that ends without
        reporting (timed out, crashed, failed to start, or interrupted when
        its scheduler stopped) is logged and announced by the scheduler
-       instead, with its outcome and what to check. /schedule lists, pauses,
+       instead, with its outcome and what to check. A notification gives the
+       outcome and the opening of the report (at most 200 characters); while
+       the desktop app runs the scheduler it raises them itself, and clicking
+       one opens that bot's chat or that task's run. A task can be changed in
+       place (Edit on the Schedule page, or update_scheduled_task) without
+       losing its runs; its row lists its recent runs and marks new ones, and
+       "Make this a bot" turns a task into a bot with the same id and runs. /schedule lists, pauses,
        resumes, runs or removes jobs. Run now on a paused task (on the
        Schedule page, or /schedule run) runs it that once and leaves it
        paused; only Resume puts it back on its schedule. Removing a task
@@ -994,7 +1010,12 @@ BOTS
        ends by rewriting the notebook with bot_notebook (at most 8000
        characters; text that looks like a password, token or key is
        refused). The previous notebook version is kept, and Undo last change
-       on the Bots page swaps back to it. You can edit the notebook directly.
+       on the Bots page swaps back to it. The last 30 versions are kept in
+       ~/.edith/bots/<id>.history with who wrote each (a run, the chat, the
+       chat review, you, undo or restore): History on the Bots page shows
+       each version's line diff and restores any of them, and each of the
+       bot's recent runs says whether it changed the notebook, with its diff.
+       Deleting a bot deletes its history. You can edit the notebook directly.
 
        Every bot has its own chat. Click a bot in the sidebar (or Chat on
        the Bots page) to talk to it: ask what it found on its last run,
@@ -1559,7 +1580,8 @@ TOOL EXECUTION PROTOCOLS
 
        bot_create / bot_list / bot_get / bot_update / bot_run /
        bot_notebook / bot_delete, schedule_task / list_scheduled_tasks /
-       cancel_scheduled_task (tool group "bots", loaded on demand)
+       update_scheduled_task / cancel_scheduled_task (tool group "bots",
+       loaded on demand; unattended runs cannot change schedules)
            See BOTS and SCHEDULED TASKS. bot_notebook needs no approval, like memory_save.
 
        graph_status / graph_sign_in / graph_sign_out / graph_request

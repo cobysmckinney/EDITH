@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, dialog, Menu, shell, powerMonitor, powerSaveBlocker, net, utilityProcess } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, Menu, shell, powerMonitor, powerSaveBlocker, net, utilityProcess, Notification } from 'electron';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
@@ -12,6 +12,7 @@ import { windowsAdminAvailable } from '../features/windows-admin.js';
 import * as learning from './learning-data.js';
 import * as bots from './bots-data.js';
 import * as subagents from './subagents-data.js';
+import { createSignInStart } from './autostart.js';
 import { stageAttachmentsFromPaths, stageAttachmentFromBytes, MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES } from '../attachments.js';
 import { listSessions, loadSession, groupSessionsByConversation } from '../sessions.js';
 import { saveConfig, readSavedConfig, guidanceSharingEnabled } from '../config.js';
@@ -74,6 +75,46 @@ function sendEvent(event) {
 }
 // Events that belong to no chat (scheduler, incidents, debug packs).
 const globalActivity = (text, level) => sendEvent({ type: 'activity', ...activityFields(text, level) });
+
+// "Run when EDITH is closed" (src/desktop/autostart.js): the sign-in entry
+// runs the install folder's launcher, so it survives updates. Its status is
+// read from the system at most every STATUS_TTL_MS (the Schedule and Bots
+// views show it) and again after every change.
+const signInStart = createSignInStart({ root: installRoot(PACKAGE_ROOT) });
+const STATUS_TTL_MS = 30_000;
+let signInStatus = null;
+function backgroundStatus({ fresh = false } = {}) {
+  if (fresh || !signInStatus || Date.now() - signInStatus.at > STATUS_TTL_MS) {
+    signInStatus = { at: Date.now(), value: signInStart.status().catch(() => ({ supported: false, enabled: false, running: false, reason: 'Could not be read.' })) };
+  }
+  return signInStatus.value;
+}
+const withBackground = async view => ({ ...view, background: await backgroundStatus() });
+
+// A run's notification, raised here while this window runs the scheduler, so
+// that a click brings EDITH forward on that bot's chat or that task's run
+// (the 'open-run' event). Where the system cannot show it, the run's own
+// kind of notification is shown instead, without the click.
+const shownNotices = new Set();
+async function notifyRun({ title, message, job, result }) {
+  if (!Notification.isSupported()) return sendRunNotification({ title, message });
+  const notice = new Notification({ title, body: message });
+  shownNotices.add(notice);
+  const forget = () => shownNotices.delete(notice);
+  notice.on('click', () => {
+    forget();
+    if (!window || window.isDestroyed()) return;
+    if (window.isMinimized()) window.restore();
+    window.show();
+    window.focus();
+    const bot = job?.kind === 'bot' && bots.validBotId(job.id);
+    sendEvent({ type: 'open-run', jobId: job?.id ?? null, botId: bot ? job.id : null, sessionId: bot ? null : result?.sessionId ?? null });
+  });
+  notice.on('close', forget);
+  notice.on('failed', () => { forget(); sendRunNotification({ title, message }).catch(() => {}); });
+  notice.show();
+  return { ok: true };
+}
 
 // A second EDITH desktop would run its own agent and scheduler against the
 // same ~/.edith state; it quits and the existing window comes forward.
@@ -601,7 +642,16 @@ function installDataHandlers() {
     await shell.openExternal(parsed.href);
     return true;
   });
-  handle('overview', async () => ({ ...data.overviewView(), ...(windowsAdminAvailable() ? (await scriptsData()).scriptsOverview() : {}) }));
+  // since: when the renderer last showed the welcome brief (data.overviewView checks it).
+  handle('overview', async since => ({ ...data.overviewView(since), ...(windowsAdminAvailable() ? (await scriptsData()).scriptsOverview() : {}) }));
+  // "Run when EDITH is closed": the renderer sends only a boolean.
+  handle('autostart', () => backgroundStatus({ fresh: true }));
+  handle('autostart-set', async enabled => {
+    if (typeof enabled !== 'boolean') throw new Error('Invalid setting.');
+    await (enabled ? signInStart.enable() : signInStart.disable());
+    sendEvent({ type: 'schedule-changed' });
+    return backgroundStatus({ fresh: true });
+  });
   handle('usage-report', period => data.usageReportView(period));
   // A memory's "learned in" conversation is one History can open: not a bot's.
   const openableSessions = () => bots.withoutBotSessions(listSessions());
@@ -609,24 +659,30 @@ function installDataHandlers() {
   handle('memory-save', fields => data.saveMemoryFromDesktop(fields, openableSessions()));
   handle('memory-delete', name => data.deleteMemoryFromDesktop(name, openableSessions()));
   handle('memory-undo', (name, version) => data.undoLearnedMemoryFromDesktop(name, version));
-  handle('schedule', () => data.scheduleView());
-  handle('schedule-create', fields => data.createJobFromDesktop(fields, process.cwd()));
-  handle('schedule-action', (id, action) => data.jobActionFromDesktop(id, action));
+  handle('schedule', () => withBackground(data.scheduleView()));
+  handle('schedule-create', fields => withBackground(data.createJobFromDesktop(fields, process.cwd())));
+  handle('schedule-action', async (id, action, payload = null) => {
+    const view = data.jobActionFromDesktop(id, action, payload);
+    // The task is a bot now: its runs leave History with it.
+    if (action === 'make-bot') sendSessions();
+    return withBackground(view);
+  });
   // A bot deleted from a chat (bot_delete) leaves its own chat an ordinary
   // one, with its conversation back in History. Open bot chats are given any
   // run report they are still owed.
   handle('bots', () => {
     if (chats.forgetMissingBots()) sendSessions();
     chats.deliverBotReports();
-    return bots.botsView();
+    return withBackground(bots.botsView());
   });
-  handle('bot-create', fields => bots.createBotFromDesktop(fields, process.cwd()));
+  handle('bot-create', fields => withBackground(bots.createBotFromDesktop(fields, process.cwd())));
+  handle('bot-notebook-history', id => bots.notebookHistoryView(id));
   handle('bot-action', async (id, action, payload) => {
     // Deleting a bot closes its chat first; its conversations move to History.
     if (action === 'remove' && bots.validBotId(id)) await chats.closeBot(id);
     const view = bots.botActionFromDesktop(id, action, payload);
     if (action === 'remove') sendSessions();
-    return view;
+    return withBackground(view);
   });
   // Shows the chat with a bot (its last conversation, or a new one).
   handle('bot-chat', id => { const chat = chats.openBot(id); sendSessions(); return chat; });
@@ -699,7 +755,7 @@ app.whenReady().then(async () => {
   window.webContents.session.setPermissionCheckHandler(permissions.check);
   window.on('focus', () => window.flashFrame(false));
   chats = createChats();
-  const scheduler = startScheduler({ notify: sendRunNotification, onEvent: ({ type, job, result, removed }) => {
+  const scheduler = startScheduler({ notify: notifyRun, ownerNotifies: true, role: 'desktop', onEvent: ({ type, job, result, removed }) => {
     globalActivity(type === 'started' ? `Scheduled task started: ${job.name}` : `Scheduled task ${job.name}: ${result.outcome}`);
     sendEvent({ type: 'schedule-changed' });
     if (type === 'finished') sendSessions();
@@ -711,6 +767,10 @@ app.whenReady().then(async () => {
     }
   } });
   app.on('before-quit', () => scheduler.stop());
+  // With "Run when EDITH is closed" on, the background scheduler takes over
+  // when this window goes; an entry left pointing elsewhere is fixed now.
+  const handOverScheduler = () => { try { signInStart.startNow(); } catch (error) { recordDiagnostic('background_scheduler_start_failed', { phase: 'desktop', error }); } };
+  signInStart.repair().catch(() => {});
   // Keep the PC from idle-sleeping while work runs; desktop actions pause while the screen is locked.
   const power = installPowerAwareness({ powerMonitor, powerSaveBlocker,
     isBusy: () => chats.anyWorking() || scheduler.running,
@@ -746,6 +806,7 @@ app.whenReady().then(async () => {
   const continueInBackground = () => {
     inBackground = true;
     scheduler.stop();
+    handOverScheduler();
     // Another window may now start and take over the scheduler and updates.
     app.releaseSingleInstanceLock();
     const count = chats.drain({ onDone: () => app.quit() });
@@ -765,6 +826,7 @@ app.whenReady().then(async () => {
     // The browser's hidden window goes first, so closing this one ends EDITH.
     const finish = () => { browser.dispose(); if (!window.isDestroyed()) window.destroy(); };
     scheduler.stop();
+    handOverScheduler();
     chats.quitAll({ timeoutMs: 15_000 }).then(finish, finish);
     startNewWindow();
   });

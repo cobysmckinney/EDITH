@@ -58,6 +58,24 @@ function TextSetting({ value, saved, onCommit, secret = false, ...input }) {
     onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); commit(); } }} />;
 }
 
+// "Run when EDITH is closed": a sign-in entry main creates or removes
+// (src/desktop/autostart.js). Its state is the system's, not a setting.
+function BackgroundToggle() {
+  const [status, setStatus] = useState(null);
+  const [error, setError] = useState('');
+  useEffect(() => { window.edith.autostart.status().then(setStatus, problem => setError(problem.message)); }, []);
+  const change = enabled => { setError(''); window.edith.autostart.set(enabled).then(setStatus, problem => setError(problem.message)); };
+  if (!status && !error) return null;
+  const note = !status ? '' : !status.supported ? status.reason || 'Not available here.'
+    : status.enabled && status.switchedOffElsewhere ? 'Switched off in the system\'s startup apps; turn it on there, or off and on here.'
+      : 'Starts a background scheduler when you sign in and when you close EDITH. Off: tasks and bots wait until EDITH is open.';
+  return <>
+    <Toggle label="Run scheduled tasks and bots when EDITH is closed" description={note}
+      checked={Boolean(status?.enabled)} onChange={change} />
+    {error && <p className="form-error" role="alert">{error}</p>}
+  </>;
+}
+
 function GeneralSettings({ values, commit, onEditGuidance }) {
   return <>
     <SettingsGroup title="Safety" description="Rules for individual tools are under Permissions.">
@@ -79,8 +97,9 @@ function GeneralSettings({ values, commit, onEditGuidance }) {
       </SettingRow>
     </SettingsGroup>
     <SettingsGroup title="Scheduled tasks">
-      <Toggle label="Run scheduled tasks while EDITH is open" description="Turn off to leave them to npm start scheduler, or to pause them all."
+      <Toggle label="Run scheduled tasks and bots" description="Turn off to pause them all, also while EDITH is closed."
         checked={values.schedulerEnabled} onChange={value => commit({ schedulerEnabled: value })} />
+      <BackgroundToggle />
     </SettingsGroup>
   </>;
 }
