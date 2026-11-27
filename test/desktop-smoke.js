@@ -506,6 +506,10 @@ try {
     await until("!!document.getElementById('conversation') && !document.querySelector('.setup-banner')");
   }
   await until(idle);
+  // The fixture's provider: 'default' when migrated from the config file
+  // above, a new id when first-run setup added it in Settings.
+  const fixtureProvider = await js('window.edith.providers().then(view => view.active)');
+  assert.ok(fixtureProvider, 'a provider is active');
   // First launch (after setup, if any): the feature tour opens once the chat
   // is ready. It points at real controls, keeps focus, and finishing it
   // records the installed release so it is not offered again.
@@ -555,16 +559,20 @@ try {
   dialog.showOpenDialog = async (_window, options) => { dialogRequests.push(options); return { canceled: dialogRequests.length === 1, filePaths: [projectFolder] }; };
   try {
     await until("!!document.getElementById('folder-pick') && !document.querySelector('.folder-bar.chosen')");
+    // The chat on screen. Not window.edith.chats.shown(): only ready() and
+    // show() set that, and after first-run setup New chat opens a second
+    // chat (the first one holds the setup messages) without either (#292).
+    const folderChat = JSON.stringify(await selectedChat());
     // (The composer sits in its dock, which also anchors the side answer.)
     assert.equal(await js("document.querySelector('.chat-footer .folder-bar').nextElementSibling?.firstElementChild?.id"), 'composer', 'the folder bar sits just above the composer');
     // A cancelled dialog changes nothing.
-    assert.equal(await js("window.edith.chats.pickDirectory(window.edith.chats.shown())"), null);
+    assert.equal(await js(`window.edith.chats.pickDirectory(${folderChat})`), null);
     assert.deepEqual(dialogRequests[0].properties, ['openDirectory', 'createDirectory']);
     await js("document.getElementById('folder-pick').click()");
     await until("!!document.querySelector('.folder-bar.chosen')");
     assert.equal(await js("document.querySelector('.folder-name').textContent"), 'Smoke project');
     assert.equal(await js("document.querySelector('.folder-path').textContent"), projectFolder);
-    assert.equal(await js("window.edith.chats.snapshot(window.edith.chats.shown()).then(view => view.events.findLast(event => event.type === 'meta').meta.directory)"), projectFolder);
+    assert.equal(await js(`window.edith.chats.snapshot(${folderChat}).then(view => view.events.findLast(event => event.type === 'meta').meta.directory)`), projectFolder, "the folder is the shown chat's");
     await shot('folder');
     await js("document.getElementById('folder-clear').click()");
     await until("!document.querySelector('.folder-bar.chosen') && !!document.getElementById('folder-pick')");
@@ -687,13 +695,13 @@ try {
   // Each chat has its own model: the second chat switches while the first is
   // still working, and the first keeps its own.
   const selectionOf = id => js(`window.edith.chats.list().then(view => JSON.stringify(view.chats.find(chat => chat.id === ${JSON.stringify(id)})?.selection))`);
-  assert.equal(await js(`window.edith.useModel('default', 'fixture-two', ${JSON.stringify(secondChat)}).then(() => 'changed', error => error.message)`), 'changed');
-  assert.deepEqual(JSON.parse(await selectionOf(secondChat)), { providerId: 'default', model: 'fixture-two' });
-  assert.deepEqual(JSON.parse(await selectionOf(firstChat)), { providerId: 'default', model: 'fixture' });
+  assert.equal(await js(`window.edith.useModel(${JSON.stringify(fixtureProvider)}, 'fixture-two', ${JSON.stringify(secondChat)}).then(() => 'changed', error => error.message)`), 'changed');
+  assert.deepEqual(JSON.parse(await selectionOf(secondChat)), { providerId: fixtureProvider, model: 'fixture-two' });
+  assert.deepEqual(JSON.parse(await selectionOf(firstChat)), { providerId: fixtureProvider, model: 'fixture' });
   await until("document.querySelector('.model-trigger .model-name')?.textContent === 'fixture-two'");
-  assert.match(await js(`window.edith.useModel('default', 'fixture', ${JSON.stringify(firstChat)}).then(() => 'changed', error => error.message)`), /Finish or stop the current task in this chat/);
+  assert.match(await js(`window.edith.useModel(${JSON.stringify(fixtureProvider)}, 'fixture', ${JSON.stringify(firstChat)}).then(() => 'changed', error => error.message)`), /Finish or stop the current task in this chat/);
   await shot('per-chat-model');
-  assert.equal(await js(`window.edith.useModel('default', 'fixture', ${JSON.stringify(secondChat)}).then(() => 'changed', error => error.message)`), 'changed');
+  assert.equal(await js(`window.edith.useModel(${JSON.stringify(fixtureProvider)}, 'fixture', ${JSON.stringify(secondChat)}).then(() => 'changed', error => error.message)`), 'changed');
 
   // A risky approval waits inline in the second chat while the first works.
   await send('Run the risky command');
@@ -980,8 +988,9 @@ try {
   await js("document.getElementById('settings').click()");
   await js("document.getElementById('settings-tab-permissions').click()");
   await until("!!document.querySelector('#settings-permissions')");
-  // The oldest chat (it has a conversation): chats are listed newest first.
-  await js("[...document.querySelectorAll('#chat-list .chat-item .chat-open')].at(-1).click()");
+  // The chat with a conversation (the oldest, unless first-run setup ran in
+  // a chat of its own before it).
+  await js(`${chatItem(firstChat)}.querySelector('.chat-open').click()`);
   await until("!!document.getElementById('activity-toggle')");
   await js("document.getElementById('activity-toggle').click()");
   await until("!document.getElementById('activity').hidden && !!document.querySelector('.usage-table')");
@@ -1022,7 +1031,7 @@ try {
   // Usage limit: the only provider switched off for the day fails a message
   // at once with the reason; Settings shows it and Re-enable restores it.
   const { disableProvider } = await import('../src/providers.js');
-  disableProvider('default', new Date(Date.now() + 3_600_000), 'Usage limit reached');
+  disableProvider(fixtureProvider, new Date(Date.now() + 3_600_000), 'Usage limit reached');
   await send('Hello after the limit');
   await until("[...document.querySelectorAll('#messages .message, #messages .turn')].some(node => node.textContent.includes('reached its usage limit and is off until'))");
   await until(idle);
