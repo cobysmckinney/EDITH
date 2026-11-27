@@ -203,7 +203,7 @@ function CopyConversation({ text, onError }) {
 }
 
 // bot: set when this is the chat with one of the user's bots (bots view entry).
-export function ChatView({ chat, summary, bot = null, providers, anyWorking, overview, setupRequired, activityOpen, browserOpen, sidebarCollapsed, waitingOnYou = 0, savedDraft, savedScroll,
+export function ChatView({ chat, summary, bot = null, providers, overview, setupRequired, activityOpen, browserOpen, sidebarCollapsed, waitingOnYou = 0, savedDraft, savedScroll,
   composeRequest, attachRequest, actions }) {
   const conversation = useRef(null);
   const input = useRef(null);

@@ -549,7 +549,7 @@ export function App() {
       {toast && <div className="toast" role="alert"><span>{toast}</span><button type="button" className="icon-button" onClick={() => setToast('')} aria-label="Dismiss">×</button></div>}
       <UpdateReadyBar view={store.updateStatus} onError={report} />
       {page === 'chat' && (chat
-        ? <ChatView key={chat.id} chat={chat} summary={summary} bot={shownBot} providers={providers} anyWorking={store.working > 0} overview={overview}
+        ? <ChatView key={chat.id} chat={chat} summary={summary} bot={shownBot} providers={providers} overview={overview}
           setupRequired={store.setupRequired} activityOpen={store.drawerOpen} browserOpen={browser.open} sidebarCollapsed={collapsed} waitingOnYou={waitingOnUser(store.list)}
           savedDraft={drafts.current.get(chat.id)} savedScroll={scrolls.current.get(chat.id)}
           composeRequest={composeRequest} attachRequest={attachRequest?.chatId === chat.id ? attachRequest.nonce : 0} actions={actions} />

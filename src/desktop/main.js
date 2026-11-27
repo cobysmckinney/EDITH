@@ -34,6 +34,7 @@ import { providersView, saveProvider, deleteProvider, activateProvider, findProv
 import { routingView } from '../load-balancer.js';
 import { checkProviderFields } from '../provider-check.js';
 import { createChatManager, createChatListStore } from './chats.js';
+import { SESSION_ID_PATTERN, PROVIDER_ID_PATTERN } from './ids.js';
 import { activityFields } from './activity-event.js';
 import { createUpdateController, updateDownloads } from './updates.js';
 import { createTourStore } from './tour.js';
@@ -272,7 +273,7 @@ const sessionList = () => groupedSessions(bots.withoutBotSessions(listSessions()
 const everySession = () => groupedSessions(listSessions());
 const sendSessions = () => sendEvent({ type: 'sessions', sessions: sessionList() });
 const checkSessionId = id => {
-  if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,96}$/.test(id)) throw new Error('Invalid session ID.');
+  if (typeof id !== 'string' || !SESSION_ID_PATTERN.test(id)) throw new Error('Invalid session ID.');
 };
 
 // Chat lifecycle, input, approvals and per-chat views. Every handler takes
@@ -308,7 +309,6 @@ function installChatHandlers() {
   handle('chats:clear-settled', async () => { const closed = await chats.clearSettled(); sendSessions(); return closed; });
   handle('chats:activate', chatId => chats.activate(chatId));
   handle('chats:snapshot', chatId => chats.snapshot(chatId));
-  handle('chats:mark-seen', chatId => chats.markSeen(chatId));
   handle('chats:open-session', async (id, here = false) => { checkSessionId(id); const chat = await chats.openSession(id, { here }); sendSessions(); return chat; });
   handle('chats:submit', async (chatId, text, attachmentIds = []) => {
     await chats.whenStarted(chatId);
@@ -510,7 +510,7 @@ function installSettingsHandlers() {
   // contextTokens: the chosen model's context window ('' clears it).
   const PROVIDER_FIELDS = new Set(['id', 'name', 'kind', 'apiUrl', 'apiKey', 'toolMode', 'model', 'contextTokens']);
   const checkProviderId = id => {
-    if (typeof id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(id)) throw new Error('Invalid provider.');
+    if (typeof id !== 'string' || !PROVIDER_ID_PATTERN.test(id)) throw new Error('Invalid provider.');
   };
   const checkModelId = model => {
     if (typeof model !== 'string' || !model.trim() || model.length > 200) throw new Error('Choose a model.');
@@ -749,7 +749,6 @@ function installDataHandlers() {
     if (problem) throw new Error(problem);
     return true;
   };
-  handle('open-debug-folder', () => openFolder('debug'));
   handle('open-folder', openFolder);
   // Links in replies open in the system browser; only web and mail links.
   handle('open-external', async url => {

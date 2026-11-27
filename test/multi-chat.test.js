@@ -513,7 +513,7 @@ test("the working-chat limit is read when a message is sent and after a settings
   let reads = 0, limit = 1;
   const { manager, first } = await managerWith(async () => final("ok"), { maxWorking: () => { reads++; return limit; } });
   const atStart = reads;
-  manager.list(); manager.emitStatus(true); manager.rename(first, "Renamed"); manager.markSeen(first);
+  manager.list(); manager.emitStatus(true); manager.rename(first, "Renamed"); manager.activate(first);
   assert.equal(reads, atStart, "status views reuse the value read last");
   await manager.submit(first, "hello").done;
   assert.equal(reads, atStart + 1, "sending reads it once; the run's own status events do not");

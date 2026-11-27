@@ -3,8 +3,6 @@ import { Markdown } from './Markdown.jsx';
 import { BRAND, BRAND_INITIAL } from './brand.js';
 import { copyText } from './clipboard.js';
 
-export { Markdown };
-
 // Copies text from a user click and says so for a moment.
 export function CopyButton({ text, label = 'Copy', title }) {
   const [state, setState] = useState(label);

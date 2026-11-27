@@ -140,7 +140,7 @@ function DiagnosticsBar({ refresh, onError }) {
         Debug packs<span className="tag">{packs.length}</span>
       </button>
       <span className="drawer-foot-space" />
-      <button id="debug-folder" type="button" className="text-button small-button" onClick={() => api.openDebugFolder().catch(onError)}><Icon name="folder" size={14} /> Open folder</button>
+      <button id="debug-folder" type="button" className="text-button small-button" onClick={() => api.openFolder('debug').catch(onError)}><Icon name="folder" size={14} /> Open folder</button>
       <button id="debug" type="button" className="outline-button small-button" onClick={snapshot}>Save snapshot</button>
     </div>
   </section>;

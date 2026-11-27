@@ -13,10 +13,9 @@ import { sameFile } from "../paths.js";
 import { recordDiagnostic } from "../diagnostics.js";
 import { HEARTBEAT_MS } from "./background.js";
 import { normalizeDirectory } from "../workspace.js";
+import { CHAT_ID_PATTERN, SESSION_ID_PATTERN, BOT_ID_PATTERN, PROVIDER_ID_PATTERN } from "./ids.js";
 
-export const CHAT_ID_PATTERN = /^chat-[0-9a-f]{12}$/;
-export const SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$/;
-export const BOT_ID_PATTERN = /^[a-f0-9]{8}$/;
+export { CHAT_ID_PATTERN, SESSION_ID_PATTERN, BOT_ID_PATTERN };
 export const DEFAULT_MAX_WORKING = 4;
 export const HARD_MAX_WORKING = 16;
 export const MAX_OPEN_CHATS = 24;
@@ -53,7 +52,6 @@ export function newChatId() {
 }
 
 // A chat's own provider and model, as saved in the open-chat list.
-const PROVIDER_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,39}$/;
 export function validSelection(value) {
   if (!value || typeof value !== "object" || !PROVIDER_ID_PATTERN.test(value.providerId ?? "")) return null;
   const model = typeof value.model === "string" ? value.model.trim() : "";
@@ -611,13 +609,6 @@ export function createChatManager(options) {
     persistList();
     emitStatus();
     return snapshot(chat.id);
-  }
-
-  function markSeen(chatId) {
-    const chat = get(chatId);
-    chat.unseen = false;
-    emitStatus();
-    return true;
   }
 
   // The chat's name is also its conversation's: a started chat saves it with
@@ -1279,7 +1270,7 @@ export function createChatManager(options) {
     get activeChatId() { return activeChatId; },
     get configured() { return configured; },
     get(chatId) { return get(chatId); },
-    list, start, create, snapshot, whenStarted, activate, markSeen, rename, keep, submit, settle, clearSettled, setModel, command, updateTask, sideQuestion, dismissSide, cancel, answer, answerCredential, close, closeAdmin, setMode, setDirectory, setForeground,
+    list, start, create, snapshot, whenStarted, activate, rename, keep, submit, settle, clearSettled, setModel, command, updateTask, sideQuestion, dismissSide, cancel, answer, answerCredential, close, closeAdmin, setMode, setDirectory, setForeground,
     openSession, chatWithSession, openBot, closeBot, forgetMissingBots, botRunFinished, deliverBotReports, sessionBot, anyWorking, anyTaskRunning, assertNoneWorking, settingsChat, afterSettingsChange, quitAll, debugState, emitStatus,
     workingCount, drain, runningTasks,
     get draining() { return Boolean(draining); },
