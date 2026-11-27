@@ -1,0 +1,147 @@
+// The connection check of a provider being added or edited, before it is
+// saved: does the address answer, does it take the key, which models does it
+// list, and (with a model) does it return native tool calls? Main process
+// only: it holds the key, which goes to that provider's own base URL and
+// nowhere else, and never appears in what it returns.
+//
+// Requests go through the one model client (fetchAvailableModels,
+// executeLlmCall), with no retries: a check reports what happened.
+import { fetchAvailableModels, executeLlmCall } from "./api.js";
+import { runtimeKind } from "./model-runtimes/common.js";
+import { probeToolCalls, probeRequestOptions } from "./tool-probe.js";
+import { classifyRequestFailure, explainRequestFailure, providerLabel, redactKey } from "./request-failure.js";
+import { readProviders, sameEndpoint, keyNeededMessage } from "./providers.js";
+import { normalizeConfigValue } from "./config.js";
+
+const LIST_TIMEOUT_MS = 15_000;
+const PROBE_TIMEOUT_MS = 20_000;
+const MAX_MODELS = 500;
+// What the probe's list_files answers with: nothing on this computer is read.
+const FIXTURE_LISTING = Object.freeze({ path: ".", files: ["README.md", "notes.txt"] });
+
+const UNREACHABLE = new Set(["connection_refused", "dns_failure", "tls_failure", "connection_error", "timeout"]);
+const REJECTED = new Set(["authentication", "permission_denied", "payment_required"]);
+
+// A kind the model client already gave the error wins over a new reading.
+function failureOf(error) {
+  const failure = classifyRequestFailure(error);
+  return typeof error?.failureKind === "string" ? { ...failure, kind: error.failureKind } : failure;
+}
+
+// The words for a failure: the client's own sentence when it made one.
+function describe(failure, error, endpoint) {
+  if (failure.kind === "timeout") return `${providerLabel(endpoint)} did not answer in time. Check the address, and that the server is running.`;
+  return explainRequestFailure(error, endpoint);
+}
+
+// The listing step: { reachable, auth, models, kind, message }.
+async function listStep(endpoint, { listModels, signal }) {
+  try {
+    const listed = await listModels(signal, endpoint.apiUrl, endpoint.apiKey, LIST_TIMEOUT_MS, endpoint.kind);
+    const models = (Array.isArray(listed) ? listed : []).filter((id) => typeof id === "string" && id.length > 0 && id.length <= 200).slice(0, MAX_MODELS);
+    return { reachable: true, auth: "ok", models, kind: "", message: "" };
+  } catch (error) {
+    if (signal?.aborted) throw signal.reason ?? error;
+    const failure = failureOf(error);
+    const name = providerLabel(endpoint);
+    if (UNREACHABLE.has(failure.kind)) {
+      return { reachable: false, auth: "unknown", models: [], kind: failure.kind, message: describe(failure, error, endpoint) };
+    }
+    if (REJECTED.has(failure.kind)) {
+      return { reachable: true, auth: "rejected", models: [], kind: failure.kind,
+        message: failure.kind === "authentication" ? `${name} rejected the API key (HTTP ${failure.status}). Check the key and paste it again.`
+          : describe(failure, error, endpoint) };
+    }
+    if (failure.kind === "not_found") {
+      return { reachable: true, auth: "unknown", models: [], kind: failure.kind,
+        message: `${name} answered, but has no model list at this address${failure.status ? ` (HTTP ${failure.status})` : ""}. Check the address; most servers expect it to end in /v1. You can still type a model ID.` };
+    }
+    return { reachable: endpoint.kind === "api" ? "unknown" : false, auth: "unknown", models: [], kind: failure.kind,
+      message: endpoint.kind === "api" ? describe(failure, error, endpoint) : String(error?.message ?? error) };
+  }
+}
+
+// The native tool-call step: { nativeTools, kind, message, auth? }.
+async function toolStep(endpoint, { callModel, signal }) {
+  const send = (history, step) => callModel(history, () => {}, signal, {
+    endpoint: { ...endpoint, toolMode: "native" }, mode: "native", retries: 0, timeoutMs: PROBE_TIMEOUT_MS,
+    ...probeRequestOptions("native", step),
+  });
+  try {
+    const probe = await probeToolCalls({ mode: "native", send, execute: () => FIXTURE_LISTING });
+    if (probe.ok) return { nativeTools: "pass", kind: "", message: `${endpoint.model} returned a native tool call and took its result back.` };
+    return { nativeTools: "fail", kind: "", message: probe.step === "call"
+      ? `${endpoint.model} did not return a native tool call through this address, so EDITH uses the text bridge.`
+      : `${endpoint.model} returned a tool call but did not answer after its result, so EDITH uses the text bridge.` };
+  } catch (error) {
+    if (signal?.aborted) throw signal.reason ?? error;
+    const failure = failureOf(error);
+    const described = describe(failure, error, endpoint);
+    if (failure.kind === "bad_request") {
+      return { nativeTools: "fail", kind: failure.kind, message: `${providerLabel(endpoint)} refused a request with tools (HTTP ${failure.status}), so EDITH uses the text bridge.` };
+    }
+    return { nativeTools: "unknown", kind: failure.kind, message: described, ...(REJECTED.has(failure.kind) ? { auth: "rejected" } : {}) };
+  }
+}
+
+function listedSummary(endpoint, models) {
+  const name = providerLabel(endpoint);
+  if (endpoint.kind !== "api") return models.length ? `${name} is signed in; ${models.length} model${models.length === 1 ? "" : "s"} available.` : `${name} is signed in, but listed no models. Type a model ID.`;
+  return models.length ? `Reached ${name} and the key works; ${models.length} model${models.length === 1 ? "" : "s"} listed.`
+    : `Reached ${name} and the key works, but it listed no models. Type a model ID.`;
+}
+
+// fields: { kind, name, apiUrl, apiKey, model } (the key already resolved by
+//   the caller: entered, or the saved one for the same address).
+// Returns { reachable, auth, models, nativeTools, toolMode, kind, message }:
+//   reachable: true, false or "unknown"; auth: "ok", "rejected" or "unknown";
+//   nativeTools: "pass", "fail" or "unknown" (no model, a local sign-in, or
+//   a failure that says nothing about tools); toolMode: the mode the check
+//   suggests, or null; kind: the failure kind, "" when none; message: words.
+export async function checkProvider(fields, { listModels = fetchAvailableModels, callModel = executeLlmCall, signal = null } = {}) {
+  const kind = runtimeKind(fields?.kind ?? "api");
+  const endpoint = {
+    kind, name: typeof fields?.name === "string" ? fields.name : "",
+    apiUrl: kind === "api" ? String(fields?.apiUrl ?? "") : "", apiKey: kind === "api" ? String(fields?.apiKey ?? "") : "",
+    model: typeof fields?.model === "string" ? fields.model.trim() : "",
+  };
+  const listed = await listStep(endpoint, { listModels, signal });
+  const result = { reachable: listed.reachable, auth: listed.auth, models: listed.models, nativeTools: "unknown", toolMode: kind === "api" ? null : "bridge", kind: listed.kind };
+  const notes = [listed.message || listedSummary(endpoint, listed.models)];
+  const stop = listed.reachable === false || listed.auth === "rejected";
+  if (!stop && endpoint.model && listed.models.length && !listed.models.includes(endpoint.model)) {
+    notes.push(`${endpoint.model} is not in its model list.`);
+  }
+  if (!stop && kind === "api" && endpoint.model) {
+    const tools = await toolStep(endpoint, { callModel, signal });
+    result.nativeTools = tools.nativeTools;
+    result.toolMode = tools.nativeTools === "pass" ? "native" : tools.nativeTools === "fail" ? "bridge" : null;
+    if (tools.auth) result.auth = tools.auth;
+    if (tools.kind) result.kind = tools.kind;
+    // A model request that worked shows the address and key work too.
+    if (tools.nativeTools !== "unknown" && result.reachable !== true) { result.reachable = true; result.auth = "ok"; }
+    notes.push(tools.message);
+  }
+  return { ...result, message: redactKey(notes.filter(Boolean).join(" "), endpoint.apiKey) };
+}
+
+// The check of a form's unsaved fields. A blank key uses the saved
+// provider's key only while the address is the one it was saved for
+// (sameEndpoint): a saved key never goes to another host.
+//   fields: { id?, kind, name, apiUrl, apiKey, model } as the form has them.
+export async function checkProviderFields(fields, { read = readProviders, signal = null, ...clients } = {}) {
+  if (!fields || typeof fields !== "object") throw new Error("Invalid provider.");
+  const kind = runtimeKind(fields.kind || "api");
+  const model = typeof fields.model === "string" ? fields.model.trim() : "";
+  if (model) normalizeConfigValue("MODEL", model);
+  if (kind !== "api") return checkProvider({ kind, name: fields.name, model }, { ...clients, signal });
+  const apiUrl = normalizeConfigValue("API_URL", String(fields.apiUrl ?? "").trim());
+  let apiKey = typeof fields.apiKey === "string" ? fields.apiKey.trim() : "";
+  if (!apiKey && fields.id) {
+    const saved = read().providers.find((provider) => provider.id === fields.id);
+    if (saved && (saved.kind ?? "api") === "api" && sameEndpoint(saved.apiUrl, apiUrl)) apiKey = saved.apiKey;
+    else if (saved?.apiKey) throw new Error(keyNeededMessage(apiUrl));
+  }
+  if (!apiKey) throw new Error("Enter an API key. For a local server that needs none, enter any placeholder.");
+  return checkProvider({ kind, name: fields.name, apiUrl, apiKey: normalizeConfigValue("API_KEY", apiKey), model }, { ...clients, signal });
+}

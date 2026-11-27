@@ -6,6 +6,7 @@ import { readTunables } from "../config.js";
 import { HOST_RESULT_PREFIX, measureRequest, WORKING_SET_ROUNDS } from "../context.js";
 import { describeContextBudget } from "../context-window.js";
 import { formatTokens } from "../usage.js";
+import { endpointProvider, providerWindow, setProviderWindow, validWindowTokens, MIN_WINDOW_TOKENS, MAX_WINDOW_TOKENS } from "../providers.js";
 
 const isResult = (message) => message?.role === "tool" ||
   (message?.role === "user" && typeof message.content === "string" && message.content.startsWith(HOST_RESULT_PREFIX));
@@ -65,8 +66,34 @@ export function installContextReport(ctx) {
     };
   }
 
-  function contextCommand() {
-    return ctx.display("Context", formatContextReport(contextReport()));
+  // /context, or /context window [<tokens>|clear] to see, set or clear the
+  // window saved for this chat's provider and model.
+  function contextCommand(argument = "") {
+    const text = String(argument ?? "").trim();
+    if (!text) return ctx.display("Context", formatContextReport(contextReport()));
+    const match = /^window(?:\s+(\S+))?$/i.exec(text);
+    if (!match) return ctx.display("Context", "Usage: /context, /context window <tokens>, or /context window clear");
+    return ctx.display("Context", windowCommand(match[1] ?? ""));
+  }
+
+  function windowCommand(value) {
+    const plan = ctx.contextEndpoints();
+    if (plan.kind !== "api") return "A local sign-in runtime keeps its own context window.";
+    if (plan.endpoints.length !== 1) return "This model is balanced across several providers. Set each one's window in Settings → Models.";
+    const [endpoint] = plan.endpoints;
+    const provider = endpointProvider(plan.state, endpoint);
+    if (!provider || !endpoint.model) return "Add this endpoint as a provider in Settings → Models first.";
+    if (!value) {
+      const saved = providerWindow(provider, endpoint.model);
+      return saved ? `${endpoint.model} on ${provider.name}: ${saved.toLocaleString("en-US")} tokens, saved for this model.`
+        : `No window is saved for ${endpoint.model} on ${provider.name}. Set one with /context window <tokens>.`;
+    }
+    const clear = /^(?:clear|off|auto)$/i.test(value);
+    const tokens = clear ? null : validWindowTokens(value);
+    if (!clear && !tokens) return `Enter the window in tokens, between ${MIN_WINDOW_TOKENS.toLocaleString("en-US")} and ${MAX_WINDOW_TOKENS.toLocaleString("en-US")}, or clear.`;
+    setProviderWindow(provider.id, endpoint.model, tokens);
+    const budget = ctx.applyContextBudget(readTunables().tunables, ctx.contextEndpoints());
+    return `${clear ? "Cleared the saved window" : "Saved"} for ${endpoint.model} on ${provider.name}. ${describeContextBudget(budget, endpoint.model)}`;
   }
 
   Object.assign(ctx, { recordContextRequest, recordPromptTokens, noteCompaction, contextReport, contextCommand });

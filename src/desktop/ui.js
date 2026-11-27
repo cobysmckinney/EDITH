@@ -145,6 +145,9 @@ export function createDesktopUI(send, onClose = () => {}) {
     get viewMode() { return viewMode; },
     get collapsed() { return collapsed; },
     get prompting() { return pending !== null; },
+    // First-run setup happens in Settings, Models (the provider form with
+    // its service presets and connection check), not in prompt cards.
+    setupInSettings: true,
     // meta.model is this chat's own model when it has one.
     setMeta(value) { meta = value; emit('meta', { meta, model: value?.model || process.env.MODEL || '' }); },
     setState(value, running = false) { phase = value; busy = running; emit('state', { phase, busy }); },

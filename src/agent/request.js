@@ -89,6 +89,15 @@ export function installRequests(ctx) {
     return err.message;
   }
 
+  // Whether the failed turn had run a tool, or continues a task that did:
+  // only then can there be earlier completed edits to speak of.
+  function somethingRan(current) {
+    const turn = current.turn;
+    if (!turn) return false;
+    if (turn.ranTools) return true;
+    try { return (turn.taskEvidence?.snapshot?.().actions.length ?? 0) > 0; } catch { return true; }
+  }
+
   // pausedUntil: the task will continue by itself then (quota-pause.js).
   async function reportFailure(current, err, request, pausedUntil = null) {
     const cancelled = current.controller.signal.aborted && current.cancelSource !== null;
@@ -97,7 +106,7 @@ export function installRequests(ctx) {
     if (ui.viewMode === "splash") {
       await ui.notice(cancelled ? "Cancelled" : "Request error", detail);
     } else {
-      ui.message(cancelled ? "CANCELLED" : "ERROR", detail + (request.userMessage ? "\nIncomplete replies are not saved or executed. Earlier completed edits are not undone." : ""));
+      ui.message(cancelled ? "CANCELLED" : "ERROR", detail + (request.userMessage && somethingRan(current) ? "\nIncomplete replies are not saved or executed. Earlier completed edits are not undone." : ""));
     }
     if (pausedUntil) ui.message("SYSTEM", ctx.pauseNotice(pausedUntil));
     ui.activity(`Request ${current.id}: ${detail}`, cancelled || pausedUntil ? "info" : "error");

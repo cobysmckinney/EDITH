@@ -295,7 +295,8 @@ export function installSubagents(ctx) {
       history: [{ role: "user", content: briefing(profile, taskText(args), { mode }), sent_at: new Date().toISOString() }],
       mode,
       signal,
-      tunables: parent.tunables,
+      // A subagent on its own model gets that model's budget (runSubagent).
+      tunables: model?.selection ? { ...parent.tunables } : parent.tunables,
       sink,
       taskEvidence: parent.taskEvidence,
       toolLog: parent.toolLog ?? [],
@@ -350,6 +351,7 @@ export function installSubagents(ctx) {
     child.sink.activity(`Started: ${String(args.task).replace(/\s+/g, " ").slice(0, 120)}`);
     let outcome;
     try {
+      if (child.apiOverrides?.selection) await ctx.refreshContextBudget(child, child.apiOverrides.selection);
       const result = await ctx.runRounds(child);
       outcome = result ?? { failed: "The subagent ended without a result." };
     } catch (error) {

@@ -20,9 +20,10 @@ import { randomUUID } from "node:crypto";
 import { CONFIG_PATH, MAX_SESSION_BYTES, MAX_SESSION_MESSAGES } from "../constants.js";
 import { readTunables } from "../config.js";
 import { compactHistory, exceedsStorage, shortenEarlierResults, workingSetBoundary, WORKING_RESULT_CHARS, measureRequest, summaryPrompt, SUMMARY_MAX_TOKENS, PROTOCOL_ERROR_PREFIX, CLIENT_NOTE_PREFIX } from "../context.js";
-import { resolveContextBudget, describeContextBudget } from "../context-window.js";
+import { resolveContextBudget, describeContextBudget, UNKNOWN_WINDOW_TOKENS } from "../context-window.js";
 import { requestPlan } from "../load-balancer.js";
-import { readProviders } from "../providers.js";
+import { readProviders, configuredWindow, endpointProvider, providerWindow, setProviderWindow } from "../providers.js";
+import { providerLabel } from "../request-failure.js";
 import { buildRequestMessages, prepareToolCalls, looksLikeDetachedToolRefusal, BridgeProtocolError, toolResultMessage, mergeConsecutiveUserMessages, stripStoredReasoning, storableAssistantMessage } from "../protocol.js";
 import { createResponseView, createThinkingView } from "../ui-helpers.js";
 import { memorySnapshot, memoryChangesText } from "../memory.js";
@@ -52,6 +53,9 @@ export function openActionsNotice(outcome, open) {
 // What a saved session may hold (src/sessions.js). The root frame compacts
 // before its history gets there (frame.storage).
 const SESSION_LIMITS = Object.freeze({ maxBytes: MAX_SESSION_BYTES, maxMessages: MAX_SESSION_MESSAGES });
+// The models whose unknown window the chat already pointed out (see
+// offerWindowSetting), shared by every chat of the process.
+const offeredWindows = new Set();
 
 // Per-run state every frame starts with.
 export function frameState() {
@@ -87,20 +91,24 @@ export function installTurnLoop(ctx) {
 
   // The endpoints this chat's next request may use (balanced routes, its own
   // provider, or the process-wide endpoint) and their runtime kind.
-  function contextEndpoints() {
+  //   selection: whose model (a subagent's own { providerId, model }); by
+  //   default the chat's. state: the saved providers, for their windows.
+  function contextEndpoints(selection = ctx.selection) {
     let plan = null;
-    try { plan = requestPlan(process.env, readProviders, ctx.selection); } catch { /* the budget falls back to its default */ }
+    try { plan = requestPlan(process.env, readProviders, selection); } catch { /* the budget falls back to its default */ }
     const kind = plan?.endpoint?.kind ?? (process.env.MODEL_RUNTIME || "api");
     const endpoints = plan?.routes?.length ? plan.routes : plan?.endpoint ? [plan.endpoint]
       : [{ apiUrl: process.env.API_URL, apiKey: process.env.API_KEY, model: plan?.model ?? process.env.MODEL }];
-    return { kind, endpoints };
+    return { kind, endpoints, state: plan?.state ?? null };
   }
 
   // Sets the request budget (maxContextChars) from the model's context window
-  // as currently known (src/context-window.js).
+  // as currently known (src/context-window.js): the one saved for the
+  // provider's model, else CONTEXT_TOKENS, else detected or assumed.
   function applyContextBudget(tunables, plan = null) {
     const target = plan ?? (ctx.contextWindows ? contextEndpoints() : { kind: process.env.MODEL_RUNTIME || "api", endpoints: [] });
     const budget = resolveContextBudget(tunables, {
+      configured: target.state ? configuredWindow(target.state, target.endpoints) : null,
       detected: ctx.contextWindows?.known(target.endpoints) ?? null,
       charsPerToken: usage.charsPerToken,
       runtime: target.kind,
@@ -110,25 +118,56 @@ export function installTurnLoop(ctx) {
     return budget;
   }
 
-  // Before a turn's first request: asks the endpoint's model listing for the
+  // Before a frame's first request: asks the endpoint's model listing for the
   // window (cached; a failed listing is retried later) and notes the budget
   // in Activity (as a detail: the drawer shows it under Context) whenever it
-  // changes.
-  async function refreshContextBudget(turn) {
+  // changes. A subagent on its own model passes its selection: its budget
+  // is that model's, not the chat's.
+  async function refreshContextBudget(turn, selection = ctx.selection) {
     const { tunables } = turn;
-    if (ctx.contextWindows && !tunables.contextTokens && !tunables.maxContextCharsExplicit) {
-      const plan = contextEndpoints();
-      if (plan.kind === "api") {
-        await ctx.contextWindows.refresh(plan.endpoints, turn.signal);
-        ctx.checkCurrent(turn.current);
-        applyContextBudget(tunables, plan);
-      }
+    const plan = ctx.contextWindows ? contextEndpoints(selection) : null;
+    if (plan?.kind === "api" && !tunables.contextTokens && !tunables.maxContextCharsExplicit && !configuredWindow(plan.state, plan.endpoints)) {
+      await ctx.contextWindows.refresh(plan.endpoints, turn.signal);
+      ctx.checkCurrent(turn.current);
     }
-    const note = describeContextBudget(tunables.contextBudget ?? applyContextBudget(tunables), ctx.currentModel());
-    if (note !== ctx.contextBudgetNote) {
+    const budget = plan ? applyContextBudget(tunables, plan) : tunables.contextBudget ?? applyContextBudget(tunables);
+    const modelName = turn.modelName ?? ctx.currentModel();
+    const note = describeContextBudget(budget, modelName);
+    if (turn.depth) turn.sink.activity(note, "detail");
+    else if (note !== ctx.contextBudgetNote) {
       ctx.contextBudgetNote = note;
       ui.activity(note, "detail");
     }
+    if (budget.source === "unknown" && plan?.kind === "api") offerWindowSetting(plan, turn.depth > 0);
+  }
+
+  // An unknown window is assumed small. Once per model and endpoint (per
+  // process), the chat says so and how to set the real one.
+  function offerWindowSetting(plan, forSubagent) {
+    const [endpoint] = plan.endpoints;
+    if (plan.endpoints.length !== 1 || !endpoint?.model) return;
+    const key = `${endpoint.apiUrl ?? ""}\n${endpoint.model}`;
+    if (offeredWindows.has(key)) return;
+    offeredWindows.add(key);
+    const where = providerLabel({ name: endpointProvider(plan.state, endpoint)?.name ?? endpoint.name, apiUrl: endpoint.apiUrl });
+    ui.message("SYSTEM", `${endpoint.model} on ${where} does not report its context window, so EDITH assumes ${UNKNOWN_WINDOW_TOKENS.toLocaleString("en-US")} tokens ` +
+      "and compacts earlier conversation sooner. If the model takes more, set its window " +
+      (forSubagent ? "in Settings → Models (edit the provider and choose the model)." : "with /context window <tokens> (for example /context window 131072), or in Settings → Models."));
+  }
+
+  // A request the server refused as too long, stating its limit: the limit
+  // is saved for that provider's model and used from the next request on.
+  // Nothing is resent, so the request's single retry budget is untouched.
+  function adoptStatedLimit(error) {
+    const endpoint = error?.endpoint;
+    if (error?.failureKind !== "context_overflow" || !error.statedLimit || !endpoint?.model) return error;
+    try {
+      const provider = endpointProvider(readProviders(), endpoint);
+      if (!provider || (provider.kind ?? "api") !== "api" || providerWindow(provider, endpoint.model) === error.statedLimit) return error;
+      setProviderWindow(provider.id, endpoint.model, error.statedLimit);
+    } catch { return error; }
+    error.message = `The server reports a ${error.statedLimit.toLocaleString("en-US")}-token limit for ${endpoint.model}; EDITH now uses it. Send the message again.`;
+    return error;
   }
 
   // sink: where retry and routing notes go (a subagent's own sink, or the UI).
@@ -569,9 +608,9 @@ ${limit} Do not request any tools. Tell the user what was done and found, and wh
   // A budget that comes from an assumed or detected window says so, since
   // MAX_CONTEXT_CHARS alone would point at the wrong setting.
   function explainBudget(error, budget) {
-    if (error?.name === "AbortError" || !budget?.tokens || budget.source === "CONTEXT_TOKENS") return error;
+    if (error?.name === "AbortError" || !budget?.tokens || budget.source === "CONTEXT_TOKENS" || budget.source === "model") return error;
     error.message += `\n${describeContextBudget(budget, ctx.currentModel())}` +
-      (budget.source === "unknown" ? "" : " Set CONTEXT_TOKENS if the model's actual window is larger.");
+      (budget.source === "unknown" ? "" : " Set the model's window with /context window <tokens> if it is larger.");
     return error;
   }
 
@@ -672,7 +711,7 @@ ${limit} Do not request any tools. Tell the user what was done and found, and wh
       // Balanced requests name the provider that answered.
       if (reply?.provider && isCurrent(current)) sink.activity(`Answered by ${reply.provider}`);
       return reply;
-    });
+    }, (error) => { throw adoptStatedLimit(error); });
   }
 
   // Warnings for a final (tool-free) reply: unverified changes, and signs that
@@ -735,5 +774,5 @@ ${limit} Do not request any tools. Tell the user what was done and found, and wh
     return true;
   }
 
-  Object.assign(ctx, { readRequestTunables, applyContextBudget, apiOptions, createRootTurn, runTurn, refreshTurnContext, runRounds, needsVerificationFollowUp, answerInvalidNativeCalls, applyPendingUpdate, toolRoundLimitError, buildTurnRequest, applyCompaction, summarizeForCompaction, requestReply, reportFinalReply, clarifyLocalAccess, retryAfterProtocolError });
+  Object.assign(ctx, { readRequestTunables, contextEndpoints, applyContextBudget, refreshContextBudget, apiOptions, createRootTurn, runTurn, refreshTurnContext, runRounds, needsVerificationFollowUp, answerInvalidNativeCalls, applyPendingUpdate, toolRoundLimitError, buildTurnRequest, applyCompaction, summarizeForCompaction, requestReply, reportFinalReply, clarifyLocalAccess, retryAfterProtocolError });
 }

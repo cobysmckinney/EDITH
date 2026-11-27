@@ -144,7 +144,7 @@ task's run (`sessionId`), else the Schedule page.
 Global (not per chat) on `window.edith`: `sessions()`, `getSettings()`,
 `saveSettings(values)`, `providers()`, `saveProvider(fields)`, `deleteProvider(id)`,
 `enableProvider(id)`, `setBalancing(enabled)`, `refreshProviderCatalogs()`,
-`providerModels(id)`, `useModel(providerId, model, chatId)`, `usageReport(period)`,
+`providerModels(id)`, `checkProvider(fields)`, `useModel(providerId, model, chatId)`, `usageReport(period)`,
 `openExternal(url)`, `forceQuit()`, `debug()`,
 `openDebugFolder()`, `openFolder(name)`, `overview()`, `memories()`,
 `saveMemory(fields)`, `deleteMemory(name)`, `undoMemory(name, version)`, `schedule()`, `createScheduledTask(fields)`,
@@ -155,6 +155,19 @@ own provider and model, and only that chat must be idle; without one it changes
 the process-wide default. `edith.chats.routing(chatId)` and
 `edith.chats.context(chatId)` return the providers a chat's requests use and
 its context-window numbers.
+
+`checkProvider(fields)` checks a provider form's unsaved fields (`id`, `kind`,
+`name`, `apiUrl`, `apiKey`, `model`) before saving and resolves
+`{ reachable, auth, models, nativeTools, toolMode, kind, message }`:
+`reachable` is `true`, `false` or `"unknown"`, `auth` is `"ok"`, `"rejected"`
+or `"unknown"`, `models` is the provider's model list, `nativeTools` is
+`"pass"`, `"fail"` or `"unknown"` (checked only with a model: two small
+requests), `toolMode` the mode it suggests or `null`, `kind` the failure kind
+(`""` when none) and `message` the result in words. A blank key uses the
+saved provider's key only for the address it was saved for. Nothing returned
+contains a key; a newer check ends an older one. `saveProvider` also takes
+`contextTokens`: the context window of the form's model in tokens (`""` clears
+it), and each provider in `providers()` carries `windows`, `{ [modelId]: tokens }`.
 
 `permissions()`, `addPermission`, `removePermission` and `movePermission` return
 `{ rules, warnings, details, tools }`: `rules` as written in approvals.json,

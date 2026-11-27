@@ -332,6 +332,7 @@ contextBridge.exposeInMainWorld('edith', Object.freeze({
   deleteProvider: id => invoke('provider-delete', id),
   enableProvider: id => invoke('provider-enable', id),
   providerModels: id => invoke('provider-models', id),
+  checkProvider: fields => invoke('provider-check', fields),
   setBalancing: enabled => invoke('provider-balance', enabled),
   refreshProviderCatalogs: () => invoke('provider-refresh-catalogs'),
   // With a chat id: that chat's model (and the default for new chats).
