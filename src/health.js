@@ -18,10 +18,7 @@ import { randomUUID } from "node:crypto";
 import { CONFIG_DIR } from "./constants.js";
 import { runPowerShellJson } from "./powershell-json.js";
 import { fetchEvents, groupEvents } from "./windows-events.js";
-import { readOnlyCommandProblem, powerShellReadOnlyProblem } from "./powershell-read-only.js";
-
-// Kept here for its earlier importers.
-export { readOnlyCommandProblem, mutatingVerbs } from "./powershell-read-only.js";
+import { readOnlyCommandProblem, powerShellReadOnlyProblem } from "./read-only-commands.js";
 
 export const HEALTH_DIR = join(CONFIG_DIR, "health");
 export const BASELINE_PATH = join(HEALTH_DIR, "baseline.json");
