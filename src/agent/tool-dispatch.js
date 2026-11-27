@@ -8,13 +8,13 @@
 // its history, toolset, signal, UI sink and policy, so a subagent's calls go
 // through exactly the same approval, evidence and recovery rules as EDITH's.
 import { MAX_PARALLEL_TOOLS, APPROVALS_PATH } from "../constants.js";
-import { isReadOnlyTool } from "../tool-definitions.js";
+import { isReadOnlyTool, TOOL_DEFINITIONS } from "../tool-definitions.js";
 import { boundToolResult, toolOperationKey, toolResultFingerprint, awaitWithSignal, isToolFailure } from "../tool-results.js";
 import { toolResultMessage } from "../protocol.js";
 import { imageMessageForComputerResult } from "../vision.js";
 import { MAX_IMAGE_BYTES } from "../image-format.js";
 import { recordDiagnostic } from "../diagnostics.js";
-import { loadApprovalRules, decideApproval, addApprovalRule, alwaysAllowRule, describeRule, preflightShell, deniedEverywhere } from "../approvals.js";
+import { loadApprovalRules, decideApproval, addApprovalRule, alwaysAllowOffer, describeRule, preflightShell, deniedEverywhere } from "../approvals.js";
 import { reportIncident } from "../incidents.js";
 import { workspaceDirectory } from "../workspace.js";
 import { featurePreflight, featureToolLocation, assessFeatureTool, prepareFeatureCall, bindFeatureCall, checkFeatureCall, notifyFeatureEvidence, featureResultImage,
@@ -155,10 +155,12 @@ const updateRejection = () => ({ error: 'Not executed: task update received befo
 // own effects. The delegation itself is never an action in the task record.
 // Presenting a plan changes nothing either; once approved the chat leaves
 // plan mode, so its definition (and read-only effect) is gone by the time it
-// is recorded. A feature keeps a tool of its own out of the record with
-// `evidence: false` on the definition (src/features/index.js).
+// is recorded. A built-in or feature tool keeps itself out of the record with
+// `evidence: false` on its definition (ask_user; src/features/index.js).
+const UNRECORDED_TOOLS = new Set([...FEATURE_UNRECORDED_TOOLS,
+  ...TOOL_DEFINITIONS.filter((definition) => definition.evidence === false).map((definition) => definition.function.name)]);
 const recordsEvidence = (tool) => tool.name !== "save_skill" && tool.name !== DELEGATE_TOOL_NAME && tool.name !== "propose_plan" &&
-  !FEATURE_UNRECORDED_TOOLS.has(tool.name);
+  !UNRECORDED_TOOLS.has(tool.name);
 // Non-consecutive loop detection (detectRepetition).
 const CYCLE_WINDOW = 12;
 const CYCLE_REPEATS = 5;
@@ -276,13 +278,21 @@ export function installToolDispatch(ctx) {
         ...(elevated ? { elevated: true } : {}), ...(targets ? { targets } : {}), ...(turn.agent ? { agent: turn.agent.label } : {}) };
       const allowAlways = tool.name !== "save_skill" && definition?.approval !== "always" && source !== "always"
         && !policy && !(targets && risk) && !elevated;
-      const approved = await confirmSerially(request, { ...context, allowAlways, ...(request.risk ? { risk: request.risk } : {}),
+      // What "Always allow" saves is worked out before asking, so the prompt
+      // states its scope and the rule saved is the one described. When no
+      // rule can be saved the prompt says why instead of offering it.
+      const offer = allowAlways ? alwaysAllowOffer(tool, { folder, location }) : null;
+      const always = offer?.rule ? { allowAlways: true, alwaysScope: offer.scope }
+        : { allowAlways: false, ...(offer?.unavailable ? { alwaysUnavailable: offer.unavailable } : {}) };
+      const approved = await confirmSerially(request, { ...context, ...always, ...(request.risk ? { risk: request.risk } : {}),
         ...(elevated ? { elevated: true } : {}), ...(targets ? { targets } : {}), ...(turn.agent ? { agent: turn.agent.label } : {}) });
       checkTurn(turn);
-      if (approved === "always" && allowAlways) {
+      if (approved === "always" && offer?.rule) {
         try {
-          const rule = addApprovalRule(alwaysAllowRule(tool, { folder }));
+          const rule = addApprovalRule(offer.rule);
           sink.activity(`Approval rule added to ${APPROVALS_PATH}: ${describeRule(rule)}`);
+          ctx.ui.message("SYSTEM", `Saved an approval rule: this prompt is skipped from now on for ${offer.scope}. `
+            + `Change or remove it in Settings, Permissions (${APPROVALS_PATH}).`);
         } catch (err) { ctx.ui.message("SYSTEM", `The approval was applied once, but the rule was not saved: ${err.message}`); }
       } else if (approved !== true) {
         return { error: "User denied this operation; nothing executed. Do not retry without new user direction.", denied: true };

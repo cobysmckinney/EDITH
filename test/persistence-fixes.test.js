@@ -14,7 +14,7 @@ const fixture = fs.mkdtempSync(join(tmpdir(), 'edith-persistence-'));
 const home = join(fixture, 'home');
 fs.mkdirSync(home);
 process.env.HOME = home; process.env.USERPROFILE = home; process.env.EDITH_LOG = '1'; process.env.EDITH_TEST_CUA = '1';
-const { CONFIG_DIR, SESSION_DIR, SCHEDULE_PATH, LOG_DIR, MAX_SESSION_FILES } = await import('../src/constants.js');
+const { CONFIG_DIR, SESSION_DIR, SCHEDULE_PATH, LOG_DIR } = await import('../src/constants.js');
 const schedule = await import('../src/schedule.js');
 const scheduler = await import('../src/scheduler.js');
 const sessions = await import('../src/sessions.js');
@@ -213,13 +213,9 @@ test('recovery checkpoints skip reloading their own file and write compact JSON'
   assert.equal(sessions.loadSession('legacy-pretty').title, 'legacy');
 });
 
-test('scheduled-run sessions are exempt from the manual cap and pruned per job', () => {
+test('scheduled-run sessions are pruned per job', () => {
   fs.rmSync(SESSION_DIR, { recursive: true, force: true });
   sessions.ensureSessionDir();
-  for (let index = 0; index < MAX_SESSION_FILES; index++) {
-    fs.writeFileSync(sessions.sessionPath(`manual-${index}`), JSON.stringify(sessions.serializeSession(state())));
-  }
-  assert.throws(() => sessions.saveSession(state()), /Manual session limit/);
   const saved = [];
   for (let index = 0; index < 7; index++) {
     // Ids order by their millisecond timestamp; two saves in the same

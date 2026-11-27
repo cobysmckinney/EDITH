@@ -11,9 +11,10 @@ test("blocked scheduler shows a warning with its reason instead of the default n
 });
 
 test("unblocked scheduler keeps the existing notes", () => {
-  assert.match(schedulerNotice({ enabled: false }).text, /off in this app/);
+  // Scheduling off pauses them in every EDITH process (SCHEDULER_ENABLED is shared).
+  assert.match(schedulerNotice({ enabled: false }).text, /turned off \(Settings/);
   assert.match(schedulerNotice({ enabled: true, running: true, here: true }).text, /This window runs/);
-  assert.match(schedulerNotice({ enabled: true, running: true, here: false }).text, /Another EDITH process/);
+  assert.match(schedulerNotice({ enabled: true, running: true, here: false }).text, /Another EDITH window or terminal/);
   assert.match(schedulerNotice({ enabled: true, running: false }).text, /run while EDITH is open/);
   assert.equal(schedulerNotice(undefined).tone, "note");
 });

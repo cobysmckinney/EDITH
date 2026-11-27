@@ -14,7 +14,7 @@ fs.mkdirSync(home); fs.mkdirSync(workspace);
 process.env.HOME = home; process.env.USERPROFILE = home;
 process.chdir(workspace);
 Object.assign(process.env, { API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture-current", TOOL_MODE: "native" });
-const { CONFIG_DIR, CONFIG_PATH, SESSION_DIR, MAX_SESSION_BYTES, MAX_SESSION_MESSAGES, MAX_SESSION_FILES } = await import("../src/constants.js");
+const { CONFIG_DIR, CONFIG_PATH, SESSION_DIR, MAX_SESSION_BYTES, MAX_SESSION_MESSAGES } = await import("../src/constants.js");
 const sessions = await import("../src/sessions.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
@@ -186,7 +186,7 @@ test('Cua evidence resumes as unresolved metadata and never replays a saved nati
   assert.equal(current.taskEvidence.actions[0].id, action.id);
   assert.equal(current.taskEvidence.actions[0].state, 'outcome_unknown');
   assert.equal(current.taskEvidence.observations[0].actionId, action.id);
-  assert(ui.events.some(e => e[0] === 'message' && /effect is unknown/.test(String(e[2]))));
+  assert(ui.events.some(e => e[0] === 'message' && /^Effect unknown: /.test(String(e[2]))));
   agent.quit();
 });
 
@@ -251,64 +251,154 @@ test("a recovery checkpoint does not rescan the session directory", () => {
   assert.equal(scans.mock.callCount(), 0);
 });
 
-test("recovery retention caps inactive records, preserves manual and live-owner records", () => {
+// History's budget (#210): conversations are kept until deleted, within a
+// count and a size; past them the oldest that may go are removed whole.
+const budget = (conversations, bytes = Number.MAX_SAFE_INTEGER) => ({ conversations, bytes });
+const closedRecord = (id, day, extra = {}) => rawSession(id, { ...sessions.serializeSession(state()), savedAt: new Date(2020, 0, day).toISOString(), recovery: true, owner: null, ...extra });
+
+test("History's budget removes the oldest conversations that may go; kept, live and unknown-owner ones stay", () => {
   const manual = sessions.saveSession(state());
   const live = sessions.saveRecovery(state(), "recovery-live", "other-owner");
   rawSession("recovery-unknown", { ...sessions.serializeSession(state()), recovery: true, owner: { unknown: true } });
-  for (let index = 0; index < 14; index++) {
-    rawSession(`recovery-inactive-${index}`, { ...sessions.serializeSession(state()), savedAt: new Date(2020, 0, index + 1).toISOString(), recovery: true, owner: null });
-  }
-  sessions.pruneRecoverySessions();
-  const entries = sessions.listSessions();
-  assert.equal(entries.filter((e) => e.recovery && !e.owner).length, sessions.MAX_RECOVERY_FILES);
-  assert(fs.existsSync(manual.file)); assert(fs.existsSync(live.file));
-  assert(fs.existsSync(sessions.sessionPath("recovery-unknown")));
+  // The oldest of all, but kept: never removed to make room.
+  closedRecord("recovery-kept", 1, { kept: true });
+  for (let index = 0; index < 14; index++) closedRecord(`recovery-inactive-${index}`, index + 2);
+  // 18 conversations, room for 10: the 8 oldest that may go are removed.
+  sessions.pruneRecoverySessions({ openChats: new Set(), limits: budget(10) });
+  const left = new Set(sessions.listSessions().map((entry) => entry.id));
+  assert.equal(left.size, 10);
+  for (let index = 0; index < 14; index++) assert.equal(left.has(`recovery-inactive-${index}`), index >= 8, `recovery-inactive-${index}`);
+  for (const id of [manual.id, live.id, "recovery-unknown", "recovery-kept"]) assert.ok(left.has(id), `${id} stays`);
   assert.throws(() => sessions.deleteSession("recovery-unknown"), /unknown ownership/);
-  assert(!fs.existsSync(sessions.sessionPath("recovery-inactive-0")));
   assert.throws(() => sessions.saveRecovery(state(), live.id, "different-owner"), /running EDITH/);
   assert.throws(() => sessions.deleteSession(live.id, "different-owner"), /running EDITH/);
+  // Within the budget nothing goes: the default is generous.
   sessions.releaseRecovery(live.id, "other-owner");
   assert.equal(sessions.loadSession(live.id).owner, null);
-  assert.equal(sessions.listSessions().filter((e) => e.recovery && e.owner === null).length, 10);
-  assert.equal(sessions.listSessions().filter((e) => e.recovery).length, 11);
+  assert.equal(sessions.listSessions().length, 10);
+  // The size counts too: past it, the oldest go until the files fit.
+  const bytesBefore = sessions.historyStorage().bytes;
+  const each = fs.statSync(sessions.sessionPath("recovery-inactive-8")).size;
+  sessions.pruneRecoverySessions({ openChats: new Set(), limits: budget(1000, bytesBefore - each) });
+  assert.equal(fs.existsSync(sessions.sessionPath("recovery-inactive-8")), false, "the oldest that may go");
+  assert.equal(fs.existsSync(sessions.sessionPath("recovery-inactive-9")), true);
 });
 
-test("recovery retention never removes the record an open desktop chat reopens from", async (t) => {
+test("History's budget never removes the record an open desktop chat reopens from", async (t) => {
   const { OPEN_CHATS_PATH } = await import("../src/constants.js");
   t.after(() => fs.rmSync(OPEN_CHATS_PATH, { force: true }));
-  const inactive = (id, day) => rawSession(id, { ...sessions.serializeSession(state()), savedAt: new Date(2020, 0, day).toISOString(), recovery: true, owner: null });
   // Three long-lived chats, untouched for a while, and 14 newer conversations closed since.
   const longLived = ["recovery-taxes", "recovery-trip", "recovery-hiring"];
-  longLived.forEach((id, index) => inactive(id, index + 1));
-  for (let index = 0; index < 14; index++) inactive(`recovery-closed-${index}`, index + 10);
+  longLived.forEach((id, index) => closedRecord(id, index + 1));
+  for (let index = 0; index < 14; index++) closedRecord(`recovery-closed-${index}`, index + 10);
   fs.writeFileSync(OPEN_CHATS_PATH, JSON.stringify({ version: 1, activeChatId: "a",
     chats: [...longLived.map((sessionId, index) => ({ id: `chat-${index}`, sessionId })), { id: "chat-new", sessionId: null }] }));
-  sessions.pruneRecoverySessions();
+  sessions.pruneRecoverySessions({ limits: budget(10) });
   for (const id of longLived) assert.ok(fs.existsSync(sessions.sessionPath(id)), `${id} is still saved`);
   const closed = sessions.listSessions().filter((entry) => entry.id.startsWith("recovery-closed-"));
-  assert.equal(closed.length, sessions.MAX_RECOVERY_FILES, "open chats do not use up the places of closed conversations");
+  assert.equal(closed.length, 7, "the oldest closed conversations made room");
   assert.ok(!fs.existsSync(sessions.sessionPath("recovery-closed-0")));
 
-  // A chat the user has since closed is an ordinary record again.
+  // A chat the user has since closed is an ordinary conversation again.
   fs.writeFileSync(OPEN_CHATS_PATH, JSON.stringify({ version: 1, activeChatId: "a", chats: [{ id: "chat-0", sessionId: "recovery-taxes" }] }));
-  sessions.pruneRecoverySessions();
+  sessions.pruneRecoverySessions({ limits: budget(9) });
   assert.ok(fs.existsSync(sessions.sessionPath("recovery-taxes")));
   assert.ok(!fs.existsSync(sessions.sessionPath("recovery-trip")));
 
   // A list that cannot be read protects everything: nothing is removed on a guess.
-  for (let index = 0; index < 5; index++) inactive(`recovery-later-${index}`, index + 40);
+  for (let index = 0; index < 5; index++) closedRecord(`recovery-later-${index}`, index + 40);
   fs.writeFileSync(OPEN_CHATS_PATH, "{ not json");
   const before = sessions.listSessions().length;
-  sessions.pruneRecoverySessions();
+  sessions.pruneRecoverySessions({ limits: budget(1) });
   assert.equal(sessions.listSessions().length, before);
 });
 
-test("manual save count is bounded without deleting earlier saves", () => {
-  for (let index = 0; index < MAX_SESSION_FILES; index++) rawSession(`manual-${index}`, sessions.serializeSession(state()));
-  assert.throws(() => sessions.saveSession(state()), /Manual session limit/);
-  sessions.deleteSession("manual-0");
-  sessions.saveSession(state());
-  assert.equal(sessions.listSessions().length, MAX_SESSION_FILES);
+test("saves are not capped, and a save from before Keep counts as kept", () => {
+  // 61 saves made by an older version (no Keep flag): the next save works.
+  for (let index = 0; index < 61; index++) rawSession(`manual-${index}`, sessions.serializeSession(state()));
+  const saved = sessions.saveSession({ ...state(), kept: true });
+  assert.equal(sessions.listSessions().length, 62);
+  assert.ok(sessions.listSessions().every((entry) => entry.kept), "manual saves were promised never to be removed automatically");
+  sessions.pruneRecoverySessions({ openChats: new Set(), limits: budget(5) });
+  assert.equal(sessions.listSessions().length, 62, "kept conversations are never pruned");
+  // An automatic save (a chat closing with recovery off) is not kept unless the user kept it.
+  const automatic = sessions.saveSession({ ...state([{ role: "user", content: "closing" }]), kept: false }, { automatic: true });
+  assert.equal(sessions.loadSession(automatic.id).kept, false);
+  assert.equal(sessions.loadSession(saved.id).kept, true);
+  assert.equal(sessions.historyStorage().kept, 62);
+  assert.equal(sessions.historyStorage().conversations, 63);
+});
+
+test("a conversation keeps the name it was given and its Keep, and only records nobody holds are rewritten", () => {
+  const conversationId = sessions.makeSessionId();
+  rawSession("automatic-older", { ...sessions.serializeSession({ ...state(), conversationId, kept: false }), savedAt: new Date(2020, 0, 1).toISOString(), automatic: true });
+  const older = { id: "automatic-older" };
+  closedRecord("recovery-named", 3, { conversationId });
+  const savedAt = sessions.loadSession("recovery-named").savedAt;
+  assert.deepEqual(sessions.updateSavedConversation(["recovery-named"], { title: "  Q3\nvendor   review " }), { updated: 1, held: 0 });
+  const named = sessions.loadSession("recovery-named");
+  assert.equal(named.title, "Q3 vendor review");
+  assert.equal(named.customTitle, true);
+  assert.equal(named.savedAt, savedAt, "renaming does not make it newer");
+  assert.equal(named.messages.length, 1);
+  assert.throws(() => sessions.updateSavedConversation(["recovery-named"], { title: "x".repeat(81) }), /1 to 80/);
+  assert.throws(() => sessions.updateSavedConversation(["recovery-named"], { kept: "yes" }), /Invalid/);
+  // Keep marks every record; the group is kept when any record is.
+  assert.deepEqual(sessions.updateSavedConversation([older.id, "recovery-named"], { kept: true }), { updated: 2, held: 0 });
+  const [group] = sessions.groupSessionsByConversation(sessions.listSessions().filter((entry) => entry.conversationId === conversationId));
+  assert.equal(group.kept, true);
+  assert.equal(group.title, "Q3 vendor review");
+  assert.ok(group.bytes > 0);
+  // A record a running EDITH holds is left to it.
+  sessions.saveRecovery({ ...state(), conversationId }, "recovery-held", "someone-else");
+  assert.deepEqual(sessions.updateSavedConversation(["recovery-held"], { kept: true }), { updated: 0, held: 1 });
+  // The name and Keep go with the conversation when it is resumed elsewhere.
+  const resumed = sessions.serializeSession({ ...state(), title: named.title, customTitle: true, kept: true });
+  assert.equal(resumed.title, "Q3 vendor review");
+  assert.equal(resumed.customTitle, true);
+  assert.equal(resumed.kept, true);
+  // A name that cannot be used falls back to the first message.
+  assert.equal(sessions.serializeSession({ ...state(), title: "\n", customTitle: true }).customTitle, undefined);
+});
+
+test("an automatic save made redundant by a newer record of its conversation is removed; a save the user made stays", () => {
+  const conversationId = sessions.makeSessionId();
+  const first = [{ role: "user", content: "plan the trip" }];
+  const more = [...first, { role: "assistant", content: "Here is a plan." }];
+  // Each save in its own millisecond, so they order by time.
+  const save = (...args) => { const started = Date.now(); while (Date.now() === started) { /* next millisecond */ } return sessions.saveSession(...args); };
+  const manual = save({ ...state(first), conversationId, kept: true });
+  const automatic = save({ ...state(first), conversationId, kept: false }, { automatic: true });
+  // A different conversation that went another way keeps its own record.
+  const forked = save({ ...state([{ role: "user", content: "plan the hike" }]), conversationId, kept: false }, { automatic: true });
+  const newest = save({ ...state(more), conversationId, kept: false }, { automatic: true });
+  sessions.pruneRecoverySessions({ openChats: new Set() });
+  assert.ok(fs.existsSync(manual.file), "a save the user made stays");
+  assert.ok(!fs.existsSync(automatic.file), "the newest record holds everything the automatic save held");
+  assert.ok(fs.existsSync(forked.file), "a conversation that went on differently is not a copy");
+  assert.ok(fs.existsSync(newest.file));
+});
+
+test("the session listing is stored, so a new process does not read unchanged session files again", async () => {
+  for (let index = 0; index < 3; index++) closedRecord(`recovery-listed-${index}`, index + 1);
+  const listed = sessions.listSessions().map((entry) => entry.id).sort();
+  // A second process: a fresh copy of the module with an empty cache.
+  const fresh = await import(`../src/sessions.js?process=${Date.now()}`);
+  const reads = mock.method(fs, "readFileSync");
+  syncBuiltinESMExports();
+  let again;
+  try { again = fresh.listSessions().map((entry) => entry.id).sort(); }
+  finally { reads.mock.restore(); syncBuiltinESMExports(); }
+  assert.deepEqual(again, listed);
+  const sessionReads = reads.mock.calls.filter((call) => String(call.arguments[0]).startsWith(SESSION_DIR));
+  assert.deepEqual(sessionReads, [], "every unchanged session file came from the stored listing");
+  // A file that changed is read again.
+  closedRecord("recovery-listed-0", 9, { title: "Changed" });
+  assert.equal(fresh.listSessions().find((entry) => entry.id === "recovery-listed-0").title, "Changed");
+  // A removed session leaves the stored listing at once.
+  sessions.deleteSession("recovery-listed-1");
+  const { LISTING_PATH } = await import("../src/session-listing-store.js");
+  assert.doesNotMatch(fs.readFileSync(LISTING_PATH, "utf8"), /recovery-listed-1/);
 });
 
 test("native pre-dispatch and post-result crash snapshots pair every call and mark only unresolved outcomes unknown", async () => {

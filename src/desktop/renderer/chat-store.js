@@ -23,6 +23,8 @@ export function createChat(id) {
     activity: [], reasoning: false,
     // A follow-up sent while the task runs, until EDITH reads it: { text }.
     followUp: null,
+    // The unfinished task the next message continues: { objective, outcome }.
+    continuation: null,
     // The side question (/btw) and its answer, shown in a panel over the
     // message box: { id, question, text, status, error }. Not conversation.
     side: null,
@@ -40,6 +42,7 @@ export function createStore() {
     maxWorking: 0, working: 0, awaitingApproval: 0,
     sessions: [], setupRequired: false, scheduleVersion: 0, runsFinished: 0, updateStatus: null,
     globalActivity: [], drawerOpen: false, activitySerial: 0,
+    showChatRequest: 0,   // counts 'show-chat' events: the window shows the chat page
   };
 }
 
@@ -229,6 +232,8 @@ export function applyChatEvent(chat, event, now = Date.now(), replay = false) {
     case 'step-progress': return progressStep(chat, event);
     case 'step-finish': return finishStep(chat, event, now);
     case 'plan': return { ...chat, plan: Array.isArray(event.plan) ? event.plan : [] };
+    case 'continuation': return { ...chat, continuation: typeof event.continuation?.objective === 'string'
+      ? { objective: event.continuation.objective, outcome: String(event.continuation.outcome ?? '') } : null };
     case 'usage': return { ...setTurnUsage(chat, event.text), sessionUsage: String(event.sessionText ?? '') };
     case 'activity': return addActivity(chat, activityEntry(`activity-${chat.id}-${event.seq ?? now}`, event, now));
     case 'clear-activity': return { ...chat, activity: [] };
@@ -339,6 +344,8 @@ export function receiveEvent(store, event, now = Date.now()) {
     case 'schedule-changed': return { ...store, scheduleVersion: store.scheduleVersion + 1 };
     case 'update-status': return event.view && typeof event.view === 'object' ? { ...store, updateStatus: event.view } : store;
     case 'activity': return addGlobalActivity(store, event, now);
+    // A notification about this chat was clicked.
+    case 'show-chat': return store.chats[event.id] ? { ...store, selectedChatId: event.id, showChatRequest: store.showChatRequest + 1 } : store;
     default: return store;
   }
 }
@@ -546,6 +553,9 @@ export function approvalView(prompt) {
     tool: text(prompt?.tool, 120), description: text(prompt?.description, 300), details, risky, findings, elevated, targets,
     agent,
     allowAlways: prompt?.allowAlways === true && !elevated, defaultAction: careful || elevated ? 'deny' : 'approve',
+    // What "Always allow" saves, or why it is not offered.
+    alwaysScope: prompt?.allowAlways === true && !elevated ? text(prompt?.alwaysScope, 2_000) : '',
+    alwaysUnavailable: prompt?.allowAlways === true || elevated ? '' : text(prompt?.alwaysUnavailable, 500),
     title: risky ? (elevated ? 'Risky action as Administrator: approve?' : 'Risky action: approve?')
       : text(prompt?.title, 200) || (elevated ? 'Run as Administrator?' : 'Allow this action?'),
   };
@@ -558,6 +568,10 @@ const needsAttention = (summary) => Object.hasOwn(ATTENTION_ORDER, summary.statu
 // Newest first.
 const byNewest = (a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0);
 const byUrgency = (a, b) => (ATTENTION_ORDER[a.status] - ATTENTION_ORDER[b.status]) || byNewest(a, b);
+
+// How many open chats wait on the user (the sidebar's Needs attention, and
+// bots' chats with something new), for the "Show sidebar" buttons.
+export const waitingOnUser = (list) => list.filter((summary) => !summary.settled && needsAttention(summary)).length;
 
 // The sidebar's chat sections: Needs attention (waiting on the user), Working
 // (running), Open (the other open chats, newest first), then Settled (most

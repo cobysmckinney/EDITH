@@ -10,6 +10,8 @@
 //   subagents.js        delegate_task: child frames of the same engine
 //   quota-pause.js      pause a task on a usage limit; continue it at the reset
 //   modes.js            approval modes (ask, auto, plan) and propose_plan
+//   ask-user.js         ask_user: a question to the user within the task
+//   continuation.js     a plain message continues an unfinished task
 //   command-handlers.js the longer slash-command handlers
 //   request.js          one request's lifecycle (deadline, errors, checkpoint)
 //   commands.js         the slash-command table and submit()
@@ -38,6 +40,8 @@ import { installContextReport } from "./agent/context-report.js";
 import { installSubagents } from "./agent/subagents.js";
 import { installQuotaPause } from "./agent/quota-pause.js";
 import { installModes } from "./agent/modes.js";
+import { installAskUser } from "./agent/ask-user.js";
+import { installContinuation } from "./agent/continuation.js";
 import { installCommandHandlers } from "./agent/command-handlers.js";
 import { installRequests } from "./agent/request.js";
 import { installCommands } from "./agent/commands.js";
@@ -91,6 +95,8 @@ export function createAgent(ui, dependencies = {}) {
   installSubagents(ctx);
   installQuotaPause(ctx);
   installModes(ctx);
+  installAskUser(ctx);
+  installContinuation(ctx);
   installCommandHandlers(ctx);
   installRequests(ctx);
   installSideQuestion(ctx);
@@ -142,6 +148,12 @@ export function createAgent(ui, dependencies = {}) {
     debugState: () => debugState(ctx),
     syncSettings: ctx.syncSettings,
     persistConversation: ctx.persistConversation,
+    // The name the user gave this conversation (null: none) and whether
+    // History keeps it; updateConversation({ title, kept }) changes either and
+    // saves the idle conversation (src/agent/recovery.js).
+    get conversationTitle() { return ctx.conversationTitle; },
+    get kept() { return ctx.conversationKept === true; },
+    updateConversation: (changes) => ctx.updateConversation(changes),
     // Places a message in the idle conversation for the user to read
     // ({ label, note, text }, src/agent/host-posts.js). false while busy.
     postMessage: (post) => ctx.postMessage(post),

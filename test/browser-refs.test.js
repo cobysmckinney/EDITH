@@ -302,3 +302,236 @@ test("a long web address is still a web address; only what is typed or passed in
   assert.throws(() => validateBrowserCall({ operation: "open", url: `${fits}a` }), /invalid url/);
   assert.throws(() => validateBrowserCall({ operation: "navigate", tab: "t1", url: long }), /invalid url/);
 });
+
+// --- A whole form in one call (#235) -----------------------------------------
+
+const { fillApprovalText } = await import("../src/browser/fill-form.js");
+const at = (top) => ({ left: 0, top, width: 200, height: 20 });
+
+// A form with a text field, a password, a native dropdown, a checkbox and
+// Save, each with a box of its own so a click lands on it. The stand-in tab
+// takes typed text into the focused field and a click on a checkbox or Save.
+function formTab() {
+  const page = standInDocument((el) => {
+    const field = (attributes) => Object.assign(el("input", attributes), { select() { this.selectedAll = true; }, setSelectionRange() { this.selectedAll = false; } });
+    const option = (value, label, top) => Object.assign(el("option", { value, rect: at(top) }, label), { selected: false, disabled: false });
+    const country = el("select", { "aria-label": "Country", rect: at(60) }, option("", "Choose", 60), option("ca", "Canada", 60), option("fr", "France", 60));
+    Object.assign(country, { options: country.childNodes, multiple: false, disabled: false, events: [], dispatchEvent(event) { this.events.push(event.type); } });
+    Object.defineProperty(country, "selectedOptions", { get() { return this.options.filter((item) => item.selected); } });
+    country.options[0].selected = true;
+    return el("body", { rect: { left: 0, top: 0, width: 1000, height: 600 } },
+      field({ "aria-label": "Full name", value: "Old name", rect: at(0) }),
+      field({ "aria-label": "Password", type: "password", rect: at(30) }),
+      country,
+      Object.assign(field({ "aria-label": "Subscribe", type: "checkbox", rect: at(90) }), { checked: false }),
+      el("button", { rect: at(120) }, "Save"));
+  }, { url: "https://example.test/profile", title: "Profile" });
+  const tab = standInTab(page);
+  tab.saved = 0;
+  tab.onInput = (method, params) => {
+    const document = tab.page.document;
+    if (method === "Input.insertText") {
+      const focused = document.activeElement;
+      focused.value = focused.selectedAll ? params.text : focused.value + params.text;
+      focused.selectedAll = false;
+    }
+    if (method === "Input.dispatchMouseEvent" && params.type === "mouseReleased") {
+      const hit = document.elementFromPoint(params.x, params.y);
+      if (hit?.type === "checkbox") hit.checked = !hit.checked;
+      if (hit?.tagName === "BUTTON") tab.saved++;
+    }
+  };
+  return tab;
+}
+
+async function formRefs(tab) {
+  const { content } = await tab.driver.run("snapshot", {});
+  const ref = (pattern) => new RegExp(`\\[(e\\d+)\\] ${pattern}`).exec(content)?.[1];
+  return { name: ref('textbox "Full name"'), password: ref('textbox "Password"'), country: ref('combobox "Country"'), subscribe: ref('checkbox "Subscribe"'), save: ref('button "Save"') };
+}
+
+const inputsSent = (tab) => tab.sent.filter((method) => method.startsWith("Input."));
+const elementByLabel = (tab, label) => tab.page.document.getElementsByTagName().find((node) => node.getAttribute("aria-label") === label);
+
+test("a form is filled by one call, every field and value on one approval, a password never shown", async () => {
+  const tab = formTab();
+  const refs = await formRefs(tab);
+  const fields = [{ ref: refs.name, text: "Ada Lovelace" }, { ref: refs.password, text: "hunter22" }, { ref: refs.country, options: ["Canada"] }, { ref: refs.subscribe, checked: true }];
+  const args = { fields, submit_ref: refs.save };
+
+  const approval = fillApprovalText(args, await tab.driver.describeFill(fields, refs.save));
+  assert.match(approval, /^Fill in 4 fields:\n1\. Set \[e\d+\] textbox "Full name" value="Old name" to "Ada Lovelace"\n/);
+  assert.match(approval, /2\. Set \[e\d+\] textbox "Password" value="" to 8 characters, not shown \(a password\)\n/);
+  assert.match(approval, /3\. Choose "Canada" in \[e\d+\] combobox "Country"/);
+  assert.match(approval, /4\. Check \[e\d+\] checkbox "Subscribe" unchecked\nThen click \[e\d+\] button "Save"$/);
+  assert.equal(approval.includes("hunter22"), false);
+  assert.equal(inputsSent(tab).length, 0, "describing the fill changes nothing");
+
+  const result = await tab.driver.run("fill", args);
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.filled, [
+    { ref: refs.name, field_holds: "Ada Lovelace" },
+    { ref: refs.password, field_holds: "8 hidden characters" },
+    { ref: refs.country, selected: ["Canada"] },
+    { ref: refs.subscribe, checked: true },
+  ]);
+  assert.match(result.submitted, /button "Save"/);
+  assert.deepEqual([result.url, result.title], ["https://example.test/profile", "Profile"], "the result says where the page is");
+  assert.equal(JSON.stringify(result).includes("hunter22"), false, "the password is never returned");
+  assert.deepEqual([elementByLabel(tab, "Full name").value, elementByLabel(tab, "Password").value, elementByLabel(tab, "Subscribe").checked, tab.saved],
+    ["Ada Lovelace", "hunter22", true, 1]);
+  assert.deepEqual(elementByLabel(tab, "Country").events, ["input", "change"]);
+
+  // Nothing is submitted without submit_ref; a checkbox already right is not clicked.
+  const clicks = tab.sent.filter((method) => method === "Input.dispatchMouseEvent").length;
+  const again = await tab.driver.run("fill", { fields: [{ ref: refs.subscribe, checked: true }] });
+  assert.deepEqual(again.filled, [{ ref: refs.subscribe, checked: true, unchanged: true }]);
+  assert.equal(tab.sent.filter((method) => method === "Input.dispatchMouseEvent").length, clicks);
+  assert.equal(tab.saved, 1);
+  assert.match(fillApprovalText({ fields: [{ ref: refs.subscribe, checked: true }] }, await tab.driver.describeFill([{ ref: refs.subscribe, checked: true }])),
+    /1\. Leave \[e\d+\] checkbox "Subscribe" checked as it is\nNothing is submitted\.$/);
+});
+
+test("a bad ref or a missing option anywhere in a fill leaves every field untouched", async () => {
+  for (const spoil of [
+    (refs) => ({ ref: refs.country, options: ["Mars"] }),
+    (refs) => ({ ref: refs.subscribe, text: "yes" }),
+    (refs) => ({ ref: refs.country, checked: true }),
+    () => ({ ref: "e999", text: "x" }),
+  ]) {
+    const tab = formTab();
+    const refs = await formRefs(tab);
+    const bad = spoil(refs);
+    const fields = [{ ref: refs.name, text: "Ada" }, ...(bad.ref === refs.country ? [] : [{ ref: refs.country, options: ["France"] }]), bad];
+    await assert.rejects(tab.driver.run("fill", { fields, submit_ref: refs.save }),
+      new RegExp(`fill field ${fields.length} of ${fields.length} \\(${bad.ref}\\): .*No field was changed\\.`), JSON.stringify(bad));
+    assert.deepEqual(inputsSent(tab), [], JSON.stringify(bad));
+    assert.equal(elementByLabel(tab, "Full name").value, "Old name");
+    assert.deepEqual(elementByLabel(tab, "Country").events, [], "the dropdown was not changed either");
+    // The approval says so beforehand.
+    assert.match(fillApprovalText({ fields }, await tab.driver.describeFill(fields)), /this will be refused and change nothing/);
+  }
+});
+
+test("a fill that stops part-way says exactly which fields were entered", async () => {
+  const tab = formTab();
+  const refs = await formRefs(tab);
+  // Entering the name makes the page take the password field away.
+  const enter = tab.onInput;
+  tab.onInput = (method, params) => { enter(method, params); if (method === "Input.insertText") elementByLabel(tab, "Password").isConnected = false; };
+  const fields = [{ ref: refs.name, text: "Ada" }, { ref: refs.password, text: "hunter22" }, { ref: refs.subscribe, checked: true }];
+  const result = await tab.driver.run("fill", { fields, submit_ref: refs.save });
+  assert.equal(result.ok, undefined);
+  assert.match(result.error, new RegExp(`^fill stopped at field 2 of 3 \\(${refs.password}\\): Ref ${refs.password} is not on this page any more.* Entered: field 1\\. Not entered: fields 2-3\\. The submit control was not clicked\\.`));
+  assert.deepEqual(result.filled, [{ ref: refs.name, field_holds: "Ada" }]);
+  assert.deepEqual(result.not_filled, [refs.password, refs.subscribe]);
+  assert.equal(result.uncertain, undefined);
+  assert.equal(result.url, "https://example.test/profile");
+  assert.deepEqual([elementByLabel(tab, "Subscribe").checked, tab.saved], [false, 0]);
+});
+
+// --- The outline with an action's result (#238) ------------------------------
+
+test("an action returns the page's outline when asked, and its result is unchanged otherwise", async () => {
+  const tab = formTab();
+  const refs = await formRefs(tab);
+  const plain = await tab.driver.run("click", { ref: refs.subscribe });
+  assert.equal("page" in plain, false);
+  assert.match(plain.now, /checkbox "Subscribe" checked/);
+  const outlined = await tab.driver.run("click", { ref: refs.subscribe, snapshot: true });
+  assert.equal(outlined.ok, true);
+  assert.match(outlined.page.content, /checkbox "Subscribe" unchecked/);
+  assert.deepEqual([outlined.page.items, outlined.page.total_items], [5, 5]);
+  const only = await tab.driver.run("type", { ref: refs.name, text: "!", snapshot: true, query: "Save" });
+  assert.deepEqual(only.page, { items: 1, total_items: 1, content: `[${refs.save}] button "Save"` });
+  assert.equal(only.field_holds, "Old name!");
+});
+
+// --- Link addresses, tables and regions (#239) --------------------------------
+
+test("a snapshot gives link addresses only when asked", () => {
+  const page = standInDocument((el) => el("body", {}, el("a", { href: "/orders/7?view=full" }, "Order 7"), el("a", { href: "javascript:void(0)" }, "Menu"),
+    el("a", { href: "mailto:help@example.test" }, "Help")));
+  assert.deepEqual(agent(page, "snapshot", { links: true }).content.split("\n"),
+    ['[e1] link "Order 7" href="https://example.test/orders/7?view=full"', '[e2] link "Menu"', '[e3] link "Help"']);
+  assert.deepEqual(agent(page, "snapshot").content.split("\n"), ['[e1] link "Order 7"', '[e2] link "Menu"', '[e3] link "Help"']);
+});
+
+// Invoices: a header row and `count` rows, row 5 with a long note, row 3
+// with a password field in it, each row with a link.
+function invoicePage(count) {
+  return standInDocument((el) => el("body", {},
+    el("h1", {}, "Billing"),
+    el("main", {},
+      el("p", {}, "Your invoices."),
+      el("table", { "aria-label": "Invoices" },
+        el("thead", {}, el("tr", {}, el("th", {}, "Number"), el("th", {}, "Note"), el("th", {}, "Open"))),
+        el("tbody", {}, ...Array.from({ length: count }, (_, index) => el("tr", {},
+          el("td", {}, `INV-${index + 1}`),
+          el("td", {}, index === 2 ? el("input", { type: "password", value: "hunter22" }) : index === 4 ? "x".repeat(500) : "Paid"),
+          el("td", {}, el("a", { href: `/invoices/${index + 1}` }, "View"))))))),
+    el("footer", {}, el("p", {}, "Contact us"))), { url: "https://example.test/billing" });
+}
+
+test("a table is read as columns and rows, paged, without clipping, a password field hidden", async () => {
+  const tab = standInTab(invoicePage(200));
+  const { content } = await tab.driver.run("snapshot", {});
+  const [, main] = /^\[(e\d+)\] main$/m.exec(content);
+  const [, table] = /^\[(e\d+)\] table "Invoices" 200 rows x 3 columns$/m.exec(content);
+  const first = await tab.driver.run("read", { ref: table, format: "table" });
+  assert.deepEqual(first.columns, ["Number", "Note", "Open"]);
+  assert.deepEqual(first.rows[0], ["INV-1", "Paid", "View"]);
+  assert.equal(first.rows[2][1], "(hidden)");
+  assert.equal(first.rows[4][1], "x".repeat(500), "a long cell is not cut at 300 characters");
+  assert.equal(first.total_rows, 200);
+  assert.equal(JSON.stringify(first).includes("hunter22"), false, "the password field's value never leaves the page");
+  assert.match(first.table, /table "Invoices"/);
+  // Paged by size: every row once, in order.
+  const seen = [];
+  for (let offset = 0, pages = 0; offset !== undefined; pages++) {
+    const page = await tab.driver.run("read", { ref: table, format: "table", offset, max_chars: 2_000 });
+    seen.push(...page.rows);
+    assert.ok(pages < 40);
+    offset = page.next_offset;
+  }
+  assert.deepEqual(seen.map((row) => row[0]), Array.from({ length: 200 }, (_, index) => `INV-${index + 1}`));
+  // With links, each link's address is in its cell.
+  const linked = await tab.driver.run("read", { ref: table, format: "table", links: true, max_chars: 300 });
+  assert.equal(linked.rows[0][2], "View (https://example.test/invoices/1)");
+  assert.equal(linked.next_offset, linked.rows.length);
+  // read with the main region's ref returns only what is in it.
+  const region = await tab.driver.run("read", { ref: main });
+  assert.match(region.text, /^Your invoices\./);
+  assert.equal(/Billing|Contact us/.test(region.text), false);
+  await assert.rejects(tab.driver.run("read", { ref: main, format: "table" }), /is not a table/);
+});
+
+test("a whole table is saved as CSV when asked", async () => {
+  const tab = standInTab(invoicePage(3));
+  const saved = [];
+  const driver = createPageDriver(tab.webContents, { saveTable: (csv) => { saved.push(csv); return "C:\\Users\\me\\.edith\\outputs\\table.csv"; } });
+  const [, table] = /\[(e\d+)\] table/.exec((await driver.run("snapshot", {})).content);
+  const result = await driver.run("read", { ref: table, format: "table", save: true });
+  assert.equal(result.saved_csv, "C:\\Users\\me\\.edith\\outputs\\table.csv");
+  assert.equal(saved[0], "Number,Note,Open\r\nINV-1,Paid,View\r\nINV-2,Paid,View\r\nINV-3,(hidden),View\r\n");
+  await assert.rejects(tab.driver.run("read", { ref: table, format: "table", save: true }), /Saving a table is not available here/);
+});
+
+test("an ARIA grid is a table too, and its result says it holds the rows the page drew", async () => {
+  const cell = (el, role, text) => el("div", { role }, text);
+  const page = standInDocument((el) => el("body", {}, el("div", { role: "grid", "aria-label": "Tickets", "aria-rowcount": "1000" },
+    el("div", { role: "row" }, cell(el, "columnheader", "Id"), cell(el, "columnheader", "Subject")),
+    el("div", { role: "row" }, cell(el, "gridcell", "T-1"), cell(el, "gridcell", "Printer offline")),
+    el("div", { role: "row" }, cell(el, "gridcell", "T-2"), cell(el, "gridcell", "VPN")))));
+  const tab = standInTab(page);
+  const { content } = await tab.driver.run("snapshot", {});
+  const [, grid] = /^\[(e\d+)\] table "Tickets" 2 rows shown of 999 x 2 columns$/m.exec(content);
+  const result = await tab.driver.run("read", { ref: grid, format: "table" });
+  assert.deepEqual([result.columns, result.rows], [["Id", "Subject"], [["T-1", "Printer offline"], ["T-2", "VPN"]]]);
+  assert.match(result.note, /rows the page has drawn/);
+});
+
+test("a table that only lays out the page gets no line of its own", () => {
+  const lines = outline((el) => el("body", {}, el("table", {}, el("tr", {}, el("td", {}, "Logo"), el("td", {}, el("table", {}, el("tr", {}, el("td", {}, "Menu"))))))));
+  assert.equal(lines.some((line) => line.includes("table")), false, lines.join("\n"));
+});
