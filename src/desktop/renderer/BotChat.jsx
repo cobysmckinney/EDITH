@@ -3,13 +3,11 @@ import { Icon } from './Icons.jsx';
 import { Markdown } from './Markdown.jsx';
 import { Meander } from './Welcome.jsx';
 import { whenLabel } from './ui.jsx';
-import { describeSchedule } from './SchedulePage.jsx';
-import { botStatus, runTone, botScheduleText, botChatStarters, latestReport } from './bots-view.js';
+import { describeSchedule } from './schedule-view.js';
+import { botStatus, outcomeTagClass, botScheduleText, botChatStarters, latestReport } from './bots-view.js';
 
 // The pieces a chat shows when it is the chat with a bot: a strip under the
 // header saying what the bot is and does next, and the intro of an empty one.
-
-const RUN_TAG = { good: 'tag tag-sage', warn: 'tag tag-brass', bad: 'tag tag-rose' };
 
 function whenText(bot) {
   if (bot.lastStatus === 'running') return 'Running now';
@@ -44,7 +42,7 @@ function LatestReport({ run }) {
   const [open, setOpen] = useState(false);
   return <div className="bot-latest">
     <button type="button" className="bot-run-head" aria-expanded={open} onClick={() => setOpen(value => !value)}>
-      <span className={RUN_TAG[runTone(run.outcome)] ?? 'tag'}>{run.outcome}</span>
+      <span className={outcomeTagClass(run.outcome)}>{run.outcome}</span>
       <span>Last report{run.started ? ` · ${whenLabel(run.started)}` : ''}</span>
     </button>
     {open && <div className="report"><Markdown text={run.report} /></div>}

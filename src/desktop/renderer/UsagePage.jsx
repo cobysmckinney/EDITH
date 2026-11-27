@@ -1,12 +1,13 @@
 import React, { useCallback, useState } from 'react';
-import { PageHeader, Empty, useLoader, formatTokens } from './ui.jsx';
+import { PageHeader, Empty, useLoader, formatTokens, SettingsLink } from './ui.jsx';
+import { formatCost } from './activity-view.js';
 
 const api = window.edith;
 const PERIODS = [['24h', '24 hours'], ['7d', '7 days'], ['30d', '30 days'], ['90d', '90 days']];
 
 function money(total) {
   if (!total.priced || !total.cost) return '—';
-  return `$${total.cost < 0.01 ? total.cost.toFixed(4) : total.cost.toFixed(2)}`;
+  return formatCost(total.cost);
 }
 
 // Bucket starts are UTC; labels are shown in local time.
@@ -105,11 +106,11 @@ export function UsagePage({ refresh }) {
         <StatTiles report={report} />
         <UsageChart report={report} />
         <ModelTable report={report} />
-        {!report.priced && <p className="page-note">Add token prices in Settings, Context and cost, to see cost estimates.</p>}
+        {!report.priced && <p className="page-note">Add token prices in <SettingsLink tab="models" />, to see cost estimates.</p>}
         {report.unit === 'hour' && <p className="page-note">Hourly totals are kept for the last four days.</p>}
       </>
       : <Empty title="No usage recorded in this period">
-        Token counts appear once a provider reports them. If replies finish but nothing shows here, turn on “Ask for token counts” in Settings.
+        Token counts appear once a provider reports them. If replies finish but nothing shows here, turn on “Ask for token counts” in <SettingsLink tab="models" />.
       </Empty>)}
   </main>;
 }

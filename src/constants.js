@@ -1,7 +1,6 @@
 import { join, dirname, resolve as _resolve } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { existsSync } from "node:fs";
 
 export const CONFIG_DIR = join(homedir(), ".edith");
 export const CONFIG_PATH = join(CONFIG_DIR, "config");
@@ -40,14 +39,9 @@ export const OPEN_CHATS_PATH = join(CONFIG_DIR, "desktop-chats.json");
 export const MODULE_DIR = dirname(fileURLToPath(import.meta.url));
 export const PACKAGE_ROOT = _resolve(MODULE_DIR, "..");
 
-export function readmeCandidates() {
-  return [
-    join(PACKAGE_ROOT, "README"),
-    join(process.cwd(), "README"),
-  ].filter((candidate) => typeof candidate === "string" && existsSync(candidate));
-}
-
-export const README_PATH = readmeCandidates()[0] ?? join(PACKAGE_ROOT, "README");
+// The manual: docs/ in the program's own folder (releases ship it), never a
+// folder of the workspace.
+export const DOCS_DIR = join(PACKAGE_ROOT, "docs");
 
 export const MAX_GUIDANCE_CHARS = 64_000;
 export const MAX_SKILLS_CHARS = 40_000;

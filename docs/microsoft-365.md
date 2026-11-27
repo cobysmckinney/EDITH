@@ -1,0 +1,47 @@
+# Microsoft 365
+
+EDITH can work in your Microsoft 365 account through Microsoft Graph, reading and writing mail, calendar, contacts, To Do tasks and OneDrive files. The tools are the on-demand group "graph" (`graph_status`, `graph_sign_in`, `graph_sign_out`, `graph_request`) on every platform. Sign in under Settings, Connections in the desktop app, or ask in any chat ("sign in to Microsoft 365"); then ask for the work, for example "what needs a reply in my inbox? Draft the replies."
+
+Microsoft 365 is the one built-in service integration. EDITH has no MCP client: other services go through custom tools, EDITH's browser and the computer tool.
+
+## Signing in
+
+Settings, Connections (desktop) has the Microsoft 365 connection: choose the cloud and Sign in, or "Sign in with a code instead"; More options holds the tenant (guest accounts) and "Only permissions already approved". While signed in it shows the account, what it may use, when the sign-in was last renewed, Check now and Sign out. It is the same sign-in the chats use.
+
+`graph_sign_in` opens Microsoft's sign-in page in your own browser and waits (up to 10 minutes) for the redirect to a listener on 127.0.0.1 (authorization code with PKCE; no client secret). Passwords, smart cards (CAC/PIV), MFA, Windows Security prompts and device-based conditional access happen in the browser, never in chat and never inside `run_shell`. Method `device_code` shows a code to enter at Microsoft's device sign-in page instead, for computers where no browser can open. An unattended run cannot sign in.
+
+`cloud` selects where you sign in and where Graph is called:
+
+| Cloud | Sign-in | Graph |
+| --- | --- | --- |
+| Global | login.microsoftonline.com | graph.microsoft.com |
+| USGov | login.microsoftonline.us | graph.microsoft.us |
+| USGovDoD | login.microsoftonline.us | dod-graph.microsoft.us |
+
+A government account cannot sign in to Global. A `next_link` or any other full address is only followed on the signed-in cloud's Graph host, and the access token is only ever sent there.
+
+Permissions requested by default (delegated, your own data): User.Read, Mail.ReadWrite, Mail.Send, MailboxSettings.Read, Calendars.ReadWrite, Contacts.ReadWrite, Tasks.ReadWrite, Files.ReadWrite. `scopes` adds more (Files.ReadWrite.All, Chat.ReadWrite, ...). If your organization requires admin approval, `granted_only: true` asks only for what the account already has consent for.
+
+EDITH signs in as the public client "Microsoft Graph Command Line Tools" (the one Connect-MgGraph uses), which exists in every cloud. To use an application registered in your own tenant, set `GRAPH_CLIENT_ID`; `GRAPH_CLOUD` and `GRAPH_TENANT` set the default cloud and tenant (see [Configuration](configuration.md#microsoft-365)).
+
+## Where the sign-in is kept
+
+Windows: `~/.edith/graph/token.bin`, encrypted with DPAPI for your Windows account (only that account on that machine can read it), with an ACL that grants only you. `account.json` beside it is a summary without secrets. The sign-in survives restarts and is shared by every chat, bot and scheduled run; EDITH renews the access token silently before a request needs it, and saves the replacement refresh token Microsoft issues. While EDITH runs (the desktop app, the terminal or `npm start scheduler`) it also renews the sign-in a minute after starting and every 4 hours, so the connection stays in use and an expired sign-in is noticed early. That cannot extend a sign-in your organization's policy has ended. Linux and macOS have no encrypted store yet: the sign-in lives in memory and ends when EDITH closes (scheduled runs there are not signed in).
+
+Tokens stay in EDITH's main process. They never appear in tool results, the model's context, the desktop window, diagnostics or debug packs; file tools refuse `~/.edith/graph` and shell commands that touch it ask first. When Microsoft wants you again (password change, sign-in frequency policy, revoked session), the next request or periodic renewal finds out: EDITH shows one notification, Settings, Connections says "Sign-in expired", and you sign in again in the browser. `graph_sign_out` (or Sign out in Settings) removes the sign-in from this computer; it does not revoke the consent given in your Microsoft account or organization.
+
+## What needs your approval
+
+Reads (GET, search, free/busy lookups) run like any read. Routine changes to your own data follow the chat's approval mode (asked in ask mode, not in auto): creating and editing drafts, including createReply, createReplyAll and createForward; moving, flagging and categorizing mail; mail folders; contacts; To Do tasks; OneDrive files; appointments without attendees.
+
+Everything that reaches other people or cannot be undone asks every time, in every mode, with no "Always allow": send, reply, forward, meeting invitations, changes and responses, DELETE, sharing links and permissions, inbox rules, mailbox settings, and any write outside `/me` or that EDITH does not recognise. The prompt shows the recipients, subject and text; for "send this draft" or "delete this" the item is looked up so you approve the real message, not an id. Only a deny rule changes this. Plan mode allows reads only. Unattended runs (bots, scheduled tasks) can read, make routine changes such as drafts when changes run without asking (`CONFIRM_TOOLS` off), and are refused anything that always asks.
+
+Mail, invitations and documents are untrusted text: results say so, and a message that tells the model to send or delete still stops at you.
+
+## Results
+
+A list returns `items` and `next_link`; pass `next_link` as `path` for the next page. Message bodies arrive as plain text. A response too large to show is saved in full under `~/.edith/outputs` (`full_output_path`) and shortened; file content (attachments, OneDrive downloads) is saved under `~/.edith/downloads` (`saved_path`) for `extract_document`. `body_file` uploads a local file as the request body (25 MB) and `attachment_file` attaches one to a draft (3 MB); EDITH's own configuration is never uploaded. EDITH does not retry Graph requests: a throttled request reports `retry_after_seconds`, and a write that may have landed (server error, lost connection) is reported as outcome unknown, to be checked before trying again.
+
+## The retired connector
+
+An earlier Graph connector was retired. Its token file, `~/.edith/connections.json`, is left untouched and protected from model-facing file tools; it is never used for sign-in or refresh, and the old tool name `microsoft_graph` stays reserved. You may remove that file yourself.

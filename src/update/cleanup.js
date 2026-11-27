@@ -13,8 +13,12 @@ import { dirname, join, resolve, sep } from "node:path";
 // has. scripts/release-ftp.js refuses to publish while one is missing, or
 // while a listed file is still part of the release.
 export const OBSOLETE_FILES = Object.freeze([
+  ".prettierrc",
+  "IMPLEMENTATION_PLAN.md",
+  "README",
   "scripts/apply-update.js",
   "src/agent/batch-tools.js",
+  "src/agent/context.js",
   "src/batch-accounting.js",
   "src/delegate.js",
   "src/desktop/dist/assets/index-B_wfpfqv.css",

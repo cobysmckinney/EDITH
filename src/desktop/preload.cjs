@@ -1,10 +1,11 @@
 // The renderer's only bridge to the main process. See PROTOCOL.md.
-// window.edith.chats.* addresses chats by id. The older top-level methods
-// (submit, stop, answer, onEvent, ...) act on the chat this window shows
-// (the "shown" chat), so the single-conversation renderer keeps working.
+// window.edith.chats.* addresses chats by id.
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
+// Copies of src/desktop/ids.js (a sandboxed preload cannot import it);
+// test/desktop-ipc-parity.test.js keeps them equal.
 const CHAT_ID = /^chat-[0-9a-f]{12}$/;
+const BOT_ID = /^[a-f0-9]{8}$/;
 const SCRIPT_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const CHANGE_ID = /^CHG-\d{8}-\d{3,}$/;
 const MAX_SIDE_QUESTION_CHARS = 4000;
@@ -76,10 +77,6 @@ const browser = Object.freeze({
 const filePaths = files => Array.from(files, file => webUtils.getPathForFile(file)).filter(Boolean);
 
 const allListeners = new Set();
-const shownListeners = new Set();
-let shown = null;     // the chat whose events reach the older onEvent listeners
-let switching = null; // { chatId, queue } while its snapshot is on the way
-const deliverShown = event => { for (const listener of shownListeners) listener(event); };
 
 // A running step's live output: a numeric step id and bounded plain text
 // (the main process sends at most 8,192 characters per event).
@@ -90,35 +87,8 @@ const validProgress = data => Number.isSafeInteger(data.id) && typeof data.text 
 ipcRenderer.on('edith:event', (_event, data) => {
   if (data && typeof data === 'object' && data.type === 'step-progress' && !validProgress(data)) return;
   for (const listener of allListeners) listener(data);
-  if (!data || typeof data !== 'object') return;
-  if (data.chatId === undefined) return deliverShown(data);
-  if (switching && data.chatId === switching.chatId) { switching.queue.push(data); return; }
-  if (data.chatId === shown) deliverShown(data);
 });
 
-// Shows a chat to the older listeners: a reset, the chat's buffered events,
-// then anything newer that arrived while the snapshot was on its way.
-async function show(chatId, activate = true) {
-  const token = switching = { chatId: checkChat(chatId), queue: [] };
-  try {
-    const snapshot = await invoke(activate ? 'chats:activate' : 'chats:snapshot', chatId);
-    if (switching !== token) return false;
-    shown = chatId;
-    deliverShown({ type: 'reset', chatId, replay: true });
-    if (snapshot.truncated) deliverShown({ type: 'message', chatId, replay: true, entry: { id: -1, role: 'SYSTEM', text: 'Earlier messages of this chat are not shown.' } });
-    for (const event of snapshot.events) deliverShown(event);
-    for (const event of token.queue) if (event.seq > snapshot.seq) deliverShown(event);
-    return true;
-  } finally { if (switching === token) switching = null; }
-}
-const requireShown = () => {
-  if (!shown) throw new Error('EDITH is still starting.');
-  return shown;
-};
-const onShown = (channel, ...args) => {
-  try { return invoke(channel, requireShown(), ...args); }
-  catch (error) { return Promise.reject(error); }
-};
 const subscribe = (set, callback) => {
   if (typeof callback !== 'function') throw new Error('Invalid listener.');
   set.add(callback);
@@ -137,7 +107,6 @@ const chats = Object.freeze({
   clearSettled: () => invoke('chats:clear-settled'),
   activate: chatId => callChat('chats:activate', chatId),
   snapshot: chatId => callChat('chats:snapshot', chatId),
-  markSeen: chatId => callChat('chats:mark-seen', chatId),
   openSession: (sessionId, here = false) => invoke('chats:open-session', sessionId, here),
   submit: (chatId, text, attachmentIds = []) => callChat('chats:submit', chatId, text, attachmentIds),
   cancel: chatId => callChat('chats:cancel', chatId),
@@ -186,34 +155,15 @@ const chats = Object.freeze({
   context: chatId => callChat('chats:context', chatId),
   // Every event of every chat (chat events carry chatId and seq).
   onEvent: callback => subscribe(allListeners, callback),
-  // Older-renderer helpers: which chat it shows, and switching it.
-  shown: () => shown,
-  show: chatId => show(chatId),
 });
 
 contextBridge.exposeInMainWorld('edith', Object.freeze({
   chats,
   browser,
-  ready: async () => {
-    const { activeChatId } = await invoke('ready');
-    // Only the older listeners (onEvent below) are sent the chat's buffered
-    // events; without one, fetching its snapshot here would be thrown away.
-    if (shownListeners.size) await show(activeChatId, false);
-    else { switching = null; shown = checkChat(activeChatId); }
-    return { activeChatId };
-  },
-  submit: (text, attachmentIds = []) => onShown('chats:submit', text, attachmentIds),
-  taskState: () => onShown('chats:task-state'),
-  updateTask: (taskId, text) => onShown('chats:task-update', taskId, text),
-  attachDialog: () => onShown('chats:attach-dialog'),
-  attachFiles: files => onShown('chats:attach-paths', filePaths(files)),
-  attachData: (name, bytes) => onShown('chats:attach-data', name, bytes),
-  removeAttachment: id => onShown('chats:remove-attachment', id),
-  stop: () => onShown('chats:cancel'),
+  // Restores the open chats and starts the active one: { activeChatId }.
+  ready: () => invoke('ready'),
   forceQuit: () => invoke('force-quit'),
-  answer: (id, value) => onShown('chats:answer', id, value),
   debug: () => invoke('debug'),
-  openDebugFolder: () => invoke('open-debug-folder'),
   openFolder: name => invoke('open-folder', name),
   // A link from a reply: opened in the system browser (http, https, mailto).
   openExternal: url => (typeof url === 'string' && url.length <= 2048 ? invoke('open-external', url) : Promise.reject(new Error('Invalid link.'))),
@@ -290,9 +240,9 @@ contextBridge.exposeInMainWorld('edith', Object.freeze({
     action: (id, action, payload = null) => (typeof id === 'string' && typeof action === 'string'
       ? invoke('bot-action', id, action, payload) : Promise.reject(new Error('Invalid bot action.'))),
     // The bot's notebook versions, newest first, with diffs.
-    notebookHistory: id => (typeof id === 'string' && /^[a-f0-9]{8}$/.test(id) ? invoke('bot-notebook-history', id) : Promise.reject(new Error('Invalid bot.'))),
+    notebookHistory: id => (typeof id === 'string' && BOT_ID.test(id) ? invoke('bot-notebook-history', id) : Promise.reject(new Error('Invalid bot.'))),
     // Shows the chat with a bot; resolves its ChatSummary.
-    chat: id => (typeof id === 'string' && /^[a-f0-9]{8}$/.test(id) ? invoke('bot-chat', id) : Promise.reject(new Error('Invalid bot.'))),
+    chat: id => (typeof id === 'string' && BOT_ID.test(id) ? invoke('bot-chat', id) : Promise.reject(new Error('Invalid bot.'))),
   }),
   skills: () => invoke('skills'),
   // The learning loop (Skills page, chat notices). Names/ids are re-validated in main.
@@ -344,7 +294,6 @@ contextBridge.exposeInMainWorld('edith', Object.freeze({
     create: fields => invoke('subagent-create', fields),
     remove: name => (typeof name === 'string' ? invoke('subagent-delete', name) : Promise.reject(new Error('Invalid subagent.'))),
   }),
-  usage: () => onShown('chats:usage'),
   diagnostics: () => invoke('diagnostics'),
   // A pack from diagnostics() by name: 'contents' (summary) or 'file' (its text).
   debugPack: (name, view) => (typeof name === 'string' && name.length <= 240 && (view === 'contents' || view === 'file')
@@ -363,14 +312,6 @@ contextBridge.exposeInMainWorld('edith', Object.freeze({
   keepSession: (id, kept) => (typeof id === 'string' && typeof kept === 'boolean'
     ? invoke('sessions:keep', id, kept) : Promise.reject(new Error('Invalid keep request.'))),
   historyStorage: () => invoke('sessions:storage'),
-  saveSession: () => onShown('chats:save'),
-  // Resumes into the shown chat, or switches to the chat that has it open.
-  resumeSession: async (id, here = false) => {
-    const { chatId } = await onShown('chats:resume', id, here);
-    if (chatId !== shown) await show(chatId, false);
-    return true;
-  },
-  deleteSession: id => onShown('sessions:delete', id),
   getSettings: () => invoke('get-settings'),
   saveSettings: values => invoke('save-settings', values),
   providers: () => invoke('providers'),
@@ -386,6 +327,4 @@ contextBridge.exposeInMainWorld('edith', Object.freeze({
     if (chatId === undefined) return invoke('use-model', providerId, model);
     try { return invoke('use-model', providerId, model, checkChat(chatId)); } catch (error) { return Promise.reject(error); }
   },
-  // Events of the shown chat plus events that belong to no chat.
-  onEvent: callback => subscribe(shownListeners, callback),
 }));

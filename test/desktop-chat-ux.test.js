@@ -32,7 +32,7 @@ const { createDesktopUI } = await import("../src/desktop/ui.js");
 const { createReplayBuffer } = await import("../src/desktop/chats.js");
 const { createChat, applyChatEvent, turnFilesView } = await import("../src/desktop/renderer/chat-store.js");
 const { replyMarkdown, conversationMarkdown } = await import("../src/desktop/renderer/copy-markdown.js");
-const { parseManual, sectionMarkdown, joinWrapped, helpTopics, helpTopic, findTopic, commandsTopic } = await import("../src/help-topics.js");
+const { parseDoc, joinWrapped, helpTopics, helpTopic, findTopic, commandsTopic } = await import("../src/help-topics.js");
 const { shortcutsTopic, withShortcutsTopic } = await import("../src/desktop/renderer/help-view.js");
 const { FOLDERS } = await import("../src/desktop/data.js");
 const { demoHelpTopics, demoHelpTopic } = await import("../site/demo/backend.js");
@@ -331,28 +331,28 @@ test("main reveals only recorded files and opens only the chat's own folder (#21
 
 // --- #219 Help ---------------------------------------------------------------
 
-const MANUAL = [
-  "EDITH(1)                         User Commands                        EDITH(1)", "",
-  "NAME", "       EDITH - agent", "",
-  "SCHEDULED TASKS", "       Tasks run on a schedule while EDITH is open.", "",
-  "       Moving a task", "           Edit its time on the Schedule page.", "",
-  "           example:", "               edith schedule run 3", "",
-  "BOTS", "       A bot keeps doing one job.", "",
-  "       Run now", "           Starts the bot. Its schedule stays.", "",
-  "MICROSOFT 365 (GRAPH)", "       Sign in from Settings.", "",
-  "SEE ALSO", "       node(1)", "",
-  "EDITH 5.2.2                      November 2026                        EDITH(1)",
-].join("\n");
+// A small docs/ folder and its README.md index, as an installed copy has them.
+function writeManual(root) {
+  const docs = join(root, "docs");
+  mkdirSync(docs, { recursive: true });
+  writeFileSync(join(root, "README.md"), "# EDITH\n\nSee [Bots](docs/bots.md) first.\n\n## Documentation\n\n- [Schedules](docs/scheduled-tasks.md)\n- [Bots](docs/bots.md)\n");
+  writeFileSync(join(docs, "scheduled-tasks.md"), "# Scheduled tasks\r\n\r\nTasks run on a schedule while EDITH is open.\r\n\r\n## Moving a task\r\n\r\nEdit its time on the Schedule page, or see [Bots](bots.md#run-now).\r\n\r\n```\r\n## not a heading\r\nedith schedule run 3\r\n```\r\n");
+  writeFileSync(join(docs, "bots.md"), "# Bots\n\nA bot keeps doing one job.\n\n## Run now\n\nStarts the bot. Its schedule stays.\n\n### Details\n\nNone.\n");
+  writeFileSync(join(docs, "microsoft-365.md"), "# Microsoft 365\n\n<!-- a maintainer note -->\nSign in from Settings.\n");
+  writeFileSync(join(docs, "commands.md"), "# Commands\n\n## /generated\n\nFrom the catalog.\n");
+  writeFileSync(join(docs, "Not A Topic.md"), "# Ignored\n");
+  return docs;
+}
 
-test("the manual splits into topics on its section headings, with terms as headings", () => {
-  const topics = parseManual(MANUAL);
-  assert.deepEqual(topics.map((topic) => [topic.id, topic.title]),
-    [["scheduled-tasks", "Scheduled tasks"], ["bots", "Bots"], ["microsoft-365-graph", "Microsoft 365 (Graph)"]], "NAME, SEE ALSO and the footer are left out");
-  assert.equal(topics[0].markdown, "Tasks run on a schedule while EDITH is open.\n\n### Moving a task\nEdit its time on the Schedule page.\n\nexample:\n```\nedith schedule run 3\n```");
-  assert.match(topics[1].raw, /^BOTS\n {7}A bot keeps doing one job\./);
-  assert.equal(sectionMarkdown(["       plain", "       text"]), "plain\ntext");
+test("a docs file is a topic: its title line, its ## headings, local links as text, comments left out", () => {
+  const topic = parseDoc("scheduled-tasks", "# Scheduled tasks\r\n\r\nIntro.\r\n\r\n<!-- note -->\r\n## Moving a task\r\n\r\nSee [Bots](bots.md#run-now) and [the site](https://agent.ascii.computer).\r\n\r\n### Deeper\r\n\r\n```\r\n## code [x](y.md)\r\n```");
+  assert.equal(topic.title, "Scheduled tasks");
+  assert.equal(topic.markdown, "Intro.\n\n### Moving a task\n\nSee Bots and [the site](https://agent.ascii.computer).\n\n#### Deeper\n\n```\n## code [x](y.md)\n```");
+  assert.match(topic.raw, /^# Scheduled tasks\n\nIntro\.\n\n## Moving a task/);
+  assert.doesNotMatch(topic.raw, /note/);
+  assert.equal(parseDoc("untitled", "Just text.").title, "untitled");
   // Prose wrapped at about 80 columns reads as one paragraph; columns, list
-  // items and code keep their lines.
+  // items and code keep their lines (the commands topic's help text).
   const long = "Restore idle history without running saved operations. --here explicitly";
   assert.deepEqual(joinWrapped([long, "accepts a different workspace.", "", "Ctrl+N             New chat that is long enough to count",
     "Ctrl+B             Show or hide", `${long}`, "- a list item", "```", `${long}`, "next code line", "```"]),
@@ -360,35 +360,46 @@ test("the manual splits into topics on its section headings, with terms as headi
     long, "- a list item", "```", long, "next code line", "```"]);
 });
 
-test("Help lists topics, narrows them to what mentions the words, and reads only listed topics", () => {
-  const path = join(fixture, "README");
-  writeFileSync(path, MANUAL);
-  const all = helpTopics("", { path });
-  assert.deepEqual(all.map((topic) => topic.id), ["commands", "scheduled-tasks", "bots", "microsoft-365-graph"]);
+test("Help lists the docs files in the index's order, narrows them to what mentions the words, and reads only listed topics", () => {
+  const dir = writeManual(join(fixture, "manual"));
+  const all = helpTopics("", { dir });
+  assert.deepEqual(all.map((topic) => topic.id), ["commands", "scheduled-tasks", "bots", "microsoft-365"],
+    "the index order, then the rest; docs/commands.md and names that are not ids are left out");
   assert.deepEqual(all[1].headings, ["Moving a task"]);
-  const found = helpTopics("schedule", { path });
+  assert.equal(all.find((topic) => topic.id === "commands").headings.includes("/generated"), false, "commands come from the catalog");
+  const found = helpTopics("schedule", { dir });
   assert.deepEqual(found.map((topic) => topic.id), ["commands", "scheduled-tasks", "bots"]);
   assert.deepEqual(found.find((topic) => topic.id === "commands").headings.filter((heading) => heading.startsWith("/schedule")).length, 1);
   assert.deepEqual(found.find((topic) => topic.id === "bots").headings, ["Run now"], "the heading whose text mentions it");
-  assert.deepEqual(helpTopics("no such words anywhere", { path }), []);
-  assert.equal(helpTopic("bots", { path }).title, "Bots");
-  for (const bad of ["../README", "C:\\Windows\\win.ini", "BOTS", "", "nope", 7, null]) assert.throws(() => helpTopic(bad, { path }), /Unknown help topic/, String(bad));
-  assert.equal(findTopic("sched", { path })?.id, "scheduled-tasks");
-  assert.equal(findTopic("Bots", { path })?.id, "bots");
-  assert.equal(findTopic("zebra", { path }), null);
+  assert.deepEqual(helpTopics("no such words anywhere", { dir }), []);
+  assert.equal(helpTopic("bots", { dir }).title, "Bots");
+  assert.doesNotMatch(helpTopic("microsoft-365", { dir }).markdown, /maintainer note/);
+  for (const bad of ["../README", "../README.md", "C:\\Windows\\win.ini", "BOTS", "commands.md", "", "nope", 7, null]) {
+    assert.throws(() => helpTopic(bad, { dir }), /Unknown help topic/, String(bad));
+  }
+  assert.equal(findTopic("sched", { dir })?.id, "scheduled-tasks");
+  assert.equal(findTopic("Bots", { dir })?.id, "bots");
+  assert.equal(findTopic("run now", { dir })?.id, "bots", "a heading finds its topic");
+  assert.equal(findTopic("zebra", { dir }), null);
   // Without a manual, Help still has the commands.
-  assert.deepEqual(helpTopics("", { path: join(fixture, "missing") }).map((topic) => topic.id), ["commands"]);
+  assert.deepEqual(helpTopics("", { dir: join(fixture, "missing") }).map((topic) => topic.id), ["commands"]);
+  // A file that changes is read again.
+  writeFileSync(join(dir, "bots.md"), "# Bots, renamed\n\n## Run now\n\nText.\n");
+  assert.equal(helpTopic("bots", { dir }).title, "Bots, renamed");
 });
 
-test("the commands topic leaves out terminal-only commands in the desktop, and the real manual parses", () => {
+test("the commands topic leaves out terminal-only commands in the desktop, and the real manual reads", () => {
   assert.doesNotMatch(commandsTopic().markdown, /### \/exit|### \/update/);
   assert.match(commandsTopic({ desktop: false }).markdown, /### \/bye {2}\/exit {2}\/quit/);
   const real = helpTopics("");
-  assert(real.length > 20, "the README has its sections");
-  assert(real.some((topic) => topic.id === "keyboard-shortcuts"));
-  const schedule = helpTopics("schedule");
-  assert(schedule.length < real.length && schedule.some((topic) => topic.id === "scheduled-tasks"));
-  assert.match(helpTopic("keyboard-shortcuts").markdown, /Ctrl\+N\s+New chat/, "the README lists the desktop shortcuts");
+  assert.deepEqual(real.slice(0, 3).map((topic) => topic.id), ["commands", "desktop", "providers"]);
+  assert(real.length >= 12, "docs/ has its topics");
+  assert(real.find((topic) => topic.id === "desktop").headings.includes("Keyboard shortcuts"));
+  const notebook = helpTopics("notebook");
+  assert(notebook.length < real.length && notebook.some((topic) => topic.id === "bots-and-schedules"));
+  assert.match(helpTopic("desktop").markdown, /\| Ctrl\+N \| New chat \|/, "the manual lists the desktop shortcuts");
+  assert.equal(findTopic("keyboard")?.id, "desktop");
+  assert.equal(findTopic("configuration")?.id, "configuration");
 });
 
 test("the Help page's shortcuts topic joins the list after the commands, when the search mentions it", () => {
@@ -411,7 +422,7 @@ test("/help and /docs in the desktop open Help and add nothing to the conversati
   await agent.submit("/docs");
   const after = events.slice(before);
   assert.deepEqual(after.filter((event) => event.type === "open-help").map(({ topic, query }) => ({ topic, query })), [
-    { topic: "commands", query: "" }, { topic: "bots", query: "" }, { topic: null, query: "where are debug packs" }, { topic: null, query: "" },
+    { topic: "commands", query: "" }, { topic: "bots-and-schedules", query: "" }, { topic: null, query: "where are debug packs" }, { topic: null, query: "" },
   ]);
   assert.deepEqual(after.filter((event) => event.type === "message"), [], "no message joins the conversation");
   // A replay does not reopen Help.
@@ -434,11 +445,11 @@ test("the terminal's /docs lists the topics and shows one; /help keeps its text"
   const [title, index] = notices.at(-1);
   assert.equal(title, "Docs");
   assert.match(index, /Manual topics:/);
-  assert.match(index, /keyboard-shortcuts\s+Keyboard shortcuts/);
+  assert.match(index, /bots-and-schedules\s+Bots and scheduled tasks/);
   assert.ok(index.length < 10_000, "an index, not the whole manual");
   await agent.submit("/docs keyboard");
-  assert.equal(notices.at(-1)[0], "Keyboard shortcuts");
-  assert.match(notices.at(-1)[1], /^KEYBOARD SHORTCUTS\n/);
+  assert.equal(notices.at(-1)[0], "Desktop app", "a heading finds its topic");
+  assert.match(notices.at(-1)[1], /^# Desktop app\n[\s\S]*## Keyboard shortcuts/);
   await agent.submit("/docs zebra-giraffe");
   assert.match(notices.at(-1)[1], /No topic matches "zebra-giraffe"/);
   await agent.submit("/help");

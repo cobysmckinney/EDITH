@@ -1,0 +1,118 @@
+// The request's context budget: how many characters a frame's requests may
+// take, from the model's context window as currently known
+// (src/context-window.js), and the notes the chat shows about it.
+//   readRequestTunables()          a request's settings, with its budget
+//   contextEndpoints(selection)    the endpoints the next request may use
+//   applyContextBudget(tunables)   sets tunables.maxContextChars / contextBudget
+//   refreshContextBudget(frame)    before a frame's first request
+// adoptStatedLimit(error) saves a limit the server stated when it refused a
+// request as too long (used by the loop, src/agent/turn-loop.js).
+import { readTunables } from "../config.js";
+import { resolveContextBudget, describeContextBudget, UNKNOWN_WINDOW_TOKENS } from "../context-window.js";
+import { requestPlan } from "../load-balancer.js";
+import { readProviders, configuredWindow, endpointProvider, providerWindow, setProviderWindow } from "../providers.js";
+import { providerLabel } from "../request-failure.js";
+
+// The models whose unknown window the chat already pointed out (see
+// offerWindowSetting), shared by every chat of the process.
+const offeredWindows = new Set();
+
+// A request the server refused as too long, stating its limit: the limit
+// is saved for that provider's model and used from the next request on.
+// Nothing is resent, so the request's single retry budget is untouched.
+export function adoptStatedLimit(error) {
+  const endpoint = error?.endpoint;
+  if (error?.failureKind !== "context_overflow" || !error.statedLimit || !endpoint?.model) return error;
+  try {
+    const provider = endpointProvider(readProviders(), endpoint);
+    if (!provider || (provider.kind ?? "api") !== "api" || providerWindow(provider, endpoint.model) === error.statedLimit) return error;
+    setProviderWindow(provider.id, endpoint.model, error.statedLimit);
+  } catch { return error; }
+  error.message = `The server reports a ${error.statedLimit.toLocaleString("en-US")}-token limit for ${endpoint.model}; EDITH now uses it. Send the message again.`;
+  return error;
+}
+
+export function installContextBudget(ctx) {
+  const { ui, usage } = ctx;
+
+  function readRequestTunables() {
+    const { tunables, warnings } = readTunables();
+    applyContextBudget(tunables);
+    // Every problem in the config (MAX_TOOL_ROUNDS's too) is in warnings,
+    // shown once when it appears rather than on every request.
+    ctx.refreshLimits();
+    for (const warning of ctx.newConfigWarnings(warnings)) {
+      ui.activity(`Configuration warning: ${warning}`, "warning");
+      ui.message("SYSTEM", warning);
+    }
+    return tunables;
+  }
+
+  // The endpoints this chat's next request may use (balanced routes, its own
+  // provider, or the process-wide endpoint) and their runtime kind.
+  //   selection: whose model (a subagent's own { providerId, model }); by
+  //   default the chat's. state: the saved providers, for their windows.
+  function contextEndpoints(selection = ctx.selection) {
+    let plan = null;
+    try { plan = requestPlan(process.env, readProviders, selection); } catch { /* the budget falls back to its default */ }
+    const kind = plan?.endpoint?.kind ?? (process.env.MODEL_RUNTIME || "api");
+    const endpoints = plan?.routes?.length ? plan.routes : plan?.endpoint ? [plan.endpoint]
+      : [{ apiUrl: process.env.API_URL, apiKey: process.env.API_KEY, model: plan?.model ?? process.env.MODEL }];
+    return { kind, endpoints, state: plan?.state ?? null };
+  }
+
+  // Sets the request budget (maxContextChars) from the model's context window
+  // as currently known (src/context-window.js): the one saved for the
+  // provider's model, else CONTEXT_TOKENS, else detected or assumed.
+  function applyContextBudget(tunables, plan = null) {
+    const target = plan ?? (ctx.contextWindows ? contextEndpoints() : { kind: process.env.MODEL_RUNTIME || "api", endpoints: [] });
+    const budget = resolveContextBudget(tunables, {
+      configured: target.state ? configuredWindow(target.state, target.endpoints) : null,
+      detected: ctx.contextWindows?.known(target.endpoints) ?? null,
+      charsPerToken: usage.charsPerToken,
+      runtime: target.kind,
+    });
+    tunables.maxContextChars = budget.chars;
+    tunables.contextBudget = budget;
+    return budget;
+  }
+
+  // Before a frame's first request: asks the endpoint's model listing for the
+  // window (cached; a failed listing is retried later) and notes the budget
+  // in Activity (as a detail: the drawer shows it under Context) whenever it
+  // changes. A subagent on its own model passes its selection: its budget
+  // is that model's, not the chat's.
+  async function refreshContextBudget(turn, selection = ctx.selection) {
+    const { tunables } = turn;
+    const plan = ctx.contextWindows ? contextEndpoints(selection) : null;
+    if (plan?.kind === "api" && !tunables.contextTokens && !tunables.maxContextCharsExplicit && !configuredWindow(plan.state, plan.endpoints)) {
+      await ctx.contextWindows.refresh(plan.endpoints, turn.signal);
+      ctx.checkCurrent(turn.current);
+    }
+    const budget = plan ? applyContextBudget(tunables, plan) : tunables.contextBudget ?? applyContextBudget(tunables);
+    const modelName = turn.modelName ?? ctx.currentModel();
+    const note = describeContextBudget(budget, modelName);
+    if (turn.depth) turn.sink.activity(note, "detail");
+    else if (note !== ctx.contextBudgetNote) {
+      ctx.contextBudgetNote = note;
+      ui.activity(note, "detail");
+    }
+    if (budget.source === "unknown" && plan?.kind === "api") offerWindowSetting(plan, turn.depth > 0);
+  }
+
+  // An unknown window is assumed small. Once per model and endpoint (per
+  // process), the chat says so and how to set the real one.
+  function offerWindowSetting(plan, forSubagent) {
+    const [endpoint] = plan.endpoints;
+    if (plan.endpoints.length !== 1 || !endpoint?.model) return;
+    const key = `${endpoint.apiUrl ?? ""}\n${endpoint.model}`;
+    if (offeredWindows.has(key)) return;
+    offeredWindows.add(key);
+    const where = providerLabel({ name: endpointProvider(plan.state, endpoint)?.name ?? endpoint.name, apiUrl: endpoint.apiUrl });
+    ui.message("SYSTEM", `${endpoint.model} on ${where} does not report its context window, so EDITH assumes ${UNKNOWN_WINDOW_TOKENS.toLocaleString("en-US")} tokens ` +
+      "and compacts earlier conversation sooner. If the model takes more, set its window " +
+      (forSubagent ? "in Settings → Models (edit the provider and choose the model)." : "with /context window <tokens> (for example /context window 131072), or in Settings → Models."));
+  }
+
+  Object.assign(ctx, { readRequestTunables, contextEndpoints, applyContextBudget, refreshContextBudget });
+}

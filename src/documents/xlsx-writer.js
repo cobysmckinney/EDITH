@@ -5,18 +5,18 @@
 // are empty. No formulas: a cell holds a value, never something to run.
 import { zipPackage } from "./zip-writer.js";
 import { xmlText, xmlAttribute, unsupportedCharacter } from "./xml.js";
+import { CONTENT_TYPES_NS as CONTENT_TYPES, PACKAGE_RELATIONSHIPS_NS as PACKAGE_RELATIONSHIPS, RELATIONSHIPS_NS as RELATIONSHIPS,
+  MAX_ITEMS, MAX_ITEM_CHARS } from "../ooxml-package.js";
+import { MAX_SHEETS as READER_SHEETS } from "../xlsx-extraction.js";
 
 const SHEET_NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
-const RELATIONSHIPS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
-const PACKAGE_RELATIONSHIPS = "http://schemas.openxmlformats.org/package/2006/relationships";
-const CONTENT_TYPES = "http://schemas.openxmlformats.org/package/2006/content-types";
 const SHEET_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml";
 const HEADER = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
 // The limits of EDITH's own XLSX reader, so every workbook written can be
 // read back whole: sheets, cells with a value, characters in one cell.
-export const MAX_SHEETS = 32;
-export const MAX_CELLS = 10_000;
-export const MAX_CELL_CHARS = 8_000;
+export const MAX_SHEETS = READER_SHEETS;
+export const MAX_CELLS = MAX_ITEMS;
+export const MAX_CELL_CHARS = MAX_ITEM_CHARS;
 const MAX_ROWS = 100_000;
 const MAX_COLUMNS = 16_384;
 const NAME_FORBIDDEN = /[:\\/?*[\]]/;

@@ -1,10 +1,10 @@
 // Which finished requests are worth a reflection, and the compact, redacted
 // record of one that is sent to the reflection model call.
 import { redactText, redactValue } from "./redact.js";
+import { isCompleted } from "../outcomes.js";
 
 // Bookkeeping tools are not work.
 const BOOKKEEPING = new Set(["update_plan", "task_notes", "use_skill"]);
-const SUCCESS_OUTCOMES = new Set(["Finished", "Verified", "Partial"]);
 const EXPLICIT = /\b(?:remember|learn|memori[sz]e|save|note)\b[^.\n]{0,40}\b(?:how\s+(?:to\s+do|you\s+did|we\s+did)\s+(?:this|that|it)|these\s+steps|this\s+(?:process|procedure|workflow|method)|(?:as|into)\s+a\s+(?:skill|workflow))\b|\bmake\s+(?:this|that|it)\s+(?:a|into\s+a)\s+(?:skill|workflow)\b/i;
 const CORRECTION = /^\s*(?:no[,.!\s]|nope\b|that'?s\s+(?:wrong|not\s+(?:it|right|what))|wrong\b|actually[,\s]|instead[,\s]|not\s+that\b|you\s+(?:missed|forgot|got\s+it\s+wrong)|try\s+again\b|that\s+(?:didn'?t|did\s+not)\s+work|it\s+(?:still\s+)?(?:doesn'?t|didn'?t|does\s+not|did\s+not)\s+work)/i;
 
@@ -33,7 +33,7 @@ export const looksLikeCorrection = (text) => CORRECTION.test(String(text ?? ""))
 export function qualifyTurn(info, config) {
   if (info.kind !== "turn") return { qualifies: false, reason: "not_a_task" };
   if (info.headless && !config.scheduled) return { qualifies: false, reason: "scheduled" };
-  if (!SUCCESS_OUTCOMES.has(info.outcome)) return { qualifies: false, reason: "not_successful" };
+  if (!isCompleted(info.outcome)) return { qualifies: false, reason: "not_successful" };
   const calls = workCalls(info.toolLog);
   const succeeded = calls.filter((call) => !call.failed).length;
   if (!succeeded) return { qualifies: false, reason: "no_work" };

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Icon } from './Icons.jsx';
-import { SettingsGroup } from './ui.jsx';
+import { SettingsGroup, usePoll } from './ui.jsx';
 import { fullTour, latestNews } from './tour-steps.js';
 
 const api = window.edith;
@@ -62,11 +62,7 @@ export function UpdatesSettings({ onError, onStartTour }) {
   const refresh = useCallback(() => api.updates.status().then(setView, onError), [onError]);
   useEffect(() => { refresh(); }, [refresh]);
   const working = view && ['checking', 'downloading'].includes(view.phase);
-  useEffect(() => {
-    if (!working) return undefined;
-    const timer = setInterval(refresh, POLL_MS);
-    return () => clearInterval(timer);
-  }, [working, refresh]);
+  usePoll(working, refresh, POLL_MS);
   if (!view) return null;
   const check = () => { setView({ ...view, phase: 'checking', error: '' }); api.updates.check().then(setView, onError); };
   const choose = channel => { setView({ ...view, channel, phase: 'checking', error: '' }); api.updates.setChannel(channel).then(setView, error => { onError(error); refresh(); }); };

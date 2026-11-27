@@ -14,6 +14,7 @@ import { TOOL_DEFINITIONS } from "../tool-definitions.js";
 import { probeToolCalls, probeRequestOptions, probeDefinitions } from "../tool-probe.js";
 import { toolGroupOf, toolGroupStatusLines } from "../toolsets.js";
 import { saveConfig, saveGuidance, readTunables } from "../config.js";
+import { configCommandText } from "./config-command.js";
 import { fitRequestHistory, SUMMARY_PREFIX } from "../context.js";
 import { describeContextBudget } from "../context-window.js";
 import { buildRequestMessages } from "../protocol.js";
@@ -81,7 +82,7 @@ export function installCommandHandlers(ctx) {
       // be orphaned by the swap below and leave the chat busy for good.
       if (ctx.operation) throw new Error("A request started while the session was loading. Nothing changed; use /stop, then /resume again.");
       ctx.releaseCheckpoint();
-      ctx.cancelSideQuestion?.();
+      ctx.cancelSideQuestion();
       ctx.generation++;
       ctx.conversation = restored;
       ctx.restoreTaskState(saved);
@@ -108,7 +109,7 @@ export function installCommandHandlers(ctx) {
       ctx.publishMeta();
       // ui.reset() cleared the plan and the unfinished task that restoreTaskState published.
       ui.setPlan?.(ctx.plan);
-      ctx.publishContinuation?.();
+      ctx.publishContinuation();
       // The reader sees the conversation and one short line; the caution
       // about saved requests (ctx.resumeNotice) is for the model.
       for (const entry of historyEntries(ctx.conversation, { bridge: ctx.toolMode === "bridge" })) ui.message(entry.role, entry.text);
@@ -178,6 +179,16 @@ export function installCommandHandlers(ctx) {
       ...Object.entries(USAGE_PERIODS).map(([id, period]) => line(period.label, usageReport(id).totals)),
       "", ...notes,
     ].join("\n"));
+  }
+
+  // /config (src/agent/config-command.js). A saved change reaches this chat
+  // and the others the way a Settings change does.
+  function configCommand(argument) {
+    const text = configCommandText(argument, { busy: Boolean(ctx.operation), onSaved: (entry) => {
+      if (entry.key === "AGENTS_ENABLED") ctx.refreshGuidance();
+      ctx.settingsChanged();
+    } });
+    return display("Config", text);
   }
 
   async function debugCommand(argument) {
@@ -367,8 +378,8 @@ export function installCommandHandlers(ctx) {
     const definitions = probeDefinitions();
     // The probe's history, fitted to the budget, in EDITH's request format.
     const probeMessages = (history, tools) => {
-      const build = (items) => buildRequestMessages(items, mode, "", false, [], definitions,
-        { "Tool approval": tunables.confirmTools ? "required" : "autonomous (no host confirmation)" });
+      const build = (items) => buildRequestMessages({ history: items, mode, guidance: "", guidanceEnabled: false, skills: [], toolDefinitions: definitions,
+        categories: { "Tool approval": tunables.confirmTools ? "required" : "autonomous (no host confirmation)" } });
       const compaction = fitRequestHistory(history, build, tools, tunables.maxContextChars, tunables.keepRecentMessages);
       if (compaction) history.splice(0, history.length, ...compaction.history);
       return build(history);
@@ -475,5 +486,5 @@ export function installCommandHandlers(ctx) {
     } catch (err) { return display("Attach", err.message); }
   }
 
-  Object.assign(ctx, { sessionCommand, schedulerRunnerText, scheduleListText, scheduleCommand, usageCommand, debugCommand, agentsCommand, settingsCommand, toolsStatusText, listModels, testTools, authorSkillCommand, learningSource, learnCommand, attachCommand });
+  Object.assign(ctx, { sessionCommand, schedulerRunnerText, scheduleListText, scheduleCommand, usageCommand, configCommand, debugCommand, agentsCommand, settingsCommand, toolsStatusText, listModels, testTools, authorSkillCommand, learningSource, learnCommand, attachCommand });
 }

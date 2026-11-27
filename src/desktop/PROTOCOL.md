@@ -13,7 +13,8 @@ on `edith:<channel>` and the main process rejects requests from any other frame.
   `That chat is closed.`, a malformed one with `Invalid chat.`
 - `requestId` (prompts): a safe integer, unique **within one chat only**. Always
   answer by `(chatId, requestId)`.
-- `sessionId`: a saved session or recovery record id (`/^[A-Za-z0-9_-]{1,96}$/`).
+- `sessionId`: a saved session or recovery record id (`/^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$/`,
+  the session store's own pattern; `src/desktop/ids.js`).
 - Text input: at most 100,000 characters. Chat names: 1 to 80 characters.
 
 ## Startup
@@ -42,7 +43,6 @@ on `edith:<channel>` and the main process rejects requests from any other frame.
 | `clearSettled()` | number | Closes every idle settled chat; their conversations stay in History. |
 | `activate(chatId)` | `Snapshot` | Marks the chat shown (clears `done`/unseen) and returns its snapshot. |
 | `snapshot(chatId)` | `Snapshot` | Without changing the active chat. |
-| `markSeen(chatId)` | `true` | Clears unseen `done`/`error`. |
 | `openSession(sessionId, here = false)` | `ChatSummary` | Opens a saved conversation in a new chat, or activates the chat that already has it open. `here` resumes a session from another workspace in this one (otherwise rejects with `...different workspace...`). |
 | `submit(chatId, text, attachmentIds = [])` | `undefined` | Starts a turn or slash command in that chat; resolves once accepted (not when finished; watch events). Rejects when the chat is busy or awaiting an answer, or when `maxWorking` chats are already working: `N chats are already working, the most allowed at once...`. |
 | `cancel(chatId)` | `true` | Stop button: dismisses that chat's prompt and cancels its request only. |
@@ -75,7 +75,7 @@ Each bot has one chat: the conversation the user has with that bot.
 it the active chat: the chat already open for the bot, else a new chat that
 restores the bot's last conversation. It rejects for an unknown bot. The chat's
 agent is bound to the bot (it answers as the bot, from its mission, notebook
-and run reports; see BOTS in the README). Everything in the table above works
+and run reports; see docs/bots-and-schedules.md). Everything in the table above works
 on it by `chatId`, except `settle`, which rejects (close it instead: the bot
 keeps the conversation). `openSession`/`resume` of a conversation with a bot
 open that bot's chat. The renderer shows a bot's chat on the bot's row, not in
@@ -123,11 +123,15 @@ them newest first: `{ version, at, by, run, from, chars, diff, text }`, where
 `by` is `run` (an unattended run; `run` is its start time), `chat`,
 `review`, `user`, `undo`, `restore` (`from`: the version put back) or
 `earlier` (written before history was kept), and `diff` is a line diff
-("  ", "- ", "+ " lines) from the version before it, or null. Each of a
-bot's `recentRuns` has `notebookVersion`: the version that run wrote, or
-null. `action(id, 'restore-notebook-version', n)` makes version n current
-again (recorded as a new version). A run report placed in the bot's chat
-ends with a line saying the notebook changed, with its version.
+("  ", "- ", "+ " lines) from the version before it, or null. A bot's
+`recentRuns` are newest first, each `{ started, finished, outcome,
+session, report, errors, notebookVersion }`: `report` is the run's reply
+('' when it gave none), `errors` the list EDITH recorded for the run
+(src/run-records.js), and `notebookVersion` the version that run wrote, or
+null. The tag colour of an `outcome` comes from src/outcomes.js.
+`action(id, 'restore-notebook-version', n)` makes version n current again
+(recorded as a new version). A run report placed in the bot's chat ends
+with a line saying the notebook changed, with its version.
 
 `schedule()` jobs (`JobView`) also carry `recentRuns` (as a bot's, without
 `notebookVersion`) and `newResults`: runs not looked at yet.
@@ -162,7 +166,7 @@ Global (not per chat) on `window.edith`: `sessions()`, `getSettings()`,
 `enableProvider(id)`, `setBalancing(enabled)`, `refreshProviderCatalogs()`,
 `providerModels(id)`, `checkProvider(fields)`, `useModel(providerId, model, chatId)`, `usageReport(period)`,
 `openExternal(url)`, `forceQuit()`, `debug()`,
-`openDebugFolder()`, `openFolder(name)`, `overview()`, `memories()`,
+`openFolder(name)`, `overview()`, `memories()`,
 `saveMemory(fields)`, `deleteMemory(name)`, `undoMemory(name, version)`, `schedule()`, `createScheduledTask(fields)`,
 `scheduleAction(id, action, payload)`, `autostart.status()`, `autostart.set(enabled)`, `skills()`, `permissions()`, `addPermission(rule)`,
 `removePermission(index)`, `movePermission(index, direction, id)`, `diagnostics()`, `debugPack(name, view)`, `learning.*` (see Learning loop) and
@@ -192,12 +196,12 @@ its context-window numbers.
 
 `help.topics(query = '')` lists the manual for the Help page: `[{ id, title,
 headings }]`, the commands first (from the command catalog, without the
-terminal-only ones), then the README's sections in order; `headings` are the
-terms inside a topic. With a `query` (at most 100 characters) only the topics
+terminal-only ones), then the files of docs/ in README.md's index order; `headings` are the
+`## ` headings of a file. With a `query` (at most 100 characters) only the topics
 whose title, headings or text mention it, each with the headings that (or whose
 text) do. `help.topic(id)` returns `{ id, title, markdown }` for an id from that
 list and rejects any other (`Unknown help topic.`); render `markdown` with the
-safe Markdown view. Only the program's own README is read. The keyboard
+safe Markdown view. Only the program's own docs folder is read. The keyboard
 shortcuts topic (`shortcuts`) is the renderer's own, from
 `src/desktop/shortcuts.js`.
 
@@ -508,7 +512,7 @@ batched per chat). Events without `chatId` are global.
   button (`closeAdmin`).
   `awaitingApproval` is the badge count. `done`/`error` are unseen results of a
   chat that finished while not active (`error` = outcome `Needs attention` or a
-  failed start); `activate`/`markSeen` return it to `idle`. `working` counts
+  failed start); `activate` returns it to `idle`. `working` counts
   working + awaiting chats. `sessionId` is the chat's current recovery record
   (null until it has a conversation); for a chat not started since launch
   (`ready: false`, `status: 'idle'`) it is the session it will reopen.
@@ -565,15 +569,7 @@ not dropped (every step in a snapshot follows its `run-start`) and the
 `step-start` of its steps still running (at most 64); a `prompt` not yet
 dismissed; and a `follow-up` still `queued`. To switch
 views without gaps: buffer live events for the chat, apply the snapshot, then
-apply buffered events with `seq > snapshot.seq` (the preload's `show()` does this).
-
-## Older single-chat API
-
-The top-level `window.edith.submit/stop/answer/taskState/updateTask/attach*/
-saveSession/resumeSession/deleteSession/usage/onEvent/ready` act on the chat the
-window shows (`edith.chats.shown()`), and `onEvent` there only delivers that
-chat's events plus global ones. `edith.chats.show(chatId)` switches it (sends a
-`reset` followed by the snapshot). The renderer uses `edith.chats.*` directly.
+apply buffered events with `seq > snapshot.seq` (the renderer's chat store does this).
 
 ## Limits and process-wide resources
 

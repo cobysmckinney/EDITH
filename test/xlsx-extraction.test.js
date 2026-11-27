@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { TOOL_REGISTRY } from '../src/tools.js';
 import { xlsxZip } from './fixtures/xlsx-package.js';
 import { readFileSync } from 'node:fs';
-import { zipParts } from '../src/docx-extraction.js';
+import { zipParts } from '../src/ooxml-package.js';
 import { docxZip } from './fixtures/docx-package.js';
 const root = mkdtempSync(join(tmpdir(), 'edith-xlsx-'));
 test.after(() => rmSync(root, { recursive: true, force: true }));

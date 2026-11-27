@@ -1,7 +1,8 @@
 import React, { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { BRAND } from './brand.js';
 import { Icon } from './Icons.jsx';
-import { Author, CopyButton, MessageActions } from './Message.jsx';
+import { Author, MessageActions } from './Message.jsx';
+import { CopyButton } from './ui.jsx';
 import { Markdown } from './Markdown.jsx';
 import { replyMarkdown } from './copy-markdown.js';
 import { childSteps, formatElapsed, formatStepDuration, splitTurn, thinkingDuration } from './turns.js';

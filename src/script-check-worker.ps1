@@ -5,7 +5,10 @@
 # dot-sources or imports them. Get-Command / Get-Module -ListAvailable are
 # used only to describe names (and are cached).
 #
-# Request:  {"id":1,"textB64":"<utf-8 base64>","resolveTypes":false,"analyzer":false,"scriptInfo":false}
+# Request:  {"id":1,"textB64":"<utf-8 base64>","resolveTypes":false,"analyzer":false,"scriptInfo":false,"readOnly":false}
+# readOnly adds what the read-only test needs (src/read-only-commands.js):
+# method calls, file redirections, -WhatIf overrides, and per command its
+# text, offsets, -WhatIf:$false and (with resolveTypes) whether it has -WhatIf.
 # Reply:    "\u0001EDITH " + {"id":1,"ok":true,"result":{...}} | {"id":1,"ok":false,"error":"..."}
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -26,6 +29,9 @@ $MaxItems = 500
 $aliasTable = @{}
 foreach ($alias in (Get-Alias)) { $aliasTable[$alias.Name.ToLowerInvariant()] = $alias.Definition }
 $kindCache = @{}
+$whatIfCache = @{}
+# -WhatIf as PowerShell accepts it: the name, a prefix of it, or the alias -wi.
+$whatIfName = '^(wi|wh(a(t(i(f)?)?)?)?)$'
 $moduleCache = @{}
 $analyzerAvailable = $null
 
@@ -49,8 +55,36 @@ function Get-CommandKind([string]$name) {
       }
     }
   }
-  $kindCache[$key] = $kind
+  # A name not found now may be a module installed later: look again next time.
+  if ($kind -ne 'unknown') { $kindCache[$key] = $kind }
   return $kind
+}
+
+# Whether a command declares -WhatIf (request.readOnly with resolveTypes):
+# change_preview runs only those under -WhatIf. Native programs never do.
+function Test-CommandWhatIf([string]$name) {
+  $key = $name.ToLowerInvariant()
+  if ($whatIfCache.ContainsKey($key)) { return $whatIfCache[$key] }
+  $result = $false
+  $found = $false
+  if ($name -notmatch '[*?\[\]]') {
+    try {
+      $info = Get-Command -Name $name -ErrorAction SilentlyContinue | Select-Object -First 1
+      if ($info -and [string]$info.CommandType -eq 'Alias') { $info = $info.ResolvedCommand }
+      $found = [bool]$info
+      if ($info -and [string]$info.CommandType -notin 'Application', 'ExternalScript' -and $info.Parameters -and $info.Parameters.ContainsKey('WhatIf')) { $result = $true }
+    } catch { $result = $false }
+  }
+  if ($found) { $whatIfCache[$key] = $result }
+  return $result
+}
+
+# -WhatIf:$false (or any value but $true) written on the command.
+function Test-WhatIfDisabled($command) {
+  foreach ($element in $command.CommandElements) {
+    if ($element -is [System.Management.Automation.Language.CommandParameterAst] -and $element.ParameterName -match $whatIfName -and $element.Argument -and $element.Argument.Extent.Text -notmatch '^(\$true|1)$') { return $true }
+  }
+  return $false
 }
 
 function Test-ModuleAvailable([string]$name) {
@@ -185,7 +219,40 @@ function Get-ScriptHelp($ast) {
     parameters = $parameterHelp; examples = @($help.Examples).Count }
 }
 
+# File redirections (request.readOnly): > file, 2>> file, also > $null.
+function Get-FileRedirections($ast) {
+  $list = @()
+  foreach ($node in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FileRedirectionAst] }, $true)) {
+    if ($list.Count -ge $MaxCommands) { break }
+    $list += , @{ line = $node.Extent.StartLineNumber; text = (Get-ShortText $node.Extent.Text 200); target = (Get-ShortText $node.Location.Extent.Text 200) }
+  }
+  return , $list
+}
+
+# What can switch a -WhatIf dry run off without a visible -WhatIf:$false
+# (request.readOnly): an assignment to $WhatIfPreference or
+# $PSDefaultParameterValues (or to a WhatIf entry of any table), and a
+# hashtable with a WhatIf key (splatted).
+function Get-WhatIfOverrides($ast) {
+  $list = @()
+  foreach ($node in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] }, $true)) {
+    if ($node.Left.Extent.Text -match 'WhatIf|PSDefaultParameterValues') { $list += , @{ line = $node.Extent.StartLineNumber; text = (Get-ShortText $node.Extent.Text 200) } }
+  }
+  foreach ($node in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.HashtableAst] }, $true)) {
+    foreach ($pair in $node.KeyValuePairs) {
+      if (([string]$pair.Item1.Extent.Text).Trim([char]39, [char]34) -match $whatIfName) { $list += , @{ line = $pair.Item1.Extent.StartLineNumber; text = (Get-ShortText $node.Extent.Text 200) } }
+    }
+  }
+  return , $list
+}
+
 function Invoke-Parse($request) {
+  # Names resolve against EDITH's module path as it is now, not as it was
+  # when the worker started.
+  if ($request.modulePath -and $request.modulePath -ne $env:PSModulePath) {
+    $env:PSModulePath = [string]$request.modulePath
+    $kindCache.Clear(); $whatIfCache.Clear(); $moduleCache.Clear()
+  }
   $bytes = [Convert]::FromBase64String([string]$request.textB64)
   $text = $utf8.GetString($bytes)
   $tokens = $null
@@ -208,6 +275,7 @@ function Invoke-Parse($request) {
   $splats = Get-SplatTables $ast
 
   $commands = New-Object System.Collections.Generic.List[object]
+  $members = New-Object System.Collections.Generic.List[object]
   $scripts = @()
   $modules = @()
   $dynamic = @()
@@ -224,6 +292,12 @@ function Invoke-Parse($request) {
       $elements += , $info
     }
     $entry = @{ line = $command.Extent.StartLineNumber; invocation = $operator; elements = $elements; depth = (Get-Depth $command) }
+    if ($request.readOnly) {
+      $entry.text = Get-ShortText $command.Extent.Text 200
+      $entry.start = $command.Extent.StartOffset
+      $entry.end = $command.Extent.EndOffset
+      $entry.whatifDisabled = Test-WhatIfDisabled $command
+    }
     if ($null -eq $written) {
       $entry.name = Get-ShortText $first.Extent.Text 120
       $entry.resolved = $null
@@ -239,7 +313,10 @@ function Invoke-Parse($request) {
       if ($aliasTable.ContainsKey($key) -and -not $definedFunctions.ContainsKey($key)) { $resolved = $aliasTable[$key]; $entry.alias = $true }
       $entry.resolved = $resolved
       if ($definedFunctions.ContainsKey($resolved.ToLowerInvariant())) { $entry.kind = 'script-function' }
-      elseif ($request.resolveTypes) { $entry.kind = Get-CommandKind $resolved }
+      elseif ($request.resolveTypes) {
+        $entry.kind = Get-CommandKind $resolved
+        if ($request.readOnly) { $entry.whatif = Test-CommandWhatIf $resolved }
+      }
       else { $entry.kind = $null }
       $lower = $resolved.ToLowerInvariant()
       if ($lower -eq 'invoke-expression') {
@@ -301,6 +378,11 @@ function Invoke-Parse($request) {
   foreach ($node in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.InvokeMemberExpressionAst] }, $true)) {
     $memberName = if ($node.Member -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $node.Member.Value } else { '' }
     $target = $node.Expression.Extent.Text
+    if ($request.readOnly) {
+      if ($members.Count -lt $MaxCommands) {
+        $members.Add(@{ line = $node.Extent.StartLineNumber; text = (Get-ShortText $node.Extent.Text 200); name = [string]$node.Member.Extent.Text; static = [bool]$node.Static })
+      } else { $truncated = $true }
+    }
     if (($memberName -eq 'InvokeScript' -or $memberName -eq 'NewScriptBlock') -and $target -match 'ExecutionContext') {
       $dynamic += , @{ kind = 'invoke-command-string'; line = $node.Extent.StartLineNumber; text = (Get-ShortText $node.Extent.Text 120) }
     }
@@ -336,6 +418,11 @@ function Invoke-Parse($request) {
     errors = $errorList; commands = $commands; functions = $functions; scripts = $scripts; modules = $modules
     dynamic = $dynamic; types = $types; requires = $requires; truncated = $truncated
     scriptBlocks = @{ count = $blocks.Count; maxDepth = $maxDepth }
+  }
+  if ($request.readOnly) {
+    $result.members = $members
+    $result.redirects = Get-FileRedirections $ast
+    $result.whatifOverrides = Get-WhatIfOverrides $ast
   }
   if ($request.scriptInfo) {
     $result.parameters = Get-ScriptParameters $ast

@@ -1,0 +1,438 @@
+// The one read-only test of the Windows admin pack: does this command change
+// anything? run_remote (read-only hosts, unattended runs; src/remote.js),
+// custom health checks (src/health.js) and change_preview (src/changes.js,
+// which adds its -WhatIf dimension on top) all decide with these tables. A
+// command passes only when nothing in it is known, or suspected, to change
+// the system. Imported only by pack modules.
+//
+// bashReadOnlyProblem(text) tests a command for an SSH host. For
+// PowerShell, two halves that are used together:
+//   readOnlyCommandProblem(text)     the command as text: the safety
+//                                    classifier, state-changing verbs, .NET
+//                                    write methods and file redirection
+//   parsedReadOnlyProblem(parsed)    what PowerShell's own parser found
+//                                    (script-check.js, with READ_ONLY_PARSE):
+//                                    each command (commandProblem; aliases
+//                                    resolved, native programs checked against
+//                                    what is known to only report), each .NET
+//                                    method call (memberCallProblem) and each
+//                                    file redirection (redirectionProblem)
+//   powerShellReadOnlyProblem(text)  both, for one command
+import { classifyCommand, classifyParsedCommands, describeRisk } from "./command-safety.js";
+import { parsePowerShell, formatParseErrors } from "./script-check.js";
+
+// ---------------------------------------------------------------------------
+// The command as text
+
+// Commands that change nothing outside the running PowerShell although their
+// verb (or a verb EDITH does not otherwise trust) says they might.
+// Decision: run_remote accepted the location and variable cmdlets, which
+// change_preview refused (they would "really run", in PowerShell itself);
+// change_preview accepted Out-Host, Out-Default, New-Guid and the Import
+// cmdlets that read data into memory, which run_remote refused. Both lists
+// are accepted, except Import-Clixml: it rebuilds objects from a file.
+const READ_ONLY_VERBS = new Set(["write-output", "write-host", "write-verbose", "write-warning", "write-debug", "write-information", "write-progress",
+  "out-string", "out-null", "out-host", "out-default", "set-location", "push-location", "pop-location", "set-strictmode", "import-module",
+  "set-variable", "new-object", "new-timespan", "new-guid", "start-sleep", "format-table", "format-list", "format-wide", "format-custom",
+  "format-hex", "write-error", "join-path", "split-path", "convert-path", "import-csv", "import-powershelldatafile", "import-localizeddata"]);
+const MUTATING_VERB = /\b(Set|New|Remove|Stop|Start|Restart|Clear|Disable|Enable|Install|Uninstall|Add|Rename|Move|Copy|Update|Register|Unregister|Suspend|Resume|Reset|Format|Initialize|Mount|Dismount|Repair|Publish|Unpublish|Grant|Revoke|Block|Unblock|Lock|Unlock|Save|Export|Import|Send|Write|Out|Invoke|Push|Pop|Restore|Resize|Checkpoint|Backup|Expand|Compress|Tee|Optimize|Undo|Redo|Merge|Edit|Sync|Protect|Unprotect|Approve|Deny|Submit|Complete|Deploy|Limit|Switch|Connect|Disconnect|Close|Use|Open|Hide|Show|Enter|Request|Debug)-[A-Za-z]+/gi;
+const MUTATING_METHOD = /::(Write|Append|Delete|Move|Copy|Create|Replace|Encrypt|Decrypt)\w*\s*\(|\.(Delete|Kill|Terminate|Put|Stop|Start|SetValue|InvokeMethod|Remove|Create\w*)\s*\(/i;
+// A ">" inside a word (an XML tag in a string, "->") is not a redirection,
+// unless a path follows it ($env:COMPUTERNAME>C:\out.txt).
+const FILE_REDIRECT = /(?:^|[^\w-])\d?>>?(?!\s*(?:&\d|\$null\b))|>>?\s*(?:[a-z]:[\\/]|\\\\|\.{1,2}[\\/]|~[\\/]|\$env:|\$home\b)/i;
+
+// The conservative read-only test of a command's text: the safety
+// classifier, state-changing verbs, .NET write methods and file redirection.
+// Returns null or the reason, ending in suffix. redirection: false leaves
+// redirection to the caller (change_preview judges each one on its own).
+export function readOnlyCommandProblem(command, suffix = "The command must be read-only.", { redirection = true } = {}) {
+  const risk = classifyCommand(command, { shell: "powershell" });
+  if (risk.risky) return `Refused: the safety classifier flagged this command (${describeRisk(risk.findings).join("; ")}). ${suffix}`;
+  const verbs = mutatingVerbs(command);
+  if (verbs.length) return `Refused: ${verbs.join(", ")} can change the system. ${suffix}`;
+  if (MUTATING_METHOD.test(command)) return `Refused: the command calls a .NET method that can change files or processes. ${suffix}`;
+  if (redirection && FILE_REDIRECT.test(command)) return `Refused: the command redirects output to a file. ${suffix}`;
+  return null;
+}
+
+// Verb-Noun command names in text (or a parsed command name) whose verb can
+// change state, lowercased and de-duplicated.
+export function mutatingVerbs(text) {
+  return [...new Set([...String(text ?? "").matchAll(MUTATING_VERB)].map((match) => match[0].toLowerCase())
+    .filter((verb) => !READ_ONLY_VERBS.has(verb)))];
+}
+
+// ---------------------------------------------------------------------------
+// The parsed commands
+//
+// One table for every caller. Where the earlier tables of run_remote, the
+// health checks and change_preview disagreed, the decision is written next
+// to the entry; test/read-only-commands.test.js runs the cases of all three
+// through it.
+
+// Native programs, by name (lowercase, without .exe), and what makes a use
+// of one read-only. An entry without a rule only reports, whatever its
+// arguments, which may then be variables ("ping $server"). Otherwise the
+// arguments that decide must be written out:
+//   only      every argument must match
+//   first     the first argument must match (an empty string stands for
+//             none); every further switch must match first or switches
+//   rest      "any": only the first argument decides, what follows may be
+//             anything, variables too (reg query $key)
+//   mutating  an argument that changes something wherever it appears
+//   check     a test of all the arguments, as written
+const NATIVE_PROGRAMS = {
+  // Only report.
+  hostname: {}, whoami: {}, systeminfo: {}, netstat: {}, ping: {}, nslookup: {}, tracert: {}, pathping: {}, getmac: {},
+  tasklist: {}, driverquery: {}, quser: {}, qwinsta: {}, where: {}, findstr: {}, more: {}, type: {}, ver: {}, echo: {},
+  // /release, /renew, /flushdns and /registerdns change the network state.
+  // Decision: /allcompartments is refused, and so is anything but these
+  // two switches (change_preview never accepted more).
+  ipconfig: { only: /^\/(all|displaydns)$/i },
+  // -d and -s edit the ARP table.
+  arp: { first: /^(\/[ag])?$/i, switches: /^\/[vn]$/i },
+  // Case matters: -R and -RR purge and re-register names, -r only lists.
+  nbtstat: { first: /^(\/[aAcnrsS])?$/ },
+  klist: { first: /^(tickets|tgt|sessions)?$/i },
+  dsregcmd: { first: /^\/status$/i },
+  query: { first: /^(user|session|process)$/i, switches: /^\/server:/i },
+  repadmin: { first: /^\/(showrepl|replsummary|showutdvec|queue|showobjmeta|bridgeheads|istg|kcc)$/i, switches: /^\/(csv|verbose|all|errorsonly|intersite)$/i },
+  nltest: { first: /^\/(dsgetdc|sc_query|dclist|domain_trusts|parentdomain|dsgetsite)/i, switches: /^\/(server:|force$|pdc$|gc$|kdc$|timeserv$|ds$)/i },
+  // /resync, /config, /register, /unregister and /debug change the time service.
+  w32tm: { first: /^\/(query|tz|monitor|stripchart)$/i,
+    switches: /^\/(status$|source$|peers$|configuration$|verbose$|dataonly$|packetinfo$|nowarn$|rdtsc$|computers?:|domain:|samples:|period:|ipprotocol:|threads:)/i },
+  dcdiag: { mutating: /^\/(fix|fixmachineaccount|recreatemachineaccount)$/i },
+  sort: { mutating: /^\/o/i },
+  // From change_preview, which accepted these; run_remote and the health
+  // checks refused them only because their list did not have them.
+  // Decision: accepted everywhere, under the stricter of the two ways of
+  // reading arguments (run_remote's: written out, every switch on a list).
+  // reg and sc keep change_preview's "the first word decides": no reg query
+  // or sc query option writes anything, so the key or service may be a variable.
+  reg: { first: /^query$/i, rest: "any" },
+  sc: { first: /^(query|queryex|qc|qdescription|qfailure|qfailureflag|qsidtype|qprivs|qtriggerinfo|qpreferrednode|qmanagedaccount|qprotection|sdshow|getdisplayname|getkeyname|enumdepend|showsid)$/i, rest: "any" },
+  // change_preview accepted any /get or /list command line; now its options
+  // must be the reading ones too.
+  auditpol: { first: /^\/(get|list)$/i, switches: /^\/((user|category|subcategory|option)(:.*)?|sd|r|v)$/i },
+  // change_preview accepted anything after /enum; now only /v and /store.
+  bcdedit: { first: /^(\/enum)?$/i, switches: /^\/(v|store)$/i },
+  // /save, /restore, /grant, /deny, /remove, /setowner, /reset ... change ACLs.
+  icacls: { check: (texts) => texts.length > 0 && texts.every((text) => !text.startsWith("/") || /^\/(t|c|l|q)$/i.test(text)) },
+  dism: { check: (texts) => texts.some((text) => /^\/get-/i.test(text))
+    && texts.every((text) => !text.startsWith("/") || /^\/(online|english|get-|format:|featurename:|packagename:|capabilityname:|image:)/i.test(text)) },
+  // change_preview refused only /h and /x (report files); now only the
+  // switches that choose what to report are accepted.
+  gpresult: { check: (texts) => texts.every((text) => !text.startsWith("/") || /^\/(r|v|z|s|u|p|user|scope)$/i.test(text)) },
+  // change_preview accepted any line with "show" and none of set, add,
+  // delete, reset, dump, install, uninstall ("netsh exec file show" passed).
+  // Now every word before "show" must name a context.
+  netsh: { check: (texts) => {
+    const words = texts.map((text) => text.toLowerCase());
+    const show = words.indexOf("show");
+    return show >= 0 && words.slice(0, show).every((word) => NETSH_CONTEXTS.has(word));
+  } },
+};
+
+const NETSH_CONTEXTS = new Set(["advfirewall", "firewall", "consec", "mainmode", "monitor", "branchcache", "bridge", "dhcpclient", "dnsclient",
+  "http", "interface", "int", "ip", "ipv4", "ipv6", "6to4", "isatap", "portproxy", "tcp", "teredo", "httpstunnel", "ipsec", "static", "dynamic",
+  "lan", "mbn", "namespace", "nap", "p2p", "ras", "routing", "rpc", "trace", "wcn", "wfp", "winhttp", "winsock", "wlan", "netio"]);
+
+// A program named with a folder is only the system's own when it is in
+// System32: C:\Tools\ping.exe could be anything. change_preview and
+// run_remote both went by the file name alone.
+const SYSTEM32 = /^c:[\\/]windows[\\/]system32[\\/][^\\/]+$/i;
+
+function nativeName(command) {
+  const written = String(command.resolved ?? command.name ?? "");
+  if (/[\\/]/.test(written) && !SYSTEM32.test(written)) return null;
+  return written.toLowerCase().replace(/^.*[\\/]/, "").replace(/\.exe$/, "");
+}
+
+const elementText = (element) => (element.kind === "parameter" ? `-${element.name}` : String(element.value ?? "")).replace(/^-/, "/");
+
+// An argument the check cannot read: splatted (@args), a variable or an
+// expression, or "--%" (what follows is passed on unparsed). Its text, or
+// undefined.
+const hiddenText = (element) => {
+  if (element.kind === "splat") return `@${element.variable ?? ""}`;
+  if (element.constant === false) return String(element.value ?? "").slice(0, 40);
+  return element.kind === "argument" && element.value === "--%" ? "--%" : undefined;
+};
+
+const argumentsOf = (command) => (command.elements ?? []).filter((element) => element.kind === "argument" || element.kind === "parameter" || element.kind === "splat");
+
+function nativeProblem(command) {
+  const name = nativeName(command);
+  if (name === null) return `${command.resolved ?? command.name} (a program outside System32)`;
+  const rule = Object.hasOwn(NATIVE_PROGRAMS, name) ? NATIVE_PROGRAMS[name] : null;
+  if (!rule) return name || "an unnamed command";
+  const elements = argumentsOf(command);
+  const decides = rule.only || rule.first || rule.check || rule.mutating;
+  if (!decides) return null;
+  // Where an argument decides, the ones that decide must be written out:
+  // "$a = '/release'; ipconfig /all $a" shows the check only "$a".
+  const hidden = (rule.rest === "any" ? elements.slice(0, 1) : elements).map(hiddenText).find((text) => text !== undefined);
+  if (hidden !== undefined) return `${name} ${hidden} (write the argument out)`;
+  const texts = elements.map(elementText);
+  const mutating = rule.mutating && texts.find((text) => rule.mutating.test(text));
+  if (mutating) return `${name} ${mutating}`;
+  if (rule.only) {
+    const other = texts.find((text) => !rule.only.test(text));
+    return other === undefined ? null : `${name} ${other}`;
+  }
+  if (rule.check) return rule.check(texts) ? null : `${name} ${texts.join(" ")}`.trim().slice(0, 80);
+  if (!rule.first) return null;
+  const first = texts[0] ?? "";
+  if (!rule.first.test(first)) return `${name} ${first}`.trim();
+  if (rule.rest === "any") return null;
+  // Every further switch must be read-only too: after "/dsgetdc:corp",
+  // "/sc_reset:corp" still resets the secure channel.
+  const other = texts.slice(1).find((text) => text.startsWith("/") && !rule.first.test(text) && !rule.switches?.test(text));
+  return other ? `${name} ${other}` : null;
+}
+
+// Verbs whose commands only read or shape data. A Verb-Noun command with any
+// other verb is not known to be read-only: a list of the verbs that change
+// something can never be complete (Close-SmbSession, Use-WindowsUnattend, a
+// module's own Purge-Cache), and a program whose name merely contains a dash
+// (ssh-keygen) is not a cmdlet at all.
+// Decision: change_preview also accepted format, join, split, trace, wait and
+// watch as verbs. Format-Volume and Trace-Command -FilePath write, so only
+// the commands named in READ_ONLY_VERBS keep them.
+const READING_VERBS = new Set(["get", "test", "measure", "select", "where", "sort", "group", "compare", "convertto", "convertfrom",
+  "resolve", "find", "search"]);
+
+// Parameters that make a reading cmdlet change something
+// (Test-ComputerSecureChannel -Repair), by full name or an abbreviation of
+// three letters or more: PowerShell accepts any unambiguous prefix.
+const MUTATING_PARAMETERS = ["repair", "fix", "remediate", "reset", "remove", "delete", "purge", "cleanup", "restart", "reboot", "kill"];
+// Cmdlets where a shorter abbreviation is still unambiguous.
+const MUTATING_PARAMETER_OF = { "test-computersecurechannel": /^r/ };
+
+const isMutatingParameter = (command, parameter) => MUTATING_PARAMETER_OF[command]?.test(parameter) === true
+  || MUTATING_PARAMETERS.some((name) => name === parameter || (parameter.length >= 3 && name.startsWith(parameter)));
+
+// Method names that change something on the object they are called on: a
+// service's Stop, a WMI object's Terminate, Delete or ChangeStartMode, a
+// volume's Format. ForEach-Object calls a method when it is given its name.
+const MUTATING_MEMBER = /^(Set|Write|Delete|Create|Remove|Add|Save|Kill|Start|Stop|Copy|Move|Replace|Append|Commit|Install|Uninstall|Register|Unregister|Invoke|Exec|Run|Shell|Put|Post|Send|Download|Upload|Extract|Change|Modify|Update|Grant|Revoke|Reset|Restart|Shutdown|Reboot|Win32Shutdown|Terminate|Exit|FailFast|Enable|Disable|Rename|Clear|Import|Encrypt|Decrypt|Purge|Flush|Open|Close|Format|Mount|Dismount|Pause|Resume|Suspend|Release|Renew|Join|Unjoin|Lock|Unlock|Abort|Cancel|Execute|Apply|Push|Pop|Trigger)/i;
+
+// ForEach-Object runs script blocks (whose commands are checked on their
+// own) or, given a member name, reads that property or calls that method.
+// Decision: run_remote accepted any member name ("% Stop" stopped every
+// service piped to it); change_preview refused every one. A name that reads
+// (Name, Status) is accepted, a method that changes something is not, and
+// arguments for the method (-ArgumentList) mean a call.
+function forEachObjectProblem(command) {
+  const elements = command.elements ?? [];
+  for (let index = 0; index < elements.length; index++) {
+    const element = elements[index];
+    if (element.kind === "parameter") {
+      // PowerShell accepts any unambiguous prefix: -a is -ArgumentList.
+      const parameter = String(element.name ?? "").toLowerCase();
+      const is = (full) => parameter.length > 0 && full.startsWith(parameter);
+      if (is("argumentlist") || parameter === "args") return `foreach-object -${element.name} (a method call)`;
+      const value = element.value !== undefined ? element : elements[index + 1];
+      if (is("membername")) {
+        if (!value || value.kind !== "argument" || value.constant === false) return "foreach-object -MemberName (write the name out)";
+        if (MUTATING_MEMBER.test(String(value.value ?? ""))) return `foreach-object ${value.value}`;
+      }
+      // The value of -InputObject or -MemberName is not a member name or a block.
+      if (element.value === undefined && (is("membername") || is("inputobject"))) index += 1;
+      continue;
+    }
+    if (element.kind !== "argument") continue;
+    const value = String(element.value ?? "");
+    if (element.constant === false) {
+      if (value.trim().startsWith("{")) continue;
+      return `foreach-object ${value.slice(0, 40)} (write the argument out)`;
+    }
+    if (MUTATING_MEMBER.test(value)) return `foreach-object ${value}`;
+  }
+  return null;
+}
+
+// What is wrong with a Verb-Noun command, or null.
+function cmdletProblem(command, name) {
+  const key = name.toLowerCase();
+  const verb = key.slice(0, key.indexOf("-"));
+  if (key !== "foreach-object" && !READING_VERBS.has(verb) && !READ_ONLY_VERBS.has(key)) return key;
+  for (const element of command.elements ?? []) {
+    // A splatted table can be changed after it was written, so its
+    // parameters cannot be checked.
+    if (element.kind === "splat") return `${key} @${element.variable ?? ""} (write the parameters out)`;
+    if (element.kind === "parameter" && isMutatingParameter(key, String(element.name ?? "").toLowerCase())) return `${key} -${element.name}`;
+  }
+  return key === "foreach-object" ? forEachObjectProblem(command) : null;
+}
+
+// One command from PowerShell's parser (script-check.js): null when it is
+// read-only, else what is not. A function the script defines itself is
+// read-only as a call: its body's commands are checked on their own.
+export function commandProblem(command) {
+  const name = String(command?.resolved ?? command?.name ?? "");
+  if (!name || command?.kind === "dynamic") return "a dynamically named command";
+  if (command.kind === "script-function") return null;
+  return /^[a-z]+-[a-z]/i.test(name) && !/[\\/.]/.test(name) ? cmdletProblem(command, name) : nativeProblem(command);
+}
+
+// .NET method calls. A static call names its .NET type, where these verbs
+// reliably mean a write.
+const MUTATING_STATIC = /^(Set|Write|Delete|Create|Remove|Add|Save|Kill|Start|Stop|Copy|Move|Replace|Append|Commit|Install|Uninstall|Register|Unregister|Invoke|Exec|Run|Shell|Put|Post|Send|Download|Upload|Extract|Change|Modify|Update|Grant|Revoke|Reset|Restart|Shutdown|Terminate|Exit|FailFast|Enable|Disable|Rename|Clear|Import|Encrypt|Decrypt|Purge|Flush|Open(?!Read|Text|BaseKey|RemoteBaseKey))/i;
+// An instance call does not say what it is called on, and the same name
+// that is harmless on a list changes the system on an ADSI, WMI or COM
+// object (Add, Remove, Run, Exec, Terminate, RegWrite, DownloadFile,
+// Format...). So every instance method is refused except these, which only
+// read or compute whatever the object is.
+// Decision: run_remote and the health checks refused only a few names
+// (Delete, Kill, Stop, SetValue...); change_preview's list is used for all.
+const PURE_INSTANCE_METHODS = new Set([
+  "tostring", "tolower", "toupper", "tolowerinvariant", "toupperinvariant", "tochararray", "toarray", "trim", "trimstart", "trimend",
+  "split", "substring", "startswith", "endswith", "contains", "containskey", "containsvalue", "indexof", "lastindexof", "padleft", "padright",
+  "equals", "compareto", "gettype", "gethashcode", "getenumerator", "hasflag", "ismatch", "match", "matches", "where", "getstring", "getbytes",
+  "adddays", "addhours", "addminutes", "addseconds", "addmilliseconds", "addmonths", "addyears", "touniversaltime", "tolocaltime", "tofiletime",
+  "getvalue", "getvaluenames", "getvaluekind", "getsubkeynames", "opensubkey", "getfiles", "getdirectories", "getfilesysteminfos",
+  "getaccesscontrol", "getaccessrules", "getauditrules", "getowner", "getgroup", "getsecuritydescriptorsddlform", "translate", "isinrole", "dispose",
+]);
+// Edits of a security descriptor held in memory (from Get-Acl); writing it
+// back is Set-Acl or SetAccessControl, which are refused.
+const IN_MEMORY_ACL = new Set([
+  "addaccessrule", "setaccessrule", "resetaccessrule", "removeaccessrule", "removeaccessruleall", "removeaccessrulespecific", "modifyaccessrule", "purgeaccessrules",
+  "addauditrule", "setauditrule", "removeauditrule", "removeauditruleall", "removeauditrulespecific", "purgeauditrules",
+  "setaccessruleprotection", "setauditruleprotection", "setowner", "setgroup", "setsecuritydescriptorsddlform", "setsecuritydescriptorbinaryform",
+]);
+
+// One method call ({ name, static }): null when it only reads, else what is not.
+export function memberCallProblem(member) {
+  const name = String(member?.name ?? "");
+  if (member?.static) return MUTATING_STATIC.test(name) ? `::${name}()` : null;
+  const lower = name.toLowerCase();
+  return PURE_INSTANCE_METHODS.has(lower) || IN_MEMORY_ACL.has(lower) ? null : `.${name}()`;
+}
+
+// One file redirection ({ target }): only to $null does it write nothing.
+// Decision: change_preview refused 2>$null too; it writes no file.
+export function redirectionProblem(redirect) {
+  return /^\$null$/i.test(String(redirect?.target ?? "").trim()) ? null : `redirection to ${String(redirect?.target ?? "a file").slice(0, 60)}`;
+}
+
+// What the parsed half needs from parsePowerShell: method calls and
+// redirections besides the commands.
+export const READ_ONLY_PARSE = Object.freeze({ readOnly: true });
+
+// Mutating or unknown commands, method calls and redirections among what
+// the parser found, or null.
+export function parsedReadOnlyProblem(parsed, suffix) {
+  const blocked = [];
+  for (const command of parsed?.commands ?? []) {
+    const problem = commandProblem(command);
+    if (problem) blocked.push(problem);
+  }
+  for (const member of parsed?.members ?? []) {
+    const problem = memberCallProblem(member);
+    if (problem) blocked.push(problem);
+  }
+  for (const redirect of parsed?.redirects ?? []) {
+    const problem = redirectionProblem(redirect);
+    if (problem) blocked.push(problem);
+  }
+  if ((parsed?.dynamic ?? []).length) blocked.push("dynamically built code");
+  // More commands than the parser lists: the rest were never looked at.
+  if (parsed?.truncated) blocked.push("a script too long to check");
+  const unique = [...new Set(blocked)];
+  return unique.length ? `Refused: ${unique.slice(0, 8).join(", ")} ${unique.length === 1 ? "is" : "are"} not known to be read-only. ${suffix}` : null;
+}
+
+// Both halves for one command: null when it is read-only, else the reason.
+// A command the parser cannot read (no PowerShell here, a timeout, syntax
+// errors) is not known to be read-only. `parse` replaces parsePowerShell.
+export async function powerShellReadOnlyProblem(command, { suffix = "The command must be read-only.", parse = parsePowerShell, signal } = {}) {
+  const textProblem = readOnlyCommandProblem(command, suffix);
+  if (textProblem) return textProblem;
+  let parsed = null;
+  try { parsed = await parse(command, { signal, ...READ_ONLY_PARSE }); } catch (error) { if (signal?.aborted) throw error; }
+  if (!parsed?.available) return `Refused: EDITH could not parse the command to confirm it is read-only. ${suffix}`;
+  if (!parsed.ok) return `Refused: the command has syntax errors (${formatParseErrors(parsed.errors).join("; ")}). ${suffix}`;
+  const findings = classifyParsedCommands(parsed).findings;
+  if (findings.length) return `Refused: the safety classifier flagged this command (${describeRisk(findings).join("; ")}). ${suffix}`;
+  return parsedReadOnlyProblem(parsed, suffix);
+}
+
+// ---------------------------------------------------------------------------
+// bash (SSH hosts)
+
+const BASH_READ_ONLY = new Set(["cat", "ls", "df", "du", "free", "uptime", "uname", "hostname", "hostnamectl", "ps", "ip", "ss", "netstat",
+  "journalctl", "systemctl", "grep", "egrep", "head", "tail", "wc", "who", "w", "id", "date", "lsblk", "findmnt", "env", "printenv",
+  "echo", "stat", "find", "sort", "uniq", "cut", "lscpu", "lsb_release", "getent", "last", "dmesg", "rpm", "dpkg", "dpkg-query",
+  "whoami", "which", "test", "true", "timedatectl", "lsof", "pgrep", "nproc", "vmstat", "iostat", "mpstat", "sestatus", "getenforce",
+  "file", "readlink", "realpath", "basename", "dirname", "tr", "column", "awk", "sed", "uptime", "pwd", "top"]);
+
+const HOSTNAME_READ_FLAG = /^-(?:[sfdiIAyaV]+|-(?:short|fqdn|long|domain|ip-address|all-ip-addresses|all-fqdns|alias|yp|nis|version|help))$/;
+
+// sed: "-i" edits in place, a script file cannot be seen, and inside a
+// script "e" runs a shell command and "w"/"W" write a file (also as flags
+// of s///). Returns what is wrong, or null.
+function sedProblem(rest) {
+  const words = (rest.match(/'[^']*'|"[^"]*"|\S+/g) ?? []).map((word) => word.replace(/^(['"])([\s\S]*)\1$/, "$2"));
+  const scripts = [];
+  let named = false;
+  for (let index = 0; index < words.length; index++) {
+    const word = words[index];
+    if (/^(-[a-zA-Z]*i|--in-place)/.test(word)) return "sed -i";
+    if (/^(-[a-zA-Z]*f$|--file)/.test(word)) return "sed with a script file";
+    if (/^(-[a-zA-Z]*e|--expression)$/.test(word)) { scripts.push(words[++index] ?? ""); named = true; }
+    else if (word.startsWith("--expression=")) { scripts.push(word.slice("--expression=".length)); named = true; }
+    else if (!word.startsWith("-") && !named && !scripts.length) scripts.push(word);
+  }
+  // What is left of a script once the text of s/…/…/ and /…/ is taken out
+  // is its commands and flags.
+  const commands = (script) => script.replace(/s(.)(?:\\.|(?!\1)[\s\S])*\1(?:\\.|(?!\1)[\s\S])*\1/g, "s").replace(/\/(?:\\.|[^/\\])*\//g, "");
+  return scripts.some((script) => /[ewW]/.test(commands(script))) ? "sed running a command or writing a file" : null;
+}
+
+// A conservative read-only check for bash commands: every pipeline segment
+// starts with a known read-only program, no redirection to files, and no
+// writing modes of programs that have one.
+export function bashReadOnlyProblem(command, suffix = "The command must be read-only.") {
+  const text = String(command ?? "");
+  if (/`|\$\(|<\(|>\(/.test(text)) return `Refused: command substitution is not allowed here. ${suffix}`;
+  // Any descriptor's output to a file (1>file, 2>>file); /dev/null and
+  // descriptor duplication (2>&1, >&2) write no file.
+  if (/(?<![&>])>{1,2}(?!>|\s*(?:\/dev\/null\b|&\d))|&>(?!\s*\/dev\/null\b)/.test(text)) return `Refused: the command redirects output to a file. ${suffix}`;
+  const blocked = [];
+  // 2>&1 and &>/dev/null are not a command separator followed by a program.
+  for (const raw of text.replace(/\d*>&\d+|&>\s*\/dev\/null\b/g, " ").split(/\|\||&&|[;|&\n]/)) {
+    const words = raw.trim().split(/\s+/).filter(Boolean);
+    while (words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0])) words.shift();
+    if (!words.length) continue;
+    const program = words[0].replace(/^.*\//, "");
+    const rest = words.slice(1).join(" ");
+    if (!BASH_READ_ONLY.has(program)) { blocked.push(program); continue; }
+    // env with arguments runs another program; alone it only lists variables.
+    if (program === "env" && words.length > 1) blocked.push("env running a command");
+    if (program === "sort" && /(^|\s)(-[a-zA-Z]*o|--output)/.test(rest)) blocked.push("sort --output");
+    if (program === "sed") { const problem = sedProblem(rest); if (problem) blocked.push(problem); }
+    // -i inplace edits files; -f and --include run a program EDITH cannot see.
+    if (program === "awk" && /system\s*\(|print\s*>|\|\s*getline|close\s*\(|(^|\s)-(i|f|l|E)(\s|$)|--(include|file|load|exec)\b/.test(rest)) blocked.push("awk with side effects");
+    // "hostname NAME" renames the computer; "uniq IN OUT" writes OUT.
+    if (program === "hostname" && words.slice(1).some((word) => !HOSTNAME_READ_FLAG.test(word))) blocked.push("hostname changes");
+    if (program === "uniq" && words.slice(1).filter((word) => !word.startsWith("-")).length > 1) blocked.push("uniq writing a file");
+    if (program === "ss" && /(^|\s)(-[a-zA-Z]*[KD]|--(kill|diag))/.test(rest)) blocked.push("ss --kill");
+    if (program === "dmesg" && /(^|\s)(-[a-zA-Z]*[cCnDE]|--(clear|read-clear|console-level|console-off|console-on))/.test(rest)) blocked.push("dmesg changes");
+    if (program === "find" && /(^|\s)-(delete|exec|execdir|ok|okdir|fprint\w*|fls)\b/.test(rest)) blocked.push("find with actions");
+    if (program === "systemctl" && !/^(--[\w-]+\s+)*(status|is-active|is-enabled|is-failed|list-units|list-unit-files|list-timers|show|cat)\b/.test(rest)) blocked.push(`systemctl ${words[1] ?? ""}`.trim());
+    if (program === "journalctl" && /--(vacuum|rotate|flush|sync|relinquish)/.test(rest)) blocked.push("journalctl maintenance");
+    if (program === "date" && /(^|\s)(-s|--set)\b/.test(rest)) blocked.push("date --set");
+    if (program === "hostnamectl" && !/^(status)?$/.test(rest.trim())) blocked.push("hostnamectl changes");
+    // The subcommand must be one of these, or absent: an optional group
+    // followed by \b matched "set-time" too.
+    if (program === "timedatectl" && !/^(status|show|list-timezones|timesync-status|show-timesync)?(\s|$)/.test(rest.trim())) blocked.push("timedatectl changes");
+    // Package tools: only their query and verify modes.
+    if (program === "rpm" && !/^(-[a-zA-Z]*[qV][a-zA-Z]*|--(query|verify|version))(\s|$)/.test(rest.trim())) blocked.push("rpm changes");
+    if (program === "dpkg" && !/^(-[lLsSpC]|--(list|listfiles|status|search|print-avail|audit|get-selections|print-architecture|version))(\s|$)/.test(rest.trim())) blocked.push("dpkg changes");
+    // "ip netns exec" runs a program; -batch reads commands from a file.
+    if (program === "ip" && /\b(add|del|delete|set|flush|change|replace|append|prepend|exec|restore)\b|(^|\s)-(b|batch|force)(\s|$)/.test(rest)) blocked.push("ip changes");
+  }
+  const unique = [...new Set(blocked)];
+  return unique.length ? `Refused: ${unique.slice(0, 8).join(", ")} ${unique.length === 1 ? "is" : "are"} not known to be read-only. ${suffix}` : null;
+}

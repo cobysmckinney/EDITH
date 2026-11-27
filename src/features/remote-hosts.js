@@ -15,6 +15,7 @@ import { collectFacts, VOLATILE_FACTS } from "../host-facts.js";
 import { writeOutputFile } from "../output-files.js";
 import { recordDiagnostic } from "../diagnostics.js";
 import { commonTarget } from "../tool-presentation.js";
+import { formatRiskLines, formatTargetLines } from "../ui-helpers.js";
 
 // The chat's PSSession cache (shared with script_run host and remote changes).
 const winrm = chatWinRm;
@@ -72,6 +73,31 @@ const definitions = [
       provenance: { type: "string", enum: ["user-explicit", "inferred"], description: "user-explicit when the user stated it; inferred otherwise (default)." },
     }, ["host", "note"]),
 ];
+
+// run_remote: the target hosts (count first, production marked) lead, then
+// any forced-approval reasons and risk findings, then the command.
+function formatRemoteApproval(tool, color) {
+  const args = tool?.args ?? {};
+  const targets = tool?.targets;
+  const lines = [];
+  if (targets && Array.isArray(targets.hosts)) {
+    lines.push(...formatTargetLines(targets, color));
+  } else if (Array.isArray(args.hosts)) {
+    lines.push(color.bold(`Targets: ${args.hosts.join(", ")}`));
+  }
+  lines.push(...formatRiskLines(tool?.risk, color), "", color.bold(`$ ${args.command ?? ""}`));
+  if (args.timeout_ms) lines.push(color.dim(`  timeout per host: ${args.timeout_ms}ms`));
+  if (args.parallel) lines.push(color.dim(`  parallel: ${args.parallel}`));
+  return lines.join("\n");
+}
+
+// Host-only definition fields (src/features/index.js): run_remote's command
+// and approval text, and the inventory changes subagents never make.
+const DEFINITION_HOST_FIELDS = {
+  run_remote: { shellCommand: "remote", formatApproval: formatRemoteApproval },
+  ...Object.fromEntries(["host_add", "host_update", "host_remove", "host_credential_set", "host_note"].map((name) => [name, { subagents: false }])),
+};
+for (const entry of definitions) Object.assign(entry, DEFINITION_HOST_FIELDS[entry.function.name]);
 
 const fail = (error) => ({ error: error.message ?? String(error) });
 

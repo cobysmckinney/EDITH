@@ -17,6 +17,7 @@ import { sharedGraphConnection } from "../graph/connection.js";
 import { classifyGraphRequest, GRAPH_METHODS, GRAPH_VERSIONS } from "../graph/policy.js";
 import { sendGraphRequest, MAX_ATTACHMENT_BYTES, MAX_UPLOAD_BYTES } from "../graph/request.js";
 import { graphApprovalDetail } from "../graph/approval.js";
+import { isAdminConsentError } from "../graph/oauth.js";
 
 const megabytes = (bytes) => `${Math.round(bytes / 1_000_000)} MB`;
 
@@ -57,7 +58,7 @@ const GUIDANCE = "Microsoft 365: when the user is signed in (graph_status), grap
   "offset (2026-11-26T00:00:00-06:00; without one it is read as UTC). calendarView lists each occurrence of a recurring meeting; /me/events does not.";
 
 function signInFailure(error) {
-  const consent = /consent|admin|AADSTS(65001|90094|900941)/i.test(`${error.code} ${error.message}`);
+  const consent = isAdminConsentError(error);
   return {
     error: `The Microsoft 365 sign-in did not finish: ${error.message}`,
     ...(consent ? { hint: "The organization may require admin approval for some permissions. Retry with granted_only: true, or tell the user which permission needs their administrator." } : {}),

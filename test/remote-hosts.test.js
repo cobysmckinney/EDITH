@@ -32,6 +32,7 @@ const { createDesktopUI } = await import("../src/desktop/ui.js");
 const { approvalView } = await import("../src/desktop/renderer/chat-store.js");
 const { buildRuntimeContext } = await import("../src/protocol.js");
 const { PowerShellSession } = await import("../src/ps-session.js");
+const { psQuote } = await import("../src/powershell-quote.js");
 const { writeOutputFile } = await import("../src/output-files.js");
 const { parsePowerShell, disposeScriptCheck } = await import("../src/script-check.js");
 const events = await import("../src/windows-events.js");
@@ -151,7 +152,7 @@ test("DPAPI credential store/load round trip; the file is not plaintext and only
 
   // Loading by path (as remote scripts do) gives back the same credential;
   // the check prints only booleans. The expected value travels by stdin.
-  const script = `${credentials.credentialLoadScript("sql-admin", "c")}
+  const script = `$c = Import-Clixml -LiteralPath ${psQuote(credentials.credentialPath("sql-admin"))}
 $expected = [Console]::In.ReadToEnd()
 $acl = Get-Acl -LiteralPath '${path.replace(/'/g, "''")}'
 $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value

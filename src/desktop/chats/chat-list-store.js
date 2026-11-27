@@ -1,0 +1,48 @@
+// The open-chat list (src/desktop/chats.js) as saved in
+// ~/.edith/desktop-chats.json. Independent of Electron.
+import { readFileSync } from "node:fs";
+import { writeJsonAtomic } from "../json-file.js";
+import { normalizeDirectory } from "../../workspace.js";
+import { CHAT_ID_PATTERN, SESSION_ID_PATTERN, BOT_ID_PATTERN, PROVIDER_ID_PATTERN } from "../ids.js";
+
+export const MAX_OPEN_CHATS = 24;
+export const MAX_TITLE_CHARS = 80;
+export const NEW_CHAT_TITLE = "New chat";
+
+// A chat's own provider and model, as saved in the open-chat list.
+export function validSelection(value) {
+  if (!value || typeof value !== "object" || !PROVIDER_ID_PATTERN.test(value.providerId ?? "")) return null;
+  const model = typeof value.model === "string" ? value.model.trim() : "";
+  return model && model.length <= 200 && !/[\s\x00-\x1f\x7f]/.test(model) ? { providerId: value.providerId, model } : null;
+}
+
+// Persists the open-chat list (ids, titles, session ids, working folders) so a restarted
+// EDITH shows the same chats. Conversation content stays in the sessions.
+export function createChatListStore(path) {
+  return {
+    load() {
+      let data;
+      try { data = JSON.parse(readFileSync(path, "utf8")); }
+      catch (err) { if (err.code === "ENOENT") return null; return null; }
+      if (!data || data.version !== 1 || !Array.isArray(data.chats)) return null;
+      const chats = data.chats.slice(0, MAX_OPEN_CHATS).filter((entry) => entry && CHAT_ID_PATTERN.test(entry.id))
+        .map((entry) => ({
+          id: entry.id,
+          title: typeof entry.title === "string" ? entry.title.slice(0, MAX_TITLE_CHARS) : NEW_CHAT_TITLE,
+          customTitle: entry.customTitle === true,
+          sessionId: typeof entry.sessionId === "string" && SESSION_ID_PATTERN.test(entry.sessionId) ? entry.sessionId : null,
+          settled: entry.settled === true,
+          selection: validSelection(entry.selection),
+          botId: typeof entry.botId === "string" && BOT_ID_PATTERN.test(entry.botId) ? entry.botId : null,
+          settledAt: entry.settled === true && Number.isFinite(entry.settledAt) ? entry.settledAt : null,
+          // The folder the chat works in, or null (the default workspace).
+          directory: normalizeDirectory(entry.directory),
+        }));
+      const activeChatId = chats.some((entry) => entry.id === data.activeChatId) ? data.activeChatId : chats[0]?.id ?? null;
+      return { activeChatId, chats };
+    },
+    save(data) {
+      writeJsonAtomic(path, { version: 1, ...data });
+    },
+  };
+}

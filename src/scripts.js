@@ -18,7 +18,7 @@
 // this module validates and binds parameters and builds the command, which
 // never contains a parameter value: values travel as JSON in a temp file.
 import {
-  existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync,
+  existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync,
 } from "node:fs";
 import { basename, dirname, extname, join } from "node:path";
 import { createHash, randomBytes } from "node:crypto";
@@ -31,6 +31,7 @@ import { workspaceDirectory } from "./workspace.js";
 import { describeProtection, resolveAbsPath } from "./paths.js";
 import { runShellTool } from "./shell.js";
 import { psQuote } from "./powershell-quote.js";
+import { replaceStoreFile } from "./store-file.js";
 
 export { SCRIPTS_DIR };
 export const SCRIPTS_ARCHIVE_DIR = join(SCRIPTS_DIR, ".archive");
@@ -75,13 +76,9 @@ function readText(path) { return stripBom(readFileSync(path, "utf8")); }
 // The hash of a script file's text, or null when it cannot be read.
 function fileHash(path) { try { return sha256(readText(path)); } catch { return null; } }
 
-// Writes through a temporary file and a rename, so readers never see half a file.
-function writeAtomic(path, body) {
-  mkdirSync(dirname(path), { recursive: true });
-  const temporary = `${path}.${randomBytes(4).toString("hex")}.tmp`;
-  writeFileSync(temporary, body, { mode: 0o600, flag: "wx" });
-  try { renameSync(temporary, path); } catch (error) { rmSync(temporary, { force: true }); throw error; }
-}
+// Writes through a temporary file and a rename, so readers never see half a
+// file; a failed write leaves no temporary file behind.
+const writeAtomic = replaceStoreFile;
 
 const writeScriptText = (path, text) => writeAtomic(path, BOM + text);
 const writeMeta = (name, meta) => writeAtomic(scriptFiles(name).meta, `${JSON.stringify(meta, null, 2)}\n`);
@@ -677,21 +674,6 @@ export function buildRunCommand(scriptPath, paramsPath) {
     "  $edithParams = @{}",
     "  foreach ($edithProperty in @((ConvertFrom-Json -InputObject $edithParamsJson).PSObject.Properties)) { $edithParams[$edithProperty.Name] = $edithProperty.Value }",
     `  & ${psQuote(scriptPath)} @edithParams`,
-    "}",
-  ].join("\n");
-}
-
-// The same for a host that cannot read local files: the script text and the
-// parameters travel base64-encoded (letters, digits, + / = only).
-export function buildInlineRunCommand(scriptText, values) {
-  const encode = (text) => Buffer.from(text, "utf8").toString("base64");
-  return [
-    "& {",
-    `  $edithScript = [scriptblock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encode(scriptText)}')))`,
-    `  $edithParamsJson = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encode(JSON.stringify(values))}'))`,
-    "  $edithParams = @{}",
-    "  foreach ($edithProperty in @((ConvertFrom-Json -InputObject $edithParamsJson).PSObject.Properties)) { $edithParams[$edithProperty.Name] = $edithProperty.Value }",
-    "  & $edithScript @edithParams",
     "}",
   ].join("\n");
 }

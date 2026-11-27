@@ -7,6 +7,8 @@
 // so a wait can overrun timeout_ms by one sample (seconds on a real page,
 // measured live); the 120 s Cua action deadline still bounds the whole call.
 
+import { abortableSleep } from "../abortable-sleep.js";
+
 export const WAIT_POLL_MS = 400;
 export const DEFAULT_WAIT_MS = 5_000;
 
@@ -42,18 +44,12 @@ function sampleArguments(args) {
   return request;
 }
 
-function abortableSleep(ms, signal) {
-  return new Promise((resolve) => {
-    if (signal?.aborted) { resolve(); return; }
-    const onAbort = () => { clearTimeout(timer); resolve(); };
-    const timer = setTimeout(() => { signal?.removeEventListener("abort", onAbort); resolve(); }, ms);
-    signal?.addEventListener("abort", onAbort, { once: true });
-  });
-}
+// Cancellation ends a pause early; the loop then reports it.
+const pause = (ms, signal) => abortableSleep(ms, signal, { settle: "resolve" });
 
 // sample(request) returns { data } for a usable snapshot or { failure } with a
 // finished error result; the caller owns the driver, session and queue.
-export async function waitForBrowserCondition({ args, sample, signal, now = Date.now, sleep = abortableSleep }) {
+export async function waitForBrowserCondition({ args, sample, signal, now = Date.now, sleep = pause }) {
   const condition = conditionOf(args);
   const started = now();
   const deadline = started + (args.timeout_ms ?? DEFAULT_WAIT_MS);

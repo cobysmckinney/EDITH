@@ -20,10 +20,9 @@ import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync
 import { join } from "node:path";
 import { CONFIG_DIR } from "../constants.js";
 import { PROCESS_STARTED_AT, processAlive } from "../process-owner.js";
+import { CHAT_ID_PATTERN as CHAT_ID, SESSION_ID_PATTERN as SESSION_ID } from "./ids.js";
 
 export const BACKGROUND_DIR = join(CONFIG_DIR, "background");
-const CHAT_ID = /^chat-[0-9a-f]{12}$/;
-const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$/;
 // Why a background task ended early: it needed an answer, or was stopped.
 const REASONS = new Set(["needs_answer", "stopped"]);
 // How often a process finishing chats rewrites its record, and how long a
