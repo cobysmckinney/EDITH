@@ -10,6 +10,8 @@
 //   subagents.js        delegate_task: child frames of the same engine
 //   quota-pause.js      pause a task on a usage limit; continue it at the reset
 //   modes.js            approval modes (ask, auto, plan) and propose_plan
+//   ask-user.js         ask_user: a question to the user within the task
+//   continuation.js     a plain message continues an unfinished task
 //   command-handlers.js the longer slash-command handlers
 //   request.js          one request's lifecycle (deadline, errors, checkpoint)
 //   commands.js         the slash-command table and submit()
@@ -38,6 +40,8 @@ import { installContextReport } from "./agent/context-report.js";
 import { installSubagents } from "./agent/subagents.js";
 import { installQuotaPause } from "./agent/quota-pause.js";
 import { installModes } from "./agent/modes.js";
+import { installAskUser } from "./agent/ask-user.js";
+import { installContinuation } from "./agent/continuation.js";
 import { installCommandHandlers } from "./agent/command-handlers.js";
 import { installRequests } from "./agent/request.js";
 import { installCommands } from "./agent/commands.js";
@@ -91,6 +95,8 @@ export function createAgent(ui, dependencies = {}) {
   installSubagents(ctx);
   installQuotaPause(ctx);
   installModes(ctx);
+  installAskUser(ctx);
+  installContinuation(ctx);
   installCommandHandlers(ctx);
   installRequests(ctx);
   installSideQuestion(ctx);

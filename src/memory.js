@@ -379,7 +379,7 @@ export const MEMORY_TOOL_DEFINITIONS = [
     approval: "never",
     function: {
       name: "memory_save",
-      description: "Save or update a durable memory. Current user instructions override memories. Do not save secrets, private paths, one-off task state or unverified model claims as observations. Reusing a name edits it; replaces links to an obsolete named memory.",
+      description: "Save or update a durable memory. Do not save secrets, private paths, one-off task state or unverified model claims as observations. Reusing a name edits it; replaces links to an obsolete named memory.",
       parameters: {
         type: "object",
         properties: {
@@ -402,7 +402,7 @@ export const MEMORY_TOOL_DEFINITIONS = [
     type: "function",
     function: {
       name: "memory_search",
-      description: "Read saved memories. Name reads an exact record including obsolete ones for correction/deletion; query finds active entries only, across every scope unless project or application is given (results show their scope). The memory index lists each scope and how to search it. Current user instructions override memory.",
+      description: "Read saved memories. Name reads an exact record including obsolete ones for correction/deletion; query finds active entries only, across every scope unless project or application is given (results show their scope). The memory index lists each scope and how to search it.",
       parameters: {
         type: "object",
         properties: {

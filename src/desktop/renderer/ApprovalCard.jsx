@@ -120,14 +120,48 @@ function ApprovalCard({ prompt, onAnswer }) {
       </li>)}
     </ul>}
     {view.details && <pre id="prompt-label" className="prompt-details">{view.details}</pre>}
+    {view.allowAlways && view.alwaysScope && <p id="always-scope" className="always-scope">
+      <strong>Always allow</strong> skips this prompt from now on for {view.alwaysScope}. You can remove the rule in Settings, Permissions.</p>}
+    {view.alwaysUnavailable && <p id="always-scope" className="always-scope">Always allow is not offered: {view.alwaysUnavailable}</p>}
     <div className="prompt-actions">
       <button id="cancel" ref={denyRef} type="button" className={careful ? 'primary-button' : 'outline-button'} onClick={() => onAnswer(null)}>Deny</button>
       {view.allowAlways && <button id="always" type="button" className="outline-button" aria-disabled={!armed} onClick={() => affirm('always')}
+        aria-describedby={view.alwaysScope ? 'always-scope' : undefined}
         title="Saves a rule you can remove in Settings, Permissions">Always allow</button>}
       <button id="confirm" ref={approveRef} type="button" className={careful ? 'danger-button' : 'primary-button'} aria-disabled={!armed} onClick={() => affirm('approve')}>
         {view.elevated ? 'Run as Administrator' : view.risky ? 'Approve anyway' : 'Approve'}
       </button>
     </div>
+  </section>;
+}
+
+// A question from EDITH in the middle of a task (ask_user): its choices, if
+// any, and a line for an answer in the user's own words. Dismissing it tells
+// EDITH the question was not answered; the task goes on either way.
+function AskCard({ prompt, onAnswer }) {
+  const [value, setValue] = useState('');
+  const first = useRef(null);
+  useEffect(() => { first.current?.focus(); }, [prompt.id]);
+  const items = Array.isArray(prompt.items) ? prompt.items : [];
+  const submit = event => { event.preventDefault(); if (value.trim()) onAnswer(value); };
+  return <section id="prompt" className="prompt-card ask-card" data-kind="question" aria-labelledby="prompt-title" onKeyDown={useEscape(onAnswer)}>
+    <form id="prompt-form" onSubmit={submit}>
+      <header className="prompt-head">
+        <span className="prompt-icon" aria-hidden="true">?</span>
+        <div><h2 id="prompt-title">{prompt.title || 'EDITH asks'}</h2>
+          <p id="prompt-label" className="ask-question">{typeof prompt.label === 'string' ? prompt.label : ''}</p></div>
+        <button id="dismiss" type="button" className="icon-button" onClick={() => onAnswer(null)} aria-label="Dismiss question">×</button>
+      </header>
+      {items.length > 0 && <div className="choices" role="group" aria-label="Choices">
+        {items.map(item => <button type="button" className="choice" key={item.key} onClick={() => onAnswer(String(item.key))}>{item.label}</button>)}
+      </div>}
+      <input ref={first} id="prompt-input" type="text" value={value} onChange={event => setValue(event.target.value)} maxLength={10000}
+        autoComplete="off" aria-label="Your answer" placeholder={items.length ? 'Or type your own answer' : 'Your answer'} />
+      <div className="prompt-actions">
+        <button id="cancel" type="button" className="outline-button" onClick={() => onAnswer(null)}>Skip</button>
+        <button id="confirm" type="submit" className="primary-button" disabled={!value.trim()}>Answer</button>
+      </div>
+    </form>
   </section>;
 }
 
@@ -184,6 +218,7 @@ function PlanCard({ prompt, onAnswer }) {
 export function PromptCard({ prompt, onAnswer, onCredential }) {
   if (prompt.kind === 'credential') return <CredentialCard key={prompt.id} prompt={prompt} onCredential={onCredential} />;
   if (prompt.kind === 'confirm' && prompt.plan === true) return <PlanCard key={prompt.id} prompt={prompt} onAnswer={onAnswer} />;
+  if (prompt.kind === 'question') return <AskCard key={prompt.id} prompt={prompt} onAnswer={onAnswer} />;
   return prompt.kind === 'confirm'
     ? <ApprovalCard key={prompt.id} prompt={prompt} onAnswer={onAnswer} />
     : <QuestionCard key={prompt.id} prompt={prompt} onAnswer={onAnswer} />;

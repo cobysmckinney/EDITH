@@ -106,6 +106,16 @@ function QueuedFollowUp({ followUp, reader = BRAND }) {
   </div>;
 }
 
+// The unfinished task the next message continues, over the message box, with
+// a way to start a new task instead (/task new).
+function ContinuingChip({ continuation, onNewTask }) {
+  if (!continuation) return null;
+  return <div className="continuing-chip" role="status">
+    <span className="continuing-text" title={continuation.objective}>Continuing: {continuation.objective}</span>
+    <button type="button" className="link-button" onClick={onNewTask}>Start a new task instead</button>
+  </div>;
+}
+
 // Runs `effect` when `value` changes after mount (not for the value the view
 // mounted with: those hints were for an earlier showing of the chat, except
 // a message-box refill nobody was shown, which the view takes as it mounts).
@@ -277,7 +287,7 @@ export function ChatView({ chat, summary, bot = null, providers, anyWorking, ove
         {empty && !busy && !waiting && (bot
           ? <BotWelcome bot={bot} onStart={text => setDraft({ text, nonce: Date.now() })} />
           : <Welcome overview={overview} onStart={text => setDraft({ text, nonce: Date.now() })}
-            onNavigate={actions.navigate} onAttach={() => actions.attach(chat.id)} />)}
+            onNavigate={actions.navigate} onAttach={() => actions.attach(chat.id)} onOpenRun={actions.openRun} />)}
         <Conversation groups={chat.groups} turns={chat.turns} currentTurn={chat.currentTurn} phase={chat.phase} phaseSince={chat.phaseSince} reasoning={chat.reasoning}
           onLearnedAction={onLearnedAction} author={bot?.name} />
         <QueuedFollowUp followUp={chat.followUp} reader={bot?.name} />
@@ -290,6 +300,7 @@ export function ChatView({ chat, summary, bot = null, providers, anyWorking, ove
       <PlanPanel plan={chat.plan} />
       <StuckStop phase={chat.phase} busy={busy} onForceQuit={actions.forceQuit} />
       <div id="status" role="status" aria-live="polite" className={activeTurn || !phaseText ? 'sr-only' : 'status-line'}>{phaseText}</div>
+      {!busy && !waiting && <ContinuingChip continuation={chat.continuation} onNewTask={() => actions.submit(chat.id, '/task new', [])} />}
       <FolderBar directory={chat.meta?.directory} ready={Boolean(chat.meta)} disabled={busy || waiting}
         onPick={() => actions.pickDirectory(chat.id)} onClear={() => actions.clearDirectory(chat.id)} />
       <div className="composer-dock">

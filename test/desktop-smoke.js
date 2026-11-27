@@ -131,6 +131,13 @@ function fakeProvider(request, response, body) {
   const lastUser = messages.findLast(message => message.role === 'user')?.content;
   const lastText = typeof lastUser === 'string' ? lastUser : JSON.stringify(lastUser ?? '');
   const answeredTool = messages.some(message => message.role === 'tool' && message.tool_call_id === 'call_risky');
+  // The provider form's connection check asks for one list_files call.
+  if (lastText.includes('Check the EDITH tool connection') && !messages.some(message => message.role === 'tool')) {
+    sse(response,
+      { choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call_probe', type: 'function', function: { name: 'list_files', arguments: JSON.stringify({ path: '.' }) } }] } }] },
+      { choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] });
+    return;
+  }
   if (browserScript(messages, response, `http://${request.headers.host}`) !== false) return;
   if (lastText.includes('Wait for cancellation') && !answeredTool) {
     response.writeHead(200, { 'Content-Type': 'text/event-stream' });
@@ -553,20 +560,36 @@ try {
   }
 
   if (setupMode) {
-    // First run: the runtime choice appears inline in the chat. Dismissing it
-    // cancels setup (it used to fall through to the API questions).
-    await until("!!document.getElementById('prompt') && !!document.getElementById('dismiss')");
-    assert.equal(await js("document.querySelector('.modal-backdrop')"), null, 'agent questions are inline, not modal');
-    await shot('setup-prompt');
-    await js("document.getElementById('dismiss').click()");
-    await until("!document.getElementById('prompt') && document.getElementById('status').textContent.includes('Setup incomplete')");
-    await until("!!document.querySelector('.setup-banner')");
+    // First run: no prompt cards. The chat says setup is not finished and the
+    // provider form in Settings takes it from there.
+    await until("!!document.getElementById('status')?.textContent.includes('Setup incomplete') && !!document.querySelector('.setup-banner')");
+    assert.equal(await js("!!document.getElementById('prompt')"), false, 'setup is the Settings form, not prompt cards');
+    assert.equal(await js("document.querySelectorAll('.message-error').length"), 0, 'an unfinished setup is not an error');
+    await shot('setup-banner');
     await js("document.getElementById('settings').click()");
-    // Adding the first provider also starts the agent.
     await until("!!document.querySelector('#settings-providers form.editor')");
+    // A service fills the address; "Other" asks for one.
+    const choose = (selector, value) => js(`(() => {
+      const field = document.querySelector(${JSON.stringify(selector)});
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(field, ${JSON.stringify(value)});
+      field.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    assert.equal(await js("!!document.querySelector('#settings-providers input[type=\"url\"]')"), false, 'a preset needs no address');
+    await choose('#provider-service', 'other');
+    await until("!!document.querySelector('#settings-providers input[type=\"url\"]')");
     await fill('#settings-providers input[type="url"]', endpoint);
     await fill('#settings-providers input[type="password"]', 'smoke-fixture');
-    await fill('#provider-model', 'fixture');
+    // Check connection lists the models before anything is saved; picking
+    // one checks its tool calls and sets the tool mode.
+    await js("[...document.querySelectorAll('#settings-providers button')].find(button => button.textContent === 'Check connection').click()");
+    await until("[...document.querySelectorAll('.model-choices button')].some(button => button.textContent === 'fixture')");
+    await js("[...document.querySelectorAll('.model-choices button')].find(button => button.textContent === 'fixture').click()");
+    await until("document.querySelector('.check-result.form-ok')?.textContent.includes('returned a native tool call')");
+    assert.equal(await js("[...document.querySelectorAll('#settings-providers form.editor select')].find(select => [...select.options].some(option => option.value === 'native')).value"), 'native');
+    assert.equal(await js("document.getElementById('provider-model').value"), 'fixture');
+    assert.equal(await js("document.body.innerText.includes('smoke-fixture')"), false);
+    await shot('setup-checked');
+    // Adding the first provider also starts the agent.
     await js("document.querySelector('#settings-providers form.editor').requestSubmit()");
     await until("!!document.getElementById('conversation') && !document.querySelector('.setup-banner')");
   }
@@ -845,6 +868,13 @@ try {
   assert.equal(await js("window.edith.getSettings().then(value => JSON.stringify(value).includes('smoke-fixture'))"), false);
   assert.equal(await js("window.edith.providers().then(value => JSON.stringify(value).includes('smoke-fixture'))"), false);
   await shot('settings-models');
+  // The provider form saves the context window of the model in use.
+  await js("[...document.querySelectorAll('.provider-row button')].find(button => button.textContent.includes('Edit')).click()");
+  await until("!!document.querySelector('#settings-providers form.editor')");
+  await fill('#settings-providers input[aria-label="Context window in tokens"]', '65536');
+  await js("document.querySelector('#settings-providers form.editor').requestSubmit()");
+  await until("window.edith.providers().then(view => view.providers[0].windows?.fixture === 65536)");
+  await until("!document.querySelector('#settings-providers form.editor')");
   // Subagents: the built-in ones are listed; switching one off is saved and
   // the main process keeps it off.
   await js("document.getElementById('settings-tab-subagents').click()");
