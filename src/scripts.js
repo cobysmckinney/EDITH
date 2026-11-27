@@ -31,6 +31,7 @@ import { workspaceDirectory } from "./workspace.js";
 import { describeProtection, resolveAbsPath } from "./paths.js";
 import { runShellTool } from "./shell.js";
 import { psQuote } from "./powershell-quote.js";
+import { psReplyStatement, readReply } from "./powershell-reply.js";
 import { replaceStoreFile } from "./store-file.js";
 
 export { SCRIPTS_DIR };
@@ -755,14 +756,8 @@ export function recordScriptRun(name, { ok, exit, at = new Date().toISOString(),
 // ---------------------------------------------------------------------------
 // Tests
 
-const FRAMEWORK_MARK = "EDITH-FRAMEWORKS ";
-const PESTER_MARK = "EDITH-PESTER ";
-
-function markedJson(stdout, mark) {
-  const line = String(stdout ?? "").split(/\r?\n/).find((candidate) => candidate.startsWith(mark));
-  if (!line) return null;
-  try { return JSON.parse(line.slice(mark.length)); } catch { return null; }
-}
+// The reply line a test run printed last (src/powershell-reply.js), or null.
+const replyValue = (stdout) => readReply(stdout).value ?? null;
 
 // Installed Pester and PSScriptAnalyzer versions (newest), or null.
 export async function detectTestFrameworks({ signal, runShell = runShellTool } = {}) {
@@ -772,10 +767,10 @@ export async function detectTestFrameworks({ signal, runShell = runShellTool } =
     "$edithInfo = @{ pester = $null; analyzer = $null }",
     "if ($edithPester) { $edithInfo.pester = $edithPester.Version.ToString() }",
     "if ($edithAnalyzer) { $edithInfo.analyzer = $edithAnalyzer.Version.ToString() }",
-    `[Console]::Out.WriteLine('${FRAMEWORK_MARK}' + (ConvertTo-Json -InputObject $edithInfo -Compress))`,
+    psReplyStatement("$edithInfo"),
   ].join("\n");
   const result = await runShell({ command, timeout_ms: 60_000 }, { signal });
-  const info = markedJson(result.stdout, FRAMEWORK_MARK);
+  const info = replyValue(result.stdout);
   if (!info) throw new Error(`Could not check for Pester and PSScriptAnalyzer: ${result.error || result.stderr || "no result"}`.slice(0, 500));
   return { pester: info.pester ?? null, analyzer: info.analyzer ?? null };
 }
@@ -799,7 +794,7 @@ export function buildPesterCommand(testsPath, pesterVersion) {
     invoke,
     `$edithFailures = ${failures}`,
     "$edithSummary = @{ passed = [int]$edithResult.PassedCount; failed = [int]$edithResult.FailedCount; skipped = [int]$edithResult.SkippedCount; total = [int]$edithResult.TotalCount; failures = $edithFailures }",
-    `[Console]::Out.WriteLine('${PESTER_MARK}' + (ConvertTo-Json -InputObject $edithSummary -Compress -Depth 4))`,
+    psReplyStatement("$edithSummary", { depth: 4 }),
   ].join("\n");
 }
 
@@ -826,7 +821,7 @@ export async function testScript(args = {}, { signal, frameworks, runShell = run
       result.pester = { version: found.pester, error: `The tests file has syntax errors (${formatParseErrors(testsCheck.errors).join("; ")}); fix it or regenerate it with script_generate_tests overwrite: true.` };
     } else {
       const run = await runShell({ command: buildPesterCommand(files.tests, found.pester), timeout_ms: 300_000 }, { signal });
-      const summary = markedJson(run.stdout, PESTER_MARK);
+      const summary = replyValue(run.stdout);
       result.pester = summary
         ? { version: found.pester, syntax: majorVersion(found.pester) >= 5 ? "5" : majorVersion(found.pester) === 4 ? "4" : "3", ...summary,
           failures: Array.isArray(summary.failures) ? summary.failures : summary.failures ? [summary.failures] : [] }

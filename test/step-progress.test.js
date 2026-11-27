@@ -247,3 +247,16 @@ test("a subagent's running step gets its own progress, under its own id", async 
   assert.deepEqual([progress.id, progress.text, child.agent], [child.id, "inner output", "worker"]);
   ui.close();
 });
+
+test("a finished run settles its still-running steps and leaves others alone", () => {
+  const entries = [
+    { id: "step-1", role: "STEP", status: "running", turnId: "t1" },
+    { id: "step-2", role: "STEP", status: "done", turnId: "t1" },
+    { id: "step-3", role: "STEP", status: "running", turnId: "t2" },
+  ];
+  const settled = settleRunningSteps(entries, "t1");
+  assert.equal(settled[0].status, "stopped");
+  assert.equal(settled[1], entries[1]);
+  assert.equal(settled[2].status, "running", "another run's step keeps running");
+  assert.equal(settleRunningSteps(settled, "t1"), settled, "nothing to settle returns the same array");
+});

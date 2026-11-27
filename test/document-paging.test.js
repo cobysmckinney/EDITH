@@ -2,7 +2,8 @@
 // page says comes next must end up with every item exactly once.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import fs, { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { TOOL_REGISTRY } from '../src/tools.js';
@@ -15,6 +16,8 @@ import { pptxZip, slide, shape } from './fixtures/pptx-package.js';
 import { pdfFixture } from './fixtures/pdf-package.js';
 
 const root = mkdtempSync(join(tmpdir(), 'edith-paging-'));
+// file() writes the documents of the tests that name their folder workspace.
+const workspace = root;
 test.after(() => rmSync(root, { recursive: true, force: true }));
 function source(name, content) { const path = join(root, name); writeFileSync(path, content); return path; }
 
@@ -270,4 +273,28 @@ test('the data-entry skill reads spreadsheets with extract_document, not a shell
   const skill = readBuiltInSkills().find((item) => item.name === 'data-entry');
   assert.match(skill.content, /For \.xlsx use extract_document/);
   assert.doesNotMatch(skill.content, /available converter/);
+});
+
+function file(name, content) {
+  const path = join(workspace, name);
+  writeFileSync(path, content);
+  return path;
+}
+
+function spyOn(t, name) {
+  const spy = t.mock.method(fs, name);
+  syncBuiltinESMExports();
+  return { spy, restore() { spy.mock.restore(); syncBuiltinESMExports(); } };
+}
+
+// 15. Parsed documents are cached by content hash for excerpt paging.
+test("read_document_excerpt reuses the parsed document for the same content", (t) => {
+  const path = file("paged.docx", basicDocx(Array.from({ length: 30 }, (_, i) => paragraph(`P${i}`)).join("")));
+  const first = TOOL_REGISTRY.extract_document({ path, max_items: 5 });
+  const inflate = spyOn(t, "readFileSync");
+  try {
+    const next = TOOL_REGISTRY.read_document_excerpt({ handle: first.handle, start: 6, max_items: 5 });
+    assert.deepEqual(next.items.map((item) => item.text), ["P5", "P6", "P7", "P8", "P9"]);
+    assert.equal(inflate.spy.mock.callCount(), 1, "only the hash check reads the file");
+  } finally { inflate.restore(); }
 });

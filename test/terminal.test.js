@@ -10,7 +10,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { createReplUI } from "../src/repl.js";
-import { restoreOnExit } from "../src/terminal-screen.js";
+import { restoreOnExit, createRowCache, screenText, terminalRows } from "../src/terminal-screen.js";
+import { terminalText } from "../src/ui-helpers.js";
 
 const LEAVE_SCREEN = "\x1b[?1049l";
 const PASTE_OFF = "\x1b[?2004l";
@@ -376,4 +377,34 @@ test("a signal the program handles shuts down its own way and restores once", po
   assertRestoredOnce(run);
   assert.equal(run.code, 7);
   assert.equal(run.killedBy, null);
+});
+
+test("terminal output strips untrusted escape controls but keeps EDITH colors", () => {
+  const input = "hello\x1b]0;malicious title\x07\x1b[2J\x1b[31mred\x1b[0m\x1b[999m";
+  assert.equal(terminalText(input), "hellored".replace("red", "\x1b[31mred\x1b[0m"));
+});
+
+test("cached transcript rows match a full wrap after every append and on width changes", () => {
+  const pieces = ["plain words ", "\x1b[36mcyan text that keeps going past the edge\x1b[0m\n", "宽字符宽字符宽字符\n",
+    "\x1b[1mbold\nstill bold\x1b[0m after\n", "tab\there\n", "", "🙂🙂🙂🙂 emoji row\n", "no newline yet"];
+  const cache = createRowCache();
+  let transcript = "";
+  for (let round = 0; round < 40; round++) {
+    transcript += pieces[round % pieces.length];
+    const width = round < 25 ? 17 : 11;
+    for (const preview of ["", "partial preview", "ends\n"]) {
+      const expected = terminalRows(transcript + preview, width);
+      if ((transcript + preview).endsWith("\n")) expected.pop();
+      const rows = cache.rows(transcript, preview, width);
+      assert.deepEqual([...rows.committed, ...rows.tail], expected, `round ${round}, preview ${JSON.stringify(preview)}`);
+      assert.equal(rows.length, expected.length);
+    }
+  }
+  cache.reset();
+  const rows = cache.rows("fresh\n", "", 17);
+  assert.deepEqual([...rows.committed, ...rows.tail], terminalRows("fresh\n", 17).slice(0, -1));
+});
+
+test("screen text keeps trusted colors and drops bare control characters", () => {
+  assert.equal(screenText("\x1b[36mok\x1b[0m\r\b\x07\x7fdone\x1b]0;title\x07\x1b[2J"), "\x1b[36mok\x1b[0mdone");
 });

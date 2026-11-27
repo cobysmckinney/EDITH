@@ -17,6 +17,7 @@ mkdirSync(home, { recursive: true });
 const realEnv = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
 process.env.HOME = home; process.env.USERPROFILE = home;
 const readOnly = await import("../src/read-only-commands.js");
+const { bashReadOnlyProblem, parsedReadOnlyProblem, readOnlyCommandProblem } = readOnly;
 const { disposeScriptCheck } = await import("../src/script-check.js");
 const health = await import("../src/health.js");
 const remote = await import("../src/remote.js");
@@ -173,5 +174,58 @@ test("the same command gets the same read-only verdict in a health check, on a r
     const got = { health: check === null, run_remote: !assessment.blocked, change_preview: dryRun.blocking.length === 0 };
     assert.deepEqual(got, { health: expected, run_remote: expected, change_preview: expected },
       `${command}: ${check ?? ""} | ${assessment.blocked?.error ?? ""} | ${JSON.stringify(dryRun.blocking)}`);
+  }
+});
+
+test("the read-only gate for remote bash catches descriptor redirects and env, and allows 2>&1", () => {
+  for (const allowed of ["ls 2>&1", "ls >&2", "ls >> /dev/null", "ls 2>/dev/null | grep x", "ls &> /dev/null", "env", "sort -n file", "df -h && free -m"]) {
+    assert.equal(bashReadOnlyProblem(allowed), null, allowed);
+  }
+  for (const refused of ["echo x 1>/home/u/.bashrc", "ls missing 2>/home/u/data.db", "env systemctl start nginx", "sort -o /home/u/data.txt /dev/null", "cat a > b"]) {
+    assert.match(bashReadOnlyProblem(refused), /^Refused/, refused);
+  }
+});
+
+test("the read-only gate for remote bash refuses the writing modes of programs it otherwise allows", () => {
+  for (const refused of [
+    "timedatectl set-time 12:00", "timedatectl set-timezone UTC", "timedatectl set-ntp false",
+    'sed -n "1e touch /tmp/x" /etc/hostname', "sed -n '1w /tmp/out' /etc/hostname", "sed 's/a/b/w /tmp/out' file", "sed 's/a/b/e' file",
+    "sed -e 's/a/b/' -e '1e id' file", "sed -f script.sed file", "sed --in-place s/a/b/ file", "sed -ni s/a/b/ file",
+    "hostname evil", "hostname -F /etc/other", "ss -K dst 10.0.0.5", "ss --kill state established", "dmesg --clear", "dmesg -C", "dmesg -c", "dmesg -n 1",
+    "awk -i inplace '{print}' /etc/hosts", "awk -f prog.awk file", "uniq in.txt out.txt",
+    "rpm --rebuilddb", "rpm -e nginx", "rpm --import key", "dpkg --configure -a", "dpkg -i x.deb", "dpkg --purge nginx",
+    "ip netns exec ns1 reboot", "ip -batch cmds.txt", "ip link set eth0 down",
+  ]) assert.match(bashReadOnlyProblem(refused) ?? "accepted", /^Refused/, refused);
+  for (const allowed of [
+    "timedatectl", "timedatectl status", "timedatectl show", "timedatectl list-timezones",
+    "sed -n '1,10p' /etc/hosts", "sed -n '/error/p' app.log", "sed 's/password=.*/password=***/' app.conf", "sed -e 's/a/b/g' -e '5q' file", "sed -E 's/(a)(b)/\\2\\1/' file",
+    "hostname", "hostname -f", "hostname -I", "hostname --fqdn", "ss -tlnp", "ss -s", "dmesg", "dmesg -T", "dmesg --level=err",
+    "awk '{print $1}' /etc/passwd", "awk -F: '{print $1}' /etc/passwd", "uniq -c", "sort names.txt | uniq -c",
+    "rpm -qa", "rpm -qi nginx", "rpm -V nginx", "dpkg -l", "dpkg -s nginx", "dpkg --list",
+    "ip addr", "ip -4 addr show", "ip route", "ip -s link",
+  ]) assert.equal(bashReadOnlyProblem(allowed), null, allowed);
+});
+
+test("the read-only gate for PowerShell catches state-changing verbs, natives and redirects it used to pass", () => {
+  for (const refused of ["$env:COMPUTERNAME>C:\\Users\\Public\\x.txt", "Get-Process|Tee-Object C:\\p.txt", "Restore-Computer -RestorePoint 5", "Expand-Archive a.zip C:\\x"]) {
+    assert.match(readOnlyCommandProblem(refused), /^Refused/, refused);
+  }
+  for (const allowed of ["Get-Process | Select-String '<div>'", "Get-Process 2>&1", "Get-Process | Select-Object -ExpandProperty Name", "Test-NetConnection web01 -Port 443"]) {
+    assert.equal(readOnlyCommandProblem(allowed), null, allowed);
+  }
+  const native = (name, ...args) => parsedReadOnlyProblem({ commands: [{ name, elements: args.map((value) =>
+    value.startsWith("-") ? { kind: "parameter", name: value.slice(1) } : { kind: "argument", value }) }] }, "");
+  for (const allowed of [["ipconfig", "/all"], ["ipconfig"], ["arp", "-a"], ["nbtstat", "-n"], ["dcdiag", "/test:dns"], ["klist"]]) assert.equal(native(...allowed), null, allowed.join(" "));
+  for (const refused of [["ipconfig", "/release"], ["ipconfig", "/flushdns"], ["arp", "-d", "*"], ["nbtstat", "-R"], ["dcdiag", "/test:dns", "/fix"], ["sort", "/o", "out.txt"]]) {
+    assert.match(native(...refused), /^Refused/, refused.join(" "));
+  }
+  // A read-only first switch does not vouch for the switches after it.
+  for (const refused of [["nltest", "/dsgetdc:corp", "/sc_reset:corp"], ["nltest", "/dclist:corp", "/sc_change_pwd:corp"], ["ipconfig", "/all", "/release"],
+    ["nbtstat", "-n", "-R"], ["repadmin", "/showrepl", "/syncall"], ["arp", "-a", "-d"]]) {
+    assert.match(native(...refused) ?? "accepted", /^Refused/, refused.join(" "));
+  }
+  for (const allowed of [["nltest", "/dsgetdc:corp", "/force"], ["nltest", "/sc_query:corp", "/server:dc01"], ["repadmin", "/showrepl", "dc01", "/csv"],
+    ["repadmin", "/replsummary", "/errorsonly"], ["query", "user", "/server:rds01"], ["arp", "-a", "-v"], ["ipconfig", "/all"]]) {
+    assert.equal(native(...allowed), null, allowed.join(" "));
   }
 });

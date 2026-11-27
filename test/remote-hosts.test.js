@@ -15,6 +15,10 @@ import { PassThrough } from "node:stream";
 
 const windows = process.platform === "win32";
 const root = mkdtempSync(join(tmpdir(), "edith-remote-hosts-"));
+// Folders of the host facts tests that name them under fixture, apart from
+// the other tests' facts folders.
+const fixture = join(root, "facts-records");
+mkdirSync(fixture, { recursive: true });
 const home = join(root, "home");
 mkdirSync(home, { recursive: true });
 const realEnv = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
@@ -838,4 +842,42 @@ test("environment index is bounded and injected into the model context", { skip:
   const context = buildRuntimeContext("native", "", false, [], undefined, { ...categories });
   assert.match(context, /\nENVIRONMENT\nRemote hosts in the inventory/);
   assert.match(context, /Check host_facts before investigating a host/);
+});
+
+test("host facts: a note is not an earlier observation, and removing facts removes them", () => {
+  const root = join(fixture, "facts");
+  hosts.addHostNote("web01", { note: "Runs the intranet." }, { root });
+  const first = hosts.saveObservedFacts("web01", { os_caption: "Windows Server 2022", ram_gb: 16 }, { root });
+  assert.equal(first.first, true);
+  assert.deepEqual(first.changes, []);
+  assert.deepEqual(first.record.history, []);
+  assert.equal(first.record.notes.length, 1);
+  const second = hosts.saveObservedFacts("web01", { os_caption: "Windows Server 2022", ram_gb: 32 }, { root });
+  assert.equal(second.first, false);
+  assert.deepEqual(second.changes.map((change) => change.fact), ["ram_gb"]);
+  assert.equal(hosts.removeFacts("web01", root), true);
+  assert.equal(existsSync(hosts.factsPath("web01", root)), false);
+  assert.equal(hosts.removeFacts("web01", root), false);
+});
+
+test("host facts: a section that failed leaves its fact as it was, not as an empty list", async () => {
+  const { normalizeObservedFacts } = await import("../src/host-facts.js");
+  const root = join(fixture, "facts-partial");
+  // Only what the host reported is a fact: nothing here says "no disks, no administrators".
+  assert.deepEqual(normalizeObservedFacts({ computer_name: "WEB01", collection_errors: ["local admins: orphaned SID"] }), { computer_name: "WEB01" });
+  assert.deepEqual(normalizeObservedFacts({ local_admins: [], ip_addresses: "10.0.0.5", cpu: null }), { local_admins: [], ip_addresses: ["10.0.0.5"], cpu: [] });
+
+  const full = normalizeObservedFacts({ computer_name: "WEB01", local_admins: ["CORP\\A", "CORP\\B"], disks: [{ drive: "C:", size_gb: 100, free_gb: 40 }] });
+  const first = hosts.saveObservedFacts("web01", full, { root, now: new Date("2026-11-01T10:00:00Z") });
+  assert.deepEqual(first.notRefreshed, []);
+  // Get-LocalGroupMember threw this time; the disks were read and changed.
+  const partial = normalizeObservedFacts({ computer_name: "WEB01", disks: [{ drive: "C:", size_gb: 100, free_gb: 12 }], collection_errors: ["local admins: orphaned SID"] });
+  const second = hosts.saveObservedFacts("web01", partial, { root, now: new Date("2026-11-08T10:00:00Z") });
+  assert.deepEqual(second.changes.map((change) => change.fact), ["disks"]);
+  assert.deepEqual(second.notRefreshed, ["local_admins"]);
+  assert.deepEqual(second.record.facts.local_admins, { value: ["CORP\\A", "CORP\\B"], observed_at: "2026-11-01T10:00:00.000Z", source: "host_facts", verified: true });
+  assert.equal(second.record.facts.disks.observed_at, "2026-11-08T10:00:00.000Z");
+  // Reported empty is still a change.
+  const emptied = hosts.saveObservedFacts("web01", normalizeObservedFacts({ computer_name: "WEB01", local_admins: [] }), { root, now: new Date("2026-11-09T10:00:00Z") });
+  assert.deepEqual(emptied.changes, [{ fact: "local_admins", from: ["CORP\\A", "CORP\\B"], to: [] }]);
 });

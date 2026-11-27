@@ -1,6 +1,11 @@
 // Gathers environment facts from a Windows host (local or over WinRM) with a
 // read-only script, and normalizes them for storage in hosts.js.
 import { runPowerShellJson } from "./powershell-json.js";
+import { pendingRebootReasons, LOCAL_ADMIN_MEMBERS } from "./windows-probes.js";
+
+// The reasons host facts have always stored (pending_reboot_reasons), one
+// per source of the shared probe.
+const PENDING_REBOOT_LABELS = { component_based_servicing: "component servicing", windows_update: "windows update", pending_file_rename: "file rename" };
 
 const MAX_SOFTWARE = 60;
 const MAX_LIST = 40;
@@ -46,16 +51,12 @@ if (Get-Command Get-WindowsFeature -ErrorAction SilentlyContinue) {
     $f.role_services_and_features = $installed.Count
   } catch { $errors += 'roles: ' + $_.Exception.Message }
 }
-$pending = @()
-if (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') { $pending += 'component servicing' }
-if (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired') { $pending += 'windows update' }
-try { if ((Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -Name PendingFileRenameOperations -ErrorAction Stop).PendingFileRenameOperations) { $pending += 'file rename' } } catch { }
+$pending = ${pendingRebootReasons(PENDING_REBOOT_LABELS)}
 $f.pending_reboot = ($pending.Count -gt 0)
 $f.pending_reboot_reasons = $pending
-try {
-  $f.local_admins = @(Get-LocalGroupMember -SID 'S-1-5-32-544' -ErrorAction Stop | ForEach-Object { [string]$_.Name } | Sort-Object)
-} catch {
-  if ($f.domain_role -like '*domain controller') { $f.local_admins = @('(domain controller: no local groups)') } else { $errors += 'local admins: ' + $_.Exception.Message }
+if ($f.domain_role -like '*domain controller') { $f.local_admins = @('(domain controller: no local groups)') }
+else {
+  try { $f.local_admins = @(${LOCAL_ADMIN_MEMBERS} | Sort-Object) } catch { $errors += 'local admins: ' + $_.Exception.Message }
 }
 try {
   $paths = @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*')

@@ -9,7 +9,7 @@ import { join } from "node:path";
 
 const windows = process.platform === "win32";
 // Long path form, as PowerShell reports locations.
-const fixture = realpathSync.native(mkdtempSync(join(tmpdir(), "edith-shell-fixes-")));
+const fixture = realpathSync.native(mkdtempSync(join(tmpdir(), "edith-shell-session-")));
 const home = join(fixture, "home");
 const workspace = join(fixture, "workspace");
 mkdirSync(home);
