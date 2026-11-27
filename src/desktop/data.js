@@ -6,7 +6,8 @@ import { readdirSync, readFileSync, writeFileSync, mkdirSync, renameSync, rmSync
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { listMemories, saveMemory, deleteMemory, MEMORY_TYPES } from '../memory.js';
-import { readJobs, addJob, setJobEnabled, queueJobRun, findJob, isBotJob, runReportText, updateJob } from '../schedule.js';
+import { readJobs, addJob, setJobEnabled, queueJobRun, findJob, isBotJob, updateJob } from '../schedule.js';
+import { lastRun, listRunStems, listRuns, runStartedOf } from '../run-records.js';
 import { recentRuns, botFromScheduledTask } from '../bots.js';
 import { schedulerStatus, removeScheduledJob } from '../scheduler.js';
 import { readBuiltInSkills, readUserSkills, loadCustomTools, customToolsView } from '../extensions.js';
@@ -80,15 +81,9 @@ export function deleteMemoryFromDesktop(name, sessions) {
   return memoriesView(sessions);
 }
 
-// The report section of the newest run record for a job.
+// The report of the newest run of a job.
 function lastReport(id) {
-  try {
-    const directory = join(SCHEDULE_RUNS_DIR, id);
-    const newest = readdirSync(directory).filter(name => name.endsWith('.md')).sort().at(-1);
-    if (!newest) return '';
-    const text = readFileSync(join(directory, newest), 'utf8');
-    return runReportText(text).slice(0, 1_500);
-  } catch { return ''; }
+  return (lastRun(id)?.report ?? '').slice(0, 1_500);
 }
 
 // --- New results of scheduled tasks ------------------------------------------
@@ -96,14 +91,12 @@ function lastReport(id) {
 // at (expanding the task's row); later runs are new. A task never looked at
 // has its newest run new, as a bot's chat is owed its newest report.
 
-const RUN_RECORD = /^(\d{4}-\d{2}-\d{2}T\d{2})-(\d{2})-(\d{2})-(\d{3})Z\.md$/;
-const runStartedFrom = name => name.replace(RUN_RECORD, '$1:$2:$3.$4Z');
 const STARTED = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const seenPath = id => join(SCHEDULE_RUNS_DIR, id, '.seen');
 
-function runRecordNames(id) {
-  try { return readdirSync(join(SCHEDULE_RUNS_DIR, id)).filter(name => RUN_RECORD.test(name)).sort(); }
-  catch { return []; }
+// The start times of a job's runs, oldest first (src/run-records.js).
+function runStarts(id) {
+  return listRunStems(id).map(runStartedOf).filter(Boolean).reverse();
 }
 
 function seenThrough(id) {
@@ -113,20 +106,20 @@ function seenThrough(id) {
 
 // How many runs of the task the user has not looked at yet.
 export function newResultCount(id) {
-  const names = runRecordNames(id);
+  const starts = runStarts(id);
   const through = seenThrough(id);
-  if (!through) return names.length ? 1 : 0;
-  return names.filter(name => runStartedFrom(name) > through).length;
+  if (!through) return starts.length ? 1 : 0;
+  return starts.filter(started => started > through).length;
 }
 
 // The user looked at the task's runs: every run so far is seen.
 function markResultsSeen(id) {
-  const newest = runRecordNames(id).at(-1);
+  const newest = runStarts(id).at(-1);
   if (!newest) return;
   const path = seenPath(id);
   const temporary = `${path}.${randomUUID()}.tmp`;
   mkdirSync(join(SCHEDULE_RUNS_DIR, id), { recursive: true, mode: 0o700 });
-  try { writeFileSync(temporary, `${runStartedFrom(newest)}\n`, { mode: 0o600, flag: 'wx' }); renameSync(temporary, path); }
+  try { writeFileSync(temporary, `${newest}\n`, { mode: 0o600, flag: 'wx' }); renameSync(temporary, path); }
   finally { rmSync(temporary, { force: true }); }
 }
 
@@ -294,19 +287,13 @@ const RUNS_SINCE_SHOWN = 5;
 
 // The runs of every task and bot that started after `since` (ISO time),
 // newest first, at most RUNS_SINCE_SHOWN: { jobId, name, bot, outcome,
-// started, session }. Only the record's header is used: no report text.
+// started, session }. No report text.
 function runsSince(jobs, since) {
   const runs = [];
   for (const job of jobs) {
-    for (const name of runRecordNames(job.id).slice(-RUNS_SINCE_SHOWN)) {
-      const started = runStartedFrom(name);
-      if (started <= since) continue;
-      let text = '';
-      try { text = readFileSync(join(SCHEDULE_RUNS_DIR, job.id, name), 'utf8').slice(0, 2_000); } catch { continue; }
-      const field = label => new RegExp(`^- ${label}: (.*)$`, 'm').exec(text)?.[1]?.trim() ?? null;
-      const session = field('Session');
-      runs.push({ jobId: job.id, name: job.name, bot: isBotJob(job), outcome: String(field('Outcome') ?? 'Unknown').slice(0, 40), started,
-        session: session && session !== 'not saved' ? session : null });
+    for (const run of listRuns(job.id, RUNS_SINCE_SHOWN)) {
+      if (!run.started || !STARTED.test(run.started) || run.started <= since) continue;
+      runs.push({ jobId: job.id, name: job.name, bot: isBotJob(job), outcome: run.outcome, started: run.started, session: run.session });
     }
   }
   return runs.sort((a, b) => b.started.localeCompare(a.started)).slice(0, RUNS_SINCE_SHOWN);

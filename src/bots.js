@@ -21,7 +21,8 @@ import { join } from "node:path";
 import { randomUUID, createHash } from "node:crypto";
 import { workspaceDirectory } from "./workspace.js";
 import { BOTS_DIR, SCHEDULE_RUNS_DIR } from "./constants.js";
-import { readJobs, updateJobs, addJob, findJob, queueJobRun, parseSchedule, isOnDemand, isBotJob, nextRunAfter, runReportText, convertJobToBot } from "./schedule.js";
+import { readJobs, updateJobs, addJob, findJob, queueJobRun, parseSchedule, isOnDemand, isBotJob, nextRunAfter, convertJobToBot } from "./schedule.js";
+import { listRunStems, readRun as readRunRecord, runStartedOf, runStem } from "./run-records.js";
 import { removeScheduledJob } from "./scheduler.js";
 import { containsSecret, redactText } from "./learning/redact.js";
 import { lineDiff } from "./learning/skill-file.js";
@@ -369,27 +370,17 @@ export function restorePreviousNotebook(id, { expect = null } = {}) {
   return readNotebook(id);
 }
 
-function field(text, label) {
-  return new RegExp(`^- ${label}: (.*)$`, "m").exec(text)?.[1]?.trim() ?? null;
-}
+const RUN_VIEW_REPORT_CHARS = 2_000;
+// An id that cannot be a job has no runs (read as none, as before).
+const runsOf = (id) => (typeof id === "string" && ID_PATTERN.test(id) ? id : null);
 
-const runsDirectory = (id) => join(SCHEDULE_RUNS_DIR, checkId(id));
-
-// Run record file names (written by scheduler.js), newest first.
-function runRecordNames(id) {
-  try { return readdirSync(runsDirectory(id)).filter((name) => name.endsWith(".md")).sort().reverse(); }
-  catch { return []; }
-}
-
-// One run record, or null when it cannot be read.
-function readRun(id, name) {
-  try {
-    const text = readFileSync(join(runsDirectory(id), name), "utf8");
-    const report = runReportText(text);
-    const session = field(text, "Session");
-    return { started: field(text, "Started"), finished: field(text, "Finished"), outcome: field(text, "Outcome") ?? "Unknown",
-      session: session && session !== "not saved" ? session : null, report: report === "(no reply)" ? "" : report.slice(0, 2_000) };
-  } catch { return null; }
+// One run as the Bots and Schedule pages show it (src/run-records.js reads
+// the record), or null when it cannot be read.
+function readRun(id, stem) {
+  const run = readRunRecord(runsOf(id), stem);
+  if (!run) return null;
+  return { started: run.started, finished: run.finished, outcome: run.outcome, session: run.session,
+    report: run.report.slice(0, RUN_VIEW_REPORT_CHARS), errors: run.errors };
 }
 
 // The newest runs, newest first. An unreadable record is skipped. A bot's
@@ -398,7 +389,7 @@ function readRun(id, name) {
 export function recentRuns(id, limit = 10) {
   let written = {};
   try { if (isBotJob(findJob(checkId(id)))) written = notebookVersionsByRun(id); } catch { /* runs without it */ }
-  return runRecordNames(id).slice(0, limit).map((name) => withNotebookVersion(readRun(id, name), written)).filter(Boolean);
+  return listRunStems(runsOf(id)).slice(0, limit).map((stem) => withNotebookVersion(readRun(id, stem), written)).filter(Boolean);
 }
 
 function withNotebookVersion(run, written) {
@@ -430,12 +421,9 @@ function recentRunLines(id) {
 
 export const MAX_REPORTS_AT_ONCE = 5;
 const RUN_REPORT_CHARS = 2_000;
-// A run record is named after the time its run started (scheduler.js), so
-// the names sort by time and identify the run.
+// A run record is named after the time its run started (src/run-records.js),
+// so the names sort by time and identify the run.
 const RUN_STARTED = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
-const RUN_RECORD_NAME = /^(\d{4}-\d{2}-\d{2}T\d{2})-(\d{2})-(\d{2})-(\d{3})Z\.md$/;
-const runRecordName = (started) => `${started.replace(/[:.]/g, "-")}.md`;
-const runStarted = (name) => name.replace(RUN_RECORD_NAME, "$1:$2:$3.$4Z");
 
 function reportedThrough(id) {
   const value = readText(reportedPath(id)).trim();
@@ -446,8 +434,8 @@ function reportedThrough(id) {
 // was never given a report is owed its newest run only, not its whole past.
 function unreportedNames(id) {
   const through = reportedThrough(id);
-  const names = runRecordNames(id).filter((name) => RUN_RECORD_NAME.test(name));
-  return through ? names.filter((name) => name > runRecordName(through)) : names.slice(0, 1);
+  const names = listRunStems(checkId(id)).filter((stem) => runStartedOf(stem) !== null);
+  return through ? names.filter((stem) => stem > runStem(through)) : names.slice(0, 1);
 }
 
 // How many runs have a report the bot's chat has not been given.
@@ -462,7 +450,7 @@ export function unreportedRuns(id) {
   const names = unreportedNames(id);
   const written = notebookVersionsByRun(id);
   const runs = names.slice(0, MAX_REPORTS_AT_ONCE).reverse()
-    .map((name) => ({ ...(readRun(id, name) ?? { outcome: "Unknown", report: "" }), started: runStarted(name) }))
+    .map((stem) => ({ ...(readRun(id, stem) ?? { outcome: "Unknown", report: "", errors: [] }), started: runStartedOf(stem) }))
     .map((run) => withNotebookVersion(run, written));
   return { runs, earlier: Math.max(0, names.length - MAX_REPORTS_AT_ONCE) };
 }
