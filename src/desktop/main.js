@@ -48,6 +48,10 @@ import { installPowerAwareness } from '../desktop-power.js';
 import { disposeScriptCheck } from '../script-check.js';
 
 const page = new URL('./dist/index.html', import.meta.url).href;
+// The app icon (scripts/make-icon.js draws it): Windows takes the .ico, with
+// a size for each scaling; Linux and the macOS dock take the PNG. Without it
+// the window and taskbar show the Electron runtime's own icon.
+const appIcon = fileURLToPath(new URL(`./icons/edith.${process.platform === 'win32' ? 'ico' : 'png'}`, import.meta.url));
 // inBackground: the window closed while chats were working; they finish
 // here, then EDITH exits. stopEverything: a quit that must not leave work
 // running (Ctrl+C, the launcher, Force quit).
@@ -670,9 +674,10 @@ function installDataHandlers() {
 app.whenReady().then(async () => {
   if (!primaryInstance) return;
   Menu.setApplicationMenu(null);
+  app.dock?.setIcon(appIcon);
   window = new BrowserWindow({
     width: 1100, height: 800, minWidth: 480, minHeight: 480, title: 'EDITH',
-    backgroundColor: '#161819', show: false,
+    backgroundColor: '#161819', show: false, icon: appIcon,
     webPreferences: { preload: fileURLToPath(new URL('./preload.cjs', import.meta.url)),
       nodeIntegration: false, contextIsolation: true, sandbox: true, webviewTag: false },
   });

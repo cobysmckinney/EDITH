@@ -275,7 +275,7 @@ function Test-DesktopRuntime([string]$Repo, [string]$NodePath) {
 
 # A .lnk needs the WScript.Shell COM object, which Constrained Language Mode
 # refuses; a minimized .cmd launcher is the fallback.
-function New-EdithShortcut([string]$Folder, [string]$NodePath, [string]$MainJs) {
+function New-EdithShortcut([string]$Folder, [string]$NodePath, [string]$MainJs, [string]$IconPath) {
   New-Item -ItemType Directory -Force -Path $Folder | Out-Null
   $workingDirectory = if ($AllUsers) { '%USERPROFILE%' } else { $HOME }
   try {
@@ -286,7 +286,8 @@ function New-EdithShortcut([string]$Folder, [string]$NodePath, [string]$MainJs) 
     $link.WorkingDirectory = $workingDirectory
     # Minimized: the Node launcher console must stay open while EDITH runs.
     $link.WindowStyle = 7
-    $link.IconLocation = "$NodePath,0"
+    # EDITH's own icon, not node.exe's.
+    $link.IconLocation = "$IconPath,0"
     $link.Description = 'EDITH desktop (runs from source with Node.js)'
     $link.Save()
     return (Join-Path $Folder 'EDITH.lnk')
@@ -325,7 +326,8 @@ $runtimeReady = $true
 if (-not $SkipRuntimeCheck) { $runtimeReady = Test-DesktopRuntime $repo $nodePath }
 
 $mainJs = Join-Path $repo 'src\main.js'
-foreach ($folder in Get-ShortcutFolders) { Write-Done 'Shortcut' (New-EdithShortcut $folder $nodePath $mainJs) }
+$iconPath = Join-Path $repo 'src\desktop\icons\edith.ico'
+foreach ($folder in Get-ShortcutFolders) { Write-Done 'Shortcut' (New-EdithShortcut $folder $nodePath $mainJs $iconPath) }
 
 if (-not $runtimeReady) {
   if (-not $Nested) {

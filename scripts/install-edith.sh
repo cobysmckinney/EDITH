@@ -159,6 +159,10 @@ fi
 
 node_native=$(to_native "$node")
 main_native=$(to_native "$repo/src/main.js")
+# EDITH's own icon, not node's: the .ico for a Windows shortcut, the PNG for
+# a Linux menu entry.
+icon_ico_native=$(to_native "$repo/src/desktop/icons/edith.ico")
+icon_png=$repo/src/desktop/icons/edith.png
 # Start in the home folder so shell commands and scratch files don't land in
 # the source tree.
 home_native=$(to_native "${HOME:?HOME must be set}")
@@ -170,7 +174,7 @@ write_windows_shortcut() {
   # spaces never need PowerShell escaping. WindowStyle 7 keeps the Node
   # launcher's console minimized; it must stay open while EDITH runs.
   EDITH_LNK=$path_native EDITH_TARGET=$node_native EDITH_ARGS="\"$main_native\" desktop" \
-  EDITH_CWD=$home_native EDITH_ICON="$node_native,0" \
+  EDITH_CWD=$home_native EDITH_ICON="$icon_ico_native,0" \
     powershell.exe -NoProfile -NonInteractive -Command '
       $shell = New-Object -ComObject WScript.Shell
       $link = $shell.CreateShortcut($env:EDITH_LNK)
@@ -203,7 +207,7 @@ Name=EDITH
 Comment=Personal and workflow assistant (runs from source with Node.js)
 Exec=$runtime$(desktop_quote "$node") $(desktop_quote "$repo/src/main.js") desktop
 Path=$HOME
-Icon=utilities-terminal
+Icon=$icon_png
 Terminal=false
 Categories=Utility;
 EOF
