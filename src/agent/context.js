@@ -45,6 +45,10 @@ function initialState() {
     agentId: `agent-${makeSessionId()}`,
     featureStates: null,
     conversationId: makeSessionId(),
+    // The name the user gave the conversation (null: its first message) and
+    // whether History keeps it (src/agent/recovery.js).
+    conversationTitle: null,
+    conversationKept: false,
     resumeNotice: "",
     skillAuthoringName: "",
     // The /learn task of this chat, if any: { source, taskId }. Skills are

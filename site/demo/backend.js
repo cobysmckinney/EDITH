@@ -365,6 +365,9 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
       show: guarded(chatId => { activate(chatId); return true; }),
     },
     sessions: value(() => []),
+    // History is empty in the demo: nothing to search, nothing stored.
+    searchSessions: value(() => ({ results: [], pending: 0 })),
+    historyStorage: value(() => ({ conversations: 0, kept: 0, bytes: 0, limits: { conversations: 1000, bytes: 1_000_000_000 } })),
     overview: value(overview),
     providers: value(() => data.providers),
     providerModels: value(() => data.providerModels),

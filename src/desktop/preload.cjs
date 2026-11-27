@@ -172,6 +172,8 @@ const chats = Object.freeze({
   attachData: (chatId, name, bytes) => callChat('chats:attach-data', chatId, name, bytes),
   removeAttachment: (chatId, id) => callChat('chats:remove-attachment', chatId, id),
   save: chatId => callChat('chats:save', chatId),
+  // Keep: History never removes this chat's conversation (true), or may again (false).
+  keep: (chatId, kept) => (typeof kept === 'boolean' ? callChat('chats:keep', chatId, kept) : Promise.reject(new Error('Invalid keep request.'))),
   resume: (chatId, sessionId, here = false) => callChat('chats:resume', chatId, sessionId, here),
   deleteSession: (chatId, sessionId) => callChat('sessions:delete', chatId, sessionId),
   usage: chatId => callChat('chats:usage', chatId),
@@ -320,6 +322,15 @@ contextBridge.exposeInMainWorld('edith', Object.freeze({
   usage: () => onShown('chats:usage'),
   diagnostics: () => invoke('diagnostics'),
   sessions: () => invoke('sessions'),
+  // History: words inside conversations ({ results: [{ id, snippet }], pending }),
+  // a conversation's name, Keep, and the budget History keeps them within.
+  searchSessions: query => (typeof query === 'string' && query.trim() && query.length <= 500
+    ? invoke('sessions:search', query) : Promise.reject(new Error('Search for 1 to 500 characters.'))),
+  renameSession: (id, title) => (typeof id === 'string' && typeof title === 'string' && title.length <= 200
+    ? invoke('sessions:rename', id, title) : Promise.reject(new Error('Invalid name.'))),
+  keepSession: (id, kept) => (typeof id === 'string' && typeof kept === 'boolean'
+    ? invoke('sessions:keep', id, kept) : Promise.reject(new Error('Invalid keep request.'))),
+  historyStorage: () => invoke('sessions:storage'),
   saveSession: () => onShown('chats:save'),
   // Resumes into the shown chat, or switches to the chat that has it open.
   resumeSession: async (id, here = false) => {

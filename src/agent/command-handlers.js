@@ -36,7 +36,10 @@ export function installCommandHandlers(ctx) {
     try {
       if (command === "/save") {
         if (argument) throw new Error("Usage: /save");
-        const saved = saveSession(ctx.sessionState());
+        // A save the user asks for keeps the conversation (Keep): History's
+        // budget never removes it, and its later records are kept too.
+        ctx.conversationKept = true;
+        const saved = saveSession({ ...ctx.sessionState(), kept: true });
         ui.activity(`Conversation saved to ${saved.file}`);
         return display("Sessions", `Conversation saved as ${saved.id}.`);
       }
@@ -53,7 +56,7 @@ export function installCommandHandlers(ctx) {
         if (argument) throw new Error("Usage: /sessions [delete <id> [<id> ...]]");
         const entries = listSessions();
         return display("Sessions", entries.length ? entries.map((entry) =>
-          `${entry.id}${entry.recovery ? " [recovery]" : ""}\n  ${entry.title} | ${entry.model} | ${entry.toolMode}\n  ${entry.workspace} | ${entry.messageCount} messages`).join("\n\n") + "\n\n/resume <id> | /sessions delete <id>" : "No saved sessions. Use /save after a turn.");
+          `${entry.id}${entry.kept ? " [kept]" : ""}${entry.recovery ? " [recovery]" : ""}\n  ${entry.title} | ${entry.model} | ${entry.toolMode}\n  ${entry.workspace} | ${entry.messageCount} messages`).join("\n\n") + "\n\n/resume <id> | /sessions delete <id>" : "No saved sessions. Use /save after a turn.");
       }
       const parts = argument.split(/\s+/);
       if (!parts[0] || parts.length > 2 || (parts.length === 2 && parts[1] !== "--here")) throw new Error("Usage: /resume <id> [--here]");
@@ -70,7 +73,8 @@ export function installCommandHandlers(ctx) {
         (dependencies.saveRecovery ?? saveRecovery)({ messages: restored, model: ctx.currentModel(), toolMode: saved.toolMode,
           conversationId: saved.conversationId, plan: saved.plan, activeSkills: saved.activeSkills,
           taskEvidence: saved.taskEvidence, taskUpdate: saved.taskUpdate, taskWorkspace: saved.taskWorkspace, openTask: saved.openTask, ...pickFeatureSessionFields(saved),
-          toolGroups: saved.toolGroups, approvalMode: saved.approvalMode, taskNotes: saved.taskNotes, directory: saved.directory }, nextRecoveryId, recoveryOwner);
+          toolGroups: saved.toolGroups, approvalMode: saved.approvalMode, taskNotes: saved.taskNotes, directory: saved.directory,
+          ...(saved.customTitle === true ? { title: saved.title, customTitle: true } : {}), kept: saved.kept === true }, nextRecoveryId, recoveryOwner);
       }
       await ctx.computerSession.reset();
       // A request that started while the desktop session was resetting would

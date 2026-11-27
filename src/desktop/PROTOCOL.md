@@ -20,10 +20,13 @@ on `edith:<channel>` and the main process rejects requests from any other frame.
 
 1. Subscribe: `edith.chats.onEvent(cb)` (all events of all chats).
 2. `edith.ready()` -> `{ activeChatId }`. Restores the open-chat list saved in
-   `~/.edith/desktop-chats.json` (or creates one chat), starts the active chat
-   (first-run setup prompts appear in that chat), then the others. Restored chats
-   reopen their conversation with `/resume <sessionId>`. Calling `ready` again
-   (renderer reload, setup finished) is safe and re-sends `chats:status`.
+   `~/.edith/desktop-chats.json` (or creates one chat) and starts the active chat
+   only (first-run setup prompts appear in that chat). Every other chat shows its
+   saved title with `ready: false` and starts when it is first activated, sent to
+   (`submit` and the other chat methods wait for it), opened as a bot's chat or
+   handed a task another process finished. A chat reopens its conversation with
+   `/resume <sessionId>` when it starts. Calling `ready` again (renderer reload,
+   setup finished) is safe and re-sends `chats:status`.
 3. For each chat you show, `edith.chats.snapshot(chatId)` (or `activate`) gives
    its buffered events to rebuild the view (see Replay).
 
@@ -33,7 +36,7 @@ on `edith:<channel>` and the main process rejects requests from any other frame.
 | --- | --- | --- |
 | `list()` | `ChatsView` | Same payload as `chats:status`. |
 | `create({ title?, activate? = true })` | `ChatSummary` | Starts the agent once EDITH is configured. At most 24 open chats. |
-| `close(chatId)` | `{ closed, sessionId, activeChatId }` | Cancels work (bounded, 5 s), saves a recovery checkpoint (or a manual save when recovery is off), quits the agent. Closing the active chat activates the most recently used remaining chat (open ones first); closing the last chat opens a new one. |
+| `close(chatId)` | `{ closed, sessionId, activeChatId }` | Cancels work (bounded, 5 s), saves a recovery checkpoint (or, with recovery off, an automatic save that a later one of the same conversation replaces), quits the agent. Closing the active chat activates the most recently used remaining chat (open ones first); closing the last chat opens a new one. |
 | `rename(chatId, title)` | `ChatSummary` | Sets a custom title (kept across restarts). |
 | `settle(chatId, settled = true)` | `{ settled, activeChatId }` | Marks the chat's work complete (saved to History, shown under Settled) or reopens it. Settling the active chat activates the most recently used open chat (or keeps it active when there is none); no chat is created. Rejects while the chat works or has no conversation. Sending a message reopens a settled chat. |
 | `clearSettled()` | number | Closes every idle settled chat; their conversations stay in History. |
@@ -56,7 +59,8 @@ on `edith:<channel>` and the main process rejects requests from any other frame.
 | `dismissSide(chatId, id)` | `boolean` | The side answer's panel was closed: stops question `id` if it is still being answered (`true` when it was). |
 | `attachDialog(chatId)` / `attachFiles(chatId, files)` / `attachData(chatId, name, bytes)` | `[{ id, name, kind, size }]` | Staged per chat, at most 10 per message. Files attached in one call are staged together or not at all: when one cannot be attached (too large, a folder) or they do not all fit, the call rejects and stages nothing. |
 | `removeAttachment(chatId, id)` | `boolean` | |
-| `save(chatId)` | session id | `/save` in that chat (chat must be idle). Like `deleteSession`, it leaves a task paused on a usage limit waiting to continue. |
+| `save(chatId)` | session id | `/save` in that chat (chat must be idle): a new saved record, kept. Like `deleteSession`, it leaves a task paused on a usage limit waiting to continue. |
+| `keep(chatId, kept)` | `ChatSummary` | Keep (the header's pin): `true` exempts the chat's conversation from History's budget, `false` lets it go again (clearing every record of it). Saves the idle conversation at once; a running task's next checkpoint carries it. Rejects for a chat with no conversation. |
 | `resume(chatId, sessionId, here = false)` | `{ chatId }` | Resumes into that chat, replacing its conversation; if another chat already has the session open, activates that chat and returns its id instead. |
 | `deleteSession(chatId, sessionId)` | `true` | Deletes every record of the conversation, run as a command in that (idle) chat. A recovery record owned by another open chat cannot be deleted. |
 | `usage(chatId)` | usage view | That chat's session usage plus totals for the last 24 hours, 7, 30 and 90 days. |
@@ -96,6 +100,16 @@ memory for a chat that is open then.
 `sessions()` and the `sessions` event leave out a bot's conversation and the
 sessions of its runs while the bot exists; `openSession`/`resume` still open
 them by id (the Bots page's recent runs do).
+
+History (`window.edith`, all on History's rows, so never a bot's):
+
+| Method | Returns | Notes |
+| --- | --- | --- |
+| `sessions()` | rows | One per conversation, newest first: `{ id, ids, title, customTitle, savedAt, model, messageCount, recovery, workspace, directory, kept, bytes }`. `id` is its newest record, `ids` all of them. Every conversation stays until deleted, within History's budget (`historyStorage`): past it the oldest that are not kept are removed. |
+| `searchSessions(query)` | `{ results: [{ id, snippet }], pending }` | Conversations whose saved text holds every word of `query` (1 to 500 characters; a word of 4+ letters also matches as a prefix), best first, at most 20. `id` is a row's id; `snippet` is plain, redacted text: render it as text. Each call indexes a bounded number of changed sessions; `pending > 0` means older ones are not indexed yet and searching again includes more. |
+| `renameSession(id, title)` | `true` | Names the conversation (1 to 80 characters). A conversation open in a chat is renamed through that chat. Rejects when another EDITH process holds it. |
+| `keepSession(id, kept)` | `true` | Keep or let go, for every record of the conversation (through its chat when one has it open). Rejects when another EDITH process holds it. |
+| `historyStorage()` | `{ conversations, kept, bytes, limits: { conversations, bytes } }` | What History holds and its budget (Settings, Storage). A scheduled run's session takes space but is not a conversation. |
 
 Also on `edith.bots`: `view()` (bots with mission, notebook, recent runs and
 `unreadReports`), `create(fields)`, `action(id, action, payload)`,
@@ -409,6 +423,7 @@ batched per chat). Events without `chatId` are global.
   ChatsView = { chats: ChatSummary[], activeChatId, maxWorking, working, awaitingApproval }
   ChatSummary = { id, title, customTitle, status, phase, promptKind, outcome, unseen, active,
                   createdAt, lastActivity, sessionId, ready, admin, settled, settledAt,
+                  kept,         // History keeps its conversation (Keep)
                   background,   // true while another EDITH process finishes this chat's task
                   selection,    // the chat's own { providerId, model }, or null
                   botId }       // the bot this chat is with (see Bot chats), or null
@@ -423,7 +438,10 @@ batched per chat). Events without `chatId` are global.
   chat that finished while not active (`error` = outcome `Needs attention` or a
   failed start); `activate`/`markSeen` return it to `idle`. `working` counts
   working + awaiting chats. `sessionId` is the chat's current recovery record
-  (null until it has a conversation). The taskbar flashes when a chat starts
+  (null until it has a conversation); for a chat not started since launch
+  (`ready: false`, `status: 'idle'`) it is the session it will reopen.
+  Renaming a chat names its conversation too: History lists it under that name
+  after the chat closes and after a restart. The taskbar flashes when a chat starts
   waiting while the window is in the background.
 - `sessions` `{ sessions }`: saved sessions changed (same as `sessions()`).
 - `schedule-changed`, `setup-required`, `activity` `{ text, level, at }` (scheduler,
