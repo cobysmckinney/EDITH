@@ -205,6 +205,68 @@ export function removeJob(id, path = SCHEDULE_PATH) {
   return removed;
 }
 
+// Changes a scheduled task in place: its id, run count and run history stay.
+// changes: { name?, schedule?, prompt?, allowComputer? }, checked as on
+// creation. A health job takes only name and schedule (its checks are its
+// options). Only a real schedule change moves the next run, so renaming a
+// task does not push it out and a queued Run now survives. Bots are changed
+// through updateBot (src/bots.js).
+export function updateJob(id, changes = {}, path = SCHEDULE_PATH, now = Date.now()) {
+  let updated = null;
+  updateJobs((jobs) => jobs.map((job) => {
+    if (job.id !== id) return job;
+    if (isBotJob(job)) throw new Error(`${id} is a bot; change it with bot_update.`);
+    const next = { ...job };
+    if (changes.name !== undefined) {
+      const title = typeof changes.name === "string" ? changes.name.replace(/\s+/g, " ").trim().slice(0, 80) : "";
+      if (!title) throw new Error("name is required.");
+      next.name = title;
+    }
+    if (changes.prompt !== undefined && job.kind !== "health") {
+      if (typeof changes.prompt !== "string" || !changes.prompt.trim() || changes.prompt.length > MAX_PROMPT_CHARS) throw new Error(`prompt must be 1-${MAX_PROMPT_CHARS} characters.`);
+      next.prompt = changes.prompt.trim();
+    }
+    if (changes.allowComputer !== undefined && job.kind !== "health") next.allow_computer = changes.allowComputer === true;
+    if (changes.schedule !== undefined) {
+      const parsed = parseSchedule(changes.schedule);
+      if (parsed.spec !== job.schedule) {
+        const slot = nextRunAfter(parsed, now);
+        if (!slot) throw new Error("That schedule never runs in the future.");
+        next.schedule = parsed.spec;
+        // A queued run (Run now) is kept; otherwise the next run follows the
+        // new schedule. A paused task stays paused.
+        const queued = job.next_run_at && Date.parse(job.next_run_at) <= now && job.last_status !== "running";
+        if (!queued) next.next_run_at = job.enabled ? new Date(slot).toISOString() : null;
+      }
+    }
+    updated = next;
+    return next;
+  }), path);
+  if (!updated) throw new Error(`No scheduled task with id ${id}.`);
+  return updated;
+}
+
+// Turns a scheduled task into a bot (src/bots.js): the same job record with
+// kind "bot", so its id, run count, run records and saved runs carry over.
+// Health jobs run without a model and cannot become bots. maxBots: the bot
+// limit (bots.js owns it).
+export function convertJobToBot(id, { maxBots = Infinity } = {}, path = SCHEDULE_PATH) {
+  let converted = null;
+  updateJobs((jobs) => {
+    if (jobs.filter(isBotJob).length >= maxBots) throw new Error(`At most ${maxBots} bots.`);
+    return jobs.map((job) => {
+      if (job.id !== id) return job;
+      if (isBotJob(job)) throw new Error(`${job.name} is already a bot.`);
+      if (job.kind !== undefined) throw new Error("Only a task EDITH carries out with a model can become a bot; this one runs checks directly.");
+      if (job.last_status === "running") throw new Error(`${job.name} is running; make it a bot once the run has finished.`);
+      converted = { ...job, kind: "bot" };
+      return converted;
+    });
+  }, path);
+  if (!converted) throw new Error(`No scheduled task with id ${id}.`);
+  return converted;
+}
+
 export function setJobEnabled(id, enabled, path = SCHEDULE_PATH, now = Date.now()) {
   let found = null;
   updateJobs((jobs) => jobs.map((job) => {
@@ -280,7 +342,17 @@ export function scheduleTaskTool(args = {}) {
   try {
     const job = addJob({ name: args.name, schedule: args.schedule, prompt: args.prompt, allowComputer: args.allow_computer });
     return { action: "task_scheduled", id: job.id, name: job.name, schedule: job.schedule, next_run_at: job.next_run_at,
-      note: "Runs while EDITH is open or `npm start scheduler` is running. Results are saved as sessions and announced with a notification." };
+      note: "Runs while EDITH is open, or while it is closed when Settings, Scheduled tasks has \"Run when EDITH is closed\" on. Results are saved as sessions and announced with a notification." };
+  } catch (error) { return { error: error.message }; }
+}
+
+export function updateScheduledTaskTool(args = {}) {
+  try {
+    const job = findJob(args.id);
+    if (!job) return { error: `No scheduled task with id ${args.id}. Use list_scheduled_tasks.` };
+    if (isBotJob(job)) return { error: `${args.id} is a bot; change it with bot_update.` };
+    const updated = updateJob(args.id, { name: args.name, schedule: args.schedule, prompt: args.prompt, allowComputer: args.allow_computer });
+    return { action: "task_updated", id: updated.id, name: updated.name, schedule: updated.schedule, next_run_at: updated.enabled ? updated.next_run_at : null, enabled: updated.enabled };
   } catch (error) { return { error: error.message }; }
 }
 
@@ -320,6 +392,25 @@ export const SCHEDULE_TOOL_DEFINITIONS = [
           allow_computer: { type: "boolean", description: "Allow graphical computer and clipboard use during the run. Default false; only when the task needs a logged-in app or site." },
         },
         required: ["name", "schedule", "prompt"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "update_scheduled_task",
+      description: "Change a scheduled task in place (id from list_scheduled_tasks): only the fields given. Keeps its history; confirm with the user first.",
+      parameters: {
+        type: "object",
+        properties: {
+          id: { type: "string", description: "Task id." },
+          name: { type: "string" },
+          schedule: { type: "string", description: "As in schedule_task." },
+          prompt: { type: "string", description: "Replaces the whole instruction." },
+          allow_computer: { type: "boolean" },
+        },
+        required: ["id"],
         additionalProperties: false,
       },
     },

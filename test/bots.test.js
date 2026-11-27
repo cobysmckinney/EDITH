@@ -141,7 +141,7 @@ test("Run now on a paused bot runs it once and leaves it paused", async () => {
 test("the notebook keeps one earlier version and refuses secrets and oversize text", () => {
   const bot = bots.createBot({ name: "Notes", mission: "Learn." });
   assert.equal(bots.readNotebook(bot.id), "");
-  assert.deepEqual(bots.writeNotebook(bot.id, "## Steps\n- one\n"), { changed: true, chars: 14 });
+  assert.deepEqual(bots.writeNotebook(bot.id, "## Steps\n- one\n"), { changed: true, chars: 14, version: 1 });
   assert.equal(bots.writeNotebook(bot.id, "## Steps\n- one").changed, false);
   bots.writeNotebook(bot.id, "## Steps\n- one\n- two");
   assert.equal(bots.notebookInfo(bot.id).hasPrevious, true);

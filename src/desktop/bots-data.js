@@ -3,7 +3,7 @@
 // never trusted.
 import { isRecord as record } from '../is-record.js';
 import {
-  listBots, findBot, createBot, updateBot, queueBotRun, deleteBot, writeNotebook, restorePreviousNotebook,
+  listBots, findBot, createBot, updateBot, queueBotRun, deleteBot, writeNotebook, restorePreviousNotebook, restoreNotebookVersion, notebookHistory,
   notebookInfo, recentRuns, botTeachPrompt, unreportedRuns, unreportedRunCount, markRunsReported, runReportPost,
   MAX_NOTEBOOK_CHARS, MAX_MISSION_CHARS,
 } from '../bots.js';
@@ -87,7 +87,8 @@ export function createBotFromDesktop(fields, workspace) {
 
 // action: run | pause | resume | remove | edit (payload: fields) |
 // notebook (payload: text) | restore-notebook (payload: null, or the version
-// of the notebook a chat notice was about, when its Undo asks)
+// of the notebook a chat notice was about, when its Undo asks) |
+// restore-notebook-version (payload: a version number from the history)
 export function botActionFromDesktop(id, action, payload) {
   if (!validBotId(id) || !findBot(id)) throw new Error('That bot no longer exists.');
   if (action === 'run') queueBotRun(id);
@@ -99,10 +100,22 @@ export function botActionFromDesktop(id, action, payload) {
     updateBot(id, { name: payload.name, mission: payload.mission, schedule: payload.schedule, allowComputer: payload.allowComputer });
   } else if (action === 'notebook') {
     if (!shortText(payload, MAX_NOTEBOOK_CHARS + 1_000)) throw new Error('Invalid notebook.');
-    writeNotebook(id, payload);
+    writeNotebook(id, payload, { by: 'user' });
   } else if (action === 'restore-notebook') {
     if (payload !== null && payload !== undefined && !Number.isSafeInteger(payload)) throw new Error('Invalid notebook version.');
     restorePreviousNotebook(id, { expect: payload ?? null });
+  } else if (action === 'restore-notebook-version') {
+    if (!Number.isSafeInteger(payload) || payload < 1) throw new Error('Invalid notebook version.');
+    restoreNotebookVersion(id, payload);
   } else throw new Error('Unknown bot action.');
   return botsView();
+}
+
+// The notebook history of one bot, newest first (notebookHistory in
+// src/bots.js): who wrote each version and when, its text, and the line diff
+// from the version before it.
+export function notebookHistoryView(id) {
+  if (!validBotId(id) || !findBot(id)) throw new Error('That bot no longer exists.');
+  return notebookHistory(id).map(({ version, at, by, run, from, chars, diff, text }) =>
+    ({ version, at, by, run: run ?? null, from: from ?? null, chars, diff, text }));
 }
