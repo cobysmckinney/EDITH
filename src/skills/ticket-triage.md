@@ -29,7 +29,7 @@ Write fields only after the user accepts a rubric.
 4. Decide category, priority and owner using the rubric. Cite the ticket facts behind each choice. When a decision hinges on missing information, propose a request-for-info comment instead of guessing. Done when every ticket has a disposition and a one-line reason.
 5. Write only authorized updates. Just before writing, confirm the ticket ID on screen and the current values; someone else may have changed them. Change only the intended fields and preserve the rest. Read existing comments before posting to avoid duplicates.
 6. Read back. Reload the ticket and confirm the saved values on the same ticket ID. A successful click or toast is not proof. If read-back fails, mark the result uncertain and inspect before any retry; never blindly resubmit.
-7. Continue through the batch. For batches over about 10, keep the ledger in a workspace file when authorized.
+7. Continue through the batch. For batches over about 10, keep the ledger in a workspace file when authorized, or in the batch tools for a CSV.
 
 ## Ledger
 

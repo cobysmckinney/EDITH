@@ -14,6 +14,17 @@ const parametersHash = parameters => {
   }
   return hash(JSON.stringify(Object.entries(parameters).sort(([a], [b]) => a.localeCompare(b))));
 };
+// The tools whose recorded outcome may mark a row (a batch_link on the call).
+export const LINKED_TOOLS = Object.freeze(['edit_file', 'browser', 'graph_request']);
+// The source binding stored at batch_begin: the CSV's absolute path, its ID
+// column and the method parameters as given (methodVersion is the ledger's
+// own). It is only a convenience: every call still rereads the CSV and the
+// ledger's revisions decide whether it is the same source.
+const bindingValid = binding => keys(binding, ['path', 'idColumn', 'parameters']) &&
+  typeof binding.path === 'string' && binding.path.length > 0 && binding.path.length <= 4096 && !/[\x00-\x1f\x7f]/.test(binding.path) &&
+  typeof binding.idColumn === 'string' && binding.idColumn.length > 0 && binding.idColumn.length <= 100 &&
+  (() => { try { parametersHash(binding.parameters); return true; } catch { return false; } })();
+const copyBinding = binding => frozen({ path: binding.path, idColumn: binding.idColumn, parameters: frozen({ ...binding.parameters }) });
 
 export function createBatch({ taskId, methodVersion, parameters, source }) {
   if (!idValid(taskId) || !idValid(methodVersion) || !Array.isArray(source) || source.length > 100 ||
@@ -29,7 +40,8 @@ export function createBatch({ taskId, methodVersion, parameters, source }) {
 }
 
 export function validateBatch(state) {
-  if (!keys(state, ['version', 'batchId', 'taskId', 'methodVersion', 'parametersRevision', 'sourceIds', 'sourceDigests', 'inputRevision', 'cursor', 'rows']) ||
+  if (!keys(state, ['version', 'batchId', 'taskId', 'methodVersion', 'parametersRevision', 'sourceIds', 'sourceDigests', 'inputRevision', 'cursor', 'rows', 'binding']) ||
+      (state.binding !== undefined && !bindingValid(state.binding)) ||
       state.version !== 1 || (state.batchId !== undefined && !/^[a-f0-9-]{36}$/.test(state.batchId)) || !idValid(state.taskId) || !idValid(state.methodVersion) ||
       !digestValid(state.parametersRevision) || !Array.isArray(state.sourceIds) || state.sourceIds.length > 100 ||
       state.sourceIds.some(id => !idValid(id)) || new Set(state.sourceIds).size !== state.sourceIds.length ||
@@ -57,7 +69,13 @@ export function validateBatch(state) {
   return frozen({ version: 1, ...(state.batchId ? { batchId: state.batchId } : {}), taskId: state.taskId, methodVersion: state.methodVersion,
     parametersRevision: state.parametersRevision, sourceIds: frozen([...state.sourceIds]),
     sourceDigests: frozen([...state.sourceDigests]), inputRevision: state.inputRevision,
-    cursor: interpreted, rows: frozen(rows) });
+    cursor: interpreted, rows: frozen(rows), ...(state.binding !== undefined ? { binding: copyBinding(state.binding) } : {}) });
+}
+
+// The ledger with its source binding stored (batch_begin), so later calls
+// can name only the revision.
+export function bindBatchSource(state, binding) {
+  return validateBatch({ ...validateBatch(state), binding });
 }
 
 export function resumeBatch(saved, input) {
@@ -109,7 +127,7 @@ export function reconcileBatchEffect(state, id, action) {
   const prior = validateBatch(state);
   const row = prior.rows.find(item => item.id === id);
   if (!row || row.decision !== 'propose' || !action?.id?.startsWith(`${prior.taskId}:`) ||
-      action.name !== 'edit_file' || row.effect && row.effect.actionId !== action.id && row.effect.state !== 'not_executed') {
+      !LINKED_TOOLS.includes(action.name) || row.effect && row.effect.actionId !== action.id && row.effect.state !== 'not_executed') {
     throw new Error('Batch row/action receipt mismatch.');
   }
   const next = action.state === 'verified' ? 'verified' : action.state === 'submitted' ? 'applied' : action.state === 'not_executed' ? 'not_executed' : 'unknown';

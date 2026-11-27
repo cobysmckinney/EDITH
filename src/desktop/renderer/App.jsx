@@ -8,6 +8,7 @@ import { SchedulePage } from './SchedulePage.jsx';
 import { BotsPage } from './BotsPage.jsx';
 import { SkillsPage } from './SkillsPage.jsx';
 import { ScriptsPage } from './ScriptsPage.jsx';
+import { ChangesPage } from './ChangesPage.jsx';
 import { HistoryPage } from './HistoryPage.jsx';
 import { UsagePage } from './UsagePage.jsx';
 import { ActivityDrawer } from './ActivityDrawer.jsx';
@@ -515,6 +516,7 @@ export function App() {
       {page === 'schedule' && <SchedulePage refresh={refresh} onError={report} onChanged={reloadBots} onOpenSession={id => resume(id)} onOpenBot={openBot} />}
       {page === 'skills' && <SkillsPage refresh={refresh} onError={report} onCompose={compose} />}
       {page === 'scripts' && overview?.featurePacks?.windowsAdmin === true && <ScriptsPage refresh={refresh} onError={report} onCompose={compose} />}
+      {page === 'changes' && overview?.featurePacks?.windowsAdmin === true && <ChangesPage refresh={refresh} onError={report} onCompose={compose} />}
       {page === 'usage' && <UsagePage refresh={refresh} />}
       {page === 'history' && <HistoryPage sessions={store.sessions} openSessionIds={openSessionIds} onResume={id => resume(id)} onDelete={deleteSaved}
         onRename={renameSaved} onKeep={keepSaved} onSearch={searchSaved} />}

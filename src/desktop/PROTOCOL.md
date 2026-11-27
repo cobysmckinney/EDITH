@@ -301,6 +301,25 @@ runs a script: "Ask EDITH to run" only prefills the composer with a
 `openFolder('scripts')` opens the library folder. `overview()` also reports
 `scripts` (the number of saved scripts).
 
+### Recorded changes (`window.edith`)
+
+The Changes page: EDITH's recorded system changes in `~/.edith/changes`
+(see `src/changes.js`), read by `src/desktop/changes-data.js`, which the main
+process imports only where the Windows admin pack is available; elsewhere the
+page is absent and every method rejects. Ids match `^CHG-\d{8}-\d{3,}$`; the
+preload rejects anything else and the main process validates again. The page
+only reads: "Ask EDITH to roll back" and "Ask EDITH to verify" prefill the
+composer with a `change_rollback` / `change_verify` request, and
+`change_rollback` always asks the user before it changes anything.
+
+| Method | Resolves to | Notes |
+| --- | --- | --- |
+| `changes()` | `{ changes, total, folder }` | Newest first (at most 1000): id, title, host, status, created_at, updated_at, targets (labels), requires_admin. |
+| `change(id)` | change detail | Reason, targets, full apply/verify/rollback scripts (`rollback` null when it is generated from the before snapshot; show as plain text only), snapshots, preview/apply/verify/rollback outcome, `diff` (before → after, at most 200 changes per target, values clipped to 2000 characters) or null, history, record_path, can_verify, can_rollback. |
+| `openChangeFolder(id)` | `true` | Opens that record's folder. |
+
+`openFolder('changes')` opens the folder of all records (Windows only).
+
 ### Updates (`window.edith.updates`)
 
 Settings, Updates (`src/desktop/updates.js`). Every method resolves the same

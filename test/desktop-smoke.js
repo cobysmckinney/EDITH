@@ -259,6 +259,19 @@ writeFileSync(join(fixture, '.edith/scripts/Get-Smoke/meta.json'), JSON.stringif
   created: '2026-09-20T10:00:00.000Z', updated: '2026-09-21T10:00:00.000Z', runs: 2, failures: 1,
   last_run: { at: '2026-09-21T10:00:00.000Z', ok: false, exit: 1, version: 2 },
   versions: [{ version: 1, at: '2026-09-20T10:00:00.000Z' }, { version: 2, at: '2026-09-21T10:00:00.000Z' }] }));
+// A recorded change for the Changes page (Windows admin pack). Its title and
+// script contain markup that must show as text.
+mkdirSync(join(fixture, '.edith/changes/CHG-20260921-001/scripts'), { recursive: true });
+writeFileSync(join(fixture, '.edith/changes/CHG-20260921-001/change.json'), JSON.stringify({
+  id: 'CHG-20260921-001', title: 'Smoke <b>change</b>', reason: 'fixture', host: 'localhost', status: 'verify_failed', requires_admin: false,
+  created_at: '2026-09-21T10:00:00.000Z', updated_at: '2026-09-21T10:05:00.000Z',
+  targets: [{ index: 0, type: 'registry', path: 'HKCU:\\Software\\EDITH-Smoke', label: 'registry HKCU:\\Software\\EDITH-Smoke' }],
+  scripts: { apply: 'scripts/apply.ps1', verify: 'scripts/verify.ps1', rollback: null }, snapshots: {},
+  history: [{ at: '2026-09-21T10:00:00.000Z', event: 'planned', status: 'planned' }, { at: '2026-09-21T10:05:00.000Z', event: 'verify_failed', status: 'verify_failed' }] }));
+writeFileSync(join(fixture, '.edith/changes/CHG-20260921-001/scripts/apply.ps1'), "Set-ItemProperty -Path 'HKCU:\\Software\\EDITH-Smoke' -Name Note -Value '<b>x</b>'");
+writeFileSync(join(fixture, '.edith/changes/CHG-20260921-001/scripts/verify.ps1'), 'exit 1');
+writeFileSync(join(fixture, '.edith/changes/CHG-20260921-001/diff.json'), JSON.stringify({ from: 'before', to: 'after', at: '2026-09-21T10:05:00.000Z', count: 1,
+  targets: [{ index: 0, label: 'registry HKCU:\\Software\\EDITH-Smoke', comparable: true, changes: [{ field: '[(key)] Note', before: null, after: 'String: <b>x</b>' }] }] }));
 // These are fixture settings, never inherited live credentials.
 for (const key of ['API_URL', 'API_KEY', 'MODEL', 'CONFIRM_TOOLS', 'MODEL_RUNTIME']) delete process.env[key];
 const timeout = setTimeout(() => { console.error('Desktop smoke test timed out'); app.exit(1); }, 180000);
@@ -1034,7 +1047,7 @@ try {
   // focus, closes on Escape and marks its button while one of them shows.
   await openMoreMenu();
   assert.equal(await js("[...document.querySelectorAll('#nav-menu [role=menuitem]')].map(item => item.textContent).join('|')"),
-    process.platform === 'win32' ? 'Schedule|Skills|Scripts|Memory|Usage' : 'Schedule|Skills|Memory|Usage');
+    process.platform === 'win32' ? 'Schedule|Skills|Scripts|Changes|Memory|Usage' : 'Schedule|Skills|Memory|Usage');
   assert.equal(await js("document.activeElement?.id"), 'nav-schedule', 'the menu takes focus');
   await shot('more-menu');
   await js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
@@ -1164,9 +1177,24 @@ try {
     await until("document.getElementById('input')?.value.includes('Get-Smoke with script_run')");
     await js("(() => { const input = document.getElementById('input'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, ''); input.dispatchEvent(new Event('input', { bubbles: true })); })()");
     await until("document.getElementById('input').value === ''");
+    // Changes: the record with its diff and scripts as text; rolling back is
+    // only a request in the composer.
+    await openFromMore('changes');
+    await until("document.querySelector('main[aria-label=Changes] .row-title')?.textContent.includes('Smoke <b>change</b>')");
+    assert.equal(await js("document.querySelector('main[aria-label=Changes] .script-badge')?.textContent"), 'Verify failed');
+    await js("document.querySelector('main[aria-label=Changes] .row-head').click()");
+    await until("document.querySelector('main[aria-label=Changes] .diff-add')?.textContent.includes('+ [(key)] Note: String: <b>x</b>')");
+    assert.equal(await js("!!document.querySelector('main[aria-label=Changes] b')"), false);
+    assert.match(await js("window.edith.change('../x').then(() => 'accepted', error => error.message)"), /Invalid change/);
+    await shot('changes');
+    await js("[...document.querySelectorAll('main[aria-label=Changes] button')].find(button => button.textContent === 'Ask EDITH to roll back').click()");
+    await until("document.getElementById('input')?.value.includes('CHG-20260921-001 with change_rollback')");
+    await js("(() => { const input = document.getElementById('input'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, ''); input.dispatchEvent(new Event('input', { bubbles: true })); })()");
+    await until("document.getElementById('input').value === ''");
   } else {
     await openMoreMenu();
     assert.equal(await js("!!document.getElementById('nav-scripts')"), false);
+    assert.equal(await js("!!document.getElementById('nav-changes')"), false);
   }
   // Usage: totals, a bar per day or hour with a hover/focus breakdown, models.
   await openFromMore('usage');

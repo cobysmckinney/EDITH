@@ -82,6 +82,13 @@ function scriptsData() {
   return import('./scripts-data.js');
 }
 
+// The Changes page's data module (recorded changes), imported only where the
+// Windows admin pack is available. It only reads records.
+function changesData() {
+  if (!windowsAdminAvailable()) return Promise.reject(new Error('Recorded changes are not available on this platform.'));
+  return import('./changes-data.js');
+}
+
 // Sends to the renderer only while the window and its contents are alive.
 function sendEvent(event) {
   if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send('edith:event', event);
@@ -796,6 +803,15 @@ function installDataHandlers() {
       filters: [{ name: 'PowerShell script', extensions: ['ps1'] }],
     });
     return canceled || !filePath ? null : scripts.exportScriptFromDesktop(name, filePath);
+  });
+  // Recorded changes (Windows admin pack): read-only, refused elsewhere.
+  handle('changes', async () => (await changesData()).changesView());
+  handle('change', async id => (await changesData()).changeView(id));
+  // One record's folder; the path comes from the validated id, never the renderer.
+  handle('change-folder', async id => {
+    const problem = await shell.openPath((await changesData()).changeFolder(id));
+    if (problem) throw new Error(problem);
+    return true;
   });
   handle('permissions', () => data.permissionsView());
   handle('permission-add', rule => data.addPermissionFromDesktop(rule));

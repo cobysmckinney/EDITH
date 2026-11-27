@@ -197,8 +197,10 @@ const HELP_REFERENCE = `DOCUMENTS AND BATCHES
   Handles are process-local; OCR is unavailable and unsupported content is
   partial or refused. PDF worker time/V8 limits do not cap total process RSS.
   batch_begin/interpret/read/report account for at most 100 exact CSV IDs,
-  20 per page. Optional edit_file batch_link applies only to exact file
-  destinations under normal approval and read-back; proposals are not writes.
+  20 per page; after batch_begin the others need only its revision. A
+  batch_link ties one edit_file (exact file destination), browser or
+  graph_request call to a proposed row under normal approval; proposals are
+  not writes. batch_export writes the results as a CSV file.
 
 KEYS
 
