@@ -247,6 +247,9 @@ export function installSubagents(ctx) {
       },
       acceptsLastCalls: (tools) => tools.length === 1 && tools[0].name === SUBMIT_REPORT_NAME,
       roundLimitError: limitError,
+      // The request's time budget is shared: a subagent still asking for
+      // tools when it runs out is stopped, like one out of replies.
+      deadlineError: () => Object.assign(new Error(`The ${child.agent.label} subagent was stopped: the request used its time budget before it reported.`), { subagentStop: true }),
     };
   }
 

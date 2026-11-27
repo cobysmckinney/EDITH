@@ -99,7 +99,7 @@ export function installTurnLoop(ctx) {
         const tools = prepareToolCalls(reply, turn.mode, turn.toolset.definitions, { collectInvalid: turn.mode === "native" });
         telemetry.replyReceived({ round, durationMs: Date.now() - requestedAt, chars: reply.text.length, toolCalls: tools.length, usage: reply.usage });
         if (tools.length && (round === turn.maxRounds() || turn.finalRound) && !policy.acceptsLastCalls?.(tools)) {
-          throw turn.finalRound === "deadline" ? deadlineError(current) : policy.roundLimitError(turn);
+          throw turn.finalRound === "deadline" ? budgetError(turn) : policy.roundLimitError(turn);
         }
         if (tools.length) await yieldToEventLoop();
         checkTurn(turn);
@@ -179,7 +179,7 @@ export function installTurnLoop(ctx) {
     }
     turn.protocolRetries++;
     const problem = tools.find((tool) => tool.invalid).invalid;
-    if (turn.finalRound === "deadline") throw deadlineError(turn.current);
+    if (turn.finalRound === "deadline") throw budgetError(turn);
     if (round >= turn.maxRounds()) throw turn.policy.roundLimitError(turn);
     if (turn.protocolRetries > MAX_PROTOCOL_RETRIES) {
       throw new Error(`${problem}\nStopped after ${MAX_PROTOCOL_RETRIES} consecutive malformed tool calls. Send another message to continue.`);
@@ -187,7 +187,12 @@ export function installTurnLoop(ctx) {
     turn.sink.activity(`Malformed tool call, asking for a correction (${turn.protocolRetries}/${MAX_PROTOCOL_RETRIES}): ${problem}`, "warning");
   }
 
-  // The wrap-up after the time budget still asked for tools.
+  // The wrap-up after the time budget still asked for tools. A frame may
+  // name its own error (policy.deadlineError: a subagent's ends it stopped).
+  function budgetError(turn) {
+    return turn.policy.deadlineError?.(turn) ?? deadlineError(turn.current);
+  }
+
   function deadlineError(current) {
     return new Error(`Stopped: the request used its ${current.deadline?.minutes ?? ""}-minute time budget (REQUEST_DEADLINE_MS in ${CONFIG_PATH}) ` +
       "and the model still asked for tools instead of wrapping up. Nothing more ran. Send a message to continue this task.");
