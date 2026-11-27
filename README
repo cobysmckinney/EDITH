@@ -459,6 +459,33 @@ INSTALLING AND MOVING EDITH
            (%APPDATA%/Electron) is left in place, since other Electron apps run
            from source may share it.
 
+       Moving your data to another computer:
+       node src/main.js export <folder> [--with-keys]
+       node src/main.js import <folder> [--replace]
+           (also Settings, Storage and updates, Move to another computer)
+           export writes a new or empty folder: edith-export.json (EDITH
+           version, date, what it holds) and edith-data/ with your memories,
+           skills with their history and versions, custom tools, subagents,
+           scripts, saved and recovered conversations, schedule.json and bot
+           notebooks with their run reports, permission rules, usage totals,
+           the host inventory, and config and providers.json with every API
+           key removed. --with-keys keeps the keys, in plain text: keep the
+           folder private. It never copies the Microsoft 365 sign-in (graph/,
+           encrypted for one Windows account), the browser profile with its
+           cookies and site data, host credentials, connections.json (never
+           read), logs, debug packs, the search index, downloads,
+           attachments, the dictation model, health baselines, change
+           records, locks or background records. No archive format: copy the
+           folder however you like.
+           import refuses while EDITH runs, and changes nothing when this
+           computer already has data for any of those entries unless
+           --replace is given; what --replace replaces is moved to
+           ~/.edith/import-backup-<time>, not deleted. It ends with what to
+           redo here: API keys, the Microsoft 365 sign-in, browser sign-ins,
+           host credentials, and scheduled tasks whose folder does not exist
+           on this computer. In the desktop app, Import… shows what an export
+           holds and the command to run once EDITH is closed.
+
        Vendored bundle — for transferring to the work computer:
        npm run release:vendored   (npm run bundle remains an alias)
            Writes release/vendored/EDITH-<version>-vendored-<commit>.zip from the last commit and

@@ -664,6 +664,22 @@ function installDataHandlers() {
   handle('debug-pack', (name, view) => savedDebugPackText(name, view));
   // Settings, Custom tools: a plain view of ~/.edith/tools.
   handle('custom-tools', () => data.customToolsSettingsView());
+  // Settings, Storage: moving EDITH's data to another computer. Folders come
+  // from dialogs shown here, never from the renderer; null when cancelled.
+  handle('data-export', async includeKeys => {
+    if (typeof includeKeys !== 'boolean') throw new Error('Invalid export.');
+    const { canceled, filePaths } = await dialog.showOpenDialog(window, { title: 'Choose where to save the export',
+      buttonLabel: 'Export here', properties: ['openDirectory', 'createDirectory'] });
+    if (canceled || !filePaths[0]) return null;
+    const { exportForDesktop } = await import('../data-transfer.js');
+    return exportForDesktop(filePaths[0], includeKeys);
+  });
+  handle('data-import-preview', async () => {
+    const { canceled, filePaths } = await dialog.showOpenDialog(window, { title: 'Choose an EDITH export', properties: ['openDirectory'] });
+    if (canceled || !filePaths[0]) return null;
+    const { importPreviewForDesktop } = await import('../data-transfer.js');
+    return importPreviewForDesktop(filePaths[0]);
+  });
   // Subagent overrides apply from each chat's next model round.
   handle('subagents', () => subagents.subagentsView());
   handle('subagents-save', settings => subagents.saveSubagentsFromDesktop(settings));

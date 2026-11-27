@@ -307,6 +307,9 @@ contextBridge.exposeInMainWorld('edith', Object.freeze({
   debugPack: (name, view) => (typeof name === 'string' && name.length <= 240 && (view === 'contents' || view === 'file')
     ? invoke('debug-pack', name, view) : Promise.reject(new Error('Invalid debug pack.'))),
   customTools: () => invoke('custom-tools'),
+  // Settings, Storage: main shows the folder dialogs; null when cancelled.
+  dataExport: includeKeys => (typeof includeKeys === 'boolean' ? invoke('data-export', includeKeys) : Promise.reject(new Error('Invalid export.'))),
+  dataImportPreview: () => invoke('data-import-preview'),
   sessions: () => invoke('sessions'),
   saveSession: () => onShown('chats:save'),
   // Resumes into the shown chat, or switches to the chat that has it open.

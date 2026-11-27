@@ -138,7 +138,7 @@ export function recordedEdithProcesses({ root, home, selfPids, alive = processAl
 
 // Every running process: [{ pid, command }] (command line and executable).
 // Read here only to find EDITH's own processes; nothing is kept or logged.
-function listProcesses(env, platform) {
+export function listProcesses(env = process.env, platform = process.platform) {
   if (platform === "win32") {
     const script = "Get-CimInstance Win32_Process | ForEach-Object { Write-Output ([string]$_.ProcessId + '|' + $_.ExecutablePath + ' ' + $_.CommandLine) }";
     const run = spawnSync(windowsPowerShell(env), ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", windowsHide: true, timeout: 30_000, maxBuffer: 64 << 20 });
