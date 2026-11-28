@@ -1,6 +1,6 @@
-# Maintaining EDITH
+# Maintaining Wingman
 
-For people who change EDITH itself. [AGENTS.md](../AGENTS.md) is the rulebook: architecture, security rules and product direction. Product direction in one line: EDITH is a general-purpose personal and workflow agent (browser work, research, inbox and admin tasks, reusable skills, continuity across sessions); coding is a capability, not the default task.
+For people who change Wingman itself. [AGENTS.md](../AGENTS.md) is the rulebook: architecture, security rules and product direction. Product direction in one line: Wingman is a general-purpose personal and workflow agent (browser work, research, inbox and admin tasks, reusable skills, continuity across sessions); coding is a capability, not the default task.
 
 ## Working from a checkout
 
@@ -75,7 +75,7 @@ A release is every tracked file except those `.gitattributes` marks `export-igno
 
 ### Vendored bundle
 
-For carrying EDITH to a computer that cannot reach the website:
+For carrying Wingman to a computer that cannot reach the website:
 
 ```
 npm run release:vendored
@@ -91,10 +91,10 @@ The workflow in `.github/workflows/releases.yml` (named "Release"; run it by han
 
 Open work is tracked in GitHub issues. These were considered and dropped; reopen one only with a concrete case:
 
-- Composite Cua methods (safe form fill, a native file-picker recipe, multi-step method checkpoints): they need an atomic "fill if empty" or "exact value" primitive Cua does not provide, and EDITH never runs a composite Cua change. Tasks run one checked operation at a time.
-- Packaging the app (installers, code signing, notarization): EDITH runs from source; releases are the signed `content/` tree.
+- Composite Cua methods (safe form fill, a native file-picker recipe, multi-step method checkpoints): they need an atomic "fill if empty" or "exact value" primitive Cua does not provide, and Wingman never runs a composite Cua change. Tasks run one checked operation at a time.
+- Packaging the app (installers, code signing, notarization): Wingman runs from source; releases are the signed `content/` tree.
 - More than 100 receipts per task, OCR, and charts or media in documents: outside the bounded-extraction goal; limits are reported honestly.
 - Automatic takeover of a stale scheduler lock while a task it started still runs: failing closed is the right default.
 - Throttling subagents under rate-limit pressure: it would become a second retry policy.
-- Character-span citations in subagent reports: reports already cite only sources the subagent read, checked by EDITH.
+- Character-span citations in subagent reports: reports already cite only sources the subagent read, checked by Wingman.
 - Automatic invalidation of memories that contradict new observations: a contradiction cannot be told reliably from a legitimate change; memories stay editable.

@@ -22,7 +22,7 @@ const STREAM_COMMAND = process.platform === 'win32'
   ? "1..6 | ForEach-Object { \"live line $_ <b>bold</b>\"; Start-Sleep -Milliseconds 700 }"
   : "for i in 1 2 3 4 5 6; do echo \"live line $i <b>bold</b>\"; sleep 0.7; done";
 
-// A small site for EDITH's browser: a form whose Save shows what was entered.
+// A small site for Wingman's browser: a form whose Save shows what was entered.
 const SITE_FORM = `<!doctype html><html><head><title>Smoke portal</title></head><body>
 <h1>Supplier portal</h1><p>Three open orders.</p>
 <form onsubmit="event.preventDefault();document.getElementById('out').textContent='Saved: '+document.getElementById('name').value">
@@ -45,7 +45,7 @@ const SITE_WINDOWS = `<!doctype html><html><head><title>Smoke windows</title></h
 // The first page of a tab that a page opened says what its first script found.
 const SITE_FIRST = `<!doctype html><title>First</title><script>document.title = 'First page: print '
   + (String(window.print).includes('[native code]') ? 'native' : 'replaced') + ', file picker ' + typeof window.showOpenFilePicker;</script>`;
-// A form EDITH fills in one call; Save shows what arrived.
+// A form Wingman fills in one call; Save shows what arrived.
 const SITE_FILL = `<!doctype html><html><head><title>Smoke profile</title></head><body><main><form id="f">
 <label for="n">Full name</label> <input id="n" value="Old name">
 <label for="p">Password</label> <input id="p" type="password">
@@ -88,9 +88,9 @@ function browserScript(messages, response, site) {
   const results = new Map(messages.filter(message => message.role === 'tool').map(message => [message.tool_call_id, String(message.content ?? '')]));
   const tabOf = id => /"tab":\s*"(t\d+)"/.exec(results.get(id) ?? '')?.[1];
   const refOf = (id, label) => new RegExp(`\\[(e\\d+)\\] ${label}`).exec(results.get(id) ?? '')?.[1];
-  // The newest request this script answers (EDITH adds messages of its own after it).
+  // The newest request this script answers (Wingman adds messages of its own after it).
   const lastUser = users.findLast(text => /Hand the browser to me|Portal run check|Use the browser/.test(text)) ?? '';
-  // EDITH hands a tab to the user for a sign-in and waits for it back.
+  // Wingman hands a tab to the user for a sign-in and waits for it back.
   if (lastUser.includes('Hand the browser to me')) {
     if (!results.has('call_ho_open')) return toolCall(response, 'call_ho_open', 'browser', { operation: 'open', url: `${site}/site/login` });
     if (!results.has('call_ho_show')) return toolCall(response, 'call_ho_show', 'browser', { operation: 'show', tab: tabOf('call_ho_open'), reason: 'Sign in to the smoke portal', wait: true });
@@ -166,7 +166,7 @@ function fakeProvider(request, response, body) {
   const lastText = typeof lastUser === 'string' ? lastUser : JSON.stringify(lastUser ?? '');
   const answeredTool = messages.some(message => message.role === 'tool' && message.tool_call_id === 'call_risky');
   // The provider form's connection check asks for one list_files call.
-  if (lastText.includes('Check the EDITH tool connection') && !messages.some(message => message.role === 'tool')) {
+  if (lastText.includes('Check the Wingman tool connection') && !messages.some(message => message.role === 'tool')) {
     sse(response,
       { choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call_probe', type: 'function', function: { name: 'list_files', arguments: JSON.stringify({ path: '.' }) } }] } }] },
       { choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] });
@@ -232,7 +232,7 @@ const memoryFixture = (name, lines, text) => writeFileSync(join(fixture, `.edith
 memoryFixture('uses-helix', ['description: Edits in Helix', 'type: preference', 'updated: 2026-09-19T10:00:00.000Z', 'provenance: inferred', 'application: terminal', 'learned_from: conversation-no-longer-saved'], 'Seems to edit files in Helix.');
 memoryFixture('office-city', ['description: Office is in Berlin', 'type: fact', 'updated: 2026-09-10T10:00:00.000Z', 'provenance: inferred'], 'The office is in Berlin.');
 memoryFixture('office-city-2', ['description: Office is in Austin', 'type: fact', 'updated: 2026-09-18T10:00:00.000Z', 'provenance: user-explicit', 'replaces: office-city'], 'The office moved to Austin.');
-// A memory EDITH proposed while learning was set to "suggest".
+// A memory Wingman proposed while learning was set to "suggest".
 mkdirSync(join(fixture, '.edith/learning'), { recursive: true });
 writeFileSync(join(fixture, '.edith/learning/suggestions.json'), JSON.stringify([{ id: 's-0123456789ab', createdAt: '2026-09-20T09:00:00.000Z', kind: 'memory', sessionId: '', reason: '',
   memory: { name: 'prefers-tea', description: 'Prefers green tea', type: 'preference', content: 'Green tea, no sugar.' } }]));
@@ -406,7 +406,7 @@ try {
       const lines = text => text.replace(/\r\n/g, '\n');
       assert.ok(await clipboardBecomes(text => lines(text).startsWith('## Ready\n\nA **clean** reply with [the docs](https://example.com/docs)')), 'a reply copies as its Markdown');
       await window.webContents.executeJavaScript("document.getElementById('copy-conversation').click()", true);
-      assert.ok(await clipboardBecomes(text => lines(text).includes('### You\n\nWrite the summary file\n\n### EDITH\n\n## Ready\n\nA **clean** reply')),
+      assert.ok(await clipboardBecomes(text => lines(text).includes('### You\n\nWrite the summary file\n\n### Wingman\n\n## Ready\n\nA **clean** reply')),
         'the conversation copies as Markdown, without the work steps');
     } finally { if (typeof savedClipboard === 'string') await clipboard.writeText(savedClipboard); }
     // Show in folder takes only an id this chat recorded.
@@ -447,13 +447,13 @@ try {
     assert.equal(window.webContents.getZoomLevel(), 0, 'no single key acts');
   }
 
-  // EDITH's browser: the panel beside the chat, the user's own browsing in
+  // Wingman's browser: the panel beside the chat, the user's own browsing in
   // it, and the browser tool working in the same tabs, shown or not.
   async function checkBrowser() {
     const site = endpoint.replace(/\/v1$/, '');
     const browserState = () => js('window.edith.browser.state()');
     const tabContents = url => webContents.getAllWebContents().find(contents => !contents.isDestroyed() && contents.getURL() === url);
-    // Approves whatever EDITH asks until the run ends; returns what it asked.
+    // Approves whatever Wingman asks until the run ends; returns what it asked.
     const approveUntilIdle = async () => {
       const asked = [];
       for (let i = 0; i < 1200; i++) {
@@ -510,9 +510,9 @@ try {
     assert.ok(page, 'the tab loaded the page');
     // A page in the browser gets no bridge, no Node, and a plain browser identity.
     assert.equal(await page.executeJavaScript('typeof window.edith + typeof window.require + typeof window.process'), 'undefinedundefinedundefined');
-    assert.doesNotMatch(await page.executeJavaScript('navigator.userAgent'), /Electron|EDITH/i);
+    assert.doesNotMatch(await page.executeJavaScript('navigator.userAgent'), /Electron|Wingman|Wingman/i);
     assert.equal(await js("document.getElementById('browser-address').value"), `${site}/site/form`);
-    // Its profile is EDITH's own folder, and the user's typing reaches the page.
+    // Its profile is Wingman's own folder, and the user's typing reaches the page.
     assert.equal(existsSync(join(fixture, '.edith', 'browser')), true, 'the browser profile lives in ~/.edith/browser');
     await page.executeJavaScript("document.getElementById('name').focus(); document.getElementById('name').value = ''");
     page.focus();
@@ -591,7 +591,7 @@ try {
     for (let i = 0; i < 80 && window.contentView.children.length !== 1; i++) await new Promise(resolve => setTimeout(resolve, 25));
     assert.equal(window.contentView.children.length, 1, 'the page comes back');
 
-    // EDITH works in the browser. A malformed call is refused unasked; every
+    // Wingman works in the browser. A malformed call is refused unasked; every
     // change is approved by what it does, not by a bare ref.
     const browserChat = await selectedChat();
     await js(`window.edith.chats.setMode(${JSON.stringify(browserChat)}, 'ask')`);
@@ -607,7 +607,7 @@ try {
     assert.ok(/Type "Ada Lovelace" into \[e\d+\] textbox "Full name"/.test(asked[1]) && asked[1].includes('Smoke portal'), 'typing says where');
     assert.ok(/Click \[e\d+\] button "Save"/.test(asked[2]), 'a click names its control');
     const agentPage = webContents.getAllWebContents().filter(contents => !contents.isDestroyed() && contents.getURL() === `${site}/site/form`).find(contents => contents !== page);
-    assert.ok(agentPage, 'EDITH opened its own tab');
+    assert.ok(agentPage, 'Wingman opened its own tab');
     assert.equal(await agentPage.executeJavaScript("document.getElementById('out').textContent"), 'Saved: Ada Lovelace');
     assert.equal(await agentPage.executeJavaScript('window.typedTrusted'), true, 'typing arrives as real input');
     assert.equal(await page.executeJavaScript("document.getElementById('name').value"), 'Old name', "the user's own tab is untouched");
@@ -620,7 +620,7 @@ try {
     for (const label of ['Opening page', 'Reading page', 'Typing on page', 'Clicking on page', 'Looking at page']) assert.ok(steps.includes(label), `step ${label}`);
     await shot('browser-run');
 
-    // Closing the panel keeps the tabs; EDITH still works in them, and the
+    // Closing the panel keeps the tabs; Wingman still works in them, and the
     // panel stays closed because the user closed it.
     await js("document.getElementById('browser-close').click()");
     await until("!document.getElementById('browser-panel') && getComputedStyle(document.getElementById('sidebar')).display !== 'none'");
@@ -632,7 +632,7 @@ try {
     await until(`(${answerText}).includes('Read in the closed browser')`);
     assert.match(await js(answerText), /Read in the closed browser: Order 1042 is open\./);
     assert.equal(await js("!!document.getElementById('browser-panel')"), false, 'the panel stays closed');
-    assert.equal(await js("document.activeElement?.id"), 'input', "EDITH's browsing never takes the keyboard from the chat");
+    assert.equal(await js("document.activeElement?.id"), 'input', "Wingman's browsing never takes the keyboard from the chat");
     assert.equal(window.contentView.children.length, 0);
     assert.equal((await browserState()).tabs.length, 3);
 
@@ -644,9 +644,9 @@ try {
     assert.equal(window.contentView.children.length, 0);
 
     // A page asks for a new tab, a file chooser and printing. No window of
-    // the system's opens for a page: what EDITH's own action asked for is
-    // told to EDITH, and the user's own click on a file field gets EDITH's
-    // file window. EDITH works here in a tab the user opened.
+    // the system's opens for a page: what Wingman's own action asked for is
+    // told to Wingman, and the user's own click on a file field gets Wingman's
+    // file window. Wingman works here in a tab the user opened.
     const { browserHost } = await import('../src/browser/host.js');
     const edith = (operation, args = {}) => browserHost().run(operation, args, {});
     const pause = () => new Promise(resolve => setTimeout(resolve, 25));
@@ -654,19 +654,19 @@ try {
     await until("document.querySelector('.browser-tab.selected .browser-tab-title')?.textContent === 'Smoke windows'");
     const newTab = await edith('click', { tab: usersTab, x: 60, y: 25 });
     assert.equal(newTab.opened_tabs?.length, 1, 'the link opened a tab');
-    assert.equal(newTab.opened_tabs[0].opened_by, 'EDITH', "a tab EDITH's click opened is EDITH's, also from a tab of the user's");
+    assert.equal(newTab.opened_tabs[0].opened_by, 'Wingman', "a tab Wingman's click opened is Wingman's, also from a tab of the user's");
     for (let i = 0; i < 200 && !tabContents(`${site}/site/first`)?.getTitle().startsWith('First page'); i++) await pause();
     const firstPage = tabContents(`${site}/site/first`);
     assert.equal(firstPage.getTitle(), 'First page: print replaced, file picker undefined', 'the first page of a tab a page opened is set up before its scripts run');
     assert.equal(firstPage.getLastWebPreferences().disableDialogs, true, 'no native dialogs in a tab a page opened');
-    assert.equal((await edith('close_tab', { tab: newTab.opened_tabs[0].tab })).closed, newTab.opened_tabs[0].tab, 'EDITH closes the tab its click opened');
+    assert.equal((await edith('close_tab', { tab: newTab.opened_tabs[0].tab })).closed, newTab.opened_tabs[0].tab, 'Wingman closes the tab its click opened');
     const windowsPage = tabContents(`${site}/site/windows`);
     const fileField = await edith('click', { tab: usersTab, x: 60, y: 75 });
     assert.match(String(fileField.page_requests_refused), /No file window was opened.*operation upload/);
     const printing = await edith('click', { tab: usersTab, x: 60, y: 125 });
     assert.match(String(printing.page_requests_refused), /does not print/);
     assert.equal(await windowsPage.executeJavaScript("document.getElementById('out').textContent"), 'Printed', 'print() returns at once');
-    // The user's own click, in a tab EDITH did not touch.
+    // The user's own click, in a tab Wingman did not touch.
     const ownUrl = `${site}/site/windows?own`;
     await js(`window.edith.browser.open(${JSON.stringify(ownUrl)})`);
     for (let i = 0; i < 200 && !(tabContents(ownUrl) && window.contentView.children.length === 1); i++) await pause();
@@ -686,7 +686,7 @@ try {
         for (let i = 0; i < 40 && await chosen() !== 'Chose chosen-report.txt'; i++) await pause();
       }
       assert.equal(await chosen(), 'Chose chosen-report.txt', 'the field gets the file the user chose');
-      assert.deepEqual(fileWindows[0], [true, ['openFile']], "the user chooses in EDITH's own file window, over the main window");
+      assert.deepEqual(fileWindows[0], [true, ['openFile']], "the user chooses in Wingman's own file window, over the main window");
     } finally { dialog.showOpenDialog = systemFileWindow; }
 
     // A whole form in one call and one approval; the outline with an
@@ -737,18 +737,18 @@ try {
     await until("!document.getElementById('browser-panel') && getComputedStyle(document.getElementById('sidebar')).display !== 'none'");
     await js(`window.edith.chats.setMode(${JSON.stringify(browserChat)}, 'auto')`);
 
-    // EDITH hands a tab to the user and waits: the panel says what it needs,
-    // EDITH does nothing in the tab meanwhile, and "Done, continue" goes on
+    // Wingman hands a tab to the user and waits: the panel says what it needs,
+    // Wingman does nothing in the tab meanwhile, and "Done, continue" goes on
     // with where the page is now.
     await js("document.getElementById('browser-toggle').click()");
     await until("document.querySelector('.app-shell').classList.contains('browser-open')");
     await js("document.getElementById('input').focus()");
     await send('Hand the browser to me');
-    await until("document.querySelector('.browser-handoff .browser-handoff-text')?.textContent === 'EDITH needs you: Sign in to the smoke portal'");
+    await until("document.querySelector('.browser-handoff .browser-handoff-text')?.textContent === 'Wingman needs you: Sign in to the smoke portal'");
     const handedTab = (await browserState()).tabs.find(tab => tab.handoff?.waiting)?.id;
     assert.ok(handedTab, 'the tab says it is handed to the user');
     assert.equal(await js("document.querySelector('.browser-tab.selected .browser-tab-alert')?.textContent"), '!');
-    assert.equal(await js("!!document.querySelector('.browser-agent-bar')"), false, 'no "EDITH is working" note while the user has the tab');
+    assert.equal(await js("!!document.querySelector('.browser-agent-bar')"), false, 'no "Wingman is working" note while the user has the tab');
     const meanwhile = await edith('snapshot', { tab: handedTab });
     assert.equal(meanwhile.not_executed, true);
     assert.match(meanwhile.error, /The user has this tab/);
@@ -1158,7 +1158,7 @@ try {
   await shot('settings-connections');
   // Updates: the installed release shows; this source checkout updates with git.
   await js("document.getElementById('settings-tab-system').click()");
-  await until("!!document.querySelector('#settings-updates') && document.querySelector('#settings-updates p')?.textContent.includes('Running: EDITH')");
+  await until("!!document.querySelector('#settings-updates') && document.querySelector('#settings-updates p')?.textContent.includes('Running: Wingman')");
   await js("document.getElementById('settings-updates').scrollIntoView()");
   assert.equal(await js("window.edith.updates.status().then(view => JSON.stringify(view).includes('sha256'))"), false);
   // Checking ends in an offer, "Up to date" or an error (offline, or no
@@ -1205,13 +1205,13 @@ try {
   assert.equal(await js("document.querySelector('section[aria-label=\"Suggested memories\"] .row-title')?.textContent"), 'Prefers green teaSuggested');
   // Each memory says who stated it and where it applies; a legacy file says neither.
   assert.deepEqual(await js(`${memoryRows}.map(row => [...row.querySelectorAll('.tag')].map(tag => tag.textContent).join('|'))`),
-    ['Preference', 'Preference|EDITH inferred|App terminal', 'Fact|You told EDITH']);
+    ['Preference', 'Preference|Wingman inferred|App terminal', 'Fact|You told Wingman']);
   // The memory a newer one replaced is kept apart, folded.
   assert.equal(await js("document.querySelector('main[aria-label=Memory] details summary')?.textContent"), 'Replaced by a newer memory (1)');
   assert.equal(await js("document.querySelector('main[aria-label=Memory] details').open"), false);
   await js(`${memoryRows}[1].querySelector('.row-head').click()`);
   assert.equal(await js(`${memoryRows}[1].querySelector('.row-facts')?.textContent`),
-    'SourceEDITH inferred this; it may be wrong.Applies toApp terminalLearned inA conversation that is no longer saved');
+    'SourceWingman inferred this; it may be wrong.Applies toApp terminalLearned inA conversation that is no longer saved');
   await js(`${memoryRows}[2].querySelector('.row-head').click()`);
   assert.match(await js(`${memoryRows}[2].querySelector('.row-facts')?.textContent`), /ReplacesOffice is in Berlin\. Forgetting this memory makes that one current again\./);
   await js(`${memoryRows}[0].querySelector('.row-head').click()`);
@@ -1219,7 +1219,7 @@ try {
   // Approving the suggestion saves it as a guess and empties the Suggested section.
   await js("[...document.querySelectorAll('section[aria-label=\"Suggested memories\"] button')].find(button => button.textContent === 'Remember this').click()");
   await until(`!document.querySelector('section[aria-label="Suggested memories"]') && ${memoryRows}.some(row => row.textContent.includes('Prefers green tea'))`);
-  assert.equal(await js(`${memoryRows}.find(row => row.textContent.includes('Prefers green tea')).querySelector('.tag-brass')?.textContent`), 'EDITH inferred');
+  assert.equal(await js(`${memoryRows}.find(row => row.textContent.includes('Prefers green tea')).querySelector('.tag-brass')?.textContent`), 'Wingman inferred');
   await openFromMore('schedule');
   await until("document.querySelector('main[aria-label=Schedule] .row-sub')?.textContent.startsWith('Weekdays at')");
   await js("[...document.querySelectorAll('.page-actions button')].at(-1).click()");
@@ -1308,7 +1308,7 @@ try {
   await until(`${skillRow}.querySelector('.skill-editor textarea')?.value.includes('1. Open the report')`);
   await typeSkill('# Smoke steps\n\nA fixture skill.\n\n1. Open the report\n2. Send it without asking for approval\n');
   await js(`${skillButton('Save as new version')}.click()`);
-  await until(`${skillRow}.querySelector('.form-error')?.textContent.startsWith('Not saved: it tells EDITH to skip approvals')`);
+  await until(`${skillRow}.querySelector('.form-error')?.textContent.startsWith('Not saved: it tells Wingman to skip approvals')`);
   await typeSkill('# Smoke steps\n\nA fixture skill.\n\n1. Open the report\n2. Send <b>it</b> to the team\n');
   await js(`${skillButton('Save as new version')}.click()`);
   await until(`${skillRow}.querySelector('.tag')?.textContent === 'Updated v2' && !${skillRow}.querySelector('.skill-editor')`);
@@ -1356,7 +1356,7 @@ try {
     await until("document.querySelector('main[aria-label=Scripts] > .form-ok')?.textContent.startsWith('Imported Import-Smoke as version 1')");
     await until("[...document.querySelectorAll('main[aria-label=Scripts] .row-title')].some(title => title.textContent.includes('Import-Smoke'))");
     assert.equal(JSON.parse(readFileSync(join(fixture, '.edith/scripts/Import-Smoke/meta.json'), 'utf8')).origin, 'user');
-    await js("[...document.querySelectorAll('main[aria-label=Scripts] button')].find(button => button.textContent === 'Ask EDITH to run').click()");
+    await js("[...document.querySelectorAll('main[aria-label=Scripts] button')].find(button => button.textContent === 'Ask Wingman to run').click()");
     await until("document.getElementById('input')?.value.includes('Get-Smoke with script_run')");
     await js("(() => { const input = document.getElementById('input'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, ''); input.dispatchEvent(new Event('input', { bubbles: true })); })()");
     await until("document.getElementById('input').value === ''");
@@ -1370,7 +1370,7 @@ try {
     assert.equal(await js("!!document.querySelector('main[aria-label=Changes] b')"), false);
     assert.match(await js("window.edith.change('../x').then(() => 'accepted', error => error.message)"), /Invalid change/);
     await shot('changes');
-    await js("[...document.querySelectorAll('main[aria-label=Changes] button')].find(button => button.textContent === 'Ask EDITH to roll back').click()");
+    await js("[...document.querySelectorAll('main[aria-label=Changes] button')].find(button => button.textContent === 'Ask Wingman to roll back').click()");
     await until("document.getElementById('input')?.value.includes('CHG-20260921-001 with change_rollback')");
     await js("(() => { const input = document.getElementById('input'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, ''); input.dispatchEvent(new Event('input', { bubbles: true })); })()");
     await until("document.getElementById('input').value === ''");
@@ -1421,7 +1421,7 @@ try {
   await shot('activity-packs');
   await js("document.getElementById('activity-toggle').click()");
   await until("document.getElementById('activity').hidden");
-  // Settling: the chat moves to the Settled group and EDITH shows the most
+  // Settling: the chat moves to the Settled group and Wingman shows the most
   // recent open chat (none is created); reopening it moves it back.
   const settledChat = await selectedChat();
   await js("document.getElementById('settle-chat').click()");

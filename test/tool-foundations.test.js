@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join, basename, parse } from "node:path";
 
 // Import path constants only after isolating both home and workspace. No actual
-// EDITH configuration, extension, provider, or PowerShell process is accessed.
+// Wingman configuration, extension, provider, or PowerShell process is accessed.
 const fixture = mkdtempSync(join(tmpdir(), "edith-tool-foundations-"));
 const home = join(fixture, "home");
 const workspace = join(fixture, "workspace");
@@ -140,7 +140,7 @@ test("a network path that leads back to this computer gets the same protection a
   assert.equal(readFileSync(approvals, "utf8"), '{"rules":[]}\n');
   assert.ok(editFileTool({ path: viaShare(join(constants.TOOLS_DIR, "x.js")), old_str: "", new_str: "export default {}" }).error);
   assert.equal(existsSync(join(constants.TOOLS_DIR, "x.js")), false);
-  // Deleting EDITH's folder, the home folder or the workspace is refused by either route.
+  // Deleting Wingman's folder, the home folder or the workspace is refused by either route.
   for (const path of [constants.CONFIG_DIR, home, workspace, fixture]) {
     assert.ok(describeDestructivePath(viaShare(path)), path);
     assert.ok(deletePathTool({ path: viaShare(path), recursive: true }).error, path);
@@ -362,9 +362,9 @@ test("bridge requests alternate roles, echo short arguments and carry one footer
   const messages = buildRequestMessages({ history, mode: "bridge" });
   assert.deepEqual(messages.map((m) => m.role), ["user", "assistant", "user"]);
   const batch = messages[2].content;
-  assert.equal(batch.match(/EDITH HOST RESULT/g).length, 2);
+  assert.equal(batch.match(/WINGMAN HOST RESULT/g).length, 2);
   assert.equal(batch.match(/Continue the user's task/g).length, 1);
-  assert.ok(batch.indexOf("Continue the user's task") > batch.lastIndexOf("EDITH HOST RESULT"));
+  assert.ok(batch.indexOf("Continue the user's task") > batch.lastIndexOf("WINGMAN HOST RESULT"));
   const write = toolResultMessage({ name: "write_file", args: { path: "big.txt", content: "Z".repeat(50_000) } }, { action: "wrote" }, "bridge");
   assert.ok(write.content.length < 500);
   assert.match(write.content, /"path":"big\.txt"/);
@@ -385,17 +385,17 @@ test("the final bridge message includes the catalog, actual task, results and at
       const original = structuredClone(history);
       const messages = buildRequestMessages({ history, mode: "bridge", guidance: "", guidanceEnabled: false, skills: [], toolDefinitions: undefined, categories: {}, promptCaching,
         turnState: { currentImages: [image] } });
-      assert.doesNotMatch(JSON.stringify(messages[0]), /EDITH LOCAL CLIENT CONTEXT/);
+      assert.doesNotMatch(JSON.stringify(messages[0]), /WINGMAN LOCAL CLIENT CONTEXT/);
       const current = messages.at(-1);
-      assert.match(current.content[0].text, /^EDITH LOCAL CLIENT CONTEXT/);
+      assert.match(current.content[0].text, /^WINGMAN LOCAL CLIENT CONTEXT/);
       assert.match(current.content[0].text, /Available client operations:/);
       assert.match(current.content[1].text, /CURRENT USER REQUEST[^\n]*\nRead notes.txt/);
       if (tail.length) {
-        assert.match(current.content[1].text, /EDITH HOST RESULT/);
-        assert.match(current.content[1].text, /EDITH CLIENT NOTE/);
+        assert.match(current.content[1].text, /WINGMAN HOST RESULT/);
+        assert.match(current.content[1].text, /EDITH CLIENT NOTE/); // the fixture above, saved before the rename
       }
       assert.deepEqual(current.content.find(part => part.type === "image_url"), image);
-      assert.equal(JSON.stringify(messages).split("EDITH LOCAL CLIENT CONTEXT").length - 1, 1);
+      assert.equal(JSON.stringify(messages).split("WINGMAN LOCAL CLIENT CONTEXT").length - 1, 1);
       assert.deepEqual(messages.map(message => message.role), tail.length
         ? ["user", "assistant", "user", "assistant", "user"] : ["user", "assistant", "user"]);
       assert.deepEqual(history, original, "request construction must not modify stored history");

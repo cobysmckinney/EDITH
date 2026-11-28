@@ -96,7 +96,7 @@ function keepNewest(buckets, limit) {
   for (const old of keys.slice(0, Math.max(0, keys.length - limit))) delete buckets[old];
 }
 
-// How long a write waits for another EDITH process to finish its own, which
+// How long a write waits for another Wingman process to finish its own, which
 // takes that process a few milliseconds.
 const LEDGER_LOCK_WAIT_MS = 1_000;
 
@@ -104,7 +104,7 @@ const LEDGER_LOCK_WAIT_MS = 1_000;
 // together shortly after the first one (LEDGER_FLUSH_MS), before the ledger
 // is read, and when the process exits, instead of reading and rewriting the
 // file for every reply. Each write still starts from the file as it is then,
-// so replies other EDITH processes recorded meanwhile are kept.
+// so replies other Wingman processes recorded meanwhile are kept.
 const LEDGER_FLUSH_MS = 2_000;
 const pendingReplies = new Map();
 let ledgerTimer = null;

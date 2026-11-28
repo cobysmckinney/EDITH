@@ -8,7 +8,7 @@ const WORKER_TOOLS = { search: searchFilesTool, find: findFilesTool };
 if (!isMainThread) {
   // The chat's folder travels with the caller's async context, which a new
   // thread does not have. Without it a missing or relative path would mean
-  // the directory EDITH was started from, unlike in every other file tool.
+  // the directory Wingman was started from, unlike in every other file tool.
   const search = () => WORKER_TOOLS[workerData.tool](workerData.args);
   parentPort.postMessage(runInWorkspace({ directory: workerData.directory }, search));
 }

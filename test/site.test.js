@@ -46,7 +46,7 @@ function folder(t) {
   return directory;
 }
 
-const FILES = { "src/main.js": "// EDITH", "package.json": "{\"name\":\"EDITH\"}", "docs/a.txt": "same", "docs/b.txt": "same", "docs/empty.txt": "" };
+const FILES = { "src/main.js": "// Wingman", "package.json": "{\"name\":\"Wingman\"}", "docs/a.txt": "same", "docs/b.txt": "same", "docs/empty.txt": "" };
 const quiet = { report: silentReporter, publicKeys: [keys.publicKey], npmCi: (directory) => mkdirSync(join(directory, "node_modules")) };
 
 test("the installer trusts the same release keys and server as the app", () => {
@@ -59,7 +59,7 @@ test("the installer installs a signed release, checks every file and leaves an u
   const target = join(folder(t), "EDITH");
   const result = await install({ directory: target, base: site.base, ...quiet });
   assert.equal(result.status, "installed");
-  assert.equal(readFileSync(join(target, "src", "main.js"), "utf8"), "// EDITH");
+  assert.equal(readFileSync(join(target, "src", "main.js"), "utf8"), "// Wingman");
   assert.equal(readFileSync(join(target, "docs", "b.txt"), "utf8"), "same");
   assert.equal(readFileSync(join(target, "docs", "empty.txt"), "utf8"), "");
   assert.ok(existsSync(join(target, "node_modules")), "dependencies installed");
@@ -85,7 +85,7 @@ test("the installer reports each finished step on one line, and nothing else whe
   const result = await install({ directory: join(folder(t), "EDITH"), base: site.base, ...quiet, report: createReporter(stream, {}) });
   assert.equal(result.status, "installed");
   assert.deepEqual(stream.text.split("\n"), [
-    "  + EDITH 9.9.9 (abcdef1)  signature verified",
+    "  + Wingman 9.9.9 (abcdef1)  signature verified",
     "  + 5 files, 0.0 MB  every file matches its signed SHA-256",
     "  + Dependencies  installed with npm ci",
     "",
@@ -112,9 +112,9 @@ test("on a terminal the running step redraws on one line that fits, then gives w
   second.update("7.1 of 12.3 MB", 0.5);
   second.start("Downloading", "412 files");
   second.update("7.1 of 12.3 MB", 0.5);
-  second.fail("EDITH install failed: no\nnpm said why");
+  second.fail("Wingman install failed: no\nnpm said why");
   assert.doesNotMatch(waiting.text, /\x1b\[\d+m/, "NO_COLOR leaves the colours out");
-  assert.ok(waiting.text.endsWith("  ✗ EDITH install failed: no\n    npm said why\n"));
+  assert.ok(waiting.text.endsWith("  ✗ Wingman install failed: no\n    npm said why\n"));
 });
 
 test("symbols follow what the terminal can draw", () => {
@@ -167,15 +167,15 @@ test("the installer unpacks the release's prebuilt dependencies for this platfor
 test("the installer refuses unsigned, tampered, unsafe and expired releases and leaves nothing behind", async (t) => {
   const parent = folder(t);
   const tampered = release(FILES);
-  tampered[`objects/${sha(Buffer.from("// EDITH"))}`] = Buffer.from("// evil!");
+  tampered[`objects/${sha(Buffer.from("// Wingman"))}`] = Buffer.from("// evil!");
   const unsigned = release(FILES);
   unsigned["channels/stable.json.sig"] = Buffer.from(signRelease(Buffer.from("something else"), keys.privateKey));
   const cases = [
     [tampered, /did not match its signed checksum/],
-    [unsigned, /not signed by the EDITH release key/],
+    [unsigned, /not signed by the Wingman release key/],
     [release({ ...FILES, "../outside.txt": "x" }), /invalid path/],
     [release(FILES, { expires: new Date(Date.now() - DAY).toISOString() }), /expired/],
-    [release({ "README.md": "no app" }), /does not contain EDITH/],
+    [release({ "README.md": "no app" }), /does not contain Wingman/],
   ];
   for (const [files, error] of cases) {
     const site = await server(t, files);
@@ -192,7 +192,7 @@ test("the installer will not write into a folder that holds something else", asy
   const target = join(folder(t), "Busy");
   mkdirSync(target);
   writeFileSync(join(target, "mine.txt"), "keep");
-  await assert.rejects(install({ directory: target, base: site.base, ...quiet }), /not an EDITH install/);
+  await assert.rejects(install({ directory: target, base: site.base, ...quiet }), /not a Wingman install/);
   assert.equal(readFileSync(join(target, "mine.txt"), "utf8"), "keep");
 });
 
@@ -222,7 +222,7 @@ test("a beta install uses the other channel when one channel's release informati
   await assert.rejects(installed(expiredBeta), /beta release information expired/);
   await assert.rejects(installed({ ...expiredStable, ...beta }, "stable"), /stable release information expired/, "a stable install has no other channel");
   const forged = { ...beta, "channels/beta.json.sig": stable["channels/stable.json.sig"] };
-  await assert.rejects(installed({ ...stable, ...forged }), /not signed by the EDITH release key/, "only expiry and absence are tolerated");
+  await assert.rejects(installed({ ...stable, ...forged }), /not signed by the Wingman release key/, "only expiry and absence are tolerated");
 });
 
 test("installer manifest checks match the app's path rules", () => {
@@ -254,7 +254,7 @@ test("the installer says when the network sent something else in place of a rele
   assert.equal(arrivedInstead(Buffer.from("cut short"), 19121), " (9 of 19121 bytes arrived)");
   assert.equal(arrivedInstead(Buffer.from("same size"), 9), "");
   // A filter that swaps one file for its page, as HTTP 200: named, not shown.
-  const main = `// EDITH\n${"// a file longer than the page\n".repeat(20)}`;
+  const main = `// Wingman\n${"// a file longer than the page\n".repeat(20)}`;
   const files = release({ ...FILES, "src/main.js": main });
   files[`objects/${sha(Buffer.from(main))}`] = Buffer.from(BLOCK_PAGE);
   const site = await server(t, files);
@@ -265,7 +265,7 @@ test("the installer says when the network sent something else in place of a rele
 });
 
 const installPs1 = readFileSync(new URL("../site/public/install.ps1", import.meta.url), "utf8");
-const INSTALLER_MARK = "// EDITH installer";
+const INSTALLER_MARK = "// EDITH installer"; // kept: install.ps1 copies already out there check this first line
 
 test("install.ps1 recognises install.mjs by its first line", () => {
   assert.ok(readFileSync(new URL("../site/public/install.mjs", import.meta.url), "utf8").startsWith(INSTALLER_MARK));
@@ -327,7 +327,7 @@ test("install.sh writes absolute paths into the edith command when given relativ
   assert.equal(result.status, 0, result.stdout + result.stderr);
   const launcher = readFileSync(join(directory, "bin", "edith"), "utf8");
   assert.ok(launcher.includes(`exec ${join(stubs, "node")} ${join(directory, "edith", "src", "main.js")} "$@"`), launcher);
-  assert.match(result.stdout, /EDITH is installed\./);
+  assert.match(result.stdout, /Wingman is installed\./);
 });
 
 test("install.ps1 downloads the installer where the network refuses curl", windowsOnly, async (t) => {

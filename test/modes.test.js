@@ -111,7 +111,7 @@ test("auto runs changes without asking even with CONFIRM_TOOLS=1; ask asks even 
 test("plan mode refuses a subagent that can make changes; a researcher may still read", async () => {
   let count = 0;
   const api = async (messages) => {
-    if (JSON.stringify(messages).includes("EDITH SUBAGENT")) return calls(["submit_report", { status: "complete", summary: "Read." }]);
+    if (JSON.stringify(messages).includes("WINGMAN SUBAGENT")) return calls(["submit_report", { status: "complete", summary: "Read." }]);
     count++;
     if (count === 1) return calls(["delegate_task", { agent: "worker", task: "change things" }], ["delegate_task", { agent: "researcher", task: "read things" }]);
     return final("ok");

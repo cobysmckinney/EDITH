@@ -132,7 +132,7 @@ export function readFileTool(args = {}) {
 
   try {
     if (isPrivateConfigFile(fullPath)) {
-      return { path: fullPath, error: "EDITH private configuration is not exposed to the model." };
+      return { path: fullPath, error: "Wingman private configuration is not exposed to the model." };
     }
 
     const stats = statSync(fullPath);
@@ -260,7 +260,7 @@ export function editFileTool(args = {}) {
     if (!stats.isFile()) return editResult(fullPath, { error: "Path is not a regular file." });
     if (stats.nlink > 1) return editResult(fullPath, { error: "Refusing to replace a multiply hardlinked file. Manage its links explicitly outside edit_file first." });
     if (isProbablyBinaryFile(writePath)) {
-      return editResult(fullPath, { error: "File looks like binary data, so EDITH refused to rewrite it as UTF-8 text." });
+      return editResult(fullPath, { error: "File looks like binary data, so Wingman refused to rewrite it as UTF-8 text." });
     }
     const originalBytes = readFileSync(writePath);
     const decoded = decodeText(originalBytes);

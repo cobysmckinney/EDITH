@@ -65,7 +65,7 @@ function bound(value, fallback, maximum, label) {
 }
 function load(path, signal, deadline) {
   check(signal, deadline);
-  if (isPrivateConfigFile(path)) throw new Error('EDITH private configuration is not exposed to the model.');
+  if (isPrivateConfigFile(path)) throw new Error('Wingman private configuration is not exposed to the model.');
   const stats = statSync(path);
   if (!stats.isFile()) throw new Error('Path is not a regular file.');
   if (stats.size > MAX_BYTES) throw new Error(`Document exceeds the ${MAX_BYTES} byte extraction limit.`);

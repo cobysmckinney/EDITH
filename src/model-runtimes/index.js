@@ -8,7 +8,7 @@ export async function localModels(kind, signal) {
 }
 
 // Long-lived runtime processes owned by one agent. Only Codex is reused: the
-// Claude SDK keeps one conversation per query, which would duplicate EDITH's
+// Claude SDK keeps one conversation per query, which would duplicate Wingman's
 // authoritative history, so each Claude request still opens its own query.
 export function createRuntimeSessions(dependencies = {}) {
   let codex = null;
@@ -20,9 +20,9 @@ export function createRuntimeSessions(dependencies = {}) {
 
 export async function localReply(kind, messages, onText, signal, options) {
   if ([options.tuning?.temperature, options.tuning?.topP, options.tuning?.maxTokens].some(value => value != null)) {
-    throw new Error('Local sign-in runtimes do not support EDITH temperature, top-p, or max-token overrides. Clear those settings to continue.');
+    throw new Error('Local sign-in runtimes do not support Wingman temperature, top-p, or max-token overrides. Clear those settings to continue.');
   }
-  if (options.mode !== 'bridge') throw new Error('Local sign-in providers use EDITH’s text bridge. Select /tools bridge.');
+  if (options.mode !== 'bridge') throw new Error('Local sign-in providers use Wingman’s text bridge. Select /tools bridge.');
   const provider = runtimeKind(kind), started = Date.now();
   recordDiagnostic('runtime_request', { provider, phase: 'start' });
   try {

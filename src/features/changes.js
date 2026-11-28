@@ -75,7 +75,7 @@ const definitions = [
     "Undo an applied change: always asks for approval, restores every target from its before snapshot (or runs the planned rollback_script), then checks that the restored state matches the before snapshot. Status becomes rolled_back or rollback_failed.",
     { id: ID }, ["id"], { approval: "always", approvalDetail: rollbackApprovalDetail }),
   tool("change_log",
-    "List or show EDITH's recorded changes (on this machine and remote hosts). With id: the full record (scripts, snapshots, diff, history). Otherwise filter by host, target text, status, and a since/until window (ISO dates; resolve phrases like \"last Tuesday\" from the current date first).",
+    "List or show Wingman's recorded changes (on this machine and remote hosts). With id: the full record (scripts, snapshots, diff, history). Otherwise filter by host, target text, status, and a since/until window (ISO dates; resolve phrases like \"last Tuesday\" from the current date first).",
     {
       id: ID,
       target: { type: "string", description: "Text to match in target labels, e.g. \"Spooler\" or \"HKLM\\SOFTWARE\\Policies\"." },
@@ -105,7 +105,7 @@ export const changesFeature = {
     title: "Safe system changes",
     summary: "Load before changing system configuration (registry, services, policies, scheduled tasks, firewall, " +
       "Windows features, system files) instead of using raw run_shell: plan, snapshot, preview, apply with " +
-      "verification, roll back, and the log of what EDITH changed.",
+      "verification, roll back, and the log of what Wingman changed.",
   },
   handlers: {
     change_plan: (args, context) => planChange(args, context),
@@ -117,5 +117,5 @@ export const changesFeature = {
     change_log: (args) => changeLog(args),
   },
   assess,
-  guidance: "System changes: for any change to system configuration (registry, services, policies, scheduled tasks, firewall, Windows features, system files), use change_plan -> change_preview (only when the plan says previewable) -> change_apply (which asks the user, takes the before snapshot itself and verifies) and offer change_rollback; change_snapshot is only for looking at the current state first; don't make such changes with raw run_shell or run_shell_elevated (changes that need admin run elevated after the user approves). For an inventory host, plan with host; change_log answers what EDITH changed, where and when.",
+  guidance: "System changes: for any change to system configuration (registry, services, policies, scheduled tasks, firewall, Windows features, system files), use change_plan -> change_preview (only when the plan says previewable) -> change_apply (which asks the user, takes the before snapshot itself and verifies) and offer change_rollback; change_snapshot is only for looking at the current state first; don't make such changes with raw run_shell or run_shell_elevated (changes that need admin run elevated after the user approves). For an inventory host, plan with host; change_log answers what Wingman changed, where and when.",
 };

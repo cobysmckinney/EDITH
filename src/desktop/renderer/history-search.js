@@ -21,7 +21,7 @@ const WORD_CHAR = '[\\p{L}\\p{N}_]';
 const wordPattern = word => `${escape(word)}${word.length < PREFIX_MIN ? `(?!${WORD_CHAR})` : ''}`;
 const wordStart = (words, flags) => new RegExp(`(?<!${WORD_CHAR})(?:${words.map(wordPattern).join('|')})`, flags);
 
-// An excerpt of what the user or EDITH wrote, as it reads rather than as
+// An excerpt of what the user or Wingman wrote, as it reads rather than as
 // Markdown: links as their text, without heading marks, bold, code marks or
 // table rules. (Excerpts arrive on one line, whitespace collapsed.)
 export function plainExcerpt(text) {

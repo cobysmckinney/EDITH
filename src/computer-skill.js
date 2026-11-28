@@ -23,7 +23,7 @@ may show where you are acting.
 - Use window-targeted actions with the default background delivery. Do not
   request delivery_mode "foreground".
 - For web pages, prefer web_fetch for public content. For a site that needs
-  clicking, typing or a sign-in, use the browser tool (EDITH's own browser,
+  clicking, typing or a sign-in, use the browser tool (Wingman's own browser,
   in the browser tool group) when it is listed: it is faster and more exact
   than driving the user's browser. Use the browser operations below only for
   a page in the user's own browser, or when there is no browser tool.

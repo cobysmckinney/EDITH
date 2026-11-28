@@ -50,8 +50,8 @@ test('bash cancellation ends a running command', { skip: process.platform === 'w
   assert.match(stopped.error, /termination was requested/);
 });
 
-// EDITH keeps its configuration, API key included, in process.env.
-test('commands run for the model do not inherit EDITH\'s API keys', async () => {
+// Wingman keeps its configuration, API key included, in process.env.
+test('commands run for the model do not inherit Wingman\'s API keys', async () => {
   const { shellEnvironment } = await import('../src/shell-environment.js');
   const env = shellEnvironment({ EDITH_PS_BOOT: 'x' }, { PATH: '/bin', API_KEY: 'sk-fixture', Api_Key: 'sk-fixture', SEARCH_API_KEY: 'search-fixture', OPENAI_API_KEY: 'the-users-own', MODEL: 'm' });
   assert.deepEqual(env, { PATH: '/bin', OPENAI_API_KEY: 'the-users-own', MODEL: 'm', EDITH_PS_BOOT: 'x' });

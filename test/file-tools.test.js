@@ -172,7 +172,7 @@ test("search_files and find_files search the chat's folder, as the other file to
   writeFileSync(join(chosen, "in-chat-folder.txt"), "token-in-chat-folder\n");
   writeFileSync(join(workspace, "in-start-directory.txt"), "token-in-start-directory\n");
   await inFolder(chosen, async () => {
-    // No path: the chat's folder, not the directory EDITH was started from.
+    // No path: the chat's folder, not the directory Wingman was started from.
     const found = await boundedFindFilesTool({ pattern: "*.txt" });
     assert.equal(found.path, chosen);
     assert.deepEqual(found.files, [join(chosen, "in-chat-folder.txt")]);

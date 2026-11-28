@@ -1,8 +1,8 @@
 # Configuration
 
-Most settings are in the desktop app's Settings. They are saved in `~/.edith/config` (on every platform, including Windows), one `KEY=value` per line; lines starting with `#` are comments. You can edit the file directly: EDITH re-reads the tuning, confirmation and recovery keys before every request, so a change applies to the next one without a restart.
+Most settings are in the desktop app's Settings. They are saved in `~/.edith/config` (on every platform, including Windows), one `KEY=value` per line; lines starting with `#` are comments. You can edit the file directly: Wingman re-reads the tuning, confirmation and recovery keys before every request, so a change applies to the next one without a restart.
 
-Every key is defined once in `src/settings-registry.js` (its type, default and range). `/config` lists the settings that are set and where each comes from (the file or the environment), `/config all` lists every one, `/config <KEY>` explains one and `/config <KEY> <value>` checks and saves it (`/config <KEY> default` removes it). Secrets are never shown there and are set in Settings; the model connection is set with `/model` and Settings, Models. A key EDITH does not know (a typo such as `MAX_TOOL_ROUND`) and a value it cannot use are reported once in the chat, naming the likely intended key; the default is used instead.
+Every key is defined once in `src/settings-registry.js` (its type, default and range). `/config` lists the settings that are set and where each comes from (the file or the environment), `/config all` lists every one, `/config <KEY>` explains one and `/config <KEY> <value>` checks and saves it (`/config <KEY> default` removes it). Secrets are never shown there and are set in Settings; the model connection is set with `/model` and Settings, Models. A key Wingman does not know (a typo such as `MAX_TOOL_ROUND`) and a value it cannot use are reported once in the chat, naming the likely intended key; the default is used instead.
 
 A key can also come from the environment (`API_URL`, `API_KEY`, `MODEL` and the others). A value from the environment is used for that process only: an `API_KEY` given that way is never written to the file. Keys typed at a prompt or in Settings are saved in the file in plain text. Saved providers, with their own keys, are in `~/.edith/providers.json` (see [Providers and models](providers.md)).
 
@@ -13,14 +13,14 @@ These are read from the environment only:
 | Variable | What it does |
 | --- | --- |
 | `EDITH_ELECTRON_PATH` | Use this Electron executable for the desktop app instead of the downloaded runtime (needed outside Windows). |
-| `EDITH_CODEX_PATH`, `EDITH_CLAUDE_PATH` | Where the Codex CLI or Claude Code is, when EDITH cannot find it. A path, not a shell command. |
+| `EDITH_CODEX_PATH`, `EDITH_CLAUDE_PATH` | Where the Codex CLI or Claude Code is, when Wingman cannot find it. A path, not a shell command. |
 | `EDITH_NODE` | The node executable the shortcut scripts use, when node is not on PATH. |
 | `EDITH_KEEP_AWAKE` | Overrides `KEEP_AWAKE`. |
 | `EDITH_CUA_FOREGROUND` | `1` turns foreground control of the computer tool on at startup. |
 | `EDITH_LOG` | `0` turns the event log off; `1` turns it on in test runs. |
 | `EDITH_UPDATE_URL` | Another update server (https://, http:// or ftp://). |
 | `EDITH_CHANNEL` | The channel (stable or beta) the website installer installs or updates. |
-| `EDITH_INSTALL_DIR`, `EDITH_BIN_DIR` | Where the website installer puts EDITH, and (macOS, Linux) the `edith` command. |
+| `EDITH_INSTALL_DIR`, `EDITH_BIN_DIR` | Where the website installer puts Wingman, and (macOS, Linux) the `edith` command. |
 | `NO_COLOR` | No colors in the terminal and the installers. |
 | `TERM=dumb` | No interactive rendering in the terminal. |
 
@@ -94,7 +94,7 @@ Base URL of the OpenAI-compatible endpoint, without the /chat/completions suffix
 
 The endpoint's API key. A key set in the environment is used for that process only and never written here; a key typed at a prompt or in Settings is saved here in plain text.
 
-A saved key is only sent to the address it was saved for: change API_URL and EDITH asks for the key again.
+A saved key is only sent to the address it was saved for: change API_URL and Wingman asks for the key again.
 
 *Default: none · Values: text · Overridden by the environment variable API_KEY · Changed in: Settings, Models*
 
@@ -168,7 +168,7 @@ Tools that never ask under CONFIRM_TOOLS=1, for example edit_file,make_directory
 
 ### ADMIN_IDLE_MINUTES
 
-Windows: minutes the Administrator PowerShell session of run_shell_elevated may sit unused before EDITH closes it.
+Windows: minutes the Administrator PowerShell session of run_shell_elevated may sit unused before Wingman closes it.
 
 *Default: 15 · Values: a whole number of at least 1 (above 1440 counts as 1440)*
 
@@ -182,7 +182,7 @@ Tool rounds one request may take. Raise it for long tasks that need many steps i
 
 ### REQUEST_DEADLINE_MS
 
-Time budget of one request: every model round and tool of one message. Time spent waiting for you (an approval, a plan, a question) does not count. When it is used up EDITH finishes the step it is on and writes what was done and what remains; only a step still running 5 minutes later is stopped.
+Time budget of one request: every model round and tool of one message. Time spent waiting for you (an approval, a plan, a question) does not count. When it is used up Wingman finishes the step it is on and writes what was done and what remains; only a step still running 5 minutes later is stopped.
 
 *Default: 1800000 · Values: a whole number from 60000 to 86400000*
 
@@ -234,7 +234,7 @@ How long one model call may take, in milliseconds. A shell command's timeout is 
 
 ### REQUEST_RETRIES
 
-Retries of a model call after a transient failure. The SDK's own retries are off, so this is the one budget, and EDITH never replays a reply after showing its text or reasoning. Moving off a provider whose usage limit is used up does not count.
+Retries of a model call after a transient failure. The SDK's own retries are off, so this is the one budget, and Wingman never replays a reply after showing its text or reasoning. Moving off a provider whose usage limit is used up does not count.
 
 *Default: 3 · Values: a whole number from 0 to 8*
 
@@ -254,13 +254,13 @@ How many desktop chats may run a task at once. A change applies to the next mess
 
 ### NOTIFY_CHATS
 
-1: while EDITH is not in front, the desktop flashes its taskbar entry and shows a notification (the chat's name and how its task ended, never its text) when a chat finishes or waits for an approval or answer. Clicking it opens that chat.
+1: while Wingman is not in front, the desktop flashes its taskbar entry and shows a notification (the chat's name and how its task ended, never its text) when a chat finishes or waits for an approval or answer. Clicking it opens that chat.
 
 *Default: 1 · Values: 1 or 0 · Changed in: Settings, General*
 
 ### ON_CLOSE
 
-What closing the window does while chats have tasks running: ask (the question has "Don't ask again", which saves the answer here), background (they finish without a window) or stop (they stop and EDITH quits). Restart to update always keeps them working.
+What closing the window does while chats have tasks running: ask (the question has "Don't ask again", which saves the answer here), background (they finish without a window) or stop (they stop and Wingman quits). Restart to update always keeps them working.
 
 *Default: ask · Values: one of ask, background, stop · Changed in: Settings, General*
 
@@ -268,7 +268,7 @@ What closing the window does while chats have tasks running: ask (the question h
 
 ### SCHEDULER_ENABLED
 
-0 pauses every scheduled task and bot, in every EDITH process.
+0 pauses every scheduled task and bot, in every Wingman process.
 
 *Default: 1 · Values: 1 or 0 · Changed in: Settings, General*
 
@@ -276,7 +276,7 @@ What closing the window does while chats have tasks running: ask (the question h
 
 ### LEARNING
 
-How EDITH learns from finished tasks: auto applies what it learned and notifies you with Undo, suggest queues it for review on the Skills page (memories on the Memory page), off turns learning off, including a bot's learning from its chat. See [Skills and subagents](skills-and-subagents.md).
+How Wingman learns from finished tasks: auto applies what it learned and notifies you with Undo, suggest queues it for review on the Skills page (memories on the Memory page), off turns learning off, including a bot's learning from its chat. See [Skills and subagents](skills-and-subagents.md).
 
 *Default: auto · Values: one of auto, suggest, off · Changed in: Settings, General; the Skills page*
 
@@ -320,7 +320,7 @@ Where web_search gets results: duckduckgo needs no key, brave and tavily need SE
 
 ### SEARCH_API_KEY
 
-The key for brave or tavily. It stays in this file and EDITH's main process.
+The key for brave or tavily. It stays in this file and Wingman's main process.
 
 *Default: none · Values: text · Changed in: Settings, Web search*
 

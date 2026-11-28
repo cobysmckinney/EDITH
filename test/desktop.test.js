@@ -53,7 +53,7 @@ test('desktop launcher uses a local Electron executable without importing the do
       env: { EDITH_ELECTRON_PATH: executable } }), executable);
     rmSync(executable);
     await assert.rejects(resolveElectronExecutable({ packageDirectory: directory, platform: 'win32', manifestPath: null, env: {} }),
-      /EDITH did not attempt a download/);
+      /Wingman did not attempt a download/);
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 
@@ -181,7 +181,7 @@ test('the progress reporter writes a few lines when output is not a terminal', (
   const followed = createProgressReporter({ isTTY: false, write: text => fine.push(text) }, { everyPercent: true });
   for (let received = 0; received <= 100; received += 5) followed.progress({ received: received * 1_000_000, total: 100_000_000 });
   assert.equal(fine.length, 21);
-  assert.ok(fine.every(line => /^EDITH: downloading the desktop runtime \d+% \(\d+ of 100 MB\)\n$/.test(line)), 'one whole line each');
+  assert.ok(fine.every(line => /^Wingman: downloading the desktop runtime \d+% \(\d+ of 100 MB\)\n$/.test(line)), 'one whole line each');
 });
 
 test('the runtime is unpacked with tar.exe, falling back to Expand-Archive', t => {

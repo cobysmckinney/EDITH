@@ -1,6 +1,7 @@
 import React, { memo, useEffect, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { BRAND } from './brand.js';
+import { LogoMark } from './Logo.jsx';
 import { chatStatusView, chatTitle, relativeTime, canSettle, sidebarSections } from './chat-store.js';
 import { botSidebarView, botChatOf, botChatsWaiting, chatsWithoutBots } from './bots-view.js';
 import { whenLabel, useStoredFlag, useDismiss } from './ui.jsx';
@@ -157,7 +158,7 @@ function BotsGroup({ bots, list, selectedChatId, page, onOpenBot, onRunBot, onMa
         return <BotItem key={bot.id} bot={bot} chat={chat} selected={page === 'chat' && Boolean(chat) && chat.id === selectedChatId}
           onOpen={onOpenBot} onRun={onRunBot} onManage={onManageBot} />;
       })}</ul>
-      : bots && <button type="button" id="bots-list" className="side-empty" onClick={onNewBot}>Make a bot for a job EDITH should keep doing</button>}
+      : bots && <button type="button" id="bots-list" className="side-empty" onClick={onNewBot}>Make a bot for a job Wingman should keep doing</button>}
   </SidebarGroup>;
 }
 
@@ -209,7 +210,7 @@ function SectionNav({ page, featurePacks, browserOpen, revealMore, onNavigate, o
   </button>;
   return <nav className="page-nav" aria-label="Sections">
     <div className="nav-icons">
-      {/* Not a page: EDITH's browser opens as a panel beside whatever is shown. */}
+      {/* Not a page: Wingman's browser opens as a panel beside whatever is shown. */}
       <button type="button" id="nav-browser" className="nav-icon" aria-pressed={browserOpen} aria-label="Browser" title={tip('Browser', 'toggle-browser')} onClick={onToggleBrowser}>
         <Icon name="globe" size={17} />
       </button>
@@ -228,7 +229,7 @@ export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, bots,
   const listProps = { selectedChatId, page, now, onSelect, onRename, onClose, onSettle };
   return <aside id="sidebar" className={`sidebar${collapsed ? ' collapsed' : ''}`} aria-label="Chats and sections">
     <div className="sidebar-top">
-      <span className="brand">{BRAND}</span>
+      <span className="brand"><LogoMark size={26} small={false} />{BRAND}</span>
       <button type="button" className="icon-button" onClick={onToggle} aria-label="Hide sidebar" title={tip('Hide sidebar', 'toggle-sidebar')}><Icon name="panel" size={17} /></button>
     </div>
     <button id="new-chat" type="button" className="new-chat" onClick={onNewChat} title={tip('New chat', 'new-chat')}><Icon name="plus" size={16} /> New chat</button>

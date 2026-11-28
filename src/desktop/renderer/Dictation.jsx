@@ -114,7 +114,7 @@ export function DictationWave({ levels }) {
   </span>;
 }
 
-const notConnected = label => new Error(`${label || 'The microphone chosen in Settings'} is not connected, so EDITH is listening with the system default microphone.`);
+const notConnected = label => new Error(`${label || 'The microphone chosen in Settings'} is not connected, so Wingman is listening with the system default microphone.`);
 
 // The composer's microphone. Click to start: the words appear in the message
 // box while the user speaks (onStart, then onText with all the text so far).

@@ -5,7 +5,7 @@
 // progress by polling view(), like Updates.
 //
 // The renderer may use the microphone only while the model is installed,
-// only from EDITH's own page, and only for audio (microphonePermissions).
+// only from Wingman's own page, and only for audio (microphonePermissions).
 import { createRequire } from 'node:module';
 import { dirname } from 'node:path';
 import { recordDiagnostic } from '../diagnostics.js';
@@ -119,9 +119,9 @@ export function createDictationController({ manifest = readModelManifest(), dire
 }
 
 // Electron's permission handlers for the app window's session: the
-// microphone for EDITH's own page while dictation is ready, nothing else.
+// microphone for Wingman's own page while dictation is ready, nothing else.
 // Camera, screen capture, notifications and every other permission stay
-// refused. EDITH's browser has its own session and is not affected.
+// refused. Wingman's browser has its own session and is not affected.
 export function microphonePermissions({ contents, page, allowed }) {
   const ownPage = url => typeof url === 'string' && url.split('#')[0] === page;
   return {

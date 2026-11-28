@@ -72,7 +72,7 @@ const reports = (agent) => toolResults(agent).filter((result) => result.action =
 // Routes each model request: a subagent's requests carry its briefing.
 function subagentOf(messages) {
   const text = JSON.stringify(messages);
-  const name = /EDITH SUBAGENT: ([a-z0-9_-]+)/.exec(text)?.[1] ?? null;
+  const name = /WINGMAN SUBAGENT: ([a-z0-9_-]+)/.exec(text)?.[1] ?? null;
   const task = /\\nTASK\\n(.*?)\\n/.exec(text)?.[1] ?? null;
   const rounds = messages.filter((message) => message.role === "assistant").length;
   return name ? { name, task, rounds, text } : null;
@@ -173,7 +173,7 @@ test("report checks: redirects, failed reads, conflicts and unsettled changes ke
 
 // ------------------------------------------------------ access and budget --
 
-test("a worker's change is approved like EDITH's own, labelled with the worker, and recorded by the host", async () => {
+test("a worker's change is approved like Wingman's own, labelled with the worker, and recorded by the host", async () => {
   writeFileSync(CONFIG_PATH, `${baseConfig}CONFIRM_TOOLS=1\n`);
   const { api } = router({
     root: delegating(["delegate_task", { agent: "worker", task: "Create the out folder" }]),
@@ -301,7 +301,7 @@ test("a subagent that keeps working past its reply budget is stopped with a part
   agent.quit();
 });
 
-test("subagents never get delegation, conversation tools or EDITH's own configuration tools", () => {
+test("subagents never get delegation, conversation tools or Wingman's own configuration tools", () => {
   const worker = BUILT_IN_SUBAGENTS.find((profile) => profile.name === "worker");
   const names = subagentDefinitions(worker, TOOL_DEFINITIONS).definitions.map((definition) => definition.function.name);
   for (const excluded of ["delegate_task", "update_plan", "use_skill", "memory_save", "save_skill", "schedule_task", "run_shell_elevated", "shell_session", "host_credential_set"]) {

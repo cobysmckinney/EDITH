@@ -1,4 +1,4 @@
-// Checks a copy of EDITH that site/public/install.mjs just installed. The
+// Checks a copy of Wingman that site/public/install.mjs just installed. The
 // Publish workflow runs it against the live release server after an upload,
 // so a release that cannot be installed or started fails the run before it
 // is recorded as a GitHub release.
@@ -50,7 +50,7 @@ export function checkInstalledCommit(release, expected) {
 }
 
 // Imports the installed copy's main modules in a separate Node.js process
-// with an empty home folder, so nothing of this machine's EDITH is read.
+// with an empty home folder, so nothing of this machine's Wingman is read.
 export function loadInstalledCopy(directory, { run = spawnSync, node = process.execPath } = {}) {
   const home = mkdtempSync(join(tmpdir(), "edith-verify-home-"));
   const urls = LOAD_CHECK_MODULES.map((file) => pathToFileURL(join(directory, file)).href);
@@ -119,7 +119,7 @@ export async function main(argv = process.argv.slice(2), steps = {}) {
   const target = resolve(directory);
   const release = readInstalledRelease(target);
   checkInstalledCommit(release, commit);
-  console.log(`Installed from the live server on ${process.platform}-${process.arch}: EDITH ${release.version}, commit ${release.commit}, channel ${release.channel ?? "unknown"}.`);
+  console.log(`Installed from the live server on ${process.platform}-${process.arch}: Wingman ${release.version}, commit ${release.commit}, channel ${release.channel ?? "unknown"}.`);
   (steps.loadInstalledCopy ?? loadInstalledCopy)(target);
   console.log("The installed copy loads: " + LOAD_CHECK_MODULES.join(", ") + ".");
   if (argv.includes("--desktop")) console.log((steps.checkDesktopRuntime ?? checkDesktopRuntime)(target));

@@ -109,7 +109,7 @@ test("files that are not .ps1 text, too large or missing are refused", () => {
   for (const bad of [undefined, null, "", "   ", 42, {}]) assert.throws(() => scripts.readScriptFile(bad), /path must name a \.ps1 file/);
 });
 
-test("EDITH's own files are not importable", () => {
+test("Wingman's own files are not importable", () => {
   mkdirSync(join(CONFIG_DIR, "tools"), { recursive: true });
   mkdirSync(join(CONFIG_DIR, "scripts", "Old-One"), { recursive: true });
   for (const path of [join(CONFIG_DIR, "tools", "helper.ps1"), join(CONFIG_DIR, "scripts", "Old-One", "script.ps1"), join(CONFIG_DIR, "config.ps1")]) {
@@ -434,10 +434,10 @@ test("an earlier version is made current again as the next version", { skip: !wi
   assert.equal((await handlers.script_show({ name: "Versioned", version: 2 })).text.endsWith(second), true);
   await assert.rejects(data.restoreScriptFromDesktop("Versioned", 3), /earlier versions 1 to 2/);
 
-  // A stored version that was changed outside EDITH is not what was saved.
+  // A stored version that was changed outside Wingman is not what was saved.
   const stored = join(scripts.scriptFiles("Versioned").versions, "2.ps1");
   writeFileSync(stored, "Remove-Item C:\\ -Recurse -Force\r\n");
-  await assert.rejects(data.restoreScriptFromDesktop("Versioned", 2), /changed outside EDITH/);
+  await assert.rejects(data.restoreScriptFromDesktop("Versioned", 2), /changed outside Wingman/);
   assert.equal(scripts.readScriptMeta("Versioned").version, 3);
 
   await handlers.script_save({ name: "Single", text: first, description: "One version." });

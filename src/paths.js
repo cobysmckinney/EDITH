@@ -67,7 +67,7 @@ function ancestors(path) {
 }
 
 // Identity of each anchor folder → its local path. Rebuilt when the folders
-// EDITH protects change (a chat choosing another folder).
+// Wingman protects change (a chat choosing another folder).
 let anchorCache = { key: "", map: new Map() };
 function localAnchors() {
   const roots = [CONFIG_DIR, homedir(), workspaceDirectory(), process.cwd()];
@@ -111,7 +111,7 @@ function localPathOfShare(path) {
   return local ?? path;
 }
 
-// Canonical forms of fixed locations (EDITH's own directories, the home
+// Canonical forms of fixed locations (Wingman's own directories, the home
 // directory, the workspace) computed once per input string. Only the path
 // being checked is resolved on every call.
 const rootCanonicals = new Map();
@@ -213,7 +213,7 @@ export function isPrivateConfigFile(path) {
 // folder it works in (readAgentsContext in src/config.js) and follows what
 // they say, so it must not be able to write any of them. The folder is the
 // chat's own when the user chose one, which is why these are worked out when
-// they are asked for and not once when EDITH starts.
+// they are asked for and not once when Wingman starts.
 
 // AGENTS.md of a folder and of every folder above it, outermost first.
 export function agentsPathChain(startDirectory = workspaceDirectory()) {
@@ -226,7 +226,7 @@ export function workspaceAgentsPath() {
   return join(workspaceDirectory(), AGENTS_FILENAME);
 }
 
-// Guidance of this chat's folder, and of the directory EDITH was started from,
+// Guidance of this chat's folder, and of the directory Wingman was started from,
 // which chats without a folder of their own read.
 function guidanceFiles() {
   const folders = new Set([workspaceDirectory(), process.cwd()]);
@@ -261,7 +261,7 @@ function containsPath(parent, child) {
   return rel === "" || (rel !== ".." && !rel.startsWith("../") && !rel.startsWith("..\\") && !isAbsolute(rel));
 }
 
-// Whether a folder is, or holds, EDITH's own directory: a copy of it would
+// Whether a folder is, or holds, Wingman's own directory: a copy of it would
 // take the private files along to a place where they are no longer private.
 export function holdsConfigDirectory(path) {
   return containsPath(canonicalPath(resolveAbsPath(path)), canonicalRoot(CONFIG_DIR));
@@ -283,7 +283,7 @@ export function describeDestructivePath(path) {
   if (protection) return protection;
   const target = canonicalPath(resolveAbsPath(path));
   if (protectedRoots().some((root) => containsPath(target, canonicalRoot(root)))) {
-    return "Refusing to remove or move a directory containing EDITH user-managed files.";
+    return "Refusing to remove or move a directory containing Wingman user-managed files.";
   }
   return describeDeletionHazard(path);
 }
@@ -301,10 +301,10 @@ export function namesDataStream(path) {
 }
 
 export function describeProtection(path) {
-  if (isPrivateConfigFile(path)) return "EDITH private configuration is not exposed to the model.";
-  if (namesDataStream(path)) return "A \":\" after the drive names an alternate data stream of another file on Windows, not a file of its own. EDITH's file tools do not write, move or delete streams.";
-  if (isSettingsFile(path)) return "EDITH settings and AGENTS.md are user-managed. Use /settings or /agents instead.";
-  if (isProtectedPath(path)) return "EDITH's own configuration, skills, tools, and session files are user-managed.";
+  if (isPrivateConfigFile(path)) return "Wingman private configuration is not exposed to the model.";
+  if (namesDataStream(path)) return "A \":\" after the drive names an alternate data stream of another file on Windows, not a file of its own. Wingman's file tools do not write, move or delete streams.";
+  if (isSettingsFile(path)) return "Wingman settings and AGENTS.md are user-managed. Use /settings or /agents instead.";
+  if (isProtectedPath(path)) return "Wingman's own configuration, skills, tools, and session files are user-managed.";
   return "";
 }
 
@@ -312,7 +312,7 @@ export function describeProtection(path) {
 // or a filesystem root: a mistaken recursive delete there would be unrecoverable.
 export function describeDeletionHazard(path) {
   const target = canonicalPath(resolveAbsPath(path));
-  // The chat's chosen folder and the directory EDITH was started from.
+  // The chat's chosen folder and the directory Wingman was started from.
   const forbidden = [[workspaceDirectory(), "current workspace"], [process.cwd(), "current workspace"], [homedir(), "home directory"]];
   for (const [candidate, label] of forbidden) {
     const canonical = canonicalRoot(candidate);

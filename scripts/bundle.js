@@ -1,4 +1,4 @@
-// Builds one zip of the last commit for moving EDITH to another computer
+// Builds one zip of the last commit for moving Wingman to another computer
 // (for example through OneDrive). The zip holds the tracked source and the
 // official Electron archive once, at vendor/electron/, so the destination
 // needs no download: no .git history and no node_modules. Run `npm ci` on

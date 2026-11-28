@@ -74,7 +74,7 @@ async function httpRetrieve(url, onChunk, { maxBytes = Infinity, timeoutMs = DOW
       const cause = `${error.cause?.code ?? ""} ${error.cause?.message ?? error.message}`;
       if (/CERT|certificate|self[- ]signed|issuer/i.test(cause)) {
         throw new Error(`The update server's certificate is not trusted on this computer (${cause.trim()}). This usually means the network inspects HTTPS ` +
-          "with a company certificate. EDITH trusts the Windows certificate store, so ask IT to install the company root certificate there.", { cause: error });
+          "with a company certificate. Wingman trusts the Windows certificate store, so ask IT to install the company root certificate there.", { cause: error });
       }
       if (UNREACHABLE.test(cause)) throw new Error(`Could not reach the update server ${new URL(url).host}: ${cause.trim()}. Try again later.`, { cause: error });
       throw error;

@@ -310,7 +310,7 @@ test("the renderer keeps turn files as bounded plain data", () => {
   assert.equal(Object.values(chat.turns)[0].files, undefined, "an empty list adds nothing");
 });
 
-test("Settings, Storage lists Downloads and Outputs among EDITH's own folders", () => {
+test("Settings, Storage lists Downloads and Outputs among Wingman's own folders", () => {
   assert.equal(FOLDERS.downloads, join(CONFIG_DIR, "downloads"));
   assert.equal(FOLDERS.outputs, join(CONFIG_DIR, "outputs"));
   const settings = readFileSync(join(originalCwd, "src/desktop/renderer/SettingsPanel.jsx"), "utf8");
@@ -335,8 +335,8 @@ test("main reveals only recorded files and opens only the chat's own folder (#21
 function writeManual(root) {
   const docs = join(root, "docs");
   mkdirSync(docs, { recursive: true });
-  writeFileSync(join(root, "README.md"), "# EDITH\n\nSee [Bots](docs/bots.md) first.\n\n## Documentation\n\n- [Schedules](docs/scheduled-tasks.md)\n- [Bots](docs/bots.md)\n");
-  writeFileSync(join(docs, "scheduled-tasks.md"), "# Scheduled tasks\r\n\r\nTasks run on a schedule while EDITH is open.\r\n\r\n## Moving a task\r\n\r\nEdit its time on the Schedule page, or see [Bots](bots.md#run-now).\r\n\r\n```\r\n## not a heading\r\nedith schedule run 3\r\n```\r\n");
+  writeFileSync(join(root, "README.md"), "# Wingman\n\nSee [Bots](docs/bots.md) first.\n\n## Documentation\n\n- [Schedules](docs/scheduled-tasks.md)\n- [Bots](docs/bots.md)\n");
+  writeFileSync(join(docs, "scheduled-tasks.md"), "# Scheduled tasks\r\n\r\nTasks run on a schedule while Wingman is open.\r\n\r\n## Moving a task\r\n\r\nEdit its time on the Schedule page, or see [Bots](bots.md#run-now).\r\n\r\n```\r\n## not a heading\r\nedith schedule run 3\r\n```\r\n");
   writeFileSync(join(docs, "bots.md"), "# Bots\n\nA bot keeps doing one job.\n\n## Run now\n\nStarts the bot. Its schedule stays.\n\n### Details\n\nNone.\n");
   writeFileSync(join(docs, "microsoft-365.md"), "# Microsoft 365\n\n<!-- a maintainer note -->\nSign in from Settings.\n");
   writeFileSync(join(docs, "commands.md"), "# Commands\n\n## /generated\n\nFrom the catalog.\n");
@@ -453,7 +453,7 @@ test("the terminal's /docs lists the topics and shows one; /help keeps its text"
   await agent.submit("/docs zebra-giraffe");
   assert.match(notices.at(-1)[1], /No topic matches "zebra-giraffe"/);
   await agent.submit("/help");
-  assert.deepEqual(notices.at(-1), ["EDITH help", HELP_TEXT]);
+  assert.deepEqual(notices.at(-1), ["Wingman help", HELP_TEXT]);
   agent.quit();
 });
 

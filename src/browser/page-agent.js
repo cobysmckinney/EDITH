@@ -1,4 +1,4 @@
-// The script EDITH's browser runs inside a page, in an isolated world (the
+// The script Wingman's browser runs inside a page, in an isolated world (the
 // page's own scripts cannot see or change it). It turns the page into a
 // compact outline whose controls carry refs ("e12"), and resolves a ref back
 // to its element for an action. Refs live as long as the document: after a

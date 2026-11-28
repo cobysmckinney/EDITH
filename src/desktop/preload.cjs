@@ -27,7 +27,7 @@ const callChat = (channel, chatId, ...args) => {
   try { return invoke(channel, checkChat(chatId), ...args); }
   catch (error) { return Promise.reject(error); }
 };
-// EDITH's browser (the Browser panel). Tab ids, addresses and bounds are
+// Wingman's browser (the Browser panel). Tab ids, addresses and bounds are
 // checked here and again in main; a page in the browser has no bridge at all.
 const TAB_ID = /^t[1-9][0-9]{0,5}$/;
 const callTab = (channel, tabId, ...args) => (typeof tabId === 'string' && TAB_ID.test(tabId)
@@ -65,7 +65,7 @@ const browser = Object.freeze({
   chooseCertificate: (tabId, requestId, index = null) => (typeof requestId === 'string' && /^c[1-9][0-9]{0,8}$/.test(requestId)
     && (index === null || (Number.isSafeInteger(index) && index >= 0 && index < 50))
     ? callTab('browser:certificate', tabId, requestId, index) : Promise.reject(new Error('Invalid certificate choice.'))),
-  // Hands back a tab EDITH handed to the user: done (true) or "I can't do
+  // Hands back a tab Wingman handed to the user: done (true) or "I can't do
   // this" (false). Resolves false when no hand-off is waiting there.
   handoff: (tabId, done) => (typeof done === 'boolean' ? callTab('browser:handoff', tabId, done) : Promise.reject(new Error('Invalid hand-off answer.'))),
   // Signs out of every site: clears the browser's cookies, site data and cache.
@@ -169,7 +169,7 @@ contextBridge.exposeInMainWorld('edith', Object.freeze({
   openExternal: url => (typeof url === 'string' && url.length <= 2048 ? invoke('open-external', url) : Promise.reject(new Error('Invalid link.'))),
   // since: when the welcome brief was last seen (ISO time); its runs since then are listed.
   overview: (since = null) => invoke('overview', typeof since === 'string' && since.length <= 40 ? since : null),
-  // "Run scheduled tasks and bots when EDITH is closed": status, and on/off.
+  // "Run scheduled tasks and bots when Wingman is closed": status, and on/off.
   autostart: Object.freeze({
     status: () => invoke('autostart'),
     set: enabled => (typeof enabled === 'boolean' ? invoke('autostart-set', enabled) : Promise.reject(new Error('Invalid setting.'))),

@@ -8,7 +8,7 @@
 //            chat's approval mode like any other change.
 //   outward  reaches other people or cannot be taken back: sending, replying,
 //            forwarding, answering or changing meetings, deleting, sharing,
-//            mailbox rules and settings, and every write EDITH does not
+//            mailbox rules and settings, and every write Wingman does not
 //            recognise. Always asks the user; refused in unattended runs.
 //
 // The default is outward: a write is only "write" when its path is on the
@@ -122,7 +122,7 @@ function bodyValues(body, name) {
   return Object.keys(body).filter((key) => key.toLowerCase() === name).map((key) => body[key]);
 }
 
-// Whether a new event invites anyone. A body EDITH cannot inspect counts as
+// Whether a new event invites anyone. A body Wingman cannot inspect counts as
 // inviting.
 function invitesAttendees(body) {
   if (!body || typeof body !== "object" || Array.isArray(body)) return true;
@@ -170,7 +170,7 @@ function classifyCalendarWrite(verb, names, body) {
     if (place.includes("calendarview")) return outward(EXISTING_EVENT);
     // Create or rename a calendar or group. Anything else below one is not routine.
     if (isCalendarItself(place) && (verb === "POST" || verb === "PATCH")) return write();
-    return outward("changes a part of your calendar that EDITH does not treat as routine");
+    return outward("changes a part of your calendar that Wingman does not treat as routine");
   }
   const below = place.slice(eventsAt + 1);
   // A new event: an appointment for yourself, unless it invites someone.
@@ -223,5 +223,5 @@ export function classifyGraphRequest({ method, path, body } = {}, { nested = fal
   if (movesOutOfSight(names, body)) return outward("moves an item into Recoverable Items, where it is hidden and later purged");
   if (ROUTINE_AREAS.has(names[1])) return write();
   if (names[1] === "outlook" && names[2] === "mastercategories") return write();
-  return outward("changes a part of your account that EDITH does not treat as routine");
+  return outward("changes a part of your account that Wingman does not treat as routine");
 }

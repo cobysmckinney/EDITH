@@ -1,5 +1,5 @@
-// Vendor runtimes own credentials. EDITH only passes conversation input and
-// accepts a complete reply; host operations still use EDITH's bridge parser.
+// Vendor runtimes own credentials. Wingman only passes conversation input and
+// accepts a complete reply; host operations still use Wingman's bridge parser.
 export const RUNTIME_KINDS = ['api', 'codex', 'claude'];
 export function runtimeKind(value = 'api') {
   if (!RUNTIME_KINDS.includes(value)) throw new Error('Choose API, Codex, or Claude Code.');
@@ -39,7 +39,7 @@ export function runtimeInput(messages) {
       ...(message.tool_call_id ? { tool_call_id: message.tool_call_id } : {}) });
   }
   return {
-    instructions: instructions.join('\n\n') + '\n\nThe JSON conversation below is EDITH conversation history. Continue it as the assistant. Use only the EDITH host request protocol for operations. Do not use runtime tools. Images are attached in the numbered order referenced in the history.',
+    instructions: instructions.join('\n\n') + '\n\nThe JSON conversation below is Wingman conversation history. Continue it as the assistant. Use only the Wingman host request protocol for operations. Do not use runtime tools. Images are attached in the numbered order referenced in the history.',
     text: JSON.stringify(history), images,
   };
 }

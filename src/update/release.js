@@ -1,4 +1,4 @@
-// What release this copy of EDITH is, and the release manifest format.
+// What release this copy of Wingman is, and the release manifest format.
 // A copy installed from a release zip has release.json at its root (added by
 // scripts/release-ftp.js); a git checkout reports its commit instead and is
 // updated with git, never by overwriting its files.
@@ -102,7 +102,7 @@ function parseFiles(files) {
     return { path, sha256, size };
   });
   if (total > MAX_RELEASE_BYTES) throw new Error("The release is too large.");
-  if (!seen.has("src/main.js")) throw new Error("The release manifest does not contain EDITH.");
+  if (!seen.has("src/main.js")) throw new Error("The release manifest does not contain Wingman.");
   return parsed;
 }
 

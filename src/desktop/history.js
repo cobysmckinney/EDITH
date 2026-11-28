@@ -7,12 +7,12 @@
 // A conversation open in a chat of this window is changed through that chat
 // (the chat saves it, src/desktop/chats.js); the saved records nobody holds
 // are rewritten here (src/sessions.js updateSavedConversation). A record a
-// running EDITH elsewhere holds is that process's: the change is refused.
+// running Wingman elsewhere holds is that process's: the change is refused.
 import { savedSessionInfo, updateSavedConversation, historyStorage, cleanConversationTitle } from '../sessions.js';
 import { searchConversations } from '../learning/session-index.js';
 
 export const MAX_SEARCH_CHARS = 500;
-const HELD_ELSEWHERE = 'This conversation is open in another EDITH window or terminal. Change it there, or close it first.';
+const HELD_ELSEWHERE = 'This conversation is open in another Wingman window or terminal. Change it there, or close it first.';
 
 export function validSearchQuery(query) {
   if (typeof query !== 'string' || !query.trim() || query.length > MAX_SEARCH_CHARS) throw new Error(`Search for 1 to ${MAX_SEARCH_CHARS} characters.`);

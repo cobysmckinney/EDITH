@@ -120,7 +120,7 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave }) {
           <option value={OTHER_PRESET}>Other (OpenAI-compatible)</option>
         </select>
       </Field>}
-      {values.kind !== 'api' && <p className="wide">{values.kind === 'codex' ? 'Install Codex and run codex login on this computer.' : 'Sign in with Claude Code on this computer.'} EDITH uses that local sign-in. Check the connection to list the available models. EDITH handles tool actions and permissions.</p>}
+      {values.kind !== 'api' && <p className="wide">{values.kind === 'codex' ? 'Install Codex and run codex login on this computer.' : 'Sign in with Claude Code on this computer.'} Wingman uses that local sign-in. Check the connection to list the available models. Wingman handles tool actions and permissions.</p>}
       <Field label="Name" hint="How it appears in the model picker.">
         <input value={values.name} onChange={event => change('name', event.target.value)} placeholder={preset?.name ?? (values.kind === 'api' ? 'My server' : '')} />
       </Field>
@@ -143,7 +143,7 @@ function ProviderEditor({ provider, onSaved, onCancel, useAfterSave }) {
             placeholder={models ? 'Type to search the list' : 'Model ID'} autoComplete="off" />
         </div>
         {models && <ModelChoices models={models} filter={values.model} onPick={pickModel} />}
-        <small>{models ? 'Choose a model; EDITH then checks its tool calls.' : provider ? 'Added to this provider’s recent models. Check the connection to list its models.' : 'Check the connection to list the models, or type an ID.'}</small>
+        <small>{models ? 'Choose a model; Wingman then checks its tool calls.' : provider ? 'Added to this provider’s recent models. Check the connection to list its models.' : 'Check the connection to list the models, or type an ID.'}</small>
       </div>
       {values.kind === 'api' && <>
       <Field label="Tool mode" hint={nativeNote || 'Text bridge works through any gateway; native function calling is faster where it gets through.'}>
@@ -216,7 +216,7 @@ export function ProvidersSettings({ view, onChanged, onUse, onError }) {
   const useFirstModel = provider => provider.models[0] ? onUse(provider.id, provider.models[0]) : setEditing(provider.id);
   const addButton = editing !== 'new' && <button type="button" className="outline-button small-button add-provider" onClick={() => setEditing('new')}><Icon name="plus" size={14} /> Add a provider</button>;
   return <SettingsGroup id="settings-providers" title="Providers" action={addButton}
-    description="The services EDITH can send your messages to. Switch between them from the model picker in the chat.">
+    description="The services Wingman can send your messages to. Switch between them from the model picker in the chat.">
       {view.providers.map(provider => editing === provider.id
         ? <ProviderEditor key={provider.id} provider={provider} onSaved={saved} onCancel={() => setEditing(null)} />
         : <div key={provider.id} className="provider-row">
@@ -226,7 +226,7 @@ export function ProvidersSettings({ view, onChanged, onUse, onError }) {
               {provider.id !== view.active && view.balance?.providers.some(entry => entry.id === provider.id) && <span className="tag tag-brass">Balancing</span>}
               <span className="tag">{MODE_LABEL[provider.toolMode]}</span>
               {(!provider.kind || provider.kind === 'api') && !provider.keyConfigured && <span className="tag tag-rose">No key</span>}
-              {providerOff(provider) && <span className="tag tag-rose" title="It reported a usage limit. EDITH uses it again the next day.">Usage limit, off {offUntilLabel(provider)}</span>}
+              {providerOff(provider) && <span className="tag tag-rose" title="It reported a usage limit. Wingman uses it again the next day.">Usage limit, off {offUntilLabel(provider)}</span>}
             </div>
             <div className="row-sub">{provider.kind === 'codex' ? 'Local Codex sign-in' : provider.kind === 'claude' ? 'Local Claude Code sign-in' : provider.apiUrl}{provider.id === view.active && view.model ? `, ${view.model}` : ''}{view.balance?.enabled && provider.catalogSize ? `, ${provider.catalogSize} models listed` : ''}</div>
           </div>

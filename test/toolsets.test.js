@@ -67,7 +67,7 @@ async function agentWith(api, ui = mockUi()) {
 }
 const toolNames = (request) => (request.options.tools ?? []).map((tool) => tool.function.name);
 const promptText = (request) => JSON.stringify(request.messages);
-const toolResults = (agent) => agent.conversation.filter((message) => message.role === "tool" || /^EDITH HOST RESULT/.test(message.content ?? ""))
+const toolResults = (agent) => agent.conversation.filter((message) => message.role === "tool" || /^WINGMAN HOST RESULT/.test(message.content ?? ""))
   .map((message) => message.content);
 // These tests use the health group (Windows admin pack) as their example.
 const healthGroup = toolsets.toolGroup("health");
@@ -223,7 +223,7 @@ test("unknown saved group ids are dropped on resume", needsHealthGroup, async ()
 for (const mode of ["native", "bridge"]) test(`${mode}: a researcher subagent keeps its own read-only tools, without groups or load_tools`, async () => {
   config(mode);
   const seen = [];
-  const isChild = (messages) => JSON.stringify(messages).includes("EDITH SUBAGENT: researcher");
+  const isChild = (messages) => JSON.stringify(messages).includes("WINGMAN SUBAGENT: researcher");
   const api = async (messages, _onText, _signal, options) => {
     if (isChild(messages)) {
       seen.push({ messages, options });

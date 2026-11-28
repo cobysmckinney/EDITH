@@ -1,4 +1,4 @@
-// When EDITH may move keyboard focus by itself.
+// When Wingman may move keyboard focus by itself.
 //
 // A prompt that appears, or a reply that finishes, used to take focus
 // wherever the user was. Mid-sentence that sent the next Space or Enter to

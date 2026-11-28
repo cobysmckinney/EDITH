@@ -36,7 +36,7 @@ on `edith:<channel>` and the main process rejects requests from any other frame.
 | Method | Returns | Notes |
 | --- | --- | --- |
 | `list()` | `ChatsView` | Same payload as `chats:status`. |
-| `create({ title?, activate? = true })` | `ChatSummary` | Starts the agent once EDITH is configured. At most 24 open chats. |
+| `create({ title?, activate? = true })` | `ChatSummary` | Starts the agent once Wingman is configured. At most 24 open chats. |
 | `close(chatId)` | `{ closed, sessionId, activeChatId }` | Cancels work (bounded, 5 s), saves a recovery checkpoint (or, with recovery off, an automatic save that a later one of the same conversation replaces), quits the agent. Closing the active chat activates the most recently used remaining chat (open ones first); closing the last chat opens a new one. |
 | `rename(chatId, title)` | `ChatSummary` | Sets a custom title (kept across restarts). |
 | `settle(chatId, settled = true)` | `{ settled, activeChatId }` | Marks the chat's work complete (saved to History, shown under Settled) or reopens it. Settling the active chat activates the most recently used open chat (or keeps it active when there is none); no chat is created. Rejects while the chat works or has no conversation. Sending a message reopens a settled chat. |
@@ -49,7 +49,7 @@ on `edith:<channel>` and the main process rejects requests from any other frame.
 | `setForeground(allowed)` (on `edith.chats`) | boolean | Foreground Cua control for the whole app (boolean only, validated in the preload and main). Every chat's `meta.foreground` follows. Allowed while chats work. |
 | `setMode(chatId, mode)` | `mode` | The chat's approval mode: `'ask'`, `'auto'` or `'plan'` (validated in the preload and main). Allowed while the chat works. The current mode is `meta.approvalMode`. |
 | `pickDirectory(chatId)` | path or `null` | Shows a folder dialog in the main process and makes the chosen folder the chat's working folder: its relative paths, `run_shell`, approvals' workspace, the model's `Workspace` and AGENTS.md guidance use it (`src/workspace.js`). The renderer never supplies a path. Resolves the folder now in use; a cancelled dialog changes nothing. Rejects while the chat works or awaits an answer. The folder is `meta.directory`, is saved with the open-chat list and the conversation, and survives `/new`. Changing it ends the chat's shell (and Administrator) session. |
-| `clearDirectory(chatId)` | `null` | Back to the default workspace (the directory EDITH was started from). Same rules as `pickDirectory`. |
+| `clearDirectory(chatId)` | `null` | Back to the default workspace (the directory Wingman was started from). Same rules as `pickDirectory`. |
 | `openDirectory(chatId)` | `true` | Opens the chat's folder (`meta.directory`), or the default workspace without one, in the file manager. The folder is the chat's own; the renderer sends none. Rejects when it no longer exists. |
 | `revealFile(chatId, fileId)` | `true` | "Show in folder" for a file a reply wrote: selects it in the file manager (`shell.showItemInFolder`), never opens it. `fileId` is an id from that chat's `turn-files` events; main looks the path up in the chat's own record. Rejects any id the chat did not record (`That file is not one this chat recorded.`) and a file that is gone. |
 | `closeAdmin(chatId)` | `boolean` | Ends that chat's elevated (Administrator) PowerShell session (`true` if one was running). The header's "Admin session ×" button. |
@@ -109,8 +109,8 @@ History (`window.edith`, all on History's rows, so never a bot's):
 | --- | --- | --- |
 | `sessions()` | rows | One per conversation, newest first: `{ id, ids, title, customTitle, savedAt, model, messageCount, recovery, workspace, directory, kept, bytes }`. `id` is its newest record, `ids` all of them. Every conversation stays until deleted, within History's budget (`historyStorage`): past it the oldest that are not kept are removed. |
 | `searchSessions(query)` | `{ results: [{ id, snippet }], pending }` | Conversations whose saved text holds every word of `query` (1 to 500 characters; a word of 4+ letters also matches as a prefix), best first, at most 20. `id` is a row's id; `snippet` is plain, redacted text: render it as text. Each call indexes a bounded number of changed sessions; `pending > 0` means older ones are not indexed yet and searching again includes more. |
-| `renameSession(id, title)` | `true` | Names the conversation (1 to 80 characters). A conversation open in a chat is renamed through that chat. Rejects when another EDITH process holds it. |
-| `keepSession(id, kept)` | `true` | Keep or let go, for every record of the conversation (through its chat when one has it open). Rejects when another EDITH process holds it. |
+| `renameSession(id, title)` | `true` | Names the conversation (1 to 80 characters). A conversation open in a chat is renamed through that chat. Rejects when another Wingman process holds it. |
+| `keepSession(id, kept)` | `true` | Keep or let go, for every record of the conversation (through its chat when one has it open). Rejects when another Wingman process holds it. |
 | `historyStorage()` | `{ conversations, kept, bytes, limits: { conversations, bytes } }` | What History holds and its budget (Settings, Storage). A scheduled run's session takes space but is not a conversation. |
 
 Also on `edith.bots`: `view()` (bots with mission, notebook, recent runs and
@@ -126,7 +126,7 @@ them newest first: `{ version, at, by, run, from, chars, diff, text }`, where
 ("  ", "- ", "+ " lines) from the version before it, or null. A bot's
 `recentRuns` are newest first, each `{ started, finished, outcome,
 session, report, errors, notebookVersion }`: `report` is the run's reply
-('' when it gave none), `errors` the list EDITH recorded for the run
+('' when it gave none), `errors` the list Wingman recorded for the run
 (src/run-records.js), and `notebookVersion` the version that run wrote, or
 null. The tag colour of an `outcome` comes from src/outcomes.js.
 `action(id, 'restore-notebook-version', n)` makes version n current again
@@ -144,7 +144,7 @@ id, runs and saved runs, which then leave `sessions()`; the view has `bot`:
 its id). Health checks cannot become bots. The `schedule()` and bots views
 also have `background`: `{ supported, enabled, running, current?,
 switchedOffElsewhere?, reason? }`, whether scheduled tasks and bots run
-while EDITH is closed (the sign-in entry; `autostart.status()` reads it
+while Wingman is closed (the sign-in entry; `autostart.status()` reads it
 again, `autostart.set(enabled)` takes a boolean, creates or removes the entry
 and resolves the new status). `scheduler.role` says which kind of process
 runs the scheduler: `desktop`, `terminal` or `background`.
@@ -178,18 +178,18 @@ text, for Copy); both are plain text, never HTML. `customTools()` returns
 ~/.edith/tools (`name` and `effect` empty when `error` says why the file did not
 load); `openFolder('tools')` opens that folder. The renderer never writes it.
 `dataExport(includeKeys)` shows a folder dialog in main and exports into a new
-`EDITH export <date>` folder there: `{ folder, keysIncluded, removedKeys,
+`Wingman export <date>` folder there: `{ folder, keysIncluded, removedKeys,
 categories: [{ label, files }], notMoved }`, or `null` when cancelled.
 `dataImportPreview()` shows a folder dialog and returns `{ folder, createdAt,
 edith, keysIncluded, categories: [{ label, conflict }], command, notMoved }`:
-import itself refuses while EDITH runs, so the page shows `command` to run
-after closing EDITH. Paths never come from the renderer. `useModel` with a `chatId` changes that chat's
+import itself refuses while Wingman runs, so the page shows `command` to run
+after closing Wingman. Paths never come from the renderer. `useModel` with a `chatId` changes that chat's
 own provider and model, and only that chat must be idle; without one it changes
 the process-wide default. `edith.chats.routing(chatId)` and
 `edith.chats.context(chatId)` return the providers a chat's requests use and
 its context-window numbers.
 
-`openFolder(name)` opens one of EDITH's own folders by name: `skills`,
+`openFolder(name)` opens one of Wingman's own folders by name: `skills`,
 `memory`, `debug`, `logs`, `attachments`, `runs`, `scripts`, `subagents`,
 `tools`, `changes` (only with the Windows admin pack), `downloads` (documents
 `web_fetch` saved) and `outputs` (full outputs of long commands).
@@ -238,7 +238,7 @@ here get a dated `note` ("Added in Settings, YYYY-MM-DD"); "Always allow" adds
 `memories()`, `saveMemory` and `deleteMemory` return every memory, newest first:
 `{ name, description, type, updated, content, provenance, project, application,
 observedAt, status, replaces, replacedBy, learnedFrom }`. `provenance` is
-`user-explicit` (the user said or typed it), `inferred` (EDITH's guess) or
+`user-explicit` (the user said or typed it), `inferred` (Wingman's guess) or
 `legacy` (not recorded); `saveMemory` always stores `user-explicit`. `status` is
 `active` or `replaced` (a newer memory, `replacedBy`, took its place; show these
 apart, folded). `learnedFrom` is `null` or `{ sessionId, title }`, the
@@ -251,7 +251,7 @@ model-influenced: render it as plain text.
 
 ### Browser (`window.edith.browser`)
 
-EDITH's own browser (`src/desktop/browser-view.js`). Its tabs are native views
+Wingman's own browser (`src/desktop/browser-view.js`). Its tabs are native views
 owned by the main process; the renderer draws the panel around the shown tab
 and tells main where the page area is. A page in the browser has no preload
 and cannot call any of this.
@@ -266,22 +266,22 @@ and cannot call any of this.
 | `focus()` | `true` | Gives the keyboard to the shown page. |
 | `answerDialog(tabId, accept, text = null)` | boolean | Answers the tab's waiting page dialog: OK (`true`) or Cancel, with a prompt's text (at most 2,000 characters). `false` when none is waiting. |
 | `chooseCertificate(tabId, requestId, index = null)` | boolean | Answers a site's request for a client certificate (a smart card's, or one installed on this computer): `index` is the chosen one's place in the request's `choices`, `null` continues without a certificate. `false` when that request is no longer waiting. Only the user answers; the browser tool cannot. |
-| `handoff(tabId, done)` | boolean | Hands back a tab EDITH handed to the user (`tab.handoff`): `done` `true` is "Done, continue", `false` is "I can't do this". `false` when no hand-off is waiting there. |
+| `handoff(tabId, done)` | boolean | Hands back a tab Wingman handed to the user (`tab.handoff`): `done` `true` is "Done, continue", `false` is "I can't do this". `false` when no hand-off is waiting there. |
 | `clearData()` | `true` | Clears the browser's cookies, site data and cache, then reloads the tabs. |
 | `showDownload(downloadId)` | `true` | Shows a finished download in its folder. The renderer never sees or sends a path. |
 
 ```
 BrowserView = { tabs: Tab[], activeTabId, downloads: [{ id, name, state, received, total }] }
 Tab = { id, title, url, loading, canGoBack, canGoForward,
-        agent,      // EDITH acted in this tab moments ago
+        agent,      // Wingman acted in this tab moments ago
         crashed,
         dialog,     // { type: 'alert'|'confirm'|'prompt', message, default_text? } waiting for an answer, or null
         certificate, // a site waiting for the user's client certificate, or null:
                     // { id, site, choices: [{ name, issuer, serial, expires, expired, uses: string[] }] }
-        handoff }   // EDITH handed this tab to the user, or null: { reason, waiting }.
+        handoff }   // Wingman handed this tab to the user, or null: { reason, waiting }.
                     // reason is model text (at most 200 characters): render it as text.
-                    // waiting: EDITH holds its work (show with wait) until handoff() or
-                    // 10 minutes; otherwise it is a notice that goes when EDITH acts there.
+                    // waiting: Wingman holds its work (show with wait) until handoff() or
+                    // 10 minutes; otherwise it is a notice that goes when Wingman acts there.
 ```
 
 Tabs a scheduled or bot run opened (`src/browser/run-channel.js`) are listed
@@ -298,11 +298,11 @@ waits until the user picks one of `choices` (at most 50, from the operating
 system's certificate store, a smart card's among them) or continues without
 one. The renderer sees only these descriptions; the certificate and its key
 stay in the main process and the store. Chromium remembers the answer for
-that site until EDITH restarts. The request disappears when the tab loads
+that site until Wingman restarts. The request disappears when the tab loads
 something else, stops or closes.
 
 Global events: `browser-state` `{ view }` whenever tabs, loading, titles,
-dialogs, certificate requests or downloads change; `browser-show` `{ tab, requested }` when EDITH
+dialogs, certificate requests or downloads change; `browser-show` `{ tab, requested }` when Wingman
 opened a page (`requested: false`; open the panel unless the user closed it)
 or asks the user to look at a tab (`requested: true`; always open it);
 `browser-focus-address` when Ctrl+L was pressed in a page; `app-shortcut`
@@ -333,7 +333,7 @@ Settings, Subagents. Overrides live in `~/.edith/subagents/settings.json`
 Saved PowerShell scripts in `~/.edith/scripts` (see `src/scripts.js`). Names
 match `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`; the preload rejects anything else
 before it reaches the main process, which validates again. The renderer never
-runs a script: "Ask EDITH to run" only prefills the composer with a
+runs a script: "Ask Wingman to run" only prefills the composer with a
 `script_run` request, which then goes through the normal approval.
 
 | Method | Resolves to | Notes |
@@ -342,7 +342,7 @@ runs a script: "Ask EDITH to run" only prefills the composer with a
 | `script(name, version?)` | script detail | Text (show as plain text only), parameters, requires, risks, versions, run stats, and `diff` against the previous version. `version` is a positive integer. |
 | `deleteScript(name)` | `scripts()` result | Moves the script to `~/.edith/scripts/.archive`. |
 | `exportScript(name)` | `{ path, ... }` or `null` | The main process shows a save dialog and writes the current version there; `null` when cancelled. The renderer never supplies a path. |
-| `chooseScriptImport()` | import preview or `null` | The main process shows an open dialog for a `.ps1` file and checks it like `script_save` (syntax, risks, admin). Resolves `{ token, path, file, bytes, lines, encoding, text, name, exists, description, errors, risks, admin }`; `token` is `null` when the file has syntax errors. A file EDITH may not import (its own files, not UTF-8/UTF-16 text, too large) rejects. |
+| `chooseScriptImport()` | import preview or `null` | The main process shows an open dialog for a `.ps1` file and checks it like `script_save` (syntax, risks, admin). Resolves `{ token, path, file, bytes, lines, encoding, text, name, exists, description, errors, risks, admin }`; `token` is `null` when the file has syntax errors. A file Wingman may not import (its own files, not UTF-8/UTF-16 text, too large) rejects. |
 | `importScript(token, { name, description, overwrite })` | `script_save` result | Saves the chosen file under that name; `token` is a 32-hex string from the preview, valid once. A taken name without `overwrite` resolves `{ exists: true }` and keeps the token. A file changed since the preview is not saved. |
 | `restoreScript(name, version)` | script detail | Saves stored version `version` (earlier than the current one) as the next version; nothing is removed. |
 
@@ -351,12 +351,12 @@ runs a script: "Ask EDITH to run" only prefills the composer with a
 
 ### Recorded changes (`window.edith`)
 
-The Changes page: EDITH's recorded system changes in `~/.edith/changes`
+The Changes page: Wingman's recorded system changes in `~/.edith/changes`
 (see `src/changes.js`), read by `src/desktop/changes-data.js`, which the main
 process imports only where the Windows admin pack is available; elsewhere the
 page is absent and every method rejects. Ids match `^CHG-\d{8}-\d{3,}$`; the
 preload rejects anything else and the main process validates again. The page
-only reads: "Ask EDITH to roll back" and "Ask EDITH to verify" prefill the
+only reads: "Ask Wingman to roll back" and "Ask Wingman to verify" prefill the
 composer with a `change_rollback` / `change_verify` request, and
 `change_rollback` always asks the user before it changes anything.
 
@@ -423,7 +423,7 @@ or refresh token is ever part of it.
 | `refresh()` | `status()` result | "Check now": renews the sign-in at once. |
 
 `microsoft`: `{ signedIn, account: { username, name, cloud, tenant, permissions, abilities, signedInAt } | null, problem, saved, phase, method, code, error, refreshedAt, refreshHours, refreshError, clouds, cloud }`.
-`abilities` says in plain words what each granted permission lets EDITH do
+`abilities` says in plain words what each granted permission lets Wingman do
 (display only: the page never chooses permissions).
 `phase` is `idle`, `signing-in` (started here), `signing-in-chat` or
 `refreshing`. `code` is `{ userCode, verificationUri }` during a device-code
@@ -440,7 +440,7 @@ The composer's microphone and Settings, General, Dictation
 this computer with Parakeet Unified English 0.6B (sherpa-onnx, in a utility
 process); audio and text never leave it, and diagnostics keep only lengths
 and timings. The window may use the microphone only while the model is
-installed, only from EDITH's own page and only for audio; every other
+installed, only from Wingman's own page and only for audio; every other
 permission (camera, screen, notifications, ...) is refused.
 
 | Method | Resolves to | Notes |
@@ -500,7 +500,7 @@ batched per chat). Events without `chatId` are global.
   ChatSummary = { id, title, customTitle, status, phase, promptKind, outcome, unseen, active,
                   createdAt, lastActivity, sessionId, ready, admin, settled, settledAt,
                   kept,         // History keeps its conversation (Keep)
-                  background,   // true while another EDITH process finishes this chat's task
+                  background,   // true while another Wingman process finishes this chat's task
                   selection,    // the chat's own { providerId, model }, or null
                   botId }       // the bot this chat is with (see Bot chats), or null
   status: 'idle' | 'working' | 'awaiting_approval' | 'error' | 'done'
@@ -536,8 +536,8 @@ batched per chat). Events without `chatId` are global.
 | `meta` | `{ meta: { guidanceEnabled, toolMode, approvalMode, skillCount? }, model }`. `approvalMode`: `ask`, `auto` or `plan`. `foreground`: whether the computer tool may take focus (process-wide). `directory`: the folder the chat works in (a full path), or `null` for the default workspace; show it as plain text. |
 | `state` | `{ phase, busy }` live status line |
 | `run-start` / `finished` | `finished: { outcome }` e.g. `Finished`, `Stopped`, `Needs attention`, `Verified`, `Partial`, `Paused` (out of quota; the task continues by itself after the reset, see the following SYSTEM message) |
-| `message` | `{ entry: { id, role, text } }` (`YOU`, `EDITH`, `THINKING`, `ERROR`, `SYSTEM`, `HISTORY`, `RUN REPORT`, ...); render as text/safe Markdown, never raw HTML. After a `reset` from `/resume`, the saved conversation arrives as `HISTORY` (the user's messages) and `EDITH` (replies, without their host requests) entries outside any run, with host results and notes as `TOOL HISTORY` (diagnostics), then one `SESSION` entry: `Conversation resumed. Nothing from it was run again.`, followed by a line each only when the saved model, workspace or tool mode differs. Show `SESSION` as a quiet divider. |
-| `follow-up` | `{ status, text }` a follow-up sent while the task runs (`updateTask`). `queued`: show `text` as waiting; a newer `queued` replaces it. `applied`: EDITH read it; remove the waiting copy (the same text follows as a `YOU` message). `cancelled`: the task stopped first; remove it and put `text` back in the message box if that is empty. A `finished` with one still waiting does the same, except for outcome `Paused` (the task continues by itself and still reads it). Replayed with the chat; a replayed `cancelled` must not refill the message box. |
+| `message` | `{ entry: { id, role, text } }` (`YOU`, `EDITH`, `THINKING`, `ERROR`, `SYSTEM`, `HISTORY`, `RUN REPORT`, ...); render as text/safe Markdown, never raw HTML. After a `reset` from `/resume`, the saved conversation arrives as `HISTORY` (the user's messages) and `Wingman` (replies, without their host requests) entries outside any run, with host results and notes as `TOOL HISTORY` (diagnostics), then one `SESSION` entry: `Conversation resumed. Nothing from it was run again.`, followed by a line each only when the saved model, workspace or tool mode differs. Show `SESSION` as a quiet divider. |
+| `follow-up` | `{ status, text }` a follow-up sent while the task runs (`updateTask`). `queued`: show `text` as waiting; a newer `queued` replaces it. `applied`: Wingman read it; remove the waiting copy (the same text follows as a `YOU` message). `cancelled`: the task stopped first; remove it and put `text` back in the message box if that is empty. A `finished` with one still waiting does the same, except for outcome `Paused` (the task continues by itself and still reads it). Replayed with the chat; a replayed `cancelled` must not refill the message box. |
 | `side` | `{ id, phase, question?, text? }` the answer to a side question (`sideQuestion`). `start` (`question`) opens the answer panel, `delta` (`text`, batched like `append`) adds to it, `done` ends it, `error` (`text`) ends it with a message. `id` is unique within the chat; ignore events whose `id` is not the question shown. Render as safe Markdown in a panel over the message box, never in the conversation. Not replayed (see Replay). |
 | `append` | `{ id, text }` streamed text for a message entry |
 | `step-start` / `step-finish` | `{ id, label, parent?, agent? }` / `{ id, ok, summary, detail, duration_ms }`. A subagent's steps carry `parent` (the id of its `delegate_task` step, labelled `Subagent <name> · <task>`) and `agent` (the subagent's name): render them nested under that step. They never change the `state` line. A `delegate_task` step finishes with `summary` `<status> · <first line of its report>`; `ok` is false when the subagent failed or was stopped. |
@@ -547,7 +547,7 @@ batched per chat). Events without `chatId` are global.
 | `usage` | `{ text, sessionText }` |
 | `turn-files` | `{ files: [{ id, name, folder, kind }], more }` just before a run's `finished`, when its tools reported files they wrote. `kind`: `created`, `changed`, `moved`, `copied` or `saved` (a document `web_fetch` or Graph downloaded). At most 20 files; `more` counts the rest. List them under the finished reply as plain text with "Show in folder" (`revealFile(chatId, id)`); the paths stay in the main process. |
 | `open-help` | `{ topic, query }` `/help` or `/docs [topic]` was typed: show the Help page on `topic` (an id from `help.topics()`, or `null`) and search for `query` (`''` when a topic matched). Nothing is added to the conversation. Not replayed. |
-| `prompt` | `{ id, kind: 'confirm'|'input'|'choice'|'editor'|'credential'|'question', title, label?, items?, secret?, initial?, allowAlways?, alwaysScope?, alwaysUnavailable?, ... }`. A `question` is EDITH asking the user mid-task (`ask_user`): `label` is the question (at most 2,000 characters) and `items` up to 6 choices `{ key, label }`. Show the choices and a line for a typed answer; answer with `answer(chatId, id, text)` (a choice's `key`, or the typed text) or `null` to skip. The task goes on either way. With `allowAlways`, `alwaysScope` (at most 2,000 characters) says what the rule "Always allow" saves covers, completing "skips this prompt from now on for ...": show it next to the button before the click. Without it, `alwaysUnavailable` (at most 500 characters) may say why no rule can be saved for this call. An approval's `risk` is rebuilt as bounded plain data, never passed through: `risk: { findings: [{ category, label, reason }] }`, present only when there are findings (at most 20 of them; 40, 200 and 500 characters per field). `agent` (at most 40 characters) names the subagent that asked: show it on the card ("Requested by the worker subagent"). `elevated: true` marks a command that runs as Administrator: show a prominent "Runs as Administrator" badge, default to Deny; such prompts never have `allowAlways`. Approvals that concern inventory hosts (`run_remote`; `script_run`, `health_check_run` and `health_baseline` with a host; `health_schedule` with hosts; `host_update` and `host_add` when they would take protection away) carry `targets: { count, hosts: [{ name, production, read_only }], reasons }`: show the count and hosts prominently; `reasons` (production hosts, fan-out, a host losing its read-only or production protection, a changed address or account) mean the approval can never be skipped and `allowAlways` is false. A plan-mode proposal is a `confirm` prompt with `plan: true` and `planText` (Markdown, at most 20,000 characters): render it as safe Markdown with "Approve and run" (`'approve'`) and "Keep planning" (`null`). `credential` prompts carry `{ host, address, title, label }` only; answer them with `answerCredential`. |
+| `prompt` | `{ id, kind: 'confirm'|'input'|'choice'|'editor'|'credential'|'question', title, label?, items?, secret?, initial?, allowAlways?, alwaysScope?, alwaysUnavailable?, ... }`. A `question` is Wingman asking the user mid-task (`ask_user`): `label` is the question (at most 2,000 characters) and `items` up to 6 choices `{ key, label }`. Show the choices and a line for a typed answer; answer with `answer(chatId, id, text)` (a choice's `key`, or the typed text) or `null` to skip. The task goes on either way. With `allowAlways`, `alwaysScope` (at most 2,000 characters) says what the rule "Always allow" saves covers, completing "skips this prompt from now on for ...": show it next to the button before the click. Without it, `alwaysUnavailable` (at most 500 characters) may say why no rule can be saved for this call. An approval's `risk` is rebuilt as bounded plain data, never passed through: `risk: { findings: [{ category, label, reason }] }`, present only when there are findings (at most 20 of them; 40, 200 and 500 characters per field). `agent` (at most 40 characters) names the subagent that asked: show it on the card ("Requested by the worker subagent"). `elevated: true` marks a command that runs as Administrator: show a prominent "Runs as Administrator" badge, default to Deny; such prompts never have `allowAlways`. Approvals that concern inventory hosts (`run_remote`; `script_run`, `health_check_run` and `health_baseline` with a host; `health_schedule` with hosts; `host_update` and `host_add` when they would take protection away) carry `targets: { count, hosts: [{ name, production, read_only }], reasons }`: show the count and hosts prominently; `reasons` (production hosts, fan-out, a host losing its read-only or production protection, a changed address or account) mean the approval can never be skipped and `allowAlways` is false. A plan-mode proposal is a `confirm` prompt with `plan: true` and `planText` (Markdown, at most 20,000 characters): render it as safe Markdown with "Approve and run" (`'approve'`) and "Keep planning" (`null`). `credential` prompts carry `{ host, address, title, label }` only; answer them with `answerCredential`. |
 | `dismiss-prompt` | `{ id }` |
 | `learned` | `{ notice: { id, kind, status, action, name, version, suggestionId, text } }` from the background learning loop, after `finished`. `kind`: `skill`, `memory`, `merge`, `archive`, `curator`, or `notebook` (a bot's notebook, updated from the chat with it: `name` is the bot's id, `version` identifies the notebook the update produced, View opens that bot on the Bots page and Undo is `bots.action(name, 'restore-notebook', version)`, which rejects once the notebook has changed again; the Bots page's own Undo last change sends no version and always undoes the last change); `status`: `applied` or `queued`. Show as text with View (Skills page) and, for an applied skill, Undo (`learning.undo(name, version)`). For `memory`, View opens the Memory page on `name` (a queued one is in its Suggested section), `action` is `created` or `updated`, and a `created` one carries a `version` for Undo (`undoMemory(name, version)`); a memory the loop rewrote in place has no Undo. |
 | `admin-session` | `{ active }` the chat's elevated session started (`true`) or ended (`false`); also reflected in `ChatSummary.admin` |
@@ -590,11 +590,11 @@ taskbar entry and raises one OS notification per chat per run when a chat
 starts waiting for an approval or answer, or its task ends. A notification
 carries the chat's title and how the task ended (`Finished.`, `Stopped: it
 needs your answer...`), never reply or prompt text. Clicking it brings the
-window forward on that chat (`show-chat`); with no window it opens EDITH
+window forward on that chat (`show-chat`); with no window it opens Wingman
 again. Nothing fires while the window is focused; focusing it resets what was
 already told. Bots' unattended runs never reach it (the scheduler notifies
 for them). `notifyChats: false` turns all of it off. On Windows, Electron's
-notifications are used once a Start Menu shortcut carries EDITH's
+notifications are used once a Start Menu shortcut carries Wingman's
 AppUserModelID (`src/desktop/app-identity.js`); until then the notification
 comes from `src/notify.js` and a click does nothing.
 
@@ -617,9 +617,9 @@ the others stop them. Otherwise closing the window does not stop work.
   task that is waiting for an approval or an answer is stopped instead of
   left waiting. The process exits when the last task ends. It
   publishes which chats it is finishing in `~/.edith/background` (chat and
-  recovery ids only) and releases the single-instance lock, so EDITH can be
+  recovery ids only) and releases the single-instance lock, so Wingman can be
   opened again meanwhile. Its browser stays with it: tabs only the user used
-  are closed, tabs EDITH opened or worked in stay for the tasks still
+  are closed, tabs Wingman opened or worked in stay for the tasks still
   running, muted.
 
 Only one process can have the browser's profile open
@@ -673,7 +673,7 @@ queued something. Methods (global; arguments validated in the preload and again 
 | `archive(name)` / `unarchive(name)` | `{ action, name }` | Moves to or from `~/.edith/skills/.archive`; never deletes. `unarchive` takes a `name` from the view's `archived` list: the skill's name, or `<name>.<number>` for a further archived skill of the same name (it comes back as `<name>`). |
 | `decide(suggestionId, decision, text?)` | view | `decision`: `approve` or `reject` (suggest-mode review queue). With `approve`, `text` is a suggested skill as the user edited it ("Edit, then approve"): it is checked like a learned skill before the suggestion leaves the queue, so a refusal leaves it pending, and it is saved instead of the suggested text. Only suggestions with `editable: true` take it. |
 | `source(name)` | `{ name, version, text }` | A personal skill's Markdown for the editor, without the learning front matter. Rejects for built-in skills. |
-| `edit(name, text, version)` | `{ action, name, version, previousVersion }` | Saves the edited Markdown as the skill's next version (History and Undo work as for any change). `version` is the one `source` returned; the edit is refused when the skill changed since. Main refuses text a learned skill may not contain (a credential, instructions to skip approvals, changes to EDITH's settings), text over the size limit, and an `edith-skill-metadata` block added to a skill that had none. The renderer never writes skill files. |
+| `edit(name, text, version)` | `{ action, name, version, previousVersion }` | Saves the edited Markdown as the skill's next version (History and Undo work as for any change). `version` is the one `source` returned; the edit is refused when the skill changed since. Main refuses text a learned skill may not contain (a credential, instructions to skip approvals, changes to Wingman's settings), text over the size limit, and an `edith-skill-metadata` block added to a skill that had none. The renderer never writes skill files. |
 
 A suggestion in `view().suggestions` is `{ id, kind, createdAt, reason, name, title, preview }`, plus `mode` for a
 skill. A suggested skill (new, update or merge) also has `editable: true` and `diff`: a plain-text line diff of

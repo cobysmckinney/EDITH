@@ -1,4 +1,4 @@
-// EDITH's browser, the part that reads and acts on pages: the page agent
+// Wingman's browser, the part that reads and acts on pages: the page agent
 // (src/browser/page-agent.js) against a stand-in DOM, and the page driver
 // (src/desktop/browser-driver.js) against a stand-in tab whose DevTools
 // connection runs the real page agent.

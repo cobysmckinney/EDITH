@@ -1,6 +1,6 @@
-// Feature module: EDITH's own browser. The desktop app embeds a browser the
+// Feature module: Wingman's own browser. The desktop app embeds a browser the
 // user can open in the Browser panel, sign in to sites in, and watch; the
-// `browser` tool lets EDITH work in the same tabs directly (page outline with
+// `browser` tool lets Wingman work in the same tabs directly (page outline with
 // refs, clicks, typing, reading) instead of steering the user's own browser
 // through the computer tool.
 //
@@ -15,7 +15,7 @@ import {
 } from "../browser/operations.js";
 
 export const BROWSER_TOOL_NAME = "browser";
-const UNAVAILABLE = "EDITH's browser is only available in the desktop app, with its window open. Use web_fetch for public pages, or tell the user this step needs the desktop app.";
+const UNAVAILABLE = "Wingman's browser is only available in the desktop app, with its window open. Use web_fetch for public pages, or tell the user this step needs the desktop app.";
 
 const definition = {
   type: "function",
@@ -24,7 +24,7 @@ const definition = {
   function: {
     name: BROWSER_TOOL_NAME,
     description:
-      "Work in EDITH's own browser, built into the desktop app. It keeps the user's sign-ins, and the user can open the Browser panel " +
+      "Work in Wingman's own browser, built into the desktop app. It keeps the user's sign-ins, and the user can open the Browser panel " +
       "to watch a tab or take over (sign in, pass a CAPTCHA). Use it for websites instead of the user's browser. " +
       "Flow: open a url (returns a tab id); snapshot the tab (an outline in which each control has a ref such as [e12]); act on a ref with " +
       "click, type, select or press; read the result (url, navigated, now, dialog, downloads) and snapshot again only when you need new refs. " +
@@ -141,18 +141,18 @@ export default {
   // Websites that need a sign-in or interaction go here, not to the user's
   // browser through the computer tool; a message about website work has the
   // tools loaded from its first request.
-  webRoute: { tool: BROWSER_TOOL_NAME, label: "the browser tool (EDITH's own browser)", group: "browser" },
+  webRoute: { tool: BROWSER_TOOL_NAME, label: "the browser tool (Wingman's own browser)", group: "browser" },
   requiredGroups: (_state, turn) => (mentionsWebWork(turn?.userText) ? ["browser"] : []),
   // A screenshot is shown to the model with its next request.
   resultImage: { [BROWSER_TOOL_NAME]: (args, result) => (args.operation === "screenshot" && result?.ok ? result.image?.path ?? null : null) },
   group: {
     id: "browser",
-    title: "EDITH's browser",
-    summary: "EDITH's own browser inside the desktop app, with the user's sign-ins; the user can watch and take over in the Browser panel. " +
+    title: "Wingman's browser",
+    summary: "Wingman's own browser inside the desktop app, with the user's sign-ins; the user can watch and take over in the Browser panel. " +
       "Load it for any website task beyond reading a public page: signed-in sites, web apps, forms, multi-step browsing. Prefer it over the computer tool for web pages.",
   },
   guidance:
-    "Browser: work on websites with the browser tool (EDITH's own browser), not the user's browser. Snapshot before acting and act on its refs; " +
+    "Browser: work on websites with the browser tool (Wingman's own browser), not the user's browser. Snapshot before acting and act on its refs; " +
     "an action's result says where the page is now, so snapshot again only for new refs. Enter a form's fields with one fill, not field by field. When a site needs a sign-in, a CAPTCHA or a " +
     "verification code, call show for that tab with a reason and wait: true, then continue from its result; never type a password or code the user did not " +
     "give you for this. A result with certificate_request means the site wants the user's client certificate (a smart card such as a CAC): " +

@@ -1,7 +1,7 @@
 // The record of each unattended run (a scheduled task's, a bot's, a direct
 // job's such as a health check). Every run leaves two files in
 // ~/.edith/schedule-runs/<job id>/, named after the time the run started:
-//   <started>.json  the record as data, which EDITH reads back;
+//   <started>.json  the record as data, which Wingman reads back;
 //   <started>.md    the same record for people to read (the README and
 //                   Settings point at this folder).
 // Runs recorded by earlier versions have only the .md; they are read from it
@@ -62,7 +62,7 @@ function coverageOf(value) {
   return { partial: Boolean(value.partial), gaps: count(value.gaps), artifacts: count(value.artifacts), changes: count(value.changes) };
 }
 
-// A run as EDITH uses it: { started, finished, outcome, session, workspace,
+// A run as Wingman uses it: { started, finished, outcome, session, workspace,
 // evidence, coverage, report, errors }. report is the run's reply ('' when
 // it gave none); errors is the list the host recorded; session the saved
 // conversation's id or null.
@@ -198,7 +198,7 @@ function runMarkdown(job, record, reply) {
     `- Session: ${record.sessionId ?? "not saved"}`, `- Workspace: ${record.workspace}`,
     `- Evidence: ${record.evidence}`,
     ...(coverage ? [`- Subagent coverage: ${coverage.partial ? "partial" : "complete"}; gaps ${coverage.gaps}; sources ${coverage.artifacts}; changes ${coverage.changes} (private session refs; tool results only)`] : []),
-    // Lets a reader of the Markdown alone (an older EDITH) find where the reply ends.
+    // Lets a reader of the Markdown alone (an older Wingman) find where the reply ends.
     reportLengthLine(reply), "",
     "## Report", "", reply,
     ...(record.errors.length ? ["", "## Errors", "", ...record.errors.map((error) => `- ${error}`)] : []), "",

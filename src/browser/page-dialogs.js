@@ -1,18 +1,18 @@
-// Page dialogs (alert, confirm, prompt) in EDITH's browser, without native
+// Page dialogs (alert, confirm, prompt) in Wingman's browser, without native
 // windows. Electron would show each as a message box on the user's screen,
 // even for a tab that is not on display, and cannot close it again when the
 // dialog is answered another way. So tabs run with native dialogs disabled
 // and the page's dialog functions are replaced: each asks through a blocking
 // request to the page's own origin, which the tab's DevTools connection holds
 // (it never reaches the network) until the user answers in the Browser panel
-// or EDITH answers with the browser tool. The page waits meanwhile, as it
+// or Wingman answers with the browser tool. The page waits meanwhile, as it
 // does for a real dialog.
 //
 // Where a site forbids blocking requests the dialog is declined at once,
 // as it is for frames this does not reach (other sites' frames).
 //
 // The same script takes away what else would open a window of the operating
-// system from a page. print() prints nothing, and tells EDITH it was asked
+// system from a page. print() prints nothing, and tells Wingman it was asked
 // (through the same kind of request, answered at once). The file pickers of
 // the File System Access API are removed, so a site falls back to a file
 // field and to downloads; a file field's own chooser is intercepted by the

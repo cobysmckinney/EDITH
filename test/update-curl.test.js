@@ -124,10 +124,10 @@ test("curl reports a file or folder missing from an FTP server as not found", { 
 
 test("a release downloaded with curl is checked against the signed size and SHA-256 before it is kept", { skip: !usable && "curl is not available" }, async (t) => {
   const zip = Buffer.alloc(300_000, 7);
-  const site = await server({ "/pub/edith/EDITH-4.4.0-abc.zip": zip });
+  const site = await server({ "/pub/edith/Wingman-4.4.0-abc.zip": zip });
   const directory = mkdtempSync(join(tmpdir(), "edith-curl-release-"));
   t.after(() => { site.close(); rmSync(directory, { recursive: true, force: true }); });
-  const manifest = { file: "EDITH-4.4.0-abc.zip", size: zip.length, sha256: createHash("sha256").update(zip).digest("hex") };
+  const manifest = { file: "Wingman-4.4.0-abc.zip", size: zip.length, sha256: createHash("sha256").update(zip).digest("hex") };
   const progress = [];
   const downloadFile = (url, path, options) => curlDownload(url, path, { ...options, curl });
   await downloadRelease(manifest, join(directory, "release.zip"), { baseUrl: `${site.base}/pub/edith/`, downloadFile, onProgress: (p) => progress.push(p) });

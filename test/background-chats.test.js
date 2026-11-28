@@ -1,4 +1,4 @@
-// Chats that keep working after their window closes (or EDITH restarts into
+// Chats that keep working after their window closes (or Wingman restarts into
 // an update), and a newer window that shows them and opens each one when it
 // is done. Two chat managers stand in for the two processes: real agents,
 // mock model clients, separate background registries.

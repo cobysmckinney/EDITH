@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Meander } from './Welcome.jsx';
 import { BRAND } from './brand.js';
+import { LogoMark } from './Logo.jsx';
 
+// Storage keys keep the name from before the rename to Wingman, so a copy
+// that played this release's intro does not play it again.
 const SHOWN_KEY = 'edith.splashShown';
-const TAGLINE = 'Even Dead I\u2019m The Hero';
 // The release whose intro this computer has played in full.
 const INTRO_KEY = 'edith.introVersion';
 // The first launch of a release (after an install or an update) plays the
@@ -65,7 +66,9 @@ function useSplashPhase(ready, skipped, version) {
   return leaving ? 'leaving' : 'playing';
 }
 
-// A launch splash over the app shell. It is decorative (the app beneath stays
+// A launch splash over the app shell: the mark settles in over a soft
+// gradient glow and the name surfaces beneath it, then it all fades into
+// the app. It is decorative (the app beneath stays
 // in the accessibility tree) and any click or key skips it. onGone runs once
 // it has faded out (at once when it does not play).
 export function Splash({ ready, version, onGone }) {
@@ -81,11 +84,8 @@ export function Splash({ ready, version, onGone }) {
   if (phase === 'gone') return null;
   return <div className={`splash${phase === 'leaving' ? ' splash-leaving' : ''}`} aria-hidden="true" onPointerDown={() => setSkipped(true)}>
     <div className="splash-mark">
-      <h1 className="splash-word">
-        {[...BRAND].map((letter, index) => <span key={index} style={{ '--i': index }}>{letter}</span>)}
-      </h1>
-      <div className="splash-band"><Meander id="splash-meander" /></div>
-      <p className="splash-tagline">{TAGLINE}</p>
+      <div className="splash-logo"><LogoMark size={88} small={false} /></div>
+      <h1 className="splash-word">{BRAND}</h1>
     </div>
   </div>;
 }

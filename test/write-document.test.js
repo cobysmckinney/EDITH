@@ -1,8 +1,8 @@
-// write_document: Word and Excel files EDITH builds itself. Every file must
-// read back through EDITH's own strict readers with the content it was
+// write_document: Word and Excel files Wingman builds itself. Every file must
+// read back through Wingman's own strict readers with the content it was
 // given; writes follow edit_file's protection and no-overwrite rules, and
 // the approval shows the destination and an outline. (Microsoft Office is
-// not part of these tests: they prove what EDITH's readers see.)
+// not part of these tests: they prove what Wingman's readers see.)
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, linkSync, realpathSync } from "node:fs";
@@ -155,7 +155,7 @@ test("an existing file is replaced only with overwrite, and never one with sever
   assert.equal(readFileSync(linked, "utf8"), "shared");
 });
 
-test("EDITH's protected paths, other formats and malformed content are refused without writing", () => {
+test("Wingman's protected paths, other formats and malformed content are refused without writing", () => {
   mkdirSync(CONFIG_DIR, { recursive: true });
   const protectedPath = join(CONFIG_DIR, "skills", "report.docx");
   assert.match(write({ path: protectedPath, markdown: "# X" }).error, /user-managed|private configuration/);

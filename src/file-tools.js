@@ -432,7 +432,7 @@ export function fileInfoTool(args = {}) {
   };
 
   if (isProtectedLookup(target)) {
-    info.note = describeProtection(target) || "EDITH internal path.";
+    info.note = describeProtection(target) || "Wingman internal path.";
   }
 
   if (stats.isDirectory()) {
@@ -520,7 +520,7 @@ export function movePathTool(args = {}) {
   try {
     if (!existsSync(source)) return { source, destination, error: `Source does not exist: ${source}` };
     if (existsSync(destination) && !isCaseOnlyRename(source, destination)) {
-      return { source, destination, error: `Destination already exists: ${destination}. EDITH never overwrites on move.` };
+      return { source, destination, error: `Destination already exists: ${destination}. Wingman never overwrites on move.` };
     }
     try {
       renameSync(source, destination);
@@ -556,7 +556,7 @@ function copyThenRemove(source, destination) {
 
 // --- Copying -------------------------------------------------------------------
 
-const PRIVATE_SOURCE = "EDITH private configuration is not exposed to the model.";
+const PRIVATE_SOURCE = "Wingman private configuration is not exposed to the model.";
 
 // A folder is copied entry by entry without blocking other chats. Each entry
 // is checked first: a private file anywhere in the tree (also one reached by a
@@ -596,7 +596,7 @@ export async function copyPathTool(args = {}, context = {}) {
     if (!existsSync(source)) return { source, destination, error: `Source does not exist: ${source}` };
     // lstat: a dangling link at the destination is still something there.
     if (lstatSync(destination, { throwIfNoEntry: false })) {
-      return { source, destination, error: `Destination already exists: ${destination}. EDITH never overwrites on copy.` };
+      return { source, destination, error: `Destination already exists: ${destination}. Wingman never overwrites on copy.` };
     }
     const stats = statSync(source);
     if (!stats.isDirectory()) {
@@ -604,7 +604,7 @@ export async function copyPathTool(args = {}, context = {}) {
       return { source, destination, action: "copied", type: "file", size_bytes: stats.size };
     }
     if (holdsConfigDirectory(source)) {
-      return { source, destination, error: "This folder contains EDITH's own directory, which holds private configuration. Copy a narrower folder." };
+      return { source, destination, error: "This folder contains Wingman's own directory, which holds private configuration. Copy a narrower folder." };
     }
     await copyTree(source, destination, { isPrivate, signal: context.signal });
     return { source, destination, action: "copied", type: "dir" };

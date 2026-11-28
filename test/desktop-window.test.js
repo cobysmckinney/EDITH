@@ -1,5 +1,5 @@
 // The desktop window's behavior around the OS: telling the user when a chat
-// needs them, the question asked on close, the window's saved place, EDITH's
+// needs them, the question asked on close, the window's saved place, Wingman's
 // own icon and taskbar identity, the detached launch, and the window settings.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -11,7 +11,8 @@ import { closePromptOptions, closePromptAnswer, onCloseSetting } from "../src/de
 import { windowPlacement, createWindowStateStore, DEFAULT_SIZE } from "../src/desktop/window-state.js";
 import { writeJsonAtomic, readJsonFile } from "../src/desktop/json-file.js";
 import {
-  APP_USER_MODEL_ID, ICON_ICO, startsThisInstall, shortcutUpdate, refreshShortcuts, quoteWindowsArgument, relaunchCommandLine, stableIconPath,
+  APP_USER_MODEL_ID, ICON_ICO, startsThisInstall, shortcutUpdate, refreshShortcuts, refreshMenuEntry, quoteWindowsArgument, relaunchCommandLine, stableIconPath,
+  SHORTCUT_DESCRIPTION,
 } from "../src/desktop/app-identity.js";
 import { showDetachedFailure, DETACH_FLAG } from "../src/desktop/launch.js";
 import { desktopSettingsChanges, desktopSettingsSnapshot, changesNeedIdleChats } from "../src/desktop/settings.js";
@@ -36,7 +37,7 @@ function notifier({ attending = false, enabled = true, windowless = false } = {}
 }
 const view = (...chats) => ({ chats: chats.map(([id, status, title = `Chat ${id}`, promptKind = null]) => ({ id, status, title, promptKind })) });
 
-test("a task that ends while EDITH is not in front flashes the taskbar and notifies once, with the title and outcome only", () => {
+test("a task that ends while Wingman is not in front flashes the taskbar and notifies once, with the title and outcome only", () => {
   const { attention, state } = notifier();
   attention.run({ type: "start", chatId: "chat-a" });
   attention.run({ type: "finished", chatId: "chat-a", title: "Book the flights", outcome: "Finished", background: false });
@@ -99,7 +100,7 @@ test("chats finishing without a window notify when each ends, including a stop f
   attention.run({ type: "finished", chatId: "chat-a", title: "Fill the form", outcome: "Stopped", background: true, reason: "needs_answer" });
   attention.run({ type: "finished", chatId: "chat-b", title: "Report", outcome: "Verified", background: true, reason: null });
   assert.equal(state.flashes, 0, "no window to flash");
-  assert.deepEqual(state.notices.map((notice) => notice.body), ["Stopped: it needs your answer. Open EDITH to continue.", "Finished."]);
+  assert.deepEqual(state.notices.map((notice) => notice.body), ["Stopped: it needs your answer. Open Wingman to continue.", "Finished."]);
 });
 
 test("outcome text names how a task ended and nothing else", () => {
@@ -217,13 +218,13 @@ test("the desktop's small stores share one atomic JSON writer", (t) => {
   }
 });
 
-// --- EDITH's own icon and taskbar identity (#218) ------------------------------
+// --- Wingman's own icon and taskbar identity (#218) ------------------------------
 
 const root = join("C:", "Tools", "EDITH");
 const mainJs = join(root, "src", "main.js");
 const node = join("C:", "Program Files", "nodejs", "node.exe");
 
-test("only a shortcut that runs node with this install's src/main.js desktop is EDITH's", () => {
+test("only a shortcut that runs node with this install's src/main.js desktop is Wingman's", () => {
   assert.equal(startsThisInstall({ target: node, args: `"${mainJs}" desktop` }, root), true);
   assert.equal(startsThisInstall({ target: node, args: `"${mainJs.toUpperCase()}" desktop --detach` }, root), true);
   assert.equal(startsThisInstall({ target: node, args: `"${mainJs}" scheduler` }, root), false);
@@ -232,36 +233,102 @@ test("only a shortcut that runs node with this install's src/main.js desktop is 
   assert.equal(startsThisInstall({ target: node, args: `"${mainJs}" desktop --detach & calc` }, root), false);
 });
 
-test("an EDITH shortcut gets the ID, the icon and --detach, and still starts node with this install", () => {
-  const icon = join(root, "src", "desktop", "icons", "edith.ico");
-  const update = shortcutUpdate({ target: node, args: `"${mainJs}" desktop`, icon: node }, { launcherRoot: root, icon });
-  assert.deepEqual(update, { args: `${quoteWindowsArgument(mainJs)} desktop --detach`, appUserModelId: APP_USER_MODEL_ID, icon, iconIndex: 0 });
+test("a shortcut gets the ID, the icon, --detach and the Wingman description, and still starts node with this install", () => {
+  const icon = join(root, "wingman.ico");
+  const update = shortcutUpdate({ target: node, args: `"${mainJs}" desktop`, icon: node, description: "EDITH desktop (runs from source with Node.js)" }, { launcherRoot: root, icon });
+  assert.deepEqual(update, { description: SHORTCUT_DESCRIPTION, args: `${quoteWindowsArgument(mainJs)} desktop --detach`, appUserModelId: APP_USER_MODEL_ID, icon, iconIndex: 0 });
   assert.equal(update.target, undefined, "the target is never changed");
-  assert.equal(shortcutUpdate({ target: node, args: `"${mainJs}" desktop --detach`, icon, appUserModelId: APP_USER_MODEL_ID }, { launcherRoot: root, icon }), null);
+  assert.equal(shortcutUpdate({ target: node, args: `"${mainJs}" desktop --detach`, icon, appUserModelId: APP_USER_MODEL_ID, description: SHORTCUT_DESCRIPTION }, { launcherRoot: root, icon }), null);
   assert.equal(shortcutUpdate({ target: node, args: "other.js", icon }, { launcherRoot: root, icon }), null);
 });
 
-test("refreshing shortcuts updates the user's EDITH shortcuts and reports a registered Start Menu one", (t) => {
+// A stand-in for Electron's shell whose shortcuts are JSON files, so a
+// rename on disk carries the shortcut's settings with it.
+function fileShell(writes = []) {
+  return {
+    readShortcutLink: (path) => JSON.parse(readFileSync(path, "utf8")),
+    writeShortcutLink: (path, operation, options) => {
+      writes.push([path, operation, options]);
+      writeFileSync(path, JSON.stringify({ ...(existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {}), ...options }));
+      return true;
+    },
+  };
+}
+const writeLink = (path, link) => writeFileSync(path, JSON.stringify(link));
+const readLink = (path) => JSON.parse(readFileSync(path, "utf8"));
+
+test("refreshing shortcuts renames this install's EDITH.lnk to Wingman.lnk, updates it and reports a registered Start Menu one", (t) => {
   const base = folder(t);
   const desktop = join(base, "Desktop"), menu = join(base, "Programs"), common = join(base, "Common");
-  const links = {
-    [join(desktop, "EDITH.lnk")]: { target: node, args: `"${mainJs}" desktop` },
-    [join(menu, "EDITH.lnk")]: { target: node, args: `"${mainJs}" desktop` },
-  };
-  const writes = [];
-  const shell = {
-    readShortcutLink: (path) => { if (!links[path]) throw new Error("missing"); return links[path]; },
-    writeShortcutLink: (path, operation, options) => { writes.push([path, operation, options]); links[path] = { ...links[path], ...options }; return true; },
-  };
-  // refreshShortcuts only reads shortcuts that exist on disk.
   for (const directory of [desktop, menu, common]) mkdirSync(directory, { recursive: true });
-  for (const path of Object.keys(links)) writeFileSync(path, "");
-  const icon = join(root, "edith.ico");
+  const old = { target: node, args: `"${mainJs}" desktop`, cwd: "C:\\Users\\me", description: "EDITH desktop (runs from source with Node.js)", windowStyle: 7 };
+  writeLink(join(desktop, "EDITH.lnk"), old);
+  writeLink(join(menu, "EDITH.lnk"), old);
+  const writes = [];
+  const shell = fileShell(writes);
+  const icon = join(base, "config", "wingman.ico");
   const result = refreshShortcuts({ shell, folders: [desktop, menu], startMenuFolders: [menu], otherFolders: [common], launcherRoot: root, icon });
-  assert.deepEqual(result, { registered: true, updated: 2 });
+  assert.deepEqual(result, { registered: true, updated: 4 }, "two renames and two updates");
+  for (const directory of [desktop, menu]) {
+    assert.equal(existsSync(join(directory, "EDITH.lnk")), false);
+    const link = readLink(join(directory, "Wingman.lnk"));
+    assert.equal(link.windowStyle, 7, "a rename keeps what the installer set");
+    assert.equal(link.cwd, old.cwd);
+    assert.equal(link.description, SHORTCUT_DESCRIPTION);
+    assert.equal(link.icon, icon);
+    assert.equal(link.appUserModelId, APP_USER_MODEL_ID);
+  }
   assert.ok(writes.every(([, operation, options]) => operation === "update" && options.target === undefined));
   assert.deepEqual(refreshShortcuts({ shell, folders: [desktop], startMenuFolders: [menu], launcherRoot: root, icon }), { registered: false, updated: 0 },
     "a Desktop shortcut alone does not make notifications show");
+});
+
+test("an old EDITH.lnk beside a Wingman.lnk is removed; one for another install, or with a foreign Wingman.lnk, is left alone", (t) => {
+  const base = folder(t);
+  const mine = join(base, "Mine"), other = join(base, "Other"), clash = join(base, "Clash");
+  for (const directory of [mine, other, clash]) mkdirSync(directory);
+  const ours = { target: node, args: `"${mainJs}" desktop --detach`, appUserModelId: APP_USER_MODEL_ID };
+  const theirs = { target: node, args: `"${join("C:", "Elsewhere", "src", "main.js")}" desktop` };
+  writeLink(join(mine, "EDITH.lnk"), ours);
+  writeLink(join(mine, "Wingman.lnk"), ours);
+  writeLink(join(other, "EDITH.lnk"), theirs);
+  writeLink(join(clash, "EDITH.lnk"), ours);
+  writeLink(join(clash, "Wingman.lnk"), theirs);
+  refreshShortcuts({ shell: fileShell(), folders: [mine, other, clash], startMenuFolders: [], launcherRoot: root, icon: null });
+  assert.equal(existsSync(join(mine, "EDITH.lnk")), false);
+  assert.equal(existsSync(join(mine, "Wingman.lnk")), true);
+  assert.equal(existsSync(join(other, "EDITH.lnk")), true);
+  assert.equal(existsSync(join(other, "Wingman.lnk")), false);
+  assert.equal(existsSync(join(clash, "EDITH.lnk")), true, "the old shortcut stays when Wingman.lnk is someone else's");
+  assert.deepEqual(readLink(join(clash, "Wingman.lnk")), theirs);
+});
+
+test("a taskbar pin keeps its name and gets the new icon and ID", (t) => {
+  const pins = join(folder(t), "TaskBar");
+  mkdirSync(pins);
+  writeLink(join(pins, "EDITH.lnk"), { target: node, args: `"${mainJs}" desktop --detach`, description: "EDITH desktop" });
+  const icon = join(pins, "..", "wingman.ico");
+  const result = refreshShortcuts({ shell: fileShell(), folders: [], startMenuFolders: [], pinFolders: [pins], launcherRoot: root, icon });
+  assert.equal(result.updated, 1);
+  const pin = readLink(join(pins, "EDITH.lnk"));
+  assert.equal(existsSync(join(pins, "Wingman.lnk")), false, "a renamed pin would come off the taskbar");
+  assert.equal(pin.icon, icon);
+  assert.equal(pin.appUserModelId, APP_USER_MODEL_ID);
+  assert.equal(pin.description, "EDITH desktop", "a pin's own fields are not rewritten beyond the icon and ID");
+});
+
+test("a Linux menu entry for this install is renamed to Wingman with the new icon; another install's is not", (t) => {
+  const base = folder(t);
+  const entry = (main) => ["[Desktop Entry]", "Type=Application", "Name=EDITH", `Exec="node" "${main}" desktop`, "Icon=/old/edith.png", ""].join("\n");
+  const path = join(base, "edith.desktop"), foreign = join(base, "foreign.desktop");
+  writeFileSync(path, entry(mainJs));
+  writeFileSync(foreign, entry(join(base, "elsewhere", "src", "main.js")));
+  assert.equal(refreshMenuEntry({ path, launcherRoot: root, icon: "/home/me/.edith/wingman.png" }), true);
+  assert.match(readFileSync(path, "utf8"), /^Name=Wingman$/m);
+  assert.match(readFileSync(path, "utf8"), /^Icon=\/home\/me\/\.edith\/wingman\.png$/m);
+  assert.equal(refreshMenuEntry({ path, launcherRoot: root, icon: "/home/me/.edith/wingman.png" }), false, "nothing left to change");
+  assert.equal(refreshMenuEntry({ path: foreign, launcherRoot: root, icon: "/x.png" }), false);
+  assert.match(readFileSync(foreign, "utf8"), /^Name=EDITH$/m);
 });
 
 test("a taskbar pin relaunches node with this install's launcher, detached", () => {
@@ -271,17 +338,20 @@ test("a taskbar pin relaunches node with this install's launcher, detached", () 
   assert.equal(quoteWindowsArgument('say "hi"'), '"say \\"hi\\""');
 });
 
-test("the shortcut icon is the launcher folder's copy, else a copy in ~/.edith that outlasts releases", (t) => {
+test("the shortcut icon is a copy of this release's icon in ~/.edith, refreshed when a release brings a new one", (t) => {
   const base = folder(t);
   const configDir = join(base, "config");
   mkdirSync(configDir);
-  const copy = stableIconPath({ launcherRoot: join(base, "old-install"), configDir });
-  assert.equal(copy, join(configDir, "edith.ico"));
+  const copy = stableIconPath({ configDir });
+  assert.equal(copy, join(configDir, "wingman.ico"), "not edith.ico: Windows caches an icon by its path");
   assert.deepEqual(readFileSync(copy), readFileSync(ICON_ICO));
-  const launcher = join(base, "install");
-  mkdirSync(join(launcher, "src", "desktop", "icons"), { recursive: true });
-  writeFileSync(join(launcher, "src", "desktop", "icons", "edith.ico"), readFileSync(ICON_ICO));
-  assert.equal(stableIconPath({ launcherRoot: launcher, configDir }), join(launcher, "src", "desktop", "icons", "edith.ico"));
+  const next = join(base, "next.ico");
+  const changed = Buffer.from(readFileSync(ICON_ICO));
+  changed[changed.length - 1] ^= 1;
+  writeFileSync(next, changed);
+  assert.equal(stableIconPath({ configDir, source: next }), copy);
+  assert.deepEqual(readFileSync(copy), changed, "same size, different bytes: copied again");
+  assert.equal(stableIconPath({ configDir: join(base, "missing", "config") }), null);
 });
 
 test("the icon files are a real ICO and PNG", () => {
@@ -300,7 +370,7 @@ test("a detached launch that fails leaves its explanation in a file opened for t
     { path, platform: "win32", spawnChild, now: new Date("2026-11-30T09:00:00Z") });
   assert.equal(shown, path);
   const text = readFileSync(path, "utf8");
-  assert.match(text, /^EDITH could not start\.\r\n\r\nCould not start the desktop runtime \(UNKNOWN\)\.\r\nWindows says: blocked by group policy\r\n/);
+  assert.match(text, /^Wingman could not start\.\r\n\r\nCould not start the desktop runtime \(UNKNOWN\)\.\r\nWindows says: blocked by group policy\r\n/);
   assert.match(spawned[0][0], /System32[\\/]notepad\.exe$/i);
   assert.deepEqual(spawned[0][1], [path]);
   assert.equal(spawned[0][2].detached, true);

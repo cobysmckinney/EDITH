@@ -27,7 +27,7 @@ async function quitWithinDeadline(agent, deadlineMs = QUIT_DEADLINE_MS) {
 
 async function main() {
   if (Number(process.versions.node.split(".")[0]) < 22) {
-    throw new Error("EDITH requires Node.js 22 or newer.");
+    throw new Error("Wingman requires Node.js 22 or newer.");
   }
 
   // Loaded here so `npm start desktop` does not pull in the readline UI.
@@ -72,7 +72,7 @@ async function main() {
     process.removeListener("SIGHUP", terminate);
     process.stdin.pause();
     if (!clean) {
-      console.error(`EDITH: shutdown did not finish within ${QUIT_DEADLINE_MS / 1000}s; exiting.`);
+      console.error(`Wingman: shutdown did not finish within ${QUIT_DEADLINE_MS / 1000}s; exiting.`);
       process.exit(process.exitCode ?? 0);
     }
   }
@@ -82,12 +82,12 @@ export function start() {
   return main().catch((err) => {
     recordDiagnostic("startup_failure", { error: err });
     reportIncident("startup_failure", { error: err, phase: "terminal" });
-    console.error(`EDITH: ${err.message}`);
+    console.error(`Wingman: ${err.message}`);
     process.exitCode = 1;
   });
 }
 
-// How often a background scheduler started by "Run when EDITH is closed"
+// How often a background scheduler started by "Run when Wingman is closed"
 // checks that the switch is still on.
 const SIGN_IN_CHECK_MS = 30_000;
 
@@ -102,7 +102,7 @@ async function detachScheduler(options) {
 }
 
 // Headless scheduler: runs scheduled tasks until stopped. Started by the
-// desktop's "Run when EDITH is closed" switch (with --sign-in), or by hand
+// desktop's "Run when Wingman is closed" switch (with --sign-in), or by hand
 // (npm start scheduler, a systemd user service). options: argv after the mode.
 async function runSchedulerDaemon(options = []) {
   if (options.includes("--detach")) return detachScheduler(options);
@@ -111,9 +111,9 @@ async function runSchedulerDaemon(options = []) {
   const signIn = options.includes("--sign-in");
   const daemon = await import("./scheduler-daemon.js");
   // The switch was turned off since this entry was written: nothing to run.
-  if (signIn && !daemon.backgroundWanted()) { log("Run when EDITH is closed is off; exiting."); return; }
+  if (signIn && !daemon.backgroundWanted()) { log("Run when Wingman is closed is off; exiting."); return; }
   if (!daemon.claimDaemon()) {
-    log(`Another EDITH background scheduler (pid ${daemon.runningDaemon()?.pid}) is already running; exiting.`);
+    log(`Another Wingman background scheduler (pid ${daemon.runningDaemon()?.pid}) is already running; exiting.`);
     return;
   }
   const { startScheduler, schedulerStatus, sendRunNotification } = await import("./scheduler.js");
@@ -121,15 +121,15 @@ async function runSchedulerDaemon(options = []) {
     log(type === "started" ? `started ${job.id} ${job.name}` : `finished ${job.id} ${job.name}: ${result.outcome}${result.runRecord ? ` (${result.runRecord})` : ""}`) });
   await scheduler.tick();
   const status = schedulerStatus();
-  log(status.self ? "EDITH scheduler running. Ctrl+C stops it." : status.blocked
-    ? `EDITH scheduler blocked: ${status.reason} Keeps checking; Ctrl+C stops it.`
-    : `Another EDITH process (pid ${status.pid}) runs scheduled tasks; this daemon takes over if that process exits.`);
+  log(status.self ? "Wingman scheduler running. Ctrl+C stops it." : status.blocked
+    ? `Wingman scheduler blocked: ${status.reason} Keeps checking; Ctrl+C stops it.`
+    : `Another Wingman process (pid ${status.pid}) runs scheduled tasks; this daemon takes over if that process exits.`);
   const stopBackground = (await import("./features/index.js")).startFeatureBackground();
   const stop = () => { scheduler.stop(); stopBackground(); daemon.releaseDaemon(); process.exit(0); };
   // Turned off from Settings: stop between runs, never in the middle of one.
   if (signIn) {
     setInterval(() => {
-      if (!daemon.backgroundWanted() && !scheduler.running) { log("Run when EDITH is closed was turned off; exiting."); stop(); }
+      if (!daemon.backgroundWanted() && !scheduler.running) { log("Run when Wingman is closed was turned off; exiting."); stop(); }
     }, SIGN_IN_CHECK_MS);
   }
   process.once("SIGINT", stop);
@@ -137,7 +137,7 @@ async function runSchedulerDaemon(options = []) {
 }
 
 function failed(error) {
-  console.error(`EDITH: ${error.message}`);
+  console.error(`Wingman: ${error.message}`);
   process.exitCode = 1;
 }
 
@@ -148,7 +148,7 @@ function runJob(argv) {
     process.exitCode = isSuccess(result.outcome) ? 0 : 1;
   }).catch((error) => {
     reportIncident("scheduled_job_crashed", { error, phase: "run-job" });
-    console.error(`EDITH job: ${error.message}`);
+    console.error(`Wingman job: ${error.message}`);
     process.exitCode = 1;
   }).finally(() => {
     // The result is already reported; a leftover handle must not hold the
@@ -165,7 +165,7 @@ const printVersion = () => import("./cli-usage.js").then(({ versionText }) => co
 // and `--version` speak for the active release, not the install folder's copy.
 const MODES = {
   // node src/main.js scheduler [--detach] [--sign-in]
-  scheduler: (argv) => runSchedulerDaemon(argv.slice(3)).catch((error) => { console.error(`EDITH scheduler: ${error.message}`); process.exitCode = 1; }),
+  scheduler: (argv) => runSchedulerDaemon(argv.slice(3)).catch((error) => { console.error(`Wingman scheduler: ${error.message}`); process.exitCode = 1; }),
   "run-job": runJob,
   desktop: () => import("./desktop/launch.js").then(({ launchDesktop }) => launchDesktop()).catch(failed),
   // node src/main.js check [--runtime-dir <folder>] [--every-percent]
@@ -185,7 +185,7 @@ const MODES = {
 // interface (and, on a computer not set up yet, its setup questions).
 function unknownMode(mode) {
   return import("./cli-usage.js").then(({ USAGE }) => {
-    console.error(`EDITH: unknown mode "${String(mode).replace(/[^\x20-\x7e]/g, "?").slice(0, 60)}".\n\n${USAGE}`);
+    console.error(`Wingman: unknown mode "${String(mode).replace(/[^\x20-\x7e]/g, "?").slice(0, 60)}".\n\n${USAGE}`);
     process.exitCode = 2;
   }).catch(failed);
 }

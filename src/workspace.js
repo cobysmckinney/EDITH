@@ -1,4 +1,4 @@
-// The directory an agent works in. By default that is the directory EDITH was
+// The directory an agent works in. By default that is the directory Wingman was
 // started from (process.cwd()). A chat can choose its own folder instead; since
 // several chats share one process, the choice travels with the agent's async
 // context rather than with the process.

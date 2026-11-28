@@ -1,5 +1,5 @@
 // --- Background work ------------------------------------------------------
-// After the window closes (or EDITH restarts into an update), chats that
+// After the window closes (or Wingman restarts into an update), chats that
 // have a task (hasTask) keep going in this process; the others quit at
 // once. Each finished chat is saved, released (its recovery record can then
 // be resumed elsewhere) and reported to the registry; a newer window opens it.
@@ -17,9 +17,9 @@ import { NEEDS_ATTENTION, bounded } from "./shared.js";
 
 // What the next window tells the user about a task cut short without one.
 export const BACKGROUND_NOTES = {
-  needs_answer: "The task stopped because it needed your answer after EDITH's window closed. Your next message continues it.",
+  needs_answer: "The task stopped because it needed your answer after Wingman's window closed. Your next message continues it.",
   stopped: "The task was stopped. Your next message continues it.",
-  exited: "The background task ended without finishing (EDITH exited). The conversation is restored up to its last step; your next message continues it.",
+  exited: "The background task ended without finishing (Wingman exited). The conversation is restored up to its last step; your next message continues it.",
 };
 
 export function createBackgroundHandoff({
@@ -46,7 +46,7 @@ export function createBackgroundHandoff({
     // ends with its prompt and leaves nothing to tell.
     if (chat.agent.busy) entry.reason ??= reason;
     chat.ui.cancelModal();
-    chat.agent.cancel(false, reason === "needs_answer" ? "EDITH closed (needs an answer)" : "another window");
+    chat.agent.cancel(false, reason === "needs_answer" ? "Wingman closed (needs an answer)" : "another window");
   }
 
   async function finishInBackground(chat) {

@@ -1,6 +1,6 @@
 // The dictation process: loads sherpa-onnx (a native addon) and the speech
 // model once, then turns 16 kHz mono samples into text. It runs apart from
-// EDITH (an Electron utility process, or a Node child in tests) so a native
+// Wingman (an Electron utility process, or a Node child in tests) so a native
 // crash or the model's ~1 GB of memory never lands in the main process; the
 // host (transcriber.js) ends it when dictation has been idle a while.
 //

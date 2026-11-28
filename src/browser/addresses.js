@@ -1,4 +1,4 @@
-// Small rules of EDITH's browser that need nothing from Electron: its user
+// Small rules of Wingman's browser that need nothing from Electron: its user
 // agent, what the address bar opens, and where a download is saved.
 import { existsSync } from "node:fs";
 import { extname, join, win32 } from "node:path";

@@ -94,14 +94,14 @@ function isInside(root, target) {
 }
 
 // Files the model may send to Microsoft 365: anything file tools may read,
-// except EDITH's own configuration. Attachments, downloads and saved outputs
+// except Wingman's own configuration. Attachments, downloads and saved outputs
 // live under ~/.edith and stay available.
 function readUploadFile(path, limit) {
   if (typeof path !== "string" || !path.trim()) throw new Error("The file path is empty.");
   const full = resolveAbsPath(path.trim());
   const canonical = canonicalPath(full);
   const shareable = [ATTACHMENTS_DIR, DOWNLOADS_DIR, OUTPUT_DIR].some((root) => isInside(root, canonical));
-  if (isPrivateConfigFile(full) || (isProtectedPath(full) && !shareable)) throw new Error("EDITH's own configuration and session files are never uploaded.");
+  if (isPrivateConfigFile(full) || (isProtectedPath(full) && !shareable)) throw new Error("Wingman's own configuration and session files are never uploaded.");
   let stats;
   try { stats = statSync(full); } catch { throw new Error(`No file at ${full}.`); }
   if (!stats.isFile()) throw new Error(`${full} is not a file.`);
@@ -268,7 +268,7 @@ function missingPermissionResult(required, grant) {
   const { permission } = required;
   const allows = permissionDescription(permission);
   return {
-    error: `Not sent: the Microsoft 365 sign-in does not include ${permission}, which this request needs${allows ? ` (it lets EDITH ${allows})` : ""}. ` +
+    error: `Not sent: the Microsoft 365 sign-in does not include ${permission}, which this request needs${allows ? ` (it lets Wingman ${allows})` : ""}. ` +
       "Tell the user what it is for, then call graph_sign_in with sign_in_arguments: the account stays the same and the user approves the new " +
       `permission in their browser. Then retry.${required.shared ? " A path under /users/{id} is taken as another person's or a shared mailbox; use /me for the user's own data." : ""}`,
     missing_permission: permission, ...(allows ? { permission_allows: allows } : {}),

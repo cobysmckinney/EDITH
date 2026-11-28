@@ -22,7 +22,7 @@ function setupElsewhere() {
 async function askApiUrl(ui, defaultUrl) {
   for (;;) {
     const answer = (await ui.ask(`API base URL (without /chat/completions), or a service: ${SERVICE_NAMES} [default: ${defaultUrl}]`, false,
-      { title: "EDITH Setup (1/3)", initial: defaultUrl })).trim() || defaultUrl;
+      { title: "Wingman Setup (1/3)", initial: defaultUrl })).trim() || defaultUrl;
     try { return normalizeConfigValue("API_URL", findPreset(answer.toLowerCase())?.apiUrl ?? answer); }
     catch (error) { ui.message("SETUP", error.message); }
   }
@@ -103,7 +103,7 @@ async function setupApiRuntime(ui, saved, { check }) {
   const keyless = findPreset(presetForUrl(config.API_URL))?.keyless === true;
   config.API_KEY = environmentKey || (keyKept && saved.API_KEY) || await promptConfigValue(ui, "API_KEY",
     keyless ? "API key (this local server needs none: press Enter)" : "API key (masked here; saved in plaintext on disk)", {
-      secret: true, askOptions: { title: "EDITH Setup (2/3)" }, ...(keyless ? { fallback: PLACEHOLDER_KEY } : { emptyMessage: "API key cannot be empty." }),
+      secret: true, askOptions: { title: "Wingman Setup (2/3)" }, ...(keyless ? { fallback: PLACEHOLDER_KEY } : { emptyMessage: "API key cannot be empty." }),
     });
   process.env.API_KEY = config.API_KEY;
 
@@ -114,7 +114,7 @@ async function setupApiRuntime(ui, saved, { check }) {
   }
   if (!model) {
     model = await promptConfigValue(ui, "MODEL", "Model identifier (e.g. gpt-4o, claude-3-5-sonnet, gemini-2.5-flash)", {
-      askOptions: { title: "EDITH Setup (3/3)", initial: saved.MODEL || "" }, emptyMessage: "Model cannot be empty.",
+      askOptions: { title: "Wingman Setup (3/3)", initial: saved.MODEL || "" }, emptyMessage: "Model cannot be empty.",
     });
   }
   config.MODEL = model;

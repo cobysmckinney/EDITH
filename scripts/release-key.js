@@ -1,4 +1,4 @@
-// Creates the release signing key, once, for whoever publishes EDITH updates.
+// Creates the release signing key, once, for whoever publishes Wingman updates.
 // The private key is written outside the repository (~/.edith-release) and
 // must never be committed or shared; back it up. The public key is printed
 // for src/update/release-key.js, which every installed copy trusts.

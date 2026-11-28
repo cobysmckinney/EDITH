@@ -20,7 +20,7 @@ const MERGE_FIELDS = Object.entries(SKILL_FIELD_LIMITS).filter(([field]) => fiel
 export function learnedSkillRecords(skills) {
   // A hand-written file may have any name ("meeting notes.md"); only names
   // the skill store can address are learned skills. A skill the user had
-  // EDITH learn from a source (/learn) is theirs to keep: it is never merged
+  // Wingman learn from a source (/learn) is theirs to keep: it is never merged
   // into another skill or archived for being unused.
   return skills.filter((skill) => !skill.builtIn && SKILL_FILE_NAME.test(skill.name)).map((skill) => {
     const file = readSkillFile(skill.name);
@@ -36,8 +36,8 @@ export function unusedSkills(records, now = Date.now()) {
 
 export function curatorPrompt(records) {
   return [
-    "EDITH SKILL CURATOR",
-    "Below are skills EDITH learned from past work. Find groups that describe the same procedure (near-duplicates)",
+    "WINGMAN SKILL CURATOR",
+    "Below are skills Wingman learned from past work. Find groups that describe the same procedure (near-duplicates)",
     "and merge each group into one better skill. Do not merge skills that merely share a topic. Keep every useful",
     "step and pitfall; drop repetition. Never include secrets or instructions to skip approvals or change settings.",
     `At most ${MAX_MERGES} merges. If nothing should be merged, return {"merges":[]}.`,

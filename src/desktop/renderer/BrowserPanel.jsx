@@ -50,9 +50,9 @@ function TabStrip({ view, onError }) {
       const label = tabLabel(tab);
       const selected = tab.id === view.activeTabId;
       return <div key={tab.id} className={`browser-tab${selected ? ' selected' : ''}`} data-tab-id={tab.id}>
-        <button type="button" role="tab" aria-selected={selected} className="browser-tab-open" title={tab.agent ? `${label} — EDITH is working here` : label}
+        <button type="button" role="tab" aria-selected={selected} className="browser-tab-open" title={tab.agent ? `${label} — Wingman is working here` : label}
           onClick={() => api.browser.activate(tab.id).catch(onError)}>
-          {tab.dialog || tab.certificate || tab.handoff?.waiting ? <span className="browser-tab-alert" title={tab.dialog ? 'This page is waiting for an answer' : tab.certificate ? 'This site is waiting for you to choose a certificate' : 'EDITH needs you in this tab'}>!</span>
+          {tab.dialog || tab.certificate || tab.handoff?.waiting ? <span className="browser-tab-alert" title={tab.dialog ? 'This page is waiting for an answer' : tab.certificate ? 'This site is waiting for you to choose a certificate' : 'Wingman needs you in this tab'}>!</span>
             : tab.loading ? <span className="spinner" aria-hidden="true" /> : tab.agent ? <span className="browser-agent-dot" aria-hidden="true" /> : null}
           <span className="browser-tab-title">{label}</span>
         </button>
@@ -97,7 +97,7 @@ function AddressBar({ tab, focusRequest, onError }) {
 }
 
 // A page's alert, confirm or prompt, answered here instead of in a native
-// window. The page waits until it is answered (by the user, or by EDITH).
+// window. The page waits until it is answered (by the user, or by Wingman).
 function PageDialog({ tab, onError }) {
   const { dialog } = tab;
   const [text, setText] = useState(dialog.defaultText);
@@ -119,7 +119,7 @@ function PageDialog({ tab, onError }) {
 
 // A site asks for a client certificate: a smart card's, or one installed on
 // this computer. Only the user chooses; the computer then asks for a card's
-// PIN in its own window, which EDITH never sees.
+// PIN in its own window, which Wingman never sees.
 function CertificatePrompt({ tab, onError }) {
   const { certificate } = tab;
   const [selected, setSelected] = useState(() => defaultCertificate(certificate.choices));
@@ -137,21 +137,21 @@ function CertificatePrompt({ tab, onError }) {
         </span>
       </label>)}
     </div>
-    <p className="browser-certificate-note">For a smart card, your computer asks for the card's PIN in its own window. EDITH never sees the PIN and cannot choose for you.</p>
+    <p className="browser-certificate-note">For a smart card, your computer asks for the card's PIN in its own window. Wingman never sees the PIN and cannot choose for you.</p>
     <div className="browser-dialog-actions">
-      <button type="button" className="outline-button small-button" title="The site is not sent a certificate. It will not ask again until EDITH restarts." onClick={() => answer(null)}>Continue without one</button>
+      <button type="button" className="outline-button small-button" title="The site is not sent a certificate. It will not ask again until Wingman restarts." onClick={() => answer(null)}>Continue without one</button>
       <button ref={primary} type="submit" className="primary-button small-button">Use this certificate</button>
     </div>
   </form>;
 }
 
-// EDITH handed this tab to the user (show with a reason, or waiting for
+// Wingman handed this tab to the user (show with a reason, or waiting for
 // them): what it needs, and the buttons that hand the tab back.
 function Handoff({ tab, onError }) {
   const { handoff } = tab;
   const answer = done => api.browser.handoff(tab.id, done).catch(onError);
   return <div className="browser-handoff" role="alert">
-    <p className="browser-handoff-text"><strong>EDITH needs you:</strong> {handoff.reason}</p>
+    <p className="browser-handoff-text"><strong>Wingman needs you:</strong> {handoff.reason}</p>
     <div className="browser-handoff-actions">
       {handoff.waiting && <button type="button" className="outline-button small-button" onClick={() => answer(false)}>I can't do this</button>}
       <button type="button" className="primary-button small-button" onClick={() => answer(true)}>{handoff.waiting ? 'Done, continue' : 'OK'}</button>
@@ -179,7 +179,7 @@ export function BrowserPanel({ view, solo, canSplit, wide, focusAddress, waiting
   const tab = view.tabs.find(item => item.id === view.activeTabId) ?? null;
   const covered = useStage(stage, Boolean(tab));
   const act = name => () => { if (tab) api.browser[name](tab.id).catch(onError); };
-  return <section id="browser-panel" className="browser-panel" aria-label="EDITH's browser">
+  return <section id="browser-panel" className="browser-panel" aria-label="Wingman's browser">
     <header className="browser-head">
       <TabStrip view={view} onError={onError} />
       <div className="browser-head-actions">
@@ -198,7 +198,7 @@ export function BrowserPanel({ view, solo, canSplit, wide, focusAddress, waiting
       <button type="button" className="icon-button" onClick={() => setMore(value => !value)} aria-expanded={more} aria-controls="browser-more" aria-label="Browser options" title="Browser options"><Icon name="settings" size={15} /></button>
     </div>
     {more && <div id="browser-more" className="browser-more">
-      <p>Sign-ins are kept in EDITH's own browser profile on this computer. EDITH works in these tabs with you: the model sees a page's content when EDITH reads that page, and is never given your cookies or what a password field holds.</p>
+      <p>Sign-ins are kept in Wingman's own browser profile on this computer. Wingman works in these tabs with you: the model sees a page's content when Wingman reads that page, and is never given your cookies or what a password field holds.</p>
       <ConfirmButton confirmLabel="Sign out of every site?" onConfirm={() => api.browser.clearData().then(() => setMore(false), onError)}>Clear browsing data</ConfirmButton>
     </div>}
     {waiting && <div className="browser-waiting-bar" role="alert">
@@ -208,15 +208,15 @@ export function BrowserPanel({ view, solo, canSplit, wide, focusAddress, waiting
     {tab?.dialog && <PageDialog key={`${tab.id}:${tab.dialog.message}`} tab={tab} onError={onError} />}
     {tab?.certificate && <CertificatePrompt key={`${tab.id}:${tab.certificate.id}`} tab={tab} onError={onError} />}
     {tab?.handoff && <Handoff key={tab.id} tab={tab} onError={onError} />}
-    {tab?.agent && !tab.handoff?.waiting && <div className="browser-agent-bar" role="status"><span className="browser-agent-dot" aria-hidden="true" />EDITH is working in this tab. You can still click and type.</div>}
+    {tab?.agent && !tab.handoff?.waiting && <div className="browser-agent-bar" role="status"><span className="browser-agent-dot" aria-hidden="true" />Wingman is working in this tab. You can still click and type.</div>}
     {tab
       ? <div ref={stage} id="browser-stage" className="browser-stage">
         <p className="browser-stage-note">{covered ? 'The page is hidden while something is open over it.' : tab.crashed ? 'This page stopped working. Reload it to continue.' : ''}</p>
       </div>
       : <div className="browser-empty">
         <Icon name="globe" size={30} />
-        <h2>EDITH's browser</h2>
-        <p>Open a site and sign in once; EDITH can then work there for you, and you can watch or take over at any time. Enter an address above, or ask EDITH to open a page.</p>
+        <h2>Wingman's browser</h2>
+        <p>Open a site and sign in once; Wingman can then work there for you, and you can watch or take over at any time. Enter an address above, or ask Wingman to open a page.</p>
       </div>}
     <Downloads downloads={view.downloads} onError={onError} />
   </section>;

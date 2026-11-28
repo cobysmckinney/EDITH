@@ -9,7 +9,7 @@ const moduleUrl = new URL("../src/desktop/uncaught-errors.js", import.meta.url).
 test("an uncaught error is described with its stack and where it came from", () => {
   const error = new Error("boom");
   const thrown = describeUncaughtError(error, "uncaughtException");
-  assert.match(thrown, /^EDITH desktop: exception nothing caught in the main process; it keeps running\.\n/);
+  assert.match(thrown, /^Wingman desktop: exception nothing caught in the main process; it keeps running\.\n/);
   assert.ok(thrown.includes(error.stack));
   assert.match(describeUncaughtError(new Error("no"), "unhandledRejection"), /promise rejection nothing handled/);
   assert.match(describeUncaughtError("plain text", "uncaughtException"), /\nplain text\n$/);

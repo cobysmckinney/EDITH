@@ -1,6 +1,6 @@
 // Where web pages that need a sign-in or interaction go.
 //
-// EDITH's own browser (the `browser` feature) exists only in the desktop app
+// Wingman's own browser (the `browser` feature) exists only in the desktop app
 // and the scheduled runs it starts (src/browser/run-channel.js). There,
 // websites belong to it; in the terminal the computer tool on the user's own
 // browser is the only route. Every text that

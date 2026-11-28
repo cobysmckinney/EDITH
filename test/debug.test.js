@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 // Isolated home: debug packs and the event log are written below it.
 const home = mkdtempSync(join(tmpdir(), "edith-debug-"));
-// The stack frame tests: EDITH's own folder, and a folder outside it.
+// The stack frame tests: Wingman's own folder, and a folder outside it.
 const root = fileURLToPath(new URL("../", import.meta.url));
 const fixture = home;
 process.env.HOME = home; process.env.USERPROFILE = home; process.env.EDITH_LOG = "1";
@@ -65,7 +65,7 @@ test("debug packs round-trip and snapshots include source/runtime diagnostics", 
   assert.deepEqual(parseDebugPackFile(formatDebugPack(pack)), decoded);
 });
 
-test("stack frames keep EDITH-relative locations and drop the error message and outside paths", () => {
+test("stack frames keep Wingman-relative locations and drop the error message and outside paths", () => {
   const error = new Error("secret message");
   error.stack = "Error: secret message\n    at run (/home/someone/private/app.js:1:2)\n    at step (" + join(process.cwd(), "src", "agent.js") + ":10:4)";
   const frames = safeStackFrames(error);
@@ -128,8 +128,8 @@ test("a saved pack's text is read by its listed name, never by a path", async ()
   assert.throws(() => savedDebugPackText(name, "path"), /contents or its file/);
   // A file with a pack's name that holds no pack is refused, not shown.
   writeFileSync(join(home, ".edith", "debug", "edith-debug-2099-manual.txt"), "not a pack");
-  assert.throws(() => savedDebugPackText("edith-debug-2099-manual.txt", "file"), /readable EDITH debug pack/);
-  assert.throws(() => savedDebugPackText("edith-debug-2099-manual.txt", "contents"), /readable EDITH debug pack/);
+  assert.throws(() => savedDebugPackText("edith-debug-2099-manual.txt", "file"), /readable Wingman debug pack/);
+  assert.throws(() => savedDebugPackText("edith-debug-2099-manual.txt", "contents"), /readable Wingman debug pack/);
 });
 
 test("a debug pack sends this run's events once: in recent_log while the file log is written", async () => {
@@ -161,7 +161,7 @@ test('collectDebugPack reports Cua state without initializing the driver', async
   assert.equal(pack.cua.available, undefined);
 });
 
-test('file:// stack frames with percent-encoded spaces map to EDITH-relative paths', () => {
+test('file:// stack frames with percent-encoded spaces map to Wingman-relative paths', () => {
   const inside = pathToFileURL(join(root, 'src', 'dir with space', 'tool.js')).href;
   const outside = pathToFileURL(join(fixture, 'private dir', 'app.js')).href;
   assert.match(inside, /%20/);

@@ -1,18 +1,18 @@
 // Admin rights helper: one elevated Windows PowerShell session per chat.
 //
-// When a task needs administrator rights, EDITH starts ONE elevated helper
+// When a task needs administrator rights, Wingman starts ONE elevated helper
 // for the chat (the user answers one UAC prompt) and runs approved commands
 // in it, with the same host script and protocol as the normal persistent
 // session (src/ps-session.js).
 //
-// Launch. An elevated process cannot inherit EDITH's pipes or environment,
+// Launch. An elevated process cannot inherit Wingman's pipes or environment,
 // so the helper is started as
 //   Start-Process cmd.exe -Verb RunAs -WindowStyle Hidden -ArgumentList
 //     '/d /s /c ""<powershell.exe>" ... -Command <loader> <NUL 1>\\.\pipe\<out> 2>\\.\pipe\<err>"'
-// cmd connects the helper's stdout/stderr to two output pipes EDITH listens
+// cmd connects the helper's stdout/stderr to two output pipes Wingman listens
 // on, so command output, native programs and the end markers travel exactly
 // as in the normal session. The short loader on the command line connects to
-// the control pipe, checks that the pipe's server process is this EDITH
+// the control pipe, checks that the pipe's server process is this Wingman
 // process (GetNamedPipeServerProcessId), sends the token, receives the host
 // script and its settings over the pipe and runs it.
 //
@@ -21,11 +21,11 @@
 //   exactly one client: the first that sends the token; the server is closed
 //   right after that handshake and later connections are dropped. Each output
 //   pipe accepts one connection and then closes.
-// - The helper refuses to talk to a pipe server that is not this EDITH
+// - The helper refuses to talk to a pipe server that is not this Wingman
 //   process, so a squatted pipe instance never receives the token or sends it
 //   commands.
-// - After the handshake EDITH verifies what the helper reports and what
-//   Windows reports about it: the helper runs as the same user SID as EDITH,
+// - After the handshake Wingman verifies what the helper reports and what
+//   Windows reports about it: the helper runs as the same user SID as Wingman,
 //   its token is elevated (Administrators role active), and the reported PID
 //   is a powershell.exe whose parent is the cmd.exe the launch returned and
 //   whose owner (when Windows lets a non-elevated caller read it) is the same
@@ -35,19 +35,19 @@
 //   UAC prompt is attempted while the screen is locked (nobody can answer it)
 //   or in unattended (headless/scheduled) runs.
 // - Closing: the helper exits when its control pipe closes (idle timeout,
-//   admin_session close, /new, chat quit, app exit, or EDITH dying).
+//   admin_session close, /new, chat quit, app exit, or Wingman dying).
 // What is NOT enforced (documented limits):
-// - Node pipe servers cannot set an ACL, and EDITH cannot read the client PID
+// - Node pipe servers cannot set an ACL, and Wingman cannot read the client PID
 //   of a pipe connection, so the binding between "the client that sent the
 //   token" and "the PID it reports" rests on the token: it is only on the
 //   elevated process's command line (high integrity, not readable by normal
 //   processes) and on the short-lived non-elevated launcher's command line
 //   (readable by other processes of the same user). Malware already running
-//   as the same user is out of scope: it could drive EDITH itself.
+//   as the same user is out of scope: it could drive Wingman itself.
 // - The output pipes cannot authenticate cmd's redirection; a process that
 //   connected first would only receive output, and the helper would then
 //   fail to start (startup timeout).
-// - A non-elevated EDITH cannot force-kill an elevated process. Ending the
+// - A non-elevated Wingman cannot force-kill an elevated process. Ending the
 //   helper relies on it exiting when the pipe closes (it stops the running
 //   command's children first); taskkill is tried afterwards and may be denied.
 //
@@ -89,7 +89,7 @@ const CMD_PATH = () => `${systemRoot()}\\System32\\cmd.exe`;
 const POWERSHELL_PATH = () => `${systemRoot()}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
 
 const ELEVATED_LABEL = "Windows PowerShell 5.1, elevated (Administrator) session";
-const ELEVATED_REPLACED_NOTE = "The elevated session had ended since the previous command (EDITH did not end it), so this command ran in a new one, after Windows asked for UAC consent again: variables, location and imported modules from earlier commands are gone.";
+const ELEVATED_REPLACED_NOTE = "The elevated session had ended since the previous command (Wingman did not end it), so this command ran in a new one, after Windows asked for UAC consent again: variables, location and imported modules from earlier commands are gone.";
 const ELEVATED_LOST_NOTE ="The elevated session ended, so its state (variables, location, imported modules) was lost; the next run_shell_elevated call starts a new one and Windows asks for UAC consent again.";
 
 // Injected by tests only (configureElevationForTests); never read from config
@@ -120,7 +120,7 @@ const count = (outcome, extra = {}) => {
 
 
 // The helper's loader: runs elevated, connects to the control pipe, checks the
-// pipe server is EDITH, authenticates and runs the host script it receives.
+// pipe server is Wingman, authenticates and runs the host script it receives.
 export function buildHelperLoader({ pipeName, token, serverPid }) {
   return [
     "$ErrorActionPreference = 'Stop'",
@@ -130,7 +130,7 @@ export function buildHelperLoader({ pipeName, token, serverPid }) {
     "Add-Type -Namespace EdithElevation -Name NativePipe -MemberDefinition '[DllImport(\"kernel32.dll\", SetLastError = true)] public static extern bool GetNamedPipeServerProcessId(IntPtr pipe, out uint serverProcessId);'",
     "$edithServerPid = [uint32]0",
     "$edithServerOk = [EdithElevation.NativePipe]::GetNamedPipeServerProcessId($edithPipe.SafePipeHandle.DangerousGetHandle(), [ref]$edithServerPid)",
-    `if (-not $edithServerOk -or $edithServerPid -ne ${Number(serverPid)}) { [Console]::Error.WriteLine('EDITH helper: the pipe server is not EDITH; stopping.'); $edithPipe.Dispose(); exit 3 }`,
+    `if (-not $edithServerOk -or $edithServerPid -ne ${Number(serverPid)}) { [Console]::Error.WriteLine('Wingman helper: the pipe server is not Wingman; stopping.'); $edithPipe.Dispose(); exit 3 }`,
     `$edithHello = $edithUtf8.GetBytes(${psQuote(token)} + [char]10)`,
     "$edithPipe.Write($edithHello, 0, $edithHello.Length)",
     "$edithPipe.Flush()",
@@ -142,7 +142,7 @@ export function buildHelperLoader({ pipeName, token, serverPid }) {
 }
 
 // The cmd.exe argument string that starts the helper with its stdout and
-// stderr connected to EDITH's output pipes. Everything variable is hex or
+// stderr connected to Wingman's output pipes. Everything variable is hex or
 // base64, so nothing in it is special to cmd.
 export function buildHelperArguments({ pipeName, token, serverPid, outName, errName }) {
   const command = `iex (${psEmbeddedText(buildHelperLoader({ pipeName, token, serverPid }))})`;
@@ -232,7 +232,7 @@ async function settlesWithin(promise, ms) {
   try { return await Promise.race([promise.then(() => true), expired]); } finally { clearTimeout(timer); }
 }
 
-// What Windows says about the helper process, from EDITH's own context.
+// What Windows says about the helper process, from Wingman's own context.
 async function inspectHelperProcess(pid) {
   const script = [
     "$ErrorActionPreference = 'Stop'",
@@ -319,7 +319,7 @@ export async function launchElevatedHost({ config, token, pipeName, signal }) {
   count("granted");
   const launcherPid = launched.pid;
   // The elevated cmd.exe lives exactly as long as the helper PowerShell, and
-  // EDITH can always tell whether a PID exists (even one it may not signal).
+  // Wingman can always tell whether a PID exists (even one it may not signal).
   const watcher = watchPidGone(launcherPid);
   const exited = watcher.gone;
   exited.then(closePipes);
@@ -422,7 +422,7 @@ export async function runElevated(owner, script, { signal, timeoutMs, cwd, onOut
   if (!state) return refusal("no_state", "No chat owns this elevated session request.", script);
   if (state.ui?.headless === true) {
     count("refused", { kind: "headless" });
-    return refusal("headless", "Not executed: commands that run as Administrator need the user at the computer (UAC prompt and approval); this unattended run cannot do that. Tell the user so they can run it in an interactive EDITH chat.", script);
+    return refusal("headless", "Not executed: commands that run as Administrator need the user at the computer (UAC prompt and approval); this unattended run cannot do that. Tell the user so they can run it in an interactive Wingman chat.", script);
   }
   if (state.closing) await state.closing;
   const session = sessionFor(state);

@@ -23,7 +23,7 @@ export function createChat(id) {
     phase: 'Starting', phaseSince: 0, busy: false,
     prompt: null, plan: [], sessionUsage: '', commands: [], meta: null, model: '',
     activity: [], reasoning: false,
-    // A follow-up sent while the task runs, until EDITH reads it: { text }.
+    // A follow-up sent while the task runs, until Wingman reads it: { text }.
     followUp: null,
     // The unfinished task the next message continues: { objective, outcome }.
     continuation: null,
@@ -88,13 +88,13 @@ function addMessage(chat, event, now) {
   return withGroups(chat, [...chat.entries, entry]);
 }
 
-// A notice from the learning loop ("EDITH learned a new skill: X"), shown as
+// A notice from the learning loop ("Wingman learned a new skill: X"), shown as
 // its own row with View and Undo. Fields are copied as plain, bounded values.
 const LEARNED_TEXT = (value, limit) => (typeof value === 'string' ? value.slice(0, limit) : '');
 export function learnedEntry(notice, now) {
   const source = notice && typeof notice === 'object' ? notice : {};
   return { id: `learned-${Number.isSafeInteger(source.id) ? source.id : now}`, role: 'LEARNED', at: now,
-    text: LEARNED_TEXT(source.text, 300) || 'EDITH learned something from this task.',
+    text: LEARNED_TEXT(source.text, 300) || 'Wingman learned something from this task.',
     learned: { kind: LEARNED_TEXT(source.kind, 20), status: source.status === 'queued' ? 'queued' : 'applied',
       name: LEARNED_TEXT(source.name, 64), version: Number.isSafeInteger(source.version) ? source.version : null,
       // A learned skill, a bot's notebook update (name: the bot's id) and a
@@ -173,7 +173,7 @@ function releaseFollowUp(chat, nonce, replay) {
   return replay ? next : { ...next, restoreInput: { text: chat.followUp.text, nonce, ifEmpty: true } };
 }
 
-// 'queued': waiting for EDITH to read it. 'applied': it was read and follows
+// 'queued': waiting for Wingman to read it. 'applied': it was read and follows
 // as the user's own message. 'cancelled': the task stopped first.
 function applyFollowUp(chat, event, now, replay) {
   if (event.status === 'queued') return { ...chat, followUp: { text: String(event.text ?? '') } };
@@ -499,7 +499,7 @@ export function foldSummary(entries, turn) {
   return { text: parts.join(' · '), steps: steps.length, failed, stopped, attention };
 }
 
-// The live status line of a running turn: what EDITH is doing right now.
+// The live status line of a running turn: what Wingman is doing right now.
 export function liveLabel(entries, phase) {
   const value = String(phase ?? '').trim();
   if (value === 'Ready') return null;

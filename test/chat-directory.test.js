@@ -1,6 +1,6 @@
 // A chat's working folder: chosen by the user, used by that chat's tools,
 // shell, approvals and model context, saved with the open-chat list and the
-// conversation. Without one a chat works where EDITH was started, as before.
+// conversation. Without one a chat works where Wingman was started, as before.
 import test, { after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, realpathSync } from "node:fs";
@@ -72,7 +72,7 @@ const lastMeta = (events, id) => events.findLast((event) => event.chatId === id 
 // Reads note.txt by its relative name, then answers with what the tool returned.
 const readsNote = (messages) => (messages.at(-1)?.role === "tool" ? final(`read: ${messages.at(-1).content}`) : call("read_file", { path: "note.txt" }));
 
-test("without a chosen folder the workspace is where EDITH was started", () => {
+test("without a chosen folder the workspace is where Wingman was started", () => {
   assert.equal(workspaceDirectory(), process.cwd());
   assert.equal(hasChosenDirectory(), false);
   assert.equal(resolveAbsPath("note.txt"), join(workspace, "note.txt"));
@@ -88,7 +88,7 @@ test("inside a chat's scope paths, the shell and delete protection use its folde
     assert.equal(resolveShellCwd(), folderA);
     assert.equal(resolveShellCwd("."), folderA);
     assert.match(describeDeletionHazard(folderA), /current workspace/);
-    assert.match(describeDeletionHazard(workspace), /current workspace/, "the directory EDITH started in stays protected");
+    assert.match(describeDeletionHazard(workspace), /current workspace/, "the directory Wingman started in stays protected");
     await new Promise((resolve) => setTimeout(resolve, 5));
     assert.equal(workspaceDirectory(), folderA, "the folder follows asynchronous work");
     // The holder is read at call time: a change applies to work already under way.
@@ -253,5 +253,5 @@ test("sessions record a chosen folder and drop an invalid one", () => {
   assert.ok(!("directory" in serializeSession({ messages })));
   assert.ok(!("directory" in serializeSession({ messages, directory: "relative" })));
   assert.ok(!("directory" in serializeSession({ messages, directory: { path: folderA } })));
-  assert.equal(serializeSession({ messages, directory: folderA }).workspace, process.cwd(), "workspace stays the directory EDITH started in");
+  assert.equal(serializeSession({ messages, directory: folderA }).workspace, process.cwd(), "workspace stays the directory Wingman started in");
 });

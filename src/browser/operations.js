@@ -1,4 +1,4 @@
-// The operations of EDITH's embedded browser (the `browser` tool), with the
+// The operations of Wingman's embedded browser (the `browser` tool), with the
 // validation every call passes before anything is dispatched. Independent of
 // Electron: the desktop's driver (src/desktop/browser-driver.js) carries
 // them out.
@@ -85,7 +85,7 @@ const KINDS = {
   url: (value) => isWebUrl(value) && value.length <= MAX_URL_CHARS,
   text: (value) => typeof value === "string" && value.length <= 16_000,
   query: (value) => typeof value === "string" && value.length > 0 && value.length <= 200,
-  // show: what EDITH needs the user to do, shown as plain text in the panel.
+  // show: what Wingman needs the user to do, shown as plain text in the panel.
   reason: (value) => typeof value === "string" && value.trim().length > 0 && value.length <= MAX_REASON_CHARS && !/[\u0000-\u001f\u007f]/.test(value),
   key: (value) => parseKey(value) !== null,
   uint: (value) => Number.isSafeInteger(value) && value >= 0,

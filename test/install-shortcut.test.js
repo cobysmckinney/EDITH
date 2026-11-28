@@ -34,13 +34,13 @@ test('installer creates a Node.js shortcut for the desktop app and removes it ag
   const root = mkdtempSync(join(tmpdir(), 'edith shortcut '));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const dirs = [join(root, 'desktop'), join(root, 'menu')];
-  const name = process.platform === 'win32' ? 'EDITH.lnk' : 'edith.desktop';
+  const name = process.platform === 'win32' ? 'Wingman.lnk' : 'edith.desktop';
 
   const created = run(['--no-deps'], dirs);
   assert.equal(created.status, 0, created.stderr);
   for (const dir of dirs) assert.ok(existsSync(join(dir, name)), `missing ${name} in ${dir}`);
   // Redirected output: a heading, then one plain line per finished step.
-  assert.match(created.stdout, /^ {2}E D I T H\n {2}-{9}\n/m);
+  assert.match(created.stdout, /^ {2}W I N G M A N\n {2}-{13}\n/m);
   assert.equal(created.stdout.match(/^ {2}\+ Shortcut {2}\S/gm)?.length, 2);
   assert.doesNotMatch(created.stdout, /[^\x0A\x20-\x7E]/, 'no symbols or colour codes when output is not a terminal');
 
@@ -49,7 +49,7 @@ test('installer creates a Node.js shortcut for the desktop app and removes it ag
     assert.equal(link.target.toLowerCase(), process.execPath.toLowerCase());
     assert.equal(link.args, `"${mainJs}" desktop --detach`);
     assert.equal(link.style, 7);
-    assert.equal(link.icon.toLowerCase(), `${icon('ico')},0`.toLowerCase(), "EDITH's icon, not node.exe's");
+    assert.equal(link.icon.toLowerCase(), `${icon('ico')},0`.toLowerCase(), "Wingman's icon, not node.exe's");
     assert.ok(existsSync(icon('ico')));
     assert.ok(!link.cwd.toLowerCase().startsWith(fileURLToPath(new URL('..', import.meta.url)).toLowerCase().replace(/\\$/, '')),
       'shortcut must not start inside the source tree');
@@ -57,7 +57,7 @@ test('installer creates a Node.js shortcut for the desktop app and removes it ag
     const entry = readFileSync(join(dirs[0], name), 'utf8');
     assert.match(entry, /^Exec=".*node.*" ".*src\/main\.js" desktop$/m);
     assert.match(entry, /^Terminal=false$/m);
-    assert.ok(entry.split('\n').includes(`Icon=${icon('png')}`), "EDITH's icon");
+    assert.ok(entry.split('\n').includes(`Icon=${icon('png')}`), "Wingman's icon");
     assert.ok(existsSync(icon('png')));
   }
 
@@ -112,26 +112,26 @@ test('the Windows installer creates and removes the Node.js shortcuts', { skip: 
   const dirs = [join(root, 'desktop'), join(root, 'menu')];
   const created = runPowerShell(['-NoDeps', '-SkipRuntimeCheck', '-ShortcutDirectories', dirs.join(';')]);
   assert.equal(created.status, 0, created.stdout + created.stderr);
-  for (const dir of dirs) assert.ok(existsSync(join(dir, 'EDITH.lnk')), `missing EDITH.lnk in ${dir}`);
-  const link = readWindowsShortcut(join(dirs[0], 'EDITH.lnk'));
+  for (const dir of dirs) assert.ok(existsSync(join(dir, 'Wingman.lnk')), `missing Wingman.lnk in ${dir}`);
+  const link = readWindowsShortcut(join(dirs[0], 'Wingman.lnk'));
   assert.equal(link.target.toLowerCase(), process.execPath.toLowerCase());
   // Still node running this folder's src\main.js; --detach closes the console once the desktop is up.
   assert.equal(link.args, `"${mainJs}" desktop --detach`);
   assert.equal(link.style, 7);
-  assert.equal(link.icon.toLowerCase(), `${icon('ico')},0`.toLowerCase(), "EDITH's icon, not node.exe's");
+  assert.equal(link.icon.toLowerCase(), `${icon('ico')},0`.toLowerCase(), "Wingman's icon, not node.exe's");
   assert.ok(!link.cwd.toLowerCase().startsWith(fileURLToPath(new URL('..', import.meta.url)).toLowerCase().replace(/\$/, '')),
     'shortcut must not start inside the source tree');
 
   // Redirected output: a heading, then one plain line per finished step.
-  assert.match(created.stdout, /^ {2}E D I T H\r?\n {2}-{9}\r?\n/m);
+  assert.match(created.stdout, /^ {2}W I N G M A N\r?\n {2}-{13}\r?\n/m);
   assert.match(created.stdout, /^ {2}\+ Node\.js \d+\.\d+\.\d+ {2}\S/m);
-  assert.equal(created.stdout.match(/^ {2}\+ Shortcut {2}.*EDITH\.lnk\r?$/gm)?.length, 2);
+  assert.equal(created.stdout.match(/^ {2}\+ Shortcut {2}.*Wingman\.lnk\r?$/gm)?.length, 2);
   assert.doesNotMatch(created.stdout, /[^\x09\x0A\x0D\x20-\x7E]/, 'no symbols or colour codes when output is not a console');
 
   const removed = runPowerShell(['-Remove', '-ShortcutDirectories', dirs.join(';')]);
   assert.equal(removed.status, 0, removed.stdout + removed.stderr);
-  for (const dir of dirs) assert.ok(!existsSync(join(dir, 'EDITH.lnk')));
-  assert.equal(removed.stdout.match(/^ {2}\+ Removed {2}.*EDITH\.lnk\r?$/gm)?.length, 2);
+  for (const dir of dirs) assert.ok(!existsSync(join(dir, 'Wingman.lnk')));
+  assert.equal(removed.stdout.match(/^ {2}\+ Removed {2}.*Wingman\.lnk\r?$/gm)?.length, 2);
 });
 
 test('the Windows installer says why the desktop runtime did not start, and still creates the shortcuts', { skip: process.platform !== 'win32' }, (t) => {
@@ -146,12 +146,12 @@ test('the Windows installer says why the desktop runtime did not start, and stil
   assert.match(result.stdout, /^ {2}x Desktop runtime {2}could not start\r?\n {4}EDITH_ELECTRON_PATH does not point to an Electron executable/m);
   assert.doesNotMatch(result.stdout, /starting the desktop runtime/, 'progress lines are not part of the reason');
   assert.match(result.stdout, /The desktop runtime could not start on this computer/);
-  assert.ok(existsSync(join(root, 'desktop', 'EDITH.lnk')));
+  assert.ok(existsSync(join(root, 'desktop', 'Wingman.lnk')));
   // Run by the website's install.ps1, which prints the heading and the closing lines itself.
   const nested = run({ EDITH_SETUP_NESTED: '1' });
   assert.equal(nested.status, 2, nested.stdout + nested.stderr);
   assert.match(nested.stdout, /x Desktop runtime {2}could not start/);
-  assert.doesNotMatch(nested.stdout, /E D I T H|Node\.js|could not start on this computer/);
+  assert.doesNotMatch(nested.stdout, /W I N G M A N|Node\.js|could not start on this computer/);
 });
 
 test('the Windows installer refuses an all-users install without administrator rights', { skip: process.platform !== 'win32' }, (t) => {

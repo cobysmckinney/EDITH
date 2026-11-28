@@ -11,7 +11,7 @@
 // cloud, which permissions) so status checks need no decryption.
 //
 // Other platforms have no store yet: the sign-in lives in memory and ends
-// when EDITH closes. Access tokens are never written anywhere.
+// when Wingman closes. Access tokens are never written anywhere.
 import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";

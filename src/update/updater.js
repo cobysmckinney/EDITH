@@ -17,7 +17,7 @@ import { verifyRelease, MAX_SIGNATURE_CHARS } from "./signing.js";
 import { currentRelease, isExpired, isNewer, parseChannelManifest, sameCommit, MAX_CHANNEL_MANIFEST_BYTES } from "./release.js";
 import { channelCommit, COMPLETE_MARKER, isCompleteVersion, readActive, runningCommits, validCommit, versionPath, versionsDir, writeActive } from "./versions.js";
 
-// The release tree on the EDITH website (channels/, objects/, modules/,
+// The release tree on the Wingman website (channels/, objects/, modules/,
 // electron/). EDITH_UPDATE_URL overrides it (https://, http:// or ftp://).
 export const DEFAULT_UPDATE_URL = "https://agent.ascii.computer/content/";
 export const UPDATES_DIR = join(CONFIG_DIR, "updates");
@@ -34,7 +34,7 @@ export function updateBaseUrl(env = process.env) {
 // install folder's own release (currentRelease of the install root).
 export function installBlocker(install, env = process.env) {
   if (install.checkout) return "This copy is a git checkout. Update it with git pull instead.";
-  if (!env.EDITH_NODE) return "Start EDITH from its shortcut (node src/main.js desktop) to install updates.";
+  if (!env.EDITH_NODE) return "Start Wingman from its shortcut (node src/main.js desktop) to install updates.";
   return null;
 }
 
@@ -119,7 +119,7 @@ export function extractZip(archive, destination, { run = spawnSync, env = proces
   return "Expand-Archive";
 }
 
-// The lockfile's dependencies, without EDITH's own version, so a version
+// The lockfile's dependencies, without Wingman's own version, so a version
 // bump alone does not change which node_modules a release uses.
 export function lockFingerprint(path) {
   if (!existsSync(path)) return null;
@@ -151,7 +151,7 @@ async function downloadSigned(url, { download, maxBytes, publicKeys, signal }) {
   const bytes = await download(url, { maxBytes, signal });
   const signature = await download(`${url}.sig`, { maxBytes: MAX_SIGNATURE_CHARS, signal });
   if (!verifyRelease(bytes, signature.toString("utf8"), publicKeys)) {
-    throw new Error("The release on the update server is not signed by the EDITH release key, so it was not used. Ask whoever publishes EDITH to republish it.");
+    throw new Error("The release on the update server is not signed by the Wingman release key, so it was not used. Ask whoever publishes Wingman to republish it.");
   }
   return bytes;
 }
@@ -171,7 +171,7 @@ export async function channelManifest(channel, { baseUrl = updateBaseUrl(), down
   }
   const manifest = parseChannelManifest(bytes, channel);
   if (isExpired(manifest, now)) {
-    throw Object.assign(new Error(`The ${channel} release information on the update server expired on ${manifest.expires.slice(0, 10)}, so it was not used. Ask whoever publishes EDITH to republish it.`), { expired: true });
+    throw Object.assign(new Error(`The ${channel} release information on the update server expired on ${manifest.expires.slice(0, 10)}, so it was not used. Ask whoever publishes Wingman to republish it.`), { expired: true });
   }
   return manifest;
 }
@@ -184,7 +184,7 @@ const releasedAt = (manifest) => Date.parse(manifest?.releasedAt ?? "") || 0;
 // other: a channel nothing was published to for a while does not stop the
 // other channel's releases. An expired manifest is never the answer itself.
 export async function latestForChannel(channel, options = {}) {
-  const unpublished = () => new Error(`No EDITH release has been published at ${options.baseUrl ?? updateBaseUrl()} yet.`);
+  const unpublished = () => new Error(`No Wingman release has been published at ${options.baseUrl ?? updateBaseUrl()} yet.`);
   if (channel !== "beta") {
     const stable = await channelManifest("stable", options);
     if (!stable) throw unpublished();
@@ -322,7 +322,7 @@ async function unpackLegacyRelease(manifest, staging, { root, baseUrl, retrieve,
     const source = join(unpacked, "EDITH");
     const stamped = (() => { try { return JSON.parse(readFileSync(join(source, "release.json"), "utf8")); } catch { return null; } })();
     if (!existsSync(join(source, "src", "main.js")) || !sameCommit(stamped?.commit, manifest.commit)) {
-      throw new Error("The downloaded release does not contain the expected EDITH files.");
+      throw new Error("The downloaded release does not contain the expected Wingman files.");
     }
     removeTree(staging);
     renameSync(source, staging);

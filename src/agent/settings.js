@@ -75,7 +75,7 @@ export function installSettings(ctx) {
 
   // Personal subagents in ~/.edith/subagents, with the overrides from
   // Settings applied. A file's problems are reported once, not on every turn.
-  // subagentProfiles: the ones EDITH may delegate to; allSubagentProfiles:
+  // subagentProfiles: the ones Wingman may delegate to; allSubagentProfiles:
   // every one defined, for /subagents.
   function refreshSubagents() {
     const { profiles, warnings } = readSubagentProfiles({ isReadOnlyTool: (name) => isReadOnlyTool(name, TOOL_DEFINITIONS) });
@@ -194,7 +194,7 @@ export function installSettings(ctx) {
     if (key === "API_URL") return updateEndpoint(value);
     assertNoOtherWork();
     if (key === 'TOOL_MODE' && process.env.MODEL_RUNTIME && process.env.MODEL_RUNTIME !== 'api' && normalizeToolMode(value) !== 'bridge') {
-      throw new Error('Local sign-in providers use EDITH’s text bridge.');
+      throw new Error('Local sign-in providers use Wingman’s text bridge.');
     }
     const normalized =
       key === "TOOL_MODE"
@@ -233,7 +233,7 @@ export function installSettings(ctx) {
     const provider = selectedProvider();
     if (provider) {
       // A chat's own provider: its tool mode is a provider setting.
-      if ((provider.kind ?? "api") !== "api" && normalizeToolMode(value) !== "bridge") throw new Error("Local sign-in providers use EDITH’s text bridge.");
+      if ((provider.kind ?? "api") !== "api" && normalizeToolMode(value) !== "bridge") throw new Error("Local sign-in providers use Wingman’s text bridge.");
       updateActiveProvider({ toolMode: value }, undefined, provider.id);
       ctx.toolMode = normalizeToolMode(value);
       publishMeta();

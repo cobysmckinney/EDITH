@@ -1,4 +1,4 @@
-// Keyword terms shared by EDITH's local searches (saved sessions, memories):
+// Keyword terms shared by Wingman's local searches (saved sessions, memories):
 // whole words, lower case, common words dropped, a plural "s" removed.
 const STOP_WORDS = new Set(("the and for are but not you your with this that from have has had was were will would can could " +
   "should what when where which who how all any into out our its it's they them then than there their about just also " +

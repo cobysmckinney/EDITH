@@ -35,7 +35,7 @@ export function curlArgs(url, output, { maxBytes = Infinity, platform = process.
 // the Node FTP transport also reads as "not found").
 const FTP_NOT_FOUND = [78, 9];
 
-// curl's exit code and message as an EDITH error. A missing file carries
+// curl's exit code and message as a Wingman error. A missing file carries
 // notFound, like the other transports.
 export function curlError(url, code, stderr) {
   const detail = String(stderr ?? "").trim().split(/\r?\n/).filter(Boolean).at(-1) ?? `exit ${code}`;

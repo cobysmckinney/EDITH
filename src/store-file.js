@@ -1,4 +1,4 @@
-// Writing the small JSON stores in ~/.edith that several EDITH processes
+// Writing the small JSON stores in ~/.edith that several Wingman processes
 // change (the desktop, a terminal session and the scheduler run at once):
 //   replaceStoreFile  a whole file replaced in one step, nothing left behind;
 //   withStoreLock     a read-change-write that one process does at a time.
@@ -10,7 +10,7 @@ import { PROCESS_STARTED_AT, processAlive } from "./process-owner.js";
 
 const BUSY_ATTEMPTS = 5;
 const BUSY_RETRY_MS = 50;
-// What Windows reports while antivirus, an indexer or another EDITH process
+// What Windows reports while antivirus, an indexer or another Wingman process
 // briefly holds a file open.
 const BUSY_CODES = new Set(["EPERM", "EBUSY", "EACCES"]);
 
@@ -130,7 +130,7 @@ function waitForLock(lockPath, path, waitMs) {
       if (obstacle) throw obstacle;
     }
     if (time - began >= waitMs) {
-      throw Object.assign(new Error(`${path} is being changed by another EDITH process. Try again in a moment.`), { code: "ELOCKED" });
+      throw Object.assign(new Error(`${path} is being changed by another Wingman process. Try again in a moment.`), { code: "ELOCKED" });
     }
     if (time - waiter.spinning >= LOCK_SPIN_MS) { pauseSync(LOCK_REST_MS); waiter.spinning = Date.now(); }
   }

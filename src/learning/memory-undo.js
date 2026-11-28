@@ -1,5 +1,5 @@
 // Undo for a memory the learning loop saved, offered on its chat notice
-// ("EDITH saved a memory: X"). Only a memory the loop created can be undone:
+// ("Wingman saved a memory: X"). Only a memory the loop created can be undone:
 // the list below names those (name and saved time, never their text), and a
 // memory that changed since is left alone.
 import { readFileSync } from "node:fs";
@@ -39,7 +39,7 @@ export function undoLearnedMemory(name, stamp) {
   if (!memory) throw new Error("That memory is already gone.");
   const current = learnedMemoryStamp(memory);
   if (current === null || current !== stamp) {
-    throw new Error("This memory changed after EDITH saved it. Edit or forget it on the Memory page.");
+    throw new Error("This memory changed after Wingman saved it. Edit or forget it on the Memory page.");
   }
   const { reactivated } = deleteMemory(name);
   atomicWrite(UNDO_PATH, JSON.stringify(undoable().filter((item) => item.name !== name)));

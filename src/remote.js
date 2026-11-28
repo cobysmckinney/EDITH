@@ -98,7 +98,7 @@ export async function assessRemoteCommand(args = {}, { headless = false, signal,
       mergeFindings(findings, classifyParsedCommands(parsed).findings);
       problems.push(readOnlyCommandProblem(command, suffix), parsedReadOnlyProblem(parsed, suffix));
     } else {
-      problems.push(readOnlyCommandProblem(command, suffix), `Refused: EDITH could not parse the command to confirm it is read-only. ${suffix}`);
+      problems.push(readOnlyCommandProblem(command, suffix), `Refused: Wingman could not parse the command to confirm it is read-only. ${suffix}`);
     }
   }
   if (shells.has("bash")) problems.push(bashReadOnlyProblem(command, suffix));
@@ -115,7 +115,7 @@ export async function assessRemoteCommand(args = {}, { headless = false, signal,
   }
   if (headless && !readOnly) {
     return refuse("Not executed: unattended (scheduled) runs may only run read-only commands on remote hosts, and this command is not read-only. "
-      + "Tell the user so they can run it in an interactive EDITH session.");
+      + "Tell the user so they can run it in an interactive Wingman session.");
   }
   const reasons = [];
   const production = targets.filter((host) => host.production);
@@ -311,7 +311,7 @@ function readResultFile(path) {
 export function createWinRmTransport({ sessionFor, credentialDir } = {}) {
   return async function runWinRm({ hosts, command, data, timeoutMs, parallel, signal, state }) {
     const session = sessionFor?.(state);
-    if (!session) return hosts.map((host) => ({ host: host.name, error: "WinRM needs EDITH running on Windows." }));
+    if (!session) return hosts.map((host) => ({ host: host.name, error: "WinRM needs Wingman running on Windows." }));
     const directory = mkdtempSync(join(tmpdir(), "edith-remote-"));
     const resultPath = join(directory, "result.json");
     try {
@@ -390,7 +390,7 @@ export function runSsh(host, command, { timeoutMs = DEFAULT_REMOTE_TIMEOUT_MS, s
       else if (stopped === "cancelled") { result.cancelled = true; result.error = "Cancelled; the remote command's outcome is unknown."; }
       else {
         result.exit_code = code;
-        if (code === 255) result.error = `ssh could not connect or authenticate: ${stderr.trim().split(/\r?\n/).slice(-2).join(" ").slice(0, 300) || "exit 255"}. EDITH uses key authentication only (BatchMode); the host key must already be known.`;
+        if (code === 255) result.error = `ssh could not connect or authenticate: ${stderr.trim().split(/\r?\n/).slice(-2).join(" ").slice(0, 300) || "exit 255"}. Wingman uses key authentication only (BatchMode); the host key must already be known.`;
       }
       resolve(result);
     };
@@ -473,7 +473,7 @@ function rowFor(result, host, budget) {
 }
 
 function fullOutputText(rows, results, targets) {
-  const sections = [`EDITH run_remote full output, saved ${new Date().toISOString()}`, `hosts: ${targets.length}`, ""];
+  const sections = [`Wingman run_remote full output, saved ${new Date().toISOString()}`, `hosts: ${targets.length}`, ""];
   targets.forEach((host, index) => {
     const result = results[index] ?? {};
     const row = rows[index];
@@ -555,7 +555,7 @@ const SKIPPED_LINE = "EDITH-SKIPPED:";
 // powershell.exe; the child's -ExecutionPolicy Bypass affects only that
 // process), then prints the files whose names start with `collect` as
 // EDITH-FILE:<name>:<base64> lines (bounded) and removes the folder. Nothing
-// from the data is ever turned into code here; main.ps1 is EDITH-generated.
+// from the data is ever turned into code here; main.ps1 is Wingman-generated.
 export const REMOTE_CHILD_COMMAND = String.raw`
 param($__edithData)
 $ErrorActionPreference = 'Stop'

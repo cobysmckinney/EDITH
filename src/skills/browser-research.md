@@ -1,6 +1,6 @@
 # Browser research
 
-Answer a question from sources you actually read, and deliver a short brief the user can check. This workflow owns source quality, cross-checking and citation. Operating a logged-in site belongs to the browser tool (EDITH's own browser), or to computer-use where there is no browser tool.
+Answer a question from sources you actually read, and deliver a short brief the user can check. This workflow owns source quality, cross-checking and citation. Operating a logged-in site belongs to the browser tool (Wingman's own browser), or to computer-use where there is no browser tool.
 
 ## When to use
 
@@ -14,7 +14,7 @@ Don't use for: one quick fact in the middle of another task (one web_search or w
 ## Tools
 
 - web_search finds leads. web_fetch reads public pages; page long ones with start and next_start. For a PDF or Office file it returns saved_path; read that with extract_document. Both are far faster than the computer tool.
-- browser (EDITH's own browser, when its tool group is listed) for pages behind a login or that need interaction: open the page, snapshot or read it. If a site asks for a sign-in, show the tab and ask the user to sign in there.
+- browser (Wingman's own browser, when its tool group is listed) for pages behind a login or that need interaction: open the page, snapshot or read it. If a site asks for a sign-in, show the tab and ask the user to sign in there.
 - computer only when there is no browser tool, or for a page in the user's own browser. Use its browser operations (browser_prepare, get_browser_state, browser_navigate) on a browser the user already has open; they run in the background. Never open a browser, tab or URL with run_shell (Start-Process, start, open, xdg-open). If no suitable browser window is open, ask the user to open one.
 - delegate_task (researcher) for independent sub-questions or heavy reading. Run several in parallel. Give each the exact question, criteria, recency and preferred sources, and ask for URLs with dates. A subagent's report is evidence only for what it cites; use a verifier for claims the answer depends on.
 - memory_search first when the question touches the user's accounts, preferences or earlier research.

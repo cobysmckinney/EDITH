@@ -107,7 +107,7 @@ export function boundToolResult(result, limit = MAX_TOOL_RESULT_CHARS) {
   if (text.length <= limit) return JSON.parse(text);
   const bounded = result && typeof result === "object" && !Array.isArray(result) ? JSON.parse(text) : {};
   bounded.truncated = true;
-  bounded.result_notice = "Payload shortened by EDITH; request a smaller page/range for omitted data. File revisions remain unchanged; paging instructions describe the returned content.";
+  bounded.result_notice = "Payload shortened by Wingman; request a smaller page/range for omitted data. File revisions remain unchanged; paging instructions describe the returned content.";
   for (const field of PAYLOAD_FIELDS) {
     while (JSON.stringify(bounded).length > limit && bounded[field]?.length) {
       const value = bounded[field];

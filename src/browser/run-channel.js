@@ -1,4 +1,4 @@
-// EDITH's browser for scheduled and bot runs. A run is a process of its own
+// Wingman's browser for scheduled and bot runs. A run is a process of its own
 // (`node src/main.js run-job <id>`, src/scheduler.js); the browser lives in
 // the desktop app (src/desktop/browser-view.js). When the desktop app started
 // the run, the run's browser tool reaches that browser over the IPC channel
@@ -36,7 +36,7 @@ export const MAX_PENDING_CALLS = 4;
 // taken to be stuck.
 export const CALL_LIMIT_MS = 3 * 60 * 1000;
 
-export const NO_DESKTOP = "EDITH's browser is in the desktop app, and this run was not started by it (the desktop app was not running " +
+export const NO_DESKTOP = "Wingman's browser is in the desktop app, and this run was not started by it (the desktop app was not running " +
   "when the run began). Nothing was done. Report that this step needs the desktop app open, or use web_fetch for public pages.";
 const DESKTOP_GONE = "The desktop app closed while this run was using its browser";
 
@@ -136,7 +136,7 @@ export function serveRunBrowser(child, { browser, runId }) {
     if (!isRecord(message) || !validId(message.id)) return;
     if (message.type === CANCEL) { calls.get(message.id)?.abort(); return; }
     if (message.type !== CALL) return;
-    if (!browser()) { reply(message.id, { error: "EDITH's browser is closed. Nothing was done.", not_executed: true }); return; }
+    if (!browser()) { reply(message.id, { error: "Wingman's browser is closed. Nothing was done.", not_executed: true }); return; }
     onCall(message).catch(() => reply(message.id, { error: "The browser could not run this operation." }));
   }
 

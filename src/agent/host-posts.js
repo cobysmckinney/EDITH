@@ -7,10 +7,12 @@
 // the text as the assistant's message. It is part of the conversation from
 // then on: saved, resumed (shown under its label, src/agent/history-view.js)
 // and sent to the model like any other message.
-import { CLIENT_NOTE_PREFIX } from "../context.js";
+import { CLIENT_NOTE_PREFIX, isMarkerLine } from "../context.js";
 import { readTunables } from "../config.js";
 
-const POST_MARK = "MESSAGE PLACED BY EDITH, SHOWN AS: ";
+const POST_MARK = "MESSAGE PLACED BY WINGMAN, SHOWN AS: ";
+// Notes saved before the rename to Wingman carry this one.
+const LEGACY_POST_MARK = "MESSAGE PLACED BY EDITH, SHOWN AS: ";
 const LABEL_PATTERN = /^[A-Z][A-Z ]{0,30}[A-Z]$/;
 
 // Posts nobody replied to pile up at the end of an idle conversation: a bot
@@ -31,8 +33,9 @@ export function postNote(label, note) {
 export function postedLabel(message) {
   if (message?.role !== "user" || typeof message.content !== "string") return null;
   const lines = message.content.split("\n");
-  if (lines[0] !== CLIENT_NOTE_PREFIX || !lines[1]?.startsWith(POST_MARK)) return null;
-  const label = lines[1].slice(POST_MARK.length);
+  const mark = [POST_MARK, LEGACY_POST_MARK].find((prefix) => lines[1]?.startsWith(prefix));
+  if (!isMarkerLine(lines[0], CLIENT_NOTE_PREFIX) || !mark) return null;
+  const label = lines[1].slice(mark.length);
   return LABEL_PATTERN.test(label) ? label : null;
 }
 

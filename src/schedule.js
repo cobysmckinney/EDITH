@@ -265,7 +265,7 @@ export function convertJobToBot(id, { maxBots = Infinity } = {}, path = SCHEDULE
     return jobs.map((job) => {
       if (job.id !== id) return job;
       if (isBotJob(job)) throw new Error(`${job.name} is already a bot.`);
-      if (job.kind !== undefined) throw new Error("Only a task EDITH carries out with a model can become a bot; this one runs checks directly.");
+      if (job.kind !== undefined) throw new Error("Only a task Wingman carries out with a model can become a bot; this one runs checks directly.");
       if (job.last_status === "running") throw new Error(`${job.name} is running; make it a bot once the run has finished.`);
       converted = { ...job, kind: "bot" };
       return converted;
@@ -313,7 +313,7 @@ export function scheduleTaskTool(args = {}) {
   try {
     const job = addJob({ name: args.name, schedule: args.schedule, prompt: args.prompt, allowComputer: args.allow_computer });
     return { action: "task_scheduled", id: job.id, name: job.name, schedule: job.schedule, next_run_at: job.next_run_at,
-      note: "Runs while EDITH is open, or while it is closed when Settings, General has \"Run scheduled tasks and bots when EDITH is closed\" on. Results are saved as sessions and announced with a notification." };
+      note: "Runs while Wingman is open, or while it is closed when Settings, General has \"Run scheduled tasks and bots when Wingman is closed\" on. Results are saved as sessions and announced with a notification." };
   } catch (error) { return { error: error.message }; }
 }
 
@@ -373,7 +373,7 @@ export const SCHEDULE_TOOL_DEFINITIONS = [
     type: "function",
     function: {
       name: "schedule_task",
-      description: "Schedule a task for EDITH to run later on its own, once or repeatedly, such as a weekday morning inbox summary or a price check every few hours. The prompt runs as a new conversation in the current workspace with no one watching, so write it as a complete, self-contained instruction that says what to report. Confirm the schedule with the user first.",
+      description: "Schedule a task for Wingman to run later on its own, once or repeatedly, such as a weekday morning inbox summary or a price check every few hours. The prompt runs as a new conversation in the current workspace with no one watching, so write it as a complete, self-contained instruction that says what to report. Confirm the schedule with the user first.",
       parameters: {
         type: "object",
         properties: {

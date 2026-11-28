@@ -7,7 +7,7 @@
 //   const power = installPowerAwareness({ powerMonitor, powerSaveBlocker,
 //     isBusy: () => chats.anyWorking() || scheduler.running,
 //     onLockChange: (locked) => globalActivity(locked
-//       ? 'Screen locked: EDITH keeps working on non-screen steps; desktop actions wait until you unlock.'
+//       ? 'Screen locked: Wingman keeps working on non-screen steps; desktop actions wait until you unlock.'
 //       : 'Screen unlocked.') });
 //   app.on('before-quit', () => power.dispose());
 //
@@ -17,7 +17,7 @@
 // job children spawned by this app are covered because scheduler.running is
 // true while one runs. The readline REPL and the standalone scheduler daemon
 // have no Electron and keep no wake lock (SetThreadExecutionState needs native
-// code, which EDITH does not ship).
+// code, which Wingman does not ship).
 import { setScreenLocked } from "./screen-lock.js";
 import { readTunables } from "./config.js";
 import { recordDiagnostic } from "./diagnostics.js";
@@ -91,7 +91,7 @@ export function installPowerAwareness({ powerMonitor, powerSaveBlocker, isBusy, 
   const onUnlock = () => reportLock(false, "electron");
   powerMonitor?.on?.("lock-screen", onLock);
   powerMonitor?.on?.("unlock-screen", onUnlock);
-  // EDITH may start while the session is already locked (no event comes
+  // Wingman may start while the session is already locked (no event comes
   // then), and an event can be missed; the idle state reconciles both.
   function reconcileLock() {
     const state = idleLockState(powerMonitor, platform);

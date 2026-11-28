@@ -1,4 +1,4 @@
-// Largest screenshot EDITH stores or sends to the model.
+// Largest screenshot Wingman stores or sends to the model.
 export const MAX_IMAGE_BYTES = 5_000_000;
 
 const PNG = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);

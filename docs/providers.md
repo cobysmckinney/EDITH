@@ -1,6 +1,6 @@
 # Providers and models
 
-EDITH talks to models through the official `openai` JavaScript SDK, so it works with OpenAI and any OpenAI-compatible endpoint (OpenRouter, Open WebUI, vLLM, a gateway at work). It can also use a Codex or Claude Code sign-in on this computer. Credentials stay in EDITH's main process, outside the desktop window. The SDK handles HTTP and streaming; EDITH checks each reply and its tool calls before running anything.
+Wingman talks to models through the official `openai` JavaScript SDK, so it works with OpenAI and any OpenAI-compatible endpoint (OpenRouter, Open WebUI, vLLM, a gateway at work). It can also use a Codex or Claude Code sign-in on this computer. Credentials stay in Wingman's main process, outside the desktop window. The SDK handles HTTP and streaming; Wingman checks each reply and its tool calls before running anything.
 
 ## Adding a provider
 
@@ -10,24 +10,24 @@ Switching provider in a chat's model picker or in Settings writes its endpoint, 
 
 A saved key is only sent to the address it was saved for. Editing a provider with the key left blank keeps the key while the address (scheme, host, port and path) stays the same; any other address asks for its key again. `/settings` and first-run setup in the terminal follow the same rule.
 
-Providers are kept in `~/.edith/providers.json`. If that file cannot be read (a hand edit that broke the JSON), EDITH says so and leaves it alone until it is fixed or removed, and nothing can be saved meanwhile; it is never replaced with the provider from `~/.edith/config`. Entries EDITH cannot read (a mistyped one, or one saved by a newer version) are not shown and stay in the file.
+Providers are kept in `~/.edith/providers.json`. If that file cannot be read (a hand edit that broke the JSON), Wingman says so and leaves it alone until it is fixed or removed, and nothing can be saved meanwhile; it is never replaced with the provider from `~/.edith/config`. Entries Wingman cannot read (a mistyped one, or one saved by a newer version) are not shown and stay in the file.
 
 ## Choosing a model per chat
 
 Each desktop chat has its own provider and model, chosen in that chat's model picker and kept across restarts. Switching needs only that chat to be idle; other chats keep theirs and may keep working. The latest choice is also the default for new chats, the terminal and scheduled runs. `/model` and `/tools` in a chat change that chat's model and its provider's tool mode.
 
-When EDITH cannot detect a model's context window, `/context window <tokens>` (or Settings, Models) saves it for that model on its provider; `CONTEXT_TOKENS` sets one for every model. See [Context and recovery](context-and-recovery.md).
+When Wingman cannot detect a model's context window, `/context window <tokens>` (or Settings, Models) saves it for that model on its provider; `CONTEXT_TOKENS` sets one for every model. See [Context and recovery](context-and-recovery.md).
 
 ## Codex and Claude Code sign-ins
 
 In Settings, Models, Add a provider, choose Codex or Claude Code under Connection. No API endpoint or key is needed. Save the provider, use Browse to discover models, then pick a model in the chat's picker.
 
-- **Codex**: install the official Codex CLI on this computer and run `codex login` with ChatGPT. EDITH starts `codex app-server` over local stdio and asks it for the account and models. API-key-only Codex logins are not accepted for this connection. Codex keeps and refreshes its own tokens.
-- **Claude Code**: sign in with Claude Code on this computer. EDITH uses the pinned official Claude Agent SDK and its bundled runtime with that sign-in. What is available, and the usage limits, depend on the signed-in account.
+- **Codex**: install the official Codex CLI on this computer and run `codex login` with ChatGPT. Wingman starts `codex app-server` over local stdio and asks it for the account and models. API-key-only Codex logins are not accepted for this connection. Codex keeps and refreshes its own tokens.
+- **Claude Code**: sign in with Claude Code on this computer. Wingman uses the pinned official Claude Agent SDK and its bundled runtime with that sign-in. What is available, and the usage limits, depend on the signed-in account.
 
-If EDITH cannot find the program, set `EDITH_CODEX_PATH` or `EDITH_CLAUDE_PATH` to its path (not a shell command). On Windows EDITH also resolves the standard npm Codex shim to its JavaScript entry point. In `~/.edith/config` (terminal and scheduled runs), `MODEL_RUNTIME=codex` or `MODEL_RUNTIME=claude` with `MODEL=<model-id>` selects them; first-run setup offers all three.
+If Wingman cannot find the program, set `EDITH_CODEX_PATH` or `EDITH_CLAUDE_PATH` to its path (not a shell command). On Windows Wingman also resolves the standard npm Codex shim to its JavaScript entry point. In `~/.edith/config` (terminal and scheduled runs), `MODEL_RUNTIME=codex` or `MODEL_RUNTIME=claude` with `MODEL=<model-id>` selects them; first-run setup offers all three.
 
-EDITH keeps its own conversation, skills, approvals and tools with these runtimes. They use EDITH's checked text bridge; their own tools, inherited MCP servers and hooks are turned off. Each model call starts a fresh runtime session with EDITH's bounded history and real image attachments, which adds startup time and does not resume the vendor's own threads. Stop and request timeouts end the runtime EDITH started; an incomplete reply is not run. EDITH adds no retry loop around them. Temperature, top-p and max-token overrides must be cleared for these providers; reasoning effort is passed on where supported. Never paste subscription tokens into EDITH's API-key field.
+Wingman keeps its own conversation, skills, approvals and tools with these runtimes. They use Wingman's checked text bridge; their own tools, inherited MCP servers and hooks are turned off. Each model call starts a fresh runtime session with Wingman's bounded history and real image attachments, which adds startup time and does not resume the vendor's own threads. Stop and request timeouts end the runtime Wingman started; an incomplete reply is not run. Wingman adds no retry loop around them. Temperature, top-p and max-token overrides must be cleared for these providers; reasoning effort is passed on where supported. Never paste subscription tokens into Wingman's API-key field.
 
 Protocol references: https://developers.openai.com/codex/app-server/ and https://code.claude.com/docs/en/agent-sdk/overview.
 
@@ -43,9 +43,9 @@ When a provider has not started answering within about three times its usual tim
 
 A provider's usage limit (a daily credit or token quota, out of credit, HTTP 402, or a 429 that says so; Codex and Claude Code report their plan limits) is told apart from a short rate limit. A short rate limit (a per-minute one, or a 429 that says no more than "limit reached") is only retried.
 
-A provider whose limit is used up is switched off until it resets: the time it gives ("Quota resets in 1h 38m", a reset time, a retry-after header). When it gives none, a daily, weekly or monthly cap keeps it off until the start of the next day, and anything else (out of credit, a quota that names no period) for an hour, after which EDITH asks it again. EDITH never retries on it before then. The request moves at once to another saved provider that serves the same model (balancing on or off), which does not use up `REQUEST_RETRIES`; if there is none, messages fail at once with the time it comes back. The picker and Settings show "off until"; Re-enable turns it back on early, and saving it with a new key or endpoint clears it.
+A provider whose limit is used up is switched off until it resets: the time it gives ("Quota resets in 1h 38m", a reset time, a retry-after header). When it gives none, a daily, weekly or monthly cap keeps it off until the start of the next day, and anything else (out of credit, a quota that names no period) for an hour, after which Wingman asks it again. Wingman never retries on it before then. The request moves at once to another saved provider that serves the same model (balancing on or off), which does not use up `REQUEST_RETRIES`; if there is none, messages fail at once with the time it comes back. The picker and Settings show "off until"; Re-enable turns it back on early, and saving it with a new key or endpoint clears it.
 
-When every provider for the model is out and one resets within 12 hours, the task pauses instead of failing: the reply shows Paused and when EDITH will continue, and a minute after the reset it continues the same task by itself (as `/continue`, so recorded actions and unknown outcomes carry over and nothing that ran is replayed). Sending a message, any command, `/stop` or `/new` cancels the automatic continuation; there are at most three per task. Unattended scheduled runs never pause.
+When every provider for the model is out and one resets within 12 hours, the task pauses instead of failing: the reply shows Paused and when Wingman will continue, and a minute after the reset it continues the same task by itself (as `/continue`, so recorded actions and unknown outcomes carry over and nothing that ran is replayed). Sending a message, any command, `/stop` or `/new` cancels the automatic continuation; there are at most three per task. Unattended scheduled runs never pause.
 
 ## Spending fewer tokens
 

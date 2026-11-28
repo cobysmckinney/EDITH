@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { Markdown } from './Markdown.jsx';
-import { Meander } from './Welcome.jsx';
 import { whenLabel } from './ui.jsx';
 import { describeSchedule } from './schedule-view.js';
 import { botStatus, botScheduleText, botChatStarters, latestReport } from './bots-view.js';
@@ -56,7 +55,6 @@ export function BotWelcome({ bot, onStart }) {
   return <section id="welcome" className="welcome bot-welcome">
     <p className="welcome-date"><Icon name="bot" size={14} /> Bot · {botScheduleText(bot, describeSchedule)}</p>
     <h1>{bot.name}</h1>
-    <Meander id="meander-bot" />
     <p className="welcome-lead bot-mission">{bot.mission}</p>
     <p className="page-note">The report of every run arrives here. Ask what it found, tell it what to do differently, or have it do the task while you watch. What you teach it here goes into its notebook, so its unattended runs follow it too.</p>
     {run && <LatestReport run={run} />}

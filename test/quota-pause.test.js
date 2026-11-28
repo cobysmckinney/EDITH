@@ -45,7 +45,7 @@ const final = (text = "done") => finishReply({ role: "assistant", content: text 
 const calls = (name, args) => finishReply({ role: "assistant", content: null, tool_calls: [{ id: `id-${Math.random().toString(16).slice(2)}`, type: "function", function: { name, arguments: JSON.stringify(args) } }] }, "tool_calls");
 // A usage limit whose provider is back almost at once (the pause adds a
 // minute of grace to the reset, so this one waits about a second).
-const exhausted = () => Object.assign(new Error("Provider A reached its usage limit, so EDITH switched it off until 1:38 PM."),
+const exhausted = () => Object.assign(new Error("Provider A reached its usage limit, so Wingman switched it off until 1:38 PM."),
   { usageLimit: true, resumeAt: new Date(Date.now() - 59_500) });
 const outcomes = (ui) => ui.events.filter((event) => event[0] === "endRun").map((event) => event[1]);
 const messages = (ui, role) => ui.events.filter((event) => event[0] === "message" && event[1] === role).map((event) => String(event[2]));

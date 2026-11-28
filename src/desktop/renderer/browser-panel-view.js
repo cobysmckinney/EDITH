@@ -30,7 +30,7 @@ function dialogOf(dialog) {
   return { type: dialog.type, message: String(dialog.message ?? ''), defaultText: String(dialog.default_text ?? '') };
 }
 
-// EDITH handed the tab to the user: what it needs (model text, shown as
+// Wingman handed the tab to the user: what it needs (model text, shown as
 // plain text) and whether it waits for them to hand the tab back. Or null.
 function handoffOf(handoff) {
   if (!handoff || typeof handoff.reason !== 'string') return null;

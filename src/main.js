@@ -1,4 +1,4 @@
-// EDITH's entry point and launcher: node src/main.js [mode] (the modes are in
+// Wingman's entry point and launcher: node src/main.js [mode] (the modes are in
 // src/cli.js; --help lists them).
 //
 // In an installed copy, updates live side by side under versions/ (see
@@ -37,7 +37,7 @@ async function launch(argv) {
   catch (error) {
     // A release that cannot even load must not lock the user out: this copy
     // still runs, and Settings, Updates can install a working release.
-    console.error(`EDITH: the installed update could not load (${error.message}); starting the original copy.`);
+    console.error(`Wingman: the installed update could not load (${error.message}); starting the original copy.`);
     return run(argv);
   }
   registerRunningVersion(root, resolve(entry, "..", "..").split(/[\\/]/).pop());
@@ -46,7 +46,7 @@ async function launch(argv) {
 
 if (isEntryPoint(import.meta.url)) {
   launch(process.argv).catch((error) => {
-    console.error(`EDITH: ${error.message}`);
+    console.error(`Wingman: ${error.message}`);
     process.exitCode = 1;
   });
 }

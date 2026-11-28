@@ -22,7 +22,7 @@ const skills = [{
   content: readFileSync(new URL(`./skills/${name}.md`, import.meta.url), "utf8").replace(/\r\n?/g, "\n"),
 }))].map((skill) => ({ ...skill, builtIn: true, filename: "<built-in>", path: "<built-in>" }));
 
-// Where EDITH has its own browser, websites are not this skill's work.
+// Where Wingman has its own browser, websites are not this skill's work.
 const COMPUTER_DESCRIPTION_WITH_OWN_BROWSER = "Operate desktop apps through Cua: observe, act on one exact target, verify. Websites go to the browser tool; use this for a page only when it must be the user's own browser. Use when no faster web, file or shell route fits.";
 
 export function readBuiltInSkills({ ownBrowser = hasOwnBrowser() } = {}) {
@@ -39,7 +39,7 @@ const triggers = {
   "troubleshooting": /\b(?:troubleshoot|diagnos\w*|debug|fix|repair)\b|\bnot working\b/i,
 };
 const GRAPHICAL_TASK = /\b(?:computer|screen|desktop|windows?|browser|web pages?|website|gui|click|app(?:lication)?|outlook|gmail)\b/i;
-// The same cues without the web ones. With EDITH's own browser a website task
+// The same cues without the web ones. With Wingman's own browser a website task
 // loads the browser tools (that feature's requiredGroups) instead of this skill.
 const DESKTOP_TASK = /\b(?:computer|screen|desktop|windows?|gui|click|app(?:lication)?|outlook)\b/i;
 const SOURCE_REQUEST = /\b(?:sources?|citations?|documentation|references?)\b/i;
@@ -69,7 +69,7 @@ export function skillSummary(skill) {
 // Keep every workflow discoverable, but include full instructions only when
 // the task selects it. This also prevents personal skills from crowding out a
 // relevant workflow merely because their filenames sort first.
-// ownBrowser: this run has EDITH's own browser, so web cues do not select the
+// ownBrowser: this run has Wingman's own browser, so web cues do not select the
 // computer-use skill.
 export function skillsForTask(skills, request, { activeNames = [], computerUsed = false, ownBrowser = false } = {}) {
   request = String(request || "");

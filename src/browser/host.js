@@ -1,4 +1,4 @@
-// The embedded browser's backend, as the agent sees it. EDITH's own browser
+// The embedded browser's backend, as the agent sees it. Wingman's own browser
 // lives in the desktop app (src/desktop/browser-view.js), which registers
 // itself here at startup. A scheduled run registers one that asks the desktop
 // app which started it (src/browser/run-channel.js); the terminal has none,

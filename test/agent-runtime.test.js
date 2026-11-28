@@ -608,7 +608,7 @@ test("compaction counts serialized prompt and tools, preserves groups, previous 
   // A re-summary folds the earlier record in once, without nesting its header.
   const resummary = summarizeHistory(plan.history);
   assert(resummary.includes("Unfinished: check Windows permissions"));
-  assert.equal(resummary.split("EDITH CONVERSATION SUMMARY").length, 2);
+  assert.equal(resummary.split("WINGMAN CONVERSATION SUMMARY").length, 2);
   assert.throws(() => fitRequestHistory(history, build, [{ definition: "x".repeat(5000) }], 4000, 1), /Static prompt/);
   assert.throws(() => fitRequestHistory([{ role: "user", content: "x".repeat(5000) }], build, null, 1000, 1), /single active turn/);
 });
@@ -709,8 +709,8 @@ test("buildRequestMessages only restructures the static preamble into a cacheabl
   assert.equal(withoutCaching.length, 1);
   const current = withoutCaching[0];
   assert.equal(typeof current.content, "string");
-  assert.match(current.content, /^EDITH LOCAL CLIENT CONTEXT/);
-  assert.match(current.content, /\[User message\]\nhello\n\nEDITH TURN CONTEXT/);
+  assert.match(current.content, /^WINGMAN LOCAL CLIENT CONTEXT/);
+  assert.match(current.content, /\[User message\]\nhello\n\nWINGMAN TURN CONTEXT/);
   assert.match(current.content, /Current local time: .*2026/);
 
   // Explicitly passing false must produce the exact same request shape as
@@ -724,7 +724,7 @@ test("buildRequestMessages only restructures the static preamble into a cacheabl
   assert.equal(cachedCurrent.content.length, 2);
   assert.deepEqual(Object.keys(cachedCurrent.content[0]).sort(), ["cache_control", "text", "type"]);
   assert.deepEqual(cachedCurrent.content[0].cache_control, { type: "ephemeral" });
-  assert.match(cachedCurrent.content[0].text, /EDITH LOCAL CLIENT CONTEXT/);
+  assert.match(cachedCurrent.content[0].text, /WINGMAN LOCAL CLIENT CONTEXT/);
   assert.doesNotMatch(cachedCurrent.content[0].text, /Current local time/);
   assert.equal(cachedCurrent.content[1].type, "text");
   assert.equal(cachedCurrent.content[1].cache_control, undefined);
@@ -1425,7 +1425,7 @@ test("agent compacts completed turns before the next provider request and preser
   config(`MAX_CONTEXT_CHARS=${compactBudget}\nKEEP_RECENT_MESSAGES=1\nCOMPACTION=deterministic\nOLD_RESULT_CHARS=0\n`);
   await agent.submit("Continue verification");
   assert.equal(count, 3);
-  assert(agent.conversation[0].content.startsWith("EDITH CONVERSATION SUMMARY"));
+  assert(agent.conversation[0].content.startsWith("WINGMAN CONVERSATION SUMMARY"));
   assert(ui.events.some((e) => String(e[1]).startsWith("Context compacted (deterministic summary):")));
 });
 
@@ -2143,7 +2143,7 @@ test("bridge requests share central approval and serialized bounded results", as
   }, [custom("mutation", () => { ran++; return { action: "fixture complete" }; })]);
   await agent.submit("bridge fixture");
   assert.equal(ran, 1); assert(ui.events.some((e) => e[0] === "approval"));
-  assert(agent.conversation.some((m) => m.content?.startsWith("EDITH HOST RESULT")));
+  assert(agent.conversation.some((m) => m.content?.startsWith("WINGMAN HOST RESULT")));
 });
 
 test("a bridge note followed by a batch of requests runs them and sends alternating roles", async () => {
@@ -2198,8 +2198,8 @@ test("a bridge refusal for lack of local access is clarified once and the task c
 
   assert.equal(ran, 1);
   assert.equal(sent.length, 3);
-  assert.match(JSON.stringify(sent[1]), /EDITH CLIENT NOTE/);
-  assert.match(JSON.stringify(sent[0]), /request TO THE USER-OPERATED EDITH CLIENT/);
+  assert.match(JSON.stringify(sent[1]), /WINGMAN CLIENT NOTE/);
+  assert.match(JSON.stringify(sent[0]), /request TO THE USER-OPERATED WINGMAN CLIENT/);
   assert.doesNotMatch(JSON.stringify(sent[0]), /You remain a cloud service/);
   assert.match(JSON.stringify(sent[0].at(-1)), /you do not need direct access/);
   assert(ui.events.some((e) => e[0] === "activity" && /no local access/.test(e[1])));
@@ -2231,7 +2231,7 @@ test("a malformed bridge batch self-corrects within the same turn instead of sto
   assert.equal(requests, 2, "the model gets a second round in the same turn");
   assert.equal(readerRan, 0); assert.equal(mutatorRan, 0, "nothing executed from the rejected batch");
   assert(!ui.events.some((e) => e[1] === "ERROR"), "the turn does not abort");
-  assert(agent.conversation.some((m) => m.role === "user" && m.content?.startsWith("EDITH HOST PROTOCOL ERROR")));
+  assert(agent.conversation.some((m) => m.role === "user" && m.content?.startsWith("WINGMAN HOST PROTOCOL ERROR")));
   assert(agent.conversation.some((m) => m.role === "assistant" && m.content === "all done"));
 });
 

@@ -2,25 +2,25 @@
 
 ## Scheduled tasks
 
-Ask EDITH to schedule something ("every weekday at 8, summarize my unread email") and it uses `schedule_task` (in the on-demand "bots" tool group) after confirming. Schedules use local time: cron (`0 8 * * 1-5`), intervals (`every 2h`, at least 5 minutes) or once (`at 2026-09-26 09:00`). Jobs are stored in `~/.edith/schedule.json` with the workspace they were created in.
+Ask Wingman to schedule something ("every weekday at 8, summarize my unread email") and it uses `schedule_task` (in the on-demand "bots" tool group) after confirming. Schedules use local time: cron (`0 8 * * 1-5`), intervals (`every 2h`, at least 5 minutes) or once (`at 2026-09-26 09:00`). Jobs are stored in `~/.edith/schedule.json` with the workspace they were created in.
 
 A task can be changed in place (Edit on the Schedule page, or `update_scheduled_task`) without losing its runs; its row lists its recent runs and marks new ones, and "Make this a bot" turns a task into a bot with the same id and runs. `/schedule` lists, pauses, resumes, runs or removes jobs. Run now on a paused task (on the Schedule page, or `/schedule run`) runs it that once and leaves it paused; only Resume puts it back on its schedule. Removing a task while it runs stops that run: its process is ended, and it leaves no run record or notification.
 
 ### When tasks run
 
-Jobs run while EDITH is open (terminal or desktop). To run them while it is closed, turn on "Run scheduled tasks and bots when EDITH is closed" (Settings; off by default). It adds a per-user sign-in entry that starts the headless scheduler (`node src/main.js scheduler --sign-in`) hidden: a value under `HKCU\...\CurrentVersion\Run` on Windows, `~/.config/autostart/edith-scheduler.desktop` on Linux, `~/Library/LaunchAgents/computer.ascii.edith.scheduler.plist` on macOS (from the next sign-in). It runs the install folder's launcher, so it keeps working after updates, and closing the window starts it too. Turning it off removes the entry; a background scheduler still running stops between runs. `SCHEDULER_ENABLED=0` pauses every job in every EDITH process.
+Jobs run while Wingman is open (terminal or desktop). To run them while it is closed, turn on "Run scheduled tasks and bots when Wingman is closed" (Settings; off by default). It adds a per-user sign-in entry that starts the headless scheduler (`node src/main.js scheduler --sign-in`) hidden: a value under `HKCU\...\CurrentVersion\Run` on Windows, `~/.config/autostart/edith-scheduler.desktop` on Linux, `~/Library/LaunchAgents/computer.ascii.edith.scheduler.plist` on macOS (from the next sign-in). It runs the install folder's launcher, so it keeps working after updates, and closing the window starts it too. Turning it off removes the entry; a background scheduler still running stops between runs. `SCHEDULER_ENABLED=0` pauses every job in every Wingman process.
 
 `npm start scheduler` runs the same scheduler by hand (for a systemd user service, say); only one background scheduler runs at a time. A lock file prevents a second active runner. After a crash, a stale lock from a scheduler that exited uncleanly is reclaimed automatically unless a task process it started is still running; stop that process first, and check its uncertain effects. A claimed slot is not replayed on restart, and external writes have no exactly-once guarantee. A missed job may run at startup. An interrupted task is marked interrupted and never re-run automatically.
 
 ### What a run can do
 
-Each run is a separate process in the job's workspace, with no one watching: approvals are denied, questions cannot be asked, and the computer and clipboard tools are unavailable unless the job allows them. Runs started by the open desktop app can use EDITH's browser, in tabs of their own; others cannot.
+Each run is a separate process in the job's workspace, with no one watching: approvals are denied, questions cannot be asked, and the computer and clipboard tools are unavailable unless the job allows them. Runs started by the open desktop app can use Wingman's browser, in tabs of their own; others cannot.
 
 The run is saved as a session titled "[Scheduled] <name>" (the newest 5 per job are kept), logged in `~/.edith/schedule-runs/<id>`, and announced with a desktop notification: the outcome and the opening of the report (at most 200 characters). While the desktop app runs the scheduler it raises them itself, and clicking one opens that bot's chat or that task's run. A run that ends without reporting (timed out, crashed, failed to start, or interrupted when its scheduler stopped) is logged and announced by the scheduler instead, with its outcome and what to check.
 
 ## Bots
 
-A bot is a task EDITH keeps doing and gets better at: "make a bot that checks the supplier portal every weekday at 9 and lists new orders." Create one on the Bots page or in a chat (`bot_create`, after agreeing its mission and schedule). Its schedule is optional; an on-demand bot waits until it is run from the Bots page, a chat (`bot_run`) or `/schedule run <id>`.
+A bot is a task Wingman keeps doing and gets better at: "make a bot that checks the supplier portal every weekday at 9 and lists new orders." Create one on the Bots page or in a chat (`bot_create`, after agreeing its mission and schedule). Its schedule is optional; an on-demand bot waits until it is run from the Bots page, a chat (`bot_run`) or `/schedule run <id>`.
 
 ### Mission and notebook
 
@@ -30,9 +30,9 @@ The previous notebook version is kept, and Undo last change on the Bots page swa
 
 ### The bot's chat
 
-Every bot has its own chat. Click a bot in the sidebar (or Chat on the Bots page) to talk to it: ask what it found on its last run, tell it what to do differently, or have it do the task right there while you watch. In that chat EDITH answers as the bot. Each turn it is given the bot's mission, notebook, schedule and recent run reports (the newest in full), and the bots tools are loaded, so "skip newsletters from now on" is written to the notebook and "run every weekday at 9 instead" changes the schedule. Unattended runs start from the mission and notebook, not the conversation, which is why the bot saves what you teach it there.
+Every bot has its own chat. Click a bot in the sidebar (or Chat on the Bots page) to talk to it: ask what it found on its last run, tell it what to do differently, or have it do the task right there while you watch. In that chat Wingman answers as the bot. Each turn it is given the bot's mission, notebook, schedule and recent run reports (the newest in full), and the bots tools are loaded, so "skip newsletters from now on" is written to the notebook and "run every weekday at 9 instead" changes the schedule. Unattended runs start from the mission and notebook, not the conversation, which is why the bot saves what you teach it there.
 
-Teach in chat opens the bot's chat with a request to run the mission with you watching, so the bot can ask questions and take corrections before it works alone. Telling EDITH in any other chat how a bot should work ("tell the inbox bot to skip newsletters") also updates its notebook.
+Teach in chat opens the bot's chat with a request to run the mission with you watching, so the bot can ask questions and take corrections before it works alone. Telling Wingman in any other chat how a bot should work ("tell the inbox bot to skip newsletters") also updates its notebook.
 
 A bot has one chat and keeps its conversation: closing the chat (the × beside Notebook and settings) and opening the bot again continues where you left off, also after a restart. The newest conversation of each bot is exempt from History's budget. History lists neither a bot's conversation nor the saved sessions of its runs while the bot exists: they are with the bot, and Recent runs on the Bots page opens everything a run did as a chat of its own. Deleting a bot closes its chat; its conversation and the saved sessions of its runs then appear in History as ordinary ones. A run in progress is stopped with it and leaves no run record or notification.
 

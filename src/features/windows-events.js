@@ -1,5 +1,5 @@
 // Feature module: Windows event log triage (core in ../windows-events.js;
-// EDITH's own event log is the unrelated ../event-log.js).
+// Wingman's own event log is the unrelated ../event-log.js).
 import { queryEventLog, listEventLogs, DEFAULT_MAX_EVENTS, MAX_EVENTS_CAP } from "../windows-events.js";
 import { writeOutputFile } from "../output-files.js";
 import { remoteTargets, mapLimit } from "../remote.js";
@@ -9,7 +9,7 @@ const definitions = [
     type: "function",
     function: {
       name: "event_log_query",
-      description: "Query a Windows event log with server-side filtering and get a grouped summary: per group count, level, first/last time, provider, id and a representative message with variable parts collapsed, plus totals. The full matching events are saved as JSON lines at full_output_path (read with read_file/search_files). Groups include memory_scope and known_fixes from memory. The Security log needs EDITH running as administrator.",
+      description: "Query a Windows event log with server-side filtering and get a grouped summary: per group count, level, first/last time, provider, id and a representative message with variable parts collapsed, plus totals. The full matching events are saved as JSON lines at full_output_path (read with read_file/search_files). Groups include memory_scope and known_fixes from memory. The Security log needs Wingman running as administrator.",
       parameters: {
         type: "object",
         properties: {

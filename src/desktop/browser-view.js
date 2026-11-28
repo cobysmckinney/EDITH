@@ -1,10 +1,10 @@
-// EDITH's embedded browser: tabs the user and the agent share, inside the
+// Wingman's embedded browser: tabs the user and the agent share, inside the
 // desktop app. The user opens the Browser panel to watch a tab and to click,
 // type and sign in themselves; the agent works in the same tabs through the
 // browser tool (src/features/browser.js), whether or not the panel is open.
 //
 // Sign-ins live in the browser's own profile (~/.edith/browser): cookies and
-// site data stay on this computer and are never read by EDITH or sent to a
+// site data stay on this computer and are never read by Wingman or sent to a
 // model; the model sees only the pages it is shown.
 //
 // Each tab is a WebContentsView. The tab on display sits in the main window
@@ -32,8 +32,8 @@ const MAX_DOWNLOADS = 20;
 // Certificate requests one tab may have waiting; a later one is declined.
 const MAX_CERTIFICATE_REQUESTS = 8;
 const AGENT_ACTIVE_MS = 4_000;
-// How long after one of EDITH's actions in a tab what the page opens still
-// counts as EDITH's doing: as long as a browser lets a click open things.
+// How long after one of Wingman's actions in a tab what the page opens still
+// counts as Wingman's doing: as long as a browser lets a click open things.
 const AGENT_GESTURE_MS = 5_000;
 // The longest the first load of a window a page opened waits to be connected.
 const FIRST_LOAD_HOLD_MS = 3_000;
@@ -51,7 +51,7 @@ const DOCUMENT_DOWNLOAD = /\.(pdf|docx|xlsx|pptx|csv|tsv|txt|md)$/i;
 const DOWNLOAD_POLL_MS = 250;
 // Every tab's page, whoever opened it. disableDialogs: no native message
 // boxes; page dialogs are held by the driver (src/browser/page-dialogs.js)
-// and answered in the panel or by EDITH.
+// and answered in the panel or by Wingman.
 const TAB_PREFERENCES = Object.freeze({ sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false,
   backgroundThrottling: false, disableDialogs: true });
 
@@ -63,7 +63,7 @@ function validBounds(bounds) {
 
 // options: profilePath (the browser's own profile folder), send(event) to the
 // renderer, screenshots (where page screenshots are kept: src/browser/screenshots.js),
-// onHandoff() when EDITH hands a tab to the user and waits (to get their attention).
+// onHandoff() when Wingman hands a tab to the user and waits (to get their attention).
 export function createBrowserManager({ profilePath, send = () => {}, screenshots = createScreenshotStore(), onHandoff = () => {}, handoffLimitMs = HANDOFF_LIMIT_MS } = {}) {
   const tabs = new Map();
   const downloads = [];
@@ -75,7 +75,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   function profile() {
     if (browserSession) return browserSession;
     mkdirSync(profilePath, { recursive: true, mode: 0o700 });
-    // One EDITH process at a time opens the profile (src/browser/profile-owner.js):
+    // One Wingman process at a time opens the profile (src/browser/profile-owner.js):
     // another one's browser has no tabs until this one has exited.
     if (!claimProfile(profilePath)) throw new PageRefusal(windowless ? PROFILE_HELD_BY_WINDOW : PROFILE_HELD_BY_BACKGROUND);
     // The profile stays open until this process exits, and so does the claim.
@@ -120,7 +120,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     if (!holder || holder.isDestroyed()) {
       // Never shown and never loads a page of its own. It must not hold up
       // quitting: if it is closed, the next placement makes another.
-      holder = new BrowserWindow({ ...HOLDER_SIZE, useContentSize: true, show: false, skipTaskbar: true, title: "EDITH browser",
+      holder = new BrowserWindow({ ...HOLDER_SIZE, useContentSize: true, show: false, skipTaskbar: true, title: "Wingman browser",
         webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
     }
     return holder;
@@ -149,14 +149,14 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     return {
       id: tab.id, title: String(contents.getTitle() || "").slice(0, 200), url: contents.getURL(), loading: contents.isLoadingMainFrame(),
       canGoBack: history.canGoBack(), canGoForward: history.canGoForward(),
-      // EDITH acted in this tab moments ago.
+      // Wingman acted in this tab moments ago.
       agent: Date.now() - tab.agentAt < AGENT_ACTIVE_MS,
       crashed: tab.crashed === true,
       // A page dialog (alert, confirm, prompt) waiting for an answer.
       dialog: tab.driver.pendingDialog(),
       // A site waiting for the user to choose a client certificate.
       certificate: certificateView(tab),
-      // EDITH handed this tab to the user: { reason, waiting } (waiting: it
+      // Wingman handed this tab to the user: { reason, waiting } (waiting: it
       // holds its work until they hand it back), or null.
       handoff: tab.handoff ? { reason: tab.handoff.reason, waiting: tab.handoff.waiting } : null,
     };
@@ -188,7 +188,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
 
   // Forgets a tab's waiting requests without answering them: the load that
   // asked is gone. (Answering "no certificate" would be remembered for the
-  // site until EDITH restarts.)
+  // site until Wingman restarts.)
   function dropCertificateRequests(tab) {
     if (!tab.certificateRequests.length) return;
     tab.certificateRequests = [];
@@ -210,7 +210,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     return true;
   }
 
-  // What EDITH is told about a tab that waits for the user's certificate.
+  // What Wingman is told about a tab that waits for the user's certificate.
   // In an unattended run nobody can choose one.
   function certificateWait(tab, unattended = false) {
     const request = tab.certificateRequests[0];
@@ -224,7 +224,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   // bot run): it reports the site instead of waiting for nobody.
   function unattendedNote(site, need) {
     return `${site || "This site"} ${need}, and nobody is watching this unattended run to do it. Do not wait or try to get around it: ` +
-      "end the run and report which site needs the user, so they can do it once in the Browser panel of EDITH's desktop app before the next run.";
+      "end the run and report which site needs the user, so they can do it once in the Browser panel of Wingman's desktop app before the next run.";
   }
 
   function view() {
@@ -248,24 +248,24 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   // Only web pages: never file:, chrome: or another app's link scheme.
   const blockUnlessWeb = (event, url) => { if (!isWebUrl(url)) event.preventDefault(); };
 
-  // Whether what a tab's page does now follows from EDITH's action there
+  // Whether what a tab's page does now follows from Wingman's action there
   // (a click that opens a link in a new tab) and not from the user's.
   const agentCaused = (tab) => tab.acting > 0 || Date.now() - tab.actedAt < AGENT_GESTURE_MS;
 
   // The page of a tab asked for something it does not get (a kind from
-  // src/browser/page-requests.js). EDITH is told with its next result in that
+  // src/browser/page-requests.js). Wingman is told with its next result in that
   // tab when its own action led to it; the user's own browsing is not reported.
   function refusePageRequest(tab, kind) {
     if (agentCaused(tab)) tab.refusedRequests.add(kind);
   }
 
-  // owner: who opened the tab, "user" or "agent". EDITH closes only its own.
+  // owner: who opened the tab, "user" or "agent". Wingman closes only its own.
   // run: the scheduled or bot run that opened it (src/browser/run-channel.js),
   // the only one that sees it; null for the user's and the chats' tabs.
   // fromPage: the view is a window a page opened, about to load its page.
   function adopt(viewInstance, { activate = true, owner = "user", run = null, fromPage = false } = {}) {
     const tab = { id: `t${nextTab++}`, view: viewInstance, host: null, owner, run, handoff: null, agentAt: 0, agentRunning: 0, crashed: false, queue: Promise.resolve(), lastStatus: 0,
-      // EDITH's actions running in the tab, and when the last one ended.
+      // Wingman's actions running in the tab, and when the last one ended.
       acting: 0, actedAt: 0, refusedRequests: new Set(),
       // Page loads so far: what was asked of one page is not given to the next.
       loads: 0, certificateRequests: [] };
@@ -290,9 +290,9 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     contents.setWindowOpenHandler(({ url }) => {
       const refused = !isWebUrl(url) ? "not_web" : tabs.size >= MAX_TABS ? "tab_limit" : null;
       if (refused) { refusePageRequest(tab, refused); return { action: "deny" }; }
-      // The new tab belongs to whoever made the page open it: EDITH when its
+      // The new tab belongs to whoever made the page open it: Wingman when its
       // action here did, the user when their own click did. The opener's
-      // owner says nothing about that (EDITH also works in the user's tabs).
+      // owner says nothing about that (Wingman also works in the user's tabs).
       const owner = agentCaused(tab) ? "agent" : "user";
       // What a run's action opens is the run's too (a sign-in popup).
       const run = owner === "agent" ? tab.run : null;
@@ -334,7 +334,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   }
 
   // Keyboard shortcuts while the page has focus. Returns true when handled.
-  // They are the user's: a key EDITH presses in a page goes to the page.
+  // They are the user's: a key Wingman presses in a page goes to the page.
   function shortcut(tab, input) {
     if (input.type !== "keyDown" || input.isAutoRepeat || tab.agentRunning) return false;
     const command = input.control || input.meta;
@@ -369,9 +369,9 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   }
 
   // The page asked for what would open a window of the system's: a file
-  // chooser, or printing. No such window opens for a page. What EDITH's own
+  // chooser, or printing. No such window opens for a page. What Wingman's own
   // action led to is told with its result; the user's own click on a file
-  // field gets EDITH's file window instead.
+  // field gets Wingman's file window instead.
   function pageRequested(tab, request) {
     if (disposed) return;
     if (agentCaused(tab)) { tab.refusedRequests.add(request.kind); return; }
@@ -379,7 +379,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   }
 
   // The user clicked a file field in the page they are looking at: they
-  // choose in a window EDITH opens over its own, one at a time. A page out
+  // choose in a window Wingman opens over its own, one at a time. A page out
   // of sight gets none.
   async function chooseFilesForUser(tab, request) {
     if (choosingFiles || !displayed(tab)) return;
@@ -465,7 +465,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       if (answered && displayed(tab)) tab.view.webContents.focus();
       return answered;
     },
-    // The user hands back a tab EDITH handed them: done (true) or "I can't do
+    // The user hands back a tab Wingman handed them: done (true) or "I can't do
     // this" (false). False when no hand-off is waiting there.
     handoff(id, done) {
       const tab = requireTab(id);
@@ -505,7 +505,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
 
   // --- The agent's side (the browser tool) ----------------------------------
 
-  const describeTab = (tab) => ({ tab: tab.id, ...tab.driver.location(), opened_by: tab.owner === "agent" ? "EDITH" : "the user",
+  const describeTab = (tab) => ({ tab: tab.id, ...tab.driver.location(), opened_by: tab.owner === "agent" ? "Wingman" : "the user",
     ...(tab.id === activeTabId ? { shown_in_panel: true } : {}),
     ...(tab.certificateRequests.length ? { waiting_for_user: "certificate choice" } : tab.handoff?.waiting ? { waiting_for_user: "hand-off" } : {}) });
 
@@ -520,8 +520,8 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   }
 
   // show: the tab goes to the Browser panel. With a reason the panel says
-  // what EDITH needs; with wait the call holds until the user hands the tab
-  // back (or the time limit), and EDITH does nothing in the tab meanwhile.
+  // what Wingman needs; with wait the call holds until the user hands the tab
+  // back (or the time limit), and Wingman does nothing in the tab meanwhile.
   async function showTab(tab, { reason, wait }, signal) {
     activate(tab.id);
     send({ type: "browser-show", tab: tab.id, requested: true });
@@ -552,7 +552,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       publish();
       try { onHandoff(); } catch { /* attention only */ }
     });
-    if (outcome === "closed") return { handed_back: false, tab_closed: true, note: disposed ? "EDITH's browser closed while the user had the tab." : "The user closed the tab." };
+    if (outcome === "closed") return { handed_back: false, tab_closed: true, note: disposed ? "Wingman's browser closed while the user had the tab." : "The user closed the tab." };
     const now = tab.driver.location();
     const result = { ok: true, handed_back: outcome === "done", ...describeTab(tab), navigated: tab.loads !== before.loads || now.url !== before.url };
     if (outcome === "timed_out") return { ...result, timed_out: true, note: `The user did not hand the tab back within ${Math.round(handoffLimitMs / 60_000)} minutes. Ask in the chat before trying again.` };
@@ -576,7 +576,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   }
 
   // One operation at a time per tab, in the order asked. acts: the operation
-  // can change the page, so what the page opens meanwhile is EDITH's doing.
+  // can change the page, so what the page opens meanwhile is Wingman's doing.
   function inTab(tab, signal, work, { acts = false } = {}) {
     const run = tab.queue.then(async () => {
       signal?.throwIfAborted();
@@ -592,7 +592,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     return run;
   }
 
-  // A table read with save, as a CSV file among EDITH's output files.
+  // A table read with save, as a CSV file among Wingman's output files.
   function saveTable(csv) {
     return writeOutputFile({ kind: "browser-table", text: csv, extension: "csv" }).path;
   }
@@ -655,7 +655,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   // run: the scheduled or bot run asking (src/browser/run-channel.js), null
   // for a chat. unattended: nobody is watching the caller.
   async function runForAgent(operation, args, { signal, run = null, unattended = false } = {}) {
-    if (disposed) return { error: "EDITH's browser is closed.", not_executed: true };
+    if (disposed) return { error: "Wingman's browser is closed.", not_executed: true };
     if (operation === "status") return { ok: true, available: true, tabs: agentTabs(run).length, max_tabs: MAX_TABS, panel_open: panelBounds !== null };
     if (operation === "tabs") return { ok: true, tabs: agentTabs(run).map(describeTab) };
     if (operation === "downloads") {
@@ -666,7 +666,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
       // A run's tab opens out of the way: nobody asked to watch it.
       const tab = createTab({ owner: "agent", run, activate: !run });
       markAgent(tab);
-      // The user sees what EDITH opened (unless they closed the panel).
+      // The user sees what Wingman opened (unless they closed the panel).
       if (!run) send({ type: "browser-show", tab: tab.id, requested: false });
       const result = await inTab(tab, signal, () => tab.driver.navigate(args.url, signal, viewOf(args)), { acts: true });
       return { ...result, tab: tab.id, ...(tab.lastStatus >= 400 ? { http_status: tab.lastStatus } : {}), ...downloadsSince(knownDownloads, tab), ...certificateWait(tab, unattended) };
@@ -674,11 +674,11 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     const tab = agentTab(args.tab, run);
     // Handed to the user: nobody else types there until they hand it back.
     if (tab.handoff?.waiting) return { error: "The user has this tab: it was handed to them and they have not handed it back yet. Nothing was done.", not_executed: true, tab: tab.id };
-    // A reason shown without waiting stays until EDITH works in the tab again.
+    // A reason shown without waiting stays until Wingman works in the tab again.
     if (tab.handoff) { tab.handoff = null; publish(); }
     if (operation === "close_tab") {
       // A tab the user opened may hold their unsaved work.
-      if (tab.owner !== "agent") return { error: "The user opened this tab, so EDITH does not close it. Ask the user to close it, or leave it open.", not_executed: true };
+      if (tab.owner !== "agent") return { error: "The user opened this tab, so Wingman does not close it. Ask the user to close it, or leave it open.", not_executed: true };
       closeTab(tab.id);
       return { ok: true, closed: tab.id, tabs: agentTabs(run).map(describeTab) };
     }
@@ -775,8 +775,8 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
     },
     // The window closed while chats keep working in this process
     // (src/desktop/background.js). Nobody can see, hear or stop a page now:
-    // tabs only the user used close, as they do when EDITH quits; the tabs
-    // EDITH opened or worked in stay for the chats still working, silenced.
+    // tabs only the user used close, as they do when Wingman quits; the tabs
+    // Wingman opened or worked in stay for the chats still working, silenced.
     continueWithoutWindow() {
       windowless = true;
       for (const tab of [...tabs.values()]) {

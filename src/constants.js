@@ -6,7 +6,7 @@ export const CONFIG_DIR = join(homedir(), ".edith");
 export const CONFIG_PATH = join(CONFIG_DIR, "config");
 export const SESSION_DIR = join(CONFIG_DIR, "sessions");
 export const AGENTS_FILENAME = "AGENTS.md";
-// The guidance file of the directory EDITH was started from. A chat can work
+// The guidance file of the directory Wingman was started from. A chat can work
 // in another folder: code that shows, edits or protects guidance asks
 // workspaceAgentsPath() (src/paths.js) at the time it needs the path.
 export const AGENTS_PATH = join(process.cwd(), AGENTS_FILENAME);
@@ -69,7 +69,7 @@ export const DEFAULT_KEEP_RECENT_MESSAGES = 8;
 export const DEFAULT_OLD_RESULT_CHARS = 3_000;
 export const MAX_TOOL_RESULT_CHARS = 60_000;
 
-// Request tuning defaults. Values are optional: EDITH only sends the fields the
+// Request tuning defaults. Values are optional: Wingman only sends the fields the
 // user configures, so gateways that reject unknown keys keep working.
 export const REASONING_EFFORTS = ["minimal", "low", "medium", "high"];
 export const MIN_TEMPERATURE = 0;

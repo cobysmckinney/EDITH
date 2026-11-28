@@ -1,4 +1,4 @@
-// Moving EDITH's data to another computer: node src/main.js export <folder>
+// Moving Wingman's data to another computer: node src/main.js export <folder>
 // and import <folder> (also Settings, Storage and updates).
 //
 // The export is a plain folder (no archive format): edith-export.json, which
@@ -8,7 +8,7 @@
 // cookies and site data), connections.json (never read), API keys unless
 // asked for, and what is derived, bulky or this process's own state.
 //
-// Import copies those entries into ~/.edith. It refuses while EDITH runs and,
+// Import copies those entries into ~/.edith. It refuses while Wingman runs and,
 // unless --replace is given, when any of them already holds data here; with
 // --replace the data it replaces is moved aside, not deleted.
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -69,9 +69,9 @@ export const CATEGORIES = Object.freeze([
 // Said with every export and import: what is not in an export, and why.
 export const NOT_MOVED = Object.freeze([
   "the Microsoft 365 sign-in (encrypted for this Windows account on this computer): sign in again in Settings, Connections",
-  "EDITH's browser profile, with its sign-ins, cookies and site data: sign in to those sites again in the Browser panel",
+  "Wingman's browser profile, with its sign-ins, cookies and site data: sign in to those sites again in the Browser panel",
   "remote host credentials (encrypted for this account): store them again with host_credential_set",
-  "connections.json, the retired connector's tokens, which EDITH never reads",
+  "connections.json, the retired connector's tokens, which Wingman never reads",
   "the event log, debug packs, the search index, downloads, attachments, generated files, update downloads and the dictation model",
   "health baselines and change records, which describe this computer",
   "locks, background-process records, the open-chat list and the tour state",
@@ -119,8 +119,8 @@ export function exportData(folder, { home = homedir(), withKeys = false, version
   if (typeof folder !== "string" || !folder.trim()) throw new Error("Name a folder to export to.");
   const target = resolve(folder);
   const source = edithFolder(home);
-  if (!existsSync(source)) throw new Error(`There is no EDITH data to export (${source} does not exist).`);
-  if (target === source || target.startsWith(join(source, ""))) throw new Error("Export to a folder outside your EDITH data folder.");
+  if (!existsSync(source)) throw new Error(`There is no Wingman data to export (${source} does not exist).`);
+  if (target === source || target.startsWith(join(source, ""))) throw new Error("Export to a folder outside your Wingman data folder.");
   if (!folderIsEmpty(target)) throw new Error(`${target} is not empty. Choose a new or empty folder.`);
   mkdirSync(join(target, DATA_FOLDER), { recursive: true, mode: 0o700 });
   const included = [], removedKeys = [];
@@ -151,8 +151,8 @@ export function readExport(folder) {
   const source = resolve(String(folder ?? ""));
   let manifest;
   try { manifest = JSON.parse(readFileSync(join(source, MANIFEST_NAME), "utf8")); }
-  catch { throw new Error(`${source} is not an EDITH export (it has no readable ${MANIFEST_NAME}).`); }
-  if (manifest?.format !== FORMAT || manifest.version !== 1 || !Array.isArray(manifest.categories)) throw new Error(`${source} holds an export this version of EDITH cannot read.`);
+  catch { throw new Error(`${source} is not a Wingman export (it has no readable ${MANIFEST_NAME}).`); }
+  if (manifest?.format !== FORMAT || manifest.version !== 1 || !Array.isArray(manifest.categories)) throw new Error(`${source} holds an export this version of Wingman cannot read.`);
   const ids = new Set(manifest.categories.map((entry) => entry?.id));
   const categories = CATEGORIES.filter((category) => ids.has(category.id) && existsSync(join(source, DATA_FOLDER, category.path)));
   return { folder: source, manifest, categories, keysIncluded: manifest.keys_included === true,
@@ -183,7 +183,7 @@ function redoList(imported, keysIncluded, home) {
   const redo = [];
   if (!keysIncluded && (ids.has("config") || ids.has("providers"))) redo.push("Enter your API keys again in Settings, Models (the export did not include them).");
   redo.push("Sign in to Microsoft 365 again in Settings, Connections, if you used it.");
-  redo.push("Sign in again to the websites you used in EDITH's browser.");
+  redo.push("Sign in again to the websites you used in Wingman's browser.");
   if (ids.has("hosts")) redo.push("Store remote host credentials again (host_credential_set); they never leave the computer they were saved on.");
   for (const job of missingJobFolders(home)) redo.push(`Scheduled task ${job}: that folder does not exist here; edit or recreate the task.`);
   redo.push("Download the dictation model again in Settings if you used dictation.");
@@ -197,7 +197,7 @@ export function importData(folder, { home = homedir(), replace = false, now = ne
   if (!preview.categories.length) throw new Error(`${preview.folder} holds nothing to import.`);
   const conflicts = preview.categories.filter((category) => category.conflict);
   if (conflicts.length && !replace) {
-    throw Object.assign(new Error(`EDITH already has data here for: ${conflicts.map((category) => category.label).join(", ")}. Nothing was imported. ` +
+    throw Object.assign(new Error(`Wingman already has data here for: ${conflicts.map((category) => category.label).join(", ")}. Nothing was imported. ` +
       "Run the import again with --replace to replace it (what it replaces is moved aside, not deleted)."), { conflicts });
   }
   const target = edithFolder(home);
@@ -211,7 +211,7 @@ export function importData(folder, { home = homedir(), replace = false, now = ne
   return { imported: preview.categories, backup, redo: redoList(preview.categories, preview.keysIncluded, home) };
 }
 
-// EDITH processes that would race an import: [{ pid, what }].
+// Wingman processes that would race an import: [{ pid, what }].
 function runningEdith(home) {
   const root = installRoot(fileURLToPath(new URL("../", import.meta.url)));
   const selfPids = new Set([process.pid, process.ppid]);
@@ -226,8 +226,8 @@ export const TRANSFER_USAGE = [
   "export copies your memories, skills, tools, subagents, scripts, conversations, schedule, bots,",
   "permission rules, usage totals, host inventory and settings into a new or empty folder.",
   "  --with-keys  also copy your API keys. They are saved there in plain text: keep the folder private.",
-  "import copies an export into ~/.edith on this computer. Close EDITH first.",
-  "  --replace    replace data EDITH already has here (it is moved aside into ~/.edith/import-backup-*)",
+  "import copies an export into ~/.edith on this computer. Close Wingman first.",
+  "  --replace    replace data Wingman already has here (it is moved aside into ~/.edith/import-backup-*)",
 ].join("\n");
 
 const formatSize = (bytes) => (bytes >= 1_048_576 ? `${(bytes / 1_048_576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
@@ -252,7 +252,7 @@ export function runTransfer(mode, args = [], options = {}) {
     }
     const running = options.running ?? runningEdith(home);
     if (running.length) {
-      write(`EDITH is running (${running.slice(0, 3).map(({ what, pid }) => `${what}, pid ${pid}`).join("; ")}). Close it, and let chats finishing in the background end, then import again. Nothing was imported.`);
+      write(`Wingman is running (${running.slice(0, 3).map(({ what, pid }) => `${what}, pid ${pid}`).join("; ")}). Close it, and let chats finishing in the background end, then import again. Nothing was imported.`);
       return 1;
     }
     const { imported, backup, redo } = importData(folder, { home, replace: args.includes("--replace") });
@@ -269,10 +269,10 @@ export function runTransfer(mode, args = [], options = {}) {
 // Settings, Storage and updates. The folders come from dialogs in the main
 // process; these return plain views.
 
-// Exports into a new folder inside parent ("EDITH export 2026-11-27").
+// Exports into a new folder inside parent ("Wingman export 2026-11-27").
 export function exportForDesktop(parent, withKeys, { home = homedir(), now = new Date() } = {}) {
   if (typeof parent !== "string" || typeof withKeys !== "boolean") throw new Error("Invalid export.");
-  const stem = join(parent, `EDITH export ${now.toISOString().slice(0, 10)}`);
+  const stem = join(parent, `Wingman export ${now.toISOString().slice(0, 10)}`);
   let folder = stem;
   for (let index = 2; existsSync(folder); index++) folder = `${stem} (${index})`;
   const { manifest, removedKeys } = exportData(folder, { home, withKeys, now });
@@ -282,7 +282,7 @@ export function exportForDesktop(parent, withKeys, { home = homedir(), now = new
 }
 
 // What importing a chosen export would do, and the command that does it
-// once EDITH is closed (import refuses while EDITH runs).
+// once Wingman is closed (import refuses while Wingman runs).
 export function importPreviewForDesktop(folder, { home = homedir() } = {}) {
   const preview = previewImport(folder, { home });
   const main = join(installRoot(fileURLToPath(new URL("../", import.meta.url))), "src", "main.js");

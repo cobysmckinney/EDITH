@@ -232,7 +232,7 @@ export function createDesktopUI(send, onClose = () => {}) {
       try {
         return await request('credential', { title: 'Credential for remote host', host: String(host ?? '').slice(0, 80),
           address: String(address ?? '').slice(0, 253),
-          label: 'EDITH stores it encrypted for your Windows account (DPAPI). The model only sees the credential name.' });
+          label: 'Wingman stores it encrypted for your Windows account (DPAPI). The model only sees the credential name.' });
       } finally { signal?.removeEventListener('abort', cancel); }
     },
     async ask(label, secret = false, options = {}) {
@@ -249,7 +249,7 @@ export function createDesktopUI(send, onClose = () => {}) {
       signal?.addEventListener('abort', cancel, { once: true });
       try {
         const items = (Array.isArray(options) ? options : []).slice(0, MAX_ASK_OPTIONS).map(label => ({ key: String(label).slice(0, 200), label: String(label).slice(0, 200) }));
-        return await request('question', { title: 'EDITH asks', label: String(question ?? '').slice(0, MAX_QUESTION_CHARS), items });
+        return await request('question', { title: 'Wingman asks', label: String(question ?? '').slice(0, MAX_QUESTION_CHARS), items });
       } finally { signal?.removeEventListener('abort', cancel); }
     },
     // The unfinished task the next plain message continues ({ objective,

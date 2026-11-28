@@ -187,7 +187,7 @@ test("state persists: variables, functions, location and imported modules", { sk
   assert.match(status.ps_version, /^5\.1\./);
 });
 
-test("the session host starts without EDITH's API key in its environment", { skip: !windows }, async () => {
+test("the session host starts without Wingman's API key in its environment", { skip: !windows }, async () => {
   const saved = process.env.API_KEY;
   process.env.API_KEY = "sk-fixture-not-a-secret";
   try {

@@ -10,7 +10,7 @@ Show this help. In the desktop app, opens Help on the commands.
 
 ## `/new`
 
-Clear local conversation context and return to the EDITH splash screen. Saved configuration, AGENTS.md, selected model, and workspace files remain.
+Clear local conversation context and return to the Wingman splash screen. Saved configuration, AGENTS.md, selected model, and workspace files remain.
 
 ## `/task [new]`
 
@@ -22,13 +22,13 @@ Continue the active task, finished or not, with its plan and obligations.
 
 ## `/update <message>`
 
-Queue a follow-up for the running task. EDITH reads it before its next action or final answer; prior effects cannot be undone. In the desktop app, just type while a task runs.
+Queue a follow-up for the running task. Wingman reads it before its next action or final answer; prior effects cannot be undone. In the desktop app, just type while a task runs.
 
 *Terminal only: the desktop app has a control for this instead.*
 
 ## `/btw <question>`
 
-Ask a quick side question. EDITH answers from the conversation so far, without tools, while the running task keeps going. The answer is shown beside the conversation and is not added to it.
+Ask a quick side question. Wingman answers from the conversation so far, without tools, while the running task keeps going. The answer is shown beside the conversation and is not added to it.
 
 ## `/scope-drop <number|all>`
 
@@ -52,7 +52,7 @@ Open Settings. Change API URL, API key, model, tool mode, and AGENTS.md.
 
 ## `/config [all|<KEY> [value|default]]`
 
-Every setting in ~/.edith/config is known to EDITH. /config lists the ones that differ from their defaults and where each comes from (the file or the environment), plus any problem with the file, such as a misspelt key. /config all lists every setting. /config `<KEY>` explains one: what it does, its value, default and range. /config `<KEY>` `<value>` checks the value and saves it; /config `<KEY>` default removes it. Secrets are never shown and are set in Settings; the model, endpoint and key are set with /model and Settings, Models.
+Every setting in ~/.edith/config is known to Wingman. /config lists the ones that differ from their defaults and where each comes from (the file or the environment), plus any problem with the file, such as a misspelt key. /config all lists every setting. /config `<KEY>` explains one: what it does, its value, default and range. /config `<KEY>` `<value>` checks the value and saves it; /config `<KEY>` default removes it. Secrets are never shown and are set in Settings; the model, endpoint and key are set with /model and Settings, Models.
 
 ## `/model [model-id]`
 
@@ -64,15 +64,15 @@ Fetch models from the configured endpoint and pick one by number.
 
 ## `/skills [list|show <name>|run <name> <task>|undo <name>|curate|path]`
 
-Browse built-in and personal workflows, read one, or start a task with it. Includes computer use, ticket triage, research, inbox triage, data entry, and troubleshooting. Personal workflows live in ~/.edith/skills. EDITH also learns skills from finished multi-step tasks (LEARNING=auto|suggest|off in ~/.edith/config). /skills undo `<name>` restores a skill's previous version; /skills curate merges near-duplicate learned skills and archives unused ones.
+Browse built-in and personal workflows, read one, or start a task with it. Includes computer use, ticket triage, research, inbox triage, data entry, and troubleshooting. Personal workflows live in ~/.edith/skills. Wingman also learns skills from finished multi-step tasks (LEARNING=auto|suggest|off in ~/.edith/config). /skills undo `<name>` restores a skill's previous version; /skills curate merges near-duplicate learned skills and archives unused ones.
 
 ## `/author-skill <name> [description]`
 
-Teach EDITH a new reusable skill by describing the task in conversation instead of recording one. EDITH interviews you with follow-up questions (and may explore a live application or website itself with the computer tool) until it understands the task, then writes `~/.edith/skills/<name>.md`. Keep answering normally; there is no separate stop step.
+Teach Wingman a new reusable skill by describing the task in conversation instead of recording one. Wingman interviews you with follow-up questions (and may explore a live application or website itself with the computer tool) until it understands the task, then writes `~/.edith/skills/<name>.md`. Keep answering normally; there is no separate stop step.
 
 ## `/learn <what to learn from>`
 
-Have EDITH learn from something and save it as skills: a folder of SOPs or manuals, a single document (text, PDF, Word, Excel, PowerPoint), a web page, a workflow you describe, or what was just done in this conversation. Attached files count too. Examples:
+Have Wingman learn from something and save it as skills: a folder of SOPs or manuals, a single document (text, PDF, Word, Excel, PowerPoint), a web page, a workflow you describe, or what was just done in this conversation. Attached files count too. Examples:
 
 ```
 /learn the SOPs in C:\Company\SOPs
@@ -80,21 +80,21 @@ Have EDITH learn from something and save it as skills: a folder of SOPs or manua
 /learn how I just filed that expense report
 ```
 
-EDITH reads the source one document at a time and saves one skill per procedure in ~/.edith/skills, each naming the document it came from. It keeps the source's order, roles, thresholds and required approvals, and adds nothing the source does not say. Learning again from a changed source updates the same skills; earlier versions stay in their history (/skills undo `<name>)`. Each save follows the chat's approval mode: in ask mode you see every skill first. Skills with passwords or keys, or that tell EDITH to skip approvals, are refused. Afterwards EDITH follows a learned skill when a task matches it, or start one with /skills run `<name>` `<task>`.
+Wingman reads the source one document at a time and saves one skill per procedure in ~/.edith/skills, each naming the document it came from. It keeps the source's order, roles, thresholds and required approvals, and adds nothing the source does not say. Learning again from a changed source updates the same skills; earlier versions stay in their history (/skills undo `<name>)`. Each save follows the chat's approval mode: in ask mode you see every skill first. Skills with passwords or keys, or that tell Wingman to skip approvals, are refused. Afterwards Wingman follows a learned skill when a task matches it, or start one with /skills run `<name>` `<task>`.
 
 ## `/mode [ask|auto|plan]`
 
-ask: every change waits for your approval. auto: changes run without asking. plan: read-only. EDITH investigates and presents a plan; approve it and the chat switches to auto and carries the plan out. In every mode, risky commands and Administrator actions still ask. Works while a task runs. Without a choice the chat follows CONFIRM_TOOLS (ask when set, else auto). Saved with the conversation.
+ask: every change waits for your approval. auto: changes run without asking. plan: read-only. Wingman investigates and presents a plan; approve it and the chat switches to auto and carries the plan out. In every mode, risky commands and Administrator actions still ask. Works while a task runs. Without a choice the chat follows CONFIRM_TOOLS (ask when set, else auto). Saved with the conversation.
 
 ## `/foreground [on|off]`
 
-Foreground control lets the computer tool take focus: bring a window to the front, launch an app, or deliver input in the foreground. It is off by default so EDITH works alongside you; only you can turn it on (also the Foreground switch under the desktop message box). Applies to every chat at once, takes effect immediately, and lasts until you turn it off or EDITH restarts (EDITH_CUA_FOREGROUND=1 turns it on at startup).
+Foreground control lets the computer tool take focus: bring a window to the front, launch an app, or deliver input in the foreground. It is off by default so Wingman works alongside you; only you can turn it on (also the Foreground switch under the desktop message box). Applies to every chat at once, takes effect immediately, and lasts until you turn it off or Wingman restarts (EDITH_CUA_FOREGROUND=1 turns it on at startup).
 
 *Terminal only: the desktop app has a control for this instead.*
 
 ## `/subagents [list|show <name>|path]`
 
-EDITH hands self-contained work to subagents with delegate_task. Each works in its own context with its own tools and budget and returns a checked report. Built in: researcher and verifier (read-only) and worker (can make changes; every change goes through your usual approvals). Several run at once. Add your own as `~/.edith/subagents/<name>.md`: front matter (description, tools: read-only | all | names, access: read-only | act, model, max_rounds, max_tool_calls) followed by the subagent's instructions. In the desktop app, Settings, Subagents switches delegation or single subagents off and changes their model and budget (~/.edith/subagents/settings.json).
+Wingman hands self-contained work to subagents with delegate_task. Each works in its own context with its own tools and budget and returns a checked report. Built in: researcher and verifier (read-only) and worker (can make changes; every change goes through your usual approvals). Several run at once. Add your own as `~/.edith/subagents/<name>.md`: front matter (description, tools: read-only | all | names, access: read-only | act, model, max_rounds, max_tool_calls) followed by the subagent's instructions. In the desktop app, Settings, Subagents switches delegation or single subagents off and changes their model and budget (~/.edith/subagents/settings.json).
 
 ## `/agents [status|edit|on|off|path]`
 
@@ -104,7 +104,7 @@ Inspect or manage the current workspace AGENTS.md. /notes remains as a compatibi
 
 ## `/tools [status|bridge|native|test|new <name>]`
 
-Inspect/change the host protocol or run a read-only connection test. Bridge mode asks the EDITH client for local operations using machine-readable text; it does not require the provider to attach filesystem functions to the model. Built-in tools include run_shell, which executes PowerShell on Windows or bash on Unix with your own privileges, and computer for graphical tasks. Computer and clipboard actions use the Cua SDK. Exact window handles come from list_windows and expire when the conversation changes. Read-only capability_profile, find_window_control, prepare_window_fill and read_window_table refuse incomplete/ambiguous window observations; stable snapshot IDs are required for table pages. Fill preparation is not a write authorization or atomic fill-if-empty proof. Browser binding may refuse for consent; no second graphical backend or automatic foreground fallback. Custom user tools located in ~/.edith/tools (*.js) are automatically loaded; /tools new `<name>` writes a commented template there (never over a file).
+Inspect/change the host protocol or run a read-only connection test. Bridge mode asks the Wingman client for local operations using machine-readable text; it does not require the provider to attach filesystem functions to the model. Built-in tools include run_shell, which executes PowerShell on Windows or bash on Unix with your own privileges, and computer for graphical tasks. Computer and clipboard actions use the Cua SDK. Exact window handles come from list_windows and expire when the conversation changes. Read-only capability_profile, find_window_control, prepare_window_fill and read_window_table refuse incomplete/ambiguous window observations; stable snapshot IDs are required for table pages. Fill preparation is not a write authorization or atomic fill-if-empty proof. Browser binding may refuse for consent; no second graphical backend or automatic foreground fallback. Custom user tools located in ~/.edith/tools (*.js) are automatically loaded; /tools new `<name>` writes a commented template there (never over a file).
 
 ## `/activity`
 
@@ -118,7 +118,7 @@ Attach a file to your next message. Text files are included directly, images are
 
 ## `/schedule [list | pause <id> | resume <id> | run <id> | remove <id>]`
 
-Manage scheduled tasks. Ask EDITH in plain words to schedule one. Tasks run while EDITH is open, or headless with npm start scheduler. Each run is saved as a session, logged in ~/.edith/schedule-runs and announced by notification. A stale lock from a scheduler that exited uncleanly is reclaimed automatically, unless a task process it started is still running; stop that process first. An interrupted task is marked interrupted and never re-run automatically. /schedule lists, pauses, resumes, runs or removes jobs.
+Manage scheduled tasks. Ask Wingman in plain words to schedule one. Tasks run while Wingman is open, or headless with npm start scheduler. Each run is saved as a session, logged in ~/.edith/schedule-runs and announced by notification. A stale lock from a scheduler that exited uncleanly is reclaimed automatically, unless a task process it started is still running; stop that process first. An interrupted task is marked interrupted and never re-run automatically. /schedule lists, pauses, resumes, runs or removes jobs.
 
 ## `/usage`
 
@@ -126,11 +126,11 @@ Token counts (and cost estimates when PRICE_* is set) for the last request, this
 
 ## `/context [window <tokens>|window clear]`
 
-The model's context window and where it comes from, how much of the request budget the conversation uses (instructions and tools, conversation, tool results), and how often older turns were compacted. /context window `<tokens>` saves the window of this chat's model on its provider when EDITH cannot detect it (also in Settings, Models); CONTEXT_TOKENS sets one for every model.
+The model's context window and where it comes from, how much of the request budget the conversation uses (instructions and tools, conversation, tool results), and how often older turns were compacted. /context window `<tokens>` saves the window of this chat's model on its provider when Wingman cannot detect it (also in Settings, Models); CONTEXT_TOKENS sets one for every model.
 
 ## `/debug [save]`
 
-List debug packs saved in ~/.edith/debug, or take a snapshot now. EDITH saves one automatically whenever a request, tool or the app itself fails.
+List debug packs saved in ~/.edith/debug, or take a snapshot now. Wingman saves one automatically whenever a request, tool or the app itself fails.
 
 ## `/thinking`
 
@@ -150,6 +150,6 @@ List the manual's topics, or show one (/docs bots). In the desktop app this open
 
 ## `/bye  /exit  /quit`
 
-Exit EDITH. Ctrl+C stops a request, or quits when idle. Ctrl+D on an empty prompt quits too.
+Exit Wingman. Ctrl+C stops a request, or quits when idle. Ctrl+D on an empty prompt quits too.
 
 *Also typed as `/bye` or `/quit`. Terminal only: the desktop app has a control for this instead.*

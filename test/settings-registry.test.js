@@ -53,7 +53,7 @@ function sourceFiles(directory) {
   });
 }
 
-test("every config key EDITH reads or writes is in the registry, and every registry key is used", () => {
+test("every config key Wingman reads or writes is in the registry, and every registry key is used", () => {
   const known = new Set(registry.SETTINGS.flatMap((entry) => [entry.key, ...(entry.aliases ?? [])]));
   const patterns = [
     /\b(?:config|saved|readSavedConfig\(\))\??\.([A-Z][A-Z0-9_]{2,})\b/g,
@@ -75,7 +75,7 @@ test("every config key EDITH reads or writes is in the registry, and every regis
   for (const entry of registry.SETTINGS) assert.ok(used.has(entry.key), `${entry.key} is defined but nothing reads it`);
 });
 
-test("defaults are those EDITH always had", () => {
+test("defaults are those Wingman always had", () => {
   const { tunables, warnings } = readTunables({});
   assert.deepEqual(warnings, []);
   assert.deepEqual({ ...tunables, confirmToolsSkip: [...tunables.confirmToolsSkip] }, {
@@ -97,9 +97,9 @@ test("defaults are those EDITH always had", () => {
 test("a misspelt key gets one warning naming the likely intended key; an unrelated one says it is ignored", () => {
   const { warnings } = readTunables({ MAX_TOOL_ROUND: "500", KEEPAWAKE: "0", SOMETHING_ELSE_ENTIRELY: "1" });
   assert.deepEqual(warnings, [
-    "MAX_TOOL_ROUND in ~/.edith/config is not an EDITH setting; did you mean MAX_TOOL_ROUNDS? It is ignored.",
-    "KEEPAWAKE in ~/.edith/config is not an EDITH setting; did you mean KEEP_AWAKE? It is ignored.",
-    "SOMETHING_ELSE_ENTIRELY in ~/.edith/config is not an EDITH setting; it is ignored.",
+    "MAX_TOOL_ROUND in ~/.edith/config is not a Wingman setting; did you mean MAX_TOOL_ROUNDS? It is ignored.",
+    "KEEPAWAKE in ~/.edith/config is not a Wingman setting; did you mean KEEP_AWAKE? It is ignored.",
+    "SOMETHING_ELSE_ENTIRELY in ~/.edith/config is not a Wingman setting; it is ignored.",
   ]);
   // The old name of AGENTS_ENABLED is still a known key.
   assert.deepEqual(readTunables({ NOTES_ENABLED: "0" }).warnings, []);
@@ -173,7 +173,7 @@ test("/config lists what is set and where it comes from, explains one setting an
   assert.match(explained, /Value: 4 \(default\); default 4\./);
   assert.match(explained, /whole number of at least 1 \(above 16 counts as 16\)/);
   assert.match(explained, /Also in Settings\./);
-  assert.match(configCommandText("MAX_TOOL_ROUND", { config: {}, env: {} }), /not an EDITH setting; did you mean MAX_TOOL_ROUNDS\?/);
+  assert.match(configCommandText("MAX_TOOL_ROUND", { config: {}, env: {} }), /not a Wingman setting; did you mean MAX_TOOL_ROUNDS\?/);
 });
 
 test("/config KEY value checks and saves through the config file; default removes it; secrets, the model and busy chats are refused", () => {

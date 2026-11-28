@@ -16,7 +16,7 @@ export const AGENT_TOOL_DEFINITIONS = [
     type: "function",
     function: {
       name: "update_plan",
-      description: "Show the user a checklist for a multi-step task and keep it current. Send the complete list each time (it replaces the last): one step in_progress while you work on it, done when verified, blocked when waiting on the user. EDITH TURN CONTEXT repeats it.",
+      description: "Show the user a checklist for a multi-step task and keep it current. Send the complete list each time (it replaces the last): one step in_progress while you work on it, done when verified, blocked when waiting on the user. WINGMAN TURN CONTEXT repeats it.",
       parameters: {
         type: "object",
         properties: {
@@ -43,7 +43,7 @@ export const AGENT_TOOL_DEFINITIONS = [
     type: "function",
     function: {
       name: "use_skill",
-      description: "Load a workflow from the skill index when the task matches its description. Its full instructions then appear in EDITH TURN CONTEXT until the user moves on to a different task.",
+      description: "Load a workflow from the skill index when the task matches its description. Its full instructions then appear in WINGMAN TURN CONTEXT until the user moves on to a different task.",
       parameters: {
         type: "object",
         properties: { name: { type: "string", description: "Skill name from the skill index." } },
@@ -69,7 +69,7 @@ export const AGENT_TOOL_DEFINITIONS = [
     type: "function",
     function: {
       name: "task_notes",
-      description: "Keep notes for this chat: findings and decisions with their sources. EDITH TURN CONTEXT shows them on every step " +
+      description: "Keep notes for this chat: findings and decisions with their sources. WINGMAN TURN CONTEXT shows them on every step " +
         "and they survive compaction. add appends one; remove deletes one by its number; clear empties the list.",
       parameters: {
         type: "object",
@@ -109,7 +109,7 @@ export function planSummary(plan) {
 // Reads and validates the image once; the bytes are reused for the message.
 function readImageFile(pathText) {
   const path = resolveAbsPath(pathText);
-  if (isPrivateConfigFile(path)) throw new Error("EDITH private configuration is not exposed to the model.");
+  if (isPrivateConfigFile(path)) throw new Error("Wingman private configuration is not exposed to the model.");
   const stats = statSync(path);
   if (!stats.isFile()) throw new Error("Path is not a file.");
   if (stats.size > MAX_IMAGE_BYTES) throw new Error(`Image exceeds the ${MAX_IMAGE_BYTES / 1_000_000} MB limit.`);
@@ -158,7 +158,7 @@ export function createAgentToolHandlers({ setPlan, findSkill, activateSkill, que
       const skill = findSkill(args.name);
       if (!skill) return { error: `No skill named ${args.name}. Check the skill index.` };
       activateSkill(skill.name);
-      return { action: "skill_loaded", name: skill.name, note: "Its instructions are in EDITH TURN CONTEXT from the next step on." };
+      return { action: "skill_loaded", name: skill.name, note: "Its instructions are in WINGMAN TURN CONTEXT from the next step on." };
     },
     view_image(args = {}) {
       try {

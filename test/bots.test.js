@@ -266,7 +266,7 @@ test("a bot run reads its notebook and saves what it learned", async () => {
   assert.deepEqual(withoutBotSessions(listSessions()).filter((entry) => /BOT RUN/.test(entry.title)), []);
   assert.deepEqual(listSessions().filter((entry) => entry.recovery && /BOT RUN/.test(entry.title)), []);
   assert.equal(bots.recentRuns(bot.id)[0].report, "Widgets cost $4.");
-  assert.deepEqual(notifications, [{ title: "EDITH · Price watch", message: "Widgets cost $4." }]);
+  assert.deepEqual(notifications, [{ title: "Wingman · Price watch", message: "Widgets cost $4." }]);
 });
 
 test("desktop bot data validates input and reports bots with their notebook and runs", () => {
@@ -438,7 +438,7 @@ test("a bot's chat is owed the report of every run it has not been given", () =>
 test("a run report is written for the user, with a note that tells the model what it is", () => {
   const post = bots.runReportPost({ started: "2026-03-02T08:00:00.000Z", outcome: "Finished", report: "  Two new orders.  " });
   assert.match(post.text, /^\*\*Unattended run: Finished\*\* · .*2026.*\n\nTwo new orders\.$/);
-  assert.match(post.note, /^Your unattended run that started .* ended: Finished\. EDITH placed the report/);
+  assert.match(post.note, /^Your unattended run that started .* ended: Finished\. Wingman placed the report/);
   const bare = bots.runReportPost({ outcome: "Crashed", report: "" });
   assert.equal(bare.text, "**Unattended run: Crashed**\n\nThe run left no report.");
   assert.match(bare.note, /^Your unattended run ended: Crashed\./);
@@ -472,7 +472,7 @@ test("a posted message joins the conversation: saved, resumed under its label an
   await agent.submit("Who are they from?");
   const sent = requests.at(-1);
   assert.deepEqual(sent.map((message) => message.role), ["user", "assistant", "user"]);
-  assert.match(sent[0].content, /MESSAGE PLACED BY EDITH, SHOWN AS: RUN REPORT\nYour unattended run ended: Finished\./);
+  assert.match(sent[0].content, /MESSAGE PLACED BY WINGMAN, SHOWN AS: RUN REPORT\nYour unattended run ended: Finished\./);
   assert.equal(sent[1].content, "**Unattended run: Finished**\n\nTwo new orders.");
   // The note is not something the user typed: it never names the conversation.
   assert.equal(sessions.sessionTitle(agent.conversation), "Who are they from?");

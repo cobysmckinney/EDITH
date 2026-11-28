@@ -105,7 +105,7 @@ test("HTTP downloads stream with limits, report missing files, and never downgra
 const keys = generateReleaseKeyPair();
 const stamp = { version: "4.3.0", commit: "abcdef123456", releasedAt: "2026-11-25T10:00:00Z" };
 function release(zip, overrides = {}) {
-  const manifest = { format: 1, name: "EDITH", ...stamp, file: `EDITH-4.3.0-${stamp.commit}.zip`, size: zip.length,
+  const manifest = { format: 1, name: "EDITH", ...stamp, file: `Wingman-4.3.0-${stamp.commit}.zip`, size: zip.length,
     sha256: createHash("sha256").update(zip).digest("hex"), notes: "Faster replies", ...overrides };
   const bytes = Buffer.from(JSON.stringify(manifest));
   return { manifest, bytes, signature: signRelease(bytes, keys.privateKey) };
@@ -180,7 +180,7 @@ test("channel manifests list every file safely and expire", () => {
   const duplicate = channelRelease({ "src/main.js": "a" }, { files: [["src/main.js", sha(Buffer.from("a")), 1], ["SRC/Main.js", sha(Buffer.from("a")), 1]] });
   assert.throws(() => parseChannelManifest(duplicate.bytes, "stable"), /twice/);
   const noMain = channelRelease({ "README": "docs" });
-  assert.throws(() => parseChannelManifest(noMain.bytes, "stable"), /does not contain EDITH/);
+  assert.throws(() => parseChannelManifest(noMain.bytes, "stable"), /does not contain Wingman/);
   const badModules = channelRelease({ "src/main.js": "a" }, { modules: { fingerprint: "a".repeat(64), builds: { "win32-x64": { file: "../x.zip", size: 1, sha256: "b".repeat(64) } } } });
   assert.throws(() => parseChannelManifest(badModules.bytes, "stable"), /invalid values/);
 });
@@ -201,7 +201,7 @@ test("checking a channel verifies its manifest, picks the newer of beta and stab
   server.files["channels/beta.json"] = channelRelease({ "src/main.js": "// old beta" }, { channel: "beta", commit: "beefbeef1234", releasedAt: "2026-11-20T10:00:00Z" }).bytes;
   server.files["channels/beta.json.sig"] = Buffer.from(signRelease(server.files["channels/beta.json"], keys.privateKey));
   assert.equal((await checkChannel(root, "beta", options)).latest.commit, "abcdef123456", "a newer stable reaches beta users too");
-  await assert.rejects(checkChannel(root, "stable", { ...options, publicKeys: RELEASE_PUBLIC_KEYS }), /not signed by the EDITH release key/);
+  await assert.rejects(checkChannel(root, "stable", { ...options, publicKeys: RELEASE_PUBLIC_KEYS }), /not signed by the Wingman release key/);
   await assert.rejects(channelManifest("stable", { ...options, now: Date.parse("2027-06-01T00:00:00Z") }), /expired on 2027-05-01/);
   // A server with only the format-1 files has no release for this updater:
   // latest.json has no expiry (test/update-channels.test.js).
@@ -210,7 +210,7 @@ test("checking a channel verifies its manifest, picks the newer of beta and stab
   const legacy = await releaseServer(t, { "latest.json": bytes, "latest.json.sig": Buffer.from(signature) });
   assert.equal(await channelManifest("stable", { baseUrl: legacy.baseUrl, publicKeys: [keys.publicKey] }), null);
   assert.equal(await channelManifest("beta", { baseUrl: legacy.baseUrl, publicKeys: [keys.publicKey] }), null);
-  await assert.rejects(checkChannel(root, "stable", { baseUrl: legacy.baseUrl, publicKeys: [keys.publicKey] }), /No EDITH release has been published/);
+  await assert.rejects(checkChannel(root, "stable", { baseUrl: legacy.baseUrl, publicKeys: [keys.publicKey] }), /No Wingman release has been published/);
   assert.match(installBlocker({ checkout: true }, { EDITH_NODE: "node" }), /git checkout/);
   assert.match(installBlocker({ checkout: false }, {}), /shortcut/);
 });

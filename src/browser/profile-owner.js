@@ -1,7 +1,7 @@
-// One EDITH process at a time has the browser's profile folder open.
+// One Wingman process at a time has the browser's profile folder open.
 //
 // Two can run at once: a window that closed while chats were working keeps
-// its process until they finish (src/desktop/background.js), and EDITH can
+// its process until they finish (src/desktop/background.js), and Wingman can
 // be opened again meanwhile. Chromium does not share a profile between
 // processes. Checked with Electron 44: the second process to open the folder
 // sees none of the cookies stored there (every site looks signed out), and
@@ -23,9 +23,9 @@ export const PROFILE_REFRESH_MS = 15_000;
 const PROFILE_SILENT_MS = 90_000;
 
 // For a process with a window, and for one finishing chats without one.
-export const PROFILE_HELD_BY_BACKGROUND = "EDITH's browser is still open in another EDITH process, and only one can use its sign-ins at a time. "
-  + "Chats that were working when EDITH's window was closed keep the browser until they finish; it is available here after that.";
-export const PROFILE_HELD_BY_WINDOW = "EDITH's browser is now open in another EDITH window, and only one EDITH process can use its sign-ins at a time. "
+export const PROFILE_HELD_BY_BACKGROUND = "Wingman's browser is still open in another Wingman process, and only one can use its sign-ins at a time. "
+  + "Chats that were working when Wingman's window was closed keep the browser until they finish; it is available here after that.";
+export const PROFILE_HELD_BY_WINDOW = "Wingman's browser is now open in another Wingman window, and only one Wingman process can use its sign-ins at a time. "
   + "This task continues without the browser.";
 
 export const profileOwnerPath = (profilePath) => `${profilePath}.owner`;

@@ -77,7 +77,7 @@ test("the command catalog drives /help, the picker list and unknown-command chec
   assert(COMMAND_DETAILS.some(({ command }) => command === "/skills run"));
   const { agent, ui } = await agentWith(async () => final());
   await agent.submit("/help");
-  assert(ui.events.some(([name, title, text]) => name === "notice" && title === "EDITH help" && text === HELP_TEXT));
+  assert(ui.events.some(([name, title, text]) => name === "notice" && title === "Wingman help" && text === HELP_TEXT));
   await agent.submit("/definitely-not-a-command");
   assert(ui.events.some(([name, title, text]) => name === "notice" && title === "Error" && /Unknown command: \/definitely-not-a-command/.test(text)));
   agent.quit();

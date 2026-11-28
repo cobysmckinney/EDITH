@@ -101,7 +101,7 @@ function formatScriptApproval(tool, color) {
   }
   if (tool?.name === "script_test" && details.tests_file) lines.push(color.dim(`  Pester runs tests/${details.tests_file}; its risks are listed with the script's`));
   if (details.admin) lines.push(color.yellow(`Needs administrator rights${details.admin.length ? `: ${details.admin.slice(0, 3).join("; ")}` : ""}`));
-  if (details.modified) lines.push(color.yellow(color.bold("⚠ script.ps1 was changed outside EDITH after it was saved")));
+  if (details.modified) lines.push(color.yellow(color.bold("⚠ script.ps1 was changed outside Wingman after it was saved")));
   return lines.join("\n");
 }
 
@@ -326,7 +326,7 @@ export async function handleRun(args = {}, context = {}) {
   } catch { /* the run itself is what matters */ }
   return {
     script: plan.name, version: plan.meta.version, parameters: plan.values, ok, ...rest,
-    ...(plan.modified ? { warning: "script.ps1 was changed outside EDITH after it was saved; save it again with script_save to record the change." } : {}),
+    ...(plan.modified ? { warning: "script.ps1 was changed outside Wingman after it was saved; save it again with script_save to record the change." } : {}),
     ...(stats ? { stats } : {}),
   };
 }

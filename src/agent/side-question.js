@@ -10,7 +10,7 @@ import { createResponseView } from "../ui-helpers.js";
 
 export const MAX_SIDE_QUESTION_CHARS = 4_000;
 const USAGE = "Usage: /btw <question>  Ask a quick side question; the running task keeps going and the answer is not added to the conversation.";
-const NO_ANSWER = "EDITH did not answer the side question. Ask again, or wait for the task to finish and ask in the conversation.";
+const NO_ANSWER = "Wingman did not answer the side question. Ask again, or wait for the task to finish and ask in the conversation.";
 
 // What the model is asked. A user message, so it is the request the model
 // answers; the task's own request stays above it in the copied history.

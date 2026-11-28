@@ -449,7 +449,7 @@ test("each bot has one chat: bound to the bot, reported to by its runs, and reop
   // The restored view shows the earlier report as a run report, not as a note and a reply.
   const shown = chatEvents(events, reopened.id).filter((event) => event.type === "message").map((event) => event.entry);
   assert.equal(shown.filter((entry) => entry.role === "RUN REPORT").length, 3);
-  assert.ok(!shown.some((entry) => /MESSAGE PLACED BY EDITH/.test(entry.text)));
+  assert.ok(!shown.some((entry) => /MESSAGE PLACED BY (EDITH|WINGMAN)/.test(entry.text)));
   await manager.quitAll({ timeoutMs: 2000 });
 
   // After a restart the chat is still the bot's; once the bot is deleted it is an ordinary chat.

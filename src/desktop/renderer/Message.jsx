@@ -1,6 +1,7 @@
 import React, { memo } from 'react';
 import { Markdown } from './Markdown.jsx';
-import { BRAND, BRAND_INITIAL } from './brand.js';
+import { BRAND } from './brand.js';
+import { LogoMark } from './Logo.jsx';
 import { CopyButton } from './ui.jsx';
 
 // A message's own actions (Copy), shown when it is hovered or focused.
@@ -11,7 +12,7 @@ export function MessageActions({ text, label = 'Copy', title = 'Copy as Markdown
 
 export function Author({ label, error = false, children }) {
   return <div className="message-author">
-    <span className={`avatar${error ? ' avatar-error' : ''}`} aria-hidden="true">{error ? '!' : BRAND_INITIAL}</span>
+    <span className={`avatar${error ? ' avatar-error' : ''}`} aria-hidden="true">{error ? '!' : <LogoMark size={24} />}</span>
     <span className="author-name">{label}</span>
     {children}
   </div>;
@@ -32,7 +33,7 @@ function SessionNote({ text }) {
   </div>;
 }
 
-// "EDITH learned a new skill: X" with View and Undo. Plain text only.
+// "Wingman learned a new skill: X" with View and Undo. Plain text only.
 function LearnedNotice({ entry, onAction }) {
   const { learned } = entry;
   return <article className="message message-notice message-learned" aria-label="Learning">
@@ -47,7 +48,7 @@ function LearnedNotice({ entry, onAction }) {
 
 // A message outside a reply: the user's own, an error, or a notice.
 // Memoized so a streamed token re-renders only the message it belongs to.
-// author: who replies in this chat when it is not EDITH itself (a bot's name).
+// author: who replies in this chat when it is not Wingman itself (a bot's name).
 export const Message = memo(function Message({ entry, onLearnedAction, author }) {
   if (entry.role === 'LEARNED' && entry.learned) return <LearnedNotice entry={entry} onAction={onLearnedAction} />;
   if (entry.role === 'SESSION') return <SessionNote text={entry.text} />;

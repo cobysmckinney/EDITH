@@ -53,7 +53,7 @@ const definitions = [
     { name: { type: "string" }, keep_facts: { type: "boolean", description: "Keep ~/.edith/hosts/<name>/facts.json (default true)." } }, ["name"]),
   definition("host_test", "Test connectivity to an inventory host without changing anything: TCP port, WinRM (Test-WSMan) with its authentication, or ssh (BatchMode, key auth) echo.",
     { name: { type: "string" } }, ["name"]),
-  definition("host_credential_set", "Ask the user for a WinRM host's user name and password in EDITH's secure prompt and store them encrypted for this Windows account (DPAPI). The password never appears in the chat or tool results. Never ask the user to type a password in chat.",
+  definition("host_credential_set", "Ask the user for a WinRM host's user name and password in Wingman's secure prompt and store them encrypted for this Windows account (DPAPI). The password never appears in the chat or tool results. Never ask the user to type a password in chat.",
     { name: { type: "string" } }, ["name"]),
   definition("run_remote",
     `Run a command on inventory hosts and get a per-host result table (ok, exit code, had_errors, duration, output head/tail, error); the complete output of every host is saved at full_output_path. WinRM hosts run Windows PowerShell 5.1 through PSSessions cached in this chat's session (reused across calls, recreated when broken); ssh hosts run bash (Linux) or PowerShell (Windows). The command is safety-checked like run_shell. Read-only hosts refuse anything not read-only; production hosts and more than ${FANOUT_ASK_THRESHOLD} hosts always ask the user.`,
@@ -128,7 +128,7 @@ function hostList(args = {}) {
 // refused in an unattended run.
 
 const PROTECTIONS = [["read_only", "read-only"], ["production", "production"]];
-// Where EDITH connects and as which account.
+// Where Wingman connects and as which account.
 const CONNECTION_FIELDS = ["address", "transport", "port", "use_ssl", "auth", "credential_ref", "user"];
 const addressKey = (address) => String(address ?? "").toLowerCase().replace(/\.$/, "");
 const connectionValue = (host, field) => (field === "address" ? addressKey(host.address) : host[field] ?? null);
@@ -146,7 +146,7 @@ function updateChanges(args = {}) {
 export function hostUpdateReasons(before, after) {
   const reasons = missingProtections(after, before).map((label) => `removes the ${label} protection of ${before.name}`);
   const changed = CONNECTION_FIELDS.filter((field) => connectionValue(before, field) !== connectionValue(after, field));
-  if (changed.length) reasons.push(`changes where EDITH connects for ${before.name}, or as which account (${changed.join(", ")})`);
+  if (changed.length) reasons.push(`changes where Wingman connects for ${before.name}, or as which account (${changed.join(", ")})`);
   return reasons;
 }
 
@@ -173,7 +173,7 @@ function protectionAssessment(tool, host, reasons, headless) {
   if (!reasons.length) return null;
   if (headless) {
     return { blocked: { error: `Not executed: this ${tool} ${reasons.join("; ")}. That always needs the user's approval, and this unattended run has no one to ask. `
-      + "Do not work around it; tell the user so they can do it in an interactive EDITH chat.", not_executed: true } };
+      + "Do not work around it; tell the user so they can do it in an interactive Wingman chat.", not_executed: true } };
   }
   return { findings: [], policy: { reasons },
     targets: { count: 1, hosts: [{ name: host.name, transport: host.transport, production: host.production, read_only: host.read_only }], reasons } };
@@ -238,8 +238,8 @@ async function hostTestTool(args = {}, { signal } = {}) {
 async function hostCredentialSet(args = {}, { signal, ui, headless } = {}) {
   const host = getHost(args.name);
   if (!host) return { error: `No host named ${args.name}. Add it with host_add first.` };
-  if (host.transport !== "winrm") return { error: "SSH hosts use key authentication; EDITH never stores SSH passwords. Set up a key with ssh-keygen and the host's authorized_keys." };
-  if (headless?.() || typeof ui?.requestCredential !== "function") return { error: "No one is available to enter a credential (unattended run). Ask the user to run host_credential_set in an interactive EDITH session.", not_executed: true };
+  if (host.transport !== "winrm") return { error: "SSH hosts use key authentication; Wingman never stores SSH passwords. Set up a key with ssh-keygen and the host's authorized_keys." };
+  if (headless?.() || typeof ui?.requestCredential !== "function") return { error: "No one is available to enter a credential (unattended run). Ask the user to run host_credential_set in an interactive Wingman session.", not_executed: true };
   const ref = host.credential_ref ?? `host-${host.name.replace(/_/g, "-")}`.slice(0, 64);
   const answer = await ui.requestCredential({ host: host.name, address: host.address, signal });
   if (!answer) return { error: "The credential prompt was cancelled; nothing was stored.", not_executed: true };

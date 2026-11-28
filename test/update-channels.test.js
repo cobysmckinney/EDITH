@@ -66,8 +66,8 @@ test("a server that hides the channel manifests cannot keep a copy on an old lat
   // ftp) can still serve: an old release's signed latest.json, which never
   // expires, while answering "not found" for the channel manifests.
   const frozen = await releaseServer(t, legacyFiles({ commit: "0ldc0ffee123", releasedAt: "2026-11-10T00:00:00Z" }));
-  await assert.rejects(checkChannel(root, "stable", { ...frozen.options, now: NOW }), /No EDITH release has been published/);
-  await assert.rejects(checkChannel(root, "beta", { ...frozen.options, now: NOW }), /No EDITH release has been published/);
+  await assert.rejects(checkChannel(root, "stable", { ...frozen.options, now: NOW }), /No Wingman release has been published/);
+  await assert.rejects(checkChannel(root, "beta", { ...frozen.options, now: NOW }), /No Wingman release has been published/);
   assert.equal(frozen.requests.some((path) => path.startsWith("latest.json")), false, "latest.json is never asked for");
 
   // Beside a channel manifest it is ignored as well.
@@ -107,7 +107,7 @@ test("on beta, an expired manifest of one channel leaves the other channel's rel
   // Only expiry and absence are tolerated: a manifest that is not signed by
   // the release key still stops the check.
   const forged = { ...beta, "channels/beta.json.sig": stable["channels/stable.json.sig"] };
-  await assert.rejects(latest({ ...stable, ...forged }), /not signed by the EDITH release key/);
+  await assert.rejects(latest({ ...stable, ...forged }), /not signed by the Wingman release key/);
 });
 
 // A complete release on disk under versions/<commit>.

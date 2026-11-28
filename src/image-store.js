@@ -1,4 +1,4 @@
-// Images saved for one model request: page screenshots from EDITH's browser
+// Images saved for one model request: page screenshots from Wingman's browser
 // (src/browser/screenshots.js) and screenshots from Cua (src/computer/cua.js).
 // They may show a signed-in page or the user's screen, so each store keeps
 // them in a folder of this process's own: made new under a random name

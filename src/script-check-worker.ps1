@@ -1,4 +1,4 @@
-# EDITH PowerShell parse worker (Windows PowerShell 5.1).
+# Wingman PowerShell parse worker (Windows PowerShell 5.1).
 # Started by src/script-check.js. Reads one JSON request per line on stdin and
 # writes one framed JSON reply per line on stdout. It only PARSES scripts with
 # [System.Management.Automation.Language.Parser]::ParseInput; it never runs,
@@ -247,7 +247,7 @@ function Get-WhatIfOverrides($ast) {
 }
 
 function Invoke-Parse($request) {
-  # Names resolve against EDITH's module path as it is now, not as it was
+  # Names resolve against Wingman's module path as it is now, not as it was
   # when the worker started.
   if ($request.modulePath -and $request.modulePath -ne $env:PSModulePath) {
     $env:PSModulePath = [string]$request.modulePath

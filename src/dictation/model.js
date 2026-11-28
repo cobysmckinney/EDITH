@@ -1,6 +1,6 @@
 // The speech model dictation runs on: NVIDIA's Parakeet Unified English
 // 0.6B, exported to int8 ONNX by sherpa-onnx. Its files are pinned by size
-// and SHA-256 in parakeet-model.json and downloaded from EDITH's release
+// and SHA-256 in parakeet-model.json and downloaded from Wingman's release
 // tree (models/<id>/) only when the user asks, into ~/.edith/models/<id>.
 // A file is kept only after it matched; .complete marks a verified set, so
 // status checks never hash the ~650 MB of model files.
@@ -82,7 +82,7 @@ export async function downloadModel(manifest, { directory = modelDirectory(manif
       await downloadRelease(entry, path, {
         baseUrl, retrieve: downloads.retrieve, downloadFile: downloads.downloadFile ?? null, signal,
         onProgress: ({ received }) => onProgress({ received: done + Math.min(received, entry.size), total }),
-        mismatch: `The downloaded ${entry.file} did not match the size and SHA-256 EDITH expects, so it was deleted. Try again.`,
+        mismatch: `The downloaded ${entry.file} did not match the size and SHA-256 Wingman expects, so it was deleted. Try again.`,
       });
     }
     done += entry.size;

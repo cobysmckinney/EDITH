@@ -143,7 +143,7 @@ function Learning({ view, onChanged, onError }) {
   return <>
     <h2 className="section-title">Learning</h2>
     <div className="field learning-mode">
-      <span>After multi-step tasks, EDITH reviews what it did and keeps what is reusable.</span>
+      <span>After multi-step tasks, Wingman reviews what it did and keeps what is reusable.</span>
       <select value={view.mode} onChange={event => setMode(event.target.value)} aria-label="Learning mode">
         {Object.entries(LEARNING_MODE_LABELS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
       </select>
@@ -171,9 +171,9 @@ export function SkillsPage({ refresh, onError, onCompose }) {
   const builtIn = shown.filter(skill => skill.builtIn);
   const use = skill => onCompose(`/skills run ${skill.name} `);
   return <main className="page" aria-label="Skills">
-    <PageHeader title="Skills" description="Step-by-step workflows EDITH follows. It picks a matching one on its own, or you can start one here.">
+    <PageHeader title="Skills" description="Step-by-step workflows Wingman follows. It picks a matching one on its own, or you can start one here.">
       <button className="outline-button" onClick={() => api.openFolder('skills').catch(onError)}><Icon name="folder" size={15} /> Open folder</button>
-      <button className="outline-button" title="Point EDITH at a folder of SOPs, a document or a web page and it saves a skill for each procedure" onClick={() => onCompose('/learn ')}><Icon name="layers" size={15} /> Learn from documents</button>
+      <button className="outline-button" title="Point Wingman at a folder of SOPs, a document or a web page and it saves a skill for each procedure" onClick={() => onCompose('/learn ')}><Icon name="layers" size={15} /> Learn from documents</button>
       <button className="primary-button" onClick={() => onCompose('/author-skill ')}><Icon name="plus" size={16} /> Teach a new skill</button>
     </PageHeader>
     {error && <p className="load-error">{error}</p>}
@@ -186,7 +186,7 @@ export function SkillsPage({ refresh, onError, onCompose }) {
       <h2 className="section-title">Yours</h2>
       {personal.length
         ? <div className="rows">{personal.map(skill => <SkillRow key={skill.name} skill={skill} onUse={use} onChanged={changed} onError={onError} />)}</div>
-        : <Empty title="No skills of your own yet">Teach one by describing a task you repeat, have EDITH learn your SOPs from a folder or a web page, or let it learn from your work. Either way the steps are written down for next time.</Empty>}
+        : <Empty title="No skills of your own yet">Teach one by describing a task you repeat, have Wingman learn your SOPs from a folder or a web page, or let it learn from your work. Either way the steps are written down for next time.</Empty>}
     </>}
     {data && (!searching || builtIn.length > 0) && <>
       <h2 className="section-title">Built in</h2>

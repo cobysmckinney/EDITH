@@ -1,4 +1,4 @@
-// Feature module: EDITH's learning loop (src/learning/). Adds the read-only
+// Feature module: Wingman's learning loop (src/learning/). Adds the read-only
 // session_search tool, a per-chat learner that reflects on finished tasks in
 // the background, and an occasional memory note in the turn context.
 import { createLearner } from "../learning/learner.js";
@@ -77,7 +77,7 @@ const definitions = [{
   type: "function",
   function: {
     name: "session_search",
-    description: "Search the user's saved and recovered EDITH conversations by keywords, to recall how something was done before, " +
+    description: "Search the user's saved and recovered Wingman conversations by keywords, to recall how something was done before, " +
       "what was decided, or earlier results. Returns matching sessions (id, title, date) with short snippets. Read-only.",
     parameters: {
       type: "object",

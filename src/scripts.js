@@ -188,7 +188,7 @@ export function buildHelpBlock({ name, description, parameters = [], eol = "\r\n
   }
   const exampleParameters = parameters.filter((parameter) => parameter.mandatory).slice(0, 6)
     .map((parameter) => { const value = exampleValue(parameter); return value === null ? `-${parameter.name}` : `-${parameter.name} ${value}`; });
-  out.push("", ".EXAMPLE", [`.\\${name}.ps1`, ...exampleParameters].join(" "), "", ".NOTES", "Saved in the EDITH script library.", "#>");
+  out.push("", ".EXAMPLE", [`.\\${name}.ps1`, ...exampleParameters].join(" "), "", ".NOTES", "Saved in the Wingman script library.", "#>");
   return out.join(eol);
 }
 
@@ -247,7 +247,7 @@ function versionRecord({ version, at, hash, text, origin, helpGenerated }) {
 const ENCODING_LABELS = { "utf-8": "UTF-8", "utf-16le": "UTF-16 LE", "utf-16be": "UTF-16 BE" };
 
 // Reads a .ps1 file so it can be saved without anyone retyping it. The path
-// gets the refusals every file tool applies (EDITH's own configuration and
+// gets the refusals every file tool applies (Wingman's own configuration and
 // files are not importable), the file the size limit check_script uses, and
 // the bytes must be UTF-8 or UTF-16 text that decodes without loss: a script
 // in a legacy code page is refused rather than guessed at. Returns the text
@@ -328,7 +328,7 @@ export async function restoreScriptVersion(args = {}, options = {}) {
   if (text === null) throw new Error(`Version ${version} of ${meta.name} is not stored.`);
   const record = (meta.versions ?? []).find((candidate) => candidate.version === version);
   if (record?.sha256 && record.sha256 !== sha256(text)) {
-    throw new Error(`Version ${version} of ${meta.name} was changed outside EDITH after it was saved, so it was not restored.`);
+    throw new Error(`Version ${version} of ${meta.name} was changed outside Wingman after it was saved, so it was not restored.`);
   }
   const result = await saveScript({ name, text, description: meta.description, overwrite: true, origin: record?.origin ?? meta.origin ?? "edith" },
     { ...options, versionDetails: { restored_from: version } });
@@ -369,7 +369,7 @@ export async function saveScript(args = {}, { signal, sessionId, now = new Date(
   const hash = sha256(helped.text);
   const files = scriptFiles(name);
   // The same text as the recorded version. When script.ps1 no longer holds
-  // that text (it was edited outside EDITH), saving puts it back; the
+  // that text (it was edited outside Wingman), saving puts it back; the
   // version stays, since nothing about the recorded script changed.
   const sameText = Boolean(existing && existing.sha256 === hash);
   const restored = sameText && fileHash(files.script) !== hash;
@@ -406,7 +406,7 @@ export async function saveScript(args = {}, { signal, sessionId, now = new Date(
     help_generated: helped.generated, ...(helped.note ? { note: helped.note } : {}),
     parameters: meta.parameters, risks: meta.risks, admin: report.admin, compatibility: meta.compatibility,
     summary: `${unchanged ? `Unchanged; ${name} stays at version ${version}`
-      : restored ? `Restored ${name} version ${version}: script.ps1 had been changed outside EDITH and holds the saved text again`
+      : restored ? `Restored ${name} version ${version}: script.ps1 had been changed outside Wingman and holds the saved text again`
       : `Saved ${name} version ${version}`}. ${report.summary}`,
   };
 }
@@ -663,7 +663,7 @@ export function bindScriptParameters(declared = [], given = {}) {
 // ---------------------------------------------------------------------------
 // Running
 
-// Only paths EDITH chose are quoted (psQuote); parameter values never enter
+// Only paths Wingman chose are quoted (psQuote); parameter values never enter
 // the command text.
 export { psQuote };
 
@@ -887,7 +887,7 @@ export function buildStarterTests({ name, parameters = [], pesterMajor = 5 }) {
   }
   body.push("  # Add behaviour tests here. Pester runs this file, so tests that call the script run it for real.", "}");
   const header = [
-    `# Starter Pester tests for the saved script ${name}, written by EDITH for Pester ${pesterMajor >= 5 ? "5" : pesterMajor === 4 ? "4" : "3"}.`,
+    `# Starter Pester tests for the saved script ${name}, written by Wingman for Pester ${pesterMajor >= 5 ? "5" : pesterMajor === 4 ? "4" : "3"}.`,
     "# They inspect the script (parse, help, parameters) without running it.",
   ];
   const setup = pesterMajor >= 5

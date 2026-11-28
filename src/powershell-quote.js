@@ -1,4 +1,4 @@
-// A PowerShell single-quoted literal for text that EDITH pastes into a
+// A PowerShell single-quoted literal for text that Wingman pastes into a
 // script: a folder, a file, a pipe name.
 //
 // PowerShell ends a single-quoted string at the typographic single quotes

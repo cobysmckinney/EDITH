@@ -1,9 +1,9 @@
 // Windows toast notifications through the WinRT ToastNotificationManager APIs
-// (no BurntToast module, no third-party dependency). Lets EDITH alert the
+// (no BurntToast module, no third-party dependency). Lets Wingman alert the
 // user that a background/long-running task finished even when the terminal
 // isn't focused.
 //
-// Raising a toast requires an AppUserModelID. EDITH has no installed app
+// Raising a toast requires an AppUserModelID. Wingman has no installed app
 // identity of its own (there is no packaged binary), so it borrows the
 // well-known AUMID Windows registers for powershell.exe itself. This is the
 // same approach many unpackaged PowerShell toast scripts use.
@@ -29,11 +29,11 @@ async function notifyUnix(title, message, signal) {
   if (process.platform === "darwin") {
     return runQuietly("osascript", ["-e", "on run argv", "-e", "display notification (item 2 of argv) with title (item 1 of argv)", "-e", "end run", title, message], signal);
   }
-  return runQuietly("notify-send", ["--app-name=EDITH", "--", title, message], signal);
+  return runQuietly("notify-send", ["--app-name=Wingman", "--", title, message], signal);
 }
 
 export async function notifyExecute(args = {}, context = {}) {
-  const title = typeof args.title === "string" ? args.title : "EDITH";
+  const title = typeof args.title === "string" ? args.title : "Wingman";
   const message = typeof args.message === "string" ? args.message.trim() : "";
   if (!message) return { error: "notify needs a nonempty message." };
   if (title.length > MAX_FIELD_CHARS || message.length > MAX_FIELD_CHARS) {
@@ -78,7 +78,7 @@ export const NOTIFY_TOOL_DEFINITION = {
     parameters: {
       type: "object",
       properties: {
-        title: { type: "string", description: "Notification title. Defaults to \"EDITH\"." },
+        title: { type: "string", description: "Notification title. Defaults to \"Wingman\"." },
         message: { type: "string", description: "Notification body text." },
       },
       required: ["message"],

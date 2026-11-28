@@ -9,7 +9,7 @@ import { readBuiltInSkills } from "./built-in-skills.js";
 import { parseSkillMetadata } from "./skill-metadata.js";
 import { parseLearnedSkill } from "./learning/skill-file.js";
 
-// Skills that ship with EDITH. Always active; no install step.
+// Skills that ship with Wingman. Always active; no install step.
 export { readBuiltInSkills };
 
 const BUILT_IN_SKILL_NAMES = new Set(
@@ -17,7 +17,7 @@ const BUILT_IN_SKILL_NAMES = new Set(
 );
 
 // ES module imports are cached by URL, so editing a file in ~/.edith/tools used
-// to have no effect until EDITH restarted. Each module is imported with its
+// to have no effect until Wingman restarted. Each module is imported with its
 // modification time in the query string, which reloads it exactly once per
 // change instead of accumulating a new module instance on every request.
 const toolModuleCache = new Map();

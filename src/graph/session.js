@@ -1,6 +1,6 @@
-// The Microsoft 365 sign-in of this EDITH process: who is signed in, the
+// The Microsoft 365 sign-in of this Wingman process: who is signed in, the
 // current access token, and silent renewal. Every chat, bot and scheduled run
-// in the process shares it; other EDITH processes share it through the token
+// in the process shares it; other Wingman processes share it through the token
 // store. Tokens stay in this module and the store. Nothing here returns one
 // to a tool result.
 import {
@@ -42,7 +42,7 @@ export function createGraphSession({
   let saving = Promise.resolve();
   let writing = false;
 
-  // Picks up a sign-in, renewal or sign-out made by another EDITH process.
+  // Picks up a sign-in, renewal or sign-out made by another Wingman process.
   // While this process is writing the store, the change on disk is its own.
   function sync() {
     if (!store.persistent || writing || store.version() === loadedVersion) return Promise.resolve();
@@ -106,7 +106,7 @@ export function createGraphSession({
   }
 
   // Renews the sign-in this process holds. When the record is replaced while
-  // the renewal is in flight (another EDITH process saved its rotated refresh
+  // the renewal is in flight (another Wingman process saved its rotated refresh
   // token and sync() loaded it), the sign-in is still valid: renew once more
   // against the record that replaced it.
   async function renewCurrent() {
@@ -141,7 +141,7 @@ export function createGraphSession({
     }
     // The record changed again during the second renewal. The sign-in is still
     // there, so this is not a reason to send the user through a new one.
-    if (!access) throw new Error("The Microsoft 365 sign-in was being updated by another EDITH process. Nothing is wrong with it; try again.");
+    if (!access) throw new Error("The Microsoft 365 sign-in was being updated by another Wingman process. Nothing is wrong with it; try again.");
     return { token: access.token, cloud: cloudNamed(record.cloud), permissions: record.permissions,
       account: { username: record.account?.username ?? "", objectId: record.account?.object_id ?? "" } };
   }
@@ -169,7 +169,7 @@ export function createGraphSession({
         throw new GraphAuthError("That is too many permissions for one sign-in. Ask for fewer extra scopes, or use granted_only.", { code: "too_many_scopes" });
       }
       if (!(await openBrowser(url))) {
-        throw new GraphAuthError("EDITH could not open a browser on this computer. Sign in with method \"device_code\" instead.", { code: "no_browser" });
+        throw new GraphAuthError("Wingman could not open a browser on this computer. Sign in with method \"device_code\" instead.", { code: "no_browser" });
       }
       announce({ method: "browser" });
       const { code } = await listener.result;
@@ -199,7 +199,7 @@ export function createGraphSession({
         ? await signInWithDeviceCode(request, { fetch, signal, now, announce: (code) => announce({ method: "device_code", ...code }) })
         : await browserSignIn(request, { signal, announce });
       if (!tokens.refreshToken) {
-        throw new GraphAuthError("Microsoft signed you in but issued no refresh token, so EDITH cannot keep the sign-in. Nothing was saved.", { code: "no_refresh_token" });
+        throw new GraphAuthError("Microsoft signed you in but issued no refresh token, so Wingman cannot keep the sign-in. Nothing was saved.", { code: "no_refresh_token" });
       }
       const next = {
         version: 1, cloud: cloud.name, tenant: tokens.account?.tenant_id || request.tenant, client_id: request.clientId, scope: request.scope,

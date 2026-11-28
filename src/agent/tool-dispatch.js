@@ -6,7 +6,7 @@
 // Everything here works on a frame (the `turn` object built by turn-loop.js):
 // the conversation's own turn, or a subagent's run inside it. A frame brings
 // its history, toolset, signal, UI sink and policy, so a subagent's calls go
-// through exactly the same approval, evidence and recovery rules as EDITH's.
+// through exactly the same approval, evidence and recovery rules as Wingman's.
 import { MAX_PARALLEL_TOOLS, APPROVALS_PATH } from "../constants.js";
 import { isReadOnlyTool, TOOL_DEFINITIONS } from "../tool-definitions.js";
 import { boundToolResult, toolOperationKey, toolResultFingerprint, awaitWithSignal, isToolFailure } from "../tool-results.js";
@@ -94,7 +94,7 @@ function headlessRiskDenial(risk) {
   return {
     error: `Not executed: this shell command was flagged as risky (${risk.findings.map((finding) => finding.label).join("; ")}) `
       + "and this unattended run has no one to approve it. Do not retry or work around it. Tell the user so they can run it "
-      + "in an interactive EDITH session and choose Always allow there, which saves a rule for this exact command in this folder "
+      + "in an interactive Wingman session and choose Always allow there, which saves a rule for this exact command in this folder "
       + `to ${APPROVALS_PATH}.`,
     denied: true, risk,
   };
@@ -124,7 +124,7 @@ function headlessAlwaysConfirmDenial(tool, elevated) {
   return {
     error: `Not executed: ${tool.name} needs the user's approval for every call${elevated ? " (it runs as Administrator)" : ""}, `
       + "and this unattended run has no one to approve it. Do not retry or work around it. Tell the user so they can run it "
-      + "in an interactive EDITH chat.",
+      + "in an interactive Wingman chat.",
     denied: true, not_executed: true,
   };
 }
@@ -137,7 +137,7 @@ function headlessApprovalDenial(tool, source) {
     : source === "rule" ? `an approval rule in ${APPROVALS_PATH} says to ask first` : "it asks before every call";
   return {
     error: `Not executed: ${tool.name} needs the user's approval (${why}), and this unattended run has no one to approve it. `
-      + "Nobody was asked. Do not retry or work around it. Tell the user so they can run it in an interactive EDITH chat"
+      + "Nobody was asked. Do not retry or work around it. Tell the user so they can run it in an interactive Wingman chat"
       + `${settable ? `, or allow it for unattended runs with an allow rule in ${APPROVALS_PATH}` : ""}.`,
     denied: true, not_executed: true,
   };
@@ -200,7 +200,7 @@ export function installToolDispatch(ctx) {
       // then takes the skills the model names.
       learningSource: ctx.learningSource() ?? "",
       // Where relative paths start: the chat's folder, else the directory
-      // EDITH was started from. Custom tools read it instead of process.cwd().
+      // Wingman was started from. Custom tools read it instead of process.cwd().
       workspace: workspaceDirectory(),
       // Live output of a long-running tool, for the user's view only: it
       // never reaches the result, history or diagnostics.

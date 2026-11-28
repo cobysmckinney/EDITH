@@ -11,11 +11,11 @@ const ISO_DATE = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/
 // capped so nothing stalls.
 const PACE = 1.7;
 const MAX_GAP_MS = 1400;
-const READ_ONLY = 'This is a demo with recorded data, so it cannot change that. Install EDITH to use it for real.';
+const READ_ONLY = 'This is a demo with recorded data, so it cannot change that. Install Wingman to use it for real.';
 // What a side question (/btw) is answered with: the real panel, a fixed text.
-export const SIDE_ANSWER = 'In EDITH, a side question is answered here from the conversation so far, while the task keeps running, ' +
+export const SIDE_ANSWER = 'In Wingman, a side question is answered here from the conversation so far, while the task keeps running, ' +
   'and the answer never joins the conversation.\n\nThis demo replays recorded tasks, so it has no model to ask. ' +
-  'Install EDITH and connect your own model to try it.';
+  'Install Wingman and connect your own model to try it.';
 
 // The Help page's topics in the demo: a short stand-in for the manual the
 // app reads from its own docs folder. Searched like the app's (title, headings, text).
@@ -23,10 +23,10 @@ export const DEMO_HELP = [
   { id: 'commands', title: 'Commands', markdown: [
     '### /help', 'Opens this Help page on the commands.', '',
     '### /docs [topic]', 'Opens Help on a topic, or searches it.', '',
-    '### /btw <question>', 'Ask a side question while EDITH works.', '',
-    '### /schedule', 'Manage scheduled tasks. Ask EDITH in plain words to schedule one.'].join('\n') },
+    '### /btw <question>', 'Ask a side question while Wingman works.', '',
+    '### /schedule', 'Manage scheduled tasks. Ask Wingman in plain words to schedule one.'].join('\n') },
   { id: 'about-the-demo', title: 'About this demo', markdown: [
-    'This page replays tasks recorded from the real app. In EDITH, Help holds the whole manual: ' +
+    'This page replays tasks recorded from the real app. In Wingman, Help holds the whole manual: ' +
     'the desktop, bots, scheduled tasks, Microsoft 365, approvals and every setting.', '',
     '### Scheduled tasks', 'The Schedule page lists tasks with their next run and last report.'].join('\n') },
 ];
@@ -76,7 +76,7 @@ export function titleFor(text) {
 export function genericTurn(text) {
   const reply = 'This demo replays a few recorded tasks, so it can\'t answer that one. Try one of these:\n\n' +
     SCENARIOS.map(item => `- ${item.request}`).join('\n') +
-    '\n\nInstall EDITH and connect your own model to ask anything.';
+    '\n\nInstall Wingman and connect your own model to ask anything.';
   const events = [
     { at: 0, event: { type: 'run-start' } },
     { at: 0, event: { type: 'state', phase: 'Thinking', busy: true } },
@@ -420,7 +420,7 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
     // The demo has no data folder to export or import into.
     dataExport: refuse, dataImportPreview: refuse,
     subagents: { view: value(() => data.subagents) },
-    // EDITH's browser is part of the desktop app: the demo's panel stays empty.
+    // Wingman's browser is part of the desktop app: the demo's panel stays empty.
     browser: { state: value(() => ({ tabs: [], activeTabId: null, downloads: [] })), setBounds: value(() => true), focus: value(() => true) },
     openExternal: guarded(url => { openLink?.(url); return true; }),
     help: { topics: guarded(query => demoHelpTopics(query)), topic: guarded(demoHelpTopic) },

@@ -6,7 +6,7 @@
 // in src/agent/ then installs the functions it shares with the others onto
 // it. AGENT_CONTRACT names those functions by the module that provides them.
 // createAgent checks it before the agent is used, so a module that is not
-// installed, or a function renamed on one side only, stops EDITH at startup
+// installed, or a function renamed on one side only, stops Wingman at startup
 // instead of silently switching off what it does (approval modes, the quota
 // pause, the learning loop, ...). Callers therefore call these functions
 // directly, never with optional chaining; `?.` is kept for optional UI
@@ -80,7 +80,7 @@ export function missingContextFunctions(ctx) {
 export function assertAgentContract(ctx) {
   const missing = missingContextFunctions(ctx);
   if (missing.length) {
-    throw new Error(`The EDITH agent is incomplete: ctx is missing ${missing.join(", ")}. ` +
+    throw new Error(`The Wingman agent is incomplete: ctx is missing ${missing.join(", ")}. ` +
       "Install the module that provides each (src/agent/agent-contract.js).");
   }
   return ctx;

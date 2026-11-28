@@ -15,7 +15,7 @@ import {
 const SCOPE_NOTES = {
   request: "Applies from the next request.",
   window: "The desktop window uses it the next time it needs it.",
-  app: "EDITH uses it the next time it needs it.",
+  app: "Wingman uses it the next time it needs it.",
   provider: "Set with /model, /models or Settings, Models.",
 };
 
@@ -69,7 +69,7 @@ function explain(entry, config, env) {
 
 function unknownKey(key) {
   const suggestion = nearestSettingKey(key);
-  return `${key} is not an EDITH setting${suggestion ? `; did you mean ${suggestion}?` : "."} /config all lists every setting.`;
+  return `${key} is not a Wingman setting${suggestion ? `; did you mean ${suggestion}?` : "."} /config all lists every setting.`;
 }
 
 // Saves one setting; returns what /config says. busy: this chat is working.

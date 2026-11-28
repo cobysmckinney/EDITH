@@ -63,7 +63,7 @@ export const SCENARIOS = [
       call('schedule_task', { name: 'Finance and legal digest', schedule: '30 7 * * 1-5',
         prompt: 'Check the inbox for new messages from finance or legal since the last run and send a short digest: sender, subject, what they need, by when.' },
       { reasoning: 'A recurring task on weekdays at 7:30. ' }),
-      { content: 'Scheduled **Finance and legal digest** for weekdays at 7:30. It runs while EDITH is open and leaves its report in Schedule. ' +
+      { content: 'Scheduled **Finance and legal digest** for weekdays at 7:30. It runs while Wingman is open and leaves its report in Schedule. ' +
         'Change it or run it now from the Schedule page.', usage: [7400, 120] },
     ],
   },

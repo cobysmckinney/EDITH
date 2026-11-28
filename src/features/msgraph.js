@@ -41,7 +41,7 @@ const REQUEST_PARAMETERS = {
   body_text: { type: "string", description: "A text request body instead of JSON, e.g. the content of a text file to PUT to OneDrive. Set headers Content-Type when it is not text/plain." },
   body_file: { type: "string", description: `Local file sent as the request body, e.g. PUT /me/drive/root:/Reports/q3.xlsx:/content. Up to ${megabytes(MAX_UPLOAD_BYTES)}.` },
   attachment_file: { type: "string", description: `Local file to attach, with POST /me/messages/{id}/attachments on a draft (or an event's attachments). Up to ${megabytes(MAX_ATTACHMENT_BYTES)}.` },
-  headers: { type: "object", description: "Optional headers: Prefer (an entry replaces EDITH's default of the same name: outlook.body-content-type, outlook.timezone, IdType), If-Match, If-None-Match, ConsistencyLevel, Content-Type, Accept." },
+  headers: { type: "object", description: "Optional headers: Prefer (an entry replaces Wingman's default of the same name: outlook.body-content-type, outlook.timezone, IdType), If-Match, If-None-Match, ConsistencyLevel, Content-Type, Accept." },
   version: { type: "string", enum: GRAPH_VERSIONS, description: "Default v1.0." },
 };
 
@@ -86,7 +86,7 @@ export function createGraphFeature({ connection = sharedGraphConnection() } = {}
     return {
       signed_in: signedIn, account: account.username, name: account.name, cloud: account.cloud, tenant: account.tenant,
       permissions: account.permissions, signed_in_at: account.signed_in_at,
-      storage: persistent ? "saved encrypted for this Windows account (DPAPI); kept across restarts" : "kept in memory until EDITH closes (no encrypted store on this platform yet)",
+      storage: persistent ? "saved encrypted for this Windows account (DPAPI); kept across restarts" : "kept in memory until Wingman closes (no encrypted store on this platform yet)",
       ...(problem ? { problem, sign_in_required: true } : {}),
     };
   }
@@ -96,7 +96,7 @@ export function createGraphFeature({ connection = sharedGraphConnection() } = {}
     return (step) => {
       const text = step.method === "device_code"
         ? `To sign in to Microsoft 365, open ${step.verificationUri} and enter the code ${step.userCode}`
-        : "The Microsoft sign-in page opened in your browser. Finish signing in there; EDITH is waiting.";
+        : "The Microsoft sign-in page opened in your browser. Finish signing in there; Wingman is waiting.";
       try { onOutput?.(`${text}\n`); } catch { /* display only */ }
       if (step.method === "device_code") { try { ui?.message?.("SYSTEM", text); } catch { /* display only */ } }
     };
@@ -104,14 +104,14 @@ export function createGraphFeature({ connection = sharedGraphConnection() } = {}
 
   async function graphSignIn(args = {}, { signal, ui, headless, onOutput } = {}) {
     if (headless?.()) {
-      return { error: "No one is here to sign in (unattended run). Ask the user to sign in to Microsoft 365 from an interactive EDITH chat.", not_executed: true };
+      return { error: "No one is here to sign in (unattended run). Ask the user to sign in to Microsoft 365 from an interactive Wingman chat.", not_executed: true };
     }
     const method = args.method ?? "browser";
     try {
       const outcome = await connection.signIn({ cloud: args.cloud, tenant: args.tenant, permissions: args.scopes ?? [], grantedOnly: args.granted_only === true,
         method, signal, announce: announcer({ ui, onOutput }) });
       return { action: "graph_signed_in", ...statusView(),
-        ...(outcome.saveError ? { warning: `Signed in for now, but the sign-in could not be saved and will end when EDITH closes: ${outcome.saveError}` } : {}) };
+        ...(outcome.saveError ? { warning: `Signed in for now, but the sign-in could not be saved and will end when Wingman closes: ${outcome.saveError}` } : {}) };
     } catch (error) {
       if (signal?.aborted) throw error;
       return signInFailure(error);
@@ -156,7 +156,7 @@ export function createGraphFeature({ connection = sharedGraphConnection() } = {}
   const lookup = (args, signal) => sendGraphRequest(args, { session, signal });
 
   const definitions = [
-    definition("graph_status", "Whether EDITH is signed in to Microsoft 365 (Microsoft Graph): the account, cloud, granted permissions and how the sign-in is stored. Never shows tokens."),
+    definition("graph_status", "Whether Wingman is signed in to Microsoft 365 (Microsoft Graph): the account, cloud, granted permissions and how the sign-in is stored. Never shows tokens."),
     definition("graph_sign_in",
       "Sign the user in to Microsoft 365 so graph_request can work with their mail, calendar, contacts, tasks and files. Opens Microsoft's sign-in page in " +
       "the user's own browser and waits for them to finish (up to 10 minutes); passwords, smart cards, MFA and Windows Security prompts happen there, never " +
@@ -202,7 +202,7 @@ export function createGraphFeature({ connection = sharedGraphConnection() } = {}
       return { title: "Microsoft 365", text: signedIn ? `Signed in (${account.cloud}). The user's mail, calendar, contacts, tasks and OneDrive are available through the graph tools (load_tools graph).` : "" };
     },
     guidance: GUIDANCE,
-    // Long-lived EDITH processes keep the sign-in fresh while they run.
+    // Long-lived Wingman processes keep the sign-in fresh while they run.
     background: () => connection.start(),
   };
 }

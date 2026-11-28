@@ -115,7 +115,7 @@ export const VOLATILE_FACTS = new Set(["uptime_hours", "disks"]);
 // Runs the facts script locally (remote undefined) or on a WinRM host
 // (remote = { name, connect }). Resolves { facts, errors } or { error }.
 export async function collectFacts({ remote, signal, runJson = runPowerShellJson, platform = process.platform } = {}) {
-  if (platform !== "win32") return { error: "Collecting host facts needs EDITH running on Windows." };
+  if (platform !== "win32") return { error: "Collecting host facts needs Wingman running on Windows." };
   const result = await runJson(FACTS_SCRIPT, { timeoutMs: 120_000, signal, ...(remote ? { remote } : {}) });
   if (result.error) return { error: result.error };
   const value = result.value ?? {};

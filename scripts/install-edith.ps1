@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Sets EDITH up on this Windows computer to run from this folder with Node.js.
+Sets Wingman up on this Windows computer to run from this folder with Node.js.
 
 .DESCRIPTION
 Nothing is compiled and no .exe is produced: the shortcuts run
@@ -11,7 +11,7 @@ node src\main.js desktop from this folder. The script
   3. downloads the desktop runtime (first run only, unless the vendored bundle
      brought it), verifies it, unpacks it and test-starts it, so a
      security policy that blocks it is reported now, with the reason;
-  4. creates EDITH shortcuts on the Desktop and in the Start Menu.
+  4. creates Wingman shortcuts on the Desktop and in the Start Menu.
 
 Run it from PowerShell:
   powershell -ExecutionPolicy Bypass -File scripts\install-edith.ps1
@@ -59,7 +59,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$ShortcutNames = @('EDITH.lnk', 'EDITH.cmd')
+# EDITH.lnk and EDITH.cmd: what versions before the rename to Wingman created.
+$ShortcutNames = @('Wingman.lnk', 'Wingman.cmd', 'EDITH.lnk', 'EDITH.cmd')
 # The website's install.ps1 sets this: it prints the heading and the closing
 # lines itself and has already shown Node.js, so this script adds only steps.
 $Nested = [bool]$env:EDITH_SETUP_NESTED
@@ -136,8 +137,8 @@ function Write-Reason([string[]]$Lines) {
 
 function Write-Heading([string]$Text, [string]$Detail) {
   Write-Host ''
-  Write-Host '  E D I T H' -ForegroundColor White
-  Write-Host "  $($Style.Rule * 9)" -ForegroundColor DarkGray
+  Write-Host '  W I N G M A N' -ForegroundColor White
+  Write-Host "  $($Style.Rule * 13)" -ForegroundColor DarkGray
   Write-Host "  $Text"
   if ($Detail) { Write-Host "  $Detail" -ForegroundColor DarkGray }
   Write-Host ''
@@ -172,7 +173,7 @@ function Invoke-Node([string]$Label, [string]$Waiting, [string]$NodePath, [strin
     $status = $Waiting; $percent = -1
     $last = if ($Follow -and $Style.Live) { Get-Content -LiteralPath "$log.err" -Tail 1 -ErrorAction SilentlyContinue }
     if ($last) {
-      $status = "$last" -replace '^EDITH: ', '' -replace '\.+$', ''
+      $status = "$last" -replace '^(EDITH|Wingman): ', '' -replace '\.+$', ''
       if ($Omit) { $status = $status.Replace($Omit, '') }
       if ($status -match '(\d+)%') { $percent = [int]$Matches[1] }
     }
@@ -194,7 +195,7 @@ function Invoke-Node([string]$Label, [string]$Waiting, [string]$NodePath, [strin
 function Get-RepoFolder {
   $repo = Split-Path -Parent $PSScriptRoot
   if (-not (Test-Path -LiteralPath (Join-Path $repo 'src\main.js'))) {
-    Stop-Setup "Run this script from inside the EDITH folder ($repo has no src\main.js)."
+    Stop-Setup "Run this script from inside the Wingman folder ($repo has no src\main.js)."
   }
   return $repo
 }
@@ -234,12 +235,12 @@ function Assert-NodeVersion([string]$NodePath) {
   if ($LASTEXITCODE -ne 0 -or -not $version) { Stop-Setup "Could not run $NodePath." }
   $parts = "$version".Trim().Split('.')
   $major = [int]$parts[0]; $minor = [int]$parts[1]
-  if ($major -lt 22 -or ($major -eq 22 -and $minor -lt 13)) { Stop-Setup "EDITH needs Node.js 22.13 or newer; found $version." }
+  if ($major -lt 22 -or ($major -eq 22 -and $minor -lt 13)) { Stop-Setup "Wingman needs Node.js 22.13 or newer; found $version." }
   return "$version".Trim()
 }
 
 # Files copied from another computer (a zip from a share, OneDrive or email)
-# carry a mark that makes PowerShell refuse EDITH's own .ps1 helpers under
+# carry a mark that makes PowerShell refuse Wingman's own .ps1 helpers under
 # the RemoteSigned policy. These are files you chose to install.
 function Clear-CopiedFileMark([string]$Repo) {
   Write-RunningLine 'Preparing the files' ''
@@ -251,13 +252,13 @@ function Clear-CopiedFileMark([string]$Repo) {
 
 function Install-Dependencies([string]$Repo, [string]$NodePath) {
   if (Test-Path -LiteralPath (Join-Path $Repo 'node_modules')) { return }
-  if ($NoDeps) { Write-Caution 'Dependencies' 'node_modules is missing and -NoDeps was given; EDITH will not start until they are installed'; return }
+  if ($NoDeps) { Write-Caution 'Dependencies' 'node_modules is missing and -NoDeps was given; Wingman will not start until they are installed'; return }
   $npm = Join-Path (Split-Path -Parent $NodePath) 'node_modules\npm\bin\npm-cli.js'
-  if (-not (Test-Path -LiteralPath $npm)) { Stop-Setup 'npm was not found next to node. Run "npm ci" in the EDITH folder, then rerun this script.' }
+  if (-not (Test-Path -LiteralPath $npm)) { Stop-Setup 'npm was not found next to node. Run "npm ci" in the Wingman folder, then rerun this script.' }
   $result = Invoke-Node 'Dependencies' 'installing with npm ci --omit=dev (this can take a few minutes)' $NodePath @($npm, 'ci', '--omit=dev', '--no-audit', '--no-fund') $Repo
   if ($result.ExitCode -ne 0) {
     # npm's own last lines say why (no registry access, a proxy, a full disk).
-    Stop-Setup 'npm ci failed. This computer needs access to the npm registry (or your proxy/mirror), or copy a node_modules folder from a computer where npm ci succeeded for the same EDITH version.' `
+    Stop-Setup 'npm ci failed. This computer needs access to the npm registry (or your proxy/mirror), or copy a node_modules folder from a computer where npm ci succeeded for the same Wingman version.' `
       (@($result.Output) + @($result.Errors) | Select-Object -Last 12)
   }
   Write-Done 'Dependencies' 'installed with npm ci'
@@ -276,7 +277,7 @@ function Test-DesktopRuntime([string]$Repo, [string]$NodePath) {
   }
   Write-Failed 'Desktop runtime' 'could not start'
   # What is left once the progress lines are gone is the reason Windows gave.
-  Write-Reason ($result.Errors | Where-Object { $_ -notmatch '^EDITH: (downloading|unpacking|starting) the desktop runtime' } | ForEach-Object { $_ -replace '^EDITH: ', '' })
+  Write-Reason ($result.Errors | Where-Object { $_ -notmatch '^(EDITH|Wingman): (downloading|unpacking|starting) the desktop runtime' } | ForEach-Object { $_ -replace '^(EDITH|Wingman): ', '' })
   return $false
 }
 
@@ -286,23 +287,26 @@ function Test-DesktopRuntime([string]$Repo, [string]$NodePath) {
 # a failure to start is shown in a text file that opens for the user.
 function New-EdithShortcut([string]$Folder, [string]$NodePath, [string]$MainJs, [string]$IconPath) {
   New-Item -ItemType Directory -Force -Path $Folder | Out-Null
+  # Replaces a shortcut from before the rename to Wingman, as setup always
+  # replaced its own shortcut, instead of leaving two.
+  foreach ($old in @('EDITH.lnk', 'EDITH.cmd')) { Remove-Item -LiteralPath (Join-Path $Folder $old) -Force -ErrorAction SilentlyContinue }
   $workingDirectory = if ($AllUsers) { '%USERPROFILE%' } else { $HOME }
   try {
     $shell = New-Object -ComObject WScript.Shell
-    $link = $shell.CreateShortcut((Join-Path $Folder 'EDITH.lnk'))
+    $link = $shell.CreateShortcut((Join-Path $Folder 'Wingman.lnk'))
     $link.TargetPath = $NodePath
     $link.Arguments = "`"$MainJs`" desktop --detach"
     $link.WorkingDirectory = $workingDirectory
     # Minimized: the Node console shows only while the desktop starts.
     $link.WindowStyle = 7
-    # EDITH's own icon, not node.exe's.
+    # Wingman's own icon, not node.exe's.
     $link.IconLocation = "$IconPath,0"
-    $link.Description = 'EDITH desktop (runs from source with Node.js)'
+    $link.Description = 'Wingman desktop (runs from source with Node.js)'
     $link.Save()
-    return (Join-Path $Folder 'EDITH.lnk')
+    return (Join-Path $Folder 'Wingman.lnk')
   } catch {
-    $path = Join-Path $Folder 'EDITH.cmd'
-    $lines = @('@echo off', 'cd /d "%USERPROFILE%"', "start `"EDITH`" /min `"$NodePath`" `"$MainJs`" desktop --detach")
+    $path = Join-Path $Folder 'Wingman.cmd'
+    $lines = @('@echo off', 'cd /d "%USERPROFILE%"', "start `"Wingman`" /min `"$NodePath`" `"$MainJs`" desktop --detach")
     Set-Content -LiteralPath $path -Value $lines -Encoding ASCII
     return $path
   }
@@ -316,7 +320,7 @@ function Remove-EdithShortcuts {
       if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force; Write-Done 'Removed' $path; $removed++ }
     }
   }
-  if (-not $removed) { Write-Host '  No EDITH shortcuts were found.' -ForegroundColor DarkGray }
+  if (-not $removed) { Write-Host '  No Wingman shortcuts were found.' -ForegroundColor DarkGray }
 }
 
 # A copy the website installed; a git checkout only ever loses its shortcuts.
@@ -343,7 +347,7 @@ if ($Remove) {
   Remove-EdithShortcuts; exit 0
 }
 
-if (-not $Nested) { Write-Heading 'Setting up EDITH to run from this folder with Node.js' $repo }
+if (-not $Nested) { Write-Heading 'Setting up Wingman to run from this folder with Node.js' $repo }
 $nodePath = (Resolve-Path -LiteralPath (Find-Node)).Path
 $nodeVersion = Assert-NodeVersion $nodePath
 if (-not $Nested) { Write-Done "Node.js $nodeVersion" $nodePath }
@@ -366,12 +370,12 @@ if (-not $runtimeReady) {
   exit 2
 }
 if (-not (Test-Path -LiteralPath (Join-Path $repo 'node_modules'))) {
-  if (-not $Nested) { Write-Closing 'Yellow' 'The shortcuts are in place, but EDITH will not start until its dependencies are installed.' @('Run "npm ci" in the EDITH folder.') }
+  if (-not $Nested) { Write-Closing 'Yellow' 'The shortcuts are in place, but Wingman will not start until its dependencies are installed.' @('Run "npm ci" in the Wingman folder.') }
   exit 0
 }
 if (-not $Nested) {
-  Write-Closing 'Green' 'EDITH is ready.' @(
-    'Open it with the EDITH shortcut on the Desktop or in the Start Menu.',
+  Write-Closing 'Green' 'Wingman is ready.' @(
+    'Open it with the Wingman shortcut on the Desktop or in the Start Menu.',
     "The shortcut runs: $nodePath `"$mainJs`" desktop --detach",
     'Remove it later with: powershell -ExecutionPolicy Bypass -File scripts\install-edith.ps1 -Remove')
 }

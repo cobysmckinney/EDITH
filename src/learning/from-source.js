@@ -1,6 +1,6 @@
 // /learn: skills written from something the user points at (a folder of
 // SOPs, a document, a web page, a workflow they describe) rather than from
-// EDITH's own finished work. The command runs an ordinary turn; this module
+// Wingman's own finished work. The command runs an ordinary turn; this module
 // holds what is specific to it: the standards the model follows while that
 // task runs, and the checks and storage behind save_skill for its skills.
 import { readBuiltInSkills, firstParagraph } from "../built-in-skills.js";
@@ -14,7 +14,7 @@ const MAX_SOURCE_NOTE_CHARS = 2_000;
 
 const oneLine = (value, limit) => String(value ?? "").replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, limit);
 
-// The standards for a /learn task. They go in EDITH TURN CONTEXT on every
+// The standards for a /learn task. They go in WINGMAN TURN CONTEXT on every
 // step rather than in the conversation, so a long run over many documents
 // still has them after earlier steps were compacted away.
 export function learnStandards(source) {
@@ -38,7 +38,7 @@ export function learnStandards(source) {
     "6. Stay faithful to the source. Keep its order, roles, thresholds, deadlines, the exact names of systems, forms and fields, and every check, " +
       'approval or sign-off it requires; write each of those as a step where you stop ("Ask the user to confirm that the manager approved before ' +
       'sending"). Add nothing the source does not say: no invented steps, commands or values. Where it is vague, contradictory or out of date, say ' +
-      "so under Pitfalls. Write in your own words instead of copying passages, and name the EDITH tool for a step when it is clear which one " +
+      "so under Pitfalls. Write in your own words instead of copying passages, and name the Wingman tool for a step when it is clear which one " +
       "applies. Never include passwords, keys or tokens: say where the user keeps them.",
     "7. Save each skill with save_skill (name, content). When a save is refused, fix what the error names and save again.",
     "8. Do not carry out the procedures now. Do not stop to ask questions unless the source cannot be found or read: make a reasonable choice and " +
@@ -49,7 +49,7 @@ export function learnStandards(source) {
 
 const PROBLEM_TEXT = {
   secret: "it contains what looks like a password, key or token. Remove it and say where the user keeps it instead",
-  edith_settings: "it refers to EDITH's own settings or permission files, which a skill may not change",
+  edith_settings: "it refers to Wingman's own settings or permission files, which a skill may not change",
   metadata_block: "it contains an edith-skill-metadata block, which /learn skills do not use",
 };
 

@@ -102,7 +102,7 @@ export const SHELL_TOOL_DEFINITION = {
             (process.platform === "win32"
               ? "In the persistent session it sets the session's location, which later calls keep; " +
                 "omitted, the command runs in the session's current location (initially the workspace)."
-              : "Defaults to the EDITH workspace. Because every call is a new process, pass cwd " +
+              : "Defaults to the Wingman workspace. Because every call is a new process, pass cwd " +
                 "instead of relying on cd from an earlier call."),
         },
         timeout_ms: {
