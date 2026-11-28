@@ -180,8 +180,9 @@ export function App() {
   const [settingsError, setSettingsError] = useState('');
   const [savingSettings, setSavingSettings] = useState(false);
   const [settingsTab, setSettingsTab] = useState('general');
-  const [workspacePromptId, setWorkspacePromptId] = useState(null);
+  const [workspacePrompt, setWorkspacePrompt] = useState(null); // { sessionId, query }: resuming it asks first
   const [composeRequest, setComposeRequest] = useState(null);
+  const [revealRequest, setRevealRequest] = useState(null); // { chatId, query, nonce }: a chat opened from History's search, shown at its match
   const [attachRequest, setAttachRequest] = useState(null);
   const [toast, setToast] = useState('');
   const [tour, setTour] = useState(null);
@@ -332,17 +333,19 @@ export function App() {
     await api.ready();
   };
 
-  const resume = async (sessionId, here = false) => {
+  // query: the words a History search found it by; the chat opens at them.
+  const resume = async (sessionId, here = false, query = '') => {
     const current = emptyOrdinaryChat();
     try {
       const chatId = current ? (await api.chats.resume(current.id, sessionId, here)).chatId : (await api.chats.openSession(sessionId, here)).id;
-      setWorkspacePromptId(null);
+      setWorkspacePrompt(null);
+      setRevealRequest(query ? { chatId, query, nonce: Date.now() } : null);
       dispatch({ type: 'select', chatId });
       openPage('chat');
       await refreshSessions();
     } catch (error) {
       // A session from another workspace asks before resuming here.
-      if (!here && error.message.includes('different workspace')) setWorkspacePromptId(sessionId);
+      if (!here && error.message.includes('different workspace')) setWorkspacePrompt({ sessionId, query });
       else report(error);
     }
   };
@@ -421,6 +424,7 @@ export function App() {
     saveDraft: (chatId, value) => drafts.current.set(chatId, value),
     saveScroll: (chatId, value) => scrolls.current.set(chatId, value),
     consumeCompose: () => setComposeRequest(null),
+    consumeReveal: nonce => setRevealRequest(current => (current?.nonce === nonce ? null : current)),
     inputRestored: (chatId, nonce) => dispatch({ type: 'input-restored', chatId, nonce }),
     // View or Undo on a "learned" notice in a chat.
     // A bot's notebook update (kind 'notebook', name: the bot's id) opens
@@ -547,7 +551,8 @@ export function App() {
         ? <ChatView key={chat.id} chat={chat} summary={summary} bot={shownBot} providers={providers} overview={overview}
           setupRequired={store.setupRequired} activityOpen={store.drawerOpen} browserOpen={browser.open} sidebarCollapsed={collapsed} waitingOnYou={waitingOnUser(store.list)}
           savedDraft={drafts.current.get(chat.id)} savedScroll={scrolls.current.get(chat.id)}
-          composeRequest={composeRequest} attachRequest={attachRequest?.chatId === chat.id ? attachRequest.nonce : 0} actions={actions} />
+          composeRequest={composeRequest} attachRequest={attachRequest?.chatId === chat.id ? attachRequest.nonce : 0}
+          revealRequest={revealRequest?.chatId === chat.id ? revealRequest : null} actions={actions} />
         : <main className="chat chat-loading" aria-busy="true"><p className="page-note">Starting EDITH…</p></main>)}
       {page !== 'chat' && collapsed && <ShowSidebarButton className="icon-button show-sidebar" waiting={waitingOnUser(store.list)} onClick={() => setCollapsed(false)}>☰</ShowSidebarButton>}
       {page === 'memory' && <MemoryPage refresh={refresh} focus={memoryFocus} onError={report} onChanged={() => {}} onOpenSession={id => resume(id)} />}
@@ -557,7 +562,7 @@ export function App() {
       {page === 'scripts' && overview?.featurePacks?.windowsAdmin === true && <ScriptsPage refresh={refresh} onError={report} onCompose={compose} />}
       {page === 'changes' && overview?.featurePacks?.windowsAdmin === true && <ChangesPage refresh={refresh} onError={report} onCompose={compose} />}
       {page === 'usage' && <UsagePage refresh={refresh} />}
-      {page === 'history' && <HistoryPage sessions={store.sessions} openSessionIds={openSessionIds} onResume={id => resume(id)} onDelete={deleteSaved}
+      {page === 'history' && <HistoryPage sessions={store.sessions} openSessionIds={openSessionIds} onResume={(id, query) => resume(id, false, query)} onDelete={deleteSaved}
         onRename={renameSaved} onKeep={keepSaved} onSearch={searchSaved} focusSearch={historySearch} />}
       {page === 'help' && <HelpPage request={helpRequest} onError={report} />}
       {page === 'settings' && <SettingsPanel initial={settings} tab={settingsTab} onTab={setSettingsTab} onSave={saveSettings} onError={report}
@@ -569,7 +574,7 @@ export function App() {
     <ActivityDrawer open={store.drawerOpen} chatId={selectedId} onClose={() => dispatch({ type: 'drawer', open: false })} onOpenUsage={() => navigate('usage')} entries={activity}
       reasoning={Boolean(chat?.reasoning)} onReasoningChange={visible => dispatch({ type: 'reasoning', chatId: selectedId, visible })} refresh={refresh} onError={report} />
     <Splash ready={launched} version={store.updateStatus?.current?.version} onGone={() => setSplashGone(true)} />
-    {workspacePromptId && <WorkspacePrompt onCancel={() => setWorkspacePromptId(null)} onResumeHere={() => resume(workspacePromptId, true)} />}
+    {workspacePrompt && <WorkspacePrompt onCancel={() => setWorkspacePrompt(null)} onResumeHere={() => resume(workspacePrompt.sessionId, true, workspacePrompt.query)} />}
     {tour && page === 'chat' && <Tour tour={tour} onStep={tourStep} onClose={closeTour} />}
   </div></NavigationContext.Provider>;
 }

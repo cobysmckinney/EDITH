@@ -966,8 +966,17 @@ try {
   await js("document.querySelector('.session-rename').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))");
   await until("window.edith.sessions().then(items => items[0]?.title === 'Smoke renamed')");
   await until("document.querySelector('.session-row .session-title')?.textContent === 'Smoke renamed'");
+  // A word of the reply finds the conversation with the word marked in its
+  // snippet (as text, not Markdown), and the chat opens with it highlighted.
+  await fill('main[aria-label=History] .search-field input', 'ready');
+  await until("document.querySelector('.session-snippet mark')?.textContent.toLowerCase() === 'ready'");
+  assert.equal(await js("document.querySelectorAll('.session-row').length"), 1);
+  assert.match(await js("document.querySelector('.session-snippet').textContent"), /Ready A clean reply with the docs/, 'the snippet reads as text, not Markdown');
+  await shot('history-search');
   await js("document.querySelector('.session-row .session-open').click()");
   await until("!!document.getElementById('messages') && document.getElementById('messages').textContent.includes('Hello') && document.getElementById('messages').textContent.includes('Conversation resumed')");
+  await until("CSS.highlights.get('search-hit')?.size > 0 && [...CSS.highlights.get('search-hit')].every(range => range.toString().toLowerCase() === 'ready')");
+  await shot('history-search-opened');
   await js("document.getElementById('nav-history').click()");
   await until("!!document.querySelector('.session-row .session-delete')");
   // Delete asks first, as on every page: the first click arms the button.

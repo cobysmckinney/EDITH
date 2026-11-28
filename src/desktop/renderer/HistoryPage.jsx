@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { PageHeader, Empty, SettingsLink, ConfirmButton, SearchField } from './ui.jsx';
 import { groupHistory, rowDate, rowDetails, searchRows } from './history-view.js';
+import { searchWords, highlightParts, plainExcerpt } from './history-search.js';
 
 const SCHEDULED_PREFIX = '[Scheduled] ';
 // Words inside conversations are searched once typing pauses; while older
@@ -23,7 +24,13 @@ function RenameField({ title, onDone }) {
     }} />;
 }
 
-function SessionRow({ item, open, onResume, onDelete, onRename, onKeep }) {
+// The text with the searched words marked, as React text nodes.
+function Highlighted({ text, words }) {
+  return highlightParts(text, words).map((part, index) => (part.hit ? <mark key={index}>{part.text}</mark> : part.text));
+}
+
+// words: the searched words, marked in the title and the snippet.
+function SessionRow({ item, open, words = [], onResume, onDelete, onRename, onKeep }) {
   const [renaming, setRenaming] = useState(false);
   const scheduled = item.title?.startsWith(SCHEDULED_PREFIX);
   const title = (scheduled ? item.title.slice(SCHEDULED_PREFIX.length) : item.title) || 'Untitled conversation';
@@ -35,11 +42,11 @@ function SessionRow({ item, open, onResume, onDelete, onRename, onKeep }) {
         {scheduled && <span className="session-kind" title="Scheduled task run"><Icon name="clock" size={13} /></span>}
         <span className="session-text">
           <span className="session-heading">
-            <span className="session-title">{title}</span>
+            <span className="session-title"><Highlighted text={title} words={words} /></span>
             {open && <span className="tag tag-sage">Open</span>}
           </span>
           {details.length > 0 && <span className="session-details">{details.join(' · ')}</span>}
-          {item.snippet && <span className="session-snippet">{item.snippet}</span>}
+          {item.snippet && <span className="session-snippet"><Highlighted text={plainExcerpt(item.snippet)} words={words} /></span>}
         </span>
         <small>{rowDate(item.savedAt)}</small>
       </button>}
@@ -82,7 +89,10 @@ export function HistoryPage({ sessions, openSessionIds, onResume, onDelete, onRe
   useEffect(() => { if (focusSearch) { search.current?.focus(); search.current?.select(); } }, [focusSearch]);
   const content = useContentSearch(query, onSearch);
   const groups = useMemo(() => groupHistory(searchRows(sessions, query, content)), [sessions, query, content]);
+  const words = useMemo(() => searchWords(query), [query]);
   const isOpen = item => (item.ids ?? [item.id]).some(id => openSessionIds.has(id));
+  // A conversation found by a search opens at the words searched.
+  const open = id => onResume(id, query.trim());
   const searching = query.trim() && content?.query === query && content.pending > 0;
   return <main className="page" aria-label="History">
     <PageHeader title="History" description={<>Every conversation stays here until you delete it. Kept ones are never removed to make room; past the limit in <SettingsLink tab="system" />, the oldest others go first. A bot's conversation and its runs are with the bot.</>} />
@@ -92,8 +102,8 @@ export function HistoryPage({ sessions, openSessionIds, onResume, onDelete, onRe
     {searching && <p className="session-search-note" role="status">Older conversations are still being indexed ({content.pending} left); results will fill in.</p>}
     {groups.map(group => <section key={group.name} className="session-group" aria-label={group.name}>
       <h2 className="section-title">{group.name}</h2>
-      <ul className="session-list">{group.items.map(item => <SessionRow key={item.id} item={item} open={isOpen(item)}
-        onResume={onResume} onDelete={onDelete} onRename={onRename} onKeep={onKeep} />)}</ul>
+      <ul className="session-list">{group.items.map(item => <SessionRow key={item.id} item={item} open={isOpen(item)} words={words}
+        onResume={open} onDelete={onDelete} onRename={onRename} onKeep={onKeep} />)}</ul>
     </section>)}
     {!groups.length && <Empty title={query ? 'Nothing matches' : 'No saved conversations yet'}>
       {query ? 'Try other words.' : 'Conversations appear here once you have sent a message.'}
