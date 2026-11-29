@@ -37,6 +37,19 @@ export function mayTakeFocus(active, { ownField = null } = {}) {
   return !active.closest?.('[role="dialog"], [role="alertdialog"]');
 }
 
+// Where Tab goes while a dialog keeps the keyboard: round its own controls,
+// and back to them when focus is anywhere else (a click on the backdrop
+// leaves it on the page). null: the next control is inside, as Tab finds it.
+// focusable: the dialog's controls in order; backwards: Shift+Tab.
+export function trappedTabTarget(focusable, active, backwards = false) {
+  if (!focusable.length) return null;
+  const first = focusable[0], last = focusable.at(-1);
+  const index = focusable.indexOf(active);
+  if (index === -1) return backwards ? last : first;
+  if (backwards) return index === 0 ? last : null;
+  return index === focusable.length - 1 ? first : null;
+}
+
 // Where focus goes when a prompt appears:
 //   "stay"    the user is typing in a field that still works: leave it there
 //   "card"    the user was typing (the message box has just been disabled):

@@ -2,7 +2,7 @@ import test, { after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, readdirSync, statSync, chmodSync, symlinkSync, linkSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, basename } from "node:path";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { basicDocx, paragraph } from './fixtures/docx-package.js';
@@ -62,6 +62,10 @@ function calls(...names) {
   return finishReply({ role: "assistant", content: null, tool_calls: names.map((name, index) => ({ id: `id-${index}`, type: "function", function: { name, arguments: "{}" } })) }, "tool_calls");
 }
 function final(text = "done") { return finishReply({ role: "assistant", content: text }, "stop"); }
+// One native call with arguments.
+function callWith(name, args, id = `id-${name}`) {
+  return finishReply({ role: "assistant", content: null, tool_calls: [{ id, type: "function", function: { name, arguments: JSON.stringify(args) } }] }, "tool_calls");
+}
 async function agentWith(api, tools = [], ui = mockUi(), extraDeps = {}) {
   const agent = createAgent(ui, { executeLlmCall: api, loadCustomTools: async () => tools, ...extraDeps });
   await agent.start();
@@ -460,7 +464,9 @@ test("read-only calls in one turn run concurrently as a batch; a mutating call i
   const { agent } = await agentWith(async () => (++count === 1 ? calls("ra", "rb", "mut", "rc") : final()), tools);
 
   const submitted = agent.submit("run batch");
-  for (let i = 0; i < 100 && started.length < 2; i++) await new Promise((resolve) => setImmediate(resolve));
+  // The checkpoint before dispatch is written with asynchronous I/O: it takes
+  // a little time, not a fixed number of event-loop turns.
+  for (const deadline = Date.now() + 5_000; started.length < 2 && Date.now() < deadline;) await new Promise((resolve) => setImmediate(resolve));
   // Both read-only calls started before either finished, and neither the
   // mutating call nor the read-only call after it started yet.
   assert.deepEqual(started, ["ra", "rb"]);
@@ -699,7 +705,7 @@ test("buildRequestMessages only restructures the static preamble into a cacheabl
   const history = [{ role: "user", content: "hello" }];
   const now = new Date("2026-09-25T21:03:00Z");
 
-  const withoutCaching = buildRequestMessages(history, "native", "", false, [], TOOL_DEFINITIONS, {}, undefined, { now });
+  const withoutCaching = buildRequestMessages({ history, mode: "native", guidance: "", guidanceEnabled: false, skills: [], toolDefinitions: TOOL_DEFINITIONS, categories: {}, promptCaching: undefined, turnState: { now } });
   assert.equal(withoutCaching.length, 1);
   const current = withoutCaching[0];
   assert.equal(typeof current.content, "string");
@@ -709,10 +715,10 @@ test("buildRequestMessages only restructures the static preamble into a cacheabl
 
   // Explicitly passing false must produce the exact same request shape as
   // omitting the argument (regression guard for the default path).
-  const explicitlyOff = buildRequestMessages(history, "native", "", false, [], TOOL_DEFINITIONS, {}, false, { now });
+  const explicitlyOff = buildRequestMessages({ history, mode: "native", guidance: "", guidanceEnabled: false, skills: [], toolDefinitions: TOOL_DEFINITIONS, categories: {}, promptCaching: false, turnState: { now } });
   assert.deepEqual(explicitlyOff, withoutCaching);
 
-  const withCaching = buildRequestMessages(history, "native", "", false, [], TOOL_DEFINITIONS, {}, true, { now });
+  const withCaching = buildRequestMessages({ history, mode: "native", guidance: "", guidanceEnabled: false, skills: [], toolDefinitions: TOOL_DEFINITIONS, categories: {}, promptCaching: true, turnState: { now } });
   const cachedCurrent = withCaching[0];
   assert.ok(Array.isArray(cachedCurrent.content));
   assert.equal(cachedCurrent.content.length, 2);
@@ -732,8 +738,8 @@ test("request prefix stays byte-identical across turns so provider prompt caches
   const skills = readBuiltInSkills();
   const turnOne = [{ role: "user", content: "Research the policy", sent_at: "2026-09-25T20:00:00Z" }, { role: "assistant", content: "Found it." }];
   const turnTwo = [...turnOne, { role: "user", content: "Now enter rows from this CSV into the CRM", sent_at: "2026-09-25T20:05:00Z" }];
-  const first = buildRequestMessages([...turnOne, { role: "user", content: "Thanks" }], "native", "", false, skills, TOOL_DEFINITIONS, {}, false, { now: new Date() });
-  const second = buildRequestMessages(turnTwo, "native", "", false, skills, TOOL_DEFINITIONS, {}, false, { now: new Date(Date.now() + 60_000) });
+  const first = buildRequestMessages({ history: [...turnOne, { role: "user", content: "Thanks" }], mode: "native", guidance: "", guidanceEnabled: false, skills, toolDefinitions: TOOL_DEFINITIONS, categories: {}, promptCaching: false, turnState: { now: new Date() } });
+  const second = buildRequestMessages({ history: turnTwo, mode: "native", guidance: "", guidanceEnabled: false, skills, toolDefinitions: TOOL_DEFINITIONS, categories: {}, promptCaching: false, turnState: { now: new Date(Date.now() + 60_000) } });
   assert.deepEqual(second.slice(0, 2), first.slice(0, 2));
   assert.match(second[0].content, /\[User message · sent /);
   assert.equal(second.every((message) => message.sent_at === undefined), true);
@@ -741,26 +747,26 @@ test("request prefix stays byte-identical across turns so provider prompt caches
 
 test("request context follows the current workflow and expands computer guidance after use", () => {
   const skills = readBuiltInSkills();
-  const switched = buildRequestMessages([
+  const switched = buildRequestMessages({ history: [
     { role: "user", content: "Research the policy" },
     { role: "assistant", content: "I found the policy." },
     { role: "user", content: "Now enter rows from this CSV into the CRM" },
-  ], "native", "", false, skills);
+  ], mode: "native", guidance: "", guidanceEnabled: false, skills: skills });
   const context = switched.at(-1).content;
   assert.match(context, /# Data entry and record transfer/);
   assert.doesNotMatch(context, /# Browser research/);
 
-  const afterComputer = buildRequestMessages([
+  const afterComputer = buildRequestMessages({ history: [
     { role: "user", content: "Continue" },
     { role: "assistant", tool_calls: [{ id: "c1", type: "function", function: { name: "computer", arguments: "{}" } }] },
     { role: "tool", tool_call_id: "c1", content: "observed" },
-  ], "native", "", false, skills);
+  ], mode: "native", guidance: "", guidanceEnabled: false, skills: skills });
   assert.equal(afterComputer.at(-1).role, "user");
   assert.match(afterComputer.at(-1).content, /# Computer use/);
 
-  const loaded = buildRequestMessages([{ role: "user", content: "Help me with a trip" }], "native", "", false,
-    [...skills, { name: "travel-booking", content: "# Travel booking\n\nDetailed private instructions." }], TOOL_DEFINITIONS, {}, false,
-    { activeSkills: ["travel-booking"] });
+  const loaded = buildRequestMessages({ history: [{ role: "user", content: "Help me with a trip" }], mode: "native", guidance: "", guidanceEnabled: false,
+    skills: [...skills, { name: "travel-booking", content: "# Travel booking\n\nDetailed private instructions." }], toolDefinitions: TOOL_DEFINITIONS, categories: {}, promptCaching: false,
+    turnState: { activeSkills: ["travel-booking"] } });
   assert.match(loaded.at(-1).content, /ACTIVE WORKFLOWS[\s\S]*Detailed private instructions/);
 });
 
@@ -987,6 +993,8 @@ test('new user task does not inherit unknown effects even if its text says conti
   ], ui);
   await agent.submit('submit once');
   const old = agent.sessionSnapshot().taskEvidence;
+  // The Unknown task would continue with the next message; /task new ends it.
+  await agent.submit('/task new');
   await agent.submit('Continue with a separate research question');
   const next = agent.sessionSnapshot().taskEvidence;
   assert.notEqual(next.taskId, old.taskId);
@@ -1023,8 +1031,10 @@ test('linked follow-up retains objective and obligations; wrong link is rejected
   await agent.submit('submit once');
   const prior = agent.sessionSnapshot().taskEvidence;
   await agent.submit('/task');
-  assert(ui.events.some(e => e[0] === 'message' && String(e[2]).includes(prior.taskId) && String(e[2]).includes(`${prior.taskId}:1`)));
-  await agent.submit('/continue wrong-task inspect');
+  assert(ui.events.some(e => e[0] === 'message' && String(e[2]).includes(prior.taskId) && String(e[2]).includes('1. submit_once (effect unknown)')));
+  const before = rounds;
+  await agent.submit('/continue 00000000-0000-4000-8000-000000000000 inspect');
+  assert.equal(rounds, before);
   assert.equal(agent.sessionSnapshot().taskEvidence.taskId, prior.taskId);
   assert(ui.events.some(e => e[0] === 'message' && String(e[2]).includes('active task')));
   await agent.submit(`/continue ${prior.taskId} Inspect the target`);
@@ -1337,7 +1347,9 @@ for (const mode of ['native', 'bridge']) {
   });
 }
 
-test("a final answer after an unchecked mutation is flagged for verification", async () => {
+// A change nothing can verify (a custom tool's, a shell command's) is done:
+// Finished, never Verified, and no warning.
+test("a final answer after a change with no way to verify it finishes without a warning", async () => {
   let turn = 0;
   const ui = mockUi();
   ui.endRun = (outcome) => ui.events.push(["endRun", outcome]);
@@ -1345,13 +1357,36 @@ test("a final answer after an unchecked mutation is flagged for verification", a
     custom("change", () => ({ ok: true }), "mutating"),
   ], ui);
   await agent.submit("change something");
-  assert(ui.events.some((event) => event[0] === "message" && /no verified postcondition/.test(String(event[2]))));
-  assert.deepEqual(ui.events.filter((event) => event[0] === "endRun"), [["endRun", "Partial"]]);
+  assert(!ui.events.some((event) => event[0] === "message" && event[1] === "SYSTEM"));
+  assert.deepEqual(ui.events.filter((event) => event[0] === "endRun"), [["endRun", "Finished"]]);
+});
+
+test("an edit never read back is Partial and the note names the file; a failed change is Blocked", async () => {
+  const target = join(workspace, `unchecked-${Date.now()}.txt`);
+  let turn = 0;
+  const ui = mockUi();
+  ui.endRun = (outcome) => ui.events.push(["endRun", outcome]);
+  // The verification follow-up round reads nothing back here.
+  const { agent } = await agentWith(async () => (++turn === 1 ? callWith("edit_file", { path: target, old_str: "", new_str: "x" }) : final("Done")), [], ui);
+  await agent.submit("write the file");
+  const notes = ui.events.filter((event) => event[0] === "message" && event[1] === "SYSTEM").map((event) => String(event[2]));
+  assert(notes.some((text) => text.includes(`Not checked yet: edit_file on ${basename(target)}.`)), notes.join("\n"));
+  assert.deepEqual(ui.events.filter((event) => event[0] === "endRun").at(-1), ["endRun", "Partial"]);
+
+  let round = 0;
+  const failing = mockUi();
+  failing.endRun = (outcome) => failing.events.push(["endRun", outcome]);
+  const { agent: second } = await agentWith(async () => (++round === 1 ? calls("change") : final("Done")), [
+    custom("change", () => ({ error: "refused" }), "mutating"),
+  ], failing);
+  await second.submit("change something");
+  assert(failing.events.some((event) => event[0] === "message" && /^Failed or did not run: change\./.test(String(event[2]))));
+  assert.deepEqual(failing.events.filter((event) => event[0] === "endRun").at(-1), ["endRun", "Blocked"]);
 });
 
 test('compaction preserves the exact applied correction rather than relying on an abbreviated note', async () => {
   const { readBuiltInSkills } = await import('../src/extensions.js');
-  const budget = JSON.stringify({ messages: buildRequestMessages([{ role: 'user', content: 'continue' }], 'native', '', false, readBuiltInSkills()), tools: visibleToolDefinitions(TOOL_DEFINITIONS, []) }).length + 20000;
+  const budget = JSON.stringify({ messages: buildRequestMessages({ history: [{ role: 'user', content: 'continue' }], mode: 'native', guidance: '', guidanceEnabled: false, skills: readBuiltInSkills() }), tools: visibleToolDefinitions(TOOL_DEFINITIONS, []) }).length + 20000;
   config(`MAX_CONTEXT_CHARS=${budget}\nKEEP_RECENT_MESSAGES=1\nCOMPACTION=deterministic\n`);
   const correction = 'Change target to ' + 'A'.repeat(650) + ' EXACT-END';
   const history = [{ role: 'user', content: 'Original' }, { role: 'user', content: correction }];
@@ -1374,7 +1409,7 @@ test("agent compacts completed turns before the next provider request and preser
   const { readBuiltInSkills } = await import("../src/extensions.js");
   // Sized from what a request sends (on-demand groups unloaded), so adding a
   // grouped tool does not widen the budget until the 55,000-character result fits.
-  const compactBudget = JSON.stringify({ messages: buildRequestMessages([{ role: "user", content: "Continue verification" }], "native", "", false, readBuiltInSkills()), tools: visibleToolDefinitions(TOOL_DEFINITIONS, []) }).length + 30000;
+  const compactBudget = JSON.stringify({ messages: buildRequestMessages({ history: [{ role: "user", content: "Continue verification" }], mode: "native", guidance: "", guidanceEnabled: false, skills: readBuiltInSkills() }), tools: visibleToolDefinitions(TOOL_DEFINITIONS, []) }).length + 30000;
   // Full earlier results, so this exercises compaction, not OLD_RESULT_CHARS.
   config("MAX_CONTEXT_CHARS=120000\nKEEP_RECENT_MESSAGES=1\nCOMPACTION=deterministic\nOLD_RESULT_CHARS=0\n");
   let count = 0;
@@ -1522,7 +1557,7 @@ test("observing a different Cua window does not satisfy a pending verification c
     });
     await agent.submit("click window A then check window B");
     assert.equal(round, 3);
-    assert(ui.events.some((e) => e[0] === "message" && /no verified postcondition/.test(String(e[2]))),
+    assert(ui.events.some((e) => e[0] === "message" && /Not checked yet: /.test(String(e[2]))),
       "checking a different window must not clear the pending check for the window that was actually clicked");
   } finally { await shutdownCua(); delete process.env.EDITH_TEST_CUA; }
 });
@@ -1548,7 +1583,7 @@ test("observing the same Cua window records inspection but does not verify a pos
     assert.equal(evidence.actions[0].state, 'submitted');
     assert.equal(evidence.observations.at(-1).actionId, evidence.actions[0].id);
     assert.equal(evidence.observations.at(-1).target, `window:${handleA}`);
-    assert(ui.events.some((e) => e[0] === "message" && /no verified postcondition/.test(String(e[2]))),
+    assert(ui.events.some((e) => e[0] === "message" && /Not checked yet: /.test(String(e[2]))),
       "inspection alone must not claim the requested change was verified");
   } finally { await shutdownCua(); delete process.env.EDITH_TEST_CUA; }
 });
@@ -1569,7 +1604,7 @@ test("an unsatisfied verify_state does not clear a pending verification check", 
     });
     await agent.submit("click then verify");
     assert.equal(round, 3);
-    assert(ui.events.some((e) => e[0] === "message" && /no verified postcondition/.test(String(e[2]))),
+    assert(ui.events.some((e) => e[0] === "message" && /Not checked yet: /.test(String(e[2]))),
       "a verification that did not pass must not count as confirming the click");
   } finally { await shutdownCua(); delete process.env.EDITH_TEST_CUA; }
 });
@@ -1757,7 +1792,7 @@ for (const mode of ['native', 'bridge']) {
     process.env.TOOL_MODE = mode;
     const { xlsxZip } = await import('./fixtures/xlsx-package.js');
     const path = join(workspace, `document-${mode}.xlsx`);
-    writeFileSync(path, xlsxZip(['<row r="2"><c r="B2" t="inlineStr"><is><t>first XLSX</t></is></c><c r="C2"><f>1+1</f><v>2</v></c></row>']));
+    writeFileSync(path, xlsxZip(['<row r="2"><c r="B2" t="inlineStr"><is><t>first XLSX</t></is></c></row><row r="3"><c r="C3"><f>1+1</f><v>2</v></c></row>']));
     let round = 0; const outputs = [];
     const call = (name, args) => mode === 'native'
       ? finishReply({ role: 'assistant', content: null, tool_calls: [{ id: `xlsx-${round}`, type: 'function', function: { name, arguments: JSON.stringify(args) } }] }, 'tool_calls')
@@ -1774,8 +1809,8 @@ for (const mode of ['native', 'bridge']) {
     });
     await agent.submit('Read spreadsheet');
     assert.equal(round, 3);
-    assert(outputs.some(text => text.includes('first XLSX') && text.includes('B2')));
-    assert(outputs.some(text => text.includes('cached_value') && text.includes('C2')));
+    assert(outputs.some(text => text.includes('first XLSX') && text.includes('cells')));
+    assert(outputs.some(text => text.includes('cached_value') && text.includes('1+1')));
     assert.equal(agent.sessionSnapshot().taskEvidence.actions.length, 0);
   });
 }
@@ -2448,4 +2483,21 @@ test("a tool's live output reaches the UI as step progress, never the model or d
   assert.doesNotMatch(secondRequest, /LIVE-ONLY-CHUNK/);
   assert.doesNotMatch(JSON.stringify(agent.conversation ?? []), /LIVE-ONLY-CHUNK/);
   assert.doesNotMatch(JSON.stringify(diagnosticEvents()), /LIVE-ONLY-CHUNK/);
+});
+
+test("a custom tool's load error is one Activity warning per change, not one per refresh", async () => {
+  let tools = [{ name: "broken.mjs", filename: "broken.mjs", path: "broken.mjs", error: "Unexpected token '}'" }];
+  const ui = mockUi();
+  const agent = createAgent(ui, { executeLlmCall: async () => final(), loadCustomTools: async () => tools });
+  await agent.start();
+  const warnings = () => ui.events.filter(([name, text, level]) => name === "activity" && level === "warning" && /^Custom tool /.test(text)).map(([, text]) => text);
+  assert.deepEqual(warnings(), ["Custom tool broken.mjs did not load: Unexpected token '}'"]);
+  await agent.submit("/skills");
+  await agent.submit("/skills");
+  assert.equal(warnings().length, 1);
+  tools = [{ ...tools[0], error: "broken.mjs has no execute(args, context) function." }];
+  await agent.submit("/skills");
+  assert.equal(warnings().length, 2);
+  assert.match(warnings()[1], /no execute/);
+  await agent.quit();
 });

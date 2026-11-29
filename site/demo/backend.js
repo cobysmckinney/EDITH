@@ -17,6 +17,32 @@ export const SIDE_ANSWER = 'In EDITH, a side question is answered here from the 
   'and the answer never joins the conversation.\n\nThis demo replays recorded tasks, so it has no model to ask. ' +
   'Install EDITH and connect your own model to try it.';
 
+// The Help page's topics in the demo: a short stand-in for the manual the
+// app reads from its own docs folder. Searched like the app's (title, headings, text).
+export const DEMO_HELP = [
+  { id: 'commands', title: 'Commands', markdown: [
+    '### /help', 'Opens this Help page on the commands.', '',
+    '### /docs [topic]', 'Opens Help on a topic, or searches it.', '',
+    '### /btw <question>', 'Ask a side question while EDITH works.', '',
+    '### /schedule', 'Manage scheduled tasks. Ask EDITH in plain words to schedule one.'].join('\n') },
+  { id: 'about-the-demo', title: 'About this demo', markdown: [
+    'This page replays tasks recorded from the real app. In EDITH, Help holds the whole manual: ' +
+    'the desktop, bots, scheduled tasks, Microsoft 365, approvals and every setting.', '',
+    '### Scheduled tasks', 'The Schedule page lists tasks with their next run and last report.'].join('\n') },
+];
+const helpHeadings = markdown => [...markdown.matchAll(/^### (.+)$/gm)].map(match => match[1]);
+export function demoHelpTopics(query = '') {
+  const needle = String(query).trim().toLowerCase();
+  return DEMO_HELP.filter(topic => !needle || `${topic.title} ${topic.markdown}`.toLowerCase().includes(needle))
+    .map(topic => ({ id: topic.id, title: topic.title, headings: helpHeadings(topic.markdown).filter(heading => !needle || heading.toLowerCase().includes(needle)
+      || topic.markdown.split(/^### /m).find(part => part.startsWith(heading))?.toLowerCase().includes(needle)) }));
+}
+export function demoHelpTopic(id) {
+  const topic = DEMO_HELP.find(item => item.id === id);
+  if (!topic) throw new Error('Unknown help topic.');
+  return { ...topic };
+}
+
 // Every timestamp in the recording, moved so the recording ends now.
 export function shiftDates(value, delta) {
   if (typeof value === 'string') return ISO_DATE.test(value) ? new Date(Date.parse(value) + delta).toISOString() : value;
@@ -132,10 +158,14 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
   function overview() {
     const upcoming = data.schedule.jobs.filter(job => job.enabled && job.nextRunAt && !job.kind)
       .sort((a, b) => Date.parse(a.nextRunAt) - Date.parse(b.nextRunAt))[0];
+    const next = upcoming ? { name: upcoming.name, at: upcoming.nextRunAt, bot: false, id: upcoming.id ?? null } : null;
     // The Scripts page (Windows admin pack) has no recorded data: keep it hidden.
     return { ...data.overview, featurePacks: {}, memories: data.memories.length, jobs: data.schedule.jobs.filter(job => job.kind !== 'bot').length,
-      nextJob: upcoming ? { name: upcoming.name, at: upcoming.nextRunAt } : null };
+      nextJob: upcoming ? { name: upcoming.name, at: upcoming.nextRunAt } : null, next, recentRuns: [], newResults: 0 };
   }
+
+  // The demo runs nothing while it is closed: there is no sign-in entry to make.
+  const background = { supported: false, enabled: false, running: false, reason: 'Not available in the demo.' };
 
   // Plays recorded events from `index`, keeping their rhythm. Stops at a
   // prompt until it is answered.
@@ -322,7 +352,6 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
       }),
       activate: guarded(activate),
       snapshot: guarded(snapshot),
-      markSeen: guarded(chatId => { const chat = find(chatId); chat.unseen = false; if (chat.status === 'done') chat.status = 'idle'; emitStatus(); return true; }),
       openSession: refuse,
       submit: guarded(submit),
       cancel: guarded(stop),
@@ -357,17 +386,20 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
       context: value(() => data.context),
       routing: value(() => ({ ...data.routing, model })),
       onEvent: callback => { listeners.add(callback); return () => listeners.delete(callback); },
-      shown: () => activeChatId,
-      show: guarded(chatId => { activate(chatId); return true; }),
     },
     sessions: value(() => []),
+    // History is empty in the demo: nothing to search, nothing stored.
+    searchSessions: value(() => ({ results: [], pending: 0 })),
+    historyStorage: value(() => ({ conversations: 0, kept: 0, bytes: 0, limits: { conversations: 1000, bytes: 1_000_000_000 } })),
     overview: value(overview),
     providers: value(() => data.providers),
     providerModels: value(() => data.providerModels),
+    checkProvider: refuse,
     useModel: guarded(useModel),
     memories: value(() => data.memories),
-    schedule: value(() => data.schedule),
-    bots: { view: value(() => data.bots), create: refuse, action: refuse, chat: guarded(openBotChat) },
+    schedule: value(() => ({ ...data.schedule, background })),
+    autostart: { status: value(() => background), set: refuse },
+    bots: { view: value(() => ({ ...data.bots, background })), create: refuse, action: refuse, chat: guarded(openBotChat), notebookHistory: value(() => []) },
     skills: value(() => data.skills),
     learning: { view: value(() => data.learning), history: value(() => []) },
     usageReport: guarded(period => data[`usage-${period}`] ?? data['usage-7d']),
@@ -381,12 +413,23 @@ export function createDemoBackend(recording, { now = Date.now, schedule = (fn, m
       error: '', refreshedAt: null, refreshHours: 4, refreshError: '', clouds: ['Global', 'USGov', 'USGovDoD'], cloud: 'Global' } })) },
     getSettings: value(() => data.settings),
     permissions: value(() => data.permissions),
+    // The demo saves no debug packs, so there is none to read or copy.
+    debugPack: refuse,
+    // No custom tools in the demo's recorded runs.
+    customTools: value(() => ({ tools: [], folder: '~/.edith/tools' })),
+    // The demo has no data folder to export or import into.
+    dataExport: refuse, dataImportPreview: refuse,
     subagents: { view: value(() => data.subagents) },
     // EDITH's browser is part of the desktop app: the demo's panel stays empty.
     browser: { state: value(() => ({ tabs: [], activeTabId: null, downloads: [] })), setBounds: value(() => true), focus: value(() => true) },
     // Artifacts are shown in a page of the desktop app: the demo has none.
     artifacts: { list: value(() => []), setBounds: value(() => true), clear: value(() => true), focus: value(() => true) },
     openExternal: guarded(url => { openLink?.(url); return true; }),
+    help: { topics: guarded(query => demoHelpTopics(query)), topic: guarded(demoHelpTopic) },
+    // Text size works in the demo's page only by the browser's own zoom.
+    zoom: value(() => ({ level: 0, percent: 100 })),
+    // Dictation runs a speech model on the user's computer: not in a web page.
+    dictation: { status: value(() => ({ supported: false })) },
     forceQuit: value(() => true),
   };
   return { api: readOnlyFallback(api), isWorking: () => [...chats.values()].some(chat => chat.play) };

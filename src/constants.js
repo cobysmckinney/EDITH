@@ -1,12 +1,14 @@
 import { join, dirname, resolve as _resolve } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { existsSync } from "node:fs";
 
 export const CONFIG_DIR = join(homedir(), ".edith");
 export const CONFIG_PATH = join(CONFIG_DIR, "config");
 export const SESSION_DIR = join(CONFIG_DIR, "sessions");
 export const AGENTS_FILENAME = "AGENTS.md";
+// The guidance file of the directory EDITH was started from. A chat can work
+// in another folder: code that shows, edits or protects guidance asks
+// workspaceAgentsPath() (src/paths.js) at the time it needs the path.
 export const AGENTS_PATH = join(process.cwd(), AGENTS_FILENAME);
 export const LEGACY_NOTES_PATH = join(CONFIG_DIR, "notes.md");
 export const SKILLS_DIR = join(CONFIG_DIR, "skills");
@@ -14,6 +16,8 @@ export const TOOLS_DIR = join(CONFIG_DIR, "tools");
 export const SUBAGENTS_DIR = join(CONFIG_DIR, "subagents");
 // The Windows admin pack's script library (src/scripts.js).
 export const SCRIPTS_DIR = join(CONFIG_DIR, "scripts");
+// The Windows admin pack's recorded changes (src/changes.js changesDir()).
+export const CHANGES_DIR = join(CONFIG_DIR, "changes");
 export const SCRATCH_DIR = join(CONFIG_DIR, "scratch");
 export const LOG_DIR = join(CONFIG_DIR, "logs");
 export const DEBUG_DIR = join(CONFIG_DIR, "debug");
@@ -37,14 +41,9 @@ export const OPEN_CHATS_PATH = join(CONFIG_DIR, "desktop-chats.json");
 export const MODULE_DIR = dirname(fileURLToPath(import.meta.url));
 export const PACKAGE_ROOT = _resolve(MODULE_DIR, "..");
 
-export function readmeCandidates() {
-  return [
-    join(PACKAGE_ROOT, "README"),
-    join(process.cwd(), "README"),
-  ].filter((candidate) => typeof candidate === "string" && existsSync(candidate));
-}
-
-export const README_PATH = readmeCandidates()[0] ?? join(PACKAGE_ROOT, "README");
+// The manual: docs/ in the program's own folder (releases ship it), never a
+// folder of the workspace.
+export const DOCS_DIR = join(PACKAGE_ROOT, "docs");
 
 export const MAX_GUIDANCE_CHARS = 64_000;
 export const MAX_SKILLS_CHARS = 40_000;
@@ -102,9 +101,15 @@ export const MAX_AGENTS_TOTAL_CHARS = 96_000;
 
 export const SESSION_EXTENSION = ".json";
 export const MAX_SESSION_BYTES = 8_000_000;
-export const MAX_SESSION_FILES = 60;
 export const MAX_SESSION_MESSAGES = 5_000;
 export const SESSION_TITLE_CHARS = 60;
+// A name the user gave a conversation (a chat's name): as long as a chat's.
+export const CUSTOM_TITLE_CHARS = 80;
+// History keeps every conversation until it is deleted, within one budget:
+// past either limit the oldest conversations that are not kept (Keep) are
+// removed. Shown in Settings, Storage.
+export const HISTORY_MAX_CONVERSATIONS = 1_000;
+export const HISTORY_MAX_BYTES = 1_000_000_000;
 
 // Long agentic sessions need many tool rounds, so the limit is generous by
 // default and can be raised per workspace via MAX_TOOL_ROUNDS in ~/.edith/config.

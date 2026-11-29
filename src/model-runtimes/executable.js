@@ -1,5 +1,38 @@
 import { existsSync } from 'node:fs';
 import { delimiter, dirname, join, extname, isAbsolute } from 'node:path';
+import { Worker } from 'node:worker_threads';
+
+const WARM_UP_TIMEOUT_MS = 60_000;
+const WARM_UP_WORKER = `
+const { spawnSync } = require('node:child_process');
+const { parentPort, workerData } = require('node:worker_threads');
+spawnSync(workerData.path, ['--version'], { stdio: 'ignore', windowsHide: true, timeout: workerData.timeoutMs });
+parentPort.postMessage('done');`;
+const warmedExecutables = new Map();
+
+// Windows scans an executable inside CreateProcess, so spawn() does not return
+// until the scan ends. A large binary (Claude Code's is about 240 MB) that the
+// scanner has not seen since an install or a definitions update holds the
+// calling thread for seconds, and on Electron's main thread the window shows
+// "Not Responding". Launching it once from a worker thread takes that wait off
+// the caller; later launches find the scan cached. Never rejects: the real
+// launch reports any problem with the executable.
+export function warmExecutable(path, timeoutMs = WARM_UP_TIMEOUT_MS) {
+  if (!warmedExecutables.has(path)) warmedExecutables.set(path, launchInWorker(path, timeoutMs));
+  return warmedExecutables.get(path);
+}
+
+function launchInWorker(path, timeoutMs) {
+  return new Promise(resolve => {
+    let worker;
+    try { worker = new Worker(WARM_UP_WORKER, { eval: true, workerData: { path, timeoutMs } }); }
+    catch { resolve(); return; }
+    worker.unref();
+    worker.once('message', resolve);
+    worker.once('error', () => resolve());
+    worker.once('exit', () => resolve());
+  });
+}
 
 // Windows npm .cmd shims cannot be spawned safely without a command shell.
 // Resolve the official JS entry point and invoke Node directly instead.

@@ -1,14 +1,13 @@
 // Reads an Excel workbook into a plain description of its sheets, for the
 // artifact preview: each cell as Excel would show it (number formats, dates),
 // with bold, colors, column widths, merged cells and frozen rows. Read-only
-// and bounded: a large sheet is shown up to MAX_PREVIEW_ROWS rows. Formulas
-// are not calculated; a formula cell shows the result stored in the file.
-import { zipParts, parseXml } from "../docx-extraction.js";
+// and bounded: a sheet is shown up to MAX_PREVIEW_ROWS rows, within the
+// package reader's size limits. Formulas are not calculated; a formula cell
+// shows the result stored in the file.
+import { zipParts, parseXml } from "../ooxml-package.js";
 import { xmlTree, child, children, path, textOf, relationshipsOf } from "./xml-tree.js";
 import { BUILTIN_FORMATS, formatNumber, formatGeneral } from "./number-formats.js";
-import { columnNumber } from "./formulas.js";
 
-const LIMITS = Object.freeze({ maxTotal: 160_000_000, maxPart: 64_000_000 });
 export const MAX_PREVIEW_ROWS = 2_000;
 export const MAX_PREVIEW_COLUMNS = 100;
 const MAX_PREVIEW_SHEETS = 50;
@@ -18,6 +17,12 @@ const THEME_ORDER = ["lt1", "dk1", "lt2", "dk2", "accent1", "accent2", "accent3"
 const THEME_DEFAULT = ["FFFFFF", "000000", "E7E6E6", "44546A", "4472C4", "ED7D31", "A5A5A5", "FFC000", "5B9BD5", "70AD47", "0563C1", "954F72"];
 
 class Stop extends Error {}
+// "AB" is column 28.
+function columnNumber(letters) {
+  let column = 0;
+  for (const letter of letters.toUpperCase()) column = column * 26 + letter.charCodeAt(0) - 64;
+  return column;
+}
 const integer = (value, fallback = 0) => { const number = Number(value); return Number.isFinite(number) ? number : fallback; };
 
 function themeColors(zip, check) {
@@ -172,7 +177,7 @@ function sheetOf(xml, styles, shared, check) {
 
 // bytes: the file. Throws when it is not a readable workbook.
 export function parseWorkbook(bytes, { check = () => {} } = {}) {
-  const zip = zipParts(bytes, check, LIMITS);
+  const zip = zipParts(bytes, check, "XLSX");
   const main = "xl/workbook.xml";
   if (!zip.names.includes(main)) throw new Error("This is not an Excel workbook.");
   const workbook = xmlTree(zip.read(main), check);

@@ -4,28 +4,21 @@
 import { readTunables } from "../config.js";
 import { notifyRequestFinished } from "../features/index.js";
 import { looksLikeCorrection } from "../learning/digest.js";
-import { requestPlan } from "../load-balancer.js";
-import { readProviders } from "../providers.js";
+import { cappedTuning } from "./output-cap.js";
 
 const MAX_TOOL_LOG = 200;
 
 export function installLearningHook(ctx) {
   const { ui } = ctx;
 
-  // One side request: no tools, nothing shown, bounded output. Uses the
-  // agent's own model client and runtime session (no second HTTP client).
-  // Local sign-in runtimes (Codex, Claude Code) refuse a max-token override.
-  function acceptsMaxTokens() {
-    let plan = null;
-    try { plan = requestPlan(process.env, readProviders, ctx.selection); } catch { /* the process-wide runtime decides */ }
-    return (plan?.endpoint?.kind ?? (process.env.MODEL_RUNTIME || "api")) === "api";
-  }
-
+  // One side request: no tools, nothing shown, output bounded where the
+  // endpoint accepts a bound (src/agent/output-cap.js). Uses the agent's own
+  // model client and runtime session (no second HTTP client).
   async function callModel(prompt, signal, { maxTokens = 2_000 } = {}) {
     const { tunables } = readTunables();
     const reply = await ctx.callApi([{ role: "user", content: prompt }], () => {}, signal, {
       mode: "bridge", tools: [],
-      tuning: acceptsMaxTokens() ? { ...tunables, maxTokens: Math.min(tunables.maxTokens ?? maxTokens, maxTokens) } : tunables,
+      tuning: cappedTuning(tunables, maxTokens, ctx.selection),
       timeoutMs: tunables.requestTimeoutMs, retries: tunables.requestRetries, runtimeSession: ctx.runtimeSessions,
     });
     if (ctx.usage.record(reply?.usage, { prices: tunables.prices, model: ctx.currentModel() })) ctx.publishUsage();
@@ -73,12 +66,14 @@ export function installLearningHook(ctx) {
   }
 
   function baseEvent() {
-    return { conversationId: ctx.conversationId, skills: ctx.userSkills, headless: ctx.dependencies?.headless === true || ui.headless === true,
+    return { conversationId: ctx.conversationId, skills: ctx.userSkills, headless: ctx.isHeadless(),
       callModel, notify, activity: (text, level) => { if (!ctx.closed) ui.activity(text, level); } };
   }
 
   function requestFinished(request, current, outcome) {
-    const info = request.kind === "turn" ? turnInfo(current) : null;
+    // A /learn task writes its skills itself; a continuation of it (/continue
+    // is an ordinary turn) is not reviewed for more.
+    const info = request.kind === "turn" && !ctx.learningSource() ? turnInfo(current) : null;
     if (!info) return;
     notifyRequestFinished(ctx.featureStates, ctx.agentId, { ...baseEvent(), kind: request.kind, outcome, info });
   }

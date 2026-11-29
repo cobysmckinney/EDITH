@@ -10,6 +10,9 @@ import { readFileSync } from 'node:fs';
 import { inflateRawSync } from 'node:zlib';
 import { docxZip } from './fixtures/docx-package.js';
 const root = mkdtempSync(join(tmpdir(), 'edith-pptx-'));
+// file() writes the decks of the tests that name their folder workspace.
+const workspace = root;
+const PPTX_REL = R;
 test.after(() => rmSync(root, { recursive: true, force: true }));
 function source(name, bytes) { const path = join(root, name); writeFileSync(path, bytes); return path; }
 test('PPTX preserves slide order, text blocks, table coordinates, notes and empty slides', () => {
@@ -30,7 +33,7 @@ test('PPTX preserves slide order, text blocks, table coordinates, notes and empt
     { slide: 3, slide_id: '258', kind: 'text', shape: 1, paragraph: 1, text: 'Third' },
   ]);
   assert.equal(rest.has_more, false);
-  assert(rest.warnings.some(x => /empty slide 2/i.test(x)));
+  assert(first.warnings.some(x => /empty slide 2/i.test(x)));
   assert.equal(rest.source_sha256, first.source_sha256);
   writeFileSync(path, pptxZip([]));
   assert.match(TOOL_REGISTRY.read_document_excerpt({ handle: first.handle }).error, /Source changed/);
@@ -38,7 +41,7 @@ test('PPTX preserves slide order, text blocks, table coordinates, notes and empt
 test('PPTX rejects malformed, macro, external relationship and bomb packages', () => {
   const cases = [Buffer.from('not zip'), pptxZip(undefined, { extra: { 'ppt/vbaProject.bin': 'macro' } }),
     pptxZip(undefined, { extra: { '../evil': 'bad' } }),
-    pptxZip(undefined, { extra: { 'ppt/huge.xml': 'x'.repeat(3_000_000) } }),
+    pptxZip([slide(shape('x') + ' '.repeat(8_000_000))]),
     pptxZip([slide(shape('bad &'))]), pptxZip([slide('<!DOCTYPE foo>')]),
     pptxZip(undefined, { rels: `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${R}/slide" Target="https://private.example" TargetMode="External"/></Relationships>` }),
     pptxZip([slide(shape('x'))], { presentation: `<p:presentation xmlns:p="${P}" xmlns:r="${R}"><p:sldIdLst><p:sldId id="256" r:id="missing"/></p:sldIdLst></p:presentation>` }),
@@ -75,12 +78,13 @@ test('PPTX warns about a chart even when another graphic frame contains a table'
   assert(result.warnings.some(x => /charts/i.test(x)));
   assert.equal(TOOL_REGISTRY.read_document_excerpt({ handle: result.handle }).complete, false);
 });
-test('library-generated PowerPoint with unsafe printer settings refuses explicitly', () => {
+test('library-generated PowerPoint with printer settings is extracted; the settings are never read', () => {
   const path = join(import.meta.dirname, 'fixtures/python-pptx-layout.pptx');
   const result = TOOL_REGISTRY.extract_document({ path });
-  assert.equal(result.complete, false);
-  assert.equal(result.handle, undefined);
-  assert.match(result.error, /unsupported.*PPTX/i);
+  assert.equal(result.error, undefined, JSON.stringify(result));
+  assert.ok(result.handle);
+  assert.deepEqual(result.items.map(item => [item.slide, item.kind, item.text]), [[1, 'text', 'Library slide']]);
+  assert(!JSON.stringify(result.warnings).includes('printerSettings'));
 });
 test('PPTX preserves multi-cell table positions and coalesces text runs per paragraph', () => {
   const multi = '<p:graphicFrame><a:graphic><a:graphicData><a:tbl><a:tr><a:tc><a:txBody><a:p><a:r><a:t>A</a:t></a:r><a:r><a:t>B</a:t></a:r></a:p></a:txBody></a:tc><a:tc><a:txBody><a:p><a:r><a:t>C</a:t></a:r></a:p></a:txBody></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame>';
@@ -126,11 +130,37 @@ test('genuine deck refuses orphan, relinked, external and active parts without h
     p => { p['ppt/slides/slide2.xml'] = Buffer.from(p['ppt/slides/slide2.xml'].toString().replace('r:embed="rId2"','r:embed="rId1"')); },
     p => { p['ppt/notesSlides/_rels/notesSlide1.xml.rels'] = Buffer.from(p['ppt/notesSlides/_rels/notesSlide1.xml.rels'].toString().replace('../slides/slide1.xml','../slides/slide2.xml')); },
     p => { p['ppt/slideLayouts/slideLayout6.xml'] = Buffer.from('<!DOCTYPE malicious>'); },
-    p => { p['ppt/slideLayouts/slideLayout6.xml'] = Buffer.from(p['ppt/slideLayouts/slideLayout6.xml'].toString().replace('</p:sldLayout>', '<p:extLst><p:ext><x:active xmlns:x="urn:unsafe"/></p:ext></p:extLst></p:sldLayout>')); },
     p => { p['ppt/vbaProject.bin'] = Buffer.from('macro'); },
   ];
   for (const [i, variant] of variants.entries()) {
     const result = TOOL_REGISTRY.extract_document({ path: source(`genuine-adversary-${i}.pptx`, repack(variant)) });
     assert.equal(result.complete, false, `case ${i}`); assert.equal(result.handle, undefined, `case ${i}`);
   }
+});
+test('genuine deck with an extension the reader does not know is extracted, and the extension is named', () => {
+  const unknown = p => { p['ppt/slideLayouts/slideLayout6.xml'] = Buffer.from(p['ppt/slideLayouts/slideLayout6.xml'].toString().replace('</p:sldLayout>', '<p:extLst><p:ext><x:active xmlns:x="urn:unsafe"/></p:ext></p:extLst></p:sldLayout>')); };
+  const result = TOOL_REGISTRY.extract_document({ path: source('genuine-unknown-extension.pptx', repack(unknown)), max_items: 20 });
+  assert.ok(result.handle, JSON.stringify(result));
+  assert(result.items.some(item => item.text === 'Quarterly Title'));
+  assert(!JSON.stringify(result.items).includes('active'));
+  assert(result.warnings.includes('PowerPoint extension data omitted: active.'), JSON.stringify(result.warnings));
+});
+
+const PACKAGE_REL = "http://schemas.openxmlformats.org/package/2006/relationships";
+
+function file(name, content) {
+  const path = join(workspace, name);
+  writeFileSync(path, content);
+  return path;
+}
+
+test("PPTX hyperlinks keep their text instead of failing the deck", () => {
+  const linked = slide(shape("Plain") + `<p:sp><p:txBody><a:p><a:r><a:rPr><a:hlinkClick r:id="rLink"/></a:rPr><a:t>Linked text</a:t></a:r></a:p></p:txBody></p:sp>`);
+  const rels = `<Relationships xmlns="${PACKAGE_REL}"><Relationship Id="rLink" Type="${PPTX_REL}/hyperlink" Target="https://example.test/page" TargetMode="External"/></Relationships>`;
+  const bytes = pptxZip([linked], { extra: { "ppt/slides/_rels/slide1.xml.rels": rels }, zip: { flags: 0x0006 } });
+  const result = TOOL_REGISTRY.extract_document({ path: file("linked.pptx", bytes) });
+  assert.equal(result.error, undefined, JSON.stringify(result));
+  assert.deepEqual(result.items.map((item) => item.text), ["Plain", "Linked text"]);
+  assert.ok(result.warnings.some((warning) => /Hyperlink targets/.test(warning)));
+  assert.doesNotMatch(JSON.stringify(result), /example\.test/);
 });

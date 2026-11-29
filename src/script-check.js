@@ -45,7 +45,8 @@ import { basename, dirname, extname, join, resolve } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { workspaceDirectory } from "./workspace.js";
 import { isPrivateConfigFile, resolveAbsPath } from "./paths.js";
-import { classifyCommand, classifyParsedCommands } from "./command-safety.js";
+import { classifyCommand, classifyParsedCommands, UNREAD_LABEL } from "./command-safety.js";
+import { decodeText, isLosslessText, LEGACY_TEXT_ENCODING } from "./binary.js";
 import { recordDiagnostic } from "./diagnostics.js";
 import { psQuote } from "./powershell-quote.js";
 
@@ -81,7 +82,7 @@ class ParseTimeout extends Error {
 
 const worker = {
   child: null, ready: false, buffer: "", nextId: 1, queue: [], inFlight: null,
-  crashes: [], unavailableUntil: 0, unavailableReason: "", pid: null,
+  crashes: [], unavailableUntil: 0, unavailableReason: "", pid: null, requests: 0,
 };
 
 function loaderCommand() {
@@ -213,6 +214,7 @@ function sendRequest(payload, { timeoutMs, signal }) {
   return new Promise((resolvePromise, reject) => {
     if (signal?.aborted) { reject(signal.reason ?? new DOMException("Aborted", "AbortError")); return; }
     const request = { id: worker.nextId++, settled: false, done: resolvePromise, signal };
+    worker.requests += 1;
     request.payload = { ...payload, id: request.id };
     request.timer = setTimeout(() => {
       if (worker.inFlight === request) {
@@ -253,7 +255,7 @@ export function disposeScriptCheck() {
 
 // For tests and diagnostics.
 export function parseWorkerInfo() {
-  return { running: Boolean(worker.child), ready: worker.ready, pid: worker.pid, queued: worker.queue.length };
+  return { running: Boolean(worker.child), ready: worker.ready, pid: worker.pid, queued: worker.queue.length, requests: worker.requests };
 }
 
 process.once("exit", () => { try { worker.child?.kill(); } catch {} });
@@ -261,13 +263,13 @@ process.once("exit", () => { try { worker.child?.kill(); } catch {} });
 // ---------------------------------------------------------------------------
 // Parsing
 
-export async function parsePowerShell(text, { timeoutMs = DEFAULT_TIMEOUT_MS, signal, resolveTypes = false, analyzer = false, scriptInfo = false } = {}) {
+export async function parsePowerShell(text, { timeoutMs = DEFAULT_TIMEOUT_MS, signal, resolveTypes = false, analyzer = false, scriptInfo = false, readOnly = false } = {}) {
   if (options.platform !== "win32") return { available: false, reason: "PowerShell parsing is only available on Windows." };
   if (typeof text !== "string") return { available: false, reason: "No script text." };
   if (text.length > MAX_SCRIPT_CHARS) return { available: false, reason: `Script is larger than ${MAX_SCRIPT_CHARS} characters.` };
   const started = Date.now();
   const payload = { textB64: Buffer.from(text, "utf8").toString("base64"), resolveTypes: Boolean(resolveTypes), analyzer: Boolean(analyzer),
-    scriptInfo: Boolean(scriptInfo) };
+    scriptInfo: Boolean(scriptInfo), readOnly: Boolean(readOnly), ...(resolveTypes && process.env.PSModulePath ? { modulePath: process.env.PSModulePath } : {}) };
   const outcome = await sendRequest(payload, { timeoutMs, signal });
   const elapsedMs = Date.now() - started;
   if (outcome.timeout) {
@@ -297,6 +299,7 @@ function normalizeParse(result = {}) {
     modules: list(result.modules), dynamic: list(result.dynamic), types: list(result.types),
     requires: { ...(result.requires ?? {}), modules: list(result.requires?.modules), editions: list(result.requires?.editions) },
     scriptBlocks: result.scriptBlocks ?? { count: 0, maxDepth: 0 }, truncated: Boolean(result.truncated),
+    ...(result.members !== undefined ? { members: list(result.members), redirects: list(result.redirects), whatifOverrides: list(result.whatifOverrides) } : {}),
     ...(result.analyzer ? { analyzer: { ...result.analyzer, diagnostics: list(result.analyzer.diagnostics) } } : {}),
     ...(result.parameters !== undefined ? {
       parameters: list(result.parameters).map((parameter) => ({ ...parameter, aliases: list(parameter.aliases),
@@ -318,6 +321,19 @@ function expandHome(path) {
   return path === "~" || path.startsWith("~/") || path.startsWith("~\\") ? join(homedir(), path.slice(1)) : path;
 }
 
+// A script file's text in the encoding PowerShell reads it in. A byte order
+// mark decides (Windows PowerShell 5.1 writes UTF-16 with ">" and Out-File),
+// then UTF-8, then the ANSI code page. Read as UTF-8, a UTF-16 script is
+// noise in which no command is found. readable is false when the bytes are
+// not that text (NUL characters, a damaged UTF-16 or UTF-8 file): such a
+// script cannot be checked, which is not the same as nothing risky in it.
+function readScriptText(absolute) {
+  const bytes = readFileSync(absolute);
+  const decoded = decodeText(bytes);
+  const readable = !decoded.text.includes("\0") && (decoded.encoding === LEGACY_TEXT_ENCODING || isLosslessText(bytes, decoded));
+  return { text: decoded.text, readable };
+}
+
 // Reads a .ps1 that a command runs, when it is a plain path under the size limit.
 function readInvokedScript(path, cwd) {
   if (typeof path !== "string" || !path || /[$`*?]/.test(path)) return null;
@@ -326,7 +342,7 @@ function readInvokedScript(path, cwd) {
   try {
     const stats = statSync(absolute);
     if (!stats.isFile() || stats.size > MAX_INVOKED_SCRIPT_BYTES) return null;
-    return { absolute, text: readFileSync(absolute, "utf8").replace(/^﻿/, "") };
+    return { absolute, ...readScriptText(absolute) };
   } catch { return null; }
 }
 
@@ -367,6 +383,9 @@ export async function preflightShellCommand(command, { cwd = workspaceDirectory(
     const file = readInvokedScript(script.path, cwd);
     if (!file) continue;
     const prefix = `in ${basename(file.absolute)}: `;
+    if (!file.readable) {
+      mergeFindings(findings, [{ category: "remote_code", label: UNREAD_LABEL, reason: "the script is not readable text, so its commands could not be checked" }], prefix);
+    }
     mergeFindings(findings, classifyCommand(file.text, { shell: "powershell", cwd, workspace }).findings, prefix);
     const inner = await parsePowerShell(file.text, { timeoutMs, signal });
     if (inner.available) mergeFindings(findings, classifyParsedCommands(inner, context).findings, prefix);
@@ -521,7 +540,9 @@ function readScriptInput({ path, text }) {
   try { stats = statSync(absolute); } catch { throw new Error(`check_script: file not found: ${absolute}`); }
   if (!stats.isFile()) throw new Error(`check_script: not a file: ${absolute}`);
   if (stats.size > MAX_SCRIPT_FILE_BYTES) throw new Error(`check_script: file is larger than ${MAX_SCRIPT_FILE_BYTES} bytes.`);
-  return { text: readFileSync(absolute, "utf8").replace(/^﻿/, ""), source: absolute };
+  const file = readScriptText(absolute);
+  if (!file.readable) throw new Error(`check_script: ${absolute} is not readable text (binary data or a damaged encoding), so it cannot be checked.`);
+  return { text: file.text, source: absolute };
 }
 
 // The check_script result:
@@ -537,8 +558,18 @@ export async function checkScript(args = {}, { signal, cwd = workspaceDirectory(
   const target = args.target_version === undefined || args.target_version === null || args.target_version === "" ? "5.1" : String(args.target_version);
   if (!["5.1", "7"].includes(target)) throw new Error('check_script target_version must be "5.1" or "7".');
   const { text, source } = readScriptInput(args);
+  const parsed = await parsePowerShell(text, { ...SCRIPT_REPORT_PARSE, signal });
+  return scriptReport(parsed, { text, source, target, cwd, workspace });
+}
+
+// What checkScript's report needs from parsePowerShell; a caller that parses
+// a script for its own reasons (change_plan) adds these options and builds
+// the report from that one parse.
+export const SCRIPT_REPORT_PARSE = Object.freeze({ timeoutMs: CHECK_TIMEOUT_MS, resolveTypes: true, analyzer: true });
+
+// The check_script report of a script from its parse (above).
+export function scriptReport(parsed, { text, source = "text", target = "5.1", cwd = workspaceDirectory(), workspace = cwd } = {}) {
   const regex = classifyCommand(text, { shell: "powershell", cwd, workspace }).findings;
-  const parsed = await parsePowerShell(text, { timeoutMs: CHECK_TIMEOUT_MS, signal, resolveTypes: true, analyzer: true });
   if (!parsed.available) {
     return { ok: false, available: false, reason: parsed.reason, target_version: target, source, risks: regex,
       summary: `PowerShell parser unavailable (${parsed.reason}); only the pattern-based risk check ran${regex.length ? `: ${regex.map((risk) => risk.label).join("; ")}` : " and found nothing risky"}.` };

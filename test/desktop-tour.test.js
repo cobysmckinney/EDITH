@@ -69,10 +69,10 @@ test("every step has text, and every release step names a valid version", () => 
 test("the sidebar foot keeps a few icons and puts the other sections under More", () => {
   const everywhere = navLayout({});
   assert.deepEqual(everywhere.pinned.map(page => page.id), ["history"]);
-  assert.deepEqual(everywhere.more.map(page => page.id), ["schedule", "skills", "memory", "usage"]);
+  assert.deepEqual(everywhere.more.map(page => page.id), ["schedule", "skills", "memory", "usage", "help"]);
   assert.deepEqual(navLayout(undefined), everywhere);
   const windows = navLayout({ windowsAdmin: true });
-  assert.deepEqual(windows.more.map(page => page.id), ["schedule", "skills", "scripts", "memory", "usage"]);
+  assert.deepEqual(windows.more.map(page => page.id), ["schedule", "skills", "scripts", "changes", "memory", "usage", "help"]);
   assert.deepEqual([...windows.pinned, ...windows.more].map(page => page.id).sort(), NAV_PAGES.map(page => page.id).sort());
 });
 

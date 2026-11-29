@@ -16,7 +16,7 @@ export const AGENT_TOOL_DEFINITIONS = [
     type: "function",
     function: {
       name: "update_plan",
-      description: "Show the user a checklist for a multi-step task and keep it current. Send the complete list each time (it replaces the previous one): mark one step in_progress while working on it, done when verified, blocked when waiting on the user. Use it for tasks with three or more steps; skip it for quick questions. The current plan is repeated in EDITH TURN CONTEXT, so it survives long conversations.",
+      description: "Show the user a checklist for a multi-step task and keep it current. Send the complete list each time (it replaces the last): one step in_progress while you work on it, done when verified, blocked when waiting on the user. EDITH TURN CONTEXT repeats it.",
       parameters: {
         type: "object",
         properties: {
@@ -43,7 +43,7 @@ export const AGENT_TOOL_DEFINITIONS = [
     type: "function",
     function: {
       name: "use_skill",
-      description: "Load a workflow from the skill index for the current task. Its full instructions then appear in EDITH TURN CONTEXT until the user moves on to a different task. Load a workflow when the task matches its description.",
+      description: "Load a workflow from the skill index when the task matches its description. Its full instructions then appear in EDITH TURN CONTEXT until the user moves on to a different task.",
       parameters: {
         type: "object",
         properties: { name: { type: "string", description: "Skill name from the skill index." } },
@@ -69,9 +69,8 @@ export const AGENT_TOOL_DEFINITIONS = [
     type: "function",
     function: {
       name: "task_notes",
-      description: "Keep notes for this chat: facts you found, decisions and their sources (URL, file path, message). " +
-        "Notes are shown in EDITH TURN CONTEXT on every step and survive compaction of older turns, so record findings you will " +
-        "need later instead of relying on earlier tool results. add appends one note; remove deletes one by its number; clear empties the list.",
+      description: "Keep notes for this chat: findings and decisions with their sources. EDITH TURN CONTEXT shows them on every step " +
+        "and they survive compaction. add appends one; remove deletes one by its number; clear empties the list.",
       parameters: {
         type: "object",
         properties: {

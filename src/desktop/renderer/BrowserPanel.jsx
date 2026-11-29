@@ -14,7 +14,7 @@ function TabStrip({ view, onError }) {
       return <div key={tab.id} className={`browser-tab${selected ? ' selected' : ''}`} data-tab-id={tab.id}>
         <button type="button" role="tab" aria-selected={selected} className="browser-tab-open" title={tab.agent ? `${label} — EDITH is working here` : label}
           onClick={() => api.browser.activate(tab.id).catch(onError)}>
-          {tab.dialog || tab.certificate ? <span className="browser-tab-alert" title={tab.dialog ? 'This page is waiting for an answer' : 'This site is waiting for you to choose a certificate'}>!</span>
+          {tab.dialog || tab.certificate || tab.handoff?.waiting ? <span className="browser-tab-alert" title={tab.dialog ? 'This page is waiting for an answer' : tab.certificate ? 'This site is waiting for you to choose a certificate' : 'EDITH needs you in this tab'}>!</span>
             : tab.loading ? <span className="spinner" aria-hidden="true" /> : tab.agent ? <span className="browser-agent-dot" aria-hidden="true" /> : null}
           <span className="browser-tab-title">{label}</span>
         </button>
@@ -107,6 +107,20 @@ function CertificatePrompt({ tab, onError }) {
   </form>;
 }
 
+// EDITH handed this tab to the user (show with a reason, or waiting for
+// them): what it needs, and the buttons that hand the tab back.
+function Handoff({ tab, onError }) {
+  const { handoff } = tab;
+  const answer = done => api.browser.handoff(tab.id, done).catch(onError);
+  return <div className="browser-handoff" role="alert">
+    <p className="browser-handoff-text"><strong>EDITH needs you:</strong> {handoff.reason}</p>
+    <div className="browser-handoff-actions">
+      {handoff.waiting && <button type="button" className="outline-button small-button" onClick={() => answer(false)}>I can't do this</button>}
+      <button type="button" className="primary-button small-button" onClick={() => answer(true)}>{handoff.waiting ? 'Done, continue' : 'OK'}</button>
+    </div>
+  </div>;
+}
+
 function Downloads({ downloads, onError }) {
   const [hidden, setHidden] = useState('');
   const latest = downloads[0];
@@ -119,7 +133,9 @@ function Downloads({ downloads, onError }) {
 }
 
 // solo: the browser has the whole pane (the chat is hidden behind it).
-export function BrowserPanel({ view, solo, canSplit, wide, focusAddress, onWide, onClose, onError }) {
+// waiting: { chatId, text } while a chat hidden that way waits on the user;
+// onShowChat(chatId) brings that chat back into view.
+export function BrowserPanel({ view, solo, canSplit, wide, focusAddress, waiting = null, onShowChat, onWide, onClose, onError }) {
   const stage = useRef(null);
   const [more, setMore] = useState(false);
   const tab = view.tabs.find(item => item.id === view.activeTabId) ?? null;
@@ -147,9 +163,14 @@ export function BrowserPanel({ view, solo, canSplit, wide, focusAddress, onWide,
       <p>Sign-ins are kept in EDITH's own browser profile on this computer. EDITH works in these tabs with you: the model sees a page's content when EDITH reads that page, and is never given your cookies or what a password field holds.</p>
       <ConfirmButton confirmLabel="Sign out of every site?" onConfirm={() => api.browser.clearData().then(() => setMore(false), onError)}>Clear browsing data</ConfirmButton>
     </div>}
+    {waiting && <div className="browser-waiting-bar" role="alert">
+      <span>{waiting.text}</span>
+      <button type="button" className="primary-button small-button" onClick={() => onShowChat(waiting.chatId)}>Show the chat</button>
+    </div>}
     {tab?.dialog && <PageDialog key={`${tab.id}:${tab.dialog.message}`} tab={tab} onError={onError} />}
     {tab?.certificate && <CertificatePrompt key={`${tab.id}:${tab.certificate.id}`} tab={tab} onError={onError} />}
-    {tab?.agent && <div className="browser-agent-bar" role="status"><span className="browser-agent-dot" aria-hidden="true" />EDITH is working in this tab. You can still click and type.</div>}
+    {tab?.handoff && <Handoff key={tab.id} tab={tab} onError={onError} />}
+    {tab?.agent && !tab.handoff?.waiting && <div className="browser-agent-bar" role="status"><span className="browser-agent-dot" aria-hidden="true" />EDITH is working in this tab. You can still click and type.</div>}
     {tab
       ? <div ref={stage} id="browser-stage" className="browser-stage">
         <p className="browser-stage-note">{covered ? 'The page is hidden while something is open over it.' : tab.crashed ? 'This page stopped working. Reload it to continue.' : ''}</p>

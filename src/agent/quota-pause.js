@@ -26,7 +26,7 @@ export function installQuotaPause(ctx) {
   let pending = null;
   let resuming = false;
   const resumes = new Map();
-  const headless = () => ctx.dependencies?.headless === true || ui.headless === true;
+  const headless = () => ctx.isHeadless();
 
   // Returns the time the task will continue, or null when it will not pause.
   function pauseForQuota(error, request, now = Date.now()) {
@@ -68,7 +68,7 @@ export function installQuotaPause(ctx) {
   // The notice shown with the error when a task pauses.
   function pauseNotice(at) {
     return `EDITH paused this task and will continue it automatically at ${untilLabel(at.toISOString())}, ` +
-      "when the usage limit resets. Send a message or /stop to cancel that.";
+      "when the usage limit resets. A message from you continues it now instead; /stop cancels the automatic continuation.";
   }
 
   Object.assign(ctx, { pauseForQuota, cancelPendingResume, pauseNotice });

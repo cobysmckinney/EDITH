@@ -189,6 +189,9 @@ test("a chat's folder survives a restart, with or without a conversation", async
   await before.manager.quitAll();
 
   const next = await managerWith(reply, { store });
+  // Only the shown chat starts at launch; the other starts when it is shown.
+  next.manager.activate(before.first);
+  next.manager.activate(empty);
   await until(() => next.manager.get(before.first).agent.directory === folderB && next.manager.get(empty).agent.directory === folderB, "folders restored");
   assert.equal(lastMeta(next.events, before.first).directory, folderB);
   await next.manager.submit(empty, "read the note").done;

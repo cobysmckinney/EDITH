@@ -4,6 +4,66 @@
 import { readTunables } from "../config.js";
 import { taskOutcome, TaskEvidenceCapacityError } from "../task-evidence.js";
 import { reportIncident } from "../incidents.js";
+import { partialOutcome } from "../outcomes.js";
+
+// How long a step may still run once the deadline has passed before the
+// request is aborted (a tool or model call that never returns).
+export const DEADLINE_GRACE_MS = 5 * 60_000;
+
+// A request's time budget (REQUEST_DEADLINE_MS), counted only while EDITH
+// works: hold() stops the clock while a prompt waits on the user (an
+// approval, a plan, ask_user) and its release starts it again. When the
+// budget is used up, `expired` turns true and the engine wraps up at its next
+// round boundary (frame policy, src/agent/turn-loop.js). Only if the request
+// is still running graceMs of working time later is it aborted.
+export function createRequestDeadline(controller, deadlineMs, { graceMs = Math.min(DEADLINE_GRACE_MS, deadlineMs), now = Date.now } = {}) {
+  const minutes = Math.max(1, Math.round(deadlineMs / 60_000));
+  let used = 0, since = now(), holds = 0, timer = null, expired = false, done = false;
+  const elapsed = () => used + (holds ? 0 : now() - since);
+  function schedule() {
+    clearTimeout(timer);
+    timer = null;
+    if (done || holds) return;
+    timer = setTimeout(fire, Math.max(0, (expired ? deadlineMs + graceMs : deadlineMs) - elapsed()));
+    timer.unref?.();
+  }
+  function fire() {
+    if (!expired) { expired = true; schedule(); return; }
+    done = true;
+    controller.abort(new DOMException(`The request passed its ${minutes}-minute deadline (REQUEST_DEADLINE_MS) and a step ` +
+      "still had not finished; inspect any in-flight action before retrying.", "TimeoutError"));
+  }
+  schedule();
+  return {
+    minutes,
+    get expired() { return expired; },
+    hold() {
+      if (done) return () => {};
+      if (holds++ === 0) { used += now() - since; clearTimeout(timer); timer = null; }
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        if (--holds === 0) { since = now(); schedule(); }
+      };
+    },
+    clear() { done = true; clearTimeout(timer); timer = null; },
+  };
+}
+
+// A task whose record is full could not take its next step: never Finished.
+function capacityOutcome(evidence) {
+  return partialOutcome(taskOutcome(evidence));
+}
+
+// How a task turn ended, from its evidence. A subagent that did not report
+// complete leaves part of the task undone (src/agent/root-frame.js). This is
+// the one outcome the terminal, the desktop chat and a scheduled run's
+// report all show.
+function taskTurnOutcome(current, evidence) {
+  const outcome = current.needsVerification ? current.evidenceOutcome : taskOutcome(evidence);
+  return current.helpersPartial ? partialOutcome(outcome) : outcome;
+}
 
 export function installRequests(ctx) {
   const { ui, telemetry, usage, display, isCurrent } = ctx;
@@ -30,20 +90,21 @@ export function installRequests(ctx) {
     return current;
   }
 
-  function startDeadline(controller) {
-    const deadlineMs = readTunables().tunables.requestDeadlineMs;
-    const deadlineTimer = setTimeout(() => controller.abort(new DOMException(
-      `The request exceeded its ${Math.round(deadlineMs / 60_000)}-minute deadline (REQUEST_DEADLINE_MS); inspect any in-flight action before retrying.`, "TimeoutError")), deadlineMs);
-    deadlineTimer.unref?.();
-    return deadlineTimer;
-  }
-
   function failureDetail(current, err, cancelled) {
     if (cancelled) return `Request cancelled via ${current.cancelSource}.`;
     // The deadline and the model's idle timeout each say what ran out.
     if (err.name === "TimeoutError") return err.message || "The request exceeded its timeout.";
     if (err.name === "AbortError") return "The connection was interrupted.";
     return err.message;
+  }
+
+  // Whether the failed turn had run a tool, or continues a task that did:
+  // only then can there be earlier completed edits to speak of.
+  function somethingRan(current) {
+    const turn = current.turn;
+    if (!turn) return false;
+    if (turn.ranTools) return true;
+    try { return (turn.taskEvidence?.snapshot?.().actions.length ?? 0) > 0; } catch { return true; }
   }
 
   // pausedUntil: the task will continue by itself then (quota-pause.js).
@@ -54,21 +115,21 @@ export function installRequests(ctx) {
     if (ui.viewMode === "splash") {
       await ui.notice(cancelled ? "Cancelled" : "Request error", detail);
     } else {
-      ui.message(cancelled ? "CANCELLED" : "ERROR", detail + (request.userMessage ? "\nIncomplete replies are not saved or executed. Earlier completed edits are not undone." : ""));
+      ui.message(cancelled ? "CANCELLED" : "ERROR", detail + (request.userMessage && somethingRan(current) ? "\nIncomplete replies are not saved or executed. Earlier completed edits are not undone." : ""));
     }
     if (pausedUntil) ui.message("SYSTEM", ctx.pauseNotice(pausedUntil));
     ui.activity(`Request ${current.id}: ${detail}`, cancelled || pausedUntil ? "info" : "error");
   }
 
   // request: { kind, state, run(current), taskTurn, checkpointAfter, userMessage }
-  //   kind: telemetry/incident label ("turn", "models", "tool_test", "author_skill").
+  //   kind: telemetry/incident label ("turn", "models", "tool_test", "author_skill", "learn").
   //   taskTurn: the outcome comes from the task's evidence.
   //   checkpointAfter: save recovery when the request ends.
   //   userMessage: a plain user message (adds the incomplete-reply note).
   async function startRequest(request) {
     const current = beginOperation();
     const { controller } = current;
-    const deadlineTimer = startDeadline(controller);
+    current.deadline = createRequestDeadline(controller, readTunables().tunables.requestDeadlineMs);
     ui.beginRun?.();
     let outcome = "Finished";
     let failure;
@@ -80,21 +141,23 @@ export function installRequests(ctx) {
     try {
       await request.run(current);
       if (isCurrent(current)) {
-        if (request.taskTurn) outcome = current.needsVerification ? current.evidenceOutcome : taskOutcome(ctx.activeTaskEvidence);
+        if (request.taskTurn) outcome = taskTurnOutcome(current, ctx.activeTaskEvidence);
         ui.activity(`Request ${current.id} finished in ${((Date.now() - current.startedAt) / 1000).toFixed(1)}s`);
       }
     } catch (err) {
       // Out of quota everywhere with a known reset: the task pauses and
       // continues by itself then, instead of needing attention.
-      const pausedUntil = !controller.signal.aborted && isCurrent(current) ? ctx.pauseForQuota?.(err, request) ?? null : null;
+      const pausedUntil = !controller.signal.aborted && isCurrent(current) ? ctx.pauseForQuota(err, request) ?? null : null;
       outcome = controller.signal.aborted ? "Stopped" : pausedUntil ? "Paused" : err instanceof TaskEvidenceCapacityError && ctx.activeTaskEvidence
-        ? taskOutcome(ctx.activeTaskEvidence) : "Needs attention";
+        ? capacityOutcome(ctx.activeTaskEvidence) : "Needs attention";
       failure = err;
       if (isCurrent(current)) await reportFailure(current, err, request, pausedUntil);
     } finally {
-      clearTimeout(deadlineTimer);
+      current.deadline.clear();
       telemetry.requestFinished(outcome, failure);
       if (isCurrent(current)) {
+        // Whether the chat's next plain message continues this task.
+        if (request.taskTurn || current.turn) ctx.noteTaskOutcome(outcome);
         if (request.checkpointAfter) ctx.checkpoint(current.tunables ?? readTunables().tunables);
         ctx.operation = null;
         ui.setState("Ready");
@@ -102,7 +165,7 @@ export function installRequests(ctx) {
         ui.focusInput();
       }
       // Background work after the request (the learning loop); never awaited.
-      try { ctx.requestFinished?.(request, current, outcome); } catch { /* best effort */ }
+      try { ctx.requestFinished(request, current, outcome); } catch { /* best effort */ }
     }
   }
 

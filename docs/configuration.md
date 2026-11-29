@@ -1,0 +1,373 @@
+# Configuration
+
+Most settings are in the desktop app's Settings. They are saved in `~/.edith/config` (on every platform, including Windows), one `KEY=value` per line; lines starting with `#` are comments. You can edit the file directly: EDITH re-reads the tuning, confirmation and recovery keys before every request, so a change applies to the next one without a restart.
+
+Every key is defined once in `src/settings-registry.js` (its type, default and range). `/config` lists the settings that are set and where each comes from (the file or the environment), `/config all` lists every one, `/config <KEY>` explains one and `/config <KEY> <value>` checks and saves it (`/config <KEY> default` removes it). Secrets are never shown there and are set in Settings; the model connection is set with `/model` and Settings, Models. A key EDITH does not know (a typo such as `MAX_TOOL_ROUND`) and a value it cannot use are reported once in the chat, naming the likely intended key; the default is used instead.
+
+A key can also come from the environment (`API_URL`, `API_KEY`, `MODEL` and the others). A value from the environment is used for that process only: an `API_KEY` given that way is never written to the file. Keys typed at a prompt or in Settings are saved in the file in plain text. Saved providers, with their own keys, are in `~/.edith/providers.json` (see [Providers and models](providers.md)).
+
+## Environment variables
+
+These are read from the environment only:
+
+| Variable | What it does |
+| --- | --- |
+| `EDITH_ELECTRON_PATH` | Use this Electron executable for the desktop app instead of the downloaded runtime (needed outside Windows). |
+| `EDITH_CODEX_PATH`, `EDITH_CLAUDE_PATH` | Where the Codex CLI or Claude Code is, when EDITH cannot find it. A path, not a shell command. |
+| `EDITH_NODE` | The node executable the shortcut scripts use, when node is not on PATH. |
+| `EDITH_KEEP_AWAKE` | Overrides `KEEP_AWAKE`. |
+| `EDITH_CUA_FOREGROUND` | `1` turns foreground control of the computer tool on at startup. |
+| `EDITH_LOG` | `0` turns the event log off; `1` turns it on in test runs. |
+| `EDITH_UPDATE_URL` | Another update server (https://, http:// or ftp://). |
+| `EDITH_CHANNEL` | The channel (stable or beta) the website installer installs or updates. |
+| `EDITH_INSTALL_DIR`, `EDITH_BIN_DIR` | Where the website installer puts EDITH, and (macOS, Linux) the `edith` command. |
+| `NO_COLOR` | No colors in the terminal and the installers. |
+| `TERM=dumb` | No interactive rendering in the terminal. |
+
+<!-- BEGIN GENERATED from src/settings-registry.js by npm run docs:build; edit that file, not this part -->
+
+## All keys
+
+| Key | Default | Values |
+| --- | --- | --- |
+| MODEL_RUNTIME | api | one of api, codex, claude |
+| API_URL | none | an http:// or https:// address |
+| API_KEY | none | text |
+| MODEL | none | a model ID without spaces |
+| TOOL_MODE | bridge | one of bridge, native |
+| TEMPERATURE | none | a number from 0 to 2 |
+| TOP_P | none | a number from 0 to 1 |
+| MAX_TOKENS | none | a whole number from 1 to 1000000 |
+| REASONING_EFFORT | none | one of minimal, low, medium, high |
+| PROMPT_CACHING | 0 | 1 or 0 |
+| STREAM_USAGE | 1 for api.openai.com, else 0 | 1 or 0 |
+| CONFIRM_TOOLS | 0 | 1 or 0 |
+| CONFIRM_TOOLS_SKIP | none | comma-separated tool names |
+| AGENTS_ENABLED | 1 | 1 or 0 |
+| ADMIN_IDLE_MINUTES | 15 | a whole number of at least 1 (above 1440 counts as 1440) |
+| MAX_TOOL_ROUNDS | 200 | a whole number of at least 1 (above 2000 counts as 2000) |
+| REQUEST_DEADLINE_MS | 1800000 | a whole number from 60000 to 86400000 |
+| RECOVERY_ENABLED | 1 | 1 or 0 |
+| MAX_CONTEXT_CHARS | from the model's context window | a whole number from 20000 to 4000000 |
+| CONTEXT_TOKENS | none | a whole number from 4000 to 2000000 |
+| KEEP_RECENT_MESSAGES | 8 | a whole number from 1 to 100 |
+| OLD_RESULT_CHARS | 3000 | a whole number from 0 to 60000 |
+| COMPACTION | model | one of model, deterministic |
+| REQUEST_TIMEOUT_MS | 300000 | a whole number from 1000 to 900000 |
+| REQUEST_RETRIES | 3 | a whole number from 0 to 8 |
+| MAX_WORKING_CHATS | 4 | a whole number of at least 1 (above 16 counts as 16) |
+| KEEP_AWAKE | 1 | 1 or 0 |
+| NOTIFY_CHATS | 1 | 1 or 0 |
+| ON_CLOSE | ask | one of ask, background, stop |
+| SCHEDULER_ENABLED | 1 | 1 or 0 |
+| LEARNING | auto | one of auto, suggest, off |
+| LEARNING_DAILY_LIMIT | 20 | a whole number from 0 to 500 |
+| LEARNING_SCHEDULED | 0 | 1 or 0 (also true/false, yes/no, on/off) |
+| LEARNING_MIN_TOOL_CALLS | 5 | a whole number from 1 to 100 |
+| LEARNING_NUDGE_EVERY | 8 | a whole number from 0 to 1000 |
+| LEARNING_CURATE_WEEKLY | 0 | 1 or 0 (also true/false, yes/no, on/off) |
+| SEARCH_PROVIDER | duckduckgo | one of duckduckgo, brave, tavily, searxng |
+| SEARCH_API_KEY | none | text |
+| SEARCH_URL | none | an http:// or https:// address |
+| GRAPH_CLIENT_ID | Microsoft Graph Command Line Tools | an application (client) ID |
+| GRAPH_CLOUD | Global | Global, USGov or USGovDoD |
+| GRAPH_TENANT | common (Global), organizations (USGov, USGovDoD) | a tenant ID or verified domain |
+| PRICE_INPUT_PER_MTOK | none | a number from 0 to 10000 |
+| PRICE_CACHED_INPUT_PER_MTOK | none | a number from 0 to 10000 |
+| PRICE_OUTPUT_PER_MTOK | none | a number from 0 to 10000 |
+
+## Model and provider
+
+### MODEL_RUNTIME
+
+api calls API_URL. codex and claude use the Codex CLI or Claude Code sign-in on this computer instead, with MODEL naming one of their models; see [Providers and models](providers.md).
+
+*Default: api · Values: one of api, codex, claude · Overridden by the environment variable MODEL_RUNTIME · Changed in: Settings, Models (Connection)*
+
+### API_URL
+
+Base URL of the OpenAI-compatible endpoint, without the /chat/completions suffix, for example https://api.openai.com/v1. No user name, password, query or fragment.
+
+*Default: none · Values: an http:// or https:// address · Overridden by the environment variable API_URL · Changed in: Settings, Models*
+
+### API_KEY
+
+The endpoint's API key. A key set in the environment is used for that process only and never written here; a key typed at a prompt or in Settings is saved here in plain text.
+
+A saved key is only sent to the address it was saved for: change API_URL and EDITH asks for the key again.
+
+*Default: none · Values: text · Overridden by the environment variable API_KEY · Changed in: Settings, Models*
+
+### MODEL
+
+The model new chats, the terminal and scheduled runs use. Choosing a model in a desktop chat's picker writes it here.
+
+*Default: none · Values: a model ID without spaces · Overridden by the environment variable MODEL · Changed in: the chat's model picker*
+
+### TOOL_MODE
+
+How the model asks for tools: bridge (recommended) has it write machine-readable directives, native uses the API's function calling. See [Tools](tools.md#bridge-and-native-tool-modes).
+
+*Default: bridge · Values: one of bridge, native · Overridden by the environment variable TOOL_MODE · Changed in: Settings, Models*
+
+### TEMPERATURE
+
+Sent to the provider only when set. Must be cleared for Codex and Claude Code providers.
+
+*Default: none · Values: a number from 0 to 2*
+
+### TOP_P
+
+Sent to the provider only when set. Must be cleared for Codex and Claude Code providers.
+
+*Default: none · Values: a number from 0 to 1*
+
+### MAX_TOKENS
+
+Largest reply the provider may write. Sent only when set; it is also the room kept for the reply when CONTEXT_TOKENS sets the window. Must be cleared for Codex and Claude Code providers.
+
+*Default: none · Values: a whole number from 1 to 1000000*
+
+### REASONING_EFFORT
+
+Sent only when set, and forwarded to Codex and Claude Code where they support it. Provider support varies.
+
+*Default: none · Values: one of minimal, low, medium, high*
+
+### PROMPT_CACHING
+
+1 marks the unchanging start of each request (instructions and tools) as cacheable with Anthropic-style cache_control blocks. Only useful with a provider or gateway that understands them, so it is off unless you turn it on.
+
+*Default: 0 · Values: 1 or 0*
+
+### STREAM_USAGE
+
+1 asks the endpoint for token counts at the end of streamed replies (stream_options.include_usage), 0 never does. Unset, each request decides by the endpoint it goes to, because some gateways reject the field.
+
+*Default: 1 for api.openai.com, else 0 · Values: 1 or 0 · Changed in: Settings, Models*
+
+## Tools and approvals
+
+### CONFIRM_TOOLS
+
+What a chat without a chosen approval mode does: 0 runs changes without asking (auto), 1 asks before each operation that may change something (ask), including shell, computer, make_directory and custom tools not declared read-only. Only y approves. See [Approvals and modes](approvals.md).
+
+*Default: 0 · Values: 1 or 0 · Changed in: Settings, General*
+
+### CONFIRM_TOOLS_SKIP
+
+Tools that never ask under CONFIRM_TOOLS=1, for example edit_file,make_directory. No effect with CONFIRM_TOOLS=0. Invalid names are ignored with a warning.
+
+*Default: none · Values: comma-separated tool names*
+
+### AGENTS_ENABLED
+
+1 sends the AGENTS.md guidance of the chat's folder and the folders above it with each request. NOTES_ENABLED, its old name, is still read when AGENTS_ENABLED is not set.
+
+*Default: 1 · Values: 1 or 0 · Old name, still read: NOTES_ENABLED · Changed in: Settings, General; /agents on|off*
+
+### ADMIN_IDLE_MINUTES
+
+Windows: minutes the Administrator PowerShell session of run_shell_elevated may sit unused before EDITH closes it.
+
+*Default: 15 · Values: a whole number of at least 1 (above 1440 counts as 1440)*
+
+## Requests and context
+
+### MAX_TOOL_ROUNDS
+
+Tool rounds one request may take. Raise it for long tasks that need many steps in a row. An unparsable value is reported and the default used. Three identical operations returning the same result stop the request as a loop whatever this is.
+
+*Default: 200 · Values: a whole number of at least 1 (above 2000 counts as 2000)*
+
+### REQUEST_DEADLINE_MS
+
+Time budget of one request: every model round and tool of one message. Time spent waiting for you (an approval, a plan, a question) does not count. When it is used up EDITH finishes the step it is on and writes what was done and what remains; only a step still running 5 minutes later is stopped.
+
+*Default: 1800000 · Values: a whole number from 60000 to 86400000*
+
+### RECOVERY_ENABLED
+
+1 writes private automatic recovery checkpoints. Set 0 before sensitive work to stop future automatic writes; existing records stay until you delete them, and /save still works.
+
+*Default: 1 · Values: 1 or 0 · Changed in: Settings, General*
+
+### MAX_CONTEXT_CHARS
+
+The request budget in characters; when set it is used as it is. Unset, an API endpoint's budget follows the model's context window: the one its model listing reports (OpenRouter context_length, vLLM max_model_len, Open WebUI num_ctx and similar), 128000 tokens for the vendors' own APIs (OpenAI, Anthropic, Google, DeepSeek, xAI, Mistral), and otherwise 32000 tokens, since self-hosted servers often run a small window and silently drop the start of a prompt that is too long. Codex and Claude Code keep 400000 characters.
+
+/context shows the budget in use; see [Context and recovery](context-and-recovery.md).
+
+*Default: from the model's context window · Values: a whole number from 20000 to 4000000*
+
+### CONTEXT_TOKENS
+
+The model's context window in tokens, for every model. Overrides MAX_CONTEXT_CHARS and the detected window. It becomes characters with the measured characters-per-token ratio (3.5 until measured, never more than 4), keeping 15% (at most 16000 tokens, or MAX_TOKENS) for the reply. /context window `<tokens>` sets one model's window instead.
+
+*Default: none · Values: a whole number from 4000 to 2000000 · Changed in: Settings, Models*
+
+### KEEP_RECENT_MESSAGES
+
+How many recent messages compaction tries to keep whole.
+
+*Default: 8 · Values: a whole number from 1 to 100*
+
+### OLD_RESULT_CHARS
+
+Tool results from earlier tasks (pages, documents, command output) are sent shortened to this many characters, keeping their beginning and end; 0 sends them whole. Within the current task the latest 4 to 7 rounds of results go whole and older ones are shortened to 6000 characters, the cut moving every 4 rounds so prompt caches keep matching; 0 turns that off too.
+
+The saved history is never shortened: the model repeats a call when it needs an earlier result in full. Every round re-sends the conversation, so this is the main saving on long tasks and on providers with a daily token quota.
+
+*Default: 3000 · Values: a whole number from 0 to 60000*
+
+### COMPACTION
+
+When older turns must be removed, model asks the model to summarize them (goals, findings, what was done, problems, next steps) and keeps a factual record of requests and tool outcomes beside it; deterministic keeps only that record. If summarizing fails, the record is used.
+
+*Default: model · Values: one of model, deterministic · Changed in: Settings, Models*
+
+### REQUEST_TIMEOUT_MS
+
+How long one model call may take, in milliseconds. A shell command's timeout is set per call instead.
+
+*Default: 300000 · Values: a whole number from 1000 to 900000*
+
+### REQUEST_RETRIES
+
+Retries of a model call after a transient failure. The SDK's own retries are off, so this is the one budget, and EDITH never replays a reply after showing its text or reasoning. Moving off a provider whose usage limit is used up does not count.
+
+*Default: 3 · Values: a whole number from 0 to 8*
+
+## Desktop app
+
+### MAX_WORKING_CHATS
+
+How many desktop chats may run a task at once. A change applies to the next message, also while chats work.
+
+*Default: 4 · Values: a whole number of at least 1 (above 16 counts as 16) · Changed in: Settings, General*
+
+### KEEP_AWAKE
+
+1 keeps the computer from idle sleep while a desktop chat or a scheduled task works; the display may still turn off and lock. 0 turns it off at once. EDITH_KEEP_AWAKE in the environment overrides it.
+
+*Default: 1 · Values: 1 or 0 · Overridden by the environment variable EDITH_KEEP_AWAKE · Changed in: Settings, General*
+
+### NOTIFY_CHATS
+
+1: while EDITH is not in front, the desktop flashes its taskbar entry and shows a notification (the chat's name and how its task ended, never its text) when a chat finishes or waits for an approval or answer. Clicking it opens that chat.
+
+*Default: 1 · Values: 1 or 0 · Changed in: Settings, General*
+
+### ON_CLOSE
+
+What closing the window does while chats have tasks running: ask (the question has "Don't ask again", which saves the answer here), background (they finish without a window) or stop (they stop and EDITH quits). Restart to update always keeps them working.
+
+*Default: ask · Values: one of ask, background, stop · Changed in: Settings, General*
+
+## Scheduled tasks and bots
+
+### SCHEDULER_ENABLED
+
+0 pauses every scheduled task and bot, in every EDITH process.
+
+*Default: 1 · Values: 1 or 0 · Changed in: Settings, General*
+
+## Learning
+
+### LEARNING
+
+How EDITH learns from finished tasks: auto applies what it learned and notifies you with Undo, suggest queues it for review on the Skills page (memories on the Memory page), off turns learning off, including a bot's learning from its chat. See [Skills and subagents](skills-and-subagents.md).
+
+*Default: auto · Values: one of auto, suggest, off · Changed in: Settings, General; the Skills page*
+
+### LEARNING_DAILY_LIMIT
+
+Learning reviews per day.
+
+*Default: 20 · Values: a whole number from 0 to 500*
+
+### LEARNING_SCHEDULED
+
+1 also reviews scheduled runs; such a run waits up to 5 minutes for its review.
+
+*Default: 0 · Values: 1 or 0 (also true/false, yes/no, on/off)*
+
+### LEARNING_MIN_TOOL_CALLS
+
+Tool calls that make a task worth reviewing.
+
+*Default: 5 · Values: a whole number from 1 to 100*
+
+### LEARNING_NUDGE_EVERY
+
+Turns without a memory_save before the model is reminded it can save one; 0 never reminds.
+
+*Default: 8 · Values: a whole number from 0 to 1000*
+
+### LEARNING_CURATE_WEEKLY
+
+1 runs the curator (as /skills curate) once a week in the background.
+
+*Default: 0 · Values: 1 or 0 (also true/false, yes/no, on/off)*
+
+## Web search
+
+### SEARCH_PROVIDER
+
+Where web_search gets results: duckduckgo needs no key, brave and tavily need SEARCH_API_KEY, searxng needs SEARCH_URL.
+
+*Default: duckduckgo · Values: one of duckduckgo, brave, tavily, searxng · Changed in: Settings, Web search*
+
+### SEARCH_API_KEY
+
+The key for brave or tavily. It stays in this file and EDITH's main process.
+
+*Default: none · Values: text · Changed in: Settings, Web search*
+
+### SEARCH_URL
+
+The address of your SearXNG instance, for SEARCH_PROVIDER=searxng.
+
+*Default: none · Values: an http:// or https:// address · Changed in: Settings, Web search*
+
+## Microsoft 365
+
+### GRAPH_CLIENT_ID
+
+Sign in with an application registered in your own tenant instead of the public client. It needs "Allow public client flows" and the redirect URI http://localhost.
+
+*Default: Microsoft Graph Command Line Tools · Values: an application (client) ID · Overridden by the environment variable GRAPH_CLIENT_ID*
+
+### GRAPH_CLOUD
+
+The cloud a new Microsoft 365 sign-in starts with. See [Microsoft 365](microsoft-365.md).
+
+*Default: Global · Values: Global, USGov or USGovDoD · Overridden by the environment variable GRAPH_CLOUD · Changed in: Settings, Connections*
+
+### GRAPH_TENANT
+
+The tenant to sign in to, for guest accounts.
+
+*Default: common (Global), organizations (USGov, USGovDoD) · Values: a tenant ID or verified domain · Overridden by the environment variable GRAPH_TENANT · Changed in: Settings, Connections (More options)*
+
+## Cost estimates
+
+### PRICE_INPUT_PER_MTOK
+
+Price per million input tokens, for the cost estimates in /usage and the desktop. Estimates only.
+
+*Default: none · Values: a number from 0 to 10000 · Changed in: Settings, Models*
+
+### PRICE_CACHED_INPUT_PER_MTOK
+
+Price per million cached input tokens.
+
+*Default: none · Values: a number from 0 to 10000 · Changed in: Settings, Models*
+
+### PRICE_OUTPUT_PER_MTOK
+
+Price per million output tokens.
+
+*Default: none · Values: a number from 0 to 10000 · Changed in: Settings, Models*
+
+<!-- END GENERATED -->

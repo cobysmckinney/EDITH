@@ -96,17 +96,18 @@ test("a broad allow rule or CONFIRM_TOOLS_SKIP does not bypass a risky command",
   assert.equal(decide(shellTool("Stop-Process -Name chrome"), { confirmToolsSkip: new Set(["run_shell"]) }).decision, "ask");
 });
 
-test("only an exact allow rule skips the prompt, and deny still wins", () => {
+test("only an exact allow rule for the folder skips the prompt, and deny still wins", () => {
   const command = "Remove-Item -Recurse x";
-  const exact = parseRules({ rules: [{ tool: "run_shell", command: "^Remove-Item -Recurse x$", decision: "allow" }] }).rules;
+  const exactRule = { tool: "run_shell", command: "^Remove-Item -Recurse x$", cwd: workspace, decision: "allow" };
+  const exact = parseRules({ rules: [exactRule] }).rules;
   const allowed = decide(shellTool(command), { rules: exact });
   assert.equal(allowed.decision, "allow");
   assert.equal(allowed.source, "rule");
   assert.ok(allowed.risk);
   assert.equal(decide(shellTool(`${command} -Force`), { rules: exact }).decision, "ask");
-  const denied = parseRules({ rules: [{ tool: "run_shell", command: "Recurse", decision: "deny" }, { tool: "run_shell", command: "^Remove-Item -Recurse x$", decision: "allow" }] }).rules;
+  const denied = parseRules({ rules: [{ tool: "run_shell", command: "Recurse", decision: "deny" }, exactRule] }).rules;
   assert.equal(decide(shellTool(command), { rules: denied }).decision, "deny");
-  const ask = parseRules({ rules: [{ tool: "run_shell", command: "Remove", decision: "ask" }, { tool: "run_shell", command: "^Remove-Item -Recurse x$", decision: "allow" }] }).rules;
+  const ask = parseRules({ rules: [{ tool: "run_shell", command: "Remove", decision: "ask" }, exactRule] }).rules;
   assert.equal(decide(shellTool(command), { rules: ask }).decision, "ask");
 });
 
@@ -155,7 +156,7 @@ test("a broad allow rule still prompts; an exact allow rule runs the command", a
   assert.equal(existsSync(marker), false);
 
   const escaped = RISKY.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  writeFileSync(APPROVALS_PATH, JSON.stringify({ rules: [{ tool: "run_shell", command: `^${escaped}$`, decision: "allow" }] }));
+  writeFileSync(APPROVALS_PATH, JSON.stringify({ rules: [{ tool: "run_shell", command: `^${escaped}$`, cwd: workspace, decision: "allow" }] }));
   const exact = await runShell(RISKY);
   assert.equal(exact.ui.approvals.length, 0);
   assert.equal(exact.result.exit_code, 0);
@@ -171,7 +172,7 @@ test("headless runs refuse risky commands with an explanation and record only ca
   assert.equal(result.denied, true);
   assert.match(result.error, /flagged as risky \(Deletes files recursively/);
   assert.match(result.error, /interactive EDITH session/);
-  assert.match(result.error, /exact allow rule/);
+  assert.match(result.error, /choose Always allow there/);
   assert.equal(existsSync(marker), false);
   const events = diagnosticEvents().filter((event) => event.event === "command_risk");
   assert.ok(events.length >= 1);
@@ -191,11 +192,11 @@ test("base guidance and the computer skill tell the model to work alongside the 
   const context = buildRuntimeContext("native", "", false, [], TOOL_DEFINITIONS, {});
   assert.match(context, /work alongside the user/i);
   assert.match(context, /Never launch, open or focus apps/);
-  assert.match(context, /stop and ask the user/);
+  assert.match(context, /ask the user with ask_user/);
   assert.match(context, /flags as risky/);
   assert.match(COMPUTER_SKILL_TEXT, /Work alongside the user, not instead of them/);
   assert.match(COMPUTER_SKILL_TEXT, /SendKeys/);
-  assert.match(COMPUTER_SKILL_TEXT, /stop and ask the user/);
+  assert.match(COMPUTER_SKILL_TEXT, /ask the user with ask_user/);
   assert.match(COMPUTER_SKILL_SUMMARY, /Never launch, focus or send input to apps through run_shell/);
 });
 

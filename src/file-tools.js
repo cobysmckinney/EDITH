@@ -1,14 +1,15 @@
 import {
   readFileSync, readdirSync, existsSync, statSync, lstatSync,
-  rmSync, rmdirSync, mkdirSync, renameSync, cpSync,
+  rmSync, rmdirSync, mkdirSync, renameSync, cpSync, constants as fsConstants,
 } from "node:fs";
-import { join, basename } from "node:path";
+import { copyFile, cp, mkdir, readdir, rm } from "node:fs/promises";
+import { join, basename, relative } from "node:path";
 import {
   MAX_SEARCH_RESULTS, MAX_GLOB_RESULTS, DEFAULT_SEARCH_TIMEOUT_MS,
 } from "./constants.js";
 import {
   resolveAbsPath, describeProtection, describeDestructivePath, isPrivateConfigFile,
-  createPrivateFileChecker, sameFile, wildcardToRegExp,
+  createPrivateFileChecker, holdsConfigDirectory, sameFile, wildcardToRegExp,
 } from "./paths.js";
 import { isProbablyBinaryFile, decodeText } from "./binary.js";
 
@@ -35,6 +36,47 @@ function isSkipped(name, includeSkipped) {
   return SKIPPED_DIRECTORIES.has(name);
 }
 
+// A walk reads files up to the first limit so one huge log cannot use up the
+// time budget. A file named as the search path is deliberate, so it is read
+// up to read_file's limit.
+const MAX_WALKED_FILE_BYTES = 4_000_000;
+const MAX_NAMED_FILE_BYTES = 32_000_000;
+const MAX_LISTED_SKIPPED_FOLDERS = 20;
+
+const counted = (count, noun) => `${count.toLocaleString("en-US")} ${noun}${count === 1 ? "" : "s"}`;
+
+// What a search left out, for its result. "No matches" must not read as "not
+// there" when part of the tree was never looked at: the result names it,
+// says how to include it, and is not complete. Binary files are the
+// exception: a text search has nothing to find in them, so they are counted
+// without making the result incomplete.
+function describeSkipped({ folders = [], moreFolders = 0, unreadable = 0, largeFiles = 0, binaryFiles = 0 }) {
+  const skipped = {};
+  const parts = [];
+  if (folders.length) {
+    skipped.folders = folders;
+    if (moreFolders) skipped.more_folders = moreFolders;
+    parts.push(`${counted(folders.length + moreFolders, "folder")} skipped by default (include_skipped: true searches them)`);
+  }
+  if (largeFiles) {
+    skipped.large_files = largeFiles;
+    parts.push(`${counted(largeFiles, "file")} over ${MAX_WALKED_FILE_BYTES / 1_000_000} MB (pass one as path to search it)`);
+  }
+  if (unreadable) {
+    skipped.unreadable = unreadable;
+    parts.push(`${counted(unreadable, "item")} that could not be read`);
+  }
+  if (binaryFiles) {
+    skipped.binary_files = binaryFiles;
+    parts.push(`${counted(binaryFiles, "binary file")} (extract_document reads PDF and Office files)`);
+  }
+  return {
+    fields: parts.length ? { skipped } : {},
+    note: parts.length ? `Not searched: ${parts.join("; ")}.` : "",
+    incomplete: Boolean(folders.length || largeFiles || unreadable),
+  };
+}
+
 // Wildcard patterns are translated into a regular expression so no external
 // program (findstr, Get-ChildItem -Filter, ripgrep) has to be present. Names
 // match case-insensitively and support {a,b} alternatives.
@@ -58,14 +100,17 @@ function globToMatcher(glob) {
   return glob === undefined ? null : globToRegExp(glob);
 }
 
+// Returns whether the walk was cut short, and what it did not enter: `folders`
+// (paths below root that are skipped by default, the first few by name and
+// the rest as a count) and the number of folders that could not be listed.
 function walk(root, { includeDirectories = false, onFile, onDirectory, deadline, includeSkipped = false }) {
   const stack = [root];
   let visited = 0;
-  let truncated = false;
+  const outcome = { truncated: false, folders: [], moreFolders: 0, unreadable: 0 };
 
   while (stack.length) {
     if (deadline && Date.now() > deadline) {
-      truncated = true;
+      outcome.truncated = true;
       break;
     }
 
@@ -74,28 +119,31 @@ function walk(root, { includeDirectories = false, onFile, onDirectory, deadline,
     try {
       entries = readdirSync(directory, { withFileTypes: true });
     } catch {
+      outcome.unreadable++;
       continue;
     }
 
     for (const entry of entries) {
       if (++visited > 200_000) {
-        truncated = true;
+        outcome.truncated = true;
         break;
       }
 
       const fullPath = join(directory, entry.name);
 
       if (entry.isDirectory()) {
-        if (isSkipped(entry.name, includeSkipped)) continue;
-        if (includeDirectories && onDirectory?.(fullPath, entry.name) === false) return { truncated };
-        stack.push(fullPath);
+        // A skipped folder can still be found by its name; it is not entered.
+        if (includeDirectories && onDirectory?.(fullPath, entry.name) === false) return outcome;
+        if (!isSkipped(entry.name, includeSkipped)) stack.push(fullPath);
+        else if (outcome.folders.length < MAX_LISTED_SKIPPED_FOLDERS) outcome.folders.push(relative(root, fullPath));
+        else outcome.moreFolders++;
       } else if (entry.isFile()) {
-        if (onFile?.(fullPath, entry.name) === false) return { truncated };
+        if (onFile?.(fullPath, entry.name) === false) return outcome;
       }
     }
   }
 
-  return { truncated };
+  return outcome;
 }
 
 export function searchFilesTool(args = {}) {
@@ -110,11 +158,12 @@ export function searchFilesTool(args = {}) {
   let regex;
   let matcher;
   let isPrivate;
+  let rootStats;
   try {
     isPrivate = createPrivateFileChecker();
     if (isPrivate(rootPath)) return { path: rootPath, error: describeProtection(rootPath) };
     if (!existsSync(rootPath)) return { path: rootPath, error: "Search path does not exist.", complete: false };
-    const rootStats = statSync(rootPath);
+    rootStats = statSync(rootPath);
     if (!rootStats.isFile() && !rootStats.isDirectory()) return { path: rootPath, error: "Search path must be a regular file or directory.", complete: false };
     regex = compileSearchPattern(pattern, args.case_sensitive === true);
     matcher = globToMatcher(args.glob);
@@ -125,6 +174,20 @@ export function searchFilesTool(args = {}) {
   const matches = [];
   let filesScanned = 0;
   let stopReason = "";
+  const left = { largeFiles: 0, binaryFiles: 0, unreadable: 0 };
+  const namedFile = rootStats.isFile();
+  if (namedFile) {
+    // The file the model asked about: say why it cannot be searched instead
+    // of answering "no matches" about a file that was never read.
+    if (rootStats.size > MAX_NAMED_FILE_BYTES) {
+      return { pattern: String(pattern ?? ""), path: rootPath, size_bytes: rootStats.size, complete: false,
+        error: `File is larger than the ${MAX_NAMED_FILE_BYTES / 1_000_000} MB search_files limit, so it was not searched. Use run_shell for a targeted search.` };
+    }
+    if (isProbablyBinaryFile(rootPath)) {
+      return { pattern: String(pattern ?? ""), path: rootPath, complete: false,
+        error: "File looks like binary data, so it was not searched. extract_document reads PDF and Office files; use run_shell for other formats." };
+    }
+  }
 
   const inspectFile = (fullPath, name) => {
     if (matches.length >= maxResults) {
@@ -133,9 +196,13 @@ export function searchFilesTool(args = {}) {
     }
     if (matcher && !matcher.test(name)) return undefined;
     let stats;
-    try { stats = statSync(fullPath); } catch { return undefined; }
-    if (stats.size > 4_000_000 || isPrivate(fullPath, stats)) return undefined;
-    if (isProbablyBinaryFile(fullPath)) return undefined;
+    try { stats = statSync(fullPath); } catch { left.unreadable++; return undefined; }
+    // Private files are left out without a trace: they are not the model's to search.
+    if (isPrivate(fullPath, stats)) return undefined;
+    if (!namedFile) {
+      if (stats.size > MAX_WALKED_FILE_BYTES) { left.largeFiles++; return undefined; }
+      if (isProbablyBinaryFile(fullPath)) { left.binaryFiles++; return undefined; }
+    }
 
     filesScanned++;
 
@@ -143,6 +210,8 @@ export function searchFilesTool(args = {}) {
     try {
       content = decodeText(readFileSync(fullPath)).text;
     } catch {
+      filesScanned--;
+      left.unreadable++;
       return undefined;
     }
 
@@ -166,38 +235,28 @@ export function searchFilesTool(args = {}) {
     return undefined;
   };
 
-  let walkResult;
+  let walkResult = { truncated: false };
   try {
-    if (existsSync(rootPath) && statSync(rootPath).isFile()) {
-      walkResult = { truncated: false };
-      inspectFile(rootPath, basename(rootPath));
-    } else {
-      walkResult = walk(rootPath, { onFile: inspectFile, deadline });
-    }
+    if (namedFile) inspectFile(rootPath, basename(rootPath));
+    else walkResult = walk(rootPath, { onFile: inspectFile, deadline, includeSkipped: args.include_skipped === true });
   } catch (err) {
     return { pattern, path: rootPath, error: err.message };
   }
 
-  if (!matches.length) {
-    return {
-      pattern: String(pattern ?? ""),
-      path: rootPath,
-      files_scanned: filesScanned,
-      matches: [],
-      complete: !stopReason && !walkResult?.truncated,
-      note: stopReason || (walkResult?.truncated ? "Directory walk was cut short by the search limits." : "No matches found. Widen the pattern or drop the glob filter."),
-    };
-  }
+  const skipped = describeSkipped({ ...walkResult, ...left, unreadable: left.unreadable + (walkResult.unreadable ?? 0) });
+  const limit = stopReason || (walkResult.truncated ? "Directory walk was cut short by the search limits." : "");
+  const nothing = skipped.note ? "No matches in what was searched." : "No matches found. Widen the pattern or drop the glob filter.";
+  const note = [limit || (matches.length ? "" : nothing), skipped.note].filter(Boolean).join(" ");
 
   return {
     pattern: String(pattern ?? ""),
     path: rootPath,
     files_scanned: filesScanned,
-    match_count: matches.length,
+    ...(matches.length ? { match_count: matches.length } : {}),
     matches,
-    complete: !stopReason && !walkResult?.truncated,
-    ...(stopReason ? { note: stopReason } : {}),
-    ...(walkResult?.truncated && !stopReason ? { note: "Directory walk was cut short by the search limits." } : {}),
+    complete: !limit && !skipped.incomplete,
+    ...skipped.fields,
+    ...(note ? { note } : {}),
   };
 }
 
@@ -236,32 +295,122 @@ export function findFilesTool(args = {}) {
     return undefined;
   };
 
+  let walkResult = {};
   try {
     if (existsSync(rootPath) && !statSync(rootPath).isDirectory()) {
       if (matcher.test(basename(rootPath))) found.push(rootPath);
     } else {
-      const result = walk(rootPath, {
+      walkResult = walk(rootPath, {
         includeDirectories,
         onFile: collect,
         onDirectory: collect,
         deadline: Date.now() + SEARCH_WORK_BUDGET_MS,
+        includeSkipped: args.include_skipped === true,
       });
-      cutShort = !capped && result.truncated === true;
+      cutShort = !capped && walkResult.truncated === true;
     }
   } catch (err) {
     return { pattern: String(args.pattern ?? ""), path: rootPath, error: err.message };
   }
+
+  const skipped = describeSkipped(walkResult);
+  const limit = capped ? `Stopped at ${maxResults} results (max_results cap).`
+    : cutShort ? "Directory walk was cut short by the search limits; names may exist that were not reached. Search a narrower directory." : "";
+  const nothing = skipped.note ? "No names matched in what was searched." : "No names matched. Widen the pattern or search a different directory.";
+  const note = [limit || (found.length ? "" : nothing), skipped.note].filter(Boolean).join(" ");
 
   return {
     pattern: String(args.pattern ?? ""),
     path: rootPath,
     count: found.length,
     files: found,
-    complete: !capped && !cutShort,
-    ...(capped ? { truncated: true, note: `Stopped at ${maxResults} results (max_results cap).` } : {}),
-    ...(cutShort ? { truncated: true, note: "Directory walk was cut short by the search limits; names may exist that were not reached. Search a narrower directory." } : {}),
-    ...(found.length || cutShort ? {} : { note: "No names matched. Widen the pattern or search a different directory." }),
+    complete: !limit && !skipped.incomplete,
+    ...(limit ? { truncated: true } : {}),
+    ...skipped.fields,
+    ...(note ? { note } : {}),
   };
+}
+
+// --- Listing a folder ----------------------------------------------------------
+
+const DEFAULT_LIST_ITEMS = 200;
+const MAX_LIST_ITEMS = 500;
+// Ordering by date or size reads the details of every entry first.
+const MAX_SORTED_ENTRIES = 20_000;
+const LIST_ORDERS = ["name", "modified", "size"];
+
+function entryType(entry) {
+  return entry.isDirectory() ? "dir" : entry.isSymbolicLink() ? "link" : entry.isFile() ? "file" : "other";
+}
+
+// One entry as the model sees it. Whole seconds tell files apart and keep a
+// long listing short; a folder's own size says nothing about its contents,
+// so only files have one. An entry that cannot be read keeps its name and type.
+function describeEntry(directory, entry) {
+  const described = { name: entry.name, type: entryType(entry) };
+  try {
+    const stats = lstatSync(join(directory, entry.name));
+    if (described.type === "file") described.size_bytes = stats.size;
+    described.modified = stats.mtime.toISOString().replace(/\.\d+Z$/, "Z");
+  } catch {}
+  return described;
+}
+
+// The same order on every system: by name without regard to case.
+function byName(a, b) {
+  const left = a.name.toLowerCase(), right = b.name.toLowerCase();
+  return left < right ? -1 : left > right ? 1 : a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+}
+// Newest or largest first; entries without the detail come last, by name.
+const descendingBy = (field) => (a, b) => {
+  if (a[field] === undefined || b[field] === undefined) return (a[field] === undefined) - (b[field] === undefined) || byName(a, b);
+  return a[field] < b[field] ? 1 : a[field] > b[field] ? -1 : byName(a, b);
+};
+const LIST_COMPARATORS = { modified: descendingBy("modified"), size: descendingBy("size_bytes") };
+
+function wholeNumber(value, fallback) {
+  return Number.isInteger(value) && value > 0 ? value : fallback;
+}
+
+export function listFilesTool(args = {}) {
+  const fullPath = resolveAbsPath(args.path || ".");
+  const order = args.sort ?? "name";
+  if (!LIST_ORDERS.includes(order)) return { path: fullPath, error: `sort must be one of: ${LIST_ORDERS.join(", ")}.` };
+  const start = wholeNumber(args.start, 1);
+  const maxItems = Math.min(wholeNumber(args.max_items, DEFAULT_LIST_ITEMS), MAX_LIST_ITEMS);
+
+  try {
+    const entries = readdirSync(fullPath, { withFileTypes: true });
+    const total = entries.length;
+    if (start > Math.max(total, 1)) {
+      return { path: fullPath, total_items: total, error: `start ${start} is past the end of the listing (${total} entries).` };
+    }
+    let page;
+    if (order === "name") {
+      // Only the entries of this page are looked up.
+      page = entries.sort(byName).slice(start - 1, start - 1 + maxItems).map((entry) => describeEntry(fullPath, entry));
+    } else {
+      if (total > MAX_SORTED_ENTRIES) {
+        return { path: fullPath, total_items: total,
+          error: `This folder has ${total.toLocaleString("en-US")} entries; ordering by ${order} is limited to ${MAX_SORTED_ENTRIES.toLocaleString("en-US")}. List it by name, or narrow it with find_files.` };
+      }
+      page = entries.map((entry) => describeEntry(fullPath, entry)).sort(LIST_COMPARATORS[order]).slice(start - 1, start - 1 + maxItems);
+    }
+    const end = start - 1 + page.length;
+    return {
+      path: fullPath,
+      total_items: total,
+      start,
+      files: page,
+      ...(end < total ? {
+        truncated: true,
+        next_start: end + 1,
+        note: `Entries ${start}-${end} of ${total}, ordered by ${order}. Pass start ${end + 1} for the next page.`,
+      } : {}),
+    };
+  } catch (err) {
+    return { path: fullPath, error: err.message };
+  }
 }
 
 export function fileInfoTool(args = {}) {
@@ -403,6 +552,65 @@ function copyThenRemove(source, destination) {
     throw new Error(`Cross-volume move failed while copying; the source was not changed: ${err.message}`);
   }
   rmSync(source, { recursive: true, force: true });
+}
+
+// --- Copying -------------------------------------------------------------------
+
+const PRIVATE_SOURCE = "EDITH private configuration is not exposed to the model.";
+
+// A folder is copied entry by entry without blocking other chats. Each entry
+// is checked first: a private file anywhere in the tree (also one reached by a
+// link) stops the copy, and so does stopping the request.
+async function copyTree(source, destination, { isPrivate, signal }) {
+  // Creating the folder here fails when it exists, so everything in it
+  // afterwards is this copy's own and can be removed if the copy fails.
+  await mkdir(destination);
+  const options = {
+    recursive: true, force: false, errorOnExist: true,
+    filter: (entry) => {
+      if (signal?.aborted) throw new Error("Copy cancelled.");
+      if (isPrivate(entry)) throw new Error(`${PRIVATE_SOURCE} The folder contains ${entry}.`);
+      return true;
+    },
+  };
+  try {
+    for (const name of await readdir(source)) await cp(join(source, name), join(destination, name), options);
+  } catch (err) {
+    await rm(destination, { recursive: true, force: true });
+    throw new Error(`${err.message} Nothing was copied.`);
+  }
+}
+
+// Like move_path, a copy never replaces what is already there. It is also a
+// second way to read a file, so it follows the read rules for its source and
+// the write rules for its destination.
+export async function copyPathTool(args = {}, context = {}) {
+  if (!args.source || !args.destination) return { error: "copy_path needs both source and destination." };
+  const source = resolveAbsPath(args.source);
+  const destination = resolveAbsPath(args.destination);
+  try {
+    const isPrivate = createPrivateFileChecker();
+    if (isPrivate(source)) return { source, destination, error: PRIVATE_SOURCE };
+    const protection = describeProtection(destination);
+    if (protection) return { source, destination, error: protection };
+    if (!existsSync(source)) return { source, destination, error: `Source does not exist: ${source}` };
+    // lstat: a dangling link at the destination is still something there.
+    if (lstatSync(destination, { throwIfNoEntry: false })) {
+      return { source, destination, error: `Destination already exists: ${destination}. EDITH never overwrites on copy.` };
+    }
+    const stats = statSync(source);
+    if (!stats.isDirectory()) {
+      await copyFile(source, destination, fsConstants.COPYFILE_EXCL);
+      return { source, destination, action: "copied", type: "file", size_bytes: stats.size };
+    }
+    if (holdsConfigDirectory(source)) {
+      return { source, destination, error: "This folder contains EDITH's own directory, which holds private configuration. Copy a narrower folder." };
+    }
+    await copyTree(source, destination, { isPrivate, signal: context.signal });
+    return { source, destination, action: "copied", type: "dir" };
+  } catch (err) {
+    return { source, destination, error: err.message };
+  }
 }
 
 export function makeDirectoryTool(args = {}) {

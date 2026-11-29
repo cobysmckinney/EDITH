@@ -5,7 +5,8 @@ import { saveMemory, readMemory } from "../memory.js";
 import { readBuiltInSkills } from "../built-in-skills.js";
 import { checkSkillSafety, checkMemorySafety } from "./safety.js";
 import { saveLearnedSkill, readSkillFile, archiveSkill, SKILL_FILE_NAME } from "./skill-store.js";
-import { queueSuggestion, takeSuggestion } from "./state.js";
+import { queueSuggestion, findSuggestion, takeSuggestion } from "./state.js";
+import { rememberLearnedMemory } from "./memory-undo.js";
 
 const STOP_WORDS = new Set(["a", "an", "and", "the", "to", "of", "for", "in", "on", "with", "or", "use", "when", "it", "is", "by", "from", "this", "that", "your", "my"]);
 const tokens = (text) => new Set(String(text ?? "").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length > 1 && !STOP_WORDS.has(word)));
@@ -67,7 +68,7 @@ function resolveMode(proposal, skills) {
 
 function noticeText(result) {
   if (result.status === "queued") return `EDITH suggests ${result.mode === "update" ? `an update to the skill ${result.name}` : `a new skill: ${result.name}`}. Review it on the Skills page.`;
-  if (result.kind === "memory") return `EDITH saved a memory: ${result.name}`;
+  if (result.kind === "memory") return `EDITH ${result.action === "updated" ? "updated" : "saved"} a memory: ${result.name}`;
   return result.action === "created" ? `EDITH learned a new skill: ${result.name}` : `EDITH updated the skill ${result.name} (version ${result.version})`;
 }
 
@@ -80,15 +81,21 @@ function memoryToSave(proposed) {
   return { memory: replaces && replaces !== memory.name ? { ...memory, replaces } : memory };
 }
 
+// The memory is saved either way: without the record it is only not undoable.
+function undoStamp(saved) {
+  try { return rememberLearnedMemory(saved); } catch { return null; }
+}
+
 function writeSkill({ mode, skill }, sessionId) {
   const saved = saveLearnedSkill({ skill, sessionId, mode });
   return { status: "applied", kind: "skill", ...saved };
 }
 
 // mode: "auto" applies, "suggest" queues; an update of a skill whose text the
-// reflection never saw (see resolveTarget) is always queued for review.
+// reflection never saw (see resolveTarget), or of one learned with /learn, is
+// always queued for review. reviewed: the user approved this very proposal.
 // Returns a result with a notice text, or { status: "rejected"|"skipped", reasons }.
-export function applyProposal(proposal, { mode, sessionId = "", skills = [], reason = "", seenSkills = null }) {
+export function applyProposal(proposal, { mode, sessionId = "", skills = [], reason = "", seenSkills = null, reviewed = false }) {
   if (!proposal || proposal.action === "none") return { status: "skipped", reasons: ["none"] };
   if (proposal.action === "save_memory") {
     const safety = checkMemorySafety(proposal.memory);
@@ -98,19 +105,27 @@ export function applyProposal(proposal, { mode, sessionId = "", skills = [], rea
     if (mode === "suggest") {
       const queued = queueSuggestion({ kind: "memory", memory: proposal.memory, sessionId, reason });
       const result = { status: "queued", kind: "memory", name: proposal.memory.name, suggestionId: queued.id };
-      return { ...result, text: `EDITH suggests remembering: ${proposal.memory.description}. Review it on the Skills page.` };
+      return { ...result, text: `EDITH suggests remembering: ${proposal.memory.description}. Review it on the Memory page.` };
     }
+    let saved;
     try {
-      saveMemory({ ...target.memory, provenance: "inferred" });
+      // A guess, with the conversation it was taken from.
+      saved = saveMemory({ ...target.memory, provenance: "inferred" }, { learnedFrom: sessionId || undefined });
     } catch (error) { return { status: "rejected", kind: "memory", reasons: ["memory_refused"], error: error.message }; }
-    const result = { status: "applied", kind: "memory", action: "saved", name: proposal.memory.name };
+    // A memory the loop created can be undone from its notice (version: the
+    // stamp undoLearnedMemory checks); one it rewrote in place cannot.
+    const result = { status: "applied", kind: "memory", action: saved.created ? "created" : "updated", name: saved.name,
+      version: saved.created ? undoStamp(saved) : null };
     return { ...result, text: noticeText(result) };
   }
   const target = resolveTarget(proposal, skills, seenSkills);
   if (target.rejected) return { status: "rejected", kind: "skill", reasons: [target.rejected] };
   const safety = checkSkillSafety(target.skill, { builtInNames: builtInNames() });
   if (!safety.ok) return { status: "rejected", kind: "skill", reasons: safety.reasons };
-  if (mode === "suggest" || target.unseen) {
+  // A skill learned from the user's documents (/learn) follows those
+  // documents: the background review may propose a change, never make one.
+  const fromSource = !reviewed && target.mode === "update" && Boolean(readSkillFile(target.skill.name)?.meta?.source);
+  if (mode === "suggest" || target.unseen || fromSource) {
     const queued = queueSuggestion({ kind: "skill", mode: target.mode, skill: target.skill, sessionId,
       reason: proposal.patch_reason || reason });
     const result = { status: "queued", kind: "skill", mode: target.mode, name: target.skill.name, suggestionId: queued.id };
@@ -121,8 +136,16 @@ export function applyProposal(proposal, { mode, sessionId = "", skills = [], rea
 }
 
 // Approves a queued suggestion: re-checked against the skills as they are now.
+// It leaves the queue only once it is applied; refused (the result says why)
+// or failed with an error, it stays for another try or a rejection.
 export function approveSuggestion(id, skills) {
-  const suggestion = takeSuggestion(id);
+  const result = applySuggestion(findSuggestion(id), skills);
+  // The change is made: a queue that cannot be rewritten must not report it as failed.
+  if (result.status === "applied") { try { takeSuggestion(id); } catch { /* stays listed; rejecting it removes it */ } }
+  return result;
+}
+
+function applySuggestion(suggestion, skills) {
   if (suggestion.kind === "memory") {
     return applyProposal({ action: "save_memory", memory: suggestion.memory }, { mode: "auto", sessionId: suggestion.sessionId });
   }
@@ -132,7 +155,7 @@ export function approveSuggestion(id, skills) {
   }
   if (suggestion.kind === "merge") return applyMerge(suggestion, suggestion.sessionId);
   return applyProposal({ action: suggestion.mode === "update" ? "update_skill" : "create_skill", skill: suggestion.skill,
-    patch_reason: suggestion.reason }, { mode: "auto", sessionId: suggestion.sessionId, skills });
+    patch_reason: suggestion.reason }, { mode: "auto", sessionId: suggestion.sessionId, skills, reviewed: true });
 }
 
 // A curator merge: the merged text becomes a new version of `into` (its

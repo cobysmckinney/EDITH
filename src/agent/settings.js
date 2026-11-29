@@ -2,36 +2,32 @@
 // guidance, the tool-round limit, and model/tool-mode/provider changes.
 // Every model and tool-mode change goes through selectModel and setToolMode,
 // so the saved provider list stays in step.
-import { CONFIG_PATH, DEFAULT_MAX_TOOL_ROUNDS, HARD_MAX_TOOL_ROUNDS } from "../constants.js";
+import { CONFIG_PATH } from "../constants.js";
+import { parseSetting } from "../settings-registry.js";
 import { TOOL_DEFINITIONS, isReadOnlyTool } from "../tool-definitions.js";
 import { readSubagentProfiles, delegateTaskDefinition } from "../subagents/profiles.js";
 import { readSubagentSettings, applySubagentSettings } from "../subagents/settings.js";
 import {
   readSavedConfig, saveConfig, readAgentsContext, readWorkspaceGuidance, saveGuidance,
-  normalizeConfigValue, normalizeToolMode, guidanceSharingEnabled, ensureExtensionDirs,
+  normalizeConfigValue, normalizeToolMode, guidanceSharingEnabled, ensureExtensionDirs, freshConfigWarnings,
 } from "../config.js";
 import { changeModel } from "../api.js";
-import { readBuiltInSkills, readUserSkills, loadCustomTools } from "../extensions.js";
+import { readBuiltInSkills, readUserSkills, loadCustomTools, customToolLoadWarnings } from "../extensions.js";
 import { TOOL_REGISTRY } from "../tools.js";
-import { updateActiveProvider, findProvider, providerConfigValues, providerToolMode } from "../providers.js";
+import { workspaceAgentsPath } from "../paths.js";
+import { updateActiveProvider, findProvider, providerConfigValues, providerToolMode, sameEndpoint, keyNeededMessage } from "../providers.js";
 import { leaseComputerTools } from "./computer-lease.js";
 import { bindFeatureHandlers } from "../features/index.js";
 
 export const OTHER_WORK_ACTIVE_MESSAGE = "Another chat is working. Wait for it or stop it before changing the model, provider or tool mode.";
 
+// MAX_TOOL_ROUNDS as the registry reads it (src/settings-registry.js);
+// throws with the reason when the value is not valid.
 export function normalizeMaxToolRounds(value) {
-  if (value === undefined || value === null || value === "") {
-    return DEFAULT_MAX_TOOL_ROUNDS;
-  }
-
-  const numeric = typeof value === "string" ? Number(value.trim()) : value;
-  if (!Number.isInteger(numeric) || numeric < 1) {
-    throw new Error(
-      `MAX_TOOL_ROUNDS must be a whole number of at least 1 (got ${JSON.stringify(value)}).`
-    );
-  }
-
-  return Math.min(numeric, HARD_MAX_TOOL_ROUNDS);
+  const warnings = [];
+  const rounds = parseSetting("MAX_TOOL_ROUNDS", value, { warnings });
+  if (warnings.length) throw new Error(warnings[0]);
+  return rounds;
 }
 
 export function installSettings(ctx) {
@@ -45,6 +41,7 @@ export function installSettings(ctx) {
     if (ctx.closed) return;
     ctx.userSkills = skills;
     ctx.userTools = tools;
+    reportCustomToolErrors(tools);
     refreshSubagents();
     // Scheduled runs without computer permission never see those tools.
     const excluded = new Set(dependencies.excludeTools ?? []);
@@ -56,14 +53,24 @@ export function installSettings(ctx) {
       ...TOOL_DEFINITIONS.map((definition) => definition.function.name === delegate.function.name ? delegate : definition),
       ...ctx.userTools.filter((t) => !t.error).map((t) => t.definition),
     ].filter((definition) => !excluded.has(definition.function.name));
-    ctx.combinedToolRegistry = leaseComputerTools(ctx, { ...TOOL_REGISTRY, ...bindFeatureHandlers(ctx.featureStates, ctx.agentId, { ui, headless: () => dependencies?.headless === true || ui.headless === true,
+    ctx.combinedToolRegistry = leaseComputerTools(ctx, { ...TOOL_REGISTRY, ...bindFeatureHandlers(ctx.featureStates, ctx.agentId, { ui, headless: () => ctx.isHeadless(),
       taskId: () => ctx.activeTaskEvidence?.taskId ?? null }), ...agentToolHandlers,
-      load_tools: (args) => ctx.loadToolsHandler(args), propose_plan: (args, context) => ctx.proposePlan(args, context) });
+      load_tools: (args) => ctx.loadToolsHandler(args), propose_plan: (args, context) => ctx.proposePlan(args, context),
+      ask_user: (args, context) => ctx.askUser(args, context) });
     for (const tool of ctx.userTools) {
       if (!tool.error) {
         ctx.combinedToolRegistry[tool.name] = tool.execute;
       }
     }
+  }
+
+  // A tool file in ~/.edith/tools that fails to load is left out of the
+  // model's tools; each one is reported once per change, like subagents.
+  function reportCustomToolErrors(tools) {
+    const warnings = customToolLoadWarnings(tools);
+    const notice = warnings.join("\n");
+    if (notice && notice !== ctx.customToolWarnings) for (const warning of warnings) ui.activity(warning, "warning");
+    ctx.customToolWarnings = notice;
   }
 
   // Personal subagents in ~/.edith/subagents, with the overrides from
@@ -90,16 +97,21 @@ export function installSettings(ctx) {
     ctx.publishMeta();
   }
 
-  // Re-read each request so editing ~/.edith/config takes effect without a restart.
+  // Re-read each request so editing ~/.edith/config takes effect without a
+  // restart. Returns the problem with the saved value ("" when none); the
+  // default is used then.
   function refreshLimits() {
-    try {
-      ctx.maxToolRounds = normalizeMaxToolRounds(readSavedConfig().MAX_TOOL_ROUNDS);
-      return "";
-    } catch (err) {
-      ctx.maxToolRounds = DEFAULT_MAX_TOOL_ROUNDS;
-      return err.message;
-    }
+    const warnings = [];
+    let saved;
+    try { saved = readSavedConfig().MAX_TOOL_ROUNDS; } catch (err) { warnings.push(err.message); }
+    ctx.maxToolRounds = parseSetting("MAX_TOOL_ROUNDS", saved, { warnings });
+    return warnings[0] ?? "";
   }
+
+  // The configuration warnings of a request that this chat has not shown
+  // yet: each problem is reported once, when it appears.
+  const shownConfigWarnings = {};
+  const newConfigWarnings = (warnings) => freshConfigWarnings(shownConfigWarnings, warnings);
 
   // Model, endpoint, key and tool mode live in process.env and are read by
   // every request, so they change only while no other agent is working.
@@ -147,7 +159,7 @@ export function installSettings(ctx) {
   function useChatModel({ providerId, model }, { within = null } = {}) {
     if (ctx.operation && ctx.operation !== within) throw new Error("Finish or stop the current task in this chat first.");
     const provider = findProvider(providerId);
-    if ((provider.kind ?? "api") === "api" && !provider.apiKey) throw new Error(`${provider.name} has no saved API key. Add one in Settings, Providers.`);
+    if ((provider.kind ?? "api") === "api" && !provider.apiKey) throw new Error(`${provider.name} has no saved API key. Add one in Settings, Models.`);
     const chosen = normalizeConfigValue("MODEL", String(model ?? "").trim());
     if (!chosen) throw new Error("Choose a model.");
     ctx.selection = { providerId: provider.id, model: chosen };
@@ -157,7 +169,29 @@ export function installSettings(ctx) {
     return { ...ctx.selection };
   }
 
+  // True when API_URL would move to an address the current key was not
+  // entered for (sameEndpoint), so the change needs that address's key.
+  function endpointNeedsKey(apiUrl) {
+    return Boolean(process.env.API_KEY) && !sameEndpoint(process.env.API_URL, normalizeConfigValue("API_URL", apiUrl));
+  }
+
+  // Changes API_URL, with the key for it when the address is a new one. Both
+  // are saved in one write, so no request pairs the old key with the new address.
+  function updateEndpoint(apiUrl, apiKey = "") {
+    assertNoOtherWork();
+    const url = normalizeConfigValue("API_URL", apiUrl);
+    if (!apiKey && endpointNeedsKey(url)) throw new Error(keyNeededMessage(url));
+    const values = { API_URL: url, ...(apiKey ? { API_KEY: normalizeConfigValue("API_KEY", apiKey) } : {}) };
+    saveConfig(values);
+    Object.assign(process.env, values);
+    publishMeta();
+    ui.activity(`${Object.keys(values).join(" and ")} updated in ${CONFIG_PATH}`);
+    settingsChanged();
+    return url;
+  }
+
   function updateConfigValue(key, value) {
+    if (key === "API_URL") return updateEndpoint(value);
     assertNoOtherWork();
     if (key === 'TOOL_MODE' && process.env.MODEL_RUNTIME && process.env.MODEL_RUNTIME !== 'api' && normalizeToolMode(value) !== 'bridge') {
       throw new Error('Local sign-in providers use EDITH’s text bridge.');
@@ -182,8 +216,11 @@ export function installSettings(ctx) {
 
   async function editAgents() {
     refreshGuidance();
-    const original = readWorkspaceGuidance();
-    const saved = await ui.editGuidance(original, (draft) => saveGuidance(draft, original));
+    // The file of the folder this chat works in, named once: the save runs
+    // after the editor closes.
+    const path = workspaceAgentsPath();
+    const original = readWorkspaceGuidance(path);
+    const saved = await ui.editGuidance(original, (draft) => saveGuidance(draft, original, path));
     if (saved !== null) {
       refreshGuidance();
       ui.activity(`AGENTS.md saved (${saved.length} characters; ${ctx.guidanceEnabled ? "enabled" : "disabled"})`);
@@ -241,5 +278,5 @@ export function installSettings(ctx) {
     settingsChanged();
   }
 
-  Object.assign(ctx, { refreshExtensions, refreshSubagents, refreshGuidance, refreshLimits, updateConfigValue, editAgents, setToolMode, selectModel, useProvider, useChatModel, currentModel, syncSettings, selectedProvider });
+  Object.assign(ctx, { refreshExtensions, refreshSubagents, refreshGuidance, refreshLimits, newConfigWarnings, settingsChanged, updateConfigValue, updateEndpoint, endpointNeedsKey, editAgents, setToolMode, selectModel, useProvider, useChatModel, currentModel, syncSettings, selectedProvider });
 }

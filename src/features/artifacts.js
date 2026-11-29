@@ -1,23 +1,23 @@
-// Feature module: artifacts. EDITH creates a document (an HTML page, a PDF,
-// a PowerPoint presentation or an Excel workbook) as a real file and the
-// desktop app shows it beside the conversation, in the Artifacts panel.
+// Feature module: artifacts. EDITH creates a document (an HTML page, a PDF
+// or a PowerPoint presentation) as a real file and the desktop app shows it
+// beside the conversation, in the Artifacts panel. An Excel workbook that
+// write_document saves (src/features/documents.js) is shown there too.
 //
 // The files are written here, in any EDITH process (src/artifacts/). Showing
 // them is the desktop app's part (src/desktop/artifact-view.js): the terminal
 // and scheduled runs create the same files and report their paths.
+import { readFileSync } from "node:fs";
 import {
   ArtifactRefusal, checkCreateRequest, checkShowRequest, createArtifactFile, describeCreateRequest, resolveTarget,
 } from "../artifacts/create.js";
-import { ARTIFACT_TYPES, ARTIFACT_KINDS } from "../artifacts/kinds.js";
+import { ARTIFACT_TYPES, ARTIFACT_KINDS, CREATABLE_TYPES } from "../artifacts/kinds.js";
 import { CHART_TYPES, PPTX_LIMITS } from "../artifacts/pptx-writer.js";
-import { XLSX_LIMITS } from "../artifacts/xlsx-writer.js";
 import { PDF_PAGE_SIZES } from "../artifacts/host.js";
+import { parsePresentation, presentationOutline } from "../artifacts/pptx-preview.js";
 import {
   announceArtifact, createArtifactState, findArtifact, listArtifacts, registerArtifact, resetArtifacts, restoreArtifacts, saveArtifacts,
   validateSavedArtifacts,
 } from "../artifacts/store.js";
-import { parsePresentation, presentationOutline } from "../artifacts/pptx-preview.js";
-import { readFileSync } from "node:fs";
 import { recordDiagnostic } from "../diagnostics.js";
 
 export const CREATE_ARTIFACT_TOOL = "create_artifact";
@@ -33,15 +33,15 @@ const createDefinition = {
       "charts drawn with inline SVG or canvas). The panel is offline: scripts, styles, fonts and images from the internet do not load. " +
       "type pdf: pass html written for print; EDITH prints it to PDF (use CSS such as @page and page-break-before; same offline rule). " +
       "type pptx: pass slides; EDITH lays out and styles each one, so describe content, not coordinates. " +
-      "type xlsx: pass sheets with columns and rows; text starting with = is a formula. " +
       "The result gives the file's path. To change an artifact, call again with that path and overwrite: true. " +
-      "Use this when the user asks for a document, report, page, deck or spreadsheet; answer ordinary questions in the conversation.",
+      "Use this when the user asks for a page, report, PDF or slide deck; answer ordinary questions in the conversation. " +
+      "Word and Excel files are write_document's (a workbook it saves opens in the panel too).",
     parameters: {
       type: "object",
       properties: {
-        type: { type: "string", enum: ARTIFACT_TYPES, description: "html (page), pdf, pptx (PowerPoint) or xlsx (Excel)." },
+        type: { type: "string", enum: CREATABLE_TYPES, description: "html (page), pdf or pptx (PowerPoint)." },
         title: { type: "string", description: "Short name of the document; shown on its card and used for the file name." },
-        path: { type: "string", description: "Optional. Where to save the file (or a folder to save it in). Default: EDITH's artifacts folder, or the chat's working folder when one is chosen." },
+        path: { type: "string", description: "Optional. Where to save the file (or an existing folder to save it in). Default: EDITH's artifacts folder, or the chat's working folder when one is chosen." },
         overwrite: { type: "boolean", description: "Replace the file at path if it exists. Default false." },
         html: { type: "string", description: "html, pdf: the complete HTML document." },
         page: {
@@ -74,6 +74,8 @@ const createDefinition = {
                 type: "object", description: "A local PNG, JPEG or GIF file.",
                 properties: { path: { type: "string" }, caption: { type: "string" } }, required: ["path"],
               },
+              // Cells mix text and numbers, which the host's schema subset
+              // cannot say; the writer checks every row and cell itself.
               table: {
                 type: "object", description: "{ columns: [header texts], rows: [[cell, ...], ...] }. A cell is text or a number (numbers are right-aligned).",
                 properties: { columns: { type: "array", items: { type: "string" } } },
@@ -95,23 +97,6 @@ const createDefinition = {
         theme: {
           type: "object", description: "pptx only. accent: a color such as \"#2563EB\". dark: a dark deck. font: a font name such as \"Calibri\".",
           properties: { accent: { type: "string" }, dark: { type: "boolean" }, font: { type: "string" } },
-        },
-        sheets: {
-          type: "array", maxItems: XLSX_LIMITS.sheets,
-          description: "xlsx only. One object per sheet: { name, columns, rows }. columns: header texts, or { header, width, format } with format " +
-            "text, integer, number, currency, percent, date, datetime or an Excel format code. rows: lists of cells in column order (or objects keyed by header). " +
-            "A cell is a number, text, true/false, null, a formula such as \"=SUM(B2:B9)\" (row 1 is the header row) or { value, format, bold }. " +
-            "With a date format, \"2026-11-26\" is stored as a date. For a large table, write a CSV file first and pass csv instead of rows. " +
-            "Example: [{ name: \"Sales\", columns: [\"Region\", { header: \"Revenue\", format: \"currency\" }], rows: [[\"North\", 1200], [\"South\", 800], [\"Total\", \"=SUM(B2:B3)\"]] }]",
-          items: {
-            type: "object",
-            properties: {
-              name: { type: "string", description: "Sheet name, at most 31 characters." },
-              csv: { type: "string", description: "Path of a CSV file to take the rows from (its first row names the columns), instead of rows." },
-              freeze_header: { type: "boolean", description: "Keep the header row in view (default true)." },
-              filter: { type: "boolean", description: "Add filter buttons to the header row." },
-            },
-          },
         },
       },
       required: ["type", "title"],
@@ -153,7 +138,7 @@ export async function createArtifactTool(args = {}, context = {}) {
   catch (error) {
     if (context.signal?.aborted) throw error;
     if (error instanceof ArtifactRefusal) return refusal(error);
-    recordDiagnostic("artifact_create_failed", { kind: request.type, error });
+    recordDiagnostic("artifact_create_failed", { kind: request.type, status: String(error.cause?.code ?? error.code ?? "error") });
     return { error: error.message };
   }
   const record = registerArtifact(context.state, { kind: request.type, title: request.title, path: written.path, bytes: written.bytes });
@@ -201,11 +186,20 @@ createDefinition.approvalDetail = (args = {}) => {
   return { approval_text: describeCreateRequest(request, target) };
 };
 
+// Turns that ask for a page, a PDF or slides load the tools with the turn.
+const ARTIFACT_CUE = /\b(?:pdfs?|pptx|power ?points?|slide ?decks?|slides|presentations?|html|web ?pages?|artifacts?|one-pagers?)\b/i;
+const titleOf = (args = {}) => (typeof args.title === "string" ? args.title : "");
+
 export default {
   name: "artifacts",
   definitions: [createDefinition, showDefinition],
   readOnly: [SHOW_ARTIFACT_TOOL],
   handlers: { [CREATE_ARTIFACT_TOOL]: createArtifactTool, [SHOW_ARTIFACT_TOOL]: showArtifactTool },
+  // How its steps read (src/tool-presentation.js).
+  present: {
+    [CREATE_ARTIFACT_TOOL]: { label: "Creating document", target: titleOf },
+    [SHOW_ARTIFACT_TOOL]: { label: "Showing document" },
+  },
   // A malformed request is refused before the user is asked to approve it.
   preflight: {
     [CREATE_ARTIFACT_TOOL]: (args) => {
@@ -216,12 +210,13 @@ export default {
   group: {
     id: "artifacts",
     title: "Artifacts (documents)",
-    summary: "Load to make a document for the user as a file shown in the app: an HTML page, PDF, PowerPoint or Excel workbook. Also shows an existing one.",
+    summary: "Load to make an HTML page, PDF or PowerPoint as a file shown in the app, or to show an existing one there.",
   },
   guidance:
-    "Artifacts: when the user asks for a document, report, one-pager, slide deck, spreadsheet or a page to look at, make it with create_artifact " +
-    "(html, pdf, pptx or xlsx) instead of pasting its content into the reply; then say in a sentence or two what you made. HTML must be " +
-    "self-contained (the panel is offline). Revise an artifact by creating it again at the same path with overwrite: true.",
+    "Artifacts: when the user asks for a page, a report, a one-pager or a slide deck, make it with create_artifact (html, pdf or pptx) " +
+    "instead of pasting its content into the reply; then say in a sentence or two what you made. HTML must be self-contained (the panel " +
+    "is offline). Revise an artifact by creating it again at the same path with overwrite: true.",
+  requiredGroups: (_state, turn) => (ARTIFACT_CUE.test(turn?.userText ?? "") ? ["artifacts"] : []),
   createState: ({ ui } = {}) => createArtifactState({ ui }),
   // /new starts a conversation without the old one's artifacts (the files stay).
   resetState: (state) => resetArtifacts(state),

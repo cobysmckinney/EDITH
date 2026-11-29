@@ -1,45 +1,63 @@
-import { app, BrowserWindow, ipcMain, dialog, Menu, shell, powerMonitor, powerSaveBlocker, net } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, Menu, shell, clipboard, powerMonitor, powerSaveBlocker, net, utilityProcess, Notification, screen } from 'electron';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
-import { copyFileSync, mkdirSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { createAgent } from '../agent.js';
-import { collectDebugPack, saveDebugPack, setDebugStateProvider } from '../debug.js';
+import { collectDebugPack, saveDebugPack, savedDebugPackText, setDebugStateProvider } from '../debug.js';
 import { installCrashReporting, reportIncident, onIncidentSaved } from '../incidents.js';
-import { startScheduler } from '../scheduler.js';
+import { keepRunningOnUncaughtErrors } from './uncaught-errors.js';
+import { startScheduler, sendRunNotification, spawnJobProcess } from '../scheduler.js';
 import * as data from './data.js';
 import { windowsAdminAvailable } from '../features/windows-admin.js';
 import * as learning from './learning-data.js';
 import * as bots from './bots-data.js';
 import * as subagents from './subagents-data.js';
-import { storeAttachmentFromPath, storeAttachmentFromBytes, MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES } from '../attachments.js';
-import { listSessions, loadSession, groupSessionsByConversation } from '../sessions.js';
-import { saveConfig, readSavedConfig, guidanceSharingEnabled } from '../config.js';
+import { createSignInStart } from './autostart.js';
+import { stageAttachmentsFromPaths, stageAttachmentFromBytes, MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES } from '../attachments.js';
+import { listSessions, groupSessionsByConversation } from '../sessions.js';
+import { installHistoryHandlers } from './history.js';
+import { createLaunchTimings } from './launch-timings.js';
+import { saveConfig, readSavedConfig, readTunables, guidanceSharingEnabled } from '../config.js';
 import { CONFIG_DIR, OPEN_CHATS_PATH, PACKAGE_ROOT } from '../constants.js';
 import { recordDiagnostic } from '../diagnostics.js';
+import { flushEventLog } from '../event-log.js';
+import { flushLedger } from '../usage.js';
 import { installRoot } from '../update/versions.js';
 import { createBackgroundRegistry } from './background.js';
-import { prepareElectronRuntime, pruneElectronRuntimes } from './launch.js';
-import { fetchAvailableModels } from '../api.js';
-import { desktopSettingsSnapshot, desktopSettingsChanges } from './settings.js';
-import { sameFile } from '../paths.js';
+import { prepareElectronRuntime, pruneElectronRuntimes, relaunchCommand } from './launch.js';
+import { loadModelSdk } from '../api.js';
+import { desktopSettingsSnapshot, desktopSettingsChanges, changesNeedIdleChats } from './settings.js';
 import { validateTaskCorrection, combineFollowUps, validateSideQuestion } from './task-update.js';
 import { setCuaExcludedPids, resetCuaSession, shutdownCua, setCuaForegroundAllowed } from '../computer/cua.js';
-import { providersView, saveProvider, deleteProvider, activateProvider, findProvider, readProviders, setProviderCatalog, setBalancing, enableProvider, providerConfigValues } from '../providers.js';
+import { readProviders } from '../providers.js';
 import { routingView } from '../load-balancer.js';
 import { createChatManager, createChatListStore } from './chats.js';
+import { SESSION_ID_PATTERN } from './ids.js';
 import { activityFields } from './activity-event.js';
 import { createUpdateController, updateDownloads } from './updates.js';
 import { createTourStore } from './tour.js';
 import { createConnectionsController } from './connections.js';
+import { createProvidersController } from './providers-controller.js';
 import { startFeatureBackground } from '../features/index.js';
 import { trustSystemCertificates } from '../system-ca.js';
 import { createBrowserManager } from './browser-view.js';
-import { setBrowserHost } from '../browser/host.js';
+import { setBrowserHost, browserHost } from '../browser/host.js';
 import { createArtifactManager } from './artifact-view.js';
 import { setArtifactHost } from '../artifacts/host.js';
 import { ARTIFACT_KINDS, artifactKindOf } from '../artifacts/kinds.js';
+import { browserRunServer } from '../browser/run-channel.js';
+import { createDictationController, microphonePermissions, workerEnvironment } from './dictation.js';
+import { WORKER_PATH as DICTATION_WORKER } from '../dictation/transcriber.js';
+import { isExistingDirectory } from '../workspace.js';
+import { helpTopics, helpTopic, MAX_HELP_QUERY_CHARS } from '../help-topics.js';
+import { createZoomStore, nextZoomLevel, scaleBounds, zoomPercent } from './zoom.js';
+import { contextMenuTemplate } from './context-menu.js';
+import { createAttentionNotifier } from './attention.js';
+import { closePromptOptions, closePromptAnswer, onCloseSetting } from './close-prompt.js';
+import { createWindowStateStore } from './window-state.js';
+import { APP_USER_MODEL_ID, ICON_PNG, stableIconPath, refreshShortcuts, relaunchCommandLine } from './app-identity.js';
+import { notifyExecute } from '../notify.js';
 
 // Company root certificates from the Windows store, for HTTPS on work networks
 // (model APIs and updates), as a browser would trust them.
@@ -48,10 +66,14 @@ import { installPowerAwareness } from '../desktop-power.js';
 import { disposeScriptCheck } from '../script-check.js';
 
 const page = new URL('./dist/index.html', import.meta.url).href;
+// The app icon (scripts/make-icon.js draws it): Windows takes the .ico, with
+// a size for each scaling; Linux and the macOS dock take the PNG. Without it
+// the window and taskbar show the Electron runtime's own icon.
+const appIcon = fileURLToPath(new URL(`./icons/edith.${process.platform === 'win32' ? 'ico' : 'png'}`, import.meta.url));
 // inBackground: the window closed while chats were working; they finish
 // here, then EDITH exits. stopEverything: a quit that must not leave work
 // running (Ctrl+C, the launcher, Force quit).
-let window, chats, updates, browser, artifacts, closing = false, inBackground = false, stopEverything = false, relaunchRequested = false;
+let window, chats, updates, browser, artifacts, dictation, closing = false, inBackground = false, stopEverything = false, relaunchRequested = false;
 function handle(name, handler) {
   ipcMain.handle(`edith:${name}`, (event, ...args) => {
     if (event.sender !== window?.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== page) {
@@ -68,12 +90,60 @@ function scriptsData() {
   return import('./scripts-data.js');
 }
 
+// The Changes page's data module (recorded changes), imported only where the
+// Windows admin pack is available. It only reads records.
+function changesData() {
+  if (!windowsAdminAvailable()) return Promise.reject(new Error('Recorded changes are not available on this platform.'));
+  return import('./changes-data.js');
+}
+
 // Sends to the renderer only while the window and its contents are alive.
 function sendEvent(event) {
   if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send('edith:event', event);
 }
 // Events that belong to no chat (scheduler, incidents, debug packs).
 const globalActivity = (text, level) => sendEvent({ type: 'activity', ...activityFields(text, level) });
+
+// "Run when EDITH is closed" (src/desktop/autostart.js): the sign-in entry
+// runs the install folder's launcher, so it survives updates. Its status is
+// read from the system at most every STATUS_TTL_MS (the Schedule and Bots
+// views show it) and again after every change.
+const signInStart = createSignInStart({ root: installRoot(PACKAGE_ROOT) });
+const STATUS_TTL_MS = 30_000;
+let signInStatus = null;
+function backgroundStatus({ fresh = false } = {}) {
+  if (fresh || !signInStatus || Date.now() - signInStatus.at > STATUS_TTL_MS) {
+    signInStatus = { at: Date.now(), value: signInStart.status().catch(() => ({ supported: false, enabled: false, running: false, reason: 'Could not be read.' })) };
+  }
+  return signInStatus.value;
+}
+const withBackground = async view => ({ ...view, background: await backgroundStatus() });
+
+// A run's notification, raised here while this window runs the scheduler, so
+// that a click brings EDITH forward on that bot's chat or that task's run
+// (the 'open-run' event). Where the system cannot show it, the run's own
+// kind of notification is shown instead, without the click: also on Windows
+// while no Start Menu shortcut carries EDITH's ID (nativeNotifications).
+const shownNotices = new Set();
+async function notifyRun({ title, message, job, result }) {
+  if (!nativeNotifications || !Notification.isSupported()) return sendRunNotification({ title, message });
+  const notice = new Notification({ title, body: message });
+  shownNotices.add(notice);
+  const forget = () => shownNotices.delete(notice);
+  notice.on('click', () => {
+    forget();
+    if (!window || window.isDestroyed()) return;
+    if (window.isMinimized()) window.restore();
+    window.show();
+    window.focus();
+    const bot = job?.kind === 'bot' && bots.validBotId(job.id);
+    sendEvent({ type: 'open-run', jobId: job?.id ?? null, botId: bot ? job.id : null, sessionId: bot ? null : result?.sessionId ?? null });
+  });
+  notice.on('close', forget);
+  notice.on('failed', () => { forget(); sendRunNotification({ title, message }).catch(() => {}); });
+  notice.show();
+  return { ok: true };
+}
 
 // A second EDITH desktop would run its own agent and scheduler against the
 // same ~/.edith state; it quits and the existing window comes forward.
@@ -87,16 +157,27 @@ app.on('second-instance', () => {
 });
 
 installCrashReporting();
+// Without this, Electron answers an uncaught error with a modal box that
+// stops the main process until someone dismisses it (#342).
+keepRunningOnUncaughtErrors();
 app.on('child-process-gone', (_event, details) => {
   if (details.reason !== 'clean-exit') reportIncident('child_process_gone', { error: `${details.type} ${details.reason}`, phase: 'desktop' });
 });
+// app.exit ends the process without Node's 'exit' event (app.quit raises it),
+// and that event is what writes the event-log lines and usage replies still
+// waiting to be written together. They are written here first.
+function exitApp(code = 0) {
+  flushEventLog();
+  flushLedger();
+  app.exit(code);
+}
 // Signals (and the launcher's quit request) take the normal quit path, so
 // before-quit stops the scheduler and the close handler quits every chat.
 // Work continuing in the background is stopped too.
 const quitGracefully = () => {
   stopEverything = true;
   if (!inBackground) { app.quit(); return; }
-  const exit = () => app.exit(0);
+  const exit = () => exitApp(0);
   chats.quitAll({ timeoutMs: 5000 }).then(exit, exit);
 };
 process.on('SIGINT', quitGracefully);
@@ -112,15 +193,54 @@ function configuredMaxWorking() {
   try { return readSavedConfig().MAX_WORKING_CHATS; } catch { return undefined; }
 }
 
-// Flashes the taskbar entry when a chat starts waiting for an answer while
-// EDITH is in the background.
-function createApprovalNotifier() {
-  let waiting = 0;
-  return view => {
-    if (view.awaitingApproval > waiting && window && !window.isDestroyed() && !window.isFocused()) window.flashFrame(true);
-    waiting = view.awaitingApproval;
-  };
+// Windows: EDITH's identity for the taskbar, pins and notifications, set
+// before any window exists (src/desktop/app-identity.js).
+if (process.platform === 'win32') app.setAppUserModelId(APP_USER_MODEL_ID);
+// Whether Windows will show Electron's notifications: only once a Start Menu
+// shortcut carries EDITH's ID (set in installAppIdentity).
+let nativeNotifications = process.platform !== 'win32';
+
+// A notification was clicked: bring the window forward on that chat. With
+// no window (chats finishing after it closed), open EDITH again.
+function showChat(chatId) {
+  if (!window || window.isDestroyed()) {
+    if (process.env.EDITH_NODE) spawn(...relaunchCommand({ node: process.env.EDITH_NODE, root: installRoot(PACKAGE_ROOT) })).unref();
+    return;
+  }
+  if (window.isMinimized()) window.restore();
+  window.show();
+  window.focus();
+  try { chats.activate(chatId); sendEvent({ type: 'show-chat', id: chatId }); } catch { /* the chat was closed */ }
 }
+
+// Content-free launch timings (./launch-timings.js): this process started,
+// the window was shown, the renderer asked for its chats, the shown chat is ready.
+const markLaunch = createLaunchTimings();
+markLaunch('main_started');
+
+// One OS notification: a chat's title and how its task ended, nothing more.
+const shownNotifications = new Set();
+function raiseNotification({ title, body, chatId }) {
+  if (!nativeNotifications || !Notification.isSupported()) { notifyExecute({ title, message: body }).catch(() => {}); return; }
+  const notice = new Notification({ title, body, icon: ICON_PNG });
+  // Kept referenced until it is gone, so its click still arrives.
+  shownNotifications.add(notice);
+  const forget = () => shownNotifications.delete(notice);
+  notice.on('click', () => { forget(); showChat(chatId); });
+  notice.on('close', forget);
+  notice.on('failed', () => { forget(); notifyExecute({ title, message: body }).catch(() => {}); });
+  notice.show();
+}
+
+// Flashes the taskbar entry and notifies when a chat finishes or needs the
+// user while EDITH is not in front (Settings, General can turn it off).
+const attention = createAttentionNotifier({
+  attending: () => Boolean(window && !window.isDestroyed() && window.isVisible() && !window.isMinimized() && window.isFocused()),
+  flash: () => { if (window && !window.isDestroyed()) window.flashFrame(true); },
+  notify: notice => { raiseNotification(notice); recordDiagnostic('desktop_notification', { outcome: 'shown' }); },
+  enabled: () => readTunables().tunables.notifyChats !== false,
+  windowless: () => inBackground,
+});
 
 function createChats() {
   const manager = createChatManager({
@@ -131,7 +251,10 @@ function createChats() {
     resetComputer: resetCuaSession, shutdownComputer: shutdownCua, setForeground: setCuaForegroundAllowed,
     onExitRequest: () => { if (!closing && window && !window.isDestroyed()) window.close(); },
     onSessionsChanged: () => sendSessions(),
-    onStatus: createApprovalNotifier(),
+    // Save and Delete find their conversations here (History's grouping).
+    conversations: { all: () => everySession(), history: () => sessionList() },
+    onStatus: view => attention.status(view),
+    onRun: event => attention.run(event),
     // A report placed in a bot's chat no longer waits: the bots view changed.
     bots: { ...bots.botChatDirectory, reported(id, started) { bots.botChatDirectory.reported(id, started); sendEvent({ type: 'schedule-changed' }); } },
     // New chats start on the default: the provider and model last chosen.
@@ -147,28 +270,33 @@ function createChats() {
   return manager;
 }
 
-const groupedSessions = sessions => groupSessionsByConversation(sessions).map(({ id, ids, title, savedAt, model, messageCount, recovery, workspace }) =>
-  ({ id, ids, title, savedAt, model, messageCount, recovery, workspace }));
+// bytes: what the conversation takes on disk, every record of it together.
+// kept: History's budget never removes it. customTitle: the title is a name
+// the user gave it. directory: the folder it worked in, when one was chosen.
+const groupedSessions = sessions => groupSessionsByConversation(sessions).map(({ id, ids, title, customTitle, savedAt, model, messageCount, recovery, workspace, directory, kept, bytes }) =>
+  ({ id, ids, title, customTitle: customTitle === true, savedAt, model, messageCount, recovery, workspace, directory: directory ?? null, kept, bytes }));
 // History. A bot's chat and the sessions of its runs are left out: they are
 // reached from the bot.
 const sessionList = () => groupedSessions(bots.withoutBotSessions(listSessions()));
 const everySession = () => groupedSessions(listSessions());
 const sendSessions = () => sendEvent({ type: 'sessions', sessions: sessionList() });
 const checkSessionId = id => {
-  if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,96}$/.test(id)) throw new Error('Invalid session ID.');
+  if (typeof id !== 'string' || !SESSION_ID_PATTERN.test(id)) throw new Error('Invalid session ID.');
 };
 
 // Chat lifecycle, input, approvals and per-chat views. Every handler takes
 // the chat id first; the manager validates it (format and existence).
 function installChatHandlers() {
   handle('ready', () => {
+    markLaunch('renderer_ready');
     const activeChatId = chats.start({
-      onReady: () => sendSessions(),
+      onReady: () => { markLaunch('active_chat_ready'); sendSessions(); },
       onSetupRequired: error => {
         let chat;
         try { chat = chats.get(chats.activeChatId); } catch { return; }
         if (chat.ui.closed || window.isDestroyed()) return;
-        chat.ui.message('ERROR', error.message);
+        // Setup that belongs in Settings is not an error: the banner asks for it.
+        if (!error.setupInSettings) chat.ui.message('ERROR', error.message);
         chat.ui.setState('Setup incomplete');
         sendEvent({ type: 'setup-required' });
       },
@@ -189,7 +317,6 @@ function installChatHandlers() {
   handle('chats:clear-settled', async () => { const closed = await chats.clearSettled(); sendSessions(); return closed; });
   handle('chats:activate', chatId => chats.activate(chatId));
   handle('chats:snapshot', chatId => chats.snapshot(chatId));
-  handle('chats:mark-seen', chatId => chats.markSeen(chatId));
   handle('chats:open-session', async (id, here = false) => { checkSessionId(id); const chat = await chats.openSession(id, { here }); sendSessions(); return chat; });
   handle('chats:submit', async (chatId, text, attachmentIds = []) => {
     await chats.whenStarted(chatId);
@@ -222,6 +349,26 @@ function installChatHandlers() {
     return chats.setDirectory(chatId, filePaths[0]);
   });
   handle('chats:clear-directory', chatId => chats.setDirectory(chatId, null));
+  // The folder bar's Open folder: the chat's folder (or the default workspace)
+  // in the file manager. The folder is the chat's own, never one from the renderer.
+  handle('chats:open-directory', async chatId => {
+    const folder = chats.get(chatId).agent.directory || process.cwd();
+    if (!isExistingDirectory(folder)) throw new Error('That folder is no longer there.');
+    const problem = await shell.openPath(folder);
+    if (problem) throw new Error(problem);
+    return true;
+  });
+  // "Show in folder" under a reply: selects a file that reply wrote. The
+  // renderer names it by the id from the reply's 'turn-files' event; the path
+  // comes from the chat's own record, and it is shown, never opened.
+  handle('chats:reveal-file', (chatId, fileId) => {
+    if (!Number.isSafeInteger(fileId) || fileId < 1) throw new Error('Invalid file.');
+    const path = chats.get(chatId).ui.recordedFile?.(fileId);
+    if (!path) throw new Error('That file is not one this chat recorded.');
+    if (!existsSync(path)) throw new Error('That file is no longer there. It may have been moved or deleted.');
+    shell.showItemInFolder(path);
+    return true;
+  });
   // Secure credential prompt: { username, password } strings or null. The
   // value is validated here and in the chat UI and never sent back.
   handle('chats:answer-credential', (chatId, id, value) => {
@@ -263,30 +410,27 @@ function installChatHandlers() {
 // only ever holds their ids and display names.
 function installAttachmentHandlers() {
   const stagedView = attachment => ({ id: attachment.id, name: attachment.name, kind: attachment.kind, size: attachment.size });
-  const stage = (chat, attachment) => {
-    if (chat.staged.size >= MAX_ATTACHMENTS) throw new Error(`At most ${MAX_ATTACHMENTS} attachments per message.`);
-    chat.staged.set(attachment.id, attachment);
-    return stagedView(attachment);
-  };
+  // Several files are staged together or not at all (src/attachments.js): a
+  // call that fails leaves nothing staged that the renderer was not told of.
   handle('chats:attach-dialog', async chatId => {
     const chat = chats.get(chatId);
     const { canceled, filePaths } = await dialog.showOpenDialog(window, { title: 'Attach files', properties: ['openFile', 'multiSelections'] });
     if (canceled) return [];
-    return filePaths.slice(0, MAX_ATTACHMENTS).map(path => stage(chat, storeAttachmentFromPath(path)));
+    return stageAttachmentsFromPaths(chat.staged, filePaths.slice(0, MAX_ATTACHMENTS)).map(stagedView);
   });
   handle('chats:attach-paths', (chatId, paths) => {
     const chat = chats.get(chatId);
     if (!Array.isArray(paths) || paths.length > MAX_ATTACHMENTS || paths.some(path => typeof path !== 'string' || !path || path.length > 4096)) {
       throw new Error('Invalid attachment request.');
     }
-    return paths.map(path => stage(chat, storeAttachmentFromPath(path)));
+    return stageAttachmentsFromPaths(chat.staged, paths).map(stagedView);
   });
   handle('chats:attach-data', (chatId, name, bytes) => {
     const chat = chats.get(chatId);
     if (typeof name !== 'string' || name.length > 200 || !(bytes instanceof Uint8Array) || bytes.length > MAX_ATTACHMENT_BYTES) {
       throw new Error('Invalid attachment data.');
     }
-    return stage(chat, storeAttachmentFromBytes(name, bytes));
+    return stagedView(stageAttachmentFromBytes(chat.staged, name, bytes));
   });
   handle('chats:remove-attachment', (chatId, id) => chats.get(chatId).staged.delete(id));
 }
@@ -295,43 +439,12 @@ function installAttachmentHandlers() {
 // which must be idle; a session already open in another chat is focused there.
 function installSessionHandlers() {
   handle('sessions', sessionList);
-  handle('chats:save', async chatId => {
-    // Every session counts here: a save made in a bot's chat is not in History.
-    const before = new Set(everySession().map(item => item.id));
-    await chats.command(chatId, '/save', { housekeeping: true });
-    const saved = everySession().find(item => !before.has(item.id));
-    sendSessions();
-    if (!saved) throw new Error('The conversation was not saved. See the message in the conversation for details.');
-    return saved.id;
-  });
-  handle('chats:resume', async (chatId, id, here = false) => {
-    const chat = chats.get(chatId); checkSessionId(id);
-    if (typeof here !== 'boolean') throw new Error('Invalid resume option.');
-    const saved = loadSession(id);
-    const open = chats.chatWithSession(id, saved);
-    if (open && open !== chat) { chats.activate(open.id); return { chatId: open.id }; }
-    const foreign = !saved.workspace || !sameFile(saved.workspace, process.cwd());
-    if (!here && foreign) {
-      throw new Error('This session belongs to a different workspace. Choose Resume here to continue it in the current workspace.');
-    }
-    // A conversation with a bot continues in that bot's chat, not this one.
-    if (!foreign && chats.sessionBot(saved)) { const botChat = await chats.openSession(id); sendSessions(); return { chatId: botChat.id }; }
-    const previousConversation = chat.agent.conversation;
-    await chats.command(chatId, `/resume ${id}${here ? ' --here' : ''}`);
-    if (chat.agent.conversation === previousConversation) throw new Error('The session was not resumed. See the conversation for details.');
-    sendSessions(); return { chatId };
-  });
-  // Deleting a conversation removes every record of it: the manual save and
-  // the recovery record that continued it.
-  handle('sessions:delete', async (chatId, id) => {
-    checkSessionId(id);
-    const ids = sessionList().find(item => item.ids.includes(id))?.ids ?? [id];
-    await chats.command(chatId, `/sessions delete ${ids.join(' ')}`, { housekeeping: true });
-    if (sessionList().some(item => item.ids.some(existing => ids.includes(existing)))) {
-      throw new Error('The conversation was not deleted. See the conversation for details.');
-    }
-    sendSessions(); return true;
-  });
+  // Search inside conversations, rename, Keep and the budget (./history.js).
+  installHistoryHandlers({ handle, chats, sessionList, sendSessions, checkSessionId });
+  // The rules are the chat manager's (resumeInto, saveConversation, deleteConversation).
+  handle('chats:save', chatId => chats.saveConversation(chatId));
+  handle('chats:resume', (chatId, id, here = false) => chats.resumeInto(chatId, id, { here }));
+  handle('sessions:delete', (chatId, id) => chats.deleteConversation(chatId, id));
 }
 
 // Model, provider, endpoint and tool mode are process-wide: they change only
@@ -356,8 +469,11 @@ function installSettingsHandlers() {
   handle('get-settings', settingsSnapshot);
   // Endpoint, key and tool mode belong to providers (provider-save/use-model).
   handle('save-settings', async values => {
-    assertIdle({ requireReady: false });
     const changes = desktopSettingsChanges(values);
+    // The window's own settings (chats at once, keep awake, notifications,
+    // closing) also change while chats work: raising the limit is how a
+    // chat that was refused starts.
+    if (changesNeedIdleChats(changes)) assertIdle({ requireReady: false });
     if (!Object.keys(changes).length) return settingsSnapshot();
     saveConfig(changes);
     if (changes.MODEL && chats.configured) await chats.command(settingsChat().id, `/model ${changes.MODEL}`);
@@ -365,88 +481,17 @@ function installSettingsHandlers() {
     chats.afterSettingsChange();
     return settingsSnapshot();
   });
-  // Providers: the renderer sees names, endpoints and models, never keys.
-  const PROVIDER_FIELDS = new Set(['id', 'name', 'kind', 'apiUrl', 'apiKey', 'toolMode', 'model']);
-  const checkProviderId = id => {
-    if (typeof id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(id)) throw new Error('Invalid provider.');
-  };
-  const checkModelId = model => {
-    if (typeof model !== 'string' || !model.trim() || model.length > 200) throw new Error('Choose a model.');
-  };
-  handle('providers', () => providersView());
-  handle('provider-save', fields => {
-    if (!fields || typeof fields !== 'object' || Array.isArray(fields) || Object.keys(fields).some(key => !PROVIDER_FIELDS.has(key)) ||
-        Object.values(fields).some(value => typeof value !== 'string' || value.length > 4096)) throw new Error('Invalid provider.');
-    if (fields.id) checkProviderId(fields.id);
-    const { active } = providersView();
-    if (fields.id === active) {
-      assertIdle({ requireReady: false });
-      if (fields.kind && fields.kind !== (findProvider(active).kind || 'api') && !fields.model?.trim()) {
-        throw new Error('Choose a model when changing the active provider’s connection type.');
-      }
-    }
-    const saved = saveProvider(fields);
-    // Edits to the provider in use (endpoint, key, tool mode) apply at once.
-    if (saved.id === active && process.env.MODEL) {
-      settingsChat().agent.useProvider({ ...saved, model: fields.model || process.env.MODEL });
-    }
-    // Chats on this provider re-read its tool mode, whether or not it is the
-    // default; a chat on a deleted provider falls back to the default.
-    chats.afterSettingsChange();
-    return providersView();
-  });
-  handle('provider-delete', id => { checkProviderId(id); deleteProvider(id); chats.afterSettingsChange(); return providersView(); });
-  // A provider switched off after a usage limit, back on before the next day.
-  handle('provider-enable', id => { checkProviderId(id); enableProvider(id); chats.afterSettingsChange(); return providersView(); });
-  const listProviderModels = async provider =>
-    (await fetchAvailableModels(null, provider.apiUrl, provider.apiKey, 15000, provider.kind ?? 'api')).filter(value => typeof value === 'string' && value.length <= 200).slice(0, 500);
-  // A listed catalog is kept so load balancing knows which providers serve a model.
-  handle('provider-models', async id => {
-    checkProviderId(id);
-    const models = await listProviderModels(findProvider(id));
-    setProviderCatalog(id, models);
-    return models;
-  });
-  // Load balancing: one model across every saved API provider that lists it.
-  // Turning it on refreshes each provider's model list.
-  handle('provider-balance', async enabled => {
-    if (typeof enabled !== 'boolean') throw new Error('Invalid setting.');
-    setBalancing(enabled);
-    return enabled ? refreshCatalogs() : { view: providersView(), failed: [] };
-  });
-  handle('provider-refresh-catalogs', () => refreshCatalogs());
-  async function refreshCatalogs() {
-    const listed = readProviders().providers.filter(provider => (provider.kind ?? 'api') === 'api' && provider.apiKey);
-    const results = await Promise.allSettled(listed.map(listProviderModels));
-    const failed = [];
-    results.forEach((result, index) => {
-      if (result.status === 'fulfilled') setProviderCatalog(listed[index].id, result.value);
-      else failed.push(listed[index].name);
-    });
-    return { view: providersView(), failed };
-  }
-  // Switches provider and model together, from the chat picker or Settings.
-  // With a chat: that chat's provider and model (other chats keep theirs and
-  // may keep working), which also becomes the default for new chats, the
-  // terminal and scheduled runs. Without one (first-run setup): the default.
-  handle('use-model', (id, model, chatId) => {
-    checkProviderId(id); checkModelId(model);
-    const global = chatId === undefined || !chats.configured;
-    if (global) assertIdle({ requireReady: false });
-    const saved = findProvider(id);
-    if ((!saved.kind || saved.kind === 'api') && !saved.apiKey) throw new Error(`${saved.name} has no saved API key. Add one in Settings, Providers.`);
-    if (global) {
-      settingsChat().agent.useProvider(activateProvider(id, model.trim()));
-      chats.afterSettingsChange();
-      return providersView();
-    }
-    chats.setModel(chatId, { providerId: id, model: model.trim() });
-    const values = providerConfigValues(activateProvider(id, model.trim()));
-    saveConfig(values);
-    Object.assign(process.env, values);
-    chats.afterSettingsChange();
-    return providersView();
-  });
+  // Providers, load balancing and the model in use (./providers-controller.js).
+  const providers = createProvidersController({ chats });
+  handle('providers', () => providers.view());
+  handle('provider-save', fields => providers.save(fields));
+  handle('provider-delete', id => providers.remove(id));
+  handle('provider-enable', id => providers.enable(id));
+  handle('provider-models', id => providers.models(id));
+  handle('provider-check', fields => providers.check(fields));
+  handle('provider-balance', enabled => providers.setBalancing(enabled));
+  handle('provider-refresh-catalogs', () => providers.refreshCatalogs());
+  handle('use-model', (id, model, chatId) => providers.useModel(id, model, chatId));
 }
 
 // Starts the active release in a new window, then closes this one: chats
@@ -462,8 +507,7 @@ function startNewWindow() {
   if (!relaunchRequested || !process.env.EDITH_NODE) return;
   relaunchRequested = false;
   app.releaseSingleInstanceLock();
-  spawn(process.env.EDITH_NODE, [join(installRoot(PACKAGE_ROOT), 'src', 'main.js'), 'desktop'],
-    { detached: true, stdio: 'ignore', windowsHide: true, cwd: homedir() }).unref();
+  spawn(...relaunchCommand({ node: process.env.EDITH_NODE, root: installRoot(PACKAGE_ROOT) })).unref();
 }
 
 // Settings, Updates: background checks and downloads, the release channel,
@@ -496,16 +540,19 @@ function installConnectionHandlers() {
   handle('connection-refresh', () => connections.refresh());
 }
 
-// Where a native page (a browser tab, an artifact) is drawn: whole pixels
-// inside the window's own content, or null to hide it.
-function panelBounds(value, panel) {
-  if (value === null) return null;
+// Where a native page (a browser tab, an artifact) is drawn: an area inside
+// the window's own content, or null to hide it. A panel measures in page
+// pixels, which the text size (zoom) scales.
+function panelBounds(input, panel) {
+  if (input === null) return null;
   const keys = ['x', 'y', 'width', 'height'];
-  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length !== keys.length ||
-      keys.some(key => !Number.isSafeInteger(value[key]) || value[key] < 0)) throw new Error(`Invalid ${panel} bounds.`);
+  if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).length !== keys.length ||
+      keys.some(key => !Number.isSafeInteger(input[key]) || input[key] < 0)) throw new Error(`Invalid ${panel} bounds.`);
+  const value = scaleBounds(input, window.webContents.getZoomFactor());
   const [contentWidth, contentHeight] = window.getContentSize();
-  if (value.x + value.width > contentWidth || value.y + value.height > contentHeight) throw new Error(`Invalid ${panel} bounds.`);
-  return value;
+  // Rounding at a zoom level may reach one pixel past the edge.
+  if (value.x + value.width > contentWidth + 1 || value.y + value.height > contentHeight + 1) throw new Error(`Invalid ${panel} bounds.`);
+  return { ...value, width: Math.min(value.width, contentWidth - value.x), height: Math.min(value.height, contentHeight - value.y) };
 }
 
 // Artifacts: the documents a chat created, shown in the Artifacts panel
@@ -553,13 +600,35 @@ function installArtifactHandlers() {
   handle('artifacts:reveal', (chatId, id) => { shell.showItemInFolder(required(chatId, id).path); return true; });
 }
 
+// Dictation (the composer's microphone): the model download in Settings and
+// transcribing recordings. The speech model runs in a utility process, so
+// its native code and memory stay out of this one. Main re-checks the audio.
+function forkDictationWorker() {
+  const child = utilityProcess.fork(DICTATION_WORKER, [], { serviceName: 'EDITH dictation', stdio: 'ignore', env: workerEnvironment() });
+  return { send: message => child.postMessage(message), onMessage: handler => child.on('message', handler),
+    onExit: handler => child.on('exit', handler), kill: () => child.kill() };
+}
+function installDictationHandlers() {
+  const downloads = updateDownloads({ transport: { fetchImpl: (url, init) => net.fetch(String(url), init), followsRedirects: true } });
+  dictation = createDictationController({ downloads, fork: forkDictationWorker });
+  handle('dictation-status', () => dictation.view());
+  handle('dictation-download', () => dictation.download());
+  handle('dictation-cancel', () => dictation.cancel());
+  handle('dictation-remove', () => dictation.remove());
+  handle('dictation-prepare', () => dictation.prepare());
+  handle('dictation-transcribe', (samples, options) => dictation.transcribe(samples, { draft: options?.draft === true }));
+  app.on('will-quit', () => dictation.dispose());
+}
+
 // EDITH's own browser: the Browser panel (the user's side) and the browser
 // tool's host (the agent's side). Its pages never reach these handlers: only
 // the main window's own page passes `handle`.
 function installBrowserHandlers() {
-  browser = createBrowserManager({ profilePath: join(CONFIG_DIR, 'browser'), send: sendEvent });
+  browser = createBrowserManager({ profilePath: join(CONFIG_DIR, 'browser'), send: sendEvent,
+    // EDITH handed a tab to the user and waits: get their attention.
+    onHandoff: () => { if (window && !window.isDestroyed() && !window.isFocused()) window.flashFrame(true); } });
   browser.attachWindow(window);
-  setBrowserHost({ run: browser.run, describe: browser.describe });
+  setBrowserHost({ run: browser.run, describe: browser.describe, endRun: browser.endRun });
   app.on('before-quit', () => { setBrowserHost(null); browser.dispose(); });
   const tab = id => {
     if (typeof id !== 'string' || !/^t[1-9][0-9]{0,5}$/.test(id)) throw new Error('Invalid tab.');
@@ -587,6 +656,11 @@ function installBrowserHandlers() {
     if (index !== null && !(Number.isSafeInteger(index) && index >= 0 && index < 50)) throw new Error('Invalid certificate choice.');
     return browser.user.chooseCertificate(tab(id), requestId, index);
   });
+  // The user hands back a tab EDITH handed them: done, or "I can't do this".
+  handle('browser:handoff', (id, done) => {
+    if (typeof done !== 'boolean') throw new Error('Invalid hand-off answer.');
+    return browser.user.handoff(tab(id), done);
+  });
   handle('browser:clear-data', () => browser.user.clearData());
   handle('browser:show-download', id => {
     if (typeof id !== 'string' || !/^d[1-9][0-9]{0,8}$/.test(id)) throw new Error('Invalid download.');
@@ -612,7 +686,6 @@ function installDataHandlers() {
     if (problem) throw new Error(problem);
     return true;
   };
-  handle('open-debug-folder', () => openFolder('debug'));
   handle('open-folder', openFolder);
   // Links in replies open in the system browser; only web and mail links.
   handle('open-external', async url => {
@@ -624,29 +697,54 @@ function installDataHandlers() {
     await shell.openExternal(parsed.href);
     return true;
   });
-  handle('overview', async () => ({ ...data.overviewView(), ...(windowsAdminAvailable() ? (await scriptsData()).scriptsOverview() : {}) }));
+  // Help: the manual's topics (with a search), and one topic by a name from
+  // that list. Only the program's own docs folder is read (src/help-topics.js).
+  handle('help:topics', (query = '') => {
+    if (typeof query !== 'string' || query.length > MAX_HELP_QUERY_CHARS) throw new Error('Invalid help search.');
+    return helpTopics(query);
+  });
+  handle('help:topic', id => helpTopic(id));
+  // since: when the renderer last showed the welcome brief (data.overviewView checks it).
+  handle('overview', async since => ({ ...data.overviewView(since), ...(windowsAdminAvailable() ? (await scriptsData()).scriptsOverview() : {}) }));
+  // "Run when EDITH is closed": the renderer sends only a boolean.
+  handle('autostart', () => backgroundStatus({ fresh: true }));
+  handle('autostart-set', async enabled => {
+    if (typeof enabled !== 'boolean') throw new Error('Invalid setting.');
+    await (enabled ? signInStart.enable() : signInStart.disable());
+    sendEvent({ type: 'schedule-changed' });
+    return backgroundStatus({ fresh: true });
+  });
   handle('usage-report', period => data.usageReportView(period));
-  handle('memories', () => data.memoriesView());
-  handle('memory-save', fields => data.saveMemoryFromDesktop(fields));
-  handle('memory-delete', name => data.deleteMemoryFromDesktop(name));
-  handle('schedule', () => data.scheduleView());
-  handle('schedule-create', fields => data.createJobFromDesktop(fields, process.cwd()));
-  handle('schedule-action', (id, action) => data.jobActionFromDesktop(id, action));
+  // A memory's "learned in" conversation is one History can open: not a bot's.
+  const openableSessions = () => bots.withoutBotSessions(listSessions());
+  handle('memories', () => data.memoriesView(openableSessions()));
+  handle('memory-save', fields => data.saveMemoryFromDesktop(fields, openableSessions()));
+  handle('memory-delete', name => data.deleteMemoryFromDesktop(name, openableSessions()));
+  handle('memory-undo', (name, version) => data.undoLearnedMemoryFromDesktop(name, version));
+  handle('schedule', () => withBackground(data.scheduleView()));
+  handle('schedule-create', fields => withBackground(data.createJobFromDesktop(fields, process.cwd())));
+  handle('schedule-action', async (id, action, payload = null) => {
+    const view = data.jobActionFromDesktop(id, action, payload);
+    // The task is a bot now: its runs leave History with it.
+    if (action === 'make-bot') sendSessions();
+    return withBackground(view);
+  });
   // A bot deleted from a chat (bot_delete) leaves its own chat an ordinary
   // one, with its conversation back in History. Open bot chats are given any
   // run report they are still owed.
   handle('bots', () => {
     if (chats.forgetMissingBots()) sendSessions();
     chats.deliverBotReports();
-    return bots.botsView();
+    return withBackground(bots.botsView());
   });
-  handle('bot-create', fields => bots.createBotFromDesktop(fields, process.cwd()));
+  handle('bot-create', fields => withBackground(bots.createBotFromDesktop(fields, process.cwd())));
+  handle('bot-notebook-history', id => bots.notebookHistoryView(id));
   handle('bot-action', async (id, action, payload) => {
     // Deleting a bot closes its chat first; its conversations move to History.
     if (action === 'remove' && bots.validBotId(id)) await chats.closeBot(id);
     const view = bots.botActionFromDesktop(id, action, payload);
     if (action === 'remove') sendSessions();
-    return view;
+    return withBackground(view);
   });
   // Shows the chat with a bot (its last conversation, or a new one).
   handle('bot-chat', id => { const chat = chats.openBot(id); sendSessions(); return chat; });
@@ -659,7 +757,9 @@ function installDataHandlers() {
   handle('learning-restore', (name, version) => learning.restoreVersionFromDesktop(name, version));
   handle('learning-archive', name => learning.archiveFromDesktop(name));
   handle('learning-unarchive', name => learning.unarchiveFromDesktop(name));
-  handle('learning-suggestion', (id, decision) => learning.suggestionFromDesktop(id, decision));
+  handle('learning-suggestion', (id, decision, text = null) => learning.suggestionFromDesktop(id, decision, text));
+  handle('learning-source', name => learning.sourceFromDesktop(name));
+  handle('learning-edit', (name, text, version) => learning.editFromDesktop(name, text, version));
   // Script library (Windows admin pack): loaded on first use, refused elsewhere.
   handle('scripts', async () => (await scriptsData()).scriptsView());
   handle('script', async (name, version) => (await scriptsData()).scriptView(name, version));
@@ -674,10 +774,52 @@ function installDataHandlers() {
     });
     return canceled || !filePath ? null : scripts.exportScriptFromDesktop(name, filePath);
   });
+  // Import: the file is chosen in an open dialog shown here. The renderer gets
+  // what the file holds and a one-time token; it never supplies a path.
+  handle('script-import-choose', async () => {
+    const scripts = await scriptsData();
+    const { canceled, filePaths } = await dialog.showOpenDialog(window, {
+      title: 'Import a PowerShell script', buttonLabel: 'Review', properties: ['openFile'],
+      filters: [{ name: 'PowerShell script', extensions: ['ps1'] }],
+    });
+    return canceled || !filePaths[0] ? null : scripts.previewScriptImport(filePaths[0]);
+  });
+  handle('script-import', async (token, fields) => (await scriptsData()).importScriptFromDesktop(token, fields));
+  handle('script-restore', async (name, version) => (await scriptsData()).restoreScriptFromDesktop(name, version));
+  // Recorded changes (Windows admin pack): read-only, refused elsewhere.
+  handle('changes', async () => (await changesData()).changesView());
+  handle('change', async id => (await changesData()).changeView(id));
+  // One record's folder; the path comes from the validated id, never the renderer.
+  handle('change-folder', async id => {
+    const problem = await shell.openPath((await changesData()).changeFolder(id));
+    if (problem) throw new Error(problem);
+    return true;
+  });
   handle('permissions', () => data.permissionsView());
   handle('permission-add', rule => data.addPermissionFromDesktop(rule));
   handle('permission-remove', index => data.removePermissionFromDesktop(index));
+  handle('permission-move', (index, direction, id) => data.movePermissionFromDesktop(index, direction, id));
   handle('diagnostics', () => data.diagnosticsView());
+  // A listed pack, by name: its plain-text summary or its file's text.
+  handle('debug-pack', (name, view) => savedDebugPackText(name, view));
+  // Settings, Custom tools: a plain view of ~/.edith/tools.
+  handle('custom-tools', () => data.customToolsSettingsView());
+  // Settings, Storage: moving EDITH's data to another computer. Folders come
+  // from dialogs shown here, never from the renderer; null when cancelled.
+  handle('data-export', async includeKeys => {
+    if (typeof includeKeys !== 'boolean') throw new Error('Invalid export.');
+    const { canceled, filePaths } = await dialog.showOpenDialog(window, { title: 'Choose where to save the export',
+      buttonLabel: 'Export here', properties: ['openDirectory', 'createDirectory'] });
+    if (canceled || !filePaths[0]) return null;
+    const { exportForDesktop } = await import('../data-transfer.js');
+    return exportForDesktop(filePaths[0], includeKeys);
+  });
+  handle('data-import-preview', async () => {
+    const { canceled, filePaths } = await dialog.showOpenDialog(window, { title: 'Choose an EDITH export', properties: ['openDirectory'] });
+    if (canceled || !filePaths[0]) return null;
+    const { importPreviewForDesktop } = await import('../data-transfer.js');
+    return importPreviewForDesktop(filePaths[0]);
+  });
   // Subagent overrides apply from each chat's next model round.
   handle('subagents', () => subagents.subagentsView());
   handle('subagents-save', settings => subagents.saveSubagentsFromDesktop(settings));
@@ -685,12 +827,81 @@ function installDataHandlers() {
   handle('subagent-delete', name => subagents.deleteSubagentFromDesktop(name));
 }
 
+// Text size (Ctrl+= / Ctrl+- / Ctrl+0): the window's zoom level, remembered
+// in ~/.edith/desktop-zoom.json and applied whenever the page loads.
+function installZoomHandlers() {
+  const zoom = createZoomStore(join(CONFIG_DIR, 'desktop-zoom.json'));
+  window.webContents.on('did-finish-load', () => { if (!window.isDestroyed()) window.webContents.setZoomLevel(zoom.level()); });
+  handle('zoom', direction => {
+    if (!['in', 'out', 'reset'].includes(direction)) throw new Error('Invalid text size change.');
+    const level = zoom.save(nextZoomLevel(window.webContents.getZoomLevel(), direction));
+    window.webContents.setZoomLevel(level);
+    return { level, percent: zoomPercent(level) };
+  });
+}
+
+// Right-click in the app's own page (EDITH's browser pages are other
+// contents and keep their rules): copy, paste, spelling suggestions and Copy
+// link address (src/desktop/context-menu.js). Nothing in it navigates.
+function installContextMenu() {
+  window.webContents.on('context-menu', (_event, params) => {
+    const template = contextMenuTemplate(params, {
+      replaceMisspelling: word => window.webContents.replaceMisspelling(word),
+      addToDictionary: word => window.webContents.session.addWordToSpellCheckerDictionary(word),
+      copyText: text => clipboard.writeText(text),
+    });
+    if (template.length) Menu.buildFromTemplate(template).popup({ window });
+  });
+}
+
+// Windows: the taskbar pin starts EDITH again (node, this install's
+// launcher), with EDITH's icon; the current user's EDITH shortcuts get the
+// ID and icon (so Windows shows EDITH's notifications). Best effort.
+function installAppIdentity() {
+  if (process.platform !== 'win32') return;
+  const launcherRoot = installRoot(PACKAGE_ROOT);
+  const icon = stableIconPath({ launcherRoot, configDir: CONFIG_DIR });
+  try {
+    window.setAppDetails({ appId: APP_USER_MODEL_ID, ...(icon ? { appIconPath: icon, appIconIndex: 0 } : {}),
+      ...(process.env.EDITH_NODE ? { relaunchCommand: relaunchCommandLine({ node: process.env.EDITH_NODE, root: launcherRoot }), relaunchDisplayName: 'EDITH' } : {}) });
+  } catch (error) { recordDiagnostic('desktop_identity_failed', { phase: 'app_details', error }); }
+  const roaming = process.env.APPDATA ? join(process.env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs') : null;
+  const common = process.env.ProgramData ? join(process.env.ProgramData, 'Microsoft', 'Windows', 'Start Menu', 'Programs') : null;
+  try {
+    const startMenu = roaming ? [roaming] : [];
+    const { registered, updated } = refreshShortcuts({ shell, folders: [app.getPath('desktop'), ...startMenu], startMenuFolders: startMenu,
+      otherFolders: common ? [common] : [], launcherRoot, icon });
+    nativeNotifications = registered;
+    recordDiagnostic('desktop_identity', { outcome: registered ? 'registered' : 'unregistered', count: updated });
+  } catch (error) { recordDiagnostic('desktop_identity_failed', { phase: 'shortcuts', error }); }
+}
+
+// Closing the window while chats work: ask, unless the answer was saved
+// (Settings, General) or the close must not ask (quitting, restarting into
+// an update). Resolves "background", "stop" or null (cancelled).
+async function closeChoice() {
+  if (stopEverything) return 'stop';
+  if (relaunchRequested || !chats.anyTaskRunning()) return 'background';
+  let saved = 'ask';
+  try { saved = onCloseSetting(readSavedConfig()); } catch { /* ask */ }
+  if (saved !== 'ask') return saved;
+  if (window.isMinimized()) window.restore();
+  const { choice, remember } = closePromptAnswer(await dialog.showMessageBox(window, closePromptOptions(chats.runningTasks())));
+  if (remember) { try { saveConfig({ ON_CLOSE: remember }); } catch { /* asks again next time */ } }
+  recordDiagnostic('desktop_close_choice', { outcome: choice ?? 'cancel', status: remember ? 'remembered' : 'once' });
+  return choice;
+}
+
 app.whenReady().then(async () => {
   if (!primaryInstance) return;
   Menu.setApplicationMenu(null);
+  app.dock?.setIcon(appIcon);
+  // The size and place it had when it last closed, if still on a display.
+  const windowState = createWindowStateStore(join(CONFIG_DIR, 'desktop-window.json'));
+  const { maximized, ...placement } = windowState.load(screen.getAllDisplays());
   window = new BrowserWindow({
-    width: 1100, height: 800, minWidth: 480, minHeight: 480, title: 'EDITH',
-    backgroundColor: '#161819', show: false,
+    ...placement, minWidth: 480, minHeight: 480, title: 'EDITH',
+    backgroundColor: '#161819', show: false, icon: appIcon,
     webPreferences: { preload: fileURLToPath(new URL('./preload.cjs', import.meta.url)),
       nodeIntegration: false, contextIsolation: true, sandbox: true, webviewTag: false },
   });
@@ -710,21 +921,35 @@ app.whenReady().then(async () => {
       .catch(error => reportIncident('renderer_reload_failed', { error, phase: 'desktop' }));
   });
   window.webContents.on('will-navigate', event => event.preventDefault());
-  window.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
-  window.webContents.session.setPermissionCheckHandler(() => false);
-  window.on('focus', () => window.flashFrame(false));
+  // Only the microphone, for dictation; every other permission is refused.
+  const permissions = microphonePermissions({ contents: () => window?.webContents, page, allowed: () => Boolean(dictation?.installed()) });
+  window.webContents.session.setPermissionRequestHandler(permissions.request);
+  window.webContents.session.setPermissionCheckHandler(permissions.check);
+  window.on('focus', () => { window.flashFrame(false); attention.focused(); });
+  windowState.track(window);
+  window.on('close', () => windowState.saveNow(window));
+  // Windows is ending the session: nothing can finish in the background.
+  window.on('session-end', () => { stopEverything = true; });
+  installAppIdentity();
   chats = createChats();
-  const scheduler = startScheduler({ onEvent: ({ type, job, result }) => {
+  // A run this app starts may use its browser (src/browser/run-channel.js).
+  const runJob = (job, options) => spawnJobProcess(job, { ...options, serve: browserRunServer(browserHost) });
+  const scheduler = startScheduler({ notify: notifyRun, ownerNotifies: true, role: 'desktop', runJob, onEvent: ({ type, job, result, removed }) => {
     globalActivity(type === 'started' ? `Scheduled task started: ${job.name}` : `Scheduled task ${job.name}: ${result.outcome}`);
     sendEvent({ type: 'schedule-changed' });
     if (type === 'finished') sendSessions();
     // A bot's run reports back in the chat with that bot: now when the chat
     // is open, otherwise when it next opens (the bot's row shows it waiting).
-    if (type === 'finished' && bots.validBotId(job.id) && job.kind === 'bot') {
+    // A bot deleted while it ran has no chat left to report to.
+    if (type === 'finished' && !removed && bots.validBotId(job.id) && job.kind === 'bot') {
       chats.botRunFinished(job.id, { outcome: result.outcome, report: result.reply || result.error, recorded: Boolean(result.runRecord) });
     }
   } });
   app.on('before-quit', () => scheduler.stop());
+  // With "Run when EDITH is closed" on, the background scheduler takes over
+  // when this window goes; an entry left pointing elsewhere is fixed now.
+  const handOverScheduler = () => { try { signInStart.startNow(); } catch (error) { recordDiagnostic('background_scheduler_start_failed', { phase: 'desktop', error }); } };
+  signInStart.repair().catch(() => {});
   // Keep the PC from idle-sleeping while work runs; desktop actions pause while the screen is locked.
   const power = installPowerAwareness({ powerMonitor, powerSaveBlocker,
     isBusy: () => chats.anyWorking() || scheduler.running,
@@ -743,6 +968,9 @@ app.whenReady().then(async () => {
   installDataHandlers();
   installBrowserHandlers();
   installArtifactHandlers();
+  installDictationHandlers();
+  installZoomHandlers();
+  installContextMenu();
   // Offered when a stop does not finish: release the scheduler lock and every
   // chat's checkpoint (agent.quit does that first, synchronously), then exit
   // without waiting on the stuck work.
@@ -750,44 +978,67 @@ app.whenReady().then(async () => {
     scheduler.stop();
     closing = true;
     stopEverything = true;
-    const exit = () => app.exit(0);
+    const exit = () => exitApp(0);
     chats.quitAll({ timeoutMs: 1500 }).then(exit, exit);
     return true;
   });
   // Closing the window while chats work keeps them going without a window
-  // (also when restarting into an update); EDITH exits once they finish.
+  // when the user chooses so (closeChoice), and always when restarting into
+  // an update; EDITH exits once they finish.
   // Opening EDITH again shows them as finishing in the background.
   const continueInBackground = () => {
     inBackground = true;
     scheduler.stop();
+    handOverScheduler();
     // Another window may now start and take over the scheduler and updates.
     app.releaseSingleInstanceLock();
     const count = chats.drain({ onDone: () => app.quit() });
     recordDiagnostic('desktop_background', { count });
+    // Pages nobody can see any more: the user's close, EDITH's go quiet.
+    browser.continueWithoutWindow();
     startNewWindow();
     window.destroy();
   };
+  let choosing = false;
   window.on('close', event => {
     if (closing) return;
     event.preventDefault();
+    // A quit (Ctrl+C, the launcher) does not wait for an open question.
+    if (stopEverything) { closeWindow('stop'); return; }
+    if (choosing) return;
+    choosing = true;
+    closeChoice().catch(() => 'background').then(choice => {
+      choosing = false;
+      if (choice && !closing && !window.isDestroyed()) closeWindow(choice);
+    });
+  });
+  // choice: "background" keeps chats with a task working without the
+  // window; "stop" stops them and quits.
+  const closeWindow = choice => {
     closing = true;
+    if (choice === 'stop') stopEverything = true;
     updates.dispose();
-    if (!stopEverything && chats.anyWorking()) { continueInBackground(); return; }
+    // Only a task goes on without the window; an open picker or setup prompt does not.
+    if (!stopEverything && chats.anyTaskRunning()) { continueInBackground(); return; }
     // The browser's hidden window goes first, so closing this one ends EDITH.
     const finish = () => { browser.dispose(); artifacts.dispose(); if (!window.isDestroyed()) window.destroy(); };
     scheduler.stop();
+    handOverScheduler();
     chats.quitAll({ timeoutMs: 15_000 }).then(finish, finish);
     startNewWindow();
-  });
+  };
   app.on('window-all-closed', () => { if (!inBackground) app.quit(); });
-  window.once('ready-to-show', () => window.show());
+  window.once('ready-to-show', () => { if (maximized) window.maximize(); window.show(); markLaunch('window_shown'); });
   await window.loadURL(page);
   setCuaExcludedPids([window.webContents.getOSProcessId()]);
+  // The model SDK loads now that the window is up, ahead of the first
+  // request; a failure is reported by the request that needs it.
+  loadModelSdk().catch(() => {});
   updates.start();
   // Periodic work of features, such as keeping the Microsoft 365 sign-in fresh.
   app.on('before-quit', startFeatureBackground());
 
 }).catch(error => {
   dialog.showErrorBox('EDITH could not start', error.message);
-  app.exit(1);
+  exitApp(1);
 });

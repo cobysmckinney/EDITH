@@ -1,8 +1,10 @@
 // The modes behind src/main.js (the launcher): the terminal interface, the
-// scheduler daemon, one scheduled job, and the desktop app.
+// scheduler daemon, one scheduled job, the desktop app, and the commands for
+// troubleshooting (check, debug, --version, --help; src/cli-usage.js).
 import { recordDiagnostic } from "./diagnostics.js";
 import { installCrashReporting, reportIncident } from "./incidents.js";
 import { trustSystemCertificates } from "./system-ca.js";
+import { isSuccess } from "./outcomes.js";
 
 // Company root certificates from the Windows store, for HTTPS on work networks.
 trustSystemCertificates();
@@ -36,8 +38,8 @@ async function main() {
   installCrashReporting();
   const ui = createReplUI();
   const agent = createAgent(ui);
-  const { startScheduler } = await import("./scheduler.js");
-  const scheduler = startScheduler({ onEvent: ({ type, job, result }) => ui.activity(type === "started"
+  const { startScheduler, sendRunNotification } = await import("./scheduler.js");
+  const scheduler = startScheduler({ notify: sendRunNotification, role: "terminal", onEvent: ({ type, job, result }) => ui.activity(type === "started"
     ? `Scheduled task started: ${job.name}` : `Scheduled task ${job.name}: ${result.outcome}${result.sessionId ? ` (session ${result.sessionId})` : ""}`) });
   // Periodic work of features, such as keeping the Microsoft 365 sign-in fresh.
   const stopBackground = (await import("./features/index.js")).startFeatureBackground();
@@ -85,13 +87,37 @@ export function start() {
   });
 }
 
-// Headless scheduler: runs scheduled tasks until stopped (for a login item,
-// systemd user service or Task Scheduler entry).
-async function runSchedulerDaemon() {
+// How often a background scheduler started by "Run when EDITH is closed"
+// checks that the switch is still on.
+const SIGN_IN_CHECK_MS = 30_000;
+
+// --detach: starts the scheduler as a hidden process of its own and returns
+// (the sign-in entry on Windows uses it, so no console window stays open).
+// The same launcher is run again, so the active release is the one started.
+async function detachScheduler(options) {
+  const [{ spawn }, { homedir }] = await Promise.all([import("node:child_process"), import("node:os")]);
+  const child = spawn(process.execPath, [process.argv[1], "scheduler", ...options.filter((option) => option === "--sign-in")],
+    { detached: true, stdio: "ignore", windowsHide: true, cwd: homedir() });
+  child.unref();
+}
+
+// Headless scheduler: runs scheduled tasks until stopped. Started by the
+// desktop's "Run when EDITH is closed" switch (with --sign-in), or by hand
+// (npm start scheduler, a systemd user service). options: argv after the mode.
+async function runSchedulerDaemon(options = []) {
+  if (options.includes("--detach")) return detachScheduler(options);
   installCrashReporting();
-  const { startScheduler, schedulerStatus } = await import("./scheduler.js");
   const log = (text) => console.log(`${new Date().toISOString()}  ${text}`);
-  const scheduler = startScheduler({ keepAlive: true, onEvent: ({ type, job, result }) =>
+  const signIn = options.includes("--sign-in");
+  const daemon = await import("./scheduler-daemon.js");
+  // The switch was turned off since this entry was written: nothing to run.
+  if (signIn && !daemon.backgroundWanted()) { log("Run when EDITH is closed is off; exiting."); return; }
+  if (!daemon.claimDaemon()) {
+    log(`Another EDITH background scheduler (pid ${daemon.runningDaemon()?.pid}) is already running; exiting.`);
+    return;
+  }
+  const { startScheduler, schedulerStatus, sendRunNotification } = await import("./scheduler.js");
+  const scheduler = startScheduler({ keepAlive: true, notify: sendRunNotification, role: "background", onEvent: ({ type, job, result }) =>
     log(type === "started" ? `started ${job.id} ${job.name}` : `finished ${job.id} ${job.name}: ${result.outcome}${result.runRecord ? ` (${result.runRecord})` : ""}`) });
   await scheduler.tick();
   const status = schedulerStatus();
@@ -99,32 +125,75 @@ async function runSchedulerDaemon() {
     ? `EDITH scheduler blocked: ${status.reason} Keeps checking; Ctrl+C stops it.`
     : `Another EDITH process (pid ${status.pid}) runs scheduled tasks; this daemon takes over if that process exits.`);
   const stopBackground = (await import("./features/index.js")).startFeatureBackground();
-  const stop = () => { scheduler.stop(); stopBackground(); process.exit(0); };
+  const stop = () => { scheduler.stop(); stopBackground(); daemon.releaseDaemon(); process.exit(0); };
+  // Turned off from Settings: stop between runs, never in the middle of one.
+  if (signIn) {
+    setInterval(() => {
+      if (!daemon.backgroundWanted() && !scheduler.running) { log("Run when EDITH is closed was turned off; exiting."); stop(); }
+    }, SIGN_IN_CHECK_MS);
+  }
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
 }
 
+function failed(error) {
+  console.error(`EDITH: ${error.message}`);
+  process.exitCode = 1;
+}
+
+function runJob(argv) {
+  installCrashReporting();
+  return import("./scheduler.js").then(({ runJobCli }) => runJobCli(argv[3])).then((result) => {
+    // Finished or Verified: the run went as planned.
+    process.exitCode = isSuccess(result.outcome) ? 0 : 1;
+  }).catch((error) => {
+    reportIncident("scheduled_job_crashed", { error, phase: "run-job" });
+    console.error(`EDITH job: ${error.message}`);
+    process.exitCode = 1;
+  }).finally(() => {
+    // The result is already reported; a leftover handle must not hold the
+    // job open until the owner's timeout. Unref'd: a clean exit is not delayed.
+    setTimeout(() => process.exit(), 10_000).unref();
+  });
+}
+
+const printHelp = () => import("./cli-usage.js").then(({ USAGE }) => console.log(USAGE)).catch(failed);
+const printVersion = () => import("./cli-usage.js").then(({ versionText }) => console.log(versionText())).catch(failed);
+
+// What each first argument starts. They run in whichever release the
+// launcher (src/main.js) started, so in an updated install `check`, `debug`
+// and `--version` speak for the active release, not the install folder's copy.
+const MODES = {
+  // node src/main.js scheduler [--detach] [--sign-in]
+  scheduler: (argv) => runSchedulerDaemon(argv.slice(3)).catch((error) => { console.error(`EDITH scheduler: ${error.message}`); process.exitCode = 1; }),
+  "run-job": runJob,
+  desktop: () => import("./desktop/launch.js").then(({ launchDesktop }) => launchDesktop()).catch(failed),
+  // node src/main.js check [--runtime-dir <folder>] [--every-percent]
+  check: (argv) => import("./desktop/launch.js").then(({ runRuntimeCheck }) => runRuntimeCheck(argv.slice(3))).catch(failed),
+  // node src/main.js debug [--list|--latest|--read [file]|--run|--print]
+  debug: (argv) => import("./debug.js").then(({ runDebugCli, reportDebugFailure }) => runDebugCli(argv.slice(3)).catch(reportDebugFailure)).catch(failed),
+  // node src/main.js export <folder> [--with-keys] / import <folder> [--replace]
+  export: (argv) => import("./data-transfer.js").then(({ runTransferCli }) => runTransferCli("export", argv.slice(3))).catch(failed),
+  import: (argv) => import("./data-transfer.js").then(({ runTransferCli }) => runTransferCli("import", argv.slice(3))).catch(failed),
+  // node src/main.js uninstall [--data] [--yes] (installed copies only)
+  uninstall: (argv) => import("./update/uninstall.js").then(({ runUninstallCli }) => runUninstallCli(argv.slice(3))).catch(failed),
+  version: printVersion, "--version": printVersion, "-v": printVersion,
+  help: printHelp, "--help": printHelp, "-h": printHelp,
+};
+
+// A first argument that names no mode: a typo must not open the terminal
+// interface (and, on a computer not set up yet, its setup questions).
+function unknownMode(mode) {
+  return import("./cli-usage.js").then(({ USAGE }) => {
+    console.error(`EDITH: unknown mode "${String(mode).replace(/[^\x20-\x7e]/g, "?").slice(0, 60)}".\n\n${USAGE}`);
+    process.exitCode = 2;
+  }).catch(failed);
+}
+
 // The mode named by argv[2] (process.argv of src/main.js, the launcher).
+// No argument opens the terminal interface.
 export function runCli(argv = process.argv) {
-  if (argv[2] === "scheduler") {
-    runSchedulerDaemon().catch((error) => { console.error(`EDITH scheduler: ${error.message}`); process.exitCode = 1; });
-  } else if (argv[2] === "run-job") {
-    installCrashReporting();
-    import("./scheduler.js").then(({ runJobCli }) => runJobCli(argv[3])).then((result) => {
-      process.exitCode = result.outcome === "Finished" ? 0 : 1;
-    }).catch((error) => {
-      reportIncident("scheduled_job_crashed", { error, phase: "run-job" });
-      console.error(`EDITH job: ${error.message}`);
-      process.exitCode = 1;
-    }).finally(() => {
-      // The result is already reported; a leftover handle must not hold the
-      // job open until the owner's timeout. Unref'd: a clean exit is not delayed.
-      setTimeout(() => process.exit(), 10_000).unref();
-    });
-  } else if (argv[2] === "desktop") {
-    import("./desktop/launch.js").then(({ launchDesktop }) => launchDesktop()).catch(error => {
-      console.error(`EDITH: ${error.message}`);
-      process.exitCode = 1;
-    });
-  } else start();
+  const mode = argv[2];
+  if (mode === undefined) return start();
+  return Object.hasOwn(MODES, mode) ? MODES[mode](argv) : unknownMode(mode);
 }

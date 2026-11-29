@@ -1,13 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const script = fileURLToPath(new URL('../scripts/install-edith.sh', import.meta.url));
 const mainJs = fileURLToPath(new URL('../src/main.js', import.meta.url));
+const icon = (extension) => fileURLToPath(new URL(`../src/desktop/icons/edith.${extension}`, import.meta.url));
 const bash = spawnSync('bash', ['--version']).status === 0;
 const supported = bash && ['win32', 'linux'].includes(process.platform);
 
@@ -23,7 +24,7 @@ function run(args, dirs, extra = {}) {
 function readWindowsShortcut(path) {
   const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
     '$l=(New-Object -ComObject WScript.Shell).CreateShortcut($env:EDITH_LNK); ' +
-    '[Console]::Out.Write((@{target=$l.TargetPath;args=$l.Arguments;cwd=$l.WorkingDirectory;style=$l.WindowStyle} | ConvertTo-Json -Compress))'],
+    '[Console]::Out.Write((@{target=$l.TargetPath;args=$l.Arguments;cwd=$l.WorkingDirectory;style=$l.WindowStyle;icon=$l.IconLocation} | ConvertTo-Json -Compress))'],
   { encoding: 'utf8', env: { ...process.env, EDITH_LNK: path } });
   assert.equal(result.status, 0, result.stderr);
   return JSON.parse(result.stdout);
@@ -46,14 +47,18 @@ test('installer creates a Node.js shortcut for the desktop app and removes it ag
   if (process.platform === 'win32') {
     const link = readWindowsShortcut(join(dirs[0], name));
     assert.equal(link.target.toLowerCase(), process.execPath.toLowerCase());
-    assert.equal(link.args, `"${mainJs}" desktop`);
+    assert.equal(link.args, `"${mainJs}" desktop --detach`);
     assert.equal(link.style, 7);
+    assert.equal(link.icon.toLowerCase(), `${icon('ico')},0`.toLowerCase(), "EDITH's icon, not node.exe's");
+    assert.ok(existsSync(icon('ico')));
     assert.ok(!link.cwd.toLowerCase().startsWith(fileURLToPath(new URL('..', import.meta.url)).toLowerCase().replace(/\\$/, '')),
       'shortcut must not start inside the source tree');
   } else {
     const entry = readFileSync(join(dirs[0], name), 'utf8');
     assert.match(entry, /^Exec=".*node.*" ".*src\/main\.js" desktop$/m);
     assert.match(entry, /^Terminal=false$/m);
+    assert.ok(entry.split('\n').includes(`Icon=${icon('png')}`), "EDITH's icon");
+    assert.ok(existsSync(icon('png')));
   }
 
   const removed = run(['--remove'], dirs);
@@ -110,8 +115,10 @@ test('the Windows installer creates and removes the Node.js shortcuts', { skip: 
   for (const dir of dirs) assert.ok(existsSync(join(dir, 'EDITH.lnk')), `missing EDITH.lnk in ${dir}`);
   const link = readWindowsShortcut(join(dirs[0], 'EDITH.lnk'));
   assert.equal(link.target.toLowerCase(), process.execPath.toLowerCase());
-  assert.equal(link.args, `"${mainJs}" desktop`);
+  // Still node running this folder's src\main.js; --detach closes the console once the desktop is up.
+  assert.equal(link.args, `"${mainJs}" desktop --detach`);
   assert.equal(link.style, 7);
+  assert.equal(link.icon.toLowerCase(), `${icon('ico')},0`.toLowerCase(), "EDITH's icon, not node.exe's");
   assert.ok(!link.cwd.toLowerCase().startsWith(fileURLToPath(new URL('..', import.meta.url)).toLowerCase().replace(/\$/, '')),
     'shortcut must not start inside the source tree');
 
@@ -154,4 +161,39 @@ test('the Windows installer refuses an all-users install without administrator r
   assert.equal(result.status, 1);
   assert.match(result.stdout, /administrator/);
   assert.ok(!existsSync(join(tmpdir(), 'edith-never-created')));
+});
+
+// A stand-in installed copy (release.json, no .git) holding the real scripts
+// and a src/main.js that records how it was started.
+function fakeInstalledCopy(t) {
+  const root = mkdtempSync(join(tmpdir(), 'edith installed '));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, 'scripts')); mkdirSync(join(root, 'src'));
+  copyFileSync(ps1, join(root, 'scripts', 'install-edith.ps1'));
+  copyFileSync(script, join(root, 'scripts', 'install-edith.sh'));
+  writeFileSync(join(root, 'release.json'), '{}\n');
+  writeFileSync(join(root, 'package.json'), '{}\n');
+  writeFileSync(join(root, 'src', 'main.js'), "import { writeFileSync } from 'node:fs';\n" +
+    "writeFileSync(new URL('../started.json', import.meta.url), JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd() }));\n");
+  return root;
+}
+
+test('in an installed copy, install-edith.ps1 -Remove runs node src/main.js uninstall', { skip: process.platform !== 'win32' }, (t) => {
+  const root = fakeInstalledCopy(t);
+  const result = spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(root, 'scripts', 'install-edith.ps1'),
+    '-Node', process.execPath, '-Remove', '-Data'], { encoding: 'utf8', cwd: root });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const started = JSON.parse(readFileSync(join(root, 'started.json'), 'utf8'));
+  assert.deepEqual(started.args, ['uninstall', '--data']);
+  assert.ok(!started.cwd.toLowerCase().startsWith(root.toLowerCase()), 'it runs from outside the folder it removes');
+});
+
+test('in an installed copy, install-edith.sh --remove runs node src/main.js uninstall', { skip: !supported }, (t) => {
+  const root = fakeInstalledCopy(t);
+  const toBash = (path) => path.replaceAll('\\', '/');
+  const env = { ...process.env, EDITH_NODE: toBash(process.execPath) };
+  delete env.EDITH_SHORTCUT_DIRS;
+  const result = spawnSync('bash', [toBash(join(root, 'scripts', 'install-edith.sh')), '--remove'], { encoding: 'utf8', env, cwd: root });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.deepEqual(JSON.parse(readFileSync(join(root, 'started.json'), 'utf8')).args, ['uninstall']);
 });

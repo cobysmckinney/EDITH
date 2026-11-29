@@ -6,10 +6,9 @@
 // It follows what a slide inherits from its layout and master (placeholder
 // positions, text sizes, colors, background), but it is a simplified view:
 // effects, gradients, SmartArt and animations are not drawn.
-import { zipParts } from "../docx-extraction.js";
+import { zipParts } from "../ooxml-package.js";
 import { xmlTree, child, children, path, descendants, textOf, relationshipsOf } from "./xml-tree.js";
 
-const LIMITS = Object.freeze({ maxTotal: 96_000_000, maxPart: 24_000_000 });
 export const MAX_PREVIEW_SLIDES = 300;
 const MAX_ELEMENTS = 400;
 const MAX_IMAGE_BYTES = 12 * 1024 * 1024;
@@ -451,7 +450,7 @@ export function presentationOutline(deck, limit = 20_000) {
 // bytes: the file. Resolves nothing asynchronous; throws when the file is
 // not a readable presentation.
 export function parsePresentation(bytes, { check = () => {} } = {}) {
-  const zip = zipParts(bytes, check, LIMITS);
+  const zip = zipParts(bytes, check, "PPTX");
   const main = "ppt/presentation.xml";
   if (!zip.names.includes(main)) throw new Error("This is not a PowerPoint presentation.");
   const presentation = xmlTree(zip.read(main), check);

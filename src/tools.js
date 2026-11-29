@@ -1,16 +1,15 @@
 import { atomicWriteFile, fileRevision } from "./file-writes.js";
-import { readFileSync, readdirSync, statSync, lstatSync, realpathSync } from "node:fs";
-import { relative, join } from "node:path";
+import { readFileSync, statSync, lstatSync, realpathSync } from "node:fs";
+import { join } from "node:path";
 import {
   SHELL_TOOL_NAME, DEFAULT_READ_MAX_LINES, SKILLS_DIR, SKILL_NAME_PATTERN,
 } from "./constants.js";
-import { workspaceDirectory } from "./workspace.js";
 import { isPrivateConfigFile, describeProtection, resolveAbsPath } from "./paths.js";
 import { isProbablyBinaryFile, decodeText, encodeText, isLosslessText } from "./binary.js";
 import { runShellTool } from "./shell.js";
 import { COMPUTER_TOOL_NAME, computerExecute } from "./computer.js";
 import {
-  fileInfoTool, deletePathTool, movePathTool, makeDirectoryTool,
+  listFilesTool, fileInfoTool, deletePathTool, movePathTool, copyPathTool, makeDirectoryTool,
 } from "./file-tools.js";
 import { boundedSearchFilesTool, boundedFindFilesTool } from "./search-worker.js";
 import {
@@ -19,9 +18,10 @@ import {
 import { NOTIFY_TOOL_NAME, notifyExecute } from "./notify.js";
 import { readBuiltInSkills } from "./built-in-skills.js";
 import { parseSkillMetadata } from "./skill-metadata.js";
+import { saveSourceSkill } from "./learning/from-source.js";
 import { webFetchTool, webSearchTool } from "./web.js";
 import { memorySaveTool, memorySearchTool, memoryDeleteTool } from "./memory.js";
-import { extractDocument, readDocumentExcerpt } from "./document-extraction.js";
+import { extractDocument, readDocumentExcerpt, isBinaryDocument } from "./document-extraction.js";
 
 const READ_MAX_LINES_CEILING = 20_000;
 // Below the 60,000-character tool result budget, leaving room for metadata
@@ -32,16 +32,11 @@ const READ_CACHE_ENTRIES = 4;
 // re-read, re-hash and re-split it for every page.
 const readCache = new Map();
 
-// Absolute paths are long and repetitive, so results report a workspace-relative
-// path when the file is inside the workspace and the absolute path otherwise.
-function displayPath(fullPath) {
-  const relativePath = relative(workspaceDirectory(), fullPath);
-  if (!relativePath || relativePath.startsWith("..")) return fullPath;
-  return relativePath;
-}
-
+// Every file result names its file once, as the absolute `path`: the same
+// spelling in every tool, and one the model can pass straight to the next call
+// whatever folder the chat works in.
 function editResult(fullPath, extra) {
-  return { path: fullPath, file_path: displayPath(fullPath), ...extra };
+  return { path: fullPath, ...extra };
 }
 
 function readRange(args) {
@@ -127,7 +122,8 @@ function pageNote({ startLine, lastLine, totalLines, partialLine, limitedByChars
 }
 
 export function readFileTool(args = {}) {
-  // "path" matches the other file tools; "filename" remains accepted.
+  // "filename" is the parameter's old name. It is no longer advertised, but
+  // saved sessions and learned skills still call with it.
   const requested = typeof args.path === "string" && args.path ? args.path : args.filename;
   if (!requested) {
     return { error: "read_file needs a path." };
@@ -136,25 +132,27 @@ export function readFileTool(args = {}) {
 
   try {
     if (isPrivateConfigFile(fullPath)) {
-      return { file_path: displayPath(fullPath), error: "EDITH private configuration is not exposed to the model." };
+      return { path: fullPath, error: "EDITH private configuration is not exposed to the model." };
     }
 
     const stats = statSync(fullPath);
     if (!stats.isFile()) {
       return {
-        file_path: displayPath(fullPath),
+        path: fullPath,
         error: "Path is not a regular file. Use list_files or find_files for directories.",
       };
     }
     if (stats.size > 32_000_000) {
-      return { file_path: displayPath(fullPath), size_bytes: stats.size,
+      return { path: fullPath, size_bytes: stats.size,
         error: "File exceeds the 32 MB read_file limit. Use run_shell for a targeted inspection." };
     }
     if (isProbablyBinaryFile(fullPath)) {
       return {
-        file_path: displayPath(fullPath),
+        path: fullPath,
         size_bytes: stats.size,
-        error: "File looks like binary data, so its contents were not returned. Use run_shell for a hex or text dump.",
+        error: isBinaryDocument(fullPath)
+          ? "This is a PDF or Office document, not plain text, so read_file cannot show it. Read its text with extract_document."
+          : "File looks like binary data, so its contents were not returned. Use run_shell for a hex or text dump.",
       };
     }
 
@@ -164,7 +162,7 @@ export function readFileTool(args = {}) {
 
     if (startLine > totalLines) {
       return {
-        file_path: displayPath(fullPath),
+        path: fullPath,
         total_lines: totalLines,
         error: `start_line ${startLine} is past the end of the file (${totalLines} lines).`,
       };
@@ -173,7 +171,7 @@ export function readFileTool(args = {}) {
     const page = selectPage(file.lines, startLine, maxLines);
     const lastLine = startLine - 1 + page.consumed;
     const result = {
-      file_path: displayPath(fullPath),
+      path: fullPath,
       total_lines: totalLines,
       revision: file.revision,
       eol: file.eol,
@@ -186,33 +184,11 @@ export function readFileTool(args = {}) {
     if (page.partialLine || lastLine < totalLines) {
       const next = page.partialLine ? startLine + 1 : lastLine + 1;
       result.truncated = true;
-      if (next <= totalLines) result.next_start_line = next;
+      // The line to pass as start_line for the next page.
+      if (next <= totalLines) result.next_start = next;
       result.note = pageNote({ startLine, lastLine, totalLines, ...page });
     }
     return result;
-  } catch (err) {
-    return {
-      file_path: displayPath(fullPath),
-      error: err.message,
-    };
-  }
-}
-
-export function listFilesTool(args = {}) {
-  const fullPath = resolveAbsPath(args.path || ".");
-
-  try {
-    const items = readdirSync(fullPath, { withFileTypes: true });
-    const allFiles = items.map((item) => ({
-      filename: item.name,
-      type: item.isFile() ? "file" : item.isDirectory() ? "dir" : "other",
-    }));
-
-    return {
-      path: fullPath,
-      count: allFiles.length,
-      files: allFiles,
-    };
   } catch (err) {
     return {
       path: fullPath,
@@ -383,6 +359,7 @@ export const TOOL_REGISTRY = {
   file_info: fileInfoTool,
   delete_path: deletePathTool,
   move_path: movePathTool,
+  copy_path: copyPathTool,
   make_directory: makeDirectoryTool,
   [SHELL_TOOL_NAME]: runShellTool,
   [COMPUTER_TOOL_NAME]: computerExecute,
@@ -397,9 +374,12 @@ export const TOOL_REGISTRY = {
 };
 
 export function saveSkillTool(args = {}, context = {}) {
+  // During a /learn task the model names the skills and may update them.
+  if (context.learningSource) return saveSourceSkill(args, { source: context.learningSource, conversationId: context.conversationId });
   if (typeof args.name !== "string" || !SKILL_NAME_PATTERN.test(args.name) ||
       !context.authorizedSkillName || args.name !== context.authorizedSkillName) {
-    return { error: "Start /author-skill for this name before saving a workflow." };
+    return { error: "Start /author-skill for this name before saving a workflow. To learn skills from documents, a folder, " +
+      "a web page or a described workflow, the user runs /learn <source>; skills are saved only while that task runs." };
   }
   if (readBuiltInSkills().some((skill) => skill.name.toLowerCase() === args.name.toLowerCase())) {
     return { error: "This name belongs to a built-in skill. Choose a different name." };

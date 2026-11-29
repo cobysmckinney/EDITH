@@ -15,6 +15,10 @@ function predicateHash(expect) {
 const FILE_OBSERVATIONS = new Set(['read_file', 'file_info']);
 const FILE_MUTATIONS = new Set(['edit_file', 'delete_path', 'move_path', 'make_directory']);
 const NON_TARGET_OBSERVATIONS = new Set(['status', 'wait', 'get_screen_size', 'list_apps', 'list_windows']);
+// Read-only calls that keep EDITH's own notes and look at nothing.
+const BOOKKEEPING_TOOLS = new Set(['update_plan', 'task_notes', 'use_skill', 'load_tools']);
+// file_info on a path that is not there: a definite answer about the target.
+const confirmsAbsence = result => result.exists === false && /ENOENT/.test(String(result.error));
 function computerTarget(args = {}) {
   const inner = args.arguments ?? {};
   if (inner.target_id && inner.tab_id) return `browser:${inner.target_id}:${inner.tab_id}`;
@@ -58,12 +62,49 @@ const fileTarget = value => typeof value === 'string' && value.length ? canonica
 const ACTION_STATES = new Set(['not_executed', 'failed', 'outcome_unknown', 'submitted', 'verified']);
 export class TaskEvidenceCapacityError extends Error {}
 
+// An unresolved action is one of three kinds:
+//   open        it failed, did not run, or its effect is unknown; or it ran
+//               and a host check could verify it but has not yet;
+//   unchecked   it ran successfully and nothing can verify it (a shell
+//               command, memory_save, notify, a custom tool, a delete or
+//               move): done, but not independently checked;
+// (verified actions are resolved). A change on screen (computer) stays open
+// until verified: verify_state can always check one. Only open actions keep
+// a task from finishing; unchecked ones never make it Verified.
+export const isUnchecked = action => action.state === 'submitted' && action.name !== 'computer' && !isVerifiable(action);
+export const openActions = evidence => evidence.unresolved().filter(action => !isUnchecked(action));
+export const uncheckedActions = evidence => evidence.unresolved().filter(isUnchecked);
+
 export function taskOutcome(evidence) {
-  const unresolved = evidence.unresolved();
-  if (unresolved.some(action => action.state === 'outcome_unknown')) return 'Unknown';
-  if (unresolved.some(action => action.state === 'failed' || action.state === 'not_executed')) return 'Blocked';
-  if (unresolved.length) return 'Partial';
+  const open = openActions(evidence);
+  if (open.some(action => action.state === 'outcome_unknown')) return 'Unknown';
+  if (open.some(action => action.state === 'failed' || action.state === 'not_executed')) return 'Blocked';
+  if (open.length) return 'Partial';
+  if (uncheckedActions(evidence).length) return 'Finished';
   return evidence.actions.some(action => action.state === 'verified') || evidence.snapshot?.().verifiedCount > 0 ? 'Verified' : 'Finished';
+}
+
+// What an action was, for the user: its tool and target, never its arguments.
+// A file is named by its file name; a command by its kind.
+export function describeAction(action) {
+  const target = typeof action?.target === 'string' ? action.target : '';
+  const name = String(action?.name ?? 'action');
+  if (name === 'run_shell') return 'a shell command';
+  if (FILE_MUTATIONS.has(name) && target) return `${name} on ${target.split(/[\\/]/).filter(Boolean).at(-1) ?? target}`;
+  if (name === 'computer') {
+    const place = target.startsWith('window:') ? ` in window ${target.slice(7, 40)}` : target.startsWith('browser:') ? ' in a browser tab'
+      : target === 'clipboard' ? ' on the clipboard' : '';
+    return `${action.operation ? `computer ${action.operation}` : 'a computer action'}${place}`;
+  }
+  return name;
+}
+
+// "a, b and 2 more": at most `limit` descriptions.
+export function describeActions(actions, limit = 3) {
+  const names = actions.slice(0, limit).map(describeAction);
+  const more = actions.length - names.length;
+  if (more > 0) return `${names.join(', ')} and ${more} more`;
+  return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0] ?? '';
 }
 
 // Report only host IDs/states. Targets, revisions and predicates remain in the
@@ -92,12 +133,15 @@ export function validTaskEvidence(value) {
         (action.expectedPredicateHash !== undefined && (!revision(action.expectedPredicateHash) || action.name !== 'computer' ||
           !action.target?.startsWith('window:') || typeof action.operation !== 'string' || action.operation.length > 64)) ||
         (action.operationHash !== undefined && (!revision(action.operationHash) || action.target !== null)) ||
+        (action.inspectedAt !== undefined && (action.state !== 'outcome_unknown' || typeof action.inspectedAt !== 'string' ||
+          action.inspectedAt.length > 40 || Number.isNaN(Date.parse(action.inspectedAt)))) ||
         (action.artifact !== undefined && (action.state !== 'submitted' && action.state !== 'verified' ||
           !validArtifact(action.artifact, action) || action.artifact.observedAt !== action.observedAt))) return null;
     actions.push({ id: action.id, name: action.name, target: action.target, state: action.state,
       expectedRevision: action.expectedRevision, observedAt: action.observedAt,
       ...(action.expectedPredicateHash ? { expectedPredicateHash: action.expectedPredicateHash, operation: action.operation } : {}),
       ...(action.operationHash ? { operationHash: action.operationHash } : {}),
+      ...(action.inspectedAt ? { inspectedAt: action.inspectedAt } : {}),
       ...(action.artifact ? { artifact: copyArtifact(action.artifact) } : {}),
       ...(action.state === 'verified' && action.verification ? { verification: action.verification } : {}) });
   }
@@ -197,6 +241,13 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined) 
     archived.sort((a, b) => Number(a.id.slice(taskId.length + 1)) - Number(b.id.slice(taskId.length + 1)));
     const referenced = new Set(actions.filter(action => action.state === 'verified').map(action => action.verification?.observation?.observedAt));
     for (let i = observations.length - 1; i >= 0; i--) if (observations[i].kind !== 'computer_state' && !referenced.has(observations[i].observedAt)) observations.splice(i, 1);
+    // A plain screen state outlives the action it followed: once that action
+    // is archived the reference names nothing in `actions`, and a saved record
+    // with a dangling reference is refused whole (validTaskEvidence).
+    const retained = new Set(actions.map(action => action.id));
+    for (const observation of observations) {
+      if (observation.kind === 'computer_state' && observation.actionId !== null && !retained.has(observation.actionId)) observation.actionId = null;
+    }
   }
   function reserve() {
     if (actions.length >= 100) compact();
@@ -209,6 +260,17 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined) 
       const firstComputer = observations.findIndex(item => item.kind === 'computer_state');
       if (firstComputer < 0) { compact(); break; }
       observations.splice(firstComputer, 1);
+    }
+  }
+  // "Inspect, then retry": a successful look at an unknown action's target is
+  // noted on the action, and unknownFor then lets a matching call through.
+  // The receipt stays outcome_unknown: looking proves nothing about the effect.
+  // A look taken while the call is still running (begun here, result not yet
+  // recorded) says nothing about its result and is not noted.
+  const inFlight = new Set();
+  function noteInspection(inspects, observedAt) {
+    for (const action of actions) {
+      if (action.state === 'outcome_unknown' && !action.inspectedAt && !inFlight.has(action.id) && inspects(action)) action.inspectedAt = observedAt;
     }
   }
   return {
@@ -233,6 +295,7 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined) 
         ...(name === 'computer' && args.expect !== undefined ? {
           operation: args.operation, expectedPredicateHash: predicateHash(args.expect) } : {}) };
       actions.push(action);
+      inFlight.add(action.id);
       return action;
     },
     record(name, args = {}, result = {}, effect = 'read-only', actionId = null) {
@@ -255,7 +318,17 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined) 
               observations.push({ target, revision: null, observedAt, kind: 'computer_state', actionId: action?.id ?? null });
             }
             trimObservations();
+            noteInspection(item => item.name === 'computer' && item.target === target, observedAt);
           }
+        }
+        if (FILE_OBSERVATIONS.has(name) && result.complete !== false && (!result.error || confirmsAbsence(result))) {
+          const target = fileTarget(args.filename ?? args.path ?? args.file_path);
+          if (target) noteInspection(item => FILE_MUTATIONS.has(item.name) && item.target === target, observedAt);
+        }
+        // An action without a target has nothing the host can match a look
+        // to, so any successful look at something counts for it.
+        if (!result.error && result.ok !== false && result.complete !== false && !BOOKKEEPING_TOOLS.has(name)) {
+          noteInspection(item => item.target === null, observedAt);
         }
         if (FILE_OBSERVATIONS.has(name) && !result.error && result.complete !== false) {
           const target = fileTarget(args.filename ?? args.path ?? args.file_path);
@@ -285,6 +358,9 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined) 
       const action = existing ?? { id: `${taskId}:${++serial}` };
       Object.assign(action, { name, target, state, expectedRevision: revision(result.revision), observedAt });
       delete action.artifact;
+      // Only an unknown action carries an inspection mark (validTaskEvidence).
+      delete action.inspectedAt;
+      inFlight.delete(action.id);
       if (target !== null) delete action.operationHash;
       else action.operationHash ??= operationHash(name, args);
       if (state === 'submitted') {
@@ -308,8 +384,9 @@ export function createTaskEvidence(taskId, saved = null, objective = undefined) 
       const target = actionTarget(name, args);
       // Without a target, one unknown command must not block unrelated calls
       // of the same tool. Legacy records without a digest still block by name.
+      // An action whose target was inspected since (noteInspection) no longer blocks.
       const operation = target === null ? operationHash(name, args) : null;
-      return actions.find(action => action.state === 'outcome_unknown' && action.name === name && action.target === target &&
+      return actions.find(action => action.state === 'outcome_unknown' && !action.inspectedAt && action.name === name && action.target === target &&
         (target !== null || !action.operationHash || action.operationHash === operation)) ?? null;
     },
   };

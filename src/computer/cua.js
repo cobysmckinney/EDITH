@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync, existsSync, readdirSync, statSync } from "node:fs";
+import { rmSync, readdirSync, statSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,7 +6,9 @@ import { validateComputerOperation, computerOperationEffect, CUA_OPERATIONS } fr
 import { uniqueWindowControl, prepareWindowFill } from "./control-lookup.js";
 import { pageWindowTable } from "./table-read.js";
 import { waitForBrowserCondition } from "./browser-wait.js";
+import { describeAction, refusedByCua, refusalCode } from "./cua-results.js";
 import { inspectImage, MAX_IMAGE_BYTES } from "../image-format.js";
+import { createImageStore } from "../image-store.js";
 import { recordDiagnostic } from "../diagnostics.js";
 import { isScreenLocked } from "../screen-lock.js";
 
@@ -16,14 +18,13 @@ let queue = Promise.resolve();
 let session = `edith_${randomUUID()}`;
 let handles = new Map();
 let profiles = new Map();
-let imageDirectory;
 let quarantined = false;
 let closing = false;
 let driverReady = false;
-const imagesOnDisk = [];
-let imageBytesOnDisk = 0;
-const IMAGE_DIRECTORY_PREFIX = "edith-cua-";
-// mkdtemp appends six random characters; nothing else EDITH makes matches.
+// Screenshots Cua returns, kept for one model request (src/image-store.js).
+const screenshots = createImageStore({ kind: "cua-screens", file: "screen" });
+process.once("exit", () => screenshots.dispose());
+// Earlier versions kept them in edith-cua-<mkdtemp's six characters>.
 const IMAGE_DIRECTORY_PATTERN = /^edith-cua-[A-Za-z0-9]{6}$/;
 const STALE_IMAGE_DIRECTORY_MS = 86_400_000;
 let authorizationPrompt;
@@ -89,14 +90,13 @@ export async function resolveAuthorization(request, options, currentSession, pro
   return { action: approved && !options?.signal?.aborted ? actions.Allow : actions.Deny, requestDigest: digest };
 }
 
-// Screenshot folders left by EDITH processes that crashed before cleanup.
-// Only exact mkdtemp names with our prefix, untouched for a day, are removed.
+// Screenshot folders earlier versions left when they crashed before cleanup.
+// Only exact mkdtemp names with their prefix, untouched for a day, are removed.
 export function pruneStaleImageDirectories(directory = tmpdir(), now = Date.now()) {
   let names;
   try { names = readdirSync(directory).filter((name) => IMAGE_DIRECTORY_PATTERN.test(name)); } catch { return; }
   for (const name of names) {
     const path = join(directory, name);
-    if (path === imageDirectory) continue;
     try {
       const stats = statSync(path);
       if (stats.isDirectory() && now - stats.mtimeMs > STALE_IMAGE_DIRECTORY_MS) rmSync(path, { recursive: true, force: true });
@@ -195,6 +195,7 @@ async function withLiveSession(cua, kind, call) {
 async function driver() {
   if (!driverPromise) {
     pruneStaleImageDirectories();
+    screenshots.prune();
     process.env.CUA_DRIVER_RS_TELEMETRY_ENABLED = "false";
     process.env.CUA_DRIVER_RS_UPDATE_CHECK = "false";
     driverPromise = import("@trycua/cua-driver").then(async ({ CuaDriver, SessionPermissionMode, DriverAuthorizationAction }) => {
@@ -245,17 +246,7 @@ function saveImage(images) {
   const bytes = Buffer.from(item.dataBase64, "base64");
   const image = inspectImage(bytes);
   if (bytes.length > MAX_IMAGE_BYTES || !image || image.mime !== item.mimeType) return undefined;
-  // Another EDITH process's stale-folder cleanup may have removed ours.
-  if (!imageDirectory || !existsSync(imageDirectory)) imageDirectory = mkdtempSync(join(tmpdir(), IMAGE_DIRECTORY_PREFIX));
-  const path = join(imageDirectory, `${randomUUID()}.${image.mime === "image/png" ? "png" : "jpg"}`);
-  writeFileSync(path, bytes, { mode: 0o600 });
-  imagesOnDisk.push({ path, bytes: bytes.length });
-  imageBytesOnDisk += bytes.length;
-  while (imagesOnDisk.length > 10 || imageBytesOnDisk > 20_000_000) {
-    const oldest = imagesOnDisk.shift();
-    imageBytesOnDisk -= oldest.bytes;
-    try { rmSync(oldest.path, { force: true }); } catch {}
-  }
+  const path = screenshots.save(bytes, image.mime === "image/png" ? "png" : "jpg");
   return { path, mime_type: item.mimeType };
 }
 
@@ -343,9 +334,9 @@ function cuaErrorMessage(bounded) {
 }
 
 // An error from a state-changing operation may still have taken effect.
-function cuaErrorResult(operation, response, bounded, image) {
-  const result = { error: cuaErrorMessage(bounded), code: response.errorCode, source: "cua", operation,
-    diagnostic: diagnosticForError(response.errorCode, operation) };
+function cuaErrorResult(operation, code, bounded, image) {
+  const result = { error: cuaErrorMessage(bounded), code, source: "cua", operation,
+    diagnostic: diagnosticForError(code, operation) };
   if (computerOperationEffect(operation) === "mutating") result.outcome_unknown = true;
   if (image) result.image = image;
   return result;
@@ -357,7 +348,7 @@ async function sampleBrowserState(cua, request, options) {
   const response = await withLiveSession(cua, NAMED_SESSION, () => cua.callTool("get_browser_state", JSON.stringify({ ...request, session }), options));
   const data = responseData(response);
   const bounded = boundResult(data);
-  if (response.isError) return { failure: cuaErrorResult("browser_wait_for", response, bounded) };
+  if (response.isError) return { failure: cuaErrorResult("browser_wait_for", response.errorCode, bounded) };
   if (!data || typeof data !== "object" || (data.status !== undefined && data.status !== "ok")) {
     const code = data?.refusal?.code;
     return { failure: { error: cuaErrorMessage(bounded), code, source: "cua", operation: "browser_wait_for",
@@ -373,11 +364,6 @@ function cuaSuccessResult(operation, args, response, bounded, image) {
   if (response.verification) {
     const { status, stable } = response.verification;
     result.verified = status === 0 && stable === true;
-  }
-  if (response.action) {
-    result.effect = response.action.effect;
-    result.route = response.action.route;
-    result.delivery = response.action.delivery?.mode;
   }
   return result;
 }
@@ -404,7 +390,7 @@ function screenLockedResult(operation) {
     ? ` ${lockedRefusals} desktop actions have been refused while locked; stop trying desktop actions in this request.` : "";
   return { error: "The user's screen is locked, so desktop windows cannot be seen or controlled. Nothing was done. " +
     "Do not retry desktop actions while locked. Continue with shell, file, web and browser operations, finish everything " +
-    "else, and tell the user which steps need the unlocked desktop (they can unlock and send /continue)." + repeat,
+    "else, and tell the user which steps need the unlocked desktop (they can unlock and send a message to continue)." + repeat,
   source: "cua", operation, not_executed: true, screen_locked: true, diagnostic: "screen_locked" };
 }
 
@@ -501,10 +487,13 @@ async function execute(operation, args, signal) {
     }
     const image = saveImage(response.images);
     const data = responseData(response);
-    const bounded = boundResult(operation === "clipboard_read" && !response.isError ? clipClipboardText(data) : data);
-    const result = response.isError
-      ? cuaErrorResult(operation, response, bounded, image)
+    // A refusal counts as a failure whether or not the driver set isError.
+    const failed = response.isError || refusedByCua(response, data);
+    const bounded = boundResult(operation === "clipboard_read" && !failed ? clipClipboardText(data) : data);
+    const result = failed
+      ? cuaErrorResult(operation, refusalCode(response, data), bounded, image)
       : cuaSuccessResult(operation, args, response, bounded, image);
+    Object.assign(result, describeAction(response.action));
     if (result.ok && operation === "get_browser_state" && (bounded.data?.continuation || !bounded.data?.target_id || !bounded.data?.tab_id)) {
       result.diagnostic = "incomplete_observation";
     }
@@ -561,11 +550,7 @@ async function discardDriver(cua) {
 }
 
 function removeImageDirectory() {
-  if (!imageDirectory) return;
-  rmSync(imageDirectory, { recursive: true, force: true });
-  imageDirectory = undefined;
-  imagesOnDisk.length = 0;
-  imageBytesOnDisk = 0;
+  screenshots.dispose();
 }
 
 // A quarantined driver is shut down and destroyed rather than given a new

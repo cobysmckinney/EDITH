@@ -17,6 +17,11 @@ const { CONFIG_PATH, CONFIG_DIR, APPROVALS_PATH } = await import("../src/constan
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
 const { decideApproval, parseRules, alwaysAllowRule, globToRegExp, loadApprovalRules } = await import("../src/approvals.js");
+const { canonicalPath } = await import("../src/paths.js");
+// The folder an "always allow" rule for a shell command is tied to.
+const ruleFolder = canonicalPath(workspace).replace(/\\/g, "/");
+// The local day a rule saved now is dated with.
+const today = () => { const now = new Date(); return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`; };
 mkdirSync(CONFIG_DIR);
 const baseConfig = "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n";
 function config(extra = "") { writeFileSync(CONFIG_PATH, baseConfig + extra); }
@@ -78,7 +83,8 @@ test("approval rules: deny wins, allow/ask refine CONFIRM_TOOLS, and internal to
   assert.equal(decide({ name: "save_skill", args: {} }, { confirmTools: false }), "ask");
   assert.ok(globToRegExp("/a/**/b.md").test("/a/x/y/b.md"));
   assert.ok(!globToRegExp("/a/*.md").test("/a/x/b.md"));
-  assert.deepEqual(alwaysAllowRule({ name: "run_shell", args: { command: "npm test" } }), { tool: "run_shell", command: "^npm test$", decision: "allow" });
+  assert.deepEqual(alwaysAllowRule({ name: "run_shell", args: { command: "npm test" } }),
+    { tool: "run_shell", command: "^npm test$", cwd: ruleFolder, scripts: {}, decision: "allow" });
 });
 
 test("a deny rule blocks a tool even in autonomous mode, and 'always' saves a narrow allow rule", async () => {
@@ -101,7 +107,8 @@ test("a deny rule blocks a tool even in autonomous mode, and 'always' saves a na
   assert.deepEqual(ui.events.find((event) => event[0] === "approval"), ["approval", "run_shell", true]);
   assert.equal(toolResults(second)[0].exit_code, 0);
   const saved = JSON.parse(readFileSync(APPROVALS_PATH, "utf8"));
-  assert.deepEqual(saved.rules, [{ tool: "run_shell", command: "^echo edith-approval$", decision: "allow" }]);
+  assert.deepEqual(saved.rules, [{ tool: "run_shell", command: "^echo edith-approval$", cwd: ruleFolder, scripts: {}, decision: "allow",
+    note: `From an approval, ${today()}` }]);
   assert.equal(loadApprovalRules().rules.length, 1);
   second.quit();
 });
@@ -253,7 +260,7 @@ test("bridge mode runs a sequence of state-changing operations in one round and 
 });
 
 test("usage is normalized across providers, priced, and kept in a daily ledger", async () => {
-  const { normalizeUsage, estimateCost, createUsageTracker, ledgerTotals, formatUsage } = await import("../src/usage.js");
+  const { normalizeUsage, estimateCost, createUsageTracker, ledgerTotals, formatUsage, flushLedger } = await import("../src/usage.js");
   const { USAGE_PATH } = await import("../src/constants.js");
   assert.deepEqual(normalizeUsage({ prompt_tokens: 1000, completion_tokens: 200, prompt_tokens_details: { cached_tokens: 800 } }),
     { input: 1000, output: 200, cached: 800, reasoning: 0 });
@@ -261,6 +268,8 @@ test("usage is normalized across providers, priced, and kept in a daily ledger",
   assert.equal(normalizeUsage({ total_tokens: 9 }), null);
   assert.equal(estimateCost({ input: 1_000_000, cached: 500_000, output: 100_000 }, { input: 2, cachedInput: 0.5, output: 10 }), 1 + 0.25 + 1);
   assert.equal(estimateCost({ input: 1, cached: 0, output: 1 }, {}), null);
+  // Replies earlier tests recorded are written first, so they go with the file.
+  flushLedger();
   rmSync(USAGE_PATH, { force: true });
   const tracker = createUsageTracker();
   tracker.record({ prompt_tokens: 3000, completion_tokens: 1000 }, { prices: { input: 1, output: 2 }, requestChars: 12_000 });
@@ -340,6 +349,83 @@ test("the agent asks the model for a summary when the request budget is exceeded
   assert.match(agent.conversation[0].content, /config lives in etc\/app\.conf/);
   assert.ok(ui.events.some((event) => String(event[1]).startsWith("Context compacted (model summary)")));
   agent.quit();
+});
+
+test("EDITH's own output bound is sent to API endpoints only, never to a local sign-in runtime", async () => {
+  const { cappedTuning, acceptsMaxTokens } = await import("../src/agent/output-cap.js");
+  const read = () => ({ active: "a", balance: { enabled: false }, providers: [
+    { id: "a", kind: "api", name: "A", apiUrl: "https://a.invalid/v1", apiKey: "a-key", toolMode: "bridge", models: ["m1"], catalog: [] },
+    { id: "c", kind: "codex", name: "Codex", apiUrl: "", apiKey: "", toolMode: "bridge", models: ["gpt"], catalog: [] },
+  ] });
+  const api = { env: { MODEL_RUNTIME: "api", MODEL: "m1" }, read };
+  assert.equal(cappedTuning({ maxTokens: null }, 1500, null, api).maxTokens, 1500);
+  assert.equal(cappedTuning({ maxTokens: 800 }, 1500, null, api).maxTokens, 800, "the user's lower MAX_TOKENS stays");
+  assert.equal(cappedTuning({ maxTokens: 4000 }, 1500, null, api).maxTokens, 1500);
+  const tunables = { maxTokens: null, temperature: null };
+  for (const runtime of ["codex", "claude"]) {
+    assert.equal(cappedTuning(tunables, 1500, null, { env: { MODEL_RUNTIME: runtime }, read }), tunables, `${runtime}: sent unchanged`);
+  }
+  assert.equal(cappedTuning(tunables, 1500, { providerId: "c", model: "gpt" }, api), tunables, "a chat on its own Codex provider");
+  assert.equal(acceptsMaxTokens({ providerId: "a", model: "m1" }, { env: { MODEL_RUNTIME: "codex" }, read }), true, "a chat on its own API provider");
+  assert.equal(acceptsMaxTokens(null, { env: { MODEL_RUNTIME: "claude" }, read: () => { throw new Error("unreadable"); } }), false);
+});
+
+// A stand-in for the Codex app-server process (no Codex is installed or
+// signed in): it answers every turn at once and records the prompts.
+async function answeringCodex(answer) {
+  const { EventEmitter } = await import("node:events");
+  const { PassThrough, Writable } = await import("node:stream");
+  const prompts = [];
+  return { prompts, resolveCommand: () => ({ file: "codex-fixture", args: ["app-server"] }), spawnProcess() {
+    const child = new EventEmitter();
+    child.stdout = new PassThrough(); child.stderr = new PassThrough(); child.exitCode = null;
+    child.kill = () => { child.exitCode = 0; child.emit("exit", 0); };
+    const send = (message) => child.stdout.write(JSON.stringify(message) + "\n");
+    let threads = 0;
+    child.stdin = new Writable({ write(chunk, _encoding, callback) {
+      const message = JSON.parse(String(chunk));
+      queueMicrotask(() => {
+        if (message.id == null) return;
+        if (message.method === "account/read") return send({ id: message.id, result: { account: { type: "chatgpt" } } });
+        if (message.method === "config/read") return send({ id: message.id, result: { config: {} } });
+        if (message.method === "thread/start") return send({ id: message.id, result: { thread: { id: `thread-${++threads}` } } });
+        send({ id: message.id, result: message.method === "turn/start" ? { turn: { id: `turn-${threads}` } } : {} });
+        if (message.method !== "turn/start") return;
+        const { threadId, input } = message.params;
+        prompts.push(input[0].text);
+        send({ method: "item/agentMessage/delta", params: { threadId, delta: answer(input[0].text) } });
+        send({ method: "turn/completed", params: { threadId, turn: { status: "completed" } } });
+      });
+      callback();
+    } });
+    return child;
+  } };
+}
+
+test("on a Codex sign-in, compaction gets its model summary instead of failing on a max-token override", async () => {
+  const { createRuntimeSessions } = await import("../src/model-runtimes/index.js");
+  const codex = await answeringCodex((prompt) => (prompt.includes("You are compacting the earlier part")
+    ? "Goals: keep the log. Findings: SUMMARY-FROM-CODEX." : "Noted."));
+  const runtime = "MODEL_RUNTIME=codex\nMODEL=fixture\nTOOL_MODE=bridge\nKEEP_RECENT_MESSAGES=1\nOLD_RESULT_CHARS=0\n";
+  process.env.MODEL_RUNTIME = "codex"; process.env.TOOL_MODE = "bridge";
+  writeFileSync(CONFIG_PATH, `${runtime}MAX_CONTEXT_CHARS=200000\n`);
+  const ui = mockUi();
+  // The real model client: requests go through executeLlmCall to the runtime.
+  const agent = createAgent(ui, { runtimeSessions: createRuntimeSessions({ codex }), loadCustomTools: async () => [] });
+  try {
+    await agent.start();
+    await agent.submit(`Keep this log in mind:\n${"a line of the log\n".repeat(2_500)}`);
+    writeFileSync(CONFIG_PATH, `${runtime}MAX_CONTEXT_CHARS=50000\n`);
+    await agent.submit("Continue with the next check");
+    const activity = ui.events.filter((event) => event[0] === "activity").map((event) => String(event[1]));
+    assert.deepEqual(activity.filter((text) => /Model summary failed/.test(text)), []);
+    assert.ok(activity.some((text) => text.startsWith("Context compacted (model summary)")), activity.join("\n"));
+    assert.equal(codex.prompts.filter((text) => text.includes("You are compacting the earlier part")).length, 1);
+    assert.match(agent.conversation[0].content, /SUMMARY-FROM-CODEX/);
+  } finally {
+    agent.quit();
+    delete process.env.MODEL_RUNTIME;
+  }
 });
 
 test("attachments are copied privately, text is inlined, and images go with the current request only", async () => {
@@ -524,21 +610,45 @@ test("a scheduled run uses a headless agent without computer tools and saves a s
   assert.deepEqual(notifications, [{ title: "EDITH · Price check", message: "Widgets cost $4, down from $5." }]);
 });
 
-test('scheduled partial run records host receipt IDs without model-provided status', async () => {
+// A change nothing can verify (a custom tool's) is done, not "Partial": the
+// run notifies with its report. The private run record still lists the
+// receipt as submitted, never as verified.
+test('a scheduled run whose only change cannot be verified finishes and notifies with its report', async () => {
   const { addJob } = await import('../src/schedule.js');
   const { runJobHere } = await import('../src/scheduler.js');
   const job = addJob({ name: 'Receipt fixture', schedule: 'every 6h', prompt: 'Submit once.' });
   let calls = 0, writes = 0;
+  const notifications = [];
   const result = await runJobHere(job.id, {
     createAgent: (ui, deps) => createAgent(ui, { ...deps,
       executeLlmCall: async () => ++calls === 1 ? finishReply({ role: 'assistant', content: null,
         tool_calls: [{ id: 'fixture-call', type: 'function', function: { name: 'fixture_submit', arguments: '{}' } }] }, 'tool_calls') : final('All done.'),
       loadCustomTools: async () => [custom('fixture_submit', () => { writes++; return { ok: true }; }, 'mutating')],
     }),
+    notify: async (note) => { notifications.push(note); },
   });
   assert.equal(writes, 1);
-  assert.equal(result.outcome, 'Partial');
-  assert.match(readFileSync(result.runRecord, 'utf8'), /- Outcome: Partial[\s\S]*- Evidence: task [^;]+; verified 0; unresolved [^ ]+ \(submitted\)/);
+  assert.equal(result.outcome, 'Finished');
+  assert.match(readFileSync(result.runRecord, 'utf8'), /- Outcome: Finished[\s\S]*- Evidence: task [^;]+; verified 0; unresolved [^ ]+ \(submitted\)/);
+  assert.deepEqual(notifications, [{ title: 'EDITH · Receipt fixture', message: 'All done.' }]);
+});
+
+test('a scheduled run with a failed change is Blocked and its notification leads with that', async () => {
+  const { addJob } = await import('../src/schedule.js');
+  const { runJobHere } = await import('../src/scheduler.js');
+  const job = addJob({ name: 'Failing fixture', schedule: 'every 6h', prompt: 'Submit once.' });
+  let calls = 0;
+  const notifications = [];
+  const result = await runJobHere(job.id, {
+    createAgent: (ui, deps) => createAgent(ui, { ...deps,
+      executeLlmCall: async () => ++calls === 1 ? finishReply({ role: 'assistant', content: null,
+        tool_calls: [{ id: 'fixture-call', type: 'function', function: { name: 'fixture_submit', arguments: '{}' } }] }, 'tool_calls') : final('All done.'),
+      loadCustomTools: async () => [custom('fixture_submit', () => ({ error: 'refused by fixture' }), 'mutating')],
+    }),
+    notify: async (note) => { notifications.push(note); },
+  });
+  assert.equal(result.outcome, 'Blocked');
+  assert.deepEqual(notifications, [{ title: 'EDITH · Failing fixture', message: 'Blocked: All done.' }]);
 });
 
 test('stopping an active scheduler retains ownership until the partial job settles', async () => {
@@ -628,7 +738,9 @@ test("desktop data layer validates writes from the renderer for memory, schedule
   data.jobActionFromDesktop(job.id, "remove");
 
   const permissions = data.addPermissionFromDesktop({ tool: "run_shell", command: "^ls$", decision: "allow", path: "" });
-  assert.deepEqual(permissions.rules.at(0), { tool: "run_shell", command: "^ls$", decision: "allow" });
+  assert.deepEqual(permissions.rules.at(0), { tool: "run_shell", command: "^ls$", decision: "allow", note: `Added in Settings, ${today()}` });
+  assert.equal(permissions.details.at(0).exactCommand, "ls");
+  assert.ok(permissions.tools.includes("run_shell") && permissions.tools.includes("edit_file"));
   assert.throws(() => data.addPermissionFromDesktop({ tool: "run_shell", decision: "sometimes" }), /decision/);
   assert.throws(() => data.addPermissionFromDesktop({ tool: "x", decision: "allow", evil: "1" }), /Invalid approval rule/);
   assert.equal(data.removePermissionFromDesktop(0).rules.length, 0);
@@ -668,6 +780,34 @@ test("the usage report covers a rolling 24 hours and 7, 30 and 90 days with per-
     assert.equal(quarter.series.length, 90);
     assert.deepEqual(quarter.models.map((entry) => entry.model), ["c", "a", "b"]);
     assert.throws(() => usageReport("1y", { path, now }), /Choose/);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test("usage ledger replies are written together, on top of what the file holds by then", async () => {
+  const { recordLedger, usageReport, flushLedger } = await import("../src/usage.js");
+  const { mkdtempSync, rmSync, existsSync, readFileSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const directory = mkdtempSync(join(tmpdir(), "edith-usage-batch-"));
+  const path = join(directory, "usage.json");
+  try {
+    const now = new Date("2026-11-24T15:30:00Z");
+    const usage = (input, output) => ({ input, output, cached: 0, reasoning: 0 });
+    recordLedger(usage(100, 10), null, { model: "a", path, date: now });
+    recordLedger(usage(200, 20), null, { model: "a", path, date: now });
+    assert.equal(existsSync(path), false, "the file is not rewritten for every reply");
+    // Another EDITH process records a reply of its own meanwhile.
+    writeFileSync(path, JSON.stringify({ days: { "2026-11-24": { requests: 1, input: 1000, cached: 0, output: 0, reasoning: 0, cost: 0, priced: true, models: { b: 1000 } } }, hours: {} }));
+    flushLedger(path);
+    const day = JSON.parse(readFileSync(path, "utf8")).days["2026-11-24"];
+    assert.equal(day.requests, 3);
+    assert.equal(day.input, 1300);
+    assert.deepEqual(day.models, { b: 1000, a: 330 });
+    // A report counts a reply that is still waiting to be written.
+    recordLedger(usage(1, 1), null, { model: "a", path, date: now });
+    assert.equal(usageReport("7d", { path, now }).totals.requests, 4);
+    flushLedger(path);
+    assert.equal(usageReport("7d", { path, now }).totals.requests, 4, "and counts it once");
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 

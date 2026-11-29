@@ -18,18 +18,21 @@
 // this module validates and binds parameters and builds the command, which
 // never contains a parameter value: values travel as JSON in a temp file.
 import {
-  existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync,
+  existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync,
 } from "node:fs";
 import { basename, dirname, extname, join } from "node:path";
 import { createHash, randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { SCRIPTS_DIR } from "./constants.js";
-import { checkScript, parsePowerShell, formatParseErrors, MAX_SCRIPT_CHARS } from "./script-check.js";
+import { checkScript, parsePowerShell, formatParseErrors, MAX_SCRIPT_CHARS, MAX_SCRIPT_FILE_BYTES } from "./script-check.js";
+import { decodeText, isLosslessText } from "./binary.js";
 import { classifyCommand, classifyParsedCommands } from "./command-safety.js";
 import { workspaceDirectory } from "./workspace.js";
 import { describeProtection, resolveAbsPath } from "./paths.js";
 import { runShellTool } from "./shell.js";
 import { psQuote } from "./powershell-quote.js";
+import { psReplyStatement, readReply } from "./powershell-reply.js";
+import { replaceStoreFile } from "./store-file.js";
 
 export { SCRIPTS_DIR };
 export const SCRIPTS_ARCHIVE_DIR = join(SCRIPTS_DIR, ".archive");
@@ -74,13 +77,9 @@ function readText(path) { return stripBom(readFileSync(path, "utf8")); }
 // The hash of a script file's text, or null when it cannot be read.
 function fileHash(path) { try { return sha256(readText(path)); } catch { return null; } }
 
-// Writes through a temporary file and a rename, so readers never see half a file.
-function writeAtomic(path, body) {
-  mkdirSync(dirname(path), { recursive: true });
-  const temporary = `${path}.${randomBytes(4).toString("hex")}.tmp`;
-  writeFileSync(temporary, body, { mode: 0o600, flag: "wx" });
-  try { renameSync(temporary, path); } catch (error) { rmSync(temporary, { force: true }); throw error; }
-}
+// Writes through a temporary file and a rename, so readers never see half a
+// file; a failed write leaves no temporary file behind.
+const writeAtomic = replaceStoreFile;
 
 const writeScriptText = (path, text) => writeAtomic(path, BOM + text);
 const writeMeta = (name, meta) => writeAtomic(scriptFiles(name).meta, `${JSON.stringify(meta, null, 2)}\n`);
@@ -118,7 +117,7 @@ function readVersionText(name, version) {
 // Input validation
 
 function validateScriptText(text) {
-  if (typeof text !== "string" || !text.trim()) throw new Error("Script text is required.");
+  if (typeof text !== "string" || !text.trim()) throw new Error("Script text is required (text, or path for a .ps1 file on disk).");
   if (text.length > MAX_SCRIPT_CHARS) throw new Error(`Script text is larger than ${MAX_SCRIPT_CHARS} characters.`);
   return stripBom(text);
 }
@@ -242,13 +241,114 @@ function versionRecord({ version, at, hash, text, origin, helpGenerated }) {
   return { version, at, sha256: hash, lines: lineCount(text), origin, ...(helpGenerated ? { help_generated: true } : {}) };
 }
 
-// script_save. Returns a result object; validation problems are errors.
-export async function saveScript(args = {}, { signal, sessionId, now = new Date() } = {}) {
+// ---------------------------------------------------------------------------
+// Import: a .ps1 file on disk as the text to save
+
+const ENCODING_LABELS = { "utf-8": "UTF-8", "utf-16le": "UTF-16 LE", "utf-16be": "UTF-16 BE" };
+
+// Reads a .ps1 file so it can be saved without anyone retyping it. The path
+// gets the refusals every file tool applies (EDITH's own configuration and
+// files are not importable), the file the size limit check_script uses, and
+// the bytes must be UTF-8 or UTF-16 text that decodes without loss: a script
+// in a legacy code page is refused rather than guessed at. Returns the text
+// without its byte order mark and what the approval shows about the file;
+// sha256 is of the bytes, to notice a file that changes after it was shown.
+export function readScriptFile(path) {
+  if (typeof path !== "string" || !path.trim()) throw new Error("path must name a .ps1 file.");
+  const absolute = resolveAbsPath(path.trim());
+  if (extname(absolute).toLowerCase() !== ".ps1") throw new Error("Only .ps1 files can be imported into the script library.");
+  const protection = describeProtection(absolute);
+  if (protection) throw new Error(protection);
+  let stats;
+  try { stats = statSync(absolute); } catch { throw new Error(`File not found: ${absolute}`); }
+  if (!stats.isFile()) throw new Error(`Not a file: ${absolute}`);
+  if (stats.size > MAX_SCRIPT_FILE_BYTES) throw new Error(`${absolute} is larger than ${MAX_SCRIPT_FILE_BYTES} bytes.`);
+  const bytes = readFileSync(absolute);
+  if (bytes.length > MAX_SCRIPT_FILE_BYTES) throw new Error(`${absolute} is larger than ${MAX_SCRIPT_FILE_BYTES} bytes.`);
+  let decoded;
+  try { decoded = decodeText(bytes, { fallback: null }); } catch { decoded = null; }
+  if (!decoded || !isLosslessText(bytes, decoded) || decoded.text.includes("\0")) {
+    throw new Error(`${absolute} is not UTF-8 or UTF-16 text. Save it as UTF-8 (in an editor, or with Set-Content -Encoding UTF8) and import it again.`);
+  }
+  const text = stripBom(decoded.text);
+  if (!text.trim()) throw new Error(`${absolute} is empty.`);
+  if (text.length > MAX_SCRIPT_CHARS) throw new Error(`${absolute} is larger than ${MAX_SCRIPT_CHARS} characters.`);
+  return {
+    path: absolute, file: basename(absolute), text, bytes: bytes.length, lines: lineCount(text),
+    encoding: `${ENCODING_LABELS[decoded.encoding]}${decoded.bom ? " with BOM" : ""}`,
+    sha256: createHash("sha256").update(bytes).digest("hex"),
+  };
+}
+
+// What script_save saves: the given text, or the file at `path` (exactly one
+// of the two). Returns { text, file } where file is readScriptFile's result
+// for an import and null otherwise.
+export function scriptSaveSource(args = {}) {
+  const hasPath = typeof args.path === "string" && args.path.trim() !== "";
+  const hasText = typeof args.text === "string" && args.text !== "";
+  if (hasPath && hasText) throw new Error("Give the script as text or as the path of a .ps1 file, not both.");
+  if (!hasPath) return { text: validateScriptText(args.text), file: null };
+  const file = readScriptFile(args.path);
+  return { text: file.text, file };
+}
+
+// A library name for a file: its name without .ps1, with anything a script
+// name cannot hold turned into "-". Empty when nothing usable is left.
+export function scriptNameFromFile(path) {
+  const stem = basename(String(path ?? "")).replace(/\.ps1$/i, "");
+  const name = stem.replace(/[^A-Za-z0-9_-]+/g, "-").replace(/^[-_]+|-+$/g, "").slice(0, 64);
+  return SCRIPT_NAME_PATTERN.test(name) && !RESERVED_NAMES.test(name) ? name : "";
+}
+
+// Everything a person needs to decide on an import, without saving anything:
+// the file, the same check script_save runs (syntax errors, risks, admin
+// needs), the synopsis of its own help and a name for it.
+export async function inspectScriptFile(path, { signal } = {}) {
+  const file = readScriptFile(path);
+  const report = await checkScript({ text: file.text, target_version: "5.1" }, { signal });
+  if (!report.available) throw new Error(`The script could not be checked (${report.reason}). Scripts are only saved after PowerShell's parser accepts them.`);
+  const parsed = report.errors.length ? null : await parsePowerShell(file.text, { scriptInfo: true, timeoutMs: PARSE_TIMEOUT_MS, signal });
+  return {
+    file, name: scriptNameFromFile(file.path),
+    synopsis: typeof parsed?.help?.synopsis === "string" ? parsed.help.synopsis.trim() : "",
+    errors: report.errors.slice(0, 10), risks: riskSummary(report.risks), admin: report.admin,
+  };
+}
+
+// Makes a stored earlier version current again by saving its text as the
+// next version: nothing is removed, and the text is checked like any save.
+export async function restoreScriptVersion(args = {}, options = {}) {
   const name = validateScriptName(args.name);
-  const text = validateScriptText(args.text);
+  const meta = readScriptMeta(name);
+  const version = args.version;
+  if (!Number.isInteger(version) || version < 1 || version >= meta.version) {
+    throw new Error(meta.version > 1 ? `${meta.name} has earlier versions 1 to ${meta.version - 1}.` : `${meta.name} has no earlier version.`);
+  }
+  const text = readVersionText(name, version);
+  if (text === null) throw new Error(`Version ${version} of ${meta.name} is not stored.`);
+  const record = (meta.versions ?? []).find((candidate) => candidate.version === version);
+  if (record?.sha256 && record.sha256 !== sha256(text)) {
+    throw new Error(`Version ${version} of ${meta.name} was changed outside EDITH after it was saved, so it was not restored.`);
+  }
+  const result = await saveScript({ name, text, description: meta.description, overwrite: true, origin: record?.origin ?? meta.origin ?? "edith" },
+    { ...options, versionDetails: { restored_from: version } });
+  return result.error ? result : { ...result, restored_from: version };
+}
+
+// script_save. Returns a result object; validation problems are errors.
+// expectedFileSha256: the bytes an import was shown to the user as; a file
+// that changed since is not saved. versionDetails is added to the version's
+// record (restoreScriptVersion: restored_from).
+export async function saveScript(args = {}, { signal, sessionId, now = new Date(), expectedFileSha256, versionDetails = {} } = {}) {
+  const name = validateScriptName(args.name);
+  const { text, file } = scriptSaveSource(args);
+  if (file && expectedFileSha256 && file.sha256 !== expectedFileSha256) {
+    return { error: `Not saved: ${file.path} changed on disk after it was shown for approval. Import it again to review the file as it is now.`, not_saved: true };
+  }
   const description = validateDescription(args.description);
   const givenTags = normalizeTags(args.tags);
-  const origin = args.origin ?? "edith";
+  // A file from disk is the user's own script unless the caller says otherwise.
+  const origin = args.origin ?? (file ? "user" : "edith");
   if (!SCRIPT_ORIGINS.includes(origin)) throw new Error(`origin must be one of ${SCRIPT_ORIGINS.join(", ")}.`);
   const existing = readMetaOrNull(name);
   // A new version without tags keeps the script's tags.
@@ -294,12 +394,15 @@ export async function saveScript(args = {}, { signal, sessionId, now = new Date(
     origin: existing?.origin ?? origin,
     ...(sessionId || existing?.source_session ? { source_session: existing?.source_session ?? sessionId } : {}),
     runs: existing?.runs ?? 0, failures: existing?.failures ?? 0, last_run: existing?.last_run ?? null,
-    versions: [...(existing?.versions ?? []), ...(sameText ? [] : [versionRecord({ version, at, hash, text: helped.text, origin, helpGenerated: helped.generated })])]
-      .slice(-MAX_VERSION_RECORDS),
+    versions: [...(existing?.versions ?? []), ...(sameText ? [] : [{
+      ...versionRecord({ version, at, hash, text: helped.text, origin, helpGenerated: helped.generated }),
+      ...(file ? { imported_from: file.path } : {}), ...versionDetails,
+    }])].slice(-MAX_VERSION_RECORDS),
   };
   writeMeta(name, meta);
   return {
     action: "script_saved", name, version, unchanged, ...(restored ? { restored: true } : {}), path: files.script,
+    ...(file ? { imported_from: file.path, source: { bytes: file.bytes, lines: file.lines, encoding: file.encoding } } : {}),
     help_generated: helped.generated, ...(helped.note ? { note: helped.note } : {}),
     parameters: meta.parameters, risks: meta.risks, admin: report.admin, compatibility: meta.compatibility,
     summary: `${unchanged ? `Unchanged; ${name} stays at version ${version}`
@@ -576,21 +679,6 @@ export function buildRunCommand(scriptPath, paramsPath) {
   ].join("\n");
 }
 
-// The same for a host that cannot read local files: the script text and the
-// parameters travel base64-encoded (letters, digits, + / = only).
-export function buildInlineRunCommand(scriptText, values) {
-  const encode = (text) => Buffer.from(text, "utf8").toString("base64");
-  return [
-    "& {",
-    `  $edithScript = [scriptblock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encode(scriptText)}')))`,
-    `  $edithParamsJson = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encode(JSON.stringify(values))}'))`,
-    "  $edithParams = @{}",
-    "  foreach ($edithProperty in @((ConvertFrom-Json -InputObject $edithParamsJson).PSObject.Properties)) { $edithParams[$edithProperty.Name] = $edithProperty.Value }",
-    "  & $edithScript @edithParams",
-    "}",
-  ].join("\n");
-}
-
 // Writes the parameter values to a private temp file; returns its path and a
 // cleanup function.
 export function writeParamsFile(values) {
@@ -618,6 +706,18 @@ export function loadSavedScript(name) {
   try { text = readText(files.script); } catch { throw new Error(`The file of script ${name} is missing: ${files.script}`); }
   const hash = sha256(text);
   return { name: meta.name, meta, text, path: files.script, sha256: hash, modified: hash !== meta.sha256 };
+}
+
+// A saved script's Pester tests file as it is on disk now, or null when it
+// has none. script_test hands this file to Pester, which runs it.
+export function loadScriptTests(name) {
+  const path = scriptFiles(name).tests;
+  let text;
+  try { text = readText(path); } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw new Error(`The tests file of script ${name} cannot be read: ${path}`);
+  }
+  return { path, file: basename(path), text, sha256: sha256(text) };
 }
 
 function mergeRiskFindings(...lists) {
@@ -656,14 +756,8 @@ export function recordScriptRun(name, { ok, exit, at = new Date().toISOString(),
 // ---------------------------------------------------------------------------
 // Tests
 
-const FRAMEWORK_MARK = "EDITH-FRAMEWORKS ";
-const PESTER_MARK = "EDITH-PESTER ";
-
-function markedJson(stdout, mark) {
-  const line = String(stdout ?? "").split(/\r?\n/).find((candidate) => candidate.startsWith(mark));
-  if (!line) return null;
-  try { return JSON.parse(line.slice(mark.length)); } catch { return null; }
-}
+// The reply line a test run printed last (src/powershell-reply.js), or null.
+const replyValue = (stdout) => readReply(stdout).value ?? null;
 
 // Installed Pester and PSScriptAnalyzer versions (newest), or null.
 export async function detectTestFrameworks({ signal, runShell = runShellTool } = {}) {
@@ -673,10 +767,10 @@ export async function detectTestFrameworks({ signal, runShell = runShellTool } =
     "$edithInfo = @{ pester = $null; analyzer = $null }",
     "if ($edithPester) { $edithInfo.pester = $edithPester.Version.ToString() }",
     "if ($edithAnalyzer) { $edithInfo.analyzer = $edithAnalyzer.Version.ToString() }",
-    `[Console]::Out.WriteLine('${FRAMEWORK_MARK}' + (ConvertTo-Json -InputObject $edithInfo -Compress))`,
+    psReplyStatement("$edithInfo"),
   ].join("\n");
   const result = await runShell({ command, timeout_ms: 60_000 }, { signal });
-  const info = markedJson(result.stdout, FRAMEWORK_MARK);
+  const info = replyValue(result.stdout);
   if (!info) throw new Error(`Could not check for Pester and PSScriptAnalyzer: ${result.error || result.stderr || "no result"}`.slice(0, 500));
   return { pester: info.pester ?? null, analyzer: info.analyzer ?? null };
 }
@@ -700,7 +794,7 @@ export function buildPesterCommand(testsPath, pesterVersion) {
     invoke,
     `$edithFailures = ${failures}`,
     "$edithSummary = @{ passed = [int]$edithResult.PassedCount; failed = [int]$edithResult.FailedCount; skipped = [int]$edithResult.SkippedCount; total = [int]$edithResult.TotalCount; failures = $edithFailures }",
-    `[Console]::Out.WriteLine('${PESTER_MARK}' + (ConvertTo-Json -InputObject $edithSummary -Compress -Depth 4))`,
+    psReplyStatement("$edithSummary", { depth: 4 }),
   ].join("\n");
 }
 
@@ -727,7 +821,7 @@ export async function testScript(args = {}, { signal, frameworks, runShell = run
       result.pester = { version: found.pester, error: `The tests file has syntax errors (${formatParseErrors(testsCheck.errors).join("; ")}); fix it or regenerate it with script_generate_tests overwrite: true.` };
     } else {
       const run = await runShell({ command: buildPesterCommand(files.tests, found.pester), timeout_ms: 300_000 }, { signal });
-      const summary = markedJson(run.stdout, PESTER_MARK);
+      const summary = replyValue(run.stdout);
       result.pester = summary
         ? { version: found.pester, syntax: majorVersion(found.pester) >= 5 ? "5" : majorVersion(found.pester) === 4 ? "4" : "3", ...summary,
           failures: Array.isArray(summary.failures) ? summary.failures : summary.failures ? [summary.failures] : [] }

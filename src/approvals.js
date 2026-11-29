@@ -4,38 +4,82 @@
 //     { "tool": "edit_file", "path": "~/Work/**", "decision": "allow" },
 //     { "tool": "computer", "operation": "click", "decision": "ask" },
 //     { "tool": "delete_path", "decision": "deny" } ] }
-// The first matching rule wins. deny applies even when CONFIRM_TOOLS=0;
-// allow and ask refine CONFIRM_TOOLS=1. Without a matching rule, the
+// A deny rule that matches blocks the call wherever it stands in the list,
+// also with CONFIRM_TOOLS=0. Among allow and ask rules the first match wins;
+// they refine CONFIRM_TOOLS=1. Without a matching rule, the
 // CONFIRM_TOOLS/CONFIRM_TOOLS_SKIP behavior is unchanged.
+// Every deny and ask rule is read. Allow rules are read up to MAX_ALLOW_RULES;
+// later ones are ignored with a warning, and no rule is added past that.
 // A command allow rule never auto-allows a command that chains, pipes,
 // substitutes or redirects (; | & ` $( ( < > or a line break): a pattern
 // written for "git status" must not also approve "git status; Remove-Item x".
 // Such commands fall through to the next rule or the default (ask), unless the
 // rule is an exact "always allow" for that very command.
-// Tools defined with alwaysConfirm (run_shell_elevated) ask for every call;
+// Tools defined with alwaysConfirm (running as Administrator) ask for every call;
 // only a deny rule changes that.
 // Commands that command-safety.js flags as risky (recursive deletes, registry
 // edits, download-and-run, desktop takeover...) always ask, even with
 // CONFIRM_TOOLS=0 or a matching pattern allow rule; only an exact allow rule
 // for that command skips the prompt, and a deny rule still wins.
-import { readFileSync, statSync, writeFileSync, renameSync, mkdirSync } from "node:fs";
-import { dirname, join, isAbsolute, resolve } from "node:path";
-import { randomUUID } from "node:crypto";
+//
+// "Always allow" on a shell command saves such an exact rule tied to where and
+// what was approved:
+//   { "tool": "run_shell", "command": "^\\.\\\\build\\.ps1$", "decision": "allow",
+//     "cwd": "c:/users/me/project",
+//     "scripts": { "c:/users/me/project/build.ps1": "<sha256>" } }
+// cwd: the rule covers the command only when it runs in exactly that folder
+// (compared as canonical paths, like path rules). scripts: only while the
+// script files the command runs (src/command-scripts.js) are these files with
+// this content. An exact allow rule without scripts covers a command only when
+// it runs no script file, and one without cwd never skips a risk prompt: it
+// cannot be shown where it was approved. Whatever cannot be established (the
+// folder, the files) means the rule does not cover the call, and it asks.
+//
+// "Always allow" on a file change (edit_file, make_directory, delete_path,
+// move_path, copy_path) inside the chat's folder saves a rule for that folder
+// and everything below it: { "tool": "edit_file", "path": "c:/users/me/project/**" }.
+// Outside it, or when the folder is a drive root or the home folder, the rule
+// covers that one path. Every rule "Always allow" saves carries a note with
+// its origin and date; the approval states the rule's scope before the click
+// (alwaysAllowOffer).
+import { readFileSync, statSync } from "node:fs";
+import { join, isAbsolute, parse, resolve } from "node:path";
+import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { APPROVALS_PATH } from "./constants.js";
+import { replaceJsonStoreFile } from "./store-file.js";
 import { resolveAbsPath, canonicalPath, wildcardToRegExp } from "./paths.js";
 import { workspaceDirectory } from "./workspace.js";
 import { classifyCommand, defaultShell } from "./command-safety.js";
 import { preflightShellCommand } from "./script-check.js";
+import { commandScripts, sameScripts, MISSING_SCRIPT, MAX_PINNED_SCRIPTS } from "./command-scripts.js";
 
 const DECISIONS = ["allow", "ask", "deny"];
-// Tools whose `command` is a shell command: parsed, classified and shown as one.
-const SHELL_COMMAND_TOOLS = new Set(["run_shell", "run_shell_elevated"]);
-const PATH_FIELDS = ["path", "filename", "source", "destination", "cwd"];
-const RULE_FIELDS = new Set(["tool", "decision", "command", "path", "operation", "note"]);
-const MAX_RULES = 500;
+// Tools whose `command` is a shell command run on this computer: parsed,
+// classified and shown as one. Tools whose `command` runs on other hosts:
+// "Always allow" saves that exact command. Feature tools join them with
+// shellCommand: "local" | "remote" on their definition, declared by
+// src/features/index.js.
+const SHELL_COMMAND_TOOLS = new Set(["run_shell"]);
+const REMOTE_COMMAND_TOOLS = new Set();
 
-let cache = { mtimeMs: -1, rules: [], warnings: [] };
+export function declareCommandTools(definitions = []) {
+  for (const definition of definitions) {
+    const name = definition?.function?.name;
+    if (typeof name !== "string") continue;
+    if (definition.shellCommand === "local") SHELL_COMMAND_TOOLS.add(name);
+    else if (definition.shellCommand === "remote") REMOTE_COMMAND_TOOLS.add(name);
+  }
+}
+const PATH_FIELDS = ["path", "filename", "source", "destination", "cwd"];
+const RULE_FIELDS = new Set(["tool", "decision", "command", "path", "operation", "cwd", "scripts", "note"]);
+// Allow rules read from the file. Deny and ask rules are not limited: leaving
+// one out could only let more through.
+export const MAX_ALLOW_RULES = 500;
+// Rule problems listed one by one; the rest are counted.
+const MAX_RULE_WARNINGS = 20;
+
+let cache = { stamp: "", rules: [], warnings: [] };
 
 function expandHome(pattern) {
   return pattern === "~" || pattern.startsWith("~/") ? join(homedir(), pattern.slice(1)) : pattern;
@@ -74,13 +118,38 @@ function commandMatches(rule, command) {
   return isExactCommandRule(rule, command);
 }
 
+const shellRuleTool = (name) => name === "*" || SHELL_COMMAND_TOOLS.has(name);
+
+// The folder of a rule's cwd, canonical like the folder a command runs in.
+function compileRuleFolder(rule) {
+  if (!shellRuleTool(rule.tool)) throw new Error("cwd applies only to run_shell rules.");
+  const folder = expandHome(String(rule.cwd));
+  if (!isAbsolute(folder)) throw new Error("cwd must be an absolute folder path.");
+  return toSlashes(canonicalPath(folder));
+}
+
+function compileRuleScripts(rule) {
+  const { scripts } = rule;
+  if (rule.decision !== "allow" || !shellRuleTool(rule.tool)) throw new Error("scripts applies only to run_shell allow rules.");
+  if (!scripts || typeof scripts !== "object" || Array.isArray(scripts)) throw new Error("scripts must be an object of file path to SHA-256.");
+  const entries = Object.entries(scripts);
+  if (entries.length > MAX_PINNED_SCRIPTS) throw new Error(`scripts lists more than ${MAX_PINNED_SCRIPTS} files.`);
+  return Object.fromEntries(entries.map(([path, hash]) => {
+    if (!isAbsolute(path)) throw new Error("scripts paths must be absolute.");
+    if (hash !== MISSING_SCRIPT && !/^[0-9a-f]{64}$/.test(String(hash))) throw new Error(`scripts values must be a SHA-256 in lower-case hex or "${MISSING_SCRIPT}".`);
+    return [toSlashes(canonicalPath(path)), hash];
+  }));
+}
+
 export function parseRules(value) {
   const warnings = [];
+  const problems = [];
   const list = Array.isArray(value?.rules) ? value.rules : [];
   if (!Array.isArray(value?.rules)) warnings.push("approvals.json must contain {\"rules\": [...]}.");
   const rules = [];
-  list.slice(0, MAX_RULES).forEach((rule, index) => {
-    const problem = (text) => warnings.push(`approvals.json rule ${index + 1} ignored: ${text}`);
+  let allowRules = 0;
+  list.forEach((rule, index) => {
+    const problem = (text) => problems.push(`approvals.json rule ${index + 1} ignored: ${text}`);
     if (!rule || typeof rule !== "object" || Array.isArray(rule)) return problem("not an object.");
     const unknown = Object.keys(rule).filter((key) => !RULE_FIELDS.has(key));
     if (unknown.length) return problem(`unknown field ${unknown.join(", ")}.`);
@@ -93,21 +162,35 @@ export function parseRules(value) {
         compiled.commandText = String(rule.command);
       }
       if (rule.path !== undefined) compiled.path = globToRegExp(canonicalRulePrefix(expandHome(String(rule.path))));
+      if (rule.cwd !== undefined) compiled.cwd = compileRuleFolder(rule);
+      if (rule.scripts !== undefined) compiled.scripts = compileRuleScripts(rule);
     } catch (error) { return problem(error.message); }
     if (rule.operation !== undefined) compiled.operation = String(rule.operation);
+    if (rule.decision === "allow" && ++allowRules > MAX_ALLOW_RULES) return;
     rules.push(compiled);
   });
+  warnings.push(...problems.slice(0, MAX_RULE_WARNINGS));
+  if (problems.length > MAX_RULE_WARNINGS) warnings.push(`approvals.json: ${problems.length - MAX_RULE_WARNINGS} more rules ignored for problems like these.`);
+  if (allowRules > MAX_ALLOW_RULES) {
+    warnings.push(`approvals.json has ${allowRules} allow rules; only the first ${MAX_ALLOW_RULES} are read, so the last ${allowRules - MAX_ALLOW_RULES} are ignored `
+      + "and what they allowed asks again. Block and ask rules are all read. Remove allow rules you no longer need in Settings, Permissions.");
+  }
   return { rules, warnings };
 }
 
+// Size and file id change with a reorder (each write is a new file renamed
+// into place) even when two writes share a modification time.
 export function loadApprovalRules(path = APPROVALS_PATH) {
-  let mtimeMs;
-  try { mtimeMs = statSync(path).mtimeMs; } catch { return { rules: [], warnings: [] }; }
-  if (cache.path === path && cache.mtimeMs === mtimeMs) return cache;
+  let stamp;
+  try {
+    const stats = statSync(path);
+    stamp = `${stats.mtimeMs}:${stats.size}:${stats.ino}`;
+  } catch { return { rules: [], warnings: [] }; }
+  if (cache.path === path && cache.stamp === stamp) return cache;
   let parsed;
   try { parsed = parseRules(JSON.parse(readFileSync(path, "utf8"))); }
   catch (error) { parsed = { rules: [], warnings: [`approvals.json could not be read: ${error.message}`] }; }
-  cache = { path, mtimeMs, ...parsed };
+  cache = { path, stamp, ...parsed };
   return cache;
 }
 
@@ -116,7 +199,42 @@ function toolPaths(args = {}) {
     .map((field) => toSlashes(canonicalPath(resolveAbsPath(args[field]))));
 }
 
-export function ruleMatches(rule, tool) {
+// Where a call runs and which script files it runs, for the rules tied to
+// them: worked out once per decision, however many rules ask.
+// location is where a shell command without a cwd argument starts when the
+// tool keeps a current directory of its own (see shellCommandCwd); null means
+// that directory is not known, and then no folder is known either.
+function callScope(tool, { workspace = workspaceDirectory(), location } = {}) {
+  const args = tool?.args ?? {};
+  const shell = SHELL_COMMAND_TOOLS.has(tool?.name) && typeof args.command === "string";
+  const unknown = location === null && !(typeof args.cwd === "string" && args.cwd.trim());
+  let folder;
+  let scripts;
+  const scope = {
+    // The canonical folder a shell command runs in; null for any other call
+    // and when the folder is not known.
+    folder: () => (folder ??= { value: shell && !unknown ? toSlashes(canonicalPath(shellCommandCwd(args, workspace, location))) : null }).value,
+    scripts: () => (scripts ??= { value: scope.folder() ? commandScripts(args.command, scope.folder()) : null }).value,
+  };
+  return scope;
+}
+
+// The parts of a rule that tie it to one folder and to the content of the
+// script files a command runs. An exact allow rule is always tied to those
+// files, with or without a scripts field: it stands for one approved command,
+// and a command that runs a file it never recorded is not that command.
+function scopeMatches(rule, tool, scope) {
+  const pinned = rule.decision === "allow" && SHELL_COMMAND_TOOLS.has(tool.name)
+    && (rule.scripts !== undefined || (rule.command !== undefined && isExactCommandRule(rule, tool.args?.command)));
+  if (rule.cwd === undefined && rule.scripts === undefined && !pinned) return true;
+  const folder = scope.folder();
+  if (!folder || (rule.cwd !== undefined && rule.cwd !== folder)) return false;
+  if (!pinned) return true;
+  const scripts = scope.scripts();
+  return scripts !== null && sameScripts(scripts, rule.scripts ?? {});
+}
+
+export function ruleMatches(rule, tool, scope = callScope(tool)) {
   if (rule.tool !== "*" && rule.tool !== tool.name) return false;
   const args = tool.args ?? {};
   if (rule.command && !commandMatches(rule, args.command)) return false;
@@ -125,19 +243,27 @@ export function ruleMatches(rule, tool) {
     const paths = toolPaths(args);
     if (!paths.length || !paths.every((path) => rule.path.test(path))) return false;
   }
-  return true;
+  return scopeMatches(rule, tool, scope);
+}
+
+// True when a deny rule blocks this call wherever it runs, so nothing about
+// the call needs working out first. A deny rule tied to a folder is left to
+// decideApproval, which knows where the call runs.
+export function deniedEverywhere(rules, tool) {
+  return rules.some((rule) => rule.decision === "deny" && rule.cwd === undefined && ruleMatches(rule, tool));
 }
 
 // The command-safety findings for a run_shell call, or null when the call is
 // not a shell command or nothing risky was found. Relative and ~ cwd values
-// are resolved the way run_shell resolves them.
+// are resolved the way run_shell resolves them; location is where a call
+// without cwd starts (see shellCommandCwd).
 // parsedFindings are extra findings from the PowerShell parser (see
 // preflightShell); they are unioned with the text classifier's, never used
 // instead of them.
-export function shellCommandRisk(tool, { shell = defaultShell(), workspace = workspaceDirectory(), parsedFindings = [] } = {}) {
+export function shellCommandRisk(tool, { shell = defaultShell(), workspace = workspaceDirectory(), location, parsedFindings = [] } = {}) {
   const args = tool?.args ?? {};
   if (!SHELL_COMMAND_TOOLS.has(tool?.name) || typeof args.command !== "string") return null;
-  const cwd = shellCommandCwd(args, workspace);
+  const cwd = shellCommandCwd(args, workspace, location);
   const { findings } = classifyCommand(args.command, { shell, cwd, workspace });
   const seen = new Set(findings.map((finding) => `${finding.category}\0${finding.label}`));
   for (const finding of parsedFindings ?? []) {
@@ -148,8 +274,16 @@ export function shellCommandRisk(tool, { shell = defaultShell(), workspace = wor
 }
 
 // The run_shell working directory, resolved the way run_shell resolves it.
-function shellCommandCwd(args, workspace) {
-  let cwd = typeof args.cwd === "string" && args.cwd.trim() ? args.cwd.trim() : workspace;
+// Without a cwd argument the command starts in `location` when the tool keeps
+// a current directory of its own: on Windows run_shell shares one PowerShell
+// session per chat, and Set-Location in an earlier call carries over. null
+// means that directory is not known; relative paths are then resolved from
+// the root of the drive, so none of them counts as inside the workspace.
+function shellCommandCwd(args, workspace, location) {
+  const given = typeof args.cwd === "string" && args.cwd.trim() ? args.cwd.trim() : "";
+  if (!given && location === null) return parse(resolve(workspace)).root;
+  if (!given && typeof location === "string" && location) return location;
+  let cwd = given || workspace;
   if (cwd === "~" || cwd.startsWith("~/") || cwd.startsWith("~\\")) cwd = join(homedir(), cwd.slice(1));
   else if (!isAbsolute(cwd)) cwd = resolve(workspace, cwd);
   return cwd;
@@ -161,12 +295,12 @@ function shellCommandCwd(args, workspace) {
 // never an automatic allow), { blocked: true, message, errors } for syntax
 // errors (nothing should run), or { findings } to pass to decideApproval as
 // parsedFindings.
-export async function preflightShell(tool, { shell = defaultShell(), workspace = workspaceDirectory(), signal } = {}) {
+export async function preflightShell(tool, { shell = defaultShell(), workspace = workspaceDirectory(), location, signal } = {}) {
   const args = tool?.args ?? {};
   if (!SHELL_COMMAND_TOOLS.has(tool?.name) || shell !== "powershell" || typeof args.command !== "string" || !args.command.trim()) return null;
   let result;
   try {
-    result = await preflightShellCommand(args.command, { cwd: shellCommandCwd(args, workspace), workspace, signal });
+    result = await preflightShellCommand(args.command, { cwd: shellCommandCwd(args, workspace, location), workspace, signal });
   } catch (error) {
     if (signal?.aborted) throw error;
     return null;
@@ -176,11 +310,13 @@ export async function preflightShell(tool, { shell = defaultShell(), workspace =
   return { findings: result.findings };
 }
 
-// An "always allow" rule written for exactly this command string.
-function exactAllowRule(rules, tool) {
+// An "always allow" rule for exactly this command string, in the folder it
+// runs in and with the script files it runs unchanged (ruleMatches). A rule
+// without cwd, as saved before rules recorded the folder, does not count.
+function exactAllowRule(rules, tool, scope) {
   const command = tool.args?.command;
-  return rules.some((rule) => (rule.tool === tool.name || rule.tool === "*") && rule.decision === "allow"
-    && rule.command && !rule.path && !rule.operation && isExactCommandRule(rule, command));
+  return rules.some((rule) => rule.decision === "allow" && rule.command && rule.cwd !== undefined && !rule.path && !rule.operation
+    && isExactCommandRule(rule, command) && ruleMatches(rule, tool, scope));
 }
 
 // Returns "allow", "ask" or "deny" with the reason, for one tool call.
@@ -188,26 +324,38 @@ function exactAllowRule(rules, tool) {
 // the call ask the same way (an exact command rule never applies to them).
 // A run_shell command flagged by command-safety.js always asks, whatever
 // CONFIRM_TOOLS says and even when a broad allow rule matches; only an exact
-// allow rule for that very command skips the prompt. Such decisions carry
-// risk: { findings: [{ category, label, reason }] }.
-// alwaysConfirm (a tool definition flag, e.g. run_shell_elevated): every call
+// allow rule for that very command, folder and script content skips the
+// prompt. Such decisions carry risk: { findings: [{ category, label, reason }] }.
+// A deny decision made although an earlier allow or ask rule matches carries
+// overrides: true. An ask decision for a shell command carries folder: the
+// canonical folder it runs in (null when unknown), for alwaysAllowRule.
+// location: where a shell command without cwd starts when that is not the
+// workspace (see callScope).
+// alwaysConfirm (a tool definition flag: running as Administrator): every call
 // asks; no CONFIRM_TOOLS setting, allow rule or exact rule skips it. A deny
 // rule still wins.
 //
 // Feature tools can add findings: parsedFindings from a feature preflight
-// (script_run: the saved script's risky operations) and toolFindings from a
-// feature assessment (run_remote); both ask like a risky run_shell command.
+// (a saved script's risky operations) and toolFindings from a feature
+// assessment (a command for other hosts); both ask like a risky run_shell
+// command.
 // policy ({ reasons }) always asks, whatever the rules or CONFIRM_TOOLS say;
 // only a deny rule still wins.
-export function decideApproval(tool, { readOnly, confirmTools, confirmToolsSkip = new Set(), approval, rules = [], shell, workspace, parsedFindings, toolFindings, policy, alwaysConfirm = false }) {
-  const rule = rules.find((candidate) => ruleMatches(candidate, tool));
-  if (rule?.decision === "deny") return { decision: "deny", source: "rule" };
+export function decideApproval(tool, { readOnly, confirmTools, confirmToolsSkip = new Set(), approval, rules = [], shell, workspace, location, parsedFindings, toolFindings, policy, alwaysConfirm = false, learning = false }) {
+  const scope = callScope(tool, { workspace, location });
+  const rule = rules.find((candidate) => ruleMatches(candidate, tool, scope));
+  const deny = rule?.decision === "deny" ? rule : rules.find((candidate) => candidate.decision === "deny" && ruleMatches(candidate, tool, scope));
+  if (deny) return { decision: "deny", source: "rule", ...(deny === rule ? {} : { overrides: true }) };
+  const asks = (source, details = {}) => ({ decision: "ask", source, ...details, ...(SHELL_COMMAND_TOOLS.has(tool.name) ? { folder: scope.folder() } : {}) });
   // save_skill always shows the workflow for confirmation before saving.
-  if (tool.name === "save_skill") return { decision: "ask", source: "builtin" };
-  // A definition with approval: "always" (change_apply, change_rollback) asks
+  // learning: a /learn task is running. The user asked for skills to be
+  // saved, so its saves follow the chat's approval mode like any other
+  // change (every earlier version of a skill stays in its history).
+  if (tool.name === "save_skill" && !learning) return { decision: "ask", source: "builtin" };
+  // A definition with approval: "always" (applying a recorded change) asks
   // every time, even with CONFIRM_TOOLS=0 or an allow rule; only deny wins.
   if (approval === "always") return { decision: "ask", source: "builtin" };
-  let risk = shellCommandRisk(tool, { shell, workspace, parsedFindings });
+  let risk = shellCommandRisk(tool, { shell, workspace, location, parsedFindings });
   if (!risk && !SHELL_COMMAND_TOOLS.has(tool.name)) {
     const findings = [...(parsedFindings ?? []), ...(toolFindings ?? [])];
     if (findings.length) risk = { findings };
@@ -215,38 +363,156 @@ export function decideApproval(tool, { readOnly, confirmTools, confirmToolsSkip 
   if (alwaysConfirm) return { decision: "ask", source: "always", ...(risk ? { risk } : {}) };
   if (policy) return { decision: "ask", source: "policy", policy, ...(risk ? { risk } : {}) };
   if (risk) {
-    if (rule?.decision !== "ask" && tool.name === "run_shell" && exactAllowRule(rules, tool)) return { decision: "allow", source: "rule", risk };
-    return { decision: "ask", source: rule?.decision === "ask" ? "rule" : "risk", risk };
+    if (rule?.decision !== "ask" && tool.name === "run_shell" && exactAllowRule(rules, tool, scope)) return { decision: "allow", source: "rule", risk };
+    return asks(rule?.decision === "ask" ? "rule" : "risk", { risk });
   }
   if (approval === "never") return { decision: "allow", source: "builtin" };
-  if (rule) return { decision: rule.decision, source: "rule" };
+  if (rule) return rule.decision === "ask" ? asks("rule") : { decision: rule.decision, source: "rule" };
   if (readOnly || !confirmTools || confirmToolsSkip.has(tool.name)) return { decision: "allow", source: "default" };
-  return { decision: "ask", source: "default" };
+  return asks("default");
 }
 
-// The narrowest useful rule for "always allow": one exact shell command, one
-// operation of a tool that has them (computer, browser), one path for deletes
-// and moves, else the whole tool.
-export function alwaysAllowRule(tool) {
-  const args = tool.args ?? {};
-  if (["run_shell", "run_remote"].includes(tool.name) && typeof args.command === "string") return { tool: tool.name, command: `^${escapeRegExp(args.command)}$`, decision: "allow" };
-  if (typeof args.operation === "string" && args.operation) return { tool: tool.name, operation: args.operation, decision: "allow" };
-  if (["delete_path", "move_path"].includes(tool.name)) {
-    const paths = toolPaths(args);
-    if (paths.length === 1) return { tool: tool.name, path: paths[0].replace(/[*?]/g, "?"), decision: "allow" };
+// The rule for one exact shell command: its text, the folder it runs in and
+// the content of the script files it runs. Throws, with a sentence for the
+// user, when one of those cannot be established: such a rule would cover
+// calls nobody approved.
+function shellAlwaysAllowRule(tool, folder) {
+  if (!folder) throw new Error("the folder this command runs in is not known.");
+  const scripts = commandScripts(tool.args.command, folder);
+  if (!scripts) {
+    throw new Error("the command runs a file whose content cannot be recorded (named through a variable or wildcard, "
+      + "relative after changing folder, unreadable, or too many or too large files).");
   }
+  return { tool: tool.name, command: `^${escapeRegExp(tool.args.command)}$`, cwd: folder, scripts, decision: "allow" };
+}
+
+// File tools whose "always allow" is tied to a folder or a path, and how the
+// scope of such a rule is said on the approval.
+const PATH_RULE_SCOPES = {
+  edit_file: { folder: (where) => `edits to any file in ${where} and its subfolders`, path: (where) => `edits to ${where} only` },
+  make_directory: { folder: (where) => `new folders anywhere in ${where}`, path: (where) => `creating the folder ${where}` },
+  delete_path: { folder: (where) => `deletes of anything in ${where} and its subfolders`, path: (where) => `deleting ${where} only` },
+  move_path: { folder: (where) => `moves within ${where} and its subfolders`, path: (where) => `moves of ${where} only` },
+  copy_path: { folder: (where) => `copies within ${where} and its subfolders`, path: (where) => `copies of ${where} only` },
+};
+
+const samePath = (a, b) => (process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b);
+
+// True when path (canonical, slashes) is below folder.
+function insideFolder(path, folder) {
+  const prefix = folder.endsWith("/") ? folder : `${folder}/`;
+  return process.platform === "win32" ? path.toLowerCase().startsWith(prefix.toLowerCase()) : path.startsWith(prefix);
+}
+
+// A folder too broad to stand for "the chat's folder": a drive or share
+// root, the home folder, or a folder above it.
+function broadFolder(folder) {
+  if (parse(folder).root === folder || /^\/\/[^/]+\/[^/]+\/?$/.test(folder)) return true;
+  const home = toSlashes(canonicalPath(homedir()));
+  return samePath(folder, home) || insideFolder(home, folder);
+}
+
+// A path as a rule glob that matches only itself (or, rarely, a name that
+// differs only where the path has * or ?).
+const literalGlob = (path) => path.replace(/[*?]/g, "?");
+
+// The chat's folder and everything below it when every path the call names
+// is there; else the one path it names. workspace: the chat's folder.
+function pathAlwaysAllowRule(tool, workspace) {
+  const paths = toolPaths(tool.args ?? {});
+  if (!paths.length) throw new Error("the call names no path.");
+  const folder = toSlashes(canonicalPath(workspace));
+  if (!broadFolder(folder) && paths.every((path) => insideFolder(path, folder))) {
+    return { tool: tool.name, path: `${literalGlob(folder)}/**`, decision: "allow" };
+  }
+  if (paths.length === 1) return { tool: tool.name, path: literalGlob(paths[0]), decision: "allow" };
+  throw new Error("it reaches outside this chat's folder, and one rule cannot name both of its paths. A rule for more can be added in Settings, Permissions.");
+}
+
+// The narrowest useful rule for "always allow": one exact shell command in
+// one folder, one operation of a tool that has them (computer, browser), the
+// chat's folder (or one path) for file changes, else the whole tool.
+// folder: where a shell command runs, as decideApproval reported it; when
+// left out it is worked out from the cwd argument and the workspace.
+// workspace: the chat's folder.
+export function alwaysAllowRule(tool, { folder, workspace = workspaceDirectory() } = {}) {
+  const args = tool.args ?? {};
+  if (tool.name === "run_shell" && typeof args.command === "string") return shellAlwaysAllowRule(tool, folder === undefined ? callScope(tool, { workspace }).folder() : folder);
+  if (REMOTE_COMMAND_TOOLS.has(tool.name) && typeof args.command === "string") return { tool: tool.name, command: `^${escapeRegExp(args.command)}$`, decision: "allow" };
+  if (typeof args.operation === "string" && args.operation) return { tool: tool.name, operation: args.operation, decision: "allow" };
+  if (Object.hasOwn(PATH_RULE_SCOPES, tool.name)) return pathAlwaysAllowRule(tool, workspace);
   return { tool: tool.name, decision: "allow" };
+}
+
+// The date a rule was added, in the user's local day.
+export function ruleNote(origin, now = new Date()) {
+  const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((part, index) => String(part).padStart(index ? 2 : 4, "0")).join("-");
+  return `${origin}, ${day}`;
+}
+
+// In words, what a rule from alwaysAllowRule lets run without asking: it
+// completes "skips this prompt from now on for ...". Paths are shown as the
+// call names them, not in the rule's canonical (lower-case) form.
+function alwaysAllowScope(tool, rule, { location, workspace }) {
+  const args = tool.args ?? {};
+  if (rule.command !== undefined && rule.cwd !== undefined) {
+    const files = Object.values(rule.scripts ?? {}).filter((hash) => hash !== MISSING_SCRIPT).length;
+    const unchanged = files === 1 ? " and the script file it runs is unchanged" : files ? ` and the ${files} script files it runs are unchanged` : "";
+    return `this exact command when it runs in ${shellCommandCwd(args, workspace, location)}${unchanged}`;
+  }
+  if (rule.command !== undefined) return "this exact command, on any host";
+  if (rule.operation !== undefined) return `every ${tool.name} ${rule.operation} action, whatever its target`;
+  if (rule.path !== undefined) {
+    const words = PATH_RULE_SCOPES[tool.name];
+    if (rule.path.endsWith("/**")) return words.folder(resolve(workspace));
+    const field = PATH_FIELDS.find((name) => typeof args[name] === "string" && args[name]);
+    return words.path(resolveAbsPath(args[field]));
+  }
+  return `every ${tool.name} call, whatever its arguments`;
+}
+
+// What "Always allow" on this approval would save, worked out before asking
+// so the prompt can state it: { rule, scope } with the rule exactly as it
+// will be saved (dated note included), or { unavailable } with why no rule
+// can be saved for this call. folder and location: as decideApproval was given
+// and reported them for a shell command.
+export function alwaysAllowOffer(tool, { folder, location, workspace = workspaceDirectory(), now = new Date() } = {}) {
+  let rule;
+  try { rule = alwaysAllowRule(tool, { folder, workspace }); } catch (error) { return { unavailable: error.message }; }
+  return { rule: { ...rule, note: ruleNote("From an approval", now) }, scope: alwaysAllowScope(tool, rule, { location, workspace }) };
+}
+
+const withoutNote = (rule) => {
+  if (!rule || typeof rule !== "object") return rule;
+  const { note, ...rest } = rule;
+  return rest;
+};
+
+// An existing rule the new one takes the place of: the same rule (whatever
+// its note says), or the rule saved earlier for the same command in the same
+// folder (its script files have changed since, so it covers nothing any more).
+function replacedBy(existing, rule) {
+  if (JSON.stringify(withoutNote(existing)) === JSON.stringify(withoutNote(rule))) return true;
+  return rule.cwd !== undefined && rule.command !== undefined && Boolean(existing) && typeof existing === "object"
+    && ["tool", "decision", "command", "cwd", "path", "operation"].every((field) => existing[field] === rule[field]);
+}
+
+// Replaces the file in one step: a reader sees the old rules or the new ones.
+function writeRules(path, current, rules) {
+  replaceJsonStoreFile(path, { ...current, rules });
 }
 
 export function addApprovalRule(rule, path = APPROVALS_PATH) {
   let current = { rules: [] };
   try { current = JSON.parse(readFileSync(path, "utf8")); } catch (error) { if (error.code !== "ENOENT") throw new Error(`approvals.json is not valid JSON; not changed: ${error.message}`); }
   if (!Array.isArray(current.rules)) throw new Error("approvals.json has no rules array; not changed.");
-  const rules = [rule, ...current.rules.filter((existing) => JSON.stringify(existing) !== JSON.stringify(rule))];
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const temporary = `${path}.${randomUUID()}.tmp`;
-  writeFileSync(temporary, `${JSON.stringify({ ...current, rules }, null, 2)}\n`, { mode: 0o600, flag: "wx" });
-  renameSync(temporary, path);
+  const kept = current.rules.filter((existing) => !replacedBy(existing, rule));
+  // The new rule goes first; one allow rule more than are read would push the
+  // last one out of effect.
+  if (rule.decision === "allow" && kept.filter((existing) => existing?.decision === "allow").length >= MAX_ALLOW_RULES) {
+    throw new Error(`approvals.json already has ${MAX_ALLOW_RULES} allow rules, the most that are read. Remove ones you no longer need in Settings, Permissions.`);
+  }
+  writeRules(path, current, [rule, ...kept]);
   return rule;
 }
 
@@ -255,16 +521,36 @@ export function describeRule(rule) {
   if (rule.command) parts.push(`command ${rule.command}`);
   if (rule.operation) parts.push(`operation ${rule.operation}`);
   if (rule.path) parts.push(`path ${rule.path}`);
+  if (rule.cwd) parts.push(`in ${rule.cwd}`);
+  const scripts = Object.keys(rule.scripts ?? {}).length;
+  if (scripts) parts.push(`${scripts} script file${scripts === 1 ? "" : "s"} unchanged`);
   return parts.join(", ");
 }
 
-// The rules as written in approvals.json, for display and editing.
+// The command an exact rule ("^" + escaped text + "$", as "Always allow"
+// saves it) stands for, or null for any other pattern.
+export function exactCommandText(pattern) {
+  if (typeof pattern !== "string" || pattern.length < 2 || !pattern.startsWith("^") || !pattern.endsWith("$")) return null;
+  const text = pattern.slice(1, -1).replace(/\\([.*+?^${}()|[\]\\])/g, "$1");
+  return `^${escapeRegExp(text)}$` === pattern ? text : null;
+}
+
+// Identifies one rule's content, so a change made from a list that is out of
+// date (the file changed since) is refused rather than applied to another rule.
+export function ruleId(rule) {
+  return createHash("sha256").update(JSON.stringify(rule) ?? "null").digest("hex").slice(0, 16);
+}
+
+// The rules as written in approvals.json, for display and editing, with each
+// rule's id and, for an exact command rule, the command itself.
 export function readApprovalRules(path = APPROVALS_PATH) {
   try {
     const data = JSON.parse(readFileSync(path, "utf8"));
-    return { rules: Array.isArray(data.rules) ? data.rules : [], warnings: parseRules(data).warnings };
+    const rules = Array.isArray(data.rules) ? data.rules : [];
+    return { rules, warnings: parseRules(data).warnings,
+      details: rules.map((rule) => ({ id: ruleId(rule), exactCommand: exactCommandText(rule?.command) })) };
   } catch (error) {
-    return { rules: [], warnings: error.code === "ENOENT" ? [] : [`approvals.json could not be read: ${error.message}`] };
+    return { rules: [], details: [], warnings: error.code === "ENOENT" ? [] : [`approvals.json could not be read: ${error.message}`] };
   }
 }
 
@@ -274,8 +560,29 @@ export function removeApprovalRule(index, path = APPROVALS_PATH) {
     throw new Error("That approval rule no longer exists.");
   }
   const rules = current.rules.filter((_, position) => position !== index);
-  const temporary = `${path}.${randomUUID()}.tmp`;
-  writeFileSync(temporary, `${JSON.stringify({ ...current, rules }, null, 2)}\n`, { mode: 0o600, flag: "wx" });
-  renameSync(temporary, path);
+  writeRules(path, current, rules);
+  return rules;
+}
+
+// Allow and ask rules are checked in order; a block rule applies wherever it is.
+const ORDERED_DECISIONS = new Set(["allow", "ask"]);
+
+// Moves an allow or ask rule one place up or down among the allow and ask
+// rules, past any block rules between them (those stay where they are: their
+// place changes nothing). id: the rule's ruleId as listed.
+export function moveApprovalRule(index, direction, id, path = APPROVALS_PATH) {
+  const current = JSON.parse(readFileSync(path, "utf8"));
+  const rules = Array.isArray(current.rules) ? [...current.rules] : null;
+  if (!rules || !Number.isInteger(index) || index < 0 || index >= rules.length || ruleId(rules[index]) !== id) {
+    throw new Error("That approval rule changed or no longer exists. Look at the list again.");
+  }
+  const step = { up: -1, down: 1 }[direction];
+  if (!step) throw new Error("A rule moves up or down.");
+  if (!ORDERED_DECISIONS.has(rules[index]?.decision)) throw new Error("A block rule applies wherever it is in the list; its place changes nothing.");
+  let other = index + step;
+  while (other >= 0 && other < rules.length && !ORDERED_DECISIONS.has(rules[other]?.decision)) other += step;
+  if (other < 0 || other >= rules.length) throw new Error(`That rule is already the ${step < 0 ? "first" : "last"} allow or ask rule.`);
+  [rules[index], rules[other]] = [rules[other], rules[index]];
+  writeRules(path, current, rules);
   return rules;
 }

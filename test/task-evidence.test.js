@@ -2,10 +2,15 @@ import test from 'node:test';
 import { taskOutcome } from '../src/task-evidence.js';
 
 test('host outcome distinguishes verified effects, partial submissions, blockers and unknowns', () => {
-  const action = state => ({ id: `task:1`, state });
+  const action = (state, extra = { name: 'edit_file', expectedRevision: 'a'.repeat(64) }) => ({ id: `task:1`, state, ...extra });
   assert.equal(taskOutcome({ actions: [], unresolved: () => [] }), 'Finished');
   assert.equal(taskOutcome({ actions: [action('verified')], unresolved: () => [] }), 'Verified');
+  // Submitted and checkable (an edit with a revision), not yet checked.
   assert.equal(taskOutcome({ actions: [action('submitted')], unresolved: () => [action('submitted')] }), 'Partial');
+  // Submitted with no way to check it: done, never Verified.
+  const shell = action('submitted', { name: 'run_shell', expectedRevision: null });
+  assert.equal(taskOutcome({ actions: [shell], unresolved: () => [shell] }), 'Finished');
+  assert.equal(taskOutcome({ actions: [action('verified'), shell], unresolved: () => [shell] }), 'Finished');
   assert.equal(taskOutcome({ actions: [action('failed')], unresolved: () => [action('failed')] }), 'Blocked');
   assert.equal(taskOutcome({ actions: [action('outcome_unknown')], unresolved: () => [action('outcome_unknown')] }), 'Unknown');
 });
@@ -126,7 +131,10 @@ test('verified archive retains concrete receipt references across recovery witho
   assert(saved.archived[0].artifact.observedAt <= saved.archived[0].verifiedAt);
   assert.deepEqual(ledger.unresolved().map(a => a.id), [unknown.id]);
   assert.equal(validTaskEvidence({ ...saved, archived: [...saved.archived, { ...saved.archived[0], id: unknown.id }] }), null);
-  assert.equal(ledger.unknownFor('custom', {}).id, unknown.id);
+  // The receipt is kept as unknown. Its retry gate was released by the reads
+  // that followed each restore (an inspection, test/task-engine.test.js).
+  assert.equal(ledger.actions.find(action => action.id === unknown.id).state, 'outcome_unknown');
+  assert.equal(ledger.unknownFor('custom', {}), null);
   assert.equal(Number(ledger.begin('custom', {}).id.split(':').at(-1)), 162);
 });
 
@@ -308,4 +316,22 @@ test('denied and unknown Cua actions cannot be verified by a later positive pred
   ledger.record('computer', { operation: 'verify_state', arguments: { window: 'w_abcdefgh', expect } },
     { ok: true, verified: true }, 'read-only');
   assert.deepEqual(ledger.actions.map(a => a.state), ['not_executed', 'outcome_unknown', 'outcome_unknown']);
+});
+
+// 5. Unknown untargeted actions block only the identical operation.
+test("an unknown run_shell outcome blocks only the same command, across restore", () => {
+  const evidence = createTaskEvidence("task-shell");
+  const action = evidence.begin("run_shell", { command: "slow-command" });
+  evidence.record("run_shell", { command: "slow-command" }, { timed_out: true, error: "timed out" }, "mutating", action.id);
+  assert.equal(evidence.unknownFor("run_shell", { command: "other-command" }), null);
+  assert.equal(evidence.unknownFor("run_shell", { command: "slow-command" })?.id, action.id);
+  const restored = createTaskEvidence("task-shell", evidence.snapshot());
+  assert.equal(restored.unknownFor("run_shell", { command: "other-command" }), null);
+  assert.equal(restored.unknownFor("run_shell", { command: "slow-command" })?.id, action.id);
+  assert(!JSON.stringify(evidence.snapshot()).includes("slow-command"), "only a digest of the arguments is stored");
+});
+
+test("legacy untargeted unknown records without a digest still block by name", () => {
+  const snapshot = { version: 1, taskId: "legacy", actions: [{ id: "legacy:1", name: "run_shell", target: null, state: "outcome_unknown", expectedRevision: null, observedAt: new Date().toISOString() }], observations: [] };
+  assert.equal(createTaskEvidence("legacy", snapshot).unknownFor("run_shell", { command: "anything" })?.id, "legacy:1");
 });

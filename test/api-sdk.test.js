@@ -1,6 +1,8 @@
 import test, { beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { executeLlmCall, fetchAvailableModels } from '../src/api.js';
+import { executeLlmCall, fetchAvailableModels, streamDeadline } from '../src/api.js';
+import { readTunables } from '../src/config.js';
+import { createBalancer } from '../src/load-balancer.js';
 
 let previousFetch, previousEnv;
 beforeEach(() => {
@@ -78,6 +80,39 @@ test('compatible JSON gateway replies still use one SDK request', async () => {
   };
   assert.equal((await executeLlmCall([], () => {}, undefined, options)).text, 'JSON response');
   assert.equal(calls, 1);
+});
+
+test('without a saved STREAM_USAGE, token counts are asked of the endpoint the request goes to, not by the default endpoint', async () => {
+  const asked = [];
+  globalThis.fetch = async (url, request) => {
+    asked.push([new URL(url).host, JSON.parse(request.body).stream_options?.include_usage ?? false]);
+    return sse([chunk({ content: 'ok' }, 'stop')]);
+  };
+  const send = (tuning, extra = {}) => executeLlmCall([], () => {}, undefined, { ...options, mode: 'bridge', tuning, ...extra });
+  const openai = { id: 'o', name: 'OpenAI', apiUrl: 'https://api.openai.com/v1', apiKey: 'o-key', model: 'gpt', toolMode: 'bridge' };
+  const gateway = { id: 'g', name: 'Gateway', apiUrl: 'https://gateway.invalid/v1', apiKey: 'g-key', model: 'm', toolMode: 'bridge' };
+
+  // The default endpoint is a gateway; one chat uses its own OpenAI provider.
+  const gatewayDefault = readTunables({}).tunables;
+  assert.deepEqual([gatewayDefault.streamUsage, gatewayDefault.streamUsageAuto], [false, true]);
+  await send(gatewayDefault);
+  await send(gatewayDefault, { endpoint: openai });
+  // The default endpoint is OpenAI; requests to a gateway (a chat's own provider, a balanced route).
+  process.env.API_URL = 'https://api.openai.com/v1';
+  const openaiDefault = readTunables({}).tunables;
+  assert.deepEqual([openaiDefault.streamUsage, openaiDefault.streamUsageAuto], [true, true], 'Settings still shows the default endpoint');
+  await send(openaiDefault);
+  await send(openaiDefault, { endpoint: gateway });
+  await send(openaiDefault, { routes: [gateway], balancer: createBalancer() });
+  // A saved STREAM_USAGE is the user's choice for every endpoint.
+  await send(readTunables({ STREAM_USAGE: '1' }).tunables, { endpoint: gateway });
+  await send(readTunables({ STREAM_USAGE: '0' }).tunables, { endpoint: openai });
+
+  assert.deepEqual(asked, [
+    ['sdk-fixture.invalid', false], ['api.openai.com', true],
+    ['api.openai.com', true], ['gateway.invalid', false], ['gateway.invalid', false],
+    ['gateway.invalid', true], ['api.openai.com', false],
+  ]);
 });
 
 // An API_URL that points at a web page (an Open WebUI root without the API path).
@@ -175,4 +210,27 @@ test('model discovery uses SDK auth and the explicit setup endpoint; changes are
   assert.deepEqual(seen, [['https://setup.invalid/v1/models', 'Bearer setup-key'], ['https://changed.invalid/v1/models', 'Bearer changed-key']]);
   globalThis.fetch = async () => Response.json({ error: { message: 'Not supported' } }, { status: 404 });
   await assert.rejects(fetchAvailableModels(), /\/model <model-id>/);
+});
+
+// 8. The idle timeout restarts on progress; the overall cap still applies.
+test("stream deadline restarts on each chunk and still has an overall cap", async () => {
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  // Real timers: chunks come 40ms apart against a 200ms idle timeout, leaving
+  // room for a busy machine (CI, or the full suite) to delay a timer.
+  const active = streamDeadline(undefined, 200, 10_000);
+  for (let i = 0; i < 8; i++) { await wait(40); active.touch(); }
+  assert.equal(active.signal.aborted, false, "steady progress keeps the request alive past the idle timeout");
+  await wait(400);
+  assert.equal(active.signal.aborted, true);
+  assert.equal(active.signal.reason.name, "TimeoutError");
+  active.dispose();
+  const capped = streamDeadline(undefined, 200, 300);
+  for (let i = 0; i < 10; i++) { await wait(40); capped.touch(); }
+  assert.equal(capped.signal.aborted, true);
+  capped.dispose();
+  const user = new AbortController();
+  const cancelled = streamDeadline(user.signal, 10_000);
+  user.abort(new Error("user stop"));
+  assert.equal(cancelled.signal.reason.message, "user stop");
+  cancelled.dispose();
 });

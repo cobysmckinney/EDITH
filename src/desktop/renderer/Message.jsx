@@ -1,8 +1,13 @@
 import React, { memo } from 'react';
 import { Markdown } from './Markdown.jsx';
 import { BRAND, BRAND_INITIAL } from './brand.js';
+import { CopyButton } from './ui.jsx';
 
-export { Markdown };
+// A message's own actions (Copy), shown when it is hovered or focused.
+export function MessageActions({ text, label = 'Copy', title = 'Copy as Markdown' }) {
+  if (!String(text ?? '').trim()) return null;
+  return <div className="message-actions"><CopyButton text={text} label={label} title={title} /></div>;
+}
 
 export function Author({ label, error = false, children }) {
   return <div className="message-author">
@@ -51,6 +56,7 @@ export const Message = memo(function Message({ entry, onLearnedAction, author })
   if (user) {
     return <article className="message message-user" aria-label="You">
       <Markdown text={entry.text} />
+      <MessageActions text={entry.text} />
     </article>;
   }
   // A reply outside a run is one from a resumed conversation: it reads like
@@ -59,5 +65,6 @@ export const Message = memo(function Message({ entry, onLearnedAction, author })
   return <article className={`message ${reply ? 'message-reply' : 'message-notice'}${error ? ' message-error' : ''}`} role={error ? 'alert' : undefined}>
     <Author error={error} label={(entry.role === 'EDITH' && author) || ROLE_LABELS[entry.role] || entry.role} />
     <Markdown text={entry.text} />
+    {(reply || entry.role === 'RUN REPORT') && <MessageActions text={entry.text} />}
   </article>;
 });

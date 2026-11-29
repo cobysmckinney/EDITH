@@ -1,12 +1,6 @@
-// Spreadsheet number formats: the short names a workbook spec may use, the
-// built-in format ids, and a formatter for the common format codes so a
-// preview shows a cell roughly as Excel would. Uncommon codes fall back to
-// the plain value; nothing here changes what is stored in a workbook.
-
-export const FORMAT_KEYWORDS = Object.freeze({
-  general: "General", text: "@", integer: "#,##0", number: "#,##0.00", currency: "\"$\"#,##0.00",
-  percent: "0.0%", date: "yyyy-mm-dd", datetime: "yyyy-mm-dd hh:mm", time: "hh:mm",
-});
+// Spreadsheet number formats, for the workbook preview: the built-in format
+// ids and a formatter for the common format codes, so a cell shows roughly
+// as Excel would show it. Uncommon codes fall back to the plain value.
 
 export const BUILTIN_FORMATS = Object.freeze({
   0: "General", 1: "0", 2: "0.00", 3: "#,##0", 4: "#,##0.00", 9: "0%", 10: "0.00%", 11: "0.00E+00",
@@ -14,21 +8,6 @@ export const BUILTIN_FORMATS = Object.freeze({
   22: "m/d/yyyy h:mm", 37: "#,##0;(#,##0)", 38: "#,##0;(#,##0)", 39: "#,##0.00;(#,##0.00)", 40: "#,##0.00;(#,##0.00)",
   45: "mm:ss", 46: "[h]:mm:ss", 47: "mm:ss.0", 48: "##0.0E+0", 49: "@",
 });
-
-const BUILTIN_IDS = new Map(Object.entries(BUILTIN_FORMATS).map(([id, code]) => [code, Number(id)]));
-export const FIRST_CUSTOM_FORMAT_ID = 164;
-export const MAX_FORMAT_CHARS = 100;
-
-// The format code for a spec's `format`: a short name, or an Excel format code.
-export function formatCodeOf(format) {
-  if (format === undefined || format === null || format === "") return "General";
-  if (typeof format !== "string" || format.length > MAX_FORMAT_CHARS || /[\x00-\x1f\x7f]/.test(format)) {
-    throw new Error(`A number format is one of ${Object.keys(FORMAT_KEYWORDS).join(", ")} or an Excel format code of at most ${MAX_FORMAT_CHARS} characters.`);
-  }
-  return FORMAT_KEYWORDS[format.toLowerCase()] ?? format;
-}
-
-export const builtinFormatId = (code) => BUILTIN_IDS.get(code);
 
 // The code without quoted text, escaped characters and bracketed parts
 // ([Red], [$-409], [h]), which may contain letters that are not date parts.
@@ -41,22 +20,9 @@ export function isDateFormat(code) {
   return /[ymdhs]/i.test(bareCode(code).replace(/AM\/PM|A\/P/gi, ""));
 }
 
-// A date's serial number (days since 1899-12-30) and back, in UTC.
+// A date from its serial number (days since 1899-12-30), in UTC.
 const EPOCH = Date.UTC(1899, 11, 30);
-export function serialFromDate(date) { return (date.getTime() - EPOCH) / 86_400_000; }
-export function dateFromSerial(serial) { return new Date(EPOCH + Math.round(serial * 86_400_000)); }
-
-// "2026-11-26" or "2026-11-26T14:30[:05]" (also with a space) as a serial
-// number; null when the text is not such a date.
-export function serialFromIso(text) {
-  const match = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?)?(?:Z)?$/.exec(String(text).trim());
-  if (!match) return null;
-  const [, year, month, day, hour = "0", minute = "0", second = "0"] = match;
-  const time = Date.UTC(Number(year), Number(month) - 1, Number(day), Number(hour), Number(minute), Number(second));
-  const date = new Date(time);
-  if (date.getUTCMonth() !== Number(month) - 1 || date.getUTCDate() !== Number(day) || Number(hour) > 23 || Number(minute) > 59 || Number(second) > 59) return null;
-  return serialFromDate(date);
-}
+const dateFromSerial = (serial) => new Date(EPOCH + Math.round(serial * 86_400_000));
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];

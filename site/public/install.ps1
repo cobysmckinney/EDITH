@@ -16,8 +16,12 @@
 #   3. runs the installed copy's scripts\install-edith.ps1, which downloads and
 #      verifies the desktop runtime, test-starts it and creates the Desktop
 #      and Start Menu shortcuts.
-# Everything is per user; no administrator rights are needed. Remove EDITH by
-# deleting its folder and shortcuts.
+# Run again where EDITH is installed, it brings that copy up to date the way
+# Settings, Updates does: the newer release is downloaded beside the installed
+# one and starts the next time EDITH does.
+# Everything is per user; no administrator rights are needed. Remove EDITH
+# (it asks first, and keeps your data in ~.edith) with:
+#   node "$env:LOCALAPPDATA\Programs\EDITH\src\main.js" uninstall
 
 function Install-Edith {
   $ErrorActionPreference = 'Stop'
@@ -29,6 +33,9 @@ function Install-Edith {
   # around an argument with spaces, joining it with the arguments after it.
   # A drive root (C:\) keeps its backslash.
   if ($directory -notmatch '^[A-Za-z]:[\\/]+$') { $directory = $directory.TrimEnd('\', '/') }
+  # A copy already there is brought up to date instead (install.mjs), and
+  # keeps the channel it follows unless EDITH_CHANNEL names one.
+  $existing = Test-Path -LiteralPath (Join-Path $directory 'src\main.js')
 
   # What the installer prints: a heading, one line per finished step, closing
   # lines. install.mjs and scripts\install-edith.ps1 print their steps in the
@@ -76,13 +83,13 @@ function Install-Edith {
   function Stop-Install([string]$Text, [string[]]$Reason = @()) {
     if ($Text) { Write-StepLine $marks.Fail 'Red' $Text }
     foreach ($line in $Reason) { Write-Host "    $line" }
-    Write-Closing 'Red' 'Nothing was installed.'
+    Write-Closing 'Red' $(if ($existing) { 'Nothing was changed.' } else { 'Nothing was installed.' })
     throw $stopped
   }
 
   if ($channel -notin @('stable', 'beta')) { Stop-Install "EDITH_CHANNEL must be stable or beta, not '$channel'." }
   if (-not [Environment]::Is64BitOperatingSystem) { Stop-Install 'EDITH needs 64-bit Windows.' }
-  Write-Heading "Installing the $channel release" $directory
+  if ($existing) { Write-Heading 'Updating EDITH' $directory } else { Write-Heading "Installing the $channel release" $directory }
   # Windows PowerShell 5.1 may default to older TLS versions.
   try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
 
@@ -173,13 +180,19 @@ function Install-Edith {
   $installer = Join-Path ([IO.Path]::GetTempPath()) "edith-install-$PID.mjs"
   try {
     Save-Installer "$site/install.mjs" $installer
-    & $node $installer --dir $directory --channel $channel
+    # The channel is passed only when it was asked for: an installed copy
+    # otherwise keeps the one it follows.
+    $arguments = @('--dir', $directory)
+    if ($env:EDITH_CHANNEL) { $arguments += @('--channel', $channel) }
+    & $node $installer @arguments
     $code = $LASTEXITCODE
   } finally {
     Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue
   }
   # The download or its verification failed, and install.mjs has said why.
+  # 3: there was nothing to do (the installed copy is up to date).
   if ($code -ne 0 -and $code -ne 3) { Stop-Install '' }
+  $outcome = if ($existing -and $code -eq 0) { 'EDITH is updated' } else { 'EDITH is installed' }
 
   # The installed copy's setup: desktop runtime and shortcuts. It prints its
   # steps under the ones above (EDITH_SETUP_NESTED: no heading of its own).
@@ -193,12 +206,12 @@ function Install-Edith {
   } else { Write-StepLine $marks.Fail 'Red' "$setup is missing." }
 
   if ($setupCode -eq 0) {
-    Write-Closing 'Green' 'EDITH is installed.' @('Open it from the Start Menu or the Desktop shortcut.')
+    Write-Closing 'Green' "$outcome." @('Open it from the Start Menu or the Desktop shortcut.')
   } elseif ($setupCode -eq 2) {
-    Write-Closing 'Yellow' 'EDITH is installed, but Windows would not start its desktop runtime (the reason is above).' @(
+    Write-Closing 'Yellow' "$outcome, but Windows would not start its desktop runtime (the reason is above)." @(
       "The terminal interface works now: & '$node' '$directory\src\main.js'")
   } else {
-    Write-Closing 'Yellow' 'EDITH is installed, but its setup did not finish (the reason is above).' @(
+    Write-Closing 'Yellow' "$outcome, but its setup did not finish (the reason is above)." @(
       "Run it again with: powershell -ExecutionPolicy Bypass -File '$setup'")
     throw $stopped
   }

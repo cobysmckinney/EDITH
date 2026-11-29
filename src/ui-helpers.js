@@ -40,9 +40,16 @@ function truncateValue(text, max = 300) {
   return `${text.slice(0, max)}... (${text.length - max} more chars, truncated for review)`;
 }
 
-function formatArgValue(value) {
+// The helpers below that are exported are shared with features that format
+// their own tools' approvals (a definition's formatApproval).
+export function formatArgValue(value) {
   if (typeof value === "string") return truncateValue(value);
   return truncateValue(JSON.stringify(value));
+}
+
+function colorDiffLines(text, color) {
+  return text.split("\n").map((line) => (line.startsWith("- ") ? color.red(line) : line.startsWith("+ ") ? color.green(line)
+    : line.startsWith("@@") ? color.dim(line) : line)).join("\n");
 }
 
 // edit_file's old_str/new_str are far more reviewable as a diff (real line
@@ -53,6 +60,11 @@ function formatEditFileApproval(tool, color) {
   const oldStr = typeof args.old_str === "string" ? args.old_str : "";
   const newLines = args.new_str.split(/\r?\n/).map((line) => color.green(`+ ${line}`));
 
+  // A whole-file overwrite of an existing text file comes with the lines it
+  // removes and adds (approvalDetail, src/file-change-preview.js).
+  if (!oldStr && args.overwrite === true && typeof tool.approval_text === "string" && tool.approval_text) {
+    return `${color.bold(`edit_file: ${args.path}`)}\n(whole-file overwrite)\n\n${colorDiffLines(tool.approval_text, color)}`;
+  }
   if (!oldStr) {
     const kind = args.overwrite === true
       ? "whole-file overwrite; previous content not shown here"
@@ -68,7 +80,7 @@ function formatEditFileApproval(tool, color) {
 // tool.risk = { findings: [{ category, label, reason }] } is attached by the
 // tool dispatcher when command-safety.js flags a run_shell command. The
 // warning leads the approval text so every UI shows it without changes.
-function formatRiskLines(risk, color) {
+export function formatRiskLines(risk, color) {
   const findings = Array.isArray(risk?.findings) ? risk.findings : [];
   return findings.map((finding) => color.yellow(color.bold(`⚠ Risky command: ${finding.label}`)) +
     (finding.reason ? color.yellow(` — ${finding.reason}`) : ""));
@@ -83,32 +95,15 @@ function formatShellApproval(tool, color) {
   return lines.join("\n");
 }
 
-// run_remote: the target hosts (count first, production marked) lead, then
-// any forced-approval reasons and risk findings, then the command.
 // The target hosts of a remote (or elevated) call, production marked, and
 // why the prompt is forced. Empty when the call has no targets.
-function formatTargetLines(targets, color) {
+export function formatTargetLines(targets, color) {
   if (!targets || !Array.isArray(targets.hosts)) return [];
   const listed = targets.hosts.map((host) => `${host.name}${host.production ? " [PRODUCTION]" : ""}${host.read_only ? " [read-only]" : ""}`);
   const count = Number.isSafeInteger(targets.count) ? targets.count : listed.length;
   const more = count > listed.length ? ` +${count - listed.length} more` : "";
   return [color.bold(`Targets (${count} host${count === 1 ? "" : "s"}): ${listed.join(", ")}${more}`),
     ...(targets.reasons ?? []).map((reason) => color.yellow(`Always asks: ${reason}`))];
-}
-
-function formatRemoteApproval(tool, color) {
-  const args = tool?.args ?? {};
-  const targets = tool?.targets;
-  const lines = [];
-  if (targets && Array.isArray(targets.hosts)) {
-    lines.push(...formatTargetLines(targets, color));
-  } else if (Array.isArray(args.hosts)) {
-    lines.push(color.bold(`Targets: ${args.hosts.join(", ")}`));
-  }
-  lines.push(...formatRiskLines(tool?.risk, color), "", color.bold(`$ ${args.command ?? ""}`));
-  if (args.timeout_ms) lines.push(color.dim(`  timeout per host: ${args.timeout_ms}ms`));
-  if (args.parallel) lines.push(color.dim(`  parallel: ${args.parallel}`));
-  return lines.join("\n");
 }
 
 // Shared formatter for simple filesystem tools: a bolded headline built from
@@ -129,7 +124,7 @@ function formatFieldApproval(primaryFields) {
 // Fallback for computer/clipboard/notify/future custom tools: pick a
 // headline field by priority, then list the rest as key: value lines instead
 // of a raw JSON dump.
-function formatGenericApproval(tool, color) {
+export function formatGenericApproval(tool, color) {
   const args = tool?.args ?? {};
   const headlineField = ["path", "filename", "action", "command"].find((field) => args[field]);
   const headline = headlineField ? `: ${formatArgValue(args[headlineField])}` : "";
@@ -142,39 +137,27 @@ function formatGenericApproval(tool, color) {
   return lines.join("\n");
 }
 
-// script_run / script_test: tool.details comes from the scripts feature
-// preflight (script version, bound parameters, admin needs, local edits).
-// Parameter values are shown as JSON literals: exactly the data passed.
-function formatScriptApproval(tool, color) {
-  const args = tool?.args ?? {};
-  const details = tool?.details ?? {};
-  const risk = formatRiskLines(tool?.risk, color);
-  const version = details.version ? ` v${details.version}` : "";
-  const headline = tool?.name === "script_test" ? `Test saved script: ${args.name}${version} (Pester tests may run it)` : `Run saved script: ${args.name}${version}`;
-  const targets = formatTargetLines(tool?.targets, color);
-  const lines = [...targets, ...risk, ...(risk.length || targets.length ? [""] : []), color.bold(headline)];
-  if (tool?.name === "script_run") {
-    const parameters = Object.entries(details.parameters ?? args.parameters ?? {});
-    if (!parameters.length) lines.push(color.dim("  (no parameters)"));
-    for (const [name, value] of parameters) lines.push(color.dim(`  -${name} ${formatArgValue(JSON.stringify(value))}`));
-    if (args.host || details.host) lines.push(color.dim(`  host: ${args.host || details.host}`));
-    if (args.fresh === true) lines.push(color.dim("  in a fresh one-off PowerShell process"));
-  }
-  if (details.admin) lines.push(color.yellow(`Needs administrator rights${details.admin.length ? `: ${details.admin.slice(0, 3).join("; ")}` : ""}`));
-  if (details.modified) lines.push(color.yellow(color.bold("⚠ script.ps1 was changed outside EDITH after it was saved")));
-  return lines.join("\n");
-}
-
 const TOOL_APPROVAL_FORMATTERS = {
   run_shell: formatShellApproval,
-  script_run: formatScriptApproval,
-  script_test: formatScriptApproval,
-  run_shell_elevated: formatShellApproval,
-  run_remote: formatRemoteApproval,
   delete_path: formatFieldApproval(["path"]),
   move_path: formatFieldApproval(["source", "destination"]),
+  copy_path: formatFieldApproval(["source", "destination"]),
   make_directory: formatFieldApproval(["path"]),
 };
+
+// Feature tools format their own approvals: src/features/index.js declares
+// every feature definition here. A definition's formatApproval(request,
+// color) gives the text; one with shellCommand: "local" reads like run_shell.
+const declaredFormatters = new Map();
+
+export function declareApprovalFormats(definitions = []) {
+  for (const definition of definitions) {
+    const name = definition?.function?.name;
+    if (typeof name !== "string") continue;
+    if (typeof definition.formatApproval === "function") declaredFormatters.set(name, definition.formatApproval);
+    else if (definition.shellCommand === "local") declaredFormatters.set(name, formatShellApproval);
+  }
+}
 
 export function formatToolApproval(tool, { color = NOOP_COLOR } = {}) {
   const text = formatToolApprovalBody(tool, color);
@@ -189,7 +172,7 @@ function formatToolApprovalBody(tool, color) {
     return formatEditFileApproval(tool, color);
   }
   if (typeof tool?.approval_text === "string" && tool.approval_text) return formatDetailedApproval(tool, color);
-  const formatter = TOOL_APPROVAL_FORMATTERS[tool?.name] ?? formatGenericApproval;
+  const formatter = TOOL_APPROVAL_FORMATTERS[tool?.name] ?? declaredFormatters.get(tool?.name) ?? formatGenericApproval;
   return formatter(tool, color);
 }
 

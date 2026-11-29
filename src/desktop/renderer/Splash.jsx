@@ -1,14 +1,28 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Meander } from './Welcome.jsx';
 import { BRAND } from './brand.js';
 
 const SHOWN_KEY = 'edith.splashShown';
 const TAGLINE = 'Even Dead I\u2019m The Hero';
-// The intro plays for at least MIN_MS, waits for the app to be ready, and
-// never holds the window longer than MAX_MS. EXIT_MS matches the CSS fade.
+// The release whose intro this computer has played in full.
+const INTRO_KEY = 'edith.introVersion';
+// The first launch of a release (after an install or an update) plays the
+// intro for at least MIN_MS. Later launches leave as soon as the app is
+// ready, after BRIEF_MS at the earliest so the splash does not flicker. Either
+// way it waits for the app and never holds the window longer than MAX_MS.
+// EXIT_MS matches the CSS fade.
 const MIN_MS = 1900;
+const BRIEF_MS = 400;
 const MAX_MS = 4500;
 const EXIT_MS = 450;
+
+function introPlayed(version) {
+  try { return Boolean(version) && localStorage.getItem(INTRO_KEY) === version; } catch { return false; }
+}
+
+function recordIntro(version) {
+  try { localStorage.setItem(INTRO_KEY, version); } catch { /* storage unavailable: it plays in full again */ }
+}
 
 // Plays once per window: a renderer reload (crash recovery) skips it.
 function firstLaunch() {
@@ -30,11 +44,17 @@ function useElapsed(ms) {
 
 // Decides the splash phase: 'playing' until the intro has run and the app is
 // ready (or the cap passes, or the user skips), then 'leaving', then 'gone'.
-function useSplashPhase(ready, skipped) {
+// version: the installed release, once known (undefined until then, when the
+// intro counts as not played yet).
+function useSplashPhase(ready, skipped, version) {
   const [show] = useState(firstLaunch);
   const minPassed = useElapsed(MIN_MS);
+  const briefPassed = useElapsed(BRIEF_MS);
   const capPassed = useElapsed(MAX_MS);
-  const leaving = show && (skipped || capPassed || (minPassed && ready));
+  // Read once per version: recording the intro below must not shorten it.
+  const repeat = useMemo(() => introPlayed(version), [version]);
+  const leaving = show && (skipped || capPassed || (ready && (minPassed || (repeat && briefPassed))));
+  useEffect(() => { if (leaving && version && !repeat) recordIntro(version); }, [leaving, version]);
   const [gone, setGone] = useState(!show);
   useEffect(() => {
     if (!leaving) return undefined;
@@ -48,9 +68,9 @@ function useSplashPhase(ready, skipped) {
 // A launch splash over the app shell. It is decorative (the app beneath stays
 // in the accessibility tree) and any click or key skips it. onGone runs once
 // it has faded out (at once when it does not play).
-export function Splash({ ready, onGone }) {
+export function Splash({ ready, version, onGone }) {
   const [skipped, setSkipped] = useState(false);
-  const phase = useSplashPhase(ready, skipped);
+  const phase = useSplashPhase(ready, skipped, version);
   useEffect(() => { if (phase === 'gone') onGone?.(); }, [phase]);
   useEffect(() => {
     if (phase !== 'playing') return undefined;

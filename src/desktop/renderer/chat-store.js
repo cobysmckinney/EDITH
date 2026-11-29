@@ -7,6 +7,8 @@ import { TURN_ROLES, groupByTurn, settleRunningSteps, appendCapped, splitTurn, f
 import { appendTail, LIVE_TAIL_CHARS } from '../step-progress.js';
 import { activityEntry } from './activity-view.js';
 import { artifactOf } from './artifact-view.js';
+import { isFailure } from '../../outcomes.js';
+import { outcomeBadgeTone } from './outcome-tags.js';
 
 export const ACTIVITY_LIMIT = 200;
 // Live events that arrive for a chat before its snapshot do: kept, bounded.
@@ -24,6 +26,8 @@ export function createChat(id) {
     activity: [], reasoning: false,
     // A follow-up sent while the task runs, until EDITH reads it: { text }.
     followUp: null,
+    // The unfinished task the next message continues: { objective, outcome }.
+    continuation: null,
     // The side question (/btw) and its answer, shown in a panel over the
     // message box: { id, question, text, status, error }. Not conversation.
     side: null,
@@ -46,6 +50,7 @@ export function createStore() {
     maxWorking: 0, working: 0, awaitingApproval: 0,
     sessions: [], setupRequired: false, scheduleVersion: 0, runsFinished: 0, updateStatus: null,
     globalActivity: [], drawerOpen: false, activitySerial: 0,
+    showChatRequest: 0,   // counts 'show-chat' events: the window shows the chat page
   };
 }
 
@@ -98,8 +103,10 @@ export function learnedEntry(notice, now) {
     text: LEARNED_TEXT(source.text, 300) || 'EDITH learned something from this task.',
     learned: { kind: LEARNED_TEXT(source.kind, 20), status: source.status === 'queued' ? 'queued' : 'applied',
       name: LEARNED_TEXT(source.name, 64), version: Number.isSafeInteger(source.version) ? source.version : null,
-      // A learned skill and a bot's notebook update (name: the bot's id) can be undone.
-      undoable: source.status !== 'queued' && ['skill', 'notebook'].includes(source.kind) && Boolean(source.name), undone: false } };
+      // A learned skill, a bot's notebook update (name: the bot's id) and a
+      // memory the learning loop created (not one it rewrote) can be undone.
+      undoable: source.status !== 'queued' && Boolean(source.name) && (['skill', 'notebook'].includes(source.kind) ||
+        (source.kind === 'memory' && source.action === 'created' && Number.isSafeInteger(source.version))), undone: false } };
 }
 
 function addLearned(chat, event, now) {
@@ -212,6 +219,26 @@ function applySide(chat, event) {
   return chat;
 }
 
+// The files a run wrote ('turn-files', just before it finishes): plain,
+// bounded display data. The ids name them for "Show in folder"; the paths
+// stay in the main process.
+const FILE_KINDS = new Set(['created', 'changed', 'moved', 'copied', 'saved']);
+export function turnFilesView(event) {
+  const files = (Array.isArray(event?.files) ? event.files : []).slice(0, 20)
+    .filter(file => file && Number.isSafeInteger(file.id) && file.id > 0 && typeof file.name === 'string' && file.name)
+    .map(file => ({ id: file.id, name: file.name.slice(0, 255), folder: typeof file.folder === 'string' ? file.folder.slice(0, 1024) : '',
+      kind: FILE_KINDS.has(file.kind) ? file.kind : 'changed' }));
+  return { files, more: Number.isSafeInteger(event?.more) && event.more > 0 ? event.more : 0 };
+}
+
+function setTurnFiles(chat, event) {
+  const id = chat.currentTurn;
+  if (!id) return chat;
+  const view = turnFilesView(event);
+  if (!view.files.length) return chat;
+  return { ...chat, turns: { ...chat.turns, [id]: { ...chat.turns[id], files: view } } };
+}
+
 function setTurnUsage(chat, text) {
   const id = chat.currentTurn;
   if (!id || !text) return chat;
@@ -249,7 +276,10 @@ export function applyChatEvent(chat, event, now = Date.now(), replay = false) {
     case 'step-progress': return progressStep(chat, event);
     case 'step-finish': return finishStep(chat, event, now);
     case 'plan': return { ...chat, plan: Array.isArray(event.plan) ? event.plan : [] };
+    case 'continuation': return { ...chat, continuation: typeof event.continuation?.objective === 'string'
+      ? { objective: event.continuation.objective, outcome: String(event.continuation.outcome ?? '') } : null };
     case 'usage': return { ...setTurnUsage(chat, event.text), sessionUsage: String(event.sessionText ?? '') };
+    case 'turn-files': return setTurnFiles(chat, event);
     case 'activity': return addActivity(chat, activityEntry(`activity-${chat.id}-${event.seq ?? now}`, event, now));
     case 'clear-activity': return { ...chat, activity: [] };
     case 'reasoning-visible': return { ...chat, reasoning: Boolean(event.visible) };
@@ -277,14 +307,29 @@ export function receiveChatEvent(chat, event, now = Date.now()) {
   return { ...next, seq: Number.isFinite(event.seq) ? event.seq : chat.seq };
 }
 
+// Whether a trimmed snapshot begins inside a run: its steps or its end come
+// before any run-start, because the run's own start was among what was dropped.
+function beginsInsideRun(events) {
+  for (const event of events) {
+    const type = String(event?.type);
+    if (type === 'run-start') return false;
+    if (type === 'finished' || type.startsWith('step-')) return true;
+  }
+  return false;
+}
+
 // Rebuilds a chat from its snapshot, then applies the live events that
 // arrived while the snapshot was on its way and are newer than it.
 export function hydrateChat(chat, snapshot, now = Date.now()) {
   let next = { ...createChat(chat.id), reasoning: chat.reasoning };
+  const events = Array.isArray(snapshot?.events) ? snapshot.events : [];
   if (snapshot?.truncated) {
     next = withGroups(next, [{ id: 'truncated', role: 'SYSTEM', text: 'Earlier messages of this chat are not shown.', at: now }]);
+    // What is left of that run is still one turn: its steps belong to it
+    // and its end settles them.
+    if (beginsInsideRun(events)) next = startTurn(next, { seq: 'trimmed' }, now, true);
   }
-  for (const event of Array.isArray(snapshot?.events) ? snapshot.events : []) {
+  for (const event of events) {
     next = applyChatEvent(next, event, now, true);
   }
   const seq = Number.isFinite(snapshot?.seq) ? snapshot.seq : 0;
@@ -345,6 +390,8 @@ export function receiveEvent(store, event, now = Date.now()) {
     case 'schedule-changed': return { ...store, scheduleVersion: store.scheduleVersion + 1 };
     case 'update-status': return event.view && typeof event.view === 'object' ? { ...store, updateStatus: event.view } : store;
     case 'activity': return addGlobalActivity(store, event, now);
+    // A notification about this chat was clicked.
+    case 'show-chat': return store.chats[event.id] ? { ...store, selectedChatId: event.id, showChatRequest: store.showChatRequest + 1 } : store;
     default: return store;
   }
 }
@@ -375,6 +422,20 @@ export function localError(store, chatId, text, now = Date.now()) {
 export function dismissSide(store, chatId, id) {
   if (!store.chats[chatId]) return store;
   return updateChat(store, chatId, (chat) => (chat.side && (id === undefined || chat.side.id === id) ? { ...chat, side: null } : chat));
+}
+
+// A hint to refill the message box that the box has not been offered yet,
+// or null. One left here arrived while its chat was not on screen (a queued
+// follow-up handed back when its task ended): the box takes it when the chat
+// is shown again, and only if nothing is typed there.
+export function pendingRestore(chat) {
+  return chat?.restoreInput ? { ...chat.restoreInput, ifEmpty: true } : null;
+}
+
+// The message box was offered this hint: it is not offered again.
+export function inputRestored(store, chatId, nonce) {
+  if (!store.chats[chatId]) return store;
+  return updateChat(store, chatId, (chat) => (chat.restoreInput?.nonce === nonce ? { ...chat, restoreInput: null } : chat));
 }
 
 export function setReasoning(store, chatId, visible) {
@@ -434,14 +495,10 @@ export function turnDuration(turn, entries) {
   return Number.isFinite(turn.finishedAt) ? turn.finishedAt - turn.startedAt : null;
 }
 
-const OUTCOME_TONES = {
-  Finished: 'done', Verified: 'done', Partial: 'warning', 'Needs attention': 'error', 'Needs verification': 'warning',
-  Stopped: 'stopped', Failed: 'error', Interrupted: 'error', Paused: 'warning',
-};
-
+// The badge beside a reply; plain Finished has none.
 export function outcomeView(outcome) {
   if (!outcome || outcome === 'Finished') return null;
-  return { label: String(outcome), tone: OUTCOME_TONES[outcome] ?? 'warning' };
+  return { label: String(outcome), tone: outcomeBadgeTone(outcome) };
 }
 
 // The one line a finished turn folds into: "6 steps · 41s · 1 failed".
@@ -460,7 +517,9 @@ export function foldSummary(entries, turn) {
   if (failed) parts.push(`${failed} failed`);
   if (stopped) parts.push(`${stopped} stopped`);
   if (turn.usage) parts.push(turn.usage);
-  return { text: parts.join(' · '), steps: steps.length, failed, stopped, attention: failed > 0 || turn.outcome === 'Needs attention' };
+  // A failed step, or an outcome that failed or did not end properly.
+  const attention = failed > 0 || (Boolean(turn.outcome) && isFailure(turn.outcome));
+  return { text: parts.join(' · '), steps: steps.length, failed, stopped, attention };
 }
 
 // The live status line of a running turn: what EDITH is doing right now.
@@ -538,6 +597,9 @@ export function approvalView(prompt) {
     tool: text(prompt?.tool, 120), description: text(prompt?.description, 300), details, risky, findings, elevated, targets,
     agent,
     allowAlways: prompt?.allowAlways === true && !elevated, defaultAction: careful || elevated ? 'deny' : 'approve',
+    // What "Always allow" saves, or why it is not offered.
+    alwaysScope: prompt?.allowAlways === true && !elevated ? text(prompt?.alwaysScope, 2_000) : '',
+    alwaysUnavailable: prompt?.allowAlways === true || elevated ? '' : text(prompt?.alwaysUnavailable, 500),
     title: risky ? (elevated ? 'Risky action as Administrator: approve?' : 'Risky action: approve?')
       : text(prompt?.title, 200) || (elevated ? 'Run as Administrator?' : 'Allow this action?'),
   };
@@ -551,6 +613,10 @@ const needsAttention = (summary) => Object.hasOwn(ATTENTION_ORDER, summary.statu
 const byNewest = (a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0);
 const byUrgency = (a, b) => (ATTENTION_ORDER[a.status] - ATTENTION_ORDER[b.status]) || byNewest(a, b);
 
+// How many open chats wait on the user (the sidebar's Needs attention, and
+// bots' chats with something new), for the "Show sidebar" buttons.
+export const waitingOnUser = (list) => list.filter((summary) => !summary.settled && needsAttention(summary)).length;
+
 // The sidebar's chat sections: Needs attention (waiting on the user), Working
 // (running), Open (the other open chats, newest first), then Settled (most
 // recently settled first).
@@ -561,6 +627,20 @@ export function sidebarSections(list) {
   const open = unsettled.filter(summary => !needsAttention(summary) && summary.status !== 'working').sort(byNewest);
   const settled = list.filter(summary => summary.settled).sort((a, b) => (b.settledAt ?? 0) - (a.settledAt ?? 0));
   return { attention, working, open, settled };
+}
+
+// A chat that waits for the user's approval or answer, said in one line for
+// a place where the chats are out of sight (the browser has the whole pane):
+// { chatId, text }, or null when none waits. The shown chat comes first, then
+// the newest. bots: the user's bots, whose chats go by the bot's name.
+export function awaitingUserNotice(list, selectedChatId, bots = null) {
+  const waiting = list.filter(summary => summary.status === 'awaiting_approval').sort(byNewest);
+  const summary = waiting.find(item => item.id === selectedChatId) ?? waiting[0];
+  if (!summary) return null;
+  const wants = summary.promptKind && summary.promptKind !== 'confirm' ? 'your answer' : 'your approval';
+  if (summary.id === selectedChatId) return { chatId: summary.id, text: `This chat is waiting for ${wants}.` };
+  const bot = summary.botId && Array.isArray(bots) ? bots.find(item => item.id === summary.botId) : null;
+  return { chatId: summary.id, text: `Another chat is waiting for ${wants}: ${bot?.name || chatTitle(summary)}` };
 }
 
 // A chat can be settled once it has a conversation and is not working.

@@ -1,0 +1,109 @@
+// Records the microphone for dictation: 16 kHz mono samples, captured by
+// pcm-capture-worklet.js and handed on as they arrive (a tenth of a second
+// at a time) for live transcription (dictation-stream.js). Recording only
+// starts on the user's click, and the microphone is released as soon as it
+// stops.
+export const DICTATION_SAMPLE_RATE = 16000;
+
+// The message text with the dictated words put where the cursor was
+// (replacing a selection), spaced from the words around them. Returns the
+// new text and where the cursor goes.
+export function insertDictation(text, start, end, words) {
+  const spoken = String(words ?? '').trim();
+  const from = Math.max(0, Math.min(start ?? text.length, text.length));
+  const to = Math.max(from, Math.min(end ?? from, text.length));
+  if (!spoken) return { text, caret: to };
+  const before = text.slice(0, from), after = text.slice(to);
+  const lead = before && !/\s$/.test(before) ? ' ' : '';
+  const trail = after && !/^[\s.,;:!?)]/.test(after) ? ' ' : '';
+  const inserted = `${lead}${spoken}${trail}`;
+  return { text: before + inserted + after, caret: from + lead.length + spoken.length };
+}
+
+// A chunk's loudness (its RMS) as a bar height for the waveform, 0..1, on a
+// decibel scale so quiet speech still moves it.
+export function levelHeight(loudness) {
+  if (!(loudness > 0)) return 0;
+  const decibels = 20 * Math.log10(loudness);
+  return Math.max(0, Math.min(1, (decibels + 60) / 48));
+}
+
+// Why the microphone could not be opened, in words for the user.
+export function microphoneProblem(error) {
+  const name = error?.name;
+  if (name === 'NotAllowedError' || name === 'SecurityError') {
+    return 'EDITH may not use the microphone. Check that apps may use it in your system privacy settings.';
+  }
+  if (name === 'NotFoundError' || name === 'OverconstrainedError') return 'No microphone was found. Connect one and try again.';
+  if (name === 'NotReadableError') return 'The microphone is in use by another app or could not be started.';
+  return `The microphone could not be started: ${error?.message ?? error}`;
+}
+
+const AUDIO_PROCESSING = { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+
+// deviceId: a microphone from enumerateDevices, or null for the system
+// default. One that cannot be opened (unplugged since it was listed) falls
+// back to the default: fellBack says so.
+async function openMicrophone(deviceId) {
+  const open = audio => navigator.mediaDevices.getUserMedia({ audio, video: false });
+  if (deviceId) {
+    try { return { stream: await open({ ...AUDIO_PROCESSING, deviceId: { exact: deviceId } }), fellBack: false }; }
+    catch (error) { if (error?.name !== 'OverconstrainedError' && error?.name !== 'NotFoundError') throw new Error(microphoneProblem(error)); }
+  }
+  try { return { stream: await open(AUDIO_PROCESSING), fellBack: Boolean(deviceId) }; }
+  catch (error) { throw new Error(microphoneProblem(error)); }
+}
+
+// Starts recording. onAudio(samples) for each chunk; onLevel(loudness) with
+// each chunk's RMS; onLimit() once maxSeconds is reached (the caller then
+// stops). Resolves { stop(): Promise (after the last chunk was delivered),
+// cancel(), microphone (its name), fellBack }.
+export async function startRecording({ deviceId = null, maxSeconds, onAudio = () => {}, onLevel = () => {}, onLimit = () => {} }) {
+  const maxSamples = Math.round(maxSeconds * DICTATION_SAMPLE_RATE);
+  const { stream, fellBack } = await openMicrophone(deviceId);
+  let context;
+  const release = () => {
+    for (const track of stream.getTracks()) track.stop();
+    context?.close().catch(() => {});
+  };
+  try {
+    context = new AudioContext({ sampleRate: DICTATION_SAMPLE_RATE });
+    await context.audioWorklet.addModule(new URL('./pcm-capture-worklet.js', import.meta.url));
+    const source = context.createMediaStreamSource(stream);
+    const capture = new AudioWorkletNode(context, 'edith-pcm-capture', { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1, channelCountMode: 'explicit' });
+    let recorded = 0, ended = false, live = true, finish = null;
+    capture.port.onmessage = ({ data }) => {
+      if (!live) return;
+      const room = maxSamples - recorded;
+      if (room > 0 && data.samples.length) {
+        const samples = data.samples.length > room ? data.samples.subarray(0, room) : data.samples;
+        recorded += samples.length;
+        onAudio(samples);
+        onLevel(data.level);
+        if (recorded >= maxSamples) onLimit();
+      }
+      if (data.flushed) finish?.();
+    };
+    // The node's output is silence; connecting it keeps the graph running.
+    source.connect(capture).connect(context.destination);
+    return {
+      microphone: stream.getAudioTracks()[0]?.label ?? '',
+      fellBack,
+      stop() {
+        if (ended) return Promise.resolve();
+        ended = true;
+        return new Promise(resolve => {
+          let done = false;
+          finish = () => { if (done) return; done = true; live = false; release(); resolve(); };
+          capture.port.postMessage('flush');
+          // A suspended audio thread never answers; keep what arrived.
+          setTimeout(finish, 1000);
+        });
+      },
+      cancel() { ended = true; live = false; release(); },
+    };
+  } catch (error) {
+    release();
+    throw error;
+  }
+}

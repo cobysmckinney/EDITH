@@ -5,7 +5,7 @@
 import { app, BrowserWindow, clipboard, dialog, nativeTheme, webContents } from 'electron';
 import os from 'node:os';
 import { syncBuiltinESMExports } from 'node:module';
-import { existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
 import assert from 'node:assert/strict';
@@ -33,6 +33,43 @@ const SITE_FORM = `<!doctype html><html><head><title>Smoke portal</title></head>
 <script>window.typedTrusted = null; document.getElementById('name').addEventListener('input', event => { window.typedTrusted = event.isTrusted; });</script>
 </body></html>`;
 const SITE_ORDERS = '<!doctype html><title>Orders</title><h1>Orders</h1><p>Order 1042 is open.</p>';
+// A page that asks for what would open a window of the system's: a new tab,
+// a file chooser, printing.
+const SITE_WINDOWS = `<!doctype html><html><head><title>Smoke windows</title></head><body>
+<a href="/site/first" target="_blank" style="position:absolute;left:10px;top:10px;width:160px;height:30px">Open order</a>
+<input id="file" type="file" style="position:absolute;left:10px;top:60px;width:240px;height:30px">
+<button style="position:absolute;left:10px;top:110px;width:160px;height:30px" onclick="window.print(); document.getElementById('out').textContent = 'Printed'">Print</button>
+<p id="out" style="position:absolute;top:160px"></p>
+<script>document.getElementById('file').addEventListener('change', event => { document.getElementById('out').textContent = 'Chose ' + event.target.files[0].name; });</script>
+</body></html>`;
+// The first page of a tab that a page opened says what its first script found.
+const SITE_FIRST = `<!doctype html><title>First</title><script>document.title = 'First page: print '
+  + (String(window.print).includes('[native code]') ? 'native' : 'replaced') + ', file picker ' + typeof window.showOpenFilePicker;</script>`;
+// A form EDITH fills in one call; Save shows what arrived.
+const SITE_FILL = `<!doctype html><html><head><title>Smoke profile</title></head><body><main><form id="f">
+<label for="n">Full name</label> <input id="n" value="Old name">
+<label for="p">Password</label> <input id="p" type="password">
+<label for="c">Country</label> <select id="c"><option value="">Choose</option><option value="ca">Canada</option><option value="fr">France</option></select>
+<label><input id="s" type="checkbox"> Subscribe</label>
+<button type="submit">Save</button></form><p id="out"></p></main>
+<script>let trusted = null; n.addEventListener('input', event => { trusted = event.isTrusted; });
+f.addEventListener('submit', event => { event.preventDefault(); out.textContent = 'Saved ' + n.value + ', ' + p.value.length + ' characters, ' + c.value + ', ' + (s.checked ? 'subscribed' : 'not subscribed') + ', ' + (trusted ? 'trusted' : 'untrusted'); });</script>
+</body></html>`;
+// A table of invoices whose links are downloads, one of them slow.
+const SITE_INVOICES = `<!doctype html><title>Smoke invoices</title><h1>Invoices</h1><table aria-label="Invoices">
+<tr><th>Invoice</th><th>File</th></tr><tr><td>INV-1</td><td><a href="/site/report.csv">report.csv</a></td></tr>
+<tr><td>INV-2</td><td><a href="/site/slow.bin">slow.bin</a></td></tr></table>`;
+const SITE_PAGES = { '/site/orders': SITE_ORDERS, '/site/windows': SITE_WINDOWS, '/site/first': SITE_FIRST, '/site/fill': SITE_FILL, '/site/invoices': SITE_INVOICES };
+// Files the invoice page's links download; slow.bin ends when the test
+// calls finishSlowDownload().
+let finishSlowDownload = () => {};
+function siteDownload(request, response) {
+  const name = request.url === '/site/report.csv' ? 'report.csv' : 'slow.bin';
+  response.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Disposition': `attachment; filename="${name}"` });
+  if (name === 'report.csv') { response.end('Invoice,Amount\n1,10\n'); return; }
+  response.write('first part ');
+  finishSlowDownload = () => response.end('last part');
+}
 
 const toolCall = (response, id, name, args) => sse(response,
   { choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id, type: 'function', function: { name, arguments: JSON.stringify(args) } }] } }] },
@@ -42,11 +79,38 @@ const say = (response, text) => sse(response, { choices: [{ index: 0, delta: { c
 // The model's side of the browser checks: each step follows the result of
 // the one before (the tab id from open, a ref from the snapshot).
 let screenshotSeen = false;
+// A tab of the user's that the scheduled run must not see.
+let smokeOtherTab = 't1';
+// The file the "Write the summary file" reply creates: an absolute path.
+let summaryPath = '';
 function browserScript(messages, response, site) {
   const users = messages.filter(message => message.role === 'user').map(message => JSON.stringify(message.content ?? ''));
   const results = new Map(messages.filter(message => message.role === 'tool').map(message => [message.tool_call_id, String(message.content ?? '')]));
   const tabOf = id => /"tab":\s*"(t\d+)"/.exec(results.get(id) ?? '')?.[1];
   const refOf = (id, label) => new RegExp(`\\[(e\\d+)\\] ${label}`).exec(results.get(id) ?? '')?.[1];
+  // The newest request this script answers (EDITH adds messages of its own after it).
+  const lastUser = users.findLast(text => /Hand the browser to me|Portal run check|Use the browser/.test(text)) ?? '';
+  // EDITH hands a tab to the user for a sign-in and waits for it back.
+  if (lastUser.includes('Hand the browser to me')) {
+    if (!results.has('call_ho_open')) return toolCall(response, 'call_ho_open', 'browser', { operation: 'open', url: `${site}/site/login` });
+    if (!results.has('call_ho_show')) return toolCall(response, 'call_ho_show', 'browser', { operation: 'show', tab: tabOf('call_ho_open'), reason: 'Sign in to the smoke portal', wait: true });
+    const back = results.get('call_ho_show');
+    return say(response, `Handed back: ${/"handed_back":\s*true/.test(back)}; navigated: ${/"navigated":\s*true/.test(back)}; now ${/"url":\s*"([^"]+)"/.exec(back)?.[1]}.`);
+  }
+  // A scheduled run in the desktop's browser: the user's sign-in, its own tab only.
+  if (lastUser.includes('Portal run check')) {
+    if (!results.has('call_run_open')) return toolCall(response, 'call_run_open', 'browser', { operation: 'open', url: `${site}/site/account` });
+    const own = tabOf('call_run_open');
+    if (!results.has('call_run_tabs')) return toolCall(response, 'call_run_tabs', 'browser', { operation: 'tabs' });
+    if (!results.has('call_run_other')) return toolCall(response, 'call_run_other', 'browser', { operation: 'read', tab: smokeOtherTab });
+    if (!results.has('call_run_read')) return toolCall(response, 'call_run_read', 'browser', { operation: 'read', tab: own });
+    if (!results.has('call_run_show')) return toolCall(response, 'call_run_show', 'browser', { operation: 'show', tab: own, reason: 'Sign in', wait: true });
+    const account = /Signed in as (\w+)/.exec(results.get('call_run_read'))?.[0] ?? 'not signed in';
+    const listed = (results.get('call_run_tabs').match(/"tab":/g) ?? []).length;
+    const other = /There is no tab/.test(results.get('call_run_other')) ? 'hidden' : 'visible';
+    const show = /not_executed/.test(results.get('call_run_show')) && /unattended run/.test(results.get('call_run_show')) ? 'refused' : 'shown';
+    return say(response, `Run report: ${account}; tabs ${listed}; other tab ${other}; show ${show}.`);
+  }
   if (users.some(text => text.includes('Use the browser while it is closed'))) {
     if (!results.has('call_bh_open')) return toolCall(response, 'call_bh_open', 'browser', { operation: 'open', url: `${site}/site/orders` });
     if (!results.has('call_bh_read')) return toolCall(response, 'call_bh_read', 'browser', { operation: 'read', tab: tabOf('call_bh_open') });
@@ -87,11 +151,14 @@ const ARTIFACT_PAGE = version => `<!doctype html><html><head><meta charset="utf-
 <script>window.checks = { bridge: typeof window.edith, require: typeof require };
 fetch('https://example.com/').then(() => { window.checks.fetch = 'loaded'; }, () => { window.checks.fetch = 'blocked'; });
 document.getElementById('out').textContent = 'script ran';</script></body></html>`;
+// Where the workbook of the artifact checks is saved (inside the fixture).
+let workbookPath = '';
 const ARTIFACT_CALLS = [
   ['call_art_bad', { type: 'pptx', title: 'Broken deck', slides: [{ title: 'Chart', chart: { categories: ['a'], series: [{ name: 's', values: [1, 2] }] } }] }],
   ['call_art_html', { type: 'html', title: 'Supplier summary', html: ARTIFACT_PAGE(1) }],
-  ['call_art_xlsx', { type: 'xlsx', title: 'Supplier spend', sheets: [{ name: 'Spend', columns: ['Supplier', { header: 'Q1', format: 'currency' }, { header: 'Q2', format: 'currency' }],
-    rows: [['Northwind', 1200, 1500], ['Fabrikam', 800, 760], [{ value: 'Total', bold: true }, '=SUM(B2:B3)', '=SUM(C2:C3)']] }, { name: 'Notes', rows: [['<b>not markup</b>', true]] }] }],
+  // A workbook is write_document's; saving one shows it as an artifact too.
+  ['call_art_xlsx', () => ({ path: workbookPath, sheets: [{ name: 'Spend', header: true, rows: [['Supplier', 'Q1', 'Q2'], ['Northwind', 1200, 1500], ['Fabrikam', 800, 760.5]] },
+    { name: 'Notes', rows: [['<b>not markup</b>', true]] }] }), 'write_document'],
   ['call_art_pptx', { type: 'pptx', title: 'Supplier review', slides: [{ title: 'Supplier review', subtitle: 'Smoke test' },
     { title: 'Highlights', bullets: ['Spend is up 13%', '- Northwind leads', '<img src=x onerror=alert(1)>'], notes: 'Mention Fabrikam.' },
     { title: 'Spend by supplier', chart: { type: 'bar', categories: ['Northwind', 'Fabrikam'], series: [{ name: 'Q1', values: [1200, 800] }, { name: 'Q2', values: [1500, 760] }] } }] }],
@@ -112,7 +179,7 @@ function artifactScript(messages, response) {
     return say(response, `Revised: ${JSON.parse(results.get('call_art_revise')).action}.`);
   }
   if (!users.some(text => text.includes('Make the artifacts'))) return false;
-  for (const [id, args] of ARTIFACT_CALLS) if (!results.has(id)) return toolCall(response, id, 'create_artifact', args);
+  for (const [id, args, tool = 'create_artifact'] of ARTIFACT_CALLS) if (!results.has(id)) return toolCall(response, id, tool, typeof args === 'function' ? args() : args);
   const refused = /not_executed|Nothing was created/.test(results.get('call_art_bad')) ? 'one refused' : 'none refused';
   const pages = JSON.parse(results.get('call_art_pdf')).pages;
   const warned = /not_loaded/.test(results.get('call_art_html')) ? 'offline warning given' : 'no warning';
@@ -120,9 +187,17 @@ function artifactScript(messages, response) {
 }
 
 function fakeProvider(request, response, body) {
+  if (request.url.startsWith('/site/login') || request.url.startsWith('/site/account')) {
+    const signIn = new URL(request.url, 'http://smoke').searchParams.get('user');
+    const user = request.url.startsWith('/site/login') ? signIn : /smoke_user=(\w+)/.exec(request.headers.cookie ?? '')?.[1];
+    response.writeHead(200, { 'Content-Type': 'text/html', ...(signIn ? { 'Set-Cookie': `smoke_user=${signIn}; Path=/` } : {}) });
+    response.end(`<!doctype html><title>Smoke account</title><p>${user ? `Signed in as ${user}` : 'Please sign in'}</p>`);
+    return;
+  }
+  if (request.url === '/site/report.csv' || request.url === '/site/slow.bin') { siteDownload(request, response); return; }
   if (request.url.startsWith('/site/')) {
     response.writeHead(200, { 'Content-Type': 'text/html' });
-    response.end(request.url === '/site/orders' ? SITE_ORDERS : SITE_FORM);
+    response.end(SITE_PAGES[request.url.split('?')[0]] ?? SITE_FORM);
     return;
   }
   if (request.url.endsWith('/models')) {
@@ -134,8 +209,23 @@ function fakeProvider(request, response, body) {
   const lastUser = messages.findLast(message => message.role === 'user')?.content;
   const lastText = typeof lastUser === 'string' ? lastUser : JSON.stringify(lastUser ?? '');
   const answeredTool = messages.some(message => message.role === 'tool' && message.tool_call_id === 'call_risky');
+  // The provider form's connection check asks for one list_files call.
+  if (lastText.includes('Check the EDITH tool connection') && !messages.some(message => message.role === 'tool')) {
+    sse(response,
+      { choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call_probe', type: 'function', function: { name: 'list_files', arguments: JSON.stringify({ path: '.' }) } }] } }] },
+      { choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] });
+    return;
+  }
   if (browserScript(messages, response, `http://${request.headers.host}`) !== false) return;
   if (artifactScript(messages, response) !== false) return;
+  // A reply that writes a file, listed under it with Show in folder (#215).
+  // The path is absolute, inside the chat's folder (#342).
+  if (lastText.includes('Write the summary file')) {
+    if (!messages.some(message => message.role === 'tool' && message.tool_call_id === 'call_write')) {
+      toolCall(response, 'call_write', 'edit_file', { path: summaryPath, old_str: '', new_str: '# Summary\n' });
+    } else say(response, 'Saved **smoke-summary.md**.');
+    return;
+  }
   if (lastText.includes('Wait for cancellation') && !answeredTool) {
     response.writeHead(200, { 'Content-Type': 'text/event-stream' });
     response.write(': waiting\n\n');
@@ -182,6 +272,15 @@ if (!setupMode) {
 mkdirSync(join(fixture, '.edith/memory'), { recursive: true });
 writeFileSync(join(fixture, '.edith/memory/prefers-short-replies.md'),
   '---\nname: prefers-short-replies\ndescription: Prefers short, direct replies\ntype: preference\nupdated: 2026-09-20T10:00:00.000Z\n---\n\nKeep answers under ten lines unless asked for detail.\n');
+// Older memories with their origin: a guess, and a stated one that replaced an earlier guess.
+const memoryFixture = (name, lines, text) => writeFileSync(join(fixture, `.edith/memory/${name}.md`), `---\nname: ${name}\n${lines.join('\n')}\n---\n\n${text}\n`);
+memoryFixture('uses-helix', ['description: Edits in Helix', 'type: preference', 'updated: 2026-09-19T10:00:00.000Z', 'provenance: inferred', 'application: terminal', 'learned_from: conversation-no-longer-saved'], 'Seems to edit files in Helix.');
+memoryFixture('office-city', ['description: Office is in Berlin', 'type: fact', 'updated: 2026-09-10T10:00:00.000Z', 'provenance: inferred'], 'The office is in Berlin.');
+memoryFixture('office-city-2', ['description: Office is in Austin', 'type: fact', 'updated: 2026-09-18T10:00:00.000Z', 'provenance: user-explicit', 'replaces: office-city'], 'The office moved to Austin.');
+// A memory EDITH proposed while learning was set to "suggest".
+mkdirSync(join(fixture, '.edith/learning'), { recursive: true });
+writeFileSync(join(fixture, '.edith/learning/suggestions.json'), JSON.stringify([{ id: 's-0123456789ab', createdAt: '2026-09-20T09:00:00.000Z', kind: 'memory', sessionId: '', reason: '',
+  memory: { name: 'prefers-tea', description: 'Prefers green tea', type: 'preference', content: 'Green tea, no sugar.' } }]));
 writeFileSync(join(fixture, '.edith/schedule.json'), JSON.stringify({ jobs: [{
   id: 'fixture1', name: 'Morning inbox summary', schedule: '0 8 * * 1-5', prompt: 'Summarize unread email.', workspace: fixture,
   allow_computer: false, enabled: true, created_at: '2026-09-20T10:00:00.000Z', next_run_at: '2099-01-01T08:00:00.000Z',
@@ -199,6 +298,9 @@ writeFileSync(join(fixture, '.edith/schedule-runs/b1b1b1b1/2026-09-21T09-00-00-0
 // The bot's notebook contains markup that must show as text.
 mkdirSync(join(fixture, '.edith/bots'), { recursive: true });
 writeFileSync(join(fixture, '.edith/bots/b0b0b0b0.md'), '## Where things are\n- Orders tab, sorted newest first <b>bold?</b>\n');
+// A hand-written personal skill for the Skills page editor.
+mkdirSync(join(fixture, '.edith/skills'), { recursive: true });
+writeFileSync(join(fixture, '.edith/skills/smoke-steps.md'), '# Smoke steps\n\nA fixture skill.\n\n1. Open the report\n');
 // A saved script with two versions for the Scripts page. The code contains
 // markup that must show as text.
 mkdirSync(join(fixture, '.edith/scripts/Get-Smoke/versions'), { recursive: true });
@@ -212,9 +314,22 @@ writeFileSync(join(fixture, '.edith/scripts/Get-Smoke/meta.json'), JSON.stringif
   created: '2026-09-20T10:00:00.000Z', updated: '2026-09-21T10:00:00.000Z', runs: 2, failures: 1,
   last_run: { at: '2026-09-21T10:00:00.000Z', ok: false, exit: 1, version: 2 },
   versions: [{ version: 1, at: '2026-09-20T10:00:00.000Z' }, { version: 2, at: '2026-09-21T10:00:00.000Z' }] }));
+// A recorded change for the Changes page (Windows admin pack). Its title and
+// script contain markup that must show as text.
+mkdirSync(join(fixture, '.edith/changes/CHG-20260921-001/scripts'), { recursive: true });
+writeFileSync(join(fixture, '.edith/changes/CHG-20260921-001/change.json'), JSON.stringify({
+  id: 'CHG-20260921-001', title: 'Smoke <b>change</b>', reason: 'fixture', host: 'localhost', status: 'verify_failed', requires_admin: false,
+  created_at: '2026-09-21T10:00:00.000Z', updated_at: '2026-09-21T10:05:00.000Z',
+  targets: [{ index: 0, type: 'registry', path: 'HKCU:\\Software\\EDITH-Smoke', label: 'registry HKCU:\\Software\\EDITH-Smoke' }],
+  scripts: { apply: 'scripts/apply.ps1', verify: 'scripts/verify.ps1', rollback: null }, snapshots: {},
+  history: [{ at: '2026-09-21T10:00:00.000Z', event: 'planned', status: 'planned' }, { at: '2026-09-21T10:05:00.000Z', event: 'verify_failed', status: 'verify_failed' }] }));
+writeFileSync(join(fixture, '.edith/changes/CHG-20260921-001/scripts/apply.ps1'), "Set-ItemProperty -Path 'HKCU:\\Software\\EDITH-Smoke' -Name Note -Value '<b>x</b>'");
+writeFileSync(join(fixture, '.edith/changes/CHG-20260921-001/scripts/verify.ps1'), 'exit 1');
+writeFileSync(join(fixture, '.edith/changes/CHG-20260921-001/diff.json'), JSON.stringify({ from: 'before', to: 'after', at: '2026-09-21T10:05:00.000Z', count: 1,
+  targets: [{ index: 0, label: 'registry HKCU:\\Software\\EDITH-Smoke', comparable: true, changes: [{ field: '[(key)] Note', before: null, after: 'String: <b>x</b>' }] }] }));
 // These are fixture settings, never inherited live credentials.
 for (const key of ['API_URL', 'API_KEY', 'MODEL', 'CONFIRM_TOOLS', 'MODEL_RUNTIME']) delete process.env[key];
-const timeout = setTimeout(() => { console.error('Desktop smoke test timed out'); app.exit(1); }, 120000);
+const timeout = setTimeout(() => { console.error('Desktop smoke test timed out'); app.exit(1); }, 180000);
 let result = 1;
 try {
   await import('../src/desktop/main.js');
@@ -225,6 +340,23 @@ try {
   const errors = [];
   window.webContents.on('console-message', (_event, level, message) => { if (level >= 3) errors.push(message); });
   const js = code => window.webContents.executeJavaScript(code);
+  // An error nothing caught in the main process (this script's fake provider
+  // included) ends the run at once with that error, rather than as a step
+  // that never finishes. One thrown on purpose shows the app keeps working:
+  // Electron's own handler would stop the main process with a modal box (#342).
+  let expectedUncaught = null;
+  process.on('uncaughtExceptionMonitor', error => {
+    if (error === expectedUncaught) { expectedUncaught = 'seen'; return; }
+    console.error('Uncaught error in the main process during the desktop smoke test:', error);
+    app.exit(1);
+  });
+  assert.ok(process.listenerCount('uncaughtException') > 0, 'the desktop handles uncaught errors itself');
+  expectedUncaught = new Error('Thrown on purpose by the desktop smoke test');
+  const thrown = expectedUncaught;
+  setTimeout(() => { throw thrown; }, 0);
+  await new Promise(resolve => setTimeout(resolve, 50));
+  assert.equal(expectedUncaught, 'seen');
+  assert.equal(await js('1 + 1'), 2, 'the window still answers after an uncaught error');
   const fill = (selector, value) => js(`(() => {
     const field = document.querySelector(${JSON.stringify(selector)});
     const setter = Object.getOwnPropertyDescriptor(field.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, 'value').set;
@@ -264,6 +396,101 @@ try {
   await js("window.lastTurn = () => [...document.querySelectorAll('#messages .turn')].at(-1) ?? document.createElement('div'); true");
   const answerText = "lastTurn().querySelector('.answer')?.textContent ?? ''";
   const idle = "document.getElementById('stop')?.hidden === true && document.getElementById('status')?.textContent === ''";
+
+  // The command menu and message recall (#211), shortcuts and text size
+  // (#208), Copy (#214), a reply's files (#215) and Help (#219), in the shown
+  // chat (chatId). Nothing here opens the file manager.
+  async function checkChatConveniences(chatId) {
+    const key = (target, init) => js(`${target}.dispatchEvent(new KeyboardEvent('keydown', ${JSON.stringify({ bubbles: true, cancelable: true, ...init })}))`);
+    const messages = () => js("document.querySelectorAll('#messages .message, #messages .turn').length");
+    // Every desktop command, scrollable; terminal-only ones are not offered.
+    await fill('#input', '/');
+    await until("document.querySelectorAll('#suggestions [role=option]').length > 25");
+    assert.equal(await js("[...document.querySelectorAll('#suggestions strong')].some(node => node.textContent === '/exit')"), false);
+    assert.equal(await js("getComputedStyle(document.getElementById('suggestions')).overflowY"), 'auto');
+    await fill('#input', '/sch');
+    await until("document.querySelector('#suggestions strong')?.textContent === '/schedule'");
+    assert.match(await js("document.querySelector('#suggestions .suggestion-usage')?.textContent ?? ''"), /list\|pause/);
+    await fill('#input', '');
+    // A reply that writes a file lists it; Copy copies the reply's Markdown.
+    // The chat works in a folder of the stand-in home, and the model names
+    // the file by its absolute path there (#342).
+    const notesFolder = join(fixture, 'Smoke notes');
+    mkdirSync(notesFolder, { recursive: true });
+    const realOpenDialog = dialog.showOpenDialog;
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [notesFolder] });
+    try { assert.equal(await js(`window.edith.chats.pickDirectory(${JSON.stringify(chatId)})`), notesFolder); }
+    finally { dialog.showOpenDialog = realOpenDialog; }
+    summaryPath = join(notesFolder, 'smoke-summary.md');
+    await send('Write the summary file');
+    for (let i = 0; i < 1200 && !(await js(idle)); i++) {
+      if (await js("document.getElementById('confirm')?.getAttribute('aria-disabled') === 'false'")) await js("document.getElementById('confirm').click()");
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    await until("(lastTurn().querySelector('.reply-file-name')?.textContent ?? '') === 'smoke-summary.md'");
+    assert.equal(await js("lastTurn().querySelector('.reply-file-kind').textContent"), 'Created');
+    // Written in the chat's folder: the row says which, and the file is there.
+    const written = join(await js("lastTurn().querySelector('.reply-file-folder').textContent"), 'smoke-summary.md');
+    assert.equal(written, summaryPath);
+    assert.equal(readFileSync(written, 'utf8'), '# Summary\n');
+    await shot('reply-files');
+    rmSync(written, { force: true });
+    assert.equal(await js(`window.edith.chats.clearDirectory(${JSON.stringify(chatId)})`), null);
+    // The user's clipboard is restored afterwards, and its contents are never printed.
+    const savedClipboard = await clipboard.readText();
+    const clipboardBecomes = async (check) => {
+      for (let i = 0; i < 40; i++) { if (check(await clipboard.readText())) return true; await new Promise(resolve => setTimeout(resolve, 50)); }
+      return false;
+    };
+    try {
+      await clipboard.writeText('');
+      window.focus(); window.webContents.focus();
+      await window.webContents.executeJavaScript("lastTurn().querySelector('.message-actions button').click()", true);
+      // The answer (after the file step the fixture model sends its usual
+      // reply) copies as its Markdown source, not the rendered text.
+      const lines = text => text.replace(/\r\n/g, '\n');
+      assert.ok(await clipboardBecomes(text => lines(text).startsWith('## Ready\n\nA **clean** reply with [the docs](https://example.com/docs)')), 'a reply copies as its Markdown');
+      await window.webContents.executeJavaScript("document.getElementById('copy-conversation').click()", true);
+      assert.ok(await clipboardBecomes(text => lines(text).includes('### You\n\nWrite the summary file\n\n### EDITH\n\n## Ready\n\nA **clean** reply')),
+        'the conversation copies as Markdown, without the work steps');
+    } finally { if (typeof savedClipboard === 'string') await clipboard.writeText(savedClipboard); }
+    // Show in folder takes only an id this chat recorded.
+    assert.match(await js(`window.edith.chats.revealFile(${JSON.stringify(chatId)}, 987654).then(() => 'revealed', error => error.message)`), /not one this chat recorded/);
+    assert.equal(await js("!!document.getElementById('folder-open')"), true, 'the folder bar opens its folder');
+    // Up in the empty box brings back the message sent before.
+    await fill('#input', '');
+    await key("document.getElementById('input')", { key: 'ArrowUp' });
+    await until("document.getElementById('input').value === 'Write the summary file'");
+    await fill('#input', '');
+    // /help opens Help and adds nothing to the conversation; typing narrows it.
+    const before = await messages();
+    await send('/help '); // the space closes the command menu, so Enter sends
+    await until("document.querySelector('.help-article .help-title')?.textContent === 'Commands'");
+    const everything = await js("document.querySelectorAll('.help-topic').length");
+    assert(everything > 12, `Help lists the manual's topics (${everything})`);
+    await fill('.help-page input[type=search]', 'notebook');
+    await until(`document.querySelectorAll('.help-topic').length < ${everything} && [...document.querySelectorAll('.help-topic')].some(node => node.textContent === 'Bots and scheduled tasks')`);
+    assert.equal(await js("document.querySelector('.help-article').innerHTML.includes('<script')"), false);
+    await shot('help');
+    // Ctrl+/ shows the shortcuts; Ctrl+K opens History with its search focused.
+    await key('window', { key: '/', ctrlKey: true });
+    await until("document.querySelector('.help-article .help-title')?.textContent === 'Keyboard shortcuts'");
+    await key('window', { key: 'k', ctrlKey: true });
+    await until("document.activeElement?.getAttribute('aria-label') === 'Search conversations'");
+    await js(`${chatItem(chatId)}.querySelector('.chat-open').click()`);
+    await until("!!document.getElementById('conversation')");
+    assert.equal(await messages(), before, '/help added nothing to the conversation');
+    // Text size: steps, is remembered, and is not a single key.
+    await key('window', { key: '=', ctrlKey: true });
+    await until("document.querySelector('.toast')?.textContent.includes('Text size 110%')");
+    assert.equal(window.webContents.getZoomLevel(), 0.5);
+    assert.equal(JSON.parse(readFileSync(join(fixture, '.edith/desktop-zoom.json'), 'utf8')).zoomLevel, 0.5);
+    await key('window', { key: '0', ctrlKey: true });
+    await until("document.querySelector('.toast')?.textContent.includes('Text size 100%')");
+    assert.equal(window.webContents.getZoomLevel(), 0);
+    await key('window', { key: '=' });
+    assert.equal(window.webContents.getZoomLevel(), 0, 'no single key acts');
+  }
 
   // EDITH's browser: the panel beside the chat, the user's own browsing in
   // it, and the browser tool working in the same tabs, shown or not.
@@ -312,6 +539,18 @@ try {
     assert.equal(window.contentView.children.length, 1, 'the shown tab is a view in the window');
     const stage = await js("(() => { const rect = document.getElementById('browser-stage').getBoundingClientRect(); return { x: Math.round(rect.left), y: Math.round(rect.top), width: Math.floor(rect.width), height: Math.floor(rect.height) }; })()");
     assert.deepEqual(window.contentView.children[0].getBounds(), stage, 'the page covers exactly the stage');
+    // Larger text (#208): the page still lines up with its panel.
+    await js("window.edith.zoom('in')");
+    const zoomedStage = () => js("(() => { const rect = document.getElementById('browser-stage').getBoundingClientRect(); return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom }; })()");
+    const lined = async () => {
+      const css = await zoomedStage(), view = window.contentView.children[0].getBounds(), factor = window.webContents.getZoomFactor();
+      return Math.abs(view.x - css.left * factor) <= 2 && Math.abs(view.y - css.top * factor) <= 2
+        && Math.abs(view.x + view.width - css.right * factor) <= 2 && Math.abs(view.y + view.height - css.bottom * factor) <= 2;
+    };
+    for (let i = 0; i < 200 && !(await lined()); i++) await new Promise(resolve => setTimeout(resolve, 25));
+    assert.equal(await lined(), true, 'with larger text the page still covers the stage');
+    await js("window.edith.zoom('reset')");
+    for (let i = 0; i < 200 && !(await lined()); i++) await new Promise(resolve => setTimeout(resolve, 25));
     const page = tabContents(`${site}/site/form`);
     assert.ok(page, 'the tab loaded the page');
     // A page in the browser gets no bridge, no Node, and a plain browser identity.
@@ -448,30 +687,199 @@ try {
     for (const tab of (await browserState()).tabs) await js(`window.edith.browser.close(${JSON.stringify(tab.id)})`);
     await until("!!document.querySelector('#browser-panel .browser-empty')");
     assert.equal(window.contentView.children.length, 0);
+
+    // A page asks for a new tab, a file chooser and printing. No window of
+    // the system's opens for a page: what EDITH's own action asked for is
+    // told to EDITH, and the user's own click on a file field gets EDITH's
+    // file window. EDITH works here in a tab the user opened.
+    const { browserHost } = await import('../src/browser/host.js');
+    const edith = (operation, args = {}) => browserHost().run(operation, args, {});
+    const pause = () => new Promise(resolve => setTimeout(resolve, 25));
+    const usersTab = await js(`window.edith.browser.open(${JSON.stringify(`${site}/site/windows`)})`);
+    await until("document.querySelector('.browser-tab.selected .browser-tab-title')?.textContent === 'Smoke windows'");
+    const newTab = await edith('click', { tab: usersTab, x: 60, y: 25 });
+    assert.equal(newTab.opened_tabs?.length, 1, 'the link opened a tab');
+    assert.equal(newTab.opened_tabs[0].opened_by, 'EDITH', "a tab EDITH's click opened is EDITH's, also from a tab of the user's");
+    for (let i = 0; i < 200 && !tabContents(`${site}/site/first`)?.getTitle().startsWith('First page'); i++) await pause();
+    const firstPage = tabContents(`${site}/site/first`);
+    assert.equal(firstPage.getTitle(), 'First page: print replaced, file picker undefined', 'the first page of a tab a page opened is set up before its scripts run');
+    assert.equal(firstPage.getLastWebPreferences().disableDialogs, true, 'no native dialogs in a tab a page opened');
+    assert.equal((await edith('close_tab', { tab: newTab.opened_tabs[0].tab })).closed, newTab.opened_tabs[0].tab, 'EDITH closes the tab its click opened');
+    const windowsPage = tabContents(`${site}/site/windows`);
+    const fileField = await edith('click', { tab: usersTab, x: 60, y: 75 });
+    assert.match(String(fileField.page_requests_refused), /No file window was opened.*operation upload/);
+    const printing = await edith('click', { tab: usersTab, x: 60, y: 125 });
+    assert.match(String(printing.page_requests_refused), /does not print/);
+    assert.equal(await windowsPage.executeJavaScript("document.getElementById('out').textContent"), 'Printed', 'print() returns at once');
+    // The user's own click, in a tab EDITH did not touch.
+    const ownUrl = `${site}/site/windows?own`;
+    await js(`window.edith.browser.open(${JSON.stringify(ownUrl)})`);
+    for (let i = 0; i < 200 && !(tabContents(ownUrl) && window.contentView.children.length === 1); i++) await pause();
+    const ownPage = tabContents(ownUrl);
+    const chosenFile = join(fixture, 'chosen-report.txt');
+    writeFileSync(chosenFile, 'report');
+    const fileWindows = [];
+    const systemFileWindow = dialog.showOpenDialog;
+    dialog.showOpenDialog = async (owner, options) => { fileWindows.push([owner === window, options.properties]); return { canceled: false, filePaths: [chosenFile] }; };
+    try {
+      const chosen = () => ownPage.executeJavaScript("document.getElementById('out')?.textContent ?? ''");
+      for (let i = 0; i < 200 && await ownPage.executeJavaScript('document.readyState') !== 'complete'; i++) await pause();
+      // A click lands only once the page is drawn: click until the field has its file.
+      for (let attempt = 0; attempt < 8 && await chosen() !== 'Chose chosen-report.txt'; attempt++) {
+        ownPage.sendInputEvent({ type: 'mouseDown', x: 60, y: 75, button: 'left', clickCount: 1 });
+        ownPage.sendInputEvent({ type: 'mouseUp', x: 60, y: 75, button: 'left', clickCount: 1 });
+        for (let i = 0; i < 40 && await chosen() !== 'Chose chosen-report.txt'; i++) await pause();
+      }
+      assert.equal(await chosen(), 'Chose chosen-report.txt', 'the field gets the file the user chose');
+      assert.deepEqual(fileWindows[0], [true, ['openFile']], "the user chooses in EDITH's own file window, over the main window");
+    } finally { dialog.showOpenDialog = systemFileWindow; }
+
+    // A whole form in one call and one approval; the outline with an
+    // action's result; a table with its links; the downloads a click started.
+    mkdirSync(join(fixture, 'Downloads'));
+    app.setPath('downloads', join(fixture, 'Downloads'));
+    const profile = await edith('open', { url: `${site}/site/fill`, snapshot: true });
+    assert.match(profile.page?.content ?? '', /\[e\d+\] main\n/, `open returns the outline when asked: ${JSON.stringify(profile).slice(0, 300)}`);
+    const refIn = (content, label) => new RegExp(`\\[(e\\d+)\\] ${label}`).exec(content)?.[1];
+    const formFields = [{ ref: refIn(profile.page.content, 'textbox "Full name"'), text: 'Grace Hopper' }, { ref: refIn(profile.page.content, 'textbox "Password"'), text: 'hunter22' },
+      { ref: refIn(profile.page.content, 'combobox "Country"'), options: ['Canada'] }, { ref: refIn(profile.page.content, 'checkbox "Subscribe"'), checked: true }];
+    const fillCall = { tab: profile.tab, fields: formFields, submit_ref: refIn(profile.page.content, 'button "Save"') };
+    const fillPrompt = await browserHost().describe('fill', fillCall);
+    assert.match(fillPrompt, /^Fill in 4 fields:\n1\. Set .*"Full name".* to "Grace Hopper"\n2\. Set .*"Password".* to 8 characters, not shown \(a password\)\n3\. Choose "Canada" in .*\n4\. Check .*"Subscribe".*\nThen click .*"Save"\nPage: Smoke profile/);
+    assert.equal(fillPrompt.includes('hunter22'), false, 'the approval never shows a password');
+    const filled = await edith('fill', fillCall);
+    assert.equal(filled.ok, true, JSON.stringify(filled));
+    assert.deepEqual(filled.filled.map(field => Object.keys(field).filter(key => key !== 'ref')[0]), ['field_holds', 'field_holds', 'selected', 'checked']);
+    assert.equal(filled.filled[1].field_holds, '8 hidden characters');
+    assert.equal(JSON.stringify(filled).includes('hunter22'), false, 'the result never returns a password');
+    assert.equal(await tabContents(`${site}/site/fill`).executeJavaScript("document.getElementById('out').textContent"), 'Saved Grace Hopper, 8 characters, ca, subscribed, trusted');
+    const invoices = await edith('navigate', { tab: profile.tab, url: `${site}/site/invoices`, snapshot: true, links: true });
+    assert.match(invoices.page.content, /\[e\d+\] table "Invoices" 2 rows x 2 columns/);
+    assert.ok(invoices.page.content.includes(`link "report.csv" href="${site}/site/report.csv"`), invoices.page.content);
+    const invoiceTable = await edith('read', { tab: profile.tab, ref: refIn(invoices.page.content, 'table'), format: 'table', links: true });
+    assert.deepEqual([invoiceTable.columns, invoiceTable.rows[0]], [['Invoice', 'File'], ['INV-1', `report.csv (${site}/site/report.csv)`]]);
+    const report = await edith('click', { tab: profile.tab, ref: refIn(invoices.page.content, 'link "report.csv"') });
+    assert.equal(report.downloads?.[0]?.name, 'report.csv', `the click says it started a download: ${JSON.stringify(report)}`);
+    const reportDone = await edith('wait_for', { tab: profile.tab, download: true });
+    assert.deepEqual([reportDone.satisfied, reportDone.download.name, reportDone.download.state], [true, 'report.csv', 'completed']);
+    assert.equal(readFileSync(reportDone.download.path, 'utf8'), 'Invoice,Amount\n1,10\n');
+    assert.match(reportDone.note, /extract_document/);
+    const slow = await edith('click', { tab: profile.tab, ref: refIn(invoices.page.content, 'link "slow.bin"') });
+    assert.deepEqual([slow.downloads?.[0]?.name, slow.downloads?.[0]?.state, slow.downloads?.[0]?.path], ['slow.bin', 'progressing', undefined], JSON.stringify(slow));
+    assert.match(slow.downloads_note, /wait_for with download: true/);
+    const stillGoing = await edith('wait_for', { tab: profile.tab, download: true, timeout_ms: 300 });
+    assert.deepEqual([stillGoing.timed_out, stillGoing.download.state], [true, 'progressing']);
+    finishSlowDownload();
+    const slowDone = await edith('wait_for', { tab: profile.tab, download: true });
+    assert.deepEqual([slowDone.satisfied, slowDone.download.state], [true, 'completed']);
+    assert.equal(readFileSync(slowDone.download.path, 'utf8'), 'first part last part');
+    // The profile is recorded as this process's, and its screenshots are in a folder of its own.
+    assert.equal(JSON.parse(readFileSync(join(fixture, '.edith', 'browser.owner'), 'utf8')).pid, process.pid);
+    assert.equal(readdirSync(os.tmpdir()).filter(name => name.startsWith(`edith-browser-pages-${process.pid}-`)).length, 1);
+    for (const tab of (await browserState()).tabs) await js(`window.edith.browser.close(${JSON.stringify(tab.id)})`);
+    await until("!!document.querySelector('#browser-panel .browser-empty')");
     await js("document.getElementById('browser-close').click()");
     await until("!document.getElementById('browser-panel') && getComputedStyle(document.getElementById('sidebar')).display !== 'none'");
     await js(`window.edith.chats.setMode(${JSON.stringify(browserChat)}, 'auto')`);
+
+    // EDITH hands a tab to the user and waits: the panel says what it needs,
+    // EDITH does nothing in the tab meanwhile, and "Done, continue" goes on
+    // with where the page is now.
+    await js("document.getElementById('browser-toggle').click()");
+    await until("document.querySelector('.app-shell').classList.contains('browser-open')");
+    await js("document.getElementById('input').focus()");
+    await send('Hand the browser to me');
+    await until("document.querySelector('.browser-handoff .browser-handoff-text')?.textContent === 'EDITH needs you: Sign in to the smoke portal'");
+    const handedTab = (await browserState()).tabs.find(tab => tab.handoff?.waiting)?.id;
+    assert.ok(handedTab, 'the tab says it is handed to the user');
+    assert.equal(await js("document.querySelector('.browser-tab.selected .browser-tab-alert')?.textContent"), '!');
+    assert.equal(await js("!!document.querySelector('.browser-agent-bar')"), false, 'no "EDITH is working" note while the user has the tab');
+    const meanwhile = await edith('snapshot', { tab: handedTab });
+    assert.equal(meanwhile.not_executed, true);
+    assert.match(meanwhile.error, /The user has this tab/);
+    // The banner is there in the solo layout too, where the chat is hidden.
+    window.setSize(820, 800);
+    await until("document.querySelector('.app-shell').classList.contains('browser-solo')");
+    assert.equal(await js("!!document.querySelector('.browser-handoff')?.offsetParent"), true);
+    await shot('browser-handoff');
+    window.setSize(1100, 800);
+    await until("!document.querySelector('.app-shell').classList.contains('browser-solo')");
+    // The user signs in, then hands the tab back.
+    const signedIn = `${site}/site/login?user=Ada`;
+    await js(`window.edith.browser.navigate(${JSON.stringify(handedTab)}, ${JSON.stringify(signedIn)})`);
+    await until(`window.edith.browser.state().then(state => state.tabs.some(tab => tab.url === ${JSON.stringify(signedIn)}))`);
+    await js("document.querySelector('.browser-handoff .primary-button').click()");
+    await until("!document.querySelector('.browser-handoff')");
+    await until(`(${answerText}).includes('Handed back')`);
+    assert.equal(await js(answerText), `Handed back: true; navigated: true; now ${signedIn}.`);
+    assert.equal(await js(`window.edith.browser.handoff(${JSON.stringify(handedTab)}, true)`), false, 'nothing waits there any more');
+    await until(idle);
+
+    // A scheduled run the desktop app starts works in this browser, in a tab
+    // of its own: it has the user's sign-in but not their tabs, its tab does
+    // not open the panel and closes when it ends, and nobody can take over
+    // for it. (The scheduler's own spawnJobProcess with the desktop's serve.)
+    await js("document.getElementById('browser-close').click()");
+    await until("!document.getElementById('browser-panel')");
+    const { spawnJobProcess } = await import('../src/scheduler.js');
+    const { browserRunServer } = await import('../src/browser/run-channel.js');
+    const { addJob, removeJob } = await import('../src/schedule.js');
+    const tabsBefore = (await browserState()).tabs.map(tab => tab.id);
+    smokeOtherTab = handedTab;
+    const portalJob = addJob({ name: 'Portal run check', schedule: 'every 1h', prompt: 'Portal run check: read the account page of the supplier website.', workspace: fixture });
+    // The run's process finds ~/.edith through its environment: the fixture's.
+    const homeVariables = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+    let running;
+    process.env.HOME = fixture; process.env.USERPROFILE = fixture;
+    try { running = spawnJobProcess(portalJob, { serve: browserRunServer(browserHost), timeoutMs: 90_000 }); }
+    finally { for (const [key, value] of Object.entries(homeVariables)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } }
+    const portalRun = await running;
+    removeJob(portalJob.id);
+    assert.equal(portalRun.reply, 'Run report: Signed in as Ada; tabs 1; other tab hidden; show refused.', JSON.stringify(portalRun));
+    assert.deepEqual((await browserState()).tabs.map(tab => tab.id), tabsBefore, "the run's tab closed when it ended; the other tabs are untouched");
+    assert.equal(await js("!!document.getElementById('browser-panel')"), false, "a run's tab does not open the panel");
+    for (const tab of (await browserState()).tabs) await js(`window.edith.browser.close(${JSON.stringify(tab.id)})`);
   }
 
   if (setupMode) {
-    // First run: the runtime choice appears inline in the chat. Dismissing it
-    // cancels setup (it used to fall through to the API questions).
-    await until("!!document.getElementById('prompt') && !!document.getElementById('dismiss')");
-    assert.equal(await js("document.querySelector('.modal-backdrop')"), null, 'agent questions are inline, not modal');
-    await shot('setup-prompt');
-    await js("document.getElementById('dismiss').click()");
-    await until("!document.getElementById('prompt') && document.getElementById('status').textContent.includes('Setup incomplete')");
-    await until("!!document.querySelector('.setup-banner')");
+    // First run: no prompt cards. The chat says setup is not finished and the
+    // provider form in Settings takes it from there.
+    await until("!!document.getElementById('status')?.textContent.includes('Setup incomplete') && !!document.querySelector('.setup-banner')");
+    assert.equal(await js("!!document.getElementById('prompt')"), false, 'setup is the Settings form, not prompt cards');
+    assert.equal(await js("document.querySelectorAll('.message-error').length"), 0, 'an unfinished setup is not an error');
+    await shot('setup-banner');
     await js("document.getElementById('settings').click()");
-    // Adding the first provider also starts the agent.
     await until("!!document.querySelector('#settings-providers form.editor')");
+    // A service fills the address; "Other" asks for one.
+    const choose = (selector, value) => js(`(() => {
+      const field = document.querySelector(${JSON.stringify(selector)});
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(field, ${JSON.stringify(value)});
+      field.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    assert.equal(await js("!!document.querySelector('#settings-providers input[type=\"url\"]')"), false, 'a preset needs no address');
+    await choose('#provider-service', 'other');
+    await until("!!document.querySelector('#settings-providers input[type=\"url\"]')");
     await fill('#settings-providers input[type="url"]', endpoint);
     await fill('#settings-providers input[type="password"]', 'smoke-fixture');
-    await fill('#provider-model', 'fixture');
+    // Check connection lists the models before anything is saved; picking
+    // one checks its tool calls and sets the tool mode.
+    await js("[...document.querySelectorAll('#settings-providers button')].find(button => button.textContent === 'Check connection').click()");
+    await until("[...document.querySelectorAll('.model-choices button')].some(button => button.textContent === 'fixture')");
+    await js("[...document.querySelectorAll('.model-choices button')].find(button => button.textContent === 'fixture').click()");
+    await until("document.querySelector('.check-result.form-ok')?.textContent.includes('returned a native tool call')");
+    assert.equal(await js("[...document.querySelectorAll('#settings-providers form.editor select')].find(select => [...select.options].some(option => option.value === 'native')).value"), 'native');
+    assert.equal(await js("document.getElementById('provider-model').value"), 'fixture');
+    assert.equal(await js("document.body.innerText.includes('smoke-fixture')"), false);
+    await shot('setup-checked');
+    // Adding the first provider also starts the agent.
     await js("document.querySelector('#settings-providers form.editor').requestSubmit()");
     await until("!!document.getElementById('conversation') && !document.querySelector('.setup-banner')");
   }
   await until(idle);
+  // The fixture's provider: 'default' when migrated from the config file
+  // above, a new id when first-run setup added it in Settings.
+  const fixtureProvider = await js('window.edith.providers().then(view => view.active)');
+  assert.ok(fixtureProvider, 'a provider is active');
   // First launch (after setup, if any): the feature tour opens once the chat
   // is ready. It points at real controls, keeps focus, and finishing it
   // records the installed release so it is not offered again.
@@ -535,6 +943,7 @@ try {
     };
     const viewCount = async count => { for (let i = 0; i < 80 && window.contentView.children.length !== count; i++) await new Promise(resolve => setTimeout(resolve, 25)); return window.contentView.children.length; };
     assert.equal(await js("!!document.getElementById('artifact-toggle')"), false, 'a chat without artifacts has no Artifacts button');
+    workbookPath = join(fixture, 'Supplier spend.xlsx');
     await send('Make the artifacts');
     try { await until(`(${answerText}).includes('Made the documents')`, 1600); }
     catch (error) { console.error('DEBUG', JSON.stringify(await js("document.getElementById('conversation').innerText.slice(-1500)"))); throw error; }
@@ -542,12 +951,13 @@ try {
     assert.match(await js(answerText), /Made the documents: one refused, PDF of 2 pages, offline warning given\./);
     // One card per document under the answer; the refused request made none.
     assert.deepEqual(await js("[...lastTurn().querySelectorAll('.artifact-card .artifact-card-title')].map(node => node.textContent)"),
-      ['Supplier summary', 'Supplier spend', 'Supplier review', 'Supplier report']);
+      ['Supplier summary', 'Supplier spend.xlsx', 'Supplier review', 'Supplier report']);
     assert.match(await js("lastTurn().querySelector('.artifact-card .artifact-card-detail').textContent"), /^Page · \d+ (B|KB)$/);
     assert.equal(await js("document.getElementById('artifact-toggle').textContent"), '4');
-    for (const name of ['Supplier summary.html', 'Supplier spend.xlsx', 'Supplier review.pptx', 'Supplier report.pdf']) {
+    for (const name of ['Supplier summary.html', 'Supplier review.pptx', 'Supplier report.pdf']) {
       assert.ok(existsSync(join(fixture, '.edith/artifacts', name)), `${name} is a file in EDITH's artifacts folder`);
     }
+    assert.ok(existsSync(workbookPath), 'the workbook is where write_document was told to save it');
     // The panel opened on the newest one, as a native page over its stage.
     await until("!!document.getElementById('artifact-panel')");
     assert.equal(await js("document.getElementById('artifact-pick').selectedOptions[0].textContent"), 'Supplier report');
@@ -583,11 +993,11 @@ try {
     await js("document.querySelector('.artifact-link .icon-button').click()");
     await until("!document.querySelector('.artifact-link')");
 
-    // The workbook: a preview built from the file, with its formulas' results.
+    // The workbook write_document saved: a preview built from the file.
     await js("(pick => { pick.value = 'a2'; pick.dispatchEvent(new Event('change', { bubbles: true })); })(document.getElementById('artifact-pick'))");
     await pageUntil("document.querySelectorAll('.tabs label').length === 2");
     assert.deepEqual(await pageJs("[...document.querySelectorAll('.sheet:first-child tbody tr')].map(row => [...row.querySelectorAll('td')].map(cell => cell.textContent).join('|'))"),
-      ['Supplier|Q1|Q2', 'Northwind|$1,200.00|$1,500.00', 'Fabrikam|$800.00|$760.00', 'Total|$2,000.00|$2,260.00']);
+      ['Supplier|Q1|Q2', 'Northwind|1200|1500', 'Fabrikam|800|760.5']);
     assert.equal(await pageJs("document.querySelector('.sheet:nth-child(2) td').textContent"), '<b>not markup</b>');
     assert.equal(await pageJs("document.querySelectorAll('script, b, img').length"), 0, 'a preview has no script and no markup from the file');
     assert.match(await js("document.querySelector('.artifact-note').textContent"), /Formulas show the results stored in the file/);
@@ -675,16 +1085,19 @@ try {
   dialog.showOpenDialog = async (_window, options) => { dialogRequests.push(options); return { canceled: dialogRequests.length === 1, filePaths: [projectFolder] }; };
   try {
     await until("!!document.getElementById('folder-pick') && !document.querySelector('.folder-bar.chosen')");
+    // The chat on screen: after first-run setup New chat opens a second
+    // chat (the first one holds the setup messages) (#292).
+    const folderChat = JSON.stringify(await selectedChat());
     // (The composer sits in its dock, which also anchors the side answer.)
     assert.equal(await js("document.querySelector('.chat-footer .folder-bar').nextElementSibling?.firstElementChild?.id"), 'composer', 'the folder bar sits just above the composer');
     // A cancelled dialog changes nothing.
-    assert.equal(await js("window.edith.chats.pickDirectory(window.edith.chats.shown())"), null);
+    assert.equal(await js(`window.edith.chats.pickDirectory(${folderChat})`), null);
     assert.deepEqual(dialogRequests[0].properties, ['openDirectory', 'createDirectory']);
     await js("document.getElementById('folder-pick').click()");
     await until("!!document.querySelector('.folder-bar.chosen')");
     assert.equal(await js("document.querySelector('.folder-name').textContent"), 'Smoke project');
     assert.equal(await js("document.querySelector('.folder-path').textContent"), projectFolder);
-    assert.equal(await js("window.edith.chats.snapshot(window.edith.chats.shown()).then(view => view.events.findLast(event => event.type === 'meta').meta.directory)"), projectFolder);
+    assert.equal(await js(`window.edith.chats.snapshot(${folderChat}).then(view => view.events.findLast(event => event.type === 'meta').meta.directory)`), projectFolder, "the folder is the shown chat's");
     await shot('folder');
     await js("document.getElementById('folder-clear').click()");
     await until("!document.querySelector('.folder-bar.chosen') && !!document.getElementById('folder-pick')");
@@ -731,27 +1144,47 @@ try {
   await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))");
   await until("!document.querySelector('.model-menu')");
 
-  // Sessions: save, clear the chat, resume from History, delete.
-  await js("document.getElementById('save-conversation').click()");
-  await until("window.edith.sessions().then(items => items.length === 1)");
+  // Sessions: keep, clear the chat, resume from History, rename, delete.
+  await js("document.getElementById('keep-conversation').click()");
+  await until("window.edith.sessions().then(items => items.length === 1 && items[0].kept === true)");
+  await until("document.getElementById('keep-conversation').getAttribute('aria-pressed') === 'true'");
   await fill('#input', '/new'); await js("document.getElementById('composer').requestSubmit()");
   await until("document.querySelectorAll('#messages .turn, #messages .message-user').length === 0");
   await js("document.getElementById('nav-history').click()");
   await until("document.querySelectorAll('.session-row').length === 1");
-  await fill('.session-search input', 'Hello');
+  await fill('main[aria-label=History] .search-field input', 'Hello');
   assert.equal(await js("document.querySelectorAll('.session-row').length"), 1);
-  await fill('.session-search input', 'No matching session');
+  await fill('main[aria-label=History] .search-field input', 'No matching session');
   assert.equal(await js("document.querySelectorAll('.session-row').length"), 0);
-  await fill('.session-search input', '');
+  await fill('main[aria-label=History] .search-field input', '');
   await until("document.querySelectorAll('.session-row').length === 1");
   await shot('history');
+  assert.ok(await js("!!document.querySelector('.session-group[aria-label=Kept] .session-keep.kept')"), 'the kept conversation is listed first, pinned');
+  // Renaming a row names the conversation.
+  await js("document.querySelector('.session-row .session-action').click()");
+  await until("!!document.querySelector('.session-rename')");
+  await fill('.session-rename', 'Smoke renamed');
+  await js("document.querySelector('.session-rename').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))");
+  await until("window.edith.sessions().then(items => items[0]?.title === 'Smoke renamed')");
+  await until("document.querySelector('.session-row .session-title')?.textContent === 'Smoke renamed'");
+  // A word of the reply finds the conversation with the word marked in its
+  // snippet (as text, not Markdown), and the chat opens with it highlighted.
+  await fill('main[aria-label=History] .search-field input', 'ready');
+  await until("document.querySelector('.session-snippet mark')?.textContent.toLowerCase() === 'ready'");
+  assert.equal(await js("document.querySelectorAll('.session-row').length"), 1);
+  assert.match(await js("document.querySelector('.session-snippet').textContent"), /Ready A clean reply with the docs/, 'the snippet reads as text, not Markdown');
+  await shot('history-search');
   await js("document.querySelector('.session-row .session-open').click()");
   await until("!!document.getElementById('messages') && document.getElementById('messages').textContent.includes('Hello') && document.getElementById('messages').textContent.includes('Conversation resumed')");
+  await until("CSS.highlights.get('search-hit')?.size > 0 && [...CSS.highlights.get('search-hit')].every(range => range.toString().toLowerCase() === 'ready')");
+  await shot('history-search-opened');
   await js("document.getElementById('nav-history').click()");
   await until("!!document.querySelector('.session-row .session-delete')");
+  // Delete asks first, as on every page: the first click arms the button.
   await js("document.querySelector('.session-row .session-delete').click()");
-  await until("!!document.querySelector('.delete-confirm')");
-  await js("document.querySelector('.delete-confirm button:last-child').click()");
+  await until("document.querySelector('.session-row .session-delete')?.classList.contains('armed')");
+  assert.equal(await js("document.querySelectorAll('.session-row').length"), 1, 'one click does not delete');
+  await js("document.querySelector('.session-row .session-delete.armed').click()");
   await until("document.querySelectorAll('.session-row').length === 0");
   await js("document.querySelector('.chat-item .chat-open').click()");
   await until("!!document.getElementById('conversation')");
@@ -807,13 +1240,13 @@ try {
   // Each chat has its own model: the second chat switches while the first is
   // still working, and the first keeps its own.
   const selectionOf = id => js(`window.edith.chats.list().then(view => JSON.stringify(view.chats.find(chat => chat.id === ${JSON.stringify(id)})?.selection))`);
-  assert.equal(await js(`window.edith.useModel('default', 'fixture-two', ${JSON.stringify(secondChat)}).then(() => 'changed', error => error.message)`), 'changed');
-  assert.deepEqual(JSON.parse(await selectionOf(secondChat)), { providerId: 'default', model: 'fixture-two' });
-  assert.deepEqual(JSON.parse(await selectionOf(firstChat)), { providerId: 'default', model: 'fixture' });
+  assert.equal(await js(`window.edith.useModel(${JSON.stringify(fixtureProvider)}, 'fixture-two', ${JSON.stringify(secondChat)}).then(() => 'changed', error => error.message)`), 'changed');
+  assert.deepEqual(JSON.parse(await selectionOf(secondChat)), { providerId: fixtureProvider, model: 'fixture-two' });
+  assert.deepEqual(JSON.parse(await selectionOf(firstChat)), { providerId: fixtureProvider, model: 'fixture' });
   await until("document.querySelector('.model-trigger .model-name')?.textContent === 'fixture-two'");
-  assert.match(await js(`window.edith.useModel('default', 'fixture', ${JSON.stringify(firstChat)}).then(() => 'changed', error => error.message)`), /Finish or stop the current task in this chat/);
+  assert.match(await js(`window.edith.useModel(${JSON.stringify(fixtureProvider)}, 'fixture', ${JSON.stringify(firstChat)}).then(() => 'changed', error => error.message)`), /Finish or stop the current task in this chat/);
   await shot('per-chat-model');
-  assert.equal(await js(`window.edith.useModel('default', 'fixture', ${JSON.stringify(secondChat)}).then(() => 'changed', error => error.message)`), 'changed');
+  assert.equal(await js(`window.edith.useModel(${JSON.stringify(fixtureProvider)}, 'fixture', ${JSON.stringify(secondChat)}).then(() => 'changed', error => error.message)`), 'changed');
 
   // A risky approval waits inline in the second chat while the first works.
   await send('Run the risky command');
@@ -892,6 +1325,13 @@ try {
   assert.equal(await js("window.edith.getSettings().then(value => JSON.stringify(value).includes('smoke-fixture'))"), false);
   assert.equal(await js("window.edith.providers().then(value => JSON.stringify(value).includes('smoke-fixture'))"), false);
   await shot('settings-models');
+  // The provider form saves the context window of the model in use.
+  await js("[...document.querySelectorAll('.provider-row button')].find(button => button.textContent.includes('Edit')).click()");
+  await until("!!document.querySelector('#settings-providers form.editor')");
+  await fill('#settings-providers input[aria-label="Context window in tokens"]', '65536');
+  await js("document.querySelector('#settings-providers form.editor').requestSubmit()");
+  await until("window.edith.providers().then(view => view.providers[0].windows?.fixture === 65536)");
+  await until("!document.querySelector('#settings-providers form.editor')");
   // Subagents: the built-in ones are listed; switching one off is saved and
   // the main process keeps it off.
   await js("document.getElementById('settings-tab-subagents').click()");
@@ -952,7 +1392,7 @@ try {
   // focus, closes on Escape and marks its button while one of them shows.
   await openMoreMenu();
   assert.equal(await js("[...document.querySelectorAll('#nav-menu [role=menuitem]')].map(item => item.textContent).join('|')"),
-    process.platform === 'win32' ? 'Schedule|Skills|Scripts|Memory|Usage' : 'Schedule|Skills|Memory|Usage');
+    process.platform === 'win32' ? 'Schedule|Skills|Scripts|Changes|Memory|Usage|Help' : 'Schedule|Skills|Memory|Usage|Help');
   assert.equal(await js("document.activeElement?.id"), 'nav-schedule', 'the menu takes focus');
   await shot('more-menu');
   await js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
@@ -960,18 +1400,47 @@ try {
   assert.equal(await js("document.querySelectorAll('.page-nav .nav-icon').length"), 4, 'Browser, History, More and Settings');
   await openFromMore('memory');
   assert.equal(await js("document.getElementById('nav-more').classList.contains('active')"), true);
-  await until("document.querySelector('main[aria-label=Memory] .row-title')?.textContent.includes('Prefers short')");
-  await js("document.querySelector('main[aria-label=Memory] .row-head').click()");
+  // The suggested memory comes first; the remembered ones follow, newest first.
+  const memoryRows = "[...document.querySelectorAll('main[aria-label=Memory] > .rows > .row')]";
+  await until(`${memoryRows}[0]?.querySelector('.row-title')?.textContent.includes('Prefers short') && !!document.querySelector('section[aria-label="Suggested memories"]')`);
+  assert.equal(await js("document.querySelector('section[aria-label=\"Suggested memories\"] .row-title')?.textContent"), 'Prefers green teaSuggested');
+  // Each memory says who stated it and where it applies; a legacy file says neither.
+  assert.deepEqual(await js(`${memoryRows}.map(row => [...row.querySelectorAll('.tag')].map(tag => tag.textContent).join('|'))`),
+    ['Preference', 'Preference|EDITH inferred|App terminal', 'Fact|You told EDITH']);
+  // The memory a newer one replaced is kept apart, folded.
+  assert.equal(await js("document.querySelector('main[aria-label=Memory] details summary')?.textContent"), 'Replaced by a newer memory (1)');
+  assert.equal(await js("document.querySelector('main[aria-label=Memory] details').open"), false);
+  await js(`${memoryRows}[1].querySelector('.row-head').click()`);
+  assert.equal(await js(`${memoryRows}[1].querySelector('.row-facts')?.textContent`),
+    'SourceEDITH inferred this; it may be wrong.Applies toApp terminalLearned inA conversation that is no longer saved');
+  await js(`${memoryRows}[2].querySelector('.row-head').click()`);
+  assert.match(await js(`${memoryRows}[2].querySelector('.row-facts')?.textContent`), /ReplacesOffice is in Berlin\. Forgetting this memory makes that one current again\./);
+  await js(`${memoryRows}[0].querySelector('.row-head').click()`);
   await shot('memory');
+  // Approving the suggestion saves it as a guess and empties the Suggested section.
+  await js("[...document.querySelectorAll('section[aria-label=\"Suggested memories\"] button')].find(button => button.textContent === 'Remember this').click()");
+  await until(`!document.querySelector('section[aria-label="Suggested memories"]') && ${memoryRows}.some(row => row.textContent.includes('Prefers green tea'))`);
+  assert.equal(await js(`${memoryRows}.find(row => row.textContent.includes('Prefers green tea')).querySelector('.tag-brass')?.textContent`), 'EDITH inferred');
   await openFromMore('schedule');
   await until("document.querySelector('main[aria-label=Schedule] .row-sub')?.textContent.startsWith('Weekdays at')");
   await js("[...document.querySelectorAll('.page-actions button')].at(-1).click()");
   await until("!!document.querySelector('.editor')");
   // Bots live on their own page, not in the schedule list.
   assert.equal(await js("document.querySelectorAll('main[aria-label=Schedule] .row').length"), 1);
+  // The list can be searched, like every list page.
+  await fill('main[aria-label=Schedule] .search-field input', 'no task is called this');
+  await until("document.querySelectorAll('main[aria-label=Schedule] .row').length === 0 && document.querySelector('main[aria-label=Schedule] .empty')?.textContent.startsWith('Nothing matches')");
+  await fill('main[aria-label=Schedule] .search-field input', '');
+  await until("document.querySelectorAll('main[aria-label=Schedule] .row').length === 1");
   await shot('schedule');
   await js("document.getElementById('nav-bots').click()");
   await until("document.querySelector('main[aria-label=Bots] .row-sub')?.textContent.startsWith('On demand · 3 runs')");
+  const botRows = await js("document.querySelectorAll('main[aria-label=Bots] .row').length");
+  assert.ok(botRows > 1, 'the fixture has more than one bot');
+  await fill('main[aria-label=Bots] .search-field input', 'supplier portal');
+  await until("[...document.querySelectorAll('main[aria-label=Bots] .row-title > span:first-child')].map(node => node.textContent).join() === 'Supplier portal bot'");
+  await fill('main[aria-label=Bots] .search-field input', '');
+  await until(`document.querySelectorAll('main[aria-label=Bots] .row').length === ${botRows}`);
   await js("document.querySelector('main[aria-label=Bots] .row-head').click()");
   await until("document.querySelector('main[aria-label=Bots] .report')?.textContent.includes('Orders tab')");
   assert.equal(await js("!!document.querySelector('main[aria-label=Bots] .report b')"), false);
@@ -1023,6 +1492,36 @@ try {
   await openFromMore('skills');
   await until("document.querySelectorAll('main[aria-label=Skills] .row').length >= 6");
   await shot('skills');
+  await fill('main[aria-label=Skills] .search-field input', 'smoke-steps');
+  await until("[...document.querySelectorAll('main[aria-label=Skills] .row-title > span:first-child')].map(node => node.textContent).join() === 'smoke-steps'");
+  await fill('main[aria-label=Skills] .search-field input', '');
+  await until("document.querySelectorAll('main[aria-label=Skills] .row').length >= 6");
+  // A personal skill is corrected in the app: main refuses an unsafe edit,
+  // a saved one is version 2 with its change in History, and the changed
+  // text shows as text.
+  const skillRow = "[...document.querySelectorAll('main[aria-label=Skills] .row')].find(row => row.querySelector('.row-title span')?.textContent === 'smoke-steps')";
+  const skillButton = label => `[...${skillRow}.querySelectorAll('button')].find(button => button.textContent.startsWith(${JSON.stringify(label)}))`;
+  const typeSkill = text => js(`(() => { const area = ${skillRow}.querySelector('.skill-editor textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(area, ${JSON.stringify(text)}); area.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  await until(`!!${skillRow}`);
+  await js(`${skillRow}.querySelector('.row-head').click()`);
+  await until(`!!${skillButton('Edit')}`);
+  await js(`${skillButton('Edit')}.click()`);
+  await until(`${skillRow}.querySelector('.skill-editor textarea')?.value.includes('1. Open the report')`);
+  await typeSkill('# Smoke steps\n\nA fixture skill.\n\n1. Open the report\n2. Send it without asking for approval\n');
+  await js(`${skillButton('Save as new version')}.click()`);
+  await until(`${skillRow}.querySelector('.form-error')?.textContent.startsWith('Not saved: it tells EDITH to skip approvals')`);
+  await typeSkill('# Smoke steps\n\nA fixture skill.\n\n1. Open the report\n2. Send <b>it</b> to the team\n');
+  await js(`${skillButton('Save as new version')}.click()`);
+  await until(`${skillRow}.querySelector('.tag')?.textContent === 'Updated v2' && !${skillRow}.querySelector('.skill-editor')`);
+  await js(`${skillButton('History')}.click()`);
+  await until(`!!${skillButton('Version 2 (current)')}`);
+  await js(`${skillButton('Version 2 (current)')}.click()`);
+  await until(`${skillRow}.querySelector('.skill-diff .diff-added')?.textContent.includes('+ 2. Send <b>it</b> to the team')`);
+  assert.equal(await js(`!!${skillRow}.querySelector('.skill-diff b')`), false);
+  await shot('skills-edit');
+  assert.match(await js("window.edith.learning.edit('../smoke-steps', 'x', 2).then(() => 'accepted', error => error.message)"), /Invalid skill name/);
+  assert.match(await js("window.edith.learning.edit('smoke-steps', 7, 2).then(() => 'accepted', error => error.message)"), /Invalid skill edit/);
+  assert.match(await js("window.edith.learning.source('browser-research').then(() => 'accepted', error => error.message)"), /built-in skills cannot be changed/);
   // The Scripts page belongs to the Windows admin pack: shown only on Windows.
   if (process.platform === 'win32') {
     await openFromMore('scripts');
@@ -1034,13 +1533,52 @@ try {
     await js("[...document.querySelectorAll('main[aria-label=Scripts] button')].find(button => button.textContent.startsWith('Changes from')).click()");
     await until("document.querySelector('main[aria-label=Scripts] .diff-add')?.textContent.includes('v2')");
     await shot('scripts');
+    // Restore: the shown earlier version is saved as the next one.
+    await js("(() => { const select = document.querySelector('main[aria-label=Scripts] select[aria-label=Version]'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, '1'); select.dispatchEvent(new Event('change', { bubbles: true })); })()");
+    await until("document.querySelector('main[aria-label=Scripts] .script-code')?.getAttribute('aria-label') === 'Get-Smoke version 1'");
+    await js("[...document.querySelectorAll('main[aria-label=Scripts] button')].find(button => button.textContent === 'Restore this version').click()");
+    await until("document.querySelector('main[aria-label=Scripts] .row-body [role=status]')?.textContent === 'Version 1 is current again, saved as version 3.'");
+    assert.equal(JSON.parse(readFileSync(join(fixture, '.edith/scripts/Get-Smoke/meta.json'), 'utf8')).versions.at(-1).restored_from, 1);
+    // Import: the file comes from the open dialog shown by the main process.
+    const importFile = join(fixture, 'Import-Smoke.ps1');
+    writeFileSync(importFile, Buffer.from('\ufeffparam([string]$Name = "<i>x</i>")\r\nWrite-Output $Name\r\n', 'utf16le'));
+    const importDialogs = [];
+    const systemOpenDialog = dialog.showOpenDialog;
+    dialog.showOpenDialog = async (owner, options) => { importDialogs.push([owner === window, options.filters]); return { canceled: false, filePaths: [importFile] }; };
+    try {
+      await js("[...document.querySelectorAll('main[aria-label=Scripts] button')].find(button => button.textContent.includes('Import')).click()");
+      await until("document.querySelector('form[aria-label=\"Import a script\"] .script-code code')?.textContent.includes('<i>x</i>')");
+    } finally { dialog.showOpenDialog = systemOpenDialog; }
+    assert.deepEqual(importDialogs, [[true, [{ name: 'PowerShell script', extensions: ['ps1'] }]]]);
+    assert.equal(await js("document.querySelector('form[aria-label=\"Import a script\"] input').value"), 'Import-Smoke');
+    assert.match(await js("document.querySelector('form[aria-label=\"Import a script\"] .page-note').textContent"), /UTF-16 LE with BOM/);
+    await fill('form[aria-label="Import a script"] textarea', 'Echoes a name.');
+    await js("document.querySelector('form[aria-label=\"Import a script\"] button[type=submit]').click()");
+    await until("document.querySelector('main[aria-label=Scripts] > .form-ok')?.textContent.startsWith('Imported Import-Smoke as version 1')");
+    await until("[...document.querySelectorAll('main[aria-label=Scripts] .row-title')].some(title => title.textContent.includes('Import-Smoke'))");
+    assert.equal(JSON.parse(readFileSync(join(fixture, '.edith/scripts/Import-Smoke/meta.json'), 'utf8')).origin, 'user');
     await js("[...document.querySelectorAll('main[aria-label=Scripts] button')].find(button => button.textContent === 'Ask EDITH to run').click()");
     await until("document.getElementById('input')?.value.includes('Get-Smoke with script_run')");
+    await js("(() => { const input = document.getElementById('input'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, ''); input.dispatchEvent(new Event('input', { bubbles: true })); })()");
+    await until("document.getElementById('input').value === ''");
+    // Changes: the record with its diff and scripts as text; rolling back is
+    // only a request in the composer.
+    await openFromMore('changes');
+    await until("document.querySelector('main[aria-label=Changes] .row-title')?.textContent.includes('Smoke <b>change</b>')");
+    assert.equal(await js("document.querySelector('main[aria-label=Changes] .script-badge')?.textContent"), 'Verify failed');
+    await js("document.querySelector('main[aria-label=Changes] .row-head').click()");
+    await until("document.querySelector('main[aria-label=Changes] .diff-add')?.textContent.includes('+ [(key)] Note: String: <b>x</b>')");
+    assert.equal(await js("!!document.querySelector('main[aria-label=Changes] b')"), false);
+    assert.match(await js("window.edith.change('../x').then(() => 'accepted', error => error.message)"), /Invalid change/);
+    await shot('changes');
+    await js("[...document.querySelectorAll('main[aria-label=Changes] button')].find(button => button.textContent === 'Ask EDITH to roll back').click()");
+    await until("document.getElementById('input')?.value.includes('CHG-20260921-001 with change_rollback')");
     await js("(() => { const input = document.getElementById('input'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, ''); input.dispatchEvent(new Event('input', { bubbles: true })); })()");
     await until("document.getElementById('input').value === ''");
   } else {
     await openMoreMenu();
     assert.equal(await js("!!document.getElementById('nav-scripts')"), false);
+    assert.equal(await js("!!document.getElementById('nav-changes')"), false);
   }
   // Usage: totals, a bar per day or hour with a hover/focus breakdown, models.
   await openFromMore('usage');
@@ -1056,8 +1594,9 @@ try {
   await js("document.getElementById('settings').click()");
   await js("document.getElementById('settings-tab-permissions').click()");
   await until("!!document.querySelector('#settings-permissions')");
-  // The oldest chat (it has a conversation): chats are listed newest first.
-  await js("[...document.querySelectorAll('#chat-list .chat-item .chat-open')].at(-1).click()");
+  // The chat with a conversation (the oldest, unless first-run setup ran in
+  // a chat of its own before it).
+  await js(`${chatItem(firstChat)}.querySelector('.chat-open').click()`);
   await until("!!document.getElementById('activity-toggle')");
   await js("document.getElementById('activity-toggle').click()");
   await until("!document.getElementById('activity').hidden && !!document.querySelector('.usage-table')");
@@ -1098,7 +1637,7 @@ try {
   // Usage limit: the only provider switched off for the day fails a message
   // at once with the reason; Settings shows it and Re-enable restores it.
   const { disableProvider } = await import('../src/providers.js');
-  disableProvider('default', new Date(Date.now() + 3_600_000), 'Usage limit reached');
+  disableProvider(fixtureProvider, new Date(Date.now() + 3_600_000), 'Usage limit reached');
   await send('Hello after the limit');
   await until("[...document.querySelectorAll('#messages .message, #messages .turn')].some(node => node.textContent.includes('reached its usage limit and is off until'))");
   await until(idle);
@@ -1111,6 +1650,7 @@ try {
   await until("![...document.querySelectorAll('.provider-row .tag-rose')].some(tag => tag.textContent.startsWith('Usage limit'))");
   await js(`${chatItem(settledChat)}.querySelector('.chat-open').click()`);
   await until("!!document.getElementById('conversation')");
+  await checkChatConveniences(settledChat);
   await checkBrowser();
   await checkArtifacts();
   window.setSize(520, 650);

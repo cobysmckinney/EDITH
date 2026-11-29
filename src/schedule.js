@@ -5,11 +5,11 @@
 //   "0 8 * * 1-5"          cron: minute hour day-of-month month day-of-week
 //   "every 30m" / "every 2h" / "every 1d"
 //   "at 2026-09-26 09:00"  once
-import { readFileSync, writeFileSync, renameSync, mkdirSync, rmSync } from "node:fs";
-import { dirname } from "node:path";
+import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { workspaceDirectory } from "./workspace.js";
 import { SCHEDULE_PATH } from "./constants.js";
+import { replaceStoreFile } from "./store-file.js";
 
 const MAX_JOBS = 100;
 const MIN_INTERVAL_MINUTES = 5;
@@ -143,35 +143,8 @@ export function readJobs(path = SCHEDULE_PATH) {
   return data.jobs.filter((job) => job && typeof job.id === "string");
 }
 
-const RENAME_ATTEMPTS = 5;
-const RENAME_RETRY_MS = 50;
-const TRANSIENT_RENAME_CODES = new Set(["EPERM", "EBUSY", "EACCES"]);
-
-function pauseSync(ms) {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-}
-
-// Windows antivirus and indexers briefly hold files open; retry the rename.
-function renameWithRetry(from, to) {
-  for (let attempt = 1; ; attempt++) {
-    try { renameSync(from, to); return; }
-    catch (error) {
-      if (attempt >= RENAME_ATTEMPTS || !TRANSIENT_RENAME_CODES.has(error.code)) throw error;
-      pauseSync(RENAME_RETRY_MS * attempt);
-    }
-  }
-}
-
 export function writeJobs(jobs, path = SCHEDULE_PATH) {
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const temporary = `${path}.${randomUUID()}.tmp`;
-  try {
-    writeFileSync(temporary, `${JSON.stringify({ jobs }, null, 2)}\n`, { mode: 0o600, flag: "wx" });
-    renameWithRetry(temporary, path);
-  } catch (error) {
-    rmSync(temporary, { force: true });
-    throw error;
-  }
+  replaceStoreFile(path, `${JSON.stringify({ jobs }, null, 2)}\n`);
 }
 
 // Read-modify-write in one step; `change` returns the new job list.
@@ -181,28 +154,36 @@ export function updateJobs(change, path = SCHEDULE_PATH) {
   return jobs;
 }
 
-// kind "health" jobs run health checks directly, with no model; `health`
-// holds their options (validated by health.js) and `prompt` describes them.
 // kind "bot" jobs are persistent task bots (src/bots.js): `prompt` is the
 // bot's mission, and their schedule is optional (null: runs on demand).
-export function createJob({ name, schedule, prompt, allowComputer = false, workspace = workspaceDirectory(), kind, health }, now = Date.now()) {
+// Any other kind is a direct job kind a feature declares (jobKinds in
+// src/features/index.js): the scheduler runs it with no model. Its options,
+// validated by that feature, are passed and stored under the kind's own name
+// (fields[kind]), and `prompt` describes them.
+export function createJob(fields, now = Date.now()) {
+  const { name, schedule, prompt, allowComputer = false, workspace = workspaceDirectory(), kind } = fields;
   const title = typeof name === "string" ? name.replace(/\s+/g, " ").trim().slice(0, 80) : "";
   if (!title) throw new Error("name is required.");
   if (typeof prompt !== "string" || !prompt.trim() || prompt.length > MAX_PROMPT_CHARS) throw new Error(`prompt must be 1-${MAX_PROMPT_CHARS} characters.`);
-  if (kind !== undefined && !JOB_KINDS.has(kind)) throw new Error(`Unknown job kind ${kind}.`);
-  if (kind === "health" && (!health || typeof health !== "object" || Array.isArray(health))) throw new Error("Health jobs need health options.");
+  if (kind !== undefined && (typeof kind !== "string" || !JOB_KIND.test(kind) || JOB_FIELDS.has(kind))) throw new Error(`Unknown job kind ${kind}.`);
+  const options = isDirectKind(kind) ? fields[kind] : undefined;
+  if (isDirectKind(kind) && (!options || typeof options !== "object" || Array.isArray(options))) throw new Error(`Jobs of kind ${kind} need their options.`);
   const parsed = kind === "bot" && isOnDemand(schedule) ? null : parseSchedule(schedule);
   const next = parsed ? nextRunAfter(parsed, now) : null;
   if (parsed && !next) throw new Error("That schedule never runs in the future.");
   return {
-    id: randomUUID().slice(0, 8), name: title, ...(kind === "health" ? { kind, health } : kind ? { kind } : {}),
+    id: randomUUID().slice(0, 8), name: title, ...(kind ? { kind } : {}), ...(options ? { [kind]: options } : {}),
     schedule: parsed ? parsed.spec : null, prompt: prompt.trim(), workspace,
     allow_computer: allowComputer === true, enabled: true, created_at: new Date(now).toISOString(),
     next_run_at: next ? new Date(next).toISOString() : null, last_run_at: null, last_status: null, runs: 0,
   };
 }
 
-const JOB_KINDS = new Set(["health", "bot"]);
+// A job kind: "bot", or the id of a feature's direct job kind. Its options
+// are stored under its name, so it is never one of a job's own fields.
+const JOB_KIND = /^[a-z][a-z0-9-]{0,31}$/;
+const JOB_FIELDS = new Set(["id", "name", "kind", "schedule", "prompt", "workspace", "enabled", "runs"]);
+const isDirectKind = (kind) => kind !== undefined && kind !== "bot";
 
 // No schedule: a bot that runs only when asked.
 export function isOnDemand(schedule) {
@@ -232,6 +213,68 @@ export function removeJob(id, path = SCHEDULE_PATH) {
   return removed;
 }
 
+// Changes a scheduled task in place: its id, run count and run history stay.
+// changes: { name?, schedule?, prompt?, allowComputer? }, checked as on
+// creation. A direct job kind takes only name and schedule (what it runs
+// is its options). Only a real schedule change moves the next run, so renaming a
+// task does not push it out and a queued Run now survives. Bots are changed
+// through updateBot (src/bots.js).
+export function updateJob(id, changes = {}, path = SCHEDULE_PATH, now = Date.now()) {
+  let updated = null;
+  updateJobs((jobs) => jobs.map((job) => {
+    if (job.id !== id) return job;
+    if (isBotJob(job)) throw new Error(`${id} is a bot; change it with bot_update.`);
+    const next = { ...job };
+    if (changes.name !== undefined) {
+      const title = typeof changes.name === "string" ? changes.name.replace(/\s+/g, " ").trim().slice(0, 80) : "";
+      if (!title) throw new Error("name is required.");
+      next.name = title;
+    }
+    if (changes.prompt !== undefined && !isDirectKind(job.kind)) {
+      if (typeof changes.prompt !== "string" || !changes.prompt.trim() || changes.prompt.length > MAX_PROMPT_CHARS) throw new Error(`prompt must be 1-${MAX_PROMPT_CHARS} characters.`);
+      next.prompt = changes.prompt.trim();
+    }
+    if (changes.allowComputer !== undefined && !isDirectKind(job.kind)) next.allow_computer = changes.allowComputer === true;
+    if (changes.schedule !== undefined) {
+      const parsed = parseSchedule(changes.schedule);
+      if (parsed.spec !== job.schedule) {
+        const slot = nextRunAfter(parsed, now);
+        if (!slot) throw new Error("That schedule never runs in the future.");
+        next.schedule = parsed.spec;
+        // A queued run (Run now) is kept; otherwise the next run follows the
+        // new schedule. A paused task stays paused.
+        const queued = job.next_run_at && Date.parse(job.next_run_at) <= now && job.last_status !== "running";
+        if (!queued) next.next_run_at = job.enabled ? new Date(slot).toISOString() : null;
+      }
+    }
+    updated = next;
+    return next;
+  }), path);
+  if (!updated) throw new Error(`No scheduled task with id ${id}.`);
+  return updated;
+}
+
+// Turns a scheduled task into a bot (src/bots.js): the same job record with
+// kind "bot", so its id, run count, run records and saved runs carry over.
+// Direct jobs run without a model and cannot become bots. maxBots: the bot
+// limit (bots.js owns it).
+export function convertJobToBot(id, { maxBots = Infinity } = {}, path = SCHEDULE_PATH) {
+  let converted = null;
+  updateJobs((jobs) => {
+    if (jobs.filter(isBotJob).length >= maxBots) throw new Error(`At most ${maxBots} bots.`);
+    return jobs.map((job) => {
+      if (job.id !== id) return job;
+      if (isBotJob(job)) throw new Error(`${job.name} is already a bot.`);
+      if (job.kind !== undefined) throw new Error("Only a task EDITH carries out with a model can become a bot; this one runs checks directly.");
+      if (job.last_status === "running") throw new Error(`${job.name} is running; make it a bot once the run has finished.`);
+      converted = { ...job, kind: "bot" };
+      return converted;
+    });
+  }, path);
+  if (!converted) throw new Error(`No scheduled task with id ${id}.`);
+  return converted;
+}
+
 export function setJobEnabled(id, enabled, path = SCHEDULE_PATH, now = Date.now()) {
   let found = null;
   updateJobs((jobs) => jobs.map((job) => {
@@ -245,18 +288,19 @@ export function setJobEnabled(id, enabled, path = SCHEDULE_PATH, now = Date.now(
   return found;
 }
 
-// The reply part of a run record (scheduler.js writes "## Report", the reply,
-// then an optional "## Errors" list). The reply may contain those headings
-// itself, so only the record's own first and last sections count.
-export function runReportText(text) {
-  const marker = "\n## Report\n";
-  const start = String(text ?? "").indexOf(marker);
-  if (start < 0) return "";
-  let body = text.slice(start + marker.length);
-  const errors = body.lastIndexOf("\n## Errors\n");
-  const hostList = errors >= 0 && body.slice(errors + "\n## Errors\n".length).split("\n").every((line) => !line.trim() || line.startsWith("- "));
-  if (hostList) body = body.slice(0, errors);
-  return body.trim();
+// Run now: queues one run, which the scheduler starts on its next check. The
+// scheduler only starts enabled jobs, so a paused job is enabled for this one
+// run and marked to pause again as it starts (markStarted in scheduler.js);
+// it does not go back on its schedule.
+export function queueJobRun(id, path = SCHEDULE_PATH, now = Date.now()) {
+  let queued = null;
+  updateJobs((jobs) => jobs.map((job) => {
+    if (job.id !== id) return job;
+    queued = { ...job, enabled: true, next_run_at: new Date(now).toISOString(), ...(job.enabled ? {} : { pause_after_run: true }) };
+    return queued;
+  }), path);
+  if (!queued) throw new Error(`No scheduled task with id ${id}.`);
+  return queued;
 }
 
 export function describeJob(job) {
@@ -269,28 +313,61 @@ export function scheduleTaskTool(args = {}) {
   try {
     const job = addJob({ name: args.name, schedule: args.schedule, prompt: args.prompt, allowComputer: args.allow_computer });
     return { action: "task_scheduled", id: job.id, name: job.name, schedule: job.schedule, next_run_at: job.next_run_at,
-      note: "Runs while EDITH is open or `npm start scheduler` is running. Results are saved as sessions and announced with a notification." };
+      note: "Runs while EDITH is open, or while it is closed when Settings, General has \"Run scheduled tasks and bots when EDITH is closed\" on. Results are saved as sessions and announced with a notification." };
   } catch (error) { return { error: error.message }; }
+}
+
+export function updateScheduledTaskTool(args = {}) {
+  try {
+    const job = findJob(args.id);
+    if (!job) return { error: `No scheduled task with id ${args.id}. Use list_scheduled_tasks.` };
+    if (isBotJob(job)) return { error: `${args.id} is a bot; change it with bot_update.` };
+    const updated = updateJob(args.id, { name: args.name, schedule: args.schedule, prompt: args.prompt, allowComputer: args.allow_computer });
+    return { action: "task_updated", id: updated.id, name: updated.name, schedule: updated.schedule, next_run_at: updated.enabled ? updated.next_run_at : null, enabled: updated.enabled };
+  } catch (error) { return { error: error.message }; }
+}
+
+// What list_scheduled_tasks adds for a direct job kind (its listed hook,
+// src/features/index.js), declared by src/features/index.js.
+const listedFields = new Map();
+export function declareJobKinds(kinds = {}) {
+  for (const [kind, definition] of Object.entries(kinds ?? {})) {
+    if (typeof definition?.listed === "function") listedFields.set(kind, definition.listed);
+  }
+}
+
+function listedFieldsOf(job) {
+  try {
+    const fields = listedFields.get(job.kind)?.(job);
+    return fields && typeof fields === "object" ? fields : {};
+  } catch { return {}; }
 }
 
 export function listScheduledTasksTool() {
   let stored;
   try { stored = readJobs(); } catch (error) { return { error: error.message }; }
-  const jobs = stored.filter((job) => !isBotJob(job)).map(({ id, name, schedule, prompt, enabled, next_run_at, last_run_at, last_status, workspace, allow_computer, kind, last_health }) =>
-    ({ id, name, ...(kind ? { kind } : {}), schedule, prompt: String(prompt ?? "").slice(0, 300), enabled, next_run_at, last_run_at, last_status, workspace, allow_computer,
-      ...(last_health ? { last_health: { summary: last_health.summary, changes: last_health.changes } } : {}) }));
+  const jobs = stored.filter((job) => !isBotJob(job)).map((job) => {
+    const { id, name, schedule, prompt, enabled, next_run_at, last_run_at, last_status, workspace, allow_computer, kind } = job;
+    return { id, name, ...(kind ? { kind } : {}), schedule, prompt: String(prompt ?? "").slice(0, 300), enabled, next_run_at, last_run_at, last_status, workspace, allow_computer,
+      ...listedFieldsOf(job) };
+  });
   return { count: jobs.length, jobs };
 }
 
-export function cancelScheduledTaskTool(args = {}) {
+// remove: how the job is removed. The tool is registered with the
+// scheduler's removal, which also stops a run in progress (features/bots.js);
+// this module only knows the store.
+export function cancelScheduledTaskTool(args = {}, remove = removeJob) {
   try {
     if (isBotJob(findJob(args.id))) return { error: `${args.id} is a bot; delete it with bot_delete.` };
-    const job = removeJob(args.id);
+    const job = remove(args.id);
     return { action: "task_cancelled", id: job.id, name: job.name };
   }
   catch (error) { return { error: error.message }; }
 }
 
+// Subagents never add, change or delete scheduled tasks (subagents: false,
+// src/features/index.js).
 export const SCHEDULE_TOOL_DEFINITIONS = [
   {
     type: "function",
@@ -306,6 +383,25 @@ export const SCHEDULE_TOOL_DEFINITIONS = [
           allow_computer: { type: "boolean", description: "Allow graphical computer and clipboard use during the run. Default false; only when the task needs a logged-in app or site." },
         },
         required: ["name", "schedule", "prompt"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "update_scheduled_task",
+      description: "Change a scheduled task in place (id from list_scheduled_tasks): only the fields given. Keeps its history; confirm with the user first.",
+      parameters: {
+        type: "object",
+        properties: {
+          id: { type: "string", description: "Task id." },
+          name: { type: "string" },
+          schedule: { type: "string", description: "As in schedule_task." },
+          prompt: { type: "string", description: "Replaces the whole instruction." },
+          allow_computer: { type: "boolean" },
+        },
+        required: ["id"],
         additionalProperties: false,
       },
     },
@@ -332,3 +428,7 @@ export const SCHEDULE_TOOL_DEFINITIONS = [
     },
   },
 ];
+
+for (const definition of SCHEDULE_TOOL_DEFINITIONS) {
+  if (["schedule_task", "update_scheduled_task", "cancel_scheduled_task"].includes(definition.function.name)) definition.subagents = false;
+}

@@ -9,12 +9,20 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
 import { requestSignal } from "../request-signal.js";
+import { abortableSleep } from "../abortable-sleep.js";
+import { networkReason } from "../http-body.js";
 
 const TOKEN_TIMEOUT_MS = 30_000;
 export const SIGN_IN_TIMEOUT_MS = 10 * 60_000;
 const DEVICE_CODE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 // Answers that mean "the user has to sign in again", not "try again later".
 const INTERACTION_ERRORS = new Set(["invalid_grant", "interaction_required", "login_required", "consent_required"]);
+
+// A sign-in refused because the organization's administrator has to approve
+// a permission first (AADSTS65001 and relatives), by its code or wording.
+export function isAdminConsentError(error) {
+  return /consent|admin|AADSTS(65001|90094|900941)/i.test(`${error?.code ?? ""} ${error?.message ?? ""}`);
+}
 
 export class GraphAuthError extends Error {
   constructor(message, { code = "", codes = [], interactionRequired = false } = {}) {
@@ -33,11 +41,14 @@ export function createPkce() {
 
 export const createState = () => randomBytes(24).toString("base64url");
 
-export function authorizeUrl({ cloud, tenant, clientId, redirectUri, scope, state, challenge }) {
+// A new sign-in lets the user choose the account. `loginHint` (the address
+// already signed in, when permissions are being added to it) names the
+// account instead, so Microsoft goes straight to what it has to ask.
+export function authorizeUrl({ cloud, tenant, clientId, redirectUri, scope, state, challenge, loginHint = "" }) {
   const url = new URL(`${cloud.login}/${tenant}/oauth2/v2.0/authorize`);
   url.search = new URLSearchParams({
     client_id: clientId, response_type: "code", redirect_uri: redirectUri, response_mode: "query", scope, state,
-    code_challenge: challenge, code_challenge_method: "S256", prompt: "select_account",
+    code_challenge: challenge, code_challenge_method: "S256", ...(loginHint ? { login_hint: loginHint } : { prompt: "select_account" }),
   }).toString();
   return url.href;
 }
@@ -127,10 +138,6 @@ function describeAuthError(payload, status = 0) {
   return new GraphAuthError(description || `Microsoft sign-in answered ${code}.`, { code, codes, interactionRequired: INTERACTION_ERRORS.has(code) });
 }
 
-function networkReason(error) {
-  return String(error?.cause?.code ?? error?.code ?? error?.name ?? "network error").slice(0, 80);
-}
-
 async function postForm(url, form, { fetch = globalThis.fetch, signal } = {}) {
   let response;
   try {
@@ -184,18 +191,9 @@ export async function refreshTokens({ cloud, tenant, clientId, refreshToken, sco
 
 // --- Device code ------------------------------------------------------------
 
-function sleep(ms, signal) {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) { reject(signal.reason); return; }
-    const onAbort = () => { clearTimeout(timer); reject(signal.reason); };
-    const timer = setTimeout(() => { signal?.removeEventListener("abort", onAbort); resolve(); }, ms);
-    signal?.addEventListener("abort", onAbort, { once: true });
-  });
-}
-
 // Asks for a code, hands it to `announce` for the user, then polls until the
 // user finishes on another device, declines, or the code expires.
-export async function signInWithDeviceCode({ cloud, tenant, clientId, scope }, { fetch, signal, now = Date.now, announce = () => {}, wait = sleep } = {}) {
+export async function signInWithDeviceCode({ cloud, tenant, clientId, scope }, { fetch, signal, now = Date.now, announce = () => {}, wait = abortableSleep } = {}) {
   const start = await postForm(endpoint(cloud, tenant, "devicecode"), { client_id: clientId, scope }, { fetch, signal });
   if (typeof start.device_code !== "string" || typeof start.user_code !== "string" || typeof start.verification_uri !== "string") {
     throw new GraphAuthError("Microsoft sign-in returned no device code.", { code: "invalid_response" });

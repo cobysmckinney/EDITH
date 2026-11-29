@@ -1,8 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Icon } from './Icons.jsx';
-import { SettingsGroup, SettingRow, ConfirmButton, Toggle } from './ui.jsx';
-import { copyText } from './clipboard.js';
-import { CLOUD_LABELS, accountLabel, cloudLabel, connectionState, isBusy, refreshNote, storageNote, waitingText } from './connections-view.js';
+import { SettingsGroup, SettingRow, ConfirmButton, Toggle, CopyButton, usePoll } from './ui.jsx';
+import { CLOUD_LABELS, abilitiesNote, accountLabel, cloudLabel, connectionState, isBusy, refreshNote, storageNote, waitingText } from './connections-view.js';
 
 const api = window.edith;
 const POLL_MS = 700;
@@ -40,14 +39,12 @@ function SignInForm({ view, expired, onSignIn }) {
 
 // A sign-in in progress: the browser, or a code to enter elsewhere.
 function Waiting({ view, onCancel, onError }) {
-  const [copied, setCopied] = useState(false);
   const code = view.method === 'device_code' ? view.code : null;
-  const copy = () => copyText(code.userCode).then(() => setCopied(true), onError);
   return <div className="connection-block" role="status">
     <p className="update-progress"><span className="spinner" /> {waitingText(view)}</p>
     {code?.userCode && <div className="update-row">
       <code className="connection-code">{code.userCode}</code>
-      <button type="button" className="outline-button small-button" onClick={copy}>{copied ? 'Copied' : 'Copy code'}</button>
+      <CopyButton text={code.userCode} label="Copy code" className="outline-button small-button" onError={onError} resetMs={null} />
       {code.verificationUri && <button type="button" className="outline-button small-button" onClick={() => api.openExternal(code.verificationUri).catch(onError)}>
         <Icon name="arrow" size={14} /> Open the sign-in page</button>}
     </div>}
@@ -66,7 +63,7 @@ function Connected({ view, onRefresh, onSignOut }) {
         </div>
         <span className="tag tag-sage">Connected</span>
       </div>
-      {account.permissions.length > 0 && <p className="settings-empty">Can use: {account.permissions.join(', ')}</p>}
+      {abilitiesNote(account) && <p className="settings-empty">{abilitiesNote(account)}</p>}
       <p className="settings-empty">{storageNote(view)}</p>
     </div>
     <div className="connection-block">
@@ -92,11 +89,7 @@ export function ConnectionsSettings({ onError }) {
   const load = useCallback(() => api.connections.status().then(show, onError), [show, onError]);
   useEffect(() => { load(); }, [load]);
   const busy = isBusy(view);
-  useEffect(() => {
-    if (!busy) return undefined;
-    const timer = setInterval(load, POLL_MS);
-    return () => clearInterval(timer);
-  }, [busy, load]);
+  usePoll(busy, load, POLL_MS);
   if (!view) return <p className="page-note">Loading connections…</p>;
   const act = request => request.then(show, error => { onError(error); load(); });
   const state = connectionState(view);

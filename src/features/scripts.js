@@ -8,13 +8,16 @@
 // cancellation and full output files. Parameter values are written to a
 // temp JSON file and splatted; they never appear in the command text.
 import {
-  saveScript, listScripts, showScript, prepareScriptRun, loadSavedScript, scriptRiskFindings, recordScriptRun, testScript,
-  generateTests, deleteScript, exportScript, writeParamsFile, buildRunCommand, SCRIPT_ORIGINS,
+  saveScript, listScripts, showScript, prepareScriptRun, loadSavedScript, loadScriptTests, scriptRiskFindings, recordScriptRun, testScript,
+  generateTests, deleteScript, exportScript, writeParamsFile, buildRunCommand, SCRIPT_ORIGINS, validateScriptName, scriptSaveSource,
 } from "../scripts.js";
+import { checkScript, formatParseErrors } from "../script-check.js";
 import { runShellInSession } from "./shell-session.js";
 import { runRemoteScript, assessRemoteCommand } from "../remote.js";
 import { resolveTargets } from "../hosts.js";
 import { writeOutputFile } from "../output-files.js";
+import { commonTarget } from "../tool-presentation.js";
+import { formatArgValue, formatGenericApproval, formatRiskLines, formatTargetLines } from "../ui-helpers.js";
 
 function definition(name, description, properties = {}, required = []) {
   return { type: "function", function: { name, description, parameters: { type: "object", properties, required, additionalProperties: false } } };
@@ -28,15 +31,17 @@ const definitions = [
       + "syntax errors are refused. Parameters come from its param() block (types, Mandatory, ValidateSet, help), and risky operations, "
       + "admin needs and PowerShell 5.1 compatibility are recorded. If it has no comment-based help, help is generated from the "
       + "description and parameters and added at the top (the code itself is not changed). Saving over an existing name needs "
-      + "overwrite: true and keeps every earlier version.",
+      + "overwrite: true and keeps every earlier version. Give exactly one of text or path: to save a .ps1 file that is already on "
+      + "disk pass its path, never read it and retype it as text.",
     {
       name: NAME,
       text: { type: "string", description: "The full script text. Use a param() block for inputs instead of hard-coded values." },
+      path: { type: "string", description: "Instead of text: a .ps1 file to import exactly as it is (UTF-8 or UTF-16). The user is shown the file; origin defaults to user." },
       description: { type: "string", maxLength: 2000, description: "What the script does; the first line becomes the help synopsis." },
       tags: { type: "array", items: { type: "string" }, maxItems: 20, description: "Short lowercase tags, e.g. [\"ad\", \"users\"]." },
       overwrite: { type: "boolean", description: "Save as the next version of an existing script." },
       origin: { type: "string", enum: SCRIPT_ORIGINS, description: "Who wrote it: user, edith (default) or learned." },
-    }, ["name", "text", "description"]),
+    }, ["name", "description"]),
   definition("script_list",
     "List saved scripts in the script library, optionally filtered by words or a tag: name, description, tags, version, parameters, "
       + "admin/risk flags and run stats. Check here before writing a new script. Read-only.",
@@ -61,7 +66,7 @@ const definitions = [
     }, ["name"]),
   definition("script_test",
     "Test a saved script without installing anything: runs its Pester tests (tests/<name>.Tests.ps1) when Pester is installed, "
-      + "else PSScriptAnalyzer when installed, else a parse-only check, and reports which was used. Pester tests may run the script.",
+      + "else PSScriptAnalyzer when installed, else a parse-only check, and reports which was used. Pester runs the tests file, which may run the script: the user sees the risks of both.",
     { name: NAME }, ["name"]),
   definition("script_generate_tests",
     "Write a starter Pester tests file for a saved script (parse, help and parameter checks; it does not run the script), "
@@ -75,6 +80,63 @@ const definitions = [
     { name: NAME, path: { type: "string", description: "Target .ps1 path or an existing folder." },
       overwrite: { type: "boolean", description: "Replace an existing file." } }, ["name", "path"]),
 ];
+
+// script_run / script_test: tool.details comes from the preflight below
+// (script version, bound parameters, admin needs, local edits). Parameter
+// values are shown as JSON literals: exactly the data passed.
+function formatScriptApproval(tool, color) {
+  const args = tool?.args ?? {};
+  const details = tool?.details ?? {};
+  const risk = formatRiskLines(tool?.risk, color);
+  const version = details.version ? ` v${details.version}` : "";
+  const headline = tool?.name === "script_test" ? `Test saved script: ${args.name}${version} (Pester tests may run it)` : `Run saved script: ${args.name}${version}`;
+  const targets = formatTargetLines(tool?.targets, color);
+  const lines = [...targets, ...risk, ...(risk.length || targets.length ? [""] : []), color.bold(headline)];
+  if (tool?.name === "script_run") {
+    const parameters = Object.entries(details.parameters ?? args.parameters ?? {});
+    if (!parameters.length) lines.push(color.dim("  (no parameters)"));
+    for (const [name, value] of parameters) lines.push(color.dim(`  -${name} ${formatArgValue(JSON.stringify(value))}`));
+    if (args.host || details.host) lines.push(color.dim(`  host: ${args.host || details.host}`));
+    if (args.fresh === true) lines.push(color.dim("  in a fresh one-off PowerShell process"));
+  }
+  if (tool?.name === "script_test" && details.tests_file) lines.push(color.dim(`  Pester runs tests/${details.tests_file}; its risks are listed with the script's`));
+  if (details.admin) lines.push(color.yellow(`Needs administrator rights${details.admin.length ? `: ${details.admin.slice(0, 3).join("; ")}` : ""}`));
+  if (details.modified) lines.push(color.yellow(color.bold("⚠ script.ps1 was changed outside EDITH after it was saved")));
+  return lines.join("\n");
+}
+
+// script_save with a path: the script text is not in the call, so the
+// approval says which file is being imported, what it would do, and how it
+// starts. tool.details comes from the preflight below; a save with text has
+// none and keeps the generic text.
+function formatScriptSaveApproval(tool, color) {
+  const details = tool?.details;
+  if (details?.kind !== "script_import") return formatGenericApproval(tool, color);
+  const args = tool?.args ?? {};
+  // File content is shown as plain text: control characters never reach a terminal.
+  const plain = (value) => String(value ?? "").replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, " ");
+  const lines = [color.bold(`Import into the script library: ${args.name}`), color.dim(`  from: ${plain(details.path)}`),
+    color.dim(`  ${details.lines} line${details.lines === 1 ? "" : "s"}, ${details.bytes} bytes, ${details.encoding}`)];
+  for (const key of ["description", "tags", "overwrite", "origin"]) {
+    if (args[key] !== undefined) lines.push(color.dim(`  ${key}: ${formatArgValue(args[key])}`));
+  }
+  for (const risk of details.risks ?? []) lines.push(color.yellow(`⚠ ${risk.label}${risk.reason ? ` — ${risk.reason}` : ""}`));
+  if (details.admin) lines.push(color.yellow(`Needs administrator rights${details.admin.length ? `: ${details.admin.slice(0, 3).join("; ")}` : ""}`));
+  lines.push("", plain(details.preview));
+  if (details.more_lines > 0) lines.push(color.dim(`... (${details.more_lines} more lines)`));
+  return lines.join("\n");
+}
+
+// Host-only definition fields (src/features/index.js): how an approval reads,
+// and the library changes subagents never make.
+const HOST_FIELDS = {
+  script_save: { formatApproval: formatScriptSaveApproval, subagents: false },
+  script_run: { formatApproval: formatScriptApproval },
+  script_test: { formatApproval: formatScriptApproval },
+  script_generate_tests: { subagents: false },
+  script_delete: { subagents: false },
+};
+for (const entry of definitions) Object.assign(entry, HOST_FIELDS[entry.function.name]);
 
 // ---------------------------------------------------------------------------
 // Remote hosts: script_run host runs the saved script on WinRM inventory
@@ -112,7 +174,44 @@ async function assessScriptRunHost(args = {}, { headless = false, signal } = {})
 // the args object the dispatcher passes to both preflight and handler.
 const approvedScripts = new WeakMap();
 
-const blocked = (message) => ({ blocked: true, message, errors: [], diagnostic: "script_run_blocked" });
+const blocked = (message, diagnostic = "script_run_blocked") => ({ blocked: true, message, errors: [], diagnostic });
+
+// The file each approved import was shown as (sha256 of its bytes), keyed
+// like approvedScripts.
+const approvedImports = new WeakMap();
+
+// script_save with a path: the user has not seen this text in the chat, so
+// the approval shows the file (where it is, its size and encoding, how it
+// starts) and what the script would do (risks, admin needs). A file that
+// cannot be imported or does not parse never reaches the user. The approval
+// decision itself is the one a save with text gets. Saves with text have no
+// preflight.
+const IMPORT_PREVIEW_LINES = 40;
+async function preflightScriptSave(args = {}, { signal } = {}) {
+  if (typeof args.path !== "string" || !args.path.trim()) return null;
+  const refuse = (message) => blocked(`Not saved: ${message}`, "script_save_blocked");
+  let file;
+  try {
+    validateScriptName(args.name);
+    ({ file } = scriptSaveSource(args));
+  } catch (error) { return refuse(error.message); }
+  const report = await checkScript({ text: file.text, target_version: "5.1" }, { signal });
+  if (!report.available) return refuse(`the script could not be checked (${report.reason}). Scripts are only saved after PowerShell's parser accepts them.`);
+  if (report.errors.length) {
+    return refuse(`${file.path} has ${report.errors.length} syntax error${report.errors.length === 1 ? "" : "s"} (${formatParseErrors(report.errors).join("; ")}).`);
+  }
+  approvedImports.set(args, file.sha256);
+  const lines = file.text.split(/\r?\n/);
+  return {
+    details: {
+      kind: "script_import", path: file.path, bytes: file.bytes, lines: file.lines, encoding: file.encoding,
+      risks: report.risks.slice(0, 30).map(({ category, label, reason }) => ({ category, label, reason })),
+      admin: report.admin.required ? report.admin.reasons ?? [] : null,
+      preview: lines.slice(0, IMPORT_PREVIEW_LINES).map((line) => line.slice(0, 200)).join("\n"),
+      more_lines: Math.max(0, lines.length - IMPORT_PREVIEW_LINES),
+    },
+  };
+}
 
 // Runs before the approval decision: validates the call (so an invalid one
 // never reaches the user) and returns the script's risk findings and the
@@ -135,12 +234,32 @@ async function preflightScriptRun(args = {}, { signal } = {}) {
   };
 }
 
-// script_test runs Pester, which may run the script: show its risks too.
+// What each approved script_test call was checked against: the hashes of the
+// script and of its tests file (null when it has none). Keyed like approvedScripts.
+const approvedTests = new WeakMap();
+
+// script_test runs Pester on the tests file, which is code of its own and
+// may run the script: the risks of both are shown. The tests file is never
+// saved through script_save, so nothing else ever classifies it.
 async function preflightScriptTest(args = {}, { signal } = {}) {
-  let plan;
-  try { plan = loadSavedScript(args.name); } catch (error) { return blocked(`Not executed: ${error.message}`); }
-  const findings = await scriptRiskFindings(plan.text, plan.meta, { signal });
-  return { findings, details: { kind: "script_test", name: plan.name, version: plan.meta.version, modified: plan.modified } };
+  let plan, tests;
+  try {
+    plan = loadSavedScript(args.name);
+    tests = loadScriptTests(plan.name);
+  } catch (error) { return blocked(`Not executed: ${error.message}`); }
+  const scriptFindings = await scriptRiskFindings(plan.text, plan.meta, { signal });
+  const findings = tests ? await scriptRiskFindings(tests.text, { risks: scriptFindings }, { signal }) : scriptFindings;
+  approvedTests.set(args, { script: plan.sha256, tests: tests?.sha256 ?? null });
+  return { findings, details: { kind: "script_test", name: plan.name, version: plan.meta.version, modified: plan.modified, tests_file: tests?.file ?? null } };
+}
+
+// The file that changed since a script_test call was approved, or null.
+function changedSinceApproval(args) {
+  const approved = approvedTests.get(args);
+  if (!approved) return null;
+  if (loadSavedScript(args.name).sha256 !== approved.script) return "script.ps1";
+  const tests = loadScriptTests(args.name);
+  return (tests?.sha256 ?? null) !== approved.tests ? tests?.file ?? "the tests file" : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -152,7 +271,7 @@ const errorResult = (error, signal) => {
 };
 
 async function handleSave(args = {}, context = {}) {
-  try { return await saveScript(args, { signal: context.signal, sessionId: context.conversationId }); }
+  try { return await saveScript(args, { signal: context.signal, sessionId: context.conversationId, expectedFileSha256: approvedImports.get(args) }); }
   catch (error) { return errorResult(error, context.signal); }
 }
 
@@ -213,7 +332,11 @@ export async function handleRun(args = {}, context = {}) {
 }
 
 async function handleTest(args = {}, context = {}) {
-  try { return await testScript(args, { signal: context.signal }); } catch (error) { return errorResult(error, context.signal); }
+  try {
+    const changed = changedSinceApproval(args);
+    if (changed) return { error: `Not executed: ${changed} of ${args.name} changed on disk after the test was approved. Ask again to review what would run.`, not_executed: true };
+    return await testScript(args, { signal: context.signal });
+  } catch (error) { return errorResult(error, context.signal); }
 }
 
 async function handleGenerateTests(args = {}, context = {}) {
@@ -230,6 +353,11 @@ function handleExport(args = {}) {
 
 export default {
   name: "scripts",
+  present: Object.fromEntries(Object.entries({
+    script_save: "Saving script", script_list: "Checking script library", script_show: "Reading saved script",
+    script_run: "Running saved script", script_test: "Testing saved script", script_generate_tests: "Writing script tests",
+    script_delete: "Deleting saved script", script_export: "Exporting script",
+  }).map(([tool, label]) => [tool, { label, target: (args) => commonTarget(args) || args.name }])),
   platforms: ["win32"],
   definitions,
   readOnly: ["script_list", "script_show"],
@@ -243,9 +371,10 @@ export default {
     script_save: handleSave, script_list: handleList, script_show: handleShow, script_run: handleRun, script_test: handleTest,
     script_generate_tests: handleGenerateTests, script_delete: handleDelete, script_export: handleExport,
   },
-  preflight: { script_run: preflightScriptRun, script_test: preflightScriptTest },
+  preflight: { script_save: preflightScriptSave, script_run: preflightScriptRun, script_test: preflightScriptTest },
   assess: { script_run: assessScriptRunHost },
   guidance: "Script library: before writing a new PowerShell script, check script_list for an existing one and prefer script_run "
     + "(named parameters) over retyping it. After a script you wrote works for the user, offer to save it with script_save "
-    + "(name, description, tags; use a param() block for inputs).",
+    + "(name, description, tags; use a param() block for inputs). A .ps1 file the user already has is saved with script_save path, "
+    + "not by reading and retyping it.",
 };

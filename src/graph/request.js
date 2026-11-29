@@ -6,11 +6,13 @@ import { readFileSync, statSync } from "node:fs";
 import { basename, extname, isAbsolute, relative } from "node:path";
 import { ATTACHMENTS_DIR, DOWNLOADS_DIR } from "../constants.js";
 import { requestSignal } from "../request-signal.js";
+import { readLimited, networkReason } from "../http-body.js";
 import { resolveAbsPath, canonicalPath, isPrivateConfigFile, isProtectedPath } from "../paths.js";
 import { OUTPUT_DIR, writeOutputFile } from "../output-files.js";
 import { MAX_DOCUMENT_BYTES, dispositionFilename, documentExtension, saveDocument } from "../web-downloads.js";
 import { classifyGraphRequest, normalizeMethod, parseGraphPath } from "./policy.js";
 import { SignInRequired } from "./session.js";
+import { lacksPermission, permissionDescription, requiredPermission } from "./permissions.js";
 
 const REQUEST_TIMEOUT_MS = 60_000;
 const DOWNLOAD_TIMEOUT_MS = 120_000;
@@ -41,6 +43,41 @@ function requestHeaders(headers = {}) {
     result[known] = value;
   }
   return result;
+}
+
+// The computer's time zone as an IANA name ("America/Chicago"), or "" when
+// it is not known or not safe to put in a header.
+export function localTimeZone() {
+  let zone = "";
+  try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone ?? ""; } catch { /* no zone: times stay in UTC */ }
+  return /^[A-Za-z][A-Za-z0-9_+\-/]{0,63}$/.test(zone) ? zone : "";
+}
+
+// Zones Microsoft 365 refused in this process. They are not offered again.
+const refusedTimeZones = new Set();
+
+// What every request asks of Outlook unless the caller's own Prefer names the
+// same preference: plain-text bodies, calendar times in the computer's time
+// zone instead of UTC, and item ids that stay the same when an item is moved.
+function defaultPreferences(timeZone) {
+  return [
+    ["outlook.body-content-type", 'outlook.body-content-type="text"'],
+    ...(timeZone && !refusedTimeZones.has(timeZone) ? [["outlook.timezone", `outlook.timezone="${timeZone}"`]] : []),
+    ["idtype", 'IdType="ImmutableId"'],
+  ];
+}
+
+// The preferences in a Prefer value, keyed by lower-case name:
+// 'a="x, y", return=minimal' gives [["a", 'a="x, y"'], ["return", "return=minimal"]].
+function preferences(value) {
+  return (value.match(/(?:[^,"]|"[^"]*")+/g) ?? []).map((entry) => entry.trim()).filter(Boolean)
+    .map((entry) => [entry.split("=")[0].trim().toLowerCase(), entry]);
+}
+
+// The defaults, with each preference the caller sent replacing the default of
+// the same name and the rest of theirs added.
+function preferHeader(given, timeZone) {
+  return [...new Map([...defaultPreferences(timeZone), ...preferences(given ?? "")]).values()].join(", ");
 }
 
 function queryString(query = {}) {
@@ -98,7 +135,8 @@ function requestBody(args, method, segments, headers) {
 
 // { method, url, headers, body, file } for a tool call, against one cloud.
 // Throws with a message for the model when the call is not a valid request.
-export function buildGraphRequest(args = {}, cloud) {
+// `timeZone` is the zone calendar times are asked for in ("" leaves them in UTC).
+export function buildGraphRequest(args = {}, cloud, { timeZone = localTimeZone() } = {}) {
   const method = normalizeMethod(args.method);
   const target = parseGraphPath(args.path, { origin: cloud.graph, version: args.version });
   const url = new URL(`${cloud.graph}/${target.version}${target.pathname}`);
@@ -108,27 +146,23 @@ export function buildGraphRequest(args = {}, cloud) {
   const { body, contentType, file } = requestBody(args, method, target.segments, headers);
   if (contentType) headers["Content-Type"] = contentType;
   else delete headers["Content-Type"];
-  // Message and event bodies arrive as plain text unless the caller asks otherwise.
-  if (method === "GET" && !headers.Prefer) headers.Prefer = 'outlook.body-content-type="text"';
-  return { method, url: url.href, headers, body, file };
+  const offeredTimeZone = timeZone && !refusedTimeZones.has(timeZone) && !preferences(headers.Prefer ?? "").some(([name]) => name === "outlook.timezone") ? timeZone : "";
+  headers.Prefer = preferHeader(headers.Prefer, timeZone);
+  return { method, url: url.href, headers, body, file, offeredTimeZone, segments: target.segments };
+}
+
+// Microsoft 365 answered 400 about the time zone this computer offered by
+// default. Nothing ran, so the request can be sent again without it. A
+// request with a body may name a zone of its own, so there the answer has to
+// name the offered one.
+function refusedTimeZone(response, { json, text }, request) {
+  if (response.status !== 400 || !request.offeredTimeZone) return false;
+  const { code, message } = graphError(json, text);
+  if (!/time ?zone/i.test(`${code} ${message}`)) return false;
+  return request.body === undefined || message.includes(request.offeredTimeZone);
 }
 
 // --- Reading the answer -----------------------------------------------------
-
-async function readLimited(response, limit) {
-  const reader = response.body?.getReader();
-  if (!reader) return { bytes: Buffer.alloc(0), truncated: false };
-  const chunks = [];
-  let size = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.length;
-    if (size > limit) { await reader.cancel(); return { bytes: Buffer.concat(chunks), truncated: true }; }
-    chunks.push(value);
-  }
-  return { bytes: Buffer.concat(chunks), truncated: false };
-}
 
 const mediaType = (response) => (response.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
 const isJson = (type) => type === "application/json" || type.endsWith("+json");
@@ -211,14 +245,42 @@ function retryAfterSeconds(response) {
   return Number.isFinite(seconds) && seconds > 0 ? Math.min(Math.ceil(seconds), 3_600) : null;
 }
 
-function failedResult(response, { json, text }, { effect, permissions }) {
+// What to make of a 403. A request whose permission was known to be missing
+// never got this far, so the table can only add what this area needs.
+function forbiddenHint(required, permissions) {
+  if (!required) {
+    return `This sign-in may lack the permission for this request. Granted: ${permissions.join(", ") || "unknown"}. ` +
+      "If one is missing, tell the user which, then call graph_sign_in with scopes naming it.";
+  }
+  const { permission } = required;
+  if (!permissions.length) {
+    return `Requests like this need ${permission} (${permissionDescription(permission) || "a Microsoft Graph permission"}). If the sign-in lacks it, tell the user, ` +
+      `then call graph_sign_in with scopes ${JSON.stringify([permission])}.`;
+  }
+  return `The sign-in already has a permission that covers requests like this (they normally need ${permission}), so this refusal is more likely about this item or the organization's rules ` +
+    `(not shared with the user, a licence, a policy) than a missing permission. Granted: ${permissions.join(", ")}.`;
+}
+
+// A request the sign-in cannot make is not sent: the result names what is
+// missing and how to ask the user for it. Only the user can grant it, on
+// Microsoft's consent page.
+function missingPermissionResult(required, grant) {
+  const { permission } = required;
+  const allows = permissionDescription(permission);
+  return {
+    error: `Not sent: the Microsoft 365 sign-in does not include ${permission}, which this request needs${allows ? ` (it lets EDITH ${allows})` : ""}. ` +
+      "Tell the user what it is for, then call graph_sign_in with sign_in_arguments: the account stays the same and the user approves the new " +
+      `permission in their browser. Then retry.${required.shared ? " A path under /users/{id} is taken as another person's or a shared mailbox; use /me for the user's own data." : ""}`,
+    missing_permission: permission, ...(allows ? { permission_allows: allows } : {}),
+    sign_in_arguments: { cloud: grant.cloud.name, scopes: [permission] }, not_executed: true,
+  };
+}
+
+function failedResult(response, { json, text }, { effect, permissions, required }) {
   const { status } = response;
   const { code, message } = graphError(json, text);
   const result = { error: `Microsoft Graph answered ${status}${code ? ` ${code}` : ""}${message ? `: ${message}` : "."}`, status };
-  if (status === 403) {
-    result.hint = `This sign-in may lack the permission for this request. Granted: ${permissions.join(", ") || "unknown"}. ` +
-      "If one is missing, tell the user which, then call graph_sign_in with scopes naming it.";
-  }
+  if (status === 403) result.hint = forbiddenHint(required, permissions);
   const wait = retryAfterSeconds(response);
   if (wait) result.retry_after_seconds = wait;
   if (effect === "read") return result;
@@ -258,13 +320,6 @@ function successResult(response, answer, { effect, url, saveOutput, saveDownload
 }
 
 // --- Sending ----------------------------------------------------------------
-
-// A DOMException (the timeout's error, an abort) carries a legacy numeric
-// `code`; its name is what says what happened.
-function networkReason(error) {
-  const code = error?.cause?.code ?? (typeof error?.code === "string" ? error.code : undefined);
-  return String(code ?? error?.name ?? "network error").slice(0, 80);
-}
 
 // fetch rejects with a TypeError carrying a cause, or with the timeout's error.
 function isNetworkFailure(error) {
@@ -309,6 +364,7 @@ async function followDownload(response, { fetch, signal }) {
 // cancellation, which the dispatcher reports.
 export async function sendGraphRequest(args = {}, {
   session, fetch = globalThis.fetch, signal, saveOutput = writeOutputFile, saveDownload = saveDocument, onRequest = () => {},
+  timeZone = localTimeZone(),
 } = {}) {
   let effect;
   try { effect = classifyGraphRequest(args).effect; } catch (error) { return { error: error.message, not_executed: true }; }
@@ -316,11 +372,14 @@ export async function sendGraphRequest(args = {}, {
   let request;
   try {
     grant = await session.accessToken();
-    request = buildGraphRequest(args, grant.cloud);
+    request = buildGraphRequest(args, grant.cloud, { timeZone });
   } catch (error) {
     if (error instanceof SignInRequired) return signInRequiredResult(error);
     return { error: error.message, not_executed: true };
   }
+  const permissions = Array.isArray(grant.permissions) ? grant.permissions : [];
+  const required = requiredPermission({ segments: request.segments, effect }, grant.account);
+  if (lacksPermission(permissions, required)) return missingPermissionResult(required, grant);
   const send = (token) => fetch(request.url, { method: request.method, body: request.body, redirect: "manual",
     headers: { ...request.headers, Authorization: `Bearer ${token}` }, signal: requestSignal(signal, REQUEST_TIMEOUT_MS) });
   const started = Date.now();
@@ -338,10 +397,18 @@ export async function sendGraphRequest(args = {}, {
       timeoutMs = DOWNLOAD_TIMEOUT_MS;
       response = await followDownload(response, { fetch, signal });
     }
-    const answer = await readAnswer(response);
+    let answer = await readAnswer(response);
+    let timeZoneNote = {};
+    if (refusedTimeZone(response, answer, request)) {
+      refusedTimeZones.add(request.offeredTimeZone);
+      timeZoneNote = { time_zone_note: `Microsoft 365 did not accept this computer's time zone (${request.offeredTimeZone}), so calendar times are in UTC. Convert them for the user.` };
+      request = buildGraphRequest(args, grant.cloud, { timeZone });
+      response = await send(grant.token);
+      answer = await readAnswer(response);
+    }
     onRequest({ method: request.method, status: response.status, duration_ms: Date.now() - started });
-    if (!response.ok) return failedResult(response, answer, { effect, permissions: grant.permissions });
-    return successResult(response, answer, { effect, url: request.url, saveOutput, saveDownload });
+    if (!response.ok) return failedResult(response, answer, { effect, permissions, required });
+    return { ...successResult(response, answer, { effect, url: request.url, saveOutput, saveDownload }), ...timeZoneNote };
   } catch (error) {
     if (signal?.aborted) throw error;
     if (error instanceof SignInRequired) return signInRequiredResult(error);

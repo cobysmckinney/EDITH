@@ -21,7 +21,7 @@ const { default: botsFeature } = await import("../src/features/bots.js");
 const { startScheduler, runJobHere } = await import("../src/scheduler.js");
 const { createAgent } = await import("../src/agent.js");
 const { finishReply } = await import("../src/api.js");
-const { SUBAGENT_EXCLUDED_TOOLS } = await import("../src/agent/subagents.js");
+const { availableToSubagents } = await import("../src/agent/subagents.js");
 const { TOOL_DEFINITIONS } = await import("../src/tool-definitions.js");
 const { toolGroupOf } = await import("../src/toolsets.js");
 const botsData = await import("../src/desktop/bots-data.js");
@@ -141,7 +141,7 @@ test("Run now on a paused bot runs it once and leaves it paused", async () => {
 test("the notebook keeps one earlier version and refuses secrets and oversize text", () => {
   const bot = bots.createBot({ name: "Notes", mission: "Learn." });
   assert.equal(bots.readNotebook(bot.id), "");
-  assert.deepEqual(bots.writeNotebook(bot.id, "## Steps\n- one\n"), { changed: true, chars: 14 });
+  assert.deepEqual(bots.writeNotebook(bot.id, "## Steps\n- one\n"), { changed: true, chars: 14, version: 1 });
   assert.equal(bots.writeNotebook(bot.id, "## Steps\n- one").changed, false);
   bots.writeNotebook(bot.id, "## Steps\n- one\n- two");
   assert.equal(bots.notebookInfo(bot.id).hasPrevious, true);
@@ -206,7 +206,9 @@ test("bot tools are an on-demand group, notebook writes skip approval, and subag
   assert.equal(TOOL_DEFINITIONS.find((definition) => definition.function.name === "bot_notebook").approval, "never");
   assert.equal(TOOL_DEFINITIONS.find((definition) => definition.function.name === "bot_list").effect, "read-only");
   assert.equal(TOOL_DEFINITIONS.find((definition) => definition.function.name === "bot_create").effect, "mutating");
-  for (const name of ["bot_create", "bot_update", "bot_run", "bot_notebook", "bot_delete"]) assert.ok(SUBAGENT_EXCLUDED_TOOLS.has(name), name);
+  const definitionOf = (name) => TOOL_DEFINITIONS.find((definition) => definition.function.name === name);
+  for (const name of ["bot_create", "bot_update", "bot_run", "bot_notebook", "bot_delete"]) assert.equal(availableToSubagents(definitionOf(name)), false, name);
+  for (const name of ["bot_list", "bot_get"]) assert.equal(availableToSubagents(definitionOf(name)), true, name);
 });
 
 test("tool handlers create, list, update, run and delete bots", () => {
@@ -607,7 +609,9 @@ test("a quiet bot chat is reviewed into the notebook, with a notice that can be 
   assert.match(seen.prompts[0], /USER: Skip newsletters from Acme\./);
   assert.equal(bots.readNotebook(bot.id), "- Flag client mail.\n- Skip newsletters from Acme.");
   assert.deepEqual(bots.pendingChat(bot.id), []);
-  assert.deepEqual(seen.notices, [{ kind: "notebook", status: "applied", action: "updated", name: bot.id, version: null,
+  // The notice says which notebook it is about, so its Undo can tell when that one has been replaced.
+  assert.ok(Number.isSafeInteger(bots.notebookVersion(bot.id)) && bots.notebookVersion(bot.id) > 0);
+  assert.deepEqual(seen.notices, [{ kind: "notebook", status: "applied", action: "updated", name: bot.id, version: bots.notebookVersion(bot.id),
     text: "Inbox triage updated its notebook: Skip newsletters from Acme." }]);
   // Undo last change puts back the notebook it replaced.
   assert.equal(bots.restorePreviousNotebook(bot.id), "- Flag client mail.");
@@ -717,18 +721,22 @@ test("the newest conversation of each bot's chat survives recovery pruning and i
   raw("recovery-bot-old", day(1), bot.id);
   raw("recovery-bot-new", day(2), bot.id);
   raw("recovery-gone", day(3), gone.id);
-  for (let index = 0; index < sessions.MAX_RECOVERY_FILES; index++) raw(`recovery-plain-${index}`, day(10 + index), null);
+  // History's budget, here ten conversations: thirteen are saved.
+  const limits = { conversations: 10, bytes: Number.MAX_SAFE_INTEGER };
+  for (let index = 0; index < limits.conversations; index++) raw(`recovery-plain-${index}`, day(10 + index), null);
   assert.equal(botsData.botChatSession(bot.id), "recovery-bot-new");
   assert.equal(botsData.botChatDirectory.session(bot.id), "recovery-bot-new");
   assert.deepEqual(botsData.botChatDirectory.find(bot.id), { id: bot.id, name: "Keeper" });
   assert.equal(botsData.botChatDirectory.find("ffffffff"), null);
   assert.equal(botsData.botChatDirectory.find("../x"), null);
   bots.deleteBot(gone.id);
-  sessions.pruneRecoverySessions();
+  sessions.pruneRecoverySessions({ limits });
   assert.ok(existsSync(sessions.sessionPath("recovery-bot-new")), "the bot's last conversation is kept");
   assert.ok(!existsSync(sessions.sessionPath("recovery-bot-old")), "an earlier conversation is pruned like any other");
   assert.ok(!existsSync(sessions.sessionPath("recovery-gone")), "a deleted bot's conversation is pruned like any other");
-  assert.equal(sessions.listSessions().filter((entry) => entry.id.startsWith("recovery-plain-")).length, sessions.MAX_RECOVERY_FILES);
+  // The bot's kept conversation counts, so the oldest ordinary one went too.
+  assert.equal(sessions.listSessions().filter((entry) => entry.id.startsWith("recovery-plain-")).length, limits.conversations - 1);
+  assert.ok(!existsSync(sessions.sessionPath("recovery-plain-0")));
   assert.equal(botsData.botChatSession("ffffffff"), null);
 });
 

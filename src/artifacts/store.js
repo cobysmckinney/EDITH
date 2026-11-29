@@ -57,6 +57,19 @@ export function announceArtifact(state, record, { show = true, card = true } = {
   try { state.ui?.artifact?.(artifactView(record), { show, card }); } catch { /* the card is a convenience */ }
 }
 
+// A file another tool of this chat wrote (write_document's workbook): when
+// it is a kind the panel shows, it becomes an artifact of the chat and is
+// shown. featureStates: the chat's feature states. Returns its record, or
+// null when the file is not a kind EDITH shows.
+export function offerArtifact(featureStates, { path, bytes = 0 } = {}) {
+  const state = featureStates?.artifacts;
+  const kind = artifactKindOf(path);
+  if (!state || !kind || typeof path !== "string" || !isAbsolute(path)) return null;
+  const record = registerArtifact(state, { kind, title: null, path, bytes });
+  announceArtifact(state, record);
+  return record;
+}
+
 // --- Saved with the session ---------------------------------------------------
 
 const number = (value, fallback) => (Number.isFinite(value) && value >= 0 ? value : fallback);

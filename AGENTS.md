@@ -38,11 +38,14 @@
   them or let the browser tool answer, never send one without asking, and
   never give the model a certificate's details. The card's PIN is asked by
   the operating system in its own window and never passes through EDITH.
-- Artifacts are documents EDITH creates as real files (HTML, PDF, PowerPoint,
-  Excel) and shows beside the chat. The `artifacts` feature
-  (src/features/artifacts.js) writes them with the modules in src/artifacts/,
-  in any EDITH process; check a request completely before writing, and never
-  replace a file without `overwrite`. The desktop shows one in the Artifacts
+- Artifacts are documents EDITH creates as real files and shows beside the
+  chat. The `artifacts` feature (src/features/artifacts.js) writes HTML pages,
+  PDFs and PowerPoint files with the modules in src/artifacts/, in any EDITH
+  process; check a request completely before writing, and never replace a
+  file without `overwrite`. Word and Excel files stay write_document's
+  (src/features/documents.js): do not add a second writer for them; a
+  workbook it saves is offered to the panel (offerArtifact,
+  src/artifacts/store.js). The desktop shows an artifact in the Artifacts
   panel (src/desktop/artifact-view.js): a native view in the offline session
   of src/desktop/artifact-session.js. Keep that session locked down: in
   memory, pages only from the `edith-artifact:` scheme, every other request
@@ -54,11 +57,22 @@
   and id; a path never comes from it. PDFs are printed from HTML by Chromium
   in that same session (src/desktop/pdf-print.js); a process without a
   window starts the desktop runtime for the print (src/artifacts/pdf-runtime.js).
+- Dictation (the composer's microphone) runs Parakeet Unified English 0.6B on
+  this computer through sherpa-onnx-node, in an Electron utility process
+  (src/dictation/worker.js), never in the main process. The model is a
+  download the user starts, pinned by SHA-256 in
+  src/dictation/parakeet-model.json and served from the release tree's
+  models/<id>/. The window gets the microphone only while the model is
+  installed, only for audio; audio and transcripts never leave the machine
+  or reach diagnostics.
 - `run_shell` uses Windows PowerShell on Windows and bash on Linux/macOS.
 - Electron is the desktop UI runtime. `npm start desktop` opens the app;
   `npm start` keeps the readline interface. Both share the same agent and tools.
 - The React renderer is built with Vite into `src/desktop/dist`; commit updated
   build output with renderer changes. Electron loads the built files directly.
+  `npm run build` rebuilds it and the site demo together; CI fails a pull
+  request when either committed build is stale, and runs the desktop smoke
+  test (`npm run test:desktop`) on Windows.
 - The website (https://agent.ascii.computer) is `site/`; `site/public` is what
   gets deployed (see site/README.md). Its live demo bundles the renderer
   unchanged with a stand-in `window.edith` (site/demo/backend.js) that replays
@@ -82,7 +96,10 @@
   tool for fixing the desktop app, not a primary interface. EDITH runs from
   source with Node.js: no packaged installer or .exe. scripts/install-edith.sh
   and scripts/install-edith.ps1 (Windows; also checks the desktop runtime
-  starts) only create shortcuts that run `node src/main.js desktop`.
+  starts) only create shortcuts that run `node src/main.js desktop`; their
+  remove option runs `node src/main.js uninstall` (src/update/uninstall.js)
+  in an installed copy, which keeps ~/.edith unless asked and never touches
+  Node.js or a git checkout.
 - Releases are distributed from https://agent.ascii.computer/content/ (one
   tree for both channels; see site/README.md). Never install anything from it without verifying the
   Ed25519 signature on the manifest (channels/<channel>.json, or latest.json
@@ -95,9 +112,16 @@
   next window.
 - One agent engine: src/agent/turn-loop.js runs a frame (history, toolset,
   signal, UI sink, policy) and src/agent/tool-dispatch.js dispatches its calls.
-  The chat's turn is the root frame; subagents (delegate_task,
-  src/agent/subagents.js, profiles in src/subagents/) are child frames of the
-  same engine. Add behavior as frame policy; never a second agent loop.
+  The chat's turn is the root frame (src/agent/root-frame.js); subagents
+  (delegate_task, src/agent/subagents.js, profiles in src/subagents/) are
+  child frames of the same engine. Add behavior as frame policy; never a
+  second agent loop. Agent modules share functions through `ctx`; list each
+  in src/agent/agent-contract.js (createAgent refuses to start without one)
+  and call them without `?.`.
+  `ask_user` (src/agent/ask-user.js) asks within the turn through the chat's
+  prompt queue; subagents never get it, and unattended runs get "not
+  answered" at once, never a wait. Time waiting on the user does not count
+  against the request's time budget (src/agent/request.js).
 - Everything a bot does shows in the chat with that bot. The report of each
   unattended run is placed in that chat's conversation (agent.postMessage,
   src/agent/host-posts.js; src/bots.js records which runs it was given), and
@@ -105,6 +129,16 @@
   exists. Runs still send their notification.
 - Built-in tools live in src/ (computer tool + Cua service in src/computer/);
   user extensions live in ~/.edith/skills and ~/.edith/tools
+- `/learn <source>` (src/learning/from-source.js) has EDITH read a folder of
+  SOPs, a document, a page or a described workflow and save skills from it. It
+  is an ordinary turn of the one engine, not an importer: the chat shows what
+  the user typed and the standards travel in EDITH TURN CONTEXT, so compaction
+  cannot drop them. `save_skill` takes model-chosen names only while that task
+  is the active one, runs every skill through the learning safety checks, and
+  writes through the versioned skill store (history, undo). Its saves follow
+  the approval mode; outside `/learn`, `save_skill` always asks. The learning
+  loop and the curator never rewrite, merge or archive a skill that has a
+  `source`.
 - Self-contained capabilities (shell session, health, remote hosts, the CSV
   batch ledger, ...) are feature modules in src/features/; the contract is in
   src/features/index.js. A feature reaches dispatch, sessions and recovery only

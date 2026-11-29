@@ -11,20 +11,33 @@
 //   controller. Skipped is never a failure.
 //   items: stable identities (members, stopped services, expiring certs...)
 //   compared against the baseline/previous run to report drift.
-import { readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync, renameSync } from "node:fs";
-import { join, dirname } from "node:path";
+import { readFileSync, readdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { hostname } from "node:os";
-import { randomUUID } from "node:crypto";
 import { CONFIG_DIR } from "./constants.js";
+import { replaceJsonStoreFile } from "./store-file.js";
 import { runPowerShellJson } from "./powershell-json.js";
 import { fetchEvents, groupEvents } from "./windows-events.js";
-import { classifyCommand, describeRisk } from "./command-safety.js";
+import { readOnlyCommandProblem, powerShellReadOnlyProblem } from "./read-only-commands.js";
+import { PS_IS_ADMIN, pendingRebootReasons, LOCAL_ADMIN_MEMBERS } from "./windows-probes.js";
 
 export const HEALTH_DIR = join(CONFIG_DIR, "health");
 export const BASELINE_PATH = join(HEALTH_DIR, "baseline.json");
 export const CUSTOM_CHECKS_PATH = join(HEALTH_DIR, "checks.json");
 export const HISTORY_DIR = join(HEALTH_DIR, "history");
+// Baselines of inventory hosts, one file per host (this machine keeps BASELINE_PATH).
+export const HOST_BASELINES_DIR = join(HEALTH_DIR, "baselines");
 export const HISTORY_RETENTION_DAYS = 90;
+export const LOCAL_HOST = "localhost";
+// Inventory host names (src/hosts.js HOST_NAME_PATTERN).
+const HOST_KEY_PATTERN = /^[a-z0-9][a-z0-9_-]{0,62}$/;
+// A job lists at most this many entries (names or tag:<tag>)...
+export const MAX_JOB_HOST_ENTRIES = 50;
+// ...and checks at most this many hosts, a few at a time, so a run with
+// slow or unreachable hosts (each batch may take BATCH_TIMEOUT_MS) still
+// finishes well inside the scheduler's job timeout (35 minutes).
+export const MAX_JOB_HOSTS = 30;
+const HOST_CONCURRENCY = 5;
 const MAX_RUNS_PER_HISTORY_FILE = 500;
 const MAX_ITEMS = 50;
 const MAX_CUSTOM_CHECKS = 50;
@@ -259,6 +272,9 @@ export function evaluateDiskHealth(data) {
 // ---------------------------------------------------------------------------
 
 const DOMAIN_ROLE = "[int](Get-CimInstance Win32_ComputerSystem).DomainRole";
+// The reasons uptime_reboot has always reported (stored in history and
+// baselines), one per source of the shared probe.
+const PENDING_REBOOT_LABELS = { component_based_servicing: "component_based_servicing", windows_update: "windows_update", pending_file_rename: "pending_file_rename" };
 const iso = (expression) => `$(if (${expression}) { ([datetime](${expression})).ToUniversalTime().ToString('o') } else { $null })`;
 
 export const BUILTIN_CHECKS = [
@@ -273,11 +289,7 @@ $pf = @(Get-CimInstance Win32_PageFileUsage -ErrorAction SilentlyContinue | ForE
 @{ samples = $samples; logical = [int](Get-CimInstance Win32_ComputerSystem).NumberOfLogicalProcessors }` },
   { name: "uptime_reboot", description: "Uptime and pending reboot (CBS, Windows Update, PendingFileRenameOperations).", evaluate: evaluateUptime,
     script: `$os = Get-CimInstance Win32_OperatingSystem
-$pending = @()
-if (Test-Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\RebootPending') { $pending += 'component_based_servicing' }
-if (Test-Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WindowsUpdate\\Auto Update\\RebootRequired') { $pending += 'windows_update' }
-$rename = (Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager' -Name PendingFileRenameOperations -ErrorAction SilentlyContinue).PendingFileRenameOperations
-if ($rename) { $pending += 'pending_file_rename' }
+$pending = ${pendingRebootReasons(PENDING_REBOOT_LABELS)}
 @{ last_boot = ${iso("$os.LastBootUpTime")}; pending = $pending }` },
   { name: "windows_update", description: "Last successful Windows Update installation (excluding Defender definitions) and days since.", evaluate: evaluateWindowsUpdate,
     script: `$any = $null; $quality = $null; $source = ''
@@ -320,13 +332,7 @@ if ($text -match 'Last Successful Sync Time:\\s*(.+)') { try { $last = ([datetim
 @{ exit = $code; text = $text.Substring(0, [Math]::Min($text.Length, 4000)); last_sync = $last }` },
   { name: "local_admins", description: "Members of the local Administrators group (for drift detection).", evaluate: evaluateLocalAdmins,
     script: `if (${DOMAIN_ROLE} -ge 4) { @{ not_applicable = 'Domain controllers have no local Administrators group; check Domain Admins instead.' } } else {
-  $sid = New-Object System.Security.Principal.SecurityIdentifier('S-1-5-32-544')
-  try { $members = @(Get-LocalGroupMember -SID $sid -ErrorAction Stop | ForEach-Object { [string]$_.Name }) }
-  catch {
-    $group = $sid.Translate([System.Security.Principal.NTAccount]).Value.Split('\\')[-1]
-    $members = @(([ADSI]("WinNT://$env:COMPUTERNAME/$group,group")).psbase.Invoke('Members') | ForEach-Object { ([string]$_.GetType().InvokeMember('ADsPath', 'GetProperty', $null, $_, $null)) -replace '^WinNT://', '' -replace '/', '\\' })
-  }
-  @{ members = $members }
+  @{ members = ${LOCAL_ADMIN_MEMBERS} }
 }` },
   { name: "firewall", description: "Windows Firewall profile state.", evaluate: evaluateFirewall,
     script: `@{ profiles = @(Get-NetFirewallProfile | ForEach-Object { @{ name = [string]$_.Name; enabled = [string]$_.Enabled; inbound = [string]$_.DefaultInboundAction; outbound = [string]$_.DefaultOutboundAction } }) }` },
@@ -373,41 +379,24 @@ async function runEventErrors({ thresholds, signal, run, remote }) {
 // Custom checks
 // ---------------------------------------------------------------------------
 
-const READ_ONLY_VERBS = new Set(["write-output", "write-host", "write-verbose", "write-warning", "write-debug", "write-information", "write-progress",
-  "out-string", "out-null", "set-location", "push-location", "pop-location", "set-strictmode", "import-module", "set-variable", "new-object",
-  "new-timespan", "start-sleep", "format-table", "format-list", "format-wide", "format-custom", "format-hex"]);
-const MUTATING_VERB = /\b(Set|New|Remove|Stop|Start|Restart|Clear|Disable|Enable|Install|Uninstall|Add|Rename|Move|Copy|Update|Register|Unregister|Suspend|Resume|Reset|Format|Initialize|Mount|Dismount|Repair|Publish|Unpublish|Grant|Revoke|Block|Unblock|Lock|Unlock|Save|Export|Import|Send|Write|Out|Invoke|Push|Pop|Restore|Resize|Checkpoint|Backup|Expand|Compress|Tee|Optimize|Undo|Redo|Merge|Edit|Sync|Protect|Unprotect|Approve|Deny|Submit|Complete|Deploy|Limit|Switch|Connect|Disconnect)-[A-Za-z]+/gi;
-const MUTATING_METHOD = /::(Write|Append|Delete|Move|Copy|Create|Replace|Encrypt|Decrypt)\w*\s*\(|\.(Delete|Kill|Terminate|Put|Stop|Start|SetValue|InvokeMethod|Remove|Create\w*)\s*\(/i;
-// A ">" inside a word (an XML tag in a string, "->") is not a redirection,
-// unless a path follows it ($env:COMPUTERNAME>C:\out.txt).
-const FILE_REDIRECT = /(?:^|[^\w-])\d?>>?(?!\s*(?:&\d|\$null\b))|>>?\s*(?:[a-z]:[\\/]|\\\\|\.{1,2}[\\/]|~[\\/]|\$env:|\$home\b)/i;
+const CUSTOM_SUFFIX = "Health checks must be read-only.";
 
-// Returns null when the command is acceptable as a read-only check, or the
-// reason it is refused. The safety classifier's risky flag always refuses.
+// The test of a custom check's command as text: null, or the reason it is
+// refused. The safety classifier's risky flag always refuses. On its own this
+// misses aliases and native programs; customCheckProblem is the whole test.
 export function customCommandProblem(command) {
   if (typeof command !== "string" || !command.trim()) return "command is required.";
   if (command.length > MAX_COMMAND_CHARS) return `command must be at most ${MAX_COMMAND_CHARS} characters.`;
-  return readOnlyCommandProblem(command, "Health checks must be read-only.");
+  return readOnlyCommandProblem(command, CUSTOM_SUFFIX);
 }
 
-// The conservative read-only test shared with run_remote (read-only hosts,
-// unattended runs): the safety classifier, state-changing verbs, .NET write
-// methods and file redirection. Returns null or the reason, ending in suffix.
-export function readOnlyCommandProblem(command, suffix = "The command must be read-only.") {
-  const risk = classifyCommand(command, { shell: "powershell" });
-  if (risk.risky) return `Refused: the safety classifier flagged this command (${describeRisk(risk.findings).join("; ")}). ${suffix}`;
-  const verbs = mutatingVerbs(command);
-  if (verbs.length) return `Refused: ${verbs.join(", ")} can change the system. ${suffix}`;
-  if (MUTATING_METHOD.test(command)) return `Refused: the command calls a .NET method that can change files or processes. ${suffix}`;
-  if (FILE_REDIRECT.test(command)) return `Refused: the command redirects output to a file. ${suffix}`;
-  return null;
-}
-
-// Verb-Noun command names in text (or a parsed command name) whose verb can
-// change state, lowercased and de-duplicated.
-export function mutatingVerbs(text) {
-  return [...new Set([...String(text ?? "").matchAll(MUTATING_VERB)].map((match) => match[0].toLowerCase())
-    .filter((verb) => !READ_ONLY_VERBS.has(verb)))];
+// Returns null when the command is acceptable as a read-only check, or the
+// reason it is refused: the text test, then the commands PowerShell's own
+// parser finds in it (aliases resolved, native programs checked), exactly as
+// run_remote tests a command for a read-only host. A command that cannot be
+// parsed is refused. `parse` replaces parsePowerShell (tests).
+export async function customCheckProblem(command, { parse, signal } = {}) {
+  return customCommandProblem(command) ?? powerShellReadOnlyProblem(command, { suffix: CUSTOM_SUFFIX, ...(parse ? { parse } : {}), signal });
 }
 
 const OPS = ["eq", "ne", "gt", "gte", "lt", "lte", "contains", "exists", "not_exists"];
@@ -492,24 +481,17 @@ function readJson(path, fallback) {
   try { return JSON.parse(text); } catch { throw new Error(`${path} is not valid JSON; fix or remove it.`); }
 }
 
-function writeJson(path, value) {
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const temporary = `${path}.${randomUUID()}.tmp`;
-  try {
-    writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600, flag: "wx" });
-    renameSync(temporary, path);
-  } catch (error) { rmSync(temporary, { force: true }); throw error; }
-}
+const writeJson = replaceJsonStoreFile;
 
 export function readCustomChecks(path = CUSTOM_CHECKS_PATH) {
   const data = readJson(path, { checks: [] });
   return asArray(data?.checks).filter((check) => check && CUSTOM_NAME_PATTERN.test(check.name) && typeof check.command === "string");
 }
 
-export function defineCustomCheck({ name, command, expect, description } = {}, path = CUSTOM_CHECKS_PATH) {
+export async function defineCustomCheck({ name, command, expect, description } = {}, path = CUSTOM_CHECKS_PATH, { parse, signal } = {}) {
   if (typeof name !== "string" || !CUSTOM_NAME_PATTERN.test(name)) throw new Error("name must be lowercase letters, digits, - or _ (1-48 characters).");
   if (BUILTIN_NAMES.has(name)) throw new Error(`${name} is a built-in check; pick another name.`);
-  const problem = customCommandProblem(command);
+  const problem = await customCheckProblem(command, { parse, signal });
   if (problem) throw new Error(problem);
   const normalized = normalizeExpect(expect);
   if (description !== undefined && (typeof description !== "string" || description.length > 200)) throw new Error("description must be up to 200 characters.");
@@ -533,8 +515,9 @@ if ($null -eq $text) { $text = '' }
 Write-EdithResult @{ exit_code = $code; output = $text.Substring(0, [Math]::Min($text.Length, 100000)) }
 `;
 
-async function runCustomCheck(check, { signal, run, remote }) {
-  const problem = customCommandProblem(check.command);
+async function runCustomCheck(check, { signal, run, remote, parse }) {
+  // checks.json can be edited by hand, so the command is tested again here.
+  const problem = await customCheckProblem(check.command, { parse, signal });
   if (problem) return { name: check.name, custom: true, status: "error", message: problem, metrics: {} };
   let expect;
   try { expect = normalizeExpect(check.expect); } catch (error) { return { name: check.name, custom: true, status: "error", message: error.message, metrics: {} }; }
@@ -576,7 +559,7 @@ function batchScript(checks) {
     "}",
   ].join("\n"));
   return [
-    "$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)",
+    `$isAdmin = ${PS_IS_ADMIN}`,
     "$results = @{}",
     ...blocks,
     "Write-EdithResult @{ is_admin = $isAdmin; checks = $results }",
@@ -612,8 +595,9 @@ export function summarize(results) {
 }
 
 // Runs checks: built-ins share one PowerShell process; the event check and
-// custom checks run in their own. `run` replaces runPowerShellScript (tests).
-export async function runHealthChecks({ checks, thresholds: overrides, signal, run, customChecks, platform = process.platform, remote } = {}) {
+// custom checks run in their own. `run` replaces runPowerShellScript and
+// `parse` parsePowerShell (tests).
+export async function runHealthChecks({ checks, thresholds: overrides, signal, run, customChecks, platform = process.platform, remote, parse } = {}) {
   const thresholds = resolveThresholds(overrides);
   const selected = selectChecks(checks, customChecks);
   const at = new Date().toISOString();
@@ -631,7 +615,7 @@ export async function runHealthChecks({ checks, thresholds: overrides, signal, r
   const ran = Promise.all(runners.map((check) => check.run({ thresholds, signal, run, remote }).catch((error) => ({ error: error.message }))));
   const [batchResult, runResults] = await Promise.all([batch, ran]);
   const custom = [];
-  for (const check of selected.custom) custom.push(await runCustomCheck(check, { signal, run, remote }));
+  for (const check of selected.custom) custom.push(await runCustomCheck(check, { signal, run, remote, parse }));
   const isAdmin = typeof batchResult.value?.is_admin === "boolean" ? batchResult.value.is_admin : null;
   const batchError = batchResult.error ?? batchResult.value?.__error;
   const now = Date.now();
@@ -703,6 +687,23 @@ export function readBaseline(path = BASELINE_PATH) {
   return data && typeof data === "object" && data.checks && typeof data.checks === "object" ? data : null;
 }
 
+// Where a host's baseline is kept: this machine (LOCAL_HOST) keeps the
+// original baseline.json, an inventory host baselines/<host>.json.
+export function baselinePathFor(host = LOCAL_HOST, { directory = HOST_BASELINES_DIR, localPath = BASELINE_PATH } = {}) {
+  const key = String(host ?? LOCAL_HOST).trim().toLowerCase();
+  if (key === LOCAL_HOST) return localPath;
+  if (!HOST_KEY_PATTERN.test(key)) throw new Error(`Invalid host name ${String(host).slice(0, 80)}.`);
+  return join(directory, `${key}.json`);
+}
+
+// The inventory hosts that have a saved baseline.
+export function hostBaselineNames(directory = HOST_BASELINES_DIR) {
+  try {
+    return readdirSync(directory).filter((name) => name.endsWith(".json")).map((name) => name.slice(0, -5))
+      .filter((name) => HOST_KEY_PATTERN.test(name) && name !== LOCAL_HOST).sort();
+  } catch { return []; }
+}
+
 // Saves results as the baseline. A partial run updates only those checks.
 export function saveBaseline(run, path = BASELINE_PATH) {
   const existing = readBaseline(path);
@@ -744,11 +745,16 @@ export function appendHistory(entry, { directory = HISTORY_DIR, now = new Date()
   return path;
 }
 
-export function lastHistoryRun(jobId, { directory = HISTORY_DIR, maxFiles = 100 } = {}) {
+// The job's newest run. host: the newest run on that host of a job with
+// hosts (entries of a job without hosts have no host). withResults skips
+// runs where the host could not be checked.
+export function lastHistoryRun(jobId, { directory = HISTORY_DIR, maxFiles = 100, host, withResults = false } = {}) {
+  const matches = (run) => run?.job_id === jobId && (host === undefined ? run.host === undefined : run.host === host)
+    && (!withResults || (run.results && typeof run.results === "object"));
   for (const name of historyFiles(directory).reverse().slice(0, maxFiles)) {
     let data;
     try { data = readJson(join(directory, name), null); } catch { continue; }
-    const match = asArray(data?.runs).filter((run) => run?.job_id === jobId).at(-1);
+    const match = asArray(data?.runs).filter(matches).at(-1);
     if (match) return match;
   }
   return null;
@@ -758,11 +764,27 @@ export function lastHistoryRun(jobId, { directory = HISTORY_DIR, maxFiles = 100 
 // Scheduled health jobs
 // ---------------------------------------------------------------------------
 
-export function normalizeHealthJobOptions({ checks, notify = "changes", thresholds } = {}) {
+// A job's hosts as stored: lowercase names and tag:<tag> entries, without
+// repeats. Whether they exist is checked when the job is scheduled; tags
+// resolve again at every run.
+export function normalizeHostEntries(hosts) {
+  if (!Array.isArray(hosts) || !hosts.length || hosts.length > MAX_JOB_HOST_ENTRIES) {
+    throw new Error(`hosts must list 1-${MAX_JOB_HOST_ENTRIES} host names or tag:<tag> entries.`);
+  }
+  const entries = [];
+  for (const raw of hosts) {
+    const entry = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+    if (!entry || entry.length > 255 || entry === "tag:") throw new Error("hosts must list host names or tag:<tag> entries.");
+    if (!entries.includes(entry)) entries.push(entry);
+  }
+  return entries;
+}
+
+export function normalizeHealthJobOptions({ checks, notify = "changes", thresholds, hosts } = {}) {
   if (!NOTIFY_POLICIES.includes(notify)) throw new Error(`notify must be one of ${NOTIFY_POLICIES.join(", ")}.`);
   if (checks !== undefined) selectChecks(checks);
   resolveThresholds(thresholds);
-  return { checks: checks ?? null, notify, ...(thresholds ? { thresholds } : {}) };
+  return { checks: checks ?? null, notify, ...(thresholds ? { thresholds } : {}), ...(hosts !== undefined ? { hosts: normalizeHostEntries(hosts) } : {}) };
 }
 
 export function shouldNotify(policy, { summary, changes }) {
@@ -781,24 +803,47 @@ export function notificationText({ summary, changes }) {
   return `${head}${detail}`.slice(0, 480);
 }
 
-export function reportMarkdown({ job, run, changes, baselineChanges, reference }) {
-  const lines = [`# Health check${job ? `: ${job.name}` : ""}`, "", `- Computer: ${run.computer}`, `- Time: ${run.at}`,
+// One computer's part of a report: its facts, changes and checks, with
+// section headings at `level` (## in a one-computer report).
+function runReportLines({ run, changes, baselineChanges, reference }, level = "##") {
+  const lines = [`- Computer: ${run.computer}`, `- Time: ${run.at}`,
     `- Administrator: ${run.is_admin === null ? "unknown" : run.is_admin ? "yes" : "no"}`, `- Summary: ${summaryLine(run.summary)}`,
-    `- Compared with: ${reference}`, "", "## Changes", ""];
+    `- Compared with: ${reference}`, "", `${level} Changes`, ""];
   lines.push(...(changes.length ? changes.map((change) => `- ${change.message}`) : ["- none"]));
-  if (baselineChanges) lines.push("", "## Differences from baseline", "", ...(baselineChanges.length ? baselineChanges.map((change) => `- ${change.message}`) : ["- none"]));
-  lines.push("", "## Checks", "");
+  if (baselineChanges) lines.push("", `${level} Differences from baseline`, "", ...(baselineChanges.length ? baselineChanges.map((change) => `- ${change.message}`) : ["- none"]));
+  lines.push("", `${level} Checks`, "");
   for (const result of run.results) {
     lines.push(`- **${result.name}**: ${result.status}${result.needs_admin ? " (needs admin)" : ""}: ${result.message}`);
     if (result.metrics && Object.keys(result.metrics).length) lines.push(`  - metrics: \`${JSON.stringify(result.metrics).slice(0, 1_500)}\``);
+  }
+  return lines;
+}
+
+export function reportMarkdown({ job, run, changes, baselineChanges, reference }) {
+  const lines = [`# Health check${job ? `: ${job.name}` : ""}`, "", ...runReportLines({ run, changes, baselineChanges, reference })];
+  return `${lines.join("\n")}\n`;
+}
+
+// A report of a job with hosts: a section per host, in the job's order.
+export function hostsReportMarkdown({ job, at, summary, sections }) {
+  const unreachable = sections.filter((section) => section.error).length;
+  const lines = [`# Health check${job ? `: ${job.name}` : ""}`, "", `- Time: ${at}`,
+    `- Hosts: ${sections.length}${unreachable ? ` (${unreachable} could not be checked)` : ""}`, `- Summary: ${summaryLine(summary)}`];
+  for (const section of sections) {
+    lines.push("", `## ${section.host}`, "");
+    if (section.error) lines.push(`- Could not be checked: ${section.error}`);
+    else lines.push(...runReportLines(section, "###"));
   }
   return `${lines.join("\n")}\n`;
 }
 
 // Runs one scheduled health job: checks, comparison with the job's previous
 // run (else the baseline), report file, history entry and notify decision.
-export async function runScheduledHealth(job, { runChecks = runHealthChecks, writeOutput, historyDir = HISTORY_DIR, baselinePath = BASELINE_PATH, now = () => new Date() } = {}) {
+// A job with hosts runs per host instead (runScheduledHealthOnHosts); its
+// resolveHosts option says how to reach them.
+export async function runScheduledHealth(job, { runChecks = runHealthChecks, writeOutput, historyDir = HISTORY_DIR, baselinePath = BASELINE_PATH, now = () => new Date(), ...hostOptions } = {}) {
   const options = job.health ?? {};
+  if (Array.isArray(options.hosts)) return runScheduledHealthOnHosts(job, { runChecks, writeOutput, historyDir, localBaselinePath: baselinePath, now, ...hostOptions });
   const run = await runChecks({ checks: options.checks ?? undefined, thresholds: options.thresholds });
   const previous = lastHistoryRun(job.id, { directory: historyDir });
   let baseline = null;
@@ -820,5 +865,112 @@ export async function runScheduledHealth(job, { runChecks = runHealthChecks, wri
   return {
     outcome: ranAny ? "Finished" : "Needs attention", run, changes, baselineChanges, markdown, health,
     notify: shouldNotify(policy, { summary: run.summary, changes }) ? notificationText({ summary: run.summary, changes }) : null,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Scheduled health jobs on inventory hosts
+// ---------------------------------------------------------------------------
+
+// Runs `task` for each item with at most `limit` at once, results in order.
+async function eachLimited(items, limit, task) {
+  const results = new Array(items.length);
+  let next = 0;
+  const worker = async () => { while (next < items.length) { const index = next++; results[index] = await task(items[index]); } };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
+}
+
+// A host's history of a job with hosts: a folder of its own under
+// history/hosts, so a job with many hosts never crowds the runs of other
+// jobs out of the bounded day files. An entry that names no host (an empty
+// tag, a removed host's misspelling) gets a folder starting with "_", which
+// no host name can.
+export function hostHistoryDir(host, historyDir = HISTORY_DIR) {
+  const key = String(host ?? "").trim().toLowerCase();
+  const folder = HOST_KEY_PATTERN.test(key) ? key : `_${key.replace(/[^a-z0-9_-]+/g, "-").slice(0, 60)}`;
+  return join(historyDir, "hosts", folder);
+}
+
+// One host's checks. A host that cannot be reached at all (every check
+// failed to run, for example WinRM refused the connection) is reported as
+// not checked, like one whose target could not be resolved.
+async function checkHost(target, { options, runChecks }) {
+  if (target.error) return { host: target.name, error: String(target.error) };
+  try {
+    const run = await runChecks({ checks: options.checks ?? undefined, thresholds: options.thresholds, ...(target.remote ? { remote: target.remote } : {}) });
+    if (run.results.length && run.results.every((result) => result.status === "error")) return { host: target.name, error: run.results[0].message };
+    return { host: target.name, run };
+  } catch (error) { return { host: target.name, error: error.message }; }
+}
+
+// What changed on one host since its previous run, else its baseline.
+function compareHost(checked, { job, historyDir, baselineDir, localBaselinePath }) {
+  const { host } = checked;
+  const directory = hostHistoryDir(host, historyDir);
+  const last = lastHistoryRun(job.id, { directory, host });
+  if (checked.error) {
+    const changes = last?.error ? [] : [{ check: "host", type: "host_unreachable", message: `could not be checked (${checked.error})` }];
+    return { ...checked, changes };
+  }
+  const previous = last?.results ? last : lastHistoryRun(job.id, { directory, host, withResults: true });
+  let baseline = null;
+  try { baseline = readBaseline(baselinePathFor(host, { directory: baselineDir, localPath: localBaselinePath })); } catch { baseline = null; }
+  const reference = previous?.results ?? baseline?.checks ?? {};
+  const changes = [
+    ...(last?.error ? [{ check: "host", type: "host_reachable", message: "could be checked again" }] : []),
+    ...diffResults(reference, checked.run.results),
+  ];
+  return {
+    ...checked, changes, baselineChanges: baseline && previous ? diffResults(baseline.checks, checked.run.results) : null,
+    reference: previous ? `previous run (${previous.at})` : baseline ? `baseline (${baseline.created_at})` : "nothing (first run)",
+  };
+}
+
+// Runs a scheduled health job with hosts: each host is checked (a few at a
+// time), compared with its own previous run or baseline and recorded in the
+// history under its name; one report has a section per host and one
+// notification covers them all. A host that cannot be resolved or reached
+// is one failed row and the others are still reported.
+// resolveHosts(entries) returns [{ name, remote?, error? }] (the health
+// feature resolves the inventory; tests pass their own).
+export async function runScheduledHealthOnHosts(job, {
+  resolveHosts, runChecks = runHealthChecks, writeOutput, historyDir = HISTORY_DIR, baselineDir = HOST_BASELINES_DIR,
+  localBaselinePath = BASELINE_PATH, now = () => new Date(),
+} = {}) {
+  const options = job.health ?? {};
+  if (typeof resolveHosts !== "function") throw new Error("Health checks on inventory hosts are not available here.");
+  const targets = (await resolveHosts(options.hosts)).map((target, index) => (index < MAX_JOB_HOSTS || target.error ? target
+    : { name: target.name, error: `not checked: one health job checks at most ${MAX_JOB_HOSTS} hosts; split the hosts between jobs` }));
+  const checked = await eachLimited(targets, HOST_CONCURRENCY, (target) => checkHost(target, { options, runChecks }));
+  const sections = checked.map((section) => compareHost(section, { job, historyDir, baselineDir, localBaselinePath }));
+  const at = now().toISOString();
+  const summary = Object.fromEntries(STATUSES.map((status) => [status, 0]));
+  for (const section of sections) {
+    if (section.error) summary.error += 1;
+    else for (const status of STATUSES) summary[status] += section.run.summary[status] ?? 0;
+  }
+  const changes = sections.flatMap((section) => section.changes.map((change) => ({ ...change, host: section.host, message: `${section.host}: ${change.message}` })));
+  const markdown = hostsReportMarkdown({ job, at, summary, sections });
+  let reportPath = null;
+  if (writeOutput) {
+    try { reportPath = writeOutput({ kind: "health-report", text: markdown, extension: "md" }).path; } catch { reportPath = null; }
+  }
+  for (const section of sections) {
+    const entry = { at: section.run?.at ?? at, job_id: job.id, job_name: job.name, host: section.host,
+      changes: section.changes.map(({ check, type, message }) => ({ check, type, message })) };
+    appendHistory(section.error ? { ...entry, error: section.error.slice(0, 300) }
+      : { ...entry, summary: section.run.summary, results: compactResults(section.run.results) }, { directory: hostHistoryDir(section.host, historyDir), now: now() });
+  }
+  const unreachable = sections.filter((section) => section.error).length;
+  const health = { at, summary, changes: changes.length, change_lines: changes.slice(0, 5).map((change) => change.message.slice(0, 200)), report_path: reportPath,
+    hosts: { total: sections.length, unreachable } };
+  const policy = options.notify ?? "changes";
+  const ranAny = sections.some((section) => section.run?.results.some((result) => result.status !== "error"));
+  // A host that could not be checked counts as a failure for notify: failures.
+  const notify = shouldNotify(policy, { summary, changes }) || (policy === "failures" && unreachable > 0);
+  return {
+    outcome: ranAny ? "Finished" : "Needs attention", sections, changes, markdown, health,
+    notify: notify ? notificationText({ summary, changes }) : null,
   };
 }

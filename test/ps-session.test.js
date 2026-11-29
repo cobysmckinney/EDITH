@@ -4,6 +4,7 @@
 // everywhere.
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -92,6 +93,17 @@ test("every quote character PowerShell recognises is doubled, so a folder name c
   assert.equal(line, `Set-Location -LiteralPath 'C:\\x\\a\u2019\u2019;Write-Output INJECTED;\u2018\u2018b'`);
 });
 
+test("embedded text reaches PowerShell unchanged, as letters, digits and + / = only", { skip: !windows }, async () => {
+  const { psEmbeddedText } = await import("../src/powershell-quote.js");
+  const text = "a'b’c\"d $(calc) `e\r\né\u{1F600}";
+  const expression = psEmbeddedText(text);
+  assert.match(expression, /FromBase64String\('[A-Za-z0-9+/=]*'\)/);
+  assert.doesNotMatch(expression, /calc/);
+  const script = `[Console]::OutputEncoding = New-Object Text.UTF8Encoding $false; [Console]::Out.Write(${expression})`;
+  const result = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { encoding: "utf8" });
+  assert.equal(result.stdout, text, result.stderr);
+});
+
 test("a folder named with a typographic quote works as cwd and runs nothing from its name", { skip: !windows }, async () => {
   const plain = join(workspace, "John\u2019s Files");
   const hostile = join(workspace, "a\u2019;Write-Output INJECTED-BY-FOLDER-NAME;\u2018b");
@@ -139,11 +151,12 @@ test("output spool keeps small output in memory and streams large output to one 
   }
 });
 
-test("run_shell accepts fresh and shell_session is declared", () => {
+test("run_shell accepts fresh, and shell_session is offered only where a session persists", () => {
   assert.doesNotThrow(() => validateToolArguments("run_shell", { command: "x", fresh: true }));
   assert.throws(() => validateToolArguments("run_shell", { command: "x", fresh: "yes" }));
-  assert.ok(TOOL_DEFINITIONS.some((definition) => definition.function.name === "shell_session"));
-  assert.doesNotThrow(() => validateToolArguments("shell_session", { action: "status" }));
+  // Elsewhere every call is its own process: the tool could only say so.
+  assert.equal(TOOL_DEFINITIONS.some((definition) => definition.function.name === "shell_session"), windows);
+  if (windows) assert.doesNotThrow(() => validateToolArguments("shell_session", { action: "status" }));
   assert.throws(() => validateToolArguments("shell_session", { action: "explode" }));
 });
 

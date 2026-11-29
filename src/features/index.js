@@ -10,13 +10,37 @@
 //                unsupported platform (the embedded browser exists only in the
 //                desktop app). Checked once, when the process starts.
 //   definitions: tool definitions ({ type: "function", function: {...} }), optional.
-//                Host-only flags beside `function`: alwaysConfirm (every call asks the
-//                user, whatever CONFIRM_TOOLS or allow rules say; refused when unattended)
-//                and elevated (the approval prompt says it runs as Administrator).
+//                Host-only fields beside `function` (never sent to the model):
+//                alwaysConfirm: true  every call asks the user, whatever CONFIRM_TOOLS
+//                                     or allow rules say; refused when unattended.
+//                elevated: true       the approval prompt says it runs as Administrator.
+//                approval: "always"   every call asks (no Always allow); only a deny
+//                                     rule wins. "never": allowed unless a rule or a
+//                                     risk finding says otherwise.
+//                approvalDetail(args, context) → { approval_text, risk? } | null: the
+//                                     text an approval shows for this call (the change
+//                                     record behind an id); null keeps the usual text.
+//                formatApproval(request, color) → text: the approval text, built from
+//                                     the request the dispatcher asks with ({ name, args,
+//                                     risk, targets, details }: preflight details and
+//                                     assessment targets included). color is the
+//                                     terminal's colorizer (src/ui-helpers.js exports
+//                                     the shared risk and target lines).
+//                shellCommand: "local" the `command` argument is a shell command run on
+//                                     this computer: classified, parsed and approved like
+//                                     run_shell's (rules may name its folder and scripts),
+//                                     and shown like one.
+//                shellCommand: "remote" the `command` argument runs on other hosts:
+//                                     Always allow saves that exact command, on any host.
+//                subagents: false     subagents never get the tool (it changes EDITH
+//                                     itself: its configuration, hosts, scripts, bots).
 //                effect: (args) => "read-only" | "mutating" computes one call's effect
 //                from its arguments (a tool with looking and acting operations);
 //                such a tool is not listed in readOnly.
-//   readOnly:    names of its tools that never change anything (may run in parallel)
+//                evidence: false keeps a tool's calls out of the task record: they are
+//                EDITH's own validated bookkeeping, not an effect of the task (a bot's
+//                notebook), so they never leave a task with an unverified action.
+//   readOnly:   names of its tools that never change anything (may run in parallel)
 //   handlers:    { toolName: (args, context) => result } where context has
 //                { signal, state, featureStates, agentId, ui, headless }; state is
 //                this chat's feature state, featureStates every feature's state,
@@ -29,6 +53,14 @@
 //                in the approval text, blocked refuses the call unrun.
 //   assess:      { toolName: async (args, { headless, signal }) => assessment },
 //                optional approval-time checks (see assessFeatureTool)
+//   location:    { toolName: (args, { state }) => path | null | undefined },
+//                optional. For a tool that keeps a current directory of its
+//                own (the persistent session of run_shell): where this call's
+//                relative paths start. The approval checks of a shell command
+//                resolve its paths there instead of in the workspace.
+//                undefined: the workspace, as for every other tool. null: the
+//                tool has a current directory but it is not known; relative
+//                paths then count as outside the workspace.
 //   context():   optional { title, text } block for the model context, rebuilt
 //                every request (empty text is left out)
 //   guidance:    one line for the model's WORKFLOW FOCUS list, optional
@@ -51,13 +83,19 @@
 //                shell session; the next call then starts in the new one.
 //   onRequestFinished(event, { state, agentId }): after each request ends, optional;
 //                must return quickly (start background work, do not await it)
+//   settle(state):             resolves when the background work this state started has
+//                ended, optional (may be async). An unattended run awaits it, for a
+//                bounded time, before its agent quits (settleFeatureStates); a chat
+//                that closes does not wait, and disposeState cancels the work.
 //   turnNotes(state, turn):    { title: text } added to EDITH TURN CONTEXT, optional;
 //                turn is { userText, skills } (the current message, the chat's skills).
 //                Turn notes go at the end of the request, never in its cached prefix.
 //   parameters:  { toolName: { property: schema } }, optional. Extra optional
-//                parameters for a built-in tool's definition (the batch
-//                ledger's edit_file batch_link); the feature's dispatch hooks
-//                give them meaning.
+//                parameters for another tool's definition (the batch
+//                ledger's batch_link on edit_file, browser, graph_request);
+//                the feature's dispatch hooks give them meaning. The tool's
+//                own preflight, assess, approval detail and handler get the
+//                arguments without them (ownToolArgs).
 //   dispatch:    optional hooks that bind any tool call (including built-in
 //                ones) to the feature's state around dispatch. Each `ctx` is
 //                { state, featureStates, taskId, signal }; a hook that returns
@@ -91,12 +129,20 @@
 //     keepNewest(value) → boolean, optional: true keeps the newest recovery
 //                record carrying this value out of recovery pruning (a bot's
 //                chat reopens its last conversation, however old).
-//   requiredGroups(state): ids of on-demand tool groups this chat's turns
+//   requiredGroups(state, turn): ids of on-demand tool groups this chat's turns
 //                need loaded (a bot's chat needs the bots tools), optional.
+//                turn is { userText }: the message that starts the turn, so a
+//                feature can load its group on cues in it (the browser's
+//                tools for a website task).
 //   conversationRestored(state): a saved conversation was restored into the
 //                chat (/resume) and its history is on screen, optional. For
 //                what a feature shows beside the conversation: the session
 //                hook above restored its state before the view was cleared.
+//   webRoute:    { tool, label, group }, optional. Declares the feature's tool
+//                as where websites that need a sign-in or interaction go in
+//                this process (EDITH's browser in the desktop app). The
+//                always-sent prompt, web_fetch and the built-in skills then
+//                name it instead of the computer tool (src/web-routing.js).
 // Handler and hook contexts carry taskId: the active task's id, or null.
 //   resultImage: { toolName: (args, result) => path | null }, optional. A PNG or
 //                JPEG file the call produced for the model to look at (a page
@@ -106,13 +152,25 @@
 //                operations the host calls on a chat's feature state without
 //                importing the feature (runFeatureAction), e.g. the desktop's
 //                "close admin session" button.
-//   jobKinds:    { kind: { run, keep, evidence, label } }, optional. Scheduled
-//                jobs of this kind run directly in the scheduler, with no agent
-//                or model: run(job, { writeOutput }) resolves to
+//   jobKinds:    { kind: { run, keep, evidence, label, listed?, view? } }, optional.
+//                Scheduled jobs of this kind run directly in the scheduler, with
+//                no agent or model: run(job, { writeOutput }) resolves to
 //                { outcome, reply, notify, summary, result } (result: extra
 //                fields for the run's result), keep(result) returns the
 //                bounded fields stored on the job entry, evidence is the run
 //                record's evidence line and label names the job in errors.
+//                A job's options (validated by the feature before it calls
+//                addJob) are stored under the kind's own name: job[kind].
+//                Only its name and schedule can be edited.
+//                listed(job): extra fields list_scheduled_tasks shows for it;
+//                view(job): extra fields of the desktop Schedule page's view.
+//                Both return plain, bounded data.
+//   present:     { toolName: { label, target?, summary?, detail? } }, optional.
+//                How the feature's tool calls read in the step rows, the
+//                terminal and the activity line (src/tool-presentation.js):
+//                label is text or (args) => text, target(args) the text after
+//                it, summary(result, args) one line, detail(result, args) the
+//                expanded plain text. Plain text only, never HTML.
 //   background(): optional. Periodic work that belongs to no chat (Microsoft
 //                365 keeps its sign-in fresh). The long-lived EDITH processes
 //                (desktop, terminal, scheduler daemon) call it once after
@@ -133,8 +191,15 @@ import learning from "./learning.js";
 import bots from "./bots.js";
 import browser from "./browser.js";
 import msgraph from "./msgraph.js";
+import skillEdit from "./skill-edit.js";
+import documents from "./documents.js";
 import artifacts from "./artifacts.js";
 import { loadWindowsAdminPack } from "./windows-admin.js";
+import { declareInteractiveWebRoute } from "../web-routing.js";
+import { declareToolPresentations } from "../tool-presentation.js";
+import { declareApprovalFormats } from "../ui-helpers.js";
+import { declareCommandTools } from "../approvals.js";
+import { declareJobKinds } from "../schedule.js";
 
 const admin = await loadWindowsAdminPack();
 
@@ -142,7 +207,7 @@ const admin = await loadWindowsAdminPack();
 // is first: its "batch" group keeps its place at the top of the catalog.
 // New features go last, so the tools before them keep their place.
 const ALL_FEATURES = [batchLedger, shellSession, admin.scriptCheck, admin.health, admin.windowsEvents, admin.changes, learning,
-  admin.scripts, admin.elevation, admin.remoteHosts, bots, browser, msgraph, artifacts].filter(Boolean);
+  admin.scripts, admin.elevation, admin.remoteHosts, bots, browser, msgraph, skillEdit, documents, artifacts].filter(Boolean);
 
 // Whether a feature declaration supports a platform (see `platforms` above).
 export function supportsPlatform(feature, platform = process.platform) {
@@ -161,6 +226,23 @@ export function availableFeatures(features) {
 const FEATURES = availableFeatures(featuresForPlatform(ALL_FEATURES));
 
 export function featureList() { return FEATURES; }
+
+// Core wording about interactive web pages follows the feature that owns them.
+declareInteractiveWebRoute(FEATURES.find((feature) => feature.webRoute)?.webRoute ?? null);
+
+// How each feature's tool calls read (see `present` above). Declared for every
+// feature imported here, even one unavailable in this process: a label is
+// plain metadata, and a saved conversation may show that feature's steps.
+for (const feature of ALL_FEATURES) declareToolPresentations(feature.present);
+
+// How the approvals of feature tools read and are decided (formatApproval and
+// shellCommand on their definitions), and what list_scheduled_tasks shows of
+// a direct job kind: core modules never name a feature tool or kind.
+for (const feature of ALL_FEATURES) {
+  declareApprovalFormats(feature.definitions ?? []);
+  declareCommandTools(feature.definitions ?? []);
+}
+for (const feature of FEATURES) declareJobKinds(feature.jobKinds);
 
 // Runs a feature action (see `actions` above) on this chat's state of the
 // feature that declares it; undefined when no loaded feature does.
@@ -199,6 +281,10 @@ export function startFeatureBackground(features = FEATURES) {
 
 export const FEATURE_TOOL_DEFINITIONS = FEATURES.flatMap((feature) => feature.definitions ?? []);
 export const FEATURE_READ_ONLY_TOOLS = FEATURES.flatMap((feature) => feature.readOnly ?? []);
+// Names of feature tools declared with `evidence: false` (see `definitions` above).
+export const unrecordedTools = (features) => new Set(features.flatMap((feature) => feature.definitions ?? [])
+  .filter((definition) => definition.evidence === false).map((definition) => definition.function.name));
+export const FEATURE_UNRECORDED_TOOLS = unrecordedTools(FEATURES);
 // Guidance of features whose tools are always sent.
 export const FEATURE_CORE_GUIDANCE = FEATURES.filter((feature) => !feature.group).map((feature) => feature.guidance).filter(Boolean);
 
@@ -239,6 +325,12 @@ export async function disposeFeatureStates(states = {}) {
     Promise.resolve().then(() => feature.disposeState?.(states[feature.name]))));
 }
 
+// Resolves once every feature's background work for these states has ended.
+export async function settleFeatureStates(states = {}) {
+  await Promise.allSettled(FEATURES.map((feature) =>
+    Promise.resolve().then(() => feature.settle?.(states[feature.name]))));
+}
+
 export async function resetFeatureStates(states = {}) {
   await Promise.allSettled(FEATURES.map((feature) =>
     Promise.resolve().then(() => feature.resetState?.(states[feature.name]))));
@@ -276,10 +368,10 @@ export function featureTurnNotes(states = {}, turn = {}) {
 }
 
 // On-demand tool group ids the features need loaded for this chat's turns.
-export function featureRequiredGroups(states = {}) {
+export function featureRequiredGroups(states = {}, turn = {}, features = FEATURES) {
   const ids = [];
-  for (const feature of FEATURES) {
-    try { ids.push(...(feature.requiredGroups?.(states[feature.name]) ?? [])); } catch { /* best effort */ }
+  for (const feature of features) {
+    try { ids.push(...(feature.requiredGroups?.(states[feature.name], turn) ?? [])); } catch { /* best effort */ }
   }
   return ids;
 }
@@ -306,6 +398,18 @@ export function withFeatureParameters(definitions) {
     return { ...definition, function: { ...definition.function,
       parameters: { ...parameters, properties: { ...parameters.properties, ...added } } } };
   });
+}
+
+// A call's arguments as the tool's own code sees them: without the
+// parameters features added to its definition (see `parameters` above), which
+// belong to those features' dispatch hooks. The same object when it has none.
+export function ownToolArgs(name, args) {
+  if (!args || typeof args !== "object") return args;
+  const added = FEATURES.flatMap((feature) => Object.keys(feature.parameters?.[name] ?? {})).filter((key) => Object.hasOwn(args, key));
+  if (!added.length) return args;
+  const own = { ...args };
+  for (const key of added) delete own[key];
+  return own;
 }
 
 // --- Dispatch hooks (see `dispatch` above) ---------------------------------
@@ -396,10 +500,22 @@ export function restoreFeatureSessionFields(states = {}, saved = {}, taskId) {
 export function featurePreflight(tool, context = {}) {
   for (const feature of FEATURES) {
     const preflight = feature.preflight?.[tool?.name];
-    if (typeof preflight === "function") return preflight(tool.args ?? {}, context);
+    if (typeof preflight === "function") return preflight(ownToolArgs(tool.name, tool.args ?? {}), context);
   }
   return null;
 }
+// Where a tool call's relative paths start (see `location` above): a path,
+// null when the tool's current directory is not known, or undefined when no
+// feature says (the workspace).
+export function featureToolLocation(states = {}, tool) {
+  for (const feature of FEATURES) {
+    const locate = feature.location?.[tool?.name];
+    if (typeof locate !== "function") continue;
+    try { return locate(tool.args ?? {}, { state: states[feature.name] }); } catch { return null; }
+  }
+  return undefined;
+}
+
 // Approval-time assessment of a feature tool call, or null. An assessment is
 //   { blocked: result }            refuse with this result; nothing runs
 //   { findings, policy, targets }  findings ask like a risky shell command,
@@ -408,7 +524,7 @@ export function featurePreflight(tool, context = {}) {
 export async function assessFeatureTool(tool, options = {}) {
   for (const feature of FEATURES) {
     const assess = feature.assess?.[tool?.name];
-    if (assess) return assess(tool.args ?? {}, options);
+    if (assess) return assess(ownToolArgs(tool.name, tool.args ?? {}), options);
   }
   return null;
 }

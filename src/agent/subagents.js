@@ -22,7 +22,7 @@
 import { isReadOnlyTool } from "../tool-definitions.js";
 import { createAgentToolHandlers } from "../agent-tools.js";
 import { buildRequestMessages, toolResultMessage } from "../protocol.js";
-import { CLIENT_NOTE_PREFIX, measureRequest, shrinkToolResults, shortenEarlierResults, workingSetBoundary, WORKING_RESULT_CHARS } from "../context.js";
+import { CLIENT_NOTE_PREFIX, measureRequest, shrinkToolResults, leanResults } from "../context.js";
 import { memoryIndexText } from "../memory.js";
 import { featureContextCategories } from "../features/index.js";
 import { readProviders, matchModel, providerToolMode, isProviderDisabled } from "../providers.js";
@@ -41,25 +41,24 @@ const MAX_TASK_CHARS = 20_000;
 // Subagents work on the task, never on EDITH itself: no changes to EDITH's
 // configuration, memory, skills, schedules, saved hosts or scripts, or this
 // conversation's plan and workflows; nothing elevated; no further delegation;
-// no batch ledger (it belongs to the conversation's task).
+// no batch ledger (it belongs to the conversation's task). These are the
+// built-in tools left out; a feature leaves out its own with subagents: false
+// on the definition (src/features/index.js).
 export const SUBAGENT_EXCLUDED_TOOLS = new Set([
-  "delegate_task", "update_plan", "task_notes", "use_skill", "save_skill", "propose_plan",
+  "delegate_task", "update_plan", "task_notes", "use_skill", "save_skill", "propose_plan", "ask_user",
   "memory_save", "memory_delete",
-  "schedule_task", "cancel_scheduled_task", "health_schedule", "health_check_define", "health_baseline",
-  "bot_create", "bot_update", "bot_run", "bot_notebook", "bot_delete",
-  "shell_session", "run_shell_elevated", "admin_session",
-  "host_add", "host_update", "host_remove", "host_credential_set", "host_note",
-  "script_save", "script_delete", "script_generate_tests",
-  "batch_begin", "batch_interpret", "batch_read", "batch_report",
 ]);
 
 const nameOf = (definition) => definition.function?.name;
+
+// Whether a subagent may be given this tool definition.
+export const availableToSubagents = (definition) => definition?.subagents !== false && !SUBAGENT_EXCLUDED_TOOLS.has(nameOf(definition));
 
 // The definitions a profile's subagent may call, from the conversation's
 // current ones, plus submit_report. Returns { definitions, groups, missing }:
 // groups are tool groups to start loaded (a listed tool's group).
 export function subagentDefinitions(profile, rootDefinitions) {
-  const available = rootDefinitions.filter((definition) => !SUBAGENT_EXCLUDED_TOOLS.has(nameOf(definition)));
+  const available = rootDefinitions.filter(availableToSubagents);
   let chosen;
   let missing = [];
   if (profile.tools === "all") chosen = available;
@@ -197,17 +196,16 @@ export function installSubagents(ctx) {
     const { mode, tunables, toolset } = child;
     const categories = {
       "Tool approval": child.agent.readOnly ? "read-only subagent (changes are refused by the host)"
-        : (ctx.confirmTools?.(tunables) ?? tunables.confirmTools) ? "required" : "autonomous (no host confirmation)",
+        : ctx.confirmTools(tunables) ? "required" : "autonomous (no host confirmation)",
       ...(toolset.definitions.some((definition) => nameOf(definition) === "memory_search")
         ? { Memory: "Saved memories about the user (read one with memory_search):\n" + memoryIndexText() } : {}),
       ...featureContextCategories(),
     };
     const turnState = { now: new Date(), plan: [], activeSkills: [], currentImages: [], toolGroups: toolset.activeGroups() };
     // The child's whole history is one task: results outside its working set
-    // go shortened, as in the conversation's own task (turn-loop.js).
-    const lean = (items) => tunables.oldResultChars
-      ? shortenEarlierResults(items, workingSetBoundary(items, 0), Math.max(tunables.oldResultChars, WORKING_RESULT_CHARS)) : items;
-    return { build: (items) => buildRequestMessages(lean(items), mode, ctx.guidanceText, ctx.guidanceEnabled, [], toolset.definitions, categories, tunables.promptCaching, turnState) };
+    // go shortened, as in the conversation's own task (request-builder.js).
+    return { build: (items) => buildRequestMessages({ history: leanResults(items, 0, tunables), mode, guidance: ctx.guidanceText, guidanceEnabled: ctx.guidanceEnabled,
+      skills: [], toolDefinitions: toolset.definitions, categories, promptCaching: tunables.promptCaching, turnState, subagent: true }) };
   }
 
   // The child's decision points: stop on a task update, insist once on a
@@ -249,6 +247,9 @@ export function installSubagents(ctx) {
       },
       acceptsLastCalls: (tools) => tools.length === 1 && tools[0].name === SUBMIT_REPORT_NAME,
       roundLimitError: limitError,
+      // The request's time budget is shared: a subagent still asking for
+      // tools when it runs out is stopped, like one out of replies.
+      deadlineError: () => Object.assign(new Error(`The ${child.agent.label} subagent was stopped: the request used its time budget before it reported.`), { subagentStop: true }),
     };
   }
 
@@ -258,7 +259,7 @@ export function installSubagents(ctx) {
     return (tool) => {
       const { agent, current } = child;
       // Switching the chat to plan mode stops a subagent's changes too.
-      const planned = ctx.admitInMode?.(tool, child);
+      const planned = ctx.admitInMode(tool, child);
       if (planned) return planned;
       if (agent.readOnly && !isReadOnlyTool(tool.name, child.toolset.definitions, tool.args)) {
         return { error: `Not executed: the ${agent.label} subagent is read-only. Report what needs changing as a gap instead.`, not_executed: true, denied: true };
@@ -295,7 +296,8 @@ export function installSubagents(ctx) {
       history: [{ role: "user", content: briefing(profile, taskText(args), { mode }), sent_at: new Date().toISOString() }],
       mode,
       signal,
-      tunables: parent.tunables,
+      // A subagent on its own model gets that model's budget (runSubagent).
+      tunables: model?.selection ? { ...parent.tunables } : parent.tunables,
       sink,
       taskEvidence: parent.taskEvidence,
       toolLog: parent.toolLog ?? [],
@@ -303,13 +305,15 @@ export function installSubagents(ctx) {
       observed: new Set(),
       downloads: new Map(),
       stats: { rounds: 0, tool_calls: 0 },
+      // Its changes refused because a matching earlier one has an unknown effect.
+      blockedRetries: 0,
       maxRounds: () => profile.maxRounds,
       // Before a child dispatches, the conversation's recovery record is
       // saved again: there the delegate_task call is already marked in
       // flight (outcome unknown), and the shared task evidence now holds the
       // child's own in-flight actions. A failed save refuses the child's
       // changes, exactly as it would EDITH's.
-      checkpointTools: () => ctx.checkpoint(parent.tunables),
+      checkpointTools: () => ctx.checkpointAsync(parent.tunables),
       ...(model?.selection ? { apiOverrides: { selection: model.selection }, modelName: model.modelName } : {}),
     };
     child.affinity = child;
@@ -330,6 +334,7 @@ export function installSubagents(ctx) {
       onReply: () => { child.stats.rounds++; },
       onToolOutcome(tool, result, failed) {
         if (!failed) for (const ref of readSources(tool, result, child.downloads)) child.observed.add(ref);
+        if (result?.blocked_by_unknown) child.blockedRetries++;
       },
     });
     return child;
@@ -350,6 +355,7 @@ export function installSubagents(ctx) {
     child.sink.activity(`Started: ${String(args.task).replace(/\s+/g, " ").slice(0, 120)}`);
     let outcome;
     try {
+      if (child.apiOverrides?.selection) await ctx.refreshContextBudget(child, child.apiOverrides.selection);
       const result = await ctx.runRounds(child);
       outcome = result ?? { failed: "The subagent ended without a result." };
     } catch (error) {
@@ -360,7 +366,8 @@ export function installSubagents(ctx) {
       if (parent.current.desktopHolder === child) parent.current.desktopHolder = null;
     }
     const stats = { rounds: child.stats.rounds, tool_calls: child.stats.tool_calls, duration_ms: Date.now() - started };
-    const report = buildReport(outcome, { profile, observed: child.observed, changes: changesFrom(child.taskEvidence, child.ownActions), stats });
+    const report = buildReport(outcome, { profile, observed: child.observed, changes: changesFrom(child.taskEvidence, child.ownActions),
+      blockedRetries: child.blockedRetries, stats });
     recordDiagnostic("subagent_finished", { kind: profile.builtIn ? profile.name : "custom", outcome: report.status,
       rounds: stats.rounds, tool_calls: stats.tool_calls, duration_ms: stats.duration_ms, depth: child.depth });
     child.sink.activity(`Finished (${report.status}) after ${stats.rounds} replies and ${stats.tool_calls} tool calls`);

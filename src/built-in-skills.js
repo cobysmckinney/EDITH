@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { COMPUTER_SKILL_NAME, COMPUTER_SKILL_TEXT, COMPUTER_SKILL_SUMMARY } from "./computer-skill.js";
+import { hasOwnBrowser } from "./web-routing.js";
 
 const workflows = [
   ["ticket-triage", "Set category, priority and owner for helpdesk or issue tickets with evidence and verified writes. Use to triage, prioritize or route a queue.", "Triage the unassigned support queue using our priority rubric."],
@@ -16,11 +17,17 @@ const skills = [{
   example: "Inspect the current application and describe its visible state.",
 }, ...workflows.map(([name, description, example]) => ({
   name, description, example,
-  content: readFileSync(new URL(`./skills/${name}.md`, import.meta.url), "utf8"),
+  // A Windows checkout or a release built from one (git archive with
+  // core.autocrlf) has CRLF here; the skill budget counts characters.
+  content: readFileSync(new URL(`./skills/${name}.md`, import.meta.url), "utf8").replace(/\r\n?/g, "\n"),
 }))].map((skill) => ({ ...skill, builtIn: true, filename: "<built-in>", path: "<built-in>" }));
 
-export function readBuiltInSkills() {
-  return skills.map((skill) => ({ ...skill }));
+// Where EDITH has its own browser, websites are not this skill's work.
+const COMPUTER_DESCRIPTION_WITH_OWN_BROWSER = "Operate desktop apps through Cua: observe, act on one exact target, verify. Websites go to the browser tool; use this for a page only when it must be the user's own browser. Use when no faster web, file or shell route fits.";
+
+export function readBuiltInSkills({ ownBrowser = hasOwnBrowser() } = {}) {
+  return skills.map((skill) => (skill.name === COMPUTER_SKILL_NAME && ownBrowser
+    ? { ...skill, description: COMPUTER_DESCRIPTION_WITH_OWN_BROWSER } : { ...skill }));
 }
 
 const triggers = {
@@ -32,6 +39,9 @@ const triggers = {
   "troubleshooting": /\b(?:troubleshoot|diagnos\w*|debug|fix|repair)\b|\bnot working\b/i,
 };
 const GRAPHICAL_TASK = /\b(?:computer|screen|desktop|windows?|browser|web pages?|website|gui|click|app(?:lication)?|outlook|gmail)\b/i;
+// The same cues without the web ones. With EDITH's own browser a website task
+// loads the browser tools (that feature's requiredGroups) instead of this skill.
+const DESKTOP_TASK = /\b(?:computer|screen|desktop|windows?|gui|click|app(?:lication)?|outlook)\b/i;
 const SOURCE_REQUEST = /\b(?:sources?|citations?|documentation|references?)\b/i;
 const CONTINUATION = /^(?:(?:please|now)\s+)*(?:continue\b|keep going\b|next\s+(?:batch|ticket|thread|message|row|record|item)s?\b|do the next\b|same (?:workflow|task|process)\b|proceed with (?:those|the next)\b)/i;
 
@@ -45,17 +55,23 @@ function mentionsSkill(request, name) {
     new RegExp(`(^|[^a-z0-9])${escapeRegExp(word)}([^a-z0-9]|$)`, "i").test(request));
 }
 
-export function skillSummary(skill) {
-  const firstParagraph = skill.content.split(/\n\s*\n/).map((part) =>
+// The first paragraph of a skill's Markdown that is not a heading.
+export function firstParagraph(content) {
+  return String(content ?? "").split(/\n\s*\n/).map((part) =>
     part.replace(/^\s*#{1,6}\s+[^\n]*\n?/, "").replace(/\s+/g, " ").trim()
-  ).find((part) => part && !part.startsWith("#"));
-  return (skill.description || firstParagraph || "Personal workflow.").slice(0, 180);
+  ).find((part) => part && !part.startsWith("#")) ?? "";
+}
+
+export function skillSummary(skill) {
+  return (skill.description || firstParagraph(skill.content) || "Personal workflow.").slice(0, 180);
 }
 
 // Keep every workflow discoverable, but include full instructions only when
 // the task selects it. This also prevents personal skills from crowding out a
 // relevant workflow merely because their filenames sort first.
-export function skillsForTask(skills, request, { activeNames = [], computerUsed = false } = {}) {
+// ownBrowser: this run has EDITH's own browser, so web cues do not select the
+// computer-use skill.
+export function skillsForTask(skills, request, { activeNames = [], computerUsed = false, ownBrowser = false } = {}) {
   request = String(request || "");
   const problemTask = triggers.troubleshooting.test(request);
   const selectedNames = new Set(activeNames);
@@ -65,7 +81,7 @@ export function skillsForTask(skills, request, { activeNames = [], computerUsed 
       !(problemTask && ["browser-research", "inbox-triage"].includes(skill.name) &&
         !(skill.name === "browser-research" && SOURCE_REQUEST.test(request)));
     if (skill.name === COMPUTER_SKILL_NAME) {
-      const selected = named || computerUsed || GRAPHICAL_TASK.test(request);
+      const selected = named || computerUsed || (ownBrowser ? DESKTOP_TASK : GRAPHICAL_TASK).test(request);
       return selected ? { ...skill, selected: true } : { ...skill, selected: false, content: COMPUTER_SKILL_SUMMARY };
     }
     if (selectedNames.has(skill.name) || named || triggered) return { ...skill, selected: true };
@@ -77,15 +93,15 @@ export function skillsForTask(skills, request, { activeNames = [], computerUsed 
 // Carry an active workflow only across an unmistakable continuation. A new
 // task with its own workflow cues replaces the earlier selection immediately.
 // activeNames are workflows the model loaded with use_skill for this task.
-export function skillsForConversation(skills, userRequests, { computerUsed = false, activeNames = [] } = {}) {
+export function skillsForConversation(skills, userRequests, { computerUsed = false, activeNames = [], ownBrowser = false } = {}) {
   const current = userRequests.at(-1) || "";
-  const selected = skillsForTask(skills, current, { computerUsed, activeNames });
+  const selected = skillsForTask(skills, current, { computerUsed, activeNames, ownBrowser });
   if (selected.some(skill => skill.name !== COMPUTER_SKILL_NAME && skill.selected) || !CONTINUATION.test(current)) return selected;
   for (let index = userRequests.length - 2; index >= 0; index--) {
     const previous = userRequests[index];
     const prior = skillsForTask(skills, previous);
     const names = prior.filter(skill => skill.name !== COMPUTER_SKILL_NAME && skill.selected).map(skill => skill.name);
-    if (names.length) return skillsForTask(skills, current, { activeNames: [...names, ...activeNames], computerUsed });
+    if (names.length) return skillsForTask(skills, current, { activeNames: [...names, ...activeNames], computerUsed, ownBrowser });
     if (!CONTINUATION.test(previous)) break;
   }
   return selected;

@@ -1,0 +1,43 @@
+# Troubleshooting
+
+## Debug packs
+
+EDITH saves a debug pack automatically whenever something goes wrong: a failed request, a tool that throws, a failed recovery checkpoint, a failed scheduled task, an uncaught exception, or a crashed desktop window. Packs are written quietly to `~/.edith/debug` (one line in Activity, never a dialog), at most one per kind of failure a minute, newest 40 kept. Grab them later from that folder, or from Activity in the desktop app, where each saved pack can be copied or opened.
+
+Each pack is gzip-compressed JSON, base64 between BEGIN and END markers: versions, source hashes, safe configuration flags and counts, system and process memory, how much EDITH has stored (sessions, memories, schedules, logs), the failing error as a category, fingerprint and EDITH-relative stack frames, the agent's state (active request, round, recent tool timeline with durations and failure categories), and the last 400 events from the event log. Credentials, conversation and page content, tool arguments, memories, cookies, screenshots and profiles are left out. Incident phases are fixed safe categories, not raw tool names or user text. Base64 is encoding, not encryption.
+
+`/debug` lists saved packs; `/debug save` takes a snapshot now.
+
+## The debug command
+
+`node src/main.js debug` (`edith debug` where that command is installed, `npm run debug` in a checkout) saves a snapshot and prints its path. It needs neither npm nor a desktop that starts, and in an installed copy it runs in the active release, so the pack names that release.
+
+- `debug --latest` prints the newest pack for copying.
+- `debug --list` lists saved packs.
+- `debug --read [file]` shows what a pack holds in plain text (the newest saved one without a file): version, trigger, the incident with its stack frames, settings flags, the recent tool timeline with failure categories, and the last 30 events (`--events <n>` for more or fewer). Use it to see what a pack contains before sending it, or to read one you were sent. It prints only the fields a pack is built from, as bounded plain lines.
+- `debug --run` starts EDITH for a reproduction and saves a pack after `/exit`. Add `--print` to also print the new pack.
+
+`src/debug.js` exports `parseDebugPackFile`, `decodeDebugPack` and `describeDebugPack`.
+
+## The event log
+
+`~/.edith/logs` holds a metadata-only event log, one JSON line per event and one file per day: request start and finish (duration, rounds, tool calls, outcome), each model reply (duration, size, token counts), each tool call (name, operation, duration, result size, failure category), approvals, compactions, subagents, scheduled runs and incidents. It follows the same exclusions as debug packs. Files older than 30 days, or beyond 50 MB in total, are removed. Test runs do not write logs unless `EDITH_LOG=1`; `EDITH_LOG=0` turns logging off.
+
+## Checking an installation
+
+- `node src/main.js --version` prints the version, commit, channel and whether this is an installed copy or a git checkout.
+- `node src/main.js --help` lists the modes: `desktop`, `scheduler`, `run-job <id>`, `check`, `debug`, `export`, `import` and `uninstall`; no mode at all opens the terminal. A first argument that names no mode prints the usage and exits with code 2.
+- `node src/main.js check` unpacks the desktop runtime and test-starts it (the same check as `node src/desktop/launch.js --check`, run in the active release).
+
+## The desktop does not start
+
+"spawn UNKNOWN" when starting the desktop means Windows refused to start the runtime, usually because of an application-control policy (AppLocker, WDAC, Smart App Control) or antivirus. EDITH reports the runtime's path and the reason Windows gave. To check a computer without opening the app, run `node src/main.js check`. The runtime is not digitally signed: where policy allows only signed or approved programs, IT must allow it by path or file hash, or install with `-AllUsers` so it lives under Program Files (see [Installing and updating](installing.md#windows)).
+
+A shortcut started with `--detach` writes why the desktop could not start to `~/.edith/logs/desktop-launch-failed.txt` and opens it.
+
+## A model or provider problem
+
+- Messages fail at once with a time: the provider's usage limit is used up and no other saved provider serves the model (see [Providers and models](providers.md#usage-limits-and-paused-tasks)).
+- The model refuses to use tools, or says it cannot reach your computer: try `/tools test`, and switch the provider's tool mode (`/tools bridge` works through gateways that drop tool definitions).
+- Replies get cut off, or the model forgets the start of a long task, on a self-hosted server: EDITH may not know the model's context window; set it with `/context window <tokens>` (see [Context and recovery](context-and-recovery.md)).
+- A request stops after many steps: it reached `MAX_TOOL_ROUNDS` or the 30-minute `REQUEST_DEADLINE_MS`. Send a message (or `/continue`) to carry on.

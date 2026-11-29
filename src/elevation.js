@@ -70,18 +70,18 @@ import { PassThrough } from "node:stream";
 import { randomBytes } from "node:crypto";
 import { PowerShellSession, SESSION_HOST_SCRIPT, PIPE_PREFIX, listen, killProcessTree } from "./ps-session.js";
 import { workspaceDirectory } from "./workspace.js";
-import { psQuote } from "./powershell-quote.js";
+import { psQuote, psEmbeddedText } from "./powershell-quote.js";
+import { psReplyStatement, readReply } from "./powershell-reply.js";
 import { runPowerShellScript } from "./powershell-run.js";
 import { isScreenLocked } from "./screen-lock.js";
 import { recordDiagnostic } from "./diagnostics.js";
 import { readSavedConfig } from "./config.js";
+import { DEFAULT_ADMIN_IDLE_MINUTES, readSetting } from "./settings-registry.js";
 
-export const DEFAULT_ADMIN_IDLE_MINUTES = 15;
-const MAX_ADMIN_IDLE_MINUTES = 24 * 60;
+export { DEFAULT_ADMIN_IDLE_MINUTES };
 const UAC_ANSWER_TIMEOUT_MS = 5 * 60_000;
 const HELPER_EXIT_WAIT_MS = 5_000;
 const PID_POLL_MS = 250;
-const LAUNCH_MARK = "EDITH-LAUNCH:";
 const ERROR_CANCELLED = 1223;
 
 const systemRoot = () => process.env.SystemRoot || process.env.windir || "C:\\Windows";
@@ -89,7 +89,8 @@ const CMD_PATH = () => `${systemRoot()}\\System32\\cmd.exe`;
 const POWERSHELL_PATH = () => `${systemRoot()}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
 
 const ELEVATED_LABEL = "Windows PowerShell 5.1, elevated (Administrator) session";
-const ELEVATED_LOST_NOTE = "The elevated session ended, so its state (variables, location, imported modules) was lost; the next run_shell_elevated call starts a new one and Windows asks for UAC consent again.";
+const ELEVATED_REPLACED_NOTE = "The elevated session had ended since the previous command (EDITH did not end it), so this command ran in a new one, after Windows asked for UAC consent again: variables, location and imported modules from earlier commands are gone.";
+const ELEVATED_LOST_NOTE ="The elevated session ended, so its state (variables, location, imported modules) was lost; the next run_shell_elevated call starts a new one and Windows asks for UAC consent again.";
 
 // Injected by tests only (configureElevationForTests); never read from config
 // or the environment, so production always launches through UAC and always
@@ -117,7 +118,6 @@ const count = (outcome, extra = {}) => {
 
 // ---- launch ----------------------------------------------------------------
 
-const quotePs = psQuote;
 
 // The helper's loader: runs elevated, connects to the control pipe, checks the
 // pipe server is EDITH, authenticates and runs the host script it receives.
@@ -125,13 +125,13 @@ export function buildHelperLoader({ pipeName, token, serverPid }) {
   return [
     "$ErrorActionPreference = 'Stop'",
     "$edithUtf8 = New-Object System.Text.UTF8Encoding $false",
-    `$edithPipe = New-Object System.IO.Pipes.NamedPipeClientStream('.', ${quotePs(pipeName)}, [System.IO.Pipes.PipeDirection]::InOut, [System.IO.Pipes.PipeOptions]::Asynchronous)`,
+    `$edithPipe = New-Object System.IO.Pipes.NamedPipeClientStream('.', ${psQuote(pipeName)}, [System.IO.Pipes.PipeDirection]::InOut, [System.IO.Pipes.PipeOptions]::Asynchronous)`,
     "$edithPipe.Connect(15000)",
     "Add-Type -Namespace EdithElevation -Name NativePipe -MemberDefinition '[DllImport(\"kernel32.dll\", SetLastError = true)] public static extern bool GetNamedPipeServerProcessId(IntPtr pipe, out uint serverProcessId);'",
     "$edithServerPid = [uint32]0",
     "$edithServerOk = [EdithElevation.NativePipe]::GetNamedPipeServerProcessId($edithPipe.SafePipeHandle.DangerousGetHandle(), [ref]$edithServerPid)",
     `if (-not $edithServerOk -or $edithServerPid -ne ${Number(serverPid)}) { [Console]::Error.WriteLine('EDITH helper: the pipe server is not EDITH; stopping.'); $edithPipe.Dispose(); exit 3 }`,
-    `$edithHello = $edithUtf8.GetBytes(${quotePs(token)} + [char]10)`,
+    `$edithHello = $edithUtf8.GetBytes(${psQuote(token)} + [char]10)`,
     "$edithPipe.Write($edithHello, 0, $edithHello.Length)",
     "$edithPipe.Flush()",
     "$edithReader = New-Object System.IO.StreamReader($edithPipe, $edithUtf8)",
@@ -145,8 +145,7 @@ export function buildHelperLoader({ pipeName, token, serverPid }) {
 // stderr connected to EDITH's output pipes. Everything variable is hex or
 // base64, so nothing in it is special to cmd.
 export function buildHelperArguments({ pipeName, token, serverPid, outName, errName }) {
-  const loader = Buffer.from(buildHelperLoader({ pipeName, token, serverPid }), "utf8").toString("base64");
-  const command = `iex ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${loader}')))`;
+  const command = `iex (${psEmbeddedText(buildHelperLoader({ pipeName, token, serverPid }))})`;
   const powershell = `"${POWERSHELL_PATH()}" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ${command}`;
   return `/d /s /c "${powershell} <NUL 1>${PIPE_PREFIX}${outName} 2>${PIPE_PREFIX}${errName}"`;
 }
@@ -157,13 +156,13 @@ async function startProcessElevated({ file, args, signal }) {
   const script = [
     "$ErrorActionPreference = 'Stop'",
     "try {",
-    `  $p = Start-Process -FilePath ${quotePs(file)} -ArgumentList ${quotePs(args)} -Verb RunAs -WindowStyle Hidden -PassThru`,
-    `  [Console]::Out.Write(${quotePs(LAUNCH_MARK)} + (ConvertTo-Json -Compress -InputObject @{ ok = $true; pid = $p.Id }))`,
+    `  $p = Start-Process -FilePath ${psQuote(file)} -ArgumentList ${psQuote(args)} -Verb RunAs -WindowStyle Hidden -PassThru`,
+    `  ${psReplyStatement("@{ ok = $true; pid = $p.Id }")}`,
     "} catch {",
     "  $e = $_.Exception; $code = 0",
     "  while ($null -ne $e -and -not ($e -is [ComponentModel.Win32Exception])) { $e = $e.InnerException }",
     "  if ($null -ne $e) { $code = $e.NativeErrorCode }",
-    `  [Console]::Out.Write(${quotePs(LAUNCH_MARK)} + (ConvertTo-Json -Compress -InputObject @{ ok = $false; code = $code; message = $_.Exception.Message }))`,
+    `  ${psReplyStatement("@{ ok = $false; code = $code; message = $_.Exception.Message }")}`,
     "}",
   ].join("\n");
   const result = await runPowerShellScript(script, UAC_ANSWER_TIMEOUT_MS, signal);
@@ -172,10 +171,8 @@ async function startProcessElevated({ file, args, signal }) {
     if (result.outcome_unknown) throw new ElevationError("timeout", "Nobody answered the UAC prompt in time; the elevated session was not started.");
     throw new Error(result.error);
   }
-  const at = String(result.stdout).lastIndexOf(LAUNCH_MARK);
-  let reply = null;
-  try { reply = JSON.parse(String(result.stdout).slice(at + LAUNCH_MARK.length)); } catch { /* below */ }
-  if (at < 0 || !reply) throw new Error("The UAC launcher did not report a result.");
+  const reply = readReply(result.stdout).value;
+  if (!reply) throw new Error("The UAC launcher did not report a result.");
   if (!reply.ok) {
     const error = new Error(String(reply.message || "Start-Process failed."));
     error.nativeCode = reply.code;
@@ -359,11 +356,7 @@ export async function launchElevatedHost({ config, token, pipeName, signal }) {
 export function adminIdleTimeoutMs() {
   if (testOverrides?.idleMs) return testOverrides.idleMs;
   let minutes = DEFAULT_ADMIN_IDLE_MINUTES;
-  try {
-    const raw = readSavedConfig().ADMIN_IDLE_MINUTES;
-    const value = Number(String(raw ?? "").trim());
-    if (raw !== undefined && Number.isInteger(value) && value >= 1) minutes = Math.min(value, MAX_ADMIN_IDLE_MINUTES);
-  } catch { /* default */ }
+  try { minutes = readSetting("ADMIN_IDLE_MINUTES", readSavedConfig()); } catch { /* default */ }
   return minutes * 60_000;
 }
 
@@ -410,6 +403,7 @@ function sessionFor(state) {
     onStartFailure: startFailureResult,
     label: ELEVATED_LABEL,
     lostNote: ELEVATED_LOST_NOTE,
+    replacedNote: ELEVATED_REPLACED_NOTE,
     diagnosticName: "admin_session",
     captureKind: "run_shell_elevated",
     startupTimeoutMs: testOverrides?.startupTimeoutMs ?? 60_000,
@@ -451,6 +445,15 @@ export async function runElevated(owner, script, { signal, timeoutMs, cwd, onOut
   notify(state);
   if (result && !result.not_executed) result.elevated = true;
   return result;
+}
+
+// Where the next elevated command without cwd starts (the feature's
+// `location` hook): the elevated session's current location, null when that
+// is not known, undefined when no session exists yet (it starts in the
+// workspace).
+export function elevatedSessionLocation(owner) {
+  const session = resolveState(owner)?.session;
+  return session ? session.location : undefined;
 }
 
 export async function elevatedSessionStatus(owner) {

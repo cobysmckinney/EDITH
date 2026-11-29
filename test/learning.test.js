@@ -24,7 +24,8 @@ const { checkSkillSafety } = await import("../src/learning/safety.js");
 const { readSkillFile, undoSkillChange, skillHistory, recordSkillUse, restoreSkillVersion, HISTORY_DIR, ARCHIVE_DIR } = await import("../src/learning/skill-store.js");
 const { listSuggestions, readLearningConfig } = await import("../src/learning/state.js");
 const { runCurator, parseCuratorReply } = await import("../src/learning/curator.js");
-const { searchSessions, refreshSessionIndex, tokenize, readSessionExcerpt, messageTexts } = await import("../src/learning/session-index.js");
+const { searchSessions, refreshSessionIndex, tokenize, readSessionExcerpt, messageTexts, rankSessions } = await import("../src/learning/session-index.js");
+const { skillsForConversation } = await import("../src/built-in-skills.js");
 const { learningIdle, createLearner } = await import("../src/learning/learner.js");
 const { lastCurated } = await import("../src/learning/state.js");
 const { recalledMemoriesNote, skillHintsNote } = await import("../src/features/learning.js");
@@ -303,6 +304,84 @@ test("learned memories see the memory index and never overwrite a memory they do
   assert.deepEqual(parseReflection(JSON.stringify({ action: "save_memory", memory: { name: "x", description: "d", type: "fact", content: "c", project: "/home/me" } })), { action: "none" });
 });
 
+test("a learned memory records its conversation, and its notice can undo it while it is unchanged", async () => {
+  const { undoLearnedMemory } = await import("../src/learning/memory-undo.js");
+  const guess = (fields = {}) => ({ action: "save_memory", memory: { name: "uses-helix", description: "Uses the Helix editor", type: "preference", content: "Edits in Helix.", ...fields } });
+  const created = applyProposal(guess(), { mode: "auto", sessionId: "conv-42" });
+  assert.deepEqual([created.status, created.action, created.text], ["applied", "created", "EDITH saved a memory: uses-helix"]);
+  const stored = readMemory("uses-helix");
+  assert.deepEqual([stored.provenance, stored.learned_from], ["inferred", "conv-42"]);
+  assert.equal(created.version, Date.parse(stored.updated), "the notice carries the stamp Undo is checked against");
+  assert.match(readFileSync(join(CONFIG_DIR, "memory", "uses-helix.md"), "utf8"), /^learned_from: conv-42$/m);
+  // The record of what can be undone holds names and times, never the memory's text.
+  assert.doesNotMatch(readFileSync(join(CONFIG_DIR, "learning", "memory-undo.json"), "utf8"), /Helix/);
+  assert.throws(() => undoLearnedMemory("uses-helix", created.version + 1), /changed after EDITH saved it/);
+  assert.deepEqual(undoLearnedMemory("uses-helix", created.version), { action: "memory_deleted", name: "uses-helix", reactivated: null });
+  assert.equal(readMemory("uses-helix"), null);
+  assert.throws(() => undoLearnedMemory("uses-helix", created.version), /already gone/);
+
+  // Edited by the user since: no longer EDITH's to undo. The origin stays on record.
+  const again = applyProposal(guess(), { mode: "auto", sessionId: "conv-42" });
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  saveMemory({ ...guess().memory, content: "Edits in Helix and Vim.", provenance: "user-explicit" });
+  assert.throws(() => undoLearnedMemory("uses-helix", again.version), /changed after EDITH saved it/);
+  assert.deepEqual([readMemory("uses-helix").provenance, readMemory("uses-helix").learned_from], ["user-explicit", "conv-42"]);
+
+  // A memory that replaced another: undoing it makes the older one current again.
+  saveMemory({ name: "office-city", description: "Office city", type: "fact", content: "The office is in Berlin." });
+  const successor = applyProposal(guess({ name: "office-city-2", description: "Office city", content: "The office moved to Austin.", replaces: "office-city" }), { mode: "auto", sessionId: "conv-43" });
+  assert.equal(readMemory("office-city").status, "replaced");
+  assert.equal(undoLearnedMemory("office-city-2", successor.version).reactivated, "office-city");
+  assert.equal(readMemory("office-city").status, "active");
+
+  // Rewritten in place: there is no earlier text to put back, so no Undo is offered.
+  const rewritten = applyProposal(guess({ name: "office-city", description: "Office city", content: "The office is in Austin.", replaces: "office-city" }), { mode: "auto", sessionId: "conv-44" });
+  assert.deepEqual([rewritten.action, rewritten.version, rewritten.text], ["updated", null, "EDITH updated a memory: office-city"]);
+  assert.throws(() => undoLearnedMemory("office-city", Date.parse(readMemory("office-city").updated)), /changed after EDITH saved it/);
+  assert.equal(readMemory("office-city").learned_from, "conv-44");
+
+  // A model cannot claim an origin through memory_save.
+  const { memorySaveTool } = await import("../src/memory.js");
+  assert.match(memorySaveTool({ ...guess().memory, name: "claims-origin", learned_from: "conv-1" }).error, /Unsupported memory fields/);
+  assert.throws(() => saveMemory({ ...guess().memory, name: "bad-origin" }, { learnedFrom: "../etc" }), /Invalid conversation id/);
+});
+
+test("the Memory page's data shows provenance, scope, replacements and the conversation a memory came from", async () => {
+  const { memoriesView, undoLearnedMemoryFromDesktop } = await import("../src/desktop/data.js");
+  const { suggestionFromDesktop, learningView } = await import("../src/desktop/learning-data.js");
+  const conversationId = "2026-11-02T09-15-00-000-11111111-2222-3333-4444-555555555555";
+  const sessionId = saveSession({ messages: [{ role: "user", content: "Set up the Outlook rules for the finance mailbox" }, { role: "assistant", content: "Done." }], conversationId, model: "fixture", toolMode: "native", workspace }).id;
+  saveMemory({ name: "lives-in-lyon", description: "Lives in Lyon", type: "user", content: "Lives in Lyon.", provenance: "user-explicit" });
+  const learned = applyProposal({ action: "save_memory", memory: { name: "finance-rules", description: "Finance mailbox rules", type: "project", content: "Rules are server side.", project: "finance", application: "outlook" } },
+    { mode: "auto", sessionId: conversationId });
+  applyProposal({ action: "save_memory", memory: { name: "finance-rules-2", description: "Finance mailbox rules", type: "project", content: "Rules moved to the web app.", project: "finance", application: "outlook", replaces: "finance-rules" } },
+    { mode: "auto", sessionId: "conv-gone" });
+  const view = Object.fromEntries(memoriesView().map((memory) => [memory.name, memory]));
+  assert.deepEqual(Object.keys(view["finance-rules"]).sort(), ["application", "content", "description", "learnedFrom", "name", "observedAt", "project", "provenance", "replacedBy", "replaces", "status", "type", "updated"]);
+  assert.deepEqual([view["lives-in-lyon"].provenance, view["lives-in-lyon"].learnedFrom, view["lives-in-lyon"].status], ["user-explicit", null, "active"]);
+  assert.deepEqual([view["finance-rules"].provenance, view["finance-rules"].project, view["finance-rules"].application], ["inferred", "finance", "outlook"]);
+  assert.deepEqual([view["finance-rules"].status, view["finance-rules"].replacedBy, view["finance-rules-2"].replaces], ["replaced", "finance-rules-2", "finance-rules"]);
+  assert.deepEqual(view["finance-rules"].learnedFrom, { sessionId, title: "Set up the Outlook rules for the finance mailbox" });
+  assert.deepEqual(view["finance-rules-2"].learnedFrom, { sessionId: null, title: "" }, "a conversation that is no longer saved");
+  // Sessions main leaves out (a bot's) are not offered to open.
+  assert.equal(memoriesView([]).find((memory) => memory.name === "finance-rules").learnedFrom.sessionId, null);
+
+  // Undo from the notice, validated: a bad version and a memory EDITH did not create are refused.
+  assert.throws(() => undoLearnedMemoryFromDesktop("finance-rules-2", "1"), /Invalid memory/);
+  assert.throws(() => undoLearnedMemoryFromDesktop("lives-in-lyon", Date.parse(view["lives-in-lyon"].updated)), /changed after EDITH saved it/);
+  assert.equal(undoLearnedMemoryFromDesktop("finance-rules", learned.version).name, "finance-rules");
+
+  // Suggest mode: a proposed memory is listed for the Memory page, not among the skill suggestions.
+  const queued = applyProposal({ action: "save_memory", memory: { name: "prefers-tea", description: "Prefers tea", type: "preference", content: "Green tea, no sugar." } }, { mode: "suggest", sessionId: conversationId });
+  assert.match(queued.text, /^EDITH suggests remembering: Prefers tea\. Review it on the Memory page\.$/);
+  applyProposal({ action: "create_skill", skill: skill() }, { mode: "suggest", skills: [] });
+  assert.deepEqual(learningView().suggestions.map((item) => item.kind), ["skill"]);
+  assert.deepEqual(learningView().memorySuggestions.map((item) => [item.id, item.name, item.title, item.preview]), [[queued.suggestionId, "prefers-tea", "Prefers tea", "Green tea, no sugar."]]);
+  assert.deepEqual(suggestionFromDesktop(queued.suggestionId, "approve").memorySuggestions, []);
+  const approved = memoriesView().find((memory) => memory.name === "prefers-tea");
+  assert.deepEqual([approved.provenance, approved.learnedFrom.sessionId], ["inferred", sessionId]);
+});
+
 test("curator passes take a daily slot first, curateNow counts against the limit, and cancel aborts it", async () => {
   const learnerConfig = (extra = {}) => () => ({ mode: "auto", dailyLimit: 1, scheduled: false, minToolCalls: 5, nudgeEvery: 0, curateWeekly: true, ...extra });
   // The reflection uses the only slot: the weekly pass must not be marked done.
@@ -378,6 +457,39 @@ test("suggest mode queues proposals without applying them; approve applies, reje
   rejectSuggestion(listSuggestions()[0].id);
   assert.deepEqual(listSuggestions(), []);
   assert.throws(() => approveSuggestion("s-000000000000", []), /no longer pending/);
+});
+
+test("approving a suggestion that cannot be applied keeps it in the queue", async (t) => {
+  const { suggestionFromDesktop, learningView } = await import("../src/desktop/learning-data.js");
+  const { deleteMemory } = await import("../src/memory.js");
+  const proposed = { name: "uses-pwsh7", description: "Uses PowerShell 7", type: "preference", content: "Prefers pwsh 7." };
+  const queued = applyProposal({ action: "save_memory", memory: proposed }, { mode: "suggest" });
+  // By the time the user approves, the name is taken by a memory they stated.
+  saveMemory({ ...proposed, content: "Typed by the user.", provenance: "user-explicit" });
+  assert.deepEqual(approveSuggestion(queued.suggestionId, []).reasons, ["memory_exists"]);
+  assert.throws(() => suggestionFromDesktop(queued.suggestionId, "approve"), /could not apply it \(memory_exists\)\. The suggestion is still listed/);
+  assert.deepEqual(learningView().memorySuggestions.map((item) => item.id), [queued.suggestionId]);
+  assert.equal(readMemory("uses-pwsh7").content, "Typed by the user.");
+  // Once the obstacle is gone the same suggestion applies, and only then leaves the queue.
+  deleteMemory("uses-pwsh7");
+  assert.deepEqual(suggestionFromDesktop(queued.suggestionId, "approve").memorySuggestions, []);
+  assert.equal(readMemory("uses-pwsh7").content, "Prefers pwsh 7.");
+
+  // A skill whose file cannot be written (a failing rename) is kept as well.
+  const fs = (await import("node:fs")).default;
+  const { syncBuiltinESMExports } = await import("node:module");
+  const pending = applyProposal({ action: "create_skill", skill: skill() }, { mode: "suggest", skills: [] });
+  const rename = fs.renameSync;
+  t.mock.method(fs, "renameSync", (from, to) => {
+    if (String(to).startsWith(SKILLS_DIR)) throw Object.assign(new Error("EPERM: operation not permitted, rename"), { code: "EPERM" });
+    return rename(from, to);
+  });
+  syncBuiltinESMExports();
+  try { assert.throws(() => approveSuggestion(pending.suggestionId, []), /EPERM/); }
+  finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
+  assert.deepEqual(listSuggestions().map((item) => item.id), [pending.suggestionId]);
+  assert.equal(approveSuggestion(pending.suggestionId, []).action, "created");
+  assert.deepEqual(listSuggestions(), []);
 });
 
 // --- Curator ------------------------------------------------------------------------------------
@@ -512,8 +624,8 @@ const isReflection = (messages) => typeof messages[0]?.content === "string" && m
 function scriptedAgent({ rounds = 5, reflect, dependencies = {} } = {}) {
   const sent = [];
   let step = 0;
-  const api = async (messages, _onText, _signal, options) => {
-    if (isReflection(messages)) { sent.push({ reflection: true, messages, options }); return reflect(messages, options); }
+  const api = async (messages, _onText, signal, options) => {
+    if (isReflection(messages)) { sent.push({ reflection: true, messages, options }); return reflect(messages, options, signal); }
     sent.push({ reflection: false });
     if (++step <= rounds) return toolCall("check_spooler", { command: `Get-Service Spooler -ComputerName prn0${step}` });
     step = 0; // every request: `rounds` tool calls, then a final reply
@@ -545,6 +657,20 @@ test("a qualifying task triggers exactly one non-blocking reflection that learns
   const notice = ui.events.find((event) => event[0] === "learned")?.[1];
   assert.equal(notice.text, "EDITH learned a new skill: restart-print-spooler");
   assert.equal(notice.version, 1);
+  await agent.quit();
+});
+
+test("a memory saved by the review is announced with what Undo needs and records the chat's conversation", async () => {
+  const { undoLearnedMemory } = await import("../src/learning/memory-undo.js");
+  const proposal = { action: "save_memory", memory: { name: "print-servers", description: "Print servers are prn01 to prn05", type: "fact", content: "The print servers are prn01 to prn05." } };
+  const { agent, ui } = scriptedAgent({ reflect: async () => final(JSON.stringify(proposal)) });
+  await agent.start();
+  await agent.submit("The print spooler on prn01 is stuck, fix it");
+  await learningIdle();
+  const notice = learnedNotice(ui.events.find((event) => event[0] === "learned")[1], 1);
+  assert.deepEqual([notice.kind, notice.status, notice.action, notice.name, notice.text], ["memory", "applied", "created", "print-servers", "EDITH saved a memory: print-servers"]);
+  assert.equal(readMemory("print-servers").learned_from, agent.conversationId);
+  assert.equal(undoLearnedMemory(notice.name, notice.version).action, "memory_deleted");
   await agent.quit();
 });
 
@@ -587,6 +713,53 @@ test("scheduled (headless) runs and the daily limit skip reflection", async () =
   assert.equal(limited.sent.filter((entry) => entry.reflection).length, 0);
   await limited.agent.quit();
   assert.deepEqual(readLearningConfig({ LEARNING: "SUGGEST", LEARNING_DAILY_LIMIT: "x" }), { mode: "suggest", dailyLimit: 20, scheduled: false, minToolCalls: 5, nudgeEvery: 8, curateWeekly: false });
+});
+
+// A reflection reply that arrives after `delayMs`, or rejects when its request is aborted.
+function slowReflection(delayMs, calls) {
+  return (_messages, options, signal) => new Promise((resolve, reject) => {
+    calls.push("started");
+    const timer = setTimeout(() => { calls.push("answered"); resolve(final(JSON.stringify({ action: "create_skill", skill: skill() }))); }, delayMs);
+    signal.addEventListener("abort", () => { clearTimeout(timer); calls.push("aborted"); reject(signal.reason); });
+  });
+}
+
+test("with LEARNING_SCHEDULED=1 a scheduled run lets its reflection finish before it quits", async () => {
+  config("LEARNING_SCHEDULED=1\n");
+  const { addJob } = await import("../src/schedule.js");
+  const { runJobHere } = await import("../src/scheduler.js");
+  const job = addJob({ name: "Spooler check", schedule: "every 6h", prompt: "Check the print spooler on every print server" });
+  const calls = [];
+  const reflect = slowReflection(150, calls);
+  let step = 0;
+  const api = async (messages, _onText, signal, options) => {
+    if (isReflection(messages)) return reflect(messages, options, signal);
+    return ++step <= 5 ? toolCall("check_spooler", { command: `Get-Service Spooler -ComputerName prn0${step}` }) : final("All spoolers are running.");
+  };
+  const result = await runJobHere(job.id, { createAgent: (ui, dependencies) => createAgent(ui,
+    { ...dependencies, executeLlmCall: api, loadCustomTools: async () => [custom("check_spooler", () => ({ content: "Running" }))] }) });
+  assert.equal(result.reply, "All spoolers are running.");
+  assert.deepEqual(calls, ["started", "answered"], "the reflection was not aborted by the run quitting");
+  assert.equal(readSkillFile("restart-print-spooler").meta.origin, "learned");
+  assert.equal(JSON.parse(readFileSync(join(CONFIG_DIR, "learning", "state.json"), "utf8")).reflections, 1);
+});
+
+test("waiting for background work is bounded, and a chat that quits still cancels its reflection", async () => {
+  const calls = [];
+  const { agent } = scriptedAgent({ reflect: slowReflection(60_000, calls) });
+  await agent.start();
+  await agent.submit("The print spooler on prn01 is stuck, fix it");
+  assert.equal(await agent.settleBackground(50), false, "still running when the bound is reached");
+  await agent.quit();
+  await learningIdle();
+  assert.deepEqual(calls, ["started", "aborted"]);
+  assert.equal(existsSync(join(SKILLS_DIR, "restart-print-spooler.md")), false);
+  // Nothing in flight: settled at once.
+  const idle = scriptedAgent({ rounds: 1, reflect: async () => assert.fail("a one-step task is not reviewed") });
+  await idle.agent.start();
+  await idle.agent.submit("what time is it");
+  assert.equal(await idle.agent.settleBackground(50), true);
+  await idle.agent.quit();
 });
 
 test("using a skill records its stats, and a fixed failure asks the reflection to patch it", async () => {
@@ -712,11 +885,41 @@ test("learned notices are sanitized, become a chat row, and can be marked undone
   const row = applyChatEvent(chat, { type: "learned", notice: notebook }).entries.at(-1);
   assert.deepEqual([row.learned.kind, row.learned.name, row.learned.undoable], ["notebook", "b0b0b0b0", true]);
   assert.equal(applyChatEvent(chat, { type: "learned", notice: { ...notebook, kind: "memory" } }).entries.at(-1).learned.undoable, false);
+  // A memory the learning loop created can be undone with its stamp; one it rewrote, or only suggested, cannot.
+  const memory = learnedNotice({ kind: "memory", status: "applied", action: "created", name: "uses-helix", version: 1_764_000_000_000, text: "EDITH saved a memory: uses-helix" }, 10);
+  const memoryRow = (notice) => applyChatEvent(chat, { type: "learned", notice }).entries.at(-1).learned;
+  assert.deepEqual([memoryRow(memory).kind, memoryRow(memory).undoable, memoryRow(memory).version], ["memory", true, 1_764_000_000_000]);
+  assert.equal(memoryRow({ ...memory, action: "updated", version: null }).undoable, false);
+  assert.equal(memoryRow({ ...memory, status: "queued", version: null }).undoable, false);
   const store = { ...createStore(), chats: { "chat-aaaaaaaaaaaa": chat } };
   const undone = markLearnedUndone(store, "chat-aaaaaaaaaaaa", entry.id);
   assert.equal(undone.chats["chat-aaaaaaaaaaaa"].entries.at(-1).learned.undone, true);
   assert.equal(undone.chats["chat-aaaaaaaaaaaa"].entries.at(-1).learned.undoable, false);
   assert.equal(markLearnedUndone(store, "chat-aaaaaaaaaaaa", "missing"), store);
+});
+
+test("Memory page view helpers: origin tag, scope, replaced memories and the facts of a memory", async () => {
+  const { provenanceTag, scopeTags, splitMemories, memoryFacts, matchesMemory } = await import("../src/desktop/renderer/memory-view.js");
+  const stated = { name: "lives-in-lyon", description: "Lives in Lyon", content: "Lives in Lyon.", provenance: "user-explicit", status: "active", learnedFrom: null };
+  const old = { name: "rules", description: "Old rules", content: "Server side.", provenance: "inferred", project: "finance", application: "outlook", status: "replaced", replacedBy: "rules-2", learnedFrom: { sessionId: "s1", title: "Set up the rules" }, observedAt: "2026-11-02T09:15:00.000Z" };
+  const current = { name: "rules-2", description: "New rules", content: "In the web app.", provenance: "inferred", status: "active", replaces: "rules", learnedFrom: { sessionId: null, title: "" } };
+  const legacy = { name: "note", description: "A note", content: "Text.", provenance: "legacy", status: "active" };
+  assert.deepEqual(provenanceTag(stated), { label: "You told EDITH", tone: "tag-sage" });
+  assert.deepEqual(provenanceTag(old), { label: "EDITH inferred", tone: "tag-brass" });
+  assert.equal(provenanceTag(legacy), null);
+  assert.deepEqual(scopeTags(old), ["Project finance", "App outlook"]);
+  assert.deepEqual(scopeTags(stated), []);
+  const all = [stated, old, current, legacy];
+  assert.deepEqual(splitMemories(all).current.map((memory) => memory.name), ["lives-in-lyon", "rules-2", "note"]);
+  assert.deepEqual(splitMemories(all).replaced.map((memory) => memory.name), ["rules"]);
+  assert.deepEqual(memoryFacts(stated, all), [["Source", "You told EDITH this."]]);
+  assert.deepEqual(memoryFacts(old, all, () => "Nov 2"), [["Source", "EDITH inferred this; it may be wrong."], ["Applies to", "Project finance, App outlook"],
+    ["Learned in", "Set up the rules"], ["Observed", "Nov 2"], ["Replaced by", "New rules. EDITH no longer uses this one."]]);
+  assert.deepEqual(memoryFacts(current, all), [["Source", "EDITH inferred this; it may be wrong."], ["Learned in", "A conversation that is no longer saved"],
+    ["Replaces", "Old rules. Forgetting this memory makes that one current again."]]);
+  assert.deepEqual(memoryFacts(legacy, all), []);
+  assert.equal(matchesMemory(old, "server"), true);
+  assert.equal(matchesMemory(old, "tea"), false);
 });
 
 test("skill badges, stats text and the learning setting", () => {
@@ -729,4 +932,22 @@ test("skill badges, stats text and the learning setting", () => {
   assert.equal(skillStatsText({ stats: { uses: 1, successes: 1 } }), "Used 1 time · 1 worked");
   assert.deepEqual(desktopSettingsChanges({ learningMode: "suggest" }), { LEARNING: "suggest" });
   assert.throws(() => desktopSettingsChanges({ learningMode: "always" }), /learns/);
+});
+
+test("redaction leaves ordinary prose, token counts and paths alone and still removes secrets", () => {
+  for (const plain of ["Press the Windows-key then type cmd", "public-key authentication", "per-token cost", "max_tokens = 2000", "tokens: 1500",
+    "https://portal.example.com/app/tickets/queue/unassigned/view2/list-all-items", "/usr/local/lib/python3/site-packages/requests/adapters"]) {
+    assert.equal(containsSecret(plain), false, plain);
+  }
+  assert.equal(redactText("Connect-Server -Password hunter2"), "Connect-Server -Password <redacted>");
+  assert.equal(redactText("tool --key abc123"), "tool --key <redacted>");
+  assert.equal(containsSecret("token = abc123def"), true);
+  assert.equal(containsSecret("aGVsbG8gd29ybGQgdGhpcyBpcyBhIHNlY3JldCB0b2tlbiAxMjM0NTY3ODkw"), true);
+});
+
+test("session search and skill matching treat names and query words as text", () => {
+  const index = { docs: { a: { tf: { typeerror: 1, widget: 1 }, length: 2, savedAt: "1" }, b: { tf: { constructor: 2 }, length: 2, savedAt: "2" } } };
+  assert.deepEqual(rankSessions(index, "TypeError: Widget is not a constructor").map((entry) => entry.id).sort(), ["a", "b"]);
+  const skills = [{ name: "c++ tips", content: "x", description: "" }, { name: "todo (wip", content: "y", description: "" }];
+  assert.doesNotThrow(() => skillsForConversation(skills, ["use the todo and c++ tips please"]));
 });

@@ -2,11 +2,11 @@
 // (~/.edith/hosts/<name>/facts.json). No secrets live here: a host names its
 // credential by credential_ref only; the DPAPI-protected credential file is
 // handled by credentials.js in the main process.
-import { readFileSync, writeFileSync, mkdirSync, renameSync, rmSync, existsSync } from "node:fs";
+import { readFileSync, rmSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import { CONFIG_DIR } from "./constants.js";
+import { replaceJsonStoreFile } from "./store-file.js";
 
 export const HOSTS_PATH = join(CONFIG_DIR, "hosts.json");
 export const HOST_FACTS_DIR = join(CONFIG_DIR, "hosts");
@@ -111,12 +111,7 @@ export function readHosts(path = HOSTS_PATH) {
 }
 
 function writeHosts(hosts, path = HOSTS_PATH) {
-  mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
-  const temporary = `${path}.${randomUUID()}.tmp`;
-  try {
-    writeFileSync(temporary, `${JSON.stringify({ hosts }, null, 2)}\n`, { mode: 0o600, flag: "wx" });
-    renameSync(temporary, path);
-  } finally { rmSync(temporary, { force: true }); }
+  replaceJsonStoreFile(path, { hosts });
 }
 
 export function getHost(name, hosts = readHosts()) {
@@ -133,6 +128,18 @@ export function addHost(input, path = HOSTS_PATH) {
   return host;
 }
 
+// The record `changes` would make of `host` (null resets a field), validated.
+// Nothing is written: host_update's approval check looks at this first.
+export function applyHostChanges(host, changes = {}) {
+  const merged = { ...host, ...changes };
+  for (const [key, value] of Object.entries(changes)) if (value === null) delete merged[key];
+  // Switching transport resets fields that only applied to the old one.
+  if (changes.transport && changes.transport !== host.transport) {
+    for (const key of ["auth", "use_ssl", "credential_ref", "user", "os"]) if (!(key in changes)) delete merged[key];
+  }
+  return normalizeHost(merged);
+}
+
 // Applies `changes` (any host field except name) to an existing host.
 export function updateHost(name, changes = {}, path = HOSTS_PATH) {
   if (!changes || typeof changes !== "object" || Array.isArray(changes)) fail("changes must be an object.");
@@ -140,13 +147,7 @@ export function updateHost(name, changes = {}, path = HOSTS_PATH) {
   const hosts = readHosts(path);
   const index = hosts.findIndex((host) => host.name === String(name ?? "").trim().toLowerCase());
   if (index < 0) fail(`No host named ${name}. Use host_list to see the inventory.`);
-  const merged = { ...hosts[index], ...changes };
-  for (const [key, value] of Object.entries(changes)) if (value === null) delete merged[key];
-  // Switching transport resets fields that only applied to the old one.
-  if (changes.transport && changes.transport !== hosts[index].transport) {
-    for (const key of ["auth", "use_ssl", "credential_ref", "user", "os"]) if (!(key in changes)) delete merged[key];
-  }
-  const host = normalizeHost(merged);
+  const host = applyHostChanges(hosts[index], changes);
   hosts[index] = host;
   writeHosts(hosts, path);
   return host;
@@ -205,12 +206,7 @@ export function readFacts(name, root = HOST_FACTS_DIR) {
 
 function writeFacts(record, root = HOST_FACTS_DIR) {
   const path = factsPath(record.host, root);
-  mkdirSync(join(path, ".."), { recursive: true, mode: 0o700 });
-  const temporary = `${path}.${randomUUID()}.tmp`;
-  try {
-    writeFileSync(temporary, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600, flag: "wx" });
-    renameSync(temporary, path);
-  } finally { rmSync(temporary, { force: true }); }
+  replaceJsonStoreFile(path, record);
   return path;
 }
 

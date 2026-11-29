@@ -11,17 +11,15 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runPowerShellScript } from "./powershell-run.js";
-import { psQuote } from "./powershell-quote.js";
+import { psQuote, psEmbeddedText } from "./powershell-quote.js";
 
-const toBase64 = (text) => Buffer.from(String(text), "utf8").toString("base64");
-const decode = (base64) => `[System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${base64}'))`;
 
 export function powerShellJsonScript(body, { params = {}, directory }) {
   return [
     "$ErrorActionPreference = 'Stop'",
     "$ProgressPreference = 'SilentlyContinue'",
-    `$EdithDir = ${decode(toBase64(directory))}`,
-    `$params = ${decode(toBase64(JSON.stringify(params)))} | ConvertFrom-Json`,
+    `$EdithDir = ${psEmbeddedText(directory)}`,
+    `$params = ${psEmbeddedText(JSON.stringify(params))} | ConvertFrom-Json`,
     "$__resultPath = Join-Path $EdithDir 'result.json'",
     "function Write-EdithResult($value) {",
     "  $json = ConvertTo-Json -InputObject $value -Depth 8 -Compress",
@@ -79,8 +77,8 @@ export function remotePowerShellBody(body, { params = {}, files = [], connect })
   ].join("\n");
   return [
     connect,
-    `$__remoteScript = [scriptblock]::Create(${decode(toBase64(remote))})`,
-    `$__remoteParams = ${decode(toBase64(JSON.stringify(params)))}`,
+    `$__remoteScript = [scriptblock]::Create(${psEmbeddedText(remote)})`,
+    `$__remoteParams = ${psEmbeddedText(JSON.stringify(params))}`,
     `$__reply = Invoke-Command @__connect -ScriptBlock $__remoteScript -ArgumentList $__remoteParams, ([string[]]@(${files.map(psQuote).join(", ")}))`,
     "$__connect = $null",
     "$__reply = @($__reply) | Select-Object -Last 1",
@@ -105,7 +103,7 @@ export async function runPowerShellJson(body, { params = {}, timeoutMs = 60_000,
     const scriptPath = join(directory, "script.ps1");
     const script = remote ? remotePowerShellBody(body, { params, files, connect: remote.connect }) : body;
     writeFileSync(scriptPath, powerShellJsonScript(script, { params, directory }), { encoding: "utf8", mode: 0o600 });
-    const loader = `& ([scriptblock]::Create([System.IO.File]::ReadAllText(${decode(toBase64(scriptPath))}, [System.Text.Encoding]::UTF8)))`;
+    const loader = `& ([scriptblock]::Create([System.IO.File]::ReadAllText(${psEmbeddedText(scriptPath)}, [System.Text.Encoding]::UTF8)))`;
     const result = await run(loader, timeoutMs, signal);
     if (result.error) return result;
     const text = readOptional(join(directory, "result.json"));

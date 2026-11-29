@@ -1,0 +1,291 @@
+// The chat manager's parts outside src/desktop/chats.js (#264): the replay
+// buffer and open-chat list store, bot run reports, the background handoff,
+// the session rules main.js's handlers call (resumeInto, saveConversation,
+// deleteConversation) and the provider rules (providers-controller.js).
+// No Electron: fakes, or real agents with mock model replies in an isolated home.
+import test, { after } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const fixture = mkdtempSync(join(tmpdir(), "edith-chats-split-"));
+const originalCwd = process.cwd();
+const originalEnv = { ...process.env };
+const home = join(fixture, "home");
+const workspace = join(fixture, "workspace");
+mkdirSync(home); mkdirSync(workspace);
+process.env.HOME = home; process.env.USERPROFILE = home;
+process.chdir(workspace);
+for (const [key, value] of Object.entries({ API_URL: "https://fixture.invalid/v1", API_KEY: "fixture-not-a-secret", MODEL: "fixture", TOOL_MODE: "native" })) process.env[key] = value;
+const { CONFIG_PATH, CONFIG_DIR, SESSION_DIR } = await import("../src/constants.js");
+mkdirSync(CONFIG_DIR, { recursive: true });
+writeFileSync(CONFIG_PATH, "API_URL=https://fixture.invalid/v1\nAPI_KEY=fixture-not-a-secret\nMODEL=fixture\nTOOL_MODE=native\n");
+const { createAgent } = await import("../src/agent.js");
+const { finishReply } = await import("../src/api.js");
+const { listSessions, groupSessionsByConversation } = await import("../src/sessions.js");
+const chats = await import("../src/desktop/chats.js");
+const { createReplayBuffer } = await import("../src/desktop/chats/replay-buffer.js");
+const { createChatListStore, validSelection } = await import("../src/desktop/chats/chat-list-store.js");
+const { createBotReports } = await import("../src/desktop/chats/bot-reports.js");
+const { createBackgroundHandoff, BACKGROUND_NOTES } = await import("../src/desktop/chats/background-handoff.js");
+const { createProvidersController } = await import("../src/desktop/providers-controller.js");
+after(() => {
+  process.chdir(originalCwd);
+  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
+  Object.assign(process.env, originalEnv);
+  rmSync(fixture, { recursive: true, force: true });
+});
+
+const final = (text) => finishReply({ role: "assistant", content: text }, "stop");
+async function until(condition, label = "condition") {
+  for (let i = 0; i < 600; i++) { if (condition()) return; await new Promise((resolve) => setTimeout(resolve, 5)); }
+  throw new Error(`Timed out waiting for ${label}`);
+}
+
+// --- The modules moved out of chats.js -------------------------------------------
+
+test("the replay buffer and list store are their own modules, still exported by chats.js", () => {
+  assert.equal(chats.createReplayBuffer, createReplayBuffer);
+  assert.equal(chats.createChatListStore, createChatListStore);
+  assert.equal(chats.validSelection, validSelection);
+  const buffer = createReplayBuffer({ events: 2, chars: 1000 });
+  for (let seq = 1; seq <= 3; seq++) buffer.push({ type: "message", seq, entry: { id: seq, text: `m${seq}` } });
+  const view = buffer.view();
+  assert.equal(view.truncated, true);
+  assert.deepEqual(view.events.map((event) => event.seq), [2, 3]);
+  const path = join(fixture, "list.json");
+  const store = createChatListStore(path);
+  assert.equal(store.load(), null);
+  store.save({ activeChatId: "chat-0123456789ab", chats: [{ id: "chat-0123456789ab", title: "One", selection: { providerId: "local", model: " m " } }, { id: "bad" }] });
+  assert.deepEqual(store.load().chats.map((chat) => [chat.id, chat.title, chat.selection]), [["chat-0123456789ab", "One", { providerId: "local", model: "m" }]]);
+  assert.equal(JSON.parse(readFileSync(path, "utf8")).version, 1);
+});
+
+// A chat as the bot reports and background handoff see it.
+function fakeChat(id, fields = {}) {
+  const messages = [], posts = [], quits = [];
+  return {
+    id, botId: null, closing: null, background: null, starting: false, restoreSessionId: null, unseen: false, lastOutcome: null, lastActivity: 0,
+    unrecordedRuns: [], reportedRuns: new Set(), posts, messages, quits,
+    ui: { prompting: false, message: (role, text) => messages.push([role, text]), cancelModal() {} },
+    agent: { ready: true, busy: false, conversation: [{}], recoveryId: `rec-${id}`, postMessage: (post) => { posts.push(post); return true; },
+      quit: async () => { quits.push(id); }, persistConversation: () => `saved-${id}`, cancel() {} },
+    ...fields,
+  };
+}
+
+test("bot run reports are placed in an idle bot chat, oldest first, and wait while it works", () => {
+  const chat = fakeChat("chat-aaaaaaaaaaaa", { botId: "0123abcd" });
+  const open = new Map([[chat.id, chat]]);
+  let working = true, persisted = 0, statuses = 0;
+  const reported = [];
+  const bots = {
+    reports: () => ({ runs: [{ started: "2026-01-01T00:00:00Z", outcome: "Finished", report: "one" }, { started: "2026-01-02T00:00:00Z", outcome: "Failed", report: "two" }], earlier: 0 }),
+    post: (run) => ({ note: run.started, text: run.report }),
+    reported: (id, started) => reported.push([id, started]),
+  };
+  const reports = createBotReports({ chats: open, bots, botChat: (id) => [...open.values()].find((item) => item.botId === id) ?? null,
+    isWorking: () => working, isQuitting: () => false, activeChatId: () => "chat-bbbbbbbbbbbb", now: () => 42,
+    persistList: () => { persisted++; }, emitStatus: () => { statuses++; } });
+  assert.equal(reports.deliverRunReports(chat), 0, "nothing while the chat works");
+  working = false;
+  assert.equal(reports.deliverBotReports(), 2);
+  assert.deepEqual(chat.posts.map((post) => [post.label, post.text]), [["RUN REPORT", "one"], ["RUN REPORT", "two"]]);
+  assert.deepEqual(reported.map(([, started]) => started), ["2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z"]);
+  assert.equal(chat.lastOutcome, "Needs attention", "the newest run did not finish");
+  assert.equal(chat.unseen, true);
+  assert.equal(reports.deliverRunReports(chat), 0, "each run is reported once");
+  assert.ok(persisted >= 1 && statuses >= 1);
+  // A run that left no record is kept for the open chat; a closed chat waits.
+  assert.equal(reports.botRunFinished("0123abcd", { outcome: "Timed out", report: "late", recorded: false }), true);
+  assert.equal(chat.posts.at(-1).text, "late");
+  assert.equal(reports.botRunFinished("ffffffff", { outcome: "Finished" }), false);
+});
+
+test("the background handoff finishes idle chats at once and tells the next window what happened", async () => {
+  const idle = fakeChat("chat-aaaaaaaaaaaa");
+  const busy = fakeChat("chat-bbbbbbbbbbbb");
+  const open = new Map([[idle.id, idle], [busy.id, busy]]);
+  const published = [], recorded = [];
+  let quitting = false, done = 0, kept = 0;
+  const handoffs = createBackgroundHandoff({
+    chats: open, background: { publish: (entries) => published.push(entries), stopRequests: () => [], others: () => [], remove() {} },
+    pollMs: 1000, now: () => 1, loadSession: () => ({}), isWorking: (chat) => chat.agent.busy, hasTask: (chat) => chat.agent.busy,
+    titleOf: (chat) => chat.id, reportRun: () => {}, recordChat: (action) => recorded.push(action), persistList: () => {}, emitStatus: () => {},
+    keepIdleConversations: () => { kept++; }, shutdownComputer: async () => {}, ensureStarted: async () => {}, run: async () => {}, restoreConversation: async () => {},
+    isConfigured: () => true, activeChatId: () => idle.id, markQuitting: () => { quitting = true; },
+  });
+  busy.agent.busy = true;
+  assert.equal(handoffs.drain({ onDone: () => { done++; }, pollMs: 5 }), 1);
+  assert.equal(quitting, true);
+  assert.equal(kept, 1);
+  assert.equal(handoffs.draining, true);
+  assert.equal(handoffs.drainingChat(busy.id), true);
+  assert.equal(handoffs.drainingChat(idle.id), false);
+  await until(() => idle.quits.length === 1, "the idle chat quits");
+  busy.agent.busy = false;
+  await until(() => done === 1, "draining ends");
+  assert.deepEqual(published.at(-1), [{ id: busy.id, sessionId: `saved-${busy.id}`, done: true, reason: null }]);
+  assert.deepEqual(recorded, ["background_start", "background_done"]);
+  // The next window's notes.
+  const next = fakeChat("chat-cccccccccccc");
+  handoffs.noteHandoff(next, { done: false });
+  assert.equal(next.backgroundNote, "exited");
+  assert.equal(next.lastOutcome, "Needs attention");
+  assert.match(BACKGROUND_NOTES.exited, /ended without finishing/);
+  assert.equal(handoffs.handoffSession({ sessionId: "later" }, "listed"), "later", "the session the other process saved last");
+});
+
+// --- Save, Resume and Delete (main.js's handlers call these) ---------------------------
+
+const conversations = {
+  all: () => groupSessionsByConversation(listSessions()).map(({ id, ids }) => ({ id, ids })),
+  history: () => groupSessionsByConversation(listSessions()).map(({ id, ids }) => ({ id, ids })),
+};
+
+async function managerWithSessions() {
+  let sessionsChanged = 0;
+  const manager = chats.createChatManager({
+    createAgent, send: () => {}, conversations, onSessionsChanged: () => { sessionsChanged++; },
+    agentDependencies: { executeLlmCall: async () => final("ok"), loadCustomTools: async () => [] },
+  });
+  const first = manager.start();
+  await until(() => manager.configured && manager.get(first).agent.ready, "first chat start");
+  return { manager, first, changes: () => sessionsChanged };
+}
+
+test("Save, Resume and Delete keep their rules in the chat manager", async () => {
+  const { manager, first, changes } = await managerWithSessions();
+  await manager.submit(first, "remember the blue folder").done;
+  const before = changes();
+  const savedId = await manager.saveConversation(first);
+  assert.ok(conversations.all().some((item) => item.id === savedId), "the new save is listed");
+  assert.ok(changes() > before, "History hears of it");
+
+  // Resuming a session another chat shows activates that chat instead.
+  const { id: second } = manager.create();
+  await manager.whenStarted(second);
+  const recovery = manager.get(first).agent.recoveryId;
+  assert.deepEqual(await manager.resumeInto(second, recovery), { chatId: first });
+  assert.equal(manager.activeChatId, first);
+
+  // Bad requests are refused before anything runs.
+  await assert.rejects(manager.resumeInto(second, "../outside"), /Invalid session ID\./);
+  await assert.rejects(manager.resumeInto(second, savedId, { here: "yes" }), /Invalid resume option\./);
+  await assert.rejects(manager.deleteConversation(second, "a b"), /Invalid session ID\./);
+
+  // A session from another workspace needs Resume here, in Resume and Open alike.
+  const file = join(SESSION_DIR, `${savedId}.json`);
+  const saved = JSON.parse(readFileSync(file, "utf8"));
+  writeFileSync(file, JSON.stringify({ ...saved, workspace: join(fixture, "elsewhere"), conversationId: `${saved.conversationId}-moved` }));
+  await assert.rejects(manager.resumeInto(second, savedId), /belongs to a different workspace/);
+  await assert.rejects(manager.openSession(savedId), /belongs to a different workspace/);
+  assert.deepEqual(await manager.resumeInto(second, savedId, { here: true }), { chatId: second });
+  assert.ok(manager.get(second).agent.conversation.some((message) => message.content === "remember the blue folder"));
+
+  // Delete removes every record of the conversation from History.
+  const { id: third } = manager.create();
+  await manager.whenStarted(third);
+  const target = conversations.history().find((item) => item.ids.includes(recovery));
+  assert.ok(target);
+  await manager.close(first);
+  assert.equal(await manager.deleteConversation(third, recovery), true);
+  assert.ok(!conversations.history().some((item) => item.ids.some((id) => target.ids.includes(id))));
+  await manager.quitAll({ timeoutMs: 2000 });
+});
+
+// --- Providers ------------------------------------------------------------------------
+
+// A fake provider store (src/providers.js) and chat manager.
+function providerFixture({ working = false, configured = true } = {}) {
+  const providers = new Map([
+    ["local", { id: "local", name: "Local", kind: "api", apiUrl: "http://127.0.0.1:1/v1", apiKey: "k" }],
+    ["keyless", { id: "keyless", name: "Keyless", kind: "api", apiUrl: "http://127.0.0.1:2/v1", apiKey: "" }],
+  ]);
+  const calls = [];
+  let active = "local";
+  const store = {
+    providersView: () => ({ active, providers: [...providers.keys()] }),
+    findProvider: (id) => { const found = providers.get(id); if (!found) throw new Error("Unknown provider."); return found; },
+    saveProvider: (fields) => { calls.push(["save", fields.id]); const saved = { ...providers.get(fields.id), ...fields }; providers.set(saved.id, saved); return saved; },
+    deleteProvider: (id) => { calls.push(["delete", id]); providers.delete(id); },
+    enableProvider: (id) => calls.push(["enable", id]),
+    activateProvider: (id, model) => { active = id; calls.push(["activate", id, model]); return { ...providers.get(id), model }; },
+    providerConfigValues: (provider) => ({ API_URL: provider.apiUrl, MODEL: provider.model }),
+    readProviders: () => ({ providers: [...providers.values()] }),
+    setProviderCatalog: (id, models) => calls.push(["catalog", id, models]),
+    setBalancing: (enabled) => calls.push(["balance", enabled]),
+  };
+  const used = [];
+  const settingsChat = { id: "chat-aaaaaaaaaaaa", agent: { useProvider: (provider) => used.push(provider) } };
+  const chats = {
+    configured,
+    assertNoneWorking: () => { if (working) throw new Error("Finish or stop the tasks in every chat first."); },
+    settingsChat: () => settingsChat,
+    setModel: (chatId, selection) => calls.push(["setModel", chatId, selection]),
+    afterSettingsChange: () => calls.push(["after"]),
+  };
+  const saved = [], env = { MODEL: "m1" };
+  const controller = createProvidersController({ chats, store, env, saveConfig: (values) => saved.push(values),
+    listModels: async (_client, apiUrl) => (apiUrl.endsWith(":1/v1") ? ["m1", "m2", 7] : Promise.reject(new Error("down"))),
+    checkFields: (fields, { signal }) => new Promise((resolve, reject) => {
+      signal.addEventListener("abort", () => reject(signal.reason));
+      setTimeout(() => resolve({ ok: true, fields }), 20);
+    }) });
+  return { controller, calls, used, saved, env };
+}
+
+test("provider rules: validation, idle checks and keys", () => {
+  const { controller, calls } = providerFixture();
+  assert.throws(() => controller.save({ id: "Bad Id" }), /Invalid provider\./);
+  assert.throws(() => controller.save({ id: "local", secret: "x" }), /Invalid provider\./);
+  assert.throws(() => controller.save({ id: "local", kind: "claude" }), /Choose a model when changing the active provider’s connection type\./);
+  assert.throws(() => controller.useModel("local", " "), /Choose a model\./);
+  assert.throws(() => controller.useModel("keyless", "m1"), /Keyless has no saved API key/);
+  assert.throws(() => controller.remove("../x"), /Invalid provider\./);
+  assert.deepEqual(controller.enable("local"), { active: "local", providers: ["local", "keyless"] });
+  assert.deepEqual(calls, [["enable", "local"], ["after"]]);
+  // The provider in use changes only while no chat works; another one any time.
+  const busy = providerFixture({ working: true });
+  assert.throws(() => busy.controller.save({ id: "local", apiUrl: "http://127.0.0.1:3/v1" }), /Finish or stop the tasks in every chat first\./);
+  busy.controller.save({ id: "keyless", apiKey: "new" });
+  assert.deepEqual(busy.calls, [["save", "keyless"], ["after"]]);
+  assert.throws(() => busy.controller.useModel("local", "m2"), /Finish or stop the tasks/, "the default changes only while idle");
+});
+
+test("saving the provider in use applies it at once", () => {
+  const { controller, used } = providerFixture();
+  controller.save({ id: "local", apiUrl: "http://127.0.0.1:9/v1" });
+  assert.deepEqual(used, [{ id: "local", name: "Local", kind: "api", apiUrl: "http://127.0.0.1:9/v1", apiKey: "k", model: "m1" }]);
+});
+
+test("use-model: a chat's model saves the default too; without a chat the default changes", () => {
+  const perChat = providerFixture({ working: true });
+  perChat.controller.useModel("local", " m2 ", "chat-bbbbbbbbbbbb");
+  assert.deepEqual(perChat.calls, [["setModel", "chat-bbbbbbbbbbbb", { providerId: "local", model: "m2" }], ["activate", "local", "m2"], ["after"]]);
+  assert.deepEqual(perChat.saved, [{ API_URL: "http://127.0.0.1:1/v1", MODEL: "m2" }]);
+  assert.equal(perChat.env.MODEL, "m2");
+  const global = providerFixture();
+  global.controller.useModel("local", "m2");
+  assert.deepEqual(global.used.map((provider) => provider.model), ["m2"]);
+  assert.deepEqual(global.saved, [], "the default is saved by activateProvider");
+  // Before setup finishes there is no chat model: the default changes.
+  const setup = providerFixture({ configured: false });
+  setup.controller.useModel("local", "m2", "chat-bbbbbbbbbbbb");
+  assert.ok(!setup.calls.some(([name]) => name === "setModel"));
+});
+
+test("model lists, load balancing and connection checks", async () => {
+  const { controller, calls } = providerFixture();
+  assert.deepEqual(await controller.models("local"), ["m1", "m2"]);
+  await assert.rejects(controller.setBalancing("on"), /Invalid setting\./);
+  assert.deepEqual((await controller.setBalancing(true)).failed, [], "only providers with a key are listed");
+  assert.deepEqual(calls.filter(([name]) => name === "balance"), [["balance", true]]);
+  assert.deepEqual(await controller.setBalancing(false), { view: { active: "local", providers: ["local", "keyless"] }, failed: [] });
+  await assert.rejects(controller.check({ id: "local", toolMode: "native" }), /Invalid provider\./);
+  const older = controller.check({ apiUrl: "http://127.0.0.1:1/v1" });
+  const newer = controller.check({ apiUrl: "http://127.0.0.1:2/v1" });
+  await assert.rejects(older, /A newer connection check started\./);
+  assert.deepEqual((await newer).fields, { apiUrl: "http://127.0.0.1:2/v1" });
+});

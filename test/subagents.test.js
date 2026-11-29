@@ -249,6 +249,25 @@ test("a read-only subagent's change is refused before anyone is asked", async ()
   agent.quit();
 });
 
+test("a subagent's prompt has the shell section only with run_shell, and no output rendering", async () => {
+  const { api, sent } = router({
+    root: delegating(["delegate_task", { agent: "researcher", task: "Look something up" }], ["delegate_task", { agent: "worker", task: "Run the build" }]),
+    child: () => report({}),
+  });
+  const { agent } = await agentWith(api);
+  await agent.submit("Research and build");
+  const request = (name) => sent.find((entry) => entry.sub?.name === name).sub.text;
+  const conversation = JSON.stringify(sent.find((entry) => !entry.sub).messages);
+  assert.match(conversation, /SHELL ACCESS \(run_shell\)/);
+  assert.match(conversation, /OUTPUT RENDERING/);
+  // The researcher has no run_shell; the worker has every tool.
+  assert.doesNotMatch(request("researcher"), /SHELL ACCESS/);
+  assert.match(request("worker"), /SHELL ACCESS \(run_shell\)/);
+  for (const name of ["researcher", "worker"]) assert.doesNotMatch(request(name), /OUTPUT RENDERING/);
+  assert.equal(reports(agent).length, 2);
+  agent.quit();
+});
+
 test("a subagent's tool-call budget is enforced by the host", async () => {
   writeFileSync(join(workspace, "one.txt"), "1");
   writeFileSync(join(workspace, "two.txt"), "2");
@@ -476,6 +495,30 @@ test("a subagent's own model is used only when a saved, enabled provider serves 
   assert.deepEqual(resolveSubagentModel("fast-model", () => providers), { selection: { providerId: "p-on", model: "vendor/fast-model" }, mode: "native", modelName: "vendor/fast-model" });
   assert.match(resolveSubagentModel("other", () => providers).warning, /not served/);
   assert.equal(resolveSubagentModel(null, () => providers), null);
+});
+
+test("a subagent on its own model is budgeted for that model's window, not the chat's", async (t) => {
+  const { PROVIDERS_PATH } = await import("../src/constants.js");
+  const { saveProvider } = await import("../src/providers.js");
+  t.after(() => rmSync(PROVIDERS_PATH, { force: true }));
+  saveProvider({ name: "Chat", apiUrl: "https://fixture.invalid/v1", apiKey: "fixture-not-a-secret", toolMode: "native", model: "fixture", contextTokens: "200000" });
+  saveProvider({ name: "Small", apiUrl: "https://small.invalid/v1", apiKey: "small-fixture", toolMode: "native", model: "small-model", contextTokens: "65536" });
+  saveSubagentSettings({ enabled: true, profiles: { worker: { model: "small-model" } } });
+  const budgets = [];
+  const { api } = router({
+    root: delegating(["delegate_task", { agent: "worker", task: "Summarize" }]),
+    child: () => report({ summary: "Summarized." }),
+  });
+  const recording = async (messages, onText, signal, options) => {
+    budgets.push([subagentOf(messages)?.name ?? "chat", options.tuning.contextBudget?.source, options.tuning.contextBudget?.tokens]);
+    return api(messages, onText, signal, options);
+  };
+  const ui = mockUi();
+  const agent = createAgent(ui, { executeLlmCall: recording, loadCustomTools: async () => [], contextWindows: { known: () => null, refresh: async () => false } });
+  await agent.start();
+  await agent.submit("Delegate a summary");
+  assert.deepEqual(budgets[0], ["chat", "model", 200_000]);
+  assert.deepEqual(budgets.find(([who]) => who === "worker"), ["worker", "model", 65_536]);
 });
 
 // ---------------------------------------------------------------- desktop --

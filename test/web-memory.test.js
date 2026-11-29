@@ -10,7 +10,7 @@ import { createServer } from "node:http";
 
 const home = mkdtempSync(join(tmpdir(), "edith-web-memory-"));
 process.env.HOME = home; process.env.USERPROFILE = home;
-const { htmlToText, parseDuckDuckGoResults, webFetchTool, webSearchTool, clearWebFetchCache } = await import("../src/web.js");
+const { htmlToText, parseDuckDuckGoResults, webFetchTool, webSearchTool, clearWebFetchCache, decodeBody } = await import("../src/web.js");
 const { isPrivateAddress } = await import("../src/web-guard.js");
 const { sanitizeFilename, documentExtension, saveDocument } = await import("../src/web-downloads.js");
 const { extractDocument } = await import("../src/document-extraction.js");
@@ -270,6 +270,56 @@ test("scoped memory persists provenance, replacement and selective discovery", (
   assert.equal(memoryDeleteTool({ name: "project-selector" }).action, "memory_deleted");
 });
 
+const statusOf = (prefix) => Object.fromEntries(listMemories().filter((memory) => memory.name.startsWith(prefix)).map((memory) => [memory.name, memory.status]));
+
+test("every earlier link of a replacement chain stays retired, whatever the names sort to", (t) => {
+  const zone = (name, content, replaces) => memorySaveTool({ name, description: `Time zone ${content}`, type: "user", content, ...(replaces ? { replaces } : {}) });
+  // The newest name sorts first: the order that used to bring the oldest back.
+  assert.equal(zone("tz-berlin", "Europe/Berlin").action, "memory_created");
+  assert.equal(zone("tz-london", "Europe/London", "tz-berlin").action, "memory_created");
+  assert.equal(zone("tz-austin", "America/Chicago", "tz-london").action, "memory_created");
+  assert.deepEqual(statusOf("tz-"), { "tz-austin": "active", "tz-berlin": "replaced", "tz-london": "replaced" });
+  assert.equal(memorySearchTool({ name: "tz-berlin" }).memories[0].replaced_by, "tz-london");
+  assert.equal(memorySearchTool({ name: "tz-london" }).memories[0].replaced_by, "tz-austin");
+  assert.deepEqual(memorySearchTool({ query: "time zone" }).memories.map((m) => m.name).filter((name) => name.startsWith("tz-")), ["tz-austin"]);
+  assert.doesNotMatch(memoryIndexText(), /tz-berlin|tz-london/);
+
+  // Deleting the middle link hands what it retired to the memory that retired it.
+  // If that hand-over cannot be written, nothing is deleted.
+  const rename = t.mock.method(fs, "renameSync", () => { throw new Error("disk full"); });
+  syncBuiltinESMExports();
+  try { assert.match(memoryDeleteTool({ name: "tz-london" }).error, /nothing was deleted/); }
+  finally { rename.mock.restore(); syncBuiltinESMExports(); }
+  assert.deepEqual(statusOf("tz-"), { "tz-austin": "active", "tz-berlin": "replaced", "tz-london": "replaced" });
+  assert.deepEqual(memoryDeleteTool({ name: "tz-london" }), { action: "memory_deleted", name: "tz-london" });
+  assert.deepEqual(statusOf("tz-"), { "tz-austin": "active", "tz-berlin": "replaced" });
+  assert.equal(memorySearchTool({ name: "tz-austin" }).memories[0].replaces, "tz-berlin");
+  assert.equal(memorySearchTool({ name: "tz-berlin" }).memories[0].replaced_by, "tz-austin");
+
+  // Deleting the current one makes the memory it replaced current again, and says so.
+  const deleted = memoryDeleteTool({ name: "tz-austin" });
+  assert.equal(deleted.reactivated, "tz-berlin");
+  assert.match(deleted.note, /tz-berlin.*current again/);
+  assert.deepEqual(statusOf("tz-"), { "tz-berlin": "active" });
+  assert.deepEqual(memoryDeleteTool({ name: "tz-berlin" }), { action: "memory_deleted", name: "tz-berlin" });
+});
+
+test("a retired memory that was edited since follows its successor the same way", () => {
+  const address = { name: "home-address", description: "Home address", type: "user", content: "1 Old Street" };
+  memorySaveTool(address);
+  memorySaveTool({ ...address, name: "home-address-2", content: "2 New Street", replaces: "home-address" });
+  // Editing the retired record stores its state in the file; the state still follows the successor.
+  assert.equal(memorySaveTool({ ...address, content: "1 Old Street, flat 3" }).action, "memory_updated");
+  assert.match(readFileSync(join(home, ".edith", "memory", "home-address.md"), "utf8"), /replaced_by: home-address-2/);
+  assert.deepEqual(statusOf("home-address"), { "home-address": "replaced", "home-address-2": "active" });
+  assert.equal(memoryDeleteTool({ name: "home-address-2" }).reactivated, "home-address");
+  const restored = memorySearchTool({ name: "home-address" }).memories[0];
+  assert.equal(restored.status, "active");
+  assert.equal(restored.replaced_by, undefined);
+  assert.match(memoryIndexText(), /- home-address \(user\)/);
+  memoryDeleteTool({ name: "home-address" });
+});
+
 test("scoped memories are counted in the index and found by an unscoped query", () => {
   for (const name of ["outlook-signature", "outlook-folders"]) memorySaveTool({ name, description: `Outlook ${name}`, type: "fact", content: "Mailbox detail for outlook.", application: "outlook" });
   memorySaveTool({ name: "general-tea", description: "Likes tea", type: "preference", content: "Green tea." });
@@ -338,6 +388,26 @@ test("inferred and stale values cannot demote an explicit memory", () => {
   assert.equal(memorySearchTool({ name: record.name }).memories[0].content, record.content);
 });
 
+test("the Memory page edits a memory the user stated and saves what they type as their own", async () => {
+  const { saveMemoryFromDesktop } = await import("../src/desktop/data.js");
+  const provenance = (name) => memorySearchTool({ name }).memories[0].provenance;
+  memorySaveTool({ name: "lives-in-paris", description: "Lives in Paris", type: "user", content: "Lives in Paris.", provenance: "user-explicit" });
+  const edited = saveMemoryFromDesktop({ name: "lives-in-paris", description: "Lives in Lyon", type: "user", content: "Moved to Lyon." });
+  assert.equal(edited.find((memory) => memory.name === "lives-in-paris").content, "Moved to Lyon.");
+  assert.equal(provenance("lives-in-paris"), "user-explicit");
+
+  // Typed into the form: the user's own statement, which a later guess cannot overwrite.
+  saveMemoryFromDesktop({ name: "typed-on-the-page", description: "Typed on the page", type: "fact", content: "The user typed this." });
+  assert.equal(provenance("typed-on-the-page"), "user-explicit");
+  assert.match(memorySaveTool({ name: "typed-on-the-page", description: "Typed on the page", type: "fact", content: "A guess." }).error, /explicit/);
+
+  // A guess the user corrects on the page becomes their statement.
+  memorySaveTool({ name: "guessed-editor", description: "Uses Vim", type: "preference", content: "Seems to use Vim.", provenance: "inferred" });
+  saveMemoryFromDesktop({ name: "guessed-editor", description: "Uses Helix", type: "preference", content: "Uses Helix." });
+  assert.equal(provenance("guessed-editor"), "user-explicit");
+  for (const name of ["lives-in-paris", "typed-on-the-page", "guessed-editor"]) memoryDeleteTool({ name });
+});
+
 test("process killed immediately after replacement rename restores both logical links", () => {
   const old = { name: 'crash-source', description: 'Old', type: 'fact', content: 'Prior', project: 'crash' };
   assert.equal(memorySaveTool(old).action, 'memory_created');
@@ -370,4 +440,89 @@ test("model text cannot invalidate a memory without exact host source and value 
   // No "invalidated" state exists: a hand-written one reads as an ordinary record.
   writeFileSync(join(home, '.edith', 'memory', 'hand-status.md'), '---\nname: hand-status\ndescription: Hand edited\ntype: fact\nupdated: 2026-01-01\nstatus: invalidated\n---\n\nText.\n');
   assert.equal(memorySearchTool({ name: 'hand-status' }).memories[0].status, 'active');
+});
+
+const windows = process.platform === "win32";
+
+function spyOn(t, name) {
+  const spy = t.mock.method(fs, name);
+  syncBuiltinESMExports();
+  return { spy, restore() { spy.mock.restore(); syncBuiltinESMExports(); } };
+}
+
+test("web_fetch caps a page below the result budget and pages without gaps", async () => {
+  const text = Array.from({ length: 100_000 }, (_, i) => String.fromCharCode(97 + (i % 26))).join("");
+  const original = globalThis.fetch;
+  globalThis.fetch = async () => new Response(text, { headers: { "content-type": "text/plain" } });
+  try {
+    const first = await webFetchTool({ url: "https://example.test/", max_chars: 60_000 }, { lookup: publicLookup });
+    assert.equal(first.content.length, 40_000);
+    assert.equal(first.next_start, 40_000);
+    const second = await webFetchTool({ url: "https://example.test/", start: first.next_start, max_chars: 60_000 }, { lookup: publicLookup });
+    assert.equal(first.content + second.content, text.slice(0, 80_000));
+  } finally { globalThis.fetch = original; }
+});
+
+// 13. Declared character sets are honored.
+test("web_fetch decodes the HTTP or meta charset", async () => {
+  const latin = Buffer.from([0x43, 0x61, 0x66, 0xe9]); // "Café" in windows-1252
+  assert.equal(decodeBody(latin, "text/plain; charset=windows-1252"), "Café");
+  const html = Buffer.concat([Buffer.from('<html><head><meta charset="iso-8859-1"></head><body>'), latin, Buffer.from("</body></html>")]);
+  assert.match(decodeBody(html, "text/html"), /Café/);
+  const sjis = Buffer.from([0x82, 0xa0]); // "あ"
+  assert.equal(decodeBody(sjis, "text/plain; charset=Shift_JIS"), "あ");
+  assert.equal(decodeBody(Buffer.from("plain ü"), "text/plain"), "plain ü");
+  const original = globalThis.fetch;
+  globalThis.fetch = async () => new Response(html, { headers: { "content-type": "text/html" } });
+  try {
+    assert.match((await webFetchTool({ url: "https://example.test/charset" }, { lookup: publicLookup })).content, /Café/);
+  } finally { globalThis.fetch = original; }
+});
+
+// 14. WebForms pages keep their content.
+test("htmlToText keeps content inside <form> and drops only the controls", () => {
+  const page = htmlToText(`<html><body><form id="aspnetForm" method="post"><input type="hidden" name="__VIEWSTATE" value="abc">
+    <h1>Account summary</h1><p>Balance due: $42</p><select><option>Hidden choice</option></select>
+    <textarea>draft text</textarea><button>Submit now</button></form></body></html>`);
+  assert.match(page.text, /# Account summary/);
+  assert.match(page.text, /Balance due: \$42/);
+  assert.doesNotMatch(page.text, /Hidden choice|draft text|Submit now|VIEWSTATE/);
+});
+
+test("memory_search caps its own output and marks previews", () => {
+  for (let i = 0; i < 12; i++) {
+    assert.equal(memorySaveTool({ name: `bulk-${i}`, description: "Bulk memory", type: "fact", content: `bulk ${"w".repeat(7_900)}` }).action, "memory_created");
+  }
+  const result = memorySearchTool({ query: "bulk", max_results: 25 });
+  assert.equal(result.count, 12);
+  assert.ok(JSON.stringify(result).length <= 45_000);
+  assert.ok(result.memories.some((memory) => memory.content_truncated));
+  assert.match(result.note, /memory_search name/);
+  assert.equal(memorySearchTool({ name: "bulk-11" }).memories[0].content.length, 7_905);
+});
+
+// 20. Parsed memories are cached by directory listing and file stamps.
+test("listMemories reuses parsed files until a memory changes", (t) => {
+  memorySaveTool({ name: "cache-one", description: "First", type: "fact", content: "one" });
+  listMemories();
+  const reads = spyOn(t, "readFileSync");
+  try {
+    listMemories();
+    listMemories();
+    assert.equal(reads.spy.mock.callCount(), 0);
+  } finally { reads.restore(); }
+  memorySaveTool({ name: "cache-two", description: "Second", type: "fact", content: "two" });
+  assert.ok(listMemories().some((memory) => memory.name === "cache-two"));
+  listMemories()[0].status = "mutated";
+  assert.notEqual(listMemories()[0].status, "mutated");
+});
+
+test("page text keeps feed CDATA, custom elements and the real href", () => {
+  const feed = htmlToText("<rss><channel><item><title><![CDATA[Quarterly results are in]]></title><description><![CDATA[<p>Revenue rose.</p>]]></description></item></channel></rss>");
+  assert.match(feed.text, /Quarterly results are in/);
+  assert.match(feed.text, /Revenue rose\./);
+  const page = htmlToText("<body><nav-bar>menu</nav-bar><p>Real content one</p><nav>n</nav><p>after</p></body>");
+  assert.match(page.text, /Real content one/);
+  assert.match(page.text, /after/);
+  assert.equal(htmlToText('<body><a data-href="/wrong" href="/right">Link</a></body>', "https://e.test/").text, "[Link](https://e.test/right)");
 });

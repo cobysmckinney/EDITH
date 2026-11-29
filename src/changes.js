@@ -29,8 +29,8 @@
 //   folder (bounded, REMOTE_FILE_BUDGET_BYTES per target), and rollback sends
 //   them back. read_only hosts refuse apply/rollback; production hosts are
 //   shown prominently in the approval.
-import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
-import { join, win32 } from "node:path";
+import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { basename, join, win32 } from "node:path";
 import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
 import { stopChildTree } from "./process-tree.js";
@@ -40,9 +40,13 @@ import { CONFIG_DIR, MAX_SHELL_TIMEOUT_MS } from "./constants.js";
 import { runPowerShellScript } from "./powershell-run.js";
 import { POWERSHELL_EXECUTABLE, powerShellArguments, encodePowerShellCommand } from "./shell.js";
 import { classifyCommand, describeRisk, isSystemPath } from "./command-safety.js";
+import { preflightShellCommand, parsePowerShell, scriptReport, SCRIPT_REPORT_PARSE } from "./script-check.js";
+import { commandProblem, memberCallProblem, redirectionProblem, readOnlyCommandProblem, READ_ONLY_PARSE } from "./read-only-commands.js";
 import { writeOutputFile } from "./output-files.js";
+import { replaceJsonStoreFile } from "./store-file.js";
 import { recordDiagnostic } from "./diagnostics.js";
-import { snapshotProgram, restoreProgram, analyzeProgram, ELEVATION_PROGRAM } from "./changes-powershell.js";
+import { snapshotProgram, restoreProgram, ELEVATION_PROGRAM } from "./changes-powershell.js";
+import { hasReply, readReply } from "./powershell-reply.js";
 import { runElevated } from "./elevation.js";
 import { getHost, isLocalHostName } from "./hosts.js";
 import { runRemoteChild, winRmTarget, chatWinRm, assessRemoteCommand, REMOTE_FILE_BUDGET_BYTES } from "./remote.js";
@@ -61,6 +65,8 @@ const TAIL_CHARS = 6_000;
 // How long a finished script's output pipes are read before it is reported.
 const EXIT_GRACE_MS = 1_000;
 const MAX_ENCODED_COMMAND = 24_000;
+// Parts of an apply script that prevent a dry run, kept in the record.
+const MAX_STORED_BLOCKERS = 20;
 const WINDOWS_ONLY = "Safe changes (change_*) currently support Windows only.";
 
 export function changesDir() { return join(CONFIG_DIR, "changes"); }
@@ -115,10 +121,23 @@ function sessionOutput(run) {
   return `${run?.stdout ?? ""}${errors ? `\r\n---- errors and warnings ----\r\n${errors}\r\n` : ""}`;
 }
 
+// The command that runs a change script from the chat's elevated session: a
+// child powershell.exe -File, which inherits the session's elevation. The
+// script's preferences ($WhatIfPreference, $ConfirmPreference, ...) are then
+// that process's global ones. Module functions, which is what the CDXML
+// cmdlets are (Set-NetFirewallRule, Register-ScheduledTask, ...), read
+// preferences from the global scope and never from a calling script's scope,
+// so a script run as `& file.ps1` inside the session would really apply them
+// during a preview.
+export function elevatedScriptCommand(scriptPath) {
+  return `& (Join-Path $PSHOME 'powershell.exe') -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ${psLiteral(scriptPath)}`;
+}
+
 // Programs and scripts in the chat's elevated session (one UAC prompt per
-// session). Programs run in their own scope (& { }), scripts as a .ps1 file,
-// so nothing (preferences such as $WhatIfPreference, variables, functions)
-// leaks into the session that run_shell_elevated shares.
+// session). Programs run in their own scope (& { }), scripts in their own
+// process (elevatedScriptCommand), so nothing (preferences such as
+// $WhatIfPreference, variables, functions) leaks into the session that
+// run_shell_elevated shares.
 function elevatedSessionRunner(owner) {
   return {
     kind: "elevated",
@@ -127,13 +146,13 @@ function elevatedSessionRunner(owner) {
       if (run?.not_executed) return { error: run.error, not_executed: true };
       if (run?.timed_out || run?.cancelled) return { error: run.error, outcome_unknown: true };
       const stdout = String(run?.stdout ?? "");
-      if (run?.error && !stdout.includes("@@EDITH@@")) return { error: run.error, outcome_unknown: true };
+      if (run?.error && !hasReply(stdout)) return { error: run.error, outcome_unknown: true };
       return { stdout };
     },
     async runScript({ script, scriptPath, logPath, timeoutMs, signal }) {
       if (signal?.aborted) return { error: "Cancelled before the script started; nothing executed.", not_executed: true };
       writeFileSync(scriptPath, `﻿${script}`, { mode: 0o600 });
-      const run = await runElevated(owner, `& ${psLiteral(scriptPath)}`, { signal, timeoutMs: clampTimeout(timeoutMs) });
+      const run = await runElevated(owner, elevatedScriptCommand(scriptPath), { signal, timeoutMs: clampTimeout(timeoutMs) });
       if (run?.not_executed) return loggedRun(logPath, "", { error: run.error, not_executed: true });
       const status = run.timed_out ? { error: run.error, timed_out: true, exit_code: null }
         : run.cancelled ? { error: run.error, cancelled: true, exit_code: null }
@@ -154,7 +173,7 @@ function remoteRunner(host, context = {}) {
     kind: "remote", host,
     async runProgram(script, { timeoutMs, signal, files = {}, collect = "" } = {}) {
       const run = await runRemoteChild(host, { files: { ...files, "main.ps1": bom(script) }, collect, timeoutMs: clampTimeout(timeoutMs), signal, state, winrm: transport });
-      if (run.error && !String(run.output ?? "").includes("@@EDITH@@")) return { error: `${host.name}: ${run.error}`, outcome_unknown: !run.connect_failed };
+      if (run.error && !hasReply(run.output)) return { error: `${host.name}: ${run.error}`, outcome_unknown: !run.connect_failed };
       return { stdout: run.output, files: run.files, skipped: run.skipped };
     },
     async runScript({ script, scriptPath, logPath, timeoutMs, signal }) {
@@ -211,18 +230,16 @@ function readOnlyHostError(record, action) {
   return { error: `Not executed: ${record.host} is marked read-only, so ${action} is refused. Nothing was changed. The user can clear read_only with host_update if this change is intended.`, not_executed: true, read_only_host: true };
 }
 
-// Runs one generated program and parses its @@EDITH@@ JSON reply. Remote
+// Runs one generated program and parses its reply line. Remote
 // runners also return the files the program wrote (collect prefix).
 async function runProgram(runner, script, { timeoutMs = SNAPSHOT_TIMEOUT_MS, signal, files, collect } = {}) {
   const reply = await runner.runProgram(script, { timeoutMs, signal, ...(files ? { files } : {}), ...(collect ? { collect } : {}) });
   if (reply?.error) return { ok: false, error: reply.error, outcome_unknown: reply.outcome_unknown === true };
   const text = String(reply?.stdout ?? "");
-  const marker = text.lastIndexOf("@@EDITH@@");
-  if (marker < 0) return { ok: false, error: `Unexpected PowerShell reply: ${text.trim().slice(0, 300) || "(empty)"}` };
-  let parsed;
-  try { parsed = JSON.parse(text.slice(marker + 9)); }
-  catch { return { ok: false, error: `Unreadable PowerShell reply: ${text.slice(marker + 9, marker + 309)}` }; }
-  return reply.files ? { ...parsed, files: reply.files, skipped: reply.skipped ?? [] } : parsed;
+  const read = readReply(text);
+  if (read.missing) return { ok: false, error: `Unexpected PowerShell reply: ${text.trim().slice(0, 300) || "(empty)"}` };
+  if (read.unreadable !== undefined) return { ok: false, error: `Unreadable PowerShell reply: ${read.unreadable}` };
+  return reply.files ? { ...read.value, files: reply.files, skipped: reply.skipped ?? [] } : read.value;
 }
 
 // Large inputs (scripts) go through a JSON file: -EncodedCommand is limited
@@ -243,8 +260,20 @@ export function scriptPreamble({ whatIf = false } = {}) {
     "$ConfirmPreference = 'None'",
     "try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch {}",
     ...(whatIf ? ["$WhatIfPreference = $true"] : []),
+    "$global:LASTEXITCODE = 0",
     "# ---- change script ----", "",
   ].join("\r\n");
+}
+
+// Decides the exit code of a script that runs to its end, the same way in
+// every runner (-EncodedCommand, -File, a remote child, the elevated
+// session's child): 0 when the last statement succeeded, else the exit code
+// of the native command that failed there, else 1. A native command that
+// fails earlier (reg.exe query as an existence probe) does not fail the
+// script. `exit N` and a terminating error never reach these lines.
+export function scriptEpilogue() {
+  return ["", "", "# ---- end of change script ----", "$edithLastOk = $?",
+    "if ($edithLastOk) { exit 0 }", "if ($LASTEXITCODE) { exit $LASTEXITCODE }", "exit 1", ""].join("\r\n");
 }
 
 const XML_ENTITIES = { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" };
@@ -341,8 +370,11 @@ const HIVES = {
   HKCR: "HKCR", HKEY_CLASSES_ROOT: "HKCR", HKU: "HKU", HKEY_USERS: "HKU", HKCC: "HKCC", HKEY_CURRENT_CONFIG: "HKCC",
 };
 
+// "/" is legal inside a key name (...\Ciphers\RC4 128/128), so it separates
+// keys only in a path written without any backslash (HKLM:/SOFTWARE/X).
 export function normalizeRegistryPath(input) {
-  const text = String(input ?? "").trim().replace(/\//g, "\\").replace(/^Registry::/i, "").replace(/\\+$/, "");
+  const trimmed = String(input ?? "").trim();
+  const text = (trimmed.includes("\\") ? trimmed : trimmed.replace(/\//g, "\\")).replace(/^Registry::/i, "").replace(/\\+$/, "");
   const match = text.match(/^([A-Za-z_]+):?\\+(.+)$/);
   const hive = match && HIVES[match[1].toUpperCase()];
   if (!hive) throw new Error(`Registry path "${input}" must start with a hive such as HKLM:\\ or HKCU:\\ and name a key below it.`);
@@ -483,10 +515,7 @@ export function loadRecord(id) {
 
 function saveRecord(record) {
   record.updated_at = nowIso();
-  const path = join(recordDir(record.id), "change.json");
-  const temporary = `${path}.${randomUUID()}.tmp`;
-  writeFileSync(temporary, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 });
-  renameSync(temporary, path);
+  replaceJsonStoreFile(join(recordDir(record.id), "change.json"), record);
 }
 
 function addHistory(record, event, extra = {}) {
@@ -524,33 +553,27 @@ async function changeOperation(args, work) {
 // ---------------------------------------------------------------------------
 // Script checks
 
-async function externalScriptCheck(scripts) {
-  let checker;
-  try { ({ checkScript: checker } = await import("./script-check.js")); } catch { return null; }
-  if (typeof checker !== "function") return null;
-  const results = {};
-  for (const [name, script] of Object.entries(scripts)) {
-    if (!script) continue;
-    try { results[name] = await checker({ text: script, target_version: "5.1" }); }
-    catch (error) { results[name] = { error: error.message }; }
-  }
-  return results;
-}
-
-const externalCheckFailed = (result) => result && typeof result === "object" && (result.ok === false || result.valid === false);
-
-// Parses scripts with PowerShell's own parser; for names in classify, also
-// lists every command, method call and redirection.
+// Parses each script once with PowerShell's own parser (the shared parse
+// worker): its syntax errors, its check_script report (check) and, for names
+// in classify, what preview needs (which commands declare -WhatIf, method
+// calls and redirections).
 async function analyzeScripts(scripts, classify = [], signal) {
-  const outPath = join(tmpdir(), `edith-change-analysis-${randomUUID()}.json`);
-  try {
-    const reply = await runProgramWithArgsFile(analyzeProgram, { scripts, classify, out_path: outPath }, { timeoutMs: 60_000, signal });
-    if (!reply.ok) return { error: `Could not parse the scripts: ${reply.error}` };
-    return { result: JSON.parse(readFileSync(outPath, "utf8").replace(/^\uFEFF/, "")) };
-  } catch (error) {
-    return { error: `Could not parse the scripts: ${error.message}` };
-  } finally { rmSync(outPath, { force: true }); }
+  const result = {};
+  for (const [name, value] of Object.entries(scripts)) {
+    const script = String(value ?? "");
+    let parsed;
+    try {
+      parsed = await parsePowerShell(script, { ...SCRIPT_REPORT_PARSE, signal, ...(classify.includes(name) ? READ_ONLY_PARSE : {}) });
+    } catch (error) { return { error: `Could not parse the scripts: ${error.message}` }; }
+    if (!parsed.available) return { error: `Could not parse the scripts: ${parsed.reason}` };
+    result[name] = { parse_errors: parsed.errors.map((error) => `line ${error.line}: ${error.message}`), parsed,
+      ...(script ? { check: scriptReport(parsed, { text: script }) } : {}) };
+  }
+  return { result };
 }
+
+// The check_script reports of the scripts analyzeScripts parsed, by name.
+const scriptChecks = (analysis) => Object.fromEntries(Object.entries(analysis.result).filter(([, item]) => item.check).map(([name, item]) => [name, item.check]));
 
 function scriptRisk(script) {
   return script ? classifyCommand(script, { shell: "powershell" }).findings : [];
@@ -564,12 +587,13 @@ export async function planChange(args = {}, { agentId, signal } = {}) {
   let plan;
   try { plan = validatePlan(args); } catch (error) { return { error: error.message }; }
   const scripts = Object.fromEntries(Object.entries(plan.scripts).filter(([, value]) => value));
-  const analysis = await analyzeScripts(scripts, [], signal);
+  const analysis = await analyzeScripts(scripts, ["apply"], signal);
   if (analysis.error) return { error: analysis.error };
+  const dryRun = previewAnalysis(analysis.result.apply?.parsed, scripts.apply);
   const parseErrors = Object.entries(analysis.result).flatMap(([name, item]) => (item.parse_errors ?? []).map((message) => `${name}_script ${message}`));
   if (parseErrors.length) return { error: "The scripts have PowerShell syntax errors; nothing was recorded.", parse_errors: parseErrors };
-  const scriptCheck = await externalScriptCheck(scripts);
-  const failedChecks = Object.entries(scriptCheck ?? {}).filter(([, result]) => externalCheckFailed(result)).map(([name]) => name);
+  const scriptCheck = scriptChecks(analysis);
+  const failedChecks = Object.entries(scriptCheck).filter(([, result]) => result.ok === false).map(([name]) => name);
   if (failedChecks.length) return { error: `Script check failed for ${failedChecks.join(", ")}; nothing was recorded.`, script_check: scriptCheck };
 
   const id = reserveId();
@@ -586,6 +610,8 @@ export async function planChange(args = {}, { agentId, signal } = {}) {
     timeout_seconds: plan.timeout_seconds,
     scripts: { apply: "scripts/apply.ps1", verify: "scripts/verify.ps1", rollback: plan.scripts.rollback ? "scripts/rollback.ps1" : null },
     risk: risk.map(({ category, label }) => ({ category, label })),
+    // Whether change_preview can dry-run the apply script, and what prevents it.
+    analysis: storedAnalysis(dryRun),
     ...(scriptCheck ? { script_check: scriptCheck } : {}),
     snapshots: {},
     history: [],
@@ -607,8 +633,19 @@ export async function planChange(args = {}, { agentId, signal } = {}) {
     rollback: plan.scripts.rollback ? "rollback_script provided" : "generated from the before snapshot",
     ...(risk.length ? { risk: describeRisk(risk) } : {}),
     ...(scriptCheck ? { script_check: scriptCheck } : {}),
-    next: `change_snapshot {"id":"${id}","phase":"before"}, then change_preview, then change_apply (asks for approval, verifies, keeps an after snapshot).`,
+    previewable: record.analysis.previewable,
+    ...(record.analysis.previewable ? {} : { preview_blockers: record.analysis.blocking, preview_blockers_total: record.analysis.blocking_total }),
+    next: nextAfterPlan(record),
   };
+}
+
+// The shortest safe path from a new plan: a dry run only when one can exist,
+// then change_apply, which takes the before snapshot itself.
+function nextAfterPlan(record) {
+  const apply = `change_apply {"id":"${record.id}"} (asks the user for approval, takes the before snapshot itself, verifies, keeps an after snapshot)`;
+  if (record.analysis.previewable) return `change_preview {"id":"${record.id}"} for a dry run with -WhatIf, then ${apply}.`;
+  const count = record.analysis.blocking_total;
+  return `${apply}. Skip change_preview: no dry run is possible, because ${count} part${count === 1 ? "" : "s"} of apply_script would really run under -WhatIf (preview_blockers). The approval shows them to the user.`;
 }
 
 // ---------------------------------------------------------------------------
@@ -670,7 +707,26 @@ function snapshotTarget(record, phase, target, { signal, runner }) {
   return runProgram(runner, snapshotProgram(target.type, args), { signal });
 }
 
-async function takeSnapshot(record, phase, { signal, runner }) {
+// A target that turned out to need administrator rights to read (a scheduled
+// task hidden from this user) makes the change one that needs them, so the
+// next change_* call offers to run as Administrator.
+function markNeedsAdmin(record, target) {
+  target.needs_admin = true;
+  record.requires_admin = true;
+}
+
+// A before snapshot taken without administrator rights may have missed what
+// only an administrator can read. While nothing has been applied, a run that
+// has those rights takes it again instead of trusting it.
+async function beforeSnapshotIsDue(record, runner, signal) {
+  const before = record.snapshots.before;
+  if (!before) return true;
+  if (record.status !== "planned" || before.elevated !== false) return false;
+  return runner.kind === "elevated" || (runner.kind === "local" && await isElevated(signal));
+}
+
+// Exported for tests, which pass their own runner.
+export async function takeSnapshot(record, phase, { signal, runner }) {
   const dir = join(recordDir(record.id), phase);
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -682,6 +738,7 @@ async function takeSnapshot(record, phase, { signal, runner }) {
     try { reply = await snapshotTarget(record, phase, target, { signal, runner }); }
     catch (error) { reply = { ok: false, error: error.message }; }
     const needsAdmin = reply.ok && reply.result?.needs_admin === true;
+    if (needsAdmin) markNeedsAdmin(record, target);
     results.push({
       index: target.index, label: target.label, ok: reply.ok === true && !needsAdmin,
       ...(reply.ok ? { summary: reply.result } : { error: reply.error }),
@@ -775,6 +832,12 @@ function textChange(field, before, after) {
   };
 }
 
+// Service and firewall snapshots record more settings than they used to. A
+// setting only one of two existing states has was not recorded in the other
+// (an older snapshot), which is not a difference.
+const notRecorded = (type, field, before, after) => (type === "service" || type === "firewall_rule")
+  && before.exists === true && after.exists === true && !(field in before && field in after);
+
 export function diffStates(type, before, after) {
   if (!before || !after) return { comparable: false, changes: [] };
   const a = flattenState(type, before), b = flattenState(type, after);
@@ -782,7 +845,7 @@ export function diffStates(type, before, after) {
   const changes = [];
   for (const field of new Set([...a.keys(), ...b.keys()])) {
     const from = a.get(field), to = b.get(field);
-    if (from === to) continue;
+    if (from === to || notRecorded(type, field, before, after)) continue;
     if (field === textField) changes.push(textChange(field, from, to));
     else changes.push({ field, before: from === undefined ? null : from, after: to === undefined ? null : to });
   }
@@ -806,13 +869,14 @@ function readDiff(id) {
   try { return JSON.parse(readFileSync(join(recordDir(id), "diff.json"), "utf8")); } catch { return null; }
 }
 
-// Diff for a tool result: values clipped, at most 30 changes per target.
-function boundedDiff(diff) {
+// Diff for a tool result: values clipped, at most 30 changes per target (the
+// desktop's Changes page asks for wider bounds).
+function boundedDiff(diff, { changes = 30, chars = 200 } = {}) {
   return {
     count: diff.count,
     targets: diff.targets.map((target) => ({
       label: target.label, comparable: target.comparable, changes: target.changes.length,
-      details: target.changes.slice(0, 30).map((change) => ({ ...change, before: change.before === null ? null : clip(change.before), after: change.after === null ? null : clip(change.after) })),
+      details: target.changes.slice(0, changes).map((change) => ({ ...change, before: change.before === null ? null : clip(change.before, chars), after: change.after === null ? null : clip(change.after, chars) })),
     })),
   };
 }
@@ -829,7 +893,7 @@ async function runRecordScript(record, name, { signal, runner, whatIf = false, t
   const logPath = join(dir, "logs", `${label}-${stamp()}-${randomUUID().slice(0, 4)}.log`);
   const started = Date.now();
   const result = await runner.runScript({
-    script: scriptPreamble({ whatIf }) + readScript(record.id, name),
+    script: scriptPreamble({ whatIf }) + readScript(record.id, name) + scriptEpilogue(),
     scriptPath: join(dir, "scripts", `run-${label}.ps1`), logPath, timeoutMs, signal,
   });
   return { ...result, log: logPath, duration_ms: Date.now() - started };
@@ -844,6 +908,9 @@ function scriptSummary(run) {
 }
 
 const passed = (run) => run.exit_code === 0 && !run.error;
+// The script ran to its own end: it reported an exit code and was not stopped
+// (cancel, timeout) or prevented from starting (unreachable host, no session).
+const finished = (run) => typeof run.exit_code === "number" && !run.timed_out && !run.cancelled && !run.not_executed;
 
 function saveOutputFile(kind, runs) {
   const body = runs.filter(([, run]) => run?.log).map(([title, run]) => {
@@ -856,63 +923,106 @@ function saveOutputFile(kind, runs) {
 
 // ---------------------------------------------------------------------------
 // change_preview: -WhatIf where PowerShell honors it, refusal otherwise.
+//
+// Whether a part of the script changes anything is the admin pack's one
+// read-only test (src/read-only-commands.js), the same that run_remote and
+// the health checks use. Preview adds its -WhatIf dimension on top: a
+// command that declares -WhatIf runs as a dry run, unless the script
+// switches that off.
 
-const READ_ONLY_VERBS = new Set(["get", "test", "find", "search", "select", "measure", "compare", "convertfrom", "convertto", "format", "where", "foreach", "sort", "group", "join", "split", "resolve", "trace", "wait", "watch"]);
-const READ_ONLY_CMDLETS = new Set([
-  "write-host", "write-output", "write-verbose", "write-warning", "write-debug", "write-information", "write-error", "write-progress",
-  "out-null", "out-string", "out-host", "out-default", "start-sleep", "new-object", "new-timespan", "new-guid",
-  "import-module", "import-csv", "import-clixml", "import-powershelldatafile", "import-localizeddata",
-]);
-const MUTATING_STATIC = /^(Set|Write|Delete|Create|Remove|Add|Save|Kill|Start|Stop|Copy|Move|Replace|Append|Commit|Install|Uninstall|Register|Invoke|Execute|Put|Post|Send|Change|Modify|Update|Grant|Revoke|Reset|Restart|Shutdown|Enable|Disable|Rename|Clear|Import|Encrypt|Decrypt|Purge|Flush)/i;
-const MUTATING_INSTANCE = /^(Set|Write|Delete|Create|Save|Kill|Start|Stop|Copy|Move|Append|Commit|Install|Uninstall|Register|Invoke|Execute|Put|Change|Modify|Grant|Revoke|Reset|Restart|Shutdown|Enable|Disable|Rename|Import|Encrypt|Decrypt|Purge|Flush)/i;
-const IN_MEMORY_ACL = /(AccessRule|AuditRule|AccessRuleProtection|AuditRuleProtection|Owner|Group|SecurityDescriptorSddlForm)$/i;
-const SC_READ = new Set(["query", "queryex", "qc", "qdescription", "qfailure", "qfailureflag", "qsidtype", "qprivs", "qtriggerinfo", "qpreferrednode", "qmanagedaccount", "qprotection", "sdshow", "getdisplayname", "getkeyname", "enumdepend", "showsid"]);
-
-function readOnlyNative(name, args) {
-  const a = (args ?? []).map((arg) => String(arg).replace(/^['"]|['"]$/g, "").toLowerCase());
-  const flags = a.filter((arg) => arg.startsWith("/"));
-  switch (name) {
-    case "reg": return a[0] === "query";
-    case "sc": return SC_READ.has(a[0]);
-    case "auditpol": return /^\/(get|list)/.test(a[0] ?? "");
-    case "netsh": return a.includes("show") && !a.some((arg) => /^(set|add|delete|reset|dump|install|uninstall)$/.test(arg));
-    case "whoami": case "hostname": case "where": case "findstr": case "systeminfo": return true;
-    case "ipconfig": return a.every((arg) => arg === "/all" || arg === "/displaydns");
-    case "icacls": return a.length > 0 && flags.every((arg) => /^\/(t|c|l|q)$/.test(arg));
-    case "dism": return flags.some((arg) => arg.startsWith("/get-")) && flags.every((arg) => /^\/(online|english|get-|format:|featurename:|packagename:|capabilityname:|image:)/.test(arg));
-    case "bcdedit": return a.length === 0 || a[0] === "/enum";
-    case "gpresult": return !flags.some((arg) => /^\/(h|x)$/.test(arg));
-    default: return false;
+// The parts of a parsed apply script (parsePowerShell with resolveTypes and
+// READ_ONLY_PARSE) that preview judges: every command, method call, file
+// redirection and -WhatIf override, each with its line and text.
+function previewItems(parsed, script = "") {
+  const items = [];
+  for (const command of parsed?.commands ?? []) {
+    const source = Number.isInteger(command.start) && Number.isInteger(command.end) ? script.slice(command.start, command.end) : "";
+    items.push({ ...command, name: command.resolved ?? command.name ?? "", kind: command.kind ?? "unknown", source });
   }
+  for (const member of parsed?.members ?? []) items.push({ line: member.line, text: member.text, name: member.name, kind: member.static ? "static_method" : "method" });
+  for (const redirect of parsed?.redirects ?? []) items.push({ line: redirect.line, text: redirect.text, target: redirect.target, kind: "redirect" });
+  for (const override of parsed?.whatifOverrides ?? []) items.push({ line: override.line, text: override.text, name: "", kind: "whatif_override" });
+  if (parsed?.truncated) items.push({ line: 0, text: "(the rest of the script)", name: "", kind: "truncated" });
+  return items;
 }
 
-// One parsed command -> { blocking, whatif, reason }.
-export function classifyPreviewCommand(command) {
-  const name = String(command.name ?? "");
-  const lower = name.toLowerCase().replace(/\.exe$/, "");
-  const verb = lower.includes("-") ? lower.split("-")[0] : "";
-  switch (command.kind) {
+// What keeps a command from being read-only: the parsed test, then its text
+// (the safety classifier and the verbs and methods named in it; redirection
+// is an item of its own).
+function readOnlyCommandReason(item) {
+  const parsed = commandProblem(item);
+  if (parsed) return parsed;
+  const text = item.source ? readOnlyCommandProblem(item.source, "", { redirection: false }) : null;
+  return text ? text.replace(/^Refused: /, "").trim() : null;
+}
+
+// One item of previewItems -> { blocking, whatif, native, reason }.
+export function classifyPreviewCommand(item) {
+  const name = String(item.name ?? "");
+  switch (item.kind) {
     case "dynamic": return { blocking: true, reason: "the command name is computed at run time, so EDITH cannot tell whether it honors -WhatIf" };
-    case "unknown": return { blocking: true, reason: `"${name}" was not found on this machine, so EDITH cannot tell whether it honors -WhatIf` };
-    case "script_function": return { blocking: false, reason: "function defined in the script (its body is checked too)" };
-    case "native": return readOnlyNative(lower, command.args)
-      ? { blocking: false, reason: "read-only use of a native command" }
-      : { blocking: true, native: true, reason: `${name} is a native command; native commands ignore -WhatIf and would really run` };
-    case "whatif": return command.whatif_disabled
-      ? { blocking: true, reason: "-WhatIf:$false overrides the preview" }
-      : { blocking: false, whatif: true, reason: "honors -WhatIf" };
-    case "cmdlet": return READ_ONLY_CMDLETS.has(lower) || READ_ONLY_VERBS.has(verb)
-      ? { blocking: false, reason: "read-only cmdlet" }
-      : { blocking: true, reason: `${name} has no -WhatIf support, so it would really run` };
-    case "static_method": return MUTATING_STATIC.test(name)
+    // Decision: a command this machine does not have (repadmin without the
+    // RSAT tools, a module installed only on the host) gets the read-only
+    // verdict by its name, as run_remote gives it; anything else blocks.
+    case "unknown": return readOnlyCommandReason(item)
+      ? { blocking: true, reason: `"${name}" was not found on this machine, so EDITH cannot tell whether it honors -WhatIf` }
+      : { blocking: false, reason: "not found on this machine, but read-only by its name" };
+    case "script-function": return { blocking: false, reason: "function defined in the script (its body is checked too)" };
+    case "whatif_override": return { blocking: true, reason: "sets -WhatIf or $WhatIfPreference itself, which could switch the dry run off" };
+    case "truncated": return { blocking: true, reason: "the script has more parts than EDITH can check" };
+    case "redirect": return redirectionProblem(item)
+      ? { blocking: true, reason: "output redirection writes a file even under -WhatIf" }
+      : { blocking: false, reason: "redirection to $null writes nothing" };
+    case "static_method": return memberCallProblem({ name, static: true })
       ? { blocking: true, reason: ".NET method calls ignore -WhatIf" }
       : { blocking: false, reason: "read-only .NET call" };
-    case "method": return MUTATING_INSTANCE.test(name) && !IN_MEMORY_ACL.test(name)
-      ? { blocking: true, reason: ".NET method calls ignore -WhatIf" }
-      : { blocking: false, reason: "method call on an in-memory object" };
-    case "redirect": return { blocking: true, reason: "output redirection writes a file even under -WhatIf" };
-    default: return { blocking: true, reason: "unrecognized construct" };
+    case "method": return memberCallProblem({ name, static: false })
+      ? { blocking: true, reason: `method calls ignore -WhatIf, and the script does not say what .${name}() is called on` }
+      : { blocking: false, reason: "method that only reads or computes in memory" };
+    default: break;
   }
+  if (item.whatif) {
+    return item.whatifDisabled
+      ? { blocking: true, reason: "sets -WhatIf itself, which overrides the preview" }
+      : { blocking: false, whatif: true, reason: "honors -WhatIf" };
+  }
+  const native = item.kind === "application" || item.kind === "script";
+  const problem = readOnlyCommandReason(item);
+  if (!problem) return { blocking: false, reason: native ? "read-only use of a native command" : "read-only cmdlet" };
+  return native
+    ? { blocking: true, native: true, reason: `${name} is a native command; native commands ignore -WhatIf and would really run (${problem})` }
+    : { blocking: true, reason: `${name} has no -WhatIf support, so it would really run (${problem})` };
+}
+
+// What a dry run of an apply script would meet, from its parse: the parts
+// that would really run under -WhatIf (blocking, as { line, command, reason }),
+// the native commands among them, and the commands that honor -WhatIf.
+// change_plan stores the verdict and change_preview decides on it again
+// before it runs anything.
+function previewAnalysis(parsed, script, { whatIf = true } = {}) {
+  const classified = previewItems(parsed, script).map((item) => ({ ...item, ...classifyPreviewCommand(whatIf ? item : { ...item, whatif: false }) }));
+  const item = (command) => ({ line: command.line, command: command.text, reason: command.reason });
+  const blocking = classified.filter((command) => command.blocking);
+  return {
+    blocking: blocking.map(item),
+    nativeCommands: [...new Set(blocking.filter((command) => command.native).map((command) => command.name))],
+    whatIfCapable: classified.filter((command) => command.whatif).map(item),
+  };
+}
+
+// The dry-run verdict of a script as change_plan and change_preview reach
+// it. whatIf: false judges it as if no command honored -WhatIf, which is the
+// read-only verdict run_remote and the health checks give (tests compare them).
+export async function analyzePreview(script, { signal, whatIf = true } = {}) {
+  const analysis = await analyzeScripts({ apply: script }, ["apply"], signal);
+  if (analysis.error) return { error: analysis.error };
+  return previewAnalysis(analysis.result.apply.parsed, script, { whatIf });
+}
+
+// The verdict kept in the record (record.analysis). Records planned before
+// change_plan analyzed the script have none until a preview is asked for.
+function storedAnalysis(dryRun) {
+  return { previewable: !dryRun.blocking.length, blocking_total: dryRun.blocking.length, blocking: dryRun.blocking.slice(0, MAX_STORED_BLOCKERS) };
 }
 
 export async function previewChange(args = {}, context = {}) {
@@ -921,11 +1031,10 @@ export async function previewChange(args = {}, context = {}) {
     const apply = readScript(record.id, "apply");
     const analysis = await analyzeScripts({ apply }, ["apply"], signal);
     if (analysis.error) return { error: analysis.error };
-    const commands = (analysis.result.apply?.commands ?? []).map((command) => ({ ...command, ...classifyPreviewCommand(command) }));
-    const item = (command) => ({ line: command.line, command: command.text, reason: command.reason });
-    const blocking = commands.filter((command) => command.blocking);
-    const whatIfCapable = commands.filter((command) => command.whatif).map(item);
-    const scriptCheck = await externalScriptCheck({ apply });
+    const dryRun = previewAnalysis(analysis.result.apply?.parsed, apply);
+    const { blocking, nativeCommands, whatIfCapable } = dryRun;
+    record.analysis = storedAnalysis(dryRun);
+    const scriptCheck = scriptChecks(analysis);
     const note = "Preview is best effort: it relies on each cmdlet's own -WhatIf support. Native commands (reg.exe, sc.exe, secedit, auditpol, netsh, dism...) and .NET method calls never honor -WhatIf.";
     if (blocking.length) {
       record.preview = { at: nowIso(), executed: false, blocking: blocking.length };
@@ -935,8 +1044,8 @@ export async function previewChange(args = {}, context = {}) {
       return {
         action: "change_preview", id: record.id, executed: false,
         message: "Preview was not run: these parts of apply_script would really change the system even under -WhatIf. Nothing was executed. Review them against the plan, or rewrite them with cmdlets that support -WhatIf.",
-        blocking: blocking.slice(0, 50).map(item),
-        native_commands: [...new Set(blocking.filter((command) => command.native).map((command) => command.name))],
+        blocking: blocking.slice(0, 50),
+        native_commands: nativeCommands,
         whatif_capable: whatIfCapable.slice(0, 50), note,
         ...(scriptCheck ? { script_check: scriptCheck } : {}),
       };
@@ -970,6 +1079,19 @@ async function changingRunner(record, action, { signal, args, context }) {
   return unavailable ? { refusal: unavailable } : { runner };
 }
 
+// What the before snapshot does not hold, per target: a target that failed
+// to read, and a target a cancelled snapshot never reached (it has no entry).
+function beforeSnapshotGaps(record) {
+  const before = record.snapshots.before;
+  const entries = new Map((before?.targets ?? []).map((entry) => [entry.index, entry]));
+  const gaps = record.targets.flatMap((target) => {
+    const entry = entries.get(target.index);
+    if (!entry) return [`${target.label}: not captured`];
+    return entry.ok ? [] : [`${target.label}: ${entry.error ?? "not captured"}`];
+  });
+  return gaps.length || before?.complete !== false ? gaps : ["the snapshot was cut short"];
+}
+
 export async function applyChange(args = {}, context = {}) {
   const { signal } = context;
   return changeOperation(args, async (record) => {
@@ -978,15 +1100,16 @@ export async function applyChange(args = {}, context = {}) {
     }
     const { runner, refusal } = await changingRunner(record, "change_apply", { signal, args, context });
     if (refusal) return refusal;
-    if (!record.snapshots.before) await takeSnapshot(record, "before", { signal, runner });
-    const incomplete = record.snapshots.before.targets.filter((target) => !target.ok);
-    if (incomplete.length && !record.scripts.rollback) {
+    if (await beforeSnapshotIsDue(record, runner, signal)) await takeSnapshot(record, "before", { signal, runner });
+    if (signal?.aborted) return { error: "Cancelled before the change was applied; nothing executed.", not_executed: true };
+    const missing = beforeSnapshotGaps(record);
+    if (missing.length && !record.scripts.rollback) {
       return {
-        error: `The before snapshot is incomplete (${incomplete.map((target) => `${target.label}: ${target.error}`).join("; ")}), so EDITH could not roll this change back. Nothing was applied.`,
+        error: `The before snapshot is incomplete (${missing.join("; ")}), so EDITH could not roll this change back. Nothing was applied.`
+          + (record.status === "planned" ? ` Take it again with change_snapshot {"id":"${record.id}","phase":"before"}.` : ""),
         not_executed: true,
       };
     }
-    if (signal?.aborted) return { error: "Cancelled before the change was applied; nothing executed.", not_executed: true };
 
     record.status = "applying";
     addHistory(record, "apply_started");
@@ -1027,6 +1150,20 @@ export async function applyChange(args = {}, context = {}) {
 // ---------------------------------------------------------------------------
 // change_verify
 
+// A verify script that never ran, or was stopped, checked nothing: the
+// record keeps its status and its last real verification.
+function verifyNotFinished(record, run) {
+  addHistory(record, "verify_not_finished");
+  saveRecord(record);
+  recordDiagnostic("change", { action: "verify", outcome: "not_finished" });
+  const why = run.error ?? "it reported no exit code";
+  return {
+    action: "change_verified", id: record.id, host: record.host, passed: null, status: record.status, ...scriptSummary(run),
+    error: `The verify script did not run to its end (${why}), so the configuration was not checked and ${record.id} stays ${record.status}. Run change_verify again.`,
+    ...(run.not_executed ? { not_executed: true } : {}),
+  };
+}
+
 export async function verifyChange(args = {}, context = {}) {
   const { signal } = context;
   return changeOperation(args, async (record) => {
@@ -1035,6 +1172,7 @@ export async function verifyChange(args = {}, context = {}) {
     const unavailable = await ensureRunner(runner, signal);
     if (unavailable) return unavailable;
     const run = await runRecordScript(record, "verify", { signal, runner, timeoutMs: VERIFY_TIMEOUT_MS });
+    if (!finished(run)) return verifyNotFinished(record, run);
     const ok = passed(run);
     record.verify = { at: nowIso(), passed: ok, exit_code: run.exit_code ?? null, log: run.log };
     if (record.status === "applied" && !ok) record.status = "verify_failed";
@@ -1080,6 +1218,7 @@ function restoreTarget(record, target, { signal, runner }) {
     ...targetArgs(target),
     before_path: remote ? `${REMOTE_ROOT}in-before.json` : statePath(record.id, "before", target),
     before_artifact: remote ? `${REMOTE_ROOT}in-artifact-${artifactName(target)}` : join(dir, "before", artifactName(target)),
+    before_elevated: record.snapshots.before?.elevated ?? null,
   });
   writeFileSync(join(dir, "scripts", `restore-t${target.index}-${target.type}.ps1`), program, { mode: 0o600 });
   return runProgram(runner, program, { signal, ...(remote ? { files } : {}) });
@@ -1185,10 +1324,52 @@ function describeRecord(record) {
       rollback: record.scripts.rollback ? headLines(readScript(record.id, "rollback"), 30) : "generated from the before snapshot",
     },
     snapshots: Object.fromEntries(Object.entries(record.snapshots ?? {}).map(([phase, snap]) => [phase, { at: snap.at, complete: snap.complete }])),
+    ...(record.analysis ? { previewable: record.analysis.previewable } : {}),
     ...(record.preview ? { preview: record.preview } : {}), ...(record.apply ? { apply: record.apply } : {}),
     ...(record.verify ? { verify: record.verify } : {}), ...(record.rollback ? { rollback: record.rollback } : {}),
     ...(diff ? { diff: boundedDiff(diff) } : {}),
     history: record.history.slice(-30), record_path: recordDir(record.id),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// The desktop Changes page (src/desktop/changes-data.js): read from the record
+// folders only. Nothing here runs PowerShell, and nothing here changes a
+// record; verify and roll back stay change_verify / change_rollback calls the
+// user approves in a chat.
+
+const MAX_LISTED = 1000;
+
+// Every record, newest first: what changed, where, and its status.
+export function changesListView() {
+  const records = listRecords().sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+  return {
+    total: records.length, folder: changesDir(),
+    changes: records.slice(0, MAX_LISTED).map((record) => ({
+      id: record.id, title: String(record.title ?? ""), host: record.host || "localhost", status: record.status,
+      created_at: record.created_at, updated_at: record.updated_at,
+      targets: (record.targets ?? []).map((target) => target.label), requires_admin: Boolean(record.requires_admin),
+    })),
+  };
+}
+
+// One record in full for the page: its scripts as written (each at most
+// MAX_SCRIPT_CHARS), the before -> after diff with wider bounds than a tool
+// result, its whole history, and which requests the page may offer.
+export function changeDetailView(id) {
+  const record = loadRecord(id);
+  const diff = readDiff(record.id);
+  return {
+    ...describeRecord(record),
+    host: record.host || "localhost",
+    scripts: {
+      apply: readScript(record.id, "apply"), verify: readScript(record.id, "verify"),
+      rollback: record.scripts?.rollback ? readScript(record.id, "rollback") : null,
+    },
+    diff: diff ? { ...boundedDiff(diff, { changes: 200, chars: 2000 }), from: diff.from, to: diff.to, at: diff.at } : null,
+    history: record.history.slice(),
+    can_verify: record.status !== "planned",
+    can_rollback: ROLLBACKABLE.has(record.status),
   };
 }
 
@@ -1259,8 +1440,53 @@ function placeTargets(place, reasons = []) {
   return { count: 1, hosts: [host], ...(reasons.length ? { reasons } : {}) };
 }
 
+// The model-written PowerShell that change_snapshot, change_preview and
+// change_verify run: [{ title, text }]. change_plan stores it without asking
+// anyone, so these calls are where it is checked and shown. (change_apply
+// and change_rollback always ask and show their record themselves.)
+function scriptsRunBy(name, record) {
+  const scripts = name === "change_verify" ? [{ title: "Verify script", text: readScript(record.id, "verify") }]
+    : name === "change_preview" ? [{ title: "Apply script (run with $WhatIfPreference = $true)", text: readScript(record.id, "apply") }]
+      : name === "change_snapshot" ? customReadCommands(record) : [];
+  return scripts.filter((script) => script.text);
+}
+
+function customReadCommands(record) {
+  return record.targets.filter((target) => target.type === "custom")
+    .map((target) => ({ title: `Read command of custom target ${target.index + 1}`, text: target.read_command }));
+}
+
+function addFindings(target, findings = []) {
+  for (const finding of findings) {
+    if (!target.some((known) => known.category === finding.category && known.label === finding.label)) target.push(finding);
+  }
+  return target;
+}
+
+// Risk findings for a script that runs on this machine, found the way
+// run_shell finds them: the text classifier, plus the parsed commands when
+// PowerShell's parser is available.
+async function localScriptFindings(script, signal) {
+  const findings = addFindings([], scriptRisk(script));
+  let parsed = null;
+  try { parsed = await preflightShellCommand(script, { signal }); }
+  catch (error) { if (signal?.aborted) throw error; }
+  return parsed?.available && !parsed.blocked ? addFindings(findings, parsed.findings) : findings;
+}
+
+function unattendedScriptRefusal(name, record, findings) {
+  return {
+    error: `Not executed: the PowerShell that ${name} would run for ${record.id} was flagged as risky (${findings.map((finding) => finding.label).join("; ")}), `
+      + "and this unattended run has no one to approve it. Do not retry or work around it. Tell the user so they can run it in an interactive EDITH chat.",
+    denied: true, not_executed: true,
+  };
+}
+
 // Approval-time assessment for change_snapshot, change_preview,
 // change_verify, change_apply and change_rollback (see assessFeatureTool):
+// - local change: the scripts that snapshot, preview and verify run
+//   (scriptsRunBy) get run_shell's risk check. Findings make the call ask,
+//   whatever CONFIRM_TOOLS says, and refuse it in an unattended run.
 // - local change that needs admin while EDITH is not elevated (interactive
 //   runs only): marks this call as approved to run elevated and returns
 //   elevated: true; snapshot/preview/verify are made to ask (policy), since
@@ -1275,21 +1501,24 @@ export async function assessChangeTool(name, args = {}, { headless = false, sign
   let record;
   try { record = loadRecord(text(args.id)); } catch { return null; }
   const place = await executionPlace(record, signal);
+  const commands = scriptsRunBy(name, record).map((script) => script.text);
   if (!place.host) {
-    if (!place.elevate || headless) return null;
+    const findings = [];
+    for (const command of commands) addFindings(findings, await localScriptFindings(command, signal));
+    if (headless) return findings.length ? { blocked: unattendedScriptRefusal(name, record, findings) } : null;
+    // targets (with a risk) keeps "always allow" off the prompt: a rule for
+    // the whole tool could not answer for the next record's script.
+    if (!place.elevate) return findings.length ? { findings, targets: placeTargets(place) } : null;
     elevationApproved.add(args);
     const always = name === "change_apply" || name === "change_rollback";
     const reasons = [ELEVATION_REASON];
-    return { elevated: true, targets: placeTargets(place, reasons), ...(always ? {} : { policy: { reasons } }) };
+    return { elevated: true, ...(findings.length ? { findings } : {}), targets: placeTargets(place, reasons), ...(always ? {} : { policy: { reasons } }) };
   }
   if (place.host.missing) return { blocked: { error: `Not executed: ${record.host} is no longer in the host inventory.`, not_executed: true } };
   if ((name === "change_apply" || name === "change_rollback") && place.host.read_only) return { blocked: readOnlyHostError(record, name) };
-  const commands = name === "change_verify" ? [readScript(record.id, "verify")]
-    : name === "change_preview" ? [readScript(record.id, "apply")]
-      : name === "change_snapshot" ? record.targets.filter((target) => target.type === "custom").map((target) => target.read_command) : [];
   const findings = [];
   const reasons = [];
-  for (const command of commands.filter(Boolean)) {
+  for (const command of commands) {
     const assessment = await assessRemoteCommand({ hosts: [record.host], command }, { headless, signal });
     if (assessment.blocked) return { blocked: { ...assessment.blocked, error: String(assessment.blocked.error).replace("this command is", `this ${name} script is`) } };
     findings.push(...(assessment.findings ?? []));
@@ -1300,10 +1529,105 @@ export async function assessChangeTool(name, args = {}, { headless = false, sign
   return { findings, ...(unique.length ? { policy: { reasons: unique } } : {}), targets: placeTargets(place, unique) };
 }
 
+const SCRIPT_LINES_SHOWN = 40;
+
+// "Title:" and the script text, indented, for an approval.
+function scriptLines(scripts, count = SCRIPT_LINES_SHOWN) {
+  return scripts.flatMap((script) => ["", `${script.title}:`, indent(headLines(script.text, count))]);
+}
+
+const CALL_PURPOSE = {
+  change_snapshot: (args) => `Snapshot (${text(args.phase) || "?"}): reads the state of every target into the change record.`,
+  change_preview: () => "Preview: a dry run of the apply script. EDITH first refuses it if a part would really run under -WhatIf.",
+  change_verify: () => "Verify: runs the verify script and records whether the desired state holds.",
+};
+
+// The approval text of change_snapshot, change_preview and change_verify:
+// where the call runs and the model-written PowerShell it runs, so a prompt
+// (asked for a risk finding, for Administrator, for a production host, or in
+// Ask mode) shows what is approved. The findings come from assessChangeTool.
+export async function scriptApprovalDetail(name, args = {}) {
+  const record = loadRecord(text(args.id));
+  const place = await executionPlace(record);
+  const scripts = scriptsRunBy(name, record);
+  const lines = [
+    hostLine(record, place), ...placeLines(place), "",
+    `${record.id}: ${record.title}`, `Status: ${record.status}`, CALL_PURPOSE[name]?.(args) ?? name,
+    "Targets:", ...record.targets.map((target) => `  - ${target.label}${target.needs_admin ? " (admin)" : ""}`),
+    ...(scripts.length ? scriptLines(scripts) : ["", "Runs only EDITH's own read-only programs for these targets."]),
+  ];
+  return { approval_text: lines.join("\n") };
+}
+
+const PREVIEW_LINES_SHOWN = 8;
+const STATE_FIELDS_SHOWN = 6;
+const PREVIEW_LOG_BYTES = 64 * 1024;
+
+// The start of a preview's log, read from this record's own logs folder.
+function previewLogHead(record) {
+  let fd;
+  try {
+    fd = openSync(join(recordDir(record.id), "logs", basename(String(record.preview?.log ?? ""))), "r");
+    const buffer = Buffer.alloc(PREVIEW_LOG_BYTES);
+    return buffer.toString("utf8", 0, readSync(fd, buffer, 0, buffer.length, 0));
+  } catch { return ""; }
+  finally { if (fd !== undefined) { try { closeSync(fd); } catch { /* already closed */ } } }
+}
+
+const shownLines = (lines, count) => [
+  ...lines.slice(0, count).map((line) => `    ${line}`),
+  ...(lines.length > count ? [`    ... ${lines.length - count} more`] : []),
+];
+
+// What the dry run said, for the apply approval: its "What if:" lines (its
+// first output lines when PowerShell words them differently), or the parts
+// of the script that make a dry run impossible, or that none was run.
+function previewLines(record) {
+  const { preview, analysis } = record;
+  if (preview?.executed) {
+    const output = previewLogHead(record).split(/\r?\n/).map((line) => clip(line.trim(), 160)).filter(Boolean)
+      .filter((line) => !line.startsWith("---- "));
+    const whatIf = output.filter((line) => /^what ?if:/i.test(line));
+    return [`Preview: dry run at ${preview.at}, exit code ${preview.exit_code ?? "none"}${whatIf.length ? "" : "; it reported no \"What if:\" lines"}`,
+      ...shownLines(whatIf.length ? whatIf : output, PREVIEW_LINES_SHOWN)];
+  }
+  const total = analysis?.previewable === false ? analysis.blocking_total : preview?.executed === false ? preview.blocking : 0;
+  if (!total) return [`Preview: not run${analysis?.previewable ? " (a dry run is possible: change_preview)" : ""}`];
+  const blockers = (analysis?.blocking ?? []).slice(0, PREVIEW_LINES_SHOWN).map((item) => `    line ${item.line}: ${clip(item.command, 100)} (${item.reason})`);
+  return [`Preview: cannot be previewed: ${total} part${total === 1 ? "" : "s"} of the apply script would really run under -WhatIf`,
+    ...blockers, ...(blockers.length && total > blockers.length ? [`    ... ${total - blockers.length} more`] : [])];
+}
+
+// One captured field as a line: long text (task XML, a custom target's
+// output) is its line count and first line.
+function stateValue(value) {
+  const lines = String(value ?? "").split(/\r?\n/).filter((line) => line.trim());
+  return lines.length > 1 ? `${lines.length} lines, first: ${clip(lines[0].trim(), 80)}` : clip(lines[0]?.trim() ?? "", 100);
+}
+
+// The targets as the before snapshot captured them, for the apply approval:
+// the values the change is about to replace.
+function currentStateLines(record) {
+  const before = record.snapshots.before;
+  if (!before) return [];
+  const lines = ["", `Current state (before snapshot of ${before.at}):`];
+  for (const target of record.targets) {
+    const entry = (before.targets ?? []).find((candidate) => candidate.index === target.index);
+    lines.push(`  ${target.label}:`);
+    if (!entry?.ok) { lines.push(`    not captured${entry?.error ? `: ${clip(entry.error, 120)}` : ""}`); continue; }
+    const state = flattenState(target.type, readState(record.id, "before", target));
+    const fields = [...(state.size ? state : Object.entries(entry.summary ?? {}))].map(([field, value]) => `${field}: ${stateValue(value)}`);
+    lines.push(...(fields.length ? shownLines(fields, STATE_FIELDS_SHOWN) : ["    (captured)"]));
+  }
+  return lines;
+}
+
 export async function applyApprovalDetail(args = {}) {
   const record = loadRecord(text(args.id));
   const place = await executionPlace(record);
   const apply = readScript(record.id, "apply");
+  const verify = readScript(record.id, "verify");
+  const readCommands = customReadCommands(record);
   const before = record.snapshots.before;
   const lines = [
     hostLine(record, place), ...placeLines(place), "",
@@ -1311,16 +1635,18 @@ export async function applyApprovalDetail(args = {}) {
     "Targets:", ...record.targets.map((target) => `  - ${target.label}${target.needs_admin ? " (admin)" : ""}`),
     before ? `Before snapshot: ${before.at}${before.complete ? "" : " (INCOMPLETE)"}` : "Before snapshot: will be taken first",
     `Rollback: ${record.scripts.rollback ? "rollback_script" : "restore from the before snapshot"}`,
-    "", "Apply script:", indent(headLines(apply, 40)),
-    "", "Verify script:", indent(headLines(readScript(record.id, "verify"), 12)),
+    ...previewLines(record),
+    ...currentStateLines(record),
+    "", "Apply script:", indent(headLines(apply, SCRIPT_LINES_SHOWN)),
+    "", "Verify script:", indent(headLines(verify, 12)),
+    // The snapshots around the apply run these too.
+    ...scriptLines(readCommands, 12),
   ];
-  const findings = [
+  const findings = addFindings([
     { category: "system_config", label: "Applies a recorded system change", reason: place.host
       ? `Runs the apply script on ${place.host.name}, then verifies it and snapshots the result for rollback.`
       : "Runs the apply script with your privileges, then verifies it and snapshots the result for rollback." },
-    ...scriptRisk(apply),
-    ...placeFindings(place),
-  ];
+  ], [...scriptRisk(apply), ...scriptRisk(verify), ...readCommands.flatMap((script) => scriptRisk(script.text)), ...placeFindings(place)]);
   return { approval_text: lines.join("\n"), risk: { findings } };
 }
 

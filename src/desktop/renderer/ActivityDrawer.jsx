@@ -1,6 +1,6 @@
 import React, { useCallback, useState } from 'react';
 import { Icon } from './Icons.jsx';
-import { useLoader, formatTokens, whenLabel } from './ui.jsx';
+import { useLoader, formatTokens, whenLabel, CopyButton, SettingsLink } from './ui.jsx';
 import { cachedPercent, clockLabel, contextSegments, entryParts, formatCost, logView } from './activity-view.js';
 
 const api = window.edith;
@@ -62,7 +62,7 @@ function UsageSection({ chatId, refresh, onOpenUsage }) {
         {data.priced && <td>{formatCost(period.total.cost)}</td>}
       </tr>)}
     </tbody></table>
-    {!data.priced && <p className="drawer-note">Add token prices in Settings to see cost estimates.</p>}
+    {!data.priced && <p className="drawer-note">Add token prices in <SettingsLink tab="models" /> to see cost estimates.</p>}
   </section>;
 }
 
@@ -101,27 +101,42 @@ function LogSection({ entries, reasoning, onReasoningChange }) {
   </section>;
 }
 
+// One saved pack: what it is, when, and its Copy and View contents actions.
+// Both read the pack by its listed name; the text is shown as plain text.
+function PackRow({ pack, viewing, onView, onError }) {
+  return <div className="pack-row">
+    <span>{pack.trigger === 'incident' ? (pack.kind || 'problem').replaceAll('_', ' ') : 'Snapshot'}</span>
+    <span className={`tag ${pack.trigger === 'incident' ? 'tag-rose' : ''}`}>{pack.trigger === 'incident' ? 'Automatic' : 'Manual'}</span>
+    <span>{whenLabel(pack.modified)}</span>
+    <CopyButton text={() => api.debugPack(pack.name, 'file')} onError={onError} />
+    <button type="button" className="text-button small-button" aria-pressed={viewing} onClick={onView}>View contents</button>
+  </div>;
+}
+
 // Debug packs stay one click away at the foot of the drawer; the list of
 // saved packs opens above the buttons.
 function DiagnosticsBar({ refresh, onError }) {
   const { data, reload } = useLoader(api.diagnostics, refresh);
   const [open, setOpen] = useState(false);
+  const [shown, setShown] = useState(null);
   const packs = data?.packs ?? [];
   const snapshot = () => api.debug().then(reload).then(() => setOpen(true)).catch(onError);
+  const view = name => {
+    if (shown?.name === name) { setShown(null); return; }
+    api.debugPack(name, 'contents').then(text => setShown({ name, text: String(text) }), onError);
+  };
   return <section className="drawer-foot" aria-label="Diagnostics">
     {open && <div id="debug-packs" className="pack-list">
-      {packs.length ? packs.slice(0, 6).map(pack => <div className="pack-row" key={pack.name}>
-        <span>{pack.trigger === 'incident' ? (pack.kind || 'problem').replaceAll('_', ' ') : 'Snapshot'}</span>
-        <span className={`tag ${pack.trigger === 'incident' ? 'tag-rose' : ''}`}>{pack.trigger === 'incident' ? 'Automatic' : 'Manual'}</span>
-        <span>{whenLabel(pack.modified)}</span>
-      </div>) : <p className="drawer-note">None yet. EDITH saves one on its own whenever something goes wrong.</p>}
+      {packs.length ? packs.slice(0, 6).map(pack => <PackRow key={pack.name} pack={pack} viewing={shown?.name === pack.name}
+        onView={() => view(pack.name)} onError={onError} />) : <p className="drawer-note">None yet. EDITH saves one on its own whenever something goes wrong.</p>}
+      {shown && <pre className="pack-contents" aria-label="Debug pack contents">{shown.text}</pre>}
     </div>}
     <div className="drawer-foot-bar">
       <button type="button" className="text-button small-button" aria-expanded={open} aria-controls="debug-packs" onClick={() => setOpen(value => !value)}>
         Debug packs<span className="tag">{packs.length}</span>
       </button>
       <span className="drawer-foot-space" />
-      <button id="debug-folder" type="button" className="text-button small-button" onClick={() => api.openDebugFolder().catch(onError)}><Icon name="folder" size={14} /> Open folder</button>
+      <button id="debug-folder" type="button" className="text-button small-button" onClick={() => api.openFolder('debug').catch(onError)}><Icon name="folder" size={14} /> Open folder</button>
       <button id="debug" type="button" className="outline-button small-button" onClick={snapshot}>Save snapshot</button>
     </div>
   </section>;

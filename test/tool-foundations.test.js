@@ -24,6 +24,8 @@ process.env.USERPROFILE = home;
 process.chdir(workspace);
 const constants = await import("../src/constants.js");
 const toolDefinitions = await import("../src/tool-definitions.js");
+const { TOOL_DEFINITIONS, getToolEffect } = toolDefinitions;
+const { validateSchemaValue } = await import("../src/tool-schema.js");
 const { readFileTool, editFileTool } = await import("../src/tools.js");
 const { writeClipboardTool } = await import("../src/clipboard.js");
 const { notifyExecute } = await import("../src/notify.js");
@@ -32,6 +34,8 @@ const { searchFilesTool, findFilesTool, globToRegExp, fileInfoTool, deletePathTo
 const { validateToolArguments, extractToolInvocations, prepareToolCalls, BridgeProtocolError, buildRequestMessages, toolResultMessage, looksLikeDetachedToolRefusal } = await import("../src/protocol.js");
 const { loadCustomTools, readUserSkills } = await import("../src/extensions.js");
 const { readAgentsContext } = await import("../src/config.js");
+const { isHostRequestStart } = await import("../src/host-requests.js");
+const { finishReply } = await import("../src/api.js");
 const { atomicWriteFile, fileRevision } = await import("../src/file-writes.js");
 const { canonicalPath, describeDestructivePath } = await import("../src/paths.js");
 assert.equal(constants.CONFIG_DIR, join(home, ".edith"));
@@ -355,7 +359,7 @@ test("bridge requests alternate roles, echo short arguments and carry one footer
   const results = ["a", "b"].map((filename) => toolResultMessage({ name: "read_file", args: { filename } }, { content: filename }, "bridge"));
   const history = [{ role: "user", content: "read both" },
     { role: "assistant", content: 'edith: read_file({"filename":"a"})\nedith: read_file({"filename":"b"})' }, ...results];
-  const messages = buildRequestMessages(history, "bridge");
+  const messages = buildRequestMessages({ history, mode: "bridge" });
   assert.deepEqual(messages.map((m) => m.role), ["user", "assistant", "user"]);
   const batch = messages[2].content;
   assert.equal(batch.match(/EDITH HOST RESULT/g).length, 2);
@@ -379,8 +383,8 @@ test("the final bridge message includes the catalog, actual task, results and at
     ]]) {
       const history = [...earlier, request, ...tail];
       const original = structuredClone(history);
-      const messages = buildRequestMessages(history, "bridge", "", false, [], undefined, {}, promptCaching,
-        { currentImages: [image] });
+      const messages = buildRequestMessages({ history, mode: "bridge", guidance: "", guidanceEnabled: false, skills: [], toolDefinitions: undefined, categories: {}, promptCaching,
+        turnState: { currentImages: [image] } });
       assert.doesNotMatch(JSON.stringify(messages[0]), /EDITH LOCAL CLIENT CONTEXT/);
       const current = messages.at(-1);
       assert.match(current.content[0].text, /^EDITH LOCAL CLIENT CONTEXT/);
@@ -411,7 +415,7 @@ test("native requests send reasoning back only within the current request's tool
     { role: "assistant", content: "", tool_calls: [call("b")], ...reasoning },
     { role: "tool", tool_call_id: "b", content: "{}" },
   ];
-  const assistants = buildRequestMessages(history, "native").filter((m) => m.role === "assistant");
+  const assistants = buildRequestMessages({ history, mode: "native" }).filter((m) => m.role === "assistant");
   assert.equal(assistants.length, 3);
   for (const earlier of assistants.slice(0, 2)) {
     assert.equal(earlier.reasoning_details, undefined);
@@ -441,13 +445,13 @@ test("cloud-access refusals are recognized without flagging ordinary replies", (
 });
 
 test("custom registration rejects invalid/duplicate/builtin names and unsupported schemas", async () => {
-  const module = (name, extra = "") => `export default {name:${JSON.stringify(name)}, parameters:{type:"object",properties:{},additionalProperties:false},execute:()=>({ok:true})${extra}};`;
+  const module = (name, extra = "") => `export default {name:${JSON.stringify(name)}, description:"A test tool.", parameters:{type:"object",properties:{},additionalProperties:false},execute:()=>({ok:true})${extra}};`;
   const sources = {
     "01-valid.mjs": module("unique"), "02-duplicate.mjs": module("unique"),
     "03-collision.mjs": module("read_file"), "04-invalid.mjs": module("bad-name"),
     "05-read.mjs": module("custom_read", ',effect:"read-only"'),
     "06-effect.mjs": module("bad_effect", ',effect:"harmless"'),
-    "07-schema.mjs": 'export default {name:"bad_schema",parameters:{type:"object",oneOf:[]},execute(){}};',
+    "07-schema.mjs": 'export default {name:"bad_schema",description:"x",parameters:{type:"object",oneOf:[]},execute(){}};',
     "08-prototype.mjs": module("__proto__"), "09-empty-name.mjs": module(""), "10-null-name.mjs": module(null),
   };
   for (const [name, content] of Object.entries(sources)) writeFileSync(join(constants.TOOLS_DIR, name), content);
@@ -457,6 +461,49 @@ test("custom registration rejects invalid/duplicate/builtin names and unsupporte
   assert.equal(tools.find((tool) => tool.name === "unique").definition.effect, "mutating");
   assert.equal(tools.find((tool) => tool.name === "custom_read").definition.effect, "read-only");
   assert.ok(tools.find((tool) => tool.filename === "03-collision.mjs").error.includes("built-in"));
+});
+
+test("a custom tool without execute or a description is a load error, and each error is one warning line", async () => {
+  const { customToolLoadWarnings, customToolsView } = await import("../src/extensions.js");
+  for (const name of readdirSync(constants.TOOLS_DIR)) rmSync(join(constants.TOOLS_DIR, name), { force: true });
+  writeFileSync(join(constants.TOOLS_DIR, "no_execute.mjs"), 'export default { name: "no_execute", description: "Does nothing." };');
+  writeFileSync(join(constants.TOOLS_DIR, "no_description.mjs"), 'export default { name: "no_description", execute: () => ({}) };');
+  writeFileSync(join(constants.TOOLS_DIR, "typo.mjs"), 'export default { name: "typo", description: "x", execute() { return {} ;');
+  writeFileSync(join(constants.TOOLS_DIR, "fine.mjs"), 'export default { name: "fine", description: "Works.", effect: "read-only", execute: () => ({ ok: true }) };');
+  const tools = await loadCustomTools();
+  assert.match(tools.find((tool) => tool.filename === "no_execute.mjs").error, /no execute/);
+  assert.match(tools.find((tool) => tool.filename === "no_description.mjs").error, /no description/);
+  assert.ok(tools.find((tool) => tool.filename === "typo.mjs").error);
+  const warnings = customToolLoadWarnings(tools);
+  assert.equal(warnings.length, 3);
+  assert.ok(warnings.every((line) => /^Custom tool \S+\.mjs did not load: /.test(line) && !line.includes("\n")));
+  assert.deepEqual(customToolsView(tools).find((entry) => entry.file === "fine.mjs"), { name: "fine", file: "fine.mjs", effect: "read-only", error: "" });
+  const broken = customToolsView(tools).find((entry) => entry.file === "typo.mjs");
+  assert.equal(broken.name, ""); assert.ok(broken.error);
+  for (const name of readdirSync(constants.TOOLS_DIR)) rmSync(join(constants.TOOLS_DIR, name), { force: true });
+});
+
+test("/tools new writes a template that loads cleanly and never overwrites a file", async () => {
+  const { createCustomToolFile, customToolTemplate } = await import("../src/custom-tool-template.js");
+  const { path } = createCustomToolFile("foo");
+  assert.equal(path, join(constants.TOOLS_DIR, "foo.mjs"));
+  const tools = await loadCustomTools();
+  const foo = tools.find((tool) => tool.filename === "foo.mjs");
+  assert.equal(foo.error, undefined);
+  assert.equal(foo.name, "foo");
+  assert.equal(foo.effect, "read-only");
+  const progress = [];
+  const result = await foo.execute({ text: "hello" }, { signal: new AbortController().signal, workspace, onOutput: (text) => progress.push(text) });
+  assert.deepEqual(result, { ok: true, text: "hello", workspace });
+  assert.equal(progress.length, 1);
+  writeFileSync(path, "// mine\n");
+  assert.throws(() => createCustomToolFile("foo"), /already exists/);
+  assert.equal(readFileSync(path, "utf8"), "// mine\n");
+  assert.throws(() => createCustomToolFile("read_file"), /built-in/);
+  assert.throws(() => createCustomToolFile("../escape"), /Usage/);
+  assert.throws(() => createCustomToolFile(""), /Usage/);
+  assert.match(customToolTemplate("bar"), /workspace[\s\S]*onOutput/);
+  rmSync(path, { force: true });
 });
 
 test("safe creation, explicit overwrite and revisions including paged reads", () => {
@@ -657,4 +704,60 @@ test("readAgentsContext caches AGENTS.md content by mtime and picks up edits", (
   writeFileSync(constants.AGENTS_PATH, "fixture guidance, revised");
   const third = readAgentsContext();
   assert.match(third.text, /fixture guidance, revised/);
+});
+
+// 21. Effects come from one source; schemas validate once; images read once.
+test("built-in tool effects come only from READ_ONLY_TOOLS", () => {
+  assert.equal(getToolEffect("read_clipboard"), "read-only");
+  assert.equal(getToolEffect("write_clipboard"), "mutating");
+  assert.equal(getToolEffect("view_image"), "read-only");
+  assert.equal(getToolEffect("run_shell"), "mutating");
+  assert.equal(getToolEffect("batch_read"), "read-only");
+  // delegate_task's effect follows the chosen subagent's access.
+  assert.equal(getToolEffect("delegate_task", TOOL_DEFINITIONS, { agent: "researcher" }), "read-only");
+  assert.equal(getToolEffect("delegate_task", TOOL_DEFINITIONS, { agent: "worker" }), "mutating");
+  assert.equal(getToolEffect("delegate_task", TOOL_DEFINITIONS, { agent: "nobody" }), "mutating");
+  // graph_request's follows what the request does (src/graph/policy.js).
+  assert.equal(getToolEffect("graph_request", TOOL_DEFINITIONS, { path: "/me/messages" }), "read-only");
+  assert.equal(getToolEffect("graph_request", TOOL_DEFINITIONS, { method: "PATCH", path: "/me/messages/A" }), "mutating");
+  assert.equal(getToolEffect("graph_request", TOOL_DEFINITIONS, undefined), "mutating");
+  // update_skill reads a skill with name alone and changes it with content.
+  assert.equal(getToolEffect("update_skill", TOOL_DEFINITIONS, { name: "invoices" }), "read-only");
+  assert.equal(getToolEffect("update_skill", TOOL_DEFINITIONS, { name: "invoices", content: "# Invoices", version: 1 }), "mutating");
+  assert.equal(getToolEffect("update_skill", TOOL_DEFINITIONS, undefined), "read-only");
+  const computed = ["delegate_task", "graph_request", "update_skill"];
+  for (const definition of TOOL_DEFINITIONS) {
+    if (computed.includes(definition.function.name)) assert.equal(typeof definition.effect, "function", definition.function.name);
+    else assert.ok(["read-only", "mutating"].includes(definition.effect), definition.function.name);
+  }
+});
+
+test("validateSchemaValue checks a schema once and still rejects bad schemas", () => {
+  const schema = { type: "object", properties: { a: { type: "string" } }, additionalProperties: false };
+  assert.deepEqual(validateSchemaValue({ a: "x" }, schema), { a: "x" });
+  assert.throws(() => validateSchemaValue({ b: 1 }, schema), /unknown property b/);
+  assert.throws(() => validateSchemaValue({}, { type: "object", bogus: true }), /unsupported keyword/);
+  const readFile = TOOL_DEFINITIONS.find((tool) => tool.function.name === "read_file").function.parameters;
+  assert.deepEqual(validateSchemaValue({ path: "a.txt" }, readFile), { path: "a.txt" });
+  // The former name is not advertised; calls that still use it are checked in file-tools-listing.test.js.
+  assert.throws(() => validateSchemaValue({ filename: "a.txt" }, readFile), /missing required property path/);
+});
+
+function callsWith(...entries) {
+  return finishReply({ role: "assistant", content: null, tool_calls: entries.map(([name, args], index) => ({
+    id: `call-${Math.random().toString(36).slice(2)}-${index}`, type: "function", function: { name, arguments: typeof args === "string" ? args : JSON.stringify(args ?? {}) } })) }, "tool_calls");
+}
+
+// 14. Only "edith: NAME(" starts a bridge request.
+test("prose starting with Edith: is not a host request", () => {
+  assert.equal(isHostRequestStart("Edith: here is what I found"), false);
+  assert.equal(isHostRequestStart("edith: read_file({})"), true);
+  assert.equal(isHostRequestStart("tool: list_files ({})"), true);
+  assert.deepEqual(extractToolInvocations("Edith: summary of the results\nAll done."), []);
+});
+
+test("collectInvalid is opt-in; the default still rejects the reply", () => {
+  const reply = callsWith(["read_file", "{bad"]);
+  assert.throws(() => prepareToolCalls(reply, "native"), /Invalid JSON/);
+  assert.equal(prepareToolCalls(reply, "native", undefined, { collectInvalid: true })[0].invalid.includes("Invalid JSON"), true);
 });

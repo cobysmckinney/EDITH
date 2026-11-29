@@ -1,20 +1,12 @@
-// Shared by the document writers: XML text, the ZIP package of an Office
-// file, and reading an image's type and size from its first bytes.
+// For the presentation writer: the ZIP package without folder entries, and
+// an image's type and size from its first bytes.
 import JSZip from "jszip";
-
-export const XML_HEAD = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n";
-
-// Text as XML character data: characters XML cannot carry are dropped.
-export function xmlText(value) {
-  return String(value).toWellFormed().replace(/[^\x09\x0A\x0D\x20-퟿-�\u{10000}-\u{10FFFF}]/gu, "")
-    .replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll("\"", "&quot;");
-}
 
 const ZIP_OPTIONS = Object.freeze({ type: "nodebuffer", compression: "DEFLATE", compressionOptions: { level: 6 }, platform: "DOS" });
 
 // A ZIP package of the given [name, content] parts, without folder entries
 // (Office writes none, and EDITH's own reader refuses them).
-export async function packParts(parts) {
+async function packParts(parts) {
   const zip = new JSZip();
   for (const [name, content] of parts) zip.file(name, content, { createFolders: false });
   return zip.generateAsync(ZIP_OPTIONS);

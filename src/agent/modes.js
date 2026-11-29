@@ -106,7 +106,7 @@ export function installModes(ctx) {
     let steps = [];
     try { steps = normalizePlan((Array.isArray(args.steps) ? args.steps : []).map((text) => ({ text: String(text), status: "pending" }))); }
     catch (error) { return { error: error.message }; }
-    if (ctx.dependencies?.headless === true || ui.headless === true || typeof ui.confirmTool !== "function") {
+    if (ctx.isHeadless() || typeof ui.confirmTool !== "function") {
       return { action: "plan_not_approved", note: "Nobody can approve a plan in this run. Report the plan as your answer." };
     }
     if (steps.length) ctx.agentToolHandlers.update_plan({ items: steps });

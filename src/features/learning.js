@@ -119,12 +119,17 @@ function sessionSearch(args = {}) {
 
 export default {
   name: "learning",
+  present: {
+    session_search: { label: "Searching past conversations" }, session_read: { label: "Reading past conversation" },
+  },
   definitions,
   readOnly: ["session_search", "session_read"],
   handlers: { session_search: sessionSearch, session_read: sessionRead },
   guidance: "Use session_search (then session_read) to recall how a task was done in an earlier conversation before working it out again.",
   createState: () => createLearner(),
   disposeState: (state) => state?.close?.(),
+  // The review in flight (and a curator pass after it), for unattended runs.
+  settle: (state) => state?.idle?.(),
   onRequestFinished: (event, { state }) => state?.onRequestFinished?.(event),
   turnNotes,
 };

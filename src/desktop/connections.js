@@ -5,6 +5,8 @@
 import { sharedGraphConnection, configuredCloud } from '../graph/connection.js';
 import { CLOUD_NAMES, cloudNamed, normalizeTenant } from '../graph/clouds.js';
 import { SIGN_IN_METHODS } from '../graph/session.js';
+import { describePermissions } from '../graph/permissions.js';
+import { isAdminConsentError } from '../graph/oauth.js';
 
 const SIGN_IN_FIELDS = new Set(['cloud', 'tenant', 'method', 'grantedOnly']);
 const text = (value, limit) => (typeof value === 'string' ? value.slice(0, limit) : '');
@@ -18,16 +20,18 @@ function httpsAddress(value) {
 // requires its administrator to approve permissions.
 function failureText(problem) {
   const message = problem?.message || 'The sign-in did not finish.';
-  const needsAdmin = /consent|admin|AADSTS(65001|90094|900941)/i.test(`${problem?.code ?? ''} ${message}`);
+  const needsAdmin = isAdminConsentError({ code: problem?.code, message });
   return needsAdmin ? `${message} If your organization requires an administrator's approval, try again with "Only permissions already approved" under More options.` : message;
 }
 
-// What the page needs to know about the account, as plain data.
+// What the page needs to know about the account, as plain data. `abilities`
+// says in plain words what each granted permission lets EDITH do; it is for
+// display only, and the page never chooses permissions.
 function accountView(account) {
   if (!account) return null;
+  const permissions = (Array.isArray(account.permissions) ? account.permissions : []).slice(0, 100).map(name => text(name, 80));
   return { username: text(account.username, 256), name: text(account.name, 256), cloud: text(account.cloud, 20), tenant: text(account.tenant, 256),
-    permissions: (Array.isArray(account.permissions) ? account.permissions : []).slice(0, 100).map(name => text(name, 80)),
-    signedInAt: text(account.signed_in_at, 40) };
+    permissions, abilities: describePermissions(permissions).map(phrase => text(phrase, 120)), signedInAt: text(account.signed_in_at, 40) };
 }
 
 // Checked options for a sign-in started from Settings.

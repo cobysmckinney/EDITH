@@ -1,12 +1,13 @@
 // A small element tree over the bounded XML reader, for the artifact
 // previews. Elements are named by their local name; attributes without a
 // namespace by their name, and relationship attributes as "r:id", "r:embed".
-import { parseXml } from "../docx-extraction.js";
+import { parseXml } from "../ooxml-package.js";
 
 const REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const MAX_NODES = 1_500_000;
 
-export function xmlTree(xml, check = () => {}) {
+// format: the name used when the XML is refused ("PPTX", "XLSX").
+export function xmlTree(xml, check = () => {}, format = "OOXML") {
   const root = { name: "", attrs: {}, children: [], text: "" };
   const stack = [root];
   let nodes = 0;
@@ -24,7 +25,7 @@ export function xmlTree(xml, check = () => {}) {
     },
     text(value) { stack.at(-1).text += value; },
     close() { stack.pop(); },
-  }, check);
+  }, check, format);
   return root.children[0] ?? root;
 }
 
@@ -55,12 +56,12 @@ export function textOf(node) {
 
 // A package part's relationships: Map(id -> { type, target, external }),
 // with `target` as a part name inside the package.
-export function relationshipsOf(zip, part, check) {
+export function relationshipsOf(zip, part, check, format = "OOXML") {
   const at = part.lastIndexOf("/");
   const name = `${part.slice(0, at + 1)}_rels/${part.slice(at + 1)}.rels`;
   const found = new Map();
   if (!zip.names.includes(name)) return found;
-  for (const item of children(xmlTree(zip.read(name), check), "Relationship")) {
+  for (const item of children(xmlTree(zip.read(name), check, format), "Relationship")) {
     const { Id: id, Type: type = "", Target: target = "", TargetMode: mode } = item.attrs;
     if (!id) continue;
     const external = mode === "External";

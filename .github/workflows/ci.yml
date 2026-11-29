@@ -1,14 +1,24 @@
 name: CI
 
-# Runs the test suite on every pull request and on pushes to master, on
-# Windows (the primary platform) and Linux. Also checks that the committed
-# renderer build in src/desktop/dist matches the React source.
-# The desktop smoke test (npm run test:desktop) needs Electron and a display,
-# so it stays a local check.
+# Runs on pull requests:
+#   - the test suite on Linux first and then on Windows (the primary platform),
+#   - the desktop smoke test on Windows: the real Electron window with an
+#     isolated home and a local fake provider (test/desktop-smoke.js),
+#   - a check that the committed builds of the renderer (src/desktop/dist)
+#     and of the website's live demo (site/public/demo) match the source.
+#
+# Kept lean on Actions minutes (Windows minutes bill at 2x on private repos):
+# - Pushes to master are not re-tested: each merge was tested on its pull
+#   request, and the nightly publish (publish.yml) runs the full suite on
+#   Windows before releasing master.
+# - Draft pull requests and changes that only touch Markdown are skipped.
+# - The Windows jobs wait for the Linux tests, so a failing change does not
+#   also spend Windows minutes.
 on:
   pull_request:
-  push:
-    branches: [master]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths-ignore:
+      - '**/*.md'
   workflow_dispatch:
 
 permissions:
@@ -16,17 +26,14 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 jobs:
-  test:
-    name: Tests (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, ubuntu-latest]
+  test-linux:
+    name: Tests (ubuntu-latest)
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -37,12 +44,71 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci
+      - run: npm test
+
+  test-windows:
+    name: Tests (windows-latest)
+    needs: test-linux
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
       # Windows steps start from pwsh 7, as a user's terminal might, so this
       # also covers src/shell.js dropping pwsh 7's module folders.
       - run: npm test
 
+  desktop-smoke:
+    name: Desktop smoke test (Windows)
+    needs: test-linux
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      # The pinned desktop runtime (158 MB) is downloaded from EDITH's release
+      # server and checked against the size and SHA-256 in
+      # electron-runtime.json. Keep the unpacked copy between runs.
+      - name: Restore the desktop runtime
+        uses: actions/cache@v4
+        with:
+          path: ~\AppData\Local\edith-electron
+          key: edith-electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/desktop/electron-runtime.json') }}
+      - name: Prepare the desktop runtime
+        run: node src/desktop/launch.js --check --every-percent
+      # The smoke test saves a picture of the window at each stage in
+      # EDITH_DESKTOP_SCREENSHOT_DIR; they are uploaded when it fails.
+      - name: Desktop smoke test
+        env:
+          EDITH_DESKTOP_SCREENSHOT_DIR: ${{ runner.temp }}\edith-desktop-screenshots
+        run: npm run test:desktop
+      # The same app from a home with no configuration: first-run setup.
+      - name: Desktop smoke test (first-run setup)
+        env:
+          EDITH_DESKTOP_SCREENSHOT_DIR: ${{ runner.temp }}\edith-desktop-screenshots
+        run: npm run test:desktop -- --setup
+      - name: Upload the screenshots
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-smoke-screenshots
+          path: ${{ runner.temp }}\edith-desktop-screenshots
+          if-no-files-found: ignore
+          retention-days: 7
+
   renderer-build:
-    name: Renderer build is up to date
+    name: Renderer and site demo builds are up to date
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -52,11 +118,16 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci
-      - run: npm run build:desktop
-      - name: Check committed dist matches the source
+      # Builds src/desktop/dist and site/public/demo, both from the renderer.
+      - run: npm run build
+      - name: Check the committed builds match the source
         run: |
-          if ! git diff --exit-code --stat -- src/desktop/dist || [ -n "$(git status --porcelain -- src/desktop/dist)" ]; then
-            echo "::error::src/desktop/dist is stale. Run 'npm run build:desktop' and commit the output."
-            git status --porcelain -- src/desktop/dist
-            exit 1
-          fi
+          stale=0
+          for output in src/desktop/dist site/public/demo; do
+            if ! git diff --quiet -- "$output" || [ -n "$(git status --porcelain -- "$output")" ]; then
+              echo "::error::$output is stale. Run 'npm run build' and commit the output."
+              git status --porcelain -- "$output"
+              stale=1
+            fi
+          done
+          exit $stale

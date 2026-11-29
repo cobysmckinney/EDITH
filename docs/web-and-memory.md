@@ -1,0 +1,27 @@
+# Web, memory and plans
+
+## Reading the web
+
+`web_search` and `web_fetch` read the public web directly: search results come from `SEARCH_PROVIDER` (DuckDuckGo by default; Brave, Tavily or your SearXNG in Settings, Web search), and pages are converted to Markdown-like text. Long pages are paged with `start`; the converted text of the last eight pages is kept in memory for five minutes, so paging does not download again. PDF, DOCX, XLSX, PPTX and CSV/TSV files (up to 25 MB) are saved to `~/.edith/downloads` (newest 40 files, 250 MB at most) and read with `extract_document`; images and other binaries are left to `run_shell`. These tools are read-only and much faster than a browser. Page text is marked as untrusted data.
+
+Sites that need a sign-in or interaction go to EDITH's own browser (the `browser` tool) in the desktop app and in the scheduled runs it starts, and to the computer tool on your browser in the terminal, which has no embedded browser. The instructions sent with every request, the `web_fetch` description and the built-in skills name whichever of the two the process has. In the desktop app a message about website work (browser, website, web page, web app, Gmail, "sign in to ...") loads the browser tools from its first request, and only desktop cues (screen, window, app, click, ...) load the full computer-use skill. `web_fetch` adds a hint naming the same tool when a page comes back as a sign-in page, as almost no text from a large HTML document, with a "turn on JavaScript" notice, or as HTTP 401 or 403.
+
+`web_fetch` runs without approval, so it reads public internet addresses only. Each hostname, including every redirect hop, is resolved first and refused when it points to a loopback, private, link-local (including cloud metadata), carrier-grade NAT, multicast or reserved address, or an IPv6 form of one. Node's fetch resolves the name again to connect, so a DNS-rebinding server could still answer differently in between; the check narrows that window but does not pin the address. Read local or intranet pages with `run_shell`, EDITH's browser or the computer tool instead.
+
+## Memory
+
+Memory lives in `~/.edith/memory` as private Markdown, one file per memory; it is searched by keyword, not a semantic index. The default index includes active memories without a scope (their names and descriptions); memories scoped to a project or application need that exact scope in `memory_search`. Provenance and observation dates are declarations, not checked by EDITH. Use `memory_search` for details, `memory_save` to add or edit and `memory_delete` to remove. Text resembling credentials is refused.
+
+A memory can replace another: an entry stays hidden while the one that replaced it exists, however long the chain. Deleting the current end of a chain makes the entry it replaced current again, and `memory_delete` says so; deleting an entry from the middle keeps the older ones hidden. Memories that contradict a new observation are not invalidated automatically.
+
+The desktop Memory page marks each memory "You told EDITH" or "EDITH inferred", shows the project or application it applies to, and keeps replaced memories in a folded list. A memory the learning loop saved records the conversation it came from (`learned_from` in its file), which the page can open, and its chat notice has Undo. What you type or edit on the page is saved as your own statement.
+
+## Plans and notes
+
+`update_plan` keeps a checklist for multi-step work: shown above the desktop composer, printed in the terminal, repeated to the model each step, and saved with the session.
+
+`task_notes` keeps the chat's findings and their sources (at most 30 notes): repeated to the model each step, kept when older turns are compacted, saved with the session and cleared by `/new`.
+
+`use_skill` loads a workflow from the skill index for the current task; `view_image` shows the model a PNG or JPEG file.
+
+The current local date, time and timezone go with every request, and each message carries the time it was sent.

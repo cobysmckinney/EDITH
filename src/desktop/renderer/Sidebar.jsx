@@ -2,9 +2,23 @@ import React, { memo, useEffect, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { BRAND } from './brand.js';
 import { chatStatusView, chatTitle, relativeTime, canSettle, sidebarSections } from './chat-store.js';
-import { botSidebarView, botChatOf, chatsWithoutBots } from './bots-view.js';
-import { whenLabel } from './ui.jsx';
+import { botSidebarView, botChatOf, botChatsWaiting, chatsWithoutBots } from './bots-view.js';
+import { whenLabel, useStoredFlag, useDismiss } from './ui.jsx';
 import { navLayout, menuIndexAfterKey } from './nav-view.js';
+import { withShortcut } from '../shortcuts.js';
+import { IS_MAC } from './app-shortcuts.js';
+
+// Shortcut keys shown in the tooltips of the controls that have one.
+const SHORTCUT_OF = { history: 'history', settings: 'settings', help: 'shortcuts' };
+const tip = (title, id) => (id ? withShortcut(title, id, { mac: IS_MAC }) : title);
+
+// The button that brings a hidden sidebar back, with how many chats wait on the user.
+export function ShowSidebarButton({ waiting = 0, onClick, className = 'icon-button', children }) {
+  const label = waiting > 0 ? `Show sidebar: ${waiting} ${waiting === 1 ? 'chat waits' : 'chats wait'} on you` : 'Show sidebar';
+  return <button type="button" className={`${className}${waiting > 0 ? ' has-badge' : ''}`} onClick={onClick} aria-label={label} title={tip(label, 'toggle-sidebar')}>
+    {children}{waiting > 0 && <span className="chat-badge sidebar-badge" aria-hidden="true">{waiting}</span>}
+  </button>;
+}
 
 function StatusIcon({ view }) {
   if (view.status === 'working') return <span className="chat-icon chat-icon-working" aria-hidden="true"><span className="spinner" /></span>;
@@ -78,11 +92,7 @@ const ChatItem = memo(function ChatItem({ summary, selected, now, onSelect, onRe
 });
 
 // Whether a folding group is open, remembered across launches.
-function useRememberedOpen(storageKey, openByDefault) {
-  const [open, setOpen] = useState(() => { try { const saved = localStorage.getItem(storageKey); return saved === null ? openByDefault : saved === '1'; } catch { return openByDefault; } });
-  useEffect(() => { try { localStorage.setItem(storageKey, open ? '1' : '0'); } catch { /* storage unavailable */ } }, [open]);
-  return [open, setOpen];
-}
+const useRememberedOpen = useStoredFlag;
 
 // A sidebar section that folds away under its heading. `urgent` shows the
 // count as a badge (chats waiting on you) instead of a quiet number.
@@ -138,7 +148,9 @@ function BotsGroup({ bots, list, selectedChatId, page, onOpenBot, onRunBot, onMa
     <button type="button" className="icon-button" aria-label="New bot" title="New bot" onClick={onNewBot}><Icon name="plus" size={14} /></button>
     <button type="button" id="nav-bots" className="icon-button" aria-label="Open Bots" title="All bots" onClick={() => onNavigate('bots')}><Icon name="arrow" size={14} /></button>
   </>;
-  return <SidebarGroup id="bots" label="Bots" count={bots?.length ?? 0} storageKey="edith.botsOpen" actions={actions}>
+  // A bot's chat that waits on the user is in no chat section: say so here.
+  const waiting = botChatsWaiting(bots, list);
+  return <SidebarGroup id="bots" label="Bots" count={waiting || (bots?.length ?? 0)} urgent={waiting > 0} storageKey="edith.botsOpen" actions={actions}>
     {bots?.length
       ? <ul id="bots-list" className="side-list">{bots.map(bot => {
         const chat = botChatOf(list, bot.id);
@@ -162,10 +174,8 @@ function MoreMenu({ pages, page, revealed, onNavigate }) {
     if (!open) return undefined;
     const all = items();
     (all.find(item => item.getAttribute('aria-current') === 'page') ?? all[0])?.focus();
-    const outside = event => { if (!root.current?.contains(event.target)) setOpen(false); };
-    document.addEventListener('mousedown', outside);
-    return () => document.removeEventListener('mousedown', outside);
   }, [open]);
+  useDismiss(open, root, () => setOpen(false));
   const onKeyDown = event => {
     if (!open) return;
     if (event.key === 'Escape') { event.preventDefault(); setOpen(false); trigger.current?.focus(); return; }
@@ -194,13 +204,13 @@ function MoreMenu({ pages, page, revealed, onNavigate }) {
 function SectionNav({ page, featurePacks, browserOpen, revealMore, onNavigate, onToggleBrowser }) {
   const { pinned, more } = navLayout(featurePacks);
   const item = ({ id, label, icon }, domId = `nav-${id}`) => <button key={id} type="button" id={domId} className="nav-icon"
-    aria-current={page === id ? 'page' : undefined} aria-label={label} title={label} onClick={() => onNavigate(id)}>
+    aria-current={page === id ? 'page' : undefined} aria-label={label} title={tip(label, SHORTCUT_OF[id])} onClick={() => onNavigate(id)}>
     <Icon name={icon} size={17} />
   </button>;
   return <nav className="page-nav" aria-label="Sections">
     <div className="nav-icons">
       {/* Not a page: EDITH's browser opens as a panel beside whatever is shown. */}
-      <button type="button" id="nav-browser" className="nav-icon" aria-pressed={browserOpen} aria-label="Browser" title="Browser" onClick={onToggleBrowser}>
+      <button type="button" id="nav-browser" className="nav-icon" aria-pressed={browserOpen} aria-label="Browser" title={tip('Browser', 'toggle-browser')} onClick={onToggleBrowser}>
         <Icon name="globe" size={17} />
       </button>
       {pinned.map(entry => item(entry))}
@@ -219,9 +229,9 @@ export const Sidebar = memo(function Sidebar({ list, selectedChatId, page, bots,
   return <aside id="sidebar" className={`sidebar${collapsed ? ' collapsed' : ''}`} aria-label="Chats and sections">
     <div className="sidebar-top">
       <span className="brand">{BRAND}</span>
-      <button type="button" className="icon-button" onClick={onToggle} aria-label="Hide sidebar" title="Hide sidebar"><Icon name="panel" size={17} /></button>
+      <button type="button" className="icon-button" onClick={onToggle} aria-label="Hide sidebar" title={tip('Hide sidebar', 'toggle-sidebar')}><Icon name="panel" size={17} /></button>
     </div>
-    <button id="new-chat" type="button" className="new-chat" onClick={onNewChat}><Icon name="plus" size={16} /> New chat</button>
+    <button id="new-chat" type="button" className="new-chat" onClick={onNewChat} title={tip('New chat', 'new-chat')}><Icon name="plus" size={16} /> New chat</button>
     <div className="sidebar-scroll">
       <BotsGroup bots={bots} list={list} selectedChatId={selectedChatId} page={page}
         onOpenBot={onOpenBot} onRunBot={onRunBot} onManageBot={onManageBot} onNewBot={onNewBot} onNavigate={onNavigate} />

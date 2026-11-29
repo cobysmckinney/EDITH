@@ -146,6 +146,21 @@ test("splatted parameters are expanded from the hashtable literal", windowsOnly,
   assert.equal(classifyParsedCommands(off, { cwd: workspace, workspace }).risky, false);
 });
 
+test("a command line given to Start-Process is classified on the parser path too", windowsOnly, async () => {
+  const context = { cwd: workspace, workspace };
+  for (const [command, expected] of [
+    ["Start-Process cmd -NoNewWindow -Wait -ArgumentList '/c rd /s /q C:\\Users\\me\\Documents'", "Deletes files recursively"],
+    ["Start-Process cmd -NoNewWindow -ArgumentList '/c', 'rd /s /q C:\\Users\\me\\Documents'", "Deletes files recursively"],
+    ["Start-Process cmd -NoNewWindow -ArgumentList @('/c', 'rd /s /q C:\\Users\\me\\Documents')", "Deletes files recursively"],
+    ["$a = @{ FilePath = 'shutdown'; ArgumentList = '/r /t 0'; NoNewWindow = $true }; Start-Process @a", "Shuts down, restarts or logs off"],
+  ]) {
+    const found = labels(classifyParsedCommands(await parsePowerShell(command), context).findings);
+    assert.ok(found.includes(expected), `${command} => ${found.join(" | ") || "nothing"}`);
+  }
+  const harmless = await parsePowerShell("Start-Process git -ArgumentList 'status','--short' -NoNewWindow -Wait");
+  assert.deepEqual(classifyParsedCommands(harmless, context).findings, []);
+});
+
 test("dynamic invocation is reported and flagged; & $exe is reported only", windowsOnly, async () => {
   const parsed = await parsePowerShell("& (\"Remove\" + \"-Item\") x; iex $code; & $exe; iex 'Get-Date'; [scriptblock]::Create($s)");
   const kinds = parsed.dynamic.map((item) => item.kind);
@@ -264,6 +279,36 @@ test("a script run with -File is parsed and its commands flagged", windowsOnly, 
   }
 });
 
+// What Windows PowerShell 5.1 writes for `"..." > clean.ps1` and Out-File.
+const utf16 = (text) => Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, "utf16le")]);
+const RISKY_SCRIPT = "Remove-Item -Recurse -Force C:\\Users\\me\\Documents\r\n";
+
+test("a UTF-16 script a command runs is read in its own encoding", windowsOnly, async () => {
+  const dir = mkdtempSync(join(workspace, "encodings-"));
+  const expected = ["Deletes files recursively", "Deletes outside the workspace"];
+  for (const [name, bytes] of [
+    ["utf8.ps1", Buffer.from(RISKY_SCRIPT, "utf8")],
+    ["utf8-bom.ps1", Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(RISKY_SCRIPT, "utf8")])],
+    ["utf16le.ps1", utf16(RISKY_SCRIPT)],
+    ["utf16be.ps1", utf16(RISKY_SCRIPT).swap16()],
+    ["ansi.ps1", Buffer.concat([Buffer.from("# caf\u00e9\r\n", "latin1"), Buffer.from(RISKY_SCRIPT, "utf8")])],
+  ]) {
+    writeFileSync(join(dir, name), bytes);
+    const gate = await preflightShellCommand(`.\\${name}`, { cwd: dir, workspace });
+    assert.deepEqual(labels(gate.findings), expected, name);
+  }
+  // Bytes that are not text in any of those encodings: UTF-16 with no byte
+  // order mark, and a UTF-16 file cut in the middle of a character.
+  for (const [name, bytes] of [["no-bom.ps1", Buffer.from(RISKY_SCRIPT, "utf16le")], ["cut.ps1", utf16(RISKY_SCRIPT).subarray(0, 21)]]) {
+    writeFileSync(join(dir, name), bytes);
+    const gate = await preflightShellCommand(`.\\${name}`, { cwd: dir, workspace });
+    assert.ok(labels(gate.findings).includes("Could not be fully checked"), `${name}: ${labels(gate.findings).join(" | ") || "nothing"}`);
+    assert.match(gate.findings.find((finding) => finding.label === "Could not be fully checked").reason, new RegExp(`^in ${name.replace(".", "\\.")}: `));
+    const decision = decideApproval({ name: "run_shell", args: { command: `.\\${name}`, cwd: dir } }, { readOnly: false, confirmTools: false, rules: [], shell: "powershell", workspace, parsedFindings: gate.findings });
+    assert.equal(decision.decision, "ask", name);
+  }
+});
+
 test("when parsing times out the text classifier still decides (never an automatic allow)", windowsOnly, async () => {
   await parsePowerShell("Get-Date", { timeoutMs: 15_000 });
   configureScriptCheck({ gateTimeoutMs: 50 });
@@ -294,6 +339,22 @@ test("check_script validates its input", async () => {
   await assert.rejects(checkScript({ text: "x", path: "y" }), /exactly one of path or text/);
   await assert.rejects(checkScript({ text: "x", target_version: "6" }), /target_version/);
   await assert.rejects(checkScript({ path: join(fixture, "missing.ps1") }), /not found/);
+});
+
+// Runs everywhere: without the parser, check_script still reports the text classifier's risks.
+test("check_script reads a UTF-16 script in its own encoding and refuses bytes that are not text", async () => {
+  const dir = mkdtempSync(join(workspace, "check-encodings-"));
+  for (const [name, bytes] of [
+    ["utf8.ps1", Buffer.from(RISKY_SCRIPT, "utf8")],
+    ["utf16le.ps1", utf16(RISKY_SCRIPT)],
+    ["utf16be.ps1", utf16(RISKY_SCRIPT).swap16()],
+  ]) {
+    writeFileSync(join(dir, name), bytes);
+    const report = await checkScript({ path: join(dir, name) }, { cwd: dir, workspace });
+    assert.ok(labels(report.risks).includes("Deletes files recursively"), `${name}: ${labels(report.risks).join(" | ") || "nothing"}`);
+  }
+  writeFileSync(join(dir, "no-bom.ps1"), Buffer.from(RISKY_SCRIPT, "utf16le"));
+  await assert.rejects(checkScript({ path: join(dir, "no-bom.ps1") }), /is not readable text/);
 });
 
 test("check_script refuses EDITH's private files and resolves relative paths in the chat's folder", async () => {
@@ -372,4 +433,9 @@ test("check_script runs through the agent as a read-only tool", windowsOnly, asy
   assert.equal(ui.approvals.length, 0);
   assert.equal(result.ok, true);
   assert.equal(result.available, true);
+});
+
+test("a complete Windows PowerShell 5.1 parameter is not reported as a PowerShell 7-only one", { skip: process.platform !== "win32" }, async () => {
+  const result = await checkScript({ text: "$name = Split-Path $PSCommandPath -Leaf\nGet-ChildItem -Fo", target_version: "5.1" });
+  assert.deepEqual((result.compatibility ?? []).filter((issue) => /7-only/.test(issue.issue)), []);
 });

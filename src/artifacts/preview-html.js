@@ -3,13 +3,19 @@
 // plain message. Each page is one self-contained document without scripts.
 // Every value from a file is escaped as text, or checked (colors, numbers)
 // before it reaches a style.
-import { columnLetters } from "./formulas.js";
 import { formatGeneral } from "./number-formats.js";
 
 export const PREVIEW_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'";
 
 export function escapeHtml(value) {
   return String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll("\"", "&quot;").replaceAll("'", "&#39;");
+}
+
+// Column 28 is "AB".
+function columnLetters(column) {
+  let letters = "";
+  for (let rest = column; rest > 0; rest = Math.floor((rest - 1) / 26)) letters = String.fromCharCode(65 + ((rest - 1) % 26)) + letters;
+  return letters;
 }
 
 const hex = (value) => (typeof value === "string" && /^[0-9a-fA-F]{6}$/.test(value) ? `#${value}` : null);

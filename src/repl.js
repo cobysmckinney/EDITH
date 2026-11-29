@@ -6,13 +6,16 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { Writable } from "node:stream";
-import { AGENTS_PATH } from "./constants.js";
+import { workspaceAgentsPath } from "./paths.js";
+import { APPROVALS_PATH } from "./constants.js";
 import { terminalText, formatToolApproval, createColorizer } from "./ui-helpers.js";
-import { createTerminalScreen } from "./terminal-screen.js";
+import { createTerminalScreen, restoreOnExit } from "./terminal-screen.js";
 import { createMarkdownRenderer } from "./terminal-markdown.js";
 import { createCommandPicker } from "./command-picker.js";
 import { completeCommand, compactLine, describeTool, elapsedLabel, welcomeLines } from "./repl-style.js";
+import { toolStepSummary } from "./tool-presentation.js";
 import { isToolFailure } from "./tool-results.js";
+import { outcomeTone } from "./outcomes.js";
 
 const ROLE_COLORS = {
   YOU: "bold",
@@ -36,10 +39,21 @@ export function editorCommand(env = process.env, platform = process.platform) {
   return { command: words[0], args: words.slice(1) };
 }
 
+// How long a new approval prompt refuses y and a, so a key already on its way
+// down cannot approve what has not been read. The desktop app waits as long
+// (ARM_DELAY_MS in src/desktop/renderer/focus-policy.js).
+const APPROVAL_ARM_DELAY_MS = 600;
+
+// Outcomes that ended with something left or wrong stand out (src/outcomes.js).
+const OUTCOME_TINTS = { warn: "yellow", bad: "red" };
+
 // Plain readline replacement for the old Blessed TUI. One prompt, streaming
 // stdout, slash commands, y/N confirms, and a transient command picker.
-export function createReplUI({ stdin = process.stdin, stdout = process.stdout } = {}) {
+// now and host (the process whose end restores the terminal) are for tests.
+export function createReplUI({ stdin = process.stdin, stdout = process.stdout, now = Date.now, host = process } = {}) {
   const interactive = Boolean(stdin.isTTY && stdout.isTTY && process.env.TERM !== "dumb");
+  // A person at a keyboard, as opposed to piped input.
+  const typed = Boolean(stdin.isTTY);
   const screen = interactive && stdout.rows >= 6 ? createTerminalScreen(stdout) : null;
   const writeDisplay = (text) => screen ? screen.write(text) : stdout.write(text);
   let responseRenderer = null;
@@ -136,12 +150,15 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout } 
     writeDisplay(`${terminalText(text)}\n`);
   }
 
-  function readLine(promptText, { signal, secret = false, commands = promptText === undefined } = {}) {
+  // fresh: only a line typed after the prompt appears may answer (approvals,
+  // secrets). Lines a person entered earlier stay queued for the next task.
+  // Piped input has no "earlier": it is always read in order.
+  function readLine(promptText, { signal, secret = false, commands = promptText === undefined, fresh = false } = {}) {
     flushResponse();
     promptText ??= color.cyan("  › ");
     // Lines typed (or piped) before a prompt was shown are kept, not dropped,
     // and survive the input stream ending right after them.
-    const buffered = lineBuffer.shift();
+    const buffered = fresh && typed ? undefined : lineBuffer.shift();
     if (buffered !== undefined) return Promise.resolve(buffered);
     if (closed) return Promise.resolve(null);
     if (signal?.aborted) return Promise.resolve(null);
@@ -173,8 +190,30 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout } 
       signal?.addEventListener("abort", cancelRead, { once: true });
       if (!screen && (secret || !interactive)) stdout.write(promptText);
       rl.setPrompt(promptText);
-      if (interactive) rl.prompt();
+      // true: the cursor stays at the end of a line typed before the prompt.
+      if (interactive) rl.prompt(true);
     });
+  }
+
+  // A line still being typed when a fresh prompt opens is not its answer
+  // either: Enter queues it like any line entered while EDITH works, and
+  // only then does the prompt read. Resolves false when that wait is cancelled.
+  const hasDraft = () => interactive && Boolean(rl.line || pastedLines.length);
+  async function settleDraft(signal) {
+    while (hasDraft()) {
+      out(color.dim("  You were typing: Enter keeps that line for the next task. Then answer."));
+      const draft = await readLine(undefined, { signal, fresh: true, commands: false });
+      if (draft === null) return false;
+      lineBuffer.push(draft);
+    }
+    return true;
+  }
+
+  // With no line in progress the prompt opens before this returns.
+  function readFresh(promptText, options = {}) {
+    const read = () => readLine(promptText, { ...options, fresh: true });
+    if (!hasDraft()) return read();
+    return settleDraft(options.signal).then((settled) => settled ? read() : null);
   }
 
   // Bracketed paste: a multi-line paste arrives between paste-start and
@@ -242,17 +281,30 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout } 
     try { ui.onCancel(true, "Ctrl+C"); } catch {}
   });
 
+  // Gives the terminal back as the shell left it: bracketed paste off and the
+  // alternate screen closed. Synchronous, so it also runs as the process ends.
+  let restored = !interactive;
+  function restoreTerminal() {
+    if (restored) return;
+    restored = true;
+    stdout.write("\x1b[?2004l");
+    screen?.close();
+  }
+  // However the process ends (a crash, process.exit, a signal), not only
+  // through teardown. A signal skips Node's own reset of raw mode.
+  const unhookExit = interactive
+    ? restoreOnExit(() => { restoreTerminal(); stdin.setRawMode?.(false); }, host)
+    : () => {};
+
   // One teardown for both the input closing and ui.close().
   function teardown() {
     if (closed) return false;
     closed = true;
     commandPicker?.dispose();
     flushResponse();
-    if (interactive) {
-      stdin.removeListener("keypress", onPasteKey);
-      stdout.write("\x1b[?2004l");
-    }
-    screen?.close();
+    if (interactive) stdin.removeListener("keypress", onPasteKey);
+    unhookExit();
+    restoreTerminal();
     stdout.removeListener("resize", onResize);
     clearInterval(statusTimer);
     clearStatusLine();
@@ -329,7 +381,10 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout } 
 
     endRun(outcome = "Finished") {
       if (!run) return;
-      out(color.dim(`  ${outcome} · ${elapsedLabel(Date.now() - run.started)} · ${run.steps} actions${run.errors ? ` · ${run.errors} tool errors` : ""}${usageText ? ` · ${usageText}` : ""}`));
+      // The outcome word is coloured by its tone, as the desktop colours its badge.
+      const tint = OUTCOME_TINTS[outcomeTone(outcome)];
+      const details = ` · ${elapsedLabel(Date.now() - run.started)} · ${run.steps} actions${run.errors ? ` · ${run.errors} tool errors` : ""}${usageText ? ` · ${usageText}` : ""}`;
+      out(`  ${tint ? color[tint](outcome) : color.dim(outcome)}${color.dim(details)}`);
       run = null;
     },
 
@@ -351,7 +406,7 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout } 
         ui.message("ERROR", `${label}\n${result.error || `Exit ${result.exit_code}: ${result.stderr || "command failed"}`}`);
       } else if (result?.action === "agent_report") {
         out(color.dim(`${indent}${result.status === "complete" ? "✓" : "•"} ${label} · ${result.status}`));
-      } else if (activityVisible) out(color.dim(`${indent}✓ ${label}`));
+      } else if (activityVisible) out(color.dim(`${indent}✓ ${label} · ${compactLine(toolStepSummary(tool, result), 80)}`));
       for (const warning of result?.warnings || []) out(color.yellow(`  ${compactLine(warning, 200)}`));
     },
 
@@ -468,9 +523,11 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout } 
     },
 
     // Resolves true (once), "always" (and remember a rule) or false.
-    async confirmTool(tool, { signal, allowAlways = false } = {}) {
-      // readLine is the single gatekeeper: buffered input is honored even
-      // after EOF, and null (closed, drained) denies.
+    // alwaysScope says what "a" saves; alwaysUnavailable why it is not offered.
+    async confirmTool(tool, { signal, allowAlways = false, alwaysScope, alwaysUnavailable } = {}) {
+      // readLine is the single gatekeeper: piped input is honored even
+      // after EOF, and null (closed, drained) denies. At a keyboard only
+      // what is typed after the request is shown can answer it.
       if (signal?.aborted) return false;
       // Risky shell commands lead with their ⚠ findings (see formatToolApproval).
       const risky = tool?.risk?.findings?.length;
@@ -481,19 +538,55 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout } 
         ? "Runs as Administrator (elevated, UAC); not a sandbox."
         : "Runs with your privileges; not a sandbox.";
       out(`\n${heading}\n${formatToolApproval(tool, { color })}\n\n${privileges}`);
-      const answer = await readLine(allowAlways ? "  Approve? [y/N/a=always] › " : "  Approve? [y/N] › ", { signal });
-      const choice = answer?.trim().toLowerCase();
-      if (allowAlways && choice === "a") return "always";
-      return choice === "y";
+      if (allowAlways && typeof alwaysScope === "string" && alwaysScope) {
+        out(color.dim(`  a = always: skips this prompt from now on for ${alwaysScope}. Remove it in ${APPROVALS_PATH}.`));
+      } else if (typeof alwaysUnavailable === "string" && alwaysUnavailable) {
+        out(color.dim(`  Always allow is not offered: ${alwaysUnavailable}`));
+      }
+      if (hasDraft() && !await settleDraft(signal)) return false;
+      for (;;) {
+        const shownAt = now();
+        const answer = await readLine(allowAlways ? "  Approve? [y/N/a=always] › " : "  Approve? [y/N] › ", { signal, fresh: true });
+        const choice = answer?.trim().toLowerCase();
+        const approves = choice === "y" || (allowAlways && choice === "a");
+        if (approves && typed && now() - shownAt < APPROVAL_ARM_DELAY_MS) {
+          out(color.yellow("  That came too soon after the request appeared to count. Answer again."));
+          continue;
+        }
+        if (!approves) return false;
+        return choice === "a" ? "always" : true;
+      }
     },
 
     async ask(label, secret = false, options = {}) {
       const initial = !secret && typeof options.initial === "string" && options.initial
         ? ` [default: ${options.initial}]`
         : "";
-      const answer = await readLine(`  ${terminalText(label)}${terminalText(initial)}: `, { secret });
+      const promptText = `  ${terminalText(label)}${terminalText(initial)}: `;
+      const answer = await (secret ? readFresh(promptText, { secret }) : readLine(promptText));
       if (answer === null) throw new Error(options.cancelMessage || "Cancelled.");
       return answer || (secret ? options.initial || "" : "");
+    },
+
+    // ask_user (src/agent/ask-user.js): the question, its numbered choices,
+    // then one line: a number picks a choice, other text is the answer, and
+    // an empty line leaves it unanswered. Resolves the answer or null.
+    async askUser({ question, options = [], signal } = {}) {
+      if (signal?.aborted) return null;
+      out(`\n${color.bold("EDITH asks:")} ${terminalText(question)}`);
+      options.forEach((option, index) => out(`  ${index + 1}. ${terminalText(option)}`));
+      if (hasDraft() && !await settleDraft(signal)) return null;
+      const answer = await readLine(options.length ? "  Answer (a number or your own words; Enter skips) › " : "  Answer (Enter skips) › ",
+        { signal, fresh: true, commands: false });
+      const text = answer?.trim();
+      if (!text) return null;
+      const index = /^\d+$/.test(text) ? Number(text) - 1 : -1;
+      return options[index] ?? text;
+    },
+
+    // The unfinished task the next message continues: one line once the run ends.
+    setContinuation(value) {
+      if (value?.objective) out(color.dim(`  Your next message continues "${compactLine(terminalText(value.objective), 60)}" (${terminalText(value.outcome)}). /task new starts a new task instead.`));
     },
 
     // Secure credential prompt for a remote host: the password is read with
@@ -503,9 +596,9 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout } 
       if (signal?.aborted) return null;
       out(`\n${color.bold(`Credential for ${terminalText(host ?? "")}${address ? ` (${terminalText(address)})` : ""}`)}\n` +
         "Stored encrypted for your Windows account (DPAPI); the model only sees the credential name. Enter cancels.");
-      const username = await readLine("  User name (DOMAIN\\user): ", { signal, commands: false });
+      const username = await readFresh("  User name (DOMAIN\\user): ", { signal, commands: false });
       if (username === null || !username.trim()) return null;
-      const password = await readLine("  Password: ", { signal, secret: true });
+      const password = await readFresh("  Password: ", { signal, secret: true });
       if (password === null || !password) return null;
       return { username: username.trim(), password };
     },
@@ -565,7 +658,7 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout } 
       writeFileSync(tmp, text, "utf8");
       return tmp;
     } catch (err) {
-      out(`Could not stage AGENTS.md for editing: ${err.message}\nEdit ${AGENTS_PATH} directly instead.`);
+      out(`Could not stage AGENTS.md for editing: ${err.message}\nEdit ${workspaceAgentsPath()} directly instead.`);
       return null;
     }
   }
@@ -574,7 +667,7 @@ export function createReplUI({ stdin = process.stdin, stdout = process.stdout } 
   // blocking until it closes. Returns whether the editor launched successfully.
   function launchExternalEditor(tmpPath) {
     const { command, args } = editorCommand();
-    out(`Opening ${AGENTS_PATH} in ${command}. Save and close the editor, or close without saving to discard.`);
+    out(`Opening ${workspaceAgentsPath()} in ${command}. Save and close the editor, or close without saving to discard.`);
     screen?.suspend();
     try {
       const result = spawnSync(command, [...args, tmpPath], { stdio: "inherit" });

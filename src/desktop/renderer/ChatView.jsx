@@ -1,4 +1,4 @@
-import React, { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { Composer, FolderBar } from './Composer.jsx';
 import { PromptCard } from './ApprovalCard.jsx';
@@ -10,8 +10,17 @@ import { Turn, Spinner } from './Turn.jsx';
 import { Markdown } from './Markdown.jsx';
 import { SidePanel, SIDE_CLOSE_MS } from './SidePanel.jsx';
 import { BRAND } from './brand.js';
-import { chatStatusView, chatTitle, canSettle } from './chat-store.js';
+import { chatStatusView, chatTitle, canSettle, pendingRestore } from './chat-store.js';
 import { mayTakeFocus } from './focus-policy.js';
+import { sentMessages } from './composer-input.js';
+import { conversationMarkdown } from './copy-markdown.js';
+import { copyText } from './clipboard.js';
+import { useCopied } from './ui.jsx';
+import { withShortcut } from '../shortcuts.js';
+import { IS_MAC } from './app-shortcuts.js';
+import { ShowSidebarButton } from './Sidebar.jsx';
+import { findAnchor, scrollToAnchor, followsAfterScroll } from './scroll-anchor.js';
+import { searchWords, bestMatch, revealMatch, highlightFor } from './history-search.js';
 
 const PLAN_MARKS = { pending: '○', in_progress: '◐', done: '✓', blocked: '!' };
 // After Stop, how long to wait before offering to force quit.
@@ -72,7 +81,7 @@ function earlierPart(group, turn) {
   return earlierParts.get(group);
 }
 
-const Conversation = memo(function Conversation({ groups, turns, currentTurn, phase, phaseSince, reasoning, onLearnedAction, onOpenArtifact, author }) {
+const Conversation = memo(function Conversation({ groups, turns, currentTurn, phase, phaseSince, reasoning, onLearnedAction, onRevealFile, onOpenArtifact, author }) {
   // A run that has produced nothing yet still shows its live status.
   const waitingTurn = currentTurn && turns[currentTurn] && !turns[currentTurn].finishedAt &&
     !groups.some(group => group.turnId === currentTurn) ? turns[currentTurn] : null;
@@ -85,7 +94,7 @@ const Conversation = memo(function Conversation({ groups, turns, currentTurn, ph
         : turns[group.turnId] ?? { startedAt: group.entries[0].at, finishedAt: group.entries[0].at };
       const active = group.turnId === currentTurn && !turn.finishedAt;
       return <Turn key={`${group.turnId}-${group.entries[0].id}`} entries={group.entries} turn={turn}
-        phase={active ? phase : null} phaseSince={active ? phaseSince : 0} showReasoning={reasoning} author={author} onOpenArtifact={onOpenArtifact} />;
+        phase={active ? phase : null} phaseSince={active ? phaseSince : 0} showReasoning={reasoning} author={author} onRevealFile={onRevealFile} onOpenArtifact={onOpenArtifact} />;
     })}
     {waitingTurn && <Turn key={`${currentTurn}-waiting`} entries={NO_ENTRIES} turn={waitingTurn} phase={phase} phaseSince={phaseSince} showReasoning={reasoning} author={author} />}
   </div>;
@@ -105,8 +114,19 @@ function QueuedFollowUp({ followUp, reader = BRAND }) {
   </div>;
 }
 
+// The unfinished task the next message continues, over the message box, with
+// a way to start a new task instead (/task new).
+function ContinuingChip({ continuation, onNewTask }) {
+  if (!continuation) return null;
+  return <div className="continuing-chip" role="status">
+    <span className="continuing-text" title={continuation.objective}>Continuing: {continuation.objective}</span>
+    <button type="button" className="link-button" onClick={onNewTask}>Start a new task instead</button>
+  </div>;
+}
+
 // Runs `effect` when `value` changes after mount (not for the value the view
-// mounted with: those hints were for an earlier showing of the chat).
+// mounted with: those hints were for an earlier showing of the chat, except
+// a message-box refill nobody was shown, which the view takes as it mounts).
 function useChange(value, effect) {
   const first = useRef(value);
   useEffect(() => {
@@ -114,6 +134,39 @@ function useChange(value, effect) {
     first.current = value;
     effect(value);
   }, [value]);
+}
+
+// A chat opened from History's search scrolls to the message with the most
+// of the searched words and highlights them for a while. A resumed
+// conversation arrives a moment after its chat opens, so this waits for the
+// messages to stop arriving (and gives up after REVEAL_WAIT_MS).
+const REVEAL_SETTLE_MS = 150;
+const REVEAL_WAIT_MS = 10_000;
+const REVEAL_HIGHLIGHT_MS = 6_000;
+function useSearchReveal(request, groups, conversation, { onReveal, onDone }) {
+  useEffect(() => {
+    if (!request) return undefined;
+    const expire = setTimeout(() => onDone(request.nonce), REVEAL_WAIT_MS);
+    return () => clearTimeout(expire);
+  }, [request]);
+  useEffect(() => {
+    if (!request) return undefined;
+    const timer = setTimeout(() => {
+      const scroller = conversation.current;
+      const list = scroller?.querySelector('#messages');
+      if (!list?.children.length) return;
+      const words = searchWords(request.query);
+      const index = bestMatch([...list.children].map(item => item.textContent), words);
+      onDone(request.nonce);
+      if (index < 0) return;
+      onReveal();
+      const shown = revealMatch(scroller, list, index, words);
+      if (!shown) return;
+      requestAnimationFrame(() => requestAnimationFrame(shown.release));
+      highlightFor(shown.ranges, REVEAL_HIGHLIGHT_MS);
+    }, REVEAL_SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [request, groups]);
 }
 
 // Which providers this chat's requests use (balancing, a provider off after
@@ -131,14 +184,16 @@ function useRouting(chatId, selection, providers) {
 }
 
 // bot: the chat is the one with this bot (it never settles: it stays with the bot).
+// conversation(): the conversation as Markdown, for Copy conversation.
 // artifacts: how many documents this chat has; artifactOpen: the panel shows one.
-function ChatHeader({ title, summary, bot, busy, usage, providers, activityOpen, browserOpen, artifacts, artifactOpen, sidebarCollapsed,
-  onShowSidebar, onUseModel, onManageModels, onSave, onSettle, onToggleActivity, onToggleBrowser, onToggleArtifacts, onStop, onCloseAdmin, onError }) {
+function ChatHeader({ title, summary, bot, busy, usage, providers, activityOpen, browserOpen, artifacts, artifactOpen, sidebarCollapsed, waitingOnYou, conversation,
+  onShowSidebar, onUseModel, onManageModels, onKeep, onSettle, onToggleActivity, onToggleBrowser, onToggleArtifacts, onStop, onCloseAdmin, onError }) {
   const status = chatStatusView(summary);
   const settled = summary?.settled === true;
+  const kept = summary?.kept === true;
   const routing = useRouting(summary?.id, summary?.selection, providers);
   return <header className="chat-header">
-    {sidebarCollapsed && <button type="button" className="icon-button" onClick={onShowSidebar} aria-label="Show sidebar" title="Show sidebar"><Icon name="panel" size={17} /></button>}
+    {sidebarCollapsed && <ShowSidebarButton waiting={waitingOnYou} onClick={onShowSidebar}><Icon name="panel" size={17} /></ShowSidebarButton>}
     <div className="chat-heading">
       {bot && <span className="chat-heading-bot" title="A chat with one of your bots"><Icon name="bot" size={17} /></span>}
       <h1 id="chat-title">{title}</h1>
@@ -157,26 +212,54 @@ function ChatHeader({ title, summary, bot, busy, usage, providers, activityOpen,
         onClick={() => onSettle(!settled)} title={settled ? 'Move this chat back to Chats' : 'Mark the work complete and move on to a new chat'}>
         <Icon name={settled ? 'back' : 'check'} size={14} /> {settled ? 'Reopen' : 'Settle'}
       </button>}
-      <button id="save-conversation" type="button" className="icon-button" onClick={onSave} disabled={busy} aria-label="Save conversation" title="Save conversation"><Icon name="save" size={16} /></button>
+      <CopyConversation text={conversation} onError={onError} />
+      {!bot && <button id="keep-conversation" type="button" className={`icon-button keep-button${kept ? ' kept' : ''}`} onClick={() => onKeep(!kept)} disabled={busy || !summary?.sessionId}
+        aria-pressed={kept} aria-label={kept ? 'Stop keeping this conversation' : 'Keep this conversation'}
+        title={kept ? 'Kept: History never removes this conversation to make room. Click to stop keeping it.' : 'Keep: History never removes this conversation to make room'}><Icon name="pin" size={16} /></button>}
       {artifacts > 0 && <button id="artifact-toggle" type="button" className="icon-button artifact-toggle" onClick={onToggleArtifacts} aria-pressed={artifactOpen === true}
         aria-label={`Artifacts (${artifacts})`} title="Artifacts: the documents EDITH made in this chat"><Icon name="doc" size={16} /><span className="artifact-count" aria-hidden="true">{artifacts}</span></button>}
       <button id="browser-toggle" type="button" className="icon-button" onClick={onToggleBrowser} aria-pressed={browserOpen === true}
-        aria-label="Browser" title="EDITH's browser: watch it work on a site, or sign in yourself"><Icon name="globe" size={16} /></button>
+        aria-label="Browser" title={withShortcut("EDITH's browser: watch it work on a site, or sign in yourself", 'toggle-browser', { mac: IS_MAC })}><Icon name="globe" size={16} /></button>
       <button id="activity-toggle" type="button" className="icon-button" onClick={onToggleActivity} aria-expanded={activityOpen} aria-controls="activity"
         aria-label="Activity and diagnostics" title="Activity and diagnostics"><Icon name="pulse" size={16} /></button>
-      <button id="stop" type="button" className="stop-button" onClick={onStop} hidden={!busy}><Icon name="stop" size={14} /> Stop</button>
+      <button id="stop" type="button" className="stop-button" onClick={onStop} hidden={!busy} title={withShortcut('Stop the task', 'stop', { mac: IS_MAC })}><Icon name="stop" size={14} /> Stop</button>
     </div>
   </header>;
 }
 
+// Copy conversation: the user's messages and the answers, as Markdown.
+function CopyConversation({ text, onError }) {
+  const [copied, setCopied] = useCopied();
+  const copy = () => {
+    const value = text();
+    if (!value) { onError(new Error('There is nothing in this conversation to copy yet.')); return; }
+    copyText(value).then(() => setCopied('Copied'), onError);
+  };
+  return <button id="copy-conversation" type="button" className="icon-button" onClick={copy}
+    aria-label={copied ? 'Conversation copied' : 'Copy conversation'} title="Copy the conversation as Markdown (your messages and the answers)">
+    <Icon name={copied ? 'check' : 'copy'} size={16} /></button>;
+}
+
 // bot: set when this is the chat with one of the user's bots (bots view entry).
-export function ChatView({ chat, summary, bot = null, providers, anyWorking, overview, setupRequired, activityOpen, browserOpen, artifactOpen, sidebarCollapsed, savedDraft, savedScroll,
-  composeRequest, attachRequest, actions }) {
+export function ChatView({ chat, summary, bot = null, providers, overview, setupRequired, activityOpen, browserOpen, artifactOpen, sidebarCollapsed, waitingOnYou = 0, savedDraft, savedScroll,
+  composeRequest, attachRequest, revealRequest = null, actions }) {
   const conversation = useRef(null);
   const input = useRef(null);
   const following = useRef(savedScroll?.following ?? true);
+  // The scroll position last seen, to tell the reader scrolling up from
+  // content growing below.
+  const lastTop = useRef(0);
+  const messageList = () => conversation.current?.querySelector('#messages') ?? null;
+  const pinToBottom = () => {
+    const node = conversation.current;
+    if (!node) return;
+    node.scrollTop = node.scrollHeight;
+    lastTop.current = node.scrollTop;
+  };
   const [atBottom, setAtBottom] = useState(true);
-  const [draft, setDraft] = useState(composeRequest);
+  // A follow-up handed back while this chat was not on screen is still owed
+  // to its message box (a request to compose something else comes first).
+  const [draft, setDraft] = useState(() => composeRequest ?? pendingRestore(chat));
   // A chat another EDITH process is finishing: Stop works, input waits.
   const backgroundWork = summary?.background === true;
   const busy = chat.busy || backgroundWork;
@@ -186,6 +269,11 @@ export function ChatView({ chat, summary, bot = null, providers, anyWorking, ove
   // Stable per chat (ChatView is keyed by chat id), so the memoized conversation keeps its props.
   const onLearnedAction = useCallback((entry, action) => actions.learnedAction?.(chat.id, entry, action), [chat.id]);
   const onOpenArtifact = useCallback(id => actions.openArtifact?.(chat.id, id), [chat.id]);
+  const onRevealFile = useCallback(fileId => actions.revealFile?.(chat.id, fileId), [chat.id]);
+  // Read when Copy conversation is clicked, not on every render.
+  const groups = useRef(chat.groups);
+  groups.current = chat.groups;
+  const conversationText = useCallback(() => conversationMarkdown(groups.current, { author: bot?.name || BRAND }), [bot?.name]);
   // The side answer (/btw) slides away, then is discarded.
   const [closingSide, setClosingSide] = useState(null);
   const sideId = chat.side?.id ?? null;
@@ -198,44 +286,66 @@ export function ChatView({ chat, summary, bot = null, providers, anyWorking, ove
   // Restore this chat's scroll position (or follow its latest output).
   useLayoutEffect(() => {
     const node = conversation.current;
-    if (!node) return;
-    node.scrollTop = following.current || !savedScroll ? node.scrollHeight : savedScroll.top;
+    if (!node) return undefined;
     setAtBottom(following.current);
+    if (following.current) { pinToBottom(); return undefined; }
+    const release = scrollToAnchor(node, messageList(), savedScroll.anchor);
+    if (!release) node.scrollTop = savedScroll.top ?? 0;
+    lastTop.current = node.scrollTop;
+    if (!release) return undefined;
+    // Once the view has been drawn the item is on screen and stays laid out.
+    let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(release); });
+    return () => { cancelAnimationFrame(frame); release(); };
   }, []);
-  useEffect(() => { if (!chat.prompt) input.current?.focus(); if (composeRequest) actions.consumeCompose(); }, []);
+  useEffect(() => {
+    if (!chat.prompt) input.current?.focus();
+    if (composeRequest) actions.consumeCompose();
+    else if (chat.restoreInput) actions.inputRestored(chat.id, chat.restoreInput.nonce);
+  }, []);
   // Keep scrolling with new output only while the reader is at the bottom.
-  useLayoutEffect(() => {
+  useLayoutEffect(() => { if (following.current) pinToBottom(); }, [chat.groups, chat.prompt, chat.plan, chat.followUp]);
+  // The same when the conversation or its pane changes size without new
+  // output: turns laid out as they come into view, the window resized.
+  useEffect(() => {
     const node = conversation.current;
-    if (node && following.current) node.scrollTop = node.scrollHeight;
-  }, [chat.groups, chat.prompt, chat.plan, chat.followUp]);
-  useChange(chat.restoreInput, value => value && setDraft(value));
+    if (!node) return undefined;
+    const observer = new ResizeObserver(() => { if (following.current) pinToBottom(); });
+    observer.observe(node);
+    if (node.firstElementChild) observer.observe(node.firstElementChild);
+    return () => observer.disconnect();
+  }, []);
+  useChange(chat.restoreInput, value => { if (value) { setDraft(value); actions.inputRestored(chat.id, value.nonce); } });
   useChange(composeRequest, value => { if (value) { setDraft(value); actions.consumeCompose(); } });
   // A finished reply offers the message box focus; it is not taken from
   // another field the user is in (a chat being renamed, the address bar).
   useChange(chat.focusRequest, () => { if (mayTakeFocus(document.activeElement, { ownField: input.current })) input.current?.focus(); });
   useChange(chat.followRequest, () => { following.current = true; setAtBottom(true); });
+  useSearchReveal(revealRequest, chat.groups, conversation, {
+    onReveal: () => { following.current = false; setAtBottom(false); },
+    onDone: nonce => actions.consumeReveal(nonce),
+  });
 
   const onScroll = event => {
     const node = event.currentTarget;
-    const bottom = node.scrollHeight - node.scrollTop - node.clientHeight < FOLLOW_SLACK_PX;
+    const movedUp = node.scrollTop < lastTop.current - 1;
+    lastTop.current = node.scrollTop;
+    const bottom = followsAfterScroll({ following: following.current, movedUp, slack: FOLLOW_SLACK_PX,
+      distance: node.scrollHeight - node.scrollTop - node.clientHeight });
     following.current = bottom;
     if (bottom !== atBottom) setAtBottom(bottom);
-    actions.saveScroll(chat.id, { top: node.scrollTop, following: bottom });
+    actions.saveScroll(chat.id, bottom ? { following: true } : { following: false, top: node.scrollTop, anchor: findAnchor(node, messageList()) });
   };
-  const jumpToLatest = () => {
-    const node = conversation.current;
-    following.current = true; setAtBottom(true);
-    if (node) node.scrollTop = node.scrollHeight;
-  };
+  const jumpToLatest = () => { following.current = true; setAtBottom(true); pinToBottom(); };
   const submit = (text, attachmentIds) => { following.current = true; setAtBottom(true); return actions.submit(chat.id, text, attachmentIds); };
   const empty = chat.entries.length === 0;
+  const history = useMemo(() => sentMessages(chat.entries), [chat.entries]);
   const phaseText = chat.phase === 'Ready' ? '' : chat.phase;
 
   return <section className="chat" aria-labelledby="chat-title">
-    <ChatHeader title={title} summary={summary} bot={bot} busy={busy} usage={chat.sessionUsage} providers={providers}
-      activityOpen={activityOpen} browserOpen={browserOpen} artifacts={chat.artifacts.length} artifactOpen={artifactOpen}
-      onToggleArtifacts={() => actions.toggleArtifacts?.(chat.id)} sidebarCollapsed={sidebarCollapsed} onShowSidebar={actions.showSidebar} onUseModel={actions.useModel}
-      onManageModels={() => actions.navigate('settings', 'models')} onSave={() => actions.save(chat.id)} onSettle={value => actions.settle(chat.id, value)} onToggleActivity={actions.toggleActivity} onToggleBrowser={actions.toggleBrowser}
+    <ChatHeader title={title} summary={summary} bot={bot} busy={busy} usage={chat.sessionUsage} providers={providers} conversation={conversationText}
+      activityOpen={activityOpen} browserOpen={browserOpen} artifacts={chat.artifacts.length} artifactOpen={artifactOpen} onToggleArtifacts={() => actions.toggleArtifacts?.(chat.id)}
+      sidebarCollapsed={sidebarCollapsed} waitingOnYou={waitingOnYou} onShowSidebar={actions.showSidebar} onUseModel={actions.useModel}
+      onManageModels={() => actions.navigate('settings', 'models')} onKeep={value => actions.keep(chat.id, value)} onSettle={value => actions.settle(chat.id, value)} onToggleActivity={actions.toggleActivity} onToggleBrowser={actions.toggleBrowser}
       onStop={() => actions.stop(chat.id)} onCloseAdmin={() => actions.closeAdmin(chat.id)} onError={actions.report} />
     {bot && <BotBar bot={bot} onRun={() => actions.runBot(bot.id)} onManage={() => actions.manageBot(bot.id)} onClose={() => actions.closeChat(chat.id)} />}
     <div id="conversation" ref={conversation} onScroll={onScroll} tabIndex={-1} aria-label="Conversation">
@@ -251,9 +361,9 @@ export function ChatView({ chat, summary, bot = null, providers, anyWorking, ove
         {empty && !busy && !waiting && (bot
           ? <BotWelcome bot={bot} onStart={text => setDraft({ text, nonce: Date.now() })} />
           : <Welcome overview={overview} onStart={text => setDraft({ text, nonce: Date.now() })}
-            onNavigate={actions.navigate} onAttach={() => actions.attach(chat.id)} />)}
+            onNavigate={actions.navigate} onAttach={() => actions.attach(chat.id)} onOpenRun={actions.openRun} />)}
         <Conversation groups={chat.groups} turns={chat.turns} currentTurn={chat.currentTurn} phase={chat.phase} phaseSince={chat.phaseSince} reasoning={chat.reasoning}
-          onLearnedAction={onLearnedAction} onOpenArtifact={onOpenArtifact} author={bot?.name} />
+          onLearnedAction={onLearnedAction} onRevealFile={onRevealFile} onOpenArtifact={onOpenArtifact} author={bot?.name} />
         <QueuedFollowUp followUp={chat.followUp} reader={bot?.name} />
         {chat.prompt && <PromptCard prompt={chat.prompt} onAnswer={value => actions.answer(chat.id, chat.prompt.id, value)}
           onCredential={value => actions.answerCredential(chat.id, chat.prompt.id, value)} />}
@@ -264,11 +374,12 @@ export function ChatView({ chat, summary, bot = null, providers, anyWorking, ove
       <PlanPanel plan={chat.plan} />
       <StuckStop phase={chat.phase} busy={busy} onForceQuit={actions.forceQuit} />
       <div id="status" role="status" aria-live="polite" className={activeTurn || !phaseText ? 'sr-only' : 'status-line'}>{phaseText}</div>
+      {!busy && !waiting && <ContinuingChip continuation={chat.continuation} onNewTask={() => actions.submit(chat.id, '/task new', [])} />}
       <FolderBar directory={chat.meta?.directory} ready={Boolean(chat.meta)} disabled={busy || waiting}
-        onPick={() => actions.pickDirectory(chat.id)} onClear={() => actions.clearDirectory(chat.id)} />
+        onPick={() => actions.pickDirectory(chat.id)} onClear={() => actions.clearDirectory(chat.id)} onOpen={() => actions.openDirectory(chat.id)} />
       <div className="composer-dock">
         <SidePanel key={sideId ?? 'none'} side={chat.side} closing={closingSide !== null && closingSide === sideId} onClose={closeSide} author={bot?.name} />
-        <Composer key={chat.id} chatId={chat.id} busy={busy} waiting={waiting} commands={chat.commands} saved={savedDraft}
+        <Composer key={chat.id} chatId={chat.id} busy={busy} waiting={waiting} commands={chat.commands} history={history} saved={savedDraft}
           onDraft={value => actions.saveDraft(chat.id, value)} onSubmit={submit} onUpdate={text => actions.updateTask(chat.id, text)}
           onSide={question => actions.sideQuestion(chat.id, question)} sideOpen={sideId !== null} onCloseSide={closeSide}
           onStop={() => actions.stop(chat.id)} onError={actions.report} draft={draft} attachRequest={attachRequest} inputRef={input}

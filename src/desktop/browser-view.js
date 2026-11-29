@@ -11,28 +11,49 @@
 // at the bounds the renderer reports. Every other tab sits in a hidden
 // holder window: a view outside any window (or in a minimized one) stops
 // rendering and answering input, a view in a hidden window does not.
-import { app, BrowserWindow, WebContentsView, session, shell } from "electron";
-import { mkdirSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { app, BrowserWindow, WebContentsView, dialog, session, shell } from "electron";
+import { mkdirSync } from "node:fs";
+import { basename } from "node:path";
 import { createPageDriver, PageRefusal } from "./browser-driver.js";
-import { isWebUrl } from "../browser/operations.js";
+import { isWebUrl, browserOperationEffect, MAX_WAIT_MS } from "../browser/operations.js";
+import { pageRequestNotes } from "../browser/page-requests.js";
+import { createScreenshotStore } from "../browser/screenshots.js";
+import { claimProfile, refreshProfileClaim, releaseProfile, PROFILE_REFRESH_MS, PROFILE_HELD_BY_BACKGROUND, PROFILE_HELD_BY_WINDOW } from "../browser/profile-owner.js";
 import { browserUserAgent, addressToUrl, safeFileName, uniquePath } from "../browser/addresses.js";
 import { certificateChoices, certificateSite, certificateWaitNote, CERTIFICATE_REQUEST_ID, MAX_CERTIFICATE_CHOICES } from "../browser/client-certificates.js";
 import { recordDiagnostic } from "../diagnostics.js";
+import { shortcutFor } from "./shortcuts.js";
+import { fillApprovalText } from "../browser/fill-form.js";
+import { writeOutputFile } from "../output-files.js";
 
 export const HOLDER_SIZE = Object.freeze({ width: 1280, height: 800 });
 export const MAX_TABS = 12;
 const MAX_DOWNLOADS = 20;
-const MAX_SCREENSHOTS = 12;
 // Certificate requests one tab may have waiting; a later one is declined.
 const MAX_CERTIFICATE_REQUESTS = 8;
 const AGENT_ACTIVE_MS = 4_000;
+// How long after one of EDITH's actions in a tab what the page opens still
+// counts as EDITH's doing: as long as a browser lets a click open things.
+const AGENT_GESTURE_MS = 5_000;
+// The longest the first load of a window a page opened waits to be connected.
+const FIRST_LOAD_HOLD_MS = 3_000;
 const TAB_ID = /^t[1-9][0-9]{0,5}$/;
+const hostOf = (url) => { try { return new URL(url).host; } catch { return ""; } };
 const BLANK = "about:blank";
+// The longest show with wait holds a tab for the user (#234).
+export const HANDOFF_LIMIT_MS = 10 * 60 * 1000;
+const HANDOFF_DEFAULT_REASON = "Take over this tab, then hand it back.";
 // Sites may copy to the clipboard and go fullscreen; nothing else (camera,
 // microphone, location, notifications, ...) without a way to ask the user.
 const ALLOWED_PERMISSIONS = new Set(["clipboard-sanitized-write", "fullscreen"]);
+// Downloads extract_document reads once they are complete.
+const DOCUMENT_DOWNLOAD = /\.(pdf|docx|xlsx|pptx|csv|tsv|txt|md)$/i;
+const DOWNLOAD_POLL_MS = 250;
+// Every tab's page, whoever opened it. disableDialogs: no native message
+// boxes; page dialogs are held by the driver (src/browser/page-dialogs.js)
+// and answered in the panel or by EDITH.
+const TAB_PREFERENCES = Object.freeze({ sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false,
+  backgroundThrottling: false, disableDialogs: true });
 
 function validBounds(bounds) {
   if (bounds === null) return true;
@@ -41,22 +62,43 @@ function validBounds(bounds) {
 }
 
 // options: profilePath (the browser's own profile folder), send(event) to the
-// renderer, screenshotFolder.
-export function createBrowserManager({ profilePath, send = () => {}, screenshotFolder = join(tmpdir(), "edith-browser") } = {}) {
+// renderer, screenshots (where page screenshots are kept: src/browser/screenshots.js),
+// onHandoff() when EDITH hands a tab to the user and waits (to get their attention).
+export function createBrowserManager({ profilePath, send = () => {}, screenshots = createScreenshotStore(), onHandoff = () => {}, handoffLimitMs = HANDOFF_LIMIT_MS } = {}) {
   const tabs = new Map();
   const downloads = [];
   let mainWindow = null, holder = null, browserSession = null;
-  let activeTabId = null, panelBounds = null, nextTab = 1, nextDownload = 1, nextShot = 1, nextCertificateRequest = 1, disposed = false, stateTimer = null;
+  let activeTabId = null, panelBounds = null, nextTab = 1, nextDownload = 1, nextCertificateRequest = 1, disposed = false, stateTimer = null, choosingFiles = false;
+  // The window closed while chats keep working: nobody can see or hear a page.
+  let windowless = false;
 
   function profile() {
     if (browserSession) return browserSession;
     mkdirSync(profilePath, { recursive: true, mode: 0o700 });
+    // One EDITH process at a time opens the profile (src/browser/profile-owner.js):
+    // another one's browser has no tabs until this one has exited.
+    if (!claimProfile(profilePath)) throw new PageRefusal(windowless ? PROFILE_HELD_BY_WINDOW : PROFILE_HELD_BY_BACKGROUND);
+    // The profile stays open until this process exits, and so does the claim.
+    setInterval(() => { try { refreshProfileClaim(profilePath); } catch { /* the next refresh tries again */ } }, PROFILE_REFRESH_MS).unref?.();
+    process.once("exit", () => { try { releaseProfile(profilePath); } catch { /* replaced by the next owner */ } });
     browserSession = session.fromPath(profilePath);
     browserSession.setUserAgent(browserUserAgent(browserSession.getUserAgent()));
     browserSession.setPermissionRequestHandler((_contents, permission, callback) => callback(ALLOWED_PERMISSIONS.has(permission)));
     browserSession.setPermissionCheckHandler((_contents, permission) => ALLOWED_PERMISSIONS.has(permission));
     browserSession.on("will-download", (_event, item, contents) => trackDownload(item, contents));
+    browserSession.webRequest.onBeforeRequest({ urls: ["<all_urls>"], types: ["mainFrame"] }, holdFirstLoad);
     return browserSession;
+  }
+
+  // A window a page opened starts loading its page at once. That load waits
+  // here, a moment, until the window is connected (see adopt): its first
+  // page is then set up like every other before any of its scripts run.
+  function holdFirstLoad(details, proceed) {
+    const tab = [...tabs.values()].find((item) => item.connecting && !item.view.webContents.isDestroyed() && item.view.webContents.id === details.webContentsId);
+    if (!tab) { proceed({}); return; }
+    let timer;
+    const limit = new Promise((resolve) => { timer = setTimeout(resolve, FIRST_LOAD_HOLD_MS); });
+    Promise.race([tab.connecting, limit]).then(() => { clearTimeout(timer); proceed({}); });
   }
 
   // Downloads go straight to the Downloads folder under a name no file has;
@@ -64,8 +106,9 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshotF
   function trackDownload(item, contents) {
     const path = uniquePath(app.getPath("downloads"), safeFileName(item.getFilename()));
     item.setSavePath(path);
+    const from = [...tabs.values()].find((tab) => tab.view.webContents === contents);
     const entry = { id: `d${nextDownload++}`, name: basename(path), path, state: "progressing", received: 0, total: item.getTotalBytes(),
-      tab: [...tabs.values()].find((tab) => tab.view.webContents === contents)?.id ?? null };
+      tab: from?.id ?? null, run: from?.run ?? null };
     downloads.unshift(entry);
     downloads.length = Math.min(downloads.length, MAX_DOWNLOADS);
     item.on("updated", () => { entry.received = item.getReceivedBytes(); entry.total = item.getTotalBytes(); publishSoon(); });
@@ -113,6 +156,9 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshotF
       dialog: tab.driver.pendingDialog(),
       // A site waiting for the user to choose a client certificate.
       certificate: certificateView(tab),
+      // EDITH handed this tab to the user: { reason, waiting } (waiting: it
+      // holds its work until they hand it back), or null.
+      handoff: tab.handoff ? { reason: tab.handoff.reason, waiting: tab.handoff.waiting } : null,
     };
   }
 
@@ -165,9 +211,20 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshotF
   }
 
   // What EDITH is told about a tab that waits for the user's certificate.
-  function certificateWait(tab) {
+  // In an unattended run nobody can choose one.
+  function certificateWait(tab, unattended = false) {
     const request = tab.certificateRequests[0];
-    return request ? { certificate_request: { site: request.site, answered_by: "the user" }, note: certificateWaitNote(request.site) } : {};
+    if (!request) return {};
+    const note = unattended ? unattendedNote(request.site, "asks for the user's client certificate (a smart card or a certificate on this computer)")
+      : certificateWaitNote(request.site);
+    return { certificate_request: { site: request.site, answered_by: "the user" }, note };
+  }
+
+  // A step only the user can take, met by an unattended run (a scheduled or
+  // bot run): it reports the site instead of waiting for nobody.
+  function unattendedNote(site, need) {
+    return `${site || "This site"} ${need}, and nobody is watching this unattended run to do it. Do not wait or try to get around it: ` +
+      "end the run and report which site needs the user, so they can do it once in the Browser panel of EDITH's desktop app before the next run.";
   }
 
   function view() {
@@ -188,40 +245,63 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshotF
     stateTimer = setTimeout(publish, 80);
   }
 
-  function saveScreenshot(bytes, extension) {
-    mkdirSync(screenshotFolder, { recursive: true, mode: 0o700 });
-    const path = join(screenshotFolder, `page-${process.pid}-${nextShot++}.${extension}`);
-    writeFileSync(path, bytes, { mode: 0o600 });
-    // Screenshots are for one model request; keep only the newest few.
-    try {
-      const mine = readdirSync(screenshotFolder).filter((name) => name.startsWith(`page-${process.pid}-`))
-        .sort((a, b) => Number(a.split("-")[2].split(".")[0]) - Number(b.split("-")[2].split(".")[0]));
-      for (const name of mine.slice(0, -MAX_SCREENSHOTS)) unlinkSync(join(screenshotFolder, name));
-    } catch { /* cleanup is best effort */ }
-    return path;
-  }
-
   // Only web pages: never file:, chrome: or another app's link scheme.
   const blockUnlessWeb = (event, url) => { if (!isWebUrl(url)) event.preventDefault(); };
 
+  // Whether what a tab's page does now follows from EDITH's action there
+  // (a click that opens a link in a new tab) and not from the user's.
+  const agentCaused = (tab) => tab.acting > 0 || Date.now() - tab.actedAt < AGENT_GESTURE_MS;
+
+  // The page of a tab asked for something it does not get (a kind from
+  // src/browser/page-requests.js). EDITH is told with its next result in that
+  // tab when its own action led to it; the user's own browsing is not reported.
+  function refusePageRequest(tab, kind) {
+    if (agentCaused(tab)) tab.refusedRequests.add(kind);
+  }
+
   // owner: who opened the tab, "user" or "agent". EDITH closes only its own.
-  function adopt(viewInstance, { activate = true, owner = "user" } = {}) {
-    const tab = { id: `t${nextTab++}`, view: viewInstance, host: null, owner, agentAt: 0, agentRunning: 0, crashed: false, queue: Promise.resolve(), lastStatus: 0,
-      certificateRequests: [] };
+  // run: the scheduled or bot run that opened it (src/browser/run-channel.js),
+  // the only one that sees it; null for the user's and the chats' tabs.
+  // fromPage: the view is a window a page opened, about to load its page.
+  function adopt(viewInstance, { activate = true, owner = "user", run = null, fromPage = false } = {}) {
+    const tab = { id: `t${nextTab++}`, view: viewInstance, host: null, owner, run, handoff: null, agentAt: 0, agentRunning: 0, crashed: false, queue: Promise.resolve(), lastStatus: 0,
+      // EDITH's actions running in the tab, and when the last one ended.
+      acting: 0, actedAt: 0, refusedRequests: new Set(),
+      // Page loads so far: what was asked of one page is not given to the next.
+      loads: 0, certificateRequests: [] };
     const contents = viewInstance.webContents;
-    tab.driver = createPageDriver(contents, { isDisplayed: () => displayed(tab), saveImage: saveScreenshot, onDialogChange: () => dialogChanged(tab),
-      waitingForUser: () => tab.certificateRequests.length > 0 });
-    // The page connection needs a document to attach to: a new tab's blank
-    // page, or a popup's first one. Everything else in the tab waits for it.
-    tab.ready = new Promise((resolve) => { contents.once("dom-ready", resolve); setTimeout(resolve, 3_000).unref?.(); })
-      .then(() => tab.driver.prepare()).catch(() => {});
+    tab.driver = createPageDriver(contents, { isDisplayed: () => displayed(tab), saveImage: screenshots.save, saveTable, onDialogChange: () => dialogChanged(tab),
+      waitingForUser: () => tab.certificateRequests.length > 0, onPageRequest: (request) => pageRequested(tab, request) });
+    // The page connection needs a document to attach to. A new tab waits for
+    // its blank page. A window a page opened has one from the start and is
+    // connected as soon as it exists, while its first load waits
+    // (holdFirstLoad): its first page too then finds no dialog, print or file
+    // window of the system's. Not sooner: inside the call that creates the
+    // window, Chromium answers nothing until that first page has loaded.
+    // Everything else in the tab waits for the connection.
+    const firstDocument = () => new Promise((resolve) => { contents.once("dom-ready", resolve); setTimeout(resolve, 3_000).unref?.(); })
+      .then(() => tab.driver.prepare());
+    // Settles either way: whether the window was connected before its page.
+    tab.connecting = fromPage ? new Promise((resolve) => { setImmediate(resolve); }).then(() => tab.driver.prepare()).then(() => true, () => false) : null;
+    tab.ready = (tab.connecting ? tab.connecting.then((connected) => { tab.connecting = null; return connected ? undefined : firstDocument(); }) : firstDocument()).catch(() => {});
     tab.queue = tab.ready;
     contents.setBackgroundThrottling(false);
+    if (windowless) contents.setAudioMuted(true);
     contents.setWindowOpenHandler(({ url }) => {
-      if (!isWebUrl(url) || tabs.size >= MAX_TABS) return { action: "deny" };
+      const refused = !isWebUrl(url) ? "not_web" : tabs.size >= MAX_TABS ? "tab_limit" : null;
+      if (refused) { refusePageRequest(tab, refused); return { action: "deny" }; }
+      // The new tab belongs to whoever made the page open it: EDITH when its
+      // action here did, the user when their own click did. The opener's
+      // owner says nothing about that (EDITH also works in the user's tabs).
+      const owner = agentCaused(tab) ? "agent" : "user";
+      // What a run's action opens is the run's too (a sign-in popup).
+      const run = owner === "agent" ? tab.run : null;
       // A link or popup the page opens becomes a tab, still tied to its opener
-      // (sign-in popups report back to the page that opened them).
-      return { action: "allow", createWindow: (options) => adopt(new WebContentsView(options), { owner: tab.owner }).view.webContents };
+      // (sign-in popups report back to the page that opened them). Electron
+      // hands a page's new window only the opener's security preferences:
+      // the rest of a tab's are named again, or its dialogs would be native.
+      return { action: "allow", overrideBrowserWindowOptions: { webPreferences: { ...TAB_PREFERENCES } },
+        createWindow: (options) => adopt(new WebContentsView(options), { owner, run, activate: !run, fromPage: true }).view.webContents };
     });
     contents.on("will-navigate", blockUnlessWeb);
     contents.on("will-redirect", blockUnlessWeb);
@@ -229,7 +309,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshotF
     contents.on("will-prevent-unload", (event) => event.preventDefault());
     // A new page load replaces the one that was waiting for a certificate.
     contents.on("did-start-navigation", (details) => { if (details.isMainFrame && !details.isSameDocument) dropCertificateRequests(tab); });
-    contents.on("did-navigate", (_event, _url, status) => { tab.lastStatus = status; tab.crashed = false; publishSoon(); });
+    contents.on("did-navigate", (_event, _url, status) => { tab.loads++; tab.lastStatus = status; tab.crashed = false; publishSoon(); });
     for (const name of ["did-navigate-in-page", "page-title-updated", "did-start-loading", "did-stop-loading"]) contents.on(name, publishSoon);
     contents.on("render-process-gone", (_event, details) => {
       if (details.reason === "clean-exit") return;
@@ -246,12 +326,9 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshotF
     return tab;
   }
 
-  function createTab({ activate = true, owner = "user" } = {}) {
+  function createTab({ activate = true, owner = "user", run = null } = {}) {
     if (tabs.size >= MAX_TABS) throw new Error(`The browser has ${MAX_TABS} tabs open, the most allowed. Close one first.`);
-    // disableDialogs: no native message boxes; page dialogs are held by the
-    // driver (src/browser/page-dialogs.js) and answered in the panel or by EDITH.
-    const tab = adopt(new WebContentsView({ webPreferences: { session: profile(), sandbox: true, contextIsolation: true, nodeIntegration: false,
-      webviewTag: false, backgroundThrottling: false, disableDialogs: true } }), { activate, owner });
+    const tab = adopt(new WebContentsView({ webPreferences: { session: profile(), ...TAB_PREFERENCES } }), { activate, owner, run });
     tab.view.webContents.loadURL(BLANK).catch(() => {});
     return tab;
   }
@@ -272,6 +349,14 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshotF
       return true;
     }
     if (command && key === "w") { closeTab(tab.id); return true; }
+    // The app's own shortcuts (src/desktop/shortcuts.js) work here too: the
+    // app's page gets the keyboard and runs the action.
+    const app = shortcutFor(input, { mac: process.platform === "darwin" });
+    if (app) {
+      if (mainUsable()) mainWindow.webContents.focus();
+      send({ type: "app-shortcut", action: app.id, ...(app.index !== undefined ? { index: app.index } : {}) });
+      return true;
+    }
     return false;
   }
 
@@ -283,8 +368,34 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshotF
     publish();
   }
 
+  // The page asked for what would open a window of the system's: a file
+  // chooser, or printing. No such window opens for a page. What EDITH's own
+  // action led to is told with its result; the user's own click on a file
+  // field gets EDITH's file window instead.
+  function pageRequested(tab, request) {
+    if (disposed) return;
+    if (agentCaused(tab)) { tab.refusedRequests.add(request.kind); return; }
+    if (request.kind === "file_chooser") chooseFilesForUser(tab, request);
+  }
+
+  // The user clicked a file field in the page they are looking at: they
+  // choose in a window EDITH opens over its own, one at a time. A page out
+  // of sight gets none.
+  async function chooseFilesForUser(tab, request) {
+    if (choosingFiles || !displayed(tab)) return;
+    choosingFiles = true;
+    const page = tab.loads;
+    try {
+      const chosen = await dialog.showOpenDialog(mainWindow, { properties: ["openFile", ...(request.multiple ? ["multiSelections"] : [])] });
+      const pageStillThere = !disposed && !tab.view.webContents.isDestroyed() && tab.loads === page;
+      if (!chosen.canceled && chosen.filePaths.length && pageStillThere) await request.setFiles(chosen.filePaths);
+    } catch { /* the field went away while the user chose */ }
+    finally { choosingFiles = false; }
+  }
+
   function forget(tab) {
     if (!tabs.delete(tab.id)) return;
+    tab.handoff?.answer?.("closed");
     tab.driver.dispose();
     if (activeTabId === tab.id) activeTabId = [...tabs.keys()].at(-1) ?? null;
     if (!disposed) { placeAll(); publish(); }
@@ -354,6 +465,15 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshotF
       if (answered && displayed(tab)) tab.view.webContents.focus();
       return answered;
     },
+    // The user hands back a tab EDITH handed them: done (true) or "I can't do
+    // this" (false). False when no hand-off is waiting there.
+    handoff(id, done) {
+      const tab = requireTab(id);
+      if (!tab.handoff) return false;
+      if (tab.handoff.answer) tab.handoff.answer(done === true ? "done" : "declined");
+      else { tab.handoff = null; publish(); }
+      return true;
+    },
     // Where the panel shows the active tab (in the main window's content
     // area), or null while the panel is closed or covered.
     setBounds(bounds) {
@@ -387,7 +507,58 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshotF
 
   const describeTab = (tab) => ({ tab: tab.id, ...tab.driver.location(), opened_by: tab.owner === "agent" ? "EDITH" : "the user",
     ...(tab.id === activeTabId ? { shown_in_panel: true } : {}),
-    ...(tab.certificateRequests.length ? { waiting_for_user: "certificate choice" } : {}) });
+    ...(tab.certificateRequests.length ? { waiting_for_user: "certificate choice" } : tab.handoff?.waiting ? { waiting_for_user: "hand-off" } : {}) });
+
+  // A run (src/browser/run-channel.js) sees only the tabs it opened; the
+  // chats see every tab but those. Another's tab is "no tab" to the caller.
+  const visibleTo = (tab, run) => (tab.run ?? null) === (run ?? null);
+  const agentTabs = (run) => [...tabs.values()].filter((tab) => !tab.view.webContents.isDestroyed() && visibleTo(tab, run));
+  function agentTab(id, run) {
+    const tab = requireTab(id);
+    if (!visibleTo(tab, run)) requireTab(null);
+    return tab;
+  }
+
+  // show: the tab goes to the Browser panel. With a reason the panel says
+  // what EDITH needs; with wait the call holds until the user hands the tab
+  // back (or the time limit), and EDITH does nothing in the tab meanwhile.
+  async function showTab(tab, { reason, wait }, signal) {
+    activate(tab.id);
+    send({ type: "browser-show", tab: tab.id, requested: true });
+    if (!wait) {
+      tab.handoff = reason ? { reason, waiting: false } : null;
+      publish();
+      return { ok: true, ...describeTab(tab), note: "The Browser panel now shows this tab to the user." };
+    }
+    signal?.throwIfAborted();
+    const before = { url: tab.driver.location().url, loads: tab.loads };
+    recordDiagnostic("browser_handoff", { kind: "asked" });
+    const outcome = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => answer("timed_out"), handoffLimitMs);
+      // Stopped from the chat: the banner goes and the call is cancelled.
+      const onAbort = () => { if (end("cancelled")) reject(signal.reason); };
+      function end(value) {
+        if (tab.handoff?.answer !== answer) return false;
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
+        tab.handoff = null;
+        if (!disposed) publish();
+        recordDiagnostic("browser_handoff", { kind: value });
+        return true;
+      }
+      function answer(value) { if (end(value)) resolve(value); }
+      tab.handoff = { reason: reason ?? HANDOFF_DEFAULT_REASON, waiting: true, answer };
+      signal?.addEventListener("abort", onAbort, { once: true });
+      publish();
+      try { onHandoff(); } catch { /* attention only */ }
+    });
+    if (outcome === "closed") return { handed_back: false, tab_closed: true, note: disposed ? "EDITH's browser closed while the user had the tab." : "The user closed the tab." };
+    const now = tab.driver.location();
+    const result = { ok: true, handed_back: outcome === "done", ...describeTab(tab), navigated: tab.loads !== before.loads || now.url !== before.url };
+    if (outcome === "timed_out") return { ...result, timed_out: true, note: `The user did not hand the tab back within ${Math.round(handoffLimitMs / 60_000)} minutes. Ask in the chat before trying again.` };
+    if (outcome === "declined") return { ...result, note: "The user says they cannot do this. Ask them in the chat how to continue." };
+    return result;
+  }
 
   function markAgent(tab) {
     tab.agentAt = Date.now();
@@ -395,50 +566,125 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshotF
     setTimeout(publishSoon, AGENT_ACTIVE_MS + 50).unref?.();
   }
 
-  // One operation at a time per tab, in the order asked.
-  function inTab(tab, signal, work) {
+  // What the page asked for and did not get since the last result (a tab at
+  // the limit, ...) is told with this one.
+  function withRefusedRequests(tab, result) {
+    if (!tab.refusedRequests.size) return result;
+    const notes = pageRequestNotes(tab.refusedRequests, { maxTabs: MAX_TABS });
+    tab.refusedRequests.clear();
+    return { ...result, page_requests_refused: notes };
+  }
+
+  // One operation at a time per tab, in the order asked. acts: the operation
+  // can change the page, so what the page opens meanwhile is EDITH's doing.
+  function inTab(tab, signal, work, { acts = false } = {}) {
     const run = tab.queue.then(async () => {
       signal?.throwIfAborted();
       tab.agentRunning++;
-      try { return await work(); } finally { tab.agentRunning--; }
+      if (acts) tab.acting++;
+      try { return withRefusedRequests(tab, await work()); }
+      finally {
+        tab.agentRunning--;
+        if (acts) { tab.acting--; tab.actedAt = Date.now(); }
+      }
     });
     tab.queue = run.catch(() => {});
     return run;
   }
 
+  // A table read with save, as a CSV file among EDITH's output files.
+  function saveTable(csv) {
+    return writeOutputFile({ kind: "browser-table", text: csv, extension: "csv" }).path;
+  }
+
+  // --- Downloads an action started -------------------------------------------
+
+  // A download as the agent is told of it: its name, state and size, and
+  // where it is once complete. Never its contents.
+  const agentDownload = ({ name, path, state, received, total }) => ({ name, state, bytes: received, ...(total ? { total_bytes: total } : {}), ...(state === "completed" ? { path } : {}) });
+
+  function downloadNote(entries) {
+    const waiting = entries.some((entry) => entry.state === "progressing");
+    const documents = entries.filter((entry) => entry.state === "completed" && DOCUMENT_DOWNLOAD.test(entry.name));
+    return [
+      waiting ? "Still downloading: wait_for with download: true waits until it is done." : "",
+      documents.length ? `Read ${documents.map((entry) => entry.name).join(", ")} with extract_document (its path).` : "",
+    ].filter(Boolean).join(" ");
+  }
+
+  // The downloads that began while an operation in `tab` ran; they count as
+  // that tab's for wait_for download, also those a window it opened started.
+  // Only the tab's own caller's (the same run, or the chats): another run's
+  // downloads are not this one's to see.
+  function downloadsSince(known, tab) {
+    const started = downloads.filter((entry) => !known.has(entry.id) && (entry.run ?? null) === (tab.run ?? null));
+    for (const entry of started) entry.via = tab.id;
+    if (!started.length) return {};
+    const note = downloadNote(started);
+    return { downloads: started.map(agentDownload), ...(note ? { downloads_note: note } : {}) };
+  }
+
+  // wait_for download: this tab's newest download reaches its end (completed,
+  // cancelled or interrupted) within the time limit.
+  async function waitForDownload(tab, { timeout_ms: timeoutMs = MAX_WAIT_MS }, signal) {
+    const started = Date.now();
+    const newest = () => downloads.find((entry) => entry.tab === tab.id || entry.via === tab.id);
+    for (;;) {
+      const entry = newest();
+      if (entry && entry.state !== "progressing") {
+        const note = downloadNote([entry]);
+        return { ok: true, satisfied: true, elapsed_ms: Date.now() - started, download: agentDownload(entry), ...(note ? { note } : {}), ...tab.driver.location() };
+      }
+      if (Date.now() - started + DOWNLOAD_POLL_MS > timeoutMs) break;
+      await new Promise((resolve) => { setTimeout(resolve, DOWNLOAD_POLL_MS); });
+      signal?.throwIfAborted();
+    }
+    const entry = newest();
+    return { ok: true, satisfied: false, timed_out: true, elapsed_ms: Date.now() - started, ...(entry ? { download: agentDownload(entry) } : {}), ...tab.driver.location(),
+      note: entry ? "Still downloading. Wait again, or use operation downloads later." : "No download has started in this tab." };
+  }
+
+  const viewOf = ({ snapshot, query, links }) => ({ snapshot, query, links });
   const tabOperations = {
-    navigate: (tab, { url }, signal) => tab.driver.navigate(url, signal),
-    back: (tab, _args, signal) => tab.driver.travel("back", signal),
-    forward: (tab, _args, signal) => tab.driver.travel("forward", signal),
-    reload: (tab, _args, signal) => tab.driver.travel("reload", signal),
+    navigate: (tab, { url, ...rest }, signal) => tab.driver.navigate(url, signal, viewOf(rest)),
+    back: (tab, args, signal) => tab.driver.travel("back", signal, viewOf(args)),
+    forward: (tab, args, signal) => tab.driver.travel("forward", signal, viewOf(args)),
+    reload: (tab, args, signal) => tab.driver.travel("reload", signal, viewOf(args)),
   };
 
-  async function runForAgent(operation, args, { signal } = {}) {
+  // run: the scheduled or bot run asking (src/browser/run-channel.js), null
+  // for a chat. unattended: nobody is watching the caller.
+  async function runForAgent(operation, args, { signal, run = null, unattended = false } = {}) {
     if (disposed) return { error: "EDITH's browser is closed.", not_executed: true };
-    if (operation === "status") return { ok: true, available: true, tabs: tabs.size, max_tabs: MAX_TABS, panel_open: panelBounds !== null };
-    if (operation === "tabs") return { ok: true, tabs: [...tabs.values()].map(describeTab) };
+    if (operation === "status") return { ok: true, available: true, tabs: agentTabs(run).length, max_tabs: MAX_TABS, panel_open: panelBounds !== null };
+    if (operation === "tabs") return { ok: true, tabs: agentTabs(run).map(describeTab) };
     if (operation === "downloads") {
-      return { ok: true, downloads: downloads.map(({ name, path, state, received, total, tab }) => ({ name, path, state, bytes: received, ...(total ? { total_bytes: total } : {}), ...(tab ? { tab } : {}) })) };
+      return { ok: true, downloads: downloads.filter((entry) => entry.run === run).map(({ name, path, state, received, total, tab }) => ({ name, path, state, bytes: received, ...(total ? { total_bytes: total } : {}), ...(tab ? { tab } : {}) })) };
     }
+    const knownDownloads = new Set(downloads.map((entry) => entry.id));
     if (operation === "open") {
-      const tab = createTab({ owner: "agent" });
+      // A run's tab opens out of the way: nobody asked to watch it.
+      const tab = createTab({ owner: "agent", run, activate: !run });
       markAgent(tab);
       // The user sees what EDITH opened (unless they closed the panel).
-      send({ type: "browser-show", tab: tab.id, requested: false });
-      const result = await inTab(tab, signal, () => tab.driver.navigate(args.url, signal));
-      return { ...result, tab: tab.id, ...(tab.lastStatus >= 400 ? { http_status: tab.lastStatus } : {}), ...certificateWait(tab) };
+      if (!run) send({ type: "browser-show", tab: tab.id, requested: false });
+      const result = await inTab(tab, signal, () => tab.driver.navigate(args.url, signal, viewOf(args)), { acts: true });
+      return { ...result, tab: tab.id, ...(tab.lastStatus >= 400 ? { http_status: tab.lastStatus } : {}), ...downloadsSince(knownDownloads, tab), ...certificateWait(tab, unattended) };
     }
-    const tab = requireTab(args.tab);
+    const tab = agentTab(args.tab, run);
+    // Handed to the user: nobody else types there until they hand it back.
+    if (tab.handoff?.waiting) return { error: "The user has this tab: it was handed to them and they have not handed it back yet. Nothing was done.", not_executed: true, tab: tab.id };
+    // A reason shown without waiting stays until EDITH works in the tab again.
+    if (tab.handoff) { tab.handoff = null; publish(); }
     if (operation === "close_tab") {
       // A tab the user opened may hold their unsaved work.
       if (tab.owner !== "agent") return { error: "The user opened this tab, so EDITH does not close it. Ask the user to close it, or leave it open.", not_executed: true };
       closeTab(tab.id);
-      return { ok: true, closed: tab.id, tabs: [...tabs.values()].map(describeTab) };
+      return { ok: true, closed: tab.id, tabs: agentTabs(run).map(describeTab) };
     }
     if (operation === "show") {
-      activate(tab.id);
-      send({ type: "browser-show", tab: tab.id, requested: true });
-      return { ok: true, ...describeTab(tab), note: "The Browser panel now shows this tab to the user." };
+      if (unattended) return { error: `Not executed: ${unattendedNote(hostOf(tab.driver.location().url), "needs the user to take over this tab")}`, not_executed: true, tab: tab.id };
+      return showTab(tab, args, signal);
     }
     if (tab.crashed) {
       if (operation !== "reload" && operation !== "navigate") return { error: "This tab's page crashed. Reload it (operation reload) or navigate somewhere, then continue.", not_executed: true };
@@ -446,14 +692,21 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshotF
     markAgent(tab);
     const known = new Set(tabs.keys());
     const { tab: _tab, ...rest } = args;
-    const result = await inTab(tab, signal, () => (tabOperations[operation] ? tabOperations[operation](tab, rest, signal) : tab.driver.run(operation, rest, signal)));
+    const waitsForDownload = operation === "wait_for" && rest.download === true;
+    const work = waitsForDownload ? () => waitForDownload(tab, rest, signal)
+      : tabOperations[operation] ? () => tabOperations[operation](tab, rest, signal) : () => tab.driver.run(operation, rest, signal);
+    const result = await inTab(tab, signal, work, { acts: browserOperationEffect(operation) === "mutating" });
     markAgent(tab);
-    const opened = [...tabs.values()].filter((other) => !known.has(other.id)).map(describeTab);
+    const opened = agentTabs(run).filter((other) => !known.has(other.id)).map(describeTab);
     return {
       ...result, tab: tab.id,
       ...(tabOperations[operation] && tab.lastStatus >= 400 ? { http_status: tab.lastStatus } : {}),
       ...(opened.length ? { opened_tabs: opened } : {}),
-      ...certificateWait(tab),
+      // (wait_for download reports its own.)
+      ...(waitsForDownload ? {} : downloadsSince(knownDownloads, tab)),
+      // The operation's own tab closed under it: the tabs that are left.
+      ...(result.tab_closed ? { tabs: agentTabs(run).map(describeTab) } : {}),
+      ...certificateWait(tab, unattended),
     };
   }
 
@@ -476,6 +729,8 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshotF
       case "type": return `Type ${quoted(args.text)} into ${target}${args.replace ? ", replacing what it holds" : ""}${args.submit ? ", then press Enter" : ""}${page}`;
       case "press": return `Press ${args.key}${target ? ` on ${target}` : ""}${page}`;
       case "select": return `Choose ${args.options.map(quoted).join(", ")} in ${target}${page}`;
+      // Every field and its value, since one approval covers them all.
+      case "fill": return `${fillApprovalText(args, live ? await live.driver.describeFill(args.fields, args.submit_ref) : null)}${page}`;
       case "upload": return `Attach ${args.files.length} file${args.files.length === 1 ? "" : "s"} (${args.files.map((path) => basename(path)).join(", ")}) to ${target}${page}`;
       case "dialog": {
         const open = live?.driver.pendingDialog();
@@ -497,6 +752,11 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshotF
   }
 
   app.on("select-client-certificate", onCertificateRequest);
+  // Screenshots that processes which are gone left behind go soon after the
+  // start, off its busiest moment. This process's own go when the browser
+  // is disposed, and at the latest with the process, however it ends.
+  setTimeout(() => { try { screenshots.prune(); } catch { /* the next start tries again */ } }, 5_000).unref?.();
+  process.once("exit", () => screenshots.dispose());
 
   return {
     user, run, describe, view,
@@ -508,18 +768,37 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshotF
       window.once("closed", () => { if (mainWindow === window) { mainWindow = null; panelBounds = null; if (!disposed) placeAll(); } });
     },
     tabCount: () => tabs.size,
+    // A run ended (src/browser/run-channel.js): the tabs it opened close.
+    endRun(run) {
+      if (!run || disposed) return;
+      for (const tab of [...tabs.values()]) if (tab.run === run && !tab.view.webContents.isDestroyed()) closeTab(tab.id);
+    },
+    // The window closed while chats keep working in this process
+    // (src/desktop/background.js). Nobody can see, hear or stop a page now:
+    // tabs only the user used close, as they do when EDITH quits; the tabs
+    // EDITH opened or worked in stay for the chats still working, silenced.
+    continueWithoutWindow() {
+      windowless = true;
+      for (const tab of [...tabs.values()]) {
+        if (tab.view.webContents.isDestroyed()) continue;
+        if (tab.owner !== "agent" && !tab.agentAt) closeTab(tab.id);
+        else tab.view.webContents.setAudioMuted(true);
+      }
+    },
     dispose() {
       if (disposed) return;
       disposed = true;
       clearTimeout(stateTimer);
       app.removeListener("select-client-certificate", onCertificateRequest);
       for (const tab of [...tabs.values()]) {
+        tab.handoff?.answer?.("closed");
         tab.driver.dispose();
         try { if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close({ waitForBeforeUnload: false }); } catch { /* already gone */ }
       }
       tabs.clear();
       if (holder && !holder.isDestroyed()) holder.destroy();
       holder = null;
+      screenshots.dispose();
     },
   };
 }

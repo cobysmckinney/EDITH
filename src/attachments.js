@@ -25,9 +25,38 @@ const MIME_TYPES = {
   ".zip": "application/zip", ".eml": "message/rfc822",
 };
 
-function safeName(name) {
-  const cleaned = basename(String(name || "attachment")).replace(/[^\w.\- ()]+/g, "_").replace(/^\.+/, "").slice(0, 120);
-  return cleaned || "attachment";
+const MAX_NAME_CHARS = 120;
+// Linux and macOS allow 255 bytes in a file name, and a letter outside ASCII
+// takes two to four of them. The stored name also carries a 9-character prefix.
+const MAX_STORED_NAME_BYTES = 200;
+
+// Shortens a name from the end of its stem, so the extension that tools and
+// the MIME type go by survives.
+function shortenName(name, maxChars, maxBytes = Infinity) {
+  const extension = extname(name);
+  const kept = [...extension].length <= 16 ? extension : "";
+  const stem = [...name.slice(0, name.length - kept.length)];
+  const fits = () => stem.length + [...kept].length <= maxChars && Buffer.byteLength(stem.join("") + kept) <= maxBytes;
+  while (stem.length && !fits()) stem.pop();
+  return stem.join("") + kept;
+}
+
+// The name as the user knows it: shown in the chat, given to the model and
+// kept in the session. Only what could break the line it is written on goes:
+// control characters, line separators and the marks that reverse text.
+function displayName(name) {
+  const cleaned = basename(String(name ?? "")).replace(/[\p{Cc}\u2028\u2029\u202A-\u202E\u2066-\u2069]+/gu, "").trim();
+  return shortenName(cleaned, MAX_NAME_CHARS) || "attachment";
+}
+
+// The name of the stored copy. Letters, digits and accents of every script
+// stay, so two files are still told apart in ~/.edith/attachments; anything
+// else outside ". _ - ( )" and the space becomes "_", which covers path
+// separators and the characters Windows reserves. Windows drops a trailing
+// dot or space, so those go too.
+function storedName(name) {
+  const cleaned = name.replace(/[^\p{L}\p{N}\p{M}._\- ()]+/gu, "_").replace(/^[. ]+|[. ]+$/g, "");
+  return shortenName(cleaned, MAX_NAME_CHARS, MAX_STORED_NAME_BYTES) || "attachment";
 }
 
 function prepareDirectory() {
@@ -69,8 +98,8 @@ export function storeAttachmentFromPath(sourcePath) {
   if (!stats.isFile()) throw new Error(`${basename(source)} is not a file.`);
   if (stats.size > MAX_ATTACHMENT_BYTES) throw new Error(`${basename(source)} is larger than ${MAX_ATTACHMENT_BYTES / 1_000_000} MB.`);
   pruneAttachments();
-  const name = safeName(basename(source));
-  const path = join(prepareDirectory(), `${randomUUID().slice(0, 8)}-${name}`);
+  const name = displayName(source);
+  const path = join(prepareDirectory(), `${randomUUID().slice(0, 8)}-${storedName(name)}`);
   copyFileSync(source, path);
   if (process.platform !== "win32") chmodSync(path, 0o600);
   return finish(path, name);
@@ -80,10 +109,44 @@ export function storeAttachmentFromBytes(name, bytes) {
   const buffer = Buffer.from(bytes);
   if (!buffer.length || buffer.length > MAX_ATTACHMENT_BYTES) throw new Error(`Attachments must be 1 byte to ${MAX_ATTACHMENT_BYTES / 1_000_000} MB.`);
   pruneAttachments();
-  const fileName = safeName(name);
-  const path = join(prepareDirectory(), `${randomUUID().slice(0, 8)}-${fileName}`);
+  const shown = displayName(name);
+  const path = join(prepareDirectory(), `${randomUUID().slice(0, 8)}-${storedName(shown)}`);
   writeFileSync(path, buffer, { mode: 0o600, flag: "wx" });
-  return finish(path, fileName);
+  return finish(path, shown);
+}
+
+// --- Staging for a chat's next message ---------------------------------------
+// The desktop keeps the attachments of the message being written per chat, as
+// a Map of id -> attachment that holds at most MAX_ATTACHMENTS.
+
+function assertRoom(staged, count) {
+  if (staged.size + count <= MAX_ATTACHMENTS) return;
+  throw new Error(`At most ${MAX_ATTACHMENTS} attachments per message.${staged.size ? ` ${staged.size} ${staged.size === 1 ? "is" : "are"} attached already.` : ""}`);
+}
+
+// Stores and stages the files together or not at all, and returns them. The
+// count is checked before anything is copied, and a file that cannot be
+// attached (too large, a folder, unreadable) removes the copies made before
+// it: a failed call must not leave attachments the user never sees.
+export function stageAttachmentsFromPaths(staged, paths) {
+  assertRoom(staged, paths.length);
+  const stored = [];
+  try {
+    for (const path of paths) stored.push(storeAttachmentFromPath(path));
+  } catch (error) {
+    for (const attachment of stored) rmSync(attachment.path, { force: true });
+    throw error;
+  }
+  for (const attachment of stored) staged.set(attachment.id, attachment);
+  return stored;
+}
+
+// One pasted or dropped file, given as bytes.
+export function stageAttachmentFromBytes(staged, name, bytes) {
+  assertRoom(staged, 1);
+  const attachment = storeAttachmentFromBytes(name, bytes);
+  staged.set(attachment.id, attachment);
+  return attachment;
 }
 
 function sizeLabel(bytes) {

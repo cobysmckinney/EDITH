@@ -1,15 +1,13 @@
 // EDITH's reviewed Cua surface. Vendor schemas are intentionally not forwarded
 // to the provider: they contain variants our host validator cannot enforce.
-import { lstatSync } from "node:fs";
-import { isAbsolute } from "node:path";
 import { isRecord } from "../is-record.js";
+import { createOperationCatalog, operation, isPlainRecord, checkLocalFiles, checkWaitCondition, checkWaitTimeout } from "../operation-catalog.js";
 
 const OBSERVE = new Set(["status", "capability_profile", "find_window_control", "prepare_window_fill", "read_window_table", "list_apps", "list_windows", "get_screen_size", "get_window_state",
   "get_desktop_state", "get_browser_state", "browser_wait_for", "clipboard_read", "zoom", "verify_state", "wait"]);
 
 // Each operation lists its accepted fields (name -> argument kind) and which
 // of them must be present.
-const operation = (fields, required = []) => ({ fields, required });
 const CATALOG = {
   status: operation({}),
   capability_profile: operation({ window: "handle", target_id: "string", tab_id: "string" }, ["window"]),
@@ -104,17 +102,19 @@ const KINDS = {
     && value.every((path) => typeof path === "string" && path.length > 0 && path.length <= 4_096),
 };
 
-export const CUA_OPERATIONS = Object.freeze(Object.keys(CATALOG));
+const catalog = createOperationCatalog({ operations: CATALOG, kinds: KINDS, observing: OBSERVE, rules: checkOperationRules });
+
+export const CUA_OPERATIONS = catalog.names;
 export const CUA_OBSERVING_OPERATIONS = OBSERVE;
 
+// For the tool description. A field's kind is shown unless it is string.
 export function computerOperationGuide() {
-  return Object.entries(CATALOG).map(([name, { fields }]) =>
-    `${name}(${Object.entries(fields).map(([field, kind]) => `${field}:${kind}`).join(", ")})`).join("; ");
+  return catalog.guide({ showKind: (kind) => kind !== "string" });
 }
 
 export function computerOperationEffect(operation) {
-  if (!Object.hasOwn(CATALOG, operation)) throw new Error(`Unsupported Cua operation: ${operation}.`);
-  return OBSERVE.has(operation) ? "read-only" : "mutating";
+  if (!catalog.has(operation)) throw new Error(`Unsupported Cua operation: ${operation}.`);
+  return catalog.effect(operation);
 }
 
 // Browser-tab actions cannot use a window-only verify_state as exact-tab proof.
@@ -138,20 +138,6 @@ function checkBrowserScroll(args) {
   if (deltas.every((delta) => delta === 0) || deltas.some((delta) => Math.abs(delta) > MAX_SCROLL_DELTA)) {
     throw new Error("browser_scroll needs a nonzero delta_x or delta_y of at most 20000 CSS pixels.");
   }
-}
-
-// Cua assigns files to an exact <input type=file> ref through CDP and rejects
-// symlinks and non-regular files itself; EDITH checks the same before dispatch
-// so a bad path is never sent. Messages name the file by position only:
-// local paths stay out of results and diagnostics.
-function checkUploadFiles(files) {
-  if (new Set(files).size !== files.length) throw new Error("browser_upload: files must not repeat.");
-  files.forEach((path, index) => {
-    if (!isAbsolute(path)) throw new Error(`browser_upload: file ${index + 1} must be an absolute path.`);
-    let stats;
-    try { stats = lstatSync(path); } catch { throw new Error(`browser_upload: file ${index + 1} does not exist or cannot be read.`); }
-    if (!stats.isFile()) throw new Error(`browser_upload: file ${index + 1} must be a regular file, not a folder or link.`);
-  });
 }
 
 // Constraints that span several fields or bound a value's range.
@@ -189,15 +175,13 @@ function checkOperationRules(operation, args) {
     throw new Error("browser_navigate needs an http, https, or about URL.");
   }
   if (operation === "browser_scroll") checkBrowserScroll(args);
-  if (operation === "browser_upload") checkUploadFiles(args.files);
+  // Cua assigns files to an exact <input type=file> ref through CDP and
+  // rejects symlinks and non-regular files itself; EDITH checks the same
+  // before dispatch so a bad path is never sent.
+  if (operation === "browser_upload") checkLocalFiles(args.files, "browser_upload");
   if (operation === "browser_wait_for") {
-    const conditions = [args.text !== undefined, args.url_contains !== undefined, args.settled !== undefined];
-    if (conditions.filter(Boolean).length !== 1 || args.settled === false) {
-      throw new Error("browser_wait_for needs exactly one condition: text, url_contains or settled:true.");
-    }
-    if (args.timeout_ms !== undefined && (args.timeout_ms < 1 || args.timeout_ms > 10_000)) {
-      throw new Error("browser_wait_for timeout_ms must be 1-10000.");
-    }
+    checkWaitCondition(args, { label: "browser_wait_for", values: ["text", "url_contains"], flags: ["settled"] });
+    checkWaitTimeout(args, { label: "browser_wait_for", maxMs: 10_000 });
   }
   if (operation === "get_browser_state" && !args.window && !args.target_id) {
     throw new Error("get_browser_state needs a window handle or target_id.");
@@ -205,19 +189,7 @@ function checkOperationRules(operation, args) {
 }
 
 export function validateComputerOperation(operation, args) {
-  if (!Object.hasOwn(CATALOG, operation)) throw new Error(`Unsupported Cua operation: ${operation}.`);
-  if (!isRecord(args) || Object.getPrototypeOf(args) !== Object.prototype) {
-    throw new Error("Computer arguments must be a JSON object.");
-  }
-  const { fields, required } = CATALOG[operation];
-  for (const [name, value] of Object.entries(args)) {
-    const kind = fields[name];
-    if (!kind) throw new Error(`${operation}: unknown argument ${name}.`);
-    if (!KINDS[kind](value)) throw new Error(`${operation}: invalid ${name}.`);
-  }
-  for (const key of required) {
-    if (!Object.hasOwn(args, key)) throw new Error(`${operation}: missing ${key}.`);
-  }
-  checkOperationRules(operation, args);
-  return args;
+  if (!catalog.has(operation)) throw new Error(`Unsupported Cua operation: ${operation}.`);
+  if (!isPlainRecord(args)) throw new Error("Computer arguments must be a JSON object.");
+  return catalog.check(operation, args);
 }

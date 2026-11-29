@@ -1,26 +1,123 @@
 // Pure view logic for the Schedule page, kept out of JSX so it can be tested in Node.
+import { isFailure } from '../../outcomes.js';
+import { toneTagClass } from './outcome-tags.js';
+import { filterByWords } from './search-view.js';
 
-const ERROR_STATUSES = new Set(['Failed', 'Interrupted']);
+// --- A schedule's text and the When fields (Schedule and Bots editors) ----------
+
+export const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+function clock(hour, minute) {
+  return new Date(2000, 0, 1, Number(hour), Number(minute)).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+}
+
+// A schedule in words, for the common shapes; anything else shows as written.
+export function describeSchedule(spec) {
+  const every = /^every (\d+) ?([mhd])/i.exec(spec);
+  if (every) {
+    const count = Number(every[1]);
+    const unit = { m: 'minute', h: 'hour', d: 'day' }[every[2].toLowerCase()];
+    return count === 1 ? `Every ${unit}` : `Every ${count} ${unit}s`;
+  }
+  const once = /^(?:at|once) (\d{4}-\d{2}-\d{2})[T ](\d{1,2}):(\d{2})$/i.exec(spec);
+  if (once) {
+    const [year, month, day] = once[1].split('-').map(Number);
+    return `Once, ${new Date(year, month - 1, day, Number(once[2]), Number(once[3])).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`;
+  }
+  const cron = /^(\d{1,2}) (\d{1,2}) \* \* (\*|1-5|[0-6])$/.exec(spec);
+  if (cron) {
+    const time = clock(cron[2], cron[1]);
+    if (cron[3] === '*') return `Every day at ${time}`;
+    if (cron[3] === '1-5') return `Weekdays at ${time}`;
+    return `${DAYS[Number(cron[3])]}s at ${time}`;
+  }
+  return spec;
+}
+
+// The schedule text for the When fields; null for "only when I run it".
+export function scheduleFrom(form) {
+  const [hour, minute] = (form.time || '08:00').split(':').map(Number);
+  switch (form.kind) {
+    case 'manual': return null;
+    case 'weekdays': return `${minute} ${hour} * * 1-5`;
+    case 'daily': return `${minute} ${hour} * * *`;
+    case 'weekly': return `${minute} ${hour} * * ${form.day}`;
+    case 'interval': return `every ${form.every}${form.unit}`;
+    case 'once': return form.at ? `at ${form.at.replace('T', ' ')}` : '';
+    default: return form.cron.trim();
+  }
+}
+
+export const DEFAULT_WHEN = { kind: 'weekdays', time: '08:00', day: '1', every: '2', unit: 'h', at: '', cron: '' };
+
+// When-fields form state for an existing schedule text (null: manual).
+export function whenFromSchedule(spec) {
+  if (!spec) return { ...DEFAULT_WHEN, kind: 'manual' };
+  const pad = value => String(value).padStart(2, '0');
+  const every = /^every (\d+) ?([mhd])/i.exec(spec);
+  if (every) return { ...DEFAULT_WHEN, kind: 'interval', every: every[1], unit: every[2].toLowerCase() };
+  const cron = /^(\d{1,2}) (\d{1,2}) \* \* (\*|1-5|[0-6])$/.exec(spec);
+  if (cron) {
+    const time = `${pad(cron[2])}:${pad(cron[1])}`;
+    if (cron[3] === '*') return { ...DEFAULT_WHEN, kind: 'daily', time };
+    if (cron[3] === '1-5') return { ...DEFAULT_WHEN, kind: 'weekdays', time };
+    return { ...DEFAULT_WHEN, kind: 'weekly', time, day: cron[3] };
+  }
+  const once = /^(?:at|once) (\d{4}-\d{2}-\d{2})[T ](\d{1,2}):(\d{2})$/i.exec(spec);
+  if (once) return { ...DEFAULT_WHEN, kind: 'once', at: `${once[1]}T${pad(once[2])}:${once[3]}` };
+  return { ...DEFAULT_WHEN, kind: 'cron', cron: spec };
+}
+
+// --- The Schedule page -------------------------------------------------------
+
+const OFFER_KEY = 'edith.backgroundOffer';
+
+// The offer is made once: dismissing it (or turning it on) keeps it away.
+export function backgroundOfferDismissed(storage = globalThis.localStorage) {
+  try { return storage?.getItem(OFFER_KEY) === 'dismissed'; } catch { return false; }
+}
+export function dismissBackgroundOffer(storage = globalThis.localStorage) {
+  try { storage?.setItem(OFFER_KEY, 'dismissed'); } catch { /* storage unavailable */ }
+}
 
 function text(value) {
   return typeof value === 'string' && value.trim() ? value.trim() : '';
 }
 
+// What happens while EDITH is closed, from the "Run when EDITH is closed"
+// status (main's `background`: { supported, enabled, switchedOffElsewhere }).
+function whileClosed(background) {
+  const state = background && typeof background === 'object' ? background : {};
+  if (state.enabled && state.switchedOffElsewhere) return 'Run when EDITH is closed is on, but its sign-in entry is switched off in the system\'s startup apps, so they wait until EDITH opens.';
+  if (state.enabled) return 'While EDITH is closed, its background scheduler runs them (it starts when you sign in).';
+  return 'While EDITH is closed they wait, and a missed one runs once when it opens. To run them anyway, turn on Run when EDITH is closed (Settings, General).';
+}
+
 // One line about whether scheduled tasks will run, with a tone for styling.
-export function schedulerNotice(scheduler) {
+// background: whether they run while EDITH is closed (see whileClosed).
+export function schedulerNotice(scheduler, background = null) {
   const state = scheduler && typeof scheduler === 'object' ? scheduler : {};
   if (state.blocked) {
     const reason = text(state.reason);
     return { tone: 'warning', text: `Scheduled tasks can't run right now${reason ? `: ${reason}` : '.'}` };
   }
   if (!state.enabled) {
-    return { tone: 'note', text: 'Scheduled tasks are off in this app (Settings, Scheduling). They still run from npm start scheduler.' };
+    return { tone: 'note', text: 'Scheduled tasks are turned off (Settings, General, Scheduled tasks).' };
   }
+  const closed = whileClosed(background);
   if (state.running) {
-    const who = state.here ? 'This window runs scheduled tasks while it is open.' : 'Another EDITH process is running scheduled tasks.';
-    return { tone: 'note', text: `${who} Each run is saved as a conversation and ends with a notification.` };
+    const who = state.here ? 'This window runs scheduled tasks while it is open.'
+      : state.role === 'background' ? 'EDITH\'s background scheduler runs scheduled tasks, also while this window is open.'
+        : 'Another EDITH window or terminal runs scheduled tasks.';
+    return { tone: 'note', text: `${who} ${closed} Each run is saved as a conversation and ends with a notification.` };
   }
-  return { tone: 'note', text: 'Scheduled tasks run while EDITH is open. To run them when it is closed, keep npm start scheduler running.' };
+  return { tone: 'note', text: `Scheduled tasks run while EDITH is open. ${closed}` };
+}
+
+// Whether to offer turning on "Run when EDITH is closed" beside a list of
+// tasks or bots: there is something to run, it is off and it can be on.
+export function offerBackground(background, count) {
+  return Boolean(background && background.supported && !background.enabled && count > 0);
 }
 
 // The schedule file problem reported by the main process, if any.
@@ -30,7 +127,7 @@ export function scheduleLoadError(view) {
 
 // The reason a job's last run failed or was interrupted, if any.
 export function jobErrorText(job) {
-  if (!job || !ERROR_STATUSES.has(job.lastStatus)) return '';
+  if (!job || typeof job.lastStatus !== 'string' || job.lastStatus === 'running' || !isFailure(job.lastStatus)) return '';
   return text(job.lastError);
 }
 
@@ -59,6 +156,12 @@ export function healthTone(job) {
   return 'ok';
 }
 
+// The tag class of a health job's row tag, from healthTone.
+const HEALTH_TONES = { ok: 'good', warn: 'warn', fail: 'bad' };
+export function healthTagClass(job) {
+  return toneTagClass(HEALTH_TONES[healthTone(job)]);
+}
+
 export function healthChangeLines(job) {
   const lines = isHealthJob(job) ? job.lastHealth?.change_lines : null;
   return Array.isArray(lines) ? lines.filter(line => typeof line === 'string' && line.trim()).slice(0, 5) : [];
@@ -68,5 +171,24 @@ export function healthOptionsText(job) {
   if (!isHealthJob(job)) return '';
   const checks = Array.isArray(job.health?.checks) && job.health.checks.length ? job.health.checks.join(', ') : 'all checks';
   const notify = { changes: 'when something changes', always: 'after every run', failures: 'when a check fails' }[job.health?.notify] ?? 'when something changes';
-  return `Checks: ${checks}. Notifies ${notify}. Runs directly, without a model.`;
+  const hosts = Array.isArray(job.health?.hosts) && job.health.hosts.length ? ` Hosts: ${job.health.hosts.join(', ')}.` : '';
+  return `Checks: ${checks}.${hosts} Notifies ${notify}. Runs directly, without a model.`;
+}
+
+// "New result" or "3 new results" for runs of a task not looked at yet
+// (JobView.newResults), or ''.
+export function newResultsText(job) {
+  const count = Number.isInteger(job?.newResults) && job.newResults > 0 ? job.newResults : 0;
+  return count === 0 ? '' : count === 1 ? 'New result' : `${count} new results`;
+}
+
+// Whether "Make this a bot" is offered: a task EDITH carries out with a
+// model (not a health check), not running now.
+export function canBecomeBot(job) {
+  return Boolean(job) && !job.kind && job.lastStatus !== 'running';
+}
+
+// The tasks the Schedule page's search keeps: by name, what it does and when it runs.
+export function filterJobs(jobs, query) {
+  return filterByWords(jobs, query, job => [job?.name, isHealthJob(job) ? healthOptionsText(job) : job?.prompt, job?.schedule ? describeSchedule(job.schedule) : '']);
 }

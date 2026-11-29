@@ -1,33 +1,34 @@
 // Pure view logic for the Bots page, kept out of JSX so it can be tested in Node.
+import { outcomeTone } from '../../outcomes.js';
+import { outcomeTagClass, toneTagClass, RUNNING_TAG, PAUSED_TAG } from './outcome-tags.js';
+import { filterByWords } from './search-view.js';
 
-const GOOD = new Set(['Finished', 'Verified']);
-const WARN = new Set(['Partial', 'Needs verification', 'Needs attention']);
-const ERROR_STATUSES = new Set(['Failed', 'Interrupted', 'Timed out', 'Crashed', 'Failed to start']);
-
-// The tone of a run outcome: good, warn or bad.
-export function runTone(outcome) {
-  if (GOOD.has(outcome)) return 'good';
-  if (WARN.has(outcome)) return 'warn';
-  return 'bad';
-}
+// The tone of a run outcome: good, warn, bad or stopped (src/outcomes.js).
+export const runTone = outcome => outcomeTone(outcome);
 
 // The row tag for a bot ({ label, className, error? }), or null when idle and healthy.
 export function botStatus(bot) {
   if (!bot || typeof bot !== 'object') return null;
-  if (bot.lastStatus === 'running') return { label: 'Running', className: 'tag tag-brass' };
-  if (!bot.enabled) return { label: 'Paused', className: 'tag' };
-  if (bot.lastStatus && ERROR_STATUSES.has(bot.lastStatus)) {
+  if (bot.lastStatus === 'running') return { label: 'Running', className: RUNNING_TAG };
+  if (!bot.enabled) return { label: 'Paused', className: PAUSED_TAG };
+  const tone = bot.lastStatus ? runTone(bot.lastStatus) : 'good';
+  if (tone === 'bad') {
     const error = typeof bot.lastError === 'string' && bot.lastError.trim() ? bot.lastError.trim() : '';
-    return { label: bot.lastStatus, className: 'tag tag-rose', ...(error ? { error } : {}) };
+    return { label: bot.lastStatus, className: outcomeTagClass(bot.lastStatus), ...(error ? { error } : {}) };
   }
-  if (bot.lastStatus && WARN.has(bot.lastStatus)) return { label: bot.lastStatus, className: 'tag tag-brass' };
-  if (bot.nextRunAt && !bot.schedule) return { label: 'Queued', className: 'tag tag-sage' };
+  if (tone !== 'good') return { label: bot.lastStatus, className: outcomeTagClass(bot.lastStatus) };
+  if (bot.nextRunAt && !bot.schedule) return { label: 'Queued', className: toneTagClass('good') };
   return null;
 }
 
 // "Weekdays at 8:00 AM" or "On demand".
 export function botScheduleText(bot, describe = spec => spec) {
   return bot?.schedule ? describe(bot.schedule) : 'On demand';
+}
+
+// The bots the Bots page's search keeps: by name, mission and when they run.
+export function filterBots(bots, query, describe = spec => spec) {
+  return filterByWords(bots, query, bot => [bot?.name, bot?.mission, botScheduleText(bot, describe)]);
 }
 
 // --- A bot's chat ------------------------------------------------------------
@@ -55,6 +56,13 @@ function botChatView(chat) {
   if (chat.status === 'error') return { tone: 'error', sub: 'Needs attention' };
   if (chat.status === 'done') return { tone: 'unread', sub: 'New in chat' };
   return null;
+}
+
+// How many bots have a chat that waits on the user: an approval or question,
+// a problem, or a result not looked at yet. These chats show only on their
+// bot's row, so the Bots heading carries the count while the rows are folded away.
+export function botChatsWaiting(bots, list) {
+  return (Array.isArray(bots) ? bots : []).filter(bot => ['attention', 'error', 'unread'].includes(botChatView(botChatOf(list, bot.id))?.tone)).length;
 }
 
 // Starters for an empty chat with a bot: { label, text }. They fill the
@@ -106,4 +114,29 @@ export function botSidebarView(bot, when = iso => iso, chat = null) {
   if (bot?.enabled && bot.nextRunAt) return { tone: 'idle', sub: `Next ${when(bot.nextRunAt)}` };
   if (bot?.lastRunAt) return { tone: 'idle', sub: `Last ran ${when(bot.lastRunAt)}` };
   return { tone: 'idle', sub: bot?.schedule ? 'Not run yet' : 'On demand' };
+}
+
+// --- Notebook history ---------------------------------------------------------
+
+// Who wrote a notebook version, in words. when: formats an ISO time.
+export function notebookAuthorText(entry, when = iso => iso) {
+  switch (entry?.by) {
+    case 'run': return entry.run ? `Unattended run of ${when(entry.run)}` : 'Unattended run';
+    case 'chat': return 'The bot, in its chat';
+    case 'review': return 'Review of the chat';
+    case 'user': return 'You, on this page';
+    case 'undo': return 'Undo last change';
+    case 'restore': return Number.isSafeInteger(entry.from) ? `Restored version ${entry.from}` : 'Restored an earlier version';
+    case 'earlier': return 'Before history was kept';
+    default: return 'Unknown';
+  }
+}
+
+// "+3 −1" for a version's diff, or '' without one.
+export function diffCountText(diff) {
+  if (typeof diff !== 'string' || !diff) return '';
+  const lines = diff.split('\n');
+  const added = lines.filter(line => line.startsWith('+ ') || line === '+').length;
+  const removed = lines.filter(line => line.startsWith('- ') || line === '-').length;
+  return `+${added} −${removed}`;
 }

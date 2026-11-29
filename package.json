@@ -1,16 +1,16 @@
 {
   "name": "EDITH",
-  "version": "5.2.2",
+  "version": "5.4.0",
   "description": "Even Dead I'm The Hero - General-purpose personal and workflow agent",
   "main": "src/main.js",
   "scripts": {
     "start": "node src/main.js",
-    "dev": "node src/main.js",
     "debug": "node src/debug.js",
+    "build": "npm run build:desktop && npm run build:site",
     "build:desktop": "vite build",
     "build:site": "vite build -c site/vite.config.js",
+    "docs:build": "node scripts/build-docs.js",
     "site:record": "node src/desktop/launch.js site/demo/record.js",
-    "bundle": "node scripts/bundle.js",
     "release:vendored": "node scripts/bundle.js",
     "release:ftp": "node scripts/release-ftp.js",
     "release:key": "node scripts/release-key.js",
@@ -33,7 +33,8 @@
     "openai": "7.23.0",
     "pdfjs-dist": "6.3.289",
     "pptxgenjs": "4.0.1",
-    "saxes": "6.0.0"
+    "saxes": "6.0.0",
+    "sherpa-onnx-node": "2.0.3"
   },
   "devDependencies": {
     "react": "19.2.4",

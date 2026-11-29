@@ -9,9 +9,12 @@
 // Takes the tab's webContents and nothing else from Electron, so it can be
 // exercised with a stand-in.
 import { randomBytes } from "node:crypto";
+import { abortableSleep as sleep } from "../abortable-sleep.js";
 import { pageAgentCall } from "../browser/page-agent.js";
-import { pageDialogScript, parseDialogRequest, dialogResponse, DIALOG_URL_PATTERN } from "../browser/page-dialogs.js";
+import { pageDialogScript, frameWindowScript, parseDialogRequest, dialogResponse, DIALOG_URL_PATTERN, PRINT_REQUEST } from "../browser/page-dialogs.js";
 import { parseKey } from "../browser/operations.js";
+import { fillQuestion, fillRefusal, fillStopMessage } from "../browser/fill-form.js";
+import { tableResult } from "../browser/page-table.js";
 
 const COMMAND_TIMEOUT_MS = 10_000;
 const LOAD_TIMEOUT_MS = 20_000;
@@ -19,10 +22,17 @@ const SETTLE_MS = 150;
 const SETTLE_LOAD_MS = 8_000;
 const POLL_MS = 250;
 const DEFAULT_WAIT_MS = 5_000;
+// The pause after each field of a fill, in which the page reacts to it.
+const FILL_STEP_MS = 30;
+// How long a clicked checkbox may take to show its new state.
+const CHECK_WAIT_MS = 1_000;
 const WORLD_NAME = "edith-browser";
 // PNG screenshots above this are sent as JPEG instead.
 const MAX_PNG_BYTES = 3_500_000;
 const MODIFIER_BITS = { Alt: 1, Control: 2, Meta: 4, Shift: 8 };
+// Another site's frame inside the page runs in a process of its own and is
+// reached through a connection of its own, held until it is prepared.
+const FRAME_CONNECTIONS = { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: "iframe" }] };
 const KEY_CODES = {
   Enter: [13, "Enter", "\r"], Tab: [9, "Tab"], Escape: [27, "Escape"], Backspace: [8, "Backspace"], Delete: [46, "Delete"],
   Space: [32, "Space", " "], ArrowLeft: [37, "ArrowLeft"], ArrowUp: [38, "ArrowUp"], ArrowRight: [39, "ArrowRight"], ArrowDown: [40, "ArrowDown"],
@@ -30,13 +40,6 @@ const KEY_CODES = {
 };
 
 export class PageRefusal extends Error {}
-
-const sleep = (ms, signal) => new Promise((resolve, reject) => {
-  if (signal?.aborted) { reject(signal.reason ?? new Error("Cancelled.")); return; }
-  const timer = setTimeout(() => { signal?.removeEventListener("abort", onAbort); resolve(); }, ms);
-  const onAbort = () => { clearTimeout(timer); reject(signal.reason ?? new Error("Cancelled.")); };
-  signal?.addEventListener("abort", onAbort, { once: true });
-});
 
 function withTimeout(promise, ms, message) {
   let timer;
@@ -75,11 +78,27 @@ function evaluationError(details) {
 // extension) stores a screenshot and returns its path; onDialogChange() is
 // called when a page dialog opens or closes; waitingForUser() says whether
 // the page is held until the user answers something only they can (a
-// certificate choice), so that nothing here waits for a load meanwhile.
-export function createPageDriver(webContents, { isDisplayed = () => true, saveImage, onDialogChange = () => {}, waitingForUser = () => false } = {}) {
+// certificate choice), so that nothing here waits for a load meanwhile;
+// onPageRequest(request) is called when the page asks for what would open a
+// system window: { kind: "print" }, or { kind: "file_chooser", multiple,
+// setFiles(paths) } for a file field (setFiles gives the field its files);
+// saveTable(csv) stores a table read with save and returns its path.
+export function createPageDriver(webContents, { isDisplayed = () => true, saveImage, saveTable, onDialogChange = () => {}, waitingForUser = () => false, onPageRequest = () => {} } = {}) {
   const debug = webContents.debugger;
   const dialogToken = randomBytes(12).toString("hex");
   let worldContextId = null;
+  // Refs are numbered for the tab, not for each document: a new document's
+  // refs start after the last one any earlier document handed out, so a ref
+  // the model kept from a page that is gone fails instead of naming another
+  // control (src/browser/page-agent.js).
+  let nextRef = 1;
+  // Whether the operation in hand has started sending the page its input
+  // (one operation runs at a time in a tab).
+  let dispatched = false;
+  // The tab is gone for good: the DevTools connection ends with "target
+  // closed" as the page goes, which can be a moment before isDestroyed().
+  let targetClosed = false;
+  const tabClosed = () => targetClosed || webContents.isDestroyed();
   // Page dialogs waiting for an answer (src/browser/page-dialogs.js), oldest
   // first; `dialog` is the one to answer next, in the tool's words.
   let heldDialogs = [];
@@ -93,11 +112,47 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
     try { onDialogChange(); } catch { /* display only */ }
   }
 
-  debug.on("message", (_event, method, params) => {
+  const pageRequested = (request) => { try { onPageRequest(request); } catch { /* the tab decides; nothing depends on it here */ } };
+  // sessionId: the connection of another site's frame (none: the page's own).
+  const send = (method, params, sessionId) => (sessionId ? debug.sendCommand(method, params, sessionId) : debug.sendCommand(method, params));
+
+  // A file field asked for its chooser. The system's file window never
+  // opens (the connection intercepts it): the field gets its files from
+  // operation upload, or from the user through the tab's owner.
+  function fileChooserOpened({ mode, backendNodeId }, sessionId) {
+    pageRequested({ kind: "file_chooser", multiple: mode === "selectMultiple",
+      setFiles: async (files) => { await send("DOM.setFileInputFiles", { files, backendNodeId }, sessionId); } });
+  }
+
+  // Another site's frame: no system window from there either, before any of
+  // its scripts run and in the document it may already show.
+  async function prepareFrame(sessionId) {
+    const script = frameWindowScript();
+    try {
+      await send("Page.enable", {}, sessionId);
+      await send("Page.addScriptToEvaluateOnNewDocument", { source: script }, sessionId);
+      await send("Page.setInterceptFileChooserDialog", { enabled: true }, sessionId);
+      await send("Target.setAutoAttach", FRAME_CONNECTIONS, sessionId);
+    } catch { /* the frame went away */ }
+    send("Runtime.runIfWaitingForDebugger", {}, sessionId).catch(() => {});
+    send("Runtime.evaluate", { expression: script }, sessionId).catch(() => {});
+  }
+
+  debug.on("message", (_event, method, params, sessionId) => {
+    if (method === "Page.fileChooserOpened") { fileChooserOpened(params, sessionId); return; }
+    if (method === "Target.attachedToTarget") { prepareFrame(params.sessionId); return; }
+    // The rest is about the page itself; a frame's connection has no part in it.
+    if (sessionId) return;
     if (method === "Fetch.requestPaused") {
       const asked = parseDialogRequest(params.request?.url, dialogToken);
       // Anything else matching the pattern is the site's own request.
       if (!asked) { debug.sendCommand("Fetch.continueRequest", { requestId: params.requestId }).catch(() => {}); return; }
+      // Nothing is printed and no print window opens: the page goes on at once.
+      if (asked.type === PRINT_REQUEST) {
+        debug.sendCommand("Fetch.fulfillRequest", { requestId: params.requestId, ...dialogResponse(false) }).catch(() => {});
+        pageRequested({ kind: "print" });
+        return;
+      }
       heldDialogs.push({ requestId: params.requestId, ...asked });
       dialogsChanged();
     } else if (method === "Page.frameNavigated" && !params.frame?.parentId) {
@@ -106,7 +161,7 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
       if (heldDialogs.length) { heldDialogs = []; dialogsChanged(); }
     }
   });
-  debug.on("detach", () => { attached = null; worldContextId = null; if (heldDialogs.length) { heldDialogs = []; dialogsChanged(); } });
+  debug.on("detach", (_event, reason) => { if (reason === "target closed") targetClosed = true; attached = null; worldContextId = null; if (heldDialogs.length) { heldDialogs = []; dialogsChanged(); } });
 
   // One connection, set up once; callers arriving meanwhile wait for the same setup.
   let attached = null;
@@ -132,6 +187,10 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
     await debug.sendCommand("Fetch.enable", { patterns: [{ urlPattern: DIALOG_URL_PATTERN, requestStage: "Request" }] });
     await debug.sendCommand("Page.addScriptToEvaluateOnNewDocument", { source: script });
     await debug.sendCommand("Runtime.evaluate", { expression: script }).catch(() => {});
+    // No system file window for a file field, in the page or in the frames
+    // of other sites inside it (prepareFrame).
+    await debug.sendCommand("Page.setInterceptFileChooserDialog", { enabled: true });
+    await debug.sendCommand("Target.setAutoAttach", FRAME_CONNECTIONS);
   }
 
   // Answers the oldest waiting dialog; false when none is waiting.
@@ -167,31 +226,39 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
     for (let attempt = 0; ; attempt++) {
       let response;
       try {
-        response = await cdp("Runtime.evaluate", { expression: pageAgentCall(method, args), contextId: await worldContext(), returnByValue: !handle, awaitPromise: false });
+        const expression = pageAgentCall(method, { ...args, firstRef: nextRef, reportRefs: !handle });
+        response = await cdp("Runtime.evaluate", { expression, contextId: await worldContext(), returnByValue: !handle, awaitPromise: false });
       } catch (error) {
         // The document changed under us: its world is gone. Try the new one once.
         if (attempt === 0 && /context|Execution context|uniqueContextId/i.test(error.message)) { worldContextId = null; continue; }
         throw error;
       }
       if (response.exceptionDetails) throw new PageRefusal(evaluationError(response.exceptionDetails));
-      return handle ? response.result.objectId : response.result.value;
+      if (handle) return response.result.objectId;
+      const { result, nextRef: reached } = response.result.value;
+      nextRef = Math.max(nextRef, reached);
+      return result;
     }
   }
 
   // Resolves when the promise does, or with { dialog } when a page dialog
   // opens first (a click on "Delete" that asks "Are you sure?").
+  // The work goes on after a dialog opens; if it then fails, nobody waits
+  // for it any more, and its failure is not left unhandled.
   function untilDialog(promise) {
+    const settled = promise.then((value) => ({ value }));
+    settled.catch(() => {});
     if (dialog) return Promise.resolve({ dialog });
     let waiter;
     const opened = new Promise((resolve) => { waiter = () => resolve({ dialog }); dialogWaiters.push(waiter); });
-    return Promise.race([promise.then((value) => ({ value })), opened]).finally(() => { dialogWaiters = dialogWaiters.filter((item) => item !== waiter); });
+    return Promise.race([settled, opened]).finally(() => { dialogWaiters = dialogWaiters.filter((item) => item !== waiter); });
   }
 
   // A tab that is not on screen can stop drawing frames after input (its
   // animations and observers then wait forever). A one-pixel capture starts
   // them again.
   async function nudge() {
-    if (isDisplayed() || webContents.isDestroyed()) return;
+    if (isDisplayed() || tabClosed()) return;
     try { await withTimeout(webContents.capturePage({ x: 0, y: 0, width: 1, height: 1 }), 2_000, "nudge"); } catch { /* best effort */ }
   }
 
@@ -214,16 +281,22 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
   async function settle(signal) {
     await sleep(SETTLE_MS, signal);
     const deadline = Date.now() + SETTLE_LOAD_MS;
-    while (!dialog && !waitingForUser() && !webContents.isDestroyed() && webContents.isLoadingMainFrame() && Date.now() < deadline) await sleep(100, signal);
+    while (!dialog && !waitingForUser() && !tabClosed() && webContents.isLoadingMainFrame() && Date.now() < deadline) await sleep(100, signal);
     await nudge();
-    return !webContents.isDestroyed() && webContents.isLoadingMainFrame();
+    return !tabClosed() && webContents.isLoadingMainFrame();
   }
 
   const location = () => ({ url: webContents.getURL(), title: String(webContents.getTitle() ?? "").slice(0, 200) });
 
+  // An action can close its own tab: a sign-in or consent window closes
+  // itself on the click that finishes it. That is where the page ended up.
+  const closedTab = () => ({ tab_closed: true,
+    note: "The action was sent, and the tab then closed: the page closed it (sign-in and consent windows do when they are done) or the user did. Use operation tabs for the tabs still open." });
+
   // What an action left behind: where the page is, and any dialog it opened.
   async function afterAction(before, signal, extra = {}) {
     const loading = await settle(signal);
+    if (tabClosed()) return { ok: true, ...extra, ...closedTab() };
     const now = location();
     return {
       ok: true, ...extra, ...now,
@@ -234,6 +307,7 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
   }
 
   async function mouseClick(x, y, { button = "left", double = false } = {}, signal) {
+    dispatched = true;
     const point = { x, y, modifiers: 0 };
     await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", ...point, button: "none" });
     for (let count = 1; count <= (double ? 2 : 1); count++) {
@@ -244,18 +318,122 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
   }
 
   async function pressKey(parsed) {
+    dispatched = true;
     for (const event of keyEvents(parsed)) await cdp("Input.dispatchKeyEvent", event);
   }
 
+  // What a text field holds after typing, for a result. Never a password.
+  const heldText = (value) => (value?.password ? { field_holds: `${value.length} hidden characters` }
+    : value ? { field_holds: value.value, ...(value.length > value.value.length ? { field_chars: value.length } : {}) } : {});
+
+  // Types text into a field and reads back what it then holds (null when the
+  // field went away as it was filled). beforeSend() runs right before the
+  // page gets the input.
+  async function enterText({ ref, text, replace }, beforeSend = () => {}) {
+    const field = await evaluate("focusField", { ref, replace });
+    if (field.refused) throw new PageRefusal(field.refused);
+    if (text) { beforeSend(); dispatched = true; await cdp("Input.insertText", { text }); }
+    else if (replace && field.had_text) { beforeSend(); await pressKey({ key: "Delete", modifiers: [] }); }
+    let value = null;
+    try { value = await evaluate("fieldValue", { ref }); } catch { /* the field went away as it was filled */ }
+    return { target: field.target, value };
+  }
+
+  // --- fill: a whole form in one operation ------------------------------------
+
+  // A form's fields as the page has them now; changes nothing.
+  const inspectFill = (fields, submitRef) => evaluate("inspectFill", fillQuestion(fields, submitRef));
+
+  // Brings a checkbox, radio button or switch to the wanted state: one
+  // click, and only when its state differs.
+  async function setChecked({ ref, checked }, beforeSend, signal) {
+    const state = async () => (await inspectFill([{ ref, checked }])).fields[0];
+    const seen = await state();
+    if (seen.refused) throw new PageRefusal(seen.refused);
+    if (seen.checked === checked) return { checked, unchanged: true };
+    const found = await evaluate("locate", { ref });
+    if (found.refused) throw new PageRefusal(found.refused);
+    beforeSend();
+    await mouseClick(found.x, found.y, {}, signal);
+    // Some pages show the new state a moment after the click.
+    let now;
+    for (const deadline = Date.now() + CHECK_WAIT_MS; ;) {
+      await sleep(FILL_STEP_MS, signal);
+      now = await state();
+      if (now.checked === checked || !now.target || Date.now() >= deadline) break;
+    }
+    if (now.checked !== checked) throw new Error(now.target ? `It was clicked and still shows as ${checked ? "not checked" : "checked"}.` : "It was clicked, and is not on the page any more.");
+    return { checked };
+  }
+
+  // One field of a fill, entered. progress.sending turns true once the page
+  // is sent input for it; progress.stopped makes that the point of no entry.
+  async function enterField(field, progress, signal) {
+    const beforeSend = () => { if (progress.stopped) throw new PageRefusal("The fill had stopped."); progress.sending = true; };
+    if (field.checked !== undefined) return setChecked(field, beforeSend, signal);
+    if (field.options !== undefined) {
+      beforeSend();
+      dispatched = true;
+      const chosen = await evaluate("chooseOptions", { ref: field.ref, options: field.options });
+      // A refusal comes before any change.
+      if (chosen.refused) { progress.sending = false; throw new PageRefusal(chosen.refused); }
+      return { selected: chosen.selected };
+    }
+    const { value } = await enterText({ ref: field.ref, text: field.text, replace: field.replace ?? true }, beforeSend);
+    return value ? heldText(value) : { unconfirmed: "The text was sent, but the field was gone before it could be read back." };
+  }
+
+  // Enters one field and says how it went: { entry } when it was entered,
+  // with { reason } when the fill must stop here. `uncertain`: the page was
+  // sent input for this field, and it is not known whether it took it.
+  // more: fields follow, so the page gets a moment to react to this one.
+  async function fillStep(field, more, signal) {
+    if (dialog) return { reason: dialogRefusal().message, uncertain: false };
+    const progress = { stopped: false, sending: false };
+    let outcome;
+    try { outcome = await untilDialog(enterField(field, progress, signal)); }
+    catch (error) {
+      if (signal?.aborted) throw error;
+      return { reason: tabClosed() ? "The tab closed." : error.message, uncertain: progress.sending, error };
+    }
+    // What was not sent yet is not sent later, once the dialog is answered.
+    if (outcome.dialog) { progress.stopped = true; return { reason: "The page opened a dialog while this field was being entered.", uncertain: progress.sending }; }
+    const entry = outcome.value;
+    if (!more) return { entry };
+    await sleep(FILL_STEP_MS, signal);
+    if (tabClosed()) return { entry, reason: "The tab closed after the field before this one was entered." };
+    if (webContents.isLoadingMainFrame()) return { entry, reason: "The page began to load after the field before this one was entered, so the form is going away." };
+    return { entry };
+  }
+
+  // The click on a fill's submit control, after its fields: { target }, or
+  // { reason } when it was not clicked or that is not known (uncertain).
+  async function clickAfterFill(ref, signal) {
+    let sending = false;
+    try {
+      const found = await evaluate("locate", { ref });
+      if (found.refused) return { reason: found.refused };
+      sending = true;
+      await untilDialog(mouseClick(found.x, found.y, {}, signal));
+      return { target: found.target };
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      return { reason: tabClosed() ? "The tab closed." : error.message, uncertain: sending };
+    }
+  }
+
   const operations = {
-    async snapshot({ query, offset, max_items: maxItems }) {
+    async snapshot({ query, offset, max_items: maxItems, links }) {
       await nudge();
-      return { ok: true, ...(await evaluate("snapshot", { query, offset, maxItems })) };
+      return { ok: true, ...(await evaluate("snapshot", { query, offset, maxItems, links })) };
     },
 
-    async read({ ref, offset, max_chars: maxChars }) {
+    async read({ ref, offset, max_chars: maxChars, format, save, links }) {
+      if (format === "table" && save && typeof saveTable !== "function") throw new PageRefusal("Saving a table is not available here.");
       await nudge();
-      return { ok: true, ...(await evaluate("read", { ref, offset, maxChars })) };
+      if (format !== "table") return { ok: true, ...(await evaluate("read", { ref, offset, maxChars })) };
+      const table = await evaluate("readTable", { ref, links });
+      return { ok: true, ...tableResult(table, { offset, maxChars, saveCsv: save ? saveTable : null }) };
     },
 
     async screenshot() {
@@ -284,7 +462,7 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
       await untilDialog(mouseClick(x, y, { button, double }, signal));
       const result = await afterAction(before, signal, { clicked: target ?? { x, y } });
       // The same control after the click (checked, expanded, ...), when it is still there.
-      if (ref !== undefined && !result.navigated && !result.dialog) {
+      if (ref !== undefined && !result.navigated && !result.dialog && !result.tab_closed) {
         try { const now = await evaluate("describeRef", { ref }); if (now && now !== target) result.now = now; } catch { /* the page moved on */ }
       }
       return result;
@@ -292,18 +470,42 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
 
     async type({ ref, text, replace = false, submit = false }, signal) {
       const before = location();
-      const field = await evaluate("focusField", { ref, replace });
-      if (field.refused) throw new PageRefusal(field.refused);
-      if (text) await cdp("Input.insertText", { text });
-      else if (replace && field.had_text) await pressKey({ key: "Delete", modifiers: [] });
-      let value = null;
-      try { value = await evaluate("fieldValue", { ref }); } catch { /* the field went away as it was filled */ }
+      const { target, value } = await enterText({ ref, text, replace });
       if (submit) await untilDialog(pressKey({ key: "Enter", modifiers: [] }));
-      return afterAction(before, signal, {
-        typed_into: field.target,
-        ...(value?.password ? { field_holds: `${value.length} hidden characters` } : value ? { field_holds: value.value, ...(value.length > value.value.length ? { field_chars: value.length } : {}) } : {}),
-        ...(submit ? { submitted: "Enter pressed" } : {}),
+      return afterAction(before, signal, { typed_into: target, ...heldText(value), ...(submit ? { submitted: "Enter pressed" } : {}) });
+    },
+
+    // A whole form in one call: every field is checked before any is
+    // changed, then they are entered in order. A fill that cannot finish
+    // says which fields were entered and which were not.
+    async fill({ fields, submit_ref: submitRef }, signal) {
+      const before = location();
+      const refusal = fillRefusal(fields, await inspectFill(fields, submitRef));
+      if (refusal) throw new PageRefusal(`${refusal} No field was changed.`);
+      const filled = [];
+      let stop = null;
+      for (const [index, field] of fields.entries()) {
+        const step = await fillStep(field, index < fields.length - 1, signal);
+        if (step.entry) filled.push({ ref: field.ref, ...step.entry });
+        if (step.reason) { stop = { ...step, at: step.entry ? index + 1 : index }; break; }
+      }
+      // Nothing reached the page: the call did nothing. (A closed tab is
+      // reported by carryOut.)
+      if (stop && !filled.length && !stop.uncertain) {
+        if (tabClosed()) throw stop.error ?? new Error("The tab closed.");
+        throw new PageRefusal(`fill field 1 of ${fields.length} (${fields[0].ref}): ${stop.reason} No field was changed.`);
+      }
+      let submitted;
+      if (!stop && submitRef !== undefined) {
+        const click = await clickAfterFill(submitRef, signal);
+        if (click.reason) stop = { at: fields.length, ...click }; else submitted = click.target;
+      }
+      if (!stop) return afterAction(before, signal, { filled, ...(submitted ? { submitted } : {}) });
+      const left = fields.slice(stop.at + (stop.uncertain ? 1 : 0)).map((field) => field.ref);
+      const { ok: _ok, ...where } = await afterAction(before, signal, {
+        filled, ...(stop.uncertain && stop.at < fields.length ? { uncertain: [fields[stop.at].ref] } : {}), ...(left.length ? { not_filled: left } : {}),
       });
+      return { error: fillStopMessage({ fields, ...stop, submitRef }), ...where };
     },
 
     async press({ key, ref }, signal) {
@@ -317,6 +519,7 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
 
     async select({ ref, options }, signal) {
       const before = location();
+      dispatched = true;
       const chosen = await evaluate("chooseOptions", { ref, options });
       if (chosen.refused) throw new PageRefusal(chosen.refused);
       return afterAction(before, signal, { selected: chosen.selected, in: chosen.target });
@@ -325,11 +528,12 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
     async scroll({ ref, delta_x: deltaX, delta_y: deltaY }) {
       const result = await evaluate("scroll", { ref, deltaX, deltaY });
       await nudge();
-      return { ok: true, ...result, ...(result.moved.x || result.moved.y ? {} : { note: "Nothing scrolled: already at the end in that direction, or this area does not scroll." }) };
+      return { ok: true, ...result, ...location(), ...(result.moved.x || result.moved.y ? {} : { note: "Nothing scrolled: already at the end in that direction, or this area does not scroll." }) };
     },
 
     async upload({ ref, files }) {
       const objectId = await evaluate("fileInput", { ref, count: files.length }, { handle: true });
+      dispatched = true;
       try { await cdp("DOM.setFileInputFiles", { files, objectId }); }
       finally { cdp("Runtime.releaseObject", { objectId }).catch(() => {}); }
       const attached = await evaluate("fileNames", { ref });
@@ -359,6 +563,7 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
       if (!dialog) throw new PageRefusal("No page dialog is open.");
       const answered = { ...dialog };
       const before = location();
+      dispatched = true;
       await answerDialog(accept, text);
       return afterAction(before, signal, { answered: { type: answered.type, accepted: accept } });
     },
@@ -367,6 +572,7 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
   // Loads a URL and reports where the tab ended up. A slow page returns
   // while still loading instead of holding the turn.
   async function navigate(url, signal) {
+    dispatched = true;
     const loaded = webContents.loadURL(url).then(() => ({ status: "loaded" }), (error) => ({ status: "failed", code: error.code ?? "", message: error.message }));
     // A load held for the user's answer is reported as still loading at once.
     let over = false;
@@ -377,6 +583,7 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
       return { error: `The page could not be loaded: ${outcome.code || outcome.message}.`, ...location() };
     }
     const loading = await settle(signal);
+    if (tabClosed()) return { ok: true, ...closedTab() };
     return { ok: true, ...location(), ...(loading || outcome.status === "loading" ? { loading: true, note: "The page is still loading; use wait_for before reading it." } : {}) };
   }
 
@@ -386,6 +593,7 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
     if (direction === "back" && !history.canGoBack()) throw new PageRefusal("There is no earlier page in this tab.");
     if (direction === "forward" && !history.canGoForward()) throw new PageRefusal("There is no later page in this tab.");
     const before = location();
+    dispatched = true;
     if (direction === "back") history.goBack(); else if (direction === "forward") history.goForward(); else webContents.reload();
     return afterAction(before, signal);
   }
@@ -395,14 +603,63 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
     try { return await evaluate("describeRef", { ref }); } catch { return null; }
   }
 
+  // A fill's fields as the page has them now, for an approval prompt; null
+  // when the page cannot be asked.
+  async function describeFill(fields, submitRef) {
+    try { return await inspectFill(fields, submitRef); } catch { return null; }
+  }
+
+  // An action's result with the page's outline as it left it, when that was
+  // asked for (view: { snapshot, query, links }). Not while a dialog is open
+  // or the page is still loading: the outline would be of a page in passing.
+  async function withOutline(result, view) {
+    if (view?.snapshot !== true || !result || result.tab_closed || (result.ok !== true && !result.filled)) return result;
+    const skipped = dialog ? "the page is showing a dialog; answer it first" : result.loading ? "the page is still loading; use wait_for, then snapshot" : null;
+    if (skipped) return { ...result, page_note: `No outline: ${skipped}.` };
+    try {
+      await nudge();
+      const { items, total_items: totalItems, next_offset: nextOffset, page_truncated: truncated, content } = await evaluate("snapshot", { query: view.query, links: view.links });
+      return { ...result, page: { items, total_items: totalItems, ...(nextOffset !== undefined ? { next_offset: nextOffset } : {}), ...(truncated ? { page_truncated: true } : {}), content } };
+    } catch (error) {
+      if (tabClosed()) return result;
+      return { ...result, page_note: `No outline: ${error.message}` };
+    }
+  }
+
+  // The arguments of an action, apart from those that ask for the outline.
+  const outlineView = ({ snapshot, query, links, ...rest }) => ({ view: { snapshot, query, links }, rest });
+
+  // Carries out one operation. A tab that closes under it ends the operation
+  // with what is known: nothing was sent, or it is not known whether the
+  // page received what was being sent. (A tab that closes after its input
+  // was delivered is a result, not an error: see afterAction.)
+  async function carryOut(work, signal) {
+    dispatched = false;
+    try { return await work(); }
+    catch (error) {
+      if (signal?.aborted || !tabClosed()) throw error;
+      return dispatched
+        ? { error: "This tab closed while the action was being sent, so it is not known whether the page received it. Use operation tabs for the tabs still open.", tab_closed: true }
+        : { error: "This tab closed before anything was sent to it. Use operation tabs for the tabs still open.", not_executed: true, tab_closed: true };
+    }
+  }
+
   return {
-    describeRef, answerDialog,
+    describeRef, describeFill, answerDialog,
     // Connects to the page (once it has a document) so its dialogs are held
     // from the start, also in tabs only the user browses.
     prepare: () => attach(),
     has: (name) => Object.hasOwn(operations, name),
-    run: (name, args, signal) => operations[name](args, signal),
-    navigate, travel, location,
+    run(name, args, signal) {
+      // Validation lets query and links go with an action only beside snapshot.
+      if (args.snapshot === undefined) return carryOut(() => operations[name](args, signal), signal);
+      const { view, rest } = outlineView(args);
+      return carryOut(async () => withOutline(await operations[name](rest, signal), view), signal);
+    },
+    // view: { snapshot, query, links }, for the outline of where it ends up.
+    navigate: (url, signal, view) => carryOut(async () => withOutline(await navigate(url, signal), view), signal),
+    travel: (direction, signal, view) => carryOut(async () => withOutline(await travel(direction, signal), view), signal),
+    location,
     pendingDialog: () => (dialog ? { ...dialog } : null),
     dispose() { try { if (debug.isAttached()) debug.detach(); } catch { /* already gone */ } },
   };
