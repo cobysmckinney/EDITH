@@ -1,48 +1,10 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { ConfirmButton } from './ui.jsx';
-import { tabLabel, addressOf, securityOf, stageBounds, probePoints, downloadLabel, hostOf, certificateDetail, defaultCertificate } from './browser-panel-view.js';
+import { useStage } from './use-stage.js';
+import { tabLabel, addressOf, securityOf, downloadLabel, hostOf, certificateDetail, defaultCertificate } from './browser-panel-view.js';
 
 const api = window.edith;
-const PROBE_MS = 250;
-
-// Keeps the native page over the stage element: reports the stage's bounds to
-// the main process whenever they change, and hides the page while anything
-// is drawn over the stage (the page is a native view above all of the app's
-// own content). Returns whether the page is currently hidden for that reason.
-function useStage(stage, active) {
-  const [covered, setCovered] = useState(false);
-  useLayoutEffect(() => {
-    const node = stage.current;
-    if (!node || !active) return undefined;
-    let last = 'unset';
-    const report = () => {
-      const bounds = stageBounds(node.getBoundingClientRect());
-      const over = Boolean(bounds) && probePoints(bounds).some(point => {
-        const top = document.elementFromPoint(point.x, point.y);
-        return top && top !== node && !node.contains(top);
-      });
-      setCovered(over);
-      const next = over ? null : bounds;
-      const key = JSON.stringify(next);
-      if (key === last) return;
-      last = key;
-      api.browser.setBounds(next).catch(() => { last = 'unset'; });
-    };
-    const observer = new ResizeObserver(report);
-    observer.observe(node);
-    window.addEventListener('resize', report);
-    const timer = setInterval(report, PROBE_MS);
-    report();
-    return () => {
-      observer.disconnect();
-      window.removeEventListener('resize', report);
-      clearInterval(timer);
-      api.browser.setBounds(null).catch(() => {});
-    };
-  }, [active]);
-  return covered;
-}
 
 function TabStrip({ view, onError }) {
   return <div className="browser-tabs" role="tablist" aria-label="Browser tabs">
@@ -161,7 +123,7 @@ export function BrowserPanel({ view, solo, canSplit, wide, focusAddress, onWide,
   const stage = useRef(null);
   const [more, setMore] = useState(false);
   const tab = view.tabs.find(item => item.id === view.activeTabId) ?? null;
-  const covered = useStage(stage, Boolean(tab));
+  const covered = useStage(stage, Boolean(tab), api.browser.setBounds);
   const act = name => () => { if (tab) api.browser[name](tab.id).catch(onError); };
   return <section id="browser-panel" className="browser-panel" aria-label="EDITH's browser">
     <header className="browser-head">

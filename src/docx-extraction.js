@@ -54,7 +54,9 @@ function descriptorEnd(bytes, dataEnd, { crc, compressed, size }) {
   return start + 12;
 }
 
-export function zipParts(bytes, check) {
+// limits: { maxTotal, maxPart } raise the XML size limits for a caller that
+// only displays a file (the artifact previews); extraction keeps the defaults.
+export function zipParts(bytes, check, { maxTotal = MAX_TOTAL, maxPart = MAX_PART } = {}) {
   // Do not accept prepended/trailing data, ZIP64, encrypted or overlapping members.
   if (bytes.length < 22 || u32(bytes, bytes.length - 22) !== 0x06054b50) bad();
   const end = bytes.length - 22;
@@ -79,12 +81,16 @@ export function zipParts(bytes, check) {
         compressed > bytes.length || offset >= dir || (unixType && unixType !== 0x8000) || u16(bytes, cursor + 34)) bad();
     const name = decoder.decode(bytes.subarray(cursor + 46, cursor + 46 + nameLen));
     if (TEXT_PART.test(name) || name === '[Content_Types].xml') {
-      if (size > MAX_PART) bad();
+      if (size > maxPart) bad();
       total += size;
-      if (total > MAX_TOTAL) bad();
+      if (total > maxTotal) bad();
     }
+    // A folder entry ("ppt/") holds nothing: some writers add them, Office
+    // does not. It is checked like any member and then left out.
+    const folder = name.endsWith('/') && size === 0 && compressed <= 2;
+    const path = folder ? name.slice(0, -1) : name;
     if (!/^[A-Za-z0-9_\[\]./+-]+$/.test(name) || name.startsWith('/') || name.includes('..') ||
-        name.includes('\\') || name.split('/').includes('') || entries.has(name) ||
+        name.includes('\\') || path.split('/').includes('') || entries.has(name) ||
         /(^|\/)([^/]*vba[^/]*|[\w.-]+\.exe)$/i.test(name)) bad();
     if (!localHeaderMatches(bytes, offset, { flags, method, crc, compressed, size, nameLen })) bad();
     const dataStart = offset + 30 + nameLen;
@@ -92,13 +98,14 @@ export function zipParts(bytes, check) {
     const memberEnd = flags & DESCRIPTOR_FLAG ? descriptorEnd(bytes, dataStart + compressed, { crc, compressed, size }) : dataStart + compressed;
     if (memberEnd > dir) bad();
     ranges.push([offset, memberEnd]);
-    entries.set(name, { method, size, crc, start: dataStart, compressed });
+    if (!folder) entries.set(name, { method, size, crc, start: dataStart, compressed });
     cursor = next;
   }
   if (cursor !== end || ranges.sort((a, b) => a[0] - b[0]).some((range, i) => range[0] !== (i ? ranges[i - 1][1] : 0))) bad();
-  return { read(name) {
+  // A member's bytes, inflated and checked against its recorded size and CRC.
+  const inflate = (name, limit) => {
     const part = entries.get(name);
-    if (!part || part.size > MAX_PART) bad();
+    if (!part || part.size > limit) bad();
     check();
     const input = bytes.subarray(part.start, part.start + part.compressed);
     let output;
@@ -106,8 +113,15 @@ export function zipParts(bytes, check) {
     catch { bad(); }
     check();
     if (output.length !== part.size || crc32(output) !== part.crc) bad();
-    return decoder.decode(output);
-  }, names: [...entries.keys()] };
+    return output;
+  };
+  return {
+    read: (name) => decoder.decode(inflate(name, maxPart)),
+    // A binary member (a picture) for display only, of at most `limit` bytes.
+    bytes: (name, limit) => Buffer.from(inflate(name, limit)),
+    size: (name) => entries.get(name)?.size ?? null,
+    names: [...entries.keys()],
+  };
 }
 export function parseXml(xml, callbacks, check) {
   const parser = new SaxesParser({ xmlns: true });

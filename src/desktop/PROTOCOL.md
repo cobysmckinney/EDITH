@@ -161,6 +161,54 @@ or asks the user to look at a tab (`requested: true`; always open it);
 The agent's side of the browser is the `browser` tool (`src/features/browser.js`),
 whose steps arrive as ordinary `step-start`/`step-finish` events.
 
+### Artifacts (`window.edith.artifacts`)
+
+Documents a chat created or showed (`create_artifact`, `show_artifact`,
+`src/features/artifacts.js`): an HTML page, a PDF, a presentation or a
+workbook, each a real file. The Artifacts panel shows one in a native view
+owned by the main process (`src/desktop/artifact-view.js`), like a browser
+tab: the renderer draws the panel around it and tells main where the page
+area is. An artifact is named by its chat and its id (`/^a[1-9][0-9]{0,5}$/`,
+checked in the preload and again in main); a file's path never crosses to
+the renderer, in either direction.
+
+| Method | Resolves to | Notes |
+| --- | --- | --- |
+| `list(chatId)` | `Artifact[]` | The chat's artifacts, oldest first. The renderer normally builds this from `artifact` events. |
+| `show(chatId, id)` | `ArtifactView` | Loads the artifact into the panel's page. Rejects for an id the chat does not list. |
+| `reload()` | `ArtifactView` or `null` | Reads the shown artifact's file again. |
+| `clear()` | `true` | The panel closed: the page shows nothing. |
+| `setBounds(bounds)` | `true` | As `browser.setBounds`: where the page is drawn, or `null` to hide it. |
+| `focus()` | `true` | Gives the keyboard to the page. |
+| `saveAs(chatId, id)` | file name or `null` | The main process shows a save dialog and copies the file there; `null` when cancelled. |
+| `open(chatId, id)` / `reveal(chatId, id)` | `true` | The file in its own app, or selected in its folder. |
+
+```
+Artifact = { id, kind: 'html' | 'pdf' | 'pptx' | 'xlsx', title, name, bytes, version, updatedAt }
+ArtifactView = { chatId, id, kind, version,
+                 note,      // a sentence when the page is a simplified preview of the file
+                 problem }  // a sentence when the file could not be shown (the page says so too)
+```
+
+`title` and `name` (the file's name) come from the model or the file system:
+render them as plain text. A new version of a file keeps its `id` and counts
+`version` up.
+
+The page runs in its own in-memory session with no network
+(`src/desktop/artifact-session.js`): it is served from the
+`edith-artifact:` scheme, every other request is cancelled, and it has no
+preload. An HTML artifact is served as written, with a content security
+policy that allows only its own inline scripts and styles; a PDF is shown by
+Chromium's PDF viewer; a presentation or workbook is a preview page without
+scripts that the main process builds from the file (`src/artifacts/`).
+
+Per-chat event `artifact` (see Events) announces one. Global events:
+`artifact-link` `{ url }` when the page tried to open a web link (an http or
+https address of at most 2,048 characters; the page stayed where it was: show
+the address and let the user open it in EDITH's browser with
+`browser.open`); `artifact-view` `{ state }` (an `ArtifactView`)
+when the shown page stopped working.
+
 ### Subagents (`window.edith.subagents`)
 
 Settings, Subagents. Overrides live in `~/.edith/subagents/settings.json`
@@ -322,6 +370,7 @@ batched per chat). Events without `chatId` are global.
 | `prompt` | `{ id, kind: 'confirm'|'input'|'choice'|'editor'|'credential', title, label?, items?, secret?, initial?, allowAlways?, ... }`. An approval's `risk` is rebuilt as bounded plain data, never passed through: `risk: { findings: [{ category, label, reason }] }`, present only when there are findings (at most 20 of them; 40, 200 and 500 characters per field). `agent` (at most 40 characters) names the subagent that asked: show it on the card ("Requested by the worker subagent"). `elevated: true` marks a command that runs as Administrator: show a prominent "Runs as Administrator" badge, default to Deny; such prompts never have `allowAlways`. `run_remote` approvals carry `targets: { count, hosts: [{ name, production, read_only }], reasons }`: show the count and hosts prominently; `reasons` (production hosts, fan-out) mean the approval can never be skipped and `allowAlways` is false. A plan-mode proposal is a `confirm` prompt with `plan: true` and `planText` (Markdown, at most 20,000 characters): render it as safe Markdown with "Approve and run" (`'approve'`) and "Keep planning" (`null`). `credential` prompts carry `{ host, address, title, label }` only; answer them with `answerCredential`. |
 | `dismiss-prompt` | `{ id }` |
 | `learned` | `{ notice: { id, kind, status, action, name, version, suggestionId, text } }` from the background learning loop, after `finished`. `kind`: `skill`, `memory`, `merge`, `archive`, `curator`, or `notebook` (a bot's notebook, updated from the chat with it: `name` is the bot's id, View opens that bot on the Bots page and Undo is `bots.action(name, 'restore-notebook')`); `status`: `applied` or `queued`. Show as text with View (Skills page) and, for an applied skill, Undo (`learning.undo(name, version)`). |
+| `artifact` | `{ artifact, show, card }` a document the chat created or showed (`Artifact`, see Artifacts). Keep the chat's list of artifacts by `id` (a later event for the same `id` is its new version). `card: true`: add its card to the reply in progress, shown under the answer; one card per artifact in a reply, with its newest version. `show: true`: open the Artifacts panel on it, for a live event only (not one from a snapshot). After a `/resume`, the conversation's artifacts arrive again with `show` and `card` false. A `reset` empties the list. |
 | `admin-session` | `{ active }` the chat's elevated session started (`true`) or ended (`false`); also reflected in `ChatSummary.admin` |
 | `reset` | conversation replaced (`/new`, `/resume`); clear the chat view |
 | `activity` | `{ text, level, at }` a line of the Activity log (`activity-event.js`). `level`: `detail` (startup paths, tool calls, raw usage: folded away), `info`, `warning` or `error` (the last two are counted as problems); anything else reads as `info`. `at`: when it happened, in milliseconds since the epoch; a line without it takes its arrival time. Render `text` as plain text. |

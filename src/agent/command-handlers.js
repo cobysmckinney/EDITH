@@ -5,7 +5,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { sameFile } from "../paths.js";
 import { saveSession, listSessions, loadSession, deleteSession, makeSessionId, saveRecovery, assertRecoveryAvailable } from "../sessions.js";
-import { pickFeatureSessionFields } from "../features/index.js";
+import { pickFeatureSessionFields, notifyConversationRestored } from "../features/index.js";
 import {
   CONFIG_PATH, AGENTS_PATH, LEGACY_NOTES_PATH, SKILLS_DIR, DEFAULT_MAX_TOOL_ROUNDS, HARD_MAX_TOOL_ROUNDS,
   SHELL_TOOL_NAME, SHELL_DESCRIPTION, DEFAULT_SHELL_TIMEOUT_MS, MAX_SHELL_TIMEOUT_MS, LOG_DIR, DEBUG_DIR,
@@ -105,6 +105,8 @@ export function installCommandHandlers(ctx) {
         foreignWorkspace: mismatch, toolMode: ctx.toolMode, previousToolMode }));
       ui.activity(`Resumed ${saved.id}: tool mode ${ctx.toolMode} (in memory only); endpoint and key unchanged.`);
       if (directoryWarning) ui.message("SYSTEM", directoryWarning);
+      // What features show beside the conversation (its artifacts) comes back.
+      notifyConversationRestored(ctx.featureStates);
       ui.setState("Ready");
       ui.focusInput();
     } catch (err) { return display("Sessions", err.message); }

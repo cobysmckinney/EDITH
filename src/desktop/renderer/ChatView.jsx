@@ -72,7 +72,7 @@ function earlierPart(group, turn) {
   return earlierParts.get(group);
 }
 
-const Conversation = memo(function Conversation({ groups, turns, currentTurn, phase, phaseSince, reasoning, onLearnedAction, author }) {
+const Conversation = memo(function Conversation({ groups, turns, currentTurn, phase, phaseSince, reasoning, onLearnedAction, onOpenArtifact, author }) {
   // A run that has produced nothing yet still shows its live status.
   const waitingTurn = currentTurn && turns[currentTurn] && !turns[currentTurn].finishedAt &&
     !groups.some(group => group.turnId === currentTurn) ? turns[currentTurn] : null;
@@ -85,7 +85,7 @@ const Conversation = memo(function Conversation({ groups, turns, currentTurn, ph
         : turns[group.turnId] ?? { startedAt: group.entries[0].at, finishedAt: group.entries[0].at };
       const active = group.turnId === currentTurn && !turn.finishedAt;
       return <Turn key={`${group.turnId}-${group.entries[0].id}`} entries={group.entries} turn={turn}
-        phase={active ? phase : null} phaseSince={active ? phaseSince : 0} showReasoning={reasoning} author={author} />;
+        phase={active ? phase : null} phaseSince={active ? phaseSince : 0} showReasoning={reasoning} author={author} onOpenArtifact={onOpenArtifact} />;
     })}
     {waitingTurn && <Turn key={`${currentTurn}-waiting`} entries={NO_ENTRIES} turn={waitingTurn} phase={phase} phaseSince={phaseSince} showReasoning={reasoning} author={author} />}
   </div>;
@@ -131,8 +131,9 @@ function useRouting(chatId, selection, providers) {
 }
 
 // bot: the chat is the one with this bot (it never settles: it stays with the bot).
-function ChatHeader({ title, summary, bot, busy, usage, providers, activityOpen, browserOpen, sidebarCollapsed,
-  onShowSidebar, onUseModel, onManageModels, onSave, onSettle, onToggleActivity, onToggleBrowser, onStop, onCloseAdmin, onError }) {
+// artifacts: how many documents this chat has; artifactOpen: the panel shows one.
+function ChatHeader({ title, summary, bot, busy, usage, providers, activityOpen, browserOpen, artifacts, artifactOpen, sidebarCollapsed,
+  onShowSidebar, onUseModel, onManageModels, onSave, onSettle, onToggleActivity, onToggleBrowser, onToggleArtifacts, onStop, onCloseAdmin, onError }) {
   const status = chatStatusView(summary);
   const settled = summary?.settled === true;
   const routing = useRouting(summary?.id, summary?.selection, providers);
@@ -157,6 +158,8 @@ function ChatHeader({ title, summary, bot, busy, usage, providers, activityOpen,
         <Icon name={settled ? 'back' : 'check'} size={14} /> {settled ? 'Reopen' : 'Settle'}
       </button>}
       <button id="save-conversation" type="button" className="icon-button" onClick={onSave} disabled={busy} aria-label="Save conversation" title="Save conversation"><Icon name="save" size={16} /></button>
+      {artifacts > 0 && <button id="artifact-toggle" type="button" className="icon-button artifact-toggle" onClick={onToggleArtifacts} aria-pressed={artifactOpen === true}
+        aria-label={`Artifacts (${artifacts})`} title="Artifacts: the documents EDITH made in this chat"><Icon name="doc" size={16} /><span className="artifact-count" aria-hidden="true">{artifacts}</span></button>}
       <button id="browser-toggle" type="button" className="icon-button" onClick={onToggleBrowser} aria-pressed={browserOpen === true}
         aria-label="Browser" title="EDITH's browser: watch it work on a site, or sign in yourself"><Icon name="globe" size={16} /></button>
       <button id="activity-toggle" type="button" className="icon-button" onClick={onToggleActivity} aria-expanded={activityOpen} aria-controls="activity"
@@ -167,7 +170,7 @@ function ChatHeader({ title, summary, bot, busy, usage, providers, activityOpen,
 }
 
 // bot: set when this is the chat with one of the user's bots (bots view entry).
-export function ChatView({ chat, summary, bot = null, providers, anyWorking, overview, setupRequired, activityOpen, browserOpen, sidebarCollapsed, savedDraft, savedScroll,
+export function ChatView({ chat, summary, bot = null, providers, anyWorking, overview, setupRequired, activityOpen, browserOpen, artifactOpen, sidebarCollapsed, savedDraft, savedScroll,
   composeRequest, attachRequest, actions }) {
   const conversation = useRef(null);
   const input = useRef(null);
@@ -182,6 +185,7 @@ export function ChatView({ chat, summary, bot = null, providers, anyWorking, ove
   const activeTurn = chat.currentTurn && chat.turns[chat.currentTurn] && !chat.turns[chat.currentTurn].finishedAt;
   // Stable per chat (ChatView is keyed by chat id), so the memoized conversation keeps its props.
   const onLearnedAction = useCallback((entry, action) => actions.learnedAction?.(chat.id, entry, action), [chat.id]);
+  const onOpenArtifact = useCallback(id => actions.openArtifact?.(chat.id, id), [chat.id]);
   // The side answer (/btw) slides away, then is discarded.
   const [closingSide, setClosingSide] = useState(null);
   const sideId = chat.side?.id ?? null;
@@ -229,7 +233,8 @@ export function ChatView({ chat, summary, bot = null, providers, anyWorking, ove
 
   return <section className="chat" aria-labelledby="chat-title">
     <ChatHeader title={title} summary={summary} bot={bot} busy={busy} usage={chat.sessionUsage} providers={providers}
-      activityOpen={activityOpen} browserOpen={browserOpen} sidebarCollapsed={sidebarCollapsed} onShowSidebar={actions.showSidebar} onUseModel={actions.useModel}
+      activityOpen={activityOpen} browserOpen={browserOpen} artifacts={chat.artifacts.length} artifactOpen={artifactOpen}
+      onToggleArtifacts={() => actions.toggleArtifacts?.(chat.id)} sidebarCollapsed={sidebarCollapsed} onShowSidebar={actions.showSidebar} onUseModel={actions.useModel}
       onManageModels={() => actions.navigate('settings', 'models')} onSave={() => actions.save(chat.id)} onSettle={value => actions.settle(chat.id, value)} onToggleActivity={actions.toggleActivity} onToggleBrowser={actions.toggleBrowser}
       onStop={() => actions.stop(chat.id)} onCloseAdmin={() => actions.closeAdmin(chat.id)} onError={actions.report} />
     {bot && <BotBar bot={bot} onRun={() => actions.runBot(bot.id)} onManage={() => actions.manageBot(bot.id)} onClose={() => actions.closeChat(chat.id)} />}
@@ -248,7 +253,7 @@ export function ChatView({ chat, summary, bot = null, providers, anyWorking, ove
           : <Welcome overview={overview} onStart={text => setDraft({ text, nonce: Date.now() })}
             onNavigate={actions.navigate} onAttach={() => actions.attach(chat.id)} />)}
         <Conversation groups={chat.groups} turns={chat.turns} currentTurn={chat.currentTurn} phase={chat.phase} phaseSince={chat.phaseSince} reasoning={chat.reasoning}
-          onLearnedAction={onLearnedAction} author={bot?.name} />
+          onLearnedAction={onLearnedAction} onOpenArtifact={onOpenArtifact} author={bot?.name} />
         <QueuedFollowUp followUp={chat.followUp} reader={bot?.name} />
         {chat.prompt && <PromptCard prompt={chat.prompt} onAnswer={value => actions.answer(chat.id, chat.prompt.id, value)}
           onCredential={value => actions.answerCredential(chat.id, chat.prompt.id, value)} />}

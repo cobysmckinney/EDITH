@@ -60,6 +60,7 @@ const TOOL_LABELS = {
   bot_run: "Starting bot", bot_notebook: "Updating bot notebook", bot_delete: "Deleting bot",
   graph_status: "Checking Microsoft 365 sign-in", graph_sign_in: "Signing in to Microsoft 365",
   graph_sign_out: "Signing out of Microsoft 365", graph_request: "Microsoft 365",
+  create_artifact: "Creating document", show_artifact: "Showing document",
 };
 
 // "POST /me/messages/AAMkAGI2…/send": long ids are shortened so the action

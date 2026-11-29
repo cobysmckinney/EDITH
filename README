@@ -143,6 +143,28 @@ DESKTOP EXPERIENCE
            go to your Downloads folder. Browser options has "Clear browsing
            data", which signs you out of every site. The browser exists only
            in the desktop app: the terminal and scheduled runs do not have it.
+           Artifacts are documents EDITH makes for you as real files: an HTML
+           page, a PDF, a PowerPoint presentation or an Excel workbook. Ask
+           for a report, a one-pager, a slide deck or a spreadsheet; the reply
+           that made one shows a card for it, and the document opens beside
+           the chat in the Artifacts panel (the document icon in the chat
+           header, which appears once a chat has artifacts and counts them).
+           A page is shown live, a PDF in the built-in PDF viewer, and a
+           presentation or workbook as a preview drawn from the file: slides
+           with their text, tables, charts and pictures, or sheets as a grid
+           with number formats and the results stored for formulas. The
+           preview is simplified; Open shows the file in PowerPoint, Excel,
+           your PDF reader or your browser. The panel also reloads the file,
+           saves a copy where you choose and shows it in its folder, and it
+           lists every artifact of the chat. Ask EDITH to change a document
+           and the panel shows the new version. The panel's page is offline
+           and separate from the app: it cannot load anything from the
+           internet, reach EDITH or leave for another address; a link it
+           follows is offered to you to open in EDITH's browser. Files are
+           saved in ~/.edith/artifacts unless you name a place or the chat
+           works in a folder you chose, and they stay there when a chat is
+           closed. The terminal and scheduled runs create the same files and
+           say where they are.
            Closing the window does not cancel work: chats that are working
            keep going without a window (see "Closing EDITH while chats work"
            below). To stop a task, press Stop in its chat first. Computer and
@@ -1329,6 +1351,53 @@ TOOL EXECUTION PROTOCOLS
            refused. Dialogs raised inside another site's embedded frame are
            declined, as are dialogs on sites that forbid blocking requests.
 
+       create_artifact(type,title,path,overwrite,html,page,slides,theme,sheets)
+           Creates a document as a file and shows it in the desktop app's
+           Artifacts panel (tool group "artifacts", loaded on demand). type
+           html: html is one complete, self-contained page (inline CSS and
+           JavaScript, images as data: URIs). type pdf: html written for
+           print, printed by Chromium (page: size Letter, A4, Legal, Tabloid,
+           A3 or A5, landscape, margin_mm; CSS @page rules win); the desktop
+           app prints it, and the terminal and scheduled runs start the
+           desktop runtime without a window for the print. The page is
+           offline in both cases: its own scripts run, nothing loads from the
+           internet, and the result names what a page refers to that did not
+           load. type pptx: slides, each with a title and any of subtitle,
+           bullets (a text starting with "- " is a sub-point), text, columns,
+           notes and one visual: image (a local PNG, JPEG or GIF), table or
+           chart (bar, bar_horizontal, stacked_bar, line, area, pie,
+           doughnut). EDITH lays the slides out in a 16:9 design; theme sets
+           an accent color, a dark variant and the font. Charts stay editable
+           in PowerPoint. type xlsx: sheets with columns (a header text, or
+           header, width and format: text, integer, number, currency,
+           percent, date, datetime or an Excel format code) and rows of
+           cells: numbers, text, true/false, a formula ("=SUM(B2:B9)") or
+           value with format and bold. A sheet can take its rows from a CSV
+           file (csv) for tables too large to pass as arguments; nothing in a
+           CSV file becomes a formula. EDITH stores the result of the common
+           formulas (arithmetic, comparisons, SUM, AVERAGE, MIN, MAX, COUNT,
+           ROUND, IF, AND, OR, text joining, references to other sheets) so
+           viewers that do not calculate show them; Excel recalculates when
+           it opens the file. The file goes to path, or to
+           ~/.edith/artifacts (the chat's working folder when one is
+           chosen) under a name made from the title. An existing file is
+           replaced only with overwrite:true, which is also how a document
+           is revised. The request is checked completely before anything is
+           written; a refused request changed nothing. In Ask mode the
+           approval names the document and its file. Limits: 100 slides, 32
+           sheets, 250,000 cells, 3,000,000 characters of HTML.
+           extract_document reads a workbook or PDF made this way. It does
+           not read a presentation made this way (its strict PPTX reader
+           refuses the chart and table parts): show_artifact reads one back.
+
+       show_artifact(path,title)
+           Shows an existing .html, .pdf, .pptx or .xlsx file (up to 64 MB)
+           in the Artifacts panel, or brings an earlier artifact back into
+           view. Read-only: it changes nothing on disk. For a presentation
+           the result also carries an outline of what the slides say (text,
+           tables, chart data, notes; at most 20,000 characters), read with
+           the same reader as the preview.
+
        read_clipboard / write_clipboard(text)
            Read or replace text on the clipboard through Cua.
            write_clipboard is limited to 4,000 characters; use edit_file for
@@ -1523,6 +1592,10 @@ FILES
        ~/.edith/connections.json (legacy only)
            Retired connector tokens, if present. Never opened by active
            integration code or exposed to model-facing file tools.
+
+       ~/.edith/artifacts/
+           Documents EDITH created as artifacts when no other place was
+           given. EDITH never removes them; delete what you no longer need.
 
        ~/.edith/browser/
            The profile of EDITH's own browser: cookies, site data and cache

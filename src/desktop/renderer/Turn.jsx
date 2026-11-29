@@ -4,7 +4,9 @@ import { Icon } from './Icons.jsx';
 import { Author } from './Message.jsx';
 import { Markdown } from './Markdown.jsx';
 import { copyText } from './clipboard.js';
-import { childSteps, formatElapsed, formatStepDuration, splitTurn, thinkingDuration } from './turns.js';
+import { childSteps, formatElapsed, formatStepDuration, replyFlow, splitTurn, thinkingDuration } from './turns.js';
+import { ArtifactCard } from './ArtifactPanel.jsx';
+import { artifactCards } from './artifact-view.js';
 import { foldSummary, liveLabel, outcomeView, outputPreview, stepParts } from './chat-store.js';
 
 // One reply of EDITH. While it runs, a compact work block shows reasoning,
@@ -157,6 +159,15 @@ function Answer({ entries }) {
   return <div className="answer">{entries.map(entry => <Markdown key={entry.id} text={entry.text} />)}</div>;
 }
 
+// The documents this reply created: one card each, opening it in the panel.
+function Artifacts({ entries, onOpen }) {
+  const cards = artifactCards(entries);
+  if (!cards.length) return null;
+  return <div className="artifact-cards" aria-label="Artifacts">
+    {cards.map(artifact => <ArtifactCard key={artifact.id} artifact={artifact} onOpen={onOpen} />)}
+  </div>;
+}
+
 function OutcomeBadge({ outcome }) {
   const view = outcomeView(outcome);
   return view ? <span className={`outcome outcome-${view.tone}`}>{view.label}</span> : null;
@@ -165,11 +176,14 @@ function OutcomeBadge({ outcome }) {
 // Memoized: only the active turn receives the changing phase, so a finished
 // turn re-renders only when its own entries or details change.
 // author: who replies (a bot's name in the chat with that bot).
-export const Turn = memo(function Turn({ entries, turn, phase, phaseSince, showReasoning, author = BRAND }) {
+// onOpenArtifact(id): show one of the reply's documents in the Artifacts panel.
+export const Turn = memo(function Turn({ entries: all, turn, phase, phaseSince, showReasoning, author = BRAND, onOpenArtifact }) {
   const active = !turn.finishedAt;
   const now = useNow(active);
   const [open, setOpen] = useState(false);
   const endAt = turn.finishedAt ?? now;
+  // Artifact cards are shown under the answer, not in the flow of the work.
+  const entries = replyFlow(all);
   const { work, answer } = splitTurn(entries);
 
   if (active) {
@@ -181,10 +195,11 @@ export const Turn = memo(function Turn({ entries, turn, phase, phaseSince, showR
         {status && status !== 'Ready' && <LiveStatus label={status} since={Math.max(phaseSince, turn.startedAt)} now={now} />}
       </div>
       <Answer entries={answer} />
+      <Artifacts entries={all} onOpen={onOpenArtifact} />
     </article>;
   }
 
-  if (!entries.length) {
+  if (!all.length) {
     if (!outcomeView(turn.outcome)) return null;
     return <article className="turn"><Author label={author}><OutcomeBadge outcome={turn.outcome} /></Author></article>;
   }
@@ -198,5 +213,6 @@ export const Turn = memo(function Turn({ entries, turn, phase, phaseSince, showR
       {open && <WorkList entries={entries} count={work.length} endAt={endAt} active={false} showReasoning={showReasoning} />}
     </div>}
     <Answer entries={answer} />
+    <Artifacts entries={all} onOpen={onOpenArtifact} />
   </article>;
 });

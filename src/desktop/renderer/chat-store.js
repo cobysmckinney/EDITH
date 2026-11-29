@@ -3,9 +3,10 @@
 // is unit-tested in Node. Every function returns a new object for whatever
 // changed and keeps the old object for whatever did not, so memoized views
 // (a finished turn, the sidebar) skip re-rendering while one turn streams.
-import { TURN_ROLES, groupByTurn, settleRunningSteps, appendCapped, splitTurn, formatElapsed } from './turns.js';
+import { TURN_ROLES, groupByTurn, settleRunningSteps, appendCapped, splitTurn, formatElapsed, replyFlow } from './turns.js';
 import { appendTail, LIVE_TAIL_CHARS } from '../step-progress.js';
 import { activityEntry } from './activity-view.js';
+import { artifactOf } from './artifact-view.js';
 
 export const ACTIVITY_LIMIT = 200;
 // Live events that arrive for a chat before its snapshot do: kept, bounded.
@@ -26,8 +27,13 @@ export function createChat(id) {
     // The side question (/btw) and its answer, shown in a panel over the
     // message box: { id, question, text, status, error }. Not conversation.
     side: null,
+    // The documents this conversation created or showed, oldest first:
+    // { id, kind, title, name, bytes, version, updatedAt }.
+    artifacts: [],
     // One-off hints for the view: { nonce, ... } changes when they repeat.
     restoreInput: null, focusRequest: 0, followRequest: 0,
+    // EDITH asks to bring an artifact into view: { id, nonce }.
+    artifactRequest: null,
   };
 }
 
@@ -100,6 +106,22 @@ function addLearned(chat, event, now) {
   const entry = learnedEntry(event.notice, now);
   if (entryIndex(chat.entries, entry.id) !== -1) return chat;
   return withGroups(chat, [...chat.entries, entry]);
+}
+
+// A document EDITH created or showed. It joins the chat's artifacts (a new
+// version replaces the one listed), gets a card in the reply being written,
+// and, when it just happened, asks the view to show it.
+function addArtifact(chat, event, now, replay) {
+  const artifact = artifactOf(event.artifact);
+  if (!artifact) return chat;
+  const listed = chat.artifacts.some((item) => item.id === artifact.id);
+  let next = { ...chat, artifacts: listed ? chat.artifacts.map((item) => (item.id === artifact.id ? artifact : item)) : [...chat.artifacts, artifact] };
+  const entryId = `artifact-${artifact.id}-v${artifact.version}`;
+  if (event.card !== false && chat.currentTurn && entryIndex(chat.entries, entryId) === -1) {
+    next = withGroups(next, [...next.entries, { id: entryId, role: 'ARTIFACT', text: '', at: now, turnId: chat.currentTurn, artifact }]);
+  }
+  if (event.show === true && !replay) next = { ...next, artifactRequest: { id: artifact.id, nonce: event.seq ?? now } };
+  return next;
 }
 
 // The user undid a learned change from its notice: the row says so.
@@ -235,6 +257,7 @@ export function applyChatEvent(chat, event, now = Date.now(), replay = false) {
     case 'dismiss-prompt': return chat.prompt?.id === event.id ? { ...chat, prompt: null } : chat;
     case 'reset': return resetChat(chat);
     case 'learned': return addLearned(chat, event, now);
+    case 'artifact': return addArtifact(chat, event, now, replay);
     case 'restore-input': return { ...chat, restoreInput: { text: String(event.text ?? ''), nonce: event.seq ?? now } };
     case 'focus': return { ...chat, focusRequest: chat.focusRequest + 1 };
     case 'follow': return { ...chat, followRequest: chat.followRequest + 1 };
@@ -423,7 +446,7 @@ export function outcomeView(outcome) {
 
 // The one line a finished turn folds into: "6 steps · 41s · 1 failed".
 export function foldSummary(entries, turn) {
-  const { work } = splitTurn(entries);
+  const { work } = splitTurn(replyFlow(entries));
   // A subagent's steps are counted in its own row, not the turn's.
   const steps = work.filter((entry) => entry.role === 'STEP' && !entry.parent);
   const failed = steps.filter((step) => step.status === 'failed').length;

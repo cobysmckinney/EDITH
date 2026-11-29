@@ -38,6 +38,22 @@
   them or let the browser tool answer, never send one without asking, and
   never give the model a certificate's details. The card's PIN is asked by
   the operating system in its own window and never passes through EDITH.
+- Artifacts are documents EDITH creates as real files (HTML, PDF, PowerPoint,
+  Excel) and shows beside the chat. The `artifacts` feature
+  (src/features/artifacts.js) writes them with the modules in src/artifacts/,
+  in any EDITH process; check a request completely before writing, and never
+  replace a file without `overwrite`. The desktop shows one in the Artifacts
+  panel (src/desktop/artifact-view.js): a native view in the offline session
+  of src/desktop/artifact-session.js. Keep that session locked down: in
+  memory, pages only from the `edith-artifact:` scheme, every other request
+  cancelled, sandboxed, no preload or IPC bridge, no navigation, popups,
+  downloads or permissions. An HTML artifact is model output: it is shown
+  only there, never in the renderer. Presentations and workbooks are shown as
+  preview pages built from the file (src/artifacts/preview-html.js) with
+  every value escaped and no scripts. The renderer names an artifact by chat
+  and id; a path never comes from it. PDFs are printed from HTML by Chromium
+  in that same session (src/desktop/pdf-print.js); a process without a
+  window starts the desktop runtime for the print (src/artifacts/pdf-runtime.js).
 - `run_shell` uses Windows PowerShell on Windows and bash on Linux/macOS.
 - Electron is the desktop UI runtime. `npm start desktop` opens the app;
   `npm start` keeps the readline interface. Both share the same agent and tools.

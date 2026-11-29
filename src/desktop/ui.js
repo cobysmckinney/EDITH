@@ -80,6 +80,17 @@ export function learnedNotice(notice, id) {
   };
 }
 
+// An artifact as the renderer is told about it: plain, bounded fields. The
+// file's path is not among them.
+const ARTIFACT_KINDS = new Set(['html', 'pdf', 'pptx', 'xlsx']);
+export function artifactNotice(view) {
+  if (!view || typeof view.id !== 'string' || !/^a[1-9][0-9]{0,5}$/.test(view.id) || !ARTIFACT_KINDS.has(view.kind)) return null;
+  const text = (value, limit) => (typeof value === 'string' ? value.replace(/[\x00-\x1f\x7f]+/g, ' ').slice(0, limit) : '');
+  const count = (value) => (Number.isSafeInteger(value) && value >= 0 ? value : 0);
+  return { id: view.id, kind: view.kind, title: text(view.title, 120), name: text(view.name, 200), bytes: count(view.bytes),
+    version: Math.max(1, count(view.version)), updatedAt: count(view.updatedAt) };
+}
+
 export const APPEND_FLUSH_MS = 16;
 const FOLLOW_UP_STATES = new Set(['queued', 'applied', 'cancelled']);
 const SIDE_PHASES = new Set(['start', 'delta', 'done', 'error']);
@@ -288,6 +299,12 @@ export function createDesktopUI(send, onClose = () => {}) {
       const step = steps.get(tool);
       if (!step || closed || typeof text !== 'string' || !text) return;
       progress.push(step.id, text);
+    },
+    // A document this chat created or showed (create_artifact, show_artifact).
+    // show: bring it into view; card: add its card to the reply in progress.
+    artifact(view = {}, { show = true, card = true } = {}) {
+      const artifact = artifactNotice(view);
+      if (artifact) emit('artifact', { artifact, show: show === true, card: card === true });
     },
     // A notice from the background learning loop: plain, bounded fields only.
     learned(notice = {}) { emit('learned', { notice: learnedNotice(notice, ++serial) }); },
