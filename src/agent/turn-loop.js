@@ -79,8 +79,10 @@ export function installTurnLoop(ctx) {
         sink.setState("Waiting for response", true);
         // The last reply: the round limit, or the request's time budget used
         // up (checked between rounds, so no step is cut off). Either way the
-        // frame's policy asks for a wrap-up instead of more tool calls.
-        if (round > 0 && !turn.lastRoundOptions && (round === turn.maxRounds() || current.deadline?.expired)) {
+        // frame's policy asks for a wrap-up instead of more tool calls. A
+        // child frame shares its parent's deadline, so its first reply can
+        // already be the last one.
+        if ((round > 0 || turn.depth > 0) &&!turn.lastRoundOptions && (round === turn.maxRounds() || current.deadline?.expired)) {
           turn.finalRound = round === turn.maxRounds() ? "rounds" : "deadline";
           if (turn.finalRound === "deadline") sink.activity(`The request used its ${current.deadline.minutes}-minute time budget (REQUEST_DEADLINE_MS); asking for a wrap-up.`, "warning");
           turn.lastRoundOptions = policy.onLastRound?.(turn, turn.finalRound) ?? {};

@@ -184,6 +184,21 @@ test("host_credential_set refuses SSH hosts, unattended runs and cancelled promp
   assert.equal(hosts.getHost("win05").auth, "default");
 });
 
+test("host_credential_set shows its prompt through the chat's prompt queue (deadline held)", { skip: !windows }, async () => {
+  feature.handlers.host_add({ name: "win06", address: "win06.corp.example" });
+  const queued = [];
+  const order = [];
+  // The agent's promptSerially: holds the deadline and runs one prompt at a time.
+  const prompt = async (show, options) => { queued.push(options); order.push("hold"); try { return await show(); } finally { order.push("release"); } };
+  const ui = { requestCredential: async () => { order.push("shown"); return null; } };
+  const bound = features.bindFeatureHandlers({}, "agent-1", { ui, headless: () => false, prompt });
+  const signal = new AbortController().signal;
+  const cancelled = await bound.host_credential_set({ name: "win06" }, { signal });
+  assert.match(cancelled.error, /cancelled/);
+  assert.deepEqual(order, ["hold", "shown", "release"]);
+  assert.equal(queued[0].signal, signal);
+});
+
 test("credential prompt: the renderer gets no secret back and only answerCredential answers it", async () => {
   const sent = [];
   const ui = createDesktopUI((event) => sent.push(structuredClone(event)));
