@@ -81,18 +81,21 @@ function initialState() {
 // Read-only tools run concurrently and each may need approval (or ask the
 // user a question, ask_user). One prompt at a time: the desktop replaces an
 // open prompt (recorded as a denial) and the REPL would route an answer to
-// the wrong prompt. While a prompt is open the request's deadline is held:
-// time spent waiting on the user does not count (src/agent/request.js).
+// the wrong prompt. From the call until it is answered (a prompt queued
+// behind another waits on the user too) the prompt holds the request's
+// deadline: time spent waiting on the user does not count, unless other work
+// of the request keeps running meanwhile (src/agent/request.js).
 function createSerialPrompts(ctx, ui) {
   let promptQueue = Promise.resolve();
   function promptSerially(show, { signal } = {}) {
+    const release = ctx.operation?.deadline?.hold() ?? (() => {});
     const answer = promptQueue.then(async () => {
       signal?.throwIfAborted();
-      const release = ctx.operation?.deadline?.hold() ?? (() => {});
-      try { return await show(); } finally { release(); }
+      return await show();
     });
     const settled = signal ? awaitWithSignal(answer, signal) : answer;
     promptQueue = settled.catch(() => {});
+    settled.then(release, release);
     return settled;
   }
   const confirmSerially = (tool, options) => promptSerially(() => ui.confirmTool(tool, options), options);

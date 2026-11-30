@@ -43,13 +43,20 @@ function suggestionView(item) {
   return { ...base, mode: item.mode, name: item.skill?.name ?? '', title: item.skill?.description ?? '', preview: item.skill ? renderSkillBody(item.skill) : '', ...proposalFields(item) };
 }
 
+// The queue as the Learning pages show it. One that cannot be read shows as
+// empty; the file is left as it is (listSuggestions throws for every change).
+function viewedSuggestions() {
+  try { return listSuggestions(); } catch { return []; }
+}
+
 export function learningView() {
   const config = readLearningConfig();
+  const queued = viewedSuggestions();
   return {
     mode: config.mode, dailyLimit: config.dailyLimit,
     // Suggested memories are reviewed on the Memory page, the rest on Skills.
-    suggestions: listSuggestions().filter(item => item.kind !== 'memory').map(suggestionView),
-    memorySuggestions: listSuggestions().filter(item => item.kind === 'memory').map(suggestionView),
+    suggestions: queued.filter(item => item.kind !== 'memory').map(suggestionView),
+    memorySuggestions: queued.filter(item => item.kind === 'memory').map(suggestionView),
     // One row per archived copy. name is the copy's id ("<skill>" or "<skill>.<number>"): what unarchive takes.
     archived: listArchivedSkills().map(({ id, description }) => ({ name: id, description })),
   };

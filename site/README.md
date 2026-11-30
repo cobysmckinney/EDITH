@@ -66,10 +66,12 @@ agent.ascii.computer {
 address is not used or redirected (copies installed from it are reinstalled
 once with the one-line command).
 
-1. Put the pinned desktop runtime at `content/electron/electron-v44.4.5-win32-x64.zip`:
-   Electron's official archive from https://github.com/electron/electron/releases/tag/v44.4.5,
-   158,184,819 bytes, SHA-256 `11c395820a5aaa8ebcc0686b476d0ac98a730274ebfbdc8cf5538a7c2815cb5d`
-   (`src/desktop/electron-runtime.json`). The release script does not upload it.
+1. Put the pinned desktop runtime where `src/desktop/electron-runtime.json`'s `url`
+   says (`content/electron/signed-<sha256, 12>/electron-v44.4.5-win32-x64.zip`): Electron's
+   official archive (the manifest's `source`) with its unsigned programs and libraries
+   signed. `node scripts/sign-electron.js --upload <upload address of content/>` builds
+   and uploads it (see docs/maintaining.md, "Signed desktop runtime"). The release
+   script does not upload it.
 2. Publish a release into it: `npm run release:ftp -- --upload <upload address of content/>`
    (`--upload ftp://agent.ascii.computer:2121/content/`, account
    `edith-release`; curl uploads over explicit FTPS only, `--ssl-reqd`). It writes `channels/stable.json`,

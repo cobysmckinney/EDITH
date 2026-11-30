@@ -6,7 +6,7 @@ import { readSkillFile, lastActivity, SKILL_FILE_NAME } from "./skill-store.js";
 import { extractJson } from "./reflect.js";
 import { applyMerge } from "./apply.js";
 import { queueSuggestion } from "./state.js";
-import { archiveSkill } from "./skill-store.js";
+import { archiveSkill, skillHasSource } from "./skill-store.js";
 import { redactText } from "./redact.js";
 import { LEARNED_NAME } from "./safety.js";
 import { SKILL_FIELD_LIMITS, REQUIRED_SKILL_FIELDS } from "./skill-file.js";
@@ -96,6 +96,8 @@ export async function runCurator({ skills, callModel, signal, mode = "auto", now
     else results.rejected++;
   }
   for (const name of toArchive) {
+    // /learn may have given it a source while the model was answering.
+    if (skillHasSource(name)) continue;
     if (mode === "suggest") { queueSuggestion({ kind: "archive", name, reason: `Not used for ${UNUSED_DAYS} days.` }); results.suggested++; continue; }
     if (mode === "auto") { archiveSkill(name); results.archived.push(name); }
   }

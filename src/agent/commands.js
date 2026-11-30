@@ -3,7 +3,7 @@
 // its handler and checks at startup that the two lists agree.
 import { existsSync } from "node:fs";
 import { allTopics, findTopic, MAX_HELP_QUERY_CHARS } from "../help-topics.js";
-import { DOCS_DIR, SKILLS_DIR, SKILL_NAME_PATTERN, CONFIG_PATH, SUBAGENTS_DIR } from "../constants.js";
+import { DOCS_DIR, SKILLS_DIR, CONFIG_PATH, SUBAGENTS_DIR } from "../constants.js";
 import { findProfile, profileLine } from "../subagents/profiles.js";
 import { cuaForegroundAllowed, setCuaForegroundAllowed } from "../computer/cua.js";
 import { readTunables } from "../config.js";
@@ -11,6 +11,7 @@ import { readBuiltInSkills } from "../extensions.js";
 import { createTaskEvidence, openActions, uncheckedActions, describeAction } from "../task-evidence.js";
 import { MAX_ATTACHMENTS } from "../attachments.js";
 import { undoSkillChange } from "../learning/skill-store.js";
+import { LEARNED_NAME } from "../learning/safety.js";
 import { createCustomToolFile } from "../custom-tool-template.js";
 import { COMMANDS, HELP_TEXT } from "./command-catalog.js";
 
@@ -44,10 +45,12 @@ export function installCommands(ctx) {
     return { message: argument.trim() };
   }
 
-  // A correction to the running task, applied before its next action.
+  // A correction to the running task, applied before its next action. Only
+  // a task turn (ctx.operation.turn: a message, /continue, /learn) applies
+  // one; /models, /tools test or /skills curate would leave it queued.
   function updateCommand(argument) {
     const { message, error } = activeTaskMessage(argument);
-    if (!ctx.operation || !ctx.activeTaskEvidence || error || !message || message.length > MAX_TASK_TEXT_CHARS ||
+    if (!ctx.operation?.turn || !ctx.activeTaskEvidence || error || !message || message.length > MAX_TASK_TEXT_CHARS ||
         ctx.operation.controller.signal.aborted) {
       return display('Task', 'Update requires a running task and a message of at most 50000 characters: /update <message>. Nothing queued.');
     }
@@ -319,8 +322,9 @@ export function installCommands(ctx) {
   function startAuthorSkill(argument, { raw }) {
     const skillName = argument.trim().split(/\s+/)[0];
     if (!skillName) return display("Author skill", "Usage: /author-skill <name> [description]");
-    if (!SKILL_NAME_PATTERN.test(skillName)) {
-      return display("Author skill", "Skill name must be 1-64 characters: letters, digits, underscore or dash, starting with a letter or digit.");
+    // The names save_skill accepts: those of every learned skill.
+    if (!LEARNED_NAME.test(skillName)) {
+      return display("Author skill", "Skill name must be 2-64 lowercase letters, digits or dashes, starting with a letter or digit (for example weekly-report).");
     }
     if (readBuiltInSkills().some((skill) => skill.name.toLowerCase() === skillName.toLowerCase())) {
       return display("Author skill", "That name belongs to a built-in skill. Choose a different name.");

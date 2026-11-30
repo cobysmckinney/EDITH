@@ -5,6 +5,7 @@
 import { basename, isAbsolute } from "node:path";
 import { artifactKindOf, isArtifactType } from "./kinds.js";
 import { canonicalPath } from "../paths.js";
+import { withoutUnsupportedCharacters } from "../documents/xml.js";
 
 export const MAX_ARTIFACTS = 50;
 export const MAX_TITLE_CHARS = 120;
@@ -15,9 +16,14 @@ export function createArtifactState({ ui = null } = {}) {
   return { ui, items: [], nextId: 1 };
 }
 
+// A title also names a presentation inside its file, so a character XML
+// cannot hold (U+FFFE, U+FFFF, an unpaired surrogate, as when the length
+// limit splits a pair) becomes a space, as a control character does.
+const tidyTitle = (text) => withoutUnsupportedCharacters(text).replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim();
+
 export function cleanTitle(value, fallback = "Untitled") {
-  const title = typeof value === "string" ? value.replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim() : "";
-  return (title || fallback).slice(0, MAX_TITLE_CHARS);
+  const title = typeof value === "string" ? tidyTitle(value) : "";
+  return tidyTitle((title || fallback).slice(0, MAX_TITLE_CHARS));
 }
 
 // What the user interface is told about an artifact: no path, only its name.

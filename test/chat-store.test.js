@@ -13,7 +13,7 @@ process.env.HOME = home; process.env.USERPROFILE = home;
 for (const key of ["API_URL", "API_KEY", "MODEL", "MODEL_RUNTIME"]) delete process.env[key];
 test.after(() => rmSync(home, { recursive: true, force: true }));
 const {
-  createStore, createChat, receiveEvent, receiveEvents, hydrate, selectChat, localError, chatsNeedingSnapshot,
+  createStore, createChat, receiveEvent, receiveEvents, hydrate, selectChat, localError, runInProgress, chatsNeedingSnapshot,
   applyChatEvent, chatStatusView, chatTitle, relativeTime, foldSummary, outcomeView, turnDuration, stepParts,
   outputPreview, approvalView, liveLabel, RISK_CATEGORIES,
 } = await import("../src/desktop/renderer/chat-store.js");
@@ -245,6 +245,27 @@ test("renderer errors land in the shown chat, global activity is capped", () => 
   assert.equal(store.globalActivity.at(-1).text, "No chat yet");
   for (let index = 0; index < 250; index++) store = receiveEvent(store, { type: "activity", text: `x${index}` });
   assert.equal(store.globalActivity.length, 200);
+});
+
+test("a renderer error during a run goes to the Activity log and leaves the reply whole (#404)", () => {
+  let store = twoChats();
+  store = receiveEvents(store, [
+    ev(A, "run-start"),
+    ev(A, "step-start", { id: 1, label: "Running · npm test" }),
+    ev(A, "message", { entry: { id: 7, role: "EDITH", text: "Working on it" } }),
+  ]);
+  assert.equal(runInProgress(store.chats[A]), true);
+  const entries = store.chats[A].entries;
+  store = localError(store, A, "Could not change the mode", 5);
+  assert.equal(store.chats[A].entries, entries, "the conversation is untouched");
+  assert.deepEqual(store.chats[A].groups.map((group) => group.turnId ?? group.entry.role), [store.chats[A].currentTurn], "still one turn");
+  assert.deepEqual(store.chats[A].activity.map(({ text, level }) => ({ text, level })), [{ text: "Could not change the mode", level: "error" }]);
+  // Once the run ends, an error joins the conversation as before.
+  store = receiveEvent(store, ev(A, "finished", { outcome: "Finished" }));
+  assert.equal(runInProgress(store.chats[A]), false);
+  store = localError(store, A, "Later problem", 6);
+  assert.deepEqual([store.chats[A].entries.at(-1).role, store.chats[A].entries.at(-1).text], ["ERROR", "Later problem"]);
+  assert.equal(runInProgress(null), false);
 });
 
 test("an activity line keeps its level and the time it happened, also when replayed", () => {

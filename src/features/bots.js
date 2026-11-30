@@ -81,7 +81,7 @@ function assessUnattended(name, args, { headless } = {}) {
 
 const MANAGING_TOOLS = ["bot_create", "bot_update", "bot_run", "bot_delete", "bot_notebook"];
 // Unattended runs do not change schedules either.
-const UNATTENDED_REFUSED = [...MANAGING_TOOLS, "update_scheduled_task"];
+const UNATTENDED_REFUSED = [...MANAGING_TOOLS, "schedule_task", "update_scheduled_task", "cancel_scheduled_task"];
 
 function botSummary(bot) {
   const notebook = readNotebook(bot.id);

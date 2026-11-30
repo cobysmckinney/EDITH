@@ -60,9 +60,11 @@ test('desktop launcher uses a local Electron executable without importing the do
 test('the committed Electron manifest names an HTTPS download with its size and SHA-256', () => {
   const manifest = readRuntimeManifest(defaultManifestPath);
   assert.equal(manifest.version, '44.4.5');
-  assert.equal(manifest.url, `https://agent.ascii.computer/content/electron/${manifest.archive}`);
-  assert.equal(manifest.size, 158184819);
+  assert.equal(manifest.url, `https://agent.ascii.computer/content/electron/signed-${manifest.sha256.slice(0, 12)}/${manifest.archive}`);
   assert.match(manifest.sha256, /^[a-f0-9]{64}$/);
+  // Built from Electron's official archive (scripts/sign-electron.js).
+  assert.equal(manifest.source.size, 158184819);
+  assert.equal(manifest.source.sha256, '11c395820a5aaa8ebcc0686b476d0ac98a730274ebfbdc8cf5538a7c2815cb5d');
   assert.equal('parts' in manifest, false);
 });
 
@@ -416,6 +418,29 @@ test('tool diagnostics record the computer operation name', () => {
   telemetry.toolFinished(click, { ok: true }, 5);
   assert.equal(diagnosticEvents().at(-1).action, 'click');
   assert.equal(telemetry.snapshot().tool_timeline.at(-1).action, 'click');
+});
+
+// #407: the operation is recorded before the tool validates it, so free text never reaches the log.
+test('tool diagnostics record only a known operation of that tool; any other text is "other"', () => {
+  const telemetry = createTelemetry();
+  const secret = 'https://bank.example/acct/123456';
+  for (const tool of [
+    { name: 'computer', args: { operation: secret, arguments: {} } },
+    { name: 'browser', args: { operation: '/home/user/private/report.pdf' } },
+    { name: 'my_custom_tool', args: { operation: secret } },
+    { name: 'browser', args: { operation: 'list_windows' } },
+  ]) {
+    telemetry.toolStarted(tool);
+    assert.equal(diagnosticEvents().at(-1).action, 'other');
+    telemetry.toolFinished(tool, { ok: true }, 5);
+    assert.equal(diagnosticEvents().at(-1).action, 'other');
+  }
+  assert.ok(!JSON.stringify(diagnosticEvents()).includes('bank.example'));
+  assert.ok(!JSON.stringify(telemetry.snapshot()).includes('bank.example'));
+  telemetry.toolStarted({ name: 'browser', args: { operation: 'navigate' } });
+  assert.equal(diagnosticEvents().at(-1).action, 'navigate');
+  telemetry.toolStarted({ name: 'read_file', args: { path: 'x' } });
+  assert.equal(diagnosticEvents().at(-1).action, undefined);
 });
 
 test("desktop settings reject model IDs that a slash command would reject", () => {

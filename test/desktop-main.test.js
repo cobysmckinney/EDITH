@@ -664,3 +664,28 @@ test("sessions removed by pruning leave the session index too (#190)", () => {
   assert.equal(left.includes(runs[2]), true);
   assert.deepEqual(records.filter((id) => left.includes(id)), records.slice(2), "the two oldest went");
 });
+
+// --- A streamed reply rebuilt from the replay buffer (#394) -------------------
+
+test("a streamed reply rebuilt from the replay buffer shows once, and the buffer's size cap holds (#394)", async () => {
+  const { createDesktopUI } = await import("../src/desktop/ui.js");
+  const buffer = createReplayBuffer({ events: 5000, chars: 1000 });
+  let seq = 0;
+  // Like chats.js forward(): a shallow copy, no clone.
+  const ui = createDesktopUI((event) => buffer.push({ ...event, chatId: "chat-0000000000e5", seq: ++seq }));
+  const entry = ui.message("EDITH", "");
+  ui.append(entry, "Hello ");
+  ui.append(entry, "world");
+  ui.flush();
+  const chat = hydrateChat(createViewChat("chat-0000000000e5"), { chatId: "chat-0000000000e5", seq, ...buffer.view() });
+  assert.equal(chat.entries.at(-1).text, "Hello world", "not 'Hello worldHello world'");
+  assert.equal(entry.text, "Hello world", "the caller's entry still grows");
+  for (let i = 0; i < 40; i++) {
+    const next = ui.message("EDITH", "");
+    ui.append(next, "x".repeat(100));
+    ui.flush();
+  }
+  const kept = buffer.view().events.reduce((sum, event) => sum + (event.type === "append" ? event.text.length : 0)
+    + (event.type === "message" ? event.entry.text.length : 0), 0);
+  assert.ok(kept <= 1000, `the buffer keeps at most its character limit (kept ${kept})`);
+});

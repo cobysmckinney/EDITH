@@ -16,10 +16,14 @@ const ALLOWED_PREFIXES = [`${ARTIFACT_SCHEME}:`, PDF_VIEWER, "chrome://resources
 const NO_PROXY = Object.freeze({ mode: "fixed_servers", proxyRules: "127.0.0.1:9", proxyBypassRules: "<-loopback>" });
 
 // A page Wingman's model wrote: its own scripts and styles run; nothing loads
-// from anywhere else.
+// from anywhere else. The sandbox, without allow-modals, makes print() do
+// nothing (Electron would open the system's print window, also over a PDF
+// being printed), in the page and every frame it makes, before any of its
+// scripts run; its origin is opaque, so no file picker opens either.
+// allow-popups only lets window.open reach lockPage, which refuses it.
 export const HTML_ARTIFACT_CSP = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; style-src 'unsafe-inline'; " +
   "img-src data: blob:; font-src data:; media-src data: blob:; worker-src blob:; child-src blob:; connect-src 'none'; " +
-  "form-action 'none'; base-uri 'none'; webrtc 'block'";
+  "form-action 'none'; base-uri 'none'; webrtc 'block'; sandbox allow-scripts allow-popups";
 
 export const isArtifactUrl = (url) => typeof url === "string" && url.startsWith(`${ARTIFACT_SCHEME}://`);
 export const isWebLink = (url) => typeof url === "string" && /^https?:\/\//i.test(url) && url.length <= 2048;
