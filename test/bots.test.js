@@ -753,6 +753,45 @@ test("the newest conversation of each bot's chat survives recovery pruning and i
   assert.equal(botsData.botChatSession("ffffffff"), null);
 });
 
+test("a bot run's recovery checkpoint names the bot: History leaves it out while running and after a killed run (#409)", async () => {
+  const bot = bots.createBot({ name: "Checkpointed", mission: "Report the widget price." });
+  let midRun = null;
+  let step = 0;
+  const api = async () => {
+    step++;
+    if (step === 1) return call("bot_notebook", { id: bot.id, notebook: "- Seen once." });
+    // The run is working: its checkpoint is on disk, marked with the bot.
+    midRun = sessions.listSessions().filter((entry) => entry.recovery && entry.scheduled === bot.id).map((entry) => entry.id);
+    midRun.hidden = botsData.withoutBotSessions(sessions.listSessions()).filter((entry) => midRun.includes(entry.id));
+    return final("Widgets cost $4.");
+  };
+  const result = await runJobHere(bot.id, { createAgent: (ui, deps) => createAgent(ui, { ...deps, executeLlmCall: api, loadCustomTools: async () => [] }) });
+  assert.equal(result.outcome, "Finished");
+  assert.equal(midRun.length, 1, "the running bot's checkpoint carries its id");
+  assert.deepEqual(midRun.hidden, [], "and History leaves it out");
+  assert.equal(sessions.sessionExists(midRun[0]), false, "a finished run's checkpoint is removed");
+
+  // A run killed before its session was saved leaves its checkpoint, released.
+  const conversation = { messages: [{ role: "user", content: "BOT RUN: killed" }, { role: "assistant", content: "Working." }] };
+  const killed = `recovery-${sessions.makeSessionId(new Date(Date.now() - 86_400_000))}`;
+  sessions.saveRecovery({ ...conversation, scheduled: bot.id }, killed, "killed-run");
+  sessions.releaseRecovery(killed, "killed-run");
+  assert.equal(sessions.loadSession(killed).scheduled, bot.id);
+  assert.deepEqual(botsData.withoutBotSessions(sessions.listSessions()).filter((entry) => entry.id === killed), []);
+  // A checkpoint a running process still holds is never pruned with the job's sessions.
+  const live = `recovery-${sessions.makeSessionId(new Date(Date.now() - 2 * 86_400_000))}`;
+  sessions.saveRecovery({ ...conversation, scheduled: bot.id }, live, "live-run");
+  // The job keeps its newest sessions; a left-behind checkpoint counts as one of them.
+  sessions.pruneScheduledSessions(bot.id, 1);
+  assert.equal(sessions.sessionExists(killed), false, "an older abandoned checkpoint is pruned with the job's sessions");
+  assert.ok(sessions.sessionExists(result.sessionId), "the newest run session stays");
+  assert.ok(sessions.sessionExists(live));
+  assert.throws(() => sessions.saveRecovery({ ...conversation, scheduled: "../x" }, `recovery-${sessions.makeSessionId()}`, "bad"), /Invalid scheduled job id/);
+  sessions.releaseRecovery(live, "live-run");
+  sessions.deleteSession(live);
+  bots.deleteBot(bot.id);
+});
+
 test("a bot's chat stays out of the chat sections and shows on the bot's row", () => {
   const when = (iso) => `at ${iso}`;
   const list = [{ id: "chat-1" }, { id: "chat-2", botId: "aaaaaaaa", status: "idle" }, { id: "chat-3", botId: "bbbbbbbb" }];
