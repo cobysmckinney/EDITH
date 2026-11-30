@@ -121,6 +121,22 @@ const DECIDED_CASES = [
   ["Set-Location", "C:\\Windows", true], ["Push-Location", "C:\\x", true], ["Convert-Path", ".", true], ["Out-Host", true], ["New-Guid", true],
   ["Import-Csv", "users.csv", true], ["Import-PowerShellDataFile", "a.psd1", true], ["Import-Clixml", "objects.xml", false],
   ["Format-Volume", "-DriveLetter", "D", false], ["Trace-Command", "-Name", "x", "-FilePath", "C:\\t.txt", false], ["Wait-Job", "1", false], ["Join-String", false],
+  // #388: ForEach-Object takes only member names known to read; a WMI
+  // object's methods (TakeOwnShip, Compress, PrintTestPage) are on no list.
+  ["ForEach-Object", "TakeOwnShip", false], ["ForEach-Object", "Compress", false], ["ForEach-Object", "Uncompress", false],
+  ["ForEach-Object", "PrintTestPage", false], ["ForEach-Object", "-MemberName", "TakeOwnShip", false], ["ForEach-Object", "-Mem", "Compress", false],
+  ["ForEach-Object", "DisplayName", true], ["ForEach-Object", "FullName", true], ["ForEach-Object", "ToString", true],
+  ["ForEach-Object", "-Parallel", "{ $_.Name }", "-ThrottleLimit", "5", true],
+  // New-Object builds only types known to stay in memory.
+  ["New-Object", "IO.StreamWriter", "C:\\inetpub\\wwwroot\\web.config", false], ["New-Object", "-TypeName", "System.IO.FileStream", "-ArgumentList", "$a", false],
+  ["New-Object", "-ArgumentList", "C:\\x", "IO.StreamWriter", false], ["New-Object", "-ComObject", "WScript.Shell", false], ["New-Object", "-Com", "Shell.Application", false],
+  ["New-Object", "$type", false], ["New-Object", false],
+  ["New-Object", "PSObject", true], ["New-Object", "-TypeName", "System.Collections.Generic.List[string]", true],
+  ["New-Object", "Text.UTF8Encoding", "-ArgumentList", "$false", true], ["New-Object", "PSObject", "-Property", "$properties", true],
+  // Import-Module runs the module: by its installed name only.
+  ["Import-Module", "ActiveDirectory", true], ["Import-Module", "-Name", "GroupPolicy", true],
+  ["Import-Module", "C:\\tools\\x.psm1", false], ["Import-Module", ".\\tools", false], ["Import-Module", "-Name", "\\\\srv\\share\\m.psd1", false],
+  ["Import-Module", "x.ps1", false], ["Import-Module", "$path", false], ["Import-Module", "-Assembly", "x", false], ["Import-Module", "@m", false],
 ];
 
 test("one verdict per parsed command for run_remote, the health checks and change_preview", () => {
@@ -147,6 +163,24 @@ test("method calls and redirections: one rule for every caller", () => {
   assert.match(readOnly.parsedReadOnlyProblem(parsed({ truncated: true }), ""), /too long to check/);
 });
 
+test("constructors and conversions are read-only only for types that stay in memory (#388)", () => {
+  const parsed = (extra) => ({ commands: [], dynamic: [], ...extra });
+  for (const [text, expected] of [["[IO.FileStream]::new('C:\\x', 'Create')", false], ["[System.IO.StreamWriter]::new('C:\\x')", false], ["$t::new()", false],
+    ["([type]'IO.FileStream')::new('C:\\x')", false], [undefined, false],
+    ["[Text.UTF8Encoding]::new(1)::new('C:\\x')", false], [`[datetime]::new(${"1, ".repeat(80)}1)`, false],
+    ["[System.Text.UTF8Encoding]::new($false)", true], ["[System.Collections.Generic.List[string]]::new()", true],
+    ["[System.Collections.Generic.Dictionary[string,object]]::new()", true], ["[datetime]::new(2024, 1, 1)", true]]) {
+    const member = { name: "new", static: true, text };
+    assert.equal(readOnly.parsedReadOnlyProblem(parsed({ members: [member] }), "") === null, expected, String(text));
+    assert.equal(changes.classifyPreviewCommand({ kind: "static_method", name: "new", text }).blocking === false, expected, String(text));
+  }
+  for (const [type, expected] of [[{ name: "IO.StreamWriter" }, false], [{ name: "System.IO.FileStream" }, false], [{ name: "IO.Pipes.NamedPipeServerStream" }, false],
+    [{ name: "int" }, true], [{ name: "datetime" }, true], [{ name: "IO.FileInfo" }, true], [{ name: "IO.StreamWriter", member: "Null" }, true]]) {
+    assert.equal(readOnly.parsedReadOnlyProblem(parsed({ types: [type] }), "") === null, expected, type.name);
+    if (!type.member) assert.equal(changes.classifyPreviewCommand({ kind: "type", name: type.name }).blocking === false, expected, type.name);
+  }
+});
+
 // [command, read-only?] through each caller's own entry point and
 // PowerShell's real parser.
 const COMMAND_TABLE = [
@@ -162,6 +196,10 @@ const COMMAND_TABLE = [
   ["Stop-Service Spooler", false], ["Get-Process > C:\\temp\\p.txt", false], ["Test-ComputerSecureChannel -Repair", false],
   ["Format-Volume -DriveLetter D", false], ["Import-Clixml C:\\x.xml", false], ["$q = @{ LogName = 'System' }; Get-WinEvent @q", false],
   ["(Get-Date).ToShortDateString()", false], ["Write-Output 'Stop-Service'", false], ["& $command", false],
+  // #388
+  ["Get-WmiObject Win32_Directory -Filter \"Name='D:\\\\Finance'\" | % TakeOwnShip", false], ["New-Object IO.StreamWriter 'C:\\inetpub\\wwwroot\\web.config'", false],
+  ["[IO.FileStream]::new('C:\\x.txt', 'Create')", false], ["[IO.StreamWriter]'C:\\x.txt'", false], ["Import-Module C:\\tools\\x.psm1", false],
+  ["New-Object PSObject -Property @{ a = 1 }", true], ["Import-Module ActiveDirectory; Get-ADUser -Filter *", true],
 ];
 
 test("the same command gets the same read-only verdict in a health check, on a read-only host and in change_preview", { skip: !windows, timeout: 600_000 }, async () => {
