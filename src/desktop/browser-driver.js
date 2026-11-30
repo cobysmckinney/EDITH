@@ -11,7 +11,7 @@
 import { randomBytes } from "node:crypto";
 import { abortableSleep as sleep } from "../abortable-sleep.js";
 import { pageAgentCall } from "../browser/page-agent.js";
-import { pageDialogScript, frameWindowScript, parseDialogRequest, dialogResponse, DIALOG_URL_PATTERN, PRINT_REQUEST } from "../browser/page-dialogs.js";
+import { pageDialogScript, frameWindowScript, parseDialogRequest, dialogResponse, DIALOG_URL_PATTERN, PRINT_REQUEST, COLOR_REQUEST } from "../browser/page-dialogs.js";
 import { parseKey } from "../browser/operations.js";
 import { fillQuestion, fillRefusal, fillStopMessage } from "../browser/fill-form.js";
 import { tableResult } from "../browser/page-table.js";
@@ -82,7 +82,7 @@ function evaluationError(details) {
 // the page is held until the user answers something only they can (a
 // certificate choice), so that nothing here waits for a load meanwhile;
 // onPageRequest(request) is called when the page asks for what would open a
-// system window: { kind: "print" }, or { kind: "file_chooser", multiple,
+// system window: { kind: "print" }, { kind: "color_chooser" }, or { kind: "file_chooser", multiple,
 // setFiles(paths) } for a file field (setFiles gives the field its files);
 // saveTable(csv) stores a table read with save and returns its path;
 // connectTimeoutMs bounds setting up the tab's connection.
@@ -151,10 +151,10 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
       const asked = parseDialogRequest(params.request?.url, dialogToken);
       // Anything else matching the pattern is the site's own request.
       if (!asked) { debug.sendCommand("Fetch.continueRequest", { requestId: params.requestId }).catch(() => {}); return; }
-      // Nothing is printed and no print window opens: the page goes on at once.
-      if (asked.type === PRINT_REQUEST) {
+      // Nothing is printed and no print or color window opens: the page goes on at once.
+      if (asked.type === PRINT_REQUEST || asked.type === COLOR_REQUEST) {
         debug.sendCommand("Fetch.fulfillRequest", { requestId: params.requestId, ...dialogResponse(false) }).catch(() => {});
-        pageRequested({ kind: "print" });
+        pageRequested({ kind: asked.type === PRINT_REQUEST ? "print" : "color_chooser" });
         return;
       }
       heldDialogs.push({ requestId: params.requestId, ...asked });

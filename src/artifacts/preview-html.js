@@ -78,11 +78,18 @@ tr.z th.n{z-index:3}
 `;
 
 // Cells that a merged range covers (and so are not drawn), by "row,column".
+// Merged ranges never overlap, so together they cover at most the shown grid:
+// a range larger than what is left of it overlaps another and is skipped,
+// which keeps the work within the grid's size whatever the file states.
 function mergeMaps(sheet) {
   const spans = new Map(), covered = new Set();
+  let free = sheet.lastRow * sheet.lastColumn;
   for (const merge of sheet.merges) {
     if (merge.row > sheet.lastRow || merge.column > sheet.lastColumn) continue;
     const lastRow = Math.min(merge.lastRow, sheet.lastRow), lastColumn = Math.min(merge.lastColumn, sheet.lastColumn);
+    const area = (lastRow - merge.row + 1) * (lastColumn - merge.column + 1);
+    if (lastRow < merge.row || lastColumn < merge.column || area > free) continue;
+    free -= area;
     spans.set(`${merge.row},${merge.column}`, { rows: lastRow - merge.row + 1, columns: lastColumn - merge.column + 1 });
     for (let row = merge.row; row <= lastRow; row++) for (let column = merge.column; column <= lastColumn; column++) {
       if (row !== merge.row || column !== merge.column) covered.add(`${row},${column}`);

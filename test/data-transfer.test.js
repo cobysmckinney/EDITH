@@ -111,6 +111,53 @@ test("import changes nothing where data exists, unless --replace, which moves it
   assert.equal(existsSync(join(home, ".edith", "memory", "local.md")), false);
 });
 
+// #410: a linked category (a synced skills folder) is live data that import must not write through.
+test("a linked category here is a conflict, and --replace moves the link aside, never what it points to", () => {
+  const { folder } = exportData(join(base, "export-linked"), { home: machineA(), version: "5.4.0" });
+  const home = fresh("linked");
+  const synced = fresh("synced");
+  write(join(synced, "invoice.md"), "LIVE\n");
+  mkdirSync(join(home, ".edith"), { recursive: true });
+  // A junction needs no rights on Windows; elsewhere it is a symlink.
+  fs.symlinkSync(synced, join(home, ".edith", "skills"), "junction");
+  const skills = () => previewImport(folder, { home }).categories.find((category) => category.id === "skills");
+  assert.equal(skills().conflict, true);
+  assert.throws(() => importData(folder, { home }), /already has data here for: Skills, with their history\. Nothing was imported/);
+  assert.equal(readFileSync(join(synced, "invoice.md"), "utf8"), "LIVE\n");
+  // Empty, or a link inside an otherwise empty category: still a conflict.
+  rmSync(join(synced, "invoice.md"));
+  assert.equal(skills().conflict, true);
+  fs.unlinkSync(join(home, ".edith", "skills"));
+  mkdirSync(join(home, ".edith", "skills"));
+  fs.symlinkSync(synced, join(home, ".edith", "skills", "shared"), "junction");
+  assert.equal(skills().conflict, true);
+  fs.unlinkSync(join(home, ".edith", "skills", "shared"));
+  rmSync(join(home, ".edith", "skills"), { recursive: true });
+  write(join(synced, "invoice.md"), "LIVE\n");
+  fs.symlinkSync(synced, join(home, ".edith", "skills"), "junction");
+  const { backup } = importData(folder, { home, replace: true });
+  assert.equal(readFileSync(join(synced, "invoice.md"), "utf8"), "LIVE\n");
+  assert.deepEqual(readdirSync(synced), ["invoice.md"]);
+  assert.ok(fs.lstatSync(join(backup, "skills")).isSymbolicLink());
+  assert.ok(!fs.lstatSync(join(home, ".edith", "skills")).isSymbolicLink());
+  assert.equal(readFileSync(join(home, ".edith", "skills", "invoice.md"), "utf8"), "# Send the invoice\n");
+});
+
+test("an export says which categories it left out because they are links", () => {
+  const home = machineA();
+  const synced = fresh("synced-export");
+  write(join(synced, "shared.md"), "synced\n");
+  rmSync(join(home, ".edith", "skills"), { recursive: true });
+  fs.symlinkSync(synced, join(home, ".edith", "skills"), "junction");
+  const lines = [];
+  assert.equal(runTransfer("export", [join(base, "export-skipped-link")], { home, write: (text) => lines.push(text) }), 0);
+  const manifest = JSON.parse(readFileSync(join(base, "export-skipped-link", MANIFEST_NAME), "utf8"));
+  assert.ok(!manifest.categories.some((category) => category.id === "skills"));
+  assert.ok(manifest.not_moved.some((line) => /^Skills, with their history: skills is a link/.test(line)), manifest.not_moved.join("\n"));
+  assert.match(lines.join("\n"), /Not in the export:\n {2}Skills, with their history: skills is a link, which an export never follows/);
+  assert.equal(existsSync(join(base, "export-skipped-link", DATA_FOLDER, "skills")), false);
+});
+
 test("a manifest cannot name paths of its own, and import refuses while Wingman runs", () => {
   const folder = fresh("forged");
   write(join(folder, MANIFEST_NAME), JSON.stringify({ format: "edith-export", version: 1, categories: [{ id: "memory", path: "../../escape" }, { id: "../x" }] }));
@@ -143,6 +190,25 @@ test("the desktop views: an export into a new dated folder, and an import previe
   write(join(home, ".edith", "memory", "local.md"), "mine\n");
   const preview = importPreviewForDesktop(first.folder, { home });
   assert.equal(preview.categories.find((category) => category.label === "Memories").conflict, true);
-  assert.match(preview.command, /^node ".*main\.js" import ".*Wingman export 2026-11-27" --replace$/);
+  assert.match(preview.command, /^node '.*main\.js' import '.*Wingman export 2026-11-27' --replace$/);
   assert.ok(preview.notMoved.length > 3);
+});
+
+// #405: the command is pasted into the user's shell, so a folder name must stay text.
+test("the import command quotes the folder for the user's shell, so a folder name never runs", async () => {
+  const { importPreviewForDesktop, shellArgument } = await import("../src/data-transfer.js");
+  assert.equal(shellArgument("C:\\x$(calc)`\"'y’", "win32"), "'C:\\x$(calc)`\"''y’’'");
+  assert.equal(shellArgument("/x/$(id)`id`\"'y", "linux"), "'/x/$(id)`id`\"'\\''y'");
+  const parent = fresh("hostile");
+  const folder = join(parent, "export$(touch PWNED)`touch PWNED2`'quoted'");
+  exportData(folder, { home: machineA() });
+  const windows = importPreviewForDesktop(folder, { home: fresh("f"), platform: "win32" }).command;
+  assert.ok(windows.endsWith(" import '" + folder.replace(/'/g, "''") + "'"), windows);
+  if (process.platform === "win32") return;
+  // Run what the user would paste, with "node" standing in as a function that prints its arguments.
+  const posix = importPreviewForDesktop(folder, { home: fresh("g"), platform: "linux" }).command;
+  const { execFileSync } = await import("node:child_process");
+  const out = execFileSync("bash", ["-c", `node() { printf '%s\\n' "$@"; }; ${posix}`], { cwd: parent, encoding: "utf8" });
+  assert.deepEqual(out.trim().split("\n").slice(1), ["import", folder]);
+  assert.ok(!existsSync(join(parent, "PWNED")) && !existsSync(join(parent, "PWNED2")));
 });

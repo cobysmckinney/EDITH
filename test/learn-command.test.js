@@ -293,7 +293,9 @@ test("unsafe or malformed /learn skills are refused with what to fix", () => {
 
 test("save_skill keeps its /author-skill rules when no /learn task is running", () => {
   assert.match(saveSkillTool({ name: "customer-refunds", content: refunds() }).error, /Start \/author-skill/);
-  assert.equal(saveSkillTool({ name: "Exact_Name", content: "Steps" }, { authorizedSkillName: "Exact_Name" }).action, "skill_saved");
+  assert.equal(saveSkillTool({ name: "exact-name", content: "Steps" }, { authorizedSkillName: "exact-name" }).action, "skill_saved");
+  // Only names a learned skill may have.
+  assert.match(saveSkillTool({ name: "Exact_Name", content: "Steps" }, { authorizedSkillName: "Exact_Name" }).error, /Start \/author-skill/);
   assert.equal(saveSkillTool({ name: "customer-refunds", content: refunds() }, { learningSource: sops }).action, "skill_learned");
 });
 

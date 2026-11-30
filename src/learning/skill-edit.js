@@ -5,12 +5,12 @@
 // any other change. Built-in skills are never changed.
 import { readBuiltInSkills } from "../built-in-skills.js";
 import { checkSkillText, safetyReasonText } from "./safety.js";
-import { readSkillFile, saveLearnedSkill, archiveSkill, SKILL_FILE_NAME } from "./skill-store.js";
+import { readSkillFile, saveLearnedSkill, archiveSkill, skillHasSource, SKILL_FILE_NAME } from "./skill-store.js";
 import { bodyDescription, lineDiff, renderSkillBody } from "./skill-file.js";
 import { listSuggestions, takeSuggestion } from "./state.js";
 
 // An edit that may not be saved. reasons are short codes (safety.js, or
-// built_in, missing_skill, stale, unchanged, not_editable).
+// built_in, missing_skill, learned_from_source, stale, unchanged, not_editable).
 export class SkillEditError extends Error {
   constructor(message, reasons = []) {
     super(message);
@@ -84,6 +84,9 @@ export function approveEditedSuggestion(id, text) {
   const merged = suggestion.kind === "merge" ? suggestion.from : [];
   if (suggestion.kind === "merge" && (proposal.current === null || merged.some((other) => !readSkillFile(other)))) {
     throw new SkillEditError("One of the skills to merge no longer exists; reject this suggestion.", ["missing_skill"]);
+  }
+  if (suggestion.kind === "merge" && [name, ...merged].some(skillHasSource)) {
+    throw new SkillEditError("One of the skills to merge was learned from your documents (/learn) since this was suggested; reject this suggestion.", ["learned_from_source"]);
   }
   const body = checkedText(text, proposal.current ?? "");
   takeSuggestion(id);
