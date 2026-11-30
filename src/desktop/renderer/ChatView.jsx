@@ -374,7 +374,7 @@ export function ChatView({ chat, summary, bot = null, providers, overview, setup
       <PlanPanel plan={chat.plan} />
       <StuckStop phase={chat.phase} busy={busy} onForceQuit={actions.forceQuit} />
       <div id="status" role="status" aria-live="polite" className={activeTurn || !phaseText ? 'sr-only' : 'status-line'}>{phaseText}</div>
-      {!busy && !waiting && <ContinuingChip continuation={chat.continuation} onNewTask={() => actions.submit(chat.id, '/task new', [])} />}
+      {!busy && !waiting && <ContinuingChip continuation={chat.continuation} onNewTask={() => actions.submit(chat.id, '/task new', []).catch(actions.report)} />}
       <FolderBar directory={chat.meta?.directory} ready={Boolean(chat.meta)} disabled={busy || waiting}
         onPick={() => actions.pickDirectory(chat.id)} onClear={() => actions.clearDirectory(chat.id)} onOpen={() => actions.openDirectory(chat.id)} />
       <div className="composer-dock">

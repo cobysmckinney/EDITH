@@ -59,12 +59,10 @@ const ChatItem = memo(function ChatItem({ summary, selected, now, onSelect, onRe
   const time = relativeTime(summary.settled ? summary.settledAt : summary.lastActivity, now);
   const sub = view.detail || view.label || (summary.settled ? `Settled${time ? ` · ${time}` : ''}` : time) || 'Idle';
   const settleLabel = summary.settled ? 'Reopen' : 'Settle';
-  useEffect(() => {
-    if (!menu) return undefined;
-    const close = () => setMenu(false);
-    window.addEventListener('click', close);
-    return () => window.removeEventListener('click', close);
-  }, [menu]);
+  // One menu at a time: any press outside it closes it (a right-click on
+  // another chat too), and so does Escape wherever focus is.
+  const menuRef = useRef(null);
+  useDismiss(menu, menuRef, () => setMenu(false), { escape: true });
   return <li className={`chat-item status-${view.status}${summary.settled ? ' settled' : ''}${selected ? ' selected' : ''}`} data-chat-id={summary.id}
     onContextMenu={event => { event.preventDefault(); setMenu(true); }}>
     {renaming
@@ -84,7 +82,7 @@ const ChatItem = memo(function ChatItem({ summary, selected, now, onSelect, onRe
       <button type="button" className="icon-button" aria-label={`Rename ${title}`} title="Rename" onClick={() => setRenaming(true)}><Icon name="pencil" size={13} /></button>
       <button type="button" className="icon-button chat-close" aria-label={`Close ${title}`} title="Close chat" onClick={() => onClose(summary.id)}>×</button>
     </span>}
-    {menu && <div className="chat-menu" role="menu" aria-label={`${title} actions`} onKeyDown={event => { if (event.key === 'Escape') setMenu(false); }}>
+    {menu && <div ref={menuRef} className="chat-menu" role="menu" aria-label={`${title} actions`}>
       {(summary.settled || canSettle(summary)) && <button type="button" role="menuitem" onClick={() => { setMenu(false); onSettle(summary.id, !summary.settled); }}>{settleLabel}</button>}
       <button type="button" role="menuitem" autoFocus onClick={() => { setMenu(false); setRenaming(true); }}>Rename</button>
       <button type="button" role="menuitem" onClick={() => { setMenu(false); onClose(summary.id); }}>Close chat</button>

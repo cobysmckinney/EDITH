@@ -134,14 +134,18 @@ function useBrowserPanel() {
   // Shows the browser (a link from an artifact opens there).
   const show = useCallback(() => { setOpen(true); setShows(value => value + 1); }, []);
   // The user asked for a chat or a page while the browser may have the whole
-  // pane: make room for it. Says whether the sidebar has to give way for that.
+  // pane: make room for it. The side pane may hold an artifact instead
+  // (artifactOpen), which shares the browser's width. Returns
+  // panelShowingMain's answer: whether the side pane stays open and whether
+  // the sidebar has to give way for that.
   // (Not the user closing the panel: Wingman opening a page still opens it.)
   const panel = useRef({ open, wide });
   panel.current = { open, wide };
-  const showMain = useCallback(sidebarCollapsed => {
-    const next = panelShowingMain(panel.current, window.innerWidth, sidebarCollapsed);
-    setOpen(next.open); setWide(next.wide);
-    return next.collapseSidebar;
+  const showMain = useCallback((sidebarCollapsed, artifactOpen = false) => {
+    const { open: browserOpen, wide: browserWide } = panel.current;
+    const next = panelShowingMain({ open: browserOpen || artifactOpen, wide: browserWide }, window.innerWidth, sidebarCollapsed);
+    setOpen(browserOpen && next.open); setWide(next.wide);
+    return next;
   }, []);
   return { view, open, wide, focusAddress, windowWidth, shows, toggle, close, show, showMain, toggleWide: useCallback(() => setWide(value => !value), []) };
 }
@@ -165,7 +169,7 @@ function useArtifactPanel(chat, browserShows) {
   const id = chat ? open[chat.id] : null;
   // An artifact no longer listed (a new conversation in the chat) is not shown.
   const artifact = id ? chat.artifacts.find(item => item.id === id) ?? null : null;
-  return { artifact, front, openArtifact, closeArtifact };
+  return { artifact, front, opened: open, openArtifact, closeArtifact };
 }
 
 // Offers the feature tour once per launch, when the shown chat is ready and
@@ -232,10 +236,15 @@ export function App() {
   const collapsedRef = useRef(collapsed);
   collapsedRef.current = collapsed;
   // Shows a page (or the chat) in the main pane, also when the browser has
-  // the whole pane: what the user asked for must not open behind it.
-  const openPage = useCallback(target => {
+  // the whole pane: what the user asked for must not open behind it. The
+  // same goes for an artifact of the chat to be shown (chatId; the selected
+  // one by default), which closes when no room is left beside it.
+  const openPage = useCallback((target, chatId = storeRef.current.selectedChatId) => {
     setPage(target);
-    if (browser.showMain(collapsedRef.current)) { sidebarHiddenForPanel.current = true; setCollapsed(true); }
+    const artifactOpen = target === 'chat' && Boolean(chatId) && artifactsRef.current?.opened[chatId] != null;
+    const next = browser.showMain(collapsedRef.current, artifactOpen);
+    if (next.collapseSidebar) { sidebarHiddenForPanel.current = true; setCollapsed(true); }
+    if (artifactOpen && !next.open) artifactsRef.current.closeArtifact(chatId);
   }, []);
 
   const selectedId = store.selectedChatId;
@@ -310,7 +319,7 @@ export function App() {
 
   const closeSidebarIfNarrow = () => { if (window.matchMedia?.(NARROW).matches) setCollapsed(true); };
   const select = useCallback(chatId => {
-    openPage('chat');
+    openPage('chat', chatId);
     closeSidebarIfNarrow();
     dispatch({ type: 'select', chatId });
     api.chats.activate(chatId).catch(report);
@@ -623,7 +632,7 @@ export function App() {
       waiting={hiddenRequest} onShowChat={select} onWide={browser.toggleWide} onClose={browser.close} onError={report} />}
     {artifactShown && <ArtifactPanel key={chat.id} chatId={chat.id} artifact={artifacts.artifact} artifacts={chat.artifacts} solo={browserSolo} canSplit={browserFits} wide={browser.wide}
       onWide={browser.toggleWide} onPick={id => artifacts.openArtifact(chat.id, id)} onClose={() => artifacts.closeArtifact(chat.id)}
-      onOpenLink={url => { api.browser.open(url).then(browser.show, report); }} onError={report} />}
+      onOpenLink={url => { api.browser.open(url).then(browser.show, report); }} waiting={hiddenRequest} onShowChat={select} onError={report} />}
     <ActivityDrawer open={store.drawerOpen} chatId={selectedId} onClose={() => dispatch({ type: 'drawer', open: false })} onOpenUsage={() => navigate('usage')} entries={activity}
       reasoning={Boolean(chat?.reasoning)} onReasoningChange={visible => dispatch({ type: 'reasoning', chatId: selectedId, visible })} refresh={refresh} onError={report} />
     <Splash ready={launched} version={store.updateStatus?.current?.version} onGone={() => setSplashGone(true)} />

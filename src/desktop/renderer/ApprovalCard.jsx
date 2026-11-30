@@ -53,8 +53,9 @@ function TargetHosts({ targets }) {
 function CredentialCard({ prompt, onCredential }) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const cardRef = useRef(null);
   const first = useRef(null);
-  useEffect(() => { first.current?.focus(); }, [prompt.id]);
+  usePromptFocus(prompt.id, cardRef, first);
   const cancel = () => { setPassword(''); onCredential(null); };
   const submit = event => {
     event.preventDefault();
@@ -63,7 +64,7 @@ function CredentialCard({ prompt, onCredential }) {
     setPassword('');
     onCredential(value);
   };
-  return <section id="prompt" className="prompt-card" data-kind="credential" aria-labelledby="prompt-title"
+  return <section id="prompt" ref={cardRef} tabIndex={-1} className="prompt-card" data-kind="credential" aria-labelledby="prompt-title"
     onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); cancel(); } }}>
     <form id="prompt-form" onSubmit={submit} autoComplete="off">
       <header className="prompt-head">
@@ -141,11 +142,15 @@ function ApprovalCard({ prompt, onAnswer }) {
 // Wingman the question was not answered; the task goes on either way.
 function AskCard({ prompt, onAnswer }) {
   const [value, setValue] = useState('');
+  const cardRef = useRef(null);
   const first = useRef(null);
-  useEffect(() => { first.current?.focus(); }, [prompt.id]);
+  // Focus as for an approval (usePromptFocus): an answer half-typed into the
+  // message box must not land in this field, and a choice accepts nothing
+  // for a moment after the question appears.
+  const armed = usePromptFocus(prompt.id, cardRef, first);
   const items = Array.isArray(prompt.items) ? prompt.items : [];
   const submit = event => { event.preventDefault(); if (value.trim()) onAnswer(value); };
-  return <section id="prompt" className="prompt-card ask-card" data-kind="question" aria-labelledby="prompt-title" onKeyDown={useEscape(onAnswer)}>
+  return <section id="prompt" ref={cardRef} tabIndex={-1} className="prompt-card ask-card" data-kind="question" aria-labelledby="prompt-title" onKeyDown={useEscape(onAnswer)}>
     <form id="prompt-form" onSubmit={submit}>
       <header className="prompt-head">
         <span className="prompt-icon" aria-hidden="true">?</span>
@@ -154,7 +159,8 @@ function AskCard({ prompt, onAnswer }) {
         <button id="dismiss" type="button" className="icon-button" onClick={() => onAnswer(null)} aria-label="Dismiss question">×</button>
       </header>
       {items.length > 0 && <div className="choices" role="group" aria-label="Choices">
-        {items.map(item => <button type="button" className="choice" key={item.key} onClick={() => onAnswer(String(item.key))}>{item.label}</button>)}
+        {items.map(item => <button type="button" className="choice" key={item.key} aria-disabled={!armed}
+          onClick={() => { if (armed) onAnswer(String(item.key)); }}>{item.label}</button>)}
       </div>}
       <input ref={first} id="prompt-input" type="text" value={value} onChange={event => setValue(event.target.value)} maxLength={10000}
         autoComplete="off" aria-label="Your answer" placeholder={items.length ? 'Or type your own answer' : 'Your answer'} />
@@ -169,11 +175,13 @@ function AskCard({ prompt, onAnswer }) {
 // Choice, text and editor prompts (setup, settings, workspace instructions).
 function QuestionCard({ prompt, onAnswer }) {
   const [value, setValue] = useState(prompt.initial || '');
+  const cardRef = useRef(null);
   const first = useRef(null);
-  useEffect(() => { first.current?.focus(); }, [prompt.id]);
+  // The first choice or the field, by the same rule as AskCard.
+  const armed = usePromptFocus(prompt.id, cardRef, first);
   const submit = event => { event.preventDefault(); onAnswer(value); };
   const change = event => setValue(event.target.value);
-  return <section id="prompt" className="prompt-card" data-kind={prompt.kind} aria-labelledby="prompt-title" onKeyDown={useEscape(onAnswer)}>
+  return <section id="prompt" ref={cardRef} tabIndex={-1} className="prompt-card" data-kind={prompt.kind} aria-labelledby="prompt-title" onKeyDown={useEscape(onAnswer)}>
     <form id="prompt-form" onSubmit={submit}>
       <header className="prompt-head">
         <div><h2 id="prompt-title">{prompt.title || 'Wingman needs an answer'}</h2>
@@ -182,7 +190,7 @@ function QuestionCard({ prompt, onAnswer }) {
       </header>
       {prompt.kind === 'choice' && <div className="choices" role="group" aria-label={prompt.title || 'Choices'}>
         {(Array.isArray(prompt.items) ? prompt.items : []).map((item, index) => <button ref={index === 0 ? first : null} type="button" className="choice"
-          key={item.key} onClick={() => onAnswer(String(item.key))}>{item.label}</button>)}
+          key={item.key} aria-disabled={!armed} onClick={() => { if (armed) onAnswer(String(item.key)); }}>{item.label}</button>)}
       </div>}
       {prompt.kind === 'editor' && <textarea ref={first} id="prompt-input" value={value} onChange={change} maxLength={100000} aria-label={prompt.label || 'Text'} />}
       {prompt.kind === 'input' && <input ref={first} id="prompt-input" type={prompt.secret ? 'password' : 'text'} value={value} onChange={change}
