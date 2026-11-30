@@ -981,6 +981,19 @@ try {
     await pageUntil("window.checks.fetch !== undefined");
     assert.deepEqual(await pageJs('window.checks'), { bridge: 'undefined', require: 'undefined', fetch: 'blocked' });
     assert.equal(await pageJs('location.origin'), 'null');
+    // No window of the system's from the page: print() is ignored (sandboxed,
+    // without allow-modals), also in a frame it makes, and no file picker.
+    const ignored = [];
+    const onConsole = (...args) => { const text = String(args[0]?.message ?? args[2] ?? ''); if (/print\(\)/.test(text)) ignored.push(text); };
+    artifactPage().on('console-message', onConsole);
+    // (A frame's own script prints: the page cannot reach into its frame,
+    // each sandboxed document being an origin of its own.)
+    assert.equal(await pageJs("(() => { window.print(); const frame = document.createElement('iframe'); frame.srcdoc = '<script>print()<' + '/script>'; document.body.appendChild(frame); return typeof window.showOpenFilePicker; })()"), 'undefined');
+    for (let i = 0; i < 200 && ignored.length < 2; i++) await new Promise(resolve => setTimeout(resolve, 25));
+    artifactPage().off('console-message', onConsole);
+    await pageJs("document.querySelector('iframe')?.remove(); true");
+    assert.equal(ignored.length, 2, 'both print() calls were ignored');
+    assert.match(ignored[0], /allow-modals/);
     const pageUrl = artifactPage().getURL();
     await pageJs("document.getElementById('link').click(); true");
     await until("!!document.querySelector('.artifact-link')");

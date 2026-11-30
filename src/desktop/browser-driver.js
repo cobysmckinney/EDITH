@@ -17,6 +17,8 @@ import { fillQuestion, fillRefusal, fillStopMessage } from "../browser/fill-form
 import { tableResult } from "../browser/page-table.js";
 
 const COMMAND_TIMEOUT_MS = 10_000;
+// The whole setup of a tab's connection (connect).
+const CONNECT_TIMEOUT_MS = 15_000;
 const LOAD_TIMEOUT_MS = 20_000;
 const SETTLE_MS = 150;
 const SETTLE_LOAD_MS = 8_000;
@@ -82,8 +84,10 @@ function evaluationError(details) {
 // onPageRequest(request) is called when the page asks for what would open a
 // system window: { kind: "print" }, or { kind: "file_chooser", multiple,
 // setFiles(paths) } for a file field (setFiles gives the field its files);
-// saveTable(csv) stores a table read with save and returns its path.
-export function createPageDriver(webContents, { isDisplayed = () => true, saveImage, saveTable, onDialogChange = () => {}, waitingForUser = () => false, onPageRequest = () => {} } = {}) {
+// saveTable(csv) stores a table read with save and returns its path;
+// connectTimeoutMs bounds setting up the tab's connection.
+export function createPageDriver(webContents, { isDisplayed = () => true, saveImage, saveTable, onDialogChange = () => {}, waitingForUser = () => false, onPageRequest = () => {},
+  connectTimeoutMs = CONNECT_TIMEOUT_MS } = {}) {
   const debug = webContents.debugger;
   const dialogToken = randomBytes(12).toString("hex");
   let worldContextId = null;
@@ -164,11 +168,14 @@ export function createPageDriver(webContents, { isDisplayed = () => true, saveIm
   debug.on("detach", (_event, reason) => { if (reason === "target closed") targetClosed = true; attached = null; worldContextId = null; if (heldDialogs.length) { heldDialogs = []; dialogsChanged(); } });
 
   // One connection, set up once; callers arriving meanwhile wait for the same setup.
+  // A page that does not answer its setup in time is tried again next time,
+  // instead of holding the tab for good.
   let attached = null;
   function attach() {
     if (!attached || !debug.isAttached()) {
-      attached = connect();
-      attached.catch(() => { attached = null; });
+      const setup = withTimeout(connect(), connectTimeoutMs, "The page did not respond in time. It may be busy; try again in a moment.");
+      attached = setup;
+      setup.catch(() => { if (attached === setup) attached = null; });
     }
     return attached;
   }

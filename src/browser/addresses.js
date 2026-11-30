@@ -44,3 +44,20 @@ export function uniquePath(folder, name, exists = existsSync) {
   }
   return join(folder, `${stem} ${Date.now()}${extension}`);
 }
+
+// Whether a download may not be saved at a path: a file has it, or a
+// download still in progress will (Chromium writes under another name until
+// it is done). entries: { path, state } of the browser's downloads.
+export function downloadPathTaken(path, entries, exists = existsSync) {
+  const key = (value) => (process.platform === "win32" ? value.toLowerCase() : value);
+  return exists(path) || entries.some((entry) => entry.state === "progressing" && key(entry.path) === key(path));
+}
+
+// Keeps at most max downloads, newest first: the oldest finished ones go,
+// and one still in progress stays (it is still reported and waited for).
+export function trimDownloads(entries, max) {
+  for (let index = entries.length - 1; index >= 0 && entries.length > max; index--) {
+    if (entries[index].state !== "progressing") entries.splice(index, 1);
+  }
+  return entries;
+}

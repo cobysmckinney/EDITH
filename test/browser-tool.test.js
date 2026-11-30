@@ -23,7 +23,7 @@ const { default: browserFeature, browserTool, BROWSER_TOOL_NAME } = await import
 const { availableFeatures, featureList } = await import("../src/features/index.js");
 const { pageDialogScript, parseDialogRequest, dialogResponse, DIALOG_PATH } = await import("../src/browser/page-dialogs.js");
 const { pageAgentCall, pageAgent } = await import("../src/browser/page-agent.js");
-const { browserUserAgent, addressToUrl, safeFileName, uniquePath } = await import("../src/browser/addresses.js");
+const { browserUserAgent, addressToUrl, safeFileName, uniquePath, downloadPathTaken, trimDownloads } = await import("../src/browser/addresses.js");
 const { keyEvents, createPageDriver } = await import("../src/desktop/browser-driver.js");
 const certificates = await import("../src/browser/client-certificates.js");
 const { alwaysAllowRule, ruleMatches, parseRules, decideApproval } = await import("../src/approvals.js");
@@ -358,6 +358,22 @@ test("the browser identifies as a plain browser and saves downloads under free n
   const taken = new Set([join(fixture, "invoice.pdf"), join(fixture, "invoice (1).pdf")]);
   assert.equal(uniquePath(fixture, "invoice.pdf", (path) => taken.has(path)), join(fixture, "invoice (2).pdf"));
   assert.equal(uniquePath(fixture, "notes", () => false), join(fixture, "notes"));
+  // Two downloads of the same name at once: the second does not take the
+  // first one's path while it is still in progress (its file is not there yet).
+  const downloads = [{ path: join(fixture, "report.pdf"), state: "progressing" }, { path: join(fixture, "old.pdf"), state: "completed" }];
+  const inUse = (path) => downloadPathTaken(path, downloads, () => false);
+  assert.equal(uniquePath(fixture, "report.pdf", inUse), join(fixture, "report (1).pdf"));
+  assert.equal(uniquePath(fixture, "old.pdf", inUse), join(fixture, "old.pdf"), "a finished download's path is free unless its file is there");
+  assert.equal(downloadPathTaken(join(fixture, "x.pdf"), [], (path) => path.endsWith("x.pdf")), true);
+});
+
+test("the download list keeps the downloads still in progress", () => {
+  const entries = [{ id: "d4", state: "completed" }, { id: "d3", state: "progressing" }, { id: "d2", state: "completed" }, { id: "d1", state: "progressing" }];
+  assert.deepEqual(trimDownloads(entries, 2).map((entry) => entry.id), ["d3", "d1"]);
+  const finished = [{ id: "d3", state: "completed" }, { id: "d2", state: "interrupted" }, { id: "d1", state: "cancelled" }];
+  assert.deepEqual(trimDownloads(finished, 2).map((entry) => entry.id), ["d3", "d2"]);
+  const busy = [{ id: "d2", state: "progressing" }, { id: "d1", state: "progressing" }];
+  assert.deepEqual(trimDownloads(busy, 1).map((entry) => entry.id), ["d2", "d1"], "never drops one still in progress");
 });
 
 test("the address bar opens an address as typed, or searches", () => {
@@ -491,6 +507,17 @@ test("a load held for the user's certificate is reported at once, not waited out
   const idle = createPageDriver(stalledPage()).navigate("https://slow.example/", controller.signal);
   controller.abort(new Error("Cancelled."));
   await assert.rejects(idle, /Cancelled/);
+});
+
+test("a page that does not answer its connection setup is tried again, not held for good", async () => {
+  let enables = 0;
+  const page = stalledPage();
+  // The first setup hangs at Page.enable; later ones are answered.
+  page.debugger.sendCommand = (method) => (method === "Page.enable" && ++enables === 1 ? new Promise(() => {}) : Promise.resolve({}));
+  const driver = createPageDriver(page, { connectTimeoutMs: 50 });
+  await assert.rejects(driver.prepare(), /did not respond in time/);
+  await driver.prepare();
+  assert.equal(enables, 2, "the second call set the connection up again");
 });
 
 // --- Scheduled runs and the hand-off (#233, #234) ---------------------------
