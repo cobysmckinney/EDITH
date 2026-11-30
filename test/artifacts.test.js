@@ -195,6 +195,24 @@ test("a deck description is checked before anything is written", () => {
   assert.equal(imageInfo(Buffer.from("not an image at all, just some text bytes")), null);
 });
 
+test("a deck refuses characters a presentation cannot hold, and its title drops them (#387)", async () => {
+  const refused = (slide, pattern) => assert.throws(() => validateDeckSpec({ slides: [slide] }), pattern);
+  refused({ title: "a\uFFFFb" }, /Slide 1 title contains U\+FFFF, a character a presentation cannot hold/);
+  refused({ title: "a", bullets: ["ok", "x\uFFFE"] }, /bullets\[2\].*contains U\+FFFE/);
+  refused({ title: "a", table: { columns: ["A"], rows: [["\uD800"]] } }, /rows\[1\]\[1\] contains U\+D800/);
+  refused({ title: "a", chart: { categories: ["x\uFFFF"], series: [{ values: [1] }] } }, /categories\[1\] contains U\+FFFF/);
+  refused({ title: "a", notes: "\uDC00" }, /notes contains U\+DC00/);
+  // A title is a name: such a character becomes a space, and the limit never leaves half of a pair.
+  assert.equal(store.cleanTitle("Q3\uFFFFreview\uD800"), "Q3 review");
+  assert.equal(store.cleanTitle(`${"x".repeat(119)}😀`), "x".repeat(119));
+  assert.equal(checkCreateRequest({ type: "pptx", title: "Plan\uFFFE B", slides: [{ title: "a" }] }).title, "Plan B");
+  // Ordinary text, emoji included, is written and reads back.
+  const written = await writeDeck(validateDeckSpec({ slides: [{ title: "Café 😀", bullets: ["naïve — “quoted”"] }] }), { title: store.cleanTitle("Deck\uFFFF😀") });
+  const preview = parsePresentation(written.bytes);
+  assert.match(JSON.stringify(preview.slides[0]), /Café 😀/);
+  assert.match(zipParts(written.bytes, () => {}).read("docProps/core.xml"), /<dc:title>Deck 😀<\/dc:title>/);
+});
+
 // --- Previews: built from the file, and nothing in it is markup ---------------------------------
 
 const HOSTILE = "</td><script>alert(1)</script><img src=x onerror=alert(2)>\"'&";
