@@ -196,6 +196,17 @@ export function assessHostAdd(args = {}, { headless = false, hosts, credentialSt
   } catch { return null; }
 }
 
+// Removing a protected host asks like removing its protection does: a host
+// added again under the same address would otherwise run without it.
+export function assessHostRemove(args = {}, { headless = false, hosts } = {}) {
+  try {
+    const host = getHost(args.name, hosts ?? readHosts());
+    if (!host) return null;
+    const lost = missingProtections({}, host);
+    return protectionAssessment("host_remove", host, lost.map((label) => `removes ${host.name} and with it its ${label} protection`), headless);
+  } catch { return null; }
+}
+
 function hostAdd(args = {}, { headless } = {}) {
   // Defense in depth: the dispatcher already assessed this call.
   const assessment = assessHostAdd(args, { headless: headless?.() === true });
@@ -214,7 +225,9 @@ function hostUpdate(args = {}, { headless } = {}) {
   } catch (error) { return fail(error); }
 }
 
-function hostRemove(args = {}) {
+function hostRemove(args = {}, { headless } = {}) {
+  const assessment = assessHostRemove(args, { headless: headless?.() === true });
+  if (assessment?.blocked) return assessment.blocked;
   try {
     const host = removeHost(args.name);
     let credentialRemoved = false;
@@ -336,7 +349,7 @@ export default {
     host_facts: hostFacts,
     host_note: hostNote,
   },
-  assess: { run_remote: (args, options) => assessRemoteCommand(args, options), host_update: assessHostUpdate, host_add: assessHostAdd },
+  assess: { run_remote: (args, options) => assessRemoteCommand(args, options), host_update: assessHostUpdate, host_add: assessHostAdd, host_remove: assessHostRemove },
   context: environmentContext,
   guidance: "Remote hosts: the ENVIRONMENT section lists inventory hosts (host_list for details). Check host_facts before investigating a host and refresh it when stale instead of rediscovering the environment; record durable quirks with host_note. Use run_remote for commands on inventory hosts (not ad-hoc Invoke-Command in run_shell); health_check_run and event_log_query take host too. Never ask for passwords in chat: host_credential_set opens a secure prompt.",
 };

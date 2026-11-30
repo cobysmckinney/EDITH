@@ -636,6 +636,15 @@ test("host_update and host_add always ask before protection is dropped, and are 
   assert.equal(hosts.getHost("guard01").read_only, true);
   assert.equal(hosts.getHost("guard01b"), null);
   assert.equal(feature.handlers.host_update({ name: "guard01", notes: "kept" }, { headless: () => true }).action, "host_updated");
+  // Removing the host and adding it again would drop its protection too.
+  const removal = feature.assess.host_remove({ name: "guard01" });
+  assert.deepEqual(removal.policy.reasons, ["removes guard01 and with it its read-only protection", "removes guard01 and with it its production protection"]);
+  assert.equal(decideApproval({ name: "host_remove", args: { name: "guard01" } }, { readOnly: false, confirmTools: false, policy: removal.policy }).decision, "ask");
+  assert.match(feature.handlers.host_remove({ name: "guard01" }, { headless: () => true }).error, /host_remove removes guard01.*unattended run has no one to ask/);
+  assert.equal(hosts.getHost("guard01").production, true);
+  hosts.addHost({ name: "plain01", address: "plain01.corp.example" });
+  assert.equal(feature.assess.host_remove({ name: "plain01" }, { headless: true }), null);
+  assert.equal(feature.handlers.host_remove({ name: "plain01" }, { headless: () => true }).action, "host_removed");
   // The dispatcher asks the feature about both tools (Windows: the admin pack is loaded).
   if (windows) {
     assert.deepEqual((await features.assessFeatureTool({ name: "host_update", args: { name: "guard01", production: false } })).policy.reasons, ["removes the production protection of guard01"]);

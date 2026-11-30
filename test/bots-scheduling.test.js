@@ -199,6 +199,13 @@ test("update_scheduled_task changes a task from chat, and unattended runs cannot
   assert.match(schedule.updateScheduledTaskTool({ id: "nope" }).error, /No scheduled task/);
 });
 
+test("unattended runs cannot create or cancel scheduled tasks either", () => {
+  for (const name of ["schedule_task", "cancel_scheduled_task"]) {
+    assert.match(botsFeature.assess[name]({ id: "x" }, { headless: true }).blocked.error, /not available in unattended runs/, name);
+    assert.equal(botsFeature.assess[name]({ id: "x" }, { headless: false }), null, name);
+  }
+});
+
 test("Make this a bot moves the task to Bots with its runs, and nothing is left on Schedule", async () => {
   const task = schedule.addJob({ name: "Supplier check", schedule: "every 4h", prompt: "Check the supplier portal." });
   writeRun(task.id, "2026-11-26T08:00:00.000Z", "Needs attention", "The portal asked for a new password.");
