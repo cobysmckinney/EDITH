@@ -16,15 +16,48 @@
 // (through the same kind of request, answered at once). The file pickers of
 // the File System Access API are removed, so a site falls back to a file
 // field and to downloads; a file field's own chooser is intercepted by the
-// tab's DevTools connection (src/desktop/browser-driver.js).
+// tab's DevTools connection (src/desktop/browser-driver.js). A color field
+// opens no color window (on Windows, the system's): its click and showPicker()
+// do nothing, and Wingman is told the page asked, as for print (#396).
 
 export const DIALOG_PATH = "/__edith_dialog__/";
 export const DIALOG_URL_PATTERN = `*${DIALOG_PATH}*`;
 const TYPES = new Set(["alert", "confirm", "prompt"]);
 // Asked the same way, but never held: the page only says that it happened.
 export const PRINT_REQUEST = "print";
+export const COLOR_REQUEST = "color";
 const PICKERS = ["showOpenFilePicker", "showSaveFilePicker", "showDirectoryPicker"];
 const REMOVE_PICKERS = `for (const name of ${JSON.stringify(PICKERS)}) { try { delete window[name]; } catch { /* stays */ } }`;
+// A color field's chooser opens from its click (a key press on the field
+// clicks it too) or from showPicker(). Both are stopped before the page's own
+// scripts can see them, in this document and in the shadow roots its scripts
+// attach (a closed one hides the field from a listener on the window).
+// refused() is told once per click or call.
+const BLOCK_COLOR_CHOOSER = (refused) => `{
+  const { HTMLInputElement, Element } = window;
+  const isColorField = (node) => node instanceof HTMLInputElement && node.type === "color";
+  const stopped = new WeakSet();
+  const stopColorClick = (event) => {
+    if (stopped.has(event) || !isColorField(event.composedPath()[0])) return;
+    stopped.add(event);
+    event.preventDefault();
+    ${refused}
+  };
+  window.addEventListener("click", stopColorClick, true);
+  const attachShadow = Element.prototype.attachShadow;
+  Element.prototype.attachShadow = function (...parameters) {
+    const root = attachShadow.apply(this, parameters);
+    root.addEventListener("click", stopColorClick, true);
+    return root;
+  };
+  const showPicker = HTMLInputElement.prototype.showPicker;
+  if (showPicker) {
+    HTMLInputElement.prototype.showPicker = function (...parameters) {
+      if (isColorField(this)) { ${refused} return; }
+      return showPicker.apply(this, parameters);
+    };
+  }
+}`;
 const MAX_MESSAGE = 2_000;
 const MAX_ANSWER = 2_000;
 
@@ -50,6 +83,7 @@ export function pageDialogScript(token) {
   const print = () => { ask(${JSON.stringify(PRINT_REQUEST)}); };
   window.print = print;
   ${REMOVE_PICKERS}
+  ${BLOCK_COLOR_CHOOSER(`ask(${JSON.stringify(COLOR_REQUEST)});`)}
   // A window this page opens and fills in itself (a print view) is used
   // before anything else can reach it: its print is this page's.
   const open = window.open;
@@ -68,19 +102,21 @@ export function frameWindowScript() {
   return `(() => {
   window.print = () => {};
   ${REMOVE_PICKERS}
+  ${BLOCK_COLOR_CHOOSER("")}
 })();`;
 }
 
 // The dialog a held request asks for: { type, message, defaultText? }, or
 // null when the request is not one of this tab's dialogs. A page that asked
-// to print is { type: "print" }: there is nothing to hold or answer.
+// to print is { type: "print" }, and one that asked for a color window
+// { type: "color" }: there is nothing to hold or answer.
 export function parseDialogRequest(url, token) {
   let parsed;
   try { parsed = new URL(url); } catch { return null; }
   if (parsed.pathname !== `${DIALOG_PATH}${token}`) return null;
   let details;
   try { details = JSON.parse(parsed.searchParams.get("d") ?? ""); } catch { return null; }
-  if (details?.type === PRINT_REQUEST) return { type: PRINT_REQUEST };
+  if (details?.type === PRINT_REQUEST || details?.type === COLOR_REQUEST) return { type: details.type };
   if (!details || !TYPES.has(details.type)) return null;
   return {
     type: details.type, message: String(details.message ?? "").slice(0, MAX_MESSAGE),

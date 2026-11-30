@@ -34,12 +34,13 @@ const SITE_FORM = `<!doctype html><html><head><title>Smoke portal</title></head>
 </body></html>`;
 const SITE_ORDERS = '<!doctype html><title>Orders</title><h1>Orders</h1><p>Order 1042 is open.</p>';
 // A page that asks for what would open a window of the system's: a new tab,
-// a file chooser, printing.
+// a file chooser, printing, a color chooser.
 const SITE_WINDOWS = `<!doctype html><html><head><title>Smoke windows</title></head><body>
 <a href="/site/first" target="_blank" style="position:absolute;left:10px;top:10px;width:160px;height:30px">Open order</a>
 <input id="file" type="file" style="position:absolute;left:10px;top:60px;width:240px;height:30px">
 <button style="position:absolute;left:10px;top:110px;width:160px;height:30px" onclick="window.print(); document.getElementById('out').textContent = 'Printed'">Print</button>
 <p id="out" style="position:absolute;top:160px"></p>
+<input id="color" type="color" style="position:absolute;left:10px;top:200px;width:100px;height:30px">
 <script>document.getElementById('file').addEventListener('change', event => { document.getElementById('out').textContent = 'Chose ' + event.target.files[0].name; });</script>
 </body></html>`;
 // The first page of a tab that a page opened says what its first script found.
@@ -711,6 +712,10 @@ try {
     const printing = await edith('click', { tab: usersTab, x: 60, y: 125 });
     assert.match(String(printing.page_requests_refused), /does not print/);
     assert.equal(await windowsPage.executeJavaScript("document.getElementById('out').textContent"), 'Printed', 'print() returns at once');
+    // A color field opens no color window, from a click or from showPicker() (#396).
+    const coloring = await edith('click', { tab: usersTab, x: 40, y: 215 });
+    assert.match(String(coloring.page_requests_refused), /color picker/);
+    assert.equal(await windowsPage.executeJavaScript("(() => { const field = document.getElementById('color'); field.showPicker(); return field.value; })()", true), '#000000');
     // The user's own click, in a tab Wingman did not touch.
     const ownUrl = `${site}/site/windows?own`;
     await js(`window.edith.browser.open(${JSON.stringify(ownUrl)})`);

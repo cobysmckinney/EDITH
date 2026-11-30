@@ -10,6 +10,8 @@ const NOTES = {
     + "use operation upload with the file field's ref and the files' paths (take a snapshot if you have no ref for it).",
   print: () => "The page asked to print. Wingman's browser does not print: no print window was opened and nothing was printed. "
     + "If the user needs the page on paper or as a file, tell them; a download link on the page still works.",
+  color_chooser: () => "The page tried to open a color picker. Wingman's browser opens no color window, so no color was chosen. "
+    + "If the page has a text field for the color (a hex code such as #1a73e8), type it there; otherwise tell the user the color could not be set.",
 };
 
 export const PAGE_REQUEST_KINDS = Object.freeze(Object.keys(NOTES));

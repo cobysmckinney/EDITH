@@ -371,7 +371,7 @@ export function createBrowserManager({ profilePath, send = () => {}, screenshots
   }
 
   // The page asked for what would open a window of the system's: a file
-  // chooser, or printing. No such window opens for a page. What Wingman's own
+  // chooser, printing or a color chooser. No such window opens for a page. What Wingman's own
   // action led to is told with its result; the user's own click on a file
   // field gets Wingman's file window instead.
   function pageRequested(tab, request) {

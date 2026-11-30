@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { createScreenshotStore, pruneStaleScreenshots } from "../src/browser/screenshots.js";
 import { pageRequestNotes, PAGE_REQUEST_KINDS } from "../src/browser/page-requests.js";
-import { pageDialogScript, frameWindowScript, parseDialogRequest, DIALOG_PATH, PRINT_REQUEST } from "../src/browser/page-dialogs.js";
+import { pageDialogScript, frameWindowScript, parseDialogRequest, DIALOG_PATH, PRINT_REQUEST, COLOR_REQUEST } from "../src/browser/page-dialogs.js";
 import { createPageDriver } from "../src/desktop/browser-driver.js";
 
 const TOKEN = "ab12cd34ef56ab12cd34ef56";
@@ -23,9 +23,26 @@ function standInWindow() {
     open(_method, url) { this.url = url; }
     send() { requests.push(this.url); this.status = 200; this.responseText = JSON.stringify({ accept: false }); }
   }
-  const window = { print: () => "native", open: () => null };
+  // Elements and listeners, enough for a field's click and showPicker().
+  const listeners = [];
+  class Element { attachShadow() { const root = { addEventListener: (type, handler, capture) => listeners.push({ type, handler, capture, root }) }; return root; } }
+  class HTMLInputElement extends Element {
+    constructor(type) { super(); this.type = type; }
+    showPicker() { return "native"; }
+  }
+  const window = { print: () => "native", open: () => null, Element, HTMLInputElement,
+    addEventListener: (type, handler, capture) => listeners.push({ type, handler, capture, root: window }) };
   for (const name of PICKERS) window[name] = () => "native";
-  return { window, requests, run: (script) => new Function("window", "XMLHttpRequest", script)(window, Request) };
+  // A click on target: through the window, then through the shadow roots
+  // in it (shadowRoots), capturing. Says whether its default was prevented.
+  const click = (target, shadowRoots = []) => {
+    const event = { defaultPrevented: false, composedPath: () => [target], preventDefault() { this.defaultPrevented = true; } };
+    for (const root of [window, ...shadowRoots]) {
+      for (const listener of listeners) if (listener.root === root && listener.type === "click" && listener.capture) listener.handler(event);
+    }
+    return event.defaultPrevented;
+  };
+  return { window, requests, click, run: (script) => new Function("window", "XMLHttpRequest", script)(window, Request) };
 }
 
 // A tab's webContents for the driver: commands are recorded and answered
@@ -74,6 +91,36 @@ test("a page's print prints nothing and says that it was asked", () => {
   assert.deepEqual(parseDialogRequest(`https://shop.example${page.requests[0]}`, TOKEN), { type: PRINT_REQUEST });
   // Another tab's token: not this tab's request.
   assert.equal(parseDialogRequest(`https://shop.example${page.requests[0]}`, "ffffffffffffffffffffffff"), null);
+});
+
+test("a color field opens no color window, and the page's asking is told once (#396)", () => {
+  const page = standInWindow();
+  page.run(pageDialogScript(TOKEN));
+  const { HTMLInputElement, Element } = page.window;
+  const color = new HTMLInputElement("color");
+  assert.equal(page.click(color), true, "its click does nothing");
+  assert.equal(page.requests.length, 1);
+  assert.deepEqual(parseDialogRequest(`https://shop.example${page.requests[0]}`, TOKEN), { type: COLOR_REQUEST });
+  assert.equal(color.showPicker(), undefined, "showPicker() does nothing");
+  assert.equal(page.requests.length, 2);
+  // Other fields are left alone.
+  const date = new HTMLInputElement("date");
+  assert.equal(page.click(date), false);
+  assert.equal(date.showPicker(), "native");
+  assert.equal(page.click({ type: "color" }), false, "only an input element is a color field");
+  assert.equal(page.requests.length, 2);
+  // In a shadow root the page attaches (a closed one is not seen from the window), told once.
+  const root = new Element().attachShadow({ mode: "closed" });
+  assert.equal(page.click(color, [root]), true);
+  assert.equal(page.requests.length, 3);
+  // Another site's frame: the same, but it asks nothing of the tab.
+  const frame = standInWindow();
+  frame.run(frameWindowScript());
+  const framed = new frame.window.HTMLInputElement("color");
+  assert.equal(frame.click(framed), true);
+  assert.equal(framed.showPicker(), undefined);
+  assert.equal(frame.requests.length, 0);
+  assert.match(pageRequestNotes(["color_chooser"])[0], /color picker.*no color was chosen/);
 });
 
 test("a page finds no file picker of the system's, in its own window or another site's frame", () => {
@@ -176,6 +223,13 @@ test("a print request is answered at once and is never a dialog to answer", asyn
   tab.emit("Fetch.requestPaused", { requestId: "r2", request: request("ffffffffffffffffffffffff") });
   assert.equal(tab.sent.at(-1).method, "Fetch.continueRequest");
   assert.deepEqual(asked, ["print"]);
+  // A color field's request is answered the same way, and told as a color chooser (#396).
+  tab.sent.length = 0;
+  tab.emit("Fetch.requestPaused", { requestId: "r3", request: { url: `https://shop.example${DIALOG_PATH}${token}?d=${encodeURIComponent(JSON.stringify({ type: COLOR_REQUEST }))}` } });
+  await settle();
+  assert.deepEqual(asked, ["print", "color_chooser"]);
+  assert.equal(driver.pendingDialog(), null);
+  assert.deepEqual(tab.sent.map((command) => [command.method, command.params.requestId]), [["Fetch.fulfillRequest", "r3"]]);
   // A listener that throws does not break the page's connection.
   const broken = standInTab();
   createPageDriver(broken.webContents, { onPageRequest: () => { throw new Error("no"); } });
