@@ -558,6 +558,45 @@ test("the curator merges near-duplicates and archives unused skills; nothing is 
   assert.deepEqual(parseCuratorReply("nonsense", ["a-skill"]), []);
 });
 
+test("a skill given a source by /learn after a merge or archive was proposed is never merged or archived (#412)", async () => {
+  const { saveSkillText } = await import("../src/learning/skill-store.js");
+  const { queueSuggestion } = await import("../src/learning/state.js");
+  const { approveEditedSuggestion } = await import("../src/learning/skill-edit.js");
+  for (const [name, description] of [["clear-print-queue", "Clear a stuck print queue."], ["flush-print-jobs", "Flush stuck print jobs."], ["old-report", "Build the old weekly report."]]) {
+    applyProposal({ action: "create_skill", skill: skill({ name, description }) }, { mode: "auto", skills: [] });
+  }
+  const oldPath = join(SKILLS_DIR, "old-report.md");
+  const old = new Date(Date.now() - 90 * 86_400_000).toISOString();
+  writeFileSync(oldPath, readFileSync(oldPath, "utf8").replace(/created: .*/, `created: ${old}`).replace(/updated: .*/, `updated: ${old}`));
+  const fromSource = (name) => saveSkillText({ name, description: readSkillFile(name).meta.description, body: `# ${name}\n\nFrom the SOP.\n`, source: "SOPs/print.docx", mode: "update" });
+  // An auto pass: /learn (another chat) gives both a source while the model answers.
+  const reply = { text: JSON.stringify({ merges: [{ into: "clear-print-queue", from: ["flush-print-jobs"], reason: "same procedure",
+    skill: { description: "Clear stuck print jobs from the queue.", steps: "1. Stop-Service Spooler\n2. Start-Service Spooler" } }] }) };
+  const result = await runCurator({ skills: readUserSkills(), mode: "auto", callModel: async () => { fromSource("flush-print-jobs"); fromSource("old-report"); return reply; } });
+  assert.deepEqual(result.merged, []);
+  assert.equal(result.rejected, 1);
+  assert.deepEqual(result.archived, []);
+  for (const name of ["clear-print-queue", "flush-print-jobs", "old-report"]) assert.ok(existsSync(join(SKILLS_DIR, `${name}.md`)), name);
+  assert.equal(readSkillFile("clear-print-queue").meta.version, 1);
+
+  // Suggestions queued before the skill gained a source are refused on approval and stay listed to reject.
+  const archive = queueSuggestion({ kind: "archive", name: "clear-print-queue", reason: "Not used for 60 days." });
+  const merge = queueSuggestion({ kind: "merge", into: "flush-print-jobs", from: ["clear-print-queue"],
+    skill: { description: "Clear stuck print jobs.", steps: "1. Stop-Service Spooler" } });
+  const merge2 = queueSuggestion({ kind: "merge", into: "clear-print-queue", from: ["old-report"],
+    skill: { description: "Clear stuck print jobs.", steps: "1. Stop-Service Spooler" } });
+  fromSource("clear-print-queue");
+  for (const item of [archive, merge]) {
+    const refused = approveSuggestion(item.id, readUserSkills());
+    assert.equal(refused.status, "rejected");
+    assert.deepEqual(refused.reasons, ["learned_from_source"]);
+  }
+  assert.throws(() => approveEditedSuggestion(merge2.id, "# clear-print-queue\n\nMerged text.\n"), (error) => error.reasons?.[0] === "learned_from_source");
+  for (const name of ["clear-print-queue", "flush-print-jobs", "old-report"]) assert.ok(existsSync(join(SKILLS_DIR, `${name}.md`)), name);
+  assert.match(readSkillFile("clear-print-queue").body, /From the SOP/);
+  assert.deepEqual(listSuggestions().map((item) => item.id), [archive.id, merge.id, merge2.id]);
+});
+
 // --- Session search -------------------------------------------------------------------------
 
 test("session_search builds an index, updates it incrementally and ranks by relevance", () => {
