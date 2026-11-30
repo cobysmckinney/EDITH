@@ -5,8 +5,10 @@ import test, { after, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
+import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 const fixture = fs.mkdtempSync(join(tmpdir(), 'edith-schedule-'));
 const home = join(fixture, 'home');
 fs.mkdirSync(home);
@@ -46,6 +48,30 @@ test('writeJobs retries a transient rename failure and removes its temp file whe
   assert.deepEqual(fs.readdirSync(CONFIG_DIR).filter(name => name.endsWith('.tmp')), []);
   assert.equal(schedule.readJobs()[0].id, 'retry');
   fs.rmSync(SCHEDULE_PATH, { force: true });
+});
+
+test('job changes made by several processes at once are all kept, and no lock file is left (#408)', async () => {
+  const path = join(fixture, 'shared-schedule.json');
+  schedule.writeJobs([job('counted', { runs: 0 })], path);
+  const processes = 3, each = 40;
+  const script = join(fixture, 'update-together.mjs');
+  fs.writeFileSync(script, `const start = Number(process.argv[2]);
+    const { updateJobs } = await import(${JSON.stringify(pathToFileURL(join(import.meta.dirname, '..', 'src', 'schedule.js')).href)});
+    while (Date.now() < start) {}
+    for (let index = 0; index < ${each}; index++) {
+      updateJobs((jobs) => jobs.map((entry) => ({ ...entry, runs: entry.runs + 1 })), ${JSON.stringify(path)});
+      await new Promise((resolve) => setTimeout(resolve, 1));
+    }\n`);
+  const start = Date.now() + 1500;
+  const exits = await Promise.all(Array.from({ length: processes }, () => new Promise((resolve) => {
+    const child = spawn(process.execPath, [script, String(start)], { env: process.env, stdio: ['ignore', 'ignore', 'pipe'] });
+    let errors = '';
+    child.stderr.on('data', (chunk) => { errors += chunk; });
+    child.on('close', (code) => resolve({ code, errors }));
+  })));
+  for (const { code, errors } of exits) assert.equal(code, 0, errors);
+  assert.equal(schedule.readJobs(path)[0].runs, processes * each);
+  assert.deepEqual(fs.readdirSync(fixture).filter((name) => name.startsWith('shared-schedule.json.')), []);
 });
 
 test('cron rejects empty list items and empty range ends', () => {

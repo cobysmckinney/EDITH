@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { workspaceDirectory } from "./workspace.js";
 import { SCHEDULE_PATH } from "./constants.js";
-import { replaceStoreFile } from "./store-file.js";
+import { replaceStoreFile, withStoreLock } from "./store-file.js";
 
 const MAX_JOBS = 100;
 const MIN_INTERVAL_MINUTES = 5;
@@ -147,11 +147,16 @@ export function writeJobs(jobs, path = SCHEDULE_PATH) {
   replaceStoreFile(path, `${JSON.stringify({ jobs }, null, 2)}\n`);
 }
 
-// Read-modify-write in one step; `change` returns the new job list.
+// Read-modify-write in one step; `change` returns the new job list. The
+// scheduler, the desktop and terminal sessions all change the store, so the
+// step holds the store's lock: a change made meanwhile by another process is
+// never written over. `change` must be synchronous and not update jobs itself.
 export function updateJobs(change, path = SCHEDULE_PATH) {
-  const jobs = change(readJobs(path));
-  writeJobs(jobs, path);
-  return jobs;
+  return withStoreLock(path, () => {
+    const jobs = change(readJobs(path));
+    writeJobs(jobs, path);
+    return jobs;
+  });
 }
 
 // kind "bot" jobs are persistent task bots (src/bots.js): `prompt` is the
