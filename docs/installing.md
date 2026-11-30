@@ -40,7 +40,7 @@ From a git checkout or a copied folder, run `npm ci` once, then `npm start deskt
 
 Each finished step prints one line. In a console window the running step is a line that redraws: what it is doing, the runtime download's progress, the seconds so far. Redirected output gets the finished steps only, in plain ASCII; npm's or Windows' own words are shown only when a step fails.
 
-Options: `-AllUsers` (administrator) unpacks the runtime under Program Files/EDITH/electron and creates shortcuts for every user, for policies (such as AppLocker's default rules) that only allow programs from Program Files; Wingman uses that copy automatically. `-Remove` deletes the shortcuts (in an installed copy it uninstalls, below); `-NoDeps` skips npm ci; `-SkipRuntimeCheck` skips the runtime check; `-Node <path>` picks node.exe. Re-run it after moving the Wingman folder.
+Options: `-AllUsers` (administrator) unpacks the runtime under Program Files/EDITH/electron and creates shortcuts for every user, for policies (such as AppLocker's default rules) that only allow programs from Program Files; Wingman uses that copy automatically. Because every user's shortcut then runs Wingman's folder and node.exe, `-AllUsers` refuses either folder when anyone but administrators can change it (put both under Program Files). `-Remove` deletes the shortcuts (in an installed copy it uninstalls, below); `-NoDeps` skips npm ci; `-SkipRuntimeCheck` skips the runtime check; `-Node <path>` picks node.exe. Re-run it after moving the Wingman folder.
 
 ### Linux, or Git Bash on Windows
 

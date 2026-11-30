@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Icon } from './Icons.jsx';
-import { PageHeader, Empty, ExpandableRow, SearchField, useLoader, whenLabel } from './ui.jsx';
+import { PageHeader, Empty, ExpandableRow, SearchField, useLoader, useOfferedFilter, whenLabel } from './ui.jsx';
 import {
   filterChanges, hostsOf, statusesOf, statusLabel, statusTone, rollbackRequestText, verifyRequestText,
   diffLines, historyLines, outcomeLines, STATUS_LABELS,
@@ -77,13 +77,14 @@ function ChangeRow({ change, onCompose, onError }) {
 
 export function ChangesPage({ refresh, onError, onCompose }) {
   const { data, error } = useLoader(api.changes, refresh);
-  const [host, setHost] = useState('');
-  const [status, setStatus] = useState('');
   const [query, setQuery] = useState('');
   const changes = data?.changes ?? [];
-  const shown = filterChanges(changes, { host, status, query });
   const hosts = hostsOf(changes);
   const statuses = statusesOf(changes);
+  // The host filter is offered only when there is more than one host.
+  const [host, setHost] = useOfferedFilter(hosts.length > 1 ? hosts : []);
+  const [status, setStatus] = useOfferedFilter(['attention', ...statuses]);
+  const shown = filterChanges(changes, { host, status, query });
   return <main className="page" aria-label="Changes">
     <PageHeader title="Changes" description="What Wingman changed on this computer and your hosts, with the before → after diff. Rolling back is a request to Wingman, which asks you first.">
       <button className="outline-button" onClick={() => api.openFolder('changes').catch(onError)}><Icon name="folder" size={15} /> Open folder</button>

@@ -24,7 +24,7 @@ import { CONFIG_DIR, OPEN_CHATS_PATH, PACKAGE_ROOT } from '../constants.js';
 import { recordDiagnostic } from '../diagnostics.js';
 import { flushEventLog } from '../event-log.js';
 import { flushLedger } from '../usage.js';
-import { installRoot } from '../update/versions.js';
+import { installRoot, registerThisRelease } from '../update/versions.js';
 import { createBackgroundRegistry } from './background.js';
 import { prepareElectronRuntime, pruneElectronRuntimes, relaunchCommand } from './launch.js';
 import { loadModelSdk } from '../api.js';
@@ -150,6 +150,9 @@ async function notifyRun({ title, message, job, result }) {
 // same ~/.edith state; it quits and the existing window comes forward.
 const primaryInstance = app.requestSingleInstanceLock();
 if (!primaryInstance) app.quit();
+// The release this process runs stays installed until it exits, also after
+// its launcher has exited and while chats finish in the background (#381).
+else registerThisRelease(PACKAGE_ROOT);
 app.on('second-instance', () => {
   if (!window || window.isDestroyed()) return;
   if (window.isMinimized()) window.restore();
