@@ -492,6 +492,45 @@ test("approving a suggestion that cannot be applied keeps it in the queue", asyn
   assert.deepEqual(listSuggestions(), []);
 });
 
+test("an unreadable suggestion queue is never replaced, and queueing from several processes at once keeps every entry (#414)", async () => {
+  const { spawn } = await import("node:child_process");
+  const { pathToFileURL } = await import("node:url");
+  const { queueSuggestion, MAX_SUGGESTIONS } = await import("../src/learning/state.js");
+  const { learningView } = await import("../src/desktop/learning-data.js");
+  const queuePath = join(CONFIG_DIR, "learning", "suggestions.json");
+  mkdirSync(join(CONFIG_DIR, "learning"), { recursive: true });
+  writeFileSync(queuePath, '[{"id": "s-kept", "kind": "archive"');
+  assert.throws(() => queueSuggestion({ kind: "archive", name: "x" }), /not valid JSON/);
+  assert.throws(() => applyProposal({ action: "create_skill", skill: skill() }, { mode: "suggest", skills: [] }), /not valid JSON/);
+  assert.throws(() => rejectSuggestion("s-kept"), /not valid JSON/);
+  assert.equal(readFileSync(queuePath, "utf8"), '[{"id": "s-kept", "kind": "archive"');
+  // The Learning pages still open, showing nothing queued.
+  assert.deepEqual(learningView().suggestions, []);
+  rmSync(queuePath);
+  // Three processes queue at the same moment; none of their entries is lost.
+  const processes = 3, each = 15;
+  assert.ok(processes * each <= MAX_SUGGESTIONS);
+  const script = join(fixture, "queue-together.mjs");
+  const source = pathToFileURL(join(import.meta.dirname, "..", "src", "learning", "state.js")).href;
+  writeFileSync(script, `const start = Number(process.argv[2]); const worker = process.argv[3];
+    const { queueSuggestion } = await import(${JSON.stringify(source)});
+    while (Date.now() < start) {}
+    for (let index = 0; index < ${each}; index++) {
+      queueSuggestion({ kind: "archive", name: "skill-" + worker + "-" + index });
+      await new Promise((resolve) => setTimeout(resolve, 1));
+    }\n`);
+  const start = Date.now() + 1500;
+  const exits = await Promise.all(Array.from({ length: processes }, (_, worker) => new Promise((resolve) => {
+    const child = spawn(process.execPath, [script, String(start), String(worker)], { env: process.env, stdio: ["ignore", "ignore", "pipe"] });
+    let errors = "";
+    child.stderr.on("data", (chunk) => { errors += chunk; });
+    child.on("close", (code) => resolve({ code, errors }));
+  })));
+  for (const { code, errors } of exits) assert.equal(code, 0, errors);
+  assert.equal(new Set(listSuggestions().map((item) => item.name)).size, processes * each);
+  assert.deepEqual(readdirSync(join(CONFIG_DIR, "learning")).filter((name) => name.endsWith(".lock") || name.endsWith(".tmp")), []);
+});
+
 // --- Curator ------------------------------------------------------------------------------------
 
 test("the curator merges near-duplicates and archives unused skills; nothing is deleted", async () => {

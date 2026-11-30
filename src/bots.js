@@ -27,6 +27,7 @@ import { removeScheduledJob } from "./scheduler.js";
 import { containsSecret, redactText } from "./learning/redact.js";
 import { lineDiff } from "./learning/skill-file.js";
 import { recordDiagnostic } from "./diagnostics.js";
+import { withStoreLock } from "./store-file.js";
 
 export const MAX_NOTEBOOK_CHARS = 8_000;
 export const MAX_MISSION_CHARS = 8_000;
@@ -498,12 +499,26 @@ const exchangeText = (value) => {
 const validExchange = (entry) => entry && typeof entry === "object" && typeof entry.user === "string" && entry.user &&
   typeof entry.reply === "string" && typeof entry.at === "string" && !Number.isNaN(Date.parse(entry.at));
 
-// The queued exchanges, oldest first: [{ at, user, reply }].
+// The stored queue: a missing file is empty; one that cannot be read or
+// parsed throws, so a change never replaces the queue with an empty one.
+function readPendingChat(id) {
+  let text;
+  try { text = readFileSync(pendingChatPath(id), "utf8"); }
+  catch (error) {
+    if (error.code === "ENOENT") return [];
+    throw new Error(`Could not read the bot's queued chat (${error.code ?? "read failed"}); it was left unchanged.`, { cause: error });
+  }
+  let stored;
+  try { stored = JSON.parse(text); }
+  catch (error) { throw new Error("The bot's queued chat is not valid JSON; it was left unchanged.", { cause: error }); }
+  if (!Array.isArray(stored?.exchanges)) throw new Error("The bot's queued chat has an unexpected format; it was left unchanged.");
+  return stored.exchanges.filter(validExchange).slice(-MAX_PENDING_EXCHANGES);
+}
+
+// The queued exchanges, oldest first: [{ at, user, reply }]. A queue that
+// cannot be read is shown to runs and reviews as empty and left as it is.
 export function pendingChat(id) {
-  try {
-    const stored = JSON.parse(readFileSync(pendingChatPath(id), "utf8"));
-    return Array.isArray(stored?.exchanges) ? stored.exchanges.filter(validExchange).slice(-MAX_PENDING_EXCHANGES) : [];
-  } catch { return []; }
+  try { return readPendingChat(id); } catch { return []; }
 }
 
 function writePendingChat(id, exchanges) {
@@ -511,14 +526,23 @@ function writePendingChat(id, exchanges) {
   else rmSync(pendingChatPath(id), { force: true });
 }
 
+// The bot's chat (any window or terminal) and its runs and reviews change the
+// queue, so a change is a read-change-write under its lock.
+function changePendingChat(id, change) {
+  return withStoreLock(pendingChatPath(id), () => {
+    const exchanges = change(readPendingChat(id));
+    writePendingChat(id, exchanges);
+    return exchanges;
+  });
+}
+
 // Queues one exchange of the bot's chat. Returns the queue.
 export function recordChatExchange(id, { user, reply }, now = Date.now()) {
   requireBot(id);
   const said = exchangeText(user);
   if (!said) return pendingChat(id);
-  const exchanges = [...pendingChat(id), { at: new Date(now).toISOString(), user: said, reply: exchangeText(reply) }].slice(-MAX_PENDING_EXCHANGES);
-  writePendingChat(id, exchanges);
-  return exchanges;
+  const exchange = { at: new Date(now).toISOString(), user: said, reply: exchangeText(reply) };
+  return changePendingChat(id, (exchanges) => [...exchanges, exchange].slice(-MAX_PENDING_EXCHANGES));
 }
 
 // Drops the exchanges up to and including `through` (an exchange's `at`);
@@ -526,7 +550,7 @@ export function recordChatExchange(id, { user, reply }, now = Date.now()) {
 export function clearPendingChat(id, through) {
   const limit = Date.parse(through);
   if (Number.isNaN(limit)) return;
-  writePendingChat(id, pendingChat(id).filter((entry) => Date.parse(entry.at) > limit));
+  changePendingChat(id, (exchanges) => exchanges.filter((entry) => Date.parse(entry.at) > limit));
 }
 
 export function chatExchangeLines(exchanges) {
