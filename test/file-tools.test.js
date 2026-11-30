@@ -564,6 +564,19 @@ test("move_path allows a case-only rename of the same file", { skip: !windows &&
   assert.match(movePathTool({ source: other, destination }).error, /already exists/);
 });
 
+// #406: a dangling link at the destination is still something there.
+test("move_path refuses a destination that is a broken symlink", () => {
+  const source = file("keep-me.txt", "data");
+  const destination = join(workspace, "dangling-link.txt");
+  // A file symlink needs Developer Mode or elevation on Windows.
+  try { fs.symlinkSync(join(workspace, "no-such-target.txt"), destination); } catch { return; }
+  const result = movePathTool({ source, destination });
+  assert.match(result.error ?? "", /already exists/, JSON.stringify(result));
+  assert.equal(readFileSync(source, "utf8"), "data");
+  assert.ok(fs.lstatSync(destination).isSymbolicLink());
+  rmSync(destination);
+});
+
 test("move_path falls back to copy and delete across volumes", (t) => {
   const source = join(workspace, "cross-src");
   mkdirSync(join(source, "nested"), { recursive: true });
