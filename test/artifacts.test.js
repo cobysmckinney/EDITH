@@ -43,7 +43,7 @@ const { zipParts } = await import("../src/ooxml-package.js");
 const { describeTool } = await import("../src/repl-style.js");
 const { createDesktopUI, artifactNotice } = await import("../src/desktop/ui.js");
 const chatStore = await import("../src/desktop/renderer/chat-store.js");
-const { artifactOf, artifactCards, artifactDetail, linkView, sizeLabel } = await import("../src/desktop/renderer/artifact-view.js");
+const { artifactOf, artifactCards, artifactDetail, linkView, sizeLabel, artifactToOpen, shownArtifact } = await import("../src/desktop/renderer/artifact-view.js");
 const { splitTurn, replyFlow } = await import("../src/desktop/renderer/turns.js");
 const { TOUR_STEPS } = await import("../src/desktop/renderer/tour-steps.js");
 const { default: JSZip } = await import("jszip");
@@ -674,6 +674,41 @@ test("an artifact joins the conversation: listed once, a card in its reply, show
   assert.deepEqual([rebuilt.artifacts.length, rebuilt.artifactRequest, rebuilt.entries.map((entry) => entry.role)], [1, null, ["ARTIFACT"]]);
   // A new conversation in the chat has none.
   assert.deepEqual(applyChatEvent(chat, { type: "reset" }).artifacts, []);
+});
+
+test("a request to show an artifact opens the panel only while its chat is on screen (#402)", () => {
+  const A = "chat-000000000001", B = "chat-000000000002";
+  let last = null;
+  const see = (chatId, request) => { const result = artifactToOpen(last, chatId, request); last = result.last; return result.id; };
+  assert.equal(see(A, null), null, "the first chat shown");
+  assert.equal(see(A, { id: "a1", nonce: 3 }), "a1", "made while the chat is on screen");
+  assert.equal(see(A, { id: "a1", nonce: 3 }), null, "acted on once");
+  // Chat B made a PDF while chat A was on screen: visiting B later leaves the panel closed.
+  assert.equal(see(B, { id: "a4", nonce: 12 }), null);
+  assert.equal(see(B, { id: "a5", nonce: 15 }), "a5", "a new request once B is on screen");
+  // Back in A, its old request is not acted on again.
+  assert.equal(see(A, { id: "a1", nonce: 3 }), null);
+  assert.equal(see(null, null), null);
+});
+
+test("the panel never shows another conversation's artifact under a reused id (#415)", () => {
+  const { createChat, applyChatEvent, hydrateChat } = chatStore;
+  const id = "chat-000000000001";
+  const listed = (chat, fields) => applyChatEvent(chat, { type: "artifact", artifact: { id: "a1", kind: "pdf", name: "x.pdf", version: 1, updatedAt: 1, ...fields }, show: false, card: false });
+  let chat = listed({ ...createChat(id), hydrated: true }, { title: "Q3 report" });
+  const opened = { [id]: { id: "a1", conversation: chat.conversation } };
+  assert.equal(shownArtifact(opened, chat).title, "Q3 report");
+  // /resume: the resumed conversation's a1 is another document, listed without asking to be shown.
+  chat = listed(applyChatEvent(chat, { type: "reset" }), { title: "Trip plan" });
+  assert.equal(chat.conversation, 1);
+  assert.equal(chat.artifactRequest, null);
+  assert.equal(shownArtifact(opened, chat), null, "the panel closes rather than show Trip plan");
+  assert.equal(shownArtifact({ [id]: { id: "a1", conversation: 1 } }, chat).title, "Trip plan", "opened in this conversation, it shows");
+  // A snapshot rebuilt later keeps counting from where the chat was.
+  assert.equal(hydrateChat(chat, { seq: 0, events: [] }).conversation, 1);
+  assert.equal(hydrateChat(chat, { seq: 2, events: [{ type: "reset", seq: 2 }] }).conversation, 2);
+  assert.equal(shownArtifact({}, chat), null);
+  assert.equal(shownArtifact(opened, null), null);
 });
 
 test("artifact labels, and links a page asks to open", () => {

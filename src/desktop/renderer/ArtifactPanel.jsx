@@ -21,7 +21,7 @@ export function ArtifactCard({ artifact, onOpen }) {
 }
 
 // Loads the artifact into the panel's page (a native view owned by the main
-// process) whenever it or its version changes. Returns the view's state:
+// process) whenever it, its version or its file changes. Returns the view's state:
 // { note, problem } once loaded, null while loading.
 function useArtifactPage(chatId, artifact, onError) {
   const [view, setView] = useState(null);
@@ -32,7 +32,7 @@ function useArtifactPage(chatId, artifact, onError) {
     action().then(state => { if (request.current === mine) setView(state ?? { note: '', problem: '' }); },
       error => { if (request.current === mine) { setView({ note: '', problem: error?.message || 'The document could not be shown.' }); onError(error); } });
   };
-  useEffect(() => { load(() => api.artifacts.show(chatId, artifact.id)); }, [chatId, artifact.id, artifact.version]);
+  useEffect(() => { load(() => api.artifacts.show(chatId, artifact.id)); }, [chatId, artifact.id, artifact.version, artifact.updatedAt, artifact.name]);
   // The panel closed: the page shows nothing.
   useEffect(() => () => { request.current++; api.artifacts.clear().catch(() => {}); }, []);
   useEffect(() => api.chats.onEvent(event => {
