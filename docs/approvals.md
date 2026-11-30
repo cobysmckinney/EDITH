@@ -10,7 +10,7 @@ Each chat has an approval mode, switched with `/mode` or the Ask, Auto and Plan 
 
 In every mode, commands Wingman flags as risky, Administrator actions, forced remote approvals and tools that always ask still ask, and explicit deny rules still win. A chat without a chosen mode follows `CONFIRM_TOOLS` (ask when it is 1, else auto). The mode is saved with the conversation and restored by `/resume`; `/new` keeps the chat's mode.
 
-In the terminal, only y approves; anything else denies. `edit_file` approvals show a readable diff; every other tool shows its full arguments. Risky approvals list each finding and default to Deny.
+In the terminal, only y (or Yes chosen with the arrow keys and Enter) approves; n or Esc denies, and No is chosen at first. The plain line-by-line terminal denies anything but y. `edit_file` approvals show a readable diff; every other tool shows its full arguments. Risky approvals list each finding and default to Deny.
 
 Unattended runs (bots and scheduled tasks) have no one to ask: anything that would ask is denied. See [Bots and scheduled tasks](bots-and-schedules.md).
 
