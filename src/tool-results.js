@@ -98,7 +98,10 @@ function shortenField(bounded, field, length) {
 }
 
 const PAYLOAD_FIELDS = ["content", "stdout", "stderr", "text", "files", "matches", "results", "items", "item_json", "memories", "lines", "entries"];
+// Always an object (or an array): a custom tool may return null or a plain
+// value, which is kept under `result` so callers can read fields safely.
 export function boundToolResult(result, limit = MAX_TOOL_RESULT_CHARS) {
+  if (result === null || ["string", "number", "boolean"].includes(typeof result)) result = { result };
   let text;
   try { text = JSON.stringify(result); } catch {
     return { error: "Tool returned a non-JSON-serializable result. It may already have performed its operation." };

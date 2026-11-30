@@ -8,7 +8,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { SETTINGS_TABS, settingsPointer } from "../src/desktop/renderer/settings-tabs.js";
 import { readStoredFlag, writeStoredFlag } from "../src/desktop/renderer/stored-flag.js";
-import { filterByWords, searchWords } from "../src/desktop/renderer/search-view.js";
+import { filterByWords, searchWords, offeredFilter } from "../src/desktop/renderer/search-view.js";
+import { filterChanges, statusesOf } from "../src/desktop/renderer/changes-view.js";
 import { toneTagClass, outcomeTagClass, outcomeBadgeTone, RUNNING_TAG, PAUSED_TAG } from "../src/desktop/renderer/outcome-tags.js";
 import { filterSkills } from "../src/desktop/renderer/learning-view.js";
 import { filterJobs, healthTagClass } from "../src/desktop/renderer/schedule-view.js";
@@ -88,6 +89,25 @@ test("a search keeps the items holding every word typed, in any case and order",
   assert.deepEqual(filterByWords(items, "inbox monthly", fields), [], "every word must be found");
   assert.deepEqual(filterByWords(items, "7", fields), [], "only strings are searched");
   assert.deepEqual(filterByWords(null, "x", fields), []);
+});
+
+test("a filter whose value is no longer offered applies as All, and the pages use it (#403)", () => {
+  assert.equal(offeredFilter("applying", ["attention", "applying"]), "applying");
+  assert.equal(offeredFilter("applying", ["attention", "applied"]), "", "the change finished: its status left the list");
+  assert.equal(offeredFilter("", ["a"]), "");
+  assert.equal(offeredFilter("host-1", []), "", "a hidden select filters nothing");
+  assert.equal(offeredFilter("x", null), "");
+  // Filter by "Applying", the change finishes, the page refreshes: the list is not left empty.
+  const before = [{ id: "CHG-20260101-001", status: "applying", host: "localhost" }];
+  const after = [{ ...before[0], status: "applied" }];
+  const status = offeredFilter("applying", ["attention", ...statusesOf(after)]);
+  assert.deepEqual(filterChanges(after, { status }).map((change) => change.id), ["CHG-20260101-001"]);
+  assert.equal(filterChanges(before, { status: offeredFilter("applying", ["attention", ...statusesOf(before)]) }).length, 1);
+  for (const page of ["ChangesPage.jsx", "ScriptsPage.jsx"]) {
+    const source = readFileSync(join(root, "src/desktop/renderer", page), "utf8");
+    assert.ok(!/const \[(host|status|tag), set\w+\] = useState/.test(source), `${page} keeps no filter outside useOfferedFilter`);
+    assert.match(source, /useOfferedFilter\(/);
+  }
 });
 
 test("Skills, Schedule and Bots search their own words", () => {

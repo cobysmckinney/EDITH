@@ -62,9 +62,13 @@ export function createGraphSession({
   }
 
   // Saves are serialized; a record replaced or signed out meanwhile is skipped.
-  function save(target) {
+  // `renewal` saves only over the store this process last loaded or wrote:
+  // another process may have signed out or saved its own renewal since, and
+  // a renewal must never bring back a sign-in the user removed.
+  function save(target, { renewal = false } = {}) {
     const run = saving.then(async () => {
       if (record !== target || !store.persistent) return;
+      if (renewal && store.version() !== loadedVersion) return;
       writing = true;
       try {
         await store.save(target);
@@ -101,7 +105,7 @@ export function createGraphSession({
     if (tokens.refreshToken && tokens.refreshToken !== current.refresh_token) {
       const granted = grantedPermissions(tokens.scope);
       record = { ...current, refresh_token: tokens.refreshToken, permissions: granted.length ? granted : current.permissions };
-      save(record).catch(() => { /* the older refresh token on disk still works */ });
+      save(record, { renewal: true }).catch(() => { /* the older refresh token on disk still works */ });
     }
   }
 

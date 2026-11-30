@@ -4,7 +4,8 @@
 //   read     changes nothing. Runs like any read-only tool.
 //   write    changes the signed-in user's own data in a way they can see and
 //            undo: drafts, folders, flags, categories, contacts, To Do tasks,
-//            OneDrive files, an appointment without attendees. Follows the
+//            OneDrive files, an appointment without attendees in the default
+//            calendar. Follows the
 //            chat's approval mode like any other change.
 //   outward  reaches other people or cannot be taken back: sending, replying,
 //            forwarding, answering or changing meetings, deleting, sharing,
@@ -55,6 +56,7 @@ const ROUTINE_UNDER_EVENT = new Set(["attachments", "extensions", "snoozereminde
 // Stands for an item key written in parentheses: events('AAMk…').
 const ITEM_KEY = "(key)";
 const EXISTING_EVENT = "changes an existing event, which can notify its attendees";
+const OTHER_CALENDAR = "writes to a calendar other than your default one, which may be someone else's calendar shared with you";
 
 export function normalizeMethod(value = "GET") {
   const method = String(value).trim().toUpperCase();
@@ -134,7 +136,7 @@ const isPlainObject = (value) => Boolean(value) && typeof value === "object" && 
 // Whether JSON text names a property twice in one object (in any case).
 // JSON.parse keeps the last; Graph may read the first, so such text cannot be
 // judged. Only called on text that already parsed.
-function repeatsPropertyNames(text) {
+export function repeatsPropertyNames(text) {
   const scopes = [];
   let previous = "";
   for (const [token] of text.matchAll(/"(?:[^"\\]|\\.)*"|[{}[\]:]/g)) {
@@ -168,10 +170,17 @@ function sentBody({ body, body_text: text, body_file: file, attachment_file: att
 }
 
 const UNREAD_DESTINATION = "moves or copies an item to a destination Wingman cannot read, which could be Recoverable Items";
+const UNKNOWN_DESTINATION = "moves or copies an item to a folder given by id, which could be Recoverable Items (only well-known folders such as inbox or archive are routine)";
+const MAIL_AREAS = new Set(["messages", "mailfolders"]);
+// Well-known folder names a move or copy may name without asking: folders the
+// user sees in Outlook. Any other destination, a folder id included, could be
+// Recoverable Items (its id is as opaque as any other) or the Outbox.
+const ROUTINE_DESTINATIONS = new Set(["inbox", "archive", "deleteditems", "drafts", "junkemail", "sentitems"]);
 
 // Recoverable Items is the hidden store behind Deleted Items: mail moved
 // there leaves every visible folder and is purged after the retention period.
-// A move or copy whose destination cannot be read could be going there.
+// A move or copy whose destination cannot be read, or is not a well-known
+// visible folder, could be going there.
 function moveDestinationRisk(names, body) {
   const action = names.at(-1);
   if (action !== "move" && action !== "copy") return undefined;
@@ -179,6 +188,8 @@ function moveDestinationRisk(names, body) {
   const destinations = bodyValues(body, "destinationid");
   if (destinations.some((destination) => typeof destination !== "string")) return UNREAD_DESTINATION;
   if (destinations.some((destination) => /^\s*recoverableitems/i.test(destination))) return "moves an item into Recoverable Items, where it is hidden and later purged";
+  if (MAIL_AREAS.has(names[1]) && !destinations.length) return UNKNOWN_DESTINATION;
+  if (destinations.some((destination) => !ROUTINE_DESTINATIONS.has(destination.toLowerCase()))) return UNKNOWN_DESTINATION;
   return undefined;
 }
 
@@ -218,15 +229,47 @@ function classifyCalendarWrite(verb, names, body) {
     return outward("changes a part of your calendar that Wingman does not treat as routine");
   }
   const below = place.slice(eventsAt + 1);
+  // Only the default calendar (/me/events, /me/calendar/events) is surely the
+  // user's own: one under /me/calendars or a calendar group may be another
+  // person's calendar that was shared or delegated to them.
+  const routine = place[0] === "events" || place[0] === "calendar" ? write() : outward(OTHER_CALENDAR);
   // A new event: an appointment for yourself, unless it invites someone.
   if (!below.length) {
     if (verb !== "POST") return outward(EXISTING_EVENT);
-    return invitesAttendees(body) ? outward("creates a meeting and invites its attendees") : write();
+    return invitesAttendees(body) ? outward("creates a meeting and invites its attendees") : routine;
   }
   // Reminders, attachments and extensions of one event. The event itself, its
   // instances and anything else below it can notify attendees.
-  if (below.length >= 2 && below.length <= 3 && ROUTINE_UNDER_EVENT.has(below[1])) return write();
+  if (below.length >= 2 && below.length <= 3 && ROUTINE_UNDER_EVENT.has(below[1])) return routine;
   return outward(EXISTING_EVENT);
+}
+
+// A OneDrive or OneNote copy or move names where the item goes. A drive,
+// group or site named in the body may belong to other people, and so may a
+// parentReference path outside the user's own drive.
+const FOREIGN_PLACE_KEYS = new Set(["driveid", "groupid", "siteid", "sitecollectionid"]);
+const OWN_DRIVE_PATH = /^\/(?:me\/)?drive\/root(?::|$)/i;
+const COPY_ACTIONS = new Set(["copy", "move", "copynotebook", "copytonotebook", "copytosection"]);
+const FOREIGN_PLACE = "copies or moves an item into a drive, group or site that may belong to other people";
+const UNREAD_PLACE = "copies or moves an item to a place Wingman cannot read, which may belong to other people";
+
+function namesForeignPlace(value) {
+  if (Array.isArray(value)) return value.some(namesForeignPlace);
+  if (!isPlainObject(value)) return false;
+  return Object.entries(value).some(([key, inner]) => {
+    const name = key.toLowerCase();
+    if (FOREIGN_PLACE_KEYS.has(name)) return true;
+    if (name === "parentreference" && bodyValues(inner, "path").some((path) => typeof path !== "string" || !OWN_DRIVE_PATH.test(path))) return true;
+    return namesForeignPlace(inner);
+  });
+}
+
+// File content is not a destination; anything else sent to /me/drive or
+// /me/onenote is read for one.
+function sharedPlaceRisk(verb, names, body) {
+  if ((names[1] !== "drive" && names[1] !== "onenote") || names.at(-1) === "content") return undefined;
+  if (body === UNREADABLE) return COPY_ACTIONS.has(names.at(-1)) || (verb === "PATCH" && names[1] === "drive") ? UNREAD_PLACE : undefined;
+  return namesForeignPlace(body) ? FOREIGN_PLACE : undefined;
 }
 
 function classifyBatch(body) {
@@ -270,6 +313,8 @@ export function classifyGraphRequest(args = {}, { nested = false } = {}) {
   if (CALENDAR_AREAS.has(names[1])) return classifyCalendarWrite(verb, names, body);
   const moveRisk = moveDestinationRisk(names, body);
   if (moveRisk) return outward(moveRisk);
+  const placeRisk = sharedPlaceRisk(verb, names, body);
+  if (placeRisk) return outward(placeRisk);
   if (ROUTINE_AREAS.has(names[1])) return write();
   if (names[1] === "outlook" && names[2] === "mastercategories") return write();
   return outward("changes a part of your account that Wingman does not treat as routine");

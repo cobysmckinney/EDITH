@@ -138,6 +138,13 @@ export function installRequests(ctx) {
     ui.activity(`Request ${current.id}: ${detail}`, cancelled || pausedUntil ? "info" : "error");
   }
 
+  // The recovery checkpoint when a request ends. Never throws: reading the
+  // config can fail here too, and the operation must still end after it.
+  function checkpointAfter(current) {
+    try { ctx.checkpoint(current.tunables ?? readTunables().tunables); }
+    catch (err) { ui.activity(`Request ${current.id}: recovery checkpoint not saved: ${err.message}`, "warning"); }
+  }
+
   // request: { kind, state, run(current), taskTurn, checkpointAfter, userMessage }
   //   kind: telemetry/incident label ("turn", "models", "tool_test", "author_skill", "learn").
   //   taskTurn: the outcome comes from the task's evidence.
@@ -146,7 +153,6 @@ export function installRequests(ctx) {
   async function startRequest(request) {
     const current = beginOperation();
     const { controller } = current;
-    current.deadline = createRequestDeadline(controller, readTunables().tunables.requestDeadlineMs);
     ui.beginRun?.();
     let outcome = "Finished";
     let failure;
@@ -156,6 +162,9 @@ export function installRequests(ctx) {
     ui.setState(request.state, true);
 
     try {
+      // Inside the try: a config that cannot be read fails this request and
+      // the finally still ends the operation, so the chat does not stay busy.
+      current.deadline = createRequestDeadline(controller, readTunables().tunables.requestDeadlineMs);
       await request.run(current);
       if (isCurrent(current)) {
         if (request.taskTurn) outcome = taskTurnOutcome(current, ctx.activeTaskEvidence);
@@ -170,12 +179,12 @@ export function installRequests(ctx) {
       failure = err;
       if (isCurrent(current)) await reportFailure(current, err, request, pausedUntil);
     } finally {
-      current.deadline.clear();
+      current.deadline?.clear();
       telemetry.requestFinished(outcome, failure);
       if (isCurrent(current)) {
         // Whether the chat's next plain message continues this task.
         if (request.taskTurn || current.turn) ctx.noteTaskOutcome(outcome);
-        if (request.checkpointAfter) ctx.checkpoint(current.tunables ?? readTunables().tunables);
+        if (request.checkpointAfter) checkpointAfter(current);
         ctx.operation = null;
         ui.setState("Ready");
         ui.endRun?.(outcome);
