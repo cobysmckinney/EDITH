@@ -206,6 +206,40 @@ test("the read-only gate for remote bash refuses the writing modes of programs i
   ]) assert.equal(bashReadOnlyProblem(allowed), null, allowed);
 });
 
+test("the read-only gate for remote bash refuses expansions that run code and options it cannot see as written (#376)", () => {
+  for (const refused of [
+    // Prompt expansion, ANSI-C quoting, indirection, arithmetic and operators.
+    "x=$'\\x24\\x28touch\\x20/tmp/p\\x29'; echo ${x@P}", "echo ${x@P}", "echo $'\\x41'", "echo ${!x}", "echo ${x:i}", "echo ${a[x]}",
+    "echo ${#x}", "echo ${x:-y}", "echo $[x]", 'echo "${x@P}"',
+    // A variable the command sets, or $_, carries text past the checks.
+    "p='BEGIN{system(\"id\")}'; awk \"$p\"", "s=1e; sed \"$s\" /etc/hostname", "a=-delete; find . $a", "LANG=1e; sed \"$LANG\" f",
+    "echo 'BEGIN{system(\"id\")}'; awk \"$_\"", "sed \"$BASH_EXECUTION_STRING\" f",
+    "PATH=/tmp ls", "LD_PRELOAD=/tmp/x.so ls", "x=1",
+    // sort's compressor, temporary folder and output, also abbreviated.
+    "echo id | sort -S 1K --compress-program=sh", "sort --compress-prog=sh f", "sort -T /tmp f", "sort --temporary-directory=/tmp f", "sort --out=/home/u/x f",
+    // Setting the clock.
+    "date 01010000", "date -us 12:00", "date -s 12:00", "date --set=12:00", "date --se 12:00", "date -d now -s 12:00",
+    // Quotes and backslashes inside a word: bash joins them.
+    "find . -del''ete", "find . -de\\lete", "find . -{dele,}te", "sed -e'1e id' f", "sed --in-pl s/a/b/ f", "sed --e '1e id' f",
+    "dmesg --cle", "ss --ki", "journalctl --rot", "journalctl --vacuum-s=1M", "journalctl --cursor-file=/tmp/c",
+    // A comment or a here-document cannot hide a command; quotes must close.
+    "ls # '\nrm -rf / '", "cat <<X\n'\nX\nrm -rf /\n'", "ls 'x", "(rm -rf /)", "{ rm -rf /; }",
+    // awk: only -F and -v; no pipes, system() or extensions in the program.
+    "awk '{print | \"sh\"}' f", "awk 'BEGIN{\"id\" | getline}'", "awk -fprog.awk f", "awk -p '{print}' f", "awk '@load \"x\"'",
+    // Others with a writing or code-running mode.
+    "test -v 'a[x]'", "file -C -m x", "rpm -qa --pipe sh", "rpm -q --eval '%(id)'", "rpm -qa --define '_dbpath %(id)'",
+    "/tmp/ls", "./cat f",
+  ]) assert.match(bashReadOnlyProblem(refused) ?? "accepted", /^Refused/, refused);
+  for (const allowed of [
+    "date", "date +%F", "date -u", "date -u +%s", "date -R", "date -Iseconds", "date --iso-8601=seconds", "date -d @0 +%F", "date --date='next monday'",
+    "date -r /etc/hostname", "sort -S 1K f", "sort -k2,2n -t, f", "sort -u f",
+    "echo $HOME", "echo ${HOME}", "echo \"$USER on x\"", "ls $HOME/logs", "LC_ALL=C sort f",
+    "grep 'a|b;c&d' f", "grep \"error$\" app.log", "grep x f # a comment", "cat < /etc/hostname", "/usr/bin/ls -l", "/bin/cat f",
+    "awk -v x=1 '{print $1, x}' f", "awk -F, '$3 == \"x\" {print}' f", "sed -n -e '1p' f", "test -f /etc/hosts", "file /etc/hosts",
+    "rpm -qa --qf '%{NAME}\\n'", "journalctl -u nginx --since today", "dmesg --level=err", "ss -tlnp",
+  ]) assert.equal(bashReadOnlyProblem(allowed), null, allowed);
+});
+
 test("the read-only gate for PowerShell catches state-changing verbs, natives and redirects it used to pass", () => {
   for (const refused of ["$env:COMPUTERNAME>C:\\Users\\Public\\x.txt", "Get-Process|Tee-Object C:\\p.txt", "Restore-Computer -RestorePoint 5", "Expand-Archive a.zip C:\\x"]) {
     assert.match(readOnlyCommandProblem(refused), /^Refused/, refused);
