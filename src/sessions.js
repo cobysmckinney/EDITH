@@ -30,6 +30,14 @@ const JOB_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 const SCHEDULED_PREFIX = "scheduled-";
 const record = (value) => value && typeof value === "object" && !Array.isArray(value);
 
+// Save times only move forward within a process, so two saves in the same
+// millisecond keep their order wherever sessions are sorted by savedAt (#450).
+let lastSavedAtMs = 0;
+function nextSavedAt() {
+  lastSavedAtMs = Math.max(Date.now(), lastSavedAtMs + 1);
+  return new Date(lastSavedAtMs).toISOString();
+}
+
 export function makeSessionId(date = new Date()) {
   return `${date.toISOString().replace(/[:.]/g, "-").replace("Z", "")}-${randomUUID()}`;
 }
@@ -205,7 +213,7 @@ export function serializeSession({ messages, summary = "", model = "", toolMode 
   let named = null;
   if (customTitle === true) { try { named = cleanConversationTitle(title); } catch { /* not a usable name: derived below */ } }
   return {
-    version: 1, savedAt: new Date().toISOString(),
+    version: 1, savedAt: nextSavedAt(),
     title: named ?? (typeof title === "string" && title.trim() ? title.trim().slice(0, SESSION_TITLE_CHARS) : sessionTitle(safeMessages)),
     ...(named ? { customTitle: true } : {}), ...(typeof kept === "boolean" ? { kept } : {}),
     model, workspace, toolMode, summary, conversationId, plan: bound?.plan ?? (evidence ? [] : validPlan(plan)),
