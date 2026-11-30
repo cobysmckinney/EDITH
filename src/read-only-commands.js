@@ -15,8 +15,9 @@
 //                                    each command (commandProblem; aliases
 //                                    resolved, native programs checked against
 //                                    what is known to only report), each .NET
-//                                    method call (memberCallProblem) and each
-//                                    file redirection (redirectionProblem)
+//                                    method call (memberCallProblem), each
+//                                    conversion to a type (typeConversionProblem)
+//                                    and each file redirection (redirectionProblem)
 //   powerShellReadOnlyProblem(text)  both, for one command
 import { classifyCommand, classifyParsedCommands, describeRisk } from "./command-safety.js";
 import { parsePowerShell, formatParseErrors } from "./script-check.js";
@@ -212,17 +213,33 @@ const MUTATING_PARAMETER_OF = { "test-computersecurechannel": /^r/ };
 const isMutatingParameter = (command, parameter) => MUTATING_PARAMETER_OF[command]?.test(parameter) === true
   || MUTATING_PARAMETERS.some((name) => name === parameter || (parameter.length >= 3 && name.startsWith(parameter)));
 
-// Method names that change something on the object they are called on: a
-// service's Stop, a WMI object's Terminate, Delete or ChangeStartMode, a
-// volume's Format. ForEach-Object calls a method when it is given its name.
-const MUTATING_MEMBER = /^(Set|Write|Delete|Create|Remove|Add|Save|Kill|Start|Stop|Copy|Move|Replace|Append|Commit|Install|Uninstall|Register|Unregister|Invoke|Exec|Run|Shell|Put|Post|Send|Download|Upload|Extract|Change|Modify|Update|Grant|Revoke|Reset|Restart|Shutdown|Reboot|Win32Shutdown|Terminate|Exit|FailFast|Enable|Disable|Rename|Clear|Import|Encrypt|Decrypt|Purge|Flush|Open|Close|Format|Mount|Dismount|Pause|Resume|Suspend|Release|Renew|Join|Unjoin|Lock|Unlock|Abort|Cancel|Execute|Apply|Push|Pop|Trigger)/i;
+// Member names ForEach-Object may be given: properties that only report,
+// and the methods of PURE_INSTANCE_METHODS. A name does not say whether it
+// is a property or a method, and a list of the methods that change something
+// can never be complete (a WMI directory's TakeOwnShip, Compress or a
+// printer's PrintTestPage), so any other name is refused; "{ $_.Name }" and
+// Select-Object -ExpandProperty read any property.
+const READ_ONLY_MEMBERS = new Set([
+  "name", "displayname", "servicename", "status", "starttype", "id", "processid", "processname", "fullname", "basename", "extension",
+  "directoryname", "directory", "length", "lastwritetime", "creationtime", "lastaccesstime", "path", "version", "value", "values", "keys",
+  "count", "message", "timecreated", "leveldisplayname", "providername", "source", "entrytype", "eventid", "instanceid", "ipaddress",
+  "ipv4address", "interfacealias", "interfaceindex", "hostname", "computername", "caption", "description", "state", "mode", "attributes",
+  "owner", "sid", "samaccountname", "userprincipalname", "distinguishedname", "enabled", "size", "freespace", "used", "free", "root",
+  "driveletter", "filesystem", "filesystemlabel", "label", "model", "manufacturer", "serialnumber", "cpu", "workingset", "handles",
+  "starttime", "product", "publisher", "installdate", "hotfixid", "installedon", "guid", "objectclass", "mail", "title", "department",
+  "lastlogondate", "passwordlastset", "memberof", "members", "key", "pschildname", "pspath", "psparentpath", "line", "linenumber",
+  "filename", "totalseconds", "totalminutes", "totalhours", "totaldays", "date", "localaddress", "localport", "remoteaddress",
+  "remoteport", "owningprocess", "protocol", "result", "exitcode", "subject", "issuer", "thumbprint", "notafter", "notbefore", "dnsname",
+]);
+
+const isReadOnlyMember = (name) => READ_ONLY_MEMBERS.has(name.toLowerCase()) || PURE_INSTANCE_METHODS.has(name.toLowerCase());
 
 // ForEach-Object runs script blocks (whose commands are checked on their
 // own) or, given a member name, reads that property or calls that method.
 // Decision: run_remote accepted any member name ("% Stop" stopped every
-// service piped to it); change_preview refused every one. A name that reads
-// (Name, Status) is accepted, a method that changes something is not, and
-// arguments for the method (-ArgumentList) mean a call.
+// service piped to it); change_preview refused every one. A name on
+// READ_ONLY_MEMBERS is accepted, any other is not, and arguments for the
+// method (-ArgumentList) mean a call.
 function forEachObjectProblem(command) {
   const elements = command.elements ?? [];
   for (let index = 0; index < elements.length; index++) {
@@ -235,10 +252,11 @@ function forEachObjectProblem(command) {
       const value = element.value !== undefined ? element : elements[index + 1];
       if (is("membername")) {
         if (!value || value.kind !== "argument" || value.constant === false) return "foreach-object -MemberName (write the name out)";
-        if (MUTATING_MEMBER.test(String(value.value ?? ""))) return `foreach-object ${value.value}`;
+        if (!isReadOnlyMember(String(value.value ?? ""))) return `foreach-object ${value.value}`;
       }
-      // The value of -InputObject or -MemberName is not a member name or a block.
-      if (element.value === undefined && (is("membername") || is("inputobject"))) index += 1;
+      // The value of -InputObject, -MemberName, -ThrottleLimit or
+      // -TimeoutSeconds is not a member name or a block.
+      if (element.value === undefined && ["membername", "inputobject", "throttlelimit", "timeoutseconds"].some(is)) index += 1;
       continue;
     }
     if (element.kind !== "argument") continue;
@@ -247,7 +265,66 @@ function forEachObjectProblem(command) {
       if (value.trim().startsWith("{")) continue;
       return `foreach-object ${value.slice(0, 40)} (write the argument out)`;
     }
-    if (MUTATING_MEMBER.test(value)) return `foreach-object ${value}`;
+    if (!isReadOnlyMember(value)) return `foreach-object ${value}`;
+  }
+  return null;
+}
+
+// .NET types whose constructors only build an object in memory. Any other
+// constructor can act: New-Object IO.StreamWriter 'C:\x' empties the file,
+// [IO.FileStream]::new creates one. Lowercase, without "System." and
+// without generic arguments.
+const READ_ONLY_TYPES = new Set([
+  "object", "psobject", "pscustomobject", "management.automation.psobject", "management.automation.pscustomobject", "string",
+  "collections.arraylist", "collections.hashtable", "collections.queue", "collections.stack", "collections.specialized.ordereddictionary",
+  "collections.generic.list", "collections.generic.dictionary", "collections.generic.hashset", "collections.generic.queue",
+  "collections.generic.stack", "collections.generic.sortedset", "collections.generic.sorteddictionary",
+  "text.stringbuilder", "text.utf8encoding", "text.unicodeencoding", "text.asciiencoding",
+  "timespan", "datetime", "datetimeoffset", "version", "guid", "uri", "net.ipaddress",
+  "security.principal.ntaccount", "security.principal.securityidentifier", "security.principal.windowsprincipal",
+]);
+
+// A type name as written (System.Collections.Generic.List[string]) as a key of READ_ONLY_TYPES.
+const typeKey = (name) => String(name ?? "").trim().toLowerCase().replace(/^system\./, "").replace(/\[.*$/, "");
+
+// PowerShell accepts any unambiguous prefix of a parameter name.
+const parameterIs = (element, full) => element.kind === "parameter" && String(element.name ?? "").length > 0 && full.startsWith(String(element.name).toLowerCase());
+
+// New-Object: the type must be written out and on READ_ONLY_TYPES; a COM
+// object is refused (its creation can start a program).
+function newObjectProblem(command) {
+  const elements = argumentsOf(command);
+  let type;
+  for (let index = 0; index < elements.length; index++) {
+    const element = elements[index];
+    if (element.kind === "parameter") {
+      if (parameterIs(element, "comobject")) return "new-object -ComObject";
+      if (parameterIs(element, "typename")) type = element.value !== undefined ? element : elements[++index];
+      else if (element.value === undefined && (parameterIs(element, "argumentlist") || parameterIs(element, "property"))) index += 1;
+      continue;
+    }
+    // The first positional argument is the type; the second its constructor's arguments.
+    if (type === undefined) type = element;
+  }
+  if (!type || type.constant === false || type.kind === "splat") return "new-object (write the type out)";
+  return READ_ONLY_TYPES.has(typeKey(type.value)) ? null : `new-object ${String(type.value).slice(0, 60)}`;
+}
+
+// Import-Module runs the module's code. A module installed under its name
+// is accepted; a path (C:\x.psm1, .\tools), an assembly, a module object or
+// one from another session is not: whatever the file holds when it runs,
+// runs.
+function importModuleProblem(command) {
+  for (const element of argumentsOf(command)) {
+    if (element.kind === "parameter") {
+      if (["assembly", "moduleinfo", "pssession", "cimsession", "cimresourceuri", "cimnamespace", "fullyqualifiedname"].some((full) => parameterIs(element, full))) {
+        return `import-module -${element.name}`;
+      }
+      if (element.value === undefined || !parameterIs(element, "name")) continue;
+    }
+    if (element.constant === false || element.kind === "splat") return "import-module (write the module name out)";
+    const name = String(element.value ?? "");
+    if (!/^[\w.-]+$/.test(name) || /\.(ps1|psm1|psd1|dll|cdxml)$/i.test(name)) return `import-module ${name.slice(0, 60)} (a module by its path)`;
   }
   return null;
 }
@@ -263,7 +340,10 @@ function cmdletProblem(command, name) {
     if (element.kind === "splat") return `${key} @${element.variable ?? ""} (write the parameters out)`;
     if (element.kind === "parameter" && isMutatingParameter(key, String(element.name ?? "").toLowerCase())) return `${key} -${element.name}`;
   }
-  return key === "foreach-object" ? forEachObjectProblem(command) : null;
+  if (key === "foreach-object") return forEachObjectProblem(command);
+  if (key === "new-object") return newObjectProblem(command);
+  if (key === "import-module") return importModuleProblem(command);
+  return null;
 }
 
 // One command from PowerShell's parser (script-check.js): null when it is
@@ -302,12 +382,37 @@ const IN_MEMORY_ACL = new Set([
   "setaccessruleprotection", "setauditruleprotection", "setowner", "setgroup", "setsecuritydescriptorsddlform", "setsecuritydescriptorbinaryform",
 ]);
 
-// One method call ({ name, static }): null when it only reads, else what is not.
+// One method call ({ name, static, text }): null when it only reads, else
+// what is not. A constructor (::new) is read-only only on a type written
+// out at the start of the call's text and on READ_ONLY_TYPES, with no other
+// static access after it (in "[A]::new(x)::new()" the outer call's type is
+// whatever the inner one returned) and its text not cut short.
 export function memberCallProblem(member) {
   const name = String(member?.name ?? "");
+  if (member?.static && name.toLowerCase() === "new") {
+    const text = String(member.text ?? "").trim();
+    const match = /^\[([\w.]+(?:\[[\w.,\s[\]]*\])?)\]::new\s*\(/i.exec(text);
+    const type = match?.[1];
+    const plain = match && !text.slice(match[0].length).includes("::") && text.length < 190;
+    return plain && READ_ONLY_TYPES.has(typeKey(type)) ? null : `${type ? `[${type}]` : ""}::new()`;
+  }
   if (member?.static) return MUTATING_STATIC.test(name) ? `::${name}()` : null;
   const lower = name.toLowerCase();
   return PURE_INSTANCE_METHODS.has(lower) || IN_MEMORY_ACL.has(lower) ? null : `.${name}()`;
+}
+
+// A type named without a member ({ name, member }): converting a value to
+// it ([IO.StreamWriter]'C:\x', $x -as [...], a typed variable) can call
+// its constructor. Of System.IO only these build nothing; a writer, a file
+// stream or a pipe would open, create or empty a file. null, or what is not
+// read-only.
+const READ_ONLY_IO_TYPES = new Set(["io.path", "io.file", "io.directory", "io.fileinfo", "io.directoryinfo", "io.driveinfo", "io.filesysteminfo",
+  "io.fileattributes", "io.searchoption", "io.streamreader", "io.stringreader", "io.stringwriter", "io.memorystream", "io.textreader", "io.stream"]);
+
+export function typeConversionProblem(type) {
+  if (type?.member) return null;
+  const key = typeKey(type?.name);
+  return key.startsWith("io.") && !READ_ONLY_IO_TYPES.has(key) ? `[${String(type.name).slice(0, 60)}]` : null;
 }
 
 // One file redirection ({ target }): only to $null does it write nothing.
@@ -334,6 +439,10 @@ export function parsedReadOnlyProblem(parsed, suffix) {
   }
   for (const redirect of parsed?.redirects ?? []) {
     const problem = redirectionProblem(redirect);
+    if (problem) blocked.push(problem);
+  }
+  for (const type of parsed?.types ?? []) {
+    const problem = typeConversionProblem(type);
     if (problem) blocked.push(problem);
   }
   if ((parsed?.dynamic ?? []).length) blocked.push("dynamically built code");
