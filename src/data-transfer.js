@@ -11,7 +11,7 @@
 // Import copies those entries into ~/.edith. It refuses while Wingman runs and,
 // unless --replace is given, when any of them already holds data here; with
 // --replace the data it replaces is moved aside, not deleted.
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { constants as fsConstants, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -91,7 +91,21 @@ function listFiles(path, relative = "") {
   return readdirSync(path).sort().flatMap((name) => listFiles(join(path, name), relative ? join(relative, name) : name));
 }
 
-const holdsData = (path) => listFiles(path).length > 0;
+const isLink = (path) => lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() === true;
+
+// A link anywhere in an entry, the entry itself included: export skips it,
+// and import must not write through it into the folder it points to.
+function containsLink(path) {
+  const stats = lstatSync(path, { throwIfNoEntry: false });
+  if (!stats) return false;
+  if (stats.isSymbolicLink()) return true;
+  return stats.isDirectory() && readdirSync(path).some((name) => containsLink(join(path, name)));
+}
+
+// Data here that an import would replace. A link counts even when it points
+// nowhere or to an empty folder: --replace moves the link aside, never what
+// it points to.
+const holdsData = (path) => listFiles(path).length > 0 || containsLink(path);
 
 function copyTree(from, to) {
   let stats;
@@ -100,7 +114,8 @@ function copyTree(from, to) {
   if (stats.isFile()) {
     if (SKIPPED_FILE.test(from)) return;
     mkdirSync(dirname(to), { recursive: true, mode: 0o700 });
-    copyFileSync(from, to);
+    // EXCL: never write through an entry that is already there (a link).
+    copyFileSync(from, to, fsConstants.COPYFILE_EXCL);
     return;
   }
   if (!stats.isDirectory()) return;
@@ -124,9 +139,10 @@ export function exportData(folder, { home = homedir(), withKeys = false, version
   if (target === source || target.startsWith(join(source, ""))) throw new Error("Export to a folder outside your Wingman data folder.");
   if (!folderIsEmpty(target)) throw new Error(`${target} is not empty. Choose a new or empty folder.`);
   mkdirSync(join(target, DATA_FOLDER), { recursive: true, mode: 0o700 });
-  const included = [], removedKeys = [];
+  const included = [], removedKeys = [], linked = [];
   for (const category of CATEGORIES) {
     const from = join(source, category.path);
+    if (isLink(from)) { linked.push(`${category.label}: ${category.path} is a link, which an export never follows; copy what it points to yourself`); continue; }
     const files = listFiles(from);
     if (!files.length) continue;
     const to = join(target, DATA_FOLDER, category.path);
@@ -141,7 +157,7 @@ export function exportData(folder, { home = homedir(), withKeys = false, version
     included.push({ id: category.id, path: category.path, files: files.length, bytes: files.reduce((sum, file) => sum + file.size, 0) });
   }
   const manifest = { format: FORMAT, version: 1, edith: version, created_at: now.toISOString(), keys_included: withKeys === true,
-    categories: included, not_moved: [...NOT_MOVED, ...(withKeys ? [] : ["API keys: enter them again in Settings, Models"])] };
+    categories: included, not_moved: [...linked, ...NOT_MOVED, ...(withKeys ? [] : ["API keys: enter them again in Settings, Models"])] };
   writeFileSync(join(target, MANIFEST_NAME), `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o600 });
   return { folder: target, manifest, removedKeys };
 }
