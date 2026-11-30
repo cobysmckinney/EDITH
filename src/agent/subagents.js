@@ -346,6 +346,8 @@ export function installSubagents(ctx) {
   async function runSubagent(args = {}, _context, parent, parentTool) {
     if (!String(args.task ?? "").trim()) return { error: "delegate_task needs a task." };
     if (parent.depth >= MAX_SUBAGENT_DEPTH) return { error: "Subagents cannot delegate further.", not_executed: true };
+    // The deadline is shared: a subagent started after it would only be told to report at once.
+    if (parent.current.deadline?.expired) return { error: "Not executed: the request has used its time budget. Report what is done and what remains.", not_executed: true };
     const profile = findProfile(profiles(), args.agent);
     if (!profile) return { error: `No subagent named ${args.agent}. Use one listed in delegate_task.`, not_executed: true };
     const controller = new AbortController();

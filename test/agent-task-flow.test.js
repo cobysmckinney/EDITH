@@ -353,6 +353,25 @@ test("an approval that waits longer than the deadline does not end the request",
   assert(!sent.some((text) => text.includes("time budget")));
 });
 
+test("the /models picker left open past the deadline still applies the model picked", async () => {
+  config("REQUEST_DEADLINE_MS=60000\n");
+  const ui = mockUi();
+  let pick;
+  ui.pickModel = () => new Promise((resolve) => { pick = resolve; });
+  const { agent } = await agentWith(async () => final(), { ui, deps: { fetchAvailableModels: async () => ["fixture", "picked-late"] } });
+  mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  try {
+    const running = agent.submit("/models");
+    while (!pick) await new Promise((resolve) => setImmediate(resolve));
+    mock.timers.tick(40 * 60_000);
+    pick("picked-late");
+    await running;
+  } finally { mock.timers.reset(); }
+  assert.equal(process.env.MODEL, "picked-late");
+  assert(!ui.events.some((event) => event[0] === "message" && event[1] === "ERROR"));
+  agent.quit();
+});
+
 test("a request past its deadline between rounds wraps up with a normal final reply", async () => {
   config("REQUEST_DEADLINE_MS=60000\n");
   const ui = mockUi();
