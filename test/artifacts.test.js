@@ -30,7 +30,7 @@ const { parsePresentation, presentationOutline } = await import("../src/artifact
 const { renderWorkbookHtml, renderPresentationHtml, renderMessageHtml, chartSvg, escapeHtml } = await import("../src/artifacts/preview-html.js");
 const { checkCreateRequest, checkShowRequest, describeCreateRequest, externalReferences, fileNameFor, resolveTarget, ArtifactRefusal } = await import("../src/artifacts/create.js");
 const store = await import("../src/artifacts/store.js");
-const { artifactKindOf, CREATABLE_TYPES } = await import("../src/artifacts/kinds.js");
+const { artifactKindOf, CREATABLE_TYPES, ARTIFACT_TYPES, opensInOwnApp } = await import("../src/artifacts/kinds.js");
 const { pdfPageOptions, pdfPageCount, setArtifactHost, artifactHost } = await import("../src/artifacts/host.js");
 const { printPdfWithRuntime } = await import("../src/artifacts/pdf-runtime.js");
 const { default: feature, createArtifactTool, showArtifactTool } = await import("../src/features/artifacts.js");
@@ -43,7 +43,7 @@ const { zipParts } = await import("../src/ooxml-package.js");
 const { describeTool } = await import("../src/repl-style.js");
 const { createDesktopUI, artifactNotice } = await import("../src/desktop/ui.js");
 const chatStore = await import("../src/desktop/renderer/chat-store.js");
-const { artifactOf, artifactCards, artifactDetail, linkView, sizeLabel } = await import("../src/desktop/renderer/artifact-view.js");
+const { artifactOf, artifactCards, artifactDetail, linkView, sizeLabel, opensInOwnApp: panelOffersOpen, openLabel } = await import("../src/desktop/renderer/artifact-view.js");
 const { splitTurn, replyFlow } = await import("../src/desktop/renderer/turns.js");
 const { TOUR_STEPS } = await import("../src/desktop/renderer/tour-steps.js");
 const { default: JSZip } = await import("jszip");
@@ -624,4 +624,13 @@ test("artifact labels, and links a page asks to open", () => {
   assert.equal(linkView(`https://example.com/${"x".repeat(200)}`).shown.length, 90);
   for (const url of ["javascript:alert(1)", "file:///C:/Windows/win.ini", "https://user:pass@example.com/", "not a url", `https://example.com/${"x".repeat(3000)}`, null]) assert.equal(linkView(url), null);
   assert.equal(TOUR_STEPS.some((step) => step.id === "artifacts" && step.since === "5.5.0" && step.target === "#artifact-toggle"), true);
+});
+
+test("an HTML artifact is never opened in its own app; other kinds are, and the panel offers Open only for those (#398)", () => {
+  assert.equal(opensInOwnApp("html"), false, "the user's browser would run model HTML with network access");
+  for (const kind of ["pdf", "pptx", "xlsx"]) assert.equal(opensInOwnApp(kind), true, kind);
+  for (const value of ["", "exe", undefined, "__proto__"]) assert.equal(opensInOwnApp(value), false);
+  // The renderer's button follows the same rule.
+  for (const kind of ARTIFACT_TYPES) assert.equal(panelOffersOpen(kind), opensInOwnApp(kind), kind);
+  assert.equal(openLabel("pdf"), "Open in your PDF reader");
 });

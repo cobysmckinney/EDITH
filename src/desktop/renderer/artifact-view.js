@@ -1,8 +1,10 @@
 // What the conversation and the Artifacts panel show for an artifact, apart
 // from React: its plain fields from a protocol event, and its labels.
 
+// open: the label of "open in its own app"; none for a page, which is shown
+// only in the Artifacts panel (src/artifacts/kinds.js, opensInOwnApp).
 const KINDS = {
-  html: { label: 'Page', icon: 'code', open: 'Open in your browser' },
+  html: { label: 'Page', icon: 'code', open: null },
   pdf: { label: 'PDF', icon: 'doc', open: 'Open in your PDF reader' },
   pptx: { label: 'Presentation', icon: 'slides', open: 'Open in PowerPoint' },
   xlsx: { label: 'Spreadsheet', icon: 'table', open: 'Open in Excel' },
@@ -21,6 +23,7 @@ export function artifactOf(source) {
 export const kindLabel = kind => KINDS[kind]?.label ?? 'Document';
 export const kindIcon = kind => KINDS[kind]?.icon ?? 'doc';
 export const openLabel = kind => KINDS[kind]?.open ?? 'Open in its own app';
+export const opensInOwnApp = kind => Boolean(KINDS[kind]?.open);
 
 // "43 KB", "1.2 MB".
 export function sizeLabel(bytes) {
