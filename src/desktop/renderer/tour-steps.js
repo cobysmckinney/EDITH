@@ -72,6 +72,8 @@ export const TOUR_STEPS = [
     body: 'Wingman now saves PDF, Word, Excel and PowerPoint files it finds online and reads them, and it never fetches addresses on your private network. In the browser it can also scroll, upload files and wait for a page to be ready.' },
   { id: 'task-notes', since: '5.2.0', newsOnly: true, title: 'Notes for long tasks',
     body: 'During long research Wingman keeps notes of what it found and where, so the findings stay with the chat even after older steps are shortened. /new clears them.' },
+  { id: 'signed', since: '6.1.0', newsOnly: true, title: 'Signed for Windows',
+    body: 'Wingman\'s desktop runtime and its PowerShell scripts are now signed, so Windows protections such as Smart App Control are less likely to block them. This release also fixes many smaller problems and asks before more kinds of Microsoft 365 changes that reach other people.' },
   { id: 'updates', since: '5.2.0', newsOnly: true, area: 'sidebar', target: '#settings', title: 'Smoother updates',
     body: 'Updates now download in the background, and only the files that changed. Restart to update opens the new version right away, while chats that are still working finish in the old one. Choose Stable or Beta in Settings, Storage and updates. Files that older updates left behind are removed.' },
   { id: 'settings', since: BASELINE, area: 'sidebar', target: '#settings', title: 'Settings',

@@ -1,6 +1,6 @@
 {
   "name": "EDITH",
-  "version": "6.0.0",
+  "version": "6.1.0",
   "description": "Wingman: a general-purpose personal and workflow agent",
   "main": "src/main.js",
   "scripts": {
