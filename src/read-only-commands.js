@@ -369,20 +369,150 @@ const BASH_READ_ONLY = new Set(["cat", "ls", "df", "du", "free", "uptime", "unam
 
 const HOSTNAME_READ_FLAG = /^-(?:[sfdiIAyaV]+|-(?:short|fqdn|long|domain|ip-address|all-ip-addresses|all-fqdns|alias|yp|nis|version|help))$/;
 
+// A program named with a folder is only the system's own in these.
+const BASH_SYSTEM_PROGRAM = /^\/(?:usr\/(?:local\/)?)?s?bin\/[^/]+$/;
+
+// "NAME=value" before a program (or alone). Only these, with a plain value,
+// are accepted: any other variable can change what a program loads or runs
+// (PATH, LD_PRELOAD) or carry text past the checks into an expansion.
+const BASH_ASSIGNMENT = /^([A-Za-z_][A-Za-z0-9_]*)(\[[^\]]*\])?\+?=/;
+const SAFE_ASSIGNMENT = /^(LC_[A-Z]+|LANG|LANGUAGE|TZ|COLUMNS|TERM|POSIXLY_CORRECT)=[\w.,:/@%+-]*$/;
+
+// GNU programs accept any unambiguous prefix of a long option: --out is
+// --output. True when word is one of names, or a prefix of one.
+function longOption(word, names) {
+  const name = /^--([^=]+)/.exec(word)?.[1];
+  return name !== undefined && names.some((full) => full.startsWith(name));
+}
+
+// One "$" expansion at text[index]: the text it keeps in the word and where
+// it ends, or the problem. Only a plain $NAME or ${NAME} is followed;
+// ${x@P} runs the prompt expansion of x, ${!x} and ${a[x]} evaluate x, an
+// offset (${x:i}) is arithmetic, and $'…' builds any text from escapes.
+function readExpansion(text, index, expanded, quoted) {
+  const next = text[index + 1];
+  if (next === "{") {
+    const end = text.indexOf("}", index + 2);
+    const inner = end < 0 ? "" : text.slice(index + 2, end);
+    if (!/^([A-Za-z_][A-Za-z0-9_]*|[0-9]+|[@*#?$!-])$/.test(inner)) return { problem: "a parameter expansion with operators (${…})" };
+    expanded.add(inner);
+    return { text: text.slice(index, end + 1), end: end + 1 };
+  }
+  if (next === "[") return { problem: "arithmetic expansion ($[…])" };
+  if (!quoted && (next === "'" || next === '"')) return { problem: "$'…' quoting" };
+  const name = /^(?:[A-Za-z_][A-Za-z0-9_]*|[0-9@*#?$!-])/.exec(text.slice(index + 1))?.[0] ?? "";
+  if (name) expanded.add(name);
+  return { text: `$${name}`, end: index + 1 + name.length };
+}
+
+// Reads a command line the way bash splits it: simple commands of words
+// with quotes and backslashes removed, so the checks see what each program
+// receives (find -del''ete is find -delete). Redirections and their targets
+// are left out (the caller refuses writing ones). Returns { segments,
+// expanded } (the names of the variables expanded), or { problem } for what
+// the check does not follow.
+function readBashCommands(text) {
+  const segments = [];
+  const expanded = new Set();
+  let words = [];
+  let word = null;
+  let dropNext = false;
+  const endWord = () => {
+    if (word !== null) { if (dropNext) dropNext = false; else words.push(word); }
+    word = null;
+  };
+  const endSegment = () => { endWord(); dropNext = false; if (words.length) segments.push(words); words = []; };
+  const append = (part) => { word = (word ?? "") + part; };
+  let index = 0;
+  while (index < text.length) {
+    const char = text[index];
+    if (char === "'") {
+      const end = text.indexOf("'", index + 1);
+      if (end < 0) return { problem: "an unclosed quote" };
+      append(text.slice(index + 1, end));
+      index = end + 1;
+    } else if (char === '"') {
+      let part = "";
+      for (index += 1; text[index] !== '"'; ) {
+        if (index >= text.length) return { problem: "an unclosed quote" };
+        if (text[index] === "\\" && /[$`"\\\n]/.test(text[index + 1] ?? "")) {
+          if (text[index + 1] !== "\n") part += text[index + 1];
+          index += 2;
+        } else if (text[index] === "$") {
+          const expansion = readExpansion(text, index, expanded, true);
+          if (expansion.problem) return expansion;
+          part += expansion.text;
+          index = expansion.end;
+        } else part += text[index++];
+      }
+      append(part);
+      index += 1;
+    } else if (char === "\\") {
+      if (index + 1 < text.length && text[index + 1] !== "\n") append(text[index + 1]);
+      index += 2;
+    } else if (char === "$") {
+      const expansion = readExpansion(text, index, expanded, false);
+      if (expansion.problem) return expansion;
+      append(expansion.text);
+      index = expansion.end;
+    } else if (char === " " || char === "\t") {
+      endWord();
+      index += 1;
+    } else if (char === "#" && word === null) {
+      // A comment runs to the end of the line; what it holds never runs.
+      const end = text.indexOf("\n", index);
+      index = end < 0 ? text.length : end;
+    } else if (char === "&" && text[index + 1] === ">") {
+      endWord();
+      index += text[index + 2] === ">" ? 3 : 2;
+      dropNext = true;
+    } else if (";&|\n".includes(char)) {
+      endSegment();
+      index += 1;
+    } else if (char === "<" || char === ">") {
+      if (text.startsWith("<<", index)) return { problem: "a here-document" };
+      // "2>": the digits name the descriptor.
+      if (word !== null && /^\d+$/.test(word)) word = null; else endWord();
+      index += (char === ">" ? /[>&|]/ : /[&>]/).test(text[index + 1] ?? "") ? 2 : 1;
+      dropNext = true;
+    } else if (char === "(" || char === ")" || char === "{") {
+      return { problem: char === "{" ? "brace expansion or a command group" : "a subshell" };
+    } else {
+      append(char);
+      index += 1;
+    }
+  }
+  endSegment();
+  return { segments, expanded };
+}
+
 // sed: "-i" edits in place, a script file cannot be seen, and inside a
 // script "e" runs a shell command and "w"/"W" write a file (also as flags
-// of s///). Returns what is wrong, or null.
-function sedProblem(rest) {
-  const words = (rest.match(/'[^']*'|"[^"]*"|\S+/g) ?? []).map((word) => word.replace(/^(['"])([\s\S]*)\1$/, "$2"));
+// of s///). args are the words after "sed". Returns what is wrong, or null.
+function sedProblem(args) {
   const scripts = [];
   let named = false;
-  for (let index = 0; index < words.length; index++) {
-    const word = words[index];
-    if (/^(-[a-zA-Z]*i|--in-place)/.test(word)) return "sed -i";
-    if (/^(-[a-zA-Z]*f$|--file)/.test(word)) return "sed with a script file";
-    if (/^(-[a-zA-Z]*e|--expression)$/.test(word)) { scripts.push(words[++index] ?? ""); named = true; }
-    else if (word.startsWith("--expression=")) { scripts.push(word.slice("--expression=".length)); named = true; }
-    else if (!word.startsWith("-") && !named && !scripts.length) scripts.push(word);
+  for (let index = 0; index < args.length; index++) {
+    const word = args[index];
+    if (word.startsWith("--")) {
+      if (longOption(word, ["in-place"])) return "sed -i";
+      if (longOption(word, ["file"])) return "sed with a script file";
+      if (longOption(word, ["expression"])) { scripts.push(word.includes("=") ? word.slice(word.indexOf("=") + 1) : args[++index] ?? ""); named = true; }
+      else if (longOption(word, ["line-length"]) && !word.includes("=")) index += 1;
+      continue;
+    }
+    if (word.startsWith("-") && word.length > 1) {
+      // A group of short options; -e and -l take the rest of the word or the next one.
+      for (let at = 1; at < word.length; at++) {
+        const letter = word[at];
+        if (letter === "i") return "sed -i";
+        if (letter === "f") return "sed with a script file";
+        if (letter === "e") { scripts.push(word.slice(at + 1) || (args[++index] ?? "")); named = true; break; }
+        if (letter === "l") { if (at === word.length - 1) index += 1; break; }
+      }
+      continue;
+    }
+    if (!named && !scripts.length) scripts.push(word);
   }
   // What is left of a script once the text of s/…/…/ and /…/ is taken out
   // is its commands and flags.
@@ -390,48 +520,99 @@ function sedProblem(rest) {
   return scripts.some((script) => /[ewW]/.test(commands(script))) ? "sed running a command or writing a file" : null;
 }
 
-// A conservative read-only check for bash commands: every pipeline segment
-// starts with a known read-only program, no redirection to files, and no
-// writing modes of programs that have one.
+// awk: only -F and -v are accepted (-f, -i, -l and -E load a program Wingman
+// cannot see; gawk's -p, -o and -d write files). In the program, system(),
+// a pipe ("cmd" | getline, print | "sh"), ">" and @load run or write.
+function awkProblem(args) {
+  for (let index = 0; index < args.length; index++) {
+    const word = args[index];
+    if (word === "--") return awkProgramProblem(args[index + 1] ?? "");
+    if (/^-[Fv]$/.test(word)) { index += 1; continue; }
+    if (/^-[Fv]/.test(word)) continue;
+    if (word.startsWith("-")) return `awk ${word}`;
+    return awkProgramProblem(word);
+  }
+  return null;
+}
+
+const awkProgramProblem = (program) => (/system\s*\(|close\s*\(|[|>]|@\s*(load|include)/.test(program) ? "awk with side effects" : null);
+
+// date with a positional time (MMDDhhmm) or -s sets the clock: only a
+// format and the options that choose how to show a time are accepted.
+function dateProblem(args) {
+  for (let index = 0; index < args.length; index++) {
+    const word = args[index];
+    if (word.startsWith("+") || /^-([uR]+|I\w*)$/.test(word)) continue;
+    if (/^-[dr]$/.test(word) || /^--(date|reference)$/.test(word)) { index += 1; continue; }
+    if (/^-[dr]./.test(word) || /^--(utc|universal|rfc-email|rfc-2822|iso-8601(=\w+)?|rfc-3339=\w+|date=.*|reference=.*)$/.test(word)) continue;
+    return "date setting the clock";
+  }
+  return null;
+}
+
+// A conservative read-only check for bash commands: every simple command
+// starts with a known read-only program, no redirection to files, no
+// writing modes of programs that have one, and no expansion that can run
+// code or carry text past these checks.
 export function bashReadOnlyProblem(command, suffix = "The command must be read-only.") {
   const text = String(command ?? "");
   if (/`|\$\(|<\(|>\(/.test(text)) return `Refused: command substitution is not allowed here. ${suffix}`;
   // Any descriptor's output to a file (1>file, 2>>file); /dev/null and
   // descriptor duplication (2>&1, >&2) write no file.
   if (/(?<![&>])>{1,2}(?!>|\s*(?:\/dev\/null\b|&\d))|&>(?!\s*\/dev\/null\b)/.test(text)) return `Refused: the command redirects output to a file. ${suffix}`;
+  const read = readBashCommands(text);
+  if (read.problem) return `Refused: ${read.problem} is not allowed here. ${suffix}`;
   const blocked = [];
-  // 2>&1 and &>/dev/null are not a command separator followed by a program.
-  for (const raw of text.replace(/\d*>&\d+|&>\s*\/dev\/null\b/g, " ").split(/\|\||&&|[;|&\n]/)) {
-    const words = raw.trim().split(/\s+/).filter(Boolean);
-    while (words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0])) words.shift();
+  const assigned = new Set();
+  for (const words of read.segments) {
+    while (words.length && BASH_ASSIGNMENT.test(words[0])) {
+      const assignment = words.shift();
+      assigned.add(BASH_ASSIGNMENT.exec(assignment)[1]);
+      if (!SAFE_ASSIGNMENT.test(assignment)) blocked.push(`setting ${BASH_ASSIGNMENT.exec(assignment)[1]}`);
+    }
     if (!words.length) continue;
+    if (words[0].includes("/") && !BASH_SYSTEM_PROGRAM.test(words[0])) { blocked.push(`${words[0]} (a program outside the system folders)`); continue; }
     const program = words[0].replace(/^.*\//, "");
-    const rest = words.slice(1).join(" ");
+    const args = words.slice(1);
+    const rest = args.join(" ");
     if (!BASH_READ_ONLY.has(program)) { blocked.push(program); continue; }
     // env with arguments runs another program; alone it only lists variables.
-    if (program === "env" && words.length > 1) blocked.push("env running a command");
-    if (program === "sort" && /(^|\s)(-[a-zA-Z]*o|--output)/.test(rest)) blocked.push("sort --output");
-    if (program === "sed") { const problem = sedProblem(rest); if (problem) blocked.push(problem); }
-    // -i inplace edits files; -f and --include run a program Wingman cannot see.
-    if (program === "awk" && /system\s*\(|print\s*>|\|\s*getline|close\s*\(|(^|\s)-(i|f|l|E)(\s|$)|--(include|file|load|exec)\b/.test(rest)) blocked.push("awk with side effects");
+    if (program === "env" && args.length) blocked.push("env running a command");
+    // -o writes its output, -T and --compress-program write temporary files
+    // and run a program on them.
+    if (program === "sort" && args.some((word) => /^-[a-zA-Z]*[oT]/.test(word) || longOption(word, ["output", "compress-program", "temporary-directory"]))) blocked.push("sort writing a file or running a program");
+    if (program === "sed") { const problem = sedProblem(args); if (problem) blocked.push(problem); }
+    if (program === "awk") { const problem = awkProblem(args); if (problem) blocked.push(problem); }
     // "hostname NAME" renames the computer; "uniq IN OUT" writes OUT.
-    if (program === "hostname" && words.slice(1).some((word) => !HOSTNAME_READ_FLAG.test(word))) blocked.push("hostname changes");
-    if (program === "uniq" && words.slice(1).filter((word) => !word.startsWith("-")).length > 1) blocked.push("uniq writing a file");
-    if (program === "ss" && /(^|\s)(-[a-zA-Z]*[KD]|--(kill|diag))/.test(rest)) blocked.push("ss --kill");
-    if (program === "dmesg" && /(^|\s)(-[a-zA-Z]*[cCnDE]|--(clear|read-clear|console-level|console-off|console-on))/.test(rest)) blocked.push("dmesg changes");
+    if (program === "hostname" && args.some((word) => !HOSTNAME_READ_FLAG.test(word))) blocked.push("hostname changes");
+    if (program === "uniq" && args.filter((word) => !word.startsWith("-")).length > 1) blocked.push("uniq writing a file");
+    if (program === "ss" && args.some((word) => /^-[a-zA-Z]*[KD]/.test(word) || longOption(word, ["kill", "diag"]))) blocked.push("ss --kill");
+    if (program === "dmesg" && args.some((word) => /^-[a-zA-Z]*[cCnDE]/.test(word) || longOption(word, ["clear", "read-clear", "console-level", "console-off", "console-on"]))) blocked.push("dmesg changes");
     if (program === "find" && /(^|\s)-(delete|exec|execdir|ok|okdir|fprint\w*|fls)\b/.test(rest)) blocked.push("find with actions");
-    if (program === "systemctl" && !/^(--[\w-]+\s+)*(status|is-active|is-enabled|is-failed|list-units|list-unit-files|list-timers|show|cat)\b/.test(rest)) blocked.push(`systemctl ${words[1] ?? ""}`.trim());
-    if (program === "journalctl" && /--(vacuum|rotate|flush|sync|relinquish)/.test(rest)) blocked.push("journalctl maintenance");
-    if (program === "date" && /(^|\s)(-s|--set)\b/.test(rest)) blocked.push("date --set");
+    if (program === "systemctl" && !/^(--[\w-]+\s+)*(status|is-active|is-enabled|is-failed|list-units|list-unit-files|list-timers|show|cat)\b/.test(rest)) blocked.push(`systemctl ${args[0] ?? ""}`.trim());
+    if (program === "journalctl" && args.some((word) => longOption(word, ["vacuum-size", "vacuum-time", "vacuum-files", "rotate", "flush", "sync",
+      "relinquish-var", "smart-relinquish-var", "update-catalog", "setup-keys", "cursor-file"]))) blocked.push("journalctl maintenance");
+    if (program === "date") { const problem = dateProblem(args); if (problem) blocked.push(problem); }
+    // -v and -R evaluate an array subscript, which can run a command.
+    if (program === "test" && args.some((word) => word === "-v" || word === "-R")) blocked.push("test -v");
+    // -C compiles a magic file, writing it.
+    if (program === "file" && args.some((word) => /^-[a-zA-Z]*C/.test(word) || longOption(word, ["compile"]))) blocked.push("file --compile");
     if (program === "hostnamectl" && !/^(status)?$/.test(rest.trim())) blocked.push("hostnamectl changes");
     // The subcommand must be one of these, or absent: an optional group
     // followed by \b matched "set-time" too.
     if (program === "timedatectl" && !/^(status|show|list-timezones|timesync-status|show-timesync)?(\s|$)/.test(rest.trim())) blocked.push("timedatectl changes");
-    // Package tools: only their query and verify modes.
-    if (program === "rpm" && !/^(-[a-zA-Z]*[qV][a-zA-Z]*|--(query|verify|version))(\s|$)/.test(rest.trim())) blocked.push("rpm changes");
+    // Package tools: only their query and verify modes. rpm's macros run
+    // shell commands (%(…), %{lua:…}) and --pipe runs one on the output.
+    if (program === "rpm" && (!/^(-[a-zA-Z]*[qV][a-zA-Z]*|--(query|verify|version))(\s|$)/.test(rest.trim())
+      || args.some((word) => /%\(|lua:/.test(word) || /^-[a-zA-Z]*[DE]/.test(word) || longOption(word, ["define", "eval", "pipe", "macros", "rcfile", "load"])))) blocked.push("rpm changes");
     if (program === "dpkg" && !/^(-[lLsSpC]|--(list|listfiles|status|search|print-avail|audit|get-selections|print-architecture|version))(\s|$)/.test(rest.trim())) blocked.push("dpkg changes");
     // "ip netns exec" runs a program; -batch reads commands from a file.
     if (program === "ip" && /\b(add|del|delete|set|flush|change|replace|append|prepend|exec|restore)\b|(^|\s)-(b|batch|force)(\s|$)/.test(rest)) blocked.push("ip changes");
+  }
+  // A variable the command sets itself, or $_ (the last argument of the
+  // command before), carries text the checks above never saw as written.
+  for (const name of read.expanded) {
+    if (name === "_" || name.startsWith("BASH") || assigned.has(name)) blocked.push(`expanding $${name}`);
   }
   const unique = [...new Set(blocked)];
   return unique.length ? `Refused: ${unique.slice(0, 8).join(", ")} ${unique.length === 1 ? "is" : "are"} not known to be read-only. ${suffix}` : null;
