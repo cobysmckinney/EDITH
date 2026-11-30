@@ -39,6 +39,13 @@ export function validCommit(value) {
   return typeof value === "string" && COMMIT.test(value) ? value : null;
 }
 
+// The commit of the release that code at packageRoot is, when it runs from
+// <install>/versions/<commit>; null for any other copy.
+export function releaseCommitOf(packageRoot) {
+  const directory = resolve(packageRoot);
+  return basename(dirname(directory)) === "versions" ? validCommit(basename(directory)) : null;
+}
+
 // { channel, stable, beta }: the chosen channel and each channel's release
 // (null: the install folder's own copy).
 export function readActive(root) {
@@ -98,6 +105,14 @@ export function registerRunningVersion(root, commit, pid = process.pid) {
     writeFileSync(path, JSON.stringify({ pid, commit }));
     process.once("exit", () => { try { unlinkSync(path); } catch { /* already gone */ } });
   } catch { /* GC then keeps only the active releases; this one stays active */ }
+}
+
+// Marks the release that code at packageRoot is (if it is one) as in use by
+// this process. The desktop's main process calls it for itself: started with
+// --detach, the launcher that registered the release exits at once, while
+// this process may go on finishing chats in the background (#381).
+export function registerThisRelease(packageRoot, pid = process.pid) {
+  registerRunningVersion(installRoot(packageRoot), releaseCommitOf(packageRoot), pid);
 }
 
 // Commits that live processes run. Records of exited processes are removed.
