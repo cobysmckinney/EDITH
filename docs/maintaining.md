@@ -54,7 +54,7 @@ Move `package.json` and `package-lock.json` together: `npm version --no-git-tag-
 npm run release:ftp [-- --channel stable|beta] [-- --upload ftp://agent.ascii.computer:2121/content/]
 ```
 
-builds `release/ftp/edith/` from the last commit. `--upload` (with `EDITH_FTP_USER` and `EDITH_FTP_PASSWORD` set) sends, over FTPS only (`curl --ssl-reqd`), only the files the published manifests do not already list, manifests last. It refuses to sign with a key the app does not trust. Publish at least every 180 days: installed copies refuse an expired manifest.
+builds `release/ftp/edith/` from the last commit (see [Code signing](#code-signing) for `--sign` and `--no-sign`). `--upload` (with `EDITH_FTP_USER` and `EDITH_FTP_PASSWORD` set) sends, over FTPS only (`curl --ssl-reqd`), only the files the published manifests do not already list, manifests last. It refuses to sign with a key the app does not trust. Publish at least every 180 days: installed copies refuse an expired manifest.
 
 The release tree (`/content/`) is content-addressed and shared by both channels:
 
@@ -72,6 +72,23 @@ latest.json(.sig), EDITH-*.zip   the format-1 release that copies older than 5.1
 A channel manifest holds the version, commit, release notes (every commit since the channel's previous release), each file's path, size and SHA-256, the dependencies archive, and an expiry 180 days out. Promoting a beta to stable uploads one manifest, and switching channel in the app downloads only what differs. A stable release also writes `EDITH-<version>-<commit>.zip` and `latest.json(.sig)`. A server with only `latest.json` still updates stable (the whole zip).
 
 A release is every tracked file except those `.gitattributes` marks `export-ignore` (`test/`). Copies up to 5.1.0 update by copying files over the old ones, which deletes nothing, so a file an earlier release shipped that the tree no longer has must be listed in `OBSOLETE_FILES` (`src/update/cleanup.js`); the release script refuses to publish while that list misses such a file or names one still shipped.
+
+### Code signing
+
+The release's PowerShell scripts (`.ps1`, `.psm1`, `.psd1`) are Authenticode-signed with [Azure Artifact Signing](https://learn.microsoft.com/azure/artifact-signing/quickstart) before the release names its files by content, so the manifest's SHA-256 covers the signed bytes and the scripts run where policy allows only signed scripts. Git keeps them unsigned. `scripts/code-signing.js` runs SignTool with Microsoft's signing dlib, which signs in as the Azure CLI's `az login` (or a service principal through `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_CLIENT_SECRET`). Each signature is checked with `signtool verify /pa` and must only append to the script. Signed copies are cached in `release/cache/signed` by the unsigned content's SHA-256, so an unchanged script keeps its object name across releases.
+
+`--sign` makes signing required, `--no-sign` skips it; with neither, the scripts are signed when the tools are present and the run prints a warning when they are not (as on CI, which has no signing identity yet). The tools live outside the repository in `EDITH_SIGNING_DIR` (default `%LOCALAPPDATA%\ArtifactSigning`), with no administrator rights needed:
+
+```
+metadata.json                                 {"Endpoint": "https://<region>.codesigning.azure.net",
+                                               "CodeSigningAccountName": "...", "CertificateProfileName": "..."}
+client\bin\x64\Azure.CodeSigning.Dlib.dll     NuGet package Microsoft.ArtifactSigning.Client, unzipped
+sdk-buildtools\bin\<version>\x64\signtool.exe NuGet package Microsoft.Windows.SDK.BuildTools, unzipped
+dotnet\                                       the .NET runtime the dlib names (Azure.CodeSigning.Dlib.runtimeconfig.json),
+                                              unzipped; optional when it is installed system-wide
+```
+
+The signer needs the Artifact Signing Certificate Profile Signer role on the account or profile.
 
 ### Vendored bundle
 
