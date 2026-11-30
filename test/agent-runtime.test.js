@@ -2501,3 +2501,19 @@ test("a custom tool's load error is one Activity warning per change, not one per
   assert.match(warnings()[1], /no execute/);
   await agent.quit();
 });
+
+test("a custom tool that returns null does not end the turn or drop its neighbours' results (#391)", async () => {
+  let round = 0, sent;
+  const { agent, ui } = await agentWith(async (messages) => {
+    if (++round === 1) return calls("returns_null", "after_null");
+    sent = messages.filter((message) => message.role === "tool").map((message) => JSON.parse(message.content));
+    return final("Both ran.");
+  }, [custom("returns_null", () => null, "mutating"), custom("after_null", () => ({ ok: true }), "mutating")]);
+  await agent.submit("run both");
+  assert.equal(round, 2);
+  assert.deepEqual(sent, [{ result: null }, { ok: true }]);
+  assert(!ui.events.some((event) => (event[0] === "notice" && event[1] === "Request error") || (event[0] === "message" && event[1] === "ERROR")));
+  const actions = agent.sessionSnapshot().taskEvidence.actions;
+  assert.equal(actions.length, 2);
+  assert(!actions.some((action) => action.state === "outcome_unknown"), "no call is left with an unknown outcome");
+});
