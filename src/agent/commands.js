@@ -44,10 +44,12 @@ export function installCommands(ctx) {
     return { message: argument.trim() };
   }
 
-  // A correction to the running task, applied before its next action.
+  // A correction to the running task, applied before its next action. Only
+  // a task turn (ctx.operation.turn: a message, /continue, /learn) applies
+  // one; /models, /tools test or /skills curate would leave it queued.
   function updateCommand(argument) {
     const { message, error } = activeTaskMessage(argument);
-    if (!ctx.operation || !ctx.activeTaskEvidence || error || !message || message.length > MAX_TASK_TEXT_CHARS ||
+    if (!ctx.operation?.turn || !ctx.activeTaskEvidence || error || !message || message.length > MAX_TASK_TEXT_CHARS ||
         ctx.operation.controller.signal.aborted) {
       return display('Task', 'Update requires a running task and a message of at most 50000 characters: /update <message>. Nothing queued.');
     }

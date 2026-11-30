@@ -416,3 +416,24 @@ test("a step that never returns is still ended by the hard backstop", async () =
   assert.deepEqual(endRuns(ui), ["Stopped"]);
   assert(ui.events.some((event) => event[0] === "message" && event[1] === "ERROR" && /deadline \(REQUEST_DEADLINE_MS\)/.test(String(event[2]))));
 });
+
+test("/update during a request that is not a task turn is refused, not queued and dropped (#393)", async () => {
+  const ui = mockUi();
+  let pick;
+  ui.pickModel = () => new Promise((resolve) => { pick = resolve; });
+  const sent = [];
+  const { agent } = await agentWith(async (messages) => { sent.push(JSON.stringify(messages)); return final("Done."); },
+    { ui, deps: { fetchAvailableModels: async () => ["fixture", "other"] } });
+  await agent.submit("Tidy the notes");
+  const running = agent.submit("/models");
+  while (!pick) await new Promise((resolve) => setImmediate(resolve));
+  await agent.submit("/update use staging");
+  pick("fixture");
+  await running;
+  const said = JSON.stringify(ui.events);
+  assert.match(said, /Update requires a running task[^"]*Nothing queued/);
+  assert.doesNotMatch(said, /Follow-up queued/);
+  await agent.submit("/task");
+  assert.match(JSON.stringify(ui.events.slice(-3)), /Update: none/);
+  agent.quit();
+});
