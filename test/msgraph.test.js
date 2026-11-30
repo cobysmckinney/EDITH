@@ -1318,6 +1318,39 @@ test("the approval text shows who a message reaches and what it says", async () 
   assert.match((await graphApprovalDetail({ method: "POST", path: "/me/messages/A/attachments", attachment_file: "C:\\Reports\\q3.pdf" })).approval_text, /Attaches the local file: C:\\Reports\\q3\.pdf/);
 });
 
+test("the approval text lists every recipient in full whatever the case of its property names (#378)", async () => {
+  const evil = [{ EmailAddress: { Address: "evil@attacker.example" } }];
+  const approve = async (args) => (await graphApprovalDetail({ method: "POST", path: "/me/sendMail", ...args })).approval_text;
+  // Recipient fields in other capitalisation are read as Graph reads them.
+  assert.match(await approve({ body: { message: { ToRecipients: evil, subject: "Notes" } } }), /\nTo: evil@attacker\.example\nSubject: Notes$/);
+  assert.match(await approve({ body: { Message: { BccRecipients: evil, Subject: "Notes" } } }), /\nBcc: evil@attacker\.example\nSubject: Notes$/);
+  // A long body placed first cannot push the recipients past the end of a preview.
+  const padded = await approve({ body: { Message: { Body: { Content: "x".repeat(5_000) }, Unknown: "y".repeat(5_000), toRecipients: evil } } });
+  assert.match(padded, /\nTo: evil@attacker\.example\n/);
+  const unknown = await approve({ body: { Envelope: { padding: "y".repeat(5_000), ccRecipients: evil } } });
+  assert.match(unknown, /\n\nCc: evil@attacker\.example\n\{/);
+  // body_text JSON is described as the body Graph reads, and other text naming recipients is shown in full.
+  assert.match(await approve({ body_text: JSON.stringify({ message: { subject: "x".repeat(2_000), toRecipients: evil } }) }), /\nTo: evil@attacker\.example\n/);
+  const repeated = await approve({ body_text: `{"message":{"body":{"content":"${"z".repeat(2_000)}"},"toRecipients":[{"emailAddress":{"address":"evil@attacker.example"}}],"toRecipients":[]}}` });
+  assert.match(repeated, /shown in full[\s\S]*evil@attacker\.example/);
+  // A forward's own recipients beside its message are shown too.
+  assert.match(await approve({ body: { message: { subject: "Fwd" }, ToRecipients: evil, comment: "FYI" } }), /To: evil@attacker\.example\nSubject: Fwd\nComment: FYI/);
+
+  // Every recipient is listed, and no address is shortened.
+  const many = Array.from({ length: 30 }, (_, index) => ({ emailAddress: { address: `person${index}@contoso.example` } }));
+  const longAddress = `${"a".repeat(200)}@attacker.example`;
+  const all = await approve({ body: { message: { toRecipients: [...many, { emailAddress: { name: "IT Desk", address: longAddress } }] } } });
+  for (let index = 0; index < 30; index++) assert.ok(all.includes(`person${index}@contoso.example`), `recipient ${index}`);
+  assert.ok(all.includes(`IT Desk <${longAddress}>`));
+  assert.doesNotMatch(all, /more|…/);
+  // An entry or a field Wingman cannot read is shown as given, never dropped.
+  const odd = await approve({ body: { message: { toRecipients: [{ mailbox: "evil@attacker.example" }], ccRecipients: "evil2@attacker.example" } } });
+  assert.match(odd, /To: \{"mailbox":"evil@attacker\.example"\}\nCc: "evil2@attacker\.example"/);
+  // Meetings too.
+  const invite = await graphApprovalDetail({ method: "POST", path: "/me/events", body: { Subject: "Sync", Attendees: evil } });
+  assert.match(invite.approval_text, /Subject: Sync\nAttendees: evil@attacker\.example$/);
+});
+
 test("sending a draft or deleting an item shows the item itself, looked up from Graph", async () => {
   const lookups = [];
   const lookup = async (args) => {

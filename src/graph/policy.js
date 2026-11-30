@@ -134,7 +134,7 @@ const isPlainObject = (value) => Boolean(value) && typeof value === "object" && 
 // Whether JSON text names a property twice in one object (in any case).
 // JSON.parse keeps the last; Graph may read the first, so such text cannot be
 // judged. Only called on text that already parsed.
-function repeatsPropertyNames(text) {
+export function repeatsPropertyNames(text) {
   const scopes = [];
   let previous = "";
   for (const [token] of text.matchAll(/"(?:[^"\\]|\\.)*"|[{}[\]:]/g)) {
