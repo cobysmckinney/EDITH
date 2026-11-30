@@ -93,3 +93,26 @@ test('a cron slot inside a DST spring-forward gap fires at the first valid minut
   // Fall-back day still fires once at its slot.
   assert.equal(schedule.nextRunAfter('30 2 * * *', local(2026, 10, 1, 0, 0)), local(2026, 10, 1, 2, 30));
 });
+
+test('a wildcard-hour cron runs in both passes of the hour repeated when clocks fall back (#413)', () => {
+  // 2026-11-01 in America/New_York: 01:00-01:59 EDT (05:00Z-05:59Z), then 01:00-01:59 EST (06:00Z-06:59Z).
+  const utc = (hour, minute = 0) => Date.UTC(2026, 10, 1, hour, minute);
+  // Hourly: 01:00 EDT, 01:00 EST, 02:00 EST, one hour apart.
+  assert.equal(schedule.nextRunAfter('0 * * * *', utc(4, 30)), utc(5));
+  assert.equal(schedule.nextRunAfter('0 * * * *', utc(5)), utc(6));
+  assert.equal(schedule.nextRunAfter('0 * * * *', utc(6)), utc(7));
+  // Every 15 minutes: no 70-minute gap after 01:45 EDT.
+  assert.equal(schedule.nextRunAfter('*/15 * * * *', utc(5, 50)), utc(6));
+  assert.equal(schedule.nextRunAfter('*/15 * * * *', utc(5, 45)), utc(6));
+  assert.equal(schedule.nextRunAfter('*/15 * * * *', utc(6, 30)), utc(6, 45));
+  assert.equal(schedule.nextRunAfter('*/15 * * * *', utc(6, 45)), utc(7));
+  // Every minute, across the change: one minute apart, seconds dropped.
+  assert.equal(schedule.nextRunAfter('* * * * *', utc(5, 59) + 30_000), utc(6));
+  // A fixed time in the repeated hour still runs once, on its first pass.
+  assert.equal(schedule.nextRunAfter('30 1 * * *', utc(4)), utc(5, 30));
+  assert.equal(schedule.nextRunAfter('30 1 * * *', utc(5, 30)), local(2026, 10, 2, 1, 30));
+  assert.equal(schedule.nextRunAfter('30 1 * * *', utc(5, 59) + 30_000), local(2026, 10, 2, 1, 30));
+  // Spring forward is unchanged for hourly jobs: 01:00 EST, then 03:00 EDT.
+  assert.equal(schedule.nextRunAfter('0 * * * *', local(2026, 2, 8, 1, 0)), local(2026, 2, 8, 3, 0));
+  assert.equal(schedule.nextRunAfter('*/15 * * * *', local(2026, 2, 8, 1, 50)), local(2026, 2, 8, 3, 0));
+});
