@@ -235,6 +235,20 @@ test("DuckDuckGo results unwrap redirect links and web_search reports the provid
   assert.match(missingKey.error, /SEARCH_API_KEY/);
 });
 
+test("web_search reads at most 2 MB of a provider's answer", async () => {
+  let sent = 0;
+  const endless = () => new ReadableStream({ pull(controller) { sent += 65_536; controller.enqueue(new Uint8Array(65_536).fill(32)); } });
+  await withFetch(async () => new Response(endless(), { headers: { "content-type": "text/html" } }), async () => {
+    const result = await webSearchTool({ query: "example" }, { config: {} });
+    assert.equal(result.count, 0);
+    assert.ok(sent < 3_000_000, "DuckDuckGo's page is cut off, not read forever");
+  });
+  await withFetch(async () => new Response(endless(), { headers: { "content-type": "application/json" } }), async () => {
+    const result = await webSearchTool({ query: "example" }, { config: { SEARCH_PROVIDER: "searxng", SEARCH_URL: "https://search.example.test" } });
+    assert.match(result.error, /more than 2 MB/);
+  });
+});
+
 test("memories save, update, search and delete as private Markdown files", () => {
   assert.equal(memorySaveTool({ name: "prefers-short-replies", description: "Likes brief answers", type: "preference", content: "Keep replies under ten lines." }).action, "memory_created");
   assert.equal(memorySaveTool({ name: "prefers-short-replies", description: "Likes brief answers", type: "preference", content: "Keep replies short." }).action, "memory_updated");

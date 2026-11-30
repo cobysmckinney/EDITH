@@ -16,7 +16,7 @@
 // versions/<commit>/src/main.js. An installed copy keeps the launcher it was
 // first installed with, so this file uses Node built-ins only and its format
 // must stay readable by older launchers.
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 
 export const CHANNELS = Object.freeze(["stable", "beta"]);
@@ -131,10 +131,28 @@ export function lockStaging(root, { isAlive = alive } = {}) {
       return () => { try { unlinkSync(path); } catch { /* gone */ } };
     } catch (error) {
       if (error.code !== "EEXIST") throw error;
-      const owner = Number(readFileSync(path, "utf8"));
-      if (Number.isSafeInteger(owner) && owner > 0 && owner !== process.pid && isAlive(owner)) return null;
+      const seen = readLock(path);
+      if (seen === null) continue; // released meanwhile
+      if (!staleLock(path, seen, isAlive)) return null;
+      // Remove it only if it still names the same stale owner: another
+      // process may have reclaimed it since it was read.
+      if (readLock(path) !== seen) return null;
       rmSync(path, { force: true });
     }
   }
   return null;
+}
+
+const readLock = (path) => {
+  try { return readFileSync(path, "utf8"); } catch { return null; }
+};
+
+// The pid is written just after the file is created, so an empty or
+// unreadable lock is a holder still writing it, unless it is old enough
+// that the holder must have died in between.
+const UNWRITTEN_LOCK_MS = 30_000;
+function staleLock(path, text, isAlive) {
+  const owner = /^\d+$/.test(text.trim()) ? Number(text.trim()) : NaN;
+  if (Number.isSafeInteger(owner) && owner > 0) return owner === process.pid || !isAlive(owner);
+  try { return Date.now() - statSync(path).mtimeMs > UNWRITTEN_LOCK_MS; } catch { return false; }
 }

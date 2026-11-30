@@ -104,3 +104,8 @@ test("web_fetch returns source and fetched_at on every page, also from the cache
     assert.ok(json.fetched_at);
   });
 });
+
+test("letters that lengthen when lowercased do not shift the tags read after them", () => {
+  const dotted = "İ".repeat(40);
+  assert.deepEqual(pageSource(page(`<title>${dotted}</title><META name="author" content="Ada">`, "<p>x</p>")), { author: "Ada" });
+});

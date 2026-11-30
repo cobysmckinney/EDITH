@@ -217,6 +217,8 @@ test("the sign-in and script checks read addresses and sizes, and stay linear on
   assert.equal(reason({ html: "<p>short</p>", text: "short", requestedUrl: "https://example.test/a", finalUrl: "https://example.test/a" }), "", "a short page is not a script page");
   assert.equal(reason({ html: "x".repeat(30_000), text: "y".repeat(600), finalUrl: "https://example.test/a" }), "");
   assert.equal(reason({ html: "<p>hi</p>", text: "hi", finalUrl: "not an address" }), "");
+  assert.match(reason({ html: `<p>${"İ".repeat(60)}</p><NOSCRIPT>Please enable JavaScript.</NOSCRIPT>`, text: "", finalUrl: "https://example.test/" }),
+    /needs JavaScript/, "letters that lengthen when lowercased do not shift the notice");
 
   const hostile = "<noscript ".repeat(400_000);
   const started = Date.now();
