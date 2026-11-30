@@ -46,7 +46,7 @@ import { createBrowserManager } from './browser-view.js';
 import { setBrowserHost, browserHost } from '../browser/host.js';
 import { createArtifactManager } from './artifact-view.js';
 import { setArtifactHost } from '../artifacts/host.js';
-import { ARTIFACT_KINDS, artifactKindOf } from '../artifacts/kinds.js';
+import { ARTIFACT_KINDS, artifactKindOf, opensInOwnApp } from '../artifacts/kinds.js';
 import { browserRunServer } from '../browser/run-channel.js';
 import { createDictationController, microphonePermissions, workerEnvironment } from './dictation.js';
 import { WORKER_PATH as DICTATION_WORKER } from '../dictation/transcriber.js';
@@ -595,9 +595,12 @@ function installArtifactHandlers() {
     copyFileSync(found.path, filePath);
     return basename(filePath);
   });
-  // The file in its own app (PowerPoint, Excel, the PDF reader, the browser).
+  // The file in its own app (PowerPoint, Excel, the PDF reader). Never an
+  // HTML page: the user's browser would run it with network access (#398).
   handle('artifacts:open', async (chatId, id) => {
-    const problem = await shell.openPath(required(chatId, id).path);
+    const found = required(chatId, id);
+    if (!opensInOwnApp(found.kind)) throw new Error('This page is shown only in the Artifacts panel. Use Show in its folder or Save a copy instead.');
+    const problem = await shell.openPath(found.path);
     if (problem) throw new Error(problem);
     return true;
   });

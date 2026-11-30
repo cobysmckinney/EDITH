@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Icon } from './Icons.jsx';
 import { WaitingBar } from './BrowserPanel.jsx';
 import { useStage } from './use-stage.js';
-import { artifactDetail, kindIcon, kindLabel, linkView, openLabel } from './artifact-view.js';
+import { artifactDetail, kindIcon, kindLabel, linkView, openLabel, opensInOwnApp } from './artifact-view.js';
 
 const api = window.edith;
 const SAVED_NOTICE_MS = 5000;
@@ -81,7 +81,7 @@ export function ArtifactPanel({ chatId, artifact, artifacts, solo, canSplit, wid
       <div className="browser-head-actions">
         <button type="button" id="artifact-reload" className="icon-button" onClick={reload} aria-label="Reload from the file" title="Reload from the file"><Icon name="reload" size={16} /></button>
         <button type="button" id="artifact-save" className="icon-button" onClick={saveCopy} aria-label="Save a copy" title="Save a copy…"><Icon name="download" size={16} /></button>
-        <button type="button" id="artifact-open" className="icon-button" onClick={act('open')} aria-label={openLabel(artifact.kind)} title={openLabel(artifact.kind)}><Icon name="external" size={16} /></button>
+        {opensInOwnApp(artifact.kind) && <button type="button" id="artifact-open" className="icon-button" onClick={act('open')} aria-label={openLabel(artifact.kind)} title={openLabel(artifact.kind)}><Icon name="external" size={16} /></button>}
         <button type="button" id="artifact-reveal" className="icon-button" onClick={act('reveal')} aria-label="Show in its folder" title="Show in its folder"><Icon name="folder" size={16} /></button>
         {canSplit && <button type="button" className="icon-button" onClick={onWide} aria-pressed={wide}
           aria-label={wide ? 'Show the chat beside the artifact' : 'Give the artifact the whole pane'} title={wide ? 'Show the chat beside the artifact' : 'Hide the chat'}><Icon name="panel" size={16} /></button>}
