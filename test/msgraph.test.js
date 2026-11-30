@@ -123,7 +123,7 @@ test("routine writes to the user's own data follow the chat's approval mode", ()
     ["POST", "/me/messages/AAMk=/move", { destinationId: "archive" }],
     ["POST", "/me/messages/AAMk=/attachments", {}],
     ["POST", "/me/mailFolders", { displayName: "Receipts" }],
-    ["POST", "/me/mailFolders/inbox/messages/AAMk=/copy", {}],
+    ["POST", "/me/mailFolders/inbox/messages/AAMk=/copy", { destinationId: "Inbox" }],
     ["POST", "/me/contacts", { givenName: "Ada" }],
     ["POST", "/me/todo/lists/L1/tasks", { title: "Call back" }],
     ["PATCH", "/me/todo/lists/L1/tasks/T1", { status: "completed" }],
@@ -264,13 +264,36 @@ test("moving mail into Recoverable Items always asks", () => {
   assert.equal(batch.effect, "outward");
 });
 
+test("a move or copy to a folder id, or to no named folder, always asks: the id could be Recoverable Items (#377)", () => {
+  for (const [path, body] of [
+    ["/me/messages/AAA/move", { destinationId: "AAMkAGI2TG93AAA=" }],
+    ["/me/messages/AAA/copy", { DestinationId: "AAMkAGI2TG93AAA=" }],
+    ["/me/mailFolders/inbox/messages/AAA/move", { destinationId: "outbox" }],
+    ["/me/mailFolders/F1/move", { destinationId: "msgfolderroot" }],
+    ["/me/messages/AAA/move", { destinationId: " inbox" }],
+    ["/me/messages/AAA/move", {}],
+    ["/me/mailFolders/inbox/messages/AAA/copy", { subject: "x" }],
+  ]) {
+    const verdict = policy.classifyGraphRequest({ method: "POST", path, body });
+    assert.equal(verdict.effect, "outward", `${path} ${JSON.stringify(body)}`);
+    assert.match(verdict.reasons[0], /Recoverable Items/);
+  }
+  for (const destination of ["inbox", "Archive", "deleteditems", "drafts", "junkemail", "SentItems"]) {
+    assert.equal(effect("POST", "/me/messages/AAA/move", { destinationId: destination }), "write", destination);
+  }
+  const batch = policy.classifyGraphRequest({ method: "POST", path: "/$batch", body: { requests: [
+    { id: "1", method: "POST", url: "/me/messages/AAA/move", body: { destinationId: "archive" } },
+    { id: "2", method: "POST", url: "/me/messages/BBB/move", body: { destinationId: "AAMkAGI2TG93AAA=" } }] } });
+  assert.equal(batch.effect, "outward");
+});
+
 test("a move is judged on the body actually sent, and an unreadable destination asks", () => {
   const classify = (args) => policy.classifyGraphRequest({ method: "POST", path: "/me/messages/AAA/move", ...args });
   const recoverable = classify({ body_text: '{"destinationId":"recoverableitemsdeletions"}', headers: { "Content-Type": "application/json" } });
   assert.equal(recoverable.effect, "outward");
   assert.match(recoverable.reasons[0], /Recoverable Items/);
   assert.equal(classify({ body_text: '{"destinationId":"archive"}' }).effect, "write");
-  assert.equal(policy.classifyGraphRequest({ method: "POST", path: "/me/mailFolders/inbox/messages/AAA/copy", body_text: '{ "DestinationId" : "AAMkFolder" }' }).effect, "write");
+  assert.equal(policy.classifyGraphRequest({ method: "POST", path: "/me/mailFolders/inbox/messages/AAA/copy", body_text: '{ "DestinationId" : "JunkEmail" }' }).effect, "write");
   for (const args of [
     { body_text: "destinationId=recoverableitemsdeletions" },
     { body_text: '["recoverableitemsdeletions"]' },

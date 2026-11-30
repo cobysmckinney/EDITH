@@ -168,10 +168,17 @@ function sentBody({ body, body_text: text, body_file: file, attachment_file: att
 }
 
 const UNREAD_DESTINATION = "moves or copies an item to a destination Wingman cannot read, which could be Recoverable Items";
+const UNKNOWN_DESTINATION = "moves or copies an item to a folder given by id, which could be Recoverable Items (only well-known folders such as inbox or archive are routine)";
+const MAIL_AREAS = new Set(["messages", "mailfolders"]);
+// Well-known folder names a move or copy may name without asking: folders the
+// user sees in Outlook. Any other destination, a folder id included, could be
+// Recoverable Items (its id is as opaque as any other) or the Outbox.
+const ROUTINE_DESTINATIONS = new Set(["inbox", "archive", "deleteditems", "drafts", "junkemail", "sentitems"]);
 
 // Recoverable Items is the hidden store behind Deleted Items: mail moved
 // there leaves every visible folder and is purged after the retention period.
-// A move or copy whose destination cannot be read could be going there.
+// A move or copy whose destination cannot be read, or is not a well-known
+// visible folder, could be going there.
 function moveDestinationRisk(names, body) {
   const action = names.at(-1);
   if (action !== "move" && action !== "copy") return undefined;
@@ -179,6 +186,8 @@ function moveDestinationRisk(names, body) {
   const destinations = bodyValues(body, "destinationid");
   if (destinations.some((destination) => typeof destination !== "string")) return UNREAD_DESTINATION;
   if (destinations.some((destination) => /^\s*recoverableitems/i.test(destination))) return "moves an item into Recoverable Items, where it is hidden and later purged";
+  if (MAIL_AREAS.has(names[1]) && !destinations.length) return UNKNOWN_DESTINATION;
+  if (destinations.some((destination) => !ROUTINE_DESTINATIONS.has(destination.toLowerCase()))) return UNKNOWN_DESTINATION;
   return undefined;
 }
 
