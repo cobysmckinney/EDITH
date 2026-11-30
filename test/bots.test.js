@@ -546,6 +546,19 @@ test("chat exchanges are queued per bot: bounded, redacted, cleared up to a poin
   assert.ok(!existsSync(join(BOTS_DIR, `${bot.id}.chat.json`)));
 });
 
+test("a bot's queued chat that cannot be read is left as it is: runs see none, changes are refused (#414)", () => {
+  const bot = bots.createBot({ name: "Damaged queue", mission: "Do it." });
+  const path = join(BOTS_DIR, `${bot.id}.chat.json`);
+  mkdirSync(BOTS_DIR, { recursive: true });
+  writeFileSync(path, '{"exchanges": [{"at": "2026-03-01T09:00:00.000Z", "user": "kept"');
+  assert.deepEqual(bots.pendingChat(bot.id), []);
+  assert.throws(() => bots.recordChatExchange(bot.id, { user: "New", reply: "ok" }), /not valid JSON/);
+  assert.throws(() => bots.clearPendingChat(bot.id, "2026-03-02T09:00:00.000Z"), /not valid JSON/);
+  assert.equal(readFileSync(path, "utf8"), '{"exchanges": [{"at": "2026-03-01T09:00:00.000Z", "user": "kept"');
+  assert.ok(!existsSync(`${path}.lock`));
+  bots.deleteBot(bot.id);
+});
+
 test("an unattended run is shown what the chat said, and that is settled once the run rewrites the notebook", () => {
   const bot = bots.createBot({ name: "Inbox triage", mission: "Sort my inbox." });
   assert.ok(!bots.botRunPrompt(bot).includes("FROM YOUR CHAT WITH THE USER"));
