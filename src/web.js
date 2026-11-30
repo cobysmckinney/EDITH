@@ -242,13 +242,22 @@ function capped(value, field) {
 // A date field holds something with a year in it, not "Yesterday".
 const looksLikeDate = (value) => /\d{4}/.test(value);
 
+// Where an ASCII `needle` first appears in text at or after `from`, in any
+// case. Searching a toLowerCase() copy instead would give positions that drift
+// from the original wherever lowercasing changes a length ("İ" becomes two
+// code units).
+function indexOfIgnoringCase(text, needle, from) {
+  const pattern = new RegExp(needle.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&"), "gi");
+  pattern.lastIndex = from;
+  return pattern.exec(text)?.index ?? -1;
+}
+
 // The attribute text of each opening tag <name …> in html, at most `limit`.
 function* openingTags(html, name, limit) {
-  const lower = html.toLowerCase();
   const opener = `<${name}`;
   let from = 0;
   for (let seen = 0; seen < limit; seen++) {
-    const open = lower.indexOf(opener, from);
+    const open = indexOfIgnoringCase(html, opener, from);
     if (open < 0) return;
     const end = html.indexOf(">", open);
     if (end < 0) return;
@@ -467,12 +476,11 @@ const SIGN_IN_PATH = /\/(?:log[-_]?in|sign[-_]?in|sso|saml2?|adfs\/ls|oauth2?\/(
 // A <noscript> notice asking for JavaScript. Looks at a bounded number of
 // elements and a bounded slice of each, so the scan is linear in the page.
 function asksForJavaScript(html) {
-  const lower = html.toLowerCase();
   let from = 0;
   for (let seen = 0; seen < NOSCRIPT_SCAN_LIMIT; seen++) {
-    const open = lower.indexOf("<noscript", from);
+    const open = indexOfIgnoringCase(html, "<noscript", from);
     if (open < 0) return false;
-    const close = lower.indexOf("</noscript", open);
+    const close = indexOfIgnoringCase(html, "</noscript", open);
     const inner = html.slice(open, Math.min(close < 0 ? html.length : close, open + 2_000));
     if (NEEDS_JAVASCRIPT.test(inner.replace(/<[^>]{0,400}>/g, " "))) return true;
     from = open + 9;
@@ -590,15 +598,21 @@ async function getJson(url, signal, headers = {}, body) {
     headers: { "user-agent": USER_AGENT, accept: "application/json", ...(body ? { "content-type": "application/json" } : {}), ...headers },
     ...(body ? { body: JSON.stringify(body) } : {}) });
   if (!response.ok) throw new Error(`Search provider returned HTTP ${response.status}.`);
-  return response.json();
+  const { bytes, truncated } = await readLimited(response, MAX_SEARCH_BYTES);
+  if (truncated) throw new Error("Search provider sent more than 2 MB.");
+  try { return JSON.parse(bytes.toString("utf8")); } catch { throw new Error("Search provider did not return JSON."); }
 }
+
+// A results page is a few hundred KB; a provider is not trusted to stop.
+const MAX_SEARCH_BYTES = 2_000_000;
 
 const SEARCH_BACKENDS = {
   async duckduckgo(query, count, signal) {
     const response = await fetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`, { signal,
       headers: { "user-agent": USER_AGENT, accept: "text/html" } });
     if (!response.ok) throw new Error(`DuckDuckGo returned HTTP ${response.status}.`);
-    return parseDuckDuckGoResults(await response.text()).slice(0, count);
+    const { bytes } = await readLimited(response, MAX_SEARCH_BYTES);
+    return parseDuckDuckGoResults(decodeBody(bytes, response.headers.get("content-type") ?? "")).slice(0, count);
   },
   async brave(query, count, signal, config) {
     if (!config.SEARCH_API_KEY) throw new Error("SEARCH_PROVIDER=brave needs SEARCH_API_KEY in ~/.edith/config.");

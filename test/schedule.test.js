@@ -5,8 +5,10 @@ import test, { after, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
+import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 const fixture = fs.mkdtempSync(join(tmpdir(), 'edith-schedule-'));
 const home = join(fixture, 'home');
 fs.mkdirSync(home);
@@ -48,6 +50,30 @@ test('writeJobs retries a transient rename failure and removes its temp file whe
   fs.rmSync(SCHEDULE_PATH, { force: true });
 });
 
+test('job changes made by several processes at once are all kept, and no lock file is left (#408)', async () => {
+  const path = join(fixture, 'shared-schedule.json');
+  schedule.writeJobs([job('counted', { runs: 0 })], path);
+  const processes = 3, each = 40;
+  const script = join(fixture, 'update-together.mjs');
+  fs.writeFileSync(script, `const start = Number(process.argv[2]);
+    const { updateJobs } = await import(${JSON.stringify(pathToFileURL(join(import.meta.dirname, '..', 'src', 'schedule.js')).href)});
+    while (Date.now() < start) {}
+    for (let index = 0; index < ${each}; index++) {
+      updateJobs((jobs) => jobs.map((entry) => ({ ...entry, runs: entry.runs + 1 })), ${JSON.stringify(path)});
+      await new Promise((resolve) => setTimeout(resolve, 1));
+    }\n`);
+  const start = Date.now() + 1500;
+  const exits = await Promise.all(Array.from({ length: processes }, () => new Promise((resolve) => {
+    const child = spawn(process.execPath, [script, String(start)], { env: process.env, stdio: ['ignore', 'ignore', 'pipe'] });
+    let errors = '';
+    child.stderr.on('data', (chunk) => { errors += chunk; });
+    child.on('close', (code) => resolve({ code, errors }));
+  })));
+  for (const { code, errors } of exits) assert.equal(code, 0, errors);
+  assert.equal(schedule.readJobs(path)[0].runs, processes * each);
+  assert.deepEqual(fs.readdirSync(fixture).filter((name) => name.startsWith('shared-schedule.json.')), []);
+});
+
 test('cron rejects empty list items and empty range ends', () => {
   for (const spec of ['1, * * * *', '5,,10 * * * *', ',5 * * * *', '-5 * * * *', '1- * * * *']) {
     assert.throws(() => schedule.parseSchedule(spec), Error, spec);
@@ -66,4 +92,27 @@ test('a cron slot inside a DST spring-forward gap fires at the first valid minut
   assert.equal(schedule.nextRunAfter('0 3 * * *', local(2026, 2, 8, 0, 0)), local(2026, 2, 8, 3, 0));
   // Fall-back day still fires once at its slot.
   assert.equal(schedule.nextRunAfter('30 2 * * *', local(2026, 10, 1, 0, 0)), local(2026, 10, 1, 2, 30));
+});
+
+test('a wildcard-hour cron runs in both passes of the hour repeated when clocks fall back (#413)', () => {
+  // 2026-11-01 in America/New_York: 01:00-01:59 EDT (05:00Z-05:59Z), then 01:00-01:59 EST (06:00Z-06:59Z).
+  const utc = (hour, minute = 0) => Date.UTC(2026, 10, 1, hour, minute);
+  // Hourly: 01:00 EDT, 01:00 EST, 02:00 EST, one hour apart.
+  assert.equal(schedule.nextRunAfter('0 * * * *', utc(4, 30)), utc(5));
+  assert.equal(schedule.nextRunAfter('0 * * * *', utc(5)), utc(6));
+  assert.equal(schedule.nextRunAfter('0 * * * *', utc(6)), utc(7));
+  // Every 15 minutes: no 70-minute gap after 01:45 EDT.
+  assert.equal(schedule.nextRunAfter('*/15 * * * *', utc(5, 50)), utc(6));
+  assert.equal(schedule.nextRunAfter('*/15 * * * *', utc(5, 45)), utc(6));
+  assert.equal(schedule.nextRunAfter('*/15 * * * *', utc(6, 30)), utc(6, 45));
+  assert.equal(schedule.nextRunAfter('*/15 * * * *', utc(6, 45)), utc(7));
+  // Every minute, across the change: one minute apart, seconds dropped.
+  assert.equal(schedule.nextRunAfter('* * * * *', utc(5, 59) + 30_000), utc(6));
+  // A fixed time in the repeated hour still runs once, on its first pass.
+  assert.equal(schedule.nextRunAfter('30 1 * * *', utc(4)), utc(5, 30));
+  assert.equal(schedule.nextRunAfter('30 1 * * *', utc(5, 30)), local(2026, 10, 2, 1, 30));
+  assert.equal(schedule.nextRunAfter('30 1 * * *', utc(5, 59) + 30_000), local(2026, 10, 2, 1, 30));
+  // Spring forward is unchanged for hourly jobs: 01:00 EST, then 03:00 EDT.
+  assert.equal(schedule.nextRunAfter('0 * * * *', local(2026, 2, 8, 1, 0)), local(2026, 2, 8, 3, 0));
+  assert.equal(schedule.nextRunAfter('*/15 * * * *', local(2026, 2, 8, 1, 50)), local(2026, 2, 8, 3, 0));
 });

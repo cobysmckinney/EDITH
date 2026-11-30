@@ -186,6 +186,22 @@ test("changes nothing can verify finish the task; failed, unknown and unread edi
   assert.equal(taskOutcome(evidenceWith(["computer", { operation: "click", arguments: { window: "w1" } }, { ok: true }])), "Partial");
 });
 
+test("a failed step that a later call of the same tool carried out no longer blocks the task", () => {
+  const fixed = evidenceWith(["run_shell", { command: "broken" }, { exit_code: 1 }], ["run_shell", { command: "fixed" }, { exit_code: 0 }]);
+  assert.equal(taskOutcome(fixed), "Finished");
+  assert.equal(openActions(fixed).length, 0);
+  assert.equal(fixed.unresolved().filter((action) => action.state === "failed").length, 1, "the failure stays on record");
+
+  // Order matters, and so do the tool and the target.
+  assert.equal(taskOutcome(evidenceWith(["run_shell", { command: "a" }, { exit_code: 0 }], ["run_shell", { command: "b" }, { exit_code: 1 }])), "Blocked");
+  assert.equal(taskOutcome(evidenceWith(["run_shell", { command: "a" }, { exit_code: 1 }], ["memory_save", { name: "x" }, { action: "memory_saved" }])), "Blocked");
+  assert.equal(taskOutcome(evidenceWith(["run_shell", { command: "a" }, { exit_code: 1 }], ["run_shell", { command: "b" }, { exit_code: 1 }])), "Blocked");
+  const first = join(workspace, "first.txt");
+  const second = join(workspace, "second.txt");
+  assert.equal(taskOutcome(evidenceWith(["delete_path", { path: first }, { error: "busy" }], ["delete_path", { path: second }, { ok: true }])), "Blocked");
+  assert.equal(taskOutcome(evidenceWith(["delete_path", { path: first }, { error: "busy" }], ["delete_path", { path: first }, { ok: true }])), "Finished");
+});
+
 test("/task lists open actions by number, and /scope-drop takes a number or all", async () => {
   let round = 0;
   const ui = mockUi();
@@ -353,6 +369,25 @@ test("an approval that waits longer than the deadline does not end the request",
   assert(!sent.some((text) => text.includes("time budget")));
 });
 
+test("the /models picker left open past the deadline still applies the model picked", async () => {
+  config("REQUEST_DEADLINE_MS=60000\n");
+  const ui = mockUi();
+  let pick;
+  ui.pickModel = () => new Promise((resolve) => { pick = resolve; });
+  const { agent } = await agentWith(async () => final(), { ui, deps: { fetchAvailableModels: async () => ["fixture", "picked-late"] } });
+  mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  try {
+    const running = agent.submit("/models");
+    while (!pick) await new Promise((resolve) => setImmediate(resolve));
+    mock.timers.tick(40 * 60_000);
+    pick("picked-late");
+    await running;
+  } finally { mock.timers.reset(); }
+  assert.equal(process.env.MODEL, "picked-late");
+  assert(!ui.events.some((event) => event[0] === "message" && event[1] === "ERROR"));
+  agent.quit();
+});
+
 test("a request past its deadline between rounds wraps up with a normal final reply", async () => {
   config("REQUEST_DEADLINE_MS=60000\n");
   const ui = mockUi();
@@ -396,4 +431,105 @@ test("a step that never returns is still ended by the hard backstop", async () =
   } finally { mock.timers.reset(); }
   assert.deepEqual(endRuns(ui), ["Stopped"]);
   assert(ui.events.some((event) => event[0] === "message" && event[1] === "ERROR" && /deadline \(REQUEST_DEADLINE_MS\)/.test(String(event[2]))));
+});
+
+test("/update during a request that is not a task turn is refused, not queued and dropped (#393)", async () => {
+  const ui = mockUi();
+  let pick;
+  ui.pickModel = () => new Promise((resolve) => { pick = resolve; });
+  const sent = [];
+  const { agent } = await agentWith(async (messages) => { sent.push(JSON.stringify(messages)); return final("Done."); },
+    { ui, deps: { fetchAvailableModels: async () => ["fixture", "other"] } });
+  await agent.submit("Tidy the notes");
+  const running = agent.submit("/models");
+  while (!pick) await new Promise((resolve) => setImmediate(resolve));
+  await agent.submit("/update use staging");
+  pick("fixture");
+  await running;
+  const said = JSON.stringify(ui.events);
+  assert.match(said, /Update requires a running task[^"]*Nothing queued/);
+  assert.doesNotMatch(said, /Follow-up queued/);
+  await agent.submit("/task");
+  assert.match(JSON.stringify(ui.events.slice(-3)), /Update: none/);
+  agent.quit();
+});
+
+test("the deadline stops only while every unit of work in flight waits on a prompt (#392)", () => {
+  let clock = 0;
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const controller = new AbortController();
+    const deadline = createRequestDeadline(controller, 1000, { graceMs: 500, now: () => clock });
+    const advance = (ms) => { clock += ms; mock.timers.tick(ms); };
+    const asking = deadline.work();
+    const sibling = deadline.work();
+    const prompt = deadline.hold();
+    advance(999);
+    assert.equal(deadline.expired, false);
+    advance(1);
+    assert.equal(deadline.expired, true, "a sibling still working keeps the clock running");
+    sibling();
+    advance(10_000);
+    assert.equal(controller.signal.aborted, false, "only the prompt's own caller is left, waiting on the user");
+    prompt();
+    asking();
+    advance(499);
+    assert.equal(controller.signal.aborted, false);
+    advance(1);
+    assert.equal(controller.signal.aborted, true);
+  } finally { mock.timers.reset(); }
+});
+
+test("an open ask_user does not stop the clock while a subagent beside it keeps working (#392)", async () => {
+  config("REQUEST_DEADLINE_MS=60000\n");
+  const ui = mockUi();
+  let answer, stuckSignal;
+  ui.askUser = () => new Promise((resolve) => { answer = resolve; });
+  const tools = [custom("slow_lookup", (_args, context) => {
+    stuckSignal = context.signal;
+    return new Promise((resolve) => { stuckSignal.addEventListener("abort", () => resolve({ ok: false }), { once: true }); stuckSignal.release = resolve; });
+  }, "read-only")];
+  const api = async (messages) => {
+    const text = JSON.stringify(messages);
+    if (text.includes("WINGMAN SUBAGENT: worker")) return messages.some((message) => message.role === "tool") ? call("submit_report", { status: "complete", summary: "Looked up." }) : call("slow_lookup");
+    if (messages.some((message) => message.role === "tool")) return final("Done.");
+    return finishReply({ role: "assistant", content: null, tool_calls: [
+      { id: `call-${++callSerial}`, type: "function", function: { name: "ask_user", arguments: JSON.stringify({ question: "Which folder?" }) } },
+      { id: `call-${++callSerial}`, type: "function", function: { name: "delegate_task", arguments: JSON.stringify({ agent: "worker", task: "Look it up" }) } },
+    ] }, "tool_calls");
+  };
+  const { agent } = await agentWith(api, { tools, ui });
+  mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  let aborted;
+  try {
+    const running = agent.submit("Ask me and look it up");
+    while (!answer || !stuckSignal) await new Promise((resolve) => setImmediate(resolve));
+    mock.timers.tick(60_000);
+    await new Promise((resolve) => setImmediate(resolve));
+    mock.timers.tick(60_000);
+    await new Promise((resolve) => setImmediate(resolve));
+    aborted = stuckSignal.aborted;
+    // Let a run that was not stopped finish, so the test ends either way.
+    stuckSignal.release({ ok: true });
+    answer("Documents");
+    await running;
+  } finally { mock.timers.reset(); }
+  assert.equal(aborted, true, "the subagent's hung step is ended by the backstop");
+  assert.deepEqual(endRuns(ui), ["Stopped"]);
+});
+
+test("a config that cannot be read when a request starts fails that request and leaves the chat ready (#390)", async () => {
+  const ui = mockUi();
+  let rounds = 0;
+  const { agent } = await agentWith(async () => { rounds++; return final("Answered."); }, { ui });
+  writeFileSync(CONFIG_PATH, baseConfig + "oops-no-equals\n");
+  await agent.submit("Hello");
+  assert.equal(rounds, 0);
+  assert.equal(agent.busy, false);
+  assert(ui.events.some((event) => event[0] === "notice" && event[1] === "Request error" && /oops-no-equals|config/i.test(String(event[2]))));
+  config();
+  await agent.submit("Hello again");
+  assert.equal(rounds, 1);
+  assert(!ui.events.some((event) => event[0] === "message" && event[1] === "Busy"));
+  assert.equal(endRuns(ui).at(-1), "Finished");
 });

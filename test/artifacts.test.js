@@ -26,11 +26,11 @@ const { buildXlsx, normalizeSheets } = await import("../src/documents/xlsx-write
 const { validateDeckSpec, writeDeck } = await import("../src/artifacts/pptx-writer.js");
 const { imageInfo } = await import("../src/artifacts/package.js");
 const { parseWorkbook } = await import("../src/artifacts/xlsx-preview.js");
-const { parsePresentation, presentationOutline } = await import("../src/artifacts/pptx-preview.js");
+const { parsePresentation, presentationOutline, chartOf } = await import("../src/artifacts/pptx-preview.js");
 const { renderWorkbookHtml, renderPresentationHtml, renderMessageHtml, chartSvg, escapeHtml } = await import("../src/artifacts/preview-html.js");
 const { checkCreateRequest, checkShowRequest, describeCreateRequest, externalReferences, fileNameFor, resolveTarget, ArtifactRefusal } = await import("../src/artifacts/create.js");
 const store = await import("../src/artifacts/store.js");
-const { artifactKindOf, CREATABLE_TYPES } = await import("../src/artifacts/kinds.js");
+const { artifactKindOf, CREATABLE_TYPES, ARTIFACT_TYPES, opensInOwnApp } = await import("../src/artifacts/kinds.js");
 const { pdfPageOptions, pdfPageCount, setArtifactHost, artifactHost } = await import("../src/artifacts/host.js");
 const { printPdfWithRuntime } = await import("../src/artifacts/pdf-runtime.js");
 const { default: feature, createArtifactTool, showArtifactTool } = await import("../src/features/artifacts.js");
@@ -43,7 +43,7 @@ const { zipParts } = await import("../src/ooxml-package.js");
 const { describeTool } = await import("../src/repl-style.js");
 const { createDesktopUI, artifactNotice } = await import("../src/desktop/ui.js");
 const chatStore = await import("../src/desktop/renderer/chat-store.js");
-const { artifactOf, artifactCards, artifactDetail, linkView, sizeLabel } = await import("../src/desktop/renderer/artifact-view.js");
+const { artifactOf, artifactCards, artifactDetail, linkView, sizeLabel, artifactToOpen, shownArtifact, opensInOwnApp: panelOffersOpen, openLabel } = await import("../src/desktop/renderer/artifact-view.js");
 const { splitTurn, replyFlow } = await import("../src/desktop/renderer/turns.js");
 const { TOUR_STEPS } = await import("../src/desktop/renderer/tour-steps.js");
 const { default: JSZip } = await import("jszip");
@@ -66,7 +66,7 @@ function png(width, height) {
 
 // A workbook as Excel writes one: shared strings, number formats, a styled and
 // frozen header row, stored formula results, a merged range and two sheets.
-async function styledWorkbook({ sheetName = "Sales", text = "North" } = {}) {
+async function styledWorkbook({ sheetName = "Sales", text = "North", columns = `<col min="1" max="1" width="20" customWidth="1"/>` } = {}) {
   const main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
   const rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
   const escape = (value) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll("\"", "&quot;");
@@ -81,7 +81,7 @@ async function styledWorkbook({ sheetName = "Sales", text = "North" } = {}) {
     `<fonts count="3"><font><sz val="11"/><color theme="1"/></font><font><b/><sz val="11"/></font><font><i/><color rgb="FFC00000"/></font></fonts>` +
     `<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFEEF1F5"/></patternFill></fill></fills>` +
     `<cellXfs count="6"><xf numFmtId="0" fontId="0" fillId="0"/><xf numFmtId="0" fontId="1" fillId="2"/><xf numFmtId="164" fontId="0" fillId="0"/><xf numFmtId="165" fontId="0" fillId="0"/><xf numFmtId="10" fontId="2" fillId="0"/><xf numFmtId="0" fontId="0" fillId="0"><alignment horizontal="center" wrapText="1"/></xf></cellXfs></styleSheet>`);
-  part("xl/worksheets/sheet1.xml", `<worksheet xmlns="${main}"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" state="frozen"/></sheetView></sheetViews><cols><col min="1" max="1" width="20" customWidth="1"/></cols><sheetData>` +
+  part("xl/worksheets/sheet1.xml", `<worksheet xmlns="${main}"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" state="frozen"/></sheetView></sheetViews><cols>${columns}</cols><sheetData>` +
     `<row r="1"><c r="A1" t="s" s="1"><v>0</v></c><c r="B1" t="s" s="1"><v>1</v></c><c r="C1" t="s" s="1"><v>2</v></c></row>` +
     `<row r="2"><c r="A2" t="s"><v>3</v></c><c r="B2" s="2"><v>1200.5</v></c><c r="C2" s="3"><v>46352</v></c></row>` +
     `<row r="4"><c r="A4" t="inlineStr" s="5"><is><t>Total</t></is></c><c r="B4" s="2"><f>SUM(B2:B3)</f><v>2000.5</v></c><c r="C4" s="4"><v>0.1234</v></c><c r="D4"><f>NOW()</f></c><c r="E4" t="b"><v>1</v></c><c r="F4" t="e"><v>#DIV/0!</v></c><c r="G4" t="str"><f>A2&amp;"!"</f><v>North!</v></c></row>` +
@@ -102,6 +102,19 @@ test("number formats show a value as Excel would", () => {
   assert.equal(isDateFormat("yyyy-mm-dd"), true);
   assert.equal(isDateFormat("#,##0.00"), false);
   assert.equal(isDateFormat("\"day\" 0"), false, "letters in quoted text are not date parts");
+});
+
+test("a long or repetitive number format costs little and still reads as before (#385)", () => {
+  const started = Date.now();
+  for (let cell = 0; cell < 200; cell++) {
+    assert.equal(formatNumber(46352, "m ".repeat(20_000)), "46352", "a code longer than Excel allows shows the plain number");
+    assert.equal(formatNumber(46352, "m ".repeat(127)).trim().split(" ").length, 127, "within the limit, every month token is shown");
+  }
+  assert.ok(Date.now() - started < 5_000, "format codes are read in time linear in their length");
+  assert.equal(formatNumber(46352.5, `h:mm ${"m".repeat(3)} ${"x".repeat(240)}`).startsWith("12:00 Nov "), true);
+  assert.equal(formatNumber(46352.75, "[h]:mm:ss"), "1112466:00:00");
+  assert.equal(formatNumber(46352.75, "mm:ss"), "00:00", "\"m\" before seconds is minutes");
+  assert.equal(formatNumber(46352, "mm/dd"), "11/26");
 });
 
 // --- The presentation writer ---------------------------------------------------------------
@@ -195,6 +208,24 @@ test("a deck description is checked before anything is written", () => {
   assert.equal(imageInfo(Buffer.from("not an image at all, just some text bytes")), null);
 });
 
+test("a deck refuses characters a presentation cannot hold, and its title drops them (#387)", async () => {
+  const refused = (slide, pattern) => assert.throws(() => validateDeckSpec({ slides: [slide] }), pattern);
+  refused({ title: "a\uFFFFb" }, /Slide 1 title contains U\+FFFF, a character a presentation cannot hold/);
+  refused({ title: "a", bullets: ["ok", "x\uFFFE"] }, /bullets\[2\].*contains U\+FFFE/);
+  refused({ title: "a", table: { columns: ["A"], rows: [["\uD800"]] } }, /rows\[1\]\[1\] contains U\+D800/);
+  refused({ title: "a", chart: { categories: ["x\uFFFF"], series: [{ values: [1] }] } }, /categories\[1\] contains U\+FFFF/);
+  refused({ title: "a", notes: "\uDC00" }, /notes contains U\+DC00/);
+  // A title is a name: such a character becomes a space, and the limit never leaves half of a pair.
+  assert.equal(store.cleanTitle("Q3\uFFFFreview\uD800"), "Q3 review");
+  assert.equal(store.cleanTitle(`${"x".repeat(119)}😀`), "x".repeat(119));
+  assert.equal(checkCreateRequest({ type: "pptx", title: "Plan\uFFFE B", slides: [{ title: "a" }] }).title, "Plan B");
+  // Ordinary text, emoji included, is written and reads back.
+  const written = await writeDeck(validateDeckSpec({ slides: [{ title: "Café 😀", bullets: ["naïve — “quoted”"] }] }), { title: store.cleanTitle("Deck\uFFFF😀") });
+  const preview = parsePresentation(written.bytes);
+  assert.match(JSON.stringify(preview.slides[0]), /Café 😀/);
+  assert.match(zipParts(written.bytes, () => {}).read("docProps/core.xml"), /<dc:title>Deck 😀<\/dc:title>/);
+});
+
 // --- Previews: built from the file, and nothing in it is markup ---------------------------------
 
 const HOSTILE = "</td><script>alert(1)</script><img src=x onerror=alert(2)>\"'&";
@@ -226,6 +257,35 @@ test("a workbook preview shows each cell as Excel would, and never as markup", a
   assert.deepEqual(written.sheets.map((sheet) => [sheet.name, sheet.lastRow, sheet.frozenRows]), [["Data", 3, 1], ["Empty", 0, 0]]);
   assert.deepEqual(written.sheets[0].rows.map((row) => row.cells.map((cell) => cell.text)), [["Item", "Count"], ["00123", "4"], [HOSTILE, "TRUE"]]);
   assert.match(renderWorkbookHtml(written), /This sheet is empty\./);
+});
+
+test("overlapping merged ranges cost no more than the grid they are drawn on (#385)", () => {
+  const cell = (column, text) => ({ column, text, kind: "text", bold: false, italic: false, color: null, fill: null, wrap: false, align: "left" });
+  const sheet = (merges) => ({ name: "S", columns: [], rows: [{ index: 1, cells: [cell(1, "Top"), cell(3, "Side")] }, { index: 4, cells: [cell(1, "Low")] }],
+    merges, frozenRows: 0, frozenColumns: 0, lastRow: 2_000, lastColumn: 100, truncated: false, defaultWidth: null });
+  const started = Date.now();
+  const html = renderWorkbookHtml({ sheets: [sheet(Array.from({ length: 5_000 }, () => ({ row: 1, column: 1, lastRow: 2_000, lastColumn: 100 })))], warnings: [] });
+  assert.ok(Date.now() - started < 10_000, "5,000 full-sheet merges render quickly");
+  assert.equal((html.match(/rowspan=/g) ?? []).length, 1, "the first range is drawn; the ones that overlap it are skipped");
+  assert.match(html, /<td colspan="100" rowspan="2000">Top<\/td>/);
+  // Ranges that do not overlap are all drawn, and the cells they cover are left out.
+  const normal = renderWorkbookHtml({ sheets: [sheet([{ row: 1, column: 1, lastRow: 2, lastColumn: 2 }, { row: 1, column: 3, lastRow: 1, lastColumn: 4 },
+    { row: 4, column: 1, lastRow: 3, lastColumn: 1 }])], warnings: [] });
+  assert.match(normal, /<th class="n">1<\/th><td colspan="2" rowspan="2">Top<\/td><td colspan="2">Side<\/td><td><\/td>/);
+  assert.match(normal, /<th class="n">2<\/th><td><\/td><td><\/td><td><\/td>/);
+  assert.match(normal, /<th class="n">4<\/th><td>Low<\/td><td><\/td>/, "a range whose last row is above its first is skipped");
+});
+
+test("a workbook's column widths are read only within the preview, whatever range the file states (#383)", async () => {
+  const started = Date.now();
+  const book = parseWorkbook(await styledWorkbook({ columns: `<col min="-2000000000" max="2" width="9"/><col min="99" max="4000000000" width="7"/><col min="5" max="3" width="30"/>` }));
+  assert.ok(Date.now() - started < 5_000, "a huge column range finishes quickly");
+  const [sales] = book.sheets;
+  assert.deepEqual([sales.columns[0], sales.columns[1], sales.columns[98], sales.columns[99]], [9, 9, 7, 7]);
+  assert.equal(sales.columns.length, 100, "nothing past the last column the preview shows");
+  assert.deepEqual(Object.keys(sales.columns).filter((key) => !/^\d+$/.test(key)), [], "no negative indexes");
+  assert.equal(sales.columns[2], undefined, "a range whose min is past its max sets nothing");
+  assert.deepEqual(sales.rows[0].cells.map((cell) => cell.text), ["Region", "Q1", "Closed"]);
 });
 
 test("the package reader hands a picture's bytes to a preview, within a limit", async () => {
@@ -282,6 +342,24 @@ test("charts are drawn from their values for every kind", () => {
   assert.match(chartSvg({ ...base, kind: "doughnut", hole: 55, categories: ["all"], series: [{ name: "s", values: [4], color: null, pointColors: [] }] }), /<circle /, "one whole slice is a ring");
   assert.doesNotThrow(() => chartSvg({ ...base, kind: "bar", series: [{ name: "none", values: [null, null, null], color: null, pointColors: [] }] }));
   assert.doesNotThrow(() => chartSvg({ ...base, kind: "pie", series: [{ name: "zero", values: [0, 0, 0], color: null, pointColors: [] }] }));
+});
+
+test("a chart's point indexes are read only within its cache and a fixed limit (#384)", () => {
+  const chart = (categories, values) => `<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:barChart><c:barDir val="col"/>` +
+    `<c:ser><c:tx><c:v>Sales</c:v></c:tx><c:cat><c:strRef><c:strCache>${categories}</c:strCache></c:strRef></c:cat><c:val><c:numRef><c:numCache>${values}</c:numCache></c:numRef></c:val></c:ser>` +
+    `</c:barChart></c:plotArea></c:chart></c:chartSpace>`;
+  const points = (count, list) => `<c:ptCount val="${count}"/>` + list.map(([idx, value]) => `<c:pt idx="${idx}"><c:v>${value}</c:v></c:pt>`).join("");
+  const started = Date.now();
+  const hostile = chartOf(chart(points(2, [[0, "North"], [1, "South"], [4294967294, "Far"]]),
+    points(2, [[0, 5], [1, 7], [4294967294, 9], [-3, 1], ["x", 2]])), {}, () => {});
+  const uncounted = chartOf(chart(`<c:pt idx="0"><c:v>A</c:v></c:pt><c:pt idx="50000000"><c:v>B</c:v></c:pt>`, `<c:pt idx="0"><c:v>1</c:v></c:pt><c:pt idx="2000000000"><c:v>2</c:v></c:pt>`), {}, () => {});
+  assert.ok(Date.now() - started < 5_000, "a huge point index finishes quickly");
+  assert.deepEqual(hostile.categories, ["North", "South"]);
+  assert.deepEqual(hostile.series[0].values, [5, 7]);
+  assert.deepEqual([uncounted.categories.length, uncounted.series[0].values.length, uncounted.categories[0], uncounted.series[0].values[0]], [1, 1, "A", 1],
+    "without a ptCount, only indexes below the fixed limit are kept");
+  const normal = chartOf(chart(points(3, [[0, "a"], [2, "c"]]), points(3, [[0, 1], [1, 2], [2, 3]])), {}, () => {});
+  assert.deepEqual([normal.kind, normal.categories, normal.series[0].values], ["bar", ["a", "", "c"], [1, 2, 3]]);
 });
 
 test("a file that is not what its name says gets a reason, not a crash", () => {
@@ -343,6 +421,21 @@ test("files go to Wingman's artifacts folder unless a path is given, and never o
   assert.deepEqual(externalReferences("<link rel=stylesheet href=\"https://cdn.example.com/a.css\"><script src='//cdn.example.com/b.js'></script>" +
     "<img src=\"data:image/png;base64,AAAA\"><a href=\"https://example.com/page\">link</a><style>@import 'https://fonts.example.com/f.css'; b{background:url(https://example.com/i.png)}</style>"),
     ["//cdn.example.com/b.js", "https://cdn.example.com/a.css", "https://example.com/i.png", "https://fonts.example.com/f.css"]);
+});
+
+test("finding a page's external references takes time linear in its length (#386)", () => {
+  const started = Date.now();
+  assert.deepEqual(externalReferences("<img ".repeat(600_000)), []);
+  assert.deepEqual(externalReferences("<link ".repeat(500_000)), []);
+  assert.deepEqual(externalReferences(`<div style="background:url(${" ".repeat(2_999_000)}">`), []);
+  assert.deepEqual(externalReferences(`<img alt="${" src=".repeat(500_000)}" src="https://example.com/late.png">`), ["https://example.com/late.png"]);
+  assert.ok(Date.now() - started < 10_000, "three million characters of crafted markup finish quickly");
+  // Ordinary pages read as before: the first src of each tag, links, style addresses; upper-case names and spacing allowed.
+  assert.deepEqual(externalReferences(`<IMG data-x=1 SRC = " https://a.example/1.png"><img/src=//b.example/2.png><video poster=x src='https://c.example/v.mp4'>` +
+    `<a href="https://d.example/">no</a><LINK href=https://e.example/s.css rel=stylesheet><p style="background: url( 'https://f.example/bg.png' )">` +
+    `<img src="images/local.png"><script>let s = "<img src=https://g.example/in-script.png>";</script>`),
+    ["https://a.example/1.png", "//b.example/2.png", "https://c.example/v.mp4", "https://g.example/in-script.png", "https://e.example/s.css", "https://f.example/bg.png"]);
+  assert.equal(externalReferences(Array.from({ length: 80 }, (_unused, at) => `<img src="https://x.example/${at}.png">`).join("")).length, 50);
 });
 
 test("a chat's artifacts are listed once per file, saved with the session, and restored only when sound", () => {
@@ -613,6 +706,41 @@ test("an artifact joins the conversation: listed once, a card in its reply, show
   assert.deepEqual(applyChatEvent(chat, { type: "reset" }).artifacts, []);
 });
 
+test("a request to show an artifact opens the panel only while its chat is on screen (#402)", () => {
+  const A = "chat-000000000001", B = "chat-000000000002";
+  let last = null;
+  const see = (chatId, request) => { const result = artifactToOpen(last, chatId, request); last = result.last; return result.id; };
+  assert.equal(see(A, null), null, "the first chat shown");
+  assert.equal(see(A, { id: "a1", nonce: 3 }), "a1", "made while the chat is on screen");
+  assert.equal(see(A, { id: "a1", nonce: 3 }), null, "acted on once");
+  // Chat B made a PDF while chat A was on screen: visiting B later leaves the panel closed.
+  assert.equal(see(B, { id: "a4", nonce: 12 }), null);
+  assert.equal(see(B, { id: "a5", nonce: 15 }), "a5", "a new request once B is on screen");
+  // Back in A, its old request is not acted on again.
+  assert.equal(see(A, { id: "a1", nonce: 3 }), null);
+  assert.equal(see(null, null), null);
+});
+
+test("the panel never shows another conversation's artifact under a reused id (#415)", () => {
+  const { createChat, applyChatEvent, hydrateChat } = chatStore;
+  const id = "chat-000000000001";
+  const listed = (chat, fields) => applyChatEvent(chat, { type: "artifact", artifact: { id: "a1", kind: "pdf", name: "x.pdf", version: 1, updatedAt: 1, ...fields }, show: false, card: false });
+  let chat = listed({ ...createChat(id), hydrated: true }, { title: "Q3 report" });
+  const opened = { [id]: { id: "a1", conversation: chat.conversation } };
+  assert.equal(shownArtifact(opened, chat).title, "Q3 report");
+  // /resume: the resumed conversation's a1 is another document, listed without asking to be shown.
+  chat = listed(applyChatEvent(chat, { type: "reset" }), { title: "Trip plan" });
+  assert.equal(chat.conversation, 1);
+  assert.equal(chat.artifactRequest, null);
+  assert.equal(shownArtifact(opened, chat), null, "the panel closes rather than show Trip plan");
+  assert.equal(shownArtifact({ [id]: { id: "a1", conversation: 1 } }, chat).title, "Trip plan", "opened in this conversation, it shows");
+  // A snapshot rebuilt later keeps counting from where the chat was.
+  assert.equal(hydrateChat(chat, { seq: 0, events: [] }).conversation, 1);
+  assert.equal(hydrateChat(chat, { seq: 2, events: [{ type: "reset", seq: 2 }] }).conversation, 2);
+  assert.equal(shownArtifact({}, chat), null);
+  assert.equal(shownArtifact(opened, null), null);
+});
+
 test("artifact labels, and links a page asks to open", () => {
   assert.equal(artifactOf({ id: "a1", kind: "docx" }), null);
   assert.equal(artifactOf({ id: "1", kind: "pdf" }), null);
@@ -624,4 +752,13 @@ test("artifact labels, and links a page asks to open", () => {
   assert.equal(linkView(`https://example.com/${"x".repeat(200)}`).shown.length, 90);
   for (const url of ["javascript:alert(1)", "file:///C:/Windows/win.ini", "https://user:pass@example.com/", "not a url", `https://example.com/${"x".repeat(3000)}`, null]) assert.equal(linkView(url), null);
   assert.equal(TOUR_STEPS.some((step) => step.id === "artifacts" && step.since === "5.5.0" && step.target === "#artifact-toggle"), true);
+});
+
+test("an HTML artifact is never opened in its own app; other kinds are, and the panel offers Open only for those (#398)", () => {
+  assert.equal(opensInOwnApp("html"), false, "the user's browser would run model HTML with network access");
+  for (const kind of ["pdf", "pptx", "xlsx"]) assert.equal(opensInOwnApp(kind), true, kind);
+  for (const value of ["", "exe", undefined, "__proto__"]) assert.equal(opensInOwnApp(value), false);
+  // The renderer's button follows the same rule.
+  for (const kind of ARTIFACT_TYPES) assert.equal(panelOffersOpen(kind), opensInOwnApp(kind), kind);
+  assert.equal(openLabel("pdf"), "Open in your PDF reader");
 });

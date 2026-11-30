@@ -34,12 +34,13 @@ const SITE_FORM = `<!doctype html><html><head><title>Smoke portal</title></head>
 </body></html>`;
 const SITE_ORDERS = '<!doctype html><title>Orders</title><h1>Orders</h1><p>Order 1042 is open.</p>';
 // A page that asks for what would open a window of the system's: a new tab,
-// a file chooser, printing.
+// a file chooser, printing, a color chooser.
 const SITE_WINDOWS = `<!doctype html><html><head><title>Smoke windows</title></head><body>
 <a href="/site/first" target="_blank" style="position:absolute;left:10px;top:10px;width:160px;height:30px">Open order</a>
 <input id="file" type="file" style="position:absolute;left:10px;top:60px;width:240px;height:30px">
 <button style="position:absolute;left:10px;top:110px;width:160px;height:30px" onclick="window.print(); document.getElementById('out').textContent = 'Printed'">Print</button>
 <p id="out" style="position:absolute;top:160px"></p>
+<input id="color" type="color" style="position:absolute;left:10px;top:200px;width:100px;height:30px">
 <script>document.getElementById('file').addEventListener('change', event => { document.getElementById('out').textContent = 'Chose ' + event.target.files[0].name; });</script>
 </body></html>`;
 // The first page of a tab that a page opened says what its first script found.
@@ -622,6 +623,10 @@ try {
     await js(`window.edith.browser.stop(${JSON.stringify(shownTab)})`);
     await until("!document.querySelector('.browser-certificate')");
     assert.equal(abandoned.answers.length, 0);
+    // A page's Bluetooth request is cancelled, never answered with the first device found (#395).
+    const bluetooth = { prevented: false, chosen: [] };
+    page.emit('select-bluetooth-device', { preventDefault() { bluetooth.prevented = true; } }, [{ deviceId: 'AA:BB', deviceName: 'Headset' }], (id) => bluetooth.chosen.push(id));
+    assert.deepEqual(bluetooth, { prevented: true, chosen: [''] }, 'no Bluetooth device is chosen for a page');
 
     // Something drawn over the stage (the activity drawer) hides the page.
     window.setSize(1000, 800);
@@ -711,6 +716,10 @@ try {
     const printing = await edith('click', { tab: usersTab, x: 60, y: 125 });
     assert.match(String(printing.page_requests_refused), /does not print/);
     assert.equal(await windowsPage.executeJavaScript("document.getElementById('out').textContent"), 'Printed', 'print() returns at once');
+    // A color field opens no color window, from a click or from showPicker() (#396).
+    const coloring = await edith('click', { tab: usersTab, x: 40, y: 215 });
+    assert.match(String(coloring.page_requests_refused), /color picker/);
+    assert.equal(await windowsPage.executeJavaScript("(() => { const field = document.getElementById('color'); field.showPicker(); return field.value; })()", true), '#000000');
     // The user's own click, in a tab Wingman did not touch.
     const ownUrl = `${site}/site/windows?own`;
     await js(`window.edith.browser.open(${JSON.stringify(ownUrl)})`);
@@ -981,6 +990,19 @@ try {
     await pageUntil("window.checks.fetch !== undefined");
     assert.deepEqual(await pageJs('window.checks'), { bridge: 'undefined', require: 'undefined', fetch: 'blocked' });
     assert.equal(await pageJs('location.origin'), 'null');
+    // No window of the system's from the page: print() is ignored (sandboxed,
+    // without allow-modals), also in a frame it makes, and no file picker.
+    const ignored = [];
+    const onConsole = (...args) => { const text = String(args[0]?.message ?? args[2] ?? ''); if (/print\(\)/.test(text)) ignored.push(text); };
+    artifactPage().on('console-message', onConsole);
+    // (A frame's own script prints: the page cannot reach into its frame,
+    // each sandboxed document being an origin of its own.)
+    assert.equal(await pageJs("(() => { window.print(); const frame = document.createElement('iframe'); frame.srcdoc = '<script>print()<' + '/script>'; document.body.appendChild(frame); return typeof window.showOpenFilePicker; })()"), 'undefined');
+    for (let i = 0; i < 200 && ignored.length < 2; i++) await new Promise(resolve => setTimeout(resolve, 25));
+    artifactPage().off('console-message', onConsole);
+    await pageJs("document.querySelector('iframe')?.remove(); true");
+    assert.equal(ignored.length, 2, 'both print() calls were ignored');
+    assert.match(ignored[0], /allow-modals/);
     const pageUrl = artifactPage().getURL();
     await pageJs("document.getElementById('link').click(); true");
     await until("!!document.querySelector('.artifact-link')");

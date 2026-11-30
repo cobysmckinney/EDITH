@@ -24,7 +24,7 @@ import { CONFIG_DIR, OPEN_CHATS_PATH, PACKAGE_ROOT } from '../constants.js';
 import { recordDiagnostic } from '../diagnostics.js';
 import { flushEventLog } from '../event-log.js';
 import { flushLedger } from '../usage.js';
-import { installRoot } from '../update/versions.js';
+import { installRoot, registerThisRelease } from '../update/versions.js';
 import { createBackgroundRegistry } from './background.js';
 import { prepareElectronRuntime, pruneElectronRuntimes, relaunchCommand } from './launch.js';
 import { loadModelSdk } from '../api.js';
@@ -46,7 +46,7 @@ import { createBrowserManager } from './browser-view.js';
 import { setBrowserHost, browserHost } from '../browser/host.js';
 import { createArtifactManager } from './artifact-view.js';
 import { setArtifactHost } from '../artifacts/host.js';
-import { ARTIFACT_KINDS, artifactKindOf } from '../artifacts/kinds.js';
+import { ARTIFACT_KINDS, artifactKindOf, opensInOwnApp } from '../artifacts/kinds.js';
 import { browserRunServer } from '../browser/run-channel.js';
 import { createDictationController, microphonePermissions, workerEnvironment } from './dictation.js';
 import { WORKER_PATH as DICTATION_WORKER } from '../dictation/transcriber.js';
@@ -150,6 +150,9 @@ async function notifyRun({ title, message, job, result }) {
 // same ~/.edith state; it quits and the existing window comes forward.
 const primaryInstance = app.requestSingleInstanceLock();
 if (!primaryInstance) app.quit();
+// The release this process runs stays installed until it exits, also after
+// its launcher has exited and while chats finish in the background (#381).
+else registerThisRelease(PACKAGE_ROOT);
 app.on('second-instance', () => {
   if (!window || window.isDestroyed()) return;
   if (window.isMinimized()) window.restore();
@@ -592,9 +595,12 @@ function installArtifactHandlers() {
     copyFileSync(found.path, filePath);
     return basename(filePath);
   });
-  // The file in its own app (PowerPoint, Excel, the PDF reader, the browser).
+  // The file in its own app (PowerPoint, Excel, the PDF reader). Never an
+  // HTML page: the user's browser would run it with network access (#398).
   handle('artifacts:open', async (chatId, id) => {
-    const problem = await shell.openPath(required(chatId, id).path);
+    const found = required(chatId, id);
+    if (!opensInOwnApp(found.kind)) throw new Error('This page is shown only in the Artifacts panel. Use Show in its folder or Save a copy instead.');
+    const problem = await shell.openPath(found.path);
     if (problem) throw new Error(problem);
     return true;
   });

@@ -41,7 +41,7 @@ import { runPowerShellScript } from "./powershell-run.js";
 import { POWERSHELL_EXECUTABLE, powerShellArguments, encodePowerShellCommand } from "./shell.js";
 import { classifyCommand, describeRisk, isSystemPath } from "./command-safety.js";
 import { preflightShellCommand, parsePowerShell, scriptReport, SCRIPT_REPORT_PARSE } from "./script-check.js";
-import { commandProblem, memberCallProblem, redirectionProblem, readOnlyCommandProblem, READ_ONLY_PARSE } from "./read-only-commands.js";
+import { commandProblem, memberCallProblem, redirectionProblem, readOnlyCommandProblem, typeConversionProblem, READ_ONLY_PARSE } from "./read-only-commands.js";
 import { writeOutputFile } from "./output-files.js";
 import { replaceJsonStoreFile } from "./store-file.js";
 import { recordDiagnostic } from "./diagnostics.js";
@@ -932,7 +932,8 @@ function saveOutputFile(kind, runs) {
 
 // The parts of a parsed apply script (parsePowerShell with resolveTypes and
 // READ_ONLY_PARSE) that preview judges: every command, method call, file
-// redirection and -WhatIf override, each with its line and text.
+// redirection, conversion to a type and -WhatIf override, each with its
+// line and text.
 function previewItems(parsed, script = "") {
   const items = [];
   for (const command of parsed?.commands ?? []) {
@@ -941,6 +942,7 @@ function previewItems(parsed, script = "") {
   }
   for (const member of parsed?.members ?? []) items.push({ line: member.line, text: member.text, name: member.name, kind: member.static ? "static_method" : "method" });
   for (const redirect of parsed?.redirects ?? []) items.push({ line: redirect.line, text: redirect.text, target: redirect.target, kind: "redirect" });
+  for (const type of parsed?.types ?? []) if (!type.member) items.push({ line: type.line, text: `[${type.name}]`, name: type.name, kind: "type" });
   for (const override of parsed?.whatifOverrides ?? []) items.push({ line: override.line, text: override.text, name: "", kind: "whatif_override" });
   if (parsed?.truncated) items.push({ line: 0, text: "(the rest of the script)", name: "", kind: "truncated" });
   return items;
@@ -973,9 +975,12 @@ export function classifyPreviewCommand(item) {
     case "redirect": return redirectionProblem(item)
       ? { blocking: true, reason: "output redirection writes a file even under -WhatIf" }
       : { blocking: false, reason: "redirection to $null writes nothing" };
-    case "static_method": return memberCallProblem({ name, static: true })
+    case "static_method": return memberCallProblem({ name, static: true, text: item.text })
       ? { blocking: true, reason: ".NET method calls ignore -WhatIf" }
       : { blocking: false, reason: "read-only .NET call" };
+    case "type": return typeConversionProblem({ name })
+      ? { blocking: true, reason: `converting a value to [${name}] runs its constructor, which ignores -WhatIf` }
+      : { blocking: false, reason: "type that builds nothing outside memory" };
     case "method": return memberCallProblem({ name, static: false })
       ? { blocking: true, reason: `method calls ignore -WhatIf, and the script does not say what .${name}() is called on` }
       : { blocking: false, reason: "method that only reads or computes in memory" };

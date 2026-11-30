@@ -28,7 +28,7 @@ Running the same command again updates that copy. That is how a copy used from t
 
 The official Electron runtime (Windows x64) is not kept in git or in releases. The first desktop launch downloads it (about 158 MB) from https://agent.ascii.computer/content/electron/, checks its exact size and SHA-256 against `src/desktop/electron-runtime.json`, unpacks it with Windows' tar.exe (Expand-Archive as a fallback) into `%LOCALAPPDATA%/edith-electron`, and records the SHA-256 of electron.exe there. A launch hashes electron.exe again whenever its size or modification time differs from the last time it matched, and unpacks again on a mismatch. `npm install` does not download Electron. On other platforms, set `EDITH_ELECTRON_PATH` to an approved Electron executable; it also overrides the runtime on Windows.
 
-The runtime (electron.exe) is not digitally signed. Where policy allows only signed or approved programs, IT must allow it by path or file hash.
+The runtime is Electron's official release with its programs and libraries (electron.exe, ffmpeg.dll and the graphics libraries that were unsigned) Authenticode-signed by Wingman's publisher through Azure Artifact Signing; `src/desktop/electron-runtime.json` names the official archive it was built from. Where policy allows only approved programs, IT can allow it by publisher, path or file hash.
 
 ## Setting up a checkout
 
@@ -40,7 +40,7 @@ From a git checkout or a copied folder, run `npm ci` once, then `npm start deskt
 
 Each finished step prints one line. In a console window the running step is a line that redraws: what it is doing, the runtime download's progress, the seconds so far. Redirected output gets the finished steps only, in plain ASCII; npm's or Windows' own words are shown only when a step fails.
 
-Options: `-AllUsers` (administrator) unpacks the runtime under Program Files/EDITH/electron and creates shortcuts for every user, for policies (such as AppLocker's default rules) that only allow programs from Program Files; Wingman uses that copy automatically. `-Remove` deletes the shortcuts (in an installed copy it uninstalls, below); `-NoDeps` skips npm ci; `-SkipRuntimeCheck` skips the runtime check; `-Node <path>` picks node.exe. Re-run it after moving the Wingman folder.
+Options: `-AllUsers` (administrator) unpacks the runtime under Program Files/EDITH/electron and creates shortcuts for every user, for policies (such as AppLocker's default rules) that only allow programs from Program Files; Wingman uses that copy automatically. Because every user's shortcut then runs Wingman's folder and node.exe, `-AllUsers` refuses either folder when anyone but administrators can change it (put both under Program Files). `-Remove` deletes the shortcuts (in an installed copy it uninstalls, below); `-NoDeps` skips npm ci; `-SkipRuntimeCheck` skips the runtime check; `-Node <path>` picks node.exe. Re-run it after moving the Wingman folder.
 
 ### Linux, or Git Bash on Windows
 

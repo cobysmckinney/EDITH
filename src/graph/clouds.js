@@ -34,6 +34,22 @@ export function cloudNamed(name = DEFAULT_CLOUD) {
   return { name: key, ...GRAPH_CLOUDS[key] };
 }
 
+// The cloud that signs in at `login` and keeps Graph at `graphHost` (a bare
+// host name, as Microsoft's tenant discovery gives it), or null. GCC High and
+// DoD share one sign-in host, so a tenant's Graph host is what tells them apart.
+export function cloudForGraphHost(login, graphHost) {
+  const host = String(graphHost ?? "").trim().toLowerCase();
+  const name = CLOUD_NAMES.find((candidate) => GRAPH_CLOUDS[candidate].login === login && GRAPH_CLOUDS[candidate].graph === `https://${host}`);
+  return name ? cloudNamed(name) : null;
+}
+
+// A scope string asked of one cloud, asked of another: each permission
+// qualified with `from`'s Graph address is qualified with `to`'s instead.
+export function rescope(scope, from, to) {
+  return String(scope ?? "").split(/\s+/).filter(Boolean)
+    .map((entry) => entry.toLowerCase().startsWith(`${from.graph}/`) ? `${to.graph}/${entry.slice(from.graph.length + 1)}` : entry).join(" ");
+}
+
 export function normalizeClientId(value) {
   const id = String(value ?? "").trim();
   if (!id) return DEFAULT_CLIENT_ID;

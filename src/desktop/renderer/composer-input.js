@@ -66,6 +66,14 @@ export function commandSuggestions(text, commands, busy) {
   return [...starts, ...contains];
 }
 
+// Whether Enter sends the typed text rather than filling in the highlighted
+// suggestion: the command is typed in full and needs nothing after it (no
+// <required> argument), as "/stop" is.
+export function sendsAsTyped(text, suggestion) {
+  if (typeof suggestion?.command !== 'string' || text !== suggestion.command) return false;
+  return !String(suggestion.usage ?? '').trim().startsWith('<');
+}
+
 // The user's own messages in a chat, oldest first, for Up-arrow recall:
 // what they typed, without the attachment lines the conversation adds.
 const ATTACHMENT_LINES = /(?:\n\n📎 [^\n]*(?:\n📎 [^\n]*)*)$/u;

@@ -45,7 +45,12 @@ async function main() {
     ? `Scheduled task started: ${job.name}` : `Scheduled task ${job.name}: ${result.outcome}${result.sessionId ? ` (session ${result.sessionId})` : ""}`) });
   // Periodic work of features, such as keeping the Microsoft 365 sign-in fresh.
   const stopBackground = (await import("./features/index.js")).startFeatureBackground();
-  const terminate = () => agent.quit();
+  // A signal handler has no caller to hand a failure to, so it is reported here.
+  const terminate = () => agent.quit().catch((error) => {
+    recordDiagnostic("shutdown_failure", { error });
+    console.error(`Wingman: ${error.message}`);
+    process.exitCode = 1;
+  });
   process.once("SIGTERM", terminate);
   process.once("SIGHUP", terminate);
   try {

@@ -14,3 +14,10 @@ export function filterByWords(items, query, fields) {
     return words.every(word => haystack.includes(word));
   });
 }
+
+// A list filter's value as it applies: '' (everything) once the value is no
+// longer among the choices offered, so a filter the user can no longer see
+// or change never hides the list.
+export function offeredFilter(value, choices) {
+  return value && Array.isArray(choices) && choices.includes(value) ? value : '';
+}

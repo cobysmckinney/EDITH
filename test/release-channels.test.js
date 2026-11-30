@@ -132,6 +132,7 @@ test('the dependencies archive is named by its content', () => {
 test('release uploads require TLS and never put the password on the command line', () => {
   const args = uploadArgs('release/ftp/edith/channels/stable.json', 'ftp://agent.ascii.computer:2121/content/channels/stable.json');
   assert.ok(args.includes('--ssl-reqd'));
+  assert.deepEqual(args.slice(args.indexOf('--tls-max'), args.indexOf('--tls-max') + 2), ['--tls-max', '1.2'], 'the server drops TLS 1.3 uploads');
   assert.deepEqual(args.slice(args.indexOf('-K'), args.indexOf('-K') + 2), ['-K', '-'], 'the account comes from stdin');
   assert.ok(!args.some(arg => /^(-u|--user)$/.test(arg)));
 });

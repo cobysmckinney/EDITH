@@ -366,7 +366,9 @@ export function installCommandHandlers(ctx) {
       return display("Models", models.length ? `No models matched "${filter}".` : "The endpoint returned an empty model list.");
     }
     ui.setState("Select model", true);
-    const selected = await ui.pickModel(matching, models.length);
+    // Through the prompt queue: the request's deadline is held while the
+    // picker is open, so a slow choice is not aborted and thrown away.
+    const selected = await ctx.promptSerially(() => ui.pickModel(matching, models.length), { signal: current.controller.signal });
     checkCurrent(current);
     if (selected !== null) {
       ctx.selectModel(selected, { within: current });

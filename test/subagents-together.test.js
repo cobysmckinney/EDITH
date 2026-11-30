@@ -252,6 +252,33 @@ for (const toolMode of ["native", "bridge"]) {
     agent.quit();
   });
 
+  test(`${toolMode}: delegate_task asked for after the time budget ran out starts no subagent`, async () => {
+    configure(toolMode, "REQUEST_DEADLINE_MS=60000\n");
+    let answer = null;
+    const { api, childRequests, rootRequests } = router({
+      // The reply asking for the delegation arrives only after the budget is used up.
+      root: (messages) => hasResults(messages) ? final("Out of time; here is what is left.")
+        : new Promise((resolve) => { answer = () => resolve(calls(...delegations("late"))); }),
+      child: () => report({ summary: "Should not run." }),
+    });
+    const { agent, ui } = await agentWith(api);
+    mock.timers.enable({ apis: ["setTimeout", "Date"] });
+    try {
+      const run = agent.submit("Delegate something");
+      await until(() => answer);
+      mock.timers.tick(61_000);
+      answer();
+      await run;
+    } finally { mock.timers.reset(); }
+    assert.equal(childRequests().length, 0, "the subagent never got a reply, let alone tool calls");
+    const [result] = delegationResults(agent.conversation);
+    assert.equal(result.not_executed, true);
+    assert.match(result.error, /used its time budget/);
+    assert.match(rootRequests().at(-1).text, /used its time budget \(REQUEST_DEADLINE_MS\)/);
+    assert.deepEqual(errorsShown(ui), []);
+    agent.quit();
+  });
+
   // --------------------------------------------------------------- restart --
 
   test(`${toolMode}: a restart while subagents work leaves their reports partial and blocks a matching retry of an unknown change`, async () => {

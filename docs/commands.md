@@ -68,7 +68,7 @@ Browse built-in and personal workflows, read one, or start a task with it. Inclu
 
 ## `/author-skill <name> [description]`
 
-Teach Wingman a new reusable skill by describing the task in conversation instead of recording one. Wingman interviews you with follow-up questions (and may explore a live application or website itself with the computer tool) until it understands the task, then writes `~/.edith/skills/<name>.md`. Keep answering normally; there is no separate stop step.
+Teach Wingman a new reusable skill by describing the task in conversation instead of recording one. Wingman interviews you with follow-up questions (and may explore a live application or website itself with the computer tool) until it understands the task, then writes `~/.edith/skills/<name>.md`. The name is lowercase letters, digits and dashes (for example weekly-report). The skill passes the same safety checks as a learned one and keeps a history: /skills undo `<name>` removes it again. Keep answering normally; there is no separate stop step.
 
 ## `/learn <what to learn from>`
 

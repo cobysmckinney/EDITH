@@ -739,3 +739,15 @@ test("a large conversation is serialized and written by the worker thread, a sma
   assert.equal(sessions.loadSession(large).messages[0].content.length, 600_000);
   assert.deepEqual(fs.readdirSync(SESSION_DIR).sort(), [`${small}.json`, `${large}.json`].sort());
 });
+
+test("two saves in the same millisecond keep their order in the listing (#450)", () => {
+  const conversationId = sessions.makeSessionId();
+  const clock = mock.method(Date, "now", () => Date.parse("2026-11-30T12:00:00.000Z"));
+  try {
+    const ids = [];
+    for (let index = 0; index < 20; index++) ids.push(sessions.saveSession({ ...state([{ role: "user", content: `save ${index}` }]), conversationId }).id);
+    const listed = sessions.listSessions().filter((entry) => ids.includes(entry.id)).map((entry) => entry.id);
+    assert.deepEqual(listed, ids.toReversed(), "newest save first, whatever the random part of its id");
+    assert.equal(sessions.groupSessionsByConversation(sessions.listSessions()).find((group) => group.conversationId === conversationId).id, ids.at(-1));
+  } finally { clock.mock.restore(); }
+});

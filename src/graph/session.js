@@ -5,10 +5,11 @@
 // to a tool result.
 import {
   cloudNamed, normalizeClientId, normalizeTenant, normalizePermissions, scopeParameter, grantedOnlyScope, grantedPermissions,
-  DEFAULT_CLIENT_ID, DEFAULT_PERMISSIONS,
+  cloudForGraphHost, rescope, CLOUD_NAMES, DEFAULT_CLIENT_ID, DEFAULT_PERMISSIONS,
 } from "./clouds.js";
 import {
   GraphAuthError, createPkce, createState, authorizeUrl, listenForRedirect, redeemCode, refreshTokens, signInWithDeviceCode,
+  tenantGraphHost,
 } from "./oauth.js";
 import { accountSummary } from "./token-store.js";
 
@@ -62,9 +63,13 @@ export function createGraphSession({
   }
 
   // Saves are serialized; a record replaced or signed out meanwhile is skipped.
-  function save(target) {
+  // `renewal` saves only over the store this process last loaded or wrote:
+  // another process may have signed out or saved its own renewal since, and
+  // a renewal must never bring back a sign-in the user removed.
+  function save(target, { renewal = false } = {}) {
     const run = saving.then(async () => {
       if (record !== target || !store.persistent) return;
+      if (renewal && store.version() !== loadedVersion) return;
       writing = true;
       try {
         await store.save(target);
@@ -81,9 +86,41 @@ export function createGraphSession({
     return { signedIn: Boolean(account) && !(problem && !stale), account, problem: stale ? "" : problem, persistent: store.persistent, signingIn, renewedAt };
   }
 
+  // GCC High (USGov) and DoD (USGovDoD) share one sign-in host, so signing in
+  // as the wrong one succeeds, but its tokens are for the other cloud's Graph
+  // and every mail or calendar call answers 401. The tenant's own discovery
+  // document says which it is. Returns the cloud the tenant belongs to when
+  // that is not `cloud`, otherwise null (also when it cannot be learned).
+  const sharesSignIn = (cloud) => CLOUD_NAMES.some((name) => name !== cloud.name && cloudNamed(name).login === cloud.login);
+  async function tenantsOtherCloud(cloud, tenant, signal) {
+    if (!sharesSignIn(cloud)) return null;
+    const actual = cloudForGraphHost(cloud.login, await tenantGraphHost(cloud, tenant, { fetch, signal }));
+    return actual && actual.name !== cloud.name ? actual : null;
+  }
+
+  // A sign-in saved under the wrong one of those clouds (before Wingman
+  // checked) moves to its tenant's cloud before its next renewal. Checked
+  // once per cloud and tenant in this process.
+  const checkedTenants = new Set();
+  async function inTenantsCloud(current) {
+    const key = `${current.cloud}|${current.tenant}`;
+    if (checkedTenants.has(key)) return current;
+    checkedTenants.add(key);
+    const from = cloudNamed(current.cloud);
+    const actual = await tenantsOtherCloud(from, current.tenant);
+    if (!actual || record !== current) return current;
+    const next = { ...current, cloud: actual.name, scope: rescope(current.scope, from, actual) };
+    checkedTenants.add(`${next.cloud}|${next.tenant}`);
+    record = next;
+    access = null;
+    save(next).catch(() => { /* corrected again by the next process that renews */ });
+    return next;
+  }
+
   // One renewal against `current`. An answer for a record that was replaced
   // meanwhile is dropped: it belongs to the old record.
   async function renew(current) {
+    current = await inTenantsCloud(current);
     let tokens;
     try {
       tokens = await refreshTokens({ cloud: cloudNamed(current.cloud), tenant: current.tenant, clientId: current.client_id,
@@ -101,7 +138,7 @@ export function createGraphSession({
     if (tokens.refreshToken && tokens.refreshToken !== current.refresh_token) {
       const granted = grantedPermissions(tokens.scope);
       record = { ...current, refresh_token: tokens.refreshToken, permissions: granted.length ? granted : current.permissions };
-      save(record).catch(() => { /* the older refresh token on disk still works */ });
+      save(record, { renewal: true }).catch(() => { /* the older refresh token on disk still works */ });
     }
   }
 
@@ -158,6 +195,24 @@ export function createGraphSession({
     return { tenant: record.tenant, loginHint: username, permissions: grantedPermissions(record.scope) };
   }
 
+  // A sign-in just made in the wrong one of two clouds that share a sign-in
+  // host: its refresh token is exchanged for tokens of the tenant's own
+  // cloud, with the same permissions. { tokens, cloud, scope }.
+  async function inTenantsCloudAtSignIn(signedIn, request, signal) {
+    const actual = await tenantsOtherCloud(request.cloud, request.tenant, signal);
+    if (!actual) return { tokens: signedIn, cloud: request.cloud, scope: request.scope };
+    const scope = rescope(request.scope, request.cloud, actual);
+    let renewed;
+    try {
+      renewed = await refreshTokens({ cloud: actual, tenant: request.tenant, clientId: request.clientId, refreshToken: signedIn.refreshToken, scope }, { fetch, signal, now });
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      throw new GraphAuthError(`This account's organization uses the ${actual.name} cloud, not ${request.cloud.name}, and Wingman could not move the sign-in there ` +
+        `(${error.message}). Nothing was saved; sign in again with cloud ${actual.name}.`, { code: error.code || "wrong_cloud" });
+    }
+    return { cloud: actual, scope, tokens: { ...renewed, refreshToken: renewed.refreshToken || signedIn.refreshToken, account: signedIn.account } };
+  }
+
   async function browserSignIn(request, { signal, announce }) {
     const pkce = createPkce();
     const state = createState();
@@ -195,14 +250,17 @@ export function createGraphSession({
         scope: grantedOnly ? grantedOnlyScope(cloud) : scopeParameter(cloud, normalizePermissions([...DEFAULT_PERMISSIONS, ...(adding?.permissions ?? []), ...asked])),
         loginHint: adding?.loginHint ?? "",
       };
-      const tokens = method === "device_code"
+      const signedIn = method === "device_code"
         ? await signInWithDeviceCode(request, { fetch, signal, now, announce: (code) => announce({ method: "device_code", ...code }) })
         : await browserSignIn(request, { signal, announce });
-      if (!tokens.refreshToken) {
+      if (!signedIn.refreshToken) {
         throw new GraphAuthError("Microsoft signed you in but issued no refresh token, so Wingman cannot keep the sign-in. Nothing was saved.", { code: "no_refresh_token" });
       }
+      const tenantId = signedIn.account?.tenant_id || request.tenant;
+      const { tokens, cloud: used, scope } = await inTenantsCloudAtSignIn(signedIn, { ...request, tenant: tenantId }, signal);
+      checkedTenants.add(`${used.name}|${tenantId}`);
       const next = {
-        version: 1, cloud: cloud.name, tenant: tokens.account?.tenant_id || request.tenant, client_id: request.clientId, scope: request.scope,
+        version: 1, cloud: used.name, tenant: tenantId, client_id: request.clientId, scope,
         permissions: grantedPermissions(tokens.scope),
         account: { username: tokens.account?.username ?? "", name: tokens.account?.name ?? "", object_id: tokens.account?.object_id ?? "" },
         refresh_token: tokens.refreshToken, signed_in_at: new Date(now()).toISOString(),

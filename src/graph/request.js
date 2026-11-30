@@ -3,12 +3,12 @@
 // tool result. The access token is attached here and only ever sent to the
 // cloud's own Graph host.
 import { readFileSync, statSync } from "node:fs";
-import { basename, extname, isAbsolute, relative } from "node:path";
-import { ATTACHMENTS_DIR, DOWNLOADS_DIR } from "../constants.js";
+import { basename, extname } from "node:path";
 import { requestSignal } from "../request-signal.js";
 import { readLimited, networkReason } from "../http-body.js";
-import { resolveAbsPath, canonicalPath, isPrivateConfigFile, isProtectedPath } from "../paths.js";
-import { OUTPUT_DIR, writeOutputFile } from "../output-files.js";
+import { resolveAbsPath } from "../paths.js";
+import { isWingmanPrivateFile } from "../shareable-files.js";
+import { writeOutputFile } from "../output-files.js";
 import { MAX_DOCUMENT_BYTES, dispositionFilename, documentExtension, saveDocument } from "../web-downloads.js";
 import { classifyGraphRequest, normalizeMethod, parseGraphPath } from "./policy.js";
 import { SignInRequired } from "./session.js";
@@ -88,20 +88,12 @@ function queryString(query = {}) {
   }).join("&");
 }
 
-function isInside(root, target) {
-  const path = relative(canonicalPath(root), target);
-  return path === "" || (!path.startsWith("..") && !isAbsolute(path));
-}
-
 // Files the model may send to Microsoft 365: anything file tools may read,
-// except Wingman's own configuration. Attachments, downloads and saved outputs
-// live under ~/.edith and stay available.
+// except Wingman's own configuration (src/shareable-files.js).
 function readUploadFile(path, limit) {
   if (typeof path !== "string" || !path.trim()) throw new Error("The file path is empty.");
   const full = resolveAbsPath(path.trim());
-  const canonical = canonicalPath(full);
-  const shareable = [ATTACHMENTS_DIR, DOWNLOADS_DIR, OUTPUT_DIR].some((root) => isInside(root, canonical));
-  if (isPrivateConfigFile(full) || (isProtectedPath(full) && !shareable)) throw new Error("Wingman's own configuration and session files are never uploaded.");
+  if (isWingmanPrivateFile(full)) throw new Error("Wingman's own configuration and session files are never uploaded.");
   let stats;
   try { stats = statSync(full); } catch { throw new Error(`No file at ${full}.`); }
   if (!stats.isFile()) throw new Error(`${full} is not a file.`);

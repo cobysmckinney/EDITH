@@ -4,7 +4,7 @@
 import { saveMemory, readMemory } from "../memory.js";
 import { readBuiltInSkills } from "../built-in-skills.js";
 import { checkSkillSafety, checkMemorySafety } from "./safety.js";
-import { saveLearnedSkill, readSkillFile, archiveSkill, SKILL_FILE_NAME } from "./skill-store.js";
+import { saveLearnedSkill, readSkillFile, archiveSkill, skillHasSource, SKILL_FILE_NAME } from "./skill-store.js";
 import { queueSuggestion, findSuggestion, takeSuggestion } from "./state.js";
 import { rememberLearnedMemory } from "./memory-undo.js";
 
@@ -150,6 +150,7 @@ function applySuggestion(suggestion, skills) {
     return applyProposal({ action: "save_memory", memory: suggestion.memory }, { mode: "auto", sessionId: suggestion.sessionId });
   }
   if (suggestion.kind === "archive") {
+    if (skillHasSource(suggestion.name)) return { status: "rejected", kind: "archive", reasons: ["learned_from_source"] };
     archiveSkill(suggestion.name);
     return { status: "applied", kind: "archive", action: "archived", name: suggestion.name, text: `Archived the skill ${suggestion.name}.` };
   }
@@ -164,6 +165,8 @@ export function applyMerge({ into, from, skill }, sessionId = "") {
   const safety = checkSkillSafety({ ...skill, name: into }, { builtInNames: builtInNames() });
   if (!safety.ok) return { status: "rejected", kind: "merge", reasons: safety.reasons };
   if (!readSkillFile(into) || from.some((name) => !readSkillFile(name))) return { status: "rejected", kind: "merge", reasons: ["missing_skill"] };
+  // One of them was learned from a source (/learn) since the merge was proposed.
+  if ([into, ...from].some(skillHasSource)) return { status: "rejected", kind: "merge", reasons: ["learned_from_source"] };
   const saved = saveLearnedSkill({ skill: { ...skill, name: into }, sessionId, mode: "update" });
   for (const name of from) archiveSkill(name);
   return { status: "applied", kind: "merge", ...saved, archived: from, text: `Merged ${from.join(", ")} into ${into}.` };

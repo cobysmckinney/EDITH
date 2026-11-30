@@ -50,3 +50,12 @@ test("boundToolResult shortens memories, text and items instead of omitting the 
   assert.equal(items.has_more, true);
   assert.equal(items.next_start, 3 + items.items.length);
 });
+
+test("boundToolResult keeps null and plain values under result, so callers always get an object (#391)", () => {
+  assert.deepEqual(boundToolResult(null), { result: null });
+  assert.deepEqual(boundToolResult("done"), { result: "done" });
+  assert.deepEqual(boundToolResult(0), { result: 0 });
+  assert.deepEqual(boundToolResult(false), { result: false });
+  assert.deepEqual(boundToolResult({ ok: true }), { ok: true });
+  assert.match(boundToolResult(undefined).error, /no JSON result/);
+});

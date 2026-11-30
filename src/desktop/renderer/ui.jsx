@@ -3,6 +3,8 @@ import { Icon } from './Icons.jsx';
 import { copyText } from './clipboard.js';
 import { settingsPointer } from './settings-tabs.js';
 import { readStoredFlag, writeStoredFlag } from './stored-flag.js';
+import { latestOnly } from './latest-only.js';
+import { offeredFilter } from './search-view.js';
 
 // Small pieces shared by the pages.
 
@@ -22,14 +24,32 @@ export function offUntilLabel(provider) {
 
 // Loads data from the main process; reload() fetches again. `refresh` is any
 // value whose change should trigger a reload (for example, a finished run).
+// Only the newest request's reply is shown: after a quick switch (another
+// chat's figures) an older reply arriving last is dropped.
 export function useLoader(fetcher, refresh) {
   const [state, setState] = useState({ data: null, error: '' });
-  const reload = useCallback(() => fetcher().then(
-    data => setState({ data, error: '' }),
-    error => setState(previous => ({ ...previous, error: error.message || String(error) })),
-  ), [fetcher]);
+  const requests = useRef(null);
+  requests.current ??= latestOnly();
+  const reload = useCallback(() => {
+    const newest = requests.current.start();
+    return fetcher().then(
+      data => { if (newest()) setState({ data, error: '' }); },
+      error => { if (newest()) setState(previous => ({ ...previous, error: error.message || String(error) })); },
+    );
+  }, [fetcher]);
   useEffect(() => { reload(); }, [reload, refresh]);
   return { ...state, reload, setData: data => setState({ data, error: '' }) };
+}
+
+// A list filter whose choices come from the page's data ('' is "All").
+// When the chosen value is no longer offered (the change it matched has
+// finished) the filter applies as "All" at once and is then cleared, so it
+// does not come back later. Returns [value, setValue] like useState.
+export function useOfferedFilter(choices) {
+  const [value, setValue] = useState('');
+  const applied = offeredFilter(value, choices);
+  useEffect(() => { if (value !== applied) setValue(''); }, [value, applied]);
+  return [applied, setValue];
 }
 
 // An on/off state remembered across launches (./stored-flag.js).
@@ -57,9 +77,17 @@ export function useDismiss(active, ref, onClose, { escape = false } = {}) {
     if (!active) return undefined;
     const outside = event => { if (!ref.current?.contains(event.target)) close.current(); };
     const key = event => { if (event.key === 'Escape') close.current(); };
+    // contextmenu also comes from the keyboard (the Menu key, Shift+F10),
+    // with no press before it. Caught on the way down, before a menu it
+    // opens has a listener of its own.
     document.addEventListener('mousedown', outside);
+    document.addEventListener('contextmenu', outside, true);
     if (escape) document.addEventListener('keydown', key);
-    return () => { document.removeEventListener('mousedown', outside); document.removeEventListener('keydown', key); };
+    return () => {
+      document.removeEventListener('mousedown', outside);
+      document.removeEventListener('contextmenu', outside, true);
+      document.removeEventListener('keydown', key);
+    };
   }, [active, escape]);
 }
 
