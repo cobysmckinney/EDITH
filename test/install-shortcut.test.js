@@ -181,6 +181,25 @@ test('the Windows installer refuses an all-users install without administrator r
   assert.ok(!existsSync(join(tmpdir(), 'edith-never-created')));
 });
 
+// Every user's shortcut would run code from the folder: a folder other users
+// can change is refused before anything is created (#382). Needs an
+// administrator, as -AllUsers does.
+test('an all-users install refuses a folder that other users can change', { skip: process.platform !== 'win32' }, (t) => {
+  const elevated = /S-1-16-12288/.test(spawnSync('whoami', ['/groups'], { encoding: 'utf8' }).stdout ?? '');
+  if (!elevated) return t.skip('needs an administrator');
+  const root = fakeInstalledCopy(t);
+  // Users (by SID, in any language) may change what is in the folder.
+  const granted = spawnSync('icacls', [root, '/grant', '*S-1-5-32-545:(OI)(CI)M'], { encoding: 'utf8' });
+  assert.equal(granted.status, 0, granted.stdout + granted.stderr);
+  const shortcuts = join(root, 'shortcuts');
+  const result = spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(root, 'scripts', 'install-edith.ps1'),
+    '-Node', process.execPath, '-AllUsers', '-NoDeps', '-SkipRuntimeCheck', '-ShortcutDirectories', shortcuts], { encoding: 'utf8', cwd: root });
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(result.stdout, /-AllUsers needs a folder only administrators can change, but .* can be changed by .*Users/);
+  assert.ok(result.stdout.includes(root), 'the install folder is named');
+  assert.equal(existsSync(shortcuts), false, 'no shortcut is created');
+});
+
 // A stand-in installed copy (release.json, no .git) holding the real scripts
 // and a src/main.js that records how it was started.
 function fakeInstalledCopy(t) {
