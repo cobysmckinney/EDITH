@@ -684,6 +684,36 @@ test("a sign-in made, renewed or removed by another Wingman process is picked up
   await assert.rejects(second.session.accessToken(), (error) => error instanceof SignInRequired && !error.expired);
 });
 
+test("a renewal finishing after another process signed out does not save the sign-in back (#380)", async () => {
+  const store = fakeStore();
+  const { session, identity, clock } = sessionWith({ store });
+  await session.signIn({ cloud: "USGov" });
+  clock.now += 56 * 60_000;
+  identity.state.delay = 30;
+  // The scheduler's 4-hourly refresh is under way when Settings signs out in another process.
+  const refreshing = session.refresh();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  store.replace(null);
+  await refreshing;
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(store.saved, null, "the rotated refresh token is not written back");
+  assert.equal(session.status().signedIn, false);
+  await assert.rejects(session.accessToken(), (error) => error instanceof SignInRequired && !error.expired);
+
+  // Another process's renewal saved meanwhile: this one's rotated token is not written over it.
+  const other = fakeStore();
+  const second = sessionWith({ store: other });
+  await second.session.signIn({ cloud: "USGov" });
+  second.clock.now += 56 * 60_000;
+  second.identity.state.delay = 30;
+  const renewing = second.session.refresh();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  other.replace({ ...other.saved, refresh_token: "refresh-other-process" });
+  await renewing;
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(other.saved.refresh_token, "refresh-other-process");
+});
+
 test("a renewal that overlaps another process's save renews again instead of asking for a sign-in", async () => {
   const identity = fakeIdentity();
   const rejected = new Set();
