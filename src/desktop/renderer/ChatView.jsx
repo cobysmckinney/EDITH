@@ -47,11 +47,13 @@ function StuckStop({ phase, busy, onForceQuit }) {
 }
 
 // The model's checklist for a multi-step task, kept above the composer so
-// progress stays visible while the conversation scrolls.
-function PlanPanel({ plan }) {
+// progress stays visible while the conversation scrolls. Once the chat is
+// idle with every step done, the reply has reported it and the panel goes.
+function PlanPanel({ plan, busy }) {
   const [open, setOpen] = useState(true);
   if (!plan.length) return null;
   const done = plan.filter(item => item.status === 'done').length;
+  if (!busy && done === plan.length) return null;
   return <section id="plan" aria-label="Plan">
     <button type="button" className="plan-head" aria-expanded={open} onClick={() => setOpen(value => !value)}>
       <Icon name="chevron" size={14} /> Plan <span>{done} of {plan.length} done</span>
@@ -371,7 +373,7 @@ export function ChatView({ chat, summary, bot = null, providers, overview, setup
     </div>
     <footer className="chat-footer">
       {!atBottom && <button type="button" className="jump-latest" onClick={jumpToLatest}><Icon name="chevron" size={14} /> Jump to latest</button>}
-      <PlanPanel plan={chat.plan} />
+      <PlanPanel plan={chat.plan} busy={busy} />
       <StuckStop phase={chat.phase} busy={busy} onForceQuit={actions.forceQuit} />
       <div id="status" role="status" aria-live="polite" className={activeTurn || !phaseText ? 'sr-only' : 'status-line'}>{phaseText}</div>
       {!busy && !waiting && <ContinuingChip continuation={chat.continuation} onNewTask={() => actions.submit(chat.id, '/task new', []).catch(actions.report)} />}

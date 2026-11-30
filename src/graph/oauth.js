@@ -189,6 +189,29 @@ export async function refreshTokens({ cloud, tenant, clientId, refreshToken, sco
   return readTokens(payload, now());
 }
 
+// --- Tenant discovery -------------------------------------------------------
+
+const SHARED_TENANTS = new Set(["common", "organizations", "consumers"]);
+
+// Where a tenant's Graph lives, from Microsoft's public OpenID discovery
+// document for it (msgraph_host). A shared endpoint describes no tenant.
+// Returns the bare host, or "" when it cannot be learned; never throws
+// unless the caller cancelled.
+export async function tenantGraphHost(cloud, tenant, { fetch = globalThis.fetch, signal } = {}) {
+  const id = String(tenant ?? "").trim();
+  if (!id || SHARED_TENANTS.has(id.toLowerCase())) return "";
+  try {
+    const response = await fetch(`${cloud.login}/${encodeURIComponent(id)}/v2.0/.well-known/openid-configuration`,
+      { signal: requestSignal(signal, TOKEN_TIMEOUT_MS), headers: { accept: "application/json" } });
+    if (!response.ok) return "";
+    const host = (await response.json())?.msgraph_host;
+    return typeof host === "string" && /^[a-z0-9.-]{1,253}$/i.test(host) ? host.toLowerCase() : "";
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    return "";
+  }
+}
+
 // --- Device code ------------------------------------------------------------
 
 // Asks for a code, hands it to `announce` for the user, then polls until the

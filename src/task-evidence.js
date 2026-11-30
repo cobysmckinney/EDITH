@@ -72,7 +72,21 @@ export class TaskEvidenceCapacityError extends Error {}
 // until verified: verify_state can always check one. Only open actions keep
 // a task from finishing; unchecked ones never make it Verified.
 export const isUnchecked = action => action.state === 'submitted' && action.name !== 'computer' && !isVerifiable(action);
-export const openActions = evidence => evidence.unresolved().filter(action => !isUnchecked(action));
+
+// A failed or refused action that a later call of the same tool on the same
+// target then carried out (a shell script fixed and run again, an edit
+// redone) was retried: the record keeps it, but it no longer holds the task
+// open. Untargeted tools (run_shell, custom tools) match by tool alone, since
+// a corrected command never repeats the failed one's exact text.
+const serialOf = action => Number(String(action.id).slice(String(action.id).lastIndexOf(':') + 1));
+const RETRIED_STATES = new Set(['failed', 'not_executed']);
+export function wasRetried(action, actions) {
+  if (!RETRIED_STATES.has(action.state)) return false;
+  const serial = serialOf(action);
+  return actions.some(later => (later.state === 'submitted' || later.state === 'verified') &&
+    later.name === action.name && later.target === action.target && serialOf(later) > serial);
+}
+export const openActions = evidence => evidence.unresolved().filter(action => !isUnchecked(action) && !wasRetried(action, evidence.actions));
 export const uncheckedActions = evidence => evidence.unresolved().filter(isUnchecked);
 
 export function taskOutcome(evidence) {
